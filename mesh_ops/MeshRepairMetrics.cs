@@ -646,13 +646,8 @@ namespace gs
                             hits.Clear();
                             // (#4050) a thin triangle of a fan runs across the face, so no frame makes its box flat, and the box alone
                             // meets all walls up to its far end: its own axes leave out those it does not come near
-                            AxisAlignedBox3d box = boxes[li];
                             Index3i tv = mesh.GetTriangle(tids[li]);
-                            if (ExactMeshAlignedBoxes.ThinAxes(ref f, ref box, mesh.GetVertex(tv.a), mesh.GetVertex(tv.b), mesh.GetVertex(tv.c), axes))
-                                targetTree.QueryAgainstAxes(box, axes, 0, hits);
-                            else
-                                targetTree.Query(box, hits);
-                            w += hits.Count;
+                            ExactMeshAlignedBoxes.Query(targetTree, ref f, boxes[li], mesh.GetVertex(tv.a), mesh.GetVertex(tv.b), mesh.GetVertex(tv.c), mine.Count, pos - it.From, ref w, axes, hits);
                             foreach (int hit in hits) {
                                 int lj = it.Kind == 1 ? withoutHub[hit] : members[it.B][hit];
                                 // (two triangles that share a hub belong to the star of the smallest hub they share)

@@ -608,22 +608,19 @@ namespace g3
         // across the face, so no frame makes its box flat, and the box alone meets all walls up to its far end: its own axes leave out
         // those it does not come near (the check tests these too)
         [MethodImpl(JitHints.Optimize)]
-        void query_group_triangle(TriangleBoxTree tree, List<int> of, int[] tris, int ki, AxisAlignedBox3d[] triBoxes, ref Matrix3d frame, bool useAxes, SkipQueryScratch sc)
+        void query_group_triangle(TriangleBoxTree tree, List<int> of, int[] tris, int ki, AxisAlignedBox3d[] triBoxes, ref Matrix3d frame, bool useAxes, int fan, int done, ref long found, SkipQueryScratch sc)
         {
             sc.NormHits.Clear();
             AxisAlignedBox3d box = triBoxes[ki];
-            bool thin = false;
-            if (useAxes) {
-                Triangle3d T = triangle(Mesh.GetTriangle(tris[ki]));
-                thin = ExactMeshAlignedBoxes.ThinAxes(ref frame, ref box, T.V0, T.V1, T.V2, sc.Axes);
-            }
-            if (thin && check == false) {
-                tree.QueryAgainstAxes(box, sc.Axes, 0, sc.NormHits);
+            if (useAxes == false) {
+                tree.Query(box, sc.NormHits);
                 return;
             }
+            Triangle3d T = triangle(Mesh.GetTriangle(tris[ki]));
+            if (ExactMeshAlignedBoxes.Query(tree, ref frame, box, T.V0, T.V1, T.V2, fan, done, ref found, sc.Axes, sc.NormHits) == false || check == false)
+                return;
+            sc.NormHits.Clear();
             tree.Query(box, sc.NormHits);
-            if (thin == false)
-                return;
             foreach (int hit in sc.NormHits) {
                 AxisAlignedBox3d bb = triBoxes[of[hit]];
                 if (TriangleSeparatingAxes.BoxApart(sc.Axes, 0, bb.Min.x, bb.Min.y, bb.Min.z, bb.Max.x, bb.Max.y, bb.Max.z) == false)
@@ -903,6 +900,7 @@ namespace g3
                 RoundingHubItem it = items[itemIdx];
                 List<Index2i> local = null;
                 int apartHere = 0;
+                long boxesFound = 0;
                 switch (it.Kind) {
                     case 0: {
                         if (partN == null) {
@@ -1088,7 +1086,7 @@ namespace g3
                         } else {
                             for (int pos = it.From; pos < it.To; ++pos) {
                                 int ki = mine[pos];
-                                query_group_triangle(treeN, withoutHub, tris, ki, triBoxes, ref frame, triAxes != null, sc);
+                                query_group_triangle(treeN, withoutHub, tris, ki, triBoxes, ref frame, triAxes != null, mine.Count, pos - it.From, ref boxesFound, sc);
                                 for (int h = 0; h < sc.NormHits.Count; ++h)
                                     test_hub_pair(tris, ki, withoutHub[sc.NormHits[h]], triAxes, ref local, ref apartHere);
                             }
@@ -1121,7 +1119,7 @@ namespace g3
                         for (int pos = it.From; pos < it.To; ++pos) {
                             int ki = mine[pos];
                             Index3i ia = Mesh.GetTriangle(tris[ki]);
-                            query_group_triangle(targetTree, targetMembers, tris, ki, triBoxes, ref frame, triAxes != null, sc);
+                            query_group_triangle(targetTree, targetMembers, tris, ki, triBoxes, ref frame, triAxes != null, mine.Count, pos - it.From, ref boxesFound, sc);
                             for (int h = 0; h < sc.NormHits.Count; ++h) {
                                 int kj = targetMembers[sc.NormHits[h]];
                                 if (exactTargetOnly && isExact[kj] == false) continue;

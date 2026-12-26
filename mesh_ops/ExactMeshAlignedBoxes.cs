@@ -148,6 +148,30 @@ namespace g3
             return true;
         }
 
+        // the boxes per triangle that a run of queries may find before its thin triangles ask with their axes: a fan with a round rim finds fewer,
+        // and the axes would only cost time there (#4050)
+        internal const int BoxesPerTriangle = 8;
+        // and the least number of triangles of the run's group: in a smaller one the boxes find few pairs in all
+        internal const int LeastFan = 128;
+
+        /// <summary>
+        /// Query for one of a run of triangles, with ThinAxes where the run has found many boxes: found is their number so far (0 at first; the
+        /// new ones are added), done the number of triangles before this one, fan that of the whole group. True: the hits are those by the axes. Speed only, as ThinAxes
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal static bool Query(TriangleBoxTree tree, ref Matrix3d frame, AxisAlignedBox3d box, Vector3d v0, Vector3d v1, Vector3d v2, int fan, int done, ref long found,
+            double[] axes, List<int> hits)
+        {
+            int before = hits.Count;
+            bool thin = fan >= LeastFan && found > BoxesPerTriangle * (done + 8L) && ThinAxes(ref frame, ref box, v0, v1, v2, axes);
+            if (thin)
+                tree.QueryAgainstAxes(box, axes, 0, hits);
+            else
+                tree.Query(box, hits);
+            found += hits.Count - before;
+            return thin;
+        }
+
         // Only speed depends on the choice. It is made on samples, serial: the same on every run and thread count. The world boxes stay
         // where few of the sampled ones overlap. The third axis is the direction with the most triangle area (the caps of a cylinder,
         // the largest faces of a machined part). The first is that of the long edges of the triangles that face the third axis (strips);

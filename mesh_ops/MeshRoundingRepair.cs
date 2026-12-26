@@ -950,7 +950,8 @@ namespace g3
         bool pendingFromMesh;
         // the box tree's hits of a query in near (reused)
         readonly List<int> hits = new List<int>();
-        // for tests: the pairs of the full pair searches of the last Apply that the separating axes took from the pair test
+        // for tests: the pairs of the full pair searches of the last Apply that the separating axes took from the pair test (outside check mode
+        // without those that query_group_triangle never found)
         internal long AxisApartPairs;
         // for tests: Apply on this thread tests every box pair of a full pair search (no separating axes: the reference,
         // the results must be the same)

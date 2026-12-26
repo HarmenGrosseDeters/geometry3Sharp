@@ -298,7 +298,7 @@ namespace g3
         }
 
         // (#4050) after this many boxes found per triangle of the proxy, the queries for its other leaves are put off
-        internal const int PutOffFrom = 8;
+        internal const int PutOffFrom = 32;
         // tests: another number for this thread (0: PutOffFrom; -1: every query is put off; int.MaxValue: practically none)
         [ThreadStatic] internal static int PutOffFromOnThisThread;
         // diagnostic for tests: the leaves put off in the last Compute()
@@ -337,6 +337,8 @@ namespace g3
             var axes = new double[TriangleSeparatingAxes.Stride];
             var hits = new List<int>();
             for (int i = 0; i < nt; ++i) {
+                if (Cancellation.IsCancellationRequested)
+                    return;
                 AxisAlignedBox3d box = boxes[i];
                 hits.Clear();
                 if (ExactMeshAlignedBoxes.ThinAxes(ref frame, ref box, parts[i].V0, parts[i].V1, parts[i].V2, axes))

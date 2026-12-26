@@ -83,15 +83,15 @@ Limits: one frame fits one direction. The union of two cylinders with different 
 
 A cut face with many corners on straight sides is filled with one fan. A triangle of it runs diagonally across the face, so no frame makes its box flat: the box meets all walls up to the triangle's far end, and the queries of the fan's group were quadratic (32 k triangles, cut across: 48 M box pairs per check).
 
-- **Queries of a group.** A triangle that is thin and slanted in the frame of the boxes (`OutlierBoxPartition.IsSlantedThin`) asks with its own four axes (`TriangleBoxTree.QueryAgainstAxes`), built in that frame (`ExactMeshAlignedBoxes.ThinAxes`): each corner is a box that holds its exact image, and each interval is that of the three boxes with the margin of `TriangleSeparatingAxes`. A node or box is left out only if an axis separates it from the triangle, so the candidates stay a superset of the meeting pairs. Used in `MeshRepairMetrics.hub_join`, `ExactMeshArrangement.self_pairs_hubs` and `MeshRoundingRepair.intersecting_pairs_all_hubs`.
-- **A face taken as a whole** (`find_intersections_linear`). There the walls ask which triangles of the face they meet, and a small wall box lies in the boxes of all fan triangles that run past it. Once these queries have found 8 boxes per triangle of the face, the other walls are put off, and the face's triangles ask a tree of them (`needed_leaves_put_off`). Only for walls of the same mesh: there the test is exact (`touch_only`), so the answer does not depend on the candidates. Between two meshes the test is `separated`, which may be false for two triangles that do not meet.
+- **Queries of a group.** A triangle that is thin and slanted in the frame of the boxes (`OutlierBoxPartition.IsSlantedThin`) asks with its own four axes (`TriangleBoxTree.QueryAgainstAxes`), built in that frame (`ExactMeshAlignedBoxes.ThinAxes`): each corner is a box that holds its exact image, and each interval is that of the three boxes with the margin of `TriangleSeparatingAxes`. A node or box is left out only if an axis separates it from the triangle, so the candidates stay a superset of the meeting pairs. A run of queries starts with the boxes alone and takes the axes only once it has found more than 8 boxes per triangle done and the fan has at least 128 triangles (`ExactMeshAlignedBoxes.Query`): on the round caps of a cylinder with 16,000 slices, where the boxes find few, the axes made the check slower (25 ms to 38 ms). Used in `MeshRepairMetrics.hub_join`, `ExactMeshArrangement.self_pairs_hubs` and `MeshRoundingRepair.intersecting_pairs_all_hubs`.
+- **A face taken as a whole** (`find_intersections_linear`). There the walls ask which triangles of the face they meet, and a small wall box lies in the boxes of all fan triangles that run past it. Once these queries have found 32 boxes per triangle of the face, the other walls are put off, and the face's triangles ask a tree of them (`needed_leaves_put_off`). Only for walls of the same mesh: there the test is exact (`touch_only`), so the answer does not depend on the candidates. Between two meshes the test is `separated`, which may be false for two triangles that do not meet.
 
 Measured (a bar with k corners per long side, turned by 30 degrees, 4 cores; results bit-identical):
 
 | k | `SolidPlaneCut` across the bar | `ExactMeshBoolean`, the cut bar minus a box | `MeshRoundingRepair` of the cut bar |
 |---|---|---|---|
-| 1,000 | 1.7 s to 0.6 s | 1.7 s to 0.5 s | |
-| 2,000 | 3.7 s to 0.75 s | 5.6 s to 0.76 s | |
-| 4,000 | 12.7 s to 1.3 s | 21 s to 1.3 s | 1.4 s to 0.2 s |
+| 1,000 | 1.5 s to 0.6 s | 1.7 s to 0.5 s | |
+| 2,000 | 3.6 s to 0.7 s | 5.4 s to 0.8 s | |
+| 4,000 | 12.7 s to 1.3 s | 21 s to 1.3 s | 1.2 s to 0.2 s |
 
 Limits: thin fins in two directions (250 fins, 98,500 triangles) still take 1.1 s per check instead of 1.8 s, as one frame fits one direction. Tests: `StraightRimFanTests`, `StraightRimFanSamePairsTests`.

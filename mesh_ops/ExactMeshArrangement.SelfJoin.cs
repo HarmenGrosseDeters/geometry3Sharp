@@ -693,13 +693,8 @@ namespace g3
                             hits.Clear();
                             // (#4050) a thin triangle of a fan runs across the face, so no frame makes its box flat, and the box alone
                             // meets all walls up to its far end: its own axes leave out those it does not come near
-                            AxisAlignedBox3d box = joinBoxes[li0];
                             InputTriangle T0 = Triangles[ti0];
-                            if (ExactMeshAlignedBoxes.ThinAxes(ref f, ref box, T0.V0, T0.V1, T0.V2, axes))
-                                targetTree.QueryAgainstAxes(box, axes, 0, hits);
-                            else
-                                targetTree.Query(box, hits);
-                            boxPairCount[k] += hits.Count;
+                            ExactMeshAlignedBoxes.Query(targetTree, ref f, joinBoxes[li0], T0.V0, T0.V1, T0.V2, mine.Count, pos - it.From, ref boxPairCount[k], axes, hits);
                             for (int h = 0; h < hits.Count; ++h) {
                                 int lj0 = it.Kind == 1 ? withoutHub[hits[h]] : members[it.B][hits[h]];
                                 int ui0 = tris[map == null ? lj0 : map[lj0]];

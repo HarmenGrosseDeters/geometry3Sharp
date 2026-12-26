@@ -47,6 +47,12 @@ namespace geometry3Sharp.Tests
                 Vector3d a = q * new Vector3d(-0.01, 2 * i + 1.3, 0), b = q * new Vector3d(0.06, 2 * i + 1.31, 0);
                 m.AppendTriangle(m.AppendVertex(new Vector3d(a.x, a.y, 1)), m.AppendVertex(new Vector3d(b.x, b.y, 1)), m.AppendVertex(new Vector3d(b.x, a.y, 1.1)));
             }
+            // (small triangles through the middle of the first and the last triangle of the fan only)
+            foreach (int t in new[] { 2, 6 * k + 5 }) {
+                Vector3d a = m.GetTriCentroid(t);
+                double size = 0.001;
+                m.AppendTriangle(m.AppendVertex(a + size * Vector3d.AxisZ), m.AppendVertex(a - size * Vector3d.AxisZ), m.AppendVertex(a + size * new Vector3d(0.3, 0.2, 1)));
+            }
             int hub = m.AppendVertex(at(1.01));
             var rim = Enumerable.Range(0, 80).Select(i => {
                 Vector3d p = q * new Vector3d(0.3, 0.1 * i, 0);
@@ -80,7 +86,7 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(frame);
             foreach (double degrees in new[] { 0.0, 30 }) {
-                DMesh3 m = Invariance.Transformed(Cut(60, degrees, 7), s);
+                DMesh3 m = Invariance.Transformed(Cut(70, degrees, 7), s);
                 List<Index2i> all = AllPairs(m);
                 Assert.True(all.Count > 200, $"{all.Count} pairs");
                 foreach (bool aligned in new[] { false, true }) {
@@ -222,6 +228,63 @@ namespace geometry3Sharp.Tests
                     }
                     MeshRoundingRepair.CheckOnThisThread = ExactMeshAlignedBoxes.ForceOnThisThread = false;
                 }
+        }
+
+        // the same with a common point in the middle of the long edge, where the margins are all that keeps it: the triangle lies on one side
+        // of the point, which has no rounding in any frame
+        [Fact]
+        public void TheAxesOfAThinTriangle_KeepAPointOnItsLongEdge()
+        {
+            var random = new Random(4);
+            Func<Vector3d> point = () => new Vector3d(random.Next(-1000, 1001), random.Next(-1000, 1001), random.Next(-1000, 1001));
+            var axes = new double[TriangleSeparatingAxes.Stride];
+            int thin = 0;
+            for (int i = 0; i < 100000; ++i) {
+                double size = Math.Pow(2, random.Next(-20, 20));
+                Vector3d v = size * point(), a = -(1 + i % 7) * v, b = v, c = b + 0.02 * size * point();
+                Matrix3d frame = Matrix3d.AxisAngleD((point() + 0.5 * Vector3d.One).Normalized, 360 * random.NextDouble());
+                AxisAlignedBox3d box, zero;
+                Assert.True(ExactMeshAlignedBoxes.Box(ref frame, a, b, c, out box) && ExactMeshAlignedBoxes.Box(ref frame, Vector3d.Zero, Vector3d.Zero, Vector3d.Zero, out zero));
+                if (ExactMeshAlignedBoxes.ThinAxes(ref frame, ref box, a, b, c, axes) == false)
+                    continue;
+                thin++;
+                Assert.False(TriangleSeparatingAxes.BoxApart(axes, 0, 0, 0, 0, 0, 0, 0), $"{a} {b} {c}");
+            }
+            Assert.True(thin > 20000, $"{thin} thin");
+        }
+
+        // a fan with a round rim finds few boxes per triangle: it never asks with the axes, and one with straight sides soon does
+        [Theory]
+        [InlineData(127, 100000, false)]
+        [InlineData(128, 64 + 8 * 1000, false)]
+        [InlineData(128, 65 + 8 * 1000, true)]
+        public void TheAxes_AreAskedOnlyWhereTheRunFoundManyBoxes(int fan, long before, bool axes)
+        {
+            Matrix3d frame = Matrix3d.Identity;
+            var a = new Vector3d(0, 0, 0); var b = new Vector3d(10, 10, 0); var c = new Vector3d(10, 10.01, 0);
+            Func<double, double, AxisAlignedBox3d> at = (x, y) => new AxisAlignedBox3d(new Vector3d(x, y, 0), 0.1);
+            var tree = new TriangleBoxTree(new List<AxisAlignedBox3d> { at(5, 5), at(9, 1), at(20, 20) });
+            var hits = new List<int> { 7 };
+            long found = before;
+            bool asked = ExactMeshAlignedBoxes.Query(tree, ref frame, new AxisAlignedBox3d(a, c), a, b, c, fan, 1000, ref found, new double[TriangleSeparatingAxes.Stride], hits);
+            Assert.Equal(axes, asked);
+            Assert.Equal(axes ? new[] { 0, 7 } : new[] { 0, 1, 7 }, hits.OrderBy(x => x));
+            Assert.Equal(before + (axes ? 1 : 2), found);
+        }
+
+        // the check mode of the rounding repair tests also the pairs that the search left out
+        [Fact]
+        public void TheCheckOfTheRoundingRepair_CountsThePairsLeftOut()
+        {
+            MeshRoundingRepair.NoLocalFirstSearchOnThisThread = true;
+            Func<bool, long> apart = check => {
+                MeshRoundingRepair.CheckOnThisThread = check;
+                var r = new MeshRoundingRepair(StraightRimFanTests.Bar(300, 30)) { MaxPasses = 0, RemoveTinyComponents = false };
+                r.Apply();
+                return r.AxisApartPairs;
+            };
+            long plain = apart(false), all = apart(true);
+            Assert.True(plain > 0 && all > 2 * plain, $"{plain} pairs apart in the search, {all} with those left out");
         }
 
         // two triangles with a common point are never left out, whatever the frame and however wide the coordinates
