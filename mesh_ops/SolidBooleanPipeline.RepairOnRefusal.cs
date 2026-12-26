@@ -144,6 +144,8 @@ namespace gs
                     why.Add("the copy of input " + r.Index + " lacks loose sheets");
             if (readingNotConfirmed(repairs))
                 why.Add("a part of an input can be read in two ways");
+            if (Report.InputsWithFilledHollows.Count > 0)
+                why.Add("copies of the solid fill a hollow space of input " + string.Join(", ", Report.InputsWithFilledHollows));
             if (Report.LeftOutVolumeShare > RepairOnRefusalMaxResultError)
                 why.Add(Report.LeftOutParts.Count + " part(s) of the inputs are left out that could enclose up to " + (100 * Report.LeftOutVolumeShare).ToString("G2", CultureInfo.InvariantCulture) + " % of the solid");
             return why.Count > 0 ? string.Join(", ", why) : "it cannot be compared with them well enough";
@@ -437,7 +439,11 @@ namespace gs
                 else if (marked)
                     rejected = "its result may differ from the operation on the inputs as given";
             }
-            bool notConfirmed = RepairOnRefusalRefuseNotConfirmed && done && rejected == null && (marked || readingNotConfirmed(repairs));
+            if (done && rejected == null) {
+                findFilledHollows(given, true);
+                hollowsLooked = true;
+            }
+            bool notConfirmed = RepairOnRefusalRefuseNotConfirmed && done && rejected == null && (marked || readingNotConfirmed(repairs) || Report.InputsWithFilledHollows.Count > 0);
             if (notConfirmed) {
                 unconfirmed = Result;
                 rejected = "its result is not confirmed by the inputs as given (" + notConfirmedText(repairs) + "; RepairOnRefusalRefuseNotConfirmed)";
@@ -645,7 +651,8 @@ namespace gs
                 refused = "MeshRobustRepair refused input " + i + " (" + e.Refused + ")";
                 return false;
             }
-            if (e.Path == MeshRobustRepair.ResultPaths.PassThrough)
+            // (a solid with a repeated triangle is clean once that one is gone: the copy is another mesh then)
+            if (e.Path == MeshRobustRepair.ResultPaths.PassThrough && e.Repaired.TriangleCount == given[i].TriangleCount)
                 return true;
             var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, UnclearShellsFilled = e.UnclearShellsFilled, HollowSpacesPutBack = e.HollowSpacesPutBack, OpenPartsLost = e.OpenPartsLost, OpenPartsLostAreaShare = e.OpenPartsLostAreaShare, ClosedSurface = surface, OpenShare = OpenShare(given[i]), Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
             r.Difference = e.Difference;

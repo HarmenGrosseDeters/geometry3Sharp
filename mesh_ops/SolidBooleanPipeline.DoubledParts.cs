@@ -172,15 +172,18 @@ namespace gs
             List<DMesh3> given = Inputs, read = readParts(oneSide, turn, found, turned);
             readDoubled = found;
             readTurned = turned;
-            dustRefused = false;
+            dustRefused = hollowsLooked = false;
             bool refuse = found.Exists(d => d.Parts > 0) && DoubledPartsMode == DoubledPartsModes.Refuse;
             bool done;
             try {
                 if (read != null)
                     Inputs = read;
                 done = refuse ? refuseDoubled(found, total) : computeRouteAsRead(total);
-                if (done)
+                if (done) {
                     reportOtherDifferences(Inputs);
+                    if (!hollowsLooked)
+                        findFilledHollows(Inputs, Report.RepairedInputs.Count > 0);
+                }
             } finally {
                 Inputs = given;
             }

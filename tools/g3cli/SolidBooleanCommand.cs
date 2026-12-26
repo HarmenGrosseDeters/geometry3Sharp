@@ -1010,6 +1010,7 @@ namespace g3cli
             return new JsonObject() {
                 ["result_kind"] = ToSnake(rep.ResultKind.ToString()),
                 ["repair_volume_not_confirmed"] = rep.RepairVolumeNotConfirmed,
+                ["inputs_with_filled_hollows"] = new JsonArray((rep.InputsWithFilledHollows ?? new List<int>()).Select(i => (JsonNode)i).ToArray()),
                 ["doubled_inputs"] = doubled,
                 ["clean"] = rep.Clean,
                 ["not_clean_reason"] = rep.NotCleanReason,
