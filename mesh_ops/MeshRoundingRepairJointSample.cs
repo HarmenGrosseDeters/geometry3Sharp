@@ -361,7 +361,7 @@ namespace g3
                 // (first a few proposals at every defect: two defects at one place often go with a repair at one of them)
                 // (whole points: the search of the joint sample gets a share of what is left in each round, the walk the rest)
                 long end = samplePairTestsEnd;
-                if (samplePoints && OpenEdgeSampleShare > 0)
+                if (samplePoints && OpenEdgeSampleShare > 0 && (pairs.Count > 0 || bad.Exists(t => pointTriangles.Contains(t) == false) || (sampleCrossedContacts && crossedEdges.Count > 0)))
                     samplePairTestsEnd = pairTests + (end - pairTests) / OpenEdgeSampleShare;
                 for (int pass = 0; pass < rounds.Length && any == false; ++pass) {
                     int from = pass == 0 ? 0 : samplePoints ? rounds[pass - 1] : JointSampleFirstTries, to = rounds[pass];
