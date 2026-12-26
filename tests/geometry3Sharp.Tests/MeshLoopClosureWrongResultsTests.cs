@@ -37,9 +37,11 @@ namespace geometry3Sharp.Tests
         }
 
         // the remesh moved another boundary and the straight closure is not possible (something lies beyond the plane):
-        // Close reported success
-        [Fact]
-        public void DamagedResult_CloseRefuses()
+        // Close reported success. Now the remesh leaves the mesh alone; it is refused where the triangle is in the way
+        [Theory]
+        [InlineData(10, -5, true)]
+        [InlineData(0.5, -0.5, false)]
+        public void PartBeyondThePlaneOrInTheWay_ClosesOrRefuses(double tx, double ty, bool closes)
         {
             const int around = 16, rows = 6;
             var m = new DMesh3();
@@ -57,11 +59,12 @@ namespace geometry3Sharp.Tests
             var loops = new MeshBoundaryLoops(m);
             EdgeLoop bottom = m.GetVertex(loops[0].Vertices[0]).y < 1.5 ? loops[0] : loops[1];
             var close = new MeshLoopClosure(m, bottom) { FlatClosePlane = new Frame3f(new Vector3f(0, -1, 0), Vector3f.AxisY, 1) };
-            m.AppendTriangle(m.AppendVertex(new Vector3d(10, -5, 0)), m.AppendVertex(new Vector3d(11, -5, 0)), m.AppendVertex(new Vector3d(10, -5, 1)));
+            m.AppendTriangle(m.AppendVertex(new Vector3d(tx, ty, 0)), m.AppendVertex(new Vector3d(tx + 1, ty, 0)), m.AppendVertex(new Vector3d(tx + 1, ty, 1)));
             var before = new DMesh3(m);
 
-            Assert.False(close.Close());
-            Assert.Equal(before.TriangleCount, m.TriangleCount);
+            Assert.Equal(closes, close.Close());
+            Assert.Equal(closes, before.TriangleCount != m.TriangleCount);
+            Assert.Equal(closes ? 2 : 3, new MeshBoundaryLoops(m).Count);
             foreach (int vid in before.VertexIndices())
                 Assert.Equal(before.GetVertex(vid), m.GetVertex(vid));
         }

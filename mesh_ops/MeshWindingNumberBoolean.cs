@@ -40,7 +40,7 @@ namespace gs
         /// <summary> the operation to compute </summary>
         public Operations Operation;
 
-        /// <summary> grid cell size, in the units of the inputs at every scale. If zero, uses bounding box diagonal of both inputs / GridResolution; NaN or infinite: Compute fails </summary>
+        /// <summary> grid cell size, in the units of the inputs at every scale. If zero or negative, uses bounding box diagonal of both inputs / GridResolution; NaN or infinite: Compute fails </summary>
         public double CellSize = 0;
         /// <summary> number of cells along the bounding box diagonal (of both inputs), used if CellSize is zero </summary>
         public int GridResolution = 128;

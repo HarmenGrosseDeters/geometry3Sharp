@@ -334,7 +334,7 @@ namespace g3
 
         // the candidate to name for a triangle: true with one that holds all three corners within bound, else the nearest. Among
         // equals, one that faces the same way, then the lowest input (the rule of coplanar overlaps), then the nearest to the centroid
-        static bool best_source(DMesh3[] sources, List<TriangleProvenance> cands, Vector3d[] corners, double bound, out TriangleProvenance best, out double distance)
+        internal static bool best_source(DMesh3[] sources, List<TriangleProvenance> cands, Vector3d[] corners, double bound, out TriangleProvenance best, out double distance)
         {
             best = TriangleProvenance.None;
             distance = double.PositiveInfinity;
@@ -351,6 +351,9 @@ namespace g3
                     double d = prov_dist(sources, c, corners[k], Vector3d.Zero);
                     if (!(d <= far))
                         far = d;
+                    // (it does not hold the triangle: the rest of far is used only of a candidate that does)
+                    if (!(far <= bound))
+                        break;
                 }
                 bool on = far <= bound;
                 Vector3d va = Vector3d.Zero, vb = Vector3d.Zero, vc = Vector3d.Zero;
