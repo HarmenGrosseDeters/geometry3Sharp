@@ -46,7 +46,8 @@ namespace g3
         /// <summary>
         /// The largest factor by which a ring is widened at a corner, at least 1. At a sharp corner the tube reaches
         /// up to this many profile radii from the path. 1 does not widen: the tube stays within the profile radius of the
-        /// path, and its segments narrow towards sharp corners.
+        /// path, and its segments narrow towards sharp corners. It does not mean fewer self-crossings: with a flat
+        /// profile, for example, the tube crosses itself more often than with the default.
         /// </summary>
         public double MiterLimit = 2.0;
 

@@ -305,6 +305,16 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // sides of equal length: their midpoints decide which folded one is handled first
+        [Fact]
+        public void RingsOfALoopWithEqualSides_DoNotDependOnItsDirection()
+        {
+            var path = Path(2,2,0, 0,3,0, 0,2,1, 0,1,0);
+            TubeGenerator.Ring[] rings = Loop(path), reversed = Loop(Enumerable.Reverse(path).ToList());
+            for (int i = 0; i < 4; ++i)
+                AssertSameRing(rings[3 - i], reversed[i], -1);
+        }
+
         static TubeGenerator.Ring[] Loop(List<Vector3d> path)
         {
             return new TubeGenerator { Vertices = path, ClosedLoop = true }.make_rings(1.0);
