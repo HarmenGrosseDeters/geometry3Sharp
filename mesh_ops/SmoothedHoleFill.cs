@@ -277,6 +277,11 @@ namespace gs
             var order = new List<int>(attempts);
             for (int k = 0; k < attempts; ++k)
                 if (!(longLoop && startFromLiepa && k >= lengths.Count && k < bareAttempt)) order.Add(k);     // (a long loop has the bare one only)
+            // the bare triangulation first where a coarse fill shows that the smooth one will not be sound; the others follow only if it isn't either
+            if (guarded && startFromLiepa && coarse_fill_cuts(useLoop, lengths[0])) {
+                order.Remove(bareAttempt);
+                order.Insert(0, bareAttempt);
+            }
             for (int next = 0; next < order.Count; ++next) {
                 int attempt = order[next];
                 ++AttemptCount;
@@ -505,6 +510,26 @@ namespace gs
                 FillTriangles = coarse; FillVertices = coarseVertices;
             }
         }
+
+        // A large smooth fill that will be declined shows that early: made with edges TrialEdges times as long, on a copy of the mesh, it swells and cuts the mesh
+        // too. That takes a small part of the time: one triangle for 16, and only up to the smoothing. True if such a fill has
+        // the triangles of a large one, has grown by a twentieth and cuts the mesh (#4081)
+        bool coarse_fill_cuts(EdgeLoop useLoop, double length)
+        {
+            if (!(RemeshBeforeSmooth && RemeshAfterSmooth && EnableLaplacianSmooth && ends_early && SmoothSolveIterations > 0 && length > 0)) return false;
+            double around = mean_boundary_edge(useLoop) * useLoop.Edges.Length;
+            if (!(around * around / (4 * Math.PI) >= TrialTriangles * triangle_area(length))) return false;
+            var copy = new DMesh3(Mesh, false, MeshComponents.None);
+            EdgeLoop loop = EdgeLoop.FromVertices(copy, useLoop.Vertices);
+            var trial = new SmoothedHoleFill(copy, loop) {
+                TargetEdgeLength = TrialEdges * length, SmoothAlpha = SmoothAlpha, InitialRemeshPasses = InitialRemeshPasses,
+                ConstrainToHoleInterior = true, isTrial = true
+            };
+            return trial.fill_once(loop, TrialEdges * length) == 1 && trial.trialCuts;
+        }
+        const double TrialEdges = 4, TrialGrowth = 1.05;
+        internal double TrialTriangles = 2000;      // (a field for the tests)
+        bool isTrial, trialCuts;
 
         // a coarse fill is made and refined to TargetEdgeLength
         bool refine;
@@ -1244,7 +1269,7 @@ namespace gs
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
                 ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true, mendSlivers = mendSlivers, AllowDegenerate = AllowDegenerate,
-                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, SmallFill = SmallFill
+                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, SmallFill = SmallFill, TrialTriangles = TrialTriangles
             };
         }
 
@@ -1433,6 +1458,10 @@ namespace gs
         bool blows_up(MeshFaceSelection tris, double areaBefore, double targetEdgeLength)
         {
             double area = area_of(tris);
+            if (isTrial) {
+                trialCuts = TrialEdges * TrialEdges * tris.Count >= TrialTriangles && area >= TrialGrowth * areaBefore && fill_cuts_mesh(tris.ToArray());
+                return true;
+            }
             // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 334 on real models), which can make five times the triangles
             // (a coarse fill that is refined afterwards gets the triangles of the asked length)
             if (!(area > BlownUpArea * areaBefore && area > BlownUpTriangles * triangle_area(refine ? Math.Min(targetEdgeLength, TargetEdgeLength) : targetEdgeLength)))
