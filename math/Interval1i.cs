@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace g3
 {
@@ -148,7 +149,7 @@ namespace g3
         }
 
         public override string ToString() {
-            return string.Format("[{0},{1}]", a, b);
+            return string.Format(CultureInfo.InvariantCulture, "[{0},{1}]", a, b);
         }
 
 
