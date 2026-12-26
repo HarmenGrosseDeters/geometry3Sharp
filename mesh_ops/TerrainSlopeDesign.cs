@@ -832,7 +832,7 @@ namespace gs
         TerrainSlopeDesign run_of(Directions dir)
         {
             return new TerrainSlopeDesign() {
-                runOfAuto = true,
+                runOfAuto = true, wideToeBand = wideToeBand,
                 Toes = Toes, Terrain = Terrain, Direction = dir, HeightLimit = HeightLimit, Tolerance = Tolerance,
                 SlopeMargin = SlopeMargin, MaxFanDirections = MaxFanDirections, TerrainVerticalUncertainty = TerrainVerticalUncertainty,
                 CatchLineWarningThreshold = CatchLineWarningThreshold, CancelF = CancelF,
@@ -842,7 +842,7 @@ namespace gs
                 CompactDuringInsert = CompactDuringInsert, PartSectors = PartSectors, NoPrefilters = NoPrefilters, AfterSimplify = AfterSimplify,
                 CapEstimateRounds = CapEstimateRounds, RebuildForEachLowering = RebuildForEachLowering, EnableModeMapCache = EnableModeMapCache,
                 EnableKernelOriginShift = EnableKernelOriginShift && LocalFrame == false && UsedOrigin == Vector2d.Zero,
-                ForceToeBand = ForceToeBand, wideToeBand = wideToeBand, DisableToeBand = DisableToeBand
+                ForceToeBand = ForceToeBand, DisableToeBand = DisableToeBand
             };
         }
 
