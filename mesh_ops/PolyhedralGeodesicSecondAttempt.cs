@@ -72,7 +72,7 @@ namespace g3
             var turns = new bool[n];
             // (a turn at a convex vertex only adds paths: where the double angle sum did not decide, one is allowed)
             foreach (int v in Mesh.VertexIndices()) turns[v] = kind[v] == 1 || flat[v] || !TryFastAngleSumKind(v, Mesh.GetVtxTriangleCount(v), out _);
-            var frame = new PolyhedralGeodesicFrame(Mesh, vx, vy, vz, turns, sources);
+            var frame = new PolyhedralGeodesicFrame(Mesh, vx, vy, vz, turns, sources, touching);
             long limit = Math.Min(SecondWorkMost, Math.Max(SecondWorkLeast, SecondWorkPerVertex * Mesh.VertexCount));
             if (MaxWindows > 0 && WorkFollowsMaxWindows) limit = Math.Min(limit, MaxWindows > limit / 32 ? limit : 32 * MaxWindows);
             var mmp = new PolyhedralGeodesicMmp(frame);
