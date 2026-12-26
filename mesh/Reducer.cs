@@ -155,8 +155,7 @@ namespace g3
         /// A collapse is also refused if a separate part of the mesh (a small hollow space, a loose shell) would lie on the other side of
         /// the surface after it, which leaves no intersection (parts that already cross the surface are not judged). Costs about 2-3x the reduction time.
         /// The projection after the reduction (ProjectionMode AfterRefinement) leaves a vertex where it was if moving it would make triangles
-        /// intersect; the vertex is then off the projection target. The projection does not check separate parts: a
-        /// small part can end up on the other side of the surface.
+        /// intersect; the vertex is then off the projection target. A vertex also stays where it is if moving it would carry the surface past a separate part.
         /// </summary>
         public bool PreventSelfIntersections = false;
 

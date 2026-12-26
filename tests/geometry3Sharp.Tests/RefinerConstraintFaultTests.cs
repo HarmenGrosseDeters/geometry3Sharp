@@ -176,6 +176,41 @@ namespace geometry3Sharp.Tests
             Assert.All(result.TriangleIndices(), t => Assert.True(result.GetTriArea(t) > 1e-3));
         }
 
+        // a small box just inside a sphere, projected onto a sphere without it: the box or the faces over it moved to the other side,
+        // with no crossing (#4200)
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ReducerProjectionKeepsASmallPartOnItsSide(string name)
+        {
+            Similarity sim = Similarity.ByName(name);
+            var sphere = new Sphere3Generator_NormalizedCube { EdgeVertices = 4, Radius = 1 };
+            sphere.Generate();
+            DMesh3 m = sphere.MakeDMesh();
+            var box = new TrivialBox3Generator { Box = new Box3d(0.9 * new Vector3d(1, 0.3, 0.2).Normalized, new Vector3d(0.01, 0.01, 0.01)) };
+            box.Generate();
+            new MeshEditor(m).AppendMesh(box.MakeDMesh());
+            var fine = new Sphere3Generator_NormalizedCube { EdgeVertices = 20, Radius = 1 };
+            fine.Generate();
+            DMesh3 Run(Similarity s)
+            {
+                DMesh3 result = Invariance.Transformed(m, s);
+                var reducer = new Reducer(result) { PreventSelfIntersections = true };
+                reducer.SetProjectionTarget(MeshProjectionTarget.Auto(Invariance.Transformed(fine.MakeDMesh(), s)));
+                reducer.ReduceToTriangleCount(m.TriangleCount / 3);
+                return result;
+            }
+            DMesh3 r = Run(sim);
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(r));
+            var parts = new MeshConnectedComponents(r);
+            parts.FindConnectedT();
+            Assert.Equal(2, parts.Count);
+            var meshes = parts.Components.Select(c => new DSubmesh3(r, c.Indices).SubMesh).OrderByDescending(x => x.TriangleCount).ToArray();
+            var tree = new DMeshAABBTree3(meshes[0], true);
+            Assert.All(meshes[1].Vertices(), v => Assert.True(Math.Abs(tree.WindingNumber(v)) > 0.5));
+            if (sim.IsExact)
+                Assert.Equal("", Invariance.Difference(Run(Similarity.Identity), Invariance.MappedBack(r, sim)));
+        }
+
         // the projection onto the plane z = 0, without a collapse
         static DMesh3 Project(DMesh3 mesh, Similarity sim)
         {

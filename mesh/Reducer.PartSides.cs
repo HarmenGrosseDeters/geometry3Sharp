@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace g3
 {
@@ -28,6 +29,30 @@ namespace g3
         internal string PartProbeDifference()
         {
             return parts == null ? "no parts" : parts.Difference();
+        }
+
+        // the moved vertices whose moves (from their positions in before) carried the surface past another part, into back
+        void find_parts_passed(PartSides sides, DMesh3 before, Func<int, bool> moved, List<int> back)
+        {
+            var oldPos = new Vector3d[mesh.MaxVertexID];
+            Vector3d longest = Vector3d.Zero;
+            foreach (int v in mesh.VertexIndices()) {
+                oldPos[v] = before.GetVertex(v);
+                Vector3d now = mesh.GetVertex(v);
+                for (int k = 0; k < 3; ++k)
+                    longest[k] = Math.Max(longest[k], Math.Abs(now[k] - oldPos[v][k]));
+            }
+            if (longest.x == 0 && longest.y == 0 && longest.z == 0)
+                return;
+            double sum = 0;
+            foreach (int eid in mesh.EdgeIndices()) {
+                Index2i ev = mesh.GetEdgeV(eid);
+                sum += mesh.GetVertex(ev.a).Distance(mesh.GetVertex(ev.b));
+            }
+            var grid = new TriangleHashGrid(mesh.CachedBounds.Min, Math.Max(GridCellEdgeLengths * sum / Math.Max(1, mesh.EdgeCount), MathUtil.ZeroTolerance));
+            foreach (int tid in mesh.TriangleIndices())
+                grid.Insert(tid, tri_box(tid));
+            sides.FindPassed(oldPos, moved, longest, grid, back.Add);
         }
 
         // would collapsing (a, b) to newPos jump over another part of the mesh (or turn its own inside out)?
