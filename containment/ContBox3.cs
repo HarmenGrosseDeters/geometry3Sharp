@@ -22,7 +22,7 @@ namespace g3
             if (fitter.ResultValid == false)
                 return;
             this.Box = fitter.Box;
-            this.Box.Contain(points);
+            this.Box.FitExtents(points);
             ResultValid = true;
         }
 
@@ -33,7 +33,7 @@ namespace g3
             if (fitter.ResultValid == false)
                 return;
             this.Box = fitter.Box;
-            this.Box.Contain(points);
+            this.Box.FitExtents(points);
             ResultValid = true;
         }
     }

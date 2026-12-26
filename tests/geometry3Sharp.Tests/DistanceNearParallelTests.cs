@@ -451,6 +451,7 @@ namespace geometry3Sharp.Tests
 
         // Results of well-conditioned crossings, skew pairs, clamped pairs, exactly parallel pairs and
         // parallel to within rounding (the old branches, kept), as 64-bit patterns (generated on master; env G3_DUMP=<file>)
+        // (the ray and segment of the parallel pairs: generated again when they changed to the first point along the ray, #3898)
         static IEnumerable<double> OrdinaryResults()
         {
             var rng = new Random(2026);
