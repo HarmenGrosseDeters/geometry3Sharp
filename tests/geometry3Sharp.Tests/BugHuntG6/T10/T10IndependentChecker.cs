@@ -526,27 +526,27 @@ namespace geometry3Sharp.Tests.BugHuntG6.T10
                 }
             }
 
-            // 4. Exact-fraction SRR hot-pixel separation: NO output edge crosses the open interior of ANY non-incident hot pixel!
-            // Collect unique active hot pixels (used by at least one vertex)
+            // 4. Exact-fraction SRR hot-pixel separation in exact pixel coordinates:
+            //    NO output edge (pixX[a],pixY[a])->(pixX[b],pixY[b]) crosses the open pixel (kx-1/2, kx+1/2) x (ky-1/2, ky+1/2) of ANY non-incident hot pixel!
             var activeVerts = new HashSet<int>();
             for (int i = 0; i < input.Points.Count; ++i) activeVerts.Add(i);
             foreach (var e in outEdges) { activeVerts.Add(e.a); activeVerts.Add(e.b); }
-            var uniquePix = new Dictionary<(BigInteger, BigInteger), Vector2d>();
+            var uniquePix = new HashSet<(BigInteger kx, BigInteger ky)>();
             foreach (int v in activeVerts)
-                uniquePix[(pixX[v], pixY[v])] = res.Points[v];
+                uniquePix.Add((pixX[v], pixY[v]));
 
-            foreach (var kv in uniquePix) {
-                var (kx, ky) = kv.Key;
-                Vector2d vPos = kv.Value;
-                IndRat xmin = new IndRat(kx, BigInteger.One) * wRat - halfW;
-                IndRat xmax = new IndRat(kx, BigInteger.One) * wRat + halfW;
-                IndRat ymin = new IndRat(ky, BigInteger.One) * wRat - halfW;
-                IndRat ymax = new IndRat(ky, BigInteger.One) * wRat + halfW;
+            foreach (var (kx, ky) in uniquePix) {
+                IndRat xmin = new IndRat(kx, BigInteger.One) - IndRat.Half;
+                IndRat xmax = new IndRat(kx, BigInteger.One) + IndRat.Half;
+                IndRat ymin = new IndRat(ky, BigInteger.One) - IndRat.Half;
+                IndRat ymax = new IndRat(ky, BigInteger.One) + IndRat.Half;
                 foreach (var e in outEdges) {
-                    Vector2d a = res.Points[e.a], b = res.Points[e.b];
-                    if (a == vPos || b == vPos) continue;
-                    if (ExactSegIntersectsOpenBox(a, b, xmin, xmax, ymin, ymax))
-                        return $"SRR violation: edge {e.src} ({a}->{b}) crosses open hot-pixel interior of ({kx},{ky})";
+                    if ((pixX[e.a] == kx && pixY[e.a] == ky) || (pixX[e.b] == kx && pixY[e.b] == ky)) continue;
+                    // Exact integer pixel endpoints (exact as double when |k| < 2^40 < 2^53!)
+                    var pa = new Vector2d((double)pixX[e.a], (double)pixY[e.a]);
+                    var pb = new Vector2d((double)pixX[e.b], (double)pixY[e.b]);
+                    if (ExactSegIntersectsOpenBox(pa, pb, xmin, xmax, ymin, ymax))
+                        return $"SRR violation: edge {e.src} (({pixX[e.a]},{pixY[e.a]})->({pixX[e.b]},{pixY[e.b]})) crosses open hot-pixel interior of ({kx},{ky})";
                 }
             }
 

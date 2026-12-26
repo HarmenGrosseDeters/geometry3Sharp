@@ -134,11 +134,13 @@ namespace geometry3Sharp.Tests.BugHuntG6.T10
                     double oy = Rand(rng, -50, 50);
                     int n = rng.Next(4, 12);
                     var outer = MakeStarPolygon(rng, ox, oy, 4.0, 10.0, n);
-                    if (i % 4 == 0) outer.Reverse(); // test CW outer input normalization
+                    bool outerCW = (i % 4 == 0);
+                    if (outerCW) outer.Reverse(); // test CW outer input normalization
                     var gp = new GeneralPolygon2d(outer);
                     if (i % 3 == 0) {
                         var hole = MakeStarPolygon(rng, ox, oy, 0.8, 2.0, rng.Next(3, 7));
-                        if (i % 6 == 0) hole.Reverse(); // test CCW hole input normalization
+                        // GeneralPolygon2d.AddHole requires hole to have opposite orientation to outer
+                        if (!outerCW) hole.Reverse();
                         gp.AddHole(hole, bCheckContainment: false);
                     }
                     var opts = new StraightSkeleton2dOptions();
@@ -173,7 +175,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.T10
             // Targeted probe: tilted outer polygon + diamond hole at MaxTime just below collision t*
             ExecWithTimeout(stats, "StraightSkeleton_NearHoleCollisionTruncation", () => {
                 var outer = MakePoly((0, 0), (10, 2), (8, 12), (-2, 10));
-                var hole = MakePoly((4, 5), (5, 6), (4, 7), (3, 6));
+                var hole = MakePoly((4, 7), (5, 6), (4, 5), (3, 6)); // CW hole opposite CCW outer
                 var gp = new GeneralPolygon2d(outer);
                 gp.AddHole(hole, bCheckContainment: false);
                 var full = StraightSkeleton2d.Compute(gp);
