@@ -155,22 +155,27 @@ namespace gs
             // (not where the caller wants inside-out parts as they are, or oriented by nesting)
             bool turn = RepairOnRefusal && !AllowInsideOutInputs && Orientation != ExactMeshBoolean.OrientationModes.ByNesting;
             List<DMesh3> given = Inputs, read = readParts(oneSide, turn, found, turned);
+            readDoubled = found;
+            readTurned = turned;
+            dustRefused = false;
             bool refuse = found.Exists(d => d.Parts > 0) && DoubledPartsMode == DoubledPartsModes.Refuse;
             bool done;
             try {
                 if (read != null)
                     Inputs = read;
                 done = refuse ? refuseDoubled(found, total) : computeRouteAsRead(total);
-                if (done && lookForFilledHollows)
-                    findFilledHollows();
+                if (done) {
+                    reportOtherDifferences(Inputs);
+                    if (lookForFilledHollows)
+                        findFilledHollows();
+                }
             } finally {
                 Inputs = given;
             }
             Report.DoubledInputs = found;
             Report.TurnedInputs = turned;
-            Report.RepairVolumeNotConfirmed |= done && oneSide && found.Exists(d => d.UnclearSides);
-            // (where the input was repaired, the checks of the repaired copy have compared the result with the file, except for a part that may be either)
-            Report.RepairVolumeNotConfirmed |= done && turned.Exists(u => u.PartsBetween > 0 || (u.UnclearParts > 0 && !Report.RepairedInputs.Exists(r => r.Index == u.Index)));
+            Report.RepairResultRefused |= !done && dustRefused;
+            Report.RepairVolumeNotConfirmed |= done && readingNotConfirmed(Report.RepairedInputs);
             if (read != null) {
                 var steps = new List<SolidBooleanRouteStep>();
                 foreach (SolidBooleanDoubledInput d in found.FindAll(x => x.ReadOneSide))
@@ -194,6 +199,9 @@ namespace gs
             route = new List<SolidBooleanRouteStep>();
             Report = new SolidBooleanReport { Route = route };
             resetRemediationContext();
+            // (wrong options and coordinates that are not finite are refused first, as in every other run)
+            if (!validateOptions(total) || !allInputsFinite(total))
+                return false;
             return fail(PipelineStatus.DoubledInput, doubledError(found), total);
         }
 
@@ -202,8 +210,10 @@ namespace gs
             return new SolidBooleanDoubledInput { Index = i, Parts = parts.Parts, OpenParts = parts.Open, NestedParts = parts.Nested, UnclearSides = parts.Unclear, Triangles = parts.Drop.Count, Volume = parts.Volume, ReadOneSide = oneSide };
         }
 
+        // (an entry without such a part, Parts 0, only says that the sides of a part are unclear: it is not refused)
         static string doubledError(List<SolidBooleanDoubledInput> found)
         {
+            found = found.FindAll(d => d.Parts > 0);
             return "input " + found[0].Index + " has " + doubledText(found[0]) + (found.Count > 1 ? " (and " + (found.Count - 1) + " more input(s))" : "")
                 + ": the winding number of both sides is 0, so the boolean would take the part as empty (DoubledPartsMode)";
         }

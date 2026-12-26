@@ -36,9 +36,11 @@ namespace gs
         {
             repaired = null;
             robustRefusal = null;
+            hollowsMade = 0;
+            sheetsTwice = 0;
             var clock = Stopwatch.StartNew();
             if (InputRepair == InputRepairModes.ThickenOpenSheet) {
-                MeshMiteredOffset.SplitClosedAndOpenComponents(input, out DMesh3 closedPart, out DMesh3 openPart);
+                MeshMiteredOffset.SplitClosedAndOpenComponents(input, out DMesh3 closedPart, out DMesh3 openPart, out sheetsTwice);
                 DMesh3 sheetInput = openPart.TriangleCount > 0 ? openPart : input;
                 double halfThick = OpenSheetHalfThickness;
                 if (halfThick == 0) {
@@ -81,10 +83,17 @@ namespace gs
                     robustRefusal = "MeshMiteredOffset " + miter.Status + (string.IsNullOrEmpty(miter.Error) ? "" : ": " + miter.Error);
                     return null;
                 }
+                // (a surface that is open to the outside encloses nothing: a hollow space means that it was as good as closed)
+                hollowsMade = HollowSpacesOf(miter.Result);
+                // (both copies of a sheet that is stored twice are thickened together, wider at the rim than one)
+                Report.RepairVolumeNotConfirmed |= hollowsMade > 0 || sheetsTwice > 0;
+                // (the nesting of the bodies among themselves, before the thickened sheets that may cross them: a mesh that crosses itself has none)
+                if (Orientation == ExactMeshBoolean.OrientationModes.ByNesting && closedPart.TriangleCount > 0)
+                    closedPart = ExactMeshBoolean.OrientedByNesting(closedPart, Cancellation);
                 repaired = (openPart.TriangleCount > 0 && closedPart.TriangleCount > 0)
                     ? MeshMiteredOffset.CombinePreservingAll(closedPart, miter.Result)
                     : miter.Result;
-                return new SolidBooleanInputRepair { Index = i, Method = "MeshMiteredOffset", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
+                return new SolidBooleanInputRepair { Index = i, Copy = repaired, Method = "MeshMiteredOffset", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
             // (cracks wider than the weld distance are closed only in part, and the repair then throws away what it left loose (#3414): a wider weld is tried where the copy is open or lost the solid)
             DMesh3 passed = null;       // the first copy that passes; one of a wider weld that intersects itself (cracks welded in part) only if no later one is better
@@ -130,7 +139,7 @@ namespace gs
                 if (lossyCopy == null)
                     lastClosedInput = i;
                 repaired = passed;
-                return new SolidBooleanInputRepair { Index = i, Method = "MeshAutoRepair", UnclearHollowSpaces = unclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
+                return new SolidBooleanInputRepair { Index = i, Copy = repaired, Method = "MeshAutoRepair", UnclearHollowSpaces = unclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
             if (lossy != null && !Cancellation.IsCancellationRequested) {
                 // (what it lost may lie where the operation does not look: the result decides, see lossyCopyRefused)
@@ -138,7 +147,7 @@ namespace gs
                 lossyInputs.Add(i);
                 lossyCopy = "every closed copy of MeshAutoRepair is another solid than the input: " + (100 * lossyShare).ToString("G3", CultureInfo.InvariantCulture) + " % of it is missing or added";
                 repaired = lossy;
-                return new SolidBooleanInputRepair { Index = i, Method = "MeshAutoRepair", UnclearHollowSpaces = lossyUnclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
+                return new SolidBooleanInputRepair { Index = i, Copy = repaired, Method = "MeshAutoRepair", UnclearHollowSpaces = lossyUnclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
             if (Cancellation.IsCancellationRequested || InputRepair != InputRepairModes.AutoRepairThenRobust || !(robustCopy(i, input, clock, out repaired) is SolidBooleanInputRepair r))
                 return null;
@@ -146,6 +155,22 @@ namespace gs
                 lastClosedInput = i;
             newSurface = true;
             return r;
+        }
+
+        // of the last input that ThickenOpenSheet thickened: the hollow spaces in the thickened surface, and the parts with a sheet stored twice the same way round
+        int hollowsMade, sheetsTwice;
+
+        // the shells of a closed, consistently oriented mesh that enclose a negative volume (exact sign): the walls of its hollow spaces
+        internal static int HollowSpacesOf(DMesh3 mesh)
+        {
+            var parts = new MeshConnectedComponents(mesh);
+            parts.FindConnectedT();
+            int hollows = 0;
+            long work = 0;
+            foreach (MeshConnectedComponents.Component c in parts.Components)
+                if (exactVolumeSignOf(new DSubmesh3(mesh, c.Indices).SubMesh, ref work) < 0)
+                    hollows++;
+            return hollows;
         }
 
         // InputRepair closed an input: the result is compared with the inputs as given (lossyCopyRefused). The last closed one, or -1; before it one of which every closed copy
@@ -225,7 +250,7 @@ namespace gs
             }
             if (ExactMeshBoolean.IsWindingClosed(robust.Mesh) && robust.Mesh.TriangleCount > 0) {
                 repaired = robust.Mesh;
-                return new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds, ResultReason = robust.ResultReason, UnclearShellsFilled = robust.UnclearShellsFilled, HollowSpacesPutBack = robust.HollowSpacesPutBack };
+                return new SolidBooleanInputRepair { Index = i, Copy = repaired, Method = "MeshRobustRepair", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds, ResultReason = robust.ResultReason, UnclearShellsFilled = robust.UnclearShellsFilled, HollowSpacesPutBack = robust.HollowSpacesPutBack };
             }
             return null;
         }

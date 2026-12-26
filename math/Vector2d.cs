@@ -248,11 +248,10 @@ namespace g3
         }
         public int CompareTo(Vector2d other)
         {
-            if (x != other.x)
-                return x < other.x ? -1 : 1;
-            else if (y != other.y)
-                return y < other.y ? -1 : 1;
-            return 0;
+            // as float.CompareTo per component, so that NaN has a place in the order
+            int order = x.CompareTo(other.x);
+            if (order == 0) order = y.CompareTo(other.y);
+            return Math.Sign(order);
         }
         public bool Equals(Vector2d other)
         {

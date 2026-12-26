@@ -316,6 +316,11 @@ Bulk use: the check of `MinimalHoleFill` scans the mesh once per hole, `O(M)` pe
 
 `SmoothedHoleFill` (it adds vertices) stays the closest to a removed curved surface: median deviation 0.39 % of the diagonal against 0.68 % for `LiepaHoleFill` and 0.66 % for `MinimalHoleFill`. Choose `LiepaHoleFill` when the loop vertices must stay the only vertices.
 
+For a hole in a flat face, or a missing flat lid, set `SmoothedHoleFill.EnableLaplacianSmooth = false`: the fill then stays in the plane of the rim and still gets triangles of `TargetEdgeLength`. The smoothing can bend a fill out of a flat face. On 929 holes cut into flat faces of 118 real models, 199 fills were more than 5 % of the hole's diameter off, and 2 without smoothing.
+
+- The setting is for holes that you know to be flat. Where the rim is flat but the missing part was not (a cut-off cap or dome), the smooth fill came closer more often: without smoothing 46 of 227 such fills got worse and 19 better.
+- `MinimalHoleFill` is the choice for a flat hole that needs no new vertices.
+
 `SmoothedHoleFill.KeepSurroundings` (on by default) keeps every triangle and vertex around the hole.
 
 - Where no sound fill inside the hole is possible (without folds, intersections and triangles of area 0), two rings of triangles around the hole are remeshed. `SurroundingsRemeshed` is then true, and corners and edges next to the hole can be cut off.

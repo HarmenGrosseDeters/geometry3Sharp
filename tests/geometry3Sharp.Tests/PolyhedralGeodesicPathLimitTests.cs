@@ -57,15 +57,18 @@ namespace geometry3Sharp.Tests
             var v = new SurfacePathPoint { Vertex = 1, Edge = -1 }; Assert.True(g.OnFace(v, t)); Assert.False(g.OnFace(v, other));
         }
 
-        // next to needles the trace of a path can step off its face; its length then proves nothing. Without that check the first mesh states 7e-12, the second one is answered (review of #3524)
+        // next to needles the trace of a path left out a crossing and so stepped off its face; its length then proved nothing, and the first mesh stated 1e-6. Since the crossing is kept (#3930)
+        // the path lies on the surface and bounds the error; the distance is right to 4e-16 there (measured in 113 bits). The second mesh was refused for the same reason (without the joined copies of #3346)
         [Fact]
-        public void TraceThatLeavesItsFace_ProvesNothing()
+        public void TraceAcrossANeedle_StaysOnItsFaces_AndBoundsTheError()
         {
             DMesh3 m = PolyhedralGeodesicStatedErrorTests.Mesh(new[] { (0, 0, 1.2499803314218205), (0.6234898018587336, 0.7818314824680298, 0.6515657005606059), (-0.22252093395631434, 0.9749279121818236, 0), (-0.900968867902419, 0.43388373911755823, 0.18313542910997543), (0.6234897942469712, 0.7818314342766883, 0.6515656989224775), (0.6234895159596207, 0.7818311239618816, 0.6515659749615851) },
                 new[] { (0, 1, 2), (0, 2, 3), (1, 0, 5), (0, 4, 5), (4, 1, 5) });
-            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 4 })); Assert.InRange(g.MaxErrorBound, 1e-7, 1e-5);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 4 })); Assert.InRange(g.MaxErrorBound, 4e-16, 1e-11);
             m = NeedleFan();
-            g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, AbsorbCopies = false }; Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, g.Compute(new[] { 13 }));      // (answered since #3346)
+            g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, AbsorbCopies = false }; Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 13 }));
+            var second = new PolyhedralGeodesicDistance(m) { MaxWindows = 1, WorkFollowsMaxWindows = false }; Assert.Equal(PolyhedralGeodesicStatus.Ok, second.Compute(new[] { 13 })); Assert.True(second.Proven);
+            foreach (int v in m.VertexIndices()) Assert.True(Math.Abs(g.Distance[v] - second.Distance[v]) <= g.MaxErrorBound + second.MaxErrorBound, $"vertex {v}");
         }
 
         internal static DMesh3 NeedleFan() => PolyhedralGeodesicStatedErrorTests.Mesh(new[] { (1, 0, 0.35), (0.65, 0, 4.286263797015736E-17), (0.5, 0.8660254037844385, -0.35), (-0.6750000000000006, -1.1691342951089918, 0), (-0.5000000000000003, -0.8660254037844383, -0.35), (0.6750000000000002, -1.1691342951089922, 0), (0.5000000000000001, -0.8660254037844386, 0.35), (0.32500000000000007, -0.562916512459885, 4.286263797015736E-17), (0.6500000000000116, 0, 1.1583630978948657E-14), (0.6500000000000116, 0, 1.1583630899596626E-14), (0.6089714727155763, 0.23687831271299878, -0.09573323032559378), (0.499999999964439, 0.8660254032823534, -0.34999999967455997), (0.500000000000177, 0.8660254037837388, -0.349999999999773), (0.6089714727140615, 0.23687831271474374, -0.09573323032508649) },

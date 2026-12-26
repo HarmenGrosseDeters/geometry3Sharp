@@ -629,8 +629,9 @@ float4 PSMain(PSIn input) : SV_TARGET
     float3 n = normalize(input.Normal);
     float3 sunDir = normalize(SunDir.xyz);
     int2 cell = int2(floor(input.WorldPos.xy));
-    bool fresh = (LoadRaw(cell) & 1u) != 0u;
     float dz = LoadDelta(cell);
+    // ground reshaped before operation began has no height change against the shown ground: it is not fresh
+    bool fresh = (LoadRaw(cell) & 1u) != 0u && dz != 0.0;
     float3 albedo = PitColor(input.WorldPos, n, fresh, dz);
     if (ViewMeta.x < 0.5 && (TexMeta.x > 0.5 || TexMeta.y > 0.5))
         albedo = ApplyTerrainTextures(albedo, input.WorldPos, n, fresh, dz);

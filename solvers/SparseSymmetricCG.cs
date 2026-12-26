@@ -28,6 +28,14 @@ namespace g3
 
 
 
+        // an initial guess of another length than B is a mistake (a shorter one gave a truncated solution)
+        void check_guess(int size)
+        {
+            if (X != null && UseXAsInitialGuess && X.Length != size)
+                throw new ArgumentException("SparseSymmetricCG: the initial guess X has " + X.Length + " values, B has " + size);
+        }
+
+
         public bool Solve()
         {
             Iterations = 0;
@@ -38,8 +46,9 @@ namespace g3
             P = new double[size];
             AP = new double[size];
 
+            check_guess(size);
             if ( X == null || UseXAsInitialGuess == false ) {
-                if ( X == null )
+                if ( X == null || X.Length != size )
                     X = new double[size];
                 Array.Clear(X, 0, X.Length);
                 Array.Copy(B, R, B.Length);
@@ -142,8 +151,9 @@ namespace g3
             AP = new double[n];
             Z = new double[n];
 
+            check_guess(n);
             if (X == null || UseXAsInitialGuess == false) {
-                if (X == null)
+                if (X == null || X.Length != n)
                     X = new double[n];
                 Array.Clear(X, 0, X.Length);
                 Array.Copy(B, R, B.Length);
@@ -260,6 +270,23 @@ namespace g3
         double[][] R, P, W, AP, Z;
 
 
+        bool guess_fits(int rows, int size)
+        {
+            if (X.Length != rows)
+                return false;
+            for (int j = 0; j < rows; ++j)
+                if (X[j] == null || X[j].Length != size)
+                    return false;
+            return true;
+        }
+
+        void check_guess(int rows, int size)
+        {
+            if (X != null && UseXAsInitialGuess && guess_fits(rows, size) == false)
+                throw new ArgumentException("SparseSymmetricCGMultipleRHS: the initial guess X must have " + rows + " rows of " + size + " values, as B");
+        }
+
+
         /// <summary>
         /// standard CG solve
         /// </summary>
@@ -278,8 +305,9 @@ namespace g3
             P = BufferUtil.AllocNxM(NRHS, size);
             W = BufferUtil.AllocNxM(NRHS, size);
 
+            check_guess(NRHS, size);
             if (X == null || UseXAsInitialGuess == false) {
-                if (X == null)
+                if (X == null || guess_fits(NRHS, size) == false)
                     X = BufferUtil.AllocNxM(NRHS, size);
                 for (int j = 0; j < NRHS; ++j) {
                     Array.Clear(X[j], 0, size);
@@ -423,8 +451,9 @@ namespace g3
             AP = BufferUtil.AllocNxM(NRHS, n);
             Z = BufferUtil.AllocNxM(NRHS, n);
 
+            check_guess(NRHS, n);
             if (X == null || UseXAsInitialGuess == false) {
-                if (X == null)
+                if (X == null || guess_fits(NRHS, n) == false)
                     X = BufferUtil.AllocNxM(NRHS, n);
                 for (int j = 0; j < NRHS; ++j) {
                     Array.Clear(X[j], 0, n);

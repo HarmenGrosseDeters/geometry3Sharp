@@ -785,6 +785,18 @@ narrow rows and columns: 23 of 12,110 paths). Now (a) the leg ends at its own or
 third corner, and (b) a finished path whose length differs from the distance by more than 1e-6 of the extent is `TraceFailed`. Same sweep: none
 wrong, `TraceFailed` 262 -> 72.
 
+**Needles and missed vertices (2026-12-26, #3930).** Found by an independent judge in 113 bits (4.1 million paths). Two rules were added:
+
+- *The crossing at height 0.* In step (1) the height of Q above the edge can be rounded to exactly 0 though the last point is not on that edge: a needle, or a target within rounding of the edge. The crossing was
+  left out, and the next segment was given to a triangle that its start is not in. Now it is left out only where the last point is on the edge. So every segment lies in the triangle that `Faces` names. The traced path
+  that bounds the error (A.15) is then on the surface in these cases too, so a few runs next to needles state a smaller error or are answered instead of refused.
+- *Missed vertices.* The turned image makes the walk pass beside a vertex of the shortest path and go round it. After the walk, where the length is above the distance by more than 1e-12 of the extent, consecutive points
+  on edges of one vertex are replaced by that vertex where this is shorter. Two edges of one triangle that meet in the vertex bound the same triangle as before, so the path stays on the surface, and it only gets shorter.
+  A path that was more than 1e-6 too long is returned only if it is within 1e-9 afterwards, else it stays `TraceFailed`.
+
+On thin plates (thickness 1e-11 to 1e-9 of the extent, about 20,000 paths) 163 paths were too long by more than the stated error plus 1e-9, now at most 6. What is left has no single vertex that makes it shorter; 1e-6 of the
+extent stays the limit. A target in a triangle within about 1e-8 of a vertex can still get a path through that vertex, at most about 2e-9 longer (the 1e-9 tolerance above).
+
 **Limits, measured (review 2026-11-19).** All of it assumes that no edge of the mesh is much shorter than 1e-7 of the extent. A grid of 9 x 9 with two columns a gap g apart (plane and a terrain): g = 1e-6, 1e-7, 1e-8: every vertex traced, deviation <= 4.7e-16
 (one of 99 plane vertices TraceFailed at 1e-8); g = 1e-9 and 1e-10: deviations of 4e-10 to 1e-9 relative (the distance itself is that wide: merges at 1e-12 extent, the margins), no TraceFailed. A strip of aspect 1e8 leaves unreached vertices (the class remarks) and some reached ones
 give TraceFailed, never a wrong Ok in the test. The tolerance for 'at a vertex' in the leg is the smaller of 1e-9 extent and a millionth of the smallest edge of the triangle being crossed; the point where the ray crosses back over the edge of the vertex it starts at is not snapped by a distance
@@ -1220,6 +1232,15 @@ An opening (rule 2) adds points without a real ray, so it costs R. It does not m
 
 - its path is traced back to the next vertex u (as `TracePath` does). If every piece lies on its face, its length is an upper bound of the way from u, so d(v) <= dist[u] + xiV[u] + length. A trace that fails changes nothing;
 - each edge v-u is a path: d(v) <= dist[u] + xiV[u] + len, and d(v) >= d(u) - len >= dist[u] - cov[u] - len.
+
+**The source (#3930).** The named source must have a path of length at most dist[v] + xiV[v]. It is kept through the run in two steps:
+
+- Each candidate value + `Xi` for a vertex v bounds the way over its origin o from any source whose distance to o is at most the dist[o] + xiV[o] that the window or edge was emitted with.
+- `upper[o]` is the smallest such sum of all candidates of o, so it is never above the one of an emission, and it only falls. So its source (`upperRoot`) is right for every window of o, whenever it is used. The source of o's present value is not: o can get a lower value with a larger xi from another source while older windows still wait.
+
+`LimitByPaths` then lowers xiV[v] below the bound of the window that gave the value. So where a path from another source lowers the bound, v takes that source: the source of u for the two cases above, and the source of the candidate with the smallest upper bound (A.16). Then the distance of the named source is at most the reported distance plus the stated error.
+
+Before, a vertex next to a nearly touching part could name a source the whole model away. On 7,860 generated runs built for this case 402 had such a vertex; with the change none has. Distances, bounds and traced paths keep their bits.
 
 Every bound used is valid when it is used, whether it has been lowered or not, so the order matters only for how tight the result is. Lengths are rounded up (cEps and a factor 1 + 8 Eps per piece). The refusal of a run with a bound above 1e-4 of the extent (A.7) is judged after this step.
 

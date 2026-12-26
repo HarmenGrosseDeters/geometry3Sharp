@@ -233,6 +233,8 @@ namespace g3
                 CheckOrFailF(Vertices[ei] == ev.a || Vertices[ei] == ev.b);
                 CheckOrFailF(Vertices[ei + 1] == ev.a || Vertices[ei + 1] == ev.b);
             }
+            if (Vertices.Length == 1)
+                CheckOrFailF(Mesh.IsVertex(Vertices[0]));
             for (int vi = 0; vi < Vertices.Length-1; ++vi) {
                 int a = Vertices[vi], b = Vertices[vi + 1];
                 CheckOrFailF(Mesh.IsVertex(a));

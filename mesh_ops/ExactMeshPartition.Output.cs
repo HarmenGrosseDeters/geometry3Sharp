@@ -109,9 +109,11 @@ namespace g3
             return build_manifold(Complex, matTris);
         }
 
-        // triangles with corners in complex as a mesh of their own, separated where they touch themselves (also for ToleranceBandBoolean)
+        // triangles with corners in complex as a mesh of their own, separated where they touch themselves (also for ToleranceBandBoolean). A closed surface
+        // stays closed; an open one (a wall between two materials) can have a sheet that ends at an edge where others go on. onePass is for the cavity check:
+        // a closed surface then stays open where its sheets do not alternate around an edge
         [MethodImpl(JitHints.Optimize)]
-        internal static DMesh3 build_manifold(NTMesh3 complex, List<Index3i> matTris)
+        internal static DMesh3 build_manifold(NTMesh3 complex, List<Index3i> matTris, bool onePass = false)
         {
             var result = new DMesh3();
             if (matTris.Count == 0)
@@ -147,7 +149,16 @@ namespace g3
                     }
                 } else if (groupList.Count > 2) {
                     var pairs = new List<Index2i>(groupList.Count / 2);
-                    pair_nonmanifold_rounded_edge(complex, matTris, groupList, u, v, slotParent, pairs);
+                    pair_nonmanifold_rounded_edge(complex, matTris, groupList, u, v, slotParent, pairs, onePass);
+                    // a sheet that ends here is separated like a pair (none in a closed surface)
+                    int pairCount = pairs.Count;
+                    for (int i = 0; 2 * pairCount < groupList.Count && i < groupList.Count; ++i) {
+                        bool paired = false;
+                        for (int pi = 0; pi < pairCount && !paired; ++pi)
+                            paired = pairs[pi].a == groupList[i] || pairs[pi].b == groupList[i];
+                        if (!paired)
+                            pairs.Add(new Index2i(groupList[i], -1));
+                    }
                     if (pairs.Count > 1) {
                         nmEdgeUV.Add(new Index2i(u, v));
                         nmEdgePairs.Add(pairs);
@@ -196,6 +207,7 @@ namespace g3
                         int mVid = result.AppendVertex(mid);
                         for (int side = 0; side < 2; ++side) {
                             int t = side == 0 ? pair.a : pair.b;
+                            if (t < 0) continue;
                             int ku = slot_of(matTris[t], t, nmU) - 3 * t;
                             int kv = slot_of(matTris[t], t, nmV) - 3 * t;
                             int k = ((ku + 1) % 3 == kv) ? ku : kv;
@@ -244,7 +256,7 @@ namespace g3
         }
 
         // Exact radial pairing on rounded double coordinates using ExactPredicates.Orient3d / Orient2d for same-material non-manifold edges.
-        static void pair_nonmanifold_rounded_edge(NTMesh3 complex, List<Index3i> tris, List<int> list, int u, int v, int[] slotParent, List<Index2i> outPairs)
+        internal static void pair_nonmanifold_rounded_edge(NTMesh3 complex, List<Index3i> tris, List<int> list, int u, int v, int[] slotParent, List<Index2i> outPairs, bool onePass)
         {
             Vector3d pu = complex.GetVertex(u), pv = complex.GetVertex(v);
             if (compare_vec(pu, pv) > 0) {
@@ -313,19 +325,27 @@ namespace g3
                 return list[a].CompareTo(list[b]);
             });
 
-            var used = new bool[n];
-            for (int k = 0; k < n; ++k) {
-                int idx = ord[k];
-                if (dir[idx] <= 0 || used[k]) continue;
-                int prev = (k - 1 + n) % n;
-                int pIdx = ord[prev];
-                if (dir[pIdx] < 0 && !used[prev]) {
-                    int ta = list[idx], tb = list[pIdx];
-                    uf_union(slotParent, slot_of(tris[ta], ta, u), slot_of(tris[tb], tb, u));
-                    uf_union(slotParent, slot_of(tris[ta], ta, v), slot_of(tris[tb], tb, v));
-                    outPairs.Add(new Index2i(ta, tb));
-                    used[k] = true; used[prev] = true;
+            // each sheet with the one before it if that runs the other way; then the same with the sheets left, until none can be joined (the directions of a clean
+            // material alternate, so all are joined at once; those of an open wall or of a rounding that is not clean need not). What is left runs one way
+            for (int left = n, before = n + 1; left < before && left > 1 && !(onePass && before == n); ) {
+                before = left;
+                var used = new bool[left];
+                for (int k = 0; k < left; ++k) {
+                    int idx = ord[k];
+                    if (dir[idx] <= 0 || used[k]) continue;
+                    int prev = (k - 1 + left) % left;
+                    int pIdx = ord[prev];
+                    if (dir[pIdx] < 0 && !used[prev]) {
+                        int ta = list[idx], tb = list[pIdx];
+                        uf_union(slotParent, slot_of(tris[ta], ta, u), slot_of(tris[tb], tb, u));
+                        uf_union(slotParent, slot_of(tris[ta], ta, v), slot_of(tris[tb], tb, v));
+                        outPairs.Add(new Index2i(ta, tb));
+                        used[k] = true; used[prev] = true;
+                    }
                 }
+                left = 0;
+                for (int k = 0; k < before; ++k)
+                    if (!used[k]) ord[left++] = ord[k];
             }
         }
     }
