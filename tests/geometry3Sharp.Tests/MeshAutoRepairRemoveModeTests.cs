@@ -174,6 +174,50 @@ namespace geometry3Sharp.Tests
                 }
         }
 
+        // Unit boxes on a grid, their triangles in random order and joined by position, as a weld of an STL file does it. At a common edge the file joins the first two triangles, which can be of
+        // different boxes; where others are open there, that says nothing about which belong together
+        [Theory]
+        [InlineData(6)]
+        [InlineData(15)]
+        [InlineData(26)]
+        [InlineData(60)]
+        public void BoxesJoinedByPositionInRandomOrder_KeepTheirVolume(int seed)
+        {
+            var random = new Random(seed * 7919 + 13);
+            int count = random.Next(2, 6), n = random.Next(2, 4);
+            var cells = new List<Vector3i>();
+            while (cells.Count < count) {
+                var c = new Vector3i(random.Next(3), random.Next(3), random.Next(3));
+                if (cells.Contains(c) == false) cells.Add(c);
+            }
+            bool rotated = random.Next(2) == 0;
+            var turn = new Quaterniond(new Vector3d(1, 2, 3).Normalized, random.NextDouble() * 360);
+            foreach (Vector3i _ in cells) random.Next(2);
+            var triangles = new List<Vector3d[]>();
+            foreach (Vector3i c in cells) {
+                DMesh3 box = new GridBox3Generator { Box = new Box3d(new Vector3d(c.x, c.y, c.z), 0.5 * Vector3d.One), EdgeVertices = n }.Generate().MakeDMesh();
+                new MergeCoincidentEdges(box).Apply();
+                box = new DMesh3(new DMesh3(box, true), false, MeshComponents.None);
+                foreach (Index3i t in box.Triangles()) triangles.Add(new Vector3d[] { box.GetVertex(t.a), box.GetVertex(t.b), box.GetVertex(t.c) });
+            }
+            var given = new DMesh3(false, false, false, false);
+            var at = new Dictionary<Vector3d, int>();
+            foreach (Vector3d[] t in triangles.OrderBy(_ => random.Next()).ToList()) {
+                var v = new int[3];
+                for (int k = 0; k < 3; ++k)
+                    if (at.TryGetValue(t[k], out v[k]) == false) at[t[k]] = v[k] = given.AppendVertex(rotated ? turn * t[k] : t[k]);
+                if (given.AppendTriangle(v[0], v[1], v[2]) < 0)
+                    given.AppendTriangle(given.AppendVertex(given.GetVertex(v[0])), given.AppendVertex(given.GetVertex(v[1])), given.AppendVertex(given.GetVertex(v[2])));
+            }
+            foreach (MeshAutoRepair.RemoveModes mode in new[] { MeshAutoRepair.RemoveModes.Interior, MeshAutoRepair.RemoveModes.Occluded })
+                foreach (Similarity s in Similarity.All()) {
+                    DMesh3 m = Invariance.Transformed(given, s);
+                    Assert.True(new MeshAutoRepair(m) { RemoveMode = mode }.Apply(), s.Name);
+                    Assert.True(m.IsClosed(), s.Name);
+                    Assert.InRange(Invariance.Volume(m) / Math.Pow(s.Scale, 3), 0.98 * count, 1.02 * count);
+                }
+        }
+
         // a third box in the corner between them has a face in common with each: those faces are inside
         [Fact]
         public void FacesBetweenBoxesGo()
