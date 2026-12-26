@@ -42,6 +42,8 @@ public sealed class Stage2Record
 
     [JsonPropertyName("repair_reason")]
     public string RepairReason { get; set; } = "";
+    [JsonPropertyName("measured")]
+    public string Measured { get; set; } = "";
 
     [JsonPropertyName("repair_not_clean")]
     public string RepairNotClean { get; set; } = "";

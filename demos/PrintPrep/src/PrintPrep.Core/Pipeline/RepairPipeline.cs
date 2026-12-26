@@ -32,12 +32,17 @@ public sealed record RepairResult(
     /// <summary>Hollow spaces of the file that are solid in the part: the number by the library, and each with its volume and place (RepairForPrint).</summary>
     public int HollowSpacesFilled { get; init; }
     public IReadOnlyList<FilledHollows.Space> Filled { get; init; } = [];
+    /// <summary>measurement of KeepExactOnLoss (#3248)</summary>
+    public string Measured { get; init; } = "";
 }
 
 public static class RepairPipeline
 {
     /// <summary>The file was read and holds no triangle; a reader error has the reader's own message.</summary>
     public const string EmptyMesh = "no triangles";
+
+    /// <summary>the arm of the measurement</summary>
+    const bool KeepExactDefault = true;
 
     public static LoadResult LoadMesh(string path)
     {
@@ -96,6 +101,7 @@ public static class RepairPipeline
             {
                 CheckSelfIntersections = true,
                 RefuseFilledHollows = !print,
+                KeepExactOnLoss = Environment.GetEnvironmentVariable("KEEP_EXACT") != "0" && KeepExactDefault, MeasureFilledSpace = true, MeasureAddedSurface = true,
                 WrapInput = MeshRobustRepair.InputWraps.None,   // its plates are 0.07 % of the diagonal, too thin to print
                 CancelF = () =>
                 {
@@ -133,7 +139,8 @@ public static class RepairPipeline
                 null)
             {
                 HollowSpacesFilled = repair.HollowSpacesFilled,
-                Filled = filled
+                Filled = filled,
+                Measured = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"kept={repair.ExactKeptOnLoss} keepMs={repair.PhaseMilliseconds.Where(p => p.Key.EndsWith("keep_exact")).Sum(p => p.Value)} losses={repair.ResultLosses} lost={repair.LostSurfaceShare:g4} added={repair.AddedSurfaceShare:g4} filledSpace={repair.FilledSpaceShare:g4} volume={(result == null ? 0 : MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x):g8} bodiesLost={repair.BodiesLost}")
             };
         }
         catch (Exception ex)

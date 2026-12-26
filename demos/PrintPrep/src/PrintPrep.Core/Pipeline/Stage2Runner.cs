@@ -275,6 +275,7 @@ public static class Stage2Runner
         // Upstream: Repair
         RepairResult repair = RepairPipeline.RepairForPrint(inputMesh, TimedOut);
         rec.RepairSeconds = repair.ElapsedSeconds;
+        rec.Measured = repair.Measured;
         rec.RepairPath = repair.ResultPath.ToString();
         rec.HollowSpacesFilled = repair.HollowSpacesFilled;
         if (repair.Filled.Count > 0) rec.HollowVolumeFilled = repair.Filled.Sum(s => s.Volume);
