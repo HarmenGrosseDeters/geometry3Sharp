@@ -375,6 +375,8 @@ namespace g3
                 result = read_model_part(zip, path, parts, null, out unit);
                 if (result.code != IOCode.Ok)
                     return null;
+                if (unit != FileUnit)
+                    emit_warning("3MF part " + path + " has the unit '" + unit + "', it is scaled as '" + FileUnit + "', the unit of the root model");
             }
             Object3MF obj;
             if (parts[path].TryGetValue(id, out obj))
