@@ -276,10 +276,13 @@ namespace gs
         /// opt-in (default false): refuse an alpha wrap that leaves out more than 5 % of the input's solid (WrapMissingVolume, #3494). A wrap encloses its input, so a point inside the input and outside the wrap
         /// is lost volume: the ball passed openings wider than alpha and wrapped both sides of the surface. ThinShellWrap sees that only where the whole wrap is a shell; a solid part beside it hides it. A refused wrap is tried
         /// again with alpha and offset x2, then x4 (as in WrapLostPartRetry; WrapAlphaEscalation reports the factor); if none passes, Apply() is false and the wrap, not simplified, stays in Mesh. A wrap that passes is untouched, bit for bit.
-        /// WrapMissingVolumeShare is the measured share. See MeshRobustRepairWrapVolume for what counts as inside
+        /// WrapMissingVolumeShare is the measured share. See MeshRobustRepairWrapVolume for what counts as inside. With the option off such a wrap is a success with the mark Losses.EnclosedSpace
         /// </summary>
         public bool RefuseWrapMissingVolume = false;
-        /// <summary> RefuseWrapMissingVolume: the share of the input's solid that the alpha wrap of the result leaves out (0 to 1; sampled); NaN if it was not measured (option off, no wrap, or an input without a solid: such a wrap is not refused) </summary>
+        /// <summary>
+        /// the share (0 to 1; sampled) of the input's solid that the alpha wrap of the result leaves out; what the input's surface encloses counts as solid. Above 5 %, ResultLosses has EnclosedSpace, except for a wrap of the file as given (InputWrapReason) or of a file that is mostly surface without a solid (ThickenedSurfaceShare above 50 %). NaN if not measured (MarkLostSurface and
+        /// RefuseWrapMissingVolume off, no wrap, a false Apply() for another reason, cancelled) or if the input encloses nothing: such a wrap is neither marked nor refused
+        /// </summary>
         public double WrapMissingVolumeShare { get; private set; } = double.NaN;
         // the factor on alpha and offset in effect for the wrap of the current attempt (1, 2 or 4)
         int wrapAlphaScale = 1;
@@ -583,7 +586,14 @@ namespace gs
             /// surfaces without thickness became thin plates. More than LostSurfaceMarkShare of the input's area, eg a flat sheet beside a solid, where the grid step or the alpha wrap made the result (with MarkLostSurface,
             /// ThickenedSurfaceShare); or the whole result is no repair but a solid around the surfaces of the file (with WrapInput; see InputWrapReason and UsedSurfaceThickness)
             /// </summary>
-            ThickenedSurface = 256
+            ThickenedSurface = 256,
+            /// <summary>
+            /// space that the input's surface encloses is empty in the result: more than 5 % of the space that reads as solid lies outside the alpha wrap that made the result (with MarkLostSurface, WrapMissingVolumeShare). Either the wrap went
+            /// in through openings wider than alpha and the solid is gone, or the space was air, eg in a lampshade or under a roof on walls, and the result is right: the file does not say which. RefuseWrapMissingVolume refuses such a wrap.
+            /// On real files it was air each time (5 marks on 16 wraps), so read it as a question. Not set for a wrap of the file as given (InputWrapReason)
+            /// and where more than half of the input is surface without a solid (ThickenedSurfaceShare), eg a scanned terrain: that is a skin around the surfaces in any case
+            /// </summary>
+            EnclosedSpace = 512
         }
         /// <summary> KeepExactOnLoss: the share of the result's solid above which ResultLosses has OpenSpaceFilled </summary>
         public const double OpenSpaceMarkShare = 0.1;
@@ -736,7 +746,7 @@ namespace gs
         /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap), "solidify.finish" (post-processing a solidify that was
         /// stopped on self-intersections, if the wrap failed) and "clusters" (per-cluster repair in apply_checked_whole, #1930, when it runs). After the stages (#2432): "rest" (from the stages' last phase to their end),
         /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "completion" (SolidifyResolved, LostPartsPutBack: the final checks once more with that step), "result_iou" (ResultVolumeIoU), "nesting" (the check of
-        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface" and "thickened_surface" (MarkLostSurface) and "surface.share", ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
+        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface", "enclosed_space" and "thickened_surface" (MarkLostSurface) and "surface.share", ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
         /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
         /// "wrap." names, follow each other, so with the time from Apply()'s start to its first phase counted in that phase they add up to
         /// the whole Apply(), up to a millisecond per phase (the "exact." and the solidify's own phases are parts of "exact" and "solidify";
