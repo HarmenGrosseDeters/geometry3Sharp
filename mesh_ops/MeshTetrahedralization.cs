@@ -587,11 +587,12 @@ namespace gs
         TetInputStructures shared;
         internal bool KeepInputStructures = true; internal int InputStructuresBuilt;       // (tests)
 
-        // the parts and holes of an input whose faces cross, once for the result (RequireSameSolid has compared every try). false: cancelled (Result stays)
+        // the parts and holes of an input whose faces cross, once for the result (RequireSameSolid has compared every try). false: cancelled (Result stays as in a finer try, but not that of SurfaceTolerance)
         bool CompareCrossing()
         {
             if (!CheckCrossingInput || RequireSameSolid || !LimitsOnTheInput || Fidelity == null || Result == null) return true;
             if (CompareSolid()) return true;
+            if (Counts.ContainsKey("surface_tolerance")) { Result = null; Targets = null; }
             Status = TetStatus.Cancelled; return false;
         }
         bool CompareSolid()

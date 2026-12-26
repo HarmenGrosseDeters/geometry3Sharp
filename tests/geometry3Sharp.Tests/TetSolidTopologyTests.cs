@@ -199,5 +199,16 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Together(Plate(0.8), Bar); TetMesh3 tets = Tets(input).Result; var f = TetMeshFidelity.Measure(tets, input); f.Judge(tets, input);
             Assert.False(f.CompareSolid(tets, input, false, new TetInputStructures(), () => true)); Assert.Equal(TetMeshFidelity.TopologyResult.NotComparable, f.SolidTopology);
         }
+
+        // the result of the wrap stays, as in a cancelled finer try; that within a tolerance does not, as in its other stages
+        [Theory, InlineData(false, false), InlineData(false, true), InlineData(true, false), InlineData(true, true)]
+        public void ACancelDuringTheCheck_EndsCompute(bool tolerance, bool require)
+        {
+            int asked = 0;
+            MeshTetrahedralization tm = Tets(Together(Plate(0.8), Bar), t => {
+                t.RequireSameSolid = require; if (tolerance) t.SurfaceTolerance = 0.002;
+                t.CancelF = () => new System.Diagnostics.StackTrace().ToString().Contains("CompareSolid") && ++asked > 0; });
+            Assert.Equal(1, asked); Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status); Assert.Equal(tolerance, tm.Result == null); Assert.Equal(tolerance, tm.Targets == null);
+        }
     }
 }
