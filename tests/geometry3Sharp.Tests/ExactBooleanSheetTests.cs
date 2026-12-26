@@ -414,6 +414,45 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void RimInsideTheWorkpiece_NamesTheSameEdgeInEveryRun()
+        {
+            // 60 separate squares, each with one side through a sphere and all corners outside: every free edge inside ends at intersection points,
+            // whose ids depend on the threads
+            DMesh3 ball = new Sphere3Generator_NormalizedCube() { EdgeVertices = 16, Radius = 1 }.Generate().MakeDMesh();
+            Func<double, DMesh3> squares = scale => {
+                var s = new Soup();
+                Func<double, double, double, Vector3d> P = (x, y, z) => scale * new Vector3d(x, y, z);
+                for (int i = 0; i < 60; ++i) {
+                    double z = -0.9 + 0.03 * i, x = 0.05 * (i % 5);
+                    s.Quad(P(x, -2, z), P(x + 2, -2, z), P(x + 2, 2, z), P(x, 2, z));
+                }
+                return s.Mesh;
+            };
+            ExactMeshBoolean first = Run(ball, squares(1));
+            AssertRefused(first, Refusal.RimInsideWorkpiece, "squares");
+            // (the loops one item after the other, as given, backwards and in seeded orders, see OrderAdversaryTests)
+            bool before = gParallel.SerialOnThisThread;
+            gParallel.SerialOnThisThread = true;
+            try {
+                foreach (int order in new[] { 0, -1, 1, 2, 3 }) {
+                    gParallel.SerialOrderOnThisThread = order;
+                    ExactMeshBoolean again = Run(ball, squares(1));
+                    Assert.Equal(first.SheetWitnessPoint, again.SheetWitnessPoint);
+                    Assert.Equal(first.SheetWitnessTriangle, again.SheetWitnessTriangle);
+                    Assert.Equal(first.Error, again.Error);
+                }
+            } finally {
+                gParallel.SerialOrderOnThisThread = 0;
+                gParallel.SerialOnThisThread = before;
+            }
+            foreach (double scale in new[] { 1.0 / 1024, 64 }) {
+                var b = new DMesh3(ball);
+                MeshTransforms.Scale(b, scale);
+                Assert.Equal(scale * first.SheetWitnessPoint, Run(b, squares(scale)).SheetWitnessPoint);
+            }
+        }
+
+        [Fact]
         public void SlotInTheSheet_RimInsideTheWorkpiece_Refused()
         {
             // the plate z = 0.5 over [-1,2]^2 with a slot (x in [-1, 0.5], y in [0.25, 0.75]) cut into it from the left: the slot's three edges are inside the cube
@@ -1516,20 +1555,22 @@ namespace geometry3Sharp.Tests
         [InlineData(0, 2, 1)]
         [InlineData(2, 1, 0)]
         [InlineData(1, 0, 2)]
-        public void RimInsideTheWorkpiece_OneTriangleInside_TheWitnessIsTheStartOfItsFirstFreeEdge_AsAnyOfItsThreeEdges(int i, int j, int k)
+        public void RimInsideTheWorkpiece_FirstTriangleHasOneFreeEdge_TheWitnessIsTheStartOfItsFreeEdge_AsAnyOfItsThreeEdges(int i, int j, int k)
         {
-            // one triangle inside the cube, its corners in every order: all three edges are free, the one named is the edge of the sheet's first two
-            // vertices (the first in the order of the arrangement's points), which is the first, second or third edge of the triangle by the order of
-            // its corners: the witness is the corner that edge starts at
-            Vector3d[] p = { new Vector3d(0.25, 0.25, 0.5), new Vector3d(0.75, 0.25, 0.5), new Vector3d(0.25, 0.75, 0.25) };
+            // three triangles inside the cube, the corners of the first in every order: it has neighbours at two edges, so its free edge is the one
+            // between the vertices 0 and 1, which is its first, second or third edge by the order of its corners: the witness is the corner that
+            // edge starts at (the first triangle's free edge is named, not one of its neighbours')
+            Vector3d[] p = { new Vector3d(0.25, 0.25, 0.5), new Vector3d(0.75, 0.25, 0.5), new Vector3d(0.25, 0.75, 0.25), new Vector3d(0.75, 0.75, 0.25), new Vector3d(0.125, 0.5, 0.25) };
             var sheet = new DMesh3();
             foreach (Vector3d q in p)
                 sheet.AppendVertex(q);
-            Assert.True(sheet.AppendTriangle(i, j, k) >= 0);
-            ExactMeshBoolean op = Run(Box(0, 0, 0, 1, 1, 1), sheet);
-            AssertRefused(op, Refusal.RimInsideWorkpiece, "one triangle inside");
             // (the edge between the vertices 0 and 1 runs from 0 to 1 in the even orders of the corners)
             bool even = (i + 1) % 3 == j;
+            Assert.True(sheet.AppendTriangle(i, j, k) >= 0);
+            Assert.True((even ? sheet.AppendTriangle(2, 1, 3) : sheet.AppendTriangle(1, 2, 3)) >= 0);
+            Assert.True((even ? sheet.AppendTriangle(0, 2, 4) : sheet.AppendTriangle(2, 0, 4)) >= 0);
+            ExactMeshBoolean op = Run(Box(0, 0, 0, 1, 1, 1), sheet);
+            AssertRefused(op, Refusal.RimInsideWorkpiece, "three triangles inside");
             Assert.Equal(even ? p[0] : p[1], op.SheetWitnessPoint);
             Assert.Equal(0, op.SheetWitnessTriangle);
         }

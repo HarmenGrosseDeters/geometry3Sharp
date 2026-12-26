@@ -66,6 +66,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void UserTolerance_IsKept()
         {
+            using var loose = new CentreBoundsOnly();     // (the case needs triangles that this bound does not certify)
             // reference run at the default tolerance, then a requested tolerance on the other side of its bound:
             // the coarse run must be judged against the requested one (a retry that drops it gives the reference verdict)
             MeshOffset Coarse(double tol)

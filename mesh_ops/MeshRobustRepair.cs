@@ -276,10 +276,13 @@ namespace gs
         /// opt-in (default false): refuse an alpha wrap that leaves out more than 5 % of the input's solid (WrapMissingVolume, #3494). A wrap encloses its input, so a point inside the input and outside the wrap
         /// is lost volume: the ball passed openings wider than alpha and wrapped both sides of the surface. ThinShellWrap sees that only where the whole wrap is a shell; a solid part beside it hides it. A refused wrap is tried
         /// again with alpha and offset x2, then x4 (as in WrapLostPartRetry; WrapAlphaEscalation reports the factor); if none passes, Apply() is false and the wrap, not simplified, stays in Mesh. A wrap that passes is untouched, bit for bit.
-        /// WrapMissingVolumeShare is the measured share. See MeshRobustRepairWrapVolume for what counts as inside
+        /// WrapMissingVolumeShare is the measured share. See MeshRobustRepairWrapVolume for what counts as inside. With the option off such a wrap is a success with the mark Losses.EnclosedSpace
         /// </summary>
         public bool RefuseWrapMissingVolume = false;
-        /// <summary> RefuseWrapMissingVolume: the share of the input's solid that the alpha wrap of the result leaves out (0 to 1; sampled); NaN if it was not measured (option off, no wrap, or an input without a solid: such a wrap is not refused) </summary>
+        /// <summary>
+        /// the share (0 to 1; sampled) of the input's solid that the alpha wrap of the result leaves out; what the input's surface encloses counts as solid. Above 5 %, ResultLosses has EnclosedSpace, except for a wrap of the file as given (InputWrapReason). NaN if not measured (MarkLostSurface and
+        /// RefuseWrapMissingVolume off, no wrap, a false Apply() for another reason, cancelled) or if the input encloses nothing: such a wrap is neither marked nor refused
+        /// </summary>
         public double WrapMissingVolumeShare { get; private set; } = double.NaN;
         // the factor on alpha and offset in effect for the wrap of the current attempt (1, 2 or 4)
         int wrapAlphaScale = 1;
@@ -583,7 +586,13 @@ namespace gs
             /// surfaces without thickness became thin plates. More than LostSurfaceMarkShare of the input's area, eg a flat sheet beside a solid, where the grid step or the alpha wrap made the result (with MarkLostSurface,
             /// ThickenedSurfaceShare); or the whole result is no repair but a solid around the surfaces of the file (with WrapInput; see InputWrapReason and UsedSurfaceThickness)
             /// </summary>
-            ThickenedSurface = 256
+            ThickenedSurface = 256,
+            /// <summary>
+            /// space that the input's surface encloses is empty in the result: more than 5 % of the space that reads as solid lies outside the alpha wrap that made the result (with MarkLostSurface, WrapMissingVolumeShare). Either the wrap went
+            /// in through openings wider than alpha and the solid is gone, or the space was air, eg in a lampshade or under a roof on walls, and the result is right: the file does not say which. RefuseWrapMissingVolume refuses such a wrap.
+            /// Not set for a wrap of the file as given (InputWrapReason): that is a skin around the surfaces in any case
+            /// </summary>
+            EnclosedSpace = 512
         }
         /// <summary> KeepExactOnLoss: the share of the result's solid above which ResultLosses has OpenSpaceFilled </summary>
         public const double OpenSpaceMarkShare = 0.1;
@@ -736,7 +745,7 @@ namespace gs
         /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap), "solidify.finish" (post-processing a solidify that was
         /// stopped on self-intersections, if the wrap failed) and "clusters" (per-cluster repair in apply_checked_whole, #1930, when it runs). After the stages (#2432): "rest" (from the stages' last phase to their end),
         /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "completion" (SolidifyResolved, LostPartsPutBack: the final checks once more with that step), "result_iou" (ResultVolumeIoU), "nesting" (the check of
-        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface" and "thickened_surface" (MarkLostSurface) and "surface.share", ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
+        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface", "enclosed_space" and "thickened_surface" (MarkLostSurface) and "surface.share", ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
         /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
         /// "wrap." names, follow each other, so with the time from Apply()'s start to its first phase counted in that phase they add up to
         /// the whole Apply(), up to a millisecond per phase (the "exact." and the solidify's own phases are parts of "exact" and "solidify";
@@ -1219,6 +1228,7 @@ namespace gs
             } finally {
                 ResolvesAsked = resolves.Asked;
                 ResolvesKept = resolves.Hits;
+                RoundingsKept = resolves.RoundingHits;
                 AsGivenRepeats = resolves.RepeatedResults;
                 WallsAsked = resolves.WallsAsked;
                 WallsKept = resolves.WallHits;
@@ -1354,6 +1364,8 @@ namespace gs
         /// <summary> (tests, benchmarks) exact resolves the last Apply() asked for, and how many of them it had already computed </summary>
         internal int ResolvesAsked { get; private set; }
         internal int ResolvesKept { get; private set; }
+        /// <summary> (tests) the roundings of a separated result that the last Apply() asked for and had run already </summary>
+        internal int RoundingsKept { get; private set; }
         /// <summary> output, for the tests: walls and bodies of hollow spaces to be closed in the last Apply(), and those that had been closed before </summary>
         internal int WallsAsked { get; private set; }
         internal int WallsKept { get; private set; }
@@ -5040,7 +5052,10 @@ namespace gs
                             PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
                             CleanUntouchedVertexF = cleanUntouched
                         };
-                        rounding.Apply();
+                        if (resolves == null)
+                            rounding.Apply();
+                        else
+                            rounding = resolves.Round(rounding, cleanUntouched == null ? null : separated);
                         if (rounding.UsedLocalNonExactScan)
                             ApplyCacheSeparatedLocalScans++;
                         SeparatedRounding = rounding;
@@ -5975,7 +5990,8 @@ namespace gs
         /// <summary>
         /// Collapses the triangles below the degenerate area of NotCleanReason (1e-12 * diagonal^2): for each, its
         /// shortest edge that is shorter than maxCollapse * diagonal and whose collapse keeps the mesh valid (link
-        /// condition), the vertices moved to the midpoint; otherwise an edge flipped, the longest first (caps).
+        /// condition), the vertices moved to the midpoint; where the surface has a neck of three edges that short there (and of a degenerate area), it is
+        /// cut and both rims are closed; otherwise an edge flipped, the longest first (caps).
         /// Closed components with a sliver and a total area below 1e-8 * diagonal^2 are removed (also a small but
         /// real separate part, about 1e-4 * diagonal across). Unlike MeshPostRepairCleanup it does not avoid
         /// distorting or folding the neighbours: they are tiny (the slivers come from intersection points that
@@ -6035,6 +6051,10 @@ namespace gs
                             done = true;
                             break;
                         }
+                        if (cut_neck(mesh, ev, maxLength, areaEps)) {
+                            done = true;
+                            break;
+                        }
                     }
                     // otherwise flip an edge (longest first): caps, and needles whose ends have more than two common
                     // neighbours (the collapse would not be manifold) until the next pass
@@ -6053,6 +6073,75 @@ namespace gs
                     break;
             }
             return fixedCount;
+        }
+
+        // A short edge whose ends have a third neighbour close by in common: the surface has a neck there, a ring of three edges
+        // that is no triangle, and no edge of the ring can be collapsed. Cut along the ring, the two rims closed with a triangle each: the
+        // surface stays where it is, and the needles beside the ring can be collapsed on both sides. The caller separates the parts, which touch there
+        internal static bool cut_neck(DMesh3 mesh, Index2i ends, double maxLength, double areaEps)
+        {
+            int eid = mesh.FindEdge(ends.a, ends.b);
+            if (eid == DMesh3.InvalidID || mesh.IsBoundaryEdge(eid))
+                return false;
+            Index2i opposite = mesh.GetEdgeOpposingV(eid);
+            Vector3d a = mesh.GetVertex(ends.a), b = mesh.GetVertex(ends.b);
+            foreach (int w in mesh.VtxVerticesItr(ends.a).OrderBy(v => v).ToArray()) {
+                if (w == opposite.a || w == opposite.b || mesh.FindEdge(ends.b, w) == DMesh3.InvalidID)
+                    continue;
+                Vector3d c = mesh.GetVertex(w);
+                if (a.Distance(c) < maxLength && b.Distance(c) < maxLength && MathUtil.Area(a, b, c) < areaEps && cut_ring(mesh, new Index3i(ends.a, ends.b, w)))
+                    return true;
+            }
+            return false;
+        }
+
+        static bool cut_ring(DMesh3 mesh, Index3i ring)
+        {
+            for (int k = 0; k < 3; ++k)
+                if (mesh.IsBoundaryVertex(ring[k]) || mesh.IsBowtieVertex(ring[k]))
+                    return false;
+            // the triangles at the ring on the side of those that run along it in its direction
+            var side = new HashSet<int>();
+            for (int k = 0; k < 3; ++k) {
+                int v = ring[k], before = ring[(k + 2) % 3], after = ring[(k + 1) % 3];
+                for (int far = after; far != before;) {
+                    int tid = triangle_along(mesh, v, far);
+                    if (tid == DMesh3.InvalidID)
+                        return false;
+                    side.Add(tid);
+                    Index3i t = mesh.GetTriangle(tid);
+                    far = t.a == v ? t.c : t.b == v ? t.a : t.b;
+                }
+            }
+            var triangles = side.OrderBy(t => t).Select(t => new KeyValuePair<Index3i, int>(mesh.GetTriangle(t), mesh.GetTriangleGroup(t))).ToArray();
+            foreach (int tid in side)
+                mesh.RemoveTriangle(tid, false, false);
+            int[] copy = { mesh.AppendVertex(mesh, ring.a), mesh.AppendVertex(mesh, ring.b), mesh.AppendVertex(mesh, ring.c) };
+            int of(int v) => v == ring.a ? copy[0] : v == ring.b ? copy[1] : v == ring.c ? copy[2] : v;
+            foreach (var t in triangles)
+                mesh.AppendTriangle(new Index3i(of(t.Key.a), of(t.Key.b), of(t.Key.c)), t.Value);
+            // (each lid with the triangle group of its own side)
+            int other = mesh.FindEdge(ring.a, ring.b);
+            mesh.AppendTriangle(ring, mesh.GetTriangleGroup(other == DMesh3.InvalidID ? DMesh3.InvalidID : mesh.GetEdgeT(other).a));
+            mesh.AppendTriangle(new Index3i(copy[2], copy[1], copy[0]), triangles[0].Value);
+            return true;
+        }
+
+        // the triangle that has the edge from a to b in this direction
+        static int triangle_along(DMesh3 mesh, int a, int b)
+        {
+            int eid = mesh.FindEdge(a, b);
+            if (eid == DMesh3.InvalidID)
+                return DMesh3.InvalidID;
+            Index2i et = mesh.GetEdgeT(eid);
+            foreach (int tid in new[] { et.a, et.b }) {
+                if (tid == DMesh3.InvalidID)
+                    continue;
+                Index3i t = mesh.GetTriangle(tid);
+                if ((t.a == a && t.b == b) || (t.b == a && t.c == b) || (t.c == a && t.a == b))
+                    return tid;
+            }
+            return DMesh3.InvalidID;
         }
 
         static int remove_tiny_components(DMesh3 mesh, double areaEps, double tinyArea)

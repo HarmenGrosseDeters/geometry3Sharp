@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// RefuseWrapMissingVolume (#3494): an alpha wrap that passed openings wider than alpha covers both sides of the surface, and the solid is gone. A closed body beside it hides
+    /// RefuseWrapMissingVolume and the mark Losses.EnclosedSpace (#3494): an alpha wrap that passed openings wider than alpha covers both sides of the surface, and the solid is gone. A closed body beside it hides
     /// that from the thin-shell check. Small scenes with a coarse alpha; the solidify is made to fail, so that the wrap runs.
     /// </summary>
     public class MeshRobustRepairWrapMissingVolumeTests
@@ -64,13 +64,15 @@ namespace geometry3Sharp.Tests
         static double Winding(DMesh3 m, Vector3d p) { return new DMeshAABBTree3(m, true).WindingNumber(p); }
 
         [Fact]
-        public void ASkinBesideASolid_IsRefused_AndSuccessWithoutTheOption()
+        public void ASkinBesideASolid_IsRefused_AndMarkedWithoutTheOption()
         {
             DMesh3 m = Scene(2);
             MeshRobustRepair off = Repair(m, false, Alpha);
             Assert.True(off.Apply());
             Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, off.ResultPath);
-            Assert.True(double.IsNaN(off.WrapMissingVolumeShare));
+            Assert.Equal("", off.ResultReason);
+            Assert.Equal(MeshRobustRepair.Losses.EnclosedSpace, off.ResultLosses & MeshRobustRepair.Losses.EnclosedSpace);
+            Assert.InRange(off.WrapMissingVolumeShare, 0.75, 0.9);
             Assert.InRange(Winding(off.Mesh, new Vector3d(0.2, 0.1, -0.1)), -0.01, 0.01);       // (the solid of the open box is gone)
 
             MeshRobustRepair on = Repair(m, true, Alpha);
@@ -98,7 +100,69 @@ namespace geometry3Sharp.Tests
             Assert.True(on.Apply());
             Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, on.ResultPath);
             Assert.Equal(0, on.WrapMissingVolumeShare);
+            Assert.Equal(0, off.WrapMissingVolumeShare);
+            Assert.Equal(MeshRobustRepair.Losses.None, (on.ResultLosses | off.ResultLosses) & MeshRobustRepair.Losses.EnclosedSpace);
             Assert.Equal(Coordinates(off.Mesh), Coordinates(on.Mesh));
+        }
+
+        /// <summary> the mark changes neither the mesh nor the success; it goes with MarkLostSurface; an instance used again starts without it; and it is the same in every frame </summary>
+        [Fact]
+        public void TheMarkForEnclosedSpace_OnlyDescribesTheResult()
+        {
+            DMesh3 m = Scene(2);
+            MeshRobustRepair marked = Repair(m, false, 32), unmarked = Repair(m, false, 32);
+            unmarked.MarkLostSurface = false;
+            Assert.True(unmarked.Apply());
+            Assert.Equal(MeshRobustRepair.Losses.None, unmarked.ResultLosses);
+            Assert.True(double.IsNaN(unmarked.WrapMissingVolumeShare));
+            double share = double.NaN;
+            for (int run = 0; run < 2; ++run) {
+                marked.Mesh = new DMesh3(m);
+                Assert.True(marked.Apply());
+                Assert.True(marked.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
+                Assert.Equal(Coordinates(unmarked.Mesh), Coordinates(marked.Mesh));
+                if (run == 1)
+                    Assert.Equal(share, marked.WrapMissingVolumeShare);
+                share = marked.WrapMissingVolumeShare;
+            }
+            marked.Mesh = Box(Vector3d.Zero, 0.5, 2);
+            Assert.True(marked.Apply());
+            Assert.Equal(MeshRobustRepair.Losses.None, marked.ResultLosses);
+            Assert.True(double.IsNaN(marked.WrapMissingVolumeShare));
+        }
+
+        [Theory]        // (split for the time: a wrap per frame)
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void TheMarkForEnclosedSpace_DoesNotDependOnTheFrame(int part)
+        {
+            DMesh3 m = Scene(2);
+            MeshRobustRepair first = Repair(m, false, 32);
+            Assert.True(first.Apply());
+            foreach (Similarity s in Similarity.All().Where((_, i) => i % 4 == part)) {
+                MeshRobustRepair r = Repair(Invariance.Transformed(m, s), false, 32);
+                Assert.True(r.Apply());
+                Assert.True(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
+                if (s.IsExact)
+                    Assert.Equal(first.WrapMissingVolumeShare, r.WrapMissingVolumeShare);
+                else
+                    Assert.InRange(r.WrapMissingVolumeShare, 0.7, 0.9);
+            }
+        }
+
+        /// <summary> cancelled during the marks, the result is complete: a success without the mark </summary>
+        [Fact]
+        public void CancelledAtTheLastCall_IsASuccessWithoutTheMark()
+        {
+            MeshRobustRepair r = Repair(Scene(2), false, Alpha);
+            bool measured = false;
+            r.CancelF = () => measured |= r.PhaseMilliseconds.ContainsKey("thickened_surface");
+            Assert.True(r.Apply());
+            Assert.True(measured);
+            Assert.True(double.IsNaN(r.WrapMissingVolumeShare));
+            Assert.False(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
         }
 
         /// <summary> the gaps between the plates are wider than alpha, but not wider than twice alpha: the second wrap keeps the solid </summary>
@@ -117,6 +181,124 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh, true));
             Assert.InRange(Winding(on.Mesh, new Vector3d(0.2, 0.1, -0.1)), 0.99, 1.01);
             Assert.InRange(Winding(on.Mesh, new Vector3d(1, 0.1, -0.1)), 0.99, 1.01);
+        }
+
+        /// <summary> what the wrap holds is read from the crossings of the lines with its surface: the same share, bit for bit, as with its winding number at every place, also where the wrap is
+        /// inside out, stored twice, open or has touching parts, and the crossings do not tell </summary>
+        [Fact]
+        public void TheShareFromCrossings_IsTheShareFromWindingNumbers()
+        {
+            DMesh3 two = Box(Vector3d.Zero, 0.5, 4), body = Box(Vector3d.Zero, 0.4, 3), beside = Box(new Vector3d(1, 0, 0), 0.3, 4);
+            MeshEditor.Append(two, beside);
+            DMesh3 insideOut = new DMesh3(body), twice = new DMesh3(body), touching = new DMesh3(body), open = new DMesh3(body), hollow = new DMesh3(body), inner = Box(Vector3d.Zero, 0.2, 3);
+            insideOut.ReverseOrientation();
+            MeshEditor.Append(twice, body);
+            MeshEditor.Append(touching, Box(new Vector3d(0.6, 0, 0), 0.2, 2));
+            open.RemoveTriangle(0);
+            inner.ReverseOrientation();
+            MeshEditor.Append(hollow, inner);
+            foreach (DMesh3 wrap in new[] { two, body, beside, insideOut, twice, touching, open, hollow }) {
+                double share = MeshRobustRepairWrapVolume.MissingShare(two, two, wrap, grid: 16);
+                Assert.Equal(MeshRobustRepairWrapVolume.MissingShare(two, two, wrap, grid: 16, crossings: false), share);
+                Assert.True(ReferenceEquals(wrap, two) ? share == 0 : share > 0.1);
+            }
+            Assert.Equal(1, MeshRobustRepairWrapVolume.MissingShare(two, two, insideOut, grid: 16));
+        }
+
+        static double SameShare(DMesh3 given, DMesh3 wrap, int grid)
+        {
+            double share = MeshRobustRepairWrapVolume.MissingShare(given, given, wrap, grid: grid);
+            Assert.Equal(MeshRobustRepairWrapVolume.MissingShare(given, given, wrap, grid: grid, crossings: false), share);
+            Assert.Equal(share, MeshRobustRepairWrapVolume.MissingShare(given, given, wrap, false, grid));
+            return share;
+        }
+
+        /// <summary> the wrap ends in the middle of the places on the lines, exactly: a side taken wrongly changes a whole layer of places, and here the refusal </summary>
+        [Fact]
+        public void AWrapThatEndsInTheMiddleOfPlaces_IsReadByTheWindingNumber()
+        {
+            DMesh3 given = Box(0.5 * Vector3d.One, 0.5, 1);
+            for (int axis = 0; axis < 3; ++axis)
+                foreach (double from in new[] { 1 / 16.0, 3 / 16.0 }) {
+                    DMesh3 wrap = Box(0.5 * Vector3d.One, 0.5, 1);
+                    foreach (int v in wrap.VertexIndices()) {
+                        Vector3d p = wrap.GetVertex(v);
+                        p[axis] = p[axis] < 0.5 ? from : 1;
+                        wrap.SetVertex(v, p);
+                    }
+                    Assert.InRange(SameShare(given, wrap, 48), from - 0.03, from + 0.03);
+                }
+        }
+
+        /// <summary> two bodies touch the only line along x with one corner each, from the side: the triangles at the corners go in and out in turn, but nothing between them is inside </summary>
+        [Fact]
+        public void ALineThroughCornersOfTheWrap_IsReadByTheWindingNumber()
+        {
+            DMesh3 given = Box(0.5 * Vector3d.One, 0.5, 1);
+            var random = new Random(4202);
+            for (int run = 0; run < 100; ++run) {
+                var wrap = new DMesh3();
+                foreach (double x in new[] { 0.1, 0.9 }) {
+                    var p = new Vector3d[4];
+                    p[0] = new Vector3d(x, 0.4142, 0.5772);
+                    for (int i = 1; i < 4; ++i)
+                        p[i] = p[0] + new Vector3d(0.6 * random.NextDouble() - 0.3, 0.05 + 0.35 * random.NextDouble(), 0.6 * random.NextDouble() - 0.3);
+                    bool turned = (p[1] - p[0]).Cross(p[2] - p[0]).Dot(p[3] - p[0]) > 0;
+                    int a = wrap.AppendVertex(p[0]), b = wrap.AppendVertex(p[turned ? 2 : 1]), c = wrap.AppendVertex(p[turned ? 1 : 2]), d = wrap.AppendVertex(p[3]);
+                    wrap.AppendTriangle(a, b, c);
+                    wrap.AppendTriangle(a, d, b);
+                    wrap.AppendTriangle(b, d, c);
+                    wrap.AppendTriangle(c, d, a);
+                }
+                SameShare(given, wrap, 1);
+            }
+        }
+
+        /// <summary> a side of the wrap lies in the plane of the only line along an axis: the line meets the edges of the two end faces, in and out, and runs on the surface between them </summary>
+        [Fact]
+        public void ALineInASideOfTheWrap_IsReadByTheWindingNumber()
+        {
+            DMesh3 given = Box(0.5 * Vector3d.One, 0.5, 1);
+            for (int axis = 0; axis < 3; ++axis)
+                foreach (bool upper in new[] { false, true }) {
+                    DMesh3 wrap = Box(0.5 * Vector3d.One, 0.6, 1);
+                    foreach (int v in wrap.VertexIndices()) {
+                        Vector3d p = wrap.GetVertex(v);
+                        if (p[(axis + 1) % 3] > 0.5 == upper)
+                            p[(axis + 1) % 3] = 0.4142;
+                        wrap.SetVertex(v, p);
+                    }
+                    SameShare(given, wrap, 1);
+                }
+        }
+
+        /// <summary> no crossings are used where the wrap is open or its triangles do not agree in orientation </summary>
+        [Fact]
+        public void AWrapThatIsNoSolid_IsReadByTheWindingNumber()
+        {
+            DMesh3 given = Box(0.5 * Vector3d.One, 0.5, 1), turned = Box(0.5 * Vector3d.One, 0.5, 1), tube = Box(0.5 * Vector3d.One, 0.5, 1);
+            turned.ReverseTriOrientation(0);
+            foreach (int t in tube.TriangleIndices().ToArray())
+                if (Math.Abs(tube.GetTriNormal(t).z) > 0.9)
+                    tube.RemoveTriangle(t);
+            Assert.True(turned.IsClosed());
+            Assert.InRange(SameShare(given, turned, 48), 0.05, 0.08);
+            Assert.InRange(SameShare(given, tube, 16), 0.05, 0.09);
+        }
+
+        /// <summary> nothing is missing, and the only solid is a small box in one corner of a large open input: 0, not NaN; and without the box NaN </summary>
+        [Fact]
+        public void ASmallSolidInACorner_IsFound()
+        {
+            for (int corner = 0; corner < 2; ++corner) {
+                DMesh3 m = Box((corner == 0 ? 0.02 : 0.98) * Vector3d.One, 0.02, 1), sheet = new DMesh3();
+                Vector3d far = (corner == 0 ? 1 : 0) * Vector3d.One, inward = corner == 0 ? -Vector3d.One : Vector3d.One;
+                foreach (DMesh3 to in new[] { m, sheet })
+                    to.AppendTriangle(to.AppendVertex(far), to.AppendVertex(far + 0.001 * inward.x * Vector3d.AxisX), to.AppendVertex(far + 0.001 * inward.x * Vector3d.AxisY));
+                Assert.Equal(0, SameShare(m, m, 32));
+                Assert.Equal(0, SameShare(m, Box(0.5 * Vector3d.One, 0.6, 1), 32));
+                Assert.True(double.IsNaN(SameShare(sheet, Box(0.5 * Vector3d.One, 0.6, 1), 8)));
+            }
         }
 
         /// <summary> cancelled at any call: false, and not refused for the volume </summary>
@@ -310,6 +492,18 @@ namespace geometry3Sharp.Tests
             r.Mesh = Box(Vector3d.Zero, 0.5, 4);        // (needs no wrap)
             Assert.True(r.Apply());
             Assert.True(double.IsNaN(r.WrapMissingVolumeShare));
+        }
+
+        /// <summary> a skin of 2 % of the solid: the number says so, the mark is for more than 5 % </summary>
+        [Fact]
+        public void ASmallSkin_IsMeasured_NotMarked()
+        {
+            DMesh3 m = OpenBox(4);
+            MeshEditor.Append(m, Box(new Vector3d(1.8, 0, 0), 1.5, 6));
+            MeshRobustRepair r = Repair(m, false, Alpha);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.InRange(r.WrapMissingVolumeShare, 0.01, 0.04);
+            Assert.False(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
         }
 
         /// <summary> parts repaired one by one: the share is the largest of theirs, not that of the attempt as a whole </summary>

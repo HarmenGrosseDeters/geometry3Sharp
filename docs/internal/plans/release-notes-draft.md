@@ -64,7 +64,8 @@ Cases where the library reports success and the result can be wrong:
 - `MeshRobustRepair`: its solidify step can fill narrow gaps and close an open shell with a false lid, without a mark in
   `ResultLosses` ([#3719](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3719)).
 - `MeshRobustRepair` can end in the alpha wrap with only a thin skin around the surface and most of the solid missing.
-  `RefuseWrapMissingVolume` (off by default) refuses such a result ([#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494)).
+  The result is marked `EnclosedSpace` in `ResultLosses`, as are right results around enclosed air, eg a lampshade;
+  `RefuseWrapMissingVolume` (off by default) refuses both ([#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494)).
 - `MeshRobustRepair` and `MeshAutoRepair`: in a file that has triangles stored twice and also gaps or turned triangles, an
   edge of the surface can be turned.
 - `MeshRobustRepair`, when it falls back to its grid: a body with walls thinner than a grid cell can lose walls. Such
