@@ -26,7 +26,7 @@ MUTANTS: without the guard an empty side is possible (SAT).
 
 The scans `while (l < iCount && ...)` and `while (r >= 0 && ...)`, the recursion on (iStart, n0) and
 (iStart + n0, n1) and the level loop are not modelled as loops: `source_contracts` pins their text, each with a drift
-test (test_split_source.py, in the fast gate).
+test.
 """
 import json
 import pathlib
