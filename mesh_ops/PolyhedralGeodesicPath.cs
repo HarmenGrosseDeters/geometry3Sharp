@@ -51,7 +51,7 @@ namespace g3
         /// <summary> the distance of the target from the sources: Distance[v] of the run for a vertex, for a point in a triangle the smallest length of a straight segment
         /// from the point to a window of the triangle's edges or to a corner plus the corner's distance; NaN if there is no distance </summary>
         public double Distance { get; internal set; } = double.NaN;
-        /// <summary> the sum of the lengths of the segments between consecutive Points (in 3D); equals Distance up to the tolerance of the class (see the docs of the class and GEODESICS_PROOFS.md A.8); 0 unless Status is Ok </summary>
+        /// <summary> the sum of the lengths of the segments between consecutive Points (in 3D); equals Distance to about 1e-14 relative on ordinary meshes; next to narrow triangles it can be up to 1e-6 of the extent longer (GEODESICS_PROOFS.md A.8); 0 unless Status is Ok </summary>
         public double Length { get; internal set; }
         public List<SurfacePathPoint> Points { get; internal set; } = new List<SurfacePathPoint>();
         public List<int> Faces { get; internal set; } = new List<int>();
@@ -156,16 +156,67 @@ namespace g3
         PolyhedralGeodesicPath Finish(PolyhedralGeodesicPath res, List<SurfacePathPoint> pts, List<int> fcs, bool ok)
         {
             if (!ok) { res.Status = PolyhedralGeodesicPathStatus.TraceFailed; res.Points = pts; res.Faces = fcs; return res; }
-            double len = 0;
-            for (int i = pts.Count - 2; i >= 0; --i) len += Down(pts[i + 1].Position - pts[i].Position).Length;      // (from the source end: the order of the returned points)
             // the walk runs in rounded unfoldings: a path that does not have the distance's length went a wrong way (narrow triangles) and is not returned as one
-            bool off = !(Math.Abs(len - Down(res.Distance)) <= 1e-6 * extent);
+            double len = LengthOf(pts), distance = Down(res.Distance), limit = 1e-6 * extent;
+            if (len - distance > PathSlack * extent) {
+                if (len - distance > limit) limit = 1e-9 * extent;       // (a walk that went wrong is returned only where it could be put right)
+                if (EndAtMissedVertices(pts, fcs)) len = LengthOf(pts);
+            }
+            bool off = !(Math.Abs(len - distance) <= limit);
             if (off) { res.Status = PolyhedralGeodesicPathStatus.TraceFailed; res.Points = pts; res.Faces = fcs; return res; }
             pts.Reverse(); fcs.Reverse();
             res.Source = pts[0].Vertex;                      // the vertex the walk ended at (a source); equals the root of the run except at near ties
             len = Up(len);
             res.Status = PolyhedralGeodesicPathStatus.Ok; res.Points = pts; res.Faces = fcs; res.Length = len;
             return res;
+        }
+
+        internal const double PathSlack = 1e-12;     // of the extent: the paths of ordinary meshes are closer to the distance
+
+        double LengthOf(List<SurfacePathPoint> pts)
+        {
+            double len = 0;
+            for (int i = pts.Count - 2; i >= 0; --i) len += Down(pts[i + 1].Position - pts[i].Position).Length;      // (from the source end: the order of the returned points)
+            return len;
+        }
+
+        // A narrow triangle turns the unfolded origin image by about eps / width, so the walk can pass beside a vertex that the shortest path goes through, and then runs round it. Where consecutive
+        // points lie on edges of one vertex, the path through that vertex runs in the same triangles; it is taken where it is shorter. So the result stays a path on the surface and only gets shorter.
+        internal bool EndAtMissedVertices(List<SurfacePathPoint> pts, List<int> fcs)
+        {
+            bool changed = false;
+            for (bool again = true; again;) {       // (it ends: every change leaves fewer points on edges; a vertex taken late can make an earlier one shorter)
+                again = false;
+                for (int i = 1; i + 1 < pts.Count; ++i) {
+                    if (pts[i].Edge < 0) continue;
+                    Index2i ev = Mesh.GetEdgeV(pts[i].Edge);
+                    if (TryThrough(ev.a, i, pts, fcs) || TryThrough(ev.b, i, pts, fcs)) again = changed = true;
+                }
+            }
+            return changed;
+        }
+
+        bool TryThrough(int v, int first, List<SurfacePathPoint> pts, List<int> fcs)
+        {
+            int last = first;
+            while (first > 0 && IsAtOrOnEdgeOf(pts[first - 1], v)) --first;
+            while (last + 1 < pts.Count && IsAtOrOnEdgeOf(pts[last + 1], v)) ++last;
+            SurfacePathPoint through = VertexPoint(v);
+            double before = 0, after = 0;
+            for (int i = Math.Max(first - 1, 0); i <= last && i + 1 < pts.Count; ++i) before += Down(pts[i + 1].Position - pts[i].Position).Length;
+            if (first > 0) after += Down(through.Position - pts[first - 1].Position).Length;
+            if (last + 1 < pts.Count) after += Down(pts[last + 1].Position - through.Position).Length;
+            if (!(after < before)) return false;
+            pts.RemoveRange(first, last - first); fcs.RemoveRange(first, last - first);
+            pts[first] = through;
+            return true;
+        }
+
+        bool IsAtOrOnEdgeOf(in SurfacePathPoint p, int v)
+        {
+            if (p.Edge < 0) return p.Vertex == v;
+            Index2i ev = Mesh.GetEdgeV(p.Edge);
+            return ev.a == v || ev.b == v;
         }
 
         SurfacePathPoint VertexPoint(int v) => new SurfacePathPoint { Position = Mesh.GetVertex(v), Vertex = v, Edge = -1, T = 0, Face = -1 };
@@ -229,11 +280,12 @@ namespace g3
                 if (pf < 0) return -1;
                 if (++steps > cap) return -1;
                 Index2i ev = Mesh.GetEdgeV(e); double L = elen[e];
-                if (qy > 0) {
-                    double t = qy / (qy - sy);
+                // (a height of exactly 0 is a needle or a target within rounding of the edge: the crossing still belongs to the path, unless its last point is already on this edge)
+                if (qy > 0 || !IsOnEdge(pts[pts.Count - 1], e, ev)) {
+                    double t = qy > 0 ? qy / (qy - sy) : 0;
                     double xx = Math.Min(Math.Max(qx + (sx - qx) * t, 0), L);
                     // the line crosses the edge at one of its end vertices: the leg ends there (a subpath of a shortest path is shortest: the vertex continues with its own record)
-                    double tolX = Math.Min(posTolGlobal, 1e-6 * L);
+                    double tolX = qy > 0 ? Math.Min(posTolGlobal, 1e-6 * L) : 0;      // (at height 0 the last point itself lies there: the walk goes on along its own window)
                     int endV = xx <= tolX ? ev.a : (xx >= L - tolX ? ev.b : -1);
                     if (endV >= 0) { fcs.Add(cf); pts.Add(VertexPoint(endV)); return endV; }
                     fcs.Add(cf); pts.Add(EdgePoint(e, xx)); qx = xx; qy = 0;
@@ -287,6 +339,8 @@ namespace g3
                 cf = pf; pf = Other(e2, pf); e = e2; qx = nqx; qy = nqy; sx = nsx; sy = nsy;
             }
         }
+
+        static bool IsOnEdge(in SurfacePathPoint p, int e, Index2i ends) => p.Vertex >= 0 ? p.Vertex == ends.a || p.Vertex == ends.b : p.Edge == e;
 
         // The error of a distance that is too short is at most the length of any path on the surface less the distance (GEODESICS_PROOFS.md A.15, #3492). Next to a needle a window's Xi holds
         // the detour of its whole opened interval, although the vertex it reaches is hit by a real ray. So where xiV is large, the path to the vertex is traced back to the next
