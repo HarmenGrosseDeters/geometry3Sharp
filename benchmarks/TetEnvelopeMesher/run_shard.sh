@@ -14,7 +14,8 @@ if [ "$MODE" = trace ]; then
 fi
 FRESH="$(dirname "$0")/fresh100b.txt"
 # xnew, xnewpilot: 100 models nobody has looked at (fresh100b.txt): the check, then its cost
-case "$MODE" in xnewpilot) IDS="$(head -n 5 "$FRESH" | tr '\n' ' ')";; xnew) IDS="$(tail -n +6 "$FRESH" | tr '\n' ' ')";; xpilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; xfull | xcost) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
+# xrefuse: the known and the fresh models: the cheaper distance, and what refusing costs
+case "$MODE" in xrefuse) IDS="$(cat "$LIST" <(echo) "$FRESH" | tr '\n' ' ')";; xnewpilot) IDS="$(head -n 5 "$FRESH" | tr '\n' ' ')";; xnew) IDS="$(tail -n +6 "$FRESH" | tr '\n' ' ')";; xpilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; xfull | xcost) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
 [ "$SHARD" = 0 ] && IDS="$IDS 218730"
 k=0
 for id in $IDS; do
@@ -30,7 +31,7 @@ for id in $IDS; do
     rm -f "$f"; continue
   fi
   if [ "${MODE:0:1}" = x ]; then
-    timeout 1500 dotnet "$DLL" $([ "$MODE" = xcost ] && echo crossing-cost || echo crossing) "$f" 2> "$DIR/err" | tee -a "$OUT"; rc=${PIPESTATUS[0]}
+    timeout 3000 dotnet "$DLL" $(case "$MODE" in xcost) echo crossing-cost;; xrefuse) echo refuse;; *) echo crossing;; esac) "$f" 2> "$DIR/err" | tee -a "$OUT"; rc=${PIPESTATUS[0]}
     [ "$rc" -eq 0 ] || echo "$id | EXIT $rc $(head -c 300 "$DIR/err" | head -n 1 | sed "s#$DIR##g")" | tee -a "$OUT"
     rm -f "$f"; continue
   fi

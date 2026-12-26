@@ -21,6 +21,25 @@ namespace TetEnvelopeMesher
                 Console.WriteLine($"{id} | cost | {arm} | {best[0]:F3} s | shape {best[1]:F3} s | both {best[2]:F3} s | {f.SolidTopology} | {f.ShapeNote} | input {f.InputShape} | tets {f.ResultShape} | whole {100 * f.WholeSurfaceDistance / size:F3} % | same tets {same}");
             }
         }
+        /// <summary> the cheaper distance and what refusing costs (#2964): off, the shape check, both checks, shape refused, shape and distance refused; twice in turn after a warm-up, the faster counts. SurfaceTolerance: off, both and all refused, once </summary>
+        public static void Refuse(string id, DMesh3 mesh)
+        {
+            double size = mesh.GetBounds().DiagonalLength;
+            foreach (string arm in new[] { "default", "tolerance" }) {
+                MeshTetrahedralization make(int k) => new MeshTetrahedralization(mesh) { SurfaceTolerance = arm == "default" ? 0 : 0.001, CheckCrossingInput = k > 0, MeasureDistance = k > 1, RequireSameSolid = k > 2, MaxWholeDistance = k > 3 ? 0.02 : 0 };
+                var t = make(0); if (!t.Compute()) { Console.WriteLine($"{id} | refuse | {arm} | refused {t.Status}"); continue; }
+                string h = Program.Hash(t.Result); var best = new[] { 1e9, 1e9, 1e9, 1e9, 1e9 }; var last = new MeshTetrahedralization[5]; bool same = true;
+                for (int round = 0; round < (arm == "default" ? 2 : 1); ++round) foreach (int k in arm == "default" ? new[] { 0, 1, 2, 3, 4 } : new[] { 0, 2, 4 }) {
+                    var sw = Stopwatch.StartNew(); t = make(k); t.Compute(); best[k] = Math.Min(best[k], sw.Elapsed.TotalSeconds); last[k] = t; if (k < 3) same &= Program.Hash(t.Result) == h;
+                }
+                TetMeshFidelity f = last[2].Fidelity; string time(int k) => best[k] < 1e9 ? $"{best[k]:F3}" : "-";
+                Console.WriteLine($"{id} | refuse | {arm} | {time(0)} | {time(1)} | {time(2)} | {time(3)} | {time(4)} | {f.SolidTopology} | {f.ShapeNote} | whole {100 * f.WholeSurfaceDistance / size:F3} % | same tets {same}");
+                var full = new TetMeshFidelity(); full = TetMeshFidelity.Measure(last[0].Result, mesh); full.Judge(last[0].Result, mesh); full.MeasureWholeDistance(last[0].Result, mesh); Console.WriteLine($"{id} | without limit | {arm} | whole {100 * full.WholeSurfaceDistance / size:F3} %");
+                if (f.SolidTopology != TetMeshFidelity.TopologyResult.Different && !(f.WholeSurfaceDistance > 0.02 * size)) continue;
+                Console.WriteLine($"{id} | marked | {arm} | {Judge.Line(last[2].Result, mesh, out _)}");
+                foreach (int k in new[] { 3, 4 }) if (last[k] != null) Console.WriteLine($"{id} | {(k == 3 ? "shape refused" : "all refused")} | {arm} | {last[k].Status} | {(last[k].Status == MeshTetrahedralization.TetStatus.Success ? Judge.Line(last[k].Result, mesh, out _) : last[k].Error)}");
+            }
+        }
         public static void Run(string id, DMesh3 mesh)
         {
             double size = mesh.GetBounds().DiagonalLength;
