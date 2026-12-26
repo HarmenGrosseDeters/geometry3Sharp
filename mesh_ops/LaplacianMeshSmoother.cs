@@ -172,6 +172,13 @@ namespace g3
             bool bPreserveExteriorRings,
             double borderWeight = 10.0, double interiorWeight = 0.0)
         {
+            return TryRegionSmooth(mesh, triangles, nConstrainLoops, nIncludeExteriorRings, bPreserveExteriorRings, borderWeight, interiorWeight, false);
+        }
+
+        // keepOpenings: the vertices at the boundary edges of the mesh stay where they are, as those at the border of the region do
+        internal static bool TryRegionSmooth(DMesh3 mesh, IEnumerable<int> triangles, int nConstrainLoops, int nIncludeExteriorRings,
+            bool bPreserveExteriorRings, double borderWeight, double interiorWeight, bool keepOpenings)
+        {
             HashSet<int> fixedVerts = new HashSet<int>();
             if ( nIncludeExteriorRings > 0 ) {
                 MeshFaceSelection expandTris = new MeshFaceSelection(mesh);
@@ -237,6 +244,14 @@ namespace g3
 
                     constrained.UnionWith(next_layer);
                     w = Math.Sqrt(w);
+                }
+            }
+
+            if (keepOpenings) {
+                foreach (int base_eid in submesh.BaseBoundaryE) {
+                    Index2i ev = submesh.MapVerticesToSubmesh(mesh.GetEdgeV(base_eid));
+                    smoother.SetConstraint(ev.a, smoothMesh.GetVertex(ev.a), with_interior(borderWeight), true);
+                    smoother.SetConstraint(ev.b, smoothMesh.GetVertex(ev.b), with_interior(borderWeight), true);
                 }
             }
 

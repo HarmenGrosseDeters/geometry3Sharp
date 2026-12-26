@@ -246,28 +246,18 @@ namespace g3
                 Interval1d heights = Interval1d.Empty;
                 foreach (Triangle3d t in caps)
                     for (int j = 0; j < 3; ++j) {
-                        AxisAlignedBox3d corner = Corner(ref frame, t[j]);
+                        AxisAlignedBox3d corner = ExactMeshAlignedBoxes.Corner(ref frame, t[j]);
                         heights.Contain(corner.Min.z);
                         heights.Contain(corner.Max.z);
                     }
                 bottom = heights.a; top = heights.b;
             }
 
-            /// <summary> a box around L(p) (infinite where a value is not finite) </summary>
-            internal static AxisAlignedBox3d Corner(ref Matrix3d frame, Vector3d p)
-            {
-                AxisAlignedBox3d box;
-                if (ExactMeshAlignedBoxes.Box(ref frame, p, p, p, out box))
-                    return box;
-                return new AxisAlignedBox3d(double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity,
-                    double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity);
-            }
-
             /// <summary> adds the triangle, unless it is proved to have no point in the range of heights </summary>
             internal void Add(int id, Vector3d v0, Vector3d v1, Vector3d v2)
             {
                 Matrix3d f = frame;
-                AxisAlignedBox3d a = Corner(ref f, v0), b = Corner(ref f, v1), c = Corner(ref f, v2);
+                AxisAlignedBox3d a = ExactMeshAlignedBoxes.Corner(ref f, v0), b = ExactMeshAlignedBoxes.Corner(ref f, v1), c = ExactMeshAlignedBoxes.Corner(ref f, v2);
                 AxisAlignedBox3d box;
                 if (!in_range(a, b, c, bottom, top, out box))
                     return;
@@ -333,31 +323,6 @@ namespace g3
                     box.Contain(b);
             }
 
-            // TriangleSeparatingAxes.Compute for a triangle with its corners somewhere in the boxes a, b, c: the axes of the boxes' centers (any axis is valid), and
-            // on each the interval of all three boxes with the margin of that class, so that BoxApart is right for every such triangle
-            internal static void axes_of(ref AxisAlignedBox3d a, ref AxisAlignedBox3d b, ref AxisAlignedBox3d c, double[] data)
-            {
-                TriangleSeparatingAxes.Compute(a.Center, b.Center, c.Center, data, 0);
-                for (int k = 0; k < 4; ++k) {
-                    var axis = new Vector3d(data[3 * k], data[3 * k + 1], data[3 * k + 2]);
-                    double lo, hi, lo1, hi1, lo2, hi2;
-                    interval(ref axis, ref a, out lo, out hi);
-                    interval(ref axis, ref b, out lo1, out hi1);
-                    interval(ref axis, ref c, out lo2, out hi2);
-                    // (NaN if an end is NaN: then nothing is apart along this axis)
-                    data[12 + 2 * k] = Math.Min(lo, Math.Min(lo1, lo2));
-                    data[13 + 2 * k] = Math.Max(hi, Math.Max(hi1, hi2));
-                }
-            }
-
-            // the smallest and the largest projection of a box are those of two opposite corners
-            static void interval(ref Vector3d axis, ref AxisAlignedBox3d b, out double lo, out double hi)
-            {
-                var first = new Vector3d(axis.x >= 0 ? b.Min.x : b.Max.x, axis.y >= 0 ? b.Min.y : b.Max.y, axis.z >= 0 ? b.Min.z : b.Max.z);
-                var last = new Vector3d(axis.x >= 0 ? b.Max.x : b.Min.x, axis.y >= 0 ? b.Max.y : b.Min.y, axis.z >= 0 ? b.Max.z : b.Min.z);
-                TriangleSeparatingAxes.Interval(axis.x, axis.y, axis.z, first, last, last, out lo, out hi);
-            }
-
             /// <summary>
             /// the ids of the added triangles that can have a point in common with the cap triangle, appended to hits; it must lie in the range of heights.
             /// Not for several threads at once
@@ -367,9 +332,9 @@ namespace g3
                 if (tree == null)
                     tree = new TriangleBoxTree(boxes);
                 Matrix3d f = frame;
-                AxisAlignedBox3d a = Corner(ref f, v0), b = Corner(ref f, v1), c = Corner(ref f, v2), all = a;
+                AxisAlignedBox3d a = ExactMeshAlignedBoxes.Corner(ref f, v0), b = ExactMeshAlignedBoxes.Corner(ref f, v1), c = ExactMeshAlignedBoxes.Corner(ref f, v2), all = a;
                 all.Contain(b); all.Contain(c);
-                axes_of(ref a, ref b, ref c, axes);
+                ExactMeshAlignedBoxes.AxesOf(ref a, ref b, ref c, axes);
                 int from = hits.Count;
                 tree.QueryAgainstAxes(all, axes, 0, hits);
                 for (int i = from; i < hits.Count; ++i)
