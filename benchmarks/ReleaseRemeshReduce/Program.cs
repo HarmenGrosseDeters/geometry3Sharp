@@ -14,16 +14,27 @@ using gs;
 
 static class Program
 {
-    const int MaxTris = 150000;
+    static int MinTris = 0, MaxTris = 150000;
+    const double BorderLimit = 0.005;     // of the diagonal
 
     static int Main(string[] args)
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         if (args.Length == 1 && args[0] == "canary") return Canary();
+        if (int.TryParse(Environment.GetEnvironmentVariable("RR_MIN_TRIS"), out int lo)) MinTris = lo;
+        if (int.TryParse(Environment.GetEnvironmentVariable("RR_MAX_TRIS"), out int hi)) MaxTris = hi;
         if (args.Length >= 2 && args[0] == "screen") {
             DMesh3 m = Load(args[1]);
-            string why = m == null ? "load-failed" : m.TriangleCount < 4 ? "empty" : m.TriangleCount > MaxTris ? "too-large" : MeshRobustRepair.NotCleanReason(m);
-            Console.WriteLine(why == "" ? "clean " + m.TriangleCount : "no " + why);
+            // prints "clean closed|open <tris>": open = nothing wrong but "not closed"
+            if (m == null) Console.WriteLine("no load-failed");
+            else if (m.TriangleCount < Math.Max(4, MinTris)) Console.WriteLine("no too-small");
+            else if (m.TriangleCount > MaxTris) Console.WriteLine("no too-large");
+            else {
+                var d = MeshRobustRepair.FindDefects(m);
+                if (d == MeshRobustRepair.Defects.None) Console.WriteLine("clean closed " + m.TriangleCount);
+                else if (d == MeshRobustRepair.Defects.NotClosed) Console.WriteLine("clean open " + m.TriangleCount);
+                else Console.WriteLine("no " + MeshRobustRepair.DescribeDefects(d));
+            }
             return 0;
         }
         if (args.Length == 3 && args[0] == "run") {
@@ -158,29 +169,41 @@ static class Program
             if (!double.IsFinite(p.x) || !double.IsFinite(p.y) || !double.IsFinite(p.z)) { f.Add("not_finite"); return f; }
         }
         var c = res.IsCompact ? res : new DMesh3(res, true);
-        string nc = MeshRobustRepair.NotCleanReason(c);     // self-intersections included; the inputs are closed: a border is a fault
+        bool open = !input.IsClosed();
+        var found = MeshRobustRepair.FindDefects(c);     // self-intersections included; a closed input must stay closed
+        if (open) found &= ~MeshRobustRepair.Defects.NotClosed;
+        string nc = MeshRobustRepair.DescribeDefects(found);
         if (nc != "") f.Add("not_clean:" + (nc.Length > 60 ? nc.Substring(0, 60) : nc));
         MeshTopologySummary ti = MeshTopologySummary.Compute(input), tr = MeshTopologySummary.Compute(c);
         if (ti.Components != tr.Components) f.Add($"parts:{ti.Components}->{tr.Components}");
         if (ti.Genus != tr.Genus) f.Add($"genus:{ti.Genus}->{tr.Genus}");
-        List<(Vector3d center, double size, double volume)> pi = Parts(input), pr = Parts(c);
+        if (ti.BoundaryLoops != tr.BoundaryLoops) f.Add($"borders:{ti.BoundaryLoops}->{tr.BoundaryLoops}");
+        List<(Vector3d center, double size, double volume, double area, bool closed)> pi = Parts(input), pr = Parts(c);
         if (pi.Count == pr.Count) {
-            var left = new List<(Vector3d center, double size, double volume)>(pr);
-            double worst = 0;
+            var left = new List<(Vector3d center, double size, double volume, double area, bool closed)>(pr);
+            double worst = 0, worstArea = 0;
             foreach (var p in pi.OrderByDescending(p => Math.Abs(p.volume))) {
                 int best = 0;
                 for (int k = 1; k < left.Count; ++k)
                     if (Apart(p, left[k]) < Apart(p, left[best])) best = k;     // by centre AND size: nested parts share the centre
                 var q = left[best]; left.RemoveAt(best);
-                if (p.volume != 0 && Math.Sign(p.volume) != Math.Sign(q.volume)) { if (!f.Contains("inside_out")) f.Add("inside_out"); }
-                if (p.volume != 0) worst = Math.Max(worst, Math.Abs(q.volume / p.volume - 1));
+                if (p.closed && p.volume != 0 && Math.Sign(p.volume) != Math.Sign(q.volume)) { if (!f.Contains("inside_out")) f.Add("inside_out"); }
+                if (p.closed && p.volume != 0) worst = Math.Max(worst, Math.Abs(q.volume / p.volume - 1));
+                if (!p.closed && p.area != 0) worstArea = Math.Max(worstArea, Math.Abs(q.area / p.area - 1));
             }
             row["worst_part_volume_change"] = Math.Round(worst, 4);
+            row["worst_open_part_area_change"] = Math.Round(worstArea, 4);
             if (volumeRule && worst > 0.25) f.Add("volume");
+            if (volumeRule && worstArea > 0.25) f.Add("area");
         }
         double diag = input.GetBounds().DiagonalLength;
+        if (open) {
+            double border = BorderDistance(input, c) / diag;
+            row["border_over_diag"] = border;
+            if (limit > 0 && !(border <= BorderLimit)) f.Add("border");
+        }
         var sw = Stopwatch.StartNew();
-        var hd = new MeshHausdorffDistance(input, c) { Tolerance = limit > 0 ? 0.01 * limit : 0.0005 * diag, CancelF = () => sw.Elapsed.TotalSeconds > 60 };
+        var hd = new MeshHausdorffDistance(input, c) { Tolerance = limit > 0 ? 0.01 * limit : 0.0005 * diag, CancelF = () => sw.Elapsed.TotalSeconds > 300 };
         hd.Compute();
         row["distance_lower_over_diag"] = hd.LowerBound / diag; row["distance_upper_over_diag"] = hd.UpperBound / diag;
         if (limit > 0) {
@@ -191,23 +214,61 @@ static class Program
         return f;
     }
 
-    static double Apart((Vector3d center, double size, double volume) a, (Vector3d center, double size, double volume) b) =>
+    static double Apart((Vector3d center, double size, double volume, double area, bool closed) a, (Vector3d center, double size, double volume, double area, bool closed) b) =>
         a.center.Distance(b.center) + Math.Abs(a.size - b.size);
 
-    /// <summary> per connected part: bounding box centre, box diagonal and signed volume </summary>
-    static List<(Vector3d, double, double)> Parts(DMesh3 m)
+    /// <summary> per connected part: bounding box centre, box diagonal, signed volume, area, closed </summary>
+    static List<(Vector3d, double, double, double, bool)> Parts(DMesh3 m)
     {
         var cc = new MeshConnectedComponents(m);
         cc.FindConnectedT();
-        var list = new List<(Vector3d, double, double)>();
+        var list = new List<(Vector3d, double, double, double, bool)>();
         foreach (var comp in cc.Components) {
             AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
             foreach (int t in comp.Indices) { Index3i tv = m.GetTriangle(t); box.Contain(m.GetVertex(tv.a)); box.Contain(m.GetVertex(tv.b)); box.Contain(m.GetVertex(tv.c)); }
-            Vector3d o = box.Center; double vol = 0;
-            foreach (int t in comp.Indices) { Index3i tv = m.GetTriangle(t); vol += (m.GetVertex(tv.a) - o).Dot((m.GetVertex(tv.b) - o).Cross(m.GetVertex(tv.c) - o)) / 6; }
-            list.Add((o, box.DiagonalLength, vol));
+            Vector3d o = box.Center; double vol = 0, area = 0; bool closed = true;
+            foreach (int t in comp.Indices) {
+                Index3i tv = m.GetTriangle(t);
+                Vector3d a = m.GetVertex(tv.a) - o, b = m.GetVertex(tv.b) - o, d = m.GetVertex(tv.c) - o;
+                vol += a.Dot(b.Cross(d)) / 6;
+                area += 0.5 * (b - a).Cross(d - a).Length;
+                Index3i te = m.GetTriEdges(t);
+                if (m.IsBoundaryEdge(te.a) || m.IsBoundaryEdge(te.b) || m.IsBoundaryEdge(te.c)) closed = false;
+            }
+            list.Add((o, box.DiagonalLength, vol, area, closed));
         }
         return list;
+    }
+
+    /// <summary> the two-sided distance of the border edges, sampled at vertices and edge midpoints </summary>
+    static double BorderDistance(DMesh3 a, DMesh3 b)
+    {
+        double worst = 0;
+        foreach (var (from, to) in new[] { (a, b), (b, a) }) {
+            var segments = new List<Segment3d>();
+            foreach (int e in to.BoundaryEdgeIndices()) { Index2i ev = to.GetEdgeV(e); segments.Add(new Segment3d(to.GetVertex(ev.a), to.GetVertex(ev.b))); }
+            var samples = new List<Vector3d>();
+            foreach (int e in from.BoundaryEdgeIndices()) {
+                Index2i ev = from.GetEdgeV(e);
+                Vector3d p = from.GetVertex(ev.a), q = from.GetVertex(ev.b);
+                samples.Add(p); samples.Add(q); samples.Add(0.5 * (p + q));
+            }
+            if (samples.Count == 0) continue;
+            if (segments.Count == 0) return double.PositiveInfinity;
+            // segments sorted by their lower x: a sample only looks at those that can be nearer than the best so far
+            var sorted = segments.OrderBy(g => Math.Min(g.P0.x, g.P1.x)).ToArray();
+            var lows = sorted.Select(g => Math.Min(g.P0.x, g.P1.x)).ToArray();
+            double longest = sorted.Max(g => Math.Abs(g.P0.x - g.P1.x));
+            foreach (var p in samples) {
+                int at = Array.BinarySearch(lows, p.x);
+                if (at < 0) at = ~at;
+                double best = double.MaxValue;
+                for (int i = at; i < sorted.Length && (lows[i] - p.x) * (lows[i] - p.x) < best; ++i) best = Math.Min(best, sorted[i].DistanceSquared(p));
+                for (int i = at - 1; i >= 0 && (p.x - lows[i] - longest <= 0 || (p.x - lows[i] - longest) * (p.x - lows[i] - longest) < best); --i) best = Math.Min(best, sorted[i].DistanceSquared(p));
+                worst = Math.Max(worst, Math.Sqrt(best));
+            }
+        }
+        return worst;
     }
 
     // ---- canary ----
@@ -276,6 +337,23 @@ static class Program
         foreach (var (name, input, fault, want) in new[] { ("inside out", m, turned, "inside_out"), ("shrunk part", m, shrunk, "volume"), ("handle", ball, torus, "genus") }) {
             var f = Judge(input, fault, 0, true, new Dictionary<string, object>());
             if (!f.Any(x => x.StartsWith(want) || name == "inside out" && x.Contains("inside-out"))) bad.Add(name + " not rejected: " + string.Join(",", f));
+        }
+        // open meshes: a disc-like cap of a ball; good when unchanged or reduced, bad when the border is cut back or a second hole appears
+        var cap = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 17 }.Generate().MakeDMesh();
+        foreach (int t in cap.TriangleIndices().ToList()) if (cap.GetTriCentroid(t).z > 0.5) cap.RemoveTriangle(t);
+        cap = new DMesh3(cap, true);
+        foreach (var op in Ops) {
+            var o = op.Apply(cap, ScaleOf(cap));
+            var f = Judge(cap, o.Mesh, op.Limit(cap), op.VolumeRule, new Dictionary<string, object>());
+            if (f.Count > 0) bad.Add(op.Name + " on the open case: " + string.Join(",", f));
+        }
+        var cut = new DMesh3(cap);     // the triangles along the border removed
+        foreach (int t in cut.TriangleIndices().ToList()) { var tv = cap.GetTriangle(t); if (cap.IsBoundaryVertex(tv.a) || cap.IsBoundaryVertex(tv.b) || cap.IsBoundaryVertex(tv.c)) cut.RemoveTriangle(t); }
+        var holed = new DMesh3(cap);
+        foreach (int t in holed.TriangleIndices()) if (!holed.GetTriEdges(t).array.Any(holed.IsBoundaryEdge) && holed.GetTriCentroid(t).z < -0.9) { holed.RemoveTriangle(t); break; }
+        foreach (var (name, fault, want) in new[] { ("cut back border", cut, "border"), ("new hole", holed, "borders") }) {
+            var f = Judge(cap, fault, 0.05, true, new Dictionary<string, object>());
+            if (!f.Any(x => x == want || x.StartsWith(want + ":"))) bad.Add(name + " not rejected: " + string.Join(",", f));
         }
         if (!SameBits(m, new DMesh3(m), 1)) bad.Add("SameBits false on a copy");
         if (SameBits(m, moved, 1)) bad.Add("SameBits true on a changed mesh");

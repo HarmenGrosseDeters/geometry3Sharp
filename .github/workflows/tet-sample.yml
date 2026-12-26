@@ -1,6 +1,6 @@
 name: Tet meshing runner sample
 
-# RUN BRANCH ONLY, not for merge: release gate of Remesher and Reducer (#2229, criteria in comment 8077620718), dispatched with ref=claude/release-rr-run.
+# RUN BRANCH ONLY, not for merge: release gate of Remesher and Reducer (#2229, criteria in comments 8077620718 and 8081244951), dispatched with ref=claude/release-rr-run.
 # Numbers per model id only; meshes are fetched at run time and deleted.
 on:
   workflow_dispatch:
@@ -44,9 +44,9 @@ jobs:
           G_QUESTION: ${{ inputs.question }}
           G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
           G_FULL_REASON: ${{ inputs.full_reason }}
-          G_MODELS: '100'
+          G_MODELS: '40'
           G_SHARDS: '5'
-          G_SEC_PER_CASE: '90'
+          G_SEC_PER_CASE: '240'
           GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/dispatch_guard.py
 
@@ -65,13 +65,13 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Canary, then 10 fresh models per source, one operation at a time
+      - name: Canary, then 2 closed and 2 open large models per source, one operation at a time
         env:
           PART: ${{ matrix.part }}
         run: |
           echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
           dotnet build benchmarks/ReleaseRemeshReduce -c Release
-          python3 -I benchmarks/ReleaseRemeshReduce/run.py --out "$RUNNER_TEMP/run" --tool "$PWD/benchmarks/ReleaseRemeshReduce/bin/Release/net10.0/ReleaseRemeshReduce.dll" --shard "$PART" --shards 5 --per-source 50
+          python3 -I benchmarks/ReleaseRemeshReduce/run.py --out "$RUNNER_TEMP/run" --tool "$PWD/benchmarks/ReleaseRemeshReduce/bin/Release/net10.0/ReleaseRemeshReduce.dll" --shard "$PART" --shards 5 --per-source 10 --min-tris 20000 --max-tris 500000 --kinds closed,open --timeout 1800
       - uses: actions/upload-artifact@v4
         if: always()
         with:

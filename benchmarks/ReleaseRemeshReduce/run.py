@@ -5,7 +5,7 @@
 
 Per source (Thingi10K, Objaverse web models) the unused candidates are put in a seeded order; shard I walks the candidates I, I+S, ... and runs the first
 ceil(N/S) that are clean as read. Models are downloaded into DIR (outside the repository) one at a time and deleted. Output: DIR/rows-I.jsonl."""
-import argparse, csv, json, math, os, subprocess, sys
+import argparse, csv, json, math, os, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -28,14 +28,14 @@ def words(name):
     with open(os.path.join(HERE, name)) as f:
         return set(f.read().split())
 
-def sources(d):
+def sources(d, min_faces, max_faces):
     files = tp.file_list(d)
     clean = {k for k, _ in tp.read_clean()}
-    used = words("used_thingi.txt")
+    used = words("used_thingi.txt") | words("used_first_run.txt")
     thingi = order(k for k in files if k not in clean and k not in used)
-    used_web = words("used_web.txt")
+    used_web = words("used_web.txt") | words("used_first_run.txt")
     with open(ss.WEB_LIST, newline="") as f:
-        web = {r["uid"]: r["shard"] for r in csv.DictReader(f) if r["uid"] not in used_web and int(r["faces"]) <= 150000}
+        web = {r["uid"]: r["shard"] for r in csv.DictReader(f) if r["uid"] not in used_web and min_faces <= int(r["faces"]) <= max_faces}
     return [("thingi", thingi, lambda k: (f"{tp.BASE}/resolve/main/{files[k]}", os.path.splitext(files[k])[1], False)),
             ("web", order(web), lambda k: (f"{ss.HF}/glbs/{web[k]}/{k}.glb", ".glb", True))]
 
@@ -44,6 +44,9 @@ def main():
     a.add_argument("--out", required=True); a.add_argument("--tool", required=True)
     a.add_argument("--shard", type=int, default=0); a.add_argument("--shards", type=int, default=1); a.add_argument("--per-source", type=int, default=50)
     a.add_argument("--timeout", type=int, default=900)
+    a.add_argument("--min-tris", type=int, default=0); a.add_argument("--max-tris", type=int, default=150000)
+    a.add_argument("--kinds", default="closed", help="closed, or closed,open: the quota per source and shard is for each")
+    a.add_argument("--screen-minutes", type=int, default=120)
     args = a.parse_args()
     d = os.path.realpath(args.out)
     if not tm.outside_repository(d):
@@ -59,28 +62,33 @@ def main():
     if canary.returncode != 0:
         sys.exit("canary wrong: the run is invalid")
     want = math.ceil(args.per_source / args.shards)
-    for source, pool, where in sources(d):
-        got = tried = 0
+    kinds = args.kinds.split(",")
+    sizes = {"RR_MIN_TRIS": str(args.min_tris), "RR_MAX_TRIS": str(args.max_tris)}
+    for source, pool, where in sources(d, args.min_tris, args.max_tris):
+        got = {kind: 0 for kind in kinds}
+        tried = 0
         why = {}
+        stop = time.time() + args.screen_minutes * 60
         for k in pool[args.shard::args.shards]:
-            if got >= want:
+            if min(got.values()) >= want or time.time() > stop:
                 break
             tried += 1
             url, ext, weld = where(k)
             path = os.path.join(d, "meshes", "model" + ext)
-            env = dict(os.environ, G3_WELD="1" if weld else "0")
+            env = dict(os.environ, G3_WELD="1" if weld else "0", **sizes)
             try:
                 if os.path.exists(path):
                     os.remove(path)
-                ss.download(url, path, 40_000_000)
-                s = subprocess.run(dll + ["screen", path], capture_output=True, text=True, timeout=120, env=env).stdout.strip()
+                ss.download(url, path, 200_000_000)
+                s = subprocess.run(dll + ["screen", path], capture_output=True, text=True, timeout=600, env=env).stdout.strip()
             except Exception as e:
                 s = "no " + type(e).__name__
-            if not s.startswith("clean"):
-                key = s[:30] or "no crash"
+            kind = s.split()[1] if s.startswith("clean") else ""
+            if kind not in got or got[kind] >= want:
+                key = (s[:30] if not kind else "not wanted: " + kind) or "no crash"
                 why[key] = why.get(key, 0) + 1
                 continue
-            got += 1
+            got[kind] += 1
             try:
                 p = subprocess.run(dll + ["run", path, k], capture_output=True, text=True, timeout=args.timeout, env=env)
                 text, code = p.stdout, p.returncode
@@ -95,11 +103,11 @@ def main():
                     started.append(r["op"])
                 else:
                     started.remove(r["op"])
-                    emit(dict(r, source=source))
+                    emit(dict(r, source=source, kind=kind))
             for op in started:
-                emit({"id": k, "op": op, "source": source, "verdict": "timeout" if code == "timeout" else "crash", "exit": code})
+                emit({"id": k, "op": op, "source": source, "kind": kind, "verdict": "timeout" if code == "timeout" else "crash", "exit": code})
             os.remove(path)
-        emit({"source": source, "shard": args.shard, "screened": tried, "run": got, "not_clean_or_unreadable": why})
+        emit({"source": source, "shard": args.shard, "screened": tried, "run": got, "not_taken": why})
 
 if __name__ == "__main__":
     main()
