@@ -558,7 +558,29 @@ namespace gs
                     }
                 }
             }
+            turn_alike_across_one_sided_seams(nt, faceNormal, patchId, edgeKeys, edgeInc);
             return patchId;
+        }
+
+        // Two faces that run through their edge in the same direction are the seam of a one-sided open sheet (every other open sheet is oriented before). Where they are coplanar,
+        // their normals are opposite up to rounding, and the two prisms then miss each other by an ulp: a slit down to the sheet (#3930). The patch of the second face takes the
+        // exact opposite of the normal of the first, once per patch
+        static void turn_alike_across_one_sided_seams(int nt, Vector3d[] faceNormal, int[] patchId, List<long> edgeKeys, Dictionary<long, List<HalfEdgeInc>> edgeInc)
+        {
+            HashSet<int> done = null;
+            foreach (long key in edgeKeys) {
+                var inc = edgeInc[key];
+                if (inc.Count != 2 || !(inc[0].u == inc[1].u && inc[0].v == inc[1].v)) continue;
+                int t0 = inc[0].tri, t1 = inc[1].tri;
+                if (patchId[t0] < 0 || patchId[t1] < 0 || patchId[t0] == patchId[t1] || !(-faceNormal[t0].Dot(faceNormal[t1]) > CoplanarDotThreshold)) continue;
+                if (done == null) done = new HashSet<int>();
+                if (done.Contains(patchId[t1])) continue;
+                done.Add(patchId[t0]);
+                done.Add(patchId[t1]);
+                Vector3d turned = -faceNormal[t0];
+                for (int t = 0; t < nt; ++t)
+                    if (patchId[t] == patchId[t1]) faceNormal[t] = turned;
+            }
         }
 
         static double anchored_signed_volume(Vector3d[] verts, List<Index3i> tris)
