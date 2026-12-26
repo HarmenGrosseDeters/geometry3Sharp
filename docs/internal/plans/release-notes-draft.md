@@ -53,6 +53,8 @@ now be refused or differ.
 - `MeshRobustRepair` repairs a result that lost an inside-out part once more (`ResolveLostParts`).
 - `SmoothedHoleFill` fills inside the hole and leaves the surrounding triangles alone where it can (`KeepSurroundings`).
 - `PolyhedralGeodesicDistance` counts a run whose stated error is above 1e-4 of the mesh size as failed.
+- `Box3d.Contain(points)` keeps what the box held before, like `Contain(point)` and every other box type. In 1.0.324 it
+  fitted the box to the new points only; `Box3d.FitExtents(points)` does that now.
 
 ### Known limits
 
@@ -69,6 +71,13 @@ Cases where the library reports success and the result can be wrong:
   bodies are put back where possible; `BodiesLost` counts only those that are more than half missing.
 - `MeshAutoRepair` on its own can drop almost the whole surface of a cracked file and return `true`, when the cracks are just
   wider than the welding distance. `SolidBooleanPipeline` with `InputRepair` checks for this.
+- `SolidBooleanPipeline`: a solid that the input holds twice, both copies inside out, is left out of the result
+  without a mark ([#4035](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4035)).
+- `TerrainSlopeDesign` with several toes: the end line of an open toe can cut off the slopes of the other toes, so the
+  volume is too small ([#4045](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4045)).
+- `TerrainSlopeDesign`: a wall that a toe reaches only at its start can stay uncut. `TerrainLeftAtToe` names such places
+  only within `Tolerance` of the toe ([#3870](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3870)).
+- `QualityMesh2` with locked sides and `MaxArea` can return triangles of zero area ([#4061](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4061)).
 - `TerrainSlopeDesign` without `LocalFrame`, at map coordinates: catch lines can lie up to 5 mm off the slope surface
   ([#3908](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3908)).
 - `TerrainSlopeDesign` with two open toes: the slope of one can reach past its end ([#3891](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3891)).
@@ -82,10 +91,13 @@ Cases where the library reports success and the result can be wrong:
 - `ExactMeshBoolean` expects closed, outward-oriented solids. An inside-out input returns `Success` with a wrong solid. Use
   `SolidBooleanPipeline`, which refuses it.
 
+A check of the less used classes is still running and finds wrong results in some of them
+([#3930](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3930)).
+
 Other limits:
 
 - `TerrainSlopeDesign` without `LocalFrame`, at map coordinates, can refuse a design because of a pinched vertex
-  ([#3896](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3896)); `LocalFrame` is the way out.
+  ([#3896](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3896)); `LocalFrame` can avoid it.
 - Exact booleans: some results with parts that touch along an edge still cross themselves there. They are reported as not
   clean ([#3379](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3379)).
 - Nearly coplanar terrain sheets can, rarely, give results that are reported as not clean (the case that was open is closed,
@@ -111,5 +123,5 @@ not on NuGet. The assembly is still `geometry3Sharp.dll` with the namespaces `g3
 
 ## Before publishing (not part of the notes)
 
-- Update the limits and rates against the released commit (closed reports removed and open ones added against `4d423f74` on
-  2026-12-25; batch four is not merged yet).
+- Update the limits and rates against the released commit. Last checked on 2026-12-25 against `e5f2c951` (with batch
+  four).

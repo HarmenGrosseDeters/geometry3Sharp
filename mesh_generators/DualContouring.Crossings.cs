@@ -165,7 +165,7 @@ namespace g3
             var set = new HashSet<long>(EdgeKeyComparer.Instance);
             foreach (Vector3i c in CandidateCells) {
                 // node_of reads a key back only inside the range of the keys (MeshOffset's sparse grid can be larger):
-                // there the search runs, as before this shortcut. (Past the range its keys are not distinct on x and y)
+                // there the search runs, as before this shortcut
                 if (Math.Min(c.x, Math.Min(c.y, c.z)) <= -KeyBias || Math.Max(c.x, Math.Max(c.y, c.z)) >= KeyBias - 1)
                     return false;
                 if (set.Add(node_key(c)))
@@ -484,6 +484,24 @@ namespace g3
                     }
                 }
             }
+        }
+
+        // the hidden gap / wall results are of the grid edges of one grid and of one function
+        Vector3d hiddenOrigin;
+        double hiddenCellSize;
+        Func<Vector3d, Vector3d, bool> hiddenGapOfResults, hiddenWallOfResults;
+        void keep_hidden_results()
+        {
+            bool same = hiddenOrigin == Bounds.Min && hiddenCellSize == CellSize
+                && (HiddenGapF == null || hiddenGapOfResults == null || Equals(HiddenGapF, hiddenGapOfResults))
+                && (HiddenWallF == null || hiddenWallOfResults == null || Equals(HiddenWallF, hiddenWallOfResults));
+            if (!same) {
+                hiddenResults = new ConcurrentDictionary<EdgeKey, HiddenEdge?>();
+                hiddenGapOfResults = hiddenWallOfResults = null;
+            }
+            hiddenOrigin = Bounds.Min; hiddenCellSize = CellSize;
+            if (HiddenGapF != null) hiddenGapOfResults = HiddenGapF;
+            if (HiddenWallF != null) hiddenWallOfResults = HiddenWallF;
         }
 
         void finish_sparse_crossings(List<Cell> allCells, List<GridEdge> crossings, List<GridEdge> insideEdges, List<GridEdge> outsideEdges)

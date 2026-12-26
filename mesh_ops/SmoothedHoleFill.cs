@@ -52,7 +52,10 @@ namespace gs
         // bool argument is true before smooth, false after
         public Action<Remesher, bool> ConfigureRemesherF = null;
 
-        // the laplacian smooth is what gives us the smooth fill
+        /// <summary>
+        /// Smooth the fill, so that it continues the surface around the hole (default). Set it to false for a hole in a flat face or a missing flat lid: the
+        /// smoothing can bend the fill out of the plane of the rim (#3930)
+        /// </summary>
         public bool EnableLaplacianSmooth = true;
 
         // higher iterations == smoother result, but more expensive
@@ -82,8 +85,8 @@ namespace gs
         /// is measured; when it is below -VolumeGuard times the cube of the diameter of the hole's bounding box, the fill is undone and the hole is
         /// filled with ConstrainToHoleInterior = true (<see cref="VolumeGuardRetried"/>). If that fill is not possible (it declines some holes) the
         /// unconstrained fill is kept as it was. With KeepSurroundings (default) that fill was tried and declined before. The unconstrained one is then kept too, but not
-        /// if it lost a large piece of the part: more than VolumeGuard and a quarter of the cube of the diameter, or more than a quarter of the volume of a part without
-        /// other openings. The hole is then put back and Apply() is false, because no fill is right (eg an open box that touches a second body at its hole, which
+        /// if it lost a large piece of the part: more than a quarter of its volume (its other openings closed by fans), or more than VolumeGuard and a quarter of the cube
+        /// of the diameter. The hole is then put back and Apply() is false, because no fill is right (eg an open box that touches a second body at its hole, which
         /// shrank to almost nothing). Not used with an offset, with ConstrainToHoleInterior, or for holes of three vertices (one triangle, which moves nothing around it).
         /// </summary>
         public double VolumeGuard = 0.03;
@@ -994,7 +997,7 @@ namespace gs
             guardOrigin = box.Center; guardDiameter = d;
             guardV0 = 0;
             foreach (int tid in guardTris) guardV0 += det_volume(Mesh, tid, guardOrigin);
-            partV0 = insideDeclined ? part_volume() : double.NaN;
+            measure_part(fanTriangles);
         }
 
         // the change of volume of the fill in units of the cube of the diameter, NaN if it was not measured
@@ -1011,35 +1014,78 @@ namespace gs
         }
 
         const double LostShare = 0.25;
-        // the volume of the part with its first fill, where the fill inside the hole was declined; NaN: not measured, or the part has other openings
+        // the part at the hole before the remeshing, with its first fill, where the fill inside the hole was declined: its triangles, and its volume (0: none to compare)
+        HashSet<int> partTris;
         double partV0;
 
-        // The fill took a large piece of the part away and not only a corner along the hole: more than LostShare of the cube of the hole's
-        // diameter (and more than VolumeGuard), or of the volume of the part. That one is known only for a part without other openings
-        bool loses_the_part(double change)
+        void measure_part(int[] first)
         {
-            if (change < -Math.Max(VolumeGuard, LostShare)) return true;
-            if (double.IsNaN(partV0) || Math.Abs(partV0) < 1e-9 * guardDiameter * guardDiameter * guardDiameter) return false;
-            // (the ratio also holds for a part or a hollow whose triangles face the other way)
-            return part_volume() / partV0 < 1 - LostShare;
+            partTris = null; partV0 = 0;
+            if (!insideDeclined) return;
+            double area; bool open;
+            partV0 = part_volume(first, out partTris, out area, out open);
+            // no volume, but rounding: a flat part, eg a sheet with both of its sides. Of a part with other openings only a volume counts that is one: a
+            // surface that is nearly flat has none (a cube has 0.07 times the area to the power of 1.5, a plate of 1 x 1 x 0.03 has 0.01)
+            if (!(Math.Abs(partV0) > (open ? 0.01 * area * Math.Sqrt(area) : 1e-9 * guardDiameter * guardDiameter * guardDiameter)))
+                partV0 = 0;
         }
 
-        // the volume of the connected parts at the hole, with its fill; NaN if they have a boundary edge
-        double part_volume()
+        // The fill took a large piece of the part away and not only a corner along the hole: more than LostShare of the volume of the part, or of
+        // the cube of the hole's diameter (and more than VolumeGuard). The triangles of the part may face either way, as those of a hollow do
+        bool loses_the_part(double change)
         {
-            var part = new HashSet<int>();
+            if (partTris == null) return false;
+            if ((partV0 < 0 ? -change : change) < -Math.Max(VolumeGuard, LostShare)) return true;
+            if (partV0 == 0) return false;
+            // (the triangles around the hole too: the remeshing can leave no triangle of the fill)
+            var seeds = new List<int>(FillTriangles);
+            foreach (int tid in guardTris) if (partTris.Contains(tid)) seeds.Add(tid);
+            return part_volume(seeds, out _, out _, out _) / partV0 < 1 - LostShare;
+        }
+
+        // the volume of the parts connected to these triangles over edges. Each other opening is closed by a fan around the mean of its corners
+        double part_volume(IEnumerable<int> seeds, out HashSet<int> part, out double area, out bool open)
+        {
+            part = new HashSet<int>();
             var stack = new Stack<int>();
-            foreach (int tid in guardTris) if (Mesh.IsTriangle(tid) && part.Add(tid)) stack.Push(tid);
-            foreach (int tid in FillTriangles) if (Mesh.IsTriangle(tid) && part.Add(tid)) stack.Push(tid);
+            foreach (int tid in seeds) if (Mesh.IsTriangle(tid) && part.Add(tid)) stack.Push(tid);
             double volume = 0;
+            area = 0;
+            var rim = new Dictionary<int, List<Index2i>>();     // the boundary edges at each corner, as their triangle runs
             while (stack.Count > 0) {
                 int tid = stack.Pop();
                 volume += det_volume(Mesh, tid, guardOrigin);
-                Index3i nbrs = Mesh.GetTriNeighbourTris(tid);
+                area += Mesh.GetTriArea(tid);
+                Index3i nbrs = Mesh.GetTriNeighbourTris(tid), t = Mesh.GetTriangle(tid);
                 for (int j = 0; j < 3; ++j) {
-                    if (nbrs[j] == DMesh3.InvalidID) return double.NaN;
-                    if (part.Add(nbrs[j])) stack.Push(nbrs[j]);
+                    if (nbrs[j] == DMesh3.InvalidID) {
+                        var e = new Index2i(t[j], t[(j + 1) % 3]);
+                        for (int k = 0; k < 2; ++k) {
+                            if (!rim.TryGetValue(e[k], out List<Index2i> at)) rim.Add(e[k], at = new List<Index2i>());
+                            at.Add(e);
+                        }
+                    } else if (part.Add(nbrs[j]))
+                        stack.Push(nbrs[j]);
                 }
+            }
+            open = rim.Count > 0;
+            var seen = new HashSet<int>();
+            var corners = new List<int>();
+            foreach (int start in rim.Keys) {
+                if (!seen.Add(start)) continue;
+                corners.Clear(); corners.Add(start);
+                Vector3d mean = Vector3d.Zero;
+                for (int i = 0; i < corners.Count; ++i) {
+                    mean += Mesh.GetVertex(corners[i]) - guardOrigin;
+                    foreach (Index2i e in rim[corners[i]])
+                        for (int k = 0; k < 2; ++k)
+                            if (seen.Add(e[k])) corners.Add(e[k]);
+                }
+                mean /= corners.Count;
+                foreach (int v in corners)
+                    foreach (Index2i e in rim[v])
+                        if (e.a == v)
+                            volume += (Mesh.GetVertex(e.b) - guardOrigin).Dot((Mesh.GetVertex(e.a) - guardOrigin).Cross(mean)) / 6.0;
             }
             return volume;
         }

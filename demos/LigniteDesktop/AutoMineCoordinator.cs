@@ -304,7 +304,7 @@ namespace LigniteDesktop
             if (!GradeStands) return;
             double r = Spec?.StandRadiusM ?? 26.0;
             store.EarthworkTag = "stand";
-            var t = store.GradeCorridor(new List<Vector2> { centre }, new List<double> { z }, r, TerrainPlanner.EarthworkTanBatter, TerrainPlanner.EarthworkTanBatter, out _, out _);
+            var t = store.GradeCorridor(new List<Vector2> { centre }, new List<double> { z }, r, TerrainPlanner.StandCutTanBatter, TerrainPlanner.StandFillTanBatter, out _, out _);
             _pendingTouched.AddRange(t);
         }
 
@@ -2359,6 +2359,7 @@ namespace LigniteDesktop
         {
             if (opt == null || opt.SelectedBenches.Count == 0) return opt?.Summary ?? "No optimized benches.";
             InstallStableFaceLimit(store);
+            DgmTileStore beforeStart = store.Clone();
             Excavators.Clear();
             Spreaders.Clear();
             _spreaderById.Clear();
@@ -2481,6 +2482,7 @@ namespace LigniteDesktop
             }
 
             BeginRun(store, net);
+            store.AdoptAsExisting(beforeStart);
             IsActive = true;
             return opt.Summary;
         }
@@ -2725,6 +2727,7 @@ namespace LigniteDesktop
             _activeDesignBlocks.Clear();
             _designBaseOpts = null;
             if (store == null || store.Tiles == null) return "Load terrain first.";
+            DgmTileStore beforeStart = store.Clone();
 
             excavatorCount = Math.Clamp(excavatorCount, 1, MaxExcavators);
             spreaderCount = Math.Clamp(spreaderCount, 1, MaxSpreaders);
@@ -2990,6 +2993,7 @@ namespace LigniteDesktop
             }
 
             BeginRun(store, net);
+            store.AdoptAsExisting(beforeStart);   // the planums and belt trenches of the start are there from the start, not dug
             IsActive = true;
             string modeStr = (hasExcZone || hasDumpZone) ? "Halbautomatik" : "Auto-Betrieb";
             return $"{modeStr} aktiv: {Excavators.Count} Bagger · {Spreaders.Count} Absetzer · Bandverteiler -> Kohle/Kippe.";

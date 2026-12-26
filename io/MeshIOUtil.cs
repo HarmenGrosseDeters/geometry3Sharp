@@ -130,6 +130,23 @@ namespace g3
         }
 
         /// <summary>
+        /// "nan" and "infinity" in any case, with an optional sign and white space around them, as .NET Core 3.0 and later
+        /// read them. (.NET Framework reads only "NaN", "Infinity" and "-Infinity" as written.)
+        /// </summary>
+        internal static bool TryParseNonFinite(string s, out double value)
+        {
+            value = 0;
+            if (s == null) return false;
+            string t = s.Trim();
+            int sign = t.Length > 0 && (t[0] == '+' || t[0] == '-') ? 1 : 0;
+            bool nan = t.Length - sign == 3 && string.Compare(t, sign, "nan", 0, 3, StringComparison.OrdinalIgnoreCase) == 0;
+            bool infinity = t.Length - sign == 8 && string.Compare(t, sign, "infinity", 0, 8, StringComparison.OrdinalIgnoreCase) == 0;
+            if (nan) value = double.NaN;
+            else if (infinity) value = t[0] == '-' ? double.NegativeInfinity : double.PositiveInfinity;
+            return nan || infinity;
+        }
+
+        /// <summary>
         /// A coordinate in invariant culture (NumberStyles.Float), with a value beyond the double range read as
         /// infinity of its sign on every framework: .NET Framework throws OverflowException for eg "1e400", .NET Core
         /// returns infinity. (ReadOptions.AllowNonFiniteCoordinates then decides.) Correctly rounded on every framework
@@ -138,6 +155,7 @@ namespace g3
         internal static double ParseDouble(string s)
         {
             double v;
+            if (TryParseNonFinite(s, out v)) return v;
             if ((!PlatformDoubleParseIsExact || ForceExactDecimal) && ExactDecimal.TryParseDouble(s, out v)) return v;
             try {
                 return double.Parse(s, Flt, Inv);
@@ -300,6 +318,8 @@ namespace g3
         internal static float ParseFloat(string s)
         {
             float v;
+            double special;
+            if (TryParseNonFinite(s, out special)) return (float)special;
             if ((!PlatformFloatParseIsExact || ForceExactDecimal) && ExactDecimal.TryParseFloat(s, out v)) return v;
             try {
                 return float.Parse(s, Flt, Inv);
@@ -311,6 +331,7 @@ namespace g3
         /// <summary> as <see cref="ParseDouble"/>, false instead of an exception for text that is not a number </summary>
         internal static bool TryParseDouble(string s, out double value)
         {
+            if (TryParseNonFinite(s, out value)) return true;
             if ((!PlatformDoubleParseIsExact || ForceExactDecimal) && ExactDecimal.TryParseDouble(s, out value)) return true;
             if (double.TryParse(s, Flt, Inv, out value)) return true;
             value = 0;
@@ -351,7 +372,8 @@ namespace g3
 	///
 	/// Readers: <see cref="ReadPLY"/> uses <see cref="PLYReader"/> (all its variants) with a <see cref="DPolyMeshBuilder"/>, so
 	/// polygons stay whole and "face_group" is the group. <see cref="ReadOBJ"/> is a small separate parser: "v" (first
-	/// three numbers; a line that does not parse is skipped, as in <see cref="OBJReader"/>) and "f" lines (v, v/vt,
+	/// three numbers; a line that does not parse is a <see cref="IOCode.FileParsingError"/>, as in <see cref="OBJReader"/>:
+	/// without that vertex all later faces would use others) and "f" lines (v, v/vt,
 	/// v//vn, v/vt/vn; negative indices count back from the last vertex so far) and "g" lines; normals, UVs, colors,
 	/// materials and objects are ignored. A face with fewer than 3 corners or an index that is zero, unparseable or
 	/// beyond the vertices is skipped with a warning (<c>warnings</c>); repeated vertices are kept (see
@@ -559,8 +581,8 @@ namespace g3
 						if (ReadOptions.RejectsPosition(options, x, y, z))
 							return ReadOptions.NonFinitePosition(x, y, z);
 						xyz.Add(x); xyz.Add(y); xyz.Add(z);
-					} else if (warnings != null)
-						warnings("[PolyMeshIO] OBJ line " + firstLine + ": vertex skipped", null);
+					} else
+						return new IOReadResult(IOCode.FileParsingError, "OBJ line " + firstLine + ": a vertex needs 3 coordinates: " + line);
 				} else if (key == "f") {
 					face.Clear();
 					bool ok = tokens.Length >= 4;
