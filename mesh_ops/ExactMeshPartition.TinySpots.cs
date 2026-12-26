@@ -58,7 +58,6 @@ namespace g3
                 Prov = Prov != null ? (TriangleProvenance[])Prov.Clone() : null;
                 Shift = new double[Pos.Length];
                 if (MaxPairs == 0) MaxPairs = MaxSpotPairs + MaxSpotPairsPerTriangle * Tris.Length;
-                int left = int.MaxValue;
                 for (int round = 0; round < MaxSpotRounds; ++round) {
                     int filled = fill_flat_pieces();
                     var spots = new SpotCollapse {
@@ -68,31 +67,28 @@ namespace g3
                     spots.Prepare();
                     draw_all(spots);
                     Pairs = spots.Pairs;
-                    if (spots.Steps + filled == 0 || Owner.Cancellation.IsCancellationRequested) return false;
+                    if (spots.Steps + filled == 0 || is_cancelled()) return false;
 
                     Steps += spots.Steps;
                     FilledPieces += filled;
                     spots.Compact(out Tris, out Sheets, out Prov);
-                    int now = Audit();
-                    if (now == 0)
+                    if (Audit())
                         return Fans.KeepsCells(Pos, OrigPos, Tris, Sheets, SheetKeys)
                             && audit_cross_material_nesting(Pos, Tris, Sheets, SheetKeys)
                             && (SheetFloor == null || !below_area_floor(Pos, Tris, Sheets, VComp, CompDiag, floors_of_added_sheets(SheetFloor, SheetKeys)));
-                    if (now >= left) return false;
-                    left = now;
                 }
                 return false;
             }
 
-            /// <summary> Lists the defects of the complex, and counts them (a contact is worth less than the others, SpotDefectWeight). </summary>
-            internal int Audit()
+            /// <summary> Lists the defects of the complex. True if there are none. </summary>
+            internal bool Audit()
             {
                 audit_global(Pos, Tris, Sheets, SheetKeys, VComp, CompDiag, out Degenerate, out Crossing, out Double);
                 Places = new List<(int[] Vertices, bool Shell)>();
                 audit_rounded_orientations(Pos, Tris, Sheets, SheetKeys, Fans, out List<int> inverted, out List<AxisAlignedBox3d> shells,
                     out _, out List<AxisAlignedBox3d> touching, out List<AxisAlignedBox3d> pinches, Places);
                 TouchingCavities = touching.Count;
-                return SpotDefectWeight * (Degenerate.Count + Crossing.Count + Double.Count + shells.Count) + pinches.Count;
+                return Degenerate.Count + Crossing.Count + Double.Count + shells.Count + pinches.Count == 0;
             }
 
             // A piece of a material that the rounding cut off from the rest of it and that has no thickness: often its two sides have different triangles, so
@@ -106,6 +102,7 @@ namespace g3
                     add_sorted_unique(materials, key.a);
                     add_sorted_unique(materials, key.b);
                 }
+                Dictionary<int, int> into = Fans.MergedInto();
                 int filled = 0;
                 foreach (int m in materials) {
                     if (m < 0) continue;
@@ -122,8 +119,9 @@ namespace g3
                     var parent = new int[ids.Count];
                     for (int i = 0; i < parent.Length; ++i) parent[i] = i;
                     int[] corners = pair_material_edges(Pos, matTris, parent);
-                    List<Index2i> contacts = vertex_fans(matTris, corners);
+                    List<int> contacts = vertex_fans(matTris, corners);
                     if (contacts == null) continue;
+                    if (is_cancelled()) return filled;
 
                     var pieces = new Dictionary<int, List<int>>();
                     for (int i = 0; i < parent.Length; ++i) {
@@ -136,19 +134,20 @@ namespace g3
                     var cut = new List<int>();
                     var cell = new int[parent.Length];
                     for (int i = 0; i < cell.Length; ++i) cell[i] = i;
-                    foreach (Index2i contact in contacts) {
-                        List<int[]> fans = fan_neighbours(matTris, corners, contact.a);
+                    Dictionary<int, List<int>> at = corners_at(matTris, contacts);
+                    foreach (int contact in contacts) {
+                        List<int[]> fans = fan_neighbours(matTris, corners, contact, at[contact]);
                         // (in the order of the fans)
                         var fanPiece = new List<int>();
                         var fanRoots = new List<int>();
-                        for (int c = 0; c < corners.Length; ++c) {
-                            if (matTris[c / 3][c % 3] != contact.a || fanRoots.Contains(uf_find(corners, c))) continue;
+                        foreach (int c in at[contact]) {
+                            if (fanRoots.Contains(uf_find(corners, c))) continue;
                             fanRoots.Add(uf_find(corners, c));
                             fanPiece.Add(uf_find(parent, c / 3));
                         }
                         for (int i = 0; i < fans.Count; ++i)
                             for (int j = 0; j < fans.Count; ++j)
-                                if (fanPiece[i] != fanPiece[j] && Fans.FromOneFan(m, contact.a, fans[i], fans[j])) {
+                                if (fanPiece[i] != fanPiece[j] && Fans.FromOneFan(m, contact, fans[i], fans[j], into)) {
                                     add_sorted_unique(cut, fanPiece[i]);
                                     uf_union(cell, fanPiece[i], fanPiece[j]);
                                 }
@@ -242,8 +241,10 @@ namespace g3
 
             bool is_over(SpotCollapse spots)
             {
-                return spots.Pairs > MaxPairs || Owner.Cancellation.IsCancellationRequested;
+                return spots.Pairs > MaxPairs || is_cancelled();
             }
+
+            bool is_cancelled() { return Owner.Cancellation.IsCancellationRequested; }
         }
 
         // whether the triangles lie between two parallel planes (normal: theirs, extent: their distance, in the rounded complex) so close that the walls
@@ -286,8 +287,9 @@ namespace g3
             return d;
         }
 
-        // whether a closed piece is, at the exact places of its vertices, no thicker on average than the cells that AbsorbThinCells may take (twice the volume
-        // over the area): what the rounding pressed flat can be a real layer
+        // whether a closed piece is, at the exact places of its vertices, at most 4 ulp thick on average (twice the volume over the area): what the rounding
+        // pressed flat can be a real layer. The ulp is that of the largest coordinate of the component. AbsorbThinCells, which takes whole cells, takes the
+        // cell's own one and a certified bound; here the exact places are rounded to doubles, which can be 1.5 ulp off, and no cell goes (KeepsCells)
         internal static bool is_thin(List<Index3i> piece, Vector3d[] origPos, int[] vComp, double[] compMaxAbs)
         {
             Vector3d origin = origPos[piece[0].a];
@@ -876,6 +878,7 @@ namespace g3
             int pinches(List<int> vertices, int abortAt)
             {
                 int n = 0;
+                Dictionary<int, int> into = null;
                 var materials = new List<int>();
                 var matTris = new List<Index3i>();
                 foreach (int v in vertices) {
@@ -895,9 +898,13 @@ namespace g3
                             if (key.b == m) matTris.Add(new Index3i(t.a, t.c, t.b));
                         }
                         // (every triangle at an edge from v is in the list, so the fans at v are those of the whole material)
-                        List<int[]> fans = fan_neighbours(matTris, pair_material_edges(Pos, matTris, null), v);
-                        if (fans.Count > 1 && !Fans.IsExactPinch(m, v, fans) && ++n >= abortAt)
-                            return n;
+                        var corners = new List<int>();
+                        for (int c = 0; c < 3 * matTris.Count; ++c)
+                            if (matTris[c / 3][c % 3] == v) corners.Add(c);
+                        List<int[]> fans = fan_neighbours(matTris, pair_material_edges(Pos, matTris, null), v, corners);
+                        if (fans.Count < 2) continue;
+                        if (into == null) into = Fans.MergedInto();
+                        if (!Fans.IsExactPinch(m, v, fans, into) && ++n >= abortAt) return n;
                     }
                 }
                 return n;

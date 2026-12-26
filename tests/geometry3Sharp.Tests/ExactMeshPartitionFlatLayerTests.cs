@@ -248,6 +248,36 @@ namespace geometry3Sharp.Tests
 
         static double WallArea(ExactMeshPartition p) => p.Complex.TriangleIndices().Sum(t => p.Complex.GetTriArea(t));
 
+        [Fact]
+        public void AtAContact_TheCutIsTriedFirst()
+        {
+            // three boxes at one corner, turned a little against each other. Drawn together first, the place stays marked
+            double e = 4.292935566972874E-08;
+            var q = new Quaterniond(-4, -1, -4, 2);
+            q.Normalize();
+            DMesh3 Box(int x0, int y0, int z0, int x1, int y1, int z1, Vector3d turn)
+            {
+                var m = new DMesh3();
+                foreach (int z in new[] { z0, z1 })
+                    foreach (var (x, y) in new[] { (x0, y0), (x1, y0), (x1, y1), (x0, y1) }) {
+                        var v = new Vector3d(x, y, z);
+                        m.AppendVertex(q * (v + turn.Cross(v)));
+                    }
+                foreach (string f in new[] { "0321", "4567", "0154", "1265", "2376", "3047" }) {
+                    m.AppendTriangle(f[0] - '0', f[1] - '0', f[2] - '0');
+                    m.AppendTriangle(f[0] - '0', f[2] - '0', f[3] - '0');
+                }
+                return m;
+            }
+            var p = new ExactMeshPartition(new[] {
+                Box(0, 0, 0, 1, 1, 1, new Vector3d(e, e, 0)), Box(0, -1, -1, 1, 1, 0, new Vector3d(e, -e, e)), Box(-1, -1, -1, 1, 1, 1, new Vector3d(e, e, 0)) });
+            Assert.True(p.Compute());
+            Assert.True(p.RoundingClean);
+            Assert.True(p.Counts["partition_spot_steps"] > 0);
+            foreach (int m in p.MaterialIds)
+                if (m != 0) Assert.Equal("", MeshRobustRepair.NotCleanReason(p.ExtractMaterial(m)) ?? "");
+        }
+
         // thin cells that an earlier version of the last step lost, with a clean result
         [Fact]
         public void AThinMaterial_IsNotLost()

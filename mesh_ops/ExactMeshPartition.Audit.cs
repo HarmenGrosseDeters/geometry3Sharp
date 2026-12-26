@@ -314,7 +314,6 @@ namespace g3
                             // candidates from the flagged materials, and the cell to absorb is the one inside the cavity
                             matHasDefect = true;
                             invertedShellBoxes.Add(shellBoxes[s]);
-                            add_shell_place(places, shellList[s]);
                             foreach (int inside in shellOther[s])
                                 if (inside >= 0)
                                     add_sorted_unique(invertedMaterials, inside);
@@ -341,23 +340,24 @@ namespace g3
                 // contact (two rounded fans from one exact fan, or a rounded fan from none): a defect like the voids of #2203. The materials
                 // on the other side of its triangles there are thin-cell absorption candidates.
                 if (exactFans != null) {
-                    List<Index2i> fans = vertex_fans(matTris, cornerParent);
-                    if (fans != null) {
-                        foreach (Index2i vf in fans) {
-                            if (exactFans.IsExactPinch(m, vf.a, fan_neighbours(matTris, cornerParent, vf.a)))
+                    List<int> contacts = vertex_fans(matTris, cornerParent);
+                    if (contacts != null) {
+                        Dictionary<int, List<int>> corners = corners_at(matTris, contacts);
+                        Dictionary<int, int> into = exactFans.MergedInto();
+                        foreach (int vtx in contacts) {
+                            if (exactFans.IsExactPinch(m, vtx, fan_neighbours(matTris, cornerParent, vtx, corners[vtx]), into))
                                 continue;
                             matHasDefect = true;
                             var box = AxisAlignedBox3d.Empty;
-                            for (int i = 0; i < nT; ++i) {
-                                Index3i t = matTris[i];
-                                if (t.a != vf.a && t.b != vf.a && t.c != vf.a) continue;
+                            foreach (int corner in corners[vtx]) {
+                                Index3i t = matTris[corner / 3];
                                 box.Contain(pos[t.a]); box.Contain(pos[t.b]); box.Contain(pos[t.c]);
-                                int other = matOtherAll[mi][i];
+                                int other = matOtherAll[mi][corner / 3];
                                 if (other >= 0)
                                     add_sorted_unique(invertedMaterials, other);
                             }
                             pinchBoxes.Add(box);
-                            places?.Add((new[] { vf.a }, false));
+                            places?.Add((new[] { vtx }, false));
                         }
                     }
                 }

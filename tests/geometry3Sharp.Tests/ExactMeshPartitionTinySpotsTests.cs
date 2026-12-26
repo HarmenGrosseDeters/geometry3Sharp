@@ -442,6 +442,16 @@ namespace geometry3Sharp.Tests
             Assert.False(s.TryClean());
             // (the first defect is over the limit, so it is the only one)
             Assert.InRange(s.Pairs, 1, all - 1);
+            // a large complex may take longer
+            Complex few = Crossed(), more = Crossed();
+            more.Pos.AddRange(new[] { new Vector3d(-3, -3, -3), new Vector3d(9, -3, -3), new Vector3d(-3, 9, -3), new Vector3d(-3, -3, 9) });
+            more.Tetrahedron(8, 9, 10, 11, 4);
+            ExactMeshPartition.TinySpots a = few.Spots(), b = more.Spots();
+            Assert.False(a.TryClean());
+            Assert.False(b.TryClean());
+            Assert.Equal((4008000, 4012000), (a.MaxPairs, b.MaxPairs));
+            // the triangles around the place count too
+            Assert.True(b.Pairs > a.Pairs);
 
             // a ball that did not help is not tried again, until a step changes something
             ExactMeshPartition.SpotCollapse spots = Collapse(Crossed().Spots());
@@ -489,6 +499,11 @@ namespace geometry3Sharp.Tests
                 source.Cancel();
                 Assert.False(s.TryClean());
                 Assert.Equal(0, s.Pairs);
+                // (nor does a flat piece go)
+                s = Hanging(Thin).Spots(OneFan());
+                s.Owner.Cancellation = source.Token;
+                Assert.False(s.TryClean());
+                Assert.DoesNotContain(-1, s.Sheets);
             }
         }
 
@@ -777,6 +792,158 @@ namespace geometry3Sharp.Tests
                 Assert.False(Layer(ring, below, 2 * Bound, out _).Spots(OneFan(apex)).TryClean());
                 // two cells that touch in the exact complex too
                 Assert.False(c.Spots().TryClean() && c.Spots().Steps > 0);
+            }
+        }
+
+        [Fact]
+        public void ACornerOfAnotherMaterial_IsNoSignOfACell()
+        {
+            // exact: a tetrahedron of material 1 that touches one of material 2 at the vertex 0
+            Complex exact = new Complex(), c = new Complex();
+            exact.Add(0, 0, 0); exact.Add(-1, 0, 0); exact.Add(0, -1, 0); exact.Add(0, 0, -1); exact.Add(2, 0, 0); exact.Add(0, 2, 0); exact.Add(0, 0, 2);
+            exact.Add(1, 0, 0); exact.Add(0, 1, 0); exact.Add(0, 0, 1);     // on the edges of the second one
+            exact.Tetrahedron(0, 1, 2, 3, 1);
+            void Large(int tip) {
+                foreach (var (i, j) in new[] { (0, 1), (1, 2), (2, 0) }) {
+                    if (tip == 2) exact.Wall(0, 7 + j, 7 + i, 2, 0);
+                    (tip == 2 ? exact : c).Wall(7 + i, 7 + j, 4 + j, 2, 0); (tip == 2 ? exact : c).Wall(7 + i, 4 + j, 4 + i, 2, 0);
+                }
+                (tip == 2 ? exact : c).Wall(4, 5, 6, 2, 0);
+            }
+            Large(2);
+            // rounded: the first one is gone, and the tip of the second one has its number
+            c.Pos.AddRange(exact.Pos);
+            Large(1);
+            foreach (var (i, j) in new[] { (0, 1), (1, 2), (2, 0) }) c.Wall(0, 7 + j, 7 + i, 1, 0);
+            c.Wall(7, 8, 9, 1, 2);
+            Assert.True(Keeps(exact, exact));
+            Assert.False(Keeps(c, exact));
+            // the same with 7, 8, 9 merged into vertices that the rounding made
+            for (int v = 7; v < 10; ++v) c.Pos.Add(c.Pos[v]);
+            for (int i = 0; i < c.Tris.Count; ++i)
+                for (int k = 0; k < 3; ++k)
+                    if (c.Tris[i][k] > 6) { Index3i t = c.Tris[i]; t[k] += 3; c.Tris[i] = t; }
+            Assert.False(Keeps(c, exact, new Dictionary<int, int> { [7] = 10, [8] = 11, [9] = 12 }));
+            Assert.True(Keeps(c, exact));
+        }
+
+        [Fact]
+        public void ACellCutInTwo_DoesNotHideAJoin()
+        {
+            // exact: two tetrahedra (0 to 3, 4 to 7) with a passage, one cell, and a third one (8 to 11) at a distance g from the side 4, 5, 6
+            Complex exact = new Complex(), c = new Complex();
+            const double g = 1e-6;
+            exact.Add(-2, 0, 0); exact.Add(0, -1, -1); exact.Add(0, 1, -1); exact.Add(0, 0, 1);
+            exact.Add(2, 0, 0); exact.Add(g, -1, -1); exact.Add(g, 1, -1); exact.Add(g, 0, 1);
+            Vector3d n = new Vector3d(1, 0, -2).Normalized;
+            foreach (int v in new[] { 4, 5, 6 }) exact.Pos.Add(exact.Pos[v] + g * n);
+            exact.Pos.Add((exact.Pos[4] + exact.Pos[5] + exact.Pos[6]) / 3 + 1.5 * n);
+            c.Pos.AddRange(exact.Pos);
+            void Wall(Complex to, int a, int b, int d, Vector3d inside) {
+                bool turned = (to.Pos[b] - to.Pos[a]).Cross(to.Pos[d] - to.Pos[a]).Dot(to.Pos[a] - inside) < 0;
+                to.Wall(a, turned ? d : b, turned ? b : d, 1, 0);
+            }
+            Vector3d left = new Vector3d(-0.5, 0, -0.2), right = new Vector3d(0.5, 0, -0.2), mid = new Vector3d(g / 2, 0, -0.2), third = exact.Pos[11] - 0.5 * n;
+            foreach (var (i, j) in new[] { (1, 2), (2, 3), (3, 1) }) {
+                Wall(exact, 0, i, j, left); Wall(exact, 4, 4 + i, 4 + j, right); Wall(exact, i, j, 4 + j, mid); Wall(exact, i, 4 + j, 4 + i, mid);
+                Wall(c, 0, i, j, left); if (i != 1) Wall(c, 4, 4 + i, 4 + j, right);
+            }
+            Wall(exact, 8, 9, 10, third); Wall(c, 1, 2, 3, left); Wall(c, 5, 6, 7, right);
+            foreach (var (i, j) in new[] { (0, 1), (1, 2), (2, 0) }) { Wall(exact, 8 + i, 8 + j, 11, third); Wall(c, 4 + i, 4 + j, 11, third); }
+            // rounded: the passage is cut, and the third one is joined to the second (8, 9, 10 merged into 4, 5, 6)
+            Assert.True(Keeps(exact, exact));
+            Assert.False(Keeps(c, exact, new Dictionary<int, int> { [8] = 4, [9] = 5, [10] = 6 }));
+        }
+
+        [Fact]
+        public void ASmallPartOfAnotherCell_IsNoJoin()
+        {
+            // a large tetrahedron (4 to 7, with 8, 9, 10 on the edges at 4) and a small one (0 to 3) in its corner at 4, with 1, 2, 3 at the places of 8, 9, 10
+            Complex exact = new Complex(), c = new Complex();
+            exact.Add(-0.25, -0.25, -0.25); exact.Add(-1, 0, 0); exact.Add(0, -1, 0); exact.Add(0, 0, -1);
+            exact.Add(0, 0, 0); exact.Add(-8, 0, 0); exact.Add(0, -8, 0); exact.Add(0, 0, -8);
+            exact.Add(-1, 0, 0); exact.Add(0, -1, 0); exact.Add(0, 0, -1);
+            c.Pos.AddRange(exact.Pos);
+            // (inside: a point of the cell)
+            void Wall(Complex to, int a, int b, int d, double inside)
+            {
+                bool turned = (to.Pos[b] - to.Pos[a]).Cross(to.Pos[d] - to.Pos[a]).Dot(to.Pos[a] - inside * Vector3d.One) < 0;
+                to.Wall(a, turned ? d : b, turned ? b : d, 1, 0);
+            }
+            exact.Tetrahedron(0, 1, 2, 3, 1);
+            foreach (Complex to in new[] { exact, c }) {
+                int first = to == exact ? 8 : 1;
+                Wall(to, 5, 6, 7, -2);
+                for (int i = 0; i < 3; ++i) {
+                    int j = (i + 1) % 3;
+                    Wall(to, first + i, 5 + i, 5 + j, -2);
+                    Wall(to, first + i, 5 + j, first + j, -2);
+                    Wall(to, 4, first + i, first + j, to == exact ? -2 : -0.05);
+                    // rounded: the corner at 4 goes to the small one, whose fourth wall now closes the large one
+                    if (to == c) Wall(to, 0, first + i, first + j, -0.05);
+                }
+            }
+            Wall(c, 1, 2, 3, -2);
+            Assert.True(Keeps(exact, exact));
+            Assert.True(Keeps(c, exact, new Dictionary<int, int> { [8] = 1, [9] = 2, [10] = 3 }));
+        }
+
+        [Fact]
+        public void ACellThinnerThanTheLastDigit_IsACell()
+        {
+            // a tetrahedron 2^-60 high at coordinates of about 1, and another one. Only the second is left
+            var exact = new List<ExactPoint3>();
+            var c = new Complex();
+            BigInteger one = BigInteger.One << 60;
+            void Point(double x, double y, double z, int more) {
+                c.Add(x, y, z);
+                exact.Add(ExactPoint3.Create(new BigInteger(x * (double)one), new BigInteger(y * (double)one), new BigInteger(z * (double)one) + more, one));
+            }
+            Point(1, 1, 1, 0); Point(2, 1, 1, 0); Point(1, 2, 1, 0); Point(1.25, 1.25, 1, 1); Point(4, 4, 4, 0); Point(5, 4, 4, 0); Point(4, 5, 4, 0); Point(4, 4, 5, 0);
+            c.Wall(0, 2, 1, 1, 0); c.Wall(2, 0, 3, 1, 0); c.Wall(1, 2, 3, 1, 0); c.Wall(0, 1, 3, 1, 0);
+            c.Tetrahedron(4, 5, 6, 7, 1);
+            var fans = new ExactMeshPartition.ExactComplexFans(exact.ToArray(), c.Tris, c.Sheets, c.Keys);
+            Vector3d[] pos = c.Pos.ToArray();
+            Assert.False(fans.KeepsCells(pos, pos, c.Tris.GetRange(4, 4), c.Sheets.GetRange(4, 4), c.Keys));
+        }
+
+        [Fact]
+        public void CornersOfTwoExactFans_SayNothing()
+        {
+            var c = new Complex();
+            c.Add(0, 0, 0); c.Add(1, 0, 0); c.Add(0, 1, 0); c.Add(0, 0, 1); c.Add(0, 0, -1); c.Add(0.3, 0.3, -0.1);
+            c.Tetrahedron(0, 1, 2, 3, 1);
+            foreach (var (i, j) in new[] { (0, 1), (1, 2), (2, 0) }) { c.Wall(i, j, 5, 1, 0); c.Wall(j, i, 4, 1, 0); }
+            var fans = new ExactMeshPartition.ExactComplexFans(c.Pos.Select(Exact).ToArray(), c.Tris, c.Sheets, c.Keys);
+            Assert.False(fans.FromOneFan(1, 0, new[] { 1 }, new[] { 2 }));
+        }
+
+        // a long double cone of material 2 with n corners around, turned over, smaller than the bound, and a cell far from it. It goes when the corners around
+        // are drawn together
+        static Complex DoubleCone(int n)
+        {
+            var c = new Complex();
+            c.Add(0, 0, 0.4 * Bound); c.Add(0, 0, -0.4 * Bound);
+            for (int i = 0; i < n; ++i) c.Add(0.05 * Bound * Math.Cos(2 * Math.PI * i / n), 0.05 * Bound * Math.Sin(2 * Math.PI * i / n), 0);
+            for (int i = 0; i < n; ++i) {
+                int u = 2 + i, v = 2 + (i + 1) % n;
+                c.Wall(v, u, 0, 2, 0);
+                c.Wall(u, v, 1, 2, 0);
+            }
+            int o = c.Pos.Count;
+            c.Add(2, 2, 2); c.Add(4, 2, 2); c.Add(2, 4, 2); c.Add(2, 2, 4);
+            c.Tetrahedron(o, o + 1, o + 2, o + 3, 2);
+            return c;
+        }
+
+        [Fact]
+        public void APlaceWithVeryManyVertices_IsLeft()
+        {
+            foreach (int n in new[] { 256, 257 }) {
+                Complex c = DoubleCone(n);
+                Assert.Equal(n == 256, Collapse(c.Spots(OneShell(c.Pos.Count))).TryDraw(Enumerable.Range(0, n + 2).ToArray(), true));
+                // (a shell of more than 512 triangles is no place)
+                Assert.Equal(n == 256 ? 1 : 0, c.Spots(OneShell(c.Pos.Count)).Places.Count(place => place.Shell));
             }
         }
 
