@@ -1,4 +1,4 @@
-﻿// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
+// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
@@ -84,6 +84,8 @@ namespace gs
         public bool Apply()
         {
             FailureReason = "";
+            FillTriangles = new int[0];
+            FillVertices = new int[0];
             // the triangles around the loop before the fill: the back propagation can split an edge of the mesh (a fill diagonal that is
             // an edge outside already), which changes two of them; the check then judges those as part of the fill
             HashSet<(int, int, int)> aroundBefore = CheckFill ? triples_around_loop() : null;
