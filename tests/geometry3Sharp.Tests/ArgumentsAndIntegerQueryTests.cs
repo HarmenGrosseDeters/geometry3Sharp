@@ -91,6 +91,8 @@ namespace geometry3Sharp.Tests
         [InlineData("-scale", "0,5")]
         [InlineData("-scale", "1,000")]
         [InlineData("-scale", "abc")]
+        [InlineData("-scale", "\u22125")]          // the minus sign of eg Swedish settings
+        [InlineData("-samples", "\u22125")]
         [InlineData("-samples", "1,000")]
         [InlineData("-samples", "1.5")]
         public void Arguments_refuse_a_comma_in_every_culture(string name, string text)
