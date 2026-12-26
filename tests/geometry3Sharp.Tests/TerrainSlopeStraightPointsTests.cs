@@ -360,27 +360,32 @@ namespace geometry3Sharp.Tests
             Assert.Contains("build 1", d.Message);
         }
 
-        // the first run ends without a composite but with its surface; the second one's refusal leaves that surface
-        [Fact]
-        public void BothRunsRefused_TheResultsOfTheFirstStay()
+        // the composite of both runs fails, which keeps the slope surface: it is the first run's, as where the second run stops at its first build
+        [Theory]
+        [InlineData(300, true)]
+        [InlineData(5712000, false)]
+        public void BothRunsRefused_TheResultsOfTheFirstStay(double origin, bool local)
         {
-            var d = FacingToes(Turned(39.65, 300), true, true);
-            int builds = 0, of_first = 0;
-            d.AfterSimplify = map => { if (++builds > of_first && of_first > 0) throw new InvalidOperationException("thrown by the test"); };
+            const int BuildsOfTheFirst = 4;
+            var d = Design("closed", NearEnds, Turned(75.65, origin), local: local);
+            int builds = 0;
+            bool stops = false;
+            d.AfterSimplify = map => { if (++builds > BuildsOfTheFirst && stops) throw new InvalidOperationException("thrown by the test"); };
             SlopeComposite.ThrowOnBuildForTests = () => true;
-            try { Assert.False(d.Compute()); } finally { SlopeComposite.ThrowOnBuildForTests = null; }
-            of_first = builds / 2;
-            DMesh3 surface = d.SlopeSurface;
-            double volume = d.Volume;
-            Assert.Equal(TerrainSlopeDesign.Statuses.CompositeFailed, d.Status);
-            builds = 0;
-            SlopeComposite.ThrowOnBuildForTests = () => true;
-            try { Assert.False(d.Compute()); } finally { SlopeComposite.ThrowOnBuildForTests = null; }
-            Assert.Equal(of_first + 1, builds);
-            Assert.Equal(TerrainSlopeDesign.Statuses.CompositeFailed, d.Status);
-            Assert.True(volume > 3.6 && surface != null);
-            Assert.Equal(volume, d.Volume);
-            Assert.Equal("", Invariance.Difference(surface, d.SlopeSurface));
+            try {
+                Assert.False(d.Compute());
+                Assert.Equal(2 * BuildsOfTheFirst, builds);
+                Assert.True(d.Status == TerrainSlopeDesign.Statuses.CompositeFailed, d.Status + " " + d.Message);
+                DMesh3 surface = d.SlopeSurface;
+                double volume = d.Volume;
+                Assert.True(volume > 0);
+                builds = 0; stops = true;
+                Assert.False(d.Compute());
+                Assert.Equal(BuildsOfTheFirst + 1, builds);
+                Assert.True(d.Status == TerrainSlopeDesign.Statuses.CompositeFailed, d.Status + " " + d.Message);
+                Assert.Equal(volume, d.Volume);
+                Assert.Equal("", Invariance.Difference(surface, d.SlopeSurface));
+            } finally { SlopeComposite.ThrowOnBuildForTests = null; }
         }
 
         // two closed toes face each other. With one slope all round the plane on the design side is lowered, and one attempt does; beside a side
@@ -401,7 +406,9 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(expected, Built(d, what + ", with the point"), 1e-4 * expected);
                 Assert.True(besides == 1 ? d.Attempts <= 2 : d.Attempts > 2, what + ": " + d.Attempts);
                 var first = d.Composite;
+                int attempts = d.Attempts;
                 Assert.Equal(d.Volume, Built(d, what + ", again"));     // (the second run leaves nothing behind)
+                Assert.Equal(attempts, d.Attempts);
                 Assert.Equal("", Invariance.Difference(first, d.Composite));
             }
         }
