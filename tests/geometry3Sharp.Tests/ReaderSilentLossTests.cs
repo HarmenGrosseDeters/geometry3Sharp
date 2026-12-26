@@ -44,6 +44,10 @@ namespace geometry3Sharp.Tests
         [InlineData("ply", PlyHead + "property uchar red\nproperty uchar green\nproperty uchar blue\n" + PlyFace + "end_header\n0 0 0 255 0 0\n1 0 0 0 0 0\n0 1 0 0 0 0\n3 0 1 2\n")]
         [InlineData("off", "OFF\n" + "3 1 0\n" + Corners + "3 0 1 2\n")]
         [InlineData("xyz", "0 0 0 0 0 1\n1 0 0 0.6 0.8 0\n")]
+        // colors of 0 and 1 need no scaling; a normal a little longer than 1 is not a color
+        [InlineData("ply", PlyHead + "property int red\nproperty int green\nproperty int blue\n" + PlyFace + "end_header\n0 0 0 1 0 0\n1 0 0 0 1 0\n0 1 0 0 0 1\n3 0 1 2\n")]
+        [InlineData("xyz", "0 0 0 1.2 0 0\n1 0 0 0 1 0\n")]
+        [InlineData("obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0.1\nvt 0.3\nvt 0.5\nf 1/1 2/2 3/3\n")]
         public void CompleteFilesGiveNoWarning(string extension, string text)
         {
             Assert.Equal("", Read(text, extension).warnings);
@@ -58,6 +62,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new Vector2f(0.5f, 0.6f), mesh.GetVertexUV(2));
         }
 
+        // a one-value line that is not a number was read before: it stays a warning and keeps its place
+        [Theory]
+        [InlineData("abc")]
+        [InlineData("0.5,0.5")]
+        public void ObjTextureCoordinateThatIsNoNumberKeepsItsPlace(string value)
+        {
+            var (mesh, warnings) = Read("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt " + value + "\nvt 0.3 0.4\nvt 0.5 0.6\nf 1/1 2/2 3/3\n", "obj");
+            Assert.Contains("UV has unknown format", warnings);
+            Assert.Equal(new Vector2f(0.3f, 0.4f), mesh.GetVertexUV(1));
+        }
+
+        [Fact]
+        public void ObjWithOneValueTextureCoordinatesHasUVDimensionOne()
+        {
+            var reader = new OBJReader();
+            Assert.Equal(IOCode.Ok, reader.Read(new StringReader("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0.1\nvt 0.2\nvt 0.3\nf 1/1 2/2 3/3\n"),
+                ReadOptions.Defaults, new DMesh3Builder()).code);
+            Assert.Equal(1, reader.UVDimension);
+        }
+
         [Fact]
         public void ShortGlbGivesAWarning()
         {
@@ -68,6 +92,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(IOCode.Ok, writer.WriteGLB(stream, new List<WriteMesh> { new WriteMesh(gen.MakeDMesh()) }, WriteOptions.Defaults).code);
             byte[] data = stream.ToArray();
             Assert.Equal("", Read(data, "glb").warnings);
+            byte[] longer = new byte[data.Length + 4];       // bytes after the declared length lose nothing
+            data.CopyTo(longer, 0);
+            Assert.Equal("", Read(longer, "glb").warnings);
             BitConverter.GetBytes((uint)data.Length + 4).CopyTo(data, 8);
             Assert.Contains("shorter than its header", Read(data, "glb").warnings);
         }

@@ -485,9 +485,13 @@ namespace g3
                                 nMaxUVLength = Math.Max(nMaxUVLength, tokens.Length - 1);
                             } else if (tokens.Length == 2) {
                                 // "vt u" (v is 0): leaving the line out would shift the index of every later one
-                                vUVs.Add(MeshIOUtil.ParseFloat(tokens[1])); vUVs.Add(0);
+                                bool bNumber = float.TryParse(tokens[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float u);
+                                vUVs.Add(bNumber ? u : 0); vUVs.Add(0);
+                                if (bNumber == false)
+                                    emit_warning("[OBJReader] UV has unknown format: " + line);
+                                nMaxUVLength = Math.Max(nMaxUVLength, 1);
                             }
-                            if ( tokens.Length != 3 )
+                            if ( tokens.Length < 2 || tokens.Length > 3 )
                                 emit_warning("[OBJReader] UV has unknown format: " + line);
                         }
 
