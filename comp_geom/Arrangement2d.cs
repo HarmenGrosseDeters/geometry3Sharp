@@ -150,10 +150,18 @@ namespace g3
             if (a_idx == b_idx && a_idx >= 0)
                 return false;
 
+            // an end that is merged with a vertex is that vertex: the crossings are those of the edge that gets connected
+            if (a_idx >= 0)
+                a = Graph.GetVertex(a_idx);
+            if (b_idx >= 0)
+                b = Graph.GetVertex(b_idx);
+
             // ok find all intersections
             List<Intersection> hits = new List<Intersection>();
             find_intersecting_edges(ref a, ref b, hits, tol);
             int N = hits.Count;
+
+            double merge = Math.Max(VertexSnapTol, rounding_slack(a, b));
 
             // we are going to construct a list of <t,vertex_id> values along segment AB
             List<SegmentPoint> points = new List<SegmentPoint>();
@@ -168,7 +176,7 @@ namespace g3
                 // insert first point at t0
                 int new_eid = -1;
                 if ( intr.intr.Type == IntersectionType.Point  || intr.intr.Type == IntersectionType.Segment) {
-                    Index2i new_info = split_segment_at_t(eid, t0, VertexSnapTol);
+                    Index2i new_info = split_segment_at_t(eid, t0, merge);
                     new_eid = new_info.b;
                     Vector2d v = Graph.GetVertex(new_info.a);
                     points.Add(new SegmentPoint() { t = segAB.Project(v), vid = new_info.a });
@@ -178,7 +186,7 @@ namespace g3
                 if ( intr.intr.Type == IntersectionType.Segment ) {
                     if (new_eid == -1) {
                         // did not actually split edge for t0, so we can still use eid
-                        Index2i new_info = split_segment_at_t(eid, t1, VertexSnapTol);
+                        Index2i new_info = split_segment_at_t(eid, t1, merge);
                         Vector2d v = Graph.GetVertex(new_info.a);
                         points.Add(new SegmentPoint() { t = segAB.Project(v), vid = new_info.a });
 
@@ -189,7 +197,7 @@ namespace g3
                         double new_t1 = new_seg.Project(p1);
                         Util.gDevAssert(new_t1 <= Math.Abs(new_seg.Extent));
 
-                        Index2i new_info = split_segment_at_t(new_eid, new_t1, VertexSnapTol);
+                        Index2i new_info = split_segment_at_t(new_eid, new_t1, merge);
                         Vector2d v = Graph.GetVertex(new_info.a);
                         points.Add(new SegmentPoint() { t = segAB.Project(v), vid = new_info.a });
                     }
@@ -268,12 +276,23 @@ namespace g3
         }
 
 
+        // How far a point computed on a segment between coordinates of this size can lie from it by rounding alone (2^-46 of the
+        // largest coordinate, about 64 units in the last place). Never zero, so that it can select the tolerance route below.
+        static double rounding_slack(Vector2d a, Vector2d b)
+        {
+            double size = Math.Max(Math.Max(Math.Abs(a.x), Math.Abs(a.y)), Math.Max(Math.Abs(b.x), Math.Abs(b.y)));
+            return Math.Max(size * RoundingSlack, double.Epsilon);
+        }
+        const double RoundingSlack = 1.0 / (1L << 46);
+
+
         /// <summary>
         /// find existing vertex at point, if it exists
         /// </summary>
         protected int find_existing_vertex(Vector2d pt)
         {
-            return find_nearest_vertex(pt, VertexSnapTol);
+            // (the search takes distances below the radius: the rounding slack also merges equal points when VertexSnapTol is 0)
+            return find_nearest_vertex(pt, Math.Max(VertexSnapTol, rounding_slack(pt, pt)));
         }
         /// <summary>
         /// find closest vertex, within searchRadius
@@ -321,6 +340,20 @@ namespace g3
             public IntrSegment2Segment2 intr;
         }
 
+        // the common part of two segments on one line, as a result on segment 1 (false if they are apart)
+        static bool set_overlap(IntrSegment2Segment2 intr, double slack)
+        {
+            Segment2d edge = intr.Segment1, added = intr.Segment2;
+            double t = edge.Project(added.P0), u = edge.Project(added.P1);
+            double lo = Math.Max(Math.Min(t, u), -edge.Extent), hi = Math.Min(Math.Max(t, u), edge.Extent);
+            if (hi - lo < -slack)
+                return false;
+            intr.Type = (hi - lo > slack) ? IntersectionType.Segment : IntersectionType.Point;
+            intr.Parameter0 = lo;
+            intr.Parameter1 = hi;
+            return true;
+        }
+
         /// <summary>
         /// find set of edges in graph that intersect with edge [a,b]
         /// </summary>
@@ -330,16 +363,24 @@ namespace g3
             Vector2d x = Vector2d.Zero, y = Vector2d.Zero;
             foreach ( int eid in Graph.EdgeIndices() ) {
                 Graph.GetEdgeV(eid, ref x, ref y);
-                int sidex = Segment2d.WhichSide(ref a, ref b, ref x, tol);
-                int sidey = Segment2d.WhichSide(ref a, ref b, ref y, tol);
+                // an end that rounding put beside the other segment's line counts as on it, so that T-junctions are found
+                double slack = Math.Max(rounding_slack(a, b), rounding_slack(x, y));
+                double side_tol = Math.Max(tol, slack * a.Distance(b));
+                int sidex = Segment2d.WhichSide(ref a, ref b, ref x, side_tol);
+                int sidey = Segment2d.WhichSide(ref a, ref b, ref y, side_tol);
                 if (sidex == sidey && sidex != 0)
                     continue; // both pts on same side
 
-                // (the tolerance route of IntrSegment2Segment2: the side tests above use tol, the vertices are snapped with VertexSnapTol,
-                // and edges that are collinear within DotThreshold must count as one; an IntervalThreshold above 0 selects it)
-                // (IntervalThreshold = double.Epsilon selects the tolerance route, here only as the selector: upstream used 0, which now means the exact route)
-                IntrSegment2Segment2 intr = new IntrSegment2Segment2(new Segment2d(x, y), new Segment2d(a, b)) { IntervalThreshold = double.Epsilon };
-                if ( intr.Find() ) {
+                // (the tolerance route of IntrSegment2Segment2, selected by an IntervalThreshold above 0: the segments are longer
+                // by the rounding slack, and edges that are collinear within DotThreshold count as one)
+                // (at a small angle the rounding moves the crossing along the segments by more: 1 / sine of the angle, capped)
+                Segment2d edge = new Segment2d(x, y), added = new Segment2d(a, b);
+                double sine = Math.Abs(edge.Direction.x * added.Direction.y - edge.Direction.y * added.Direction.x);
+                IntrSegment2Segment2 intr = new IntrSegment2Segment2(edge, added) { IntervalThreshold = slack / Math.Max(sine, 1.0 / 1024) };
+                // an edge on the line of the added segment: the common part is found along the edge (the line test of the tolerance route
+                // calls such segments apart when their centres nearly coincide)
+                bool found = (sidex == 0 && sidey == 0 && a.Distance(b) > 64 * slack) ? set_overlap(intr, slack) : intr.Find();
+                if ( found ) {
                     hits.Add(new Intersection() {
                         eid = eid, sidex = sidex, sidey = sidey, intr = intr
                     });
