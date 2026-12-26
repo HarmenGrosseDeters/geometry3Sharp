@@ -115,5 +115,37 @@ namespace geometry3Sharp.Tests
             ask(Ball(2, true, true), false);
             Assert.Equal(5, calls);
         }
+
+        [Fact]
+        public void PutBack_KeepsACopy_ByAllThatItDependsOn()
+        {
+            var keep = new MeshRobustRepairResolves { KeepsPutBack = true };
+            int calls = 0;
+            bool cancel = false, none = false;
+            Func<double, bool, bool, DMesh3> ask = (radius, check, ofAWall) => keep.PutBack(new[] { Ball(1, true, true), Ball(radius, true, true) }, check, ofAWall, () => cancel, () => {
+                ++calls;
+                return none ? null : Ball(3, true, true);
+            });
+            // (what a caller does to its mesh does not reach the kept one, neither the first caller nor a later one)
+            for (int k = 0; k < 3; ++k) {
+                DMesh3 m = ask(2, true, false);
+                Assert.NotEqual(9, m.GetVertex(0).x);
+                m.SetVertex(0, new Vector3d(9, 9, 9));
+            }
+            Assert.Equal((1, 2), (calls, keep.PutBackHits));
+            ask(2, false, false);
+            ask(2, true, true);
+            ask(4, true, false);
+            Assert.Equal((4, 2), (calls, keep.PutBackHits));
+            none = true;
+            Assert.Null(ask(5, true, false));
+            Assert.Null(ask(5, true, false));
+            Assert.Equal((5, 3), (calls, keep.PutBackHits));
+            cancel = true;
+            ask(6, true, false);
+            cancel = false;
+            ask(6, true, false);
+            Assert.Equal((7, 3), (calls, keep.PutBackHits));
+        }
     }
 }
