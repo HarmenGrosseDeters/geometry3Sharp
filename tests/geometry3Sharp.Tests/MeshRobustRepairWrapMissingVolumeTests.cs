@@ -110,7 +110,7 @@ namespace geometry3Sharp.Tests
         public void TheMarkForEnclosedSpace_OnlyDescribesTheResult()
         {
             DMesh3 m = Scene(2);
-            MeshRobustRepair marked = Repair(m, false, Alpha), unmarked = Repair(m, false, Alpha);
+            MeshRobustRepair marked = Repair(m, false, 32), unmarked = Repair(m, false, 32);
             unmarked.MarkLostSurface = false;
             Assert.True(unmarked.Apply());
             Assert.Equal(MeshRobustRepair.Losses.None, unmarked.ResultLosses);
@@ -139,10 +139,10 @@ namespace geometry3Sharp.Tests
         public void TheMarkForEnclosedSpace_DoesNotDependOnTheFrame(int part)
         {
             DMesh3 m = Scene(2);
-            MeshRobustRepair first = Repair(m, false, Alpha);
+            MeshRobustRepair first = Repair(m, false, 32);
             Assert.True(first.Apply());
             foreach (Similarity s in Similarity.All().Where((_, i) => i % 4 == part)) {
-                MeshRobustRepair r = Repair(Invariance.Transformed(m, s), false, Alpha);
+                MeshRobustRepair r = Repair(Invariance.Transformed(m, s), false, 32);
                 Assert.True(r.Apply());
                 Assert.True(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
                 if (s.IsExact)
