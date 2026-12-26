@@ -176,11 +176,15 @@ namespace geometry3Sharp.Tests
         public void ContinuedLines_PolyMeshReader()
         {
             var warnings = new List<string>();
-            IOReadResult r = PolyMeshIO.ReadOBJ(new StringReader("v 0 0 0\nv 1 0 \\\n0\nv 1 1 0\nv 0 1 0\n# C:\\\nf 1 2 \\\n3 4\nv 1 \\\n2\ng a\\\nf 1 2 3\nf 1 2 4 # C:\\\nf 1 3 4\n"), ReadOptions.Defaults, out DPolyMesh m, (s, e) => warnings.Add(s));
+            IOReadResult r = PolyMeshIO.ReadOBJ(new StringReader("v 0 0 0\nv 1 0 \\\n0\nv 1 1 0\nv 0 1 0\n# C:\\\nf 1 2 \\\n3 4\ng a\\\nf 1 2 3\nf 1 2 4 # C:\\\nf 1 3 4\n"), ReadOptions.Defaults, out DPolyMesh m, (s, e) => warnings.Add(s));
             Assert.Equal(IOCode.Ok, r.code);
             Assert.Equal((4, 4), (m.VertexCount, m.FaceCount));
             Assert.Equal(new Vector3d(1, 0, 0), m.GetVertex(1));
-            Assert.Equal("[PolyMeshIO] OBJ line 9: vertex skipped", Assert.Single(warnings));
+            Assert.Empty(warnings);
+            // a vertex line that is short also with its continuation: the error names its first line
+            r = PolyMeshIO.ReadOBJ(new StringReader("v 0 0 0\nv 1 0 \\\n0\nv 1 \\\n2\nf 1 2 3\n"), ReadOptions.Defaults, out m);
+            Assert.Equal(IOCode.FileParsingError, r.code);
+            Assert.Contains("OBJ line 4:", r.message);
         }
 
         [Fact]

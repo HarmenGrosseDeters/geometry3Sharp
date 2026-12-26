@@ -385,12 +385,19 @@ namespace g3
         {
             if (RebuildStrategy != Strategy.NoProcessing) {
                 doubledOfWeld = 0;
+                repeatedCornersOfWeld = 0;
+                collapsed.Clear();
                 DMesh3 result = RebuildStrategy == Strategy.AutoBestResult ? BuildMesh_Auto(solid)
                     : RebuildStrategy == Strategy.IdenticalVertexWeld ? BuildMesh_IdenticalWeld(solid) : BuildMesh_TolerantWeld(solid, WeldTolerance);
                 builder.AppendNewMesh(result);
                 // (the weld has a builder of its own)
                 if (builder is DMesh3Builder meshes)
                     meshes.DoubledVertices += doubledOfWeld;
+                // triangles that are not in the mesh and that nothing else reports: two corners at one point in the file (any weld),
+                // or welded together by a tolerance that the caller asked for (the Auto weld reports its own in restore_vanished_parts)
+                int nLeftOut = repeatedCornersOfWeld + (RebuildStrategy == Strategy.TolerantVertexWeld ? collapsed.Count : 0);
+                if (nLeftOut > 0)
+                    emit_warning("STL: " + nLeftOut + " triangles left out, two of their corners are one vertex after welding");
             } else {
                 BuildMesh_NoMerge(solid, builder);
             }
@@ -749,6 +756,9 @@ namespace g3
             return collapsedMinLongestEdge > 10 * WeldTolerance && collapsedArea < 1e-3 * area;
         }
 
+        // the triangles of the last weld with two corners at one point in the file itself
+        int repeatedCornersOfWeld = 0;
+
         // the vertices that the last weld doubled because they had too many triangles (DMesh3Builder.DoubledVertices)
         int doubledOfWeld = 0;
 
@@ -758,6 +768,7 @@ namespace g3
             collapsedArea = 0;
             collapsed.Clear();
             collapsedMap = mapV;
+            repeatedCornersOfWeld = 0;
             DVectorArray3d dv = double_vertices(solid);
             int nTris = solid.Vertices.Count / 3;
             for (int ti = 0; ti < nTris; ++ti) {
@@ -773,6 +784,8 @@ namespace g3
                         collapsed.Add(ti);
                         collapsedMinLongestEdge = Math.Min(collapsedMinLongestEdge, longest);
                         collapsedArea += MathUtil.Area(va, vb, vc);
+                    } else {
+                        ++repeatedCornersOfWeld;
                     }
                     continue;
                 }

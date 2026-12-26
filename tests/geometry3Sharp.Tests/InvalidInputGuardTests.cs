@@ -552,6 +552,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(fresh.Result, tdc.Result));
         }
 
+        // no CellSize and a resolution that gives none (0: an infinite one): false, not an exception
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-4)]
+        public void WindingAndTerrainContouring_UnusableResolution_Fails(int resolution)
+        {
+            var solidify = new MeshWindingNumberSolidify(Sphere()) { GridResolution = 32 };
+            AssertFailsWithoutResult(solidify.Compute, () => solidify.Result, () => solidify.GridResolution = resolution, () => solidify.GridResolution = 32, "solidify");
+            var boolean = new MeshWindingNumberBoolean(SphereAt(0), SphereAt(1), MeshWindingNumberBoolean.Operations.Union) { GridResolution = 32 };
+            AssertFailsWithoutResult(boolean.Compute, () => boolean.Result, () => boolean.GridResolution = resolution, () => boolean.GridResolution = 32, "boolean");
+            var terrain = new TerrainDualContouring(HillTerrain()) { GridResolution = 16 };
+            AssertFailsWithoutResult(terrain.Compute, () => terrain.Result, () => terrain.GridResolution = resolution, () => terrain.GridResolution = 16, "terrain");
+        }
+
         // ---- Solidify, winding boolean, terrain contouring: every failure after a success leaves no Result ----
 
         // cancels (or throws) from the call after Limit on; counts the calls, which may come from several threads

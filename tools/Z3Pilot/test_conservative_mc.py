@@ -113,6 +113,31 @@ class ConservativeMcTests(unittest.TestCase):
         """)
         self.assertEqual(4, len(report))
 
+    def test_method_hash_covers_the_crossing_arithmetic(self):
+        # with the file hashes brought up to date, the method hash alone must see a change of the arithmetic or of the way LinearEdges returns
+        report = self.child("""
+            import hashlib, json, pathlib
+            from unittest.mock import patch
+            import conservative_mc as mc
+            read = pathlib.Path.read_text
+            messages = []
+            for before, after in [('double t = (IsoValue - fa) / gap;', 'double t = 0.5;'),
+                                  ('if (RootMode == RootfindingModes.LinearEdges) return;', ''),
+                                  ('/// <summary>', '///  <summary>')]:
+                def changed(path, *args, **kwargs):
+                    return read(path, *args, **kwargs).replace(before, after)
+                shas = {name: hashlib.sha256(changed(mc.ROOT / 'mesh_generators' / (name + '.cs'), encoding='utf-8-sig').encode()).hexdigest()
+                        for name in mc.SOURCE_SHA}
+                try:
+                    with patch.object(pathlib.Path, 'read_text', changed), patch.object(mc, 'SOURCE_SHA', shas):
+                        mc.source_contracts()
+                    messages.append('accepted')
+                except ValueError as e:
+                    messages.append(str(e).split(':')[0])
+            print(json.dumps(messages))
+        """)
+        self.assertEqual(['find_iso changed', 'find_iso changed', 'accepted'], report)
+
     def test_wrong_winding_breaks_high_cap(self):
         rejected = self.child("""
             import copy, json, conservative_mc as mc

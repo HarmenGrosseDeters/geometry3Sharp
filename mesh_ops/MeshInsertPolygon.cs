@@ -15,7 +15,7 @@ namespace g3
     /// rings leave the mesh, or where the mesh around them is folded or overlaps itself in (u,v). It also returns false
     /// where the result would be wrong: a triangle that a ring still crosses or that is on the wrong side (both judged
     /// within 1e-5 of the polygon's size), or a ring whose winding number and crossing count disagree (wound twice).
-    /// The mesh is changed then. Parts of the polygon where the mesh has no triangles are not judged.
+    /// The mesh is changed then, and so it is where no triangle lies inside. Parts of the polygon where the mesh has no triangles are not judged.
     /// </remarks>
     public class MeshInsertPolygon
     {
@@ -65,7 +65,9 @@ namespace g3
                     for (int other = 0; other < rings.Count; ++other) {
                         if (other == ri)
                             continue;
-                        others.UnionWith(inserts[other].Loops.Count > 0 ? (IEnumerable<int>)inserts[other].Loops[0].Vertices : corners[other]);
+                        others.UnionWith(corners[other]);     // (the tip of a spike is not on the loop)
+                        if (inserts[other].Loops.Count > 0)
+                            others.UnionWith(inserts[other].Loops[0].Vertices);
                     }
                     inserts[ri].KeepVertices = others;
                     inserts[ri].Simplify();
@@ -282,11 +284,11 @@ namespace g3
                     if (from != to && append_path(pieces, marker, from, to, chain) == false)
                         return false;
                 }
-                remove_spikes(chain);
                 for (int i = 0; i < chain.Count; ++i) {
-                    if (chain.Count >= 3 && domainEdges.Contains(pair(chain[i], chain[(i + 1) % chain.Count])) == false)
+                    if (chain.Count >= 2 && domainEdges.Contains(pair(chain[i], chain[(i + 1) % chain.Count])) == false)
                         return false;   // the ring leaves the mesh
                 }
+                remove_spikes(chain);
                 flatChains[ri] = chain;
             }
 

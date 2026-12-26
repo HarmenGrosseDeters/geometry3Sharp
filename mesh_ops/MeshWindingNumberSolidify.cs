@@ -43,7 +43,7 @@ namespace gs
         /// <summary> iso-surface extraction method; default DualContouring </summary>
         public Methods Method = Methods.DualContouring;
 
-        /// <summary> grid cell size. If zero, uses bounding box diagonal / GridResolution; NaN or infinite: Compute fails </summary>
+        /// <summary> grid cell size. If zero or negative, uses bounding box diagonal / GridResolution; NaN or infinite: Compute fails </summary>
         public double CellSize = 0;
         /// <summary> number of cells along the bounding box diagonal, used if CellSize is zero </summary>
         public int GridResolution = 128;
@@ -81,9 +81,10 @@ namespace gs
 
         /// <summary>
         /// ResultReason of a Compute() that is false because the input is a closed mesh with a volume (its enclosed volume is above 1e-9 of the volume of its bounding box)
-        /// but the result is empty: the input is thinner than CellSize (a foil, a thin wall) and was lost. Use a smaller CellSize / a larger GridResolution
+        /// but the result is empty. Either the input is thinner than CellSize (a foil, a thin wall) and was lost: use a smaller CellSize / a larger GridResolution. Or its parts cancel each other
+        /// (a body stored a second time, inside out): no cell size helps, remove the copy or turn it
         /// </summary>
-        public const string EmptyResult = "result empty: input thinner than the cell size";
+        public const string EmptyResult = "result empty: input thinner than the cell size, or its parts cancel each other";
 
         /// <summary> ResultReason when the result self-intersects at the cell size and at half of it: a wall thinner than about a cell; Result is null </summary>
         public const string SelfIntersectingResult = "result self-intersects: walls thinner than the cell size";
@@ -367,7 +368,17 @@ namespace gs
                 sum += (a - c).Dot((b - c).Cross(d - c));
             }
             double boxVolume = bounds.Width * bounds.Height * bounds.Depth;
-            return Math.Abs(sum) / 6 > 1e-9 * boxVolume;
+            if (Math.Abs(sum) / 6 > 1e-9 * boxVolume)
+                return true;
+            // (parts that face different ways cancel each other)
+            var parts = new MeshConnectedComponents(mesh);
+            parts.FindConnectedT();
+            if (parts.Count < 2)
+                return false;
+            sum = 0;
+            foreach (MeshConnectedComponents.Component part in parts)
+                sum += Math.Abs(MeshMeasurements.VolumeArea(mesh, part.Indices, vid => mesh.GetVertex(vid) - c).x);
+            return sum > 1e-9 * boxVolume;
         }
 
         bool compute_unit()
@@ -392,7 +403,7 @@ namespace gs
             TopologyCertified = ContourTopologyCertified = false;
             CertificateBlocksTried = CertificateBlocksCertified = CertificateBlockCells = 0;
             CertificateBlocksGrown = CertificateGrownCells = CertificateClustersTakenIn = CertificateBlocksTakenIn = 0; CertificateBlockLeft = new int[5];
-            TopologyCertificateStatus = ComputeTopologyCertificate ? ContouringCertificateStatus.NotSupported : ContouringCertificateStatus.NotComputed;
+            TopologyCertificateStatus = ComputeTopologyCertificate && !(Adaptive && Method == Methods.DualContouring) ? ContouringCertificateStatus.NotSupported : ContouringCertificateStatus.NotComputed;
             UncertifiedCells = new List<ContouringUncertifiedCell>();
             ComponentsFlippedByNesting = 0;
             ResultReason = "";
@@ -403,7 +414,7 @@ namespace gs
             // bounds of the triangles: CachedBounds includes unused vertices, which can lie far away
             AxisAlignedBox3d bounds = MeshRepairMetrics.TriangleBounds(Mesh);
             double cellSize = retryCell > 0 ? retryCell : (CellSize > 0) ? CellSize : bounds.DiagonalLength / GridResolution;
-            if (!(cellSize > 0) || Mesh.TriangleCount == 0)
+            if (!(cellSize > 0) || MathUtil.IsFinite(cellSize) == false || Mesh.TriangleCount == 0)
                 return false;
             if (Adaptive && Method == Methods.DualContouring) {
                 if (WindingNumberOctree.RequiredDepth(bounds, cellSize) > WindingNumberOctree.MaxSupportedDepth)

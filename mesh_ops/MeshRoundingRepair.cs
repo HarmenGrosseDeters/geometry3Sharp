@@ -561,6 +561,39 @@ namespace g3
             return found;
         }
 
+        /// <summary>
+        /// how many of the degenerate triangles left (RemainingDegenerate) are triangles of the given mesh as they were: the same three corners, bit for bit, in
+        /// any order, each triangle of the given mesh counted once. For an operation that cuts one mesh (ExactMeshImprint): what it was handed is no defect of its rounding
+        /// </summary>
+        internal int DegenerateLeftAsGiven(DMesh3 given)
+        {
+            if (RemainingDegenerate == 0 || degenerateLeft == null)
+                return 0;
+            var left = new Dictionary<(Vector3d, Vector3d, Vector3d), int>();
+            foreach (int t in degenerateLeft) {
+                var k = corners_key(Mesh, t);
+                left.TryGetValue(k, out int n);
+                left[k] = n + 1;
+            }
+            int found = 0;
+            foreach (int t in given.TriangleIndices()) {
+                var k = corners_key(given, t);
+                if (left.TryGetValue(k, out int n) && n > 0) {
+                    ++found;
+                    left[k] = n - 1;
+                }
+            }
+            return found;
+        }
+
+        /// <summary> true where IsClean is false only because of degenerate triangles of the given mesh that are left as they were (found of them) </summary>
+        internal bool CleanExceptAsGiven(DMesh3 given, out int found)
+        {
+            found = DegenerateLeftAsGiven(given);
+            // (OnlyResiduesBlock would also take a removed component without thickness, which IsClean does not)
+            return RemovedResolvable == 0 && OnlyResiduesBlock(0, found, out _);
+        }
+
         // the corners of a triangle in the order of their coordinates (-0 counts as 0)
         internal static (Vector3d, Vector3d, Vector3d) corners_key(DMesh3 mesh, int t)
         {
@@ -1243,7 +1276,8 @@ namespace g3
             JointSearchProposals = 0;
             ConflictMoves = 0;
             ConflictSearchProposals = 0;
-            JointSampleRepairs = JointSampleMoves = 0;
+            JointSampleRepairs = JointSampleMoves = PointWalkRepairs = 0;
+            OpenEdgePairTests = 0;
             JointSampleProposals = 0;
             JointSampleLastTry = -1;
             InitialCrossedContacts = RemainingCrossedContacts = CrossedAtOpenParts = ContactOrderMoves = 0;
@@ -1552,10 +1586,19 @@ namespace g3
             if (ConflictSearch && NoConflictSearchOnThisThread == false && NoJointSampleOnThisThread == false && MaxPasses > 0 && stopped == false
                 && (pairs.Count > 0 || (bad.Count > 0 && (JointSampleDegenerateOnly || (InitialFalseContacts > 0 && false_contacts().Count > 0)))))
                 joint_sample_stage(ref pairs, ref bad);
+            // the same with whole points, those at open edges too (only where asked for)
+            if (MovePointsAtOpenEdges && MaxPasses > 0 && atPosition != null && (pairs.Count > 0 || bad.Count > 0 || (PointIdF != null && false_contacts().Count > 0)))
+                open_edge_stage(ref pairs, ref bad, false);
             // edges where the solid touches itself with the sheets crossed in the edge: repaired in a result that is clean otherwise, only counted
             // where degenerate triangles are left (a caller can accept those, OnlyResiduesBlock)
             if (PointIdF != null && atPosition != null && pairs.Count == 0 && false_contacts().Count == 0)
                 contact_order_stage(bad.Count == 0);
+            if (MovePointsAtOpenEdges && MaxPasses > 0 && pairs.Count == 0 && bad.Count == 0 && crossed_left() > 0) {
+                int before = InitialCrossedContacts;
+                open_edge_stage(ref pairs, ref bad, true);
+                contact_order_stage(false);
+                InitialCrossedContacts = before;
+            }
             // thin parts on the wrong side of the surface: also where nothing was found to repair, but not where parts still cross
             if (RemoveMisplacedParts && KeepMisplacedPartsOnThisThread == false && pairs.Count == 0 && crossed_left() == 0 && remove_misplaced_parts() > 0)
                 bad = degenerate_triangles();
@@ -4225,7 +4268,7 @@ namespace g3
             int[] t0v = Mesh.GetTriangle(et.a).array, t1v = Mesh.GetTriangle(et.b).array;
             int c = IndexUtil.orient_tri_edge_and_find_other_vtx(ref a, ref b, t0v);
             int d = IndexUtil.find_tri_other_vtx(a, b, t1v);
-            if (c < 0 || d < 0 || Mesh.FindEdge(c, d) >= 0)
+            if (c < 0 || d < 0 || c == d || Mesh.FindEdge(c, d) >= 0)
                 return false;
             bool degenerateFlip = false;
             if (has_locks && locked(a, b)) {
