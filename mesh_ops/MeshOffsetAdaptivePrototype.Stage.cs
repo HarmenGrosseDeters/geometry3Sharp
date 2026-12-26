@@ -9,8 +9,10 @@ namespace gs
     {
         internal sealed class Stage
         {
-            public DMesh3 Mesh; public AdaptiveOctree Grid; public Dictionary<long, sbyte> Signs;
+            public DMesh3 Mesh; public AdaptiveOctree Grid; public Dictionary<long, sbyte> Signs; public Dictionary<long, double> Fields;
             public double Deviation; public int Uncertified; public double[] PerTriangle; public List<int> Bad = new List<int>();
+            // about as many as with one cell size
+            public long TrianglesOfOneSize() { long n = 0; for (int k = 0; k <= Grid.MaxLevel; ++k) n += 2L * Grid.ByLevel[k].Count << (2 * k); return n; }
             public MeshOffset.Cover Cover; public DMesh3 BadMesh; public List<TriCertMeta> Meta;
         }
 
@@ -26,7 +28,7 @@ namespace gs
             AdaptiveOctree grid = BuildCertifiedOctree(mesh, tree, d, ad, h, origin, nx, ny, nz, tauSlab, kStop, deltas, signs, fields, out maxInside, out nothingKept, out tooLarge);
             phase("larger-grid");
             if (CancelF() || tooLarge) return null;
-            var stage = new Stage { Grid = grid, Signs = signs };
+            var stage = new Stage { Grid = grid, Signs = signs, Fields = fields };
             List<TriCertMeta> meta;
             stage.Mesh = ContourOctree(mesh, tree, grid, d, ad, h, tauSlab, signs, fields, out meta, out NonManifoldTriangles, out SelfIntersectionFree);
             phase("larger-contour");
@@ -34,12 +36,12 @@ namespace gs
             return CancelF() || stage.Mesh == null || stage.Mesh.TriangleCount == 0 || NonManifoldTriangles > 0 || !SelfIntersectionFree ? null : stage;
         }
 
-        internal bool CertifyStage(Stage stage, DMesh3 mesh, SlabAABBTree tree, double d, double tol, double near, Action<string> phase)
+        internal bool CertifyStage(Stage stage, DMesh3 mesh, SlabAABBTree tree, double d, double tol, double near, Action<string> phase, double[] known = null)
         {
             DMesh3 bad;
             double band = near * (1 - 1.0 / 1024);      // (a little below the tolerance, so that the proof of the check has room between the two)
             stage.PerTriangle = new double[stage.Mesh.MaxTriangleID];
-            stage.Deviation = CertifyAdaptiveBand(mesh, tree, stage.Mesh, stage.Meta, d, band, band, out stage.Uncertified, out bad, stage.PerTriangle, stage.Bad);
+            stage.Deviation = CertifyAdaptiveBand(mesh, tree, stage.Mesh, stage.Meta, d, band, band, out stage.Uncertified, out bad, stage.PerTriangle, stage.Bad, known);
             phase("band");
             stage.BadMesh = bad;
             return !CancelF();
@@ -53,7 +55,9 @@ namespace gs
             stage.Cover = MeshOffset.cover_offset(mesh, tree, stage.Mesh, d, h, near, UseParallel, CancelF,
                 crossing: !known ? null : (Func<DMeshAABBTree3, MeshOffset.CrossingProof>)((resultTree) => { var c = new MeshOffset.CrossingProof(tree, resultTree, badTree, d, near, band); return c.Usable ? c : null; }));
             phase("missing");
+            StageHook?.Invoke(this, stage, stage.Grid.Origin, h);
             return !CancelF();
         }
+        internal static Action<MeshOffsetAdaptivePrototype, Stage, Vector3d, double> StageHook;
     }
 }

@@ -2180,7 +2180,7 @@ namespace gs
 
         double CertifyAdaptiveBand(
             DMesh3 mesh, SlabAABBTree tree, DMesh3 result, List<TriCertMeta> triMeta,
-            double d, double tol, double near, out int uncertified, out DMesh3 bad, double[] perTriangle = null, List<int> badTriangles = null)
+            double d, double tol, double near, out int uncertified, out DMesh3 bad, double[] perTriangle = null, List<int> badTriangles = null, double[] known = null)
         {
             bad = null;
             int nTris = result.MaxTriangleID;
@@ -2191,6 +2191,7 @@ namespace gs
 
             Action<int, BandCertScratch> checkTri = (tid, sc) => {
                 if (!result.IsTriangle(tid)) return;
+                if (known != null && known[tid] >= 0) { slabDevs[tid] = known[tid]; return; }
                 if (tid >= triMeta.Count || triMeta[tid].LeafCount == 0) {
                     needsFineCert[tid] = true;
                     return;
