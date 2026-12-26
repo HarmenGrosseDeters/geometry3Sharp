@@ -3065,9 +3065,12 @@ namespace gs
                 else {
                 AlphaWrapTriangles = AlphaWrap.Result.TriangleCount;
                 DMesh3 raw = AlphaWrap.Result;
+                System.Threading.Interlocked.Increment(ref MissingVolumeProbe.Wraps);
                 if (RefuseWrapMissingVolume) {
+                    var probeWatch = System.Diagnostics.Stopwatch.StartNew();
                     // (before the simplification, the longest step: a refused wrap does not pay for it)
                     WrapMissingVolumeShare = MeshRobustRepairWrapVolume.MissingShare(input, reference, raw);
+                    lock (MissingVolumeProbe.Shares) { MissingVolumeProbe.Ms += probeWatch.Elapsed.TotalMilliseconds; MissingVolumeProbe.Shares.Add(WrapMissingVolumeShare); }
                     end_phase("wrap.volume");
                     if (CancelF())
                         return false;

@@ -25,7 +25,7 @@ import run_autorepair as ra
 
 LISTS = {"thingi": "random_order.csv", "web": "web_random_order.csv"}
 BASES = {"thingi": f"{ra.THINGI_BASE}/resolve/main/", "web": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"}
-MODES = ["robust"] + ra.MODES
+MODES = ["robust", "volume"]      # (probe, #3494: volume = RefuseWrapMissingVolume on, only where the first reached a wrap)
 REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
 JUDGE_TIMEOUT_S = 300.0
 MAX_LOST = 0.001            # share of the surface seen from outside that may be missing (farther than 1 % of the diagonal), as PrintPrep
@@ -94,11 +94,11 @@ def classify_robust(drv, j):
 def classify(mode, drv, j, **kw):
     # (the count of crossings stops at a limit: where only one of the two meshes reaches it, the comparison is still certain)
     if isinstance(j, dict) and isinstance(j.get("in_si_capped"), bool) and isinstance(j.get("out_si_capped"), bool):
-        if mode == "robust":
+        if mode in ("robust", "volume"):
             j = dict(j, out_si_capped=False)        # (any crossing in the result is a fault)
         elif j["in_si_capped"] != j["out_si_capped"]:
             j = dict(j, in_si_capped=False, out_si_capped=False)
-    if any(kw.values()) or not isinstance(drv, dict) or not isinstance(j, dict) or mode != "robust":
+    if any(kw.values()) or not isinstance(drv, dict) or not isinstance(j, dict) or mode not in ("robust", "volume"):
         return ra.classify_autorepair_verdict(drv, j, **kw)
     return classify_robust(drv, j)
 
@@ -108,7 +108,7 @@ def repair_and_judge(in_g3ar, mode, td):
     out = os.path.join(td, f"out_{mode}.g3ar")
     if os.path.exists(out):
         os.remove(out)
-    drv, wall, late, crashed, err = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "repair", in_g3ar, mode, out], REPAIR_TIMEOUT_S)
+    drv, wall, late, crashed, err = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "repair", in_g3ar, mode, out], REPAIR_TIMEOUT_S * (3 if mode == "volume" else 1))      # (longer: a refused wrap is made up to three times)
     j, failed, judge_ms = None, False, 0.0
     if not late and not crashed:
         failed = not os.path.exists(out)
@@ -123,11 +123,11 @@ def repair_and_judge(in_g3ar, mode, td):
     row = {"mode": mode, "verdict": verdict, "detail": detail, "ms": round(drv["elapsed_ms"] if isinstance(drv, dict) and ra._is_finite_number(drv.get("elapsed_ms")) else wall),
            "judge_ms": round(judge_ms)}
     if isinstance(drv, dict):
-        row.update({k: drv.get(k) for k in ("path", "marks", "reason") if drv.get(k) is not None})
+        row.update({k: drv.get(k) for k in ("path", "marks", "reason", "wraps", "check_ms", "shares", "out_tris") if drv.get(k) is not None})
         if crashed:
             row["error"] = str(drv.get("exception") or drv.get("crash")).split(":")[0]     # (the type only: a message could quote the file)
     if isinstance(j, dict):
-        row.update({k: v for k, v in j.items() if not k.endswith("signed_volume") or mode == "robust"})
+        row.update({k: v for k, v in j.items() if not k.endswith("signed_volume") or mode in ("robust", "volume")})
     return row
 
 
@@ -135,6 +135,33 @@ def write_canary(path):
     v1, t1 = ra._make_box_verts_tris(0, 0, 0, 1, 1, 1)
     v2, t2 = ra._make_box_verts_tris(0.5, 0, 0, 1.5, 1, 1)
     ra.write_g3ar(path, *ra._merge_meshes(v1, t1, v2, t2))
+
+
+PLATES = "canary-plates"     # (#3494) a box of loose plates beside a solid box: the wrap keeps a thin skin, 98 % of the solid is gone, and only the option refuses it
+
+
+def write_plates(path):
+    import random
+    rng = random.Random(3494)
+    v, t = ra._make_box_verts_tris(1.2, 0.4, 0.4, 1.45, 0.65, 0.65)
+    v, t = [list(x) for x in v], [list(x) for x in t]
+    n = 8
+    for axis in range(3):
+        for side in (0, 1):
+            for i in range(n):
+                for j in range(n):
+                    a, b, h = rng.uniform(-.1, .1), rng.uniform(-.1, .1), 0.425 / n
+                    first = len(v)
+                    for du, dw in ((-h, -h), (h, -h), (h, h), (-h, h)):
+                        p = [0.0, 0.0, 0.0]
+                        p[axis] = side + a * du + b * dw
+                        p[(axis + 1) % 3] = (i + .5) / n + du
+                        p[(axis + 2) % 3] = (j + .5) / n + dw
+                        v.append(p)
+                    q = [first, first + 1, first + 2, first + 3]
+                    q = q if side else q[::-1]
+                    t += [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]
+    ra.write_g3ar(path, v, t)
 
 
 def canary_ok(r):
@@ -163,6 +190,11 @@ def run(cases, out, data, modes):
         emit(w, {"id": CANARY, "source": "canary", **row, **prov})
         if not canary_ok(row):
             sys.exit("CANARY FAILED: the run is invalid")
+        write_plates(src)
+        off, on = (repair_and_judge(src, m, td) for m in MODES)
+        print("plates", json.dumps(off), json.dumps(on), flush=True)
+        if off.get("path") != "AlphaWrap" or off["verdict"] == "refused" or on["verdict"] != "refused" or not max(x or 0 for x in on["shares"]) > 0.5:
+            sys.exit("CANARY FAILED: the plates")
         for c in todo:
             head = {"id": c["id"], "idx": c["idx"], "source": c["source"]}
             f = os.path.join(data, os.path.basename(c["path"]))
@@ -178,8 +210,11 @@ def run(cases, out, data, modes):
                 emit(w, {**head, "mode": "load", "verdict": state})
                 continue
             measured = False
-            for m in modes:
+            todo_modes = ["robust"]
+            for m in todo_modes:
                 row = repair_and_judge(src, m, td)
+                if m == "robust" and row.get("wraps", 1):      # (also where the first run gave no answer in time)
+                    todo_modes.append("volume")
                 measured = measured or bool(row.get("vis_samples"))
                 emit(w, {**head, "tris": load["tris"], **row})
             if not measured:        # (no result to judge: the file is measured against itself, so that it is not missing among the solids)
@@ -255,7 +290,7 @@ def summary(paths, planned=0, shards=0, without=()):
             blind = [r for r in ok if not r.get("wn_iou_valid")]
             print(f"- right, but the inside was not compared because the directions of the faces in the file contradict each other or enclose too little: {len(blind)} of {len(ok)}"
                   + (f" ({', '.join(r['id'] for r in blind)})" if blind else ""))
-            if mode == "robust":
+            if mode in ("robust", "volume"):
                 silent = [r for r in wrong if r.get("marks", "None") == "None"]
                 print(f"- reported as a success but wrong: {share(len(wrong), len(mr + unread))}; without any mark (silent): {share(len(silent), len(mr + unread))}; right results that carry a mark: {sum(r.get('marks', 'None') != 'None' for r in ok)}")
                 print("- made by: " + ", ".join(f"{k} {v} ({sum(r['verdict'] == 'right' for r in mr if r.get('path') == k)} right)" for k, v in Counter(r.get("path", "no answer") for r in mr).most_common()))
@@ -272,7 +307,7 @@ def summary(paths, planned=0, shards=0, without=()):
             for v, n in Counter(r["verdict"] for r in mr).most_common():
                 sub = [r for r in mr if r["verdict"] == v]
                 tris = sorted(r["tris"] for r in sub)
-                quiet = sum(r.get("marks", "None") == "None" for r in sub) if mode == "robust" and v not in NOT_WRONG else ""
+                quiet = sum(r.get("marks", "None") == "None" for r in sub) if mode in ("robust", "volume") and v not in NOT_WRONG else ""
                 ex = "" if v == "right" else "; ".join(f"{r['id']} {r.get('reason') or r['detail']}" for r in sub[:6])
                 print(f"| {v} | {n} | {quiet} | {tris[len(tris) // 2]} | {ex} |")
             print()

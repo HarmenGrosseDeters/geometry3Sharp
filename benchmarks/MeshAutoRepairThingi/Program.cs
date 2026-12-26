@@ -18,7 +18,7 @@ static class Program
 {
     static readonly HashSet<string> ValidModes = new HashSet<string>
     {
-        "default", "cleanup", "cleanup_liepa", "robust"
+        "default", "cleanup", "cleanup_liepa", "robust", "volume"
     };
 
     static readonly HashSet<string> ValidTransforms = new HashSet<string>
@@ -138,8 +138,8 @@ static class Program
 
         var sw = Stopwatch.StartNew();
         try {
-            if (modeName == "robust") {
-                var robust = new MeshRobustRepair(mesh);   // (library defaults)
+            if (modeName == "robust" || modeName == "volume") {
+                var robust = new MeshRobustRepair(mesh) { RefuseWrapMissingVolume = modeName == "volume" };   // (else library defaults)
                 applyOk = robust.Apply();
                 mesh = robust.Mesh;
                 path = robust.ResultPath.ToString();
@@ -189,6 +189,9 @@ static class Program
             ("path", JsonStr(path)),
             ("marks", JsonStr(marks)),
             ("reason", JsonStr(reason)),
+            ("wraps", MissingVolumeProbe.Wraps.ToString(CultureInfo.InvariantCulture)),
+            ("check_ms", FmtDouble(MissingVolumeProbe.Ms)),
+            ("shares", "[" + string.Join(",", MissingVolumeProbe.Shares.ConvertAll(x => double.IsNaN(x) ? "null" : FmtDouble(x))) + "]"),
             ("exception", exceptionStr == null ? "null" : JsonStr(exceptionStr))
         }));
         return exceptionStr == null ? 0 : 1;
