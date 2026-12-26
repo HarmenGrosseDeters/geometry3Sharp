@@ -350,7 +350,7 @@ namespace gs
         const double CosineMargin = 1e-14;
 
         // exact power of two 2^(-floor(log2(x))) for finite x > 0 (netstandard2.0 has no Math.ScaleB / Math.ILogB)
-        static double pow2_inv(double x)
+        internal static double pow2_inv(double x)
         {
             int shift = 0;
             if (x < 2.2250738585072014e-308) { x *= (1L << 54); shift = 54; }
