@@ -469,7 +469,7 @@ namespace gs
                 double open = 0, total = 0, step = FoldStep * MeshRepairMetrics.TriangleBounds(kept.Mesh).DiagonalLength;
                 foreach (int t in patch) {
                     double area = mesh.GetTriArea(t);
-                    if (!(area > 0))
+                    if (HasDirections(mesh, t) == false)
                         continue;
                     total += area;
                     Vector3d n = mesh.GetTriNormal(t), from = Inside(mesh, t) + step * n, x = (mesh.GetTriVertex(t, 1) - mesh.GetTriVertex(t, 0)).Normalized, y = n.Cross(x);
@@ -630,7 +630,7 @@ namespace gs
                     total += mesh.GetTriArea(t);
                 double sum = 0;
                 foreach (int t in once) {
-                    if (counts[t] == false)
+                    if (counts[t] == false || HasDirections(mesh, t) == false)
                         continue;
                     // (a lid can be larger than its pit, and a pit can have a pillar: the middle of a large triangle says little)
                     double area = mesh.GetTriArea(t);

@@ -180,9 +180,9 @@ namespace geometry3Sharp.Tests
             AssertNotLostUnsaid(m, 6.0 / 27);
         }
 
-        // the same sheet beside the block, or on it where there is no pit, shuts nothing off: no mark
+        // the same sheet beside the block, or on it where there is no pit, or some way above it, shuts nothing off: no mark
         [Theory]
-        [InlineData(6, 2.5)] [InlineData(.5, 2.001)]
+        [InlineData(6, 2.5)] [InlineData(.5, 2.001)] [InlineData(.5, 2.5)] [InlineData(1, 2.3)]
         public void ASheetThatShutsNothingOff_IsNotMarked(double x, double z)
         {
             DMesh3 m = Box(0, 0, 0, 4, 4, 2);
@@ -194,6 +194,84 @@ namespace geometry3Sharp.Tests
                 Assert.Single(p.Report.LeftOutParts);
                 Assert.False(p.Report.RepairVolumeNotConfirmed);
             }
+        }
+
+        // the same over a wide plate: flat ways end at it as well, but far beside the sheet
+        [Fact]
+        public void ASheetAboveAWidePlate_IsNotMarked()
+        {
+            DMesh3 m = Box(-5, -5, 0, 7, 7, .3);
+            Lid(m, 0, 0, 2, 2, .8, 2, false, false);
+            Lid(m, 0, 0, 2, 2, .8, 2, false, true);
+            var p = new SolidBooleanPipeline(m, Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union);
+            Assert.True(p.Compute(), p.Error);
+            Assert.Single(p.Report.LeftOutParts);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // a room that is wider than its two openings: the ways end where the ceiling is above them, not the lid
+        [Fact]
+        public void TheLidsOfAWideRoom_AreNotLostUnsaid()
+        {
+            DMesh3 m = Minus(Minus(Box(0, 0, 0, 4, 4, 2), Box(.2, .2, .2, 3.8, 3.8, 1.8)), Box(1.5, 1.5, -1, 2.5, 2.5, 3));
+            foreach (bool turned in new[] { false, true }) {
+                Lid(m, 1.4, 1.4, 2.6, 2.6, 2.001, 2, false, turned);
+                Lid(m, 1.4, 1.4, 2.6, 2.6, -.001, 2, false, turned);
+            }
+            AssertNotLostUnsaid(m, 0.4);
+        }
+
+        // lids as wide as their tunnel that stand off it by 4 % of the width: the flattest ways leave through the slit
+        // (or a tenth of the width of a slot, where most of the flat ways still end)
+        [Theory]
+        [InlineData(1.5, .05, .2)] [InlineData(1.7, .07, .12)]
+        public void LidsThatStandOffTheirTunnel_AreNotLostUnsaid(double from, double off, double share)
+        {
+            DMesh3 m = Minus(Box(0, 0, 0, 4, 4, 2), Box(from, .5, -1, 4 - from, 3.5, 3));
+            Lid(m, from, .5, 4 - from, 3.5, 2 + off, 2, false, false);
+            Lid(m, from, .5, 4 - from, 3.5, -off, 2, false, false);
+            AssertNotLostUnsaid(m, share);
+        }
+
+        // a tub of two layers without the narrow side at its rim: the file says that the wall between them is solid, but the wall is thinner than the check by points sees.
+        // The space in the tub is open, so only the size of the lost layers tells
+        [Theory]
+        [InlineData(.001)] [InlineData(.003)]
+        public void ALostTubWithAThinWall_IsNotLostUnsaid(double wall)
+        {
+            DMesh3 m = Box(0, 0, 0, 4, 4, 2);
+            for (int k = 0; k < 2; ++k) {
+                DMesh3 tub = Box(6 + k * wall, k * wall, k * wall, 8 - k * wall, 2 - k * wall, 2 - k * wall);
+                double top = tub.CachedBounds.Max.z;
+                foreach (int t in new System.Collections.Generic.List<int>(tub.TriangleIndices()))
+                    if (tub.GetTriCentroid(t).z > top - 1e-9)
+                        tub.RemoveTriangle(t);
+                if (k == 1)
+                    tub.ReverseOrientation();
+                MeshEditor.Append(m, tub);
+            }
+            var p = new SolidBooleanPipeline(m, Box(1, 1, 1, 9, 3, 3), ExactMeshBoolean.Operations.Union);
+            Assert.False(p.Compute());
+            Assert.True(p.Report.RepairResultRefused);
+            p.RepairOnRefusalRefuseNotConfirmed = false;
+            Assert.True(p.Compute(), p.Error);
+            Assert.NotEmpty(p.Report.LeftOutParts);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // a lost triangle can be too small to have a normal: the thin box is inside out, so the boolean drops it
+        [Theory]
+        [InlineData(1e-13)] [InlineData(1e-16)] [InlineData(1e-17)]
+        public void ALostPieceTooThinForANormal_IsNoError(double thickness)
+        {
+            DMesh3 m = Box(-1, 0, 0, 3, 4, 2), thin = Box(0, 5, 0, thickness, 5.4, .4);
+            thin.ReverseOrientation();
+            MeshEditor.Append(m, thin);
+            Lid(m, 0, .5, 2, 2.5, 3, 1, false, false);
+            Lid(m, 0, .5, 2, 2.5, 3, 1, false, true);
+            var p = new SolidBooleanPipeline(m, Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union);
+            Assert.True(p.Compute(), p.Error);
+            Assert.InRange(MeshMeasurements.VolumeArea(p.Result, p.Result.TriangleIndices(), p.Result.GetVertex).x, 32.999, 33.001);
         }
 
         // the size of the space is the same in every frame (bit for bit when scaled by a power of two) and in every run, with the loops one after the other as well
