@@ -98,7 +98,7 @@ namespace gs
         /// <summary>
         /// When no attempt of the unconstrained fill passes the fold and intersection checks, the hole is filled with ConstrainToHoleInterior = true
         /// instead of returning false (#3208). Default true; false gives the old failure (with KeepSurroundings = false: otherwise that fill was tried first). <see cref="ConstrainedFallbackUsed"/> tells which fill was made.
-        /// A fill with an offset falls back as well, and keeps its offset.
+        /// A fill with an offset falls back as well, with the same offset settings.
         /// </summary>
         public bool FallBackToConstrained = true;
 
@@ -1348,6 +1348,14 @@ namespace gs
                 open.Add((Mesh.GetVertex(ev.a), Mesh.GetVertex(ev.b)));
             }
             bool ok = remesh.BackPropropagate();
+            if (ok == false) {
+                // (the new vertices of the triangles that did not fit: they belong to no triangle, so Restore() would not find them)
+                foreach (int vid in remesh.Region.SubMesh.VertexIndices()) {
+                    int base_vid = remesh.ReinsertSubToBaseMapV[vid];
+                    if (Mesh.IsVertex(base_vid) && Mesh.GetVtxEdgeCount(base_vid) == 0)
+                        Mesh.RemoveVertex(base_vid);
+                }
+            }
             foreach (int tid in remesh.CurrentBaseTriangles) {
                 Index3i tri = Mesh.GetTriangle(tid), nbrs = Mesh.GetTriNeighbourTris(tid);
                 for (int j = 0; j < 3; ++j)

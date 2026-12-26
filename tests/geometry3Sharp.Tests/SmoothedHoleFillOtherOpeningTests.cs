@@ -158,6 +158,38 @@ namespace geometry3Sharp.Tests
             Assert.Equal(before, Print(m));
         }
 
+        // a wavy sheet with holes and a remeshed region without its constraints, where a triangle with a new vertex finds no place in the mesh:
+        // the refused fill takes that vertex out again, too
+        [Theory]
+        [InlineData(11, 5.593750599582563, 0.2924686908221192, new[] { 155, 156, 157, 158, 159, 174, 175, 176, 177, 178, 194, 195, 196, 100, 101, 102, 103, 120, 121, 122, 140 })]
+        [InlineData(13, 4.0120962215643825, 0.20518601117897128, new[] { 257, 258, 259, 260, 261, 280, 281, 282, 283, 284, 263, 150 })]
+        public void ARefusedFill_LeavesNoLooseVertex(int n, double phase, double height, int[] removed)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < n * n; ++i) {
+                int x = i / n, y = i % n;
+                m.AppendVertex(new Vector3d(3.0 * x / n, 3.0 * y / n, height * Math.Sin(0.7 * x + phase) * Math.Cos(0.6 * y)));
+            }
+            for (int x = 0; x + 1 < n; ++x) {
+                for (int y = 0; y + 1 < n; ++y) {
+                    int v = x * n + y;
+                    m.AppendTriangle(v, v + n, v + 1);
+                    m.AppendTriangle(v + 1, v + n, v + n + 1);
+                }
+            }
+            foreach (int t in removed) m.RemoveTriangle(t);
+            int vertices = m.VertexCount;
+            string before = Print(m);
+            EdgeLoop hole = new MeshBoundaryLoops(m).Loops.Where(l => l.VertexCount >= 4).OrderBy(l => l.VertexCount).First();
+            var f = new SmoothedHoleFill(m, hole) { KeepSurroundings = false,
+                TargetEdgeLength = 0.25 * hole.Edges.Average(e => m.GetEdgePoint(e, 0).Distance(m.GetEdgePoint(e, 1))),
+                ConfigureRemesherF = (r, first) => { if (n == 13 || first == false) r.SetExternalConstraints(new MeshConstraints()); }
+            };
+            Assert.False(f.Apply());
+            Assert.Equal(before, Print(m));
+            Assert.Equal(vertices, m.VertexCount);
+        }
+
         // only the rim of the other opening is let go: it gets wider, or (moved: the passes only smooth) its vertices move
         // added: the region gets a triangle at its border that the mesh has no room for
         [Theory]
@@ -172,6 +204,7 @@ namespace geometry3Sharp.Tests
             EdgeLoop hole;
             DMesh3 m = Part(0, false, out hole);
             string before = Print(m);
+            int vertices = m.VertexCount;
             SmoothedHoleFill f = Fill(m, hole, "no guard");
             bool active = true;
             f.ConfigureRemesherF = (r, first) => {
@@ -199,6 +232,7 @@ namespace geometry3Sharp.Tests
             Assert.False(f.Apply());
             Assert.Empty(f.FillTriangles);
             Assert.Equal(before, Print(m));
+            Assert.Equal(vertices, m.VertexCount);          // (none without a triangle is left either)
             // (the same instance fills it once the remesher is left alone)
             active = false;
             Assert.True(f.Apply());
