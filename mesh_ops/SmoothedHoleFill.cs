@@ -244,7 +244,7 @@ namespace gs
             double boundary = guarded ? mean_boundary_edge(useLoop) : 0;
             // (edges far shorter than those of the rim: a coarse fill, then refined; before it the asked length itself where that costs little: it gave a sound
             // fill on 38 % of 1,141 real holes at half of the rim's length, nearly all small, and follows a curved surface better than a refined coarse one)
-            refine = !ZzOff && guarded && RemeshAfterSmooth && ConfigureRemesherF == null && TargetEdgeLength > 0 && ClearlyCoarser * TargetEdgeLength < boundary && boundary < double.MaxValue;
+            refine = ZzMode < 2 && guarded && RemeshAfterSmooth && ConfigureRemesherF == null && TargetEdgeLength > 0 && ClearlyCoarser * TargetEdgeLength < boundary && boundary < double.MaxValue;
             if (!refine || triangles_in_a_circle(boundary * useLoop.Edges.Length) < SmallFill) lengths.Add(TargetEdgeLength);
             if (guarded) {
                 foreach (double k in RetryBoundaryFactors) {
@@ -257,7 +257,7 @@ namespace gs
             int attempts = !guarded ? 1 : startFromLiepa ? 2 * lengths.Count + 1 : lengths.Count;
             bool longLoop = useLoop.Vertices.Length > LongLoopVertices;
             liepaTriangles = null;
-            noCleanTriangulation = false;
+            noCleanTriangulation = bareTried = false;
             // the bare triangulation, and the one without degenerate triangles that follows it only where it has one (#3789)
             int bareAttempt = 2 * lengths.Count, cleanAttempt = bareAttempt + 1;
             var order = new List<int>(attempts);
@@ -271,6 +271,7 @@ namespace gs
                 FillTriangles = new int[0];
                 FillVertices = new int[0];
                 bool fromLiepa = attempt >= lengths.Count;
+                bareTried |= attempt >= bareAttempt;
                 int fill_result;
                 if (attempt >= bareAttempt)
                     fill_result = fill_liepa(useLoop, attempt == cleanAttempt) ? 1 : 0;
@@ -493,8 +494,9 @@ namespace gs
         }
 
         // a coarse fill is made and refined to TargetEdgeLength
-        bool refine;
-        [ThreadStatic] public static bool ZzOff;       // measurement only: PR 4157
+        bool refine, bareTried;
+        [ThreadStatic] public static int ZzMode;       // measurement only: 2 PR 4157, 1 PR 4194, 0 with the area rule
+        [ThreadStatic] public static double ZzArea; public static double ZzSwell = 3;
 
         // about as many triangles of TargetEdgeLength as fit in a circle with this circumference
         double triangles_in_a_circle(double around) => around * around / (4 * Math.PI) / triangle_area(TargetEdgeLength);
@@ -1389,6 +1391,8 @@ namespace gs
         bool blows_up(MeshFaceSelection tris, double areaBefore, double targetEdgeLength)
         {
             double area = area_of(tris);
+            ZzArea = Math.Max(ZzArea, area / areaBefore);
+            if (ZzMode == 0 && refine && !bareTried && area > ZzSwell * areaBefore) return true;
             // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 334 on real models), which can make five times the triangles
             // (a coarse fill that is refined afterwards gets the triangles of the asked length)
             if (!(area > BlownUpArea * areaBefore && area > BlownUpTriangles * triangle_area(refine ? Math.Min(targetEdgeLength, TargetEdgeLength) : targetEdgeLength)))
