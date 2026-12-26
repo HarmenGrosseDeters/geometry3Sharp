@@ -136,6 +136,29 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, f.InputShape.Value.Parts); Assert.Equal(TetMeshFidelity.TopologyResult.NotComparable, f.SolidTopology); Assert.Contains("can explain 1 through holes instead of 0", f.ShapeNote);
         }
 
+        // a plug that fills a hole up to a slit, held by a bar that crosses it and the plate: one body with through holes as narrow as the slit. Below 0.01 % of the diagonal (0.0075) their number means nothing
+        [Theory, InlineData(0.001, false), InlineData(0.003, false), InlineData(0.02, true), InlineData(0.1, true)]
+        public void Slits_CountOnlyIfTheyHaveAWidth(double slit, bool differs)
+        {
+            DMesh3 input = Together(Plate(8), Box(10 + slit, 10 + slit, 0, 18 - slit, 18 - slit, 10), Box(5, 12, -2, 25, 16, 12));
+            foreach (bool soup in new[] { false, true }) {
+                if (soup) { var apart = new DMesh3(); foreach (int t in input.TriangleIndices()) { Index3i i = input.GetTriangle(t); apart.AppendTriangle(apart.AppendVertex(input.GetVertex(i.a)), apart.AppendVertex(input.GetVertex(i.b)), apart.AppendVertex(input.GetVertex(i.c))); } input = apart; }
+                TetMeshFidelity f = Tets(input).Fidelity;
+                AssertShape(f.InputShape, 1, 2, 0); AssertShape(f.ResultShape, 1, 0, 0);
+                Assert.Equal(differs ? TetMeshFidelity.TopologyResult.Different : TetMeshFidelity.TopologyResult.NotComparable, f.SolidTopology);
+                Assert.Equal(differs ? "0 through holes instead of 2" : "the input has 0 to 2 through holes if its surface moves by 0.01 % of the diagonal, the tets have 0", f.ShapeNote);
+            }
+        }
+
+        // slits, and a real hole that is filled: fewer holes than the input has in any case
+        [Fact]
+        public void AFilledHoleBesideSlits_IsReported()
+        {
+            DMesh3 plate = Less(Plate(8), Box(33, 33, -1, 33.8, 33.8, 11));
+            TetMeshFidelity f = Tets(Together(plate, Box(10.001, 10.001, 0, 17.999, 17.999, 10), Box(5, 12, -2, 25, 16, 12))).Fidelity;
+            Assert.Equal(TetMeshFidelity.TopologyResult.Different, f.SolidTopology); Assert.Equal("0 through holes instead of 3", f.ShapeNote);
+        }
+
         // what is smaller or thinner than the limits may be there or not, what is larger counts
         [Theory]
         [InlineData(0.3, 0.3, false, false)]       // (the diagonal is 60: 1 % is 0.6)
