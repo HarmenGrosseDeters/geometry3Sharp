@@ -1857,7 +1857,7 @@ namespace gs
             remesher.SmoothSpeedT = 0.5;
             // (#1898) refuse a collapse that leaves a flat triangle (and a smoothing move that turns one over): the band's break lines and its
             // boundary are constrained, so a collapse along such a straight line could leave three collinear corners, all fixed, that no later
-            // pass removes. Zero-area triangles have no cotangent weights for the heat method, and PolyhedralGeodesicDistance refuses them
+            // pass removes. Zero-area triangles have no cotangent weights for the heat method, and PolyhedralGeodesicDistance refuses some
             remesher.PreventNormalFlips = true;
             // (#1921) a split whose midpoint rounds onto a vertex of the cap beside the edge leaves a zero-length edge, in frames of small cells at large coordinates
             remesher.PreventCoincidentSplits = true;

@@ -74,6 +74,7 @@ namespace g3
             var res = new PolyhedralGeodesicPath();
             if (!CanTrace()) { res.Status = PolyhedralGeodesicPathStatus.NotComputed; return res; }
             if (targetVertex < 0 || targetVertex >= Mesh.MaxVertexID || !Mesh.IsVertex(targetVertex)) { res.Status = PolyhedralGeodesicPathStatus.InvalidTarget; return res; }
+            if (split != null) return PathOnSplit(targetVertex);
             if (!(Distance[targetVertex] < double.PositiveInfinity)) { res.Status = PolyhedralGeodesicPathStatus.Unreached; return res; }
             res.Distance = Distance[targetVertex]; res.Source = NearestSource[targetVertex];
             var pts = new List<SurfacePathPoint> { VertexPoint(targetVertex) }; var fcs = new List<int>();
@@ -100,6 +101,7 @@ namespace g3
             if (b0 == 1 && b1 == 0 && b2 == 0) return TracePath(tri.a);
             if (b1 == 1 && b0 == 0 && b2 == 0) return TracePath(tri.b);
             if (b2 == 1 && b0 == 0 && b1 == 0) return TracePath(tri.c);
+            if (split != null) return PathOnSplit(triangle, barycentric);
             Vector3d pa = Mesh.GetVertex(tri.a) - frameOrigin, pb = Mesh.GetVertex(tri.b) - frameOrigin, pc = Mesh.GetVertex(tri.c) - frameOrigin;
             double wsum = Math.Max(b0, 0) + Math.Max(b1, 0) + Math.Max(b2, 0);   // normalised: a sum within 1e-9 of 1 is accepted
             Vector3d p = (Math.Max(b0, 0) * pa + Math.Max(b1, 0) * pb + Math.Max(b2, 0) * pc) / wsum;
@@ -153,7 +155,7 @@ namespace g3
             return Finish(res, pts, fcs, ok);
         }
 
-        bool CanTrace() => (Status == PolyhedralGeodesicStatus.Ok || Status == PolyhedralGeodesicStatus.PartiallyReached) && (Proven ? proof != null : vrec != null) && Distance != null;
+        bool CanTrace() => (Status == PolyhedralGeodesicStatus.Ok || Status == PolyhedralGeodesicStatus.PartiallyReached) && (split != null || (Proven ? proof != null : vrec != null)) && Distance != null;
 
         // the path that bounds a distance of the second attempt from above: its points as the proof found them, next to needles too
         bool AddSteps(List<PolyhedralGeodesicCheck.Step> way, List<SurfacePathPoint> pts, List<int> fcs)

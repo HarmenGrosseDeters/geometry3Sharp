@@ -241,11 +241,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AFailedMeasurement_IsReported_NotZeroBelow()
         {
-            // a triangle of zero area next to the source (three collinear corners): PolyhedralGeodesicDistance refuses the band
+            // two corners of a triangle next to the source at one place: PolyhedralGeodesicDistance refuses the band
             // (DegenerateTriangles); the lines are drawn, but the measurement failed: AlongSurfaceMeasured false, NaN, 0
             DMesh3 m = Flat();
             const int n = 81;
-            m.SetVertex(40 * n + 42, new Vector3d(41.5, 40.5, 0));   // (42, 40) onto the diagonal from (41, 40) to (42, 41)
+            m.SetVertex(40 * n + 42, m.GetVertex(40 * n + 41));
             var sl = new TerrainSafetyLines(m, new[] { new List<Vector3d> { new Vector3d(40.45, 40.4, 0) } }, 8.0) {
                 Mode = TerrainSafetyLines.Modes.AlongSurface, MeasureAlongSurface = true };
             Assert.True(sl.Compute());
@@ -253,6 +253,22 @@ namespace geometry3Sharp.Tests
             Assert.False(sl.AlongSurfaceMeasured);
             Assert.True(double.IsNaN(sl.MinLineGeodesic));
             Assert.Equal(0, sl.LinePointsBelowSafetyDistance);
+        }
+
+        [Fact]
+        public void ATriangleWithThreeCornersOnOneLine_DoesNotStopTheMeasurement()
+        {
+            // the mesh stays a plane, so the measured distance is the straight one to the line's nearest point (#3930; before, the measurement failed)
+            DMesh3 m = Flat();
+            const int n = 81;
+            m.SetVertex(40 * n + 42, new Vector3d(41.5, 40.5, 0));   // (42, 40) onto the diagonal from (41, 40) to (42, 41)
+            var source = new Vector3d(40.45, 40.4, 0);
+            var sl = new TerrainSafetyLines(m, new[] { new List<Vector3d> { source } }, 8.0) {
+                Mode = TerrainSafetyLines.Modes.AlongSurface, MeasureAlongSurface = true };
+            Assert.True(sl.Compute());
+            Assert.True(sl.AlongSurfaceMeasured);
+            double straight = sl.Lines.SelectMany(l => l).Min(p => p.Distance(source));
+            Assert.True(Math.Abs(sl.MinLineGeodesic - straight) <= 1e-4 * 1.5 + 1e-6, $"{sl.MinLineGeodesic} vs {straight}");
         }
 
         [Fact]

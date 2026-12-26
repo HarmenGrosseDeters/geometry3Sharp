@@ -230,7 +230,7 @@ extern "C" long geodesic_judge(int nv, const double* xyz, int nt, const int* tri
 }
 
 // The length (hi + lo) of a path of m points: kind 0 vertex a, 1 on the edge a-b at the fraction t from a, 2 the point `bary` of triangle a. Segment i lies in triangle
-// faces[i]. off: the largest distance of a stated position from its point. Returns 0, or 1: fraction outside the edge, 2: no such triangle, 3: a segment outside its triangle, 4: a stated position that is no finite number
+// faces[i] (its corners and edges, or by position: a vertex can lie on an edge of a triangle that it is no corner of). off: the largest distance of a stated position from its point. Returns 0, or 1: fraction outside the edge, 2: no such triangle, 3: a segment outside its triangle, 4: a stated position that is no finite number
 extern "C" int geodesic_path(const double* xyz, int nt, const int* tri, int m, const int* kind, const int* a, const int* b, const double* t, const double* bary,
     const double* position, const int* faces, double* hi, double* lo, double* off)
 {
@@ -249,13 +249,31 @@ extern "C" int geodesic_path(const double* xyz, int nt, const int* tri, int m, c
         if (!(here <= 1e300)) return 4;
         *off = std::max(*off, here);
     }
+    Q size = 0;
+    for (const Point& q : p) size = std::max(size, std::max(fabsq(q.x), std::max(fabsq(q.y), fabsq(q.z))));
+    auto inside = [&](const Point& q, int f) {
+        Point c[3]; Q n[3], largest = 0;
+        for (int k = 0; k < 3; ++k) c[k] = vertex(tri[3 * f + k]);
+        auto cross = [](const Point& u, const Point& v, Q* w) { w[0] = u.y * v.z - u.z * v.y; w[1] = u.z * v.x - u.x * v.z; w[2] = u.x * v.y - u.y * v.x; };
+        cross(c[1] - c[0], c[2] - c[0], n);
+        largest = sqrtq(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (!(largest > 0)) return false;           // (no area)
+        Point d = q - c[0];
+        if (!(fabsq(d.x * n[0] + d.y * n[1] + d.z * n[2]) / largest <= 1e-25Q * size)) return false;
+        for (int k = 0; k < 3; ++k) {
+            Point e = c[(k + 1) % 3] - c[k]; Q w[3];
+            cross(e, q - c[k], w);
+            if (!((w[0] * n[0] + w[1] * n[1] + w[2] * n[2]) / (largest * length(e)) >= -1e-25Q * size)) return false;
+        }
+        return true;
+    };
     Q sum = 0;
     for (int i = 0; i + 1 < m; ++i) {
         int f = faces[i];
         if (f < 0 || f >= nt) return 2;
         auto corner = [&](int v) { return tri[3 * f] == v || tri[3 * f + 1] == v || tri[3 * f + 2] == v; };
         for (int j = i; j <= i + 1; ++j)
-            if (kind[j] == 2 ? a[j] != f : !corner(a[j]) || (kind[j] == 1 && !corner(b[j]))) return 3;
+            if ((kind[j] == 2 ? a[j] != f : !corner(a[j]) || (kind[j] == 1 && !corner(b[j]))) && !inside(p[j], f)) return 3;
         sum += length(p[i + 1] - p[i]);
     }
     *hi = (double)sum; *lo = (double)(sum - (Q)*hi);

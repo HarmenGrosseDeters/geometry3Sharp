@@ -1470,3 +1470,25 @@ value plus |p - y| is as small as the right one, within the walk's tolerance of 
 does not matter. Before, the stated bound contained the loss; now the bounds there are of the size of rounding.
 
 **Tested** (`PolyhedralGeodesicPauseTests`): tongues with known distances and paths to vertices and points in triangles; a pause at the first window of every run; pauses without a proof; frames of `Similarity.All()`.
+
+## A.21 Triangles without area (#3930)
+
+**What such a triangle is.** Its corners a, b, m are on one line, m strictly between a and b. As a piece of the surface it is a segment: its edge ab lies on its edges am and mb, point on point. All it says is that whatever is glued to ab is glued to
+am and mb. No path gets longer or shorter by it. An unfolding needs a triangle with a height, so the run refused such a mesh.
+
+**Taking it out.** Let (b, a, d) be the neighbour at ab. The flip of ab replaces both triangles by (a, m, d) and (m, b, d), which is the neighbour cut from m to d. The union of points, the gluing and the metric are the same, so are all distances and
+all shortest paths. At a border ab has no neighbour, and leaving the triangle out makes am and mb the border. If am and mb both have no neighbour, only a segment would be left, and the mesh stays refused.
+
+*Two such triangles at one edge.* Where the neighbour has no area either, all four corners are on one line. The edge is flipped only where it is the longest of both triangles; else the neighbour goes first. So the two new triangles lie inside the
+segment ab. Each step takes a triangle without area away, or replaces the longest edges of two of them by shorter ones out of finitely many segments between vertices, so it ends.
+
+**What is decided exactly.** That three corners are on one line: the exact orientation test in the three planes of two axes, on coordinates scaled by a power of two. All others are never touched, also not a needle whose height is below rounding. Such a
+needle, a triangle with two corners at one place, and a flip whose new edge exists already leave a triangle whose area is not surely positive. The run on the copy tests every triangle again and refuses, so a wrong flip could cost an answer, not make a
+wrong one as long as the surface is the same.
+
+**Result.** The run works on a copy of the mesh with the same vertex ids. Distances, sources and `MaxErrorBound` are those of the copy. The cut from m to d is no edge of the given mesh. A path that crosses it stays in the triangle (b, a, d), so that
+point is left out, and the path is straight there. A point on am is named as a point on ab where the path's triangle has only ab. `Length` is added up again from the points. A point in a triangle without area is looked up in the triangles
+it was flipped into. Meshes on which every triangle has an area take the same way as before, bit for bit.
+
+**Tested** (`PolyhedralGeodesicFlatTriangleTests`): folded sheets with up to six more vertices on a column edge on both of its sides, against the straight line on the unrolled sheet, for every vertex and a point in every triangle; borders; the three planes; refused
+cases; frames of `Similarity.All()`.

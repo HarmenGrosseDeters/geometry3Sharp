@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using g3;
@@ -44,7 +45,7 @@ static class Program
     {
         List<Run> runs = models.SelectMany(m => m.Runs).ToList();
         void Groups(string what, IEnumerable<string> keys) => Console.WriteLine(what + ": " + string.Join(", ", keys.GroupBy(k => k).OrderByDescending(g => g.Count()).Select(g => $"{g.Key} {g.Count()}")));
-        Console.WriteLine($"models {models.Count}: with a wrong result {models.Count(m => m.Wrong.Any())}, not loaded {models.Count(m => m.LoadError != null)}, with triangles left out {models.Count(m => m.LeftOut > 0)}");
+        Console.WriteLine($"models {models.Count}: with a wrong result {models.Count(m => m.Wrong.Any())}, not loaded {models.Count(m => m.LoadError != null)}, with triangles left out {models.Count(m => m.LeftOut > 0)}; triangles without area in {models.Count(m => m.Flat > 0)}, kept in {models.Count(m => m.Split)}");
         Groups("status on the mesh as in the file (one run per model)", models.Where(m => m.LoadError == null).Select(m => m.StatusAsInFile));
         Groups("runs by status", runs.Select(r => r.Status));
         Groups("runs judged", runs.Where(r => r.Answered).Select(r => r.JudgedVertices == 0 ? "not at all" : r.JudgedVertices == r.Vertices ? "completely" : "in part"));
@@ -69,9 +70,9 @@ class Model
     const double LibrarySeconds = 60;
     static readonly int[] SourcesPerRun = { 1, 1, 3 };
 
-    public readonly string Name, LoadError; public readonly int TriangleCount, LeftOut; public readonly List<Run> Runs = new List<Run>(); public readonly List<string> Wrong = new List<string>();
+    public readonly string Name, LoadError; public readonly int TriangleCount, LeftOut, Flat; public readonly bool Split; public readonly List<Run> Runs = new List<Run>(); public readonly List<string> Wrong = new List<string>();
     public string StatusAsInFile; public double Seconds; public long Windows; public int Reached;
-    readonly DMesh3 mesh, asInFile; readonly int[] used; readonly int seed; bool completed;
+    readonly DMesh3 mesh, asInFile; readonly int[] root; readonly int[] used; readonly int seed; bool completed;
 
     public bool Passed => completed && Wrong.Count == 0 && Runs.All(r => !r.Answered || r.JudgedVertices > 0);
 
@@ -83,6 +84,8 @@ class Model
             var parts = StandardMeshReader.ReadMeshes(file);
             if (parts == null || parts.Count == 0) { LoadError = "not read"; return; }
             (asInFile, mesh, LeftOut) = Weld(parts);
+            FlatTriangles f = FlatTriangles.Of(asInFile); Flat = f.Count;
+            if (Split = Flat > 0 && f.Mesh != null) { mesh = f.Mesh; root = f.Root; LeftOut = parts.Sum(p => p.TriangleCount) - asInFile.TriangleCount; }
         } catch (Exception e) { LoadError = e.GetType().Name; return; }
         TriangleCount = mesh.TriangleCount;
         if (TriangleCount == 0) { LoadError = "no triangles"; return; }
@@ -124,9 +127,9 @@ class Model
         try {
             int[] sources = Sources(new Random(seed), 1);
             var clock = Stopwatch.StartNew();
-            PolyhedralGeodesicDistance g = Compute(mesh, sources);
+            PolyhedralGeodesicDistance g = Compute(Split ? asInFile : mesh, sources);
             Seconds = clock.Elapsed.TotalSeconds; Windows = g.Windows; Reached = used.Count(v => !double.IsNaN(g.Distance[v]));
-            StatusAsInFile = asInFile.TriangleCount == mesh.TriangleCount ? g.Status.ToString() : Compute(asInFile, sources).Status.ToString();
+            StatusAsInFile = Split || asInFile.TriangleCount == mesh.TriangleCount ? g.Status.ToString() : Compute(asInFile, sources).Status.ToString();
         } catch (Exception e) { StatusAsInFile = "exception"; Wrong.Add("exception " + e.GetType().Name); }
     }
 
@@ -137,14 +140,14 @@ class Model
         try {
             foreach (int count in SourcesPerRun) {
                 var run = new Run(); Runs.Add(run);
-                Checker.Check(mesh, used, Sources(r, count), Compute, r, maxWindows, run, w => Wrong.Add($"run {Runs.Count}: {w}"));
+                Checker.Check(mesh, used, Sources(r, count), Compute, r, maxWindows, run, w => Wrong.Add($"run {Runs.Count}: {w}"), null, Split ? asInFile : null, root);
             }
             completed = true;
         } catch (Exception e) { Wrong.Add("exception " + e.GetType().Name + " " + e.StackTrace?.Split('\n')[0].Trim().Split(" in ")[0]); }
     }
 
     public string Line() => LoadError != null ? $"{Name}: not loaded, {LoadError}"
-        : $"{Name}: {TriangleCount} triangles, left out {LeftOut}, {Seconds:F4} s, {Reached} vertices reached, {Windows} windows, as in the file {StatusAsInFile}; " + string.Join(" | ", Runs.Select(r => !r.Answered ? r.Status
+        : $"{Name}: {TriangleCount} triangles, without area {Flat}{(Flat == 0 ? "" : Split ? " (kept)" : " (left out)")}, left out {LeftOut}, {Seconds:F4} s, {Reached} vertices reached, {Windows} windows, as in the file {StatusAsInFile}; " + string.Join(" | ", Runs.Select(r => !r.Answered ? r.Status
             : $"{r.Status} judged {100.0 * r.JudgedVertices / Math.Max(1, r.Vertices):F0} % error/stated {r.WorstOfBound:F2} stated {r.Bound:E0} paths {r.PathsJudged}/{r.PathsOk} failed {r.PathsFailed}")) + (Wrong.Count > 0 ? $"; WRONG {Wrong.Count}" : "");
 }
 
@@ -173,9 +176,10 @@ static class Checker
 
     public class Spoil { public Action<PolyhedralGeodesicDistance> Distances = _ => { }; public Action<PolyhedralGeodesicPath> Path = _ => { }; }
 
-    public static void Check(DMesh3 mesh, int[] used, int[] sources, Func<DMesh3, int[], PolyhedralGeodesicDistance> compute, Random r, long maxWindows, Run run, Action<string> wrong, Spoil spoil = null)
+    // file: the mesh of the library where it has triangles without area; the judge gets the same surface without them (FlatTriangles), root: the triangles of file that its triangles lie in
+    public static void Check(DMesh3 mesh, int[] used, int[] sources, Func<DMesh3, int[], PolyhedralGeodesicDistance> compute, Random r, long maxWindows, Run run, Action<string> wrong, Spoil spoil = null, DMesh3 file = null, int[] root = null)
     {
-        PolyhedralGeodesicDistance g = compute(mesh, sources);
+        PolyhedralGeodesicDistance g = compute(file ?? mesh, sources);
         run.Status = g.Status + (g.Proven ? " (proven)" : "");
         run.Answered = g.Status == PolyhedralGeodesicStatus.Ok || g.Status == PolyhedralGeodesicStatus.PartiallyReached;
         if (!run.Answered) return;
@@ -183,7 +187,8 @@ static class Checker
 
         double[] xyz = new double[3 * mesh.MaxVertexID]; double largest = 0;
         foreach (int v in mesh.VertexIndices()) { Vector3d p = mesh.GetVertex(v); for (int k = 0; k < 3; ++k) { xyz[3 * v + k] = p[k]; largest = Math.Max(largest, Math.Abs(p[k])); } }
-        int[] tri = mesh.TriangleIndices().SelectMany(t => { Index3i i = mesh.GetTriangle(t); return new[] { i.a, i.b, i.c }; }).ToArray();      // (the meshes here have no gaps in their ids)
+        int[] Corners(DMesh3 m) => m.TriangleIndices().SelectMany(t => { Index3i i = m.GetTriangle(t); return new[] { i.a, i.b, i.c }; }).ToArray();
+        int[] ids = mesh.TriangleIndices().ToArray(), tri = Corners(mesh), fileTri = file == null ? tri : Corners(file);      // (the meshes as read have no gaps in their ids)
         int nt = tri.Length / 3, nv = mesh.MaxVertexID;
         int[] targets = Enumerable.Range(0, PointPaths).Select(_ => r.Next(nt)).Distinct().ToArray();
         double[] bary = targets.SelectMany(_ => { double u = 0.001 + 0.998 * r.NextDouble(), w = 0.001 + 0.998 * r.NextDouble(); if (u + w > 0.999) { u = (1 - u) / 2; w = (1 - w) / 2; } return new[] { u, w, 1 - u - w }; }).ToArray();
@@ -224,14 +229,16 @@ static class Checker
             bool vertex = i < VertexPaths; int q = i - VertexPaths, v = vertex ? reached[r.Next(reached.Length)] : nv + q;
             if (vertex && double.IsNaN(g.Distance[v])) continue;
             var at = vertex ? Vector3d.Zero : new Vector3d(bary[3 * q], bary[3 * q + 1], bary[3 * q + 2]);
-            PolyhedralGeodesicPath path = vertex ? g.TracePath(v) : g.TracePath(targets[q], at);
+            int target = vertex ? -1 : ids[targets[q]];
+            if (file != null && !vertex) at = FlatTriangles.InRoot(mesh, file, ref target, root, at);
+            PolyhedralGeodesicPath path = vertex ? g.TracePath(v) : g.TracePath(target, at);
             if (path.Status == PolyhedralGeodesicPathStatus.Unreached && truth.State[v] == 2) continue;
             if (path.Status == PolyhedralGeodesicPathStatus.NotComputed) { ++run.PathsNotComputed; continue; }
             if (path.Status == PolyhedralGeodesicPathStatus.TraceFailed) { ++run.PathsFailed; continue; }
             if (path.Status != PolyhedralGeodesicPathStatus.Ok) { wrong("path " + path.Status); continue; }
             ++run.PathsOk;
             spoil?.Path(path);
-            string fault = PathFault(mesh, xyz, tri, sources, path, vertex ? v : -1, vertex ? -1 : targets[q], at, extent, largest, out double hi, out double lo);
+            string fault = PathFault(file ?? mesh, xyz, fileTri, sources, path, vertex ? v : -1, target, at, extent, largest, out double hi, out double lo);
             if (fault != null) { wrong("path " + fault); continue; }
             if (truth.State[v] != 0) continue;
             ++run.PathsJudged;
@@ -264,4 +271,62 @@ static class Checker
         if (rc == 4 || !(off <= 1e-9 * extent + 2e-15 * largest)) return "with a position off its edge";
         return Math.Abs(path.Length - hi) <= 1e-9 * extent + m * 4e-16 * largest ? null : "with a wrong Length";
     }
+}
+
+/// <summary>
+/// The same surface without its triangles whose corners are exactly on one line, for the judge, which can't unfold them. It shares only DMesh3 with the library: a flip of the longest edge splits the neighbour at the
+/// middle corner; at a border the triangle is taken away. Mesh is null where that is not possible.
+/// </summary>
+class FlatTriangles
+{
+    public int Count; public DMesh3 Mesh; public int[] Root;
+
+    public static FlatTriangles Of(DMesh3 file)
+    {
+        var res = new FlatTriangles(); int[] flat = file.TriangleIndices().Where(t => OnOneLine(file, t)).ToArray(); res.Count = flat.Length;
+        if (flat.Length == 0) return res;
+        var m = new DMesh3(file); int[] root = Enumerable.Range(0, file.MaxTriangleID).ToArray(); foreach (int t in flat) root[t] = -1;
+        for (bool again = true; again;) {
+            again = false;
+            foreach (int t in flat) {
+                if (!m.IsTriangle(t) || root[t] >= 0) continue;
+                Index3i v = m.GetTriangle(t), e = m.GetTriEdges(t); int k = Longest(m, v), across = e[k]; Index2i sides = m.GetEdgeT(across); int o = sides.a == t ? sides.b : sides.a;
+                if (o >= 0 && root[o] < 0 && m.GetTriEdges(o)[Longest(m, m.GetTriangle(o))] != across) continue;       // (its neighbour first)
+                if (o < 0 ? m.RemoveTriangle(t, false) != MeshResult.Ok : m.FlipEdge(across, out _) != MeshResult.Ok) continue;
+                if (o >= 0) root[t] = root[o];
+                again = true;
+            }
+        }
+        if (m.TriangleIndices().Any(t => root[t] < 0 || OnOneLine(m, t))) return res;
+        res.Mesh = m; res.Root = root;
+        return res;
+    }
+
+    // the coordinates in its triangle of the file, for a point of the triangle t of m
+    public static Vector3d InRoot(DMesh3 m, DMesh3 file, ref int t, int[] root, Vector3d at)
+    {
+        Index3i v = m.GetTriangle(t); int r = root[t]; Index3i w = file.GetTriangle(r); t = r;
+        if (v == w) return at;
+        Vector3d a = file.GetVertex(w.a), p = at.x * (m.GetVertex(v.a) - a) + at.y * (m.GetVertex(v.b) - a) + at.z * (m.GetVertex(v.c) - a), b = file.GetVertex(w.b) - a, c = file.GetVertex(w.c) - a, n = b.Cross(c);
+        double y = Math.Max(p.Cross(c).Dot(n) / n.LengthSquared, 0), z = Math.Max(b.Cross(p).Dot(n) / n.LengthSquared, 0), sum = Math.Max(y + z, 1);
+        return new Vector3d(Math.Max(1 - (y + z) / sum, 0), y / sum, z / sum);
+    }
+
+    static int Longest(DMesh3 m, Index3i v) => Enumerable.Range(0, 3).OrderByDescending(k => m.GetVertex(v[k]).DistanceSquared(m.GetVertex(v[(k + 1) % 3]))).First();
+
+    static bool OnOneLine(DMesh3 m, int t)
+    {
+        Index3i v = m.GetTriangle(t); Vector3d a = m.GetVertex(v.a), b = m.GetVertex(v.b), c = m.GetVertex(v.c); double size = (b - a).Length * (c - a).Length;
+        if ((b - a).Cross(c - a).Length > 1e-12 * size) return false;
+        BigInteger[] u = Whole(b), w = Whole(c), o = Whole(a);
+        for (int k = 0; k < 3; ++k) { u[k] -= o[k]; w[k] -= o[k]; }
+        return u[1] * w[2] == u[2] * w[1] && u[2] * w[0] == u[0] * w[2] && u[0] * w[1] == u[1] * w[0];
+    }
+
+    // times 2^1074
+    static BigInteger[] Whole(Vector3d p) => Enumerable.Range(0, 3).Select(k => {
+        long bits = BitConverter.DoubleToInt64Bits(p[k]); int exponent = (int)(bits >> 52) & 2047; BigInteger x = bits & 0xFFFFFFFFFFFFF;
+        if (exponent > 0) x = (x + 0x10000000000000) << (exponent - 1);
+        return bits < 0 ? -x : x;
+    }).ToArray();
 }

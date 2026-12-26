@@ -40,6 +40,10 @@ static class Canary
         good &= Planted("a path with a distance that is no number", new Checker.Spoil { Path = p => Set(p, nameof(p.Distance), double.NaN) }, "path with a distance off");
         good &= Planted("a path with a length that is no number", new Checker.Spoil { Path = p => Set(p, nameof(p.Length), double.NaN) }, "path with a wrong Length");
         good &= Planted("a path with a position that is no number", new Checker.Spoil { Path = p => { SurfacePathPoint q = p.Points[0]; q.Position.y = double.NaN; p.Points[0] = q; } }, "path with a position off");
+        good &= Planted("triangles without area", null, null, true);
+        good &= Planted("triangles without area, a distance too long", new Checker.Spoil { Distances = g => { int v = Farthest(g); g.Distance[v] += 1.5 * g.MaxErrorBound + 1e-13; } }, "distance off", true, "path with a distance off");
+        good &= Planted("triangles without area, a wrong triangle", new Checker.Spoil { Path = p => { if (p.Faces.Count > 2) p.Faces[1] = p.Faces[^1]; } }, "path with a segment outside", true);
+        good &= Planted("triangles without area, a detour", new Checker.Spoil { Path = Detour }, "path longer", true);
         return good;
     }
 
@@ -72,15 +76,35 @@ static class Canary
     }
 
     // expected null: nothing may be reported; else at least one report that starts so, and no other kind than this and those that follow from it
-    static bool Planted(string name, Checker.Spoil spoil, string expected, params string[] follows)
+    static bool Planted(string name, Checker.Spoil spoil, string expected, params string[] follows) => Planted(name, spoil, expected, false, follows);
+    static bool Planted(string name, Checker.Spoil spoil, string expected, bool withoutArea, params string[] follows)
     {
-        (DMesh3 m, Vector2d[] flat, _, _) = FoldedSheet(1000);
+        (DMesh3 m, Vector2d[] flat, _, _) = FoldedSheet(1000); DMesh3 file = null; int[] root = null; double off = 0;
+        if (withoutArea) {
+            (file, flat) = WithFlatTriangles(m, flat); FlatTriangles without = FlatTriangles.Of(file); m = without.Mesh; root = without.Root; detoured = file;
+            if (m == null || without.Count < 5) { Console.WriteLine($"canary: {name}: the triangles without area were not found or not removed"); return false; }
+            var g = new PolyhedralGeodesicDistance(file); g.Compute(new[] { 0 }); off = Enumerable.Range(0, flat.Length).Max(v => Math.Abs(g.Distance[v] - (flat[v] - flat[0]).Length) - g.MaxErrorBound);
+        }
         var reports = new List<string>(); var run = new global::Run();
         PolyhedralGeodesicDistance Compute(DMesh3 mesh, int[] sources) { var g = new PolyhedralGeodesicDistance(mesh); g.Compute(sources); return g; }
-        Checker.Check(m, m.VertexIndices().ToArray(), new[] { 0, flat.Length - 1 }, Compute, new Random(1), long.MaxValue, run, reports.Add, spoil);
-        bool good = expected == null ? reports.Count == 0 && run.PathsJudged > 40 && run.JudgedSources > 0 : reports.Any(s => Starts(s, expected)) && reports.All(s => Starts(s, expected) || follows.Any(f => Starts(s, f)));
+        Checker.Check(m, m.VertexIndices().ToArray(), new[] { 0, flat.Length - 1 }, Compute, new Random(1), long.MaxValue, run, reports.Add, spoil, file, root);
+        bool good = off <= 1e-13 && (expected == null ? reports.Count == 0 && run.PathsJudged > 40 && run.JudgedSources > 0 : reports.Any(s => Starts(s, expected)) && reports.All(s => Starts(s, expected) || follows.Any(f => Starts(s, f))));
         Console.WriteLine($"canary: {name}: {reports.Count} reports{(reports.Count > 0 ? $", first: {reports[0]}" : "")}{(good ? "" : " - NOT AS EXPECTED")}");
         return good;
+    }
+
+    // on some column edges a vertex that only the triangle on one side has; a triangle without area closes the gap
+    static (DMesh3, Vector2d[]) WithFlatTriangles(DMesh3 sheet, Vector2d[] flat)
+    {
+        var r = new Random(7); var at = flat.ToList(); var m = new DMesh3(false); foreach (int v in sheet.VertexIndices()) m.AppendVertex(sheet.GetVertex(v));
+        foreach (int t in sheet.TriangleIndices()) {
+            Index3i i = sheet.GetTriangle(t); bool column = i.c == i.a + 1 && !sheet.IsBoundaryEdge(sheet.FindEdge(i.a, i.c));       // (a, b, a + 1): the edge from a + 1 to a is on a column
+            if (!column || r.Next(3) > 0) { m.AppendTriangle(i); continue; }
+            Vector3d p = sheet.GetVertex(i.a); p.y += (0.1 + 0.8 * r.NextDouble()) * (sheet.GetVertex(i.c).y - p.y);
+            int middle = m.AppendVertex(p); at.Add(new Vector2d(flat[i.a].x, p.y));
+            m.AppendTriangle(i.a, i.b, middle); m.AppendTriangle(middle, i.b, i.c); m.AppendTriangle(i.a, middle, i.c);
+        }
+        return (m, at.ToArray());
     }
 
     static bool Starts(string report, string with) => report.StartsWith(with, StringComparison.Ordinal);

@@ -12,7 +12,8 @@ dotnet run -c Release --project benchmarks/GeodesicJudgeThingi -- <folder of mes
 
 On a runner: `real-data-run.yml` with `kind=bench`, `target=GeodesicJudgeThingi`, `usgs=0` and `thingi=N`. No mesh files are committed, and the output has names, counts and times only.
 
-**Per model:** corners at the same place become one vertex. Triangles with a repeated corner or without area, and a third triangle at an edge, are left out and counted. Then three runs with
+**Per model:** corners at the same place become one vertex. Triangles with a repeated corner and a third triangle at an edge are left out and counted. Triangles without area are
+kept: the library gets them, and the judge gets the same surface without them, made by a few lines of its own in `Program.cs`. If that fails, they are left out and counted too. Then three runs with
 default settings and random sources (1, 1 and 3 of them), each with paths to 40 vertices and 20 points in triangles. The first run is timed before, with the machine otherwise free.
 
 **Wrong is:**
@@ -25,7 +26,7 @@ default settings and random sources (1, 1 and 3 of them), each with paths to 40 
 Every status except `Ok` and `PartiallyReached` is a refusal and is counted, as is `TraceFailed`. The judge stops at `windows`; what lies nearer than the place where it stopped is still judged, and
 the output says how much that is.
 
-**Known results first:** 40 folded sheets with a closed formula check library and judge, then 40 pairs of sheets that touch at one vertex (a path may run through it). Then planted faults have to be reported (distance too long, too short or missing, wrong
+**Known results first:** 40 folded sheets with a closed formula check library and judge, then 40 pairs of sheets that touch at one vertex (a path may run through it) and a sheet with triangles without area. Then planted faults have to be reported (distance too long, too short or missing, wrong
 source, wrong triangle, detour, numbers of a path that are not a number), or the program prints `CANARY FAIL` and stops.
 
 ## Results (2026-12-26)

@@ -8,7 +8,7 @@ The surface of a triangle mesh is flat inside each triangle. The distance betwee
 
 A path along edges is too long, because it zigzags. The straight line in space is too short, because it leaves the surface. Inside the triangles a shortest path is straight, and across an edge it stays straight when the two triangles are unfolded into one plane. It can only bend at a vertex, and only at a boundary vertex, a *saddle* vertex (angles around it add up to more than 360 degrees) or a vertex where parts touch. So the task is to find, for every vertex, which chain of unfolded triangles gives the shortest straight line.
 
-The class is public and sealed. It takes a `DMesh3` with boundaries allowed, but no triangles without area (`DegenerateTriangles`). Parts of the surface may touch at a vertex (a bowtie vertex): a path can run through it from one part to the other. It only reads the mesh.
+The class is public and sealed. It takes a `DMesh3` with boundaries allowed. A triangle without area whose third corner lies exactly on its longest edge is allowed too: the run works on a copy where that edge is flipped, which is the same surface ([A.21](../internal/design/GEODESICS_PROOFS.md#a21-triangles-without-area-3930)). Any other triangle without area is refused (`DegenerateTriangles`). Parts of the surface may touch at a vertex (a bowtie vertex): a path can run through it from one part to the other. It only reads the mesh.
 
 ## The idea
 
