@@ -265,7 +265,7 @@ namespace g3.Tests.BugHuntG5.Core
             foreach (int vid in m.VertexIndices())
             {
                 Vector3d p = m.GetVertex(vid);
-                if (Math.Abs(p.z - 0.5) < 1e-9 && Math.Abs(p.x) < 0.4 && Math.Abs(p.y) < 0.4)
+                if (Math.Abs(p.z - 0.5) < 1e-9 && p.x > 0.0 && p.x < 0.4 && Math.Abs(p.y) < 0.4)
                 {
                     p.x = 0.5 - needleEps;
                     m.SetVertex(vid, p);

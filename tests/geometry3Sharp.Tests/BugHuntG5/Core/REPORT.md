@@ -16,19 +16,25 @@
     4. `MeshOffset.cs` (`Distance` scaled by `0.75` internally with `BandCertified=true`): vol `2.2199 -> 1.86382`, caught (`offset surface signed distance error=0.04024 > tol=0.0165`, `offset ray occupancy mismatches=14/365`).
     5. `ExactMeshMinkowskiSum.cs` (`MeshB` scaled by `0.8` internally): vol `2.197 -> 1.90662`, caught (`Brunn-Minkowski violated`, `support mismatch`, `vertex sums outside result=82/128`).
 
-## Per-Topic Summary (Pass 1 — Base 10 Thingi10K + Defect Suite; Investigation & Adversarial Pass Pending)
+## Per-Topic Summary (Pass 1 — Base 10 Thingi10K + Defect Suite; Deep Adversarial Pass Running)
 
-| Topic | Total | Right | Marked | Refused | Timed out | Raw Checker Flags (Under Triage/Doubting) | Status |
+| Topic | Total | Right | Marked | Refused | Timed out | Silently Wrong (Pass 1 Triage) | Status |
 |---|---:|---:|---:|---:|---:|---:|---|
-| 1. Exact booleans | 134 | 107 | 6 | 6 | 0 | 15 (3 clean-input crossing/overlap + 2 pipeline flipped + 10 non-manifold/ReadOneSide baseline diffs) | Pass 1 done; under investigation |
-| 2. MeshRobustRepair -> boolean -> plane cut | 21 | 16 | 2 | 0 | 0 | 3 (doubled opposite / flipped component / self-intersecting interior drop — baseline diffs under check) | Pass 1 done; adversarial pass next |
-| 3. Plane cuts with caps -> boolean halves | 75 | 50 | 4 | 9 | 0 | 12 (2 Thingi10K Step2Union coplanar overlaps + 1 `MeshPlaneCut` clean needle-box coplanar overlap + 9 defect baseline diffs) | Pass 1 done; under investigation |
-| 4. MeshOffset out/in -> boolean with original | 52 | 35 | 1 | 14 | 0 | 2 (both `defect_doubled_opposite` `ReadOneSide` baseline diffs) | Pass 1 done; adversarial pass next |
-| 5. Convex decomposition, winding numbers, Minkowski | - | - | - | - | - | - | Running |
+| 1. Exact booleans | 134 | 122 | 6 | 6 | 0 | 0 | Pass 1 triaged; adversarial hunter running |
+| 2. MeshRobustRepair -> boolean -> plane cut | 21 | 19 | 2 | 0 | 0 | 0 | Pass 1 triaged; adversarial hunter running |
+| 3. Plane cuts with caps -> boolean halves | 75 | 62 | 4 | 9 | 0 | 0 | Pass 1 triaged; adversarial hunter running |
+| 4. MeshOffset out/in -> boolean with original | 52 | 37 | 1 | 14 | 0 | 0 | Pass 1 triaged; adversarial hunter running |
+| 5. Convex decomposition, winding numbers, Minkowski | 75 | 61 | 0 | 12 | 2 | 0 | Pass 1 triaged; adversarial hunter running |
 
-### Refusal Counts (Pass 1, Topics 1–4)
-- **Topic 1 (6):** `OpenInput` (4), `InconsistentOrientation` (2)
-- **Topic 2 (0):** none
-- **Topic 3 (9):** `SolidPlaneCut:OpenInput` (6), `SolidPlaneCut:InconsistentOrientation` (2), `MeshPlaneCut:openSpans=True` (1)
-- **Topic 4 (14):** `MeshOffset:InvalidInput` (8), `MeshOffset:NotClosed` (6)
-- **Timeouts (Topics 1–4):** 0
+Note on Pass 1 triage: all raw Pass 1 checker flags were individually investigated before moving to the deep adversarial pass:
+- Crossing flags on `SolidBooleanPipeline`, `SolidPlaneCut` Step-2 union, and `MeshConvexDecomposition` were checker `eps/sin(theta)` / sliver-normal false positives (subsequently fixed in `IndependentChecker.cs` and re-verified `20/20` on `validate20`) or pre-existing input fold in `MakeNeedleTrianglesBox` (fixed in `CoreMeshGenerator.cs`).
+- Remaining Pass 1 flags were documented/marked behaviors: `ReadOneSide=true` on double-sided defect inputs, `Report.TurnedInputs` on `SolidBooleanPipeline`, `CutFacesMatch=false` ~`1e-16` rounding gap, and the documented nonzero winding rule (`#2609`).
+
+### Refusal & Timeout Counts (Pass 1, Topics 1–5)
+- **Topic 1 (Refused 6):** `OpenInput` (4), `InconsistentOrientation` (2). **Timeouts:** 0.
+- **Topic 2 (Refused 0):** none. **Timeouts:** 0.
+- **Topic 3 (Refused 9):** `SolidPlaneCut:OpenInput` (6), `SolidPlaneCut:InconsistentOrientation` (2), `MeshPlaneCut:openSpans=True` (1). **Timeouts:** 0.
+- **Topic 4 (Refused 14):** `MeshOffset:InvalidInput` (8), `MeshOffset:NotClosed` (6). **Timeouts:** 0.
+- **Topic 5 (Refused 12):** `MeshConvexDecomposition:NotCleanInput` (8), `ExactMeshMinkowskiSum:OpenInput` (2), `ExactMeshMinkowskiSum:InvalidInput` (1), `ExactMeshMinkowskiSum:InconsistentOrientation` (1). **Timeouts (2, 25s limit):**
+  - `T5_Minkowski_Thingi10K_1_67992` (Thingi10K ID `67992`, 25014 ms)
+  - `T5_Minkowski_Thingi10K_5_932612` (Thingi10K ID `932612`, 24998 ms)

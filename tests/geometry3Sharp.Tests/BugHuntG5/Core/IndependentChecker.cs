@@ -1068,27 +1068,34 @@ namespace BugHuntG5.CoreChecker
             mesh.GetVertex(mesh.Triangles[ob + 1], out double b1x, out double b1y, out double b1z);
             mesh.GetVertex(mesh.Triangles[ob + 2], out double b2x, out double b2y, out double b2z);
 
+            double areaFloor = 1e-14 * (eps / 1e-9) * (eps / 1e-9);
             Cross(a1x - a0x, a1y - a0y, a1z - a0z, a2x - a0x, a2y - a0y, a2z - a0z, out double nax, out double nay, out double naz);
             double naLen = Math.Sqrt(nax * nax + nay * nay + naz * naz);
-            if (naLen == 0.0) return 0;
+            if (naLen <= areaFloor) return 0;
             nax /= naLen; nay /= naLen; naz /= naLen;
 
             double db0 = (b0x - a0x) * nax + (b0y - a0y) * nay + (b0z - a0z) * naz;
             double db1 = (b1x - a0x) * nax + (b1y - a0y) * nay + (b1z - a0z) * naz;
             double db2 = (b2x - a0x) * nax + (b2y - a0y) * nay + (b2z - a0z) * naz;
-            if ((db0 > eps && db1 > eps && db2 > eps) || (db0 < -eps && db1 < -eps && db2 < -eps)) return 0;
+            double coplanarEps = 1e-4 * eps;
+            if ((db0 > coplanarEps && db1 > coplanarEps && db2 > coplanarEps)
+                || (db0 < -coplanarEps && db1 < -coplanarEps && db2 < -coplanarEps))
+                return 0;
 
             Cross(b1x - b0x, b1y - b0y, b1z - b0z, b2x - b0x, b2y - b0y, b2z - b0z, out double nbx, out double nby, out double nbz);
             double nbLen = Math.Sqrt(nbx * nbx + nby * nby + nbz * nbz);
-            if (nbLen == 0.0) return 0;
+            if (nbLen <= areaFloor) return 0;
             nbx /= nbLen; nby /= nbLen; nbz /= nbLen;
 
             double da0 = (a0x - b0x) * nbx + (a0y - b0y) * nby + (a0z - b0z) * nbz;
             double da1 = (a1x - b0x) * nbx + (a1y - b0y) * nby + (a1z - b0z) * nbz;
             double da2 = (a2x - b0x) * nbx + (a2y - b0y) * nby + (a2z - b0z) * nbz;
-            if ((da0 > eps && da1 > eps && da2 > eps) || (da0 < -eps && da1 < -eps && da2 < -eps)) return 0;
+            if ((da0 > coplanarEps && da1 > coplanarEps && da2 > coplanarEps)
+                || (da0 < -coplanarEps && da1 < -coplanarEps && da2 < -coplanarEps))
+                return 0;
 
-            if (Math.Abs(db0) <= eps && Math.Abs(db1) <= eps && Math.Abs(db2) <= eps)
+            if (Math.Abs(db0) <= coplanarEps && Math.Abs(db1) <= coplanarEps && Math.Abs(db2) <= coplanarEps
+                && Math.Abs(da0) <= coplanarEps && Math.Abs(da1) <= coplanarEps && Math.Abs(da2) <= coplanarEps)
             {
                 if (CoplanarTrianglesStrictlyOverlap(a0x, a0y, a0z, a1x, a1y, a1z, a2x, a2y, a2z,
                                                      b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z,
@@ -1097,67 +1104,55 @@ namespace BugHuntG5.CoreChecker
                 return 0;
             }
 
-            Cross(nax, nay, naz, nbx, nby, nbz, out double lx, out double ly, out double lz);
-            double lLen = Math.Sqrt(lx * lx + ly * ly + lz * lz);
-            if (lLen < 1e-12) return 0;
-            lx /= lLen; ly /= lLen; lz /= lLen;
+            if (SegmentStrictlyPiercesTriangle(a0x, a0y, a0z, a1x, a1y, a1z, b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z, coplanarEps)
+                || SegmentStrictlyPiercesTriangle(a1x, a1y, a1z, a2x, a2y, a2z, b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z, coplanarEps)
+                || SegmentStrictlyPiercesTriangle(a2x, a2y, a2z, a0x, a0y, a0z, b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z, coplanarEps)
+                || SegmentStrictlyPiercesTriangle(b0x, b0y, b0z, b1x, b1y, b1z, a0x, a0y, a0z, a1x, a1y, a1z, a2x, a2y, a2z, coplanarEps)
+                || SegmentStrictlyPiercesTriangle(b1x, b1y, b1z, b2x, b2y, b2z, a0x, a0y, a0z, a1x, a1y, a1z, a2x, a2y, a2z, coplanarEps)
+                || SegmentStrictlyPiercesTriangle(b2x, b2y, b2z, b0x, b0y, b0z, a0x, a0y, a0z, a1x, a1y, a1z, a2x, a2y, a2z, coplanarEps))
+                return 1;
 
-            if (!TrianglePlaneInterval(a0x, a0y, a0z, a1x, a1y, a1z, a2x, a2y, a2z, da0, da1, da2, lx, ly, lz, eps, out double aMin, out double aMax))
-                return 0;
-            if (!TrianglePlaneInterval(b0x, b0y, b0z, b1x, b1y, b1z, b2x, b2y, b2z, db0, db1, db2, lx, ly, lz, eps, out double bMin, out double bMax))
-                return 0;
-
-            double lo = Math.Max(aMin, bMin);
-            double hi = Math.Min(aMax, bMax);
-            if (hi - lo > 4.0 * eps)
-            {
-                bool strictA = (da0 > eps || da1 > eps || da2 > eps) && (da0 < -eps || da1 < -eps || da2 < -eps);
-                bool strictB = (db0 > eps || db1 > eps || db2 > eps) && (db0 < -eps || db1 < -eps || db2 < -eps);
-                if (strictA || strictB) return 1;
-            }
             return 0;
         }
 
-        private static bool TrianglePlaneInterval(
-            double x0, double y0, double z0,
-            double x1, double y1, double z1,
-            double x2, double y2, double z2,
-            double d0, double d1, double d2,
-            double lx, double ly, double lz,
-            double eps,
-            out double tMin, out double tMax)
+        private static bool SegmentStrictlyPiercesTriangle(
+            double p0x, double p0y, double p0z,
+            double p1x, double p1y, double p1z,
+            double v0x, double v0y, double v0z,
+            double v1x, double v1y, double v1z,
+            double v2x, double v2y, double v2z,
+            double distEps)
         {
-            double[] xs = { x0, x1, x2 };
-            double[] ys = { y0, y1, y2 };
-            double[] zs = { z0, z1, z2 };
-            double[] ds = { d0, d1, d2 };
-            tMin = double.PositiveInfinity;
-            tMax = double.NegativeInfinity;
-            int found = 0;
-
-            for (int i = 0; i < 3; ++i)
-            {
-                if (Math.Abs(ds[i]) <= eps)
-                {
-                    double p = xs[i] * lx + ys[i] * ly + zs[i] * lz;
-                    if (p < tMin) tMin = p;
-                    if (p > tMax) tMax = p;
-                    found++;
-                }
-                int j = (i + 1) % 3;
-                if ((ds[i] > eps && ds[j] < -eps) || (ds[i] < -eps && ds[j] > eps))
-                {
-                    double t = ds[i] / (ds[i] - ds[j]);
-                    double px = xs[i] + t * (xs[j] - xs[i]);
-                    double py = ys[i] + t * (ys[j] - ys[i]);
-                    double pz = zs[i] + t * (zs[j] - zs[i]);
-                    double p = px * lx + py * ly + pz * lz;
-                    if (p < tMin) tMin = p;
-                    if (p > tMax) tMax = p;
-                    found++;
-                }
-            }
-            return found > 0 && tMax >= tMin;
+            double dx = p1x - p0x, dy = p1y - p0y, dz = p1z - p0z;
+            double e1x = v1x - v0x, e1y = v1y - v0y, e1z = v1z - v0z;
+            double e2x = v2x - v0x, e2y = v2y - v0y, e2z = v2z - v0z;
+            double px = dy * e2z - dz * e2y;
+            double py = dz * e2x - dx * e2z;
+            double pz = dx * e2y - dy * e2x;
+            double det = e1x * px + e1y * py + e1z * pz;
+            double dLen = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            double nLen = Math.Sqrt((e1y * e2z - e1z * e2y) * (e1y * e2z - e1z * e2y)
+                                  + (e1z * e2x - e1x * e2z) * (e1z * e2x - e1x * e2z)
+                                  + (e1x * e2y - e1y * e2x) * (e1x * e2y - e1y * e2x));
+            if (dLen == 0.0 || nLen == 0.0 || Math.Abs(det) <= 1e-12 * dLen * nLen)
+                return false;
+            double invDet = 1.0 / det;
+            double tx = p0x - v0x, ty = p0y - v0y, tz = p0z - v0z;
+            double u = (tx * px + ty * py + tz * pz) * invDet;
+            if (u <= 1e-7 || u >= 1.0 - 1e-7) return false;
+            double qx = ty * e1z - tz * e1y;
+            double qy = tz * e1x - tx * e1z;
+            double qz = tx * e1y - ty * e1x;
+            double v = (dx * qx + dy * qy + dz * qz) * invDet;
+            if (v <= 1e-7 || u + v >= 1.0 - 1e-7) return false;
+            double t = (e2x * qx + e2y * qy + e2z * qz) * invDet;
+            if (t <= 1e-7 || t >= 1.0 - 1e-7) return false;
+            double nx = (e1y * e2z - e1z * e2y) / nLen;
+            double ny = (e1z * e2x - e1x * e2z) / nLen;
+            double nz = (e1x * e2y - e1y * e2x) / nLen;
+            double d0 = (p0x - v0x) * nx + (p0y - v0y) * ny + (p0z - v0z) * nz;
+            double d1 = (p1x - v0x) * nx + (p1y - v0y) * ny + (p1z - v0z) * nz;
+            return (d0 > distEps && d1 < -distEps) || (d0 < -distEps && d1 > distEps);
         }
 
         private static bool CoplanarTrianglesStrictlyOverlap(
