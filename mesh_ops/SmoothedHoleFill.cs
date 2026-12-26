@@ -511,9 +511,10 @@ namespace gs
             }
         }
 
-        // A large smooth fill that will be declined shows that early: made with edges TrialEdges times as long, on a copy of the mesh, it swells and cuts the mesh
-        // too. That takes a small part of the time: one triangle for 16, and only up to the smoothing. True if such a fill has
-        // the triangles of a large one, has at least twice the area of the flat one and cuts the mesh (#4081)
+        // A large smooth fill that swells and is then declined shows that early (#4081): made with edges TrialEdges times as long, on a copy of the mesh, it
+        // swells and cuts the mesh too. That takes a small part of the time: one triangle for 16, and only up to the smoothing. True if the hole has room for
+        // TrialTriangles, and its coarse fill gets at least TrialGrowth times the area it had before the smoothing and cuts the mesh. (A lower limit saves more, but
+        // a good fill of 109,000 triangles grew 1.4 times and cut the mesh before its remeshing)
         bool coarse_fill_cuts(EdgeLoop useLoop, double length)
         {
             if (!(RemeshBeforeSmooth && RemeshAfterSmooth && EnableLaplacianSmooth && ends_early && SmoothSolveIterations > 0 && length > 0)) return false;
@@ -1463,7 +1464,7 @@ namespace gs
             double area = area_of(tris);
             if (isTrial) {
                 TrialSize = tris.Count;
-                trialCuts = TrialEdges * TrialEdges * tris.Count >= TrialTriangles && area >= TrialGrowth * areaBefore && fill_cuts_mesh(tris.ToArray());
+                trialCuts = area >= TrialGrowth * areaBefore && fill_cuts_mesh(tris.ToArray());
                 return true;
             }
             // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 334 on real models), which can make five times the triangles
