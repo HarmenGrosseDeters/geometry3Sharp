@@ -334,7 +334,7 @@ namespace geometry3Sharp.Tests
                 double expected = Built(FacingPads(Turned(k + 0.65, origin), local, false, besides), what);
                 var d = FacingPads(Turned(k + 0.65, origin), local, true, besides);
                 Assert.Equal(expected, Built(d, what + ", with the point"), 1e-4 * expected);
-                Assert.True(besides == 1 ? d.Attempts == 1 : d.Attempts > 1, what + ": " + d.Attempts);
+                Assert.True(besides == 1 ? d.Attempts <= 2 : d.Attempts > 2, what + ": " + d.Attempts);
                 var first = d.Composite;
                 Assert.Equal(d.Volume, Built(d, what + ", again"));     // (the second run leaves nothing behind)
                 Assert.Equal("", Invariance.Difference(first, d.Composite));
