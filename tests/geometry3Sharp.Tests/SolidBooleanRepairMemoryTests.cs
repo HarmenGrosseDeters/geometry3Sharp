@@ -178,7 +178,8 @@ namespace geometry3Sharp.Tests
         {
             var memory = new SolidBooleanRepairMemory();
             WeakReference[] refs = RunAndDrop(memory);
-            for (int i = 0; i < 5 && refs.Any(r => r.IsAlive); ++i) {
+            for (int i = 0; i < 200 && refs.Any(r => r.IsAlive); ++i) {      // (a thread of the pool can hold the last mesh it saw for a while)
+                System.Threading.Thread.Sleep(i < 5 ? 0 : 20);
                 GC.Collect(); GC.WaitForPendingFinalizers();
             }
             Assert.All(refs, r => Assert.False(r.IsAlive));

@@ -516,13 +516,14 @@ namespace geometry3Sharp.Tests
         {
             string Of(SolidBooleanPipeline p) => p.Status + ";" + p.Report.LeftOutVolumeShare.ToString("R") + ";" + p.Report.ClosedOpeningVolumeShare.ToString("R") + ";" + p.Report.RepairVolumeNotConfirmed + ";" + p.Report.ClosedOpeningNotConfirmed
                 + ";" + string.Join(",", p.Report.LeftOutParts.Select(x => (x.Index, x.FirstTriangle, x.Triangles, x.AreaShare.ToString("R")))) + ";" + string.Join(",", p.Report.RepairedInputs.Select(r => r.AddedSurfaceShare.ToString("R")));
-            DMesh3 A() => Join(Holed(), AroundTheEdge(2), Corner(12, 0.5));
-            DMesh3 B() => Join(Only(Box(1, 1, 2, 3, 3, 9), n => n.z < 0.5), Corner(-3, 1));
+            DMesh3 A() => Join(Holed(), AroundTheEdge(2));
+            DMesh3 B() { DMesh3 m = Join(Holed(), AroundTheEdge(2.5)); MeshTransforms.Translate(m, new Vector3d(1.5, 1.25, -1.5)); return m; }
             var cache = new SolidBooleanRepairCache();
             DMesh3 a = A(), b = B();
             foreach (Ops op in new[] { Ops.Union, Ops.Intersection, Ops.Difference }) {
                 string plain = Of(Run(A(), B(), op, false));
-                Assert.Equal(3, plain.Split(new[] { "), (", "),(" }, StringSplitOptions.None).Length);
+                Assert.StartsWith("Success", plain);
+                Assert.Equal(2, plain.Split(new[] { "), (", "),(" }, StringSplitOptions.None).Length);
                 for (int i = 0; i < 2; ++i)
                     Assert.Equal(plain, Of(Run(a, b, op, false, cache)));
                 foreach (Similarity s in new[] { Similarity.Pow2Small, Similarity.Pow2Large })
@@ -537,6 +538,53 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Compute(), Text(p));
             Assert.InRange(Assert.Single(p.Report.RepairedInputs).AddedSurfaceShare, 0.15, 1.0 / 6);
             Assert.True(p.Report.ClosedOpeningNotConfirmed);
+        }
+
+        // a lid larger than its pit (the middle of each of its two triangles is beside the pit), on the rim or a little above it, or over a pit with pillars. The mark must not depend on that
+        [Theory]
+        [InlineData(0.0, false)]
+        [InlineData(0.002, false)]
+        [InlineData(0.0, true)]
+        [InlineData(0.002, true)]
+        public void ALidLargerThanItsPit_IsMarked_AndRefusedWhereOnlyConfirmedResultsCount(double above, bool pillars)
+        {
+            DMesh3 body = LidBlock(0, 0, 0, 4, 4, 2);
+            if (pillars)
+                body = Minus(body, Minus(LidBlock(.2, .2, .2, 3.8, 3.8, 3), LidBlock(2, .8, 0, 3, 1.8, 4), LidBlock(1, 2.2, 0, 2, 3.2, 4)));
+            else
+                body = Minus(body, LidBlock(2.4, .2, .05, 3.8, 1.3, 3));
+            double x = pillars ? 0.2 : 1, y = pillars ? 0.2 : 0.1;
+            var lid = new DMesh3();
+            foreach (var p in new[] { new Vector2d(x, y), new Vector2d(3.9, y), new Vector2d(3.9, 3.9), new Vector2d(x, 3.9) })
+                lid.AppendVertex(new Vector3d(p.x, p.y, 2 + above));
+            lid.AppendTriangle(0, 1, 2);
+            lid.AppendTriangle(0, 2, 3);
+            var single = new DMesh3(body);
+            MeshEditor.Append(single, lid);
+            var both = new DMesh3(single);
+            lid.ReverseOrientation();
+            MeshEditor.Append(both, lid);
+
+            var marked = new SolidBooleanPipeline(both, LidBlock(20, 0, 0, 21, 1, 1), ExactMeshBoolean.Operations.Union);
+            Assert.True(marked.Compute());
+            Assert.True(marked.Report.RepairVolumeNotConfirmed, marked.Report.LeftOutVolumeShare.ToString());
+            Assert.InRange(marked.Report.LeftOutVolumeShare, pillars ? 1.2 : 0.09, pillars ? 1.6 : 0.12);
+
+            var strict = new SolidBooleanPipeline(single, LidBlock(20, 0, 0, 21, 1, 1), ExactMeshBoolean.Operations.Union) { RepairOnRefusal = true, RepairOnRefusalRefuseNotConfirmed = true };
+            Assert.False(strict.Compute());
+            Assert.True(strict.Report.RepairResultRefused);
+        }
+
+        static DMesh3 LidBlock(double x0, double y0, double z0, double x1, double y1, double z1) => DegenerateFamilies.Box(new Vector3d(x0, y0, z0), new Vector3d(x1, y1, z1));
+
+        static DMesh3 Minus(DMesh3 a, params DMesh3[] tools)
+        {
+            foreach (DMesh3 t in tools) {
+                var op = new ExactMeshBoolean(a, t, ExactMeshBoolean.Operations.Difference);
+                Assert.True(op.Compute());
+                a = op.Result;
+            }
+            return a;
         }
     }
 }
