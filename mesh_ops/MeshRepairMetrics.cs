@@ -698,16 +698,25 @@ namespace gs
                 Index2i et = mesh.GetEdgeT(eid);
                 if (et.b == DMesh3.InvalidID)
                     continue;
-                Index2i ev = mesh.GetEdgeV(eid);
-                Index3i ta = mesh.GetTriangle(et.a), tb = mesh.GetTriangle(et.b);
-                if ((IndexUtil.find_tri_ordered_edge(ev.a, ev.b, ref ta) != DMesh3.InvalidID)
-                    == (IndexUtil.find_tri_ordered_edge(ev.a, ev.b, ref tb) != DMesh3.InvalidID))
+                if (run_the_same_way(mesh, eid, et))
                     n++;
             }
             return n;
         }
 
-        /// <summary> interior edges whose triangles fold over by more than maxAngle degrees (non-degenerate triangles) </summary>
+        // do both triangles et of the edge run through it in the same direction?
+        static bool run_the_same_way(DMesh3 mesh, int eid, Index2i et)
+        {
+            Index2i ev = mesh.GetEdgeV(eid);
+            Index3i ta = mesh.GetTriangle(et.a), tb = mesh.GetTriangle(et.b);
+            return (IndexUtil.find_tri_ordered_edge(ev.a, ev.b, ref ta) != DMesh3.InvalidID)
+                == (IndexUtil.find_tri_ordered_edge(ev.a, ev.b, ref tb) != DMesh3.InvalidID);
+        }
+
+        /// <summary>
+        /// interior edges whose triangles fold over by more than maxAngle degrees (non-degenerate triangles). The orientation does not matter: a flat pair with one
+        /// triangle turned over is no fold (InconsistentlyOrientedEdges counts it)
+        /// </summary>
         public static List<int> FoldedEdges(DMesh3 mesh, double maxAngle = 175)
         {
             double cos = Math.Cos(maxAngle * MathUtil.Deg2Rad);
@@ -717,7 +726,8 @@ namespace gs
                 if (et.b < 0) continue;
                 Triangle3d A = triangle(mesh, et.a), B = triangle(mesh, et.b);
                 if (ExactTriangleIntersection.IsDegenerate(ref A) || ExactTriangleIntersection.IsDegenerate(ref B)) continue;
-                if (mesh.GetTriNormal(et.a).Dot(mesh.GetTriNormal(et.b)) < cos)
+                double dot = mesh.GetTriNormal(et.a).Dot(mesh.GetTriNormal(et.b));
+                if ((run_the_same_way(mesh, eid, et) ? -dot : dot) < cos)
                     result.Add(eid);
             }
             return result;
