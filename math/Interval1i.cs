@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace g3
 {
@@ -108,14 +109,27 @@ namespace g3
 		}
 
 
+        // Empty and Infinite stay what they are when they are moved or scaled: their ends are the limits of int, which would wrap around
+        static bool is_limit(Interval1i v) {
+            return (v.a == int.MaxValue && v.b == -int.MaxValue) || (v.a == -int.MaxValue && v.b == int.MaxValue);
+        }
+
         public static Interval1i operator +(Interval1i a, int f) {
+            if (is_limit(a))
+                return a;
             return new Interval1i(a.a + f, a.b + f);
         }
         public static Interval1i operator -(Interval1i a, int f) {
+            if (is_limit(a))
+                return a;
             return new Interval1i(a.a - f, a.b - f);
         }
 
         public static Interval1i operator *(Interval1i a, int f) {
+            if (f == 0)
+                return (a.a > a.b) ? Empty : Zero;
+            if (is_limit(a))
+                return a;
             return (f >= 0) ? new Interval1i(a.a * f, a.b * f) : new Interval1i(a.b * f, a.a * f);
         }
 
@@ -135,7 +149,7 @@ namespace g3
         }
 
         public override string ToString() {
-            return string.Format("[{0},{1}]", a, b);
+            return string.Format(CultureInfo.InvariantCulture, "[{0},{1}]", a, b);
         }
 
 

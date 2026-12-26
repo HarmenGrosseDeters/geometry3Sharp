@@ -137,14 +137,14 @@ namespace g3
                 }
 
             } else {
-                // construct integer coordinates
+                // construct integer coordinates from the corner index (see Box3d.ComputeVertices): the positions would
+                // not tell the corners of a turned or flat box apart
                 Vector3i[] intvertices = new Vector3i[boxvertices.Length];
                 for ( int k = 0; k < boxvertices.Length; ++k ) {
-                    Vector3d v = boxvertices[k] - Box.Center;
                     intvertices[k] = new Vector3i(
-                        v.x < 0 ? 0 : N - 1,
-                        v.y < 0 ? 0 : N - 1,
-                        v.z < 0 ? 0 : N - 1);
+                        ((k & 1) != 0) ^ ((k & 2) != 0) ? N - 1 : 0,
+                        (k & 2) != 0 ? N - 1 : 0,
+                        k >= 4 ? N - 1 : 0);
                 }
                 int[] faceIndicesV = new int[N2];
 
@@ -169,7 +169,7 @@ namespace g3
                             Vector3i vidx = lerp(ref ai, ref bi, t);
                             if (edgeVerts.ContainsKey(vidx) == false) {
                                 Vector3d v = Vector3d.Lerp(ref a, ref b, t);
-                                normals[vi] = (Vector3f)v.Normalized;
+                                normals[vi] = (Vector3f)(v - Box.Center).Normalized;
                                 uv[vi] = Vector2f.Zero;
                                 edgeVerts[vidx] = vi;
                                 vertices[vi++] = v;

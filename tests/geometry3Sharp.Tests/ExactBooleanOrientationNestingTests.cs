@@ -321,11 +321,11 @@ namespace geometry3Sharp.Tests
         {
             // the winding number in the three regions (between the outer wall and the cavity, in the cavity, in the island) from
             // the orientations; the front of a shell is the region outside it if it is given outward, inside it otherwise;
-            // counted: an odd negative winding number there
+            // counted: a negative winding number there, -2 as well (#4035)
             int s1 = outerOut ? 1 : -1, s2 = cavityOut ? 1 : -1, s3 = islandOut ? 1 : -1;
             int between = s1, inCavity = s1 + s2, inIsland = s1 + s2 + s3;
             int[] fronts = { outerOut ? 0 : between, cavityOut ? between : inCavity, islandOut ? inCavity : inIsland };
-            int expected = fronts.Count(w => w < 0 && (w & 1) != 0);
+            int expected = fronts.Count(w => w < 0);
             var b = Solid(ThreeShells(outerOut, cavityOut, islandOut), ExactMeshBoolean.OrientationModes.AreaMajority);
             Assert.True(b.Compute(), b.Error);
             Assert.Equal(expected, b.InsideOutCells);

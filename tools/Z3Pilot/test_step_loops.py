@@ -40,7 +40,7 @@ class StepLoopsTests(unittest.TestCase):
         self.assertEqual(float('inf'), 1.7976931348623157e308 * 4)
 
     def test_the_source_contract_fails_on_drift(self):
-        text = (sl.ROOT / sl.SOURCE).read_text(encoding='utf-8-sig').replace('\r\n', '\n')
+        text = sl.source_text()
         sl.source_contracts(text)
         with self.assertRaises(ValueError):    # the guard against a start of 0 is removed (the code before #452)
             sl.source_contracts(text.replace('if (!(s0 > 0)) {', 'if (false) {'))

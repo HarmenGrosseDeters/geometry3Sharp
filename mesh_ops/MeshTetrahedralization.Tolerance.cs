@@ -32,6 +32,8 @@ namespace gs
         public string SurfaceToleranceRefusal { get; private set; }
 
         internal Func<TetMesh3, TetMesh3> FinishTamperForTest;
+        /// <summary> (tests) called as the finishing run of FinishSurfaceTolerance starts </summary>
+        internal Action FinishStartingForTest;
         internal double SurfaceToleranceMaxFactor = 2;        // of the tolerance: from the input to the tets
         internal int SurfaceToleranceMaxVertices = 5000;       // of the simplified copy
         // of the exact mesher, counted and not timed, so the same on every machine: the wrap is there, and what needs more took minutes and then had bad angles or no mesh.
@@ -164,6 +166,7 @@ namespace gs
             if (!accept(inner.Result, out string refusal)) return refusal == null ? cancelled() : refuse(refusal);
             if (FinishSurfaceTolerance && Improve && SliverDihedralDegrees > 0) {
                 TetMesh3 first = Result; TetMeshFidelity firstFidelity = Fidelity;
+                FinishStartingForTest?.Invoke();
                 TetMesh3 finished = inner.FinishOnEnvelope(inner.Result);
                 bool dropped() { ResetNotStarted(); Fidelity = null; return cancelled(); }
                 if (finished == null) return dropped();

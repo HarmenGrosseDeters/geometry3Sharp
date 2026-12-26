@@ -1641,8 +1641,9 @@ namespace LigniteDesktop
                 int iy = Math.Clamp((int)Math.Floor(wy), 0, store.TilesY * DgmTileStore.TileSize - 1);
                 ushort raw = store.RawCell(ix, iy);
                 if ((raw & 1u) == 0u) return false;
-                if (store.Original == null) return true;
-                ushort origRaw = store.Original.RawCell(ix, iy);
+                DgmTileStore shown = store.ShownBase ?? store.Original;   // a start's planums and trenches are not cuts
+                if (shown == null) return true;
+                ushort origRaw = shown.RawCell(ix, iy);
                 double dz = ((raw >> 1) - (origRaw >> 1)) / 32767.0 * (store.ZMax - store.ZMin);
                 return dz < -0.05;
             }
