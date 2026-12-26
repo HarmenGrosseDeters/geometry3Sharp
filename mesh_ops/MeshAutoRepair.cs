@@ -984,7 +984,7 @@ namespace gs
         // m with its triangles joined where they belong together, compact and in the same order: triangle i is given[i] of m. What m has joined stays joined, two open sides at the same place are
         // joined too, but not where more than two are, eg at the common edge of two boxes: nothing says which belong together. Corners are joined by the sides at them, not by their position
         // alone: bodies that touch at a corner or along an edge get corners of their own
-        static DMesh3 joined_copy(DMesh3 m, out List<int> given)
+        static DMesh3 joined_copy(DMesh3 m, out List<int> given, out bool disagree)
         {
             given = new List<int>(m.TriangleIndices());
             // (by the lowest vertex id at a position)
@@ -1018,6 +1018,14 @@ namespace gs
                 return has(place[a.a]) && has(place[a.b]) && has(place[a.c]);
             }
 
+            // does the triangle run along the side from the first place to the second?
+            bool runs_along(int t, Index2i places)
+            {
+                Index3i tv = m.GetTriangle(t);
+                int k = corner_at(t, places.a) - 3 * t;
+                return place[tv[(k + 1) % 3]] == places.b;
+            }
+
             // the triangles at each place with open sides
             var sides = new Dictionary<Index2i, List<int>>();
             foreach (int e in m.BoundaryEdgeIndices()) {
@@ -1037,9 +1045,12 @@ namespace gs
                 join(et.a, et.b, places);
                 taken.Add(places);
             }
+            disagree = false;
             foreach (KeyValuePair<Index2i, List<int>> side in sides)
-                if (side.Value.Count == 2 && taken.Contains(side.Key) == false && same_corners(side.Value[0], side.Value[1]) == false)
+                if (side.Value.Count == 2 && taken.Contains(side.Key) == false && same_corners(side.Value[0], side.Value[1]) == false) {
                     join(side.Value[0], side.Value[1], side.Key);
+                    disagree = disagree || runs_along(side.Value[0], side.Key) == runs_along(side.Value[1], side.Key);
+                }
 
             var joined = new DMesh3(false, false, false, false);
             var vertex = new int[root.Length];
@@ -1064,7 +1075,9 @@ namespace gs
         {
             if (loose_disagree() == false)
                 return;
-            DMesh3 joined = joined_copy(Mesh, out List<int> given);
+            DMesh3 joined = joined_copy(Mesh, out List<int> given, out bool disagree);
+            if (disagree == false)
+                return;
             DMesh3 before = new DMesh3(joined);
             new MeshRepairOrientation(joined).OrientComponents();
             if (Cancelled()) return;

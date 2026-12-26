@@ -91,6 +91,52 @@ namespace geometry3Sharp.Tests
             IsBody(body, m, 1, "gaps");
         }
 
+        // unit boxes in a grid that share whole faces, joined by position in a random order: where three and more triangles meet the open ones run in the same direction, but nothing
+        // says which belong together, and no two that would be joined disagree. Turning them as the joined ones ask left a box out
+        [Theory]
+        [InlineData(58)]
+        [InlineData(61)]
+        [InlineData(293)]
+        [InlineData(317)]
+        public void BoxesThatShareFacesStayAsTheyAre(int seed)
+        {
+            var random = new Random(seed * 7919 + 13);
+            int count = random.Next(2, 6), vertices = random.Next(2, 4);
+            var cells = new List<Vector3i>();
+            while (cells.Count < count) {
+                var cell = new Vector3i(random.Next(3), random.Next(3), random.Next(3));
+                if (cells.Contains(cell) == false) cells.Add(cell);
+            }
+            var boxes = new List<DMesh3>();
+            foreach (Vector3i cell in cells) {
+                DMesh3 box = new GridBox3Generator() { Box = new Box3d(new Vector3d(cell.x, cell.y, cell.z), 0.5 * Vector3d.One), EdgeVertices = vertices }.Generate().MakeDMesh();
+                new MergeCoincidentEdges(box).Apply();
+                boxes.Add(new DMesh3(new DMesh3(box, true), false, MeshComponents.None));
+            }
+            bool rotated = random.Next(2) == 0;
+            var turn = new Quaterniond(new Vector3d(1, 2, 3).Normalized, random.NextDouble() * 360);
+            foreach (Vector3i cell in cells) random.Next(2);
+            var order = new List<Index2i>();
+            for (int b = 0; b < count; ++b)
+                foreach (int t in boxes[b].TriangleIndices()) order.Add(new Index2i(b, t));
+            var m = new DMesh3(false, false, false, false);
+            var at = new Dictionary<Vector3d, int>();
+            foreach (Index2i bt in order.OrderBy(_ => random.Next()).ToArray()) {
+                Index3i t = boxes[bt.a].GetTriangle(bt.b);
+                var c = new int[3];
+                for (int k = 0; k < 3; ++k) {
+                    Vector3d p = boxes[bt.a].GetVertex(t[k]);
+                    if (at.TryGetValue(p, out c[k]) == false)
+                        at[p] = c[k] = m.AppendVertex(rotated ? turn * p : p);
+                }
+                if (m.AppendTriangle(c[0], c[1], c[2]) < 0)
+                    m.AppendTriangle(m.AppendVertex(m.GetVertex(c[0])), m.AppendVertex(m.GetVertex(c[1])), m.AppendVertex(m.GetVertex(c[2])));
+            }
+            Assert.True(new MeshAutoRepair(m).Apply());
+            Assert.True(m.IsClosed());
+            Assert.Equal(count, Invariance.Volume(m), 6);
+        }
+
         // a whole body, and loose copies of two of its neighbouring triangles, one of them turned: the open sides of the copies are at the same place, but their triangles do not belong together
         [Theory]
         [InlineData("ball", false)]
