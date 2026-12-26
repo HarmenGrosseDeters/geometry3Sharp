@@ -65,5 +65,26 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(g * down, ExactMeshBoolean.cand_point_triangle_dist(q * down, Vector3d.Zero, b * down, c * down));
             }
         }
+
+        // the same bits on every runtime (this runs on net10.0 and net48): inputs made with + - * / and sqrt only, thin
+        // triangles of every width in both paths of the library's query, at moderate, tiny and huge scales
+        [Fact]
+        public void ThinTriangles_TheSameBitsOnEveryRuntime()
+        {
+            var random = new Random(5);
+            double Next() => random.Next(-1000000, 1000001) / 1000000.0;
+            Vector3d Direction() => new Vector3d(Next(), Next(), Next());
+            ulong hash = 14695981039346656037;
+            for (int i = 0; i < 3000; ++i) {
+                Vector3d a = Direction(), d = Direction();
+                double width = i % 16 == 0 ? 0 : 1.0 / (1L << (random.Next(5, 58)));
+                Vector3d b = a + d, c = a + d * Next() + d.Cross(Direction()) * width, p = a + d * (2 * Next()) + Direction() * width;
+                double scale = i % 5 == 0 ? 1.0 / (1L << 60) / (1L << 60) / (1L << 60) / (1L << 60) / (1L << 60) / (1L << 60) / (1L << 60) / (1L << 60)
+                    : i % 7 == 0 ? (double)(1L << 62) * (1L << 62) * (1L << 62) * (1L << 62) : 1;
+                double g = ExactMeshBoolean.cand_point_triangle_dist(p * scale, a * scale, b * scale, c * scale);
+                hash = unchecked((hash ^ (ulong)BitConverter.DoubleToInt64Bits(g)) * 1099511628211);
+            }
+            Assert.Equal(9663834829848387520UL, hash);
+        }
     }
 }
