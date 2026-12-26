@@ -1,11 +1,12 @@
 # Plans
 
-Week plans and the few work plans still in use. Plans of parked items are not kept here: the board in
-[OPEN_TOPICS.md](../OPEN_TOPICS.md) holds each item's state and trigger, and links the old text. A plan is a working
+Week plans and the few work plans still in use. The open issues are listed by area in
+[OPEN_TOPICS.md](../OPEN_TOPICS.md). A plan is a working
 note, not a contract: it is updated in the PR that does its work, and removed when the item is done or dropped.
 
 | Plan | Topic | Former draft PR |
 |---|---|---|
+| [week-2026-12-28.md](week-2026-12-28.md) | week plan 2026-12-28 to 2027-01-03 | — |
 | [week-2026-12-21.md](week-2026-12-21.md) | week plan 2026-12-21 to 2026-12-27 (draft): focus on the exact core and boolean speed, then real-data defects; since 2026-12-22 core first (section 13); review and budget caps; external-goal options | — |
 | [week-2026-12-21-root-cause.md](week-2026-12-21-root-cause.md) | the same week by root cause: classes of issues with a shared proof and fix | — |
 | [release-github.md](release-github.md) | what is missing for a GitHub release; proposal for supported, usable and experimental modules | — |
