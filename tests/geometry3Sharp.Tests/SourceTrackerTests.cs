@@ -1,0 +1,306 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary> SourceTracker, SourceMap.Identity and Compose, SolidPlaneCut.TrackSources, judged by SourceMapJudge </summary>
+    public class SourceTrackerTests
+    {
+        static DMesh3 Sphere(Vector3d center, double radius, int n = 9)
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube { Radius = radius, EdgeVertices = n }.Generate().MakeDMesh();
+            MeshTransforms.Translate(m, center);
+            return m;
+        }
+
+        static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1)
+            => new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(x0, y0, z0), new Vector3d(x1, y1, z1))), NoSharedVertices = false }.Generate().MakeDMesh();
+
+        // a sphere with a cap removed: one boundary loop, and free triangle ids that a fill reuses
+        static DMesh3 Holed()
+        {
+            DMesh3 sphere = Sphere(new Vector3d(0.1, 0.2, 0.3), 1);
+            foreach (int t in sphere.TriangleIndices().Where(t => sphere.GetTriCentroid(t).z > 1.05).ToList())
+                Assert.Equal(MeshResult.Ok, sphere.RemoveTriangle(t, true));
+            return sphere;
+        }
+
+        static void Judge(DMesh3 result, SourceMap map, bool slivers, params DMesh3[] inputs)
+            => Assert.Empty(SourceMapJudge.Faults(result, SourceMapJudge.Claims(map), inputs, map.Tolerance, slivers));
+
+        static int Count(DMesh3 m, SourceMap map, SourceKind kind) => m.TriangleIndices().Count(t => map.Kind(t) == kind);
+
+        static string Text(SourceMap map) => map.Tolerance.ToString("R") + ";" + string.Join(";", Enumerable.Range(0, map.MaxTriangleID).Select(t =>
+            map.Kind(t) + ":" + string.Join(",", Enumerable.Range(0, map.SourceCount(t)).Select(i => map.Source(t, i)).Select(s => $"{s.MeshIndex}/{s.SourceTriangle}/{s.Reversed}"))));
+
+        [Theory]
+        [InlineData("simple")]
+        [InlineData("minimal")]
+        [InlineData("liepa")]
+        [InlineData("smoothed")]
+        public void HoleFill_KeptTrianglesAreNamedAndTheFillIsNew(string fill)
+        {
+            DMesh3 mesh = Holed(), before = new DMesh3(mesh);
+            var tracker = new SourceTracker(mesh);
+            EdgeLoop loop = new MeshBoundaryLoops(mesh).Loops.Single();
+            var kept = new HashSet<int>(before.TriangleIndices());
+            if (fill == "simple") {
+                Assert.True(new SimpleHoleFiller(mesh, loop).Fill());
+            } else if (fill == "minimal") {
+                Assert.True(new MinimalHoleFill(mesh, loop).Apply());
+            } else if (fill == "liepa") {
+                Assert.True(new LiepaHoleFill(mesh, loop).Apply());
+            } else {
+                Assert.True(new SmoothedHoleFill(mesh, loop) { TargetEdgeLength = 0.2 }.Apply());
+            }
+            // the fill's triangles: those the input did not have, by their corners (a fill may give a removed id again)
+            List<int> made = mesh.TriangleIndices().Where(t => !kept.Contains(t) || mesh.GetTriangle(t) != before.GetTriangle(t)).ToList();
+            Assert.NotEmpty(made);
+            SourceMap map = tracker.Trace(mesh, made);
+            Judge(mesh, map, false, before);
+            Assert.Equal(made.Count, Count(mesh, map, SourceKind.New));
+            Assert.Equal(mesh.TriangleCount - made.Count, Count(mesh, map, SourceKind.On));
+            Assert.All(mesh.TriangleIndices().Except(made), t => Assert.Equal(t, map.Primary(t).SourceTriangle));
+            // without the list, the fill is on no input triangle
+            SourceMap unlisted = tracker.Trace(mesh);
+            Judge(mesh, unlisted, false, before);
+            Assert.Equal(made.Count, Count(mesh, unlisted, SourceKind.Unknown));
+        }
+
+        [Fact]
+        public void CompactCopy_AndRemovedParts_KeepTheirNames()
+        {
+            DMesh3 mesh = Holed();
+            var tracker = new SourceTracker(mesh);
+            DMesh3 compact = new DMesh3(mesh, true);
+            Assert.NotEqual(mesh.MaxTriangleID, compact.MaxTriangleID);
+            SourceMap map = tracker.Trace(compact);
+            Judge(compact, map, false, mesh);
+            Assert.Equal(compact.TriangleCount, Count(compact, map, SourceKind.On));
+            Assert.Equal(mesh.TriangleIndices(), compact.TriangleIndices().Select(t => map.Primary(t).SourceTriangle));
+        }
+
+        [Fact]
+        public void AppendedMeshes_AreToldApart_AndAReversedCopyIsReversed()
+        {
+            DMesh3 a = Box(0, 0, 0, 2, 2, 2), b = Box(5, 0, 0, 7, 2, 2);
+            var tracker = new SourceTracker(a, b);
+            var both = new DMesh3();
+            var turned = new DMesh3(b);
+            turned.ReverseOrientation();
+            MeshEditor.Append(both, turned);
+            MeshEditor.Append(both, a);
+            SourceMap map = tracker.Trace(both);
+            Assert.Equal(both.TriangleCount, Count(both, map, SourceKind.On));
+            foreach (int t in both.TriangleIndices()) {
+                TriangleProvenance p = map.Primary(t);
+                Assert.Equal(t < b.TriangleCount ? 1 : 0, p.MeshIndex);
+                Assert.Equal(t < b.TriangleCount, p.Reversed);
+                Assert.Equal(t % 12, p.SourceTriangle);
+            }
+        }
+
+        [Fact]
+        public void EditsInPlace_DoNotReachTheTrackersCopy_AndMovedTrianglesAreUnknown()
+        {
+            DMesh3 mesh = Sphere(Vector3d.Zero, 1), before = new DMesh3(mesh);
+            var tracker = new SourceTracker(mesh);
+            foreach (int v in mesh.VertexIndices().ToList())
+                if (mesh.GetVertex(v).z > 0.9)
+                    mesh.SetVertex(v, mesh.GetVertex(v) * 1.01);
+            SourceMap map = tracker.Trace(mesh);
+            Judge(mesh, map, false, before);
+            int moved = mesh.TriangleIndices().Count(t => { Index3i f = mesh.GetTriangle(t); return new[] { f.a, f.b, f.c }.Any(v => mesh.GetVertex(v) != before.GetVertex(v)); });
+            Assert.True(moved > 0);
+            Assert.Equal(moved, Count(mesh, map, SourceKind.Unknown));
+        }
+
+        // (the tolerance comes from the coordinates of the triangles: one that is huge or not finite must not reach it)
+        [Theory]
+        [InlineData(double.PositiveInfinity, false)]
+        [InlineData(1e20, false)]
+        [InlineData(double.PositiveInfinity, true)]
+        public void ACoordinateFarOff_MakesNoClaimTrue(double x, bool inATriangle)
+        {
+            DMesh3 mesh = Sphere(Vector3d.Zero, 1);
+            int far = mesh.AppendVertex(new Vector3d(x, 0, 0));
+            if (inATriangle)
+                mesh.AppendTriangle(far, mesh.AppendVertex(new Vector3d(3, 0, 0)), mesh.AppendVertex(new Vector3d(3, 1, 0)));
+            var tracker = new SourceTracker(mesh);
+            var moved = new DMesh3(mesh);
+            foreach (int v in moved.VertexIndices().ToList())
+                moved.SetVertex(v, moved.GetVertex(v) * 1.5);
+            SourceMap map = tracker.Trace(moved);
+            Assert.True(map.Tolerance < 1e-10);
+            Assert.Equal(moved.TriangleCount, Count(moved, map, SourceKind.Unknown));
+        }
+
+        [Fact]
+        public void MeshPlaneCut_SplitPartsNameTheirTriangle_AndTheCapIsNew()
+        {
+            DMesh3 mesh = Sphere(Vector3d.Zero, 1), before = new DMesh3(mesh);
+            var tracker = new SourceTracker(mesh);
+            var cut = new MeshPlaneCut(mesh, new Vector3d(0, 0, 0.123), new Vector3d(0.1, 0.2, 1).Normalized);
+            Assert.True(cut.Cut() && cut.FillHoles());
+            List<int> cap = cut.LoopFillTriangles.SelectMany(t => t).ToList();
+            SourceMap map = tracker.Trace(mesh, cap);
+            Judge(mesh, map, false, before);
+            Assert.Equal(cap.Count, Count(mesh, map, SourceKind.New));
+            Assert.Equal(0, Count(mesh, map, SourceKind.Unknown));
+        }
+
+        [Fact]
+        public void IdentityAndCompose_ChainOperationsBackToTheFirstInputs()
+        {
+            DMesh3 a = Sphere(Vector3d.Zero, 1), b = Sphere(new Vector3d(0.7, 0.31, 0.17), 0.9);
+            var boolean = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Difference) { TrackSources = true };
+            Assert.True(boolean.Compute());
+            var cut = new SolidPlaneCut(boolean.Result, new Vector3d(0, 0, 0.2), Vector3d.AxisZ) { TrackSources = true };
+            Assert.True(cut.Compute(), cut.Error);
+            SourceMap chained = cut.KeptSources.Compose(boolean.Sources);
+            Judge(cut.Kept, chained, true, a, b);
+            Assert.Equal(0, Count(cut.Kept, chained, SourceKind.Unknown));
+            Assert.Equal(Count(cut.Kept, cut.KeptSources, SourceKind.New), Count(cut.Kept, chained, SourceKind.New));
+            // the faces of b are turned by the difference
+            Assert.Contains(cut.Kept.TriangleIndices(), t => chained.Primary(t).MeshIndex == 1 && chained.Primary(t).Reversed);
+
+            // a chain that starts with a mesh itself
+            SourceMap one = SourceMap.Identity(a, 1);
+            Assert.All(a.TriangleIndices(), t => Assert.Equal(new TriangleProvenance { MeshIndex = 1, SourceTriangle = t }, one.Primary(t)));
+            Assert.Equal(Text(one), Text(SourceMap.Identity(a).Compose(one)));
+            Assert.Throws<ArgumentException>(() => chained.Compose(SourceMap.Identity(a)));
+        }
+
+        static SourceMap Map(double tolerance, params (SourceKind kind, (int mesh, int tri, bool reversed)[] sources)[] triangles)
+        {
+            var builder = new SourceMap.Builder(triangles.Length);
+            for (int t = 0; t < triangles.Length; ++t)
+                builder.Add(t, triangles[t].kind, triangles[t].sources.Select(s => new TriangleProvenance { MeshIndex = s.mesh, SourceTriangle = s.tri, Reversed = s.reversed }).ToList());
+            return builder.Build(tolerance);
+        }
+
+        [Fact]
+        public void Compose_SaysNoMoreThanEveryStepKnows()
+        {
+            var none = new (int, int, bool)[0];
+            SourceMap earlier = Map(0.25,
+                (SourceKind.On, new[] { (0, 5, true) }),
+                (SourceKind.Carried, new[] { (0, 6, false) }),
+                (SourceKind.New, none),
+                (SourceKind.Unknown, none),
+                (SourceKind.On, new[] { (0, 5, false), (0, 7, false) }));
+            SourceMap now = Map(0.5,
+                (SourceKind.On, new[] { (0, 0, true) }),                        // reversed twice
+                (SourceKind.On, new[] { (0, 1, false) }),                       // carried before
+                (SourceKind.Carried, new[] { (0, 0, false) }),                  // carried now
+                (SourceKind.On, new[] { (0, 2, false) }),                       // new before
+                (SourceKind.On, new[] { (0, 3, false) }),                       // unknown before
+                (SourceKind.On, new[] { (0, 2, false), (0, 0, false) }),        // part new, part on an input
+                (SourceKind.On, new[] { (0, 4, false), (0, 0, false) }),        // merged
+                (SourceKind.New, none),
+                (SourceKind.Unknown, none));
+            SourceMap chain = now.Compose(earlier);
+            Assert.Equal(0.75, chain.Tolerance);
+            Assert.Equal("0.75;On:0/5/False;Carried:0/6/False;Carried:0/5/True;New:;Unknown:;Unknown:;On:0/5/False,0/5/True,0/7/False;New:;Unknown:", Text(chain));
+        }
+
+        static DMesh3[] CutInputs() => new[] { Sphere(new Vector3d(0.1, 0.2, 0.3), 1), Box(0, 0, 0, 2, 3, 4) };
+
+        [Theory]
+        [InlineData(0, false)]
+        [InlineData(0, true)]
+        [InlineData(1, false)]
+        [InlineData(1, true)]
+        public void SolidPlaneCut_BothHalvesNameTheMeshAndTheCutFaceIsNew(int input, bool exact)
+        {
+            DMesh3 mesh = CutInputs()[input];
+            var normal = new Vector3d(0.3, 0.2, 1).Normalized;
+            Vector3d origin = mesh.GetBounds().Center + new Vector3d(0.01, 0.02, 0.03);
+            var plain = new SolidPlaneCut(mesh, origin, normal) { SkipFastPath = exact };
+            var cut = new SolidPlaneCut(mesh, origin, normal) { SkipFastPath = exact, TrackSources = true };
+            Assert.True(plain.Compute() && cut.Compute(), cut.Error);
+            Assert.Equal(exact, cut.IsExact);
+            Assert.Null(plain.KeptSources);
+            foreach (var (half, other, map) in new[] { (cut.Kept, plain.Kept, cut.KeptSources), (cut.Removed, plain.Removed, cut.RemovedSources) }) {
+                Assert.Equal(other.TriangleCount, half.TriangleCount);
+                Assert.All(half.TriangleIndices(), t => Assert.Equal(other.GetTriangle(t), half.GetTriangle(t)));
+                Assert.All(half.VertexIndices(), v => Assert.Equal(other.GetVertex(v), half.GetVertex(v)));
+                Judge(half, map, false, mesh);
+                Assert.Equal(0, Count(half, map, SourceKind.Unknown));
+                // New: exactly the triangles in the plane
+                Assert.All(half.TriangleIndices(), t => Assert.Equal(Math.Abs((half.GetTriCentroid(t) - origin).Dot(normal)) < 1e-9, map.Kind(t) == SourceKind.New));
+                Assert.InRange(Count(half, map, SourceKind.New), 1, half.TriangleCount - 1);
+            }
+            // again on the same instance, and switched off
+            string first = Text(cut.KeptSources);
+            Assert.True(cut.Compute());
+            Assert.Equal(first, Text(cut.KeptSources));
+            cut.TrackSources = false;
+            Assert.True(cut.Compute());
+            Assert.Null(cut.KeptSources);
+            Assert.Null(cut.RemovedSources);
+        }
+
+        [Fact]
+        public void SolidPlaneCut_EmptyRefusedAndOneHalf()
+        {
+            DMesh3 mesh = Sphere(Vector3d.Zero, 1);
+            var beside = new SolidPlaneCut(mesh, new Vector3d(0, 0, 5), Vector3d.AxisZ) { TrackSources = true };
+            Assert.True(beside.Compute(), beside.Error);
+            Assert.Equal(0, beside.Removed.TriangleCount);
+            Assert.Equal(0, beside.RemovedSources.MaxTriangleID);
+            Assert.Equal(beside.Kept.TriangleCount, Count(beside.Kept, beside.KeptSources, SourceKind.On));
+
+            var one = new SolidPlaneCut(mesh, Vector3d.Zero, Vector3d.AxisZ) { TrackSources = true, ComputeRemoved = false };
+            Assert.True(one.Compute(), one.Error);
+            Assert.NotNull(one.KeptSources);
+            Assert.Null(one.RemovedSources);
+
+            DMesh3 open = new DMesh3(mesh);
+            open.RemoveTriangle(0, false);
+            one.Mesh = open;
+            Assert.False(one.Compute());
+            Assert.Null(one.KeptSources);
+        }
+
+        [Fact]
+        public void SolidPlaneCut_SolidStoredWithBothSides_NamesTheSideThatFacesOut()
+        {
+            DMesh3 box = Box(0, 0, 0, 2, 2, 2), back = new DMesh3(box);
+            back.ReverseOrientation();
+            var mesh = new DMesh3();
+            MeshEditor.Append(mesh, back);
+            MeshEditor.Append(mesh, box);
+            var cut = new SolidPlaneCut(mesh, new Vector3d(0, 0, 0.7), Vector3d.AxisZ) { TrackSources = true };
+            Assert.True(cut.Compute(), cut.Error);
+            Assert.NotNull(cut.DoubledInput);
+            Judge(cut.Kept, cut.KeptSources, false, mesh);
+            foreach (int t in cut.Kept.TriangleIndices().Where(t => cut.KeptSources.Kind(t) == SourceKind.On)) {
+                TriangleProvenance p = cut.KeptSources.Primary(t);
+                Assert.InRange(p.SourceTriangle, 12, 23);
+                Assert.False(p.Reversed);
+            }
+        }
+
+        [Fact]
+        public void SolidPlaneCut_EveryFrame_TrueClaims_AndScaleInvariant()
+        {
+            var texts = new Dictionary<string, string>();
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 mesh = Invariance.Transformed(Sphere(new Vector3d(0.1, 0.2, 0.3), 1), s);
+                var cut = new SolidPlaneCut(mesh, s.Apply(new Vector3d(0.1, 0.2, 0.41)), s.ApplyDirection(new Vector3d(0.3, 0.2, 1).Normalized)) { TrackSources = true };
+                Assert.True(cut.Compute(), s.Name + ": " + cut.Error);
+                Judge(cut.Kept, cut.KeptSources, false, mesh);
+                Judge(cut.Removed, cut.RemovedSources, false, mesh);
+                Assert.True(Count(cut.Kept, cut.KeptSources, SourceKind.Unknown) == 0, s.Name);
+                texts[s.Name] = Text(cut.KeptSources).Substring(Text(cut.KeptSources).IndexOf(';'));
+            }
+            Assert.Equal(texts[Similarity.Identity.Name], texts[Similarity.Pow2Small.Name]);
+            Assert.Equal(texts[Similarity.Identity.Name], texts[Similarity.Pow2Large.Name]);
+        }
+    }
+}
