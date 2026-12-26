@@ -1462,11 +1462,16 @@ test of A.13 alone, so nothing new has to be proven. Runs that reach neither lim
 **The paths.** The upper bound of A.13 is the length of a path from the vertex to one that got its path earlier. `TracePath` walks it again: the vertices keep the order in which they got their paths, and the walk from v ends at the first vertex with an
 earlier place. The order falls strictly, so the chain ends at a source. The walk is the same function with the same input as in the check, so it finds the same points, and the sum of the lengths is the number the check rounded up.
 
-*A point p in a triangle.* The walk starts at p instead of a vertex. A straight segment to a corner plus that corner's path is a path too and is taken where it is shorter. `Distance` is the length rounded up, so never below the true distance. The
-candidate's value at p has no lower bound of its own; a path longer than it by more than 1e-6 of the extent is reported as `TraceFailed`.
+*A point p in a triangle t.* The walk starts at p instead of a vertex. A straight segment to a corner plus that corner's path is a path too and is taken where it is shorter. `Distance` is the length rounded up, so never below the true distance.
+From below: a shortest path to p enters t for the last time at a point y of its edges (a corner, if t has a source), so d(p) = d(y) + |p - y|. By A.13 d(y) >= f(y) - slack for every y. With m the smallest f(y) + |p - y| over **all**
+intervals on the three edges of t, d(p) >= m - slack. A path not longer than m + 1e-6 of the extent is therefore right within that limit and the slack, whichever way the walk went. A longer one is reported as `TraceFailed`, and `Distance` is then m.
 
 **Paths that came back.** The walk goes to the point y of the surrounding edges with the smallest f(y) + |p - y|. An interval on an edge of triangle t whose paths come out of t has values that are reached through t, that is past p. Close to that edge such a
-value plus |p - y| is as small as the right one, within the walk's tolerance of 1e-13, and the walk crossed the edge, came back and lost up to 4e-7 of the extent. Those intervals are left out now, except at a vertex, where the way its value came
-does not matter. Before, the stated bound contained the loss; now the bounds there are of the size of rounding.
+value plus |p - y| is as small as the right one, within the walk's tolerance of 1e-13, and the walk crossed the edge, came back and lost up to 4e-7 of the extent. Those intervals are left out, except at a vertex, where the way its value came does not matter.
 
-**Tested** (`PolyhedralGeodesicPauseTests`): tongues with known distances and paths to vertices and points in triangles; a pause at the first window of every run; pauses without a proof; frames of `Similarity.All()`.
+**Where that rule is wrong.** Between needles lower than rounding an interval and its mirror image have the same values, and the one that is kept can name the wrong side. Then the rule leaves out the only way on. In the review of this section the walk took a
+detour there (0.447 instead of 0.331), and the limit above did not notice, because m was taken without the left-out intervals too. Now m is taken over all of them. Where a walk does not come within 1e-13 of the least value, it is repeated over all
+intervals, from a point also with each edge of t as the first one: up to 8 walks for a point and 2 for a vertex, whose path keeps the kind of walk it came from.
+
+**Tested** (`PolyhedralGeodesicPauseTests`): tongues with known distances and paths to vertices and points in triangles; folded sheets of needles down to 1e-20 of the extent with a closed formula, points inside triangles, on edges and next to corners;
+the reviewer's mesh; a pause at the first window of every run; pauses without a proof; the smallest scales; frames of `Similarity.All()`.

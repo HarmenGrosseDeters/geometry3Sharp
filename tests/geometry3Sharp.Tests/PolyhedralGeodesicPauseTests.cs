@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using System.Threading.Tasks;
 using g3;
 using g3.CoreMathPort;
@@ -70,9 +71,11 @@ namespace geometry3Sharp.Tests
             var t = new Tongue(rings, corners, w, h); int source = corners * (rings / 2) + 1;
             var g = new PolyhedralGeodesicDistance(t.Mesh); Assert.Equal(Ok, g.Compute(new[] { source }));
             Assert.Equal(1, g.Pauses); Assert.True(g.Proven); AssertRight(t, g, source, g.Distance);
-            var without = new PolyhedralGeodesicDistance(t.Mesh) { PauseVisits = long.MaxValue }; without.Compute(new[] { source });
-            Assert.Equal(0, without.Pauses); Assert.True(without.WindowVisits > 2 * g.WindowVisits, $"{without.WindowVisits} against {g.WindowVisits}");
-            var never = new PolyhedralGeodesicDistance(t.Mesh) { SecondAttempt = false }; never.Compute(new[] { source }); Assert.Equal(0, never.Pauses); Assert.False(never.Proven);
+            // both ways to run without the pause need more than twice the comparisons; stopped there, to the end they take 5 to 10 s
+            foreach (PolyhedralGeodesicDistance without in new[] { new PolyhedralGeodesicDistance(t.Mesh) { PauseVisits = long.MaxValue }, new PolyhedralGeodesicDistance(t.Mesh) { SecondAttempt = false } }) {
+                without.CancelRequested = () => without.WindowVisits > 2 * g.WindowVisits;
+                Assert.Equal(PolyhedralGeodesicStatus.Cancelled, without.Compute(new[] { source })); Assert.Equal(0, without.Pauses); Assert.False(without.Proven);
+            }
         }
 
         [Theory]
@@ -157,6 +160,106 @@ namespace geometry3Sharp.Tests
             Assert.True(found > 300, $"{found}");
         }
 
+        // a sheet of needles, 1e-20 to 1e-13 high and folded along its columns x = const, vertices added inside triangles and on edges. Unfolded it is a rectangle, so the distances are known
+        static DMesh3 Needles(Random r, out Func<Vector3d, Vector2d> flat)
+        {
+            var m = new DMesh3(); int nx = r.Next(2, 5), ny = r.Next(2, 4); double thin = ExactPoint3.ScaleB(1 + r.NextDouble(), -r.Next(43, 67)), fold = r.Next(2) * r.NextDouble(); double[] x = new double[nx], y = new double[ny], u = new double[nx];
+            for (int i = 1; i < nx; ++i) { double dx = r.Next(3) == 0 ? 1 : 0.05 + r.NextDouble(); x[i] = x[i - 1] + dx; u[i] = u[i - 1] + Math.Sqrt(dx * dx + fold * fold); }
+            for (int j = 1; j < ny; ++j) y[j] = y[j - 1] + thin * r.Next(1, 4);
+            for (int i = 0; i < nx; ++i) for (int j = 0; j < ny; ++j) m.AppendVertex(new Vector3d(x[i], y[j], fold * (i % 2)));
+            for (int i = 0; i + 1 < nx; ++i) for (int j = 0; j + 1 < ny; ++j) {
+                int a = i * ny + j, b = a + ny, c = b + 1, d = a + 1;
+                if (r.Next(2) == 0) { m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d); } else { m.AppendTriangle(a, b, d); m.AppendTriangle(b, c, d); }
+            }
+            for (int k = r.Next(6); k > 0; --k)
+                if (r.Next(3) == 0) m.SplitEdge(r.Next(m.MaxEdgeID), out _, 0.05 + 0.9 * r.NextDouble());
+                else m.PokeTriangle(r.Next(m.MaxTriangleID), Corners(r, false), out _);
+            flat = p => { int i = 1; while (i + 1 < nx && p.x > x[i]) ++i; return new Vector2d(u[i - 1] + (p.x - x[i - 1]) / (x[i] - x[i - 1]) * (u[i] - u[i - 1]), p.y); };
+            return m;
+        }
+
+        // barycentric coordinates of a point inside a triangle, next to a corner or an edge, or on an edge
+        static Vector3d Corners(Random r, bool edges)
+        {
+            double small = ExactPoint3.ScaleB(1 + r.NextDouble(), -r.Next(4, 50)), a = r.NextDouble(), b = (1 - a) * r.NextDouble();
+            switch (r.Next(edges ? 5 : 4)) { case 0: a = small; b = (1 - a) * r.NextDouble(); break; case 1: a = small; b = small * r.NextDouble(); break; case 4: a = 0; break; }
+            double c = 1 - a - b; int k = r.Next(3); return k == 0 ? new Vector3d(a, b, c) : k == 1 ? new Vector3d(c, a, b) : new Vector3d(b, c, a);
+        }
+
+        // between needles an interval and its mirror image differ by less than rounding, and the walk left out the only way on: paths of 0.447 instead of 0.331 were returned as proven
+        [Fact]
+        public void Needles_PathsToPointsAreShortest()
+        {
+            int points = 0, failed = 0, proven = 0, longer = 0;
+            for (int k = 0; k < 1500; ++k) {
+                var r = new Random(k); DMesh3 m = Needles(r, out Func<Vector3d, Vector2d> flat); PolyhedralGeodesicDistance g = Always(m); var sources = new List<int> { r.Next(m.MaxVertexID) }; if (r.Next(2) == 0) sources.Add(r.Next(m.MaxVertexID));
+                if (g.Compute(sources) != Ok || !g.Proven) continue;
+                ++proven;
+                for (int i = 0; i < 20; ++i) {
+                    int t = r.Next(m.MaxTriangleID); Vector3d b = Corners(r, true); Index3i tv = m.GetTriangle(t); Vector2d at = flat(b.x * m.GetVertex(tv.a) + b.y * m.GetVertex(tv.b) + b.z * m.GetVertex(tv.c));
+                    double right = sources.Min(s => at.Distance(flat(m.GetVertex(s)))); PolyhedralGeodesicPath p = g.TracePath(t, b); ++points; string where = $"sheet {k}, triangle {t}, {b}: {p.Distance:R}, right {right:R}";
+                    if (p.Status == PolyhedralGeodesicPathStatus.TraceFailed) { ++failed; continue; }
+                    Assert.Equal(Found, p.Status); double room = g.MaxErrorBound + 1e-12; if (p.Distance > right + room) { ++longer; room = 1e-6 * m.CachedBounds.MaxDim; } Assert.True(p.Distance >= right - 1e-12 && p.Distance <= right + room && Math.Abs(p.Length - right) <= room, where); Assert.True(at.Distance(flat(m.GetVertex(p.Source))) <= right + room, where);
+                }
+            }
+            Assert.True(proven > 1100 && failed == 0 && longer <= 3, $"{proven} proven, {longer} beyond the stated error, {failed} of {points} points without a path");
+        }
+
+        // sheets on which a detail of the walk from a vertex decides. 61, 161: without the intervals that are said to come out of the triangle there is no way on. 61, 1736: it ends at a vertex that got its
+        // path earlier, not at any. 72, 132: both ways are tried even if the first is only 7e-9 or 4e-10 of the extent too long
+        [Theory]
+        [InlineData(61, 1e-10)]
+        [InlineData(72, 1e-11)]
+        [InlineData(132, 1e-11)]
+        [InlineData(161, 1e-11)]
+        [InlineData(1736, 2e-7)]
+        public void Needles_AreProven(int seed, double error)
+        {
+            var r = new Random(seed); DMesh3 m = Needles(r, out Func<Vector3d, Vector2d> flat); PolyhedralGeodesicDistance g = Always(m); int s = r.Next(m.MaxVertexID); double extent = m.CachedBounds.MaxDim;
+            Assert.Equal(Ok, g.Compute(new[] { s })); Assert.True(g.Proven); Assert.InRange(g.MaxErrorBound, 0, error * extent);
+            foreach (int v in m.VertexIndices()) Assert.InRange(g.Distance[v] - flat(m.GetVertex(v)).Distance(flat(m.GetVertex(s))), -1e-14 * extent, error * extent);
+        }
+
+        // the sheet on which the reviewer of #3930's cure found the wrong path; alone with a small window limit, and with the default settings beside a tongue that makes the run pause
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void BetweenNeedles_ThePathGoesToTheNearestSource(bool tongue)
+        {
+            const double h = 6.623818007451747E-18, z = 0.030631881797501818; DMesh3 m = tongue ? new Tongue(60, 3, 1e-6, 1e-6).Mesh : new DMesh3(); int v0 = m.MaxVertexID, t0 = m.MaxTriangleID;
+            foreach (int v in m.VertexIndices()) m.SetVertex(v, m.GetVertex(v) + 5 * Vector3d.AxisY);
+            foreach (var p in new[] { new Vector3d(0, 0, 0), new Vector3d(0, h, 0), new Vector3d(1, 0, z), new Vector3d(1, h, z), new Vector3d(1.6651544459690919E-06, 3.985304827661735E-24, 5.100681416350985E-08),
+                new Vector3d(0.8843439398156656, 7.660853362529096E-19, 0.02708911903277053), new Vector3d(0.9421719699078328, 3.694951671852328E-18, 0.028860500415136173) }) m.AppendVertex(p);
+            foreach (var t in new[] { new Index3i(0, 2, 4), new Index3i(2, 3, 6), new Index3i(2, 1, 4), new Index3i(1, 0, 4), new Index3i(3, 1, 6), new Index3i(1, 2, 5), new Index3i(6, 5, 2), new Index3i(6, 1, 5) }) m.AppendTriangle(v0 + t.a, v0 + t.b, v0 + t.c);
+            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = tongue ? 0 : 10 }; Assert.Equal(Ok, g.Compute(tongue ? new[] { v0 + 2, v0 + 5, 5 } : new[] { 2, 5 })); Assert.True(g.Proven);
+            PolyhedralGeodesicPath path = g.TracePath(t0 + 4, new Vector3d(0.015222383597061734, 0.41379070911420185, 0.5709869072887364));
+            Assert.Equal(Found, path.Status); Assert.Equal(v0 + 5, path.Source); Assert.Equal(0.33131, path.Distance, 5); Assert.Equal(path.Distance, path.Length, 12);
+        }
+
+        // a flat sheet with sides near 2^-1074, where every double is a whole number of steps: the distance of a point, rounded to steps, is not below the distance itself and above it by at most the bound
+        [Fact]
+        public void SmallestScales_PointDistancesAreNotTooShort()
+        {
+            static BigInteger Steps(double x) => new BigInteger(BitConverter.DoubleToInt64Bits(x));     // of an x >= 0 below 2^-1022
+            var r = new Random(3); int points = 0;
+            for (int k = 0; k < 40; ++k) {
+                double[] x = new double[5], y = new double[5]; double step = ExactPoint3.ScaleB(1, -1040 - r.Next(25)); for (int i = 1; i < 5; ++i) { x[i] = x[i - 1] + step * (0.2 + r.NextDouble()); y[i] = y[i - 1] + step * (0.2 + r.NextDouble()); }
+                var m = new DMesh3(); for (int j = 0; j < 5; ++j) for (int i = 0; i < 5; ++i) m.AppendVertex(new Vector3d(x[i], y[j], 0));
+                for (int j = 0; j < 4; ++j) for (int i = 0; i < 4; ++i) { int a = j * 5 + i; m.AppendTriangle(a, a + 1, a + 6); m.AppendTriangle(a, a + 6, a + 5); }
+                int s = r.Next(25); PolyhedralGeodesicDistance g = Always(m); if (g.Compute(new[] { s }) != Ok || !g.Proven) continue;
+                foreach (int t in m.TriangleIndices()) {
+                    PolyhedralGeodesicPath p = g.TracePath(t, new Vector3d(0.5, 0.25, 0.25)); if (p.Status != Found) continue;
+                    ++points; Index3i tv = m.GetTriangle(t); BigInteger square = 0, high = Steps(p.Distance), low = high - Steps(g.MaxErrorBound); Vector3d at = p.Points[p.Points.Count - 1].Position;     // the point, rounded to steps
+                    for (int i = 0; i < 2; ++i) {
+                        Assert.True(BigInteger.Abs(4 * Steps(at[i]) - 2 * Steps(m.GetVertex(tv.a)[i]) - Steps(m.GetVertex(tv.b)[i]) - Steps(m.GetVertex(tv.c)[i])) <= 8);
+                        BigInteger d = Steps(at[i]) - Steps(m.GetVertex(s)[i]); square += d * d;
+                    }
+                    Assert.True(high * high >= square, $"sheet {k}, triangle {t}: {p.Distance:R} is below the distance"); Assert.True(low <= 0 || low * low <= square, $"sheet {k}, triangle {t}: {p.Distance:R} minus {g.MaxErrorBound:R} is above it");
+                }
+            }
+            Assert.True(points > 800, $"{points}");
+        }
+
         static void SameBits(PolyhedralGeodesicDistance a, PolyhedralGeodesicDistance b)
         {
             Assert.Equal(a.Status, b.Status); Assert.Equal(a.NearestSource, b.NearestSource); Assert.Equal(BitConverter.DoubleToInt64Bits(a.MaxErrorBound), BitConverter.DoubleToInt64Bits(b.MaxErrorBound));
@@ -230,9 +333,9 @@ namespace geometry3Sharp.Tests
         public void PathFarFromTheValueOfItsPoint_IsNotReturned()
         {
             var t = new Tongue(60, 3, 1e-6, 1e-6); PolyhedralGeodesicDistance g = Always(t.Mesh); Assert.Equal(Ok, g.Compute(new[] { 5 })); var bary = new Vector3d(0.2, 0.3, 0.5);
-            Assert.Equal(Found, g.TracePath(200, bary).Status);
+            PolyhedralGeodesicPath good = g.TracePath(200, bary); Assert.Equal(Found, good.Status); double before = good.Distance;
             double[] d = g.LastCheck.D; for (int i = 0; i < d.Length; ++i) d[i] -= 0.01;
-            PolyhedralGeodesicPath p = g.TracePath(200, bary); Assert.Equal(PolyhedralGeodesicPathStatus.TraceFailed, p.Status); Assert.Equal(5, p.Source);
+            PolyhedralGeodesicPath p = g.TracePath(200, bary); Assert.Equal(PolyhedralGeodesicPathStatus.TraceFailed, p.Status); Assert.Equal(-1, p.Source); Assert.InRange(p.Distance, before - 0.01, before - 0.001);      // the lower limit, not the length
         }
 
         // one instance: a proven run, one that is not, and the first again. Each gives the bits and the paths of a new instance

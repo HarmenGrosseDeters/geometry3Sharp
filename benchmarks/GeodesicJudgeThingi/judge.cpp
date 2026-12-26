@@ -202,20 +202,42 @@ private:
     }
 };
 
-// Distances of the nv vertices and of the np points (triangle, barycentric coordinates; at most one per triangle) from the nearest source, each as the sum hi + lo.
+// Distances of the nv vertices and of the np points (triangle, barycentric coordinates; at most one inside a triangle and one on an edge: a coordinate that is 0) from the nearest source, each as the sum hi + lo.
 // state: 0 final, 1 not judged (the run stopped at maxWindows before), 2 on a part without a source. Returns the windows, or -1 for a mesh it does not take
+// (non-manifold, a triangle without area, or one lower than 1e-30 of the extent)
 extern "C" long geodesic_judge(int nv, const double* xyz, int nt, const int* tri, int ns, const int* sources, int np, const int* pointTriangle, const double* bary,
     long maxWindows, double* hi, double* lo, int* state, double* extent)
 {
     Mesh m;
     for (int i = 0; i < nv; ++i) m.points.push_back({xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]});
     m.corners.assign(tri, tri + 3 * nt);
+    if (nt == 0 || !m.build()) return -1;
+    for (const Q& h : m.apexY) if (h < 1e-30Q * m.extent) return -1;       // near the rounding of these numbers: whether two borders touch can't be told
+    auto onEdge = [&](int q) { for (int k = 0; k < 3; ++k) if (bary[3 * q + k] == 0) return k; return -1; };
+    for (int q = 0; q < np; ++q) {
+        int f = pointTriangle[q];
+        m.points.push_back(barycentric(m.points[tri[3 * f]], m.points[tri[3 * f + 1]], m.points[tri[3 * f + 2]], bary + 3 * q));
+    }
     for (int q = 0; q < np; ++q) {             // the point splits its triangle into three
         int f = pointTriangle[q], a = tri[3 * f], b = tri[3 * f + 1], c = tri[3 * f + 2], v = nv + q;
-        m.points.push_back(barycentric(m.points[a], m.points[b], m.points[c], bary + 3 * q));
+        if (onEdge(q) >= 0) continue;
         m.corners[3 * f + 2] = v;
         int more[6] = {b, c, v, c, a, v};
         m.corners.insert(m.corners.end(), more, more + 6);
+    }
+    for (int q = 0; q < np; ++q) {             // or the triangles at its edge into two each
+        int k = onEdge(q), f = pointTriangle[q], v = nv + q;
+        if (k < 0) continue;
+        int a = tri[3 * f + (k + 1) % 3], b = tri[3 * f + (k + 2) % 3];
+        for (size_t t = 0, n = m.corners.size(); t < n; t += 3)
+            for (int j = 0; j < 3; ++j) {
+                int x = m.corners[t + j], y = m.corners[t + (j + 1) % 3], z = m.corners[t + (j + 2) % 3];
+                if (!((x == a && y == b) || (x == b && y == a))) continue;
+                m.corners[t] = x; m.corners[t + 1] = v; m.corners[t + 2] = z;
+                int more[3] = {v, y, z};
+                m.corners.insert(m.corners.end(), more, more + 3);
+                break;
+            }
     }
     if (!m.build()) return -1;
     Judge judge(m);

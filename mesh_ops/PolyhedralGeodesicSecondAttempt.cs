@@ -10,13 +10,13 @@ namespace g3
         /// Where a run would end with DegenerateTriangles (narrow triangles, not those without area), WindowLimit or PartiallyReached, compute the distances a second time in about 106 bits and
         /// prove them: two bounds of every distance, with outward rounding, that do not depend on how it was computed. If they are within
         /// <see cref="ProvenTolerance"/> of the extent at every vertex the result is Ok and <see cref="Proven"/> is true; otherwise it is that of the first run. On by default, not tried above a million vertices; it needs about 8 kB of memory per vertex. A run
-        /// that is Ok without it keeps its bits; on meshes with a triangle height of at most 1e-9 of the extent it is compared with the proven distances first, and replaced or refused where they contradict it; a run that could state no error within 1e-4 of the extent counts as DegenerateTriangles, on every mesh. The second attempt has a work limit (about 20 seconds, 44 measured on 490 000 vertices; less in proportion where <see cref="MaxWindows"/> is set).
+        /// that is Ok without it keeps its bits, unless it is slow around thin parts and pauses for the second attempt; on meshes with a triangle height of at most 1e-9 of the extent it is compared with the proven distances first, and replaced or refused where they contradict it; a run that could state no error within 1e-4 of the extent counts as DegenerateTriangles, on every mesh. The second attempt has a work limit (about 20 seconds, 44 measured on 490 000 vertices; less in proportion where <see cref="MaxWindows"/> is set).
         /// </summary>
         public bool SecondAttempt = true;
 
         /// <summary>
         /// the distances of the last Compute come from the second attempt (<see cref="SecondAttempt"/>). Each is the length of a path on the surface, rounded up, so never below the true distance, and at most <see cref="MaxErrorBound"/>
-        /// above it: here that is a proven bound. <see cref="TracePath(int)"/> gives that path
+        /// above it: here that is a proven bound for the distances at vertices; for points in triangles see <see cref="TracePath(int, Vector3d)"/>. <see cref="TracePath(int)"/> gives that path
         /// </summary>
         public bool Proven { get; private set; }
 
