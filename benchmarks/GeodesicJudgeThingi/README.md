@@ -27,3 +27,21 @@ the output says how much that is.
 
 **Known results first:** 40 folded sheets with a closed formula check library and judge. Then four planted faults (shifted distance, wrong source, wrong triangle, detour) have to be reported, or the
 program prints `CANARY FAIL` and stops.
+
+## Result (2026-12-26)
+
+100 random Thingi10K models with 100 to 100,000 triangles (seed 20261226), library as on master 882573b4, run 51894074956 of `real-data-run.yml`:
+
+| Result | Models | Runs |
+|---|---|---|
+| right | 80 | 240 |
+| refused, `NonManifoldInput`: parts of the surface touch at a single vertex | 17 | 51 |
+| refused, `DegenerateTriangles` | 3 | 9 |
+| wrong | 0 | 0 |
+
+- **Judged:** 933,107 of 1,074,319 distances (87 %), 340,201 named sources, 13,675 of 13,859 paths. Six runs on the two largest answered models were judged only near the source (35 to 59 % of the vertices).
+- **Accuracy:** the largest error is 2.5e-9 of the extent and at most a quarter of the stated one. No path failed.
+- **Limit of the statement:** none wrong in 80 answered models means below 3.7 % per answered model at 95 % confidence.
+- **Refused models:** seven of the 20 were tried again. After `MeshRobustRepair` all seven were answered, with no wrong result.
+- **Time, one source:** median 0.020 s, 90 % below 0.76 s, largest 9.6 s (98,840 triangles). Expected is `0.8 * 1.51e-6 * v^1.284` s for v reached vertices: pygeodesic, fitted on 8 models, scaled to the runner. The
+  median factor is 4.1. Nine models are above 10. Of three of them that were profiled, two spend 59 and 77 % of the time in the second check (`SecondAttempt`), and one visits 176 windows for each one it creates.
