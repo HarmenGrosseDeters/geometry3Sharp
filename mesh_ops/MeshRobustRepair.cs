@@ -6090,7 +6090,9 @@ namespace gs
             int of(int v) => v == ring.a ? copy[0] : v == ring.b ? copy[1] : v == ring.c ? copy[2] : v;
             foreach (var t in triangles)
                 mesh.AppendTriangle(new Index3i(of(t.Key.a), of(t.Key.b), of(t.Key.c)), t.Value);
-            mesh.AppendTriangle(ring, triangles[0].Value);
+            // (each lid with the triangle group of its own side)
+            int other = mesh.FindEdge(ring.a, ring.b);
+            mesh.AppendTriangle(ring, mesh.GetTriangleGroup(other == DMesh3.InvalidID ? DMesh3.InvalidID : mesh.GetEdgeT(other).a));
             mesh.AppendTriangle(new Index3i(copy[2], copy[1], copy[0]), triangles[0].Value);
             return true;
         }

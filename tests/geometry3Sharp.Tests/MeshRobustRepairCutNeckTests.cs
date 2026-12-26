@@ -34,6 +34,26 @@ namespace geometry3Sharp.Tests
             return Enumerable.Range(0, 3).Any(k => t[k] == edge.a && t[(k + 1) % 3] == edge.b);
         }
 
+        // each side keeps its triangle groups, and its lid gets the group of that side
+        [Theory]
+        [InlineData(6, 7)]
+        [InlineData(7, 6)]
+        public void EachSideKeepsItsTriangleGroups(int a, int b)
+        {
+            DMesh3 m = MeshRobustRepairNeckTests.Hourglass(1e-9);
+            m.EnableTriangleGroups();
+            foreach (int t in m.TriangleIndices())
+                m.SetTriangleGroup(t, m.GetTriCentroid(t).z < 0 ? 1 : 2);
+            Assert.True(MeshRobustRepair.cut_neck(m, new Index2i(a, b), 1e-4, 1e-12));
+            var parts = new MeshConnectedComponents(m);
+            parts.FindConnectedT();
+            Assert.Equal(2, parts.Count);
+            foreach (var part in parts.Components) {
+                int side = part.Indices.Sum(t => m.GetTriCentroid(t).z) < 0 ? 1 : 2;
+                Assert.All(part.Indices, t => Assert.Equal(side, m.GetTriangleGroup(t)));
+            }
+        }
+
         // at an open edge there are no two sides to close
         [Fact]
         public void ANeckAtAnOpenEdgeStays()
@@ -55,7 +75,8 @@ namespace geometry3Sharp.Tests
                 m.AppendVertex(v);
             foreach (var t in new[] { new Index3i(0, 2, 1), new Index3i(0, 1, 3), new Index3i(1, 2, 3), new Index3i(2, 0, 3) })
                 m.AppendTriangle(t);
-            Assert.False(MeshRobustRepair.cut_neck(m, new Index2i(0, 1), 1e-4, 1e-12));
+            foreach (var ends in new[] { new Index2i(0, 1), new Index2i(1, 0), new Index2i(1, 2), new Index2i(2, 1), new Index2i(2, 0), new Index2i(0, 2) })
+                Assert.False(MeshRobustRepair.cut_neck(m, ends, 1e-4, 1e-12));
             Assert.Equal(4, m.TriangleCount);
         }
 

@@ -304,10 +304,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AKeptResolve_ReportsTheMeshThatItsAttemptEdited()
         {
-            DMesh3 far = Soup(Crossing(), 4, 1e-11);
+            DMesh3 far = Soup(Crossing(), 2, 1e-12);
             foreach (int vid in far.VertexIndices())
                 far.SetVertex(vid, far.GetVertex(vid) + new Vector3d(60, 0, 0));
-            MeshRobustRepair r = AssertTheSame(Joined(Soup(Crossing(), 3, 1e-11), far), "far");
+            MeshRobustRepair r = AssertTheSame(Joined(Soup(Crossing(), 4, 1e-12), far), "far");
             Assert.True(r.ResolvesKept > 0);
         }
     }
