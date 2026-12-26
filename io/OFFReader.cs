@@ -94,6 +94,7 @@ namespace g3
             // that fails leaves no partial mesh in the builder (the counts of the header are not used to allocate)
             var vertices = new List<double>();
             var triangles = new List<int>();
+            var notFlat = new PolygonTriangles.NotFlatFaces();
 
             int vi = 0;
             while ( vi < nVertexCount && reader.Peek() >= 0 ) {
@@ -155,6 +156,7 @@ namespace g3
                     var corners = new Vector3d[nV];
                     for (int j = 0; j < nV; ++j)
                         corners[j] = new Vector3d(vertices[3 * poly[j]], vertices[3 * poly[j] + 1], vertices[3 * poly[j] + 2]);
+                    notFlat.Add(corners);
                     ears = PolygonTriangles.Ears(corners, out bool overlaps);
                     if (overlaps)
                         emit_warning("OFF face with an inward corner could not be split (line " + nLines + "): its triangles overlap");
@@ -183,6 +185,9 @@ namespace g3
                     break;
                 }
             }
+
+            if (notFlat.Count > 0)
+                emit_warning("OFF: " + notFlat.Message);
 
             builder.AppendNewMesh(false, false, false, false);
             for (int k = 0; k < vertices.Count; k += 3)

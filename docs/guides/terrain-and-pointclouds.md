@@ -16,7 +16,7 @@ This guide covers height grids (DGM/DTM) and error-certified TIN generation (`He
     - **Exact `(x, y)` duplicates:** when duplicates have different heights, no height field can fit all of them; check `RawMaxErrorMet`, `RawAchievedError`, and `Message`.
     - **Unfiltered noisy scans:** set `MaxVertices` (no cap by default) or filter ground returns first; `MaxError` below noise inserts up to ~2n triangles and worsens true-surface error.
     - **Breaklines, outline and holes:** `Breaklines` (surveyed lines, heights required) become edges, `Outline` and `Holes` limit the area; their edges follow the terrain within `MaxError` ([example](../examples/TerrainBreaklinesExample.cs)). Nothing is moved: points that lie exactly on a line and contradict it are listed in `Conflicts`, all others stay within `MaxError`.
-    - **Border of a turned grid:** in a grid that is not parallel to the axes, the outer row is straight only up to the rounding of its coordinates. Hull edges can run past its points and be metres off them on steep ground, although `MaxErrorMet` is true: the bound holds at the points, not along the border (#4108). Clip such a grid with an `Outline` a little inside its outer row.
+    - **Border:** it is the convex hull of the points, except where a straight side would pass points right behind it at another height, as along the outer row of a turned grid (its coordinates are rounded). There the border goes through these points, so no border edge is more than `MaxError` off a point less than 2 % of the point spacing behind it. The spacing is taken at each point. The strip in front holds no point; deeper notches stay closed, clip them with an `Outline` ([details](../internal/design/TERRAIN_SCATTERED_TIN.md#6-the-border-of-the-points-4108)).
     - **Lines that do not fit:** lines that meet with heights more than `MaxError` apart end the run (`ContradictingLines`, `ContradictingPlaces`). `LinesAgree`, `LineHeightGap`, `StepTriangles` and `LineLengthWithoutData` say how the lines fit the points; a met bound alone does not. `CheckLineHeights = false` skips the comparison and saves about half the time.
   - `TerrainGridTin`: breaklines (`TerrainBreakline`) are preserved as edge chains using either grid heights or surveyed input `z` heights (`TerrainBreaklineHeights`, `BreaklineError`); no-data cells are omitted.
 - **Height at (x, y) on a TIN:** build a `g3.TriangleQuadtree2d` from its triangles and call `TryGetHeight`; `QueryHeights` returns every surface above the point ([semantics](analysis-and-queries.md#2d-loose-quadtrees-loosequadtree2d--adapters)).
@@ -130,6 +130,7 @@ Set `BandBoundaries` on a `TerrainCellVolumes` before `Compute()` to split every
 ### Refusals of the ground filter and the terrain offset
 
 - **`ClothSimulationFilter.Compute()`** returns `false` for no points, no finite point, a cloth larger than `MaxCells`, a cancel, or an invalid option: `ClothResolution` not finite and positive, `TimeStep` zero or not finite (it is used squared, so a negative step is the positive one), `ClassThreshold` not finite and non-negative, `SlopeStep` or `SlopeStepDown` NaN (before #1786 these gave `true` with a meaningless classification). A `false` leaves no output of an earlier run (`IsGround` and `ClothHeight` null, `ClothOrigin` zero, `Iterations` 0). `Error` says why (it names the invalid option); a null `Points` or `CancelF` is refused there too.
+- **Small time steps of the ground filter.** The cloth falls slower with a smaller `TimeStep`: below about 0.02 it needs more `MaxIterations`. When it reaches no point, `Compute()` returns `false` and `Error` names both options.
 - **Units of the ground filter.** The defaults of `ClothResolution` (1), `ClassThreshold` (0.5), `SlopeStep` (1.5) and `SlopeStepDown` (20) are absolute lengths in the units of the points, chosen for metres and an airborne cloud of about one point per square metre. For another unit or point spacing, scale all four with the cloud (for millimetres, multiply them by 1000). Or opt in with `LengthsInPointSpacings = true`: then the four are multiples of the point spacing estimated from the cloud (`PointSpacing`, the median distance to the 6th nearest point as in `PointCloudNormals.Spacing`), so the defaults give a cloth at the spacing of the points and the classification scales with the cloud. A cloud of fewer than 7 different finite points is then refused.
 - **`TerrainOffset.Compute()`** also returns `false` for a null terrain and for a `|Distance|` below 2^-40 of the largest terrain coordinate (rounded down to a power of two): below it the stepping cannot advance (#1786). A small `Distance` under a high relief, eg 1e-5 under 3000 m, is computed (it returned `false` before). `TerrainOffset.Error` says why `Compute()` returned `false`.
 
@@ -201,6 +202,28 @@ Experimental additive API that cuts one or more triangle meshes (terrain TINs, c
 var section = new PathSection(new[] { terrain, solid, sheet }, path) { UpAxis = TerrainUpAxis.Z };
 section.Compute(); // Status, TotalLength, Results[i] (Status, Segments, Gaps)
 ```
+
+## Height Statistics in Plan Polygons (`TerrainPolygonStatistics`)
+
+Experimental additive API. For one height field, or two (second minus first), and a list of plan polygons with holes it reports per polygon the areas, the lowest, highest and mean height and the integral with its positive and negative part.
+
+```csharp
+using g3;
+using gs;
+
+var statistics = new TerrainPolygonStatistics(tin, polygons) { Datum = 100 };    // or (before, after, polygons)
+statistics.Compute();
+foreach (PolygonHeightStatistics p in statistics.Results) { /* p.Status, p.CoveredArea, p.Mean, p.PositivePart, p.NegativePart */ }
+```
+
+- **Example:** [TerrainPolygonStatisticsExample.cs](../examples/TerrainPolygonStatisticsExample.cs)
+- **Accuracy:** every number is within the reported bound (`AreaErrorBound`, `ValueErrorBound`, `IntegralErrorBound`) of the exact value for the given doubles; a number that cannot be bounded is NaN. Which triangles and parts count is decided exactly, without a tolerance.
+- **Rings:** closed implicitly, any orientation. A closing point equal to the first and a point repeated directly after itself are dropped. Holes lie inside the outer ring and may touch it or each other at points, not along an edge. Add them with `AddHole(hole, false, false)`.
+- **Per polygon status:** a ring that crosses or touches itself, a hole outside, crossing or inside another hole, no area, fewer than 3 points or a coordinate that is not finite gives that polygon its own status with the ring in `Message`; the other polygons are computed. Polygons are independent: overlapping ones each get their full numbers.
+- **Coverage:** covered means covered by all given surfaces; with two, `FirstOnlyArea`, `SecondOnlyArea` and `NeitherArea` name the rest. A polygon without covered area is `NoCoverage` with NaN heights and integrals. `UncoveredArea` is exactly 0 where the polygon is covered.
+- **Heights and integrals:** with one surface `Minimum`, `Maximum` and `Mean` are heights and the integrals are of height - `Datum`; with two all six are of the difference and `Datum` must be 0. A triangle that only touches the polygon along a line or at a point adds nothing, also at a wall.
+- **Refused calls:** a surface that overlaps itself in plan (`NotHeightField`), one outside the terrain input range (`OutOfRange`), a null or empty input (`InvalidInput`) and a cancelled call give no results. Vertical triangles have no plan area and are allowed.
+- **Determinism:** bit-identical for any triangle and vertex order, serial or parallel, and (scaled) under 2^k scaling inside the input range. `UpAxis` as for the other terrain operations; polygon coordinates are then z, x (Y up) or y, z (X up).
 
 ## Point Cloud Processing
 

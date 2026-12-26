@@ -109,15 +109,15 @@ static class Program
         foreach (int t in m.TriangleIndices()) {
             if (skip[t]) continue;
             Index3i tv = m.GetTriangle(t);
-            Vector3d qa = Q[tv.a], na = N[tv.a]; Vector2d w = Vector2d.Zero;
+            Vector3d qa = Q[tv.a]; Vector2d w = Vector2d.Zero;
             for (int e = 0; e < 3; ++e) {
                 int i = tv[e], j = tv[(e + 1) % 3];
                 Vector3d qi = Rep(qa, Q[i], N[i], out bool swi), qj = Rep(qa, Q[j], N[j], out bool swj);
-                Vector3d qe = qi + qj; qe /= qe.Length;
+                Vector3d qe = qi + qj, te = N[i].Cross(qi) + N[j].Cross(qj); qe /= qe.Length; te /= te.Length;
                 Vector3d ev = (m.GetVertex(j) - m.GetVertex(i)) / s;
                 double xi = sa == null ? 1 : (swi ? sb[i] : sa[i]), xj = sa == null ? 1 : (swj ? sb[j] : sa[j]);
                 double yi = sa == null ? 1 : (swi ? sa[i] : sb[i]), yj = sa == null ? 1 : (swj ? sa[j] : sb[j]);
-                w.x += ev.Dot(qe) / Math.Sqrt(xi * xj); w.y += ev.Dot(na.Cross(qe)) / Math.Sqrt(yi * yj);
+                w.x += ev.Dot(qe) / Math.Sqrt(xi * xj); w.y += ev.Dot(te) / Math.Sqrt(yi * yj);
             }
             curl += w.Length;
         }
@@ -139,16 +139,17 @@ static class Program
         foreach (int t in m.TriangleIndices()) {
             if (skip[t]) continue;
             Index3i tv = m.GetTriangle(t);
-            Vector3d qa = cf.VertexDirection(tv.a, 0), na = cf.VertexNormal(tv.a);
+            Vector3d qa = cf.VertexDirection(tv.a, 0);
             var a = new Vector2d[3]; var f = new bool[3];
             for (int k = 0; k < 3; ++k) Rep(qa, cf.VertexDirection(tv[k], 0), cf.VertexNormal(tv[k]), out f[k]);
             if (tied) f = null;        // the control: one spacing per vertex (slot 0 for both axes), the same solver, clamp and triangles
             for (int e = 0; e < 3; ++e) {
                 int i = tv[e], j = tv[(e + 1) % 3];
-                Vector3d qe = Rep(qa, cf.VertexDirection(i, 0), cf.VertexNormal(i), out bool d0) + Rep(qa, cf.VertexDirection(j, 0), cf.VertexNormal(j), out bool d1);
-                qe /= qe.Length;
+                Vector3d qi = Rep(qa, cf.VertexDirection(i, 0), cf.VertexNormal(i), out bool d0), qj = Rep(qa, cf.VertexDirection(j, 0), cf.VertexNormal(j), out bool d1);
+                Vector3d qe = qi + qj, te = cf.VertexNormal(i).Cross(qi) + cf.VertexNormal(j).Cross(qj);
+                qe /= qe.Length; te /= te.Length;
                 Vector3d ev = (m.GetVertex(j) - m.GetVertex(i)) / s;
-                a[e] = new Vector2d(ev.Dot(qe), ev.Dot(na.Cross(qe)));
+                a[e] = new Vector2d(ev.Dot(qe), ev.Dot(te));
             }
             tri.Add(new[] { tv.a, tv.b, tv.c }); av.Add(a); sw.Add(f);
         }

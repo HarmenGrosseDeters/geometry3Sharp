@@ -640,6 +640,7 @@ namespace g3
         // one. Where the fan overlaps itself, the triangles are replaced by the ears, with the same corners.
         void split_inward_polygons()
         {
+            var notFlat = new PolygonTriangles.NotFlatFaces();
             foreach (Index2i polygon in vPolygons) {
                 int first = polygon.a, n = polygon.b;
                 var corners = new Vector3d[n];
@@ -658,6 +659,7 @@ namespace g3
                 }
                 if (bValid == false)
                     continue;
+                notFlat.Add(corners);
                 List<Index3i> ears = PolygonTriangles.Ears(corners, out bool overlaps);
                 if (overlaps)
                     emit_warning("[OBJReader] face with an inward corner could not be split (line " + vTriangles[first].nLine + "): its triangles overlap");
@@ -674,6 +676,8 @@ namespace g3
                     vTriangles[first + i] = t;
                 }
             }
+            if (notFlat.Count > 0)
+                emit_warning("[OBJReader] non-flat: " + notFlat.Message);
         }
 
         private void parse_triangle(string[] tokens, ref Triangle t ){
@@ -830,15 +834,15 @@ namespace g3
                             if (curMaterial != null) curMaterial.illum = int.Parse(tokens[1], CultureInfo.InvariantCulture);
 
                         } else if (tokens[0] == "d") {
-                            if (curMaterial != null) curMaterial.d = Single.Parse(tokens[1], NumberStyles.Float, CultureInfo.InvariantCulture);
+                            if (curMaterial != null) curMaterial.d = MeshIOUtil.ParseFloat(tokens[1]);
                         } else if (tokens[0] == "Tr") {     // alternate to d/alpha, [Tr]ansparency is 1-d
-                            if (curMaterial != null) curMaterial.d = 1.0f - Single.Parse(tokens[1], NumberStyles.Float, CultureInfo.InvariantCulture);
+                            if (curMaterial != null) curMaterial.d = 1.0f - MeshIOUtil.ParseFloat(tokens[1]);
                         } else if (tokens[0] == "Ns") {
-                            if (curMaterial != null) curMaterial.Ns = Single.Parse(tokens[1], NumberStyles.Float, CultureInfo.InvariantCulture);
+                            if (curMaterial != null) curMaterial.Ns = MeshIOUtil.ParseFloat(tokens[1]);
                         } else if (tokens[0] == "sharpness") {
-                            if (curMaterial != null) curMaterial.sharpness = Single.Parse(tokens[1], NumberStyles.Float, CultureInfo.InvariantCulture);
+                            if (curMaterial != null) curMaterial.sharpness = MeshIOUtil.ParseFloat(tokens[1]);
                         } else if (tokens[0] == "Ni") {
-                            if (curMaterial != null) curMaterial.Ni = Single.Parse(tokens[1], NumberStyles.Float, CultureInfo.InvariantCulture);
+                            if (curMaterial != null) curMaterial.Ni = MeshIOUtil.ParseFloat(tokens[1]);
 
                         } else if (tokens[0] == "map_Ka") {
     						if (curMaterial != null) curMaterial.map_Ka = parse_mtl_path(line,tokens);

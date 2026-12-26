@@ -120,6 +120,10 @@ only length that is local.
   triangles over the distance of their centroids); a planar sheet gets `delta_min`, a curved one more. Where
   `alpha <= delta` plus a margin the tilted continuation may not exit within the limit at all: that vertex is flagged
   and the helper refuses.
+- **Curvature warning (#4136, step one).** `kappa` above sees only neighbouring triangles, which are coplanar on a grid bent towards its rim. The report
+  therefore also fits `z = c0 + c1 x + c2 y + c3 x^2 + c4 x y + c5 y^2` to the sheet's vertices within two depth limits behind each rim vertex (not across
+  edges above 45 degrees). The curvature is `|2 c3|` less two standard errors, times the depth, capped by the turning seen. It only warns
+  (`CurvedDelta`, `CurvedExitMayGraze`); refusing on it would refuse sheets that are accepted today and needs a run on real sheets first.
 - Not guaranteed: that the sheet was meant to go through (intent, section 2); that a curved sheet continues with its
   curvature (the strip continues each rim triangle's plane; `U` is the estimate of what that costs).
 

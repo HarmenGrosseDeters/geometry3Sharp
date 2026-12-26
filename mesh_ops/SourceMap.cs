@@ -23,7 +23,7 @@ namespace g3
     /// result's triangle id. A triangle that an operation merged from several input triangles (a flat region) lists all of
     /// them, sorted by mesh and triangle id; a triangle that an operation split names the same entries in every part.
     /// </summary>
-    public sealed class SourceMap
+    public sealed partial class SourceMap
     {
         readonly SourceKind[] kinds;
         // the entries of triangle t are entries[start[t] .. start[t + 1])

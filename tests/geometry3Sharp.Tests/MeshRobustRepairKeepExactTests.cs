@@ -378,6 +378,28 @@ namespace geometry3Sharp.Tests
             Assert.True(r.ExactKeptOnLoss && r.HollowSpacesFilled > 0);
         }
         // ... but by default none that fills one, also where the grid's result fills as many
+        // the walls of the hollow spaces are put back into each result once: the same repair as with all of it computed anew
+        [Theory]
+        [InlineData(1005)]
+        [InlineData(1020)]
+        [InlineData(1030)]
+        public void BoxesWithSmallHollows_AsWithoutKeptResults(int seed)
+        {
+            string before = null;
+            foreach (bool anew in new[] { true, false }) {
+                MeshRobustRepair.DisableApplyCacheOnThisThread = anew;
+                try {
+                    var r = new MeshRobustRepair(BoxesWithSmallHollows(seed)) { KeepExactOnLoss = true, RefuseFilledHollows = false, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
+                    string now = r.Apply() + MeshRobustRepairResolvesTests.Report(r);
+                    Assert.Equal(before ?? now, now);
+                    before = now;
+                    Assert.Equal(anew == false, r.PutBackKept > 0);
+                } finally {
+                    MeshRobustRepair.DisableApplyCacheOnThisThread = false;
+                }
+            }
+        }
+
         [Fact]
         public void BoxesWithSmallHollows_AsManyFilled_RefusedByDefault()
         {
