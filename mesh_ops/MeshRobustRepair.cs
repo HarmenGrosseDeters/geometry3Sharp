@@ -1212,13 +1212,16 @@ namespace gs
                 return apply_readings();
             if (DisableApplyCacheOnThisThread)
                 return apply_readings_with_lost_parts();
-            resolves = new MeshRobustRepairResolves();
+            resolves = new MeshRobustRepairResolves() { KeepsPutBack = KeepExactOnLoss };
             try {
                 return apply_readings_with_lost_parts();
             } finally {
                 ResolvesAsked = resolves.Asked;
                 ResolvesKept = resolves.Hits;
                 AsGivenRepeats = resolves.RepeatedResults;
+                WallsAsked = resolves.WallsAsked;
+                WallsKept = resolves.WallHits;
+                PutBackKept = resolves.PutBackHits;
                 resolves = null;
                 replacedResult = null;
             }
@@ -1350,6 +1353,11 @@ namespace gs
         /// <summary> (tests, benchmarks) exact resolves the last Apply() asked for, and how many of them it had already computed </summary>
         internal int ResolvesAsked { get; private set; }
         internal int ResolvesKept { get; private set; }
+        /// <summary> output, for the tests: walls and bodies of hollow spaces to be closed in the last Apply(), and those that had been closed before </summary>
+        internal int WallsAsked { get; private set; }
+        internal int WallsKept { get; private set; }
+        /// <summary> output, for the tests: results that had their walls put back before (KeepExactOnLoss) </summary>
+        internal int PutBackKept { get; private set; }
         /// <summary> (tests, benchmarks) refused results that accept_as_given() did not judge again, as it had judged the same mesh before </summary>
         internal int AsGivenRepeats { get; private set; }
         // would the full reading give another mesh anywhere in the running plain one? (one object for all the instances of an Apply(); null: not asked)
@@ -1564,7 +1572,7 @@ namespace gs
             MeshRobustRepairHollows.Counts? hollowCounts = null;
             // (#3248) the walls of the hollow spaces that the result fills are put back, before the check for lost parts, which asks for pieces of them too
             if (ok && hollowReading != null && NoHollowsPutBack == false) {
-                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before, RepairsAWall);
+                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before, RepairsAWall, resolves);
                 if (withWalls == null)
                     hollowCounts = before;      // (the same result: not asked again)
                 HollowSpacesPutBack = withWalls != null;
@@ -3870,7 +3878,7 @@ namespace gs
             DMesh3 reading = (coreInputWasGiven ? givenWelded : null) ?? input;
             if (MeshRobustRepairHollows.HasInnerShell(reading) == false)
                 return false;
-            Func<DMesh3, DMesh3> withWalls = m => (NoHollowsPutBack ? null : MeshRobustRepairHollows.WithWalls(reading, input, m, CheckSelfIntersections, CancelF)) ?? m;
+            Func<DMesh3, DMesh3> withWalls = m => (NoHollowsPutBack ? null : MeshRobustRepairHollows.WithWalls(reading, input, m, CheckSelfIntersections, CancelF, resolves)) ?? m;
             DMesh3 walled = withWalls(result);
             MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, input, walled);
             // (not by the number: one filled in exchange for another, smaller one is a loss)
