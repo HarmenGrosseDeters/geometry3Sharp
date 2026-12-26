@@ -255,13 +255,14 @@ namespace geometry3Sharp.Tests
         {
             string Of(SolidBooleanPipeline p) => p.Status + ";" + p.Report.LeftOutVolumeShare.ToString("R") + ";" + p.Report.ClosedOpeningVolumeShare.ToString("R") + ";" + p.Report.RepairVolumeNotConfirmed + ";" + p.Report.ClosedOpeningNotConfirmed
                 + ";" + string.Join(",", p.Report.LeftOutParts.Select(x => (x.Index, x.FirstTriangle, x.Triangles, x.AreaShare.ToString("R")))) + ";" + string.Join(",", p.Report.RepairedInputs.Select(r => r.AddedSurfaceShare.ToString("R")));
-            DMesh3 A() => Join(Holed(), AroundTheEdge(2), Corner(12, 0.5));
-            DMesh3 B() => Join(Only(Box(1, 1, 2, 3, 3, 9), n => n.z < 0.5), Corner(-3, 1));
+            DMesh3 A() => Join(Holed(), AroundTheEdge(2));
+            DMesh3 B() { DMesh3 m = Join(Holed(), AroundTheEdge(2.5)); MeshTransforms.Translate(m, new Vector3d(1.5, 1.25, -1.5)); return m; }
             var cache = new SolidBooleanRepairCache();
             DMesh3 a = A(), b = B();
             foreach (Ops op in new[] { Ops.Union, Ops.Intersection, Ops.Difference }) {
                 string plain = Of(Run(A(), B(), op, false));
-                Assert.Equal(3, plain.Split(new[] { "), (", "),(" }, StringSplitOptions.None).Length);
+                Assert.StartsWith("Success", plain);
+                Assert.Equal(2, plain.Split(new[] { "), (", "),(" }, StringSplitOptions.None).Length);
                 for (int i = 0; i < 2; ++i)
                     Assert.Equal(plain, Of(Run(a, b, op, false, cache)));
                 foreach (Similarity s in new[] { Similarity.Pow2Small, Similarity.Pow2Large })
