@@ -8,8 +8,12 @@ namespace geometry3Sharp.Tests
 {
     // (#3894) The limit on the repair of missing surface counts the distances of the certificate and the patches of the check, too: at a tight tolerance they take
     // nearly all of the time (2 minutes on a plain box)
-    public class MeshOffsetRepairWorkTests
+    public class MeshOffsetRepairWorkTests : IDisposable
     {
+        // (with the bound of a piece as a whole the certificate needs so little that these cases end complete before the limit)
+        readonly CentreBoundsOnly old = new CentreBoundsOnly();
+        public void Dispose() { old.Dispose(); }
+
         const double Distance = 2, Cell = 0.5;
 
         static DMesh3 Box(double size = 1)
@@ -130,8 +134,10 @@ namespace geometry3Sharp.Tests
         // with more levels (0.11), where many fail and some of them are tightened, and where all do
         [Theory]
         [InlineData(0.5, 0, 0)] [InlineData(0.11, 0, 0)] [InlineData(0.105, 100, 300)] [InlineData(0.08, 700, 900)] [InlineData(0.05, 1036, 1036)]
-        public void TheCertificate_StopsAtTheSameCount_OnOneThreadAndSeveral(double cells, int least, int most)
+        [InlineData(0.08, 1, 100, true)] [InlineData(0.05, 600, 700, true)]
+        public void TheCertificate_StopsAtTheSameCount_OnOneThreadAndSeveral(double cells, int least, int most, bool wholePieces = false)
         {
+            MeshOffset.CentreBoundsOnlyForTests = !wholePieces;
             DMesh3 m = Box();
             var plain = new MeshOffset(m, Distance) { CheckMissingSurface = false };
             Assert.True(plain.Compute());
