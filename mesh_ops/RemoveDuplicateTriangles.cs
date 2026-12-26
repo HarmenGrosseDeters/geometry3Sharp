@@ -19,8 +19,8 @@ namespace gs
 		public DMesh3 Mesh;
 
 		/// <summary>
-		/// maximum distance between corresponding vertices of duplicate triangles. A finite value is an absolute
-		/// distance. NaN (default): relative to the mesh, MathUtil.ZeroTolerancef times the diagonal of the
+		/// maximum distance between corresponding vertices of duplicate triangles (they must be nearer than this; 0: triangles
+		/// with exactly the same corners). A finite value is an absolute distance. NaN (default): relative to the mesh, MathUtil.ZeroTolerancef times the diagonal of the
 		/// bounds of its triangles (the 1.0.324 value 1e-6 for a mesh of diagonal 1); see EffectiveVertexTolerance
 		/// </summary>
 		public double VertexTolerance = double.NaN;
@@ -46,6 +46,10 @@ namespace gs
             double VertexTolerance = double.IsNaN(this.VertexTolerance)
                 ? MeshScaleTolerance.Relative(Mesh, MathUtil.ZeroTolerancef) : this.VertexTolerance;
             EffectiveVertexTolerance = VertexTolerance;
+            if (VertexTolerance == 0) {
+                remove_exact();
+                return true;
+            }
             double merge_r2 = VertexTolerance * VertexTolerance;
 
             // construct hash table for edge midpoints
@@ -87,16 +91,7 @@ namespace gs
                         Mesh.GetTriVertices(buffer[i], ref x, ref y, ref z);
                         if (is_same_triangle(ref a, ref b, ref c, ref x, ref y, ref z, merge_r2) == false)
                             continue;
-
-                        if (CheckOrientation) {
-                            Vector3d n2 = MathUtil.Normal(x, y, z);
-                            if (n.Dot(n2) < 0.99)
-                                continue;
-                        }
-
-                        MeshResult result =  Mesh.RemoveTriangle(buffer[i], true, false);
-                        if (result == MeshResult.Ok)
-                            ++Removed;
+                        remove_if_same_side(buffer[i], n, MathUtil.Normal(x, y, z));
 					}
 				}
 			}
@@ -104,6 +99,57 @@ namespace gs
 			return true;
 		}
 
+
+
+		bool remove_if_same_side(int tid, Vector3d n, Vector3d n2)
+		{
+			if (CheckOrientation && n.Dot(n2) < 0.99)
+				return false;
+			if (Mesh.RemoveTriangle(tid, true, false) != MeshResult.Ok)
+				return false;
+			++Removed;
+			return true;
+		}
+
+
+		// VertexTolerance 0: the triangles with the same three corners, whatever their order (their centroids can differ by rounding, so the search below would miss some)
+		void remove_exact()
+		{
+			var kept = new Dictionary<Corners, List<Vector3d>>();      // the normals of the triangles that stay
+			Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+			for (int tid = 0; tid < Mesh.MaxTriangleID; ++tid) {
+				if (!Mesh.IsTriangle(tid))
+					continue;
+				Mesh.GetTriVertices(tid, ref a, ref b, ref c);
+				Vector3d n = MathUtil.Normal(a, b, c);
+				var key = new Corners(a, b, c);
+				if (kept.TryGetValue(key, out List<Vector3d> normals) == false)
+					kept[key] = normals = new List<Vector3d>();
+				bool removed = false;
+				for (int i = 0; i < normals.Count && removed == false; ++i)
+					removed = remove_if_same_side(tid, normals[i], n);
+				if (removed == false)
+					normals.Add(n);
+			}
+		}
+
+		// three points in ascending order (-0 as 0)
+		struct Corners : IEquatable<Corners>
+		{
+			readonly Vector3d p, q, r;
+			public Corners(Vector3d a, Vector3d b, Vector3d c)
+			{
+				a = no_negative_zero(a); b = no_negative_zero(b); c = no_negative_zero(c);
+				if (b.CompareTo(a) < 0) { Vector3d t = a; a = b; b = t; }
+				if (c.CompareTo(b) < 0) { Vector3d t = b; b = c; c = t; }
+				if (b.CompareTo(a) < 0) { Vector3d t = a; a = b; b = t; }
+				p = a; q = b; r = c;
+			}
+			static Vector3d no_negative_zero(Vector3d v) { return new Vector3d(v.x + 0.0, v.y + 0.0, v.z + 0.0); }
+			public bool Equals(Corners o) { return p == o.p && q == o.q && r == o.r; }
+			public override bool Equals(object o) { return o is Corners && Equals((Corners)o); }
+			public override int GetHashCode() { unchecked { return (p.GetHashCode() * 16777619 ^ q.GetHashCode()) * 16777619 ^ r.GetHashCode(); } }
+		}
 
 
 		// is there a one-to-one matching of the corners with every pair within the tolerance? All 6 assignments are tried: the first
