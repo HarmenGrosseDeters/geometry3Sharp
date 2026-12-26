@@ -182,7 +182,7 @@ namespace g3
 
 
         /// <summary>
-        /// Quick pass without quadrics: collapse interior (non-boundary) edges shorter than fMinEdgeLength to
+        /// Quick pass without quadrics: collapse interior (non-boundary) edges shorter than fMinEdgeLength (and those of length 0) to
         /// their midpoint, iterating over all edges up to nRounds times (stops early when nothing collapses).
         /// Constraints, flip checks, MaxDeviation (with MaxDeviationTwoSided) and PreventSelfIntersections still apply. Pass
         /// MeshIsClosedHint = true to skip the boundary scan for a closed mesh. A NaN length accepts no collapses.
@@ -236,7 +236,8 @@ namespace g3
                         return;
 
                     mesh.GetEdgeV(eid, ref va, ref vb);
-                    if (va.DistanceSquared(ref vb) > min_sqr)
+                    double len_sqr = va.DistanceSquared(ref vb);
+                    if (len_sqr > min_sqr || (len_sqr == min_sqr && len_sqr > 0 && !double.IsInfinity(len_sqr)))     // (both squares can overflow or underflow)
                         continue;
 
                     COUNT_ITERATIONS++;
