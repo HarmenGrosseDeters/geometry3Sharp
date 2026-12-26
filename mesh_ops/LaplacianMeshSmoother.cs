@@ -321,10 +321,6 @@ namespace g3
 
 
 
-        // SolveMultipleRHS() without the conjugate gradients where the direct solve succeeds. For a region that is held at its border only they
-        // ran out of steps in all 51 smoothings of more than 10,000 vertices on real models (#4081), 1 to 15 s before the same direct solve
-        internal bool DirectFirst;
-
         /// <summary>
         /// Same as SolveMultipleCG(), with one CG solver for the three right-hand sides.
         /// Result must be as large as Mesh.MaxVertexID. Does not modify the mesh.
@@ -361,11 +357,9 @@ namespace g3
 
             // preconditioned solve is marginally faster
             //bool ok = Solver.Solve();
-            bool ok = DirectFirst && LaplacianDirectSolve.Solve(PackedM, WeightsM.D, B, X);
-            if (ok == false)
-                ok = Solver.SolvePreconditioned();
+            bool ok = Solver.SolvePreconditioned();
             // (a direct solve where the steps were not enough)
-            if (ok == false && DirectFirst == false && Solver.Iterations >= Solver.MaxIterations)
+            if (ok == false && Solver.Iterations >= Solver.MaxIterations)
                 ok = LaplacianDirectSolve.Solve(PackedM, WeightsM.D, B, X);
 
             if (ok == false)
@@ -484,7 +478,7 @@ namespace g3
             RegionOperator region = new RegionOperator(mesh, triangles);
             DSubmesh3 submesh = region.Region;
             DMesh3 smoothMesh = submesh.SubMesh;
-            LaplacianMeshSmoother smoother = new LaplacianMeshSmoother(smoothMesh) { DirectFirst = interiorWeight == 0 };
+            LaplacianMeshSmoother smoother = new LaplacianMeshSmoother(smoothMesh);
 
             // map fixed verts to submesh
             HashSet<int> subFixedVerts = new HashSet<int>();
