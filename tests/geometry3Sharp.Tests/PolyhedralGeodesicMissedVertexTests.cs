@@ -82,6 +82,27 @@ namespace geometry3Sharp.Tests
             Assert.True(path.Length <= edge + g.MaxErrorBound + 1e-12, $"the path is {path.Length:R} long, the edge {edge:R}, the distance {g.Distance[8]:R}, MaxErrorBound {g.MaxErrorBound:E2}");
         }
 
+        // a target within rounding of an edge and of a corner: at the corner the walk went on along the corner's record and failed; its own way is the edge to the source
+        [Fact]
+        public void ATargetAlmostAtACorner_KeepsItsOwnWay()
+        {
+            DMesh3 m = Mesh(new[] {
+                    new Vector3d(515895.4427219336, 359175.78239809937, 1196.0371074929828), new Vector3d(515876.08918021363, 359175.93234257173, 1171.4955400792571),
+                    new Vector3d(515898.0363491597, 359175.76007961005, 1174.0892625991723), new Vector3d(515873.4955529875, 359175.95466106106, 1193.4433849730676),
+                    new Vector3d(515885.88876974076, 359191.48435218015, 1183.7649466673915), new Vector3d(515885.64313240646, 359160.23038849095, 1183.7677009048484),
+                    new Vector3d(515897.2048650182, 359175.76723463595, 1181.1254645581307), new Vector3d(515885.75064996956, 359191.31127706764, 1183.8728108087867),
+                    new Vector3d(515875.2425954245, 359175.9396275406, 1178.6595270445457), new Vector3d(515885.6543083507, 359160.24812478403, 1183.7816935525545),
+                    new Vector3d(515895.44112935197, 359175.77987066243, 1196.0351135287353), new Vector3d(515881.2556024334, 359167.44130945584, 1178.1318684902017),
+                    new Vector3d(515895.43938061094, 359175.7770953995, 1196.0329240477238) },
+                0, 2, 4, 2, 1, 4, 1, 8, 4, 4, 7, 0, 2, 6, 5, 1, 2, 5, 1, 11, 3, 5, 9, 3, 0, 10, 6, 2, 0, 6, 7, 3, 0, 4, 3, 7, 8, 3, 4, 1, 3, 8, 9, 0, 3, 0, 12, 5, 10, 5, 6, 0, 5, 10, 11, 5, 3, 1, 5, 11, 12, 9, 5, 0, 9, 12);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 5 }));
+            PolyhedralGeodesicPath path = g.TracePath(15, new Vector3d(1.0406528974021068E-10, 0.9999999997775865, 1.183482728455433E-10));
+            Assert.Equal(PolyhedralGeodesicPathStatus.Ok, path.Status);
+            for (int i = 0; i < path.Faces.Count; ++i) Assert.True(IsOf(m, path.Points[i], path.Faces[i]) && IsOf(m, path.Points[i + 1], path.Faces[i]), $"segment {i}");
+            Assert.True(Math.Abs(path.Length - path.Distance) <= 1e-9 * m.CachedBounds.MaxDim);
+        }
+
         // a plate of cells x cells rectangles on both sides, wavy, turned, its two sides thin to 2 thin apart: every path over the rim crosses narrow triangles
         static DMesh3 Plate(Random r, int cells, double thin, double wave)
         {

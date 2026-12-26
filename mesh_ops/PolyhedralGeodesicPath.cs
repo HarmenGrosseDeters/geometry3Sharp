@@ -285,7 +285,7 @@ namespace g3
                     double t = qy > 0 ? qy / (qy - sy) : 0;
                     double xx = Math.Min(Math.Max(qx + (sx - qx) * t, 0), L);
                     // the line crosses the edge at one of its end vertices: the leg ends there (a subpath of a shortest path is shortest: the vertex continues with its own record)
-                    double tolX = Math.Min(posTolGlobal, 1e-6 * L);
+                    double tolX = qy > 0 ? Math.Min(posTolGlobal, 1e-6 * L) : 0;      // (at height 0 the last point itself lies there: the walk goes on along its own window)
                     int endV = xx <= tolX ? ev.a : (xx >= L - tolX ? ev.b : -1);
                     if (endV >= 0) { fcs.Add(cf); pts.Add(VertexPoint(endV)); return endV; }
                     fcs.Add(cf); pts.Add(EdgePoint(e, xx)); qx = xx; qy = 0;
