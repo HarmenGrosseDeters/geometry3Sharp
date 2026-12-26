@@ -124,6 +124,16 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ConeFlattening_FlippedMap_SameInEveryFrame()
+        {
+            foreach (var s in Similarity.All()) {
+                var cones = new ConeFlattening(Invariance.Transformed(LumpySphere(), s));
+                ParameterizationResult r = cones.Compute();
+                AssertFlippedAndKept(cones.CutMesh, r);
+            }
+        }
+
+        [Fact]
         public void Atlas_FoldedConeMap_IsStillJudgedByTheOverlapTest()
         {
             var atlas = new UVAtlasGenerator(LumpySphere()) { Method = UVAtlasGenerator.Methods.Cones };

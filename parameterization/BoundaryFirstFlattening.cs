@@ -17,7 +17,8 @@ namespace g3
     /// with least area distortion), Disk (the boundary becomes a circle), TargetScaleFactors and TargetAngles
     /// (eg exterior angles of pi/2 at four corners give a rectangle). Only linear solves with two factorized
     /// Laplacians, so it is fast. The map is not guaranteed free of flipped triangles (eg near very sharp
-    /// target corners, or where the scale factors vary a lot): then the status is FlippedTriangles and the
+    /// target corners, or where the scale factors vary a lot): with flipped, zero-area or nearly collapsed UV
+    /// triangles the status is FlippedTriangles and the
     /// result keeps the map.
     /// </summary>
     public class BoundaryFirstFlattening
