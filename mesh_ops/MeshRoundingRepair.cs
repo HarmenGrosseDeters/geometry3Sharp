@@ -2966,11 +2966,13 @@ namespace g3
                 blockers.Add(pair);
         }
 
-        // are enough of the kept pairs intersections of the proposed edit
+        // are enough of the kept pairs intersections of the proposed edit? After BlockerMisses that are none it is counted in full: the last to refuse stand in front, so
+        // where the first ones don't, the rest seldom does (up to 128 tests before every edit cost a third of the time of meshes with very many crossings)
+        const int BlockerMisses = 16;
         bool blocked_again(Triangle3d[] tris, bool[] degen, HashSet<int> removedSet, int enough)
         {
             int hits = 0;
-            for (int k = 0; k < blockers.Count && hits + blockers.Count - k >= enough; ++k) {
+            for (int k = 0; k < blockers.Count && hits + blockers.Count - k >= enough && k - hits < BlockerMisses; ++k) {
                 Index2i pair = blockers[k];
                 int i = pair.a, x = pair.b;
                 if (i >= tris.Length || degen[i])
