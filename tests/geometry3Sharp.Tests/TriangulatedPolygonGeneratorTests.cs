@@ -64,6 +64,34 @@ namespace geometry3Sharp.Tests
 
         static double Area(DMesh3 mesh) => mesh.TriangleIndices().Sum(t => mesh.GetTriArea(t));
 
+        [Theory]
+        [InlineData(1)]
+        [InlineData(5)]
+        public void ComputeResult_AndGenerate_HaveTheFixedNormal(int subdivisions)
+        {
+            foreach (Vector3f normal in new[] { Vector3f.AxisZ, -Vector3f.AxisZ }) {
+                var generator = new TriangulatedPolygonGenerator {
+                    Polygon = new GeneralPolygon2d(new Polygon2d(Square)), Subdivisions = subdivisions, FixedNormal = normal };
+                foreach (DMesh3 mesh in new[] { generator.ComputeResult(out _), generator.Generate().MakeDMesh() })
+                    Assert.All(mesh.VertexIndices(), v => Assert.Equal(normal, mesh.GetVertexNormal(v)));
+            }
+        }
+
+        [Fact]
+        public void Clockwise_TurnsTheTrianglesOfGenerate()
+        {
+            var generator = new TriangulatedPolygonGenerator { Polygon = new GeneralPolygon2d(new Polygon2d(Square)), Subdivisions = 4 };
+            DMesh3 counterClockwise = generator.Generate().MakeDMesh();
+            generator.Clockwise = true;
+            DMesh3 clockwise = generator.Generate().MakeDMesh();
+            Assert.Equal(counterClockwise.TriangleCount, clockwise.TriangleCount);
+            foreach (int tid in clockwise.TriangleIndices()) {
+                Index3i t = counterClockwise.GetTriangle(tid);
+                Assert.Equal(new Index3i(t.a, t.c, t.b), clockwise.GetTriangle(tid));
+                Assert.True(counterClockwise.GetTriNormal(tid).z > 0 && clockwise.GetTriNormal(tid).z < 0);
+            }
+        }
+
         [Fact]
         public void ExactRepeats_SameMeshAsWithout()
         {
