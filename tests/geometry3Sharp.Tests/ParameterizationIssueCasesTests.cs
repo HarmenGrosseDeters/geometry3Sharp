@@ -679,9 +679,9 @@ namespace geometry3Sharp.Tests
                 Assert.True(vs == "", $"bff disk, short diagonal: {vs}");
             }
             if (IssueCases.Strict && KnownFailures.ContainsKey(diskCase)) {
-                // finding P2: Success, one triangle flipped, and the four UVs a sliver about 1.5e6 from the origin
+                // finding P2: one triangle flipped (the status says so since #3930), and the four UVs a sliver about 1.5e6 from the origin
                 // instead of a quadrilateral inscribed in a circle
-                Assert.True(rd.Succeeded && Flipped(two, rd) == 1, $"P2: {rd.Status}");
+                Assert.True(rd.Status == ParameterizationStatus.FlippedTriangles && Flipped(two, rd) == 1, $"P2: {rd.Status}");
                 Assert.True(rd.UV.Take(4).All(q => q.Length > 1e5), "P2: the UVs are no longer far away");
                 // its first cause, on a well-shaped quad (z = 50): the harmonic extension puts the four boundary
                 // vertices on a circle, the conformal one (the default) moves them off it (the harmonic conjugate

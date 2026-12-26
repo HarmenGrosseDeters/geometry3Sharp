@@ -75,7 +75,8 @@ namespace g3
     /// Exact geodesic distances by the interval lists of Mitchell, Mount and Papadimitriou (1987), as implemented by D. Kirsanov (notice above),
     /// in about 106 bits: every edge is divided into intervals, each with the distance function of one unfolded origin; an interval that arrives takes the parts
     /// where it is lower. The result is a candidate only: nothing here shows when it is wrong, <see cref="PolyhedralGeodesicCheck"/> decides that.
-    /// Differences from the original: arrays instead of pointers, the corner angles as sine and cosine from the coordinates, vertex sources only.
+    /// Differences from the original: arrays instead of pointers, the corner angles as sine and cosine from the coordinates, vertex sources only,
+    /// paths through a vertex where parts of the surface touch.
     /// </summary>
     internal sealed class PolyhedralGeodesicMmp
     {
@@ -133,11 +134,9 @@ namespace g3
             int cap = Math.Max(64, 4 * ne);
             Items = new Interval[cap]; heapKey = new double[cap]; heapKeyLo = new double[cap]; heapItem = new int[cap]; heapStamp = new int[cap];
             count = 0; free = -1; heapCount = 0; Work = 0;
-            foreach (int s in sources)
-                foreach (int e in frame.Mesh.VtxEdgesItr(s)) {
-                    c0 = new Candidate { Start = 0.0, Stop = Length[e], D = 0.0, X = frame.EdgeA[e] == s ? 0.0 : Length[e], Y = 0.0, From = 2 };
-                    Insert(e, 1);
-                }
+            passed = null;
+            if (frame.Touching != null) { passed = new TwoDouble[frame.Touching.Length]; for (int v = 0; v < passed.Length; ++v) passed[v] = double.PositiveInfinity; }
+            foreach (int s in sources) { if (passed != null) passed[s] = 0.0; FromVertex(s, 0.0); }
             long steps = 0;
             while (heapCount > 0) {
                 if (Work > maxWork) return false;
@@ -147,6 +146,24 @@ namespace g3
                 Propagate(id);
             }
             return true;
+        }
+
+        // the paths from v along its edges, v at the distance d
+        void FromVertex(int v, TwoDouble d)
+        {
+            foreach (int e in frame.Mesh.VtxEdgesItr(v)) {
+                c0 = new Candidate { Start = 0.0, Stop = Length[e], D = d, X = frame.EdgeA[e] == v ? 0.0 : Length[e], Y = 0.0, From = 2 };
+                Insert(e, 1);
+            }
+        }
+
+        // An interval is handed on from triangle to triangle, so it never leaves the fan it came in. Where several fans meet at a vertex, its value there goes to the edges of all of them
+        // (not in the original, which takes manifold meshes). Only a lower value than the last one: every value is that of a path, so there are finitely many
+        TwoDouble[] passed;
+        void PassThrough(int v, TwoDouble d)
+        {
+            if (!frame.Touching[v] || !(d < passed[v])) return;
+            passed[v] = d; FromVertex(v, d);
         }
 
         void Diff(int a, int b, out TwoDouble x, out TwoDouble y, out TwoDouble z)
@@ -246,6 +263,9 @@ namespace g3
                 n = Place(len - w.X, w.Y, w.D, len - stop, len - w.Start, cos[4 * e + 2 * k + 1], sin[4 * e + 2 * k + 1], Length[next], last, first, turnB, turnA);
                 if (n > 0) Send(e, k, 1, next, n);
             }
+            if (frame.Touching == null) return;
+            if (first) PassThrough(frame.EdgeA[e], Value(w.D, w.X, w.Y, 0.0));
+            if (last) PassThrough(frame.EdgeB[e], Value(w.D, w.X, w.Y, len));
         }
 
         // the point where the ray from the origin (px, py) through (start, 0) meets the line at the angle: -1 behind it

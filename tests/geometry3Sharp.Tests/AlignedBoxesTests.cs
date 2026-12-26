@@ -369,7 +369,7 @@ namespace geometry3Sharp.Tests
                 var b = new AxisAlignedBox3d(t.V0); b.Contain(t.V1); b.Contain(t.V2);
                 boxes.Add(b);
             }
-            return ExactMeshAlignedBoxes.TryBuild(boxes, (int i, out Vector3d v0, out Vector3d v1, out Vector3d v2) => { v0 = tris[i].V0; v1 = tris[i].V1; v2 = tris[i].V2; }) != null;
+            return ExactMeshAlignedBoxes.TryBuild(boxes, (int i, out Vector3d v0, out Vector3d v1, out Vector3d v2) => { v0 = tris[i].V0; v1 = tris[i].V1; v2 = tris[i].V2; }, out _) != null;
         }
 
         [Fact]
