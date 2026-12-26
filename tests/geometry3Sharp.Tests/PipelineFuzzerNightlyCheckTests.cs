@@ -18,8 +18,8 @@ namespace geometry3Sharp.Tests
             Assert.True(f == null, f?.ToString());
         }
 
-        static FuzzStepResult Judge(MeshMiteredOffset.OffsetStatus status, bool ok, DMesh3 result = null, string error = null, bool roundingClean = true)
-            => MiteredOffsetStep.Judge(MeshMiteredOffset.OffsetModes.Outward, true, status, ok, roundingClean, 0, result, error);
+        static FuzzStepResult Judge(MeshMiteredOffset.OffsetStatus status, bool ok, DMesh3 result = null, string error = null, bool roundingClean = true, int contacts = 0)
+            => MiteredOffsetStep.Judge(MeshMiteredOffset.OffsetModes.Outward, true, status, ok, roundingClean, contacts, result, error);
 
         [Fact]
         public void MiteredOffset_OnlyTheReportedCrossingIsSkipped()
@@ -45,6 +45,12 @@ namespace geometry3Sharp.Tests
             FuzzStepResult r = Judge(MeshMiteredOffset.OffsetStatus.Success, true, crossing);
             Assert.Null(r.Error);
             Assert.StartsWith("clean:", PipelineFuzzer.ContractError(box, r, r.Mesh));
+
+            // the same with a contact reported: no solid for the harness, so the step itself has to find it. Boxes that only touch pass
+            Assert.NotNull(Judge(MeshMiteredOffset.OffsetStatus.Success, true, crossing, contacts: 1).Error);
+            DMesh3 touching = new DMesh3(box);
+            MeshEditor.Append(touching, new TrivialBox3Generator() { Box = new Box3d(new Vector3d(2, 2, 2), Vector3d.One) }.Generate().MakeDMesh());
+            Assert.Null(Judge(MeshMiteredOffset.OffsetStatus.Success, true, touching, contacts: 1).Error);
 
             DMesh3 open = new DMesh3(box);
             open.RemoveTriangle(0);

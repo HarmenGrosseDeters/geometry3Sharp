@@ -108,6 +108,8 @@ namespace geometry3Sharp.Tests
                     if (!roundingClean) return FuzzStepResult.Fail(mode + ": Success with SafeRounding = true but RoundingClean = false");
                     if (result == null || result.TriangleCount == 0) return FuzzStepResult.Fail(mode + ": Success with empty result");
                     if (!result.IsClosed()) return FuzzStepResult.Fail(mode + ": Success result is not closed");
+                    // (a result whose parts touch is no solid for the harness, but nothing in it may cross)
+                    if (contacts > 0 && gs.SolidBooleanPipeline.CrossingTrianglesOfAll(result).Count > 0) return FuzzStepResult.Fail(mode + ": Success, but parts of the result cross");
                     return new FuzzStepResult { Mesh = result, Keeps = true, Solid = contacts == 0 };
                 case MeshMiteredOffset.OffsetStatus.Empty:
                     if (!ok) return FuzzStepResult.Fail(mode + ": Empty but Compute() returned false");

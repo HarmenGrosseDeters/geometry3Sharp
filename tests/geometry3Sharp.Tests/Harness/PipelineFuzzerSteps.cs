@@ -152,8 +152,8 @@ namespace geometry3Sharp.Tests
         {
             int expected = ext == "stl" ? written.TriangleCount - CollapsedCount(written) : written.TriangleCount;
             if (read.TriangleCount != expected) return ext + ": " + read.TriangleCount + " triangles read, " + expected + " expected of " + written.TriangleCount + " written";
-            // a closed mesh is welded by identical points only, and ascii STL keeps every bit: the other triangles are all there
-            if (ext == "stl" && written.IsClosed() && !CornerSets(written).SequenceEqual(CornerSets(read))) return "stl: a triangle was read with other corners";
+            // the step welds identical points only, and ascii STL keeps every bit: the other triangles are all there, the same way round
+            if (ext == "stl" && !CornerSets(written).SequenceEqual(CornerSets(read))) return "stl: a triangle was read with other corners or turned";
             return null;
         }
 
@@ -167,14 +167,14 @@ namespace geometry3Sharp.Tests
             return a == b || b == c || c == a;
         }
 
-        /// <summary> the corners of every triangle that is not collapsed, each triangle and the list in a fixed order </summary>
+        /// <summary> the corners of every triangle that is not collapsed, each from its first corner in a fixed order (so a turned triangle differs), and the list in one </summary>
         static IEnumerable<string> CornerSets(DMesh3 m)
         {
             return m.TriangleIndices().Where(t => !Collapsed(m, t)).Select(t => {
                 Index3i i = m.GetTriangle(t);
                 var corners = new[] { i.a, i.b, i.c }.Select(v => m.GetVertex(v)).Select(p => BitConverter.DoubleToInt64Bits(p.x + 0.0) + "," +
-                    BitConverter.DoubleToInt64Bits(p.y + 0.0) + "," + BitConverter.DoubleToInt64Bits(p.z + 0.0));
-                return string.Join(";", corners.OrderBy(k => k, StringComparer.Ordinal));
+                    BitConverter.DoubleToInt64Bits(p.y + 0.0) + "," + BitConverter.DoubleToInt64Bits(p.z + 0.0)).ToArray();
+                return Enumerable.Range(0, 3).Select(j => corners[j] + ";" + corners[(j + 1) % 3] + ";" + corners[(j + 2) % 3]).OrderBy(k => k, StringComparer.Ordinal).First();
             }).OrderBy(k => k, StringComparer.Ordinal);
         }
     }
