@@ -1,0 +1,126 @@
+name: Terrain slopes and basins on random USGS lidar ground
+
+# TerrainSlopeDesign and TerrainBasins on random 80 m patches of USGS 3DEP lidar ground (benchmarks/TerrainSlopesAndBasins/run_usgs.py), judged by the
+# benchmark's own judge without library code. Three frames per tile: map coordinates with LocalFrame, heights in steps of 0.25 m, map coordinates without
+# LocalFrame. The canaries and the planted wrong results of run_terrain.py run first; the run is invalid if one fails.
+# Data: USGS 3D Elevation Program (public domain), open bucket usgs-lidar-public, downloaded at run time, deleted with the runner, never committed or uploaded;
+# the artifact holds verdicts, volumes and times, no geometry, no places. Manual only. `ref` is the library (a full 40-character commit SHA); the harness is that of the
+# dispatched branch, so that two refs are judged alike. The log names both commits.
+# Manual test workflows for real-data checks: approved by the owner on 2026-12-21.
+on:
+  workflow_dispatch:
+    inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/internal/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
+      ref:
+        description: 'Full 40-character commit SHA of the library'
+        required: true
+      tiles:
+        description: 'Number of random tiles (1 to 300); a pilot has 5'
+        default: '5'
+      seed:
+        description: 'Seed of the draw (another seed: other tiles)'
+        default: '2026122604'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  REF: ${{ inputs.ref }}
+  TILES: ${{ inputs.tiles }}
+  SEED: ${{ inputs.seed }}
+
+concurrency:
+  group: terrain-usgs-sample
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read          # the queue check
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, queue; docs/internal/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: terrain-usgs-sample
+          G_PILOT_RULE: 'off'
+          G_QUESTION: ${{ inputs.question }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I guard/tools/dispatch_guard.py
+
+  sample:
+    needs: guard
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Validate the inputs
+        run: |
+          python3 -I - <<'PY'
+          import os, re
+          for name, pattern in (("REF", r"[0-9a-f]{40}"), ("TILES", r"[1-9][0-9]?|[12][0-9][0-9]|300"), ("SEED", r"[0-9]{1,12}")):
+              if not re.fullmatch(pattern, os.environ[name]):
+                  raise SystemExit(name + " is not valid")
+          PY
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: benchmarks/TerrainSlopesAndBasins
+          path: harness
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Log the commits
+        run: |
+          test "$(git rev-parse HEAD)" = "$REF"
+          echo "library=$REF harness=$GITHUB_SHA tiles=$TILES seed=$SEED cores=$(nproc)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build the driver and the judge
+        run: |
+          rm -rf benchmarks/TerrainSlopesAndBasins
+          cp -r harness/benchmarks/TerrainSlopesAndBasins benchmarks/
+          dotnet build benchmarks/TerrainSlopesAndBasins -c Release
+          g++ -O3 -std=c++17 -o benchmarks/TerrainSlopesAndBasins/bin/Release/judge_terrain benchmarks/TerrainSlopesAndBasins/judge_terrain.cpp
+          python3 -m pip install --quiet numpy==2.5.5 laspy==2.7.0 lazrs==0.9.0
+      - name: Draw and fetch the tiles (not committed, not uploaded)
+        run: python3 benchmarks/TerrainSlopesAndBasins/run_usgs.py fetch --data-dir "$RUNNER_TEMP/usgs" --tiles "$TILES" --seed "$SEED" | tee usgs-draw.txt
+      - name: Run (canaries first)
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 benchmarks/TerrainSlopesAndBasins/run_usgs.py run --data-dir "$RUNNER_TEMP/usgs" --out usgs-rows.jsonl | tee usgs-report.txt
+          grep -q 'canaries passed' usgs-report.txt
+          test "$(wc -l < usgs-rows.jsonl)" = "$((TILES * 12))"
+      - name: Summary (numbers only)
+        if: always()
+        run: |
+          { echo '```'; cat usgs-draw.txt usgs-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: terrain-usgs-sample
+          path: |
+            usgs-draw.txt
+            usgs-report.txt
+            usgs-rows.jsonl
+          if-no-files-found: ignore
