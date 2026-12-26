@@ -67,6 +67,24 @@ namespace geometry3Sharp.Tests
             });
         }
 
+        // the library's own parser, which .NET Framework uses; its platform parser reads "-0" as 0
+        [Fact]
+        public void Arguments_use_the_exact_parser_where_the_platform_needs_it()
+        {
+            MeshIOUtil.ForceExactDecimal = true;        // (the same numbers either way, so tests that run now are not disturbed)
+            try {
+                float value;
+                Assert.True(MeshIOUtil.TryParseFloat("16777217.00000000000000000001", out value));
+                Assert.Equal(16777218f, value);
+                Assert.True(MeshIOUtil.TryParseFloat("-1e60", out value));
+                Assert.Equal(float.NegativeInfinity, value);
+                Assert.False(MeshIOUtil.TryParseFloat("0,5", out value));
+                Assert.Equal(0f, value);
+            } finally {
+                MeshIOUtil.ForceExactDecimal = false;
+            }
+        }
+
         // a decimal comma or a group separator is refused, not read as another number ("0,5" was 5 with a decimal point culture)
         [Theory]
         [InlineData("-scale", "0,5")]
@@ -197,6 +215,57 @@ namespace geometry3Sharp.Tests
                 circles[circle + 1]++;
             }
             Assert.True(lines.Min() > 200 && circles.Min() > 200, "signs seen: " + string.Join(" ", lines) + " / " + string.Join(" ", circles));
+        }
+
+        // the point and the corners count as integers in the bounds test of a triangle without area too
+        [Fact]
+        public void Triangle_test_agrees_with_exact_integers_without_area_too()
+        {
+            var random = new Random(12);
+            var seen = new int[3];
+            int flat = 0;
+            for (int n = 0; n < 20000; ++n) {
+                double unit = Math.Pow(2, n % 3 == 0 ? 0 : random.Next(0, 60));
+                bool line = n % 2 == 0;
+                Func<Vector2d> point = () => {
+                    int x = random.Next(-5, 6), y = line ? 2 * x : random.Next(-5, 6);
+                    return new Vector2d(unit * x + 0.9 * Math.Sign(x) * random.NextDouble(), unit * y + 0.9 * Math.Sign(y) * random.NextDouble());
+                };
+                Vector2d a = point(), b = point(), c = point(), p = point();
+                int turn = -ExactLine(c, a, b);
+                if (turn < 0) {                     // (counter-clockwise, as the query expects)
+                    Vector2d t = b;
+                    b = c;
+                    c = t;
+                }
+                int s0 = ExactLine(p, a, b), s1 = ExactLine(p, b, c), s2 = ExactLine(p, c, a), expected;
+                if (turn != 0)
+                    expected = Math.Max(s0, Math.Max(s1, s2));
+                else {
+                    Func<Func<Vector2d, double>, bool> between = f => {
+                        var corners = new[] { Cast(f(a)), Cast(f(b)), Cast(f(c)) };
+                        return corners.Min() <= Cast(f(p)) && Cast(f(p)) <= corners.Max();
+                    };
+                    expected = s0 == 0 && s1 == 0 && s2 == 0 && between(v => v.x) && between(v => v.y) ? 0 : 1;
+                    flat++;
+                }
+                Assert.Equal(expected, new Query2Int64(new[] { a, b, c }).ToTriangle(ref p, 0, 1, 2));
+                seen[expected + 1]++;
+            }
+            Assert.True(flat > 5000 && seen.Min() > 200, flat + " without area, signs seen: " + string.Join(" ", seen));
+        }
+
+        // NaN counts as 0 here as well
+        [Theory]
+        [InlineData(0.5, 0.2, 0)]
+        [InlineData(1.0, 0.2, 1)]
+        [InlineData(-5.0, double.NaN, 0)]
+        [InlineData(3.0, double.NaN, 1)]
+        public void Triangle_test_without_area_uses_the_cast_coordinates(double corner, double x, int expected)
+        {
+            var query = new Query2Int64(new[] { new Vector2d(corner, 0), new Vector2d(5, 0), new Vector2d(9, 0) });
+            var test = new Vector2d(x, 0);
+            Assert.Equal(expected, query.ToTriangle(ref test, 0, 1, 2));
         }
 
         [Fact]

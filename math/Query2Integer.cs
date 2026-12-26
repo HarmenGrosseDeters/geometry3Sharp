@@ -43,6 +43,14 @@ namespace g3
         }
 
 
+        // (ToTriangle of the base class asks ToLine for the sides, and this for a triangle without area)
+        private protected override bool InTriangleBounds(Vector2d test, int v0, int v1, int v2)
+        {
+            Vector2d p = ToInteger(test);
+            return MathUtil.InTriangleBounds(ref p, ToInteger(mVertices[v0]), ToInteger(mVertices[v1]), ToInteger(mVertices[v2]));
+        }
+
+
         public override int ToCircumcircle(ref Vector2d test, int v0, int v1, int v2)
         {
             return -ExactPredicates.InCircle(ToInteger(mVertices[v0]), ToInteger(mVertices[v1]), ToInteger(mVertices[v2]), ToInteger(test));
