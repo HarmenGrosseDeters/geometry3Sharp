@@ -70,14 +70,18 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ASmallTriangleOfTheSurfaceStays()
         {
-            var m = new DMesh3();
-            foreach (var v in new[] { new Vector3d(0, 0, 0), new Vector3d(1e-9, 0, 0), new Vector3d(0, 1e-9, 0), new Vector3d(0, 0, 1) })
-                m.AppendVertex(v);
-            foreach (var t in new[] { new Index3i(0, 2, 1), new Index3i(0, 1, 3), new Index3i(1, 2, 3), new Index3i(2, 0, 3) })
-                m.AppendTriangle(t);
-            foreach (var ends in new[] { new Index2i(0, 1), new Index2i(1, 0), new Index2i(1, 2), new Index2i(2, 1), new Index2i(2, 0), new Index2i(0, 2) })
-                Assert.False(MeshRobustRepair.cut_neck(m, ends, 1e-4, 1e-12));
-            Assert.Equal(4, m.TriangleCount);
+            // (the small one as the first and as the last of the triangles)
+            var triangles = new[] { new Index3i(0, 2, 1), new Index3i(0, 1, 3), new Index3i(1, 2, 3), new Index3i(2, 0, 3) };
+            foreach (bool last in new[] { false, true }) {
+                var m = new DMesh3();
+                foreach (var v in new[] { new Vector3d(0, 0, 0), new Vector3d(1e-9, 0, 0), new Vector3d(0, 1e-9, 0), new Vector3d(0, 0, 1) })
+                    m.AppendVertex(v);
+                foreach (var t in last ? triangles.Reverse() : triangles)
+                    m.AppendTriangle(t);
+                foreach (var ends in new[] { new Index2i(0, 1), new Index2i(1, 0), new Index2i(1, 2), new Index2i(2, 1), new Index2i(2, 0), new Index2i(0, 2) })
+                    Assert.False(MeshRobustRepair.cut_neck(m, ends, 1e-4, 1e-12));
+                Assert.Equal(4, m.TriangleCount);
+            }
         }
 
         // three bodies that touch in a ring, each at one point of the next: the edges between the points go around nothing (without the check the way around a point never ends)
