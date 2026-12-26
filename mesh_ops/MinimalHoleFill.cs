@@ -617,7 +617,12 @@ namespace gs
         }
         double get_tri_aspect(DMesh3 mesh, ref Index3i tri)
         {
-            return MathUtil.AspectRatio(mesh.GetVertex(tri.a), mesh.GetVertex(tri.b), mesh.GetVertex(tri.c));
+            Vector3d v1 = mesh.GetVertex(tri.a), v2 = mesh.GetVertex(tri.b), v3 = mesh.GetVertex(tri.c);
+            double a = v1.Distance(ref v2), b = v2.Distance(ref v3), c = v3.Distance(ref v1);
+            if (a > 0 && b > 0 && c > 0)
+                return MathUtil.AspectRatio(ref v1, ref v2, ref v3);
+            // two corners at the same place: not a number, as AspectRatio gave before PR 4030. With +infinity the last flip pass keeps two triangles that lie on each other
+            return double.NaN;
         }
 
     }
