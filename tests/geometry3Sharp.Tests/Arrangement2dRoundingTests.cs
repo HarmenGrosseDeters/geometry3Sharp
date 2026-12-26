@@ -152,6 +152,54 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // segments that are clearly apart stay two edges (review of the change)
+        static void AssertApart(Vector2d a, Vector2d b, Vector2d c, Vector2d d, double? snapTolerance = null)
+        {
+            Arrangement2d arrangement = Build(new[] { (a, b), (c, d) }, snapTolerance);
+            Assert.Equal(4, arrangement.Graph.VertexCount);
+            Assert.Equal(2, arrangement.Graph.EdgeCount);
+            foreach (int v in arrangement.Graph.VertexIndices()) {
+                Vector2d p = arrangement.Graph.GetVertex(v);
+                Assert.True(p == a || p == b || p == c || p == d, $"{p} is no input point");
+            }
+        }
+
+        [Fact]
+        public void VeryShortEdge_DoesNotReachAlongItsLine()
+        {
+            const double d = 1.5e-13;
+            var segments = new[] { (V(1, 0), V(5, 0)), (V(2, d), V(6, d)), (V(3, -1), V(3, 1)) };
+            int edges = Build(segments).Graph.EdgeCount;
+            Arrangement2d arrangement = Build(segments.Concat(new[] { (V(-10, d / 2), V(-9, d / 2)) }));
+            Assert.Equal(edges + 1, arrangement.Graph.EdgeCount);
+        }
+
+        [Theory]
+        [InlineData(1e6, 1e6, 2e-5)]
+        [InlineData(632000.0, 5712000.0, 1e-4)]
+        public void NearlyCollinearEnds_AGapAboveTheSnapToleranceStays(double x, double y, double gap)
+        {
+            Vector2d o = V(x, y);
+            AssertApart(o + V(-50, -2.5e-7), o + V(50, 2.5e-7), o + V(50 + gap, 0), o + V(150, 0));
+            AssertApart(o + V(-1, -1e-4 * (1 + gap / 2)), o + V(-gap / 2, -1e-4 * gap / 2), o + V(gap / 2, 0), o + V(1, 0));
+        }
+
+        [Fact]
+        public void VeryLongSegment_DoesNotReachAcrossAGap()
+        {
+            AssertApart(V(0.5, 0.01), V(0.5, 1), V(0, 0), V(1e12, 0));
+            AssertApart(V(0, 1), V(0, 2), V(-1e18, -7), V(1e18, -7));
+        }
+
+        [Theory]
+        [InlineData(1e160)]
+        [InlineData(1e300)]
+        [InlineData(1e-300)]
+        public void CoordinatesAtTheEndsOfTheRange(double s)
+        {
+            AssertApart(V(0, 0), V(s, s), V(3 * s, 0), V(4 * s, s), snapTolerance: s < 1 ? 0 : (double?)null);
+        }
+
         [Fact]
         public void PowerOfTwoScales_SameGraphBitForBit()
         {
