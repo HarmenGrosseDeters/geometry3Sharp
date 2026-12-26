@@ -36,7 +36,7 @@ namespace gs
             area[wall] = wallArea;
         }
 
-        /// <summary> the walls around the edge a-b; false if two of them leave it in the same direction, or one has its third corner on the line of the edge, so that their order is not clear </summary>
+        /// <summary> the walls around the edge a-b; false if two of them leave it in the same direction, or one of three or more has its third corner on the line of the edge, so that their order is not clear </summary>
         public bool Join(Vector3d a, Vector3d b, List<Wall> around)
         {
             if (around.Count == 1) {
@@ -44,8 +44,9 @@ namespace gs
                 return true;
             }
             Vector3d axis = MeshAnalysisNormals.Unit(b - a), x = Across(around[0].Third - a, axis), y = axis.Cross(x);
+            // (two walls have only one order)
             foreach (Wall w in around)
-                if (OffLine(w.Third, a, b, OnTheLine) == false)
+                if (around.Count > 2 && OffLine(w.Third, a, b, OnTheLine) == false)
                     return false;
             var angle = new double[around.Count];
             var order = new int[around.Count];

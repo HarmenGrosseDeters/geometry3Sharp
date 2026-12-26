@@ -184,6 +184,73 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // prisms around the z axis on two levels (z 0 to 1 and 1 to 2), 8 sectors of the square [-1, 1]^2: which block a sector belongs to (0: none). The walls before the sectors
+        // unsplit are not split where the levels meet: a triangle (0,0,0), (0,0,1), (0,0,2) lies on the axis, with the walls of both levels beside it. thin moves its middle
+        // corner off the axis
+        static DMesh3 Sectors(string low, string high, string unsplit, Func<Vector3d, Vector3d> place, int order, double thin)
+        {
+            Vector3d rim(int i, double z) => new[] { new Vector3d(1, 0, z), new Vector3d(1, 1, z), new Vector3d(0, 1, z), new Vector3d(-1, 1, z), new Vector3d(-1, 0, z), new Vector3d(-1, -1, z), new Vector3d(0, -1, z), new Vector3d(1, -1, z) }[i & 7];
+            Vector3d axis(int z) => new Vector3d(z == 1 ? -thin : 0, 0, z);
+            var walls = new List<Vector3d[]>();
+            for (int i = 0; i < 8; ++i) {
+                int before = (i + 7) & 7;
+                for (int z = 0; z < 3; ++z)
+                    if ((z == 0 ? '0' : z == 1 ? low[i] : high[i]) != (z == 0 ? low[i] : z == 1 ? high[i] : '0'))
+                        walls.Add(new[] { axis(z), rim(i, z), rim(i + 1, z) });
+                for (int z = 0; z < 2; ++z) {
+                    string level = z == 0 ? low : high;
+                    if (level[i] != '0') {
+                        walls.Add(new[] { rim(i, z), rim(i + 1, z), rim(i + 1, z + 1) });
+                        walls.Add(new[] { rim(i, z), rim(i + 1, z + 1), rim(i, z + 1) });
+                    }
+                    if (unsplit.Contains((char)('0' + i)) == false && level[i] != level[before]) {
+                        walls.Add(new[] { axis(z), rim(i, z), rim(i, z + 1) });
+                        walls.Add(new[] { axis(z), rim(i, z + 1), axis(z + 1) });
+                    }
+                }
+            }
+            foreach (int i in unsplit.Select(c => c - '0')) {
+                walls.Add(new[] { axis(0), axis(2), rim(i, 1) });
+                walls.Add(new[] { axis(0), rim(i, 1), rim(i, 0) });
+                walls.Add(new[] { axis(2), rim(i, 2), rim(i, 1) });
+            }
+            walls.Add(new[] { axis(0), axis(1), axis(2) });
+            var random = new Random(order);
+            var m = new DMesh3();
+            foreach (Vector3d[] t in walls.OrderBy(_ => random.Next()).ToList()) {
+                Vector3d a = place(t[0]), b = place(t[1]), c = place(t[2]);
+                int first = random.Next(3);
+                (a, b, c) = first == 0 ? (a, b, c) : first == 1 ? (b, c, a) : (c, a, b);
+                m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c));
+                m.AppendTriangle(m.AppendVertex(b), m.AppendVertex(a), m.AppendVertex(c));
+            }
+            return m;
+        }
+
+        [Theory]
+        // 5 sectors below and 3 above, and one more block above that touches them in the axis only
+        [InlineData("22222000", "22200030", "0", 4.5)]
+        // two L-shaped blocks side by side
+        [InlineData("11112222", "11000022", "0", 6)]
+        // the long wall belongs to three blocks: its other side changes with the level
+        [InlineData("11112222", "11333322", "0", 8)]
+        // two walls that are not split, and behind the triangle another wall on each level: the walls around the long edge change at its middle
+        [InlineData("11223333", "44445566", "04", 8)]
+        public void AWallThatIsNotSplit_BesideWallsThatEndAtTheMiddle_KeepsAllBlocks_InEveryOrder(string low, string high, string unsplit, double volume)
+        {
+            // the triangle on the axis has two neighbours at the wall's end: the one that covers the edge shows where the wall goes, the other one only touches it
+            var turn = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 40);
+            // (1e-5 off the axis is a wall of its own: it lies on the one before sector 4 if that is not split either, and has no place in the order)
+            foreach (double thin in unsplit == "0" ? new[] { 0, 1e-12, 1e-8, 1e-5 } : new[] { 0, 1e-12, 1e-8 })
+                foreach (bool turned in new[] { false, true })
+                    for (int order = 0; order < 12; ++order) {
+                        DMesh3 m = Sectors(low, high, unsplit, p => turned ? turn * p : p, order, thin), box = new TrivialBox3Generator { Box = new Box3d(-20 * Vector3d.One, 0.5 * Vector3d.One) }.Generate().MakeDMesh();
+                        var o = new SolidBooleanPipeline(m, box, ExactMeshBoolean.Operations.Union);
+                        Assert.True(o.Compute(), $"thin {thin}, turned {turned}, order {order}: {o.Status}");
+                        Assert.InRange(Invariance.Volume(o.Result) - 1, volume - 1e-4, volume + 1e-4);
+                    }
+        }
+
         [Fact]
         public void Join_AWallWhosePointIsOnTheEdge_HasNoOrder()
         {

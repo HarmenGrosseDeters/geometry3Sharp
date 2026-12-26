@@ -404,30 +404,80 @@ namespace gs
             return sum;
         }
 
-        // where the wall of triangle t goes from its edge e: its third corner, or, if that lies on the line of the edge (a triangle that closes a T-junction), the first one off
-        // the line of the triangles that go on from there. Its own third corner if there is none (DoubledPartChambers.Join refuses one that is on the line)
-        static Vector3d PointOffEdge(int t, Index2i e, List<Group> groups, Dictionary<Index2i, List<int>> edges, List<Vector3d> points)
+        // where a wall goes from an edge, on the part of the edge from From to To (0 to 1)
+        struct Way { public double From, To; public Vector3d At; }
+
+        // where the wall of triangle t goes from its edge e: to its third corner, or, if that lies on the line of the edge (a triangle that closes a T-junction), to the first one off
+        // the line of the triangles behind it. Behind one part of e that can be another wall than behind the rest, and an edge that only touches the part leads to neither.
+        // Its own third corner where there is none (DoubledPartChambers.Join refuses one that is on the line)
+        static void WaysOffEdge(int t, Index2i e, List<Group> groups, Dictionary<Index2i, List<int>> edges, List<Vector3d> points, List<Way> ways)
         {
             const double Clear = 1e-7;
             Vector3d a = points[e.a], b = points[e.b], own = points[ThirdCorner(groups[t].Corners, e)];
-            if (DoubledPartChambers.OffLine(own, a, b, Clear))
-                return own;
-            var flat = new List<int> { t };
-            for (int k = 0; k < flat.Count; ++k)
+            ways.Clear();
+            if (DoubledPartChambers.OffLine(own, a, b, Clear)) {
+                ways.Add(new Way { From = 0, To = 1, At = own });
+                return;
+            }
+            Vector3d along = b - a;
+            double sqr = along.LengthSquared;
+            // (a triangle on the line, the edge it was entered by and the part of e: seen from there, the way out is another edge that covers the part or some of it)
+            var flat = new List<(int tri, Index2i by, double from, double to)> { (t, e, 0, 1) };
+            for (int k = 0; k < flat.Count; ++k) {
+                (int tri, Index2i by, double from, double to) = flat[k];
                 for (int j = 0; j < 3; ++j) {
-                    Index2i f = MeshRobustRepairRepeats.Edge(groups[flat[k]].Corners, j);
+                    Index2i f = MeshRobustRepairRepeats.Edge(groups[tri].Corners, j);
+                    if (f == by)
+                        continue;
+                    double s0 = (points[f.a] - a).Dot(along) / sqr, s1 = (points[f.b] - a).Dot(along) / sqr;
+                    double lo = Math.Max(from, Math.Min(s0, s1)), hi = Math.Min(to, Math.Max(s0, s1));
+                    if (!(hi - lo > Touches))
+                        continue;
                     List<int> on = edges[f];
-                    if (GoesOn(on, groups) == false)       // (e itself is one of these)
-                        continue;
-                    int next = on[0] == flat[k] ? on[1] : on[0];
-                    if (flat.Contains(next))
-                        continue;
-                    Vector3d p = points[ThirdCorner(groups[next].Corners, f)];
-                    if (DoubledPartChambers.OffLine(p, a, b, Clear))
-                        return p;
-                    flat.Add(next);
+                    Vector3d p = own;
+                    if (GoesOn(on, groups)) {
+                        int next = on[0] == tri ? on[1] : on[0];
+                        p = points[ThirdCorner(groups[next].Corners, f)];
+                        if (DoubledPartChambers.OffLine(p, a, b, Clear) == false) {
+                            if (flat.Count <= groups.Count) {
+                                flat.Add((next, f, lo, hi));
+                                continue;
+                            }
+                            p = own;
+                        }
+                    }
+                    ways.Add(new Way { From = lo, To = hi, At = p });
                 }
-            return own;
+            }
+        }
+        const double Touches = 1e-9;
+
+        // joins the walls around an edge, on each part of it where none of them changes its direction; false if their order is not clear on one of them
+        static bool JoinAround(DoubledPartChambers chambers, Vector3d a, Vector3d b, List<DoubledPartChambers.Wall> around, List<List<Way>> ways)
+        {
+            var ends = new List<double> { 0, 1 };
+            foreach (List<Way> w in ways)
+                foreach (Way way in w) {
+                    ends.Add(way.From);
+                    ends.Add(way.To);
+                }
+            ends.Sort();
+            for (int k = 0; k + 1 < ends.Count; ++k) {
+                if (!(ends[k + 1] - ends[k] > 2 * Touches))
+                    continue;
+                double mid = 0.5 * (ends[k] + ends[k + 1]);
+                for (int i = 0; i < around.Count; ++i) {
+                    int at = ways[i].FindIndex(way => way.From <= mid && mid <= way.To);
+                    if (at < 0)
+                        return false;
+                    DoubledPartChambers.Wall wall = around[i];
+                    wall.Third = ways[i][at].At;
+                    around[i] = wall;
+                }
+                if (chambers.Join(a, b, around) == false)
+                    return false;
+            }
+            return true;
         }
 
         static int ThirdCorner(Index3i t, Index2i e) { return t.a != e.a && t.a != e.b ? t.a : t.b != e.a && t.b != e.b ? t.b : t.c; }
@@ -445,6 +495,7 @@ namespace gs
             }
             var seen = new HashSet<Index2i>();
             var around = new List<DoubledPartChambers.Wall>();
+            var ways = new List<List<Way>>();
             foreach (Patch p in body)
                 foreach (int t in p.Triangles)
                     for (int j = 0; j < 3; ++j) {
@@ -453,11 +504,14 @@ namespace gs
                         if (GoesOn(on, groups) || seen.Add(e) == false)
                             continue;
                         around.Clear();
+                        while (ways.Count < on.Count)
+                            ways.Add(new List<Way>());
+                        ways.RemoveRange(on.Count, ways.Count - on.Count);
                         foreach (int o in on) {
-                            Index3i q = groups[o].Corners;
-                            around.Add(new DoubledPartChambers.Wall { Patch = of[o], Third = PointOffEdge(o, e, groups, edges, points), Along = Along(q, e) == face[o] > 0 });
+                            WaysOffEdge(o, e, groups, edges, points, ways[around.Count]);
+                            around.Add(new DoubledPartChambers.Wall { Patch = of[o], Along = Along(groups[o].Corners, e) == face[o] > 0 });
                         }
-                        if (chambers.Join(points[e.a], points[e.b], around) == false)
+                        if (JoinAround(chambers, points[e.a], points[e.b], around, ways) == false)
                             return null;
                     }
             Vector3d at = points[groups[body[0].Triangles[0]].Corners.a];
