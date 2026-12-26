@@ -278,6 +278,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(on.Result, RunPlate(m, -0.3, 2000, true, false).Result));
         }
 
+        // both runs lack surface and the finer one has the far larger bound (4.2 against 0.07): the first result stays (#3930, case from the review)
+        [Fact]
+        public void FinerCellThatLacksMore_KeepsTheFirstResult()
+        {
+            var ball = new Sphere3Generator_NormalizedCube { Radius = 1.5, EdgeVertices = 4 };
+            DMesh3 m = ball.Generate().MakeDMesh();
+            MeshEditor.Append(m, DegenerateFamilies.Box(new Vector3d(2.5, -0.25, 0), new Vector3d(4.75, 3.25, 0.63)));
+            Func<bool, MeshOffset> run = (fb) => {
+                var q = new MeshOffset(m, -0.3) { RelativeCellSize = 0.5, BandTolerance = 0.02, MaxMissingRefineCells = 1400, FallbackToFinerCell = fb };
+                q.Compute();
+                return q;
+            };
+            MeshOffset off = run(false), on = run(true);
+            Assert.False(off.SurfaceComplete);
+            Assert.True(on.FinerCellTried);
+            Assert.False(on.FinerCellUsed);
+            Assert.Equal(off.MissingBound, on.MissingBound);
+            Assert.Equal("", Invariance.Difference(off.Result, on.Result));
+        }
+
         [Fact]
         public void Fallback_Pow2Frames_BitIdentical()
         {
