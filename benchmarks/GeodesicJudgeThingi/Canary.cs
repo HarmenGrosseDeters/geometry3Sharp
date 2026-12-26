@@ -5,7 +5,7 @@ using g3;
 
 /// <summary>
 /// Cases with a known result. A sheet folded along parallel lines has the distances of the flat rectangle, so library and judge are compared with a closed formula;
-/// then four faults are planted into the library's answers, and the checks must report each of them.
+/// then faults are planted into the library's answers, and the checks must report each of them.
 /// </summary>
 static class Canary
 {
@@ -29,25 +29,33 @@ static class Canary
         good &= worstJudge < 1e-14 && worstLibrary < 1e-14;       // (the corners are rounded: the folds keep the lengths to a few 1e-16)
 
         good &= Planted("no fault", null, null);
-        good &= Planted("a shifted distance", new Checker.Spoil { Distances = g => { int v = Farthest(g); g.Distance[v] += 1.5 * g.MaxErrorBound + 1e-13; } }, "distance off");
+        // (a path states the distance of its end too, and a source is judged by the distance)
+        good &= Planted("a distance too long", new Checker.Spoil { Distances = g => { int v = Farthest(g); g.Distance[v] += 1.5 * g.MaxErrorBound + 1e-13; } }, "distance off", "path with a distance off");
+        good &= Planted("a distance too short", new Checker.Spoil { Distances = g => { int v = Farthest(g); g.Distance[v] -= 1.5 * g.MaxErrorBound + 1e-13; } }, "distance off", "path with a distance off", "the named source");
+        good &= Planted("a missing distance", new Checker.Spoil { Distances = g => g.Distance[Farthest(g)] = double.NaN }, "1 distances missing");
         good &= Planted("a wrong source", new Checker.Spoil { Distances = g => { int v = Farthest(g); g.NearestSource[v] = g.NearestSource.First(s => s != g.NearestSource[v]); } }, "the named source");
         good &= Planted("a wrong triangle", new Checker.Spoil { Path = p => { if (p.Faces.Count > 2) p.Faces[1] = p.Faces[^1]; } }, "path with a segment outside");
         good &= Planted("a detour", new Checker.Spoil { Path = Detour }, "path longer");
+        good &= Planted("a path with a distance that is no number", new Checker.Spoil { Path = p => Set(p, nameof(p.Distance), double.NaN) }, "path with a distance off");
+        good &= Planted("a path with a length that is no number", new Checker.Spoil { Path = p => Set(p, nameof(p.Length), double.NaN) }, "path with a wrong Length");
+        good &= Planted("a path with a position that is no number", new Checker.Spoil { Path = p => { SurfacePathPoint q = p.Points[0]; q.Position.y = double.NaN; p.Points[0] = q; } }, "path with a position off");
         return good;
     }
 
-    // expected null: nothing may be reported; else at least one report that starts so, and no other kind
-    static bool Planted(string name, Checker.Spoil spoil, string expected)
+    // expected null: nothing may be reported; else at least one report that starts so, and no other kind than this and those that follow from it
+    static bool Planted(string name, Checker.Spoil spoil, string expected, params string[] follows)
     {
         (DMesh3 m, Vector2d[] flat, _, _) = FoldedSheet(1000);
         var reports = new List<string>(); var run = new global::Run();
         PolyhedralGeodesicDistance Compute(DMesh3 mesh, int[] sources) { var g = new PolyhedralGeodesicDistance(mesh); g.Compute(sources); return g; }
         Checker.Check(m, m.VertexIndices().ToArray(), new[] { 0, flat.Length - 1 }, Compute, new Random(1), long.MaxValue, run, reports.Add, spoil);
-        bool good = expected == null ? reports.Count == 0 && run.PathsJudged > 40 && run.JudgedSources > 0 : reports.Count > 0 && reports.All(s => s.StartsWith(expected, StringComparison.Ordinal));
+        bool good = expected == null ? reports.Count == 0 && run.PathsJudged > 40 && run.JudgedSources > 0 : reports.Any(s => Starts(s, expected)) && reports.All(s => Starts(s, expected) || follows.Any(f => Starts(s, f)));
         Console.WriteLine($"canary: {name}: {reports.Count} reports{(reports.Count > 0 ? $", first: {reports[0]}" : "")}{(good ? "" : " - NOT AS EXPECTED")}");
         return good;
     }
 
+    static bool Starts(string report, string with) => report.StartsWith(with, StringComparison.Ordinal);
+    static void Set(PolyhedralGeodesicPath p, string property, double value) => typeof(PolyhedralGeodesicPath).GetProperty(property).SetValue(p, value);
     static int Farthest(PolyhedralGeodesicDistance g) => Array.IndexOf(g.Distance, g.Distance.Max());
 
     // moves a point of the path along its edge and gives the path the length it then has
@@ -62,7 +70,7 @@ static class Canary
         p.Points[i] = moved;
         double length = 0;
         for (int k = 1; k < p.Points.Count; ++k) length += (p.Points[k].Position - p.Points[k - 1].Position).Length;
-        typeof(PolyhedralGeodesicPath).GetProperty(nameof(p.Length)).SetValue(p, length);
+        Set(p, nameof(p.Length), length);
     }
     static DMesh3 detoured;
 

@@ -205,7 +205,7 @@ static class Checker
             double error = Math.Abs(truth.Excess(d, v));
             run.WorstError = Math.Max(run.WorstError, error / extent);
             if (bound > 0) run.WorstOfBound = Math.Max(run.WorstOfBound, error / bound);
-            if (error > bound) wrong($"distance off by {error / extent:E2} of the extent, stated {bound / extent:E2}");
+            if (!(error <= bound)) wrong($"distance off by {error / extent:E2} of the extent, stated {bound / extent:E2}");
             if (!sources.Contains(g.NearestSource[v])) wrong("no source named");
         }
         if (missing > 0 && g.Status == PolyhedralGeodesicStatus.Ok || missing != g.UnreachedVertices && truth.State.All(s => s != 1)) wrong($"{missing} distances missing");
@@ -239,8 +239,8 @@ static class Checker
             run.WorstPath = Math.Max(run.WorstPath, longer);
             if (longer < -rounding / extent - 1e-20) wrong($"JUDGE: a path on the surface is shorter than the judge's distance by {-longer:E2} of the extent");
             if (longer > room + 1e-9) ++run.PathsLong;
-            if (longer > room + PathLimit) wrong($"path longer than the distance by {longer:E2} of the extent, stated {bound / extent:E2}");
-            if (!vertex && Math.Abs(truth.Excess(path.Distance, v)) > bound + rounding) wrong($"distance of a point off by {Math.Abs(truth.Excess(path.Distance, v)) / extent:E2} of the extent, stated {bound / extent:E2}");
+            if (!(longer <= room + PathLimit)) wrong($"path longer than the distance by {longer:E2} of the extent, stated {bound / extent:E2}");
+            if (!(Math.Abs(truth.Excess(path.Distance, v)) <= bound + rounding)) wrong($"path with a distance off by {Math.Abs(truth.Excess(path.Distance, v)) / extent:E2} of the extent, stated {bound / extent:E2}");
         }
     }
 
@@ -260,8 +260,8 @@ static class Checker
         if (kind[0] != 0 || a[0] != path.Source || !sources.Contains(a[0])) return "that does not start at its source";
         if (vertex >= 0 ? kind[m - 1] != 0 || a[m - 1] != vertex : kind[m - 1] != 2) return "that does not end at its target";
         int rc = geodesic_path(xyz, tri.Length / 3, tri, m, kind, a, b, t, new[] { at.x, at.y, at.z }, position, path.Faces.ToArray(), out hi, out lo, out double off);
-        if (rc != 0) return "with a segment outside the triangle named for it";
-        if (off > 1e-9 * extent + 2e-15 * largest) return "with a position off its edge";
-        return Math.Abs(path.Length - hi) > 1e-9 * extent + m * 4e-16 * largest ? "with a wrong Length" : null;
+        if (rc != 0 && rc != 4) return "with a segment outside the triangle named for it";
+        if (rc == 4 || !(off <= 1e-9 * extent + 2e-15 * largest)) return "with a position off its edge";
+        return Math.Abs(path.Length - hi) <= 1e-9 * extent + m * 4e-16 * largest ? null : "with a wrong Length";
     }
 }

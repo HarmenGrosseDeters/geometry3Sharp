@@ -25,8 +25,8 @@ default settings and random sources (1, 1 and 3 of them), each with paths to 40 
 Every status except `Ok` and `PartiallyReached` is a refusal and is counted, as is `TraceFailed`. The judge stops at `windows`; what lies nearer than the place where it stopped is still judged, and
 the output says how much that is.
 
-**Known results first:** 40 folded sheets with a closed formula check library and judge. Then four planted faults (shifted distance, wrong source, wrong triangle, detour) have to be reported, or the
-program prints `CANARY FAIL` and stops.
+**Known results first:** 40 folded sheets with a closed formula check library and judge. Then planted faults have to be reported (distance too long, too short or missing, wrong
+source, wrong triangle, detour, numbers of a path that are not a number), or the program prints `CANARY FAIL` and stops.
 
 ## Result (2026-12-26)
 
@@ -39,6 +39,8 @@ program prints `CANARY FAIL` and stops.
 | refused, `DegenerateTriangles` | 3 | 9 |
 | wrong | 0 | 0 |
 
+- **Which mesh:** the table counts the mesh with equal corners joined and unusable triangles left out (17 models had some). With all triangles that `DMesh3` takes, 76 models are answered, 14 are refused with
+  `NonManifoldInput` and 10 with `DegenerateTriangles`.
 - **Judged:** 933,107 of 1,074,319 distances (87 %), 340,201 named sources, 13,675 of 13,859 paths. Six runs on the two largest answered models were judged only near the source (35 to 59 % of the vertices).
 - **Accuracy:** the largest error is 2.5e-9 of the extent and at most a quarter of the stated one. No path failed.
 - **Limit of the statement:** none wrong in 80 answered models means below 3.7 % per answered model at 95 % confidence.

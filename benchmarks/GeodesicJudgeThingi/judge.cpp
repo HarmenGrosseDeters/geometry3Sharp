@@ -230,7 +230,7 @@ extern "C" long geodesic_judge(int nv, const double* xyz, int nt, const int* tri
 }
 
 // The length (hi + lo) of a path of m points: kind 0 vertex a, 1 on the edge a-b at the fraction t from a, 2 the point `bary` of triangle a. Segment i lies in triangle
-// faces[i]. off: the largest distance of a stated position from its point. Returns 0, or 1: fraction outside the edge, 2: no such triangle, 3: a segment outside its triangle
+// faces[i]. off: the largest distance of a stated position from its point. Returns 0, or 1: fraction outside the edge, 2: no such triangle, 3: a segment outside its triangle, 4: a stated position that is no finite number
 extern "C" int geodesic_path(const double* xyz, int nt, const int* tri, int m, const int* kind, const int* a, const int* b, const double* t, const double* bary,
     const double* position, const int* faces, double* hi, double* lo, double* off)
 {
@@ -245,7 +245,9 @@ extern "C" int geodesic_path(const double* xyz, int nt, const int* tri, int m, c
             p[i] = {s.x + t[i] * d.x, s.y + t[i] * d.y, s.z + t[i] * d.z};
         }
         else p[i] = barycentric(vertex(tri[3 * a[i]]), vertex(tri[3 * a[i] + 1]), vertex(tri[3 * a[i] + 2]), bary);
-        *off = std::max(*off, (double)length(p[i] - Point{position[3 * i], position[3 * i + 1], position[3 * i + 2]}));
+        double here = (double)length(p[i] - Point{position[3 * i], position[3 * i + 1], position[3 * i + 2]});
+        if (!(here <= 1e300)) return 4;
+        *off = std::max(*off, here);
     }
     Q sum = 0;
     for (int i = 0; i + 1 < m; ++i) {
