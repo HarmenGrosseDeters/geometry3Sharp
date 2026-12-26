@@ -124,6 +124,88 @@ namespace geometry3Sharp.Tests
             ResultChecks.AssertClean(m);
         }
 
+        // a cube whose top carries a small patch: the points of the patch in units of 1e-5 from the middle of the top, all triangles as the ids of their corners (0..7: the cube)
+        static DMesh3 CubeWithPatch(double[,] patch, string triangles)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < 8; ++i)
+                m.AppendVertex(new Vector3d(i % 4 == 1 || i % 4 == 2 ? 1 : 0, i % 4 >= 2 ? 1 : 0, i / 4));
+            for (int i = 0; i < patch.GetLength(0); ++i)
+                m.AppendVertex(new Vector3d(0.5 + patch[i, 0] * 1e-5, 0.5 + patch[i, 1] * 1e-5, 1 + patch[i, 2] * 1e-5));
+            foreach (string t in triangles.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)) {
+                int[] v = t.Split(',').Select(int.Parse).ToArray();
+                Assert.True(m.AppendTriangle(v[0], v[1], v[2]) >= 0, t);
+            }
+            Assert.True(m.IsClosed());
+            return m;
+        }
+
+        // a flat triangle beside a refused needle whose flip would add a crossing
+        static DMesh3 FlipCrosses() => CubeWithPatch(new double[,] {
+                { -25.811783191, 7.937160641, 20.501126315 }, { 13.262007007, -9.902736236, -8.980991011 }, { 13.179007586, -9.769547687, -9.466252623 },
+                { 11.158199575, -6.526772229, -21.281040446 }, { 3.818538813, 5.251126344, -64.192853007 }
+            },
+                "0,2,1 0,3,2 0,1,5 0,5,4 1,2,6 1,6,5 2,3,7 2,7,6 3,0,4 3,4,7 4,5,9 5,10,9 5,11,10 5,6,11 6,12,11 6,7,12 " +
+                "7,8,12 7,9,8 7,4,9 9,10,11 9,11,12 9,12,8 ");
+
+        // a file that crosses itself, and that the cleanup makes clean if the flat triangle beside the refused needle waits until all else is done
+        static DMesh3 CleanOnlyInTurn() => CubeWithPatch(new double[,] {
+                { 4.134995156, 1.132374853, -4.724185674 }, { 4.134995156, 1.132374853, -4.724231055 }, { -1.766200454, 1.156937579, 14.16707993 },
+                { -2.710523884, 0.89552449, 8.899844377 }, { -3.715427978, 0.61734111, 3.294624637 }, { -4.3269359, 0.44805994, -0.116263534 },
+                { -3.444448278, -0.356724717, 3.649474393 }, { -3.408934697, -0.38911133, 3.801017413 }, { -2.677130722, -1.056480024, 6.923760345 },
+                { -2.584795612, -1.140685034, 7.317771338 }, { -2.308814157, -1.392366344, 8.495435257 }, { 0.896559848, -0.854601398, 1.322981159 },
+                { 4.771293921, -0.20453805, -7.347255835 }, { 4.771293921, -0.20453805, -7.347255835 }, { 4.552278569, 0.255630139, -6.444389657 },
+                { 4.391387612, 0.59367448, -5.781134764 }
+            },
+                "1,6,5 7,18,17 21,12,13 5,6,9 0,5,4 7,13,12 7,17,16 21,17,18 7,4,19 7,10,9 21,19,20 1,2,6 21,13,14 5,8,23 21,14,15 21,23,8 " +
+                "5,21,20 7,19,18 21,11,12 21,15,16 7,14,13 7,12,11 21,9,10 21,10,11 21,16,17 5,20,19 7,11,10 0,1,5 5,9,8 21,18,19 0,2,1 0,3,2 " +
+                "4,5,19 7,16,15 6,7,9 3,4,7 5,23,22 21,8,9 7,15,14 5,22,21 3,0,4 2,7,6 21,22,23 2,3,7 ");
+
+        public static TheoryData<string> Frames()
+        {
+            var data = new TheoryData<string>();
+            foreach (Similarity s in Similarity.All())
+                if (s != Similarity.RotatedUtmMillimetre)       // (the patch is smaller than the rounding there)
+                    data.Add(s.Name);
+            return data;
+        }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void FlipThatWouldCross_IsLeft(string similarity)
+        {
+            Similarity s = Similarity.ByName(similarity);
+            DMesh3 m = Invariance.Transformed(FlipCrosses(), s);
+            int before = MeshRepairMetrics.SelfIntersections(m);
+            var cleanup = new MeshPostRepairCleanup(m);
+            cleanup.Apply();
+            Assert.True(cleanup.RefusedVolumeCollapses > 0);
+            int after = MeshRepairMetrics.SelfIntersections(m);
+            Assert.True(after <= before, before + " before, " + after + " after");
+            Assert.True(m.IsClosed());
+            if (s.IsExact) {
+                DMesh3 plain = FlipCrosses();
+                new MeshPostRepairCleanup(plain).Apply();
+                Assert.True(Invariance.MappedBack(m, s).IsSameMesh(plain, true));
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void WhatTheCleanupMadeClean_StaysClean(string similarity)
+        {
+            Similarity s = Similarity.ByName(similarity);
+            DMesh3 m = Invariance.Transformed(CleanOnlyInTurn(), s);
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(m));
+            Assert.True(new MeshAutoRepair(m) { PostRepairCleanup = true }.Apply());
+            ResultChecks.AssertClean(m);
+            if (s.IsExact) {
+                DMesh3 plain = CleanOnlyInTurn();
+                new MeshAutoRepair(plain) { PostRepairCleanup = true }.Apply();
+                Assert.True(Invariance.MappedBack(m, s).IsSameMesh(plain, true));
+            }
+        }
+
         // splits the nearest triangle of the top of the box into three at p
         static void PokeTop(DMesh3 m, Vector3d p)
         {

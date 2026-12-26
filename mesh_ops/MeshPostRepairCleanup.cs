@@ -130,6 +130,7 @@ namespace gs
             componentOfTriangle = null;
             componentArea = componentSpent = null;
             refusedNeedles.Clear();
+            flatOnes.Clear();
             ModifiedTriangles?.Clear();
 
             remove_duplicate_triangles();
@@ -139,6 +140,7 @@ namespace gs
                 if (n == 0)
                     break;
             }
+            flip_flat_ones();
             MeshEditor.RemoveIsolatedTriangles(Mesh);
             if (ModifiedTriangles != null) {
                 int nBowties = 0;
@@ -165,6 +167,8 @@ namespace gs
         double[] componentArea, componentSpent;
         // the needles (triangles) whose collapse the guard refused in this Apply: not tried again, not flipped, not counted as fixed
         HashSet<int> refusedNeedles = new HashSet<int>();
+        // those of them that are no needles: triangles with little or no area that a flip may remove
+        SortedSet<int> flatOnes = new SortedSet<int>();
         // set by try_collapse_to_end: the last collapse was refused by the guard
         bool lastCollapseRefused;
         /// <summary> needles (degenerate triangles) whose collapse the volume guard refused in the last Apply() (#2001), each counted once; they stay in the mesh </summary>
@@ -246,9 +250,8 @@ namespace gs
         }
 
 
-        // after a try_collapse of edge eid for triangle tid: if the guard refused it, tid is a refused needle, and so is the neighbour at
-        // eid if it is a needle too (not tried again, not flipped back and forth until MaxPasses, counted once each); true if so. Any
-        // other neighbour gets its own turn: it may be a triangle without area that a flip removes
+        // after a try_collapse of edge eid for triangle tid: if the guard refused it, its triangles are passed over from now on (not tried again, not flipped back and forth until MaxPasses);
+        // true if so. The needles are counted, once each. A triangle that is no needle gets its turn at the end (flip_flat_ones)
         bool refused(int tid, int eid)
         {
             if (lastCollapseRefused == false)
@@ -256,9 +259,94 @@ namespace gs
             lastCollapseRefused = false;
             Index2i et = Mesh.GetEdgeT(eid);
             foreach (int t in new[] { et.a, et.b })
-                if (t != DMesh3.InvalidID && (t == tid || is_needle(t)) && refusedNeedles.Add(t))
-                    RefusedVolumeCollapses++;
+                if (t != DMesh3.InvalidID && refusedNeedles.Add(t)) {
+                    bool needle = is_needle(t);
+                    if (needle || t == tid)
+                        RefusedVolumeCollapses++;
+                    if (needle == false)
+                        flatOnes.Add(t);
+                }
             return true;
+        }
+
+        // The triangles that were passed over beside a refused collapse although they are no needles. Their flips come last, and only those that cross no more than before: the result
+        // is then never worse than without them
+        void flip_flat_ones()
+        {
+            if (flatOnes.Count == 0)
+                return;
+            var crossings = new Crossings(Mesh);
+            for (int pass = 0; pass < MaxPasses; ++pass) {
+                int nFixed = 0;
+                foreach (int tid in flatOnes.ToArray()) {
+                    if (!Mesh.IsTriangle(tid) || !is_bad(tid) || is_needle(tid)) {
+                        flatOnes.Remove(tid);
+                        continue;
+                    }
+                    Index3i te = Mesh.GetTriEdges(tid);
+                    int longest = te.a;
+                    for (int j = 1; j < 3; ++j)
+                        if (length_squared(te[j]) > length_squared(longest))
+                            longest = te[j];
+                    Index2i et = Mesh.GetEdgeT(longest);
+                    if (try_flip(longest, true, crossings)) {
+                        nFixed++;
+                        flatOnes.Add(et.a);
+                        flatOnes.Add(et.b);
+                    }
+                }
+                FixedDegenerate += nFixed;
+                if (nFixed == 0)
+                    break;
+            }
+        }
+
+        double length_squared(int eid)
+        {
+            Index2i ev = Mesh.GetEdgeV(eid);
+            return Mesh.GetVertex(ev.a).DistanceSquared(Mesh.GetVertex(ev.b));
+        }
+
+        // how many triangles cross one of two given ones, while only flips change the mesh
+        class Crossings
+        {
+            readonly DMesh3 mesh;
+            readonly DMeshAABBTree3 tree;
+            readonly HashSet<int> flipped = new HashSet<int>();     // (the boxes of the tree are not theirs)
+            public Crossings(DMesh3 mesh) { this.mesh = mesh; tree = new DMeshAABBTree3(new DMesh3(mesh), true); }
+
+            public void Flipped(int t0, int t1) { flipped.Add(t0); flipped.Add(t1); }
+
+            // (triangles without area cross nothing, as for MeshRepairMetrics.SelfIntersections)
+            public int Of(int t0, int t1)
+            {
+                int n = 0;
+                foreach (int t in new[] { t0, t1 }) {
+                    Triangle3d A = triangle(t);
+                    if (ExactTriangleIntersection.IsDegenerate(ref A))
+                        continue;
+                    AxisAlignedBox3d box = mesh.GetTriBounds(t);
+                    Action<int> ask = (u) => {
+                        if (u == t0 || u == t1)
+                            return;
+                        Triangle3d B = triangle(u);
+                        if (box.Intersects(mesh.GetTriBounds(u)) && ExactTriangleIntersection.IsDegenerate(ref B) == false
+                            && Remesher.pair_intersects(mesh.GetTriangle(t), ref A, mesh.GetTriangle(u), ref B))
+                            ++n;
+                    };
+                    tree.DoTraversal(new DMeshAABBTree3.TreeTraversal { NextBoxDF = (b, depth) => b.Intersects(box), NextTriangleF = (u) => { if (flipped.Contains(u) == false) ask(u); } });
+                    foreach (int u in flipped)
+                        ask(u);
+                }
+                return n;
+            }
+
+            Triangle3d triangle(int tid)
+            {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                return new Triangle3d(a, b, c);
+            }
         }
 
         bool is_needle(int tid)
@@ -293,7 +381,7 @@ namespace gs
         // Degenerate flips (#2889) also obey the surface-deviation bound (midpoint of the new
         // diagonal c-d within MaxCollapseDisplacement * refDiag of the old triangle pair) and
         // share the component volume guard (#2001, 6 |dV| = |(b - a) x (c - a) . (d - a)|).
-        bool try_flip(int eid, bool bOldDegenerate)
+        bool try_flip(int eid, bool bOldDegenerate, Crossings crossings = null)
         {
             if (!Mesh.IsEdge(eid) || Mesh.IsBoundaryEdge(eid))
                 return false;
@@ -348,6 +436,7 @@ namespace gs
             if (bMustUnfold && has_second_fold(eid, et.a, et.b) == false)
                 return false;
             double turnBefore = total_turn(et.a, et.b);
+            int crossingsBefore = crossings == null ? 0 : crossings.Of(et.a, et.b);
             DMesh3.EdgeFlipInfo info;
             if (Mesh.FlipEdge(eid, out info) != MeshResult.Ok)
                 return false;
@@ -356,10 +445,12 @@ namespace gs
             bool bFacingAgainst = oldN.Length > 0 && (Mesh.GetTriNormal(info.t0).Dot(oldN) < 0 || Mesh.GetTriNormal(info.t1).Dot(oldN) < 0);
             int foldsAfter = local_folds(info.t0, info.t1);
             if (bFacingAgainst || foldsAfter > foldsBefore || (!bOldDegenerate && foldsAfter == foldsBefore)
-                || (bMustUnfold && turnBefore - total_turn(info.t0, info.t1) < MinUnfolded)) {
+                || (bMustUnfold && turnBefore - total_turn(info.t0, info.t1) < MinUnfolded)
+                || (crossings != null && crossings.Of(info.t0, info.t1) > crossingsBefore)) {
                 Mesh.FlipEdge(info.eID, out info);
                 return false;
             }
+            crossings?.Flipped(info.t0, info.t1);
             if (flipComp >= 0)
                 componentSpent[flipComp] += sixFlipDeltaV;
             if (ModifiedTriangles != null) {
