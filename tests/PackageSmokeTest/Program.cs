@@ -20,6 +20,7 @@ static class Program
                 string[] entries = zip.Entries.Select(e => e.FullName).ToArray();
                 foreach (string expected in new[] {
                         "lib/net10.0/geometry3Sharp.dll", "lib/net10.0/geometry3Sharp.xml",
+                        "lib/net8.0/geometry3Sharp.dll", "lib/net8.0/geometry3Sharp.xml",
                         "lib/netstandard2.0/geometry3Sharp.dll", "lib/netstandard2.0/geometry3Sharp.xml",
                         "README.md", "LICENSE", "THIRD-PARTY-NOTICES.txt" })
                     check(entries.Contains(expected), "package contains " + expected);
