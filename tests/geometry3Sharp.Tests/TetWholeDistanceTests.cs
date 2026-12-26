@@ -113,6 +113,15 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a rod of two halves with a slit of no width between them, which a third body bridges: its walls lie up to 1.5 % of the diagonal (134) inside the tets. A limit below that must not count them
+        [Fact]
+        public void MaxWholeDistance_BelowTwoPercent_DoesNotCountTheWallsOfASlit()
+        {
+            DMesh3 rod = Together(Box(0, 0, 0, 59.99975, 4, 4), Box(60.00025, 0, 0, 134, 4, 4), Box(50, 1, 1, 70, 3, 3)); double size = rod.GetBounds().DiagonalLength;
+            var t = new MeshTetrahedralization(rod) { SurfaceTolerance = 0.002, MaxWholeDistance = 0.005 }; Assert.True(t.Compute(), t.Error); Assert.InRange(t.Fidelity.WholeSurfaceDistance / size, 1e-6, 0.005);
+            var f = TetMeshFidelity.Measure(t.Result, rod); f.Judge(t.Result, rod); Assert.True(f.MeasureWholeDistance(t.Result, rod, false, new TetInputStructures(), null, 0.02)); Assert.InRange(f.WholeSurfaceDistance / size, 0.007, 0.02);
+        }
+
         [Theory, InlineData(0), InlineData(0.002)]
         public void MaxWholeDistance_RefusesWhatIsFarther(double tolerance)
         {

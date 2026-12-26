@@ -19,7 +19,7 @@ namespace g3
     /// about 45 degrees, which the method does not handle), or, with Violations.Total 0, the result is too close to the
     /// subnormal range to be claimed (a nonzero result coordinate below 2^-970 in magnitude, or one that the internal
     /// power-of-two scaling cannot give back exactly); Result is then not
-    /// guaranteed to be a valid surface. LimitReached: MaxSamples samples were used; Result is the partial mesh, with no
+    /// guaranteed to be a valid surface. LimitReached: more than MaxSamples samples are needed; Result is the partial mesh, with no
     /// guarantee either. InvalidInput: the input or a setting is refused (Result null).
     ///
     /// Deterministic: the same input and settings give the same result bits, and scaling the input and the lengths by
@@ -40,7 +40,7 @@ namespace g3
             Uncertified,
             /// <summary> the input is not a clean closed mesh with finite coordinates, or a setting is out of range </summary>
             InvalidInput,
-            /// <summary> MaxSamples samples were used before the refinement finished </summary>
+            /// <summary> the refinement needs more than MaxSamples samples </summary>
             LimitReached
         }
 

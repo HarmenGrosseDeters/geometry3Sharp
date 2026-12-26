@@ -100,9 +100,7 @@ namespace g3
                 if (c == d)
                     return false;
             }
-            int edgesA = 0;
             foreach (int eid in mesh.VtxEdgesFast(a)) {
-                edgesA++;
                 Index2i ev = mesh.GetEdgeV(eid);
                 int vax = ev.a == a ? ev.b : ev.a;
                 if (vax == c || vax == d || vax == b)
@@ -113,7 +111,7 @@ namespace g3
                         return false;
                 }
             }
-            if (edgesA == 3 && boundaryEdge == false) {
+            if (boundaryEdge == false) {
                 int edc = mesh.FindEdge(d, c);
                 if (edc != DMesh3.InvalidID) {
                     Index2i dt = mesh.GetEdgeT(edc);
@@ -125,7 +123,7 @@ namespace g3
                             return false;
                     }
                 }
-            } else if (boundaryEdge && mesh.IsBoundaryEdge(mesh.FindEdge(a, c))) {
+            } else if (mesh.IsBoundaryEdge(mesh.FindEdge(a, c))) {
                 int ebc = mesh.FindEdgeFromTri(b, c, et.a);
                 if (mesh.IsBoundaryEdge(ebc))
                     return false;

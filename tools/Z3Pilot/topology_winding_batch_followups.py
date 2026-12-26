@@ -21,7 +21,7 @@ import re
 
 import z3
 
-from check_pilot_obligations import ROOT, check_expr, report, source
+from check_pilot_obligations import ROOT, check_expr, read_source, report, source
 
 SHORT_MAX = 2**15 - 1
 
@@ -48,7 +48,7 @@ ANCHORS = [
 
 
 def text_of(path, start, end):
-    t = (ROOT / path).read_text(encoding='utf-8-sig')
+    t = read_source(path)
     left = t.index(start)
     return t[left:t.index(end, left + len(start))]
 

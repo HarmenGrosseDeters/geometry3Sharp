@@ -349,6 +349,10 @@ namespace g3
         /// first mesh. ExactWinding is false for a sheet.
         /// </summary>
         public List<InputRole> Roles;
+        // the numbers that the texts of Error use for the inputs, in the order of Meshes; null: the index in Meshes. For a caller that hands over a part of its own inputs
+        // (SolidBooleanPipeline without its thin inputs, or a batch of a union)
+        internal IReadOnlyList<int> InputNumbers;
+        int input_number(int m) { return InputNumbers != null && m < InputNumbers.Count ? InputNumbers[m] : m; }
         /// <summary>
         /// the side of a sheet that the part of the first mesh is on that no piece of the sheet touches (or reaches only as far as
         /// a free edge does not): Refuse (the default) fails with SheetRefusal.UncutComponents. Outside and Inside are applied only if the first
@@ -432,8 +436,9 @@ namespace g3
         /// the number of components (triangles connected across edges with two triangles, by vertex position) of the closed inputs,
         /// as oriented for the boolean, that are inside-out: the winding number of their mesh just in front of a triangle of the
         /// component (the exact signed crossings of a ray from its centroid into its front side with the other triangles of the
-        /// mesh) is odd and negative, so that the front of the surface is inside the solid it bounds (a consistently inverted cube:
-        /// 1, and its solid is empty). Computed only with CountInsideOutCells (else 0), in every Orientation mode, also on success; 0 after Orientation = ByNesting of an
+        /// mesh) is negative, odd or even, so that the surface is inside out there (a consistently inverted cube: 1, and its solid is
+        /// empty; several copies of it in one mesh meet in every edge, so that each of their triangles is a component). Hollows
+        /// stored several times or overlapping each other can have such a triangle with solid behind it; it is counted too. Computed only with CountInsideOutCells (else 0), in every Orientation mode, also on success; 0 after Orientation = ByNesting of an
         /// embedded input (the solid is then what the surface encloses). ByNesting does not change it for an input that is not
         /// embedded (SelfIntersectingPairs of its own arrangement above 0): such an input keeps its given orientation, so a
         /// consistently oriented, self-intersecting input with an inside-out part (eg a box with a face pushed through the opposite
@@ -604,6 +609,15 @@ namespace g3
         /// not clean with a step of their own (a grid, another run, another method) set it to false for that boolean, so that their results stay the same
         /// </summary>
         public bool? RoundingConflictSearch = null;
+        /// <summary>
+        /// SafeRounding's cure for a result that everything else leaves unclean, mostly one with open edges (MeshRoundingRepair.MovePointsAtOpenEdges, #3913): crossings, degenerate
+        /// triangles and crossed contacts are removed by moving points, also those at open edges, which the repair otherwise keeps, within RoundingMaxDisplacement. It switches
+        /// RoundingConflictSearch on. A result that is clean without it and with that search is the same with it, bit for bit; one that stays unclean can have fewer defects. With
+        /// RoundingRetryOrders it runs before the retries, so a result that a retry would clean can become another clean one. false (the default): no point at an open edge moves
+        /// </summary>
+        public bool RoundingLeftoverCure = false;
+        /// <summary> the work limit of RoundingLeftoverCure (MeshRoundingRepair.OpenEdgeMaxPairTests), on top of RoundingMaxPairTests: most of the time of a cure that fails </summary>
+        public long RoundingLeftoverCureMaxPairTests = 12500000;
         // for tests (#2641): >= 0 sets MaxPasses of the first repair (a handicap, so that the first run ends with defects and the retry runs)
         internal int FirstRepairMaxPassesForTests = -1, RetryMaxPassesForTests = -1, RetryRunsForTests;
         // (tests) the other orders of the last run that make no pass, one bit per number: so that a later one is the first clean one (#3697)
@@ -698,7 +712,8 @@ namespace g3
         public int[] GroupOffsets;
         /// <summary>
         /// When true (default false), Compute() populates <see cref="ResultProvenance"/> with per-triangle
-        /// (MeshIndex, SourceTriangle, Reversed) provenance. ExactPlanarSimplify keeps each input triangle in its own
+        /// (MeshIndex, SourceTriangle, Reversed) provenance. This can change the triangles of Result (more of them where
+        /// inputs have flat regions; <see cref="TrackSources"/> does not): ExactPlanarSimplify keeps each input triangle in its own
         /// simplification group so every output triangle's vertices lie on its cited source triangle (up to rounding
         /// drift); triangles locally edited by SafeRounding are re-derived to their nearest pre-rounding source triangle.
         /// </summary>
@@ -711,6 +726,8 @@ namespace g3
         public TriangleProvenance[] ResultProvenance { get; private set; }
         // (for SolidBooleanPipeline's OnlyThinComponents path: provenance of Rounding.Mesh even when StrictRounding cleared Result/ResultProvenance)
         internal TriangleProvenance[] RoundingProvenance;
+        // Sources of the rounding's mesh, also when Compute() then fails with RoundingNotClean (SolidBooleanPipeline keeps such a mesh)
+        internal SourceMap RoundingSources;
         /// <summary>
         /// per input mesh: winding numbers exact (closed mesh, after flipped triangles are reoriented) or generalized
         /// (open mesh)
@@ -1280,7 +1297,9 @@ namespace g3
             AcceptedRemovedVolume = 0;
             ResultExactVertices = null;
             ResultProvenance = null;
+            Sources = null;
             RoundingProvenance = null;
+            RoundingSources = null;
             currentPrepared = null;
             exactResult = null;
             // (the meshes or the operation may have changed since the last call)
@@ -1415,7 +1434,7 @@ namespace g3
                 if (prepared[m].Refusal != SheetRefusal.None) {
                     SheetWitnessMesh = m;
                     SheetWitnessTriangle = prepared[m].RefusalTriangle;
-                    return refuse_sheet(prepared[m].Refusal, "input " + m + " (a sheet): " + prepared[m].RefusalText);
+                    return refuse_sheet(prepared[m].Refusal, "input " + input_number(m) + " (a sheet): " + prepared[m].RefusalText);
                 }
             if (Orientation == OrientationModes.ByNesting) {
                 // (each input on its own: its nesting is that of its own triangles; the ray is exact, see nest_input)
@@ -1442,7 +1461,7 @@ namespace g3
             // which side is inside (decided per component: other, open components of the mesh do not switch this off)
             for (int m = 0; m < inputs.Count; ++m)
                 if (Orientation == OrientationModes.Refuse && prepared[m].ReorientedInClosed > 0)
-                    return fail(BooleanStatus.InconsistentOrientation, "input mesh " + m + " is inconsistently oriented: " + prepared[m].ReorientedInClosed + " of its " +
+                    return fail(BooleanStatus.InconsistentOrientation, "input mesh " + input_number(m) + " is inconsistently oriented: " + prepared[m].ReorientedInClosed + " of its " +
                         prepared[m].Source.TriangleCount + " triangles disagree with the orientation of the larger part of a closed component (Orientation = AreaMajority reorients by area)");
             if (TriangleWeights != null && ExactWinding[0] == false)
                 return fail(BooleanStatus.OpenInput, "the first mesh is not closed when its triangles count as often as TriangleWeights says");
@@ -1695,6 +1714,7 @@ namespace g3
                                 beforeVerts[vid] = Result.GetVertex(vid);
                     }
                 }
+                SourceSnapshot beforeSources = Sources != null ? snapshot_sources() : null;
                 bool[] fixedV = resultFixed;
                 int[] pointId = resultPointId;
                 // (the exact result before the repair, for the retry: only kept with the option on)
@@ -1703,7 +1723,8 @@ namespace g3
                 Rounding = new MeshRoundingRepair(Result) {
                     SharedPositionsTouch = true, FixedVertexF = (v) => v < fixedV.Length && fixedV[v], FixedWhereCoarse = false,
                     RemoveMisplacedParts = true,
-                    PointIdF = (v) => v < pointId.Length ? pointId[v] : -1, ConflictSearch = RoundingConflictSearch ?? StrictRounding,
+                    PointIdF = (v) => v < pointId.Length ? pointId[v] : -1, ConflictSearch = (RoundingConflictSearch ?? StrictRounding) || RoundingLeftoverCure, MovePointsAtOpenEdges = RoundingLeftoverCure,
+                    OpenEdgeMaxPairTests = RoundingLeftoverCureMaxPairTests,
                     // (the input points are doubles, so the rounding leaves them where they are: the triangles with three
                     // of them are exact triangles of the arrangement)
                     ExactVertexF = (v) => v < fixedV.Length && fixedV[v],
@@ -1776,6 +1797,10 @@ namespace g3
                 } else if (PreserveTriangleGroups) {
                     rederive_groups(beforeTris, beforeVerts, beforeGroup);
                 }
+                if (beforeSources != null) {
+                    Sources = sources_after_rounding(prepared, beforeSources);
+                    RoundingSources = Sources;
+                }
                 if (StrictRounding && Rounding.IsClean == false && AcceptThinRemovedThickness > 0 && Rounding.OnlyThinRemovedBlocks(AcceptThinRemovedThickness, out double acceptedVolume)) {
                     roundingAcceptedThin = true;
                     AcceptedRemovedVolume = acceptedVolume;
@@ -1800,6 +1825,7 @@ namespace g3
                         Error = Rounding.WithRemovedResolvable(Error);
                     Result = null;
                     ResultProvenance = null;
+                    Sources = null;
                     Status = BooleanStatus.RoundingNotClean;
                     return false;
                 }
@@ -1815,7 +1841,7 @@ namespace g3
 
         /// <summary>
         /// Compute keeps a copy of the exact result from before the rounding, so that ComputeFrom of another boolean can round it with other settings. Not kept (ComputeFrom is not possible) without
-        /// SafeRounding, and with TrackFaceProvenance, PreserveTriangleGroups, ComputeExactVertices or RecordCertificate, whose outputs the rounding rewrites
+        /// SafeRounding, and with TrackFaceProvenance, TrackSources, PreserveTriangleGroups, ComputeExactVertices or RecordCertificate, whose outputs the rounding rewrites
         /// </summary>
         internal bool KeepExactResult;
 
@@ -1833,7 +1859,7 @@ namespace g3
 
         void keep_exact_result(List<DMesh3> inputs, PreparedInput[] prepared)
         {
-            if (KeepExactResult && SafeRounding && TrackFaceProvenance == false && PreserveTriangleGroups == false && ComputeExactVertices == false && RecordCertificate == false)
+            if (KeepExactResult && SafeRounding && TrackFaceProvenance == false && TrackSources == false && PreserveTriangleGroups == false && ComputeExactVertices == false && RecordCertificate == false)
                 exactResult = new ExactState { Mesh = new DMesh3(Result, false, MeshComponents.VertexNormals), Inputs = inputs, Prepared = prepared, Counts = new Dictionary<string, long>(Counts) };
         }
 
@@ -1849,7 +1875,7 @@ namespace g3
         /// </summary>
         internal bool SameBeforeRounding(ExactMeshBoolean asked)
         {
-            return Operation == asked.Operation && SafeRounding == asked.SafeRounding && AllowOpenMeshes == asked.AllowOpenMeshes && CountInsideOutCells == asked.CountInsideOutCells
+            return asked.TrackSources == false && Operation == asked.Operation && SafeRounding == asked.SafeRounding && AllowOpenMeshes == asked.AllowOpenMeshes && CountInsideOutCells == asked.CountInsideOutCells
                 && MaxPieces == asked.MaxPieces && CellGraphMinMeshes == asked.CellGraphMinMeshes && CellGraphMinPatches == asked.CellGraphMinPatches && CullOutsideA == asked.CullOutsideA
                 && OnlyAskCovers == asked.OnlyAskCovers && CoverMinCrossings == asked.CoverMinCrossings && CoverMaxCrossings == asked.CoverMaxCrossings && CoversMayBeNegative == asked.CoversMayBeNegative
                 && (CoverCore is null) == (asked.CoverCore is null) && (CoreAgrees is null) == (asked.CoreAgrees is null)
