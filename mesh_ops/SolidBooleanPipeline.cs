@@ -1280,6 +1280,7 @@ namespace gs
         {
             Result = null;
             ResultProvenance = null;
+            Sources = null;
             Status = status;
             Error = error;
             Report.TotalMilliseconds = total.ElapsedMilliseconds;
@@ -1439,9 +1440,15 @@ namespace gs
         public bool Compute()
         {
             var total = Stopwatch.StartNew();
+            // (kept apart: a retry may run the boolean on copies that stand in for Inputs)
+            callerInputs = TrackSources && Inputs != null ? new List<DMesh3>(Inputs) : null;
+            Sources = null;
             bool done = computeRoute(total);
             if (done && Verification != VerificationModes.None)
                 done = verify(total);
+            callerInputs = null;
+            if (Result == null)
+                Sources = null;
             Report.ResultKind = KindOf(Status, Result, Report, ThinInputs, Operation);
             populateRemediations();
             return done;
@@ -1473,6 +1480,7 @@ namespace gs
             var total = Stopwatch.StartNew();
             Result = null;
             ResultProvenance = null;
+            Sources = null;
             Error = null;
             BooleanStatus = ExactMeshBoolean.BooleanStatus.NotComputed;
             SheetReason = ExactMeshBoolean.SheetRefusal.None;
