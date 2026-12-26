@@ -22,6 +22,12 @@ Real laser-scan tile (`*.xyz.f64`, never committed):
 dotnet run --project benchmarks/TerrainScatteredTinBench -c Release -- --xyz <tile.xyz.f64> --cell 1.0 --eps 0.2 --skip-grids
 ```
 
+Breaklines, outline and hole on the benched pit (#3844):
+
+```bash
+dotnet run --project benchmarks/TerrainScatteredTinBench -c Release -- --lines
+```
+
 Optional flags: `--maxverts <n>` caps output vertices on unfiltered noisy scans; `--skip-grids` skips the cell-mean / local-plane grid baselines.
 
 ## Procedural Results
@@ -85,6 +91,33 @@ Against the **true surface** on the 500 m pit, `TerrainScatteredTIN` is roughly 
 | `dualcontour(rms=0.15)` | 148,082 | 6.42 s | 0.265 m | 0.812 m | 0.052 m | 1,122 | 0 | 17,701 |
 | `scattered(0.2)` | **24,454** | **3.01 s** | **0.131 m** | **0.200 m** | **0.037 m** | **0** | **0** | **0** |
 | `scattered(0.4)` | 11,588 | 2.72 s | 0.262 m | 0.400 m | 0.066 m | 0 | 0 | 0 |
+
+## Breaklines, outline and holes (#3844)
+
+Command: `--lines`. Benched pit 1000 m, 1,000,000 points, `MaxError` 0.2 m, .NET `10.0.16`, 4 cores, best of 3. The lines are the crests and toes of the 10 benches. "true" compares the result with the true pit at 60,000 places that are no input points.
+
+| Run | Line vertices | Time | Factor | Triangles | true `p50` | true `p99` | true `max` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| no lines | 0 | 1.34 s | 1.00 | 24,454 | 0.015 m | 0.147 m | 0.665 m |
+| lines, 5 m, not compared (`CheckLineHeights = false`) | 7,693 | 0.61 s | 0.46 | 15,384 | 0.000 m | 0.025 m | 0.036 m |
+| lines, 5 m | 7,693 | 1.52 s | 1.14 | 15,384 | 0.000 m | 0.025 m | 0.036 m |
+| lines, 5 m, outline and hole | 7,693 | 1.56 s | 1.17 | 13,301 | 0.000 m | 0.026 m | 0.153 m |
+| lines, 0.2 m, not compared | 191,667 | 4.94 s | 3.69 | 383,332 | 0.000 m | 0.020 m | 0.027 m |
+
+With the lines the largest error against the true pit falls from 0.665 m to 0.036 m, with 37 % fewer triangles. `LinesAgree` is false here although the lines are exact: the surface of the points alone cuts the crests off, and the comparison reports that.
+
+Real ground points (8 USGS 3DEP patches, public domain: city, farmland, forest, canyon; 52,837 to 821,959 points; downloaded temporarily). Lines were derived from the points, because no surveyed lines were available. Factors are against the same run without lines and rings, for lines on 4 of the patches and for the outline on 6:
+
+| Run | Expected | Measured |
+|---|---:|---:|
+| lines, not compared | 1.0 to 1.3 | 0.7 to 1.0 |
+| lines, compared | 2.0 to 2.4 | 1.2 to 1.8 |
+| outline and 3 holes | 1.0 to 1.3 | 0.9 to 1.3 |
+| outline, 3 holes and lines, compared | 2.0 to 2.4 | 1.2 to 1.9 |
+
+The comparison costs less than a second run because both share the loaded and sorted points.
+
+The border of an outline with a hole stays within 0.20 m of the surface without rings on all 8 patches. Straight edges between the ring's corners would be up to 89 m off (canyon).
 
 ## Real Laser-Scan Tiles (USGS 3DEP LPC, US Public Domain)
 

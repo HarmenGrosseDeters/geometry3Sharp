@@ -22,8 +22,6 @@ namespace g3
             Sections[2] = new CircularSection(HeadBaseRadius, StickLength);
             Sections[3] = new CircularSection(TipRadius, StickLength+HeadLength);
 
-            Capped = true;
-            NoSharedVertices = true;
             base.Generate();
 
             return this;
