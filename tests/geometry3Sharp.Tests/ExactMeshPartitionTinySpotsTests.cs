@@ -859,9 +859,12 @@ namespace geometry3Sharp.Tests
         [InlineData(1, false)]
         [InlineData(0.6, false)]    // (from here on the part has less than a quarter of the walls of its cell)
         [InlineData(0.3, false)]
+        [InlineData(1, false, true)]    // (another cell touches the part at all of its corners: no wall there can come from one cell only)
+        [InlineData(0.6, false, true)]
+        [InlineData(0.3, false, true)]
         [InlineData(1, true)]       // the tip of the lost cell is left, in the wall 4, 5, 7
         [InlineData(0.6, true)]     // (then it is still there: it has a triangle of its own, and no other cell has a quarter of its walls there)
-        public void ALostCell_IsNotFoundInAPartOfAnotherOne(double size, bool tip)
+        public void ALostCell_IsNotFoundInAPartOfAnotherOne(double size, bool tip, bool touched = false)
         {
             // exact: two tetrahedra (0 to 3, 4 to 7) with a passage, one cell, and a flat one (8 to 11) just above the side 4, 5, 6
             Complex exact = new Complex(), c = new Complex();
@@ -890,6 +893,25 @@ namespace geometry3Sharp.Tests
                     Wall(c, 4, 4 + i, 4 + j, right);
             }
             Wall(c, 1, 2, 3, left); Wall(c, 5, 6, 7, right);
+            if (touched) {
+                // a bent cell around the edge 4, 7: a high and a low tent over the sides 6, 4, 7 and 4, 5, 7, with their tips in the lines from the middles of these
+                Vector3d Tip(int a, double height) {
+                    Vector3d m = (exact.Pos[7] - exact.Pos[4]).Cross(exact.Pos[a] - exact.Pos[4]).Normalized, middle = (exact.Pos[4] + exact.Pos[7] + exact.Pos[a]) / 3;
+                    return middle + size * height * (m.Dot(middle - right) < 0 ? -m : m);
+                }
+                int first = exact.Pos.Count;
+                Vector3d[] tips = { Tip(6, 1.5), Tip(5, 1.5), Tip(6, 2), Tip(5, 2) };
+                foreach (Complex to in new[] { exact, c }) {
+                    to.Pos.AddRange(tips);
+                    foreach (int k in new[] { 0, 2 }) {
+                        // (seen from outside of the cell: the low tent the other way round)
+                        void Side(int a, int b, int d) { if (k == 0) to.Wall(a, b, d, 1, 0); else to.Wall(a, d, b, 1, 0); }
+                        int over6 = first + k, over5 = first + k + 1;
+                        Side(6, 4, over6); Side(7, 6, over6); Side(4, 5, over5); Side(5, 7, over5); Side(4, over5, over6); Side(7, over6, over5);
+                    }
+                }
+                Assert.True(exact.Tris.Skip(exact.Tris.Count - 12).Sum(t => exact.Pos[t.a].Dot(exact.Pos[t.b].Cross(exact.Pos[t.c]))) > 0);
+            }
             Assert.True(Keeps(c, exact));
             exact.Tetrahedron(8, 9, 10, 11, 1);
             // rounded: the passage is cut, so there are two cells, and all corners of the flat one are merged into the second
