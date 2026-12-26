@@ -107,7 +107,7 @@ namespace geometry3Sharp.Tests
         {
             var d = Design(Layout(layout), Turned(27, 0));
             double expected = Built(d, layout);
-            Assert.Equal(expected, Built(Design(Layout(layout).Reverse(), Turned(27, 0)), layout + ", other order"), 1e-7);
+            Assert.Equal(expected, Built(Design(Enumerable.Reverse(Layout(layout)), Turned(27, 0)), layout + ", other order"), 1e-7);
             var r = Design(new Toe[0], Turned(27, 0));
             foreach (SlopeToe t in d.Toes)
                 r.Toes.Add(SlopeToe.Constant(Enumerable.Reverse(t.Points).ToList(), false, t.Side == SlopeToe.Sides.Left ? SlopeToe.Sides.Right : SlopeToe.Sides.Left, SlopeSpec.Ratio(1)));
