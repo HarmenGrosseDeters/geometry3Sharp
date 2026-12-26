@@ -229,7 +229,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = FlatNested();
             // the grid tests a candidate triangle (here on the vertices of triangle 1) against the other mesh triangles by their boxes
-            var grid = LiepaHoleFill.OldTriangleGrid.TryBuild(m, new[] { 3, 4, 5 });
+            var grid = LiepaHoleFill.OldTriangles.TryBuild(m, new[] { 3, 4, 5 });
             Assert.True(grid.Intersects(3, 4, 5));
         }
 
@@ -253,7 +253,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = FlatNestedIn(axis);
             Assert.True(MeshRepairMetrics.HasSelfIntersections(m));
             Assert.True(SmoothedHoleFill.FillIntersectsMesh(m, new[] { 1 }));
-            var grid = LiepaHoleFill.OldTriangleGrid.TryBuild(m, new[] { 3, 4, 5 });
+            var grid = LiepaHoleFill.OldTriangles.TryBuild(m, new[] { 3, 4, 5 });
             Assert.True(grid.Intersects(3, 4, 5));
         }
 
@@ -279,7 +279,7 @@ namespace geometry3Sharp.Tests
                 m.AppendTriangle(p, q, r);
             }
             int d = m.AppendVertex(new Vector3d(8, 8, -1)), e = m.AppendVertex(new Vector3d(9, 8, 1)), f = m.AppendVertex(new Vector3d(8, 9, 1));
-            var grid = LiepaHoleFill.OldTriangleGrid.TryBuild(m, new[] { a, b, c, d, e, f });
+            var grid = LiepaHoleFill.OldTriangles.TryBuild(m, new[] { a, b, c, d, e, f });
             Assert.True(grid.Intersects(d, e, f));
             Assert.True(MeshRepairMetrics.HasSelfIntersections(Add(m, d, e, f)));
             // non-vacuous: the tiny triangles are in the grid (a candidate on one of them is found) and the candidate meets only the large triangle
