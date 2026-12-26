@@ -39,8 +39,9 @@ namespace gs
     {
         /// <summary> surface of the result farther than this from the file is new, as a share of the size </summary>
         internal const double AddedDistance = MeshRobustRepair.AddedSurfaceTolerance;
-        const int Samples = 4096, LeastSamples = 16;    // (points on all of the new surface, and on each piece of it)
-        const int Ways = 32;                            // (one of them may slip through a seam)
+        const int Samples = 1024, LeastSamples = 16;    // (points on all of the new surface, and on each piece of it)
+        const int Ways = 256;                           // (one of them may slip through a seam; a window that takes 2 % of the view leaves the space open)
+        const double Closed = 0.5;                      // (of the points on a piece, as many are closed off at least)
         const double AtEdge = 0.02;                     // (how near to a free edge the rim has to be, as a share of the size: a grid or a wrap ends some cells beside it)
         const double OpenRim = 0.5;                     // (with more than this share of its rim there it closes an opening)
         const double LeastVolume = 1e-3;                // (pieces that cannot divide this share of the solid are not asked)
@@ -94,6 +95,7 @@ namespace gs
                 all += area;
             }
             FreeEdges free = null;
+            DMeshAABBTree3 solidTree = null;
             for (int i = 0; i < areas.Count; ++i) {
                 if (!(areas[i] * size > LeastVolume * solid))
                     continue;
@@ -101,7 +103,8 @@ namespace gs
                 free = free ?? new FreeEdges(given, file, size);
                 if (free.Holds(result, piece))
                     continue;
-                double volume = Divided(file, result, piece, areas[i], Math.Max(LeastSamples, (int)(Samples * areas[i] / all)), each);
+                solidTree = solidTree ?? new DMeshAABBTree3(result, true);
+                double volume = Divided(file, solidTree, size, piece, areas[i], Math.Max(LeastSamples, (int)(Samples * areas[i] / all)), each);
                 if (cancel())
                     return null;
                 if (volume > 0) {
@@ -116,9 +119,16 @@ namespace gs
 
         static bool IsFar(DMeshAABBTree3 file, Vector3d p, double distance) { return file.FindNearestTriangle(p, distance) == DMesh3.InvalidID; }
 
-        // the smaller part of the space on both sides of a piece, 0 where it is not closed
-        static double Divided(DMeshAABBTree3 file, DMesh3 result, int[] piece, double total, int count, Action<int, Action<int>> each)
+        // The smaller part of the space on both sides of a piece, 0 where it is not closed. From below: only what is seen from the piece along one direction, up to the next surface of the file or of the
+        // result, so nothing counts twice where the piece is bent
+        static double Divided(DMeshAABBTree3 file, DMeshAABBTree3 solid, double size, int[] piece, double total, int count, Action<int, Action<int>> each)
         {
+            DMesh3 result = solid.Mesh;
+            Vector3d mean = Vector3d.Zero;
+            foreach (int t in piece)
+                mean += result.GetTriArea(t) * result.GetTriNormal(t);
+            // (a piece that is closed itself has no mean: any direction does)
+            Vector3d along = mean.Length > 1e-3 * total ? mean.Normalized : WayOf(0);
             // points at equal steps of the area
             var at = new List<(Vector3d p, Vector3d n)>();
             double passed = 0;
@@ -141,15 +151,36 @@ namespace gs
             if (at.Count == 0)
                 return 0;
             var depths = new Vector2d[at.Count];
+            var closed = new bool[at.Count];
             each(at.Count, i => {
-                double front = Depth(file, at[i].p, at[i].n), back = Depth(file, at[i].p, -at[i].n);
-                if (double.IsInfinity(front) || double.IsInfinity(back))
-                    return;
+                (Vector3d p, Vector3d n) = at[i];
                 for (int j = 0, open = 0; j < Ways; ++j)
-                    if (double.IsInfinity(Depth(file, at[i].p, WayOf(j))) && ++open > 1)
+                    if (double.IsInfinity(Depth(file, p, WayOf(j))) && ++open > 1)
                         return;
-                depths[i] = new Vector2d(front, back);
+                closed[i] = true;
+                double slope = n.Dot(along);
+                Vector3d way = slope < 0 ? -along : along;
+                double seen(Vector3d d)
+                {
+                    double depth = Depth(file, p, d);
+                    var on = new Ray3d(p + 1e-7 * size * d, d, true);       // (not the triangle of the point itself)
+                    int next = solid.FindNearestHitTriangle(on);
+                    if (next != DMesh3.InvalidID) {
+                        // (outside, and the next surface is left there: the result is solid on this side too, eg two bodies that touch where each of them was closed)
+                        if (d.Dot(n) > 0 && result.GetTriNormal(next).Dot(d) > 0)
+                            return 0;
+                        depth = Math.Min(depth, MeshQueries.TriangleIntersection(result, next, on).RayParameter);
+                    }
+                    return double.IsInfinity(depth) ? 0 : depth * Math.Abs(slope);
+                }
+                depths[i] = new Vector2d(seen(way), seen(-way));
             });
+            // (deep in a space with one side open nearly every way ends at the file too, so the piece is asked as a whole)
+            int inside = 0;
+            foreach (bool c in closed)
+                inside += c ? 1 : 0;
+            if (inside < Closed * at.Count)
+                return 0;
             Vector2d sum = Vector2d.Zero;
             foreach (Vector2d d in depths)
                 sum += d;
