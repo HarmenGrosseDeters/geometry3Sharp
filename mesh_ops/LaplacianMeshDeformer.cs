@@ -39,7 +39,9 @@ namespace g3
 
 
         // Appendix C from http://sites.fas.harvard.edu/~cs277/papers/deformation_survey.pdf
+        // Counts when Initialize() runs (the first solve calls it): the matrix is built for one of the two forms.
         public bool UseSoftConstraintNormalEquations = true;
+        bool have_normal_equations;
 
 
         // result
@@ -132,7 +134,8 @@ namespace g3
             }
 
             // transpose(L) * L, but matrix is symmetric...
-            if (UseSoftConstraintNormalEquations) {
+            have_normal_equations = UseSoftConstraintNormalEquations;
+            if (have_normal_equations) {
                 //M = M.Multiply(M);
                 // only works if M is symmetric!!
                 PackedM = M.SquarePackedParallel();
@@ -179,7 +182,7 @@ namespace g3
                     continue;
                 double w = constraint.Value.Weight;
 
-                if (UseSoftConstraintNormalEquations)
+                if (have_normal_equations)
                     w = w * w;
 
                 WeightsM.Set(i, i, w);
