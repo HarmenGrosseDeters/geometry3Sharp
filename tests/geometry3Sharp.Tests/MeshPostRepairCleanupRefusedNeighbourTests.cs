@@ -233,6 +233,86 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a late flip that is refused beside a triangle that no other step edits
+        static DMesh3 LateFlipRefused() => CubeWithPatch(new double[,] {
+                { 31.572817714, 52.093667025, 98.369992986 }, { -20.688607968, 19.899793313, 44.473583826 }, { -42.827320261, 6.261992614, 21.642268368 },
+                { -60.727973952, -4.765096234, 3.181597941 }, { -2.725798535, 7.256359722, 35.974168136 }, { -2.725798535, 7.256359722, 35.974168136 },
+                { 57.619437549, 19.763435404, 70.091429704 }, { 50.741997762, 28.300021828, 77.558199575 }
+            },
+                "0,2,1 0,3,2 0,1,5 0,5,4 1,2,6 1,6,5 2,3,7 2,7,6 3,0,4 3,4,7 4,5,14 5,15,14 5,6,15 6,8,15 6,7,8 7,9,8 " +
+                "7,10,9 7,11,10 7,12,11 7,13,12 7,14,13 7,4,14 9,10,11 9,11,12 14,15,8 8,9,12 8,12,13 8,13,14 ");
+
+        // a flip that is undone gives the two triangles each other's id: a refused late flip has to give them back, or the search tree and the list of flat triangles know the wrong one
+        [Fact]
+        public void RefusedLateFlip_LeavesEachTriangleItsId()
+        {
+            DMesh3 before = LateFlipRefused(), m = new DMesh3(before);
+            var cleanup = new MeshPostRepairCleanup(m) { ModifiedTriangles = new System.Collections.Generic.HashSet<int>() };
+            cleanup.Apply();
+            Assert.True(cleanup.RefusedVolumeCollapses > 0);
+            foreach (int t in m.TriangleIndices())
+                if (cleanup.ModifiedTriangles.Contains(t) == false)
+                    Assert.Equal(before.GetTriangle(t).array.OrderBy(v => v), m.GetTriangle(t).array.OrderBy(v => v));
+        }
+
+        // the count of crossings, asked while more and more triangles are flipped, against a search of the whole mesh
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void Crossings_AreThoseOfTheWholeMesh(int seed)
+        {
+            var random = new Random(seed);
+            DMesh3 m = new Sphere3Generator_NormalizedCube { EdgeVertices = 8, Radius = 1 }.Generate().MakeDMesh();
+            new MergeCoincidentEdges(m).Apply();
+            m = new DMesh3(m, true);
+            foreach (int v in m.VertexIndices())
+                m.SetVertex(v, m.GetVertex(v) + 0.25 * new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5));
+            for (int i = 0; i < 8; ++i) {                       // (triangles without area, which cross nothing)
+                Index2i ends = m.GetEdgeV(random.Next(m.MaxEdgeID));
+                m.SetVertex(ends.a, m.GetVertex(ends.b));
+            }
+            var crossings = new MeshPostRepairCleanup.Crossings(m);
+            int flips = 0, some = 0;
+            for (int i = 0; i < 400; ++i) {
+                if (m.FlipEdge(random.Next(m.MaxEdgeID), out DMesh3.EdgeFlipInfo info) != MeshResult.Ok)
+                    continue;
+                int t0 = info.t0, t1 = info.t1;
+                int expected = MeshRepairMetrics.SelfIntersectionPairs(m).Count(p => (p.a == t0 || p.b == t0) != (p.a == t1 || p.b == t1));
+                Assert.Equal(expected, crossings.Of(t0, t1));
+                crossings.Flipped(t0, t1);
+                ++flips;
+                some += expected > 0 ? 1 : 0;
+            }
+            Assert.True(flips > 200 && some > 50, flips + " flips, " + some + " with crossings");
+        }
+
+        [Fact]      // (the box of a triangle in a plane x, y or z = constant has no thickness, and it must still meet the others)
+        public void Crossings_SeeOverlapsInAPlaneOfTheAxes()
+        {
+            for (int axis = 0; axis < 3; ++axis) {
+                var random = new Random(5);
+                DMesh3 m = new TrivialRectGenerator { Width = 4, Height = 4 }.Generate().MakeDMesh();
+                for (int i = 0; i < 60; ++i)
+                    m.PokeTriangle(random.Next(m.TriangleCount), out _);
+                foreach (int v in m.VertexIndices()) {
+                    double x = 4 * random.NextDouble(), y = 4 * random.NextDouble();
+                    m.SetVertex(v, axis == 0 ? new Vector3d(1, x, y) : axis == 1 ? new Vector3d(x, 1, y) : new Vector3d(x, y, 1));
+                }
+                var crossings = new MeshPostRepairCleanup.Crossings(m);
+                int asked = 0;
+                foreach (int e in m.EdgeIndices().ToArray()) {
+                    if (m.IsBoundaryEdge(e))
+                        continue;
+                    Index2i t = m.GetEdgeT(e);
+                    int expected = MeshRepairMetrics.SelfIntersectionPairs(m).Count(p => (p.a == t.a || p.b == t.a) != (p.a == t.b || p.b == t.b));
+                    Assert.Equal(expected, crossings.Of(t.a, t.b));
+                    asked += expected > 0 ? 1 : 0;
+                }
+                Assert.True(asked > 50);
+            }
+        }
+
         // splits the nearest triangle of the top of the box into three at p
         static void PokeTop(DMesh3 m, Vector3d p)
         {

@@ -304,16 +304,38 @@ namespace gs
         }
 
         // how many triangles cross one of two given ones, while only flips change the mesh
-        class Crossings
+        internal class Crossings
         {
             readonly DMesh3 mesh;
             readonly DMeshAABBTree3 tree;
             readonly HashSet<int> flipped = new HashSet<int>();     // (the boxes of the tree are not theirs)
+            // the flipped ones have a small tree of their own, built again when about the square root of their number has been flipped since (one by one all of them would be asked for every flip)
+            DMeshAABBTree3 flippedTree;
+            readonly List<int> flippedIds = new List<int>();        // (of the triangles of flippedTree)
+            readonly HashSet<int> since = new HashSet<int>();
             public Crossings(DMesh3 mesh) { this.mesh = mesh; tree = new DMeshAABBTree3(new DMesh3(mesh), true); }
 
-            public void Flipped(int t0, int t1) { flipped.Add(t0); flipped.Add(t1); }
+            public void Flipped(int t0, int t1)
+            {
+                foreach (int t in new[] { t0, t1 }) {
+                    flipped.Add(t);
+                    since.Add(t);
+                }
+                if (since.Count < 32 || (long)since.Count * since.Count < flipped.Count)
+                    return;
+                var copy = new DMesh3();
+                flippedIds.Clear();
+                foreach (int t in flipped) {
+                    Triangle3d T = triangle(t);
+                    copy.AppendTriangle(copy.AppendVertex(T.V0), copy.AppendVertex(T.V1), copy.AppendVertex(T.V2));
+                    flippedIds.Add(t);
+                }
+                flippedTree = new DMeshAABBTree3(copy, true);
+                since.Clear();
+            }
 
             // (triangles without area cross nothing, as for MeshRepairMetrics.SelfIntersections)
+            // (the box of a triangle in a plane of the axes has no thickness: boxes that only touch must count)
             public int Of(int t0, int t1)
             {
                 int n = 0;
@@ -326,12 +348,13 @@ namespace gs
                         if (u == t0 || u == t1)
                             return;
                         Triangle3d B = triangle(u);
-                        if (box.Intersects(mesh.GetTriBounds(u)) && ExactTriangleIntersection.IsDegenerate(ref B) == false
+                        if (box.IntersectsOrTouches(mesh.GetTriBounds(u)) && ExactTriangleIntersection.IsDegenerate(ref B) == false
                             && Remesher.pair_intersects(mesh.GetTriangle(t), ref A, mesh.GetTriangle(u), ref B))
                             ++n;
                     };
-                    tree.DoTraversal(new DMeshAABBTree3.TreeTraversal { NextBoxDF = (b, depth) => b.Intersects(box), NextTriangleF = (u) => { if (flipped.Contains(u) == false) ask(u); } });
-                    foreach (int u in flipped)
+                    tree.DoTraversal(new DMeshAABBTree3.TreeTraversal { NextBoxDF = (b, depth) => b.IntersectsOrTouches(box), NextTriangleF = (u) => { if (flipped.Contains(u) == false) ask(u); } });
+                    flippedTree?.DoTraversal(new DMeshAABBTree3.TreeTraversal { NextBoxDF = (b, depth) => b.IntersectsOrTouches(box), NextTriangleF = (u) => { if (since.Contains(flippedIds[u]) == false) ask(flippedIds[u]); } });
+                    foreach (int u in since)
                         ask(u);
                 }
                 return n;
@@ -444,6 +467,9 @@ namespace gs
                 || (bMustUnfold && turnBefore - total_turn(info.t0, info.t1) < MinUnfolded)
                 || (crossings != null && crossings.Of(info.t0, info.t1) > crossingsBefore)) {
                 Mesh.FlipEdge(info.eID, out info);
+                // (a flip and its undo exchange the ids of the two triangles; twice more gives each its own again, by which flatOnes and the tree of crossings know them)
+                if (crossings != null && Mesh.FlipEdge(info.eID, out info) == MeshResult.Ok)
+                    Mesh.FlipEdge(info.eID, out info);
                 return false;
             }
             crossings?.Flipped(info.t0, info.t1);
