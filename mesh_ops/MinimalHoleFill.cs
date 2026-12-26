@@ -617,7 +617,11 @@ namespace gs
         }
         double get_tri_aspect(DMesh3 mesh, ref Index3i tri)
         {
-            return MathUtil.AspectRatio(mesh.GetVertex(tri.a), mesh.GetVertex(tri.b), mesh.GetVertex(tri.c));
+            // (as MathUtil.AspectRatio was before PR 4030: not a number or below 0 where a triangle has no area. With +infinity the last flip pass keeps two triangles that lie on each other)
+            Vector3d v1 = mesh.GetVertex(tri.a), v2 = mesh.GetVertex(tri.b), v3 = mesh.GetVertex(tri.c);
+            double a = v1.Distance(ref v2), b = v2.Distance(ref v3), c = v3.Distance(ref v1);
+            double s = (a + b + c) / 2.0;
+            return (a * b * c) / (8.0 * (s - a) * (s - b) * (s - c));
         }
 
     }
