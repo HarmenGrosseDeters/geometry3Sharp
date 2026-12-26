@@ -798,6 +798,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 - `PolyMeshIO.ReadOBJ` (#3926): joins backslash line continuations (`v\`, `f\`) before splitting and reading the keyword, instead of dropping continued vertex/face lines.
 - `OBJWriter` and `StandardMeshWriter` via `MeshIOUtil.CheckFinite` (#3926): check separate `WriteMesh.UVs` layers for non-finite coordinates when writing OBJ, refusing with `IOCode.WriterError` before writing.
 - `PolyMeshIO.WriteOBJ` and `PLYReader` (#3926): preserve `int.MinValue` face groups across OBJ and PLY round-trips instead of dropping them to `0`.
+- `MeshRobustRepair` with `ConfigureRepair` set, and so `g3cli repair --tolerance` (#3930): several clean parts whose boxes don't meet go through the repair, as one clean part does. Before, they came back unchanged, with the short edges that a set `MinEdgeLengthTol` asks to remove. Clean parts beside a broken one still pass through.
 - `STLWriter` (ascii), `OFFWriter`, and `StandardMeshWriter` (#3926): refuse negative `WriteOptions.RealPrecisionDigits` with `IOCode.WriterError` before writing anything, instead of writing `"F-1"` coordinates with `IOCode.Ok`.
 - `ContourLoftStack` (fork-only; #3930): lengths, areas and size functions of `CapMesher` and `SaddleMesher` are in input units (they acted in an internal scaled frame). A hole lying inside the other under a branching group passes its intermediate plane where the direct band would cross the surface (`SelfIntersecting` before). `LoweredSaddle` leaves a hole that goes on one to one as a band.
 

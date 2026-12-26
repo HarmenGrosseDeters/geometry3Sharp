@@ -239,6 +239,69 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshRobustRepair.ResultPaths.Repair, off.ResultPath);
         }
 
+        // the same for several clean parts whose boxes do not meet: before, only one part (or parts whose boxes meet) got what ConfigureRepair asks for
+        [Theory]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void CleanParts_ConfigureRepair_RunsTheRepairOnAll(int count)
+        {
+            DMesh3 box = BoxWithSplitEdge(1e-3), first = null;
+            var given = new DMesh3();
+            for (int k = 0; k < count; ++k) {
+                var part = new DMesh3(box);
+                MeshTransforms.Translate(part, new Vector3d(5 * k, 0, 0));
+                MeshEditor.Append(given, part);
+            }
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = Invariance.Transformed(given, s);
+                double tol = 0.01 * s.Scale;
+                var r = new MeshRobustRepair(m) { ConfigureRepair = rep => rep.MinEdgeLengthTol = tol };
+                for (int run = 0; run < 2; ++run) {
+                    r.Mesh = new DMesh3(m);
+                    Assert.True(r.Apply(), s.Name + ": " + r.ResultReason);
+                    Assert.Equal(MeshRobustRepair.ResultPaths.Repair, r.ResultPath);
+                    Assert.Equal(0, r.PassedThroughTriangles);
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+                    Assert.True(r.Mesh.EdgeIndices().All(e => r.Mesh.GetEdgePoint(e, 0).Distance(r.Mesh.GetEdgePoint(e, 1)) > tol), s.Name);
+                    Assert.Equal(count, MeshRepairMetrics.ComponentBoxes(r.Mesh, out _).Count);
+                    Assert.InRange(Invariance.Volume(r.Mesh) / Math.Pow(s.Scale, 3), 0.99 * Invariance.Volume(given), 1.01 * Invariance.Volume(given));
+                    first = first ?? r.Mesh;
+                    if (s.IsExact)
+                        Assert.True(first.IsSameMesh(Invariance.MappedBack(r.Mesh, s), true, Epsilon: 0), s.Name);
+                }
+                // nothing configured: as it is
+                var plain = new MeshRobustRepair(new DMesh3(m));
+                Assert.True(plain.Apply(), s.Name);
+                Assert.Equal(MeshRobustRepair.ResultPaths.PassThrough, plain.ResultPath);
+            }
+        }
+
+        // clean parts of very different size, not clean by the measure of the whole: without ConfigureRepair they are tried apart first, as before
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void CleanPartsOfVeryDifferentSize_AreTriedApart_UnlessConfigured(bool configured)
+        {
+            DMesh3 small = Sphere(8, 1e-7), scene = Union(Sphere(0, 1), small);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(small));
+            Assert.NotEqual("", MeshRobustRepair.NotCleanReason(scene));
+            var r = new MeshRobustRepair(scene) { SolidifyResolution = 32, ConfigureRepair = configured ? rep => rep.MinEdgeLengthTol = 1e-9 : (Action<MeshAutoRepair>)null };
+            r.Apply();
+            Assert.Equal(configured == false, r.PassThroughFellBack);
+        }
+
+        // documented: a clean part beside a broken one passes through with ConfigureRepair too
+        [Fact]
+        public void ACleanPartBesideABrokenOne_ConfigureRepair_StillPassesThrough()
+        {
+            DMesh3 box = BoxWithSplitEdge(1e-3), broken = WithHole(Sphere(8, 0.5, 5));
+            var r = new MeshRobustRepair(Union(box, broken)) { SolidifyResolution = 32, ConfigureRepair = rep => rep.MinEdgeLengthTol = 0.01 };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(box.TriangleCount, r.PassedThroughTriangles);
+            Assert.True(Vertices(box).IsSubsetOf(Vertices(r.Mesh)));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+        }
+
         // the input as it is: triangle groups and ids are kept (the pass through of one part is a copy of the input)
         [Fact]
         public void CleanSingleComponent_KeepsGroupsAndIds()
