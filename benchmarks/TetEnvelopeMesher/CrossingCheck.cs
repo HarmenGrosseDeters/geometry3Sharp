@@ -8,6 +8,19 @@ namespace TetEnvelopeMesher
     /// <summary> TetMeshFidelity.CompareSolid measured (#2964, registration 8078836532): verdict, time, the judge's verdict, the reported distance, and the counts of a much finer alpha wrap </summary>
     static class CrossingCheck
     {
+        /// <summary> what the checks cost, in one process: without them, with the shape alone, with both. The first run warms up; the three are run twice in turn and the faster of each counts </summary>
+        public static void Cost(string id, DMesh3 mesh)
+        {
+            double size = mesh.GetBounds().DiagonalLength;
+            foreach (string arm in new[] { "default", "tolerance" }) {
+                MeshTetrahedralization make(int checks) => new MeshTetrahedralization(mesh) { SurfaceTolerance = arm == "default" ? 0 : 0.001, CheckCrossingInput = checks > 0, MeasureDistance = checks > 1 };
+                var t = make(0); if (!t.Compute()) { Console.WriteLine($"{id} | cost | {arm} | refused {t.Status}"); continue; }
+                var best = new[] { 1e9, 1e9, 1e9 }; string h = Program.Hash(t.Result); bool same = true;
+                for (int k = 0; k < 6; ++k) { var sw = Stopwatch.StartNew(); t = make(k % 3); t.Compute(); best[k % 3] = Math.Min(best[k % 3], sw.Elapsed.TotalSeconds); same &= Program.Hash(t.Result) == h; }
+                TetMeshFidelity f = t.Fidelity;
+                Console.WriteLine($"{id} | cost | {arm} | {best[0]:F3} s | shape {best[1]:F3} s | both {best[2]:F3} s | {f.SolidTopology} | {f.ShapeNote} | input {f.InputShape} | tets {f.ResultShape} | whole {100 * f.WholeSurfaceDistance / size:F3} % | same tets {same}");
+            }
+        }
         public static void Run(string id, DMesh3 mesh)
         {
             double size = mesh.GetBounds().DiagonalLength;
