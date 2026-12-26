@@ -22,7 +22,7 @@ namespace geometry3Sharp.Tests
 
         // three edge lengths from the fan (the target is the mean edge, one of the factors), then the same three, then the triangulation itself
         [Theory]
-        [InlineData(10, 4)] [InlineData(44, 5)] [InlineData(94, 6)] [InlineData(4, 7)] [InlineData(1147, 7)]
+        [InlineData(10, 4)] [InlineData(44, 5)] [InlineData(94, 6)] [InlineData(4, 7)] [InlineData(28, 7)]
         public void TheAttempts_ComeInOrder(int seed, int attempts)
         {
             DMesh3 m = SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out EdgeLoop l), old = SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out EdgeLoop lo);

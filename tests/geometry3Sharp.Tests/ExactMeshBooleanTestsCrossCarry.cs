@@ -9,7 +9,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// T5 PR 2 (docs/design/EXACT_BOOLEAN_T5_CROSS_CARRY.md): L2's tracing over clusters of edge-adjacent input triangles,
+    /// T5 PR 2 (docs/internal/design/EXACT_BOOLEAN_T5_CROSS_CARRY.md): L2's tracing over clusters of edge-adjacent input triangles,
     /// the crossing count carried between pieces of different input triangles. The new filters are checked against exact
     /// values (the projection from the far point, the plane side with absolute errors, the hull prefilter for more than four
     /// points, the gradient bound per cluster); the classification against the pieces' own rays (verify mode) and against

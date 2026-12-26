@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Assumption A1 of the BoundaryTree bound (docs/design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md, "Which tree"), as far as these
+    /// Assumption A1 of the BoundaryTree bound (docs/internal/design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md, "Which tree"), as far as these
     /// tests check it: the computed angle T of an edge, boundary_edge_angle_x(p, a, b), differs from its exact value by at most
     /// 1e-12 on the inputs of EdgeAngle_ErrorIsBelowTheAssumedBound_OnAdversarialEdges, which keep p away from the edge by
     /// construction (no family puts p within about 1e-6 rad of the edge seen from p, except by chance) and outside the exact

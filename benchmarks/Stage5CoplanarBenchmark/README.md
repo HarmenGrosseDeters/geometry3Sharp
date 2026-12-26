@@ -1,6 +1,6 @@
 # Stage5CoplanarBenchmark
 
-Order-balanced A/B benchmark for Stage 5 (`4B-1`, [`docs/design/COPLANAR_REGION_CLIPPING.md`](../../docs/design/COPLANAR_REGION_CLIPPING.md) §10, #1630).
+Order-balanced A/B benchmark for Stage 5 (`4B-1`, [`docs/internal/design/COPLANAR_REGION_CLIPPING.md`](../../docs/internal/design/COPLANAR_REGION_CLIPPING.md) §10, #1630).
 
 Compares `ExactMeshBoolean` with `ArrangementLinearCoplanarPairs = false` (legacy) vs. `ArrangementLinearCoplanarPairs = true` (Stage 5, both with `RegionClipping = true`) across:
 
@@ -269,7 +269,7 @@ Commands:
 
 Environment: Linux x64, 4 cores, .NET 10.0 (`Release`). Master `c6abb1b48` against the branch, in alternating processes, two
 rounds each (both values shown). The `stage5 ms` column is the default path: on the branch, the path choice
-(`S + 300 kmin >= 100 N`; [design](../../docs/design/COPLANAR_REGION_CLIPPING.md), follow-up `#2293`). Every 256-bit hash is
+(`S + 300 kmin >= 100 N`; [design](../../docs/internal/design/COPLANAR_REGION_CLIPPING.md), follow-up `#2293`). Every 256-bit hash is
 equal on master and the branch, and to legacy.
 
 ```bash

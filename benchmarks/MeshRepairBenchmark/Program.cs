@@ -861,7 +861,7 @@ class Program
         // BENCH_WRAP_COARSEN_CAP: MeshAlphaWrap.MaxAlphaCoarsening, the limit of the coarsening the budget applies (unset: no limit)
         string coarsenCap = Environment.GetEnvironmentVariable("BENCH_WRAP_COARSEN_CAP");
         if (coarsenCap != null) wrap.MaxAlphaCoarsening = double.Parse(coarsenCap, inv);
-        // BENCH_WRAP_PULL=1: MeshAlphaWrap.PullPinchPoints (the quality-aware manifold step, docs/design/ALPHA_WRAP_MANIFOLD_QUALITY.md)
+        // BENCH_WRAP_PULL=1: MeshAlphaWrap.PullPinchPoints (the quality-aware manifold step, docs/internal/design/ALPHA_WRAP_MANIFOLD_QUALITY.md)
         if (Environment.GetEnvironmentVariable("BENCH_WRAP_PULL") == "1") wrap.PullPinchPoints = true;
         // BENCH_WRAP_SNAP=1: MeshAlphaWrap.SnapToInput (#1478, the opt-in snap back onto the input, with its certified Hausdorff report)
         bool snap = Environment.GetEnvironmentVariable("BENCH_WRAP_SNAP") == "1";

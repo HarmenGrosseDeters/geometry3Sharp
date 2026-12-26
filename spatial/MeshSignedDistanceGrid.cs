@@ -692,18 +692,22 @@ namespace g3
                 bool taken = false;
                 grid_lock.Enter(ref taken);
 
-                Vector3d p = cell_center(idx);
-                int near_tid = Spatial.FindNearestTriangle(p);
-                Triangle3d tri = new Triangle3d();
-                Mesh.GetTriVertices(near_tid, ref tri.V0, ref tri.V1, ref tri.V2);
-                Vector3d closest = new Vector3d(), bary = new Vector3d();
-                double dsqr = DistPoint3Triangle3.DistanceSqr(ref p, ref tri, out closest, out bary);
-                distances[idx] = (float)Math.Sqrt(dsqr);
-                closest_tri[idx] = near_tid;
-                int idx_linear = distances.to_linear(ref idx);
-                Q.Add(idx_linear);
-                done[idx_linear] = true;
-                grid_lock.Exit();
+                // (the tree can throw, eg when out of date: the lock left taken made the other threads wait for ever)
+                try {
+                    Vector3d p = cell_center(idx);
+                    int near_tid = Spatial.FindNearestTriangle(p);
+                    Triangle3d tri = new Triangle3d();
+                    Mesh.GetTriVertices(near_tid, ref tri.V0, ref tri.V1, ref tri.V2);
+                    Vector3d closest = new Vector3d(), bary = new Vector3d();
+                    double dsqr = DistPoint3Triangle3.DistanceSqr(ref p, ref tri, out closest, out bary);
+                    distances[idx] = (float)Math.Sqrt(dsqr);
+                    closest_tri[idx] = near_tid;
+                    int idx_linear = distances.to_linear(ref idx);
+                    Q.Add(idx_linear);
+                    done[idx_linear] = true;
+                } finally {
+                    grid_lock.Exit();
+                }
             });
             if (DebugPrint) System.Console.WriteLine("done vertices");
             if (CancelF())

@@ -1,5 +1,5 @@
 #!/bin/sh
-# The D1 probe of docs/design/SAFE_ROUNDING_D1_DRIFT.md section 5: the reference rule as a prototype (a patch of
+# The D1 probe of docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md section 5: the reference rule as a prototype (a patch of
 # mesh_ops/MeshRoundingRepair.cs, switched on by G3_D1=ref; never merged as it is) against master's apex rule, on the
 # 14 Thingi10K models with D1 operations and 119829 / 119830. The models are fetched at run time and never committed.
 #   sh run.sh <work dir>        (from the repository root, at the commit the patch was made for: ca831be)

@@ -1,6 +1,6 @@
 # TpmsLattice benchmark
 
-Stage shares of `TpmsLattice.Compute` (design: [docs/design/TPMS_LATTICE.md](../../docs/design/TPMS_LATTICE.md) section 6).
+Stage shares of `TpmsLattice.Compute` (design: [docs/internal/design/TPMS_LATTICE.md](../../docs/internal/design/TPMS_LATTICE.md) section 6).
 
 ```
 dotnet run --project benchmarks/TpmsLattice -c Release -f net10.0 -- 2,4,6 16
@@ -39,14 +39,14 @@ Gyroid(+IWP)/Sheet, 4, 357911, 319028, 61.3, 433.1, 330.0, 141.8, 9/9/9
 Gyroid(+IWP)/Sheet, 6, 1092727, 1070044, 147.5, 1333.0, 1166.2, 491.0, 10/10/9
 ```
 
-The `(+IWP)` rows are the two-type hybrid (docs/design/TPMS_LATTICE.md section 9): gyroid sheet with `SecondType = IWP` across the plane
+The `(+IWP)` rows are the two-type hybrid (docs/internal/design/TPMS_LATTICE.md section 9): gyroid sheet with `SecondType = IWP` across the plane
 `x = periods / 2`, `SigmoidBlend` width 0.5; the "field" column there is both bare `Evaluate`s. The hybrid rows come from a later run of the whole benchmark than the other rows (same container; the two runs differ by the usual noise of a shared container, eg the first row 6.4 against 7.8 ms field and 151.7 against 155.1 ms compute).
 
 Reading (workload: gyroid / P / Neovius, 2 to 6 periods, 16 cubes per period; other workloads are not covered):
 
 - The hybrid costs about 1.15 times the constant gyroid sheet in `Compute` at 6 periods (1333 against 1157 ms; two fields and the weight at every node, the "field"
   column is 148 against 59 ms) and allocates the same (491 against 508 MB) at nearly the same triangle count. An earlier run of the hybrid, before the sliver guard was scaled by
-  the phase part of the Lipschitz bound (docs/design/TPMS_LATTICE.md 9.7), took 2782 ms and 1225 MB: the unscaled guard was a larger fraction of the field's range
+  the phase part of the Lipschitz bound (docs/internal/design/TPMS_LATTICE.md 9.7), took 2782 ms and 1225 MB: the unscaled guard was a larger fraction of the field's range
   than for the constant lattice and made the contouring much more expensive (it also thickened the lattice for steep weights, `SteepBlend_DoesNotThickenThePureSides`).
 - The graded gyroid sheet has fewer triangles than the constant one (the period grows to 2, so the surface area per volume falls) and
   costs about 0.7 of it in `Compute` at the same node count (775.6 against 1119.9 ms at 6 periods). The cost of the phase-map delegate

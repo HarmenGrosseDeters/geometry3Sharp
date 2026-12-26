@@ -6,7 +6,7 @@ using g3;
 namespace gs
 {
     // SurfaceTolerance (#2964): tets of a simplified copy of the input that stays within a tolerance of it, today's wrap if that is refused. Steps, limits and
-    // measurements: docs/design/TET_SURFACE_TOLERANCE.md
+    // measurements: docs/internal/design/TET_SURFACE_TOLERANCE.md
     public partial class MeshTetrahedralization
     {
         /// <summary>

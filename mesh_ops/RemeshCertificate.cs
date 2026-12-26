@@ -7,7 +7,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// A check of a remesh result against its input (docs/design/CERTIFIED_REMESHING.md section 10, item 2): reads both meshes,
+    /// A check of a remesh result against its input (docs/internal/design/CERTIFIED_REMESHING.md section 10, item 2): reads both meshes,
     /// changes neither. Each field says how it was decided:
     ///   - Closed, Manifold: combinatorial (IsClosed, CheckValidity), exact;
     ///   - SelfIntersectingPairs: MeshRepairMetrics.SelfIntersections, exact (ExactTriangleIntersection);

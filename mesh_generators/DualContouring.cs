@@ -349,7 +349,7 @@ namespace g3
         /// <summary>
         /// Adaptive simplification (default on, opt-out): where one vertex still fits the Hermite data of a block of 2^L
         /// cells within SimplifyTolerance finest cells, the block's vertices merge, so flat and smooth regions get large
-        /// triangles (see AdaptiveDualContouring and docs/design/DC_ADAPTIVE_SIMPLIFICATION.md; the result stays closed,
+        /// triangles (see AdaptiveDualContouring and docs/internal/design/DC_ADAPTIVE_SIMPLIFICATION.md; the result stays closed,
         /// manifold and, with ResolveSelfIntersections, free of self-intersections). Applies only to the dense mode with
         /// Implicit, ExactHermite and ResolveSelfIntersections, no HermiteF, no sparse mode, refinement, hidden gap / wall
         /// functions or recording; otherwise, and with Simplify false, Generate gives the uniform contour as before. The
@@ -1187,7 +1187,7 @@ namespace g3
             return p[e.Axis] > lo && p[e.Axis] < hi;
         }
 
-        // ---- the topology certificate (docs/design/CONTOURING_TOPOLOGY.md, Theorem 2) ----
+        // ---- the topology certificate (docs/internal/design/CONTOURING_TOPOLOGY.md, Theorem 2) ----
 
         /// <summary>
         /// (WindingContouring's topology certificate) record during Generate what Theorem 2 needs of the contour: off by
@@ -1417,7 +1417,7 @@ namespace g3
             }
         }
 
-        // ---- face vertices (option B of docs/design/DC_INTERSECTION_FREE.md) ----
+        // ---- face vertices (option B of docs/internal/design/DC_INTERSECTION_FREE.md) ----
         List<Vector3d> genMass, genPlane, genLast;
         List<Cell> genCell;
         internal List<int> genPatches;

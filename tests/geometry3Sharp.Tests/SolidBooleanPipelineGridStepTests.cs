@@ -12,7 +12,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// SolidBooleanPipeline.AutomaticSteps = Grid: a run that fails with RoundingNotClean or the sheet refusal RimInsideWorkpiece
-    /// is done once more with the inputs snapped to a cell taken from the data (docs/design/PIPELINE_GRID_STEP.md).
+    /// is done once more with the inputs snapped to a cell taken from the data (docs/internal/design/PIPELINE_GRID_STEP.md).
     /// </summary>
     public class SolidBooleanPipelineGridStepTests
     {
@@ -484,7 +484,7 @@ namespace geometry3Sharp.Tests
             Assert.Empty(p.Report.Route);
         }
 
-        // the reduced form of the measurement of docs/design/PIPELINE_GRID_STEP.md: boxes with faces at random coordinates, the rim of
+        // the reduced form of the measurement of docs/internal/design/PIPELINE_GRID_STEP.md: boxes with faces at random coordinates, the rim of
         // the sheet on four side faces and 1 to 16 ulps inside on each. A rounding boundary of the cell separates a pair with the chance
         // noise / cell, so a few boxes may stay refused; without the step none is cut
         [Fact]

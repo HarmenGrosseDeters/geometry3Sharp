@@ -8,7 +8,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The step of MeshRoundingRepair that removes a thin part on the wrong side of the surface where nothing else is to be repaired (#3463,
-    /// docs/design/SAFE_ROUNDING.md section 9.6). Planted parts of a few units in the last place in a block whose coordinates are near 2^30.
+    /// docs/internal/design/SAFE_ROUNDING.md section 9.6). Planted parts of a few units in the last place in a block whose coordinates are near 2^30.
     /// RoundingMisplacedPartResultTests: the results of Booleans.
     /// </summary>
     public class RoundingMisplacedPartTests

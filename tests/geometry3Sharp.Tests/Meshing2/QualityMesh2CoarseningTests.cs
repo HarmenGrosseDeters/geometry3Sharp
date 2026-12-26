@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// <see cref="QualityMesh2.CoarseningRounds"/>: removal (O14), the (2,1) move and ODT smoothing alternated after refinement
-    /// (docs/design/MESHING2D_GRADED_SEEDING.md, route (c)). The results are judged by the oracle, not only by the status.
+    /// (docs/internal/design/MESHING2D_GRADED_SEEDING.md, route (c)). The results are judged by the oracle, not only by the status.
     /// </summary>
     public class QualityMesh2CoarseningTests : IClassFixture<QualityMesh2CoarseningTests.IdleFixture>
     {

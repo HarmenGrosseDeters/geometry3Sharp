@@ -1485,7 +1485,7 @@ namespace gs
                     double sin2 = min_sine_squared(ta, tb, tc);
                     double size = Math.Max(ta.Distance(tb), Math.Max(tb.Distance(tc), tc.Distance(ta)));
                     double tol = Math.Max(Math.Max(ta.MaxAbs, Math.Max(tb.MaxAbs, tc.MaxAbs)), sin2 > 0 ? size / sin2 : double.PositiveInfinity) * 1.4210854715202004e-14;
-                    // (the distance to the closest point: the squared distance of DistPoint3Triangle3 cancels to about eps |p|^2 for a point in
+                    // (the distance to the closest point: the squared distance of DistPoint3Triangle3 cancelled to about eps |p|^2 until #3898 for a point in
                     // the plane, 1e-8 here, far above the rounding of the coordinates)
                     var dq = new DistPoint3Triangle3(p, new Triangle3d(ta, tb, tc));
                     dq.GetSquared();

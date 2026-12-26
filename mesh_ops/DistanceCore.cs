@@ -9,7 +9,7 @@ namespace g3
     /// <summary>
     /// The part of space nearer than Reach to a mesh, as cells of an octree that is built where it is asked. A cell counts as inside only if all of it is (in doubles; Reach has to
     /// leave room for their error). The state of a cell depends on the cell alone, and the cell size on the mesh and the limits, so the answers do not depend on the order of the questions or the threads.
-    /// docs/design/MITERED_COVERED_CUT_LINES.md, section 7a.
+    /// docs/internal/design/MITERED_COVERED_CUT_LINES.md, section 7a.
     /// </summary>
     internal sealed class DistanceCore
     {

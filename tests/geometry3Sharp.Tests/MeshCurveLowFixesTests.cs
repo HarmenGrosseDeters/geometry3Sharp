@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Low-severity shortcomings in mesh/ and curve/ from the class-by-class review
-    /// (docs/Analyse-2026-10.md, "Mängel" of sections 2.2 and 2.3).
+    /// (docs/internal/Analyse-2026-10.md, "Mängel" of sections 2.2 and 2.3).
     /// </summary>
     public class MeshCurveLowFixesTests
     {

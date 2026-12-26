@@ -115,7 +115,7 @@ namespace g3
 		}
 
 		public Vector2d SampleArcLength(double a) {
-			double t = a / ArcLength;
+			double t = ArcLength > 0 ? a / ArcLength : 0;      // (a circle of radius 0 is its centre)
 			double theta = start_angle + ((IsReversed) ? -t*MathUtil.TwoPI : t*MathUtil.TwoPI);
 			double c = Math.Cos(theta), s = Math.Sin(theta);
 			return new Vector2d(Center.x + Radius*c, Center.y + Radius*s);

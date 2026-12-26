@@ -1,4 +1,4 @@
-"""Z3 pilot 2, step 1: the D1 drift lemma of SafeRounding (docs/design/ROUNDING_DRIFT_APEX.md, corrected in
+"""Z3 pilot 2, step 1: the D1 drift lemma of SafeRounding (docs/internal/design/ROUNDING_DRIFT_APEX.md, corrected in
 fd931c69), checked before the rule is built.
 
 An edit removes the triangles R, adds A and moves the surface by at most delta. Every vertex has a drift d (0 at the
@@ -18,7 +18,7 @@ The lemma: one edit that satisfies the two-sided bounds (E1) / (E2) keeps I, and
 
 CHARGING below is the specification: the obligations are derived from it (edit_formula, obligations), so a change
 of the specification is checked by Z3. The code implemented it in Boolean 2.0; since Boolean 2.1 it implements the
-reference rule (drift_reference.py, docs/design/SAFE_ROUNDING_D1_DRIFT.md), and the lemma here is the comparison of
+reference rule (drift_reference.py, docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md), and the lemma here is the comparison of
 that note's section 3.3.
 
 Model (README, section 'Pilot 2, step 1'): the distances are real variables, the geometric facts are hypotheses (the

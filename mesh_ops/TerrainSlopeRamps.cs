@@ -8,7 +8,7 @@ using g3.CoreMathPort;
 namespace gs
 {
     /// <summary>
-    /// A ramp (haul road, access ramp) cut into the slope of a TerrainSlopeDesign (docs/design/TERRAIN_RAMPS.md, R1): a
+    /// A ramp (haul road, access ramp) cut into the slope of a TerrainSlopeDesign (docs/internal/design/TERRAIN_RAMPS.md, R1): a
     /// road of constant grade along a path, Width wide on the Side of the path, rising from its start on a toe.
     /// </summary>
     public class SlopeRamp
@@ -29,7 +29,7 @@ namespace gs
         public SlopeSpec? WallSlope;
     }
 
-    // Ramps (docs/design/TERRAIN_RAMPS.md, R1). Each straight path segment is a convex polygon piece of the cone envelope:
+    // Ramps (docs/internal/design/TERRAIN_RAMPS.md, R1). Each straight path segment is a convex polygon piece of the cone envelope:
     // F = max(the road plane, the outward strip planes of its edges, the fans at its corners), which is the road plane on
     // the polygon and the slope cone of its boundary outside (the wall above the road, and the end faces). The polygon
     // runs from the path inwards (towards the toe, so that the crest {S_lo = Z_R} lies on it) to the outer edge at Width

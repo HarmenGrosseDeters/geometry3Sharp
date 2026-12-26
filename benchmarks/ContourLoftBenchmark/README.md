@@ -1,6 +1,6 @@
 # ContourLoftBenchmark
 
-Scaling of `ContourLoft` (docs/design/CONTOUR_LOFT.md section 6): O(m n) triangle evaluations and O(m n log2 n) search
+Scaling of `ContourLoft` (docs/internal/design/CONTOUR_LOFT.md section 6): O(m n) triangle evaluations and O(m n log2 n) search
 steps of 10 states each. Inputs: two wavy closed curves (radius 10 and 8, five lobes) one unit apart, m and n vertices.
 The "ns per m n log2 n" column is flat when the search scales as claimed.
 
@@ -47,7 +47,7 @@ Reading: about 50-60 ns per m n log2 n for the search, the exact slope oracle ad
 triangle pair (2 m n calls), the exact self-intersection check of the band is below the noise. At the default
 `MaxCells` (2^22) a call takes about 3 s, 7 s with the slope oracle.
 
-## Stack (stage 2, `ContourLoftStack`, docs/design/CONTOUR_LOFT.md section 10)
+## Stack (stage 2, `ContourLoftStack`, docs/internal/design/CONTOUR_LOFT.md section 10)
 
 ```
 dotnet run --project benchmarks/ContourLoftBenchmark -c Release -- stack          # median of 3 runs per row
@@ -71,7 +71,7 @@ self-intersection check of the whole mesh, no refinement. Results (cloud contain
 Reading: the time is the stage 1 search of each slab (a composite contour of 2n vertices against n: about 1.3 s at n = 1000, as
 the stage 1 table above for 2048 x 1024); the overlay, the bridges and the exact check of the whole mesh are small against it.
 
-## Lowered saddle (`ContourLoftStack.LoweredSaddle`, docs/design/CONTOUR_LOFT.md section 10.11)
+## Lowered saddle (`ContourLoftStack.LoweredSaddle`, docs/internal/design/CONTOUR_LOFT.md section 10.11)
 
 ```
 dotnet run --project benchmarks/ContourLoftBenchmark -c Release -- saddle

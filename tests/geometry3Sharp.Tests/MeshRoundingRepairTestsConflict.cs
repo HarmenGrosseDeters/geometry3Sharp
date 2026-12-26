@@ -9,7 +9,7 @@ using H = geometry3Sharp.Tests.MetamorphicGapHelpers;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The conflict stage of MeshRoundingRepair (#2978, docs/design/SAFE_ROUNDING.md section 9.2): the last resort for a crossing, or a contact the
+    /// The conflict stage of MeshRoundingRepair (#2978, docs/internal/design/SAFE_ROUNDING.md section 9.2): the last resort for a crossing, or a contact the
     /// rounding made, on a thin sheet. A move of one corner removes the defect but makes a crossing with the next triangle of the sheet, so no
     /// single move is accepted; that corner moved together with a corner of the crossing it would make is.
     /// Two procedural states: a crossing (the one of the 114 UTM cases of SafeRoundingBoundTests that the strict bound left) and a contact

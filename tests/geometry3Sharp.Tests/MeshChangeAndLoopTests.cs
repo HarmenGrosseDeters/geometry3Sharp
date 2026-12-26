@@ -66,7 +66,7 @@ namespace geometry3Sharp.Tests
 
         // the documented behaviour for a list that repeats an id
         [Fact]
-        public void ModifyVertices_AppendedTwice_RevertsToTheSecondSave()
+        public void ModifyVertices_AppendedTwice_RevertsToTheFirstSave()
         {
             var m = new DMesh3();
             int v = m.AppendVertex(Vector3d.Zero);
@@ -76,16 +76,21 @@ namespace geometry3Sharp.Tests
                 m.SetVertex(v, new Vector3d(x, 0, 0));
             }
             change.Revert(m);
-            Assert.Equal(new Vector3d(1, 0, 0), m.GetVertex(v));
+            Assert.Equal(Vector3d.Zero, m.GetVertex(v));
         }
 
         [Fact]
-        public void RemoveTriangles_ListedTwiceFromExisting_ApplyThrows()
+        public void RemoveTriangles_ListedTwiceFromExisting_CountOnce()
         {
             DMesh3 m = BugHuntMeshes.Grid(2);
             var change = new RemoveTrianglesMeshChange();
             change.InitializeFromExisting(m, new[] { 0, 0, 5 });
-            Assert.ThrowsAny<Exception>(() => change.Apply(m));
+            int n = m.TriangleCount;
+            change.Apply(m);
+            Assert.Equal(n - 2, m.TriangleCount);
+            change.Revert(m);
+            Assert.Equal(n, m.TriangleCount);
+            Assert.True(m.IsTriangle(0) && m.IsTriangle(5) && m.CheckValidity(false, FailMode.ReturnOnly));
         }
 
         [Fact]

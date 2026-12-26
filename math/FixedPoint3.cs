@@ -7,7 +7,7 @@ namespace g3
 {
     /// <summary>
     /// A canonical ExactPoint3 in fixed width, for the exact points of ExactMeshArrangement
-    /// (docs/design/FIXED_WIDTH_EXACT_POINTS.md): X, Y, Z, W as sign and magnitude, the magnitudes in four 64-bit
+    /// (docs/internal/design/FIXED_WIDTH_EXACT_POINTS.md): X, Y, Z, W as sign and magnitude, the magnitudes in four 64-bit
     /// limbs each. Admitted iff every component has |v| &lt;= 2^255 - 1. No reference fields, so arrays of it are not
     /// traced by the GC: the point costs no objects, unlike four BigIntegers with their digit arrays.
     /// The representation is a function of the value (unused limbs are 0), so equal points have equal limbs.
@@ -627,7 +627,7 @@ namespace g3
             return Compare(Mul(az, bw, ref ar), Mul(bz, aw, ref ar));
         }
 
-        // ---- the triangle plane and its edge planes (ExactMeshArrangement.InputTriangle.compute_planes; docs/design/
+        // ---- the triangle plane and its edge planes (ExactMeshArrangement.InputTriangle.compute_planes; docs/internal/design/
         // CHEAPER_CONSTRUCTIONS.md, section 4.5) ----
         // Scratch by the length rule for inputs of 4 limbs, in this order of operations (every edge with its own
         // difference q - p, edge 0 included): 1011 limbs (counted by the independent review; the generator's 996 of

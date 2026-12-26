@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// An axis-aligned box with integer corners [X0,X1] x [Y0,Y1] x [Z0,Z1], X0 &lt; X1 etc. An immutable, printable
-    /// description of a Boolean operand (docs/design/BOOLEAN_PROPERTY_TESTS.md): meshes are built fresh from it.
+    /// description of a Boolean operand (docs/internal/design/BOOLEAN_PROPERTY_TESTS.md): meshes are built fresh from it.
     /// </summary>
     public sealed class IntBox
     {

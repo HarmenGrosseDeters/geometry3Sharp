@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The generated bisector predicates (math/Generated/BisectorPredicates.cs, from tools/PredicateCompiler/bisector.spec;
-    /// docs/design/BISECTOR_PREDICATES.md): each against an oracle that constructs the point exactly (BigInteger, its own
+    /// docs/internal/design/BISECTOR_PREDICATES.md): each against an oracle that constructs the point exactly (BigInteger, its own
     /// formulas: a parameter on the segment, Cramer's rule with replaced columns) and evaluates the distances on it, on
     /// random inputs at many scales, at exact zeros, on the three paths (filter, FixedArith, BigInteger), at the edges of
     /// the filter's range and under the similarities of the harness; and the generator's class-name argument and the
@@ -62,10 +62,10 @@ namespace geometry3Sharp.Tests
         {
             string doc = File.ReadAllText(Path.Combine(Dir, "BISECTOR_PREDICATES.md")).Replace("\r\n", "\n");
             Assert.True(doc.Contains(PredicateCompiler.Table(Spec)),
-                "the bound table of docs/design/BISECTOR_PREDICATES.md is out of date: regenerate it (tools/PredicateCompiler/README.md)");
+                "the bound table of docs/internal/design/BISECTOR_PREDICATES.md is out of date: regenerate it (tools/PredicateCompiler/README.md)");
         }
 
-        /// <summary> the degrees, gates and bounds this family was reviewed with (docs/design/BISECTOR_PREDICATES.md section 2) </summary>
+        /// <summary> the degrees, gates and bounds this family was reviewed with (docs/internal/design/BISECTOR_PREDICATES.md section 2) </summary>
         [Fact]
         public void Degrees_Gates_AndRootBounds_AreTheReviewedOnes()
         {

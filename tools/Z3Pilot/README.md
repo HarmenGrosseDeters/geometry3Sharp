@@ -86,7 +86,7 @@ obligations plus these reviewed bridges, not a claim that the direct query passe
 
 ### A genuine equivalent survivor from #376
 
-`docs/design/MESHING2D_FAST_ORACLE.md` records surviving single-margin mutations
+`docs/internal/design/MESHING2D_FAST_ORACLE.md` records surviving single-margin mutations
 of DistanceQueryBox. This pilot chooses **remove the final `+1e-300`** in
 `reach = sqrt(max(0,d2hi)) * (1+1e-12) + 1e-300`.
 
@@ -207,7 +207,7 @@ python3 -m unittest discover -s tools/Z3Pilot -p test_numerical_certificate_pilo
 
 ## Pilot 2: the error-bound rules of the predicate generator
 
-Step (2) of pilot 2 (docs/roadmap/research.md, "SMT checks with Z3"): the rules from which
+Step (2) of pilot 2 (docs/internal/roadmap/research.md, "SMT checks with Z3"): the rules from which
 `tools/PredicateCompiler` derives the static error bounds of its floating-point filters
 (`Compiler.cs`, `filter_bounds`, `emit_filter_value`, `emit_filter_decision`; today the filters of
 `Orient3dLPI` and `Orient3dTPI` in `math/Generated/IndirectPredicates.cs`) are stated one lemma per rule and
@@ -443,7 +443,7 @@ and the existing absolute coordinate envelope. This removes the old
 `|sample| <= 1` and `sample gap >= 2^-20` conditions. There is no replacement
 sample-magnitude ceiling or positive gap floor. Samples and level must be finite;
 a sorted crossing still has a strictly positive exact gap, by definition.
-The [relative-error design](../../docs/design/CONSERVATIVE_MC_RELATIVE_ERROR.md)
+The [relative-error design](../../docs/internal/design/CONSERVATIVE_MC_RELATIVE_ERROR.md)
 gives the complete algebraic bridge and the scope of the independent bounds review.
 
 Let `u = 2^-53`, exact `n = sigma-fa`, `d = fb-fa > 0`, and `T = n/d` in [0,1].
@@ -555,7 +555,7 @@ isolated execution passes without changing that lemma or accepting UNKNOWN.
 
 ## Pilot 2, step 1: the D1 drift lemma of SafeRounding (apex rule)
 
-Step (1) of pilot 2: the lemma of `docs/design/ROUNDING_DRIFT_APEX.md` (branch `claude/d1-drift-lemma`; checked at
+Step (1) of pilot 2: the lemma of `docs/internal/design/ROUNDING_DRIFT_APEX.md` (branch `claude/d1-drift-lemma`; checked at
 880f2a9a, its section 3 corrected to the (2.5) rounding model in fd931c69), checked before the rule is built
 (`drift_apex.py`). The rule: an edit that removes the triangles `R`, adds `A` and moves the surface by at most `δ` is
 accepted if `M + δ <= maxLength` (`M` the largest drift over the vertices of `R` and `A`, unchanged); with an **apex**
@@ -661,7 +661,7 @@ About 3 s of solver time locally (7 s for the run, report `results/drift_apex_20
 
 ## Pilot 2, step 1b: the reference rule for SafeRounding's drift (D1, implemented in Boolean 2.1)
 
-`drift_reference.py`, `test_drift_reference.py`; the note is `docs/design/SAFE_ROUNDING_D1_DRIFT.md` (the rule in
+`drift_reference.py`, `test_drift_reference.py`; the note is `docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md` (the rule in
 section 3, this check in section 4). The pilot checked the lemma before the rule was built, and searches tiny
 configurations for counterexamples; `MeshRoundingRepair.cs` implements it since Boolean 2.1.
 
@@ -719,7 +719,7 @@ Run `python3 tools/Z3Pilot/alpha_wrap_carving.py` (or `python3 -m unittest disco
 
 ## Pilot 4: the Devillers-Guigue prefilter of the arrangement
 
-`tritri_prefilter.py` checks the lemma of docs/design/TRITRI_PREFILTER.md over the reals (the code's predicates,
+`tritri_prefilter.py` checks the lemma of docs/internal/design/TRITRI_PREFILTER.md over the reals (the code's predicates,
 `ExactPredicates.Orient3d` on doubles, are exact, so no rounding is modelled). `U` is normalized to
 `(0,0,0), (1,0,0), (0,1,0)` by an affine map with positive determinant (the bridge in the note), `T`'s nine
 coordinates are free. The segments `T n plane(U)` and `U n plane(T)` are built from their definitions, not from the
@@ -787,7 +787,7 @@ factor 16 (S1), without its `1e-15` (S3), the condition `0.8 hypot` and the angl
 review of #1624, hence the split); the report records each query's time; result of 2026-11-25: `results/antipodal_segment_2026-11-25.json`.
 
 * `alpha_wrap_pinch_bisection.py` checks `RefineNonManifold` / `PullPinchPoints` (`#1045`,
-  `docs/design/ALPHA_WRAP_MANIFOLD_QUALITY.md`) in `mesh_ops/MeshAlphaWrap.cs` and
+  `docs/internal/design/ALPHA_WRAP_MANIFOLD_QUALITY.md`) in `mesh_ops/MeshAlphaWrap.cs` and
   `mesh_ops/AlphaWrapOracle.cs`. Rows read from the C# text (each has a `_control_` row that reruns it on a
   one-change copy of the source and must be sat): the accept test of `pulled_pinch_point`
   (`dx >= offset && dx <= PullMaxOffsets * offset`: an accepted pulled point is at most 2 offsets
@@ -853,7 +853,7 @@ python3 -m unittest discover -s tools/Z3Pilot -p test_alpha_wrap_passes.py -v
 
 Z3 checks for the 2D mesher `QualityMesh2` (owner 2026-11-08): the error bound of the exact-corner filter `ShortestEdgeCorner` (#437) and
 inequalities behind the termination arguments of the small-angle rules (#394, rule C in
-`docs/design/MESHING2D_SMALL_ANGLES_CONFORMING.md`). Nothing here is part of the library; the module reads the C# sources and fails when the
+`docs/internal/design/MESHING2D_SMALL_ANGLES_CONFORMING.md`). Nothing here is part of the library; the module reads the C# sources and fails when the
 code it models has changed (`source_contracts`, with a test that drift is detected).
 
 ```sh
@@ -904,7 +904,7 @@ absolute error of at most `2^-1075`. Additions and subtractions of doubles are e
 * `alpha_wrap_rounds_conflicts.py` checks parallel round reservation properties, livelock-freedom,
   worst-case hub deferral amplification, and candidate conflict-set relaxations (A, B, C, and A+C)
   for `MeshAlphaWrap.carve_rounds_loop` and `Delaunay3` round insertion (`#774`,
-  `docs/design/ALPHA_WRAP_ROUNDS.md`). The reservation sets of the four gate classes are a
+  `docs/internal/design/ALPHA_WRAP_ROUNDS.md`). The reservation sets of the four gate classes are a
   hand-written model; the nine source anchors (`carve_rounds_loop`, `PlanInsert` read set,
   `AssignInsertIds`, `ApplyInsert`) only detect drift of the transcribed spans and do not prove the
   model equals the code. Write-write disjointness, read-after-write absence and the cavity-closure
@@ -1054,7 +1054,7 @@ Run `python3 tools/Z3Pilot/alpha_wrap_oracle.py` (or `python3 -m unittest discov
 
 ## Continuous collision: corner error and axis discard
 
-`continuous_collision.py` checks the B1 bound in [CCD §10.2](../../docs/design/CCD.md#102-bound-b1-as-derived-for-the-review)
+`continuous_collision.py` checks the B1 bound in [CCD §10.2](../../docs/internal/design/CCD.md#102-bound-b1-as-derived-for-the-review)
 for one axis of `ContinuousCollision`. It propagates exact rational error bounds through the source evaluation order
 and uses Z3 linear real arithmetic to check that the bound covers the corner error and that a discard
 places every exact corner on the indicated side of the separation threshold. The two strict discard
@@ -1089,7 +1089,7 @@ python3 -m unittest discover -s tools/Z3Pilot -p test_continuous_collision.py -v
 Run `python3 tools/Z3Pilot/passage_wrap.py` (or `python3 -m unittest discover -s tools/Z3Pilot -p test_passage_wrap.py -v`) for the local obligations, source-drift checks (6 `PassageWrap` anchors) and 12 binary64 or exact replays on `mesh_ops/PassageWrap.cs`. The docstring of `passage_wrap.py` lists what is shown; in short:
 
 - **Tied to the C# text, with `_control_` reruns (one-change copies of the text, each sat):** the scaled form `MaxAlphaScaled` is the root of the clearance equation `(r - k a)^2 - a^2 = p^2`; the closed form of `MaxAlpha` (the bits of the earlier code on `[2^-100, 2^100]` with `(r - p) / r >= 2^-20`) and the scaled form are one function in real arithmetic; `IntervalLowerBound` never exceeds the exact `(fa + fb - len) / 2` (outward rounding, in a 3-bit exponent, 3-bit significand format, the comparison done on integer multiples of the subnormal step in a bit vector; rounding is monotone, so the argument does not depend on the format). The `_control_no_outward_rounding` rerun removes all six `ExactInterval.Up/Down` calls; removing a single layer is not observable (halfSum, halfLen and the result are each rounded outward).
-- **Lemmas, from their premises alone (`lemma_*`, `design_doc_*`, no controls):** optimality of the root, no positive valid alpha at `p >= r`, strict decrease in `p / r`; the barycentric variance identity, Claims 1-2 of `docs/design/PASSAGE_WRAP.md` and the 1-Lipschitz bound `f(t) >= (fa + fb - L) / 2`.
+- **Lemmas, from their premises alone (`lemma_*`, `design_doc_*`, no controls):** optimality of the root, no positive valid alpha at `p >= r`, strict decrease in `p / r`; the barycentric variance identity, Claims 1-2 of `docs/internal/design/PASSAGE_WRAP.md` and the 1-Lipschitz bound `f(t) >= (fa + fb - L) / 2`.
 - **Replays:** the constants are `2^-100`, `2^100`, `2^-20` and `2^-10` (the thresholds of #1777: relative gap and `1 - k^2`); the dispatch (transcribed) at `r = 3`, `p = 3 - 2^-50` and at `k = 1 - 2^-50` picks the scaled form, and the scaled form is accurate at the first; the closed form over-estimates at `r = 7`, `p = r - ulp(r)`, ratio 3 by 12.5 % ([#1777](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1777)); both forms agree to 1e-8 at the threshold; the error formula of the C# comment (`4 eps / ((1 - k^2) delta)`, arithmetic on that formula, not a derivation) is below `1 - BoundSafety` at both thresholds; the extreme-scale witnesses (`2^600`, `2^-600`, `IntervalLowerBound` overflow, `SafeLength` subnormal squares, `PolylineDistance` dot underflow, `estimate` division order, adjacent-double midpoint stall). All `MaxAlpha` replays evaluate a Python transcription of the C# expressions, not the C# text.
 - **Pinned, not modelled (drift detection only):** `SafeLength`, the margin and the branch and bound loop of `PolylineClearance`, `estimate`, and `SegmentDistance` beyond the dot-underflow replay.
 
@@ -1268,7 +1268,7 @@ The pilot checks the long intermediate range for stored edge counts and the forw
 python3 tools/Z3Pilot/intrinsic_flip.py --out /tmp/z3-intrinsic-flip-report.json
 ```
 
-## Exact-bound inventory lemmas (2026-11-25, `docs/qa/exact-bound-inventory.md`)
+## Exact-bound inventory lemmas (2026-11-25, `docs/internal/qa/exact-bound-inventory.md`)
 
 Three lemmas for the top gaps of the inventory. Each obligation is an UNSAT counterexample query with its assumptions SAT;
 each has a controlled mutant that must be SAT and is replayed outside Z3; each reads the constants it uses from the source
@@ -1457,7 +1457,7 @@ python3 -m unittest discover -s tools/Z3Pilot -p test_alpha_wrap_estimate.py -v
 ## Bisector predicates and their symbolic perturbation (`bisector_sos.py`, certified remeshing stage 1b)
 
 Real-arithmetic lemmas (quantifier free, nonlinear) about the exact formulas of `tools/PredicateCompiler/bisector.spec`
-and the cascades of `math/ExactBisectorSoS.cs` ([design/BISECTOR_PREDICATES.md](../../docs/design/BISECTOR_PREDICATES.md)
+and the cascades of `math/ExactBisectorSoS.cs` ([design/BISECTOR_PREDICATES.md](../../docs/internal/design/BISECTOR_PREDICATES.md)
 section 3). The error bounds of the generated filters are not modelled: the generator's rules and its Symbolic Taylor check
 own them. The source contracts pin the transcribed spans: the spec entries of `BisectorSide2`, `BisectorSide3`,
 `DistanceAbove2`, `DistanceAbove3` and `RadiusEdgeAbove`, and `Side1` to `Side3` of the perturbation. Each of the 21 UNSAT
@@ -1526,7 +1526,7 @@ python3 -m unittest discover -s tools/Z3Pilot -p test_boolean_next_phase_spikes.
 ## The pair path of a coplanar plane (`stage5_path_choice.py`, #2293, B2 lever 1)
 
 A cost model, not a proof about the code: the arrangement does not depend on the path a plane takes
-(docs/design/COPLANAR_REGION_CLIPPING.md 10.2-10.3). Per plane, legacy costs `alpha S + gamma kmin` and the proxy path
+(docs/internal/design/COPLANAR_REGION_CLIPPING.md 10.2-10.3). Per plane, legacy costs `alpha S + gamma kmin` and the proxy path
 `beta N` (S: the corner degrees of its triangles, kmin: the smaller side of two meshes' overlap on it), with the constants
 in their measured bands (alpha 0.08-0.2 us, beta 8-15 us, gamma 20-50 us). SAT: #2282's skip rules choose a path at least
 2x costlier on planes of one and of two meshes (witness: N = 1046, hub 261), and the rule without the overlap term does

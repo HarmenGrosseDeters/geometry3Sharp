@@ -10,7 +10,7 @@ using Xunit.Abstractions;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The proven horizontal bound of the catch line (docs/design/TERRAIN.md 5.5, "The proven bound",
+    /// The proven horizontal bound of the catch line (docs/internal/design/TERRAIN.md 5.5, "The proven bound",
     /// CatchLine.ProvenUncertainty): analytic cases where the band's width is known, the terrain's vertical uncertainty,
     /// and an oracle that samples the band directly (point location in the realized slope surface and the terrain, no
     /// code of the bound): every sampled point of the band is within the bound of some segment, or in a reported box.

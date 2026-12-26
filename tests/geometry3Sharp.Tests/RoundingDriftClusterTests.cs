@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The D1 mechanism of SafeRounding, reproduced procedurally, and an audit of the drift certificate
-    /// (docs/design/SAFE_ROUNDING_D1_DRIFT.md). A dense patch of tiny, well-shaped triangles on a unit sphere (as
+    /// (docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md). A dense patch of tiny, well-shaped triangles on a unit sphere (as
     /// RoundingDenseTessellationTests, here repaired directly, so the surface at the start is the input) is degenerate
     /// by area and contracted. Under the apex rule (before Boolean 2.1) each contraction charged its apex the largest
     /// drift among its vertices plus its own bound, so neighbouring contractions chained, and the budget was used up
@@ -186,7 +186,7 @@ namespace geometry3Sharp.Tests
             }
             Assert.Equal("", Invariance.Difference(a, c));
             Assert.Equal(ra.MaxDrift, rc.MaxDrift);
-            // a second repair of the result starts with a fresh budget (docs/design/SAFE_ROUNDING.md section 1)
+            // a second repair of the result starts with a fresh budget (docs/internal/design/SAFE_ROUNDING.md section 1)
             var again = new MeshRoundingRepair(a);
             again.Apply();
             Assert.True(again.MaxDrift <= again.MaxLength);

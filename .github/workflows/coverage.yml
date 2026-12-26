@@ -1,8 +1,8 @@
 name: Coverage
 
-# Changed-line coverage gate (docs/QA.md 2.6, tools/changed_line_coverage.py), run cyclically instead of on every PR (owner
+# Changed-line coverage gate (docs/internal/QA.md 2.6, tools/changed_line_coverage.py), run cyclically instead of on every PR (owner
 # decision 2026-11-10: coverlet makes the suites about 3x slower, a PR run would cost more than an hour of runner time).
-# Once a week on master (owner 2026-12-03, it was nightly: a daily run was red every day on lines nobody cleared, docs/qa/ci-and-gates.md
+# Once a week on master (owner 2026-12-03, it was nightly: a daily run was red every day on lines nobody cleared, docs/internal/qa/ci-and-gates.md
 # 2.16) it checks the lines changed since the last evaluated run, so a week of changes; it names the pull request that introduced
 # each uncovered line and reports them (a warning and the step summary; report only since 2026-12-08, it was red on every run: 11 of 11
 # scheduled runs). Incomplete evidence (a missing shard report) still fails the run. It blocks no PR: the uncovered lines become follow-up work.
@@ -42,7 +42,7 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 jobs:
-  # Runs once per scheduled day although two things can start it (docs/QA.md, "Scheduled runs"): a dispatcher at a fixed time and
+  # Runs once per scheduled day although two things can start it (docs/internal/QA.md, "Scheduled runs"): a dispatcher at a fixed time and
   # the cron line as the fallback. Skips when an earlier plain run of the same day is under way or green (tools/schedule_guard.py).
   guard:
     # a draft PR runs nothing here (owner 2026-11-23, runner load); marking it ready starts the run

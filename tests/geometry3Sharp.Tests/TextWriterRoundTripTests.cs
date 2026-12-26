@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The text writers write coordinates that read back bit for bit on every framework (docs/design/DETERMINISM.md, C3):
+    /// The text writers write coordinates that read back bit for bit on every framework (docs/internal/design/DETERMINISM.md, C3):
     /// .NET Framework's default and "R" formats keep 15 digits and lose bits, .NET Core's keep the shortest exact string.
     /// </summary>
     public class TextWriterRoundTripTests
@@ -41,7 +41,7 @@ namespace geometry3Sharp.Tests
         }
 
         // (.NET Framework's double.Parse("-0") returns +0: the sign of a zero is lost when reading, which is the parser's, not the
-        // writer's; the text "-0" is checked on its own. A correctly rounded parser, docs/design/DETERMINISM.md C2, restores it.)
+        // writer's; the text "-0" is checked on its own. A correctly rounded parser, docs/internal/design/DETERMINISM.md C2, restores it.)
         static bool SameValueBits(double x, double back)
         {
             if (x == 0 && back == 0) return true;

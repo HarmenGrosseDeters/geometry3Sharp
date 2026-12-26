@@ -8,7 +8,7 @@ using gs;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The checker of the extraction invariants I1-I4 of docs/design/QUAD_EXTRACTION_GUARANTEE.md (#2338 R2, owner 2026-12-07: option A, first
+    /// The checker of the extraction invariants I1-I4 of docs/internal/design/QUAD_EXTRACTION_GUARANTEE.md (#2338 R2, owner 2026-12-07: option A, first
     /// step: a test oracle, no change of the extraction). It reads one QuadRemesher run through the internal hook QuadRemesher.ExtractionProbe.
     ///
     /// - I1, embedded (on the graph as linked, before the cleanup): every level 0 vertex has its lattice frame; a zero-offset slot joins two

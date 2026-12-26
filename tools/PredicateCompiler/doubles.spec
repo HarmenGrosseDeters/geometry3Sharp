@@ -1,5 +1,5 @@
 # Exact sign predicates on double coordinates of any exponent, for the monomial pass of tools/PredicateCompiler
-# (Monomials.cs; docs/design/EXACT_FALLBACK_MONOMIALS.md): the stages of ExactPredicates beyond the range of the
+# (Monomials.cs; docs/internal/design/EXACT_FALLBACK_MONOMIALS.md): the stages of ExactPredicates beyond the range of the
 # expansions. 'dpredicate Name(points) inputs xy|xyz': the inputs are the double coordinates p.x, p.y (, p.z) of the
 # points; definitions and one 'sign' line as for ipredicate. Each formula is the homogeneous determinant with a
 # column of ones, so every leaf is an input and every monomial has the same degree; the pass expands it into its

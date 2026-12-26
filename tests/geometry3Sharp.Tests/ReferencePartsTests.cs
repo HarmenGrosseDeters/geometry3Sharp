@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The reference suite of functional technical parts (benchmarks/ReferenceParts, docs/QA.md): analytic soups with known targets and
+    /// The reference suite of functional technical parts (benchmarks/ReferenceParts, docs/internal/QA.md): analytic soups with known targets and
     /// deliberate defects, a chain of operations (repair, subtract a cut-out, reduce, STL and OBJ export) and functional checks after every
     /// step. These tests check the parts and the checks (a mutated mesh must fail its check), pin today's results of the chains (a known
     /// failing step is pinned with its measured value, not skipped) and check the invariance of the checks.

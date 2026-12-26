@@ -102,7 +102,8 @@ namespace g3
         // conversion operators
         public static implicit operator Segment3d(Segment3f v)
         {
-            return new Segment3d(v.Center, v.Direction, v.Extent);
+            // (a direction normalized in float has not length 1 in double)
+            return new Segment3d(v.Center, ((Vector3d)v.Direction).Normalized, v.Extent);
         }
         public static explicit operator Segment3f(Segment3d v)
         {
@@ -133,7 +134,7 @@ namespace g3
 		}
 
 		public void Reverse() {
-			update_from_endpoints(P1,P0);
+			Direction = -Direction;      // (from the rounded ends again it moved: 0.15 % of an edge of 1e-6 in map coordinates)
 		}
 
 		public IParametricCurve3d Clone() {

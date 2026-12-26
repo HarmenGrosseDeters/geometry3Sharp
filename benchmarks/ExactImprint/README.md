@@ -1,6 +1,6 @@
 # ExactImprint benchmark
 
-Cost of `ExactMeshImprint` against `ExactMeshBoolean` on the same procedural pairs (design: [EXACT_IMPRINT.md](../../docs/design/EXACT_IMPRINT.md) section 6).
+Cost of `ExactMeshImprint` against `ExactMeshBoolean` on the same procedural pairs (design: [EXACT_IMPRINT.md](../../docs/internal/design/EXACT_IMPRINT.md) section 6).
 No mesh files: two spheres (`Sphere3Generator_NormalizedCube`), the cutter offset or small.
 
 ```

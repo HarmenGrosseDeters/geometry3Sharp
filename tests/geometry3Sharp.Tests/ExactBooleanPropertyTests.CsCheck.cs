@@ -54,7 +54,7 @@ namespace geometry3Sharp.Tests
         static Gen<BoxCase> GenCase(Gen<(IntBox a, IntBox b)> pair) =>
             Gen.Select(pair, GenFrame, (p, f) => new BoxCase(p.a, p.b, f.k, f.t));
 
-        /// <summary> the box families of docs/design/BOOLEAN_PROPERTY_TESTS.md section 1, each its own campaign </summary>
+        /// <summary> the box families of docs/internal/design/BOOLEAN_PROPERTY_TESTS.md section 1, each its own campaign </summary>
         static Gen<(IntBox, IntBox)> GenFamily(string family)
         {
             switch (family) {

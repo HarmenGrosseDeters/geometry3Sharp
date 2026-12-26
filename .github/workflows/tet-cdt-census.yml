@@ -1,6 +1,6 @@
 name: Tet CDT census on Thingi10K
 
-# Step 0 of the P4(c) design study (docs/design/TET_CDT_DESIGN.md section 9, pre-registration issue 2736; owner approval 2026-12-13):
+# Step 0 of the P4(c) design study (docs/internal/design/TET_CDT_DESIGN.md section 9, pre-registration issue 2736; owner approval 2026-12-13):
 # per Thingi10K mesh, the exact PLC criterion of Diazzi et al. 2023, the library's defect flags, the smallest input dihedral, cap and needle
 # triangles, a thin-feature ratio, and how many input edges and triangles the Delaunay tetrahedralization of the vertices lacks
 # (benchmarks/TetCdtCensus). Measurement only: no tet mesh is built. Ids: the 500-mesh tet sample, the 40-mesh subset and the canary model 112544.
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       question:
-        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/internal/qa/benchmark-rules.md'
         default: ''
       queue_override:
         description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
@@ -65,7 +65,7 @@ jobs:
           sparse-checkout: tools/dispatch_guard.py
           path: guard
           persist-credentials: false
-      - name: Dispatch guard (question, queue; docs/qa/benchmark-rules.md)
+      - name: Dispatch guard (question, queue; docs/internal/qa/benchmark-rules.md)
         env:
           G_WORKFLOW: tet-cdt-census
           G_PILOT_RULE: 'off'

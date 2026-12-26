@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Parallel == serial for the grid and field samplers that had no determinism test (docs/qa/parallel-determinism-matrix.md,
+    /// Parallel == serial for the grid and field samplers that had no determinism test (docs/internal/qa/parallel-determinism-matrix.md,
     /// gap 2): the serial switch or SerialOnThisThread, the loop orders -1/1/2/3 of the schedule adversary, and repeated
     /// parallel runs give the same grid, bit for bit.
     /// </summary>

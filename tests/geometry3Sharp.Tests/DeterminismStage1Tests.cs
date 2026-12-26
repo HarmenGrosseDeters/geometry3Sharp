@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The tests that attack the arguments of the determinism proof, stage 1 (docs/design/DETERMINISM_PROOF.md section 5.4):
+    /// The tests that attack the arguments of the determinism proof, stage 1 (docs/internal/design/DETERMINISM_PROOF.md section 5.4):
     /// the exact building blocks ExactTriangulation2, SnapRounding2, ExactPlanarSimplify and TriangleBoxTree. The registrations
     /// of DeterministicApis.txt name these tests (DeterminismScopeAnalyzerTests checks that they exist); the box tree and the
     /// planar simplification are attacked by the tests of their own classes that the registrations name.

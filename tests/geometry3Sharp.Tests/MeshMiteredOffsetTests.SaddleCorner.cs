@@ -17,7 +17,7 @@ namespace geometry3Sharp.Tests
     public sealed class SaddleCornerFixture
     {
         const string TorusChain = "torus 9 0 | CertifiedRemesh 417218 | MiteredOffset 894062";
-        const string BoxChain = "box 1 98 | Smooth 945148 | Remesh 444168 | MiteredOffset 120966";
+        const string BoxChain = "box 1 100 | Smooth 945683 | Remesh 444171 | MiteredOffset 120966";
 
         public readonly (DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml) TorusCase;
         public readonly (DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml) BoxCase;

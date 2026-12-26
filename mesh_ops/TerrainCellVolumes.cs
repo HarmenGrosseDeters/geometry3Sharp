@@ -7,7 +7,7 @@ namespace gs
 {
     /// <summary>
     /// Cut and fill volume per cell of a regular XY lattice (grid cells, block-model columns) between two terrain surfaces
-    /// (docs/design/TERRAIN.md section 9.3, "2D columns"). Each surface is a height field (a TIN, or a <see cref="HeightGrid"/>, whose
+    /// (docs/internal/design/TERRAIN.md section 9.3, "2D columns"). Each surface is a height field (a TIN, or a <see cref="HeightGrid"/>, whose
     /// surface is the grid TIN <see cref="HeightGrid.BuildMesh"/>). The computation is that of <see cref="TerrainVolumeDifference"/>: the
     /// overlay polygons on which both surfaces are linear are additionally clipped by the cell rectangles, split at the zero line of the
     /// difference and integrated exactly (area times the value at the centroid), relative to a local origin.
@@ -45,7 +45,7 @@ namespace gs
         public int AfterOverlaps { get; private set; }
         public bool RequireHeightField = true;
         /// <summary>
-        /// Optional elevation bands for 3D blocks (docs/design/TERRAIN.md section 9.3): strictly increasing boundaries b0 &lt; b1 &lt; ... &lt; bm (m &gt;= 1), band k
+        /// Optional elevation bands for 3D blocks (docs/internal/design/TERRAIN.md section 9.3): strictly increasing boundaries b0 &lt; b1 &lt; ... &lt; bm (m &gt;= 1), band k
         /// is [b_k, b_k+1], in absolute z (not relative to the internal local origin); the two ends may be -infinity / +infinity (<c>{ -inf, +inf }</c> is one band over all heights). Null (the default): no blocks, and
         /// the outputs of the 2D cells are computed exactly as before. With bands, Compute() also fills <see cref="BlockCutVolume"/> and
         /// <see cref="BlockFillVolume"/>, and fails for invalid boundaries (NaN, not strictly increasing, fewer than 2) or more than <see cref="MaxCells"/>

@@ -450,11 +450,21 @@ namespace g3
         /// zero, it is possible that the inputs are linearly dependent (within
         /// numerical round-off errors).  On input, numInputs must be 1 or 2 and
         /// v0 through v(numInputs-1) must be initialized.  On output, the
-        /// vectors v0 through v2 form an orthonormal set.
+        /// vectors v1 and v2 and the direction of v0 form an orthonormal set (v0 itself is passed by value).
+        /// A v0 of any length other than 0 will do.  Where it is very short or long,
+        /// the returned length is that of a v0 scaled to about 1.
         /// </summary>
         public static double ComputeOrthogonalComplement(int numInputs, Vector3d v0, ref Vector3d v1, ref Vector3d v2 /*, bool robust = false*/)
         {
             if (numInputs == 1) {
+                // (v2 below is as long as v0 squared, and Normalize() takes anything below 2.2e-16 for 0. Scaling by a power of two changes no
+                // bit of the directions)
+                double size = v0.MaxAbs;
+                if ((size > 0 && size < 1.0 / 1024) || (size > 1024 && size <= double.MaxValue)) {
+                    if (size < 1e-290) { v0 *= 18014398509481984.0; v0 *= 18014398509481984.0; size = v0.MaxAbs; }     // (2^54 twice: out of the subnormal range)
+                    if (size > 1e300) { v0 *= 0.25; size *= 0.25; }       // (the inverse of 2^1023 is subnormal)
+                    v0 *= BitConverter.Int64BitsToDouble((2046L - ((BitConverter.DoubleToInt64Bits(size) >> 52) & 0x7FF)) << 52);
+                }
                 if (Math.Abs(v0[0]) > Math.Abs(v0[1])) {
                     v1 = new Vector3d( -v0[2], 0.0, +v0[0] );
                 }
