@@ -272,7 +272,6 @@ obligations of later stages, and their determinism is tested by `RestrictedDelau
 
 **Ledger** (stages 0 and 1; it is generated from `DeterministicApis.txt` and checked by `DeterminismScopeAnalyzerTests`, so it is stated once, in section 5.4). Stage 0 as merged (#871): 116 external members (37 of them geometry3Sharp members declared outside the kernel, 11 only on the `#if NET` side), 9 restricted to registered sites (21 sites), 1 restricted to `GetHashCode` implementations; 36 conditional-compilation blocks in 30 members; 2 `double` to integer conversions in 1 member(s); 18 `[SkipLocalsInit]` members.
 **Ledger** (generated from `DeterministicApis.txt`, checked by `DeterminismScopeAnalyzerTests`; stages 0 and 1): 627 external members (344 of them geometry3Sharp members declared outside the scope: 184 pinned, 163 assumed as obligations of stage 2; 12 only on the `#if NET` side), 79 restricted to registered sites (373 sites, 233 of them with an argument form and its tests), 1 restricted to `GetHashCode` implementations; 65 conditional-compilation blocks in 57 members; 16 `double` to integer conversions in 14 member(s); 39 `[SkipLocalsInit]` members; 106 delegate calls in 37 members and 66 string concatenations in 11 members, registered; 0 file restricted to a named type.
-  Stack Trace:
 
 **Claim.** On every runtime that satisfies T1 to T5 (section 4.1), every operation of the fourteen kernel files computes a
 function of its arguments alone: no value it returns depends on the schedule, the process, the platform's libm, the
@@ -431,7 +430,6 @@ rest of this table is what the registrations argue):
 
 **Ledger** (stages 0 and 1; it is generated from `DeterministicApis.txt` and checked by `DeterminismScopeAnalyzerTests`, so it is stated once, in section 5.4). Stage 0 as merged (#871): 116 external members (37 of them geometry3Sharp members declared outside the kernel, 11 only on the `#if NET` side), 9 restricted to registered sites (21 sites), 1 restricted to `GetHashCode` implementations; 36 conditional-compilation blocks in 30 members; 2 `double` to integer conversions in 1 member(s); 18 `[SkipLocalsInit]` members.
 **Ledger** (generated from `DeterministicApis.txt`, checked by `DeterminismScopeAnalyzerTests`; stages 0 and 1): 627 external members (344 of them geometry3Sharp members declared outside the scope: 184 pinned, 163 assumed as obligations of stage 2; 12 only on the `#if NET` side), 79 restricted to registered sites (373 sites, 233 of them with an argument form and its tests), 1 restricted to `GetHashCode` implementations; 65 conditional-compilation blocks in 57 members; 16 `double` to integer conversions in 14 member(s); 39 `[SkipLocalsInit]` members; 106 delegate calls in 37 members and 66 string concatenations in 11 members, registered; 0 file restricted to a named type.
-  Stack Trace:
 
 **Claim.** On every runtime that satisfies T1 to T5, `ExactTriangulation2`, `ExactPlanarSimplify`, `SnapRounding2` and `TriangleBoxTree`
 compute functions of their arguments (and, for the first two, of the values of the callbacks and of the stage 2 members listed
