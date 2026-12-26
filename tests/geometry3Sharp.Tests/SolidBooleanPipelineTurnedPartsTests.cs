@@ -569,5 +569,37 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(searched > 20 && left > 20 && changed > 2, searched + " searched, " + left + " not, " + changed + " changed");
         }
+
+        // turned, the first input gains the end of its foot (0.625) and the second one cuts as much off its bar: another solid with the same volume and the same area
+        [Fact]
+        public void ADifferenceThatGainsWhatItLoses_IsMarked()
+        {
+            DMesh3 a = Join(Box(0, 0, 0, 4, 4, 4), Reversed(Box(3, 2.5, 2.5, 5.5, 3, 3)), Box(0.9, 10, 0, 5, 12.5, 2.5));
+            DMesh3 b = Join(Box(-4.5, 9.25, -0.75, -0.5, 13.25, 3.25), Reversed(Box(-1.5, 9.75, -0.25, 1, 12.75, 2.75)));
+            var asGiven = new SolidBooleanPipeline(a, b, Ops.Difference) { RepairOnRefusal = false };
+            Assert.True(asGiven.Compute(), asGiven.Error);
+            var p = new SolidBooleanPipeline(a, b, Ops.Difference);
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal(Invariance.Volume(asGiven.Result), Invariance.Volume(p.Result), 9);
+            Assert.Equal(5.0, asGiven.Result.CachedBounds.Max.x);
+            Assert.Equal(5.5, p.Result.CachedBounds.Max.x);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // the inside-out part is in the second input of a Difference, or two of them cross each other and no other surface: the first run has an answer, and its self-crossings are not known
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AnInsideOutPart_ThatTheFirstRunDoesNotSee_IsLookedFor(bool two)
+        {
+            DMesh3 small = two ? Box(3.4, 5.3, 2.2, 3.9, 5.7, 2.6) : Box(2.3, 2.7, 2.1, 3.1, 3.5, 2.9);
+            DMesh3 b = two ? Join(Box(2, 2, 0, 7, 7, 5), Reversed(Box(3.2, 3.1, 2.4, 5.7, 5.8, 4.9)), Reversed(Box(3, 4.1, 1.2, 5.8, 5.9, 3.7)))
+                : Join(Box(0, 1, 1, 7, 6, 7), Reversed(Box(2, 3, 1, 8, 5, 6)));
+            Assert.NotEmpty(Steps(small, b, Ops.Difference, out SolidBooleanPipeline p));
+            Steps(small, b, Ops.Difference, out SolidBooleanPipeline all, true);
+            Assert.Equal((all.Status, all.Report.RepairVolumeNotConfirmed), (p.Status, p.Report.RepairVolumeNotConfirmed));
+            Assert.Equal(PS.Success, p.Status);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
     }
 }

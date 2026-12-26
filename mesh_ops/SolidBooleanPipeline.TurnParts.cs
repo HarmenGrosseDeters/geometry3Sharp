@@ -47,8 +47,12 @@ namespace gs
             if (!answered || Status == PipelineStatus.Cancelled)
                 return done;
             if (done) {
-                if (!sameSolid(first, Result))
-                    turnedChange = "; as given, the inputs have another result: there these parts are missing, and take away what they cover of the others";
+                // (turning only adds to an input, so a result of the same volume is the same solid; in a Difference with parts turned on both sides, one piece can come and another one of the same
+                // volume and area go)
+                bool bothSides = Operation == ExactMeshBoolean.Operations.Difference && readTurned.Any(u => u.Index == 0 && u.Parts > 0) && readTurned.Any(u => u.Index > 0 && u.Parts > 0);
+                bool same = sameSolid(first, Result);
+                if (bothSides || !same)
+                    turnedChange = "; as given, the inputs " + (same ? "can " : "") + "have another result: there these parts are missing, and take away what they cover of the others";
                 return true;
             }
             Inputs = asRead;

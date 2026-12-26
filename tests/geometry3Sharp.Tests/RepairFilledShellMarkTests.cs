@@ -53,6 +53,17 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Report.RepairVolumeNotConfirmed);
         }
 
+        // with the default such a result is refused: the refusal says why
+        [Fact]
+        public void AFilledHollow_IsRefusedByDefault_AndNamed()
+        {
+            var p = new SolidBooleanPipeline(new List<DMesh3> { Stored(2, 3), Cube(8, 9) }, Ops.Union);
+            Assert.False(p.Compute());
+            Assert.True(p.Report.RepairResultRefused);
+            Assert.Equal(217, ResultChecks.Volume(p.Report.UnconfirmedResult), 9);
+            Assert.Contains("may be a hollow space", p.Report.Route.Last(r => r.Name == "RepairOnRefusal").Change);
+        }
+
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void AFilledHollow_IsMarked_InEveryFrame(string frame)
