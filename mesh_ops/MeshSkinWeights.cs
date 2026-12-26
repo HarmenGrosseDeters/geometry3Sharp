@@ -118,10 +118,9 @@ namespace g3
             }
             groupCount = names.Count;
 
-            DMesh3 body = ClosedMesh != null ? new DMesh3(ClosedMesh, true) : Solid();
+            DMesh3 body = ClosedMesh != null ? WindingContouring.OrientedCopy(ClosedMesh) : Solid();     // (the inside is where the normals do not point: each part of the given mesh turned by itself)
             if (Cancelled) return Status.Cancelled;
             if (body == null || body.TriangleCount == 0 || !body.IsClosed()) return Status.NoClosedSurface;
-            if (ClosedMesh != null && SignedVolume(body) < 0) body.ReverseOrientation(); // the inside is where the normals do not point
             var tree = new DMeshAABBTree3(body, true);
             double[][] heat;
             Status status = Heat(body, tree, out heat);
@@ -142,17 +141,6 @@ namespace g3
                     foreach (var t in area) if (!t.V0.IsFinite || !t.V1.IsFinite || !t.V2.IsFinite) return false;
             }
             return MeshRepairMetrics.TriangleBounds(Mesh).MaxDim > 0;
-        }
-
-        static double SignedVolume(DMesh3 mesh)
-        {
-            Vector3d center = mesh.CachedBounds.Center;
-            double sum = 0;
-            foreach (int t in mesh.TriangleIndices()) {
-                var x = mesh.GetTriangle(t);
-                sum += (mesh.GetVertex(x.a) - center).Dot((mesh.GetVertex(x.b) - center).Cross(mesh.GetVertex(x.c) - center));
-            }
-            return sum / 6;
         }
 
         DMesh3 Solid()
