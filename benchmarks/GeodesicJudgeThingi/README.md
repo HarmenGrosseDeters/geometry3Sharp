@@ -28,7 +28,27 @@ the output says how much that is.
 **Known results first:** 40 folded sheets with a closed formula check library and judge, then 40 pairs of sheets that touch at one vertex (a path may run through it). Then planted faults have to be reported (distance too long, too short or missing, wrong
 source, wrong triangle, detour, numbers of a path that are not a number), or the program prints `CANARY FAIL` and stops.
 
-## Result (2026-12-26)
+## Results (2026-12-26)
+
+### Second run: the library runs through touching vertices
+
+100 random Thingi10K models (seed 20261227, three of them also in the first run), library at 4a3d28e0, run 51904544483. "Untouched" are the 78 models in which every triangle has an area; from the other 22 the program leaves some triangles out.
+
+| | Models as in the file (one run each) | Untouched models (three runs each) | All models, unusable triangles left out (three runs each) |
+|---|---|---|---|
+| answered | 80 of 100 | 232 of 234 | 291 of 300 |
+| refused, `DegenerateTriangles` | 19 | 0 | 7 |
+| refused, `WindowLimit` | 1 | 2 | 2 |
+| wrong | - | 0 | 0 |
+
+- **The last column says too much.** The first one is what a caller gets for a file, the middle one what the class does where every triangle has an area. A triangle without area can join its neighbours. Leaving it out then opens a slit, and paths go around it: right for that mesh, too long for the surface (up to half of the extent on the models compared).
+- **Triangles without area:** `MeshRobustRepair` is the way to remove them. It was tried on 9 of the 19 refused files: all 9 were answered in all runs that were finished (26 of 27), with no wrong result.
+- **Judged:** 1,143,691 of 1,208,389 distances (95 %), 402,076 named sources, 16,525 of 16,624 paths. Two paths ended with `TraceFailed`; 240 were not available because the distances came from the second attempt.
+- **Accuracy:** the largest error is 2.0e-13 of the extent and at most 0.3 % of the stated one.
+- **Time, one source:** median 0.044 s, 90 % below 0.86 s, largest 5.5 s. The median factor to the expected time below is 4.3; 11 of 98 models are above 10, the highest 390 (1,294 vertices, 4.6 s).
+- **Not finished in time:** one repaired model (3,982 triangles) needed between 0.02 s and more than 240 s, depending on the source. Paths wind around a tongue 0.11 of the extent long and at most 3e-6 wide.
+
+### First run
 
 100 random Thingi10K models with 100 to 100,000 triangles (seed 20261226), library as on master 882573b4, run 51894074956 of `real-data-run.yml`:
 
@@ -40,7 +60,8 @@ source, wrong triangle, detour, numbers of a path that are not a number), or the
 | wrong | 0 | 0 |
 
 - **Which mesh:** the table counts the mesh with equal corners joined and unusable triangles left out (17 models had some). With all triangles that `DMesh3` takes, 76 models are answered, 14 are refused with
-  `NonManifoldInput` and 10 with `DegenerateTriangles`.
+  `NonManifoldInput` and 10 with `DegenerateTriangles`. Leaving triangles out can open slits, see above; of the 83 untouched models 75 are answered in all runs.
+- **Repeated** with a judge that also reports numbers that are not a number (run 51902796326, commit 16e8155e): the same counts.
 - **Judged:** 933,107 of 1,074,319 distances (87 %), 340,201 named sources, 13,675 of 13,859 paths. Six runs on the two largest answered models were judged only near the source (35 to 59 % of the vertices).
 - **Accuracy:** the largest error is 2.5e-9 of the extent and at most a quarter of the stated one. No path failed.
 - **Limit of the statement:** none wrong in 80 answered models means below 3.7 % per answered model at 95 % confidence.
