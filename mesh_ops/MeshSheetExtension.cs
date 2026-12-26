@@ -47,7 +47,7 @@ namespace gs
         /// <summary>
         /// the largest tilt that the sheet's curvature behind the rim gives over a sampled depth, radians: a quadratic fitted to the sheet's vertices within two
         /// depth limits of a rim vertex, of which only what exceeds twice the fit's standard error counts, and never more than the turning seen there (0 for a flat
-        /// sheet and where there is too little to tell; a lower value on coarse noisy sheets). The refusals and <see cref="U"/> do not use it
+        /// sheet and where there is too little to tell; lower than the truth on coarse noisy sheets, and no measurement on very rough ones, where it can read high). The refusals and <see cref="U"/> do not use it
         /// </summary>
         public double CurvedDelta;
         /// <summary>
@@ -602,7 +602,8 @@ namespace gs
             void CurvatureBehind(VData vd)
             {
                 vd.Curvature = 0;
-                double window = 2 * maxDepthAbs, side = window / 4;                             // (along the rim a quarter is enough to average noise, and a fraction of the work)
+                // (along the rim a narrow strip is enough to average noise; it does not grow with a raised limit, or the work would grow with its square)
+                double window = 2 * maxDepthAbs, side = Math.Min(window / 4, 0.025 * D);
                 var n = Vector3d.Zero;
                 var front = new List<int>();
                 var seen = new HashSet<int>();
