@@ -1,5 +1,5 @@
-"""Z3 pilot 4: the termination of the midpoint split of DMeshAABBTree3's top-down build (spatial/DMeshAABBTree.cs,
-split_tri_set_midpoint), the rule that #451 broke: with centers that are adjacent doubles the midpoint rounds onto
+"""Z3 pilot 4: the termination of the midpoint split of DMeshAABBTree3's top-down build (spatial/DMeshAABBTree.cs and its
+parts: split_midpoint, called by split_tri_set_midpoint and, for large trees, level by level by split_tri_set_parallel), the rule that #451 broke: with centers that are adjacent doubles the midpoint rounds onto
 one end, one side of the partition is empty, and the same set was split again on the next axis without end (a
 stack overflow); the scan also ran past the set. QA 2.0 T14.
 
@@ -17,14 +17,16 @@ overflow fallback of the build gives finite centers up to MaxValue), a < b the e
       not hold there and the termination argument does not need it;
   O3  the sizes, for any n0 in [0, n] (m inside [a, b], on an end or infinite): after the guard (a side that is
       empty gets the half and half fallback iCount / 2) both sides are non-empty and smaller than the set of
-      n >= 2 elements, so the recursion is on strictly smaller sets and ends. A leaf is iCount < max(TopDownLeafMaxTriCount, 2),
-      so a set that is split has >= 2 (the source contract pins that leafLimit is passed as minTriCount and the
-      test `iCount < minTriCount`).
+      n >= 2 elements, so the recursion is on strictly smaller sets and ends; so does the level loop of the parallel
+      build, whose next level holds only such sides. A leaf is iCount < max(TopDownLeafMaxTriCount, 2), so a set that is
+      split has >= 2 (the source contract pins that leafLimit is passed as minTriCount and the test
+      `iCount < minTriCount`); the parallel build splits only sets above max(ParallelBuildSet = 8192, minTriCount).
 
 MUTANTS: without the guard an empty side is possible (SAT).
 
-The scans `while (l < iCount && ...)` and `while (r >= 0 && ...)` and the recursion on (iStart, n0) and
-(iStart + n0, n1) are not modelled as loops: `source_contracts` pins their text, each with a drift test.
+The scans `while (l < iCount && ...)` and `while (r >= 0 && ...)`, the recursion on (iStart, n0) and
+(iStart + n0, n1) and the level loop are not modelled as loops: `source_contracts` pins their text, each with a drift
+test.
 """
 import json
 import pathlib
@@ -57,41 +59,71 @@ def _function_body(text, signature):
     raise ValueError('unterminated function')
 
 
-def source_contracts(text=None, interval_text=None):
-    """The code the lemmas model, read from the sources (fails on drift instead of checking a stale transcription)."""
-    if text is None:
-        text = (ROOT / SOURCE).read_text(encoding='utf-8-sig').replace('\r\n', '\n')
-    if interval_text is None:
-        interval_text = (ROOT / INTERVAL).read_text(encoding='utf-8-sig').replace('\r\n', '\n')
-    body = _norm(_function_body(text, 'int split_tri_set_midpoint('))
-    required = [
-        'if(iCount<minTriCount){',                    # a set below the leaf limit is a leaf
-        'doublemidpoint=interval.Center;',
-        'if(interval.a<interval.b){',
-        'while(l<iCount&&centers[iStart+l][axis]<=midpoint)l++;',
-        'while(r>=0&&centers[iStart+r][axis]>midpoint)r--;',
-        'n0=l;n1=iCount-n0;',
-        'if(n0<1||n1<1){n0=iCount/2;n1=iCount-n0;}',
-        '}else{',
-        'n0=iCount/2;n1=iCount-n0;',
-        # the recursion on the two sides: the sets (iStart, n0) and (iStart + n0, n1), both of the sizes above
-        'child0=split_tri_set_midpoint(triangles,centers,iStart,n0,depth+1,minTriCount,tris,nodes,outbox);',
-        'child1=split_tri_set_midpoint(triangles,centers,iStart+n0,n1,depth+1,minTriCount,tris,nodes,outbox1);',
-    ]
+def read_tree(root=ROOT):
+    """DMeshAABBTree.cs and its partial files (spatial/DMeshAABBTree.*.cs), as one text"""
+    files = [root / SOURCE] + sorted((root / 'spatial').glob('DMeshAABBTree.*.cs'))
+    return '\n'.join(f.read_text(encoding='utf-8-sig') for f in files).replace('\r\n', '\n')
+
+
+def _in_order(text, signature, required):
+    body = _norm(_function_body(text, signature))
     pos = 0
     for r in required:
         i = body.find(r, pos)
         if i < 0:
-            raise ValueError('split_tri_set_midpoint no longer contains (in this order): ' + r)
-        pos = i
+            raise ValueError(signature[4:-1] + ' no longer contains (in this order): ' + r)
+        pos = i + len(r)
+
+
+def source_contracts(text=None, interval_text=None):
+    """The code the lemmas model, read from the sources (fails on drift instead of checking a stale transcription)."""
+    if text is None:
+        text = read_tree()
+    if interval_text is None:
+        interval_text = (ROOT / INTERVAL).read_text(encoding='utf-8-sig').replace('\r\n', '\n')
+    _in_order(text, 'int split_midpoint(', [
+        'doublemidpoint=interval.Center;',
+        'intn0;',
+        'if(interval.a<interval.b){',
+        'while(l<iCount&&centers[iStart+l][axis]<=midpoint)l++;',
+        'while(r>=0&&centers[iStart+r][axis]>midpoint)r--;',
+        'n0=l;',
+        'if(n0<1||n0>=iCount)n0=iCount/2;',
+        '}else{',
+        'n0=iCount/2;',
+        '}returnn0;',
+    ])
+    _in_order(text, 'int split_tri_set_midpoint(', [
+        'if(iCount<minTriCount){',                    # a set below the leaf limit is a leaf
+        'intn0=split_midpoint(triangles,centers,iStart,iCount,depth),n1=iCount-n0;',
+        # the recursion on the two sides: the sets (iStart, n0) and (iStart + n0, n1), both of the sizes above
+        'child0=split_tri_set_midpoint(triangles,centers,iStart,n0,depth+1,minTriCount,tris,nodes,outbox);',
+        'child1=split_tri_set_midpoint(triangles,centers,iStart+n0,n1,depth+1,minTriCount,tris,nodes,outbox1);',
+    ])
+    # large trees: the same split, one level of sets after the other until every set is at most the limit
+    _in_order(text, 'int split_tri_set_parallel(', [
+        'intlimit=Math.Max(ParallelBuildSet,minTriCount);',
+        'while(level.Count>0){',
+        'if(s.Count<=limit)return;',
+        'intn0=split_midpoint(triangles,centers,s.Start,s.Count,s.Depth);',
+        's.Low=newbuild_set{Start=s.Start,Count=n0,Depth=s.Depth+1};',
+        's.High=newbuild_set{Start=s.Start+n0,Count=s.Count-n0,Depth=s.Depth+1};',
+        'level=newList<build_set>();',
+        'if(s.Low==null)small.Add(s);else{level.Add(s.Low);level.Add(s.High);}',
+        's.Root=split_tri_set_midpoint(triangles,centers,s.Start,s.Count,s.Depth,minTriCount,s.Tris,s.Nodes,outs.Box);',
+    ])
     whole = _norm(text)
-    for r in ('intleafLimit=Math.Max(TopDownLeafMaxTriCount,2);',
+    for r in ('constintParallelBuildSet=8192;',
+              'intleafLimit=Math.Max(TopDownLeafMaxTriCount,2);',
+              '?split_tri_set_parallel(triangles,centers,count,leafLimit,tris,nodes,outrootBox)',
               ':split_tri_set_midpoint(triangles,centers,0,count,0,leafLimit,tris,nodes,outrootBox);'):
         if whole.count(r) != 1:
-            raise ValueError('the caller no longer contains exactly once: ' + r)
+            raise ValueError('the source no longer contains exactly once: ' + r)
+    if whole.count('split_midpoint(') != 3:
+        raise ValueError('split_midpoint has another caller than the two builds')
     if '(b+a)*0.5' not in _norm(interval_text):
         raise ValueError('Interval1d.Center is no longer (b + a) * 0.5')
-    return dict(center='(b + a) * 0.5', guard='n0 < 1 || n1 < 1', fallback='iCount / 2', leaf_limit_min=2)
+    return dict(center='(b + a) * 0.5', guard='n0 < 1 || n0 >= iCount', fallback='iCount / 2', leaf_limit_min=2)
 
 
 def _check(hyps, bad, timeout_ms):
@@ -166,7 +198,7 @@ def run(timeout_ms=120000):
 
     # O3 on integers, for any n0 in [0, n]: after the guard both sides are non-empty and smaller than the set
     n, n0, n1 = z.Ints('n n0 n1')
-    guarded = z.If(z.Or(n0 < 1, n1 < 1), z.And(n0 == n / 2, n1 == n - n0), z.BoolVal(True))
+    guarded = z.If(z.Or(n0 < 1, n0 >= n), z.And(n0 == n / 2, n1 == n - n0), z.BoolVal(True))
     rows.append(_row('O3_after_the_guard_both_sides_are_smaller_than_the_set',
                      [n >= 2, n0 >= 0, n1 >= 0, n0 + n1 == n, guarded],
                      z.Not(z.And(n0 >= 1, n1 >= 1, n0 < n, n1 < n)), timeout_ms, 'unsat'))
