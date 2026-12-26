@@ -278,6 +278,8 @@ namespace geometry3Sharp.Tests
             var all = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, CancelF = () => { System.Threading.Interlocked.Increment(ref calls); return false; } };
             Assert.True(all.Apply());
             Assert.True(all.UsedFullReading);
+            // (without the questions of the mark DividedSpace: they come when the result stands)
+            calls -= MeshRobustRepairDividedSpaceTests.Questions(input, all);
             for (int k = 1; k < 8; ++k) {
                 int left = calls * k / 8;
                 var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, CancelF = () => System.Threading.Interlocked.Decrement(ref left) < 0 };

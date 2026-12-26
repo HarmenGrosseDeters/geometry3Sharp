@@ -136,6 +136,9 @@ namespace gs
                 why.Add("it lost " + Report.RepairLostParts + " part(s) of the inputs");
             if (Report.RepairResultError > 0)
                 why.Add("about " + (100 * Report.RepairResultError).ToString("G2", CultureInfo.InvariantCulture) + " % of the solid is on the wrong side");
+            if (Report.DividedSpaceVolumeShare > RepairOnRefusalMaxResultError)
+                why.Add("an input has walls around a space on all sides without saying whether it is solid, and the repair filled a part of it (at least "
+                    + (100 * Report.DividedSpaceVolumeShare).ToString("G2", CultureInfo.InvariantCulture) + " % of the solid is wrong)");
             foreach (SolidBooleanInputRepair r in repairs)
                 if (r.OpenPartsLost > 0)
                     why.Add("the copy of input " + r.Index + " lacks loose sheets");

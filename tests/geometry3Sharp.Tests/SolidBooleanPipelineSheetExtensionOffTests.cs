@@ -114,7 +114,7 @@ namespace geometry3Sharp.Tests
                     continue;       // (#1786, likewise)
                 if (f.Name == "RepairLostParts" && 0.Equals(f.GetValue(p.Report)))
                     continue;       // (#1786, likewise)
-                if ((f.Name == "LeftOutParts" && p.Report.LeftOutParts.Count == 0) || ((f.Name == "LeftOutVolumeShare" || f.Name == "ClosedOpeningVolumeShare") && 0.0.Equals(f.GetValue(p.Report))) || (f.Name == "UnconfirmedResult" && p.Report.UnconfirmedResult == null))
+                if ((f.Name == "LeftOutParts" && p.Report.LeftOutParts.Count == 0) || ((f.Name == "LeftOutVolumeShare" || f.Name == "ClosedOpeningVolumeShare" || f.Name == "DividedSpaceVolumeShare") && 0.0.Equals(f.GetValue(p.Report))) || (f.Name == "UnconfirmedResult" && p.Report.UnconfirmedResult == null))
                     continue;       // (#1786, likewise)
                 if (f.Name == "RepairResultError" && double.NaN.Equals(f.GetValue(p.Report)))
                     continue;       // (#1786, likewise)
