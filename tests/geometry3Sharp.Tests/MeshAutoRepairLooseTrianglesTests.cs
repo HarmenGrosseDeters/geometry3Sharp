@@ -65,6 +65,36 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // everything loose, the upper half turned: only the sides around the half count for how far the halves meet, not those between its own triangles
+        [Theory]
+        [InlineData("ball")]
+        [InlineData("box")]
+        public void ATurnedHalfOfALooseBodyFollowsTheRest(string name)
+        {
+            DMesh3 body = Body(name), given = Loose(body, t => body.GetTriCentroid(t).z > 0.1, t => true);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = Invariance.Transformed(given, s);
+                Assert.True(new MeshAutoRepair(m).Apply(), s.Name);
+                IsBody(body, m, s.Scale, s.Name);
+            }
+        }
+
+        // the same with a missing triangle at four of the 16 places where the halves meet: they agree although they do not meet all the way round
+        [Fact]
+        public void ATurnedHalfWithMissingTrianglesFollowsTheRest()
+        {
+            DMesh3 body = Body("box"), holed = new DMesh3(body);
+            var missing = body.TriangleIndices().Where(t => body.GetTriCentroid(t) is Vector3d c && Math.Abs(c.x) > 0.999 && c.z > 0.1 && c.z < 0.2 && ((c.y + 1) % 1) < 0.5).ToList();
+            Assert.Equal(4, missing.Count);
+            foreach (int t in missing) holed.RemoveTriangle(t);
+            DMesh3 given = Loose(holed, t => holed.GetTriCentroid(t).z > 0.1, t => true);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = Invariance.Transformed(given, s);
+                Assert.True(new MeshAutoRepair(m).Apply(), s.Name);
+                IsBody(body, m, s.Scale, s.Name);
+            }
+        }
+
         // what lies inside is told by the direction of the triangles, so they agree before it is removed: with a smaller body inside, only the outer one is left
         [Theory]
         [InlineData("ball", MeshAutoRepair.RemoveModes.Interior)]
