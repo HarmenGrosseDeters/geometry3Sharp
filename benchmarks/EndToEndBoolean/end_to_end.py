@@ -757,6 +757,23 @@ def canary(fix=None):
             for p in ("pipeline_refusal", "pipeline_strict", "pipeline_exactmarked"):
                 if v.get(p, ["right"] * 3) != ["right"] * 3: bad.append(f"{n} {pose}: {p} {v[p]}")
             if n == "clean" and any(x != ["right"] * 3 for x in v.values()): bad.append(f"clean {pose}: {v}")
+    # (run branch only) a block with a notch that has its own walls and over it the faces of the block: the repair fills a part of it, says so, and the default refuses
+    w, V, F = ([0, 2.5, 4], [0, 2.5, 4], [0, 1.5, 3]), [[x, y, z] for x in (0, 2.5, 4) for y in (0, 2.5, 4) for z in (0, 1.5, 3)], []
+    for c in [(i, j, k) for i in (0, 1) for j in (0, 1) for k in (0, 1)]:
+        for ax in range(3):
+            for side in (0, 1):
+                n = list(c); n[ax] += 2 * side - 1; out = not 0 <= n[ax] <= 1
+                if c == (1, 1, 1) and not out or not out and tuple(n) != (1, 1, 1): continue
+                a = list(c); a[ax] += side; u, v = (ax + 1) % 3, (ax + 2) % 3; q4 = []
+                for du, dv in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                    p = list(a); p[u] += du; p[v] += dv; q4.append(p[0] * 9 + p[1] * 3 + p[2])
+                if not side: q4 = q4[::-1]
+                F += [[q4[0], q4[1], q4[2]], [q4[0], q4[2], q4[3]]]
+    write_off(os.path.join(d, "notch.off"), V, F)
+    r = case(os.path.join(d, "notch.off"), os.path.join(d, "clean.off"), "random", q, t, 120, fix)
+    r1, s1 = r["paths"].get("repair", {}), r["paths"].get("pipeline_strict", {}).get("Union", {})
+    print("canary notch", r1.get("divided_A"), r1.get("losses_A"), s1.get("status"), (s1.get("step_failed") or "")[-300:], len(F))
+    if not 0.01 < r1.get("divided_A", 0) < 0.06 or "DividedSpace" not in r1.get("losses_A", "") or s1.get("status") != "refused": bad.append("notch not seen")
     # a touch is no crossing: two cubes with a common edge are right on every path of ours and marked as touching; two overlapping shells handed on as they are cross
     edge = box((1, 1, 0), (2, 2, 1)); write_off(os.path.join(d, "edge.off"), *join(clean, edge))
     for f in ("edge", "two"):
