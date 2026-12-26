@@ -119,6 +119,47 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Winding(on.Mesh, new Vector3d(1, 0.1, -0.1)), 0.99, 1.01);
         }
 
+        /// <summary> what the wrap holds is read from the crossings of the lines with its surface: the same share, bit for bit, as with its winding number at every place, also where the wrap is
+        /// inside out, stored twice, open or has touching parts, and the crossings do not tell </summary>
+        [Fact]
+        public void TheShareFromCrossings_IsTheShareFromWindingNumbers()
+        {
+            DMesh3 two = Box(Vector3d.Zero, 0.5, 4), body = Box(Vector3d.Zero, 0.4, 3), beside = Box(new Vector3d(1, 0, 0), 0.3, 4);
+            MeshEditor.Append(two, beside);
+            DMesh3 insideOut = new DMesh3(body), twice = new DMesh3(body), touching = new DMesh3(body), open = new DMesh3(body), hollow = new DMesh3(body), inner = Box(Vector3d.Zero, 0.2, 3);
+            insideOut.ReverseOrientation();
+            MeshEditor.Append(twice, body);
+            MeshEditor.Append(touching, Box(new Vector3d(0.6, 0, 0), 0.2, 2));
+            open.RemoveTriangle(0);
+            inner.ReverseOrientation();
+            MeshEditor.Append(hollow, inner);
+            foreach (DMesh3 wrap in new[] { two, body, beside, insideOut, twice, touching, open, hollow }) {
+                double share = MeshRobustRepairWrapVolume.MissingShare(two, two, wrap, grid: 16);
+                Assert.Equal(MeshRobustRepairWrapVolume.MissingShare(two, two, wrap, grid: 16, crossings: false), share);
+                Assert.True(ReferenceEquals(wrap, two) ? share == 0 : share > 0.1);
+            }
+            Assert.Equal(1, MeshRobustRepairWrapVolume.MissingShare(two, two, insideOut, grid: 16));
+        }
+
+        /// <summary> the one line per axis of a grid of 1 runs through a corner of the wrap, where it meets several triangles at once </summary>
+        [Fact]
+        public void ALineThroughACornerOfTheWrap_IsReadByTheWindingNumber()
+        {
+            DMesh3 given = Box(0.5 * Vector3d.One, 0.5, 1), wrap = Box(0.5 * Vector3d.One, 0.6, 1);
+            for (int axis = 0; axis < 3; ++axis) {
+                Vector3d q = Vector3d.Zero;
+                q[axis] = -0.1;
+                q[(axis + 1) % 3] = 0.4142;
+                q[(axis + 2) % 3] = 0.5772;
+                var tree = new DMeshAABBTree3(wrap, true);
+                int t = tree.FindNearestTriangle(q);
+                Assert.Equal(MeshResult.Ok, wrap.PokeTriangle(t, out DMesh3.PokeTriangleInfo poke));
+                wrap.SetVertex(poke.new_vid, q);
+            }
+            Assert.True(wrap.IsClosed());
+            Assert.Equal(0, MeshRobustRepairWrapVolume.MissingShare(given, given, wrap, grid: 1));
+        }
+
         /// <summary> cancelled at any call: false, and not refused for the volume </summary>
         [Fact]
         public void Cancelled_AtAnyCall_IsFalse()

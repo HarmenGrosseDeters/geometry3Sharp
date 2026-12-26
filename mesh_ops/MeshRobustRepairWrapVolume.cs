@@ -38,7 +38,8 @@ namespace gs
         /// <summary> the share (0 to 1); NaN if the input has no solid on any of the lines </summary>
         /// <param name="winding"> the first two readings: SureWinding asks only for places closed in on nearly all sides, not for those under an open roof </param>
         /// <param name="parts"> parts of the reading: a place counts too if the surface of one of them alone closes it in </param>
-        internal static double MissingShare(DMesh3 given, DMesh3 reference, DMesh3 wrap, bool parallel = true, int grid = Grid, double winding = Winding, List<DMesh3> parts = null)
+        /// <param name="crossings"> (tests) false: the winding number of the wrap is asked at every place, as on the lines that meet an edge of the wrap </param>
+        internal static double MissingShare(DMesh3 given, DMesh3 reference, DMesh3 wrap, bool parallel = true, int grid = Grid, double winding = Winding, List<DMesh3> parts = null, bool crossings = true)
         {
             AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(given);
             if (given.TriangleCount == 0 || wrap.TriangleCount == 0 || !(box.Volume > 0))
@@ -50,11 +51,13 @@ namespace gs
             foreach (DMesh3 part in parts ?? new List<DMesh3>())
                 partTrees.Add(tree(part, box.Center));
             var rays = directions();
+            bool wrapCloses = crossings && wrap.IsClosed();
             int n = grid;
-            var kept = new double[3 * n];
-            var missing = new double[3 * n];
             // (summed per slab of lines in parallel, the slabs in order: deterministic)
-            Action<int> slab = (i) => {
+            // the solid of slab i in the wrap (inWrap) or outside of it. Most wraps leave nothing out, so the places outside are asked first and the others only where they matter
+            // (any: 1 at the first place found)
+            Func<int, bool, bool, double> slab = (i, inWrap, any) => {
+                double sum = 0;
                 int axis = i / n, u = (axis + 1) % 3, v = (axis + 2) % 3;
                 Vector3d size = box.Max - box.Min, direction = Vector3d.Zero, start = box.Min;
                 direction[axis] = 1;
@@ -62,6 +65,7 @@ namespace gs
                 start[axis] -= piece;       // (outside, so that a side of the box is hit too)
                 var hits = new List<int>();
                 var cuts = new List<double>();
+                var through = new List<Crossing>();
                 for (int k = 0; k < n; ++k) {
                     Vector3d origin = start;
                     // (each line elsewhere in its cell: in step, all of them can pass bars that run along the axes)
@@ -80,12 +84,20 @@ namespace gs
                             cuts.Add(at);
                     }
                     cuts.Sort();
+                    bool known = wrapCloses && cross(wrapTree, ray, hits, through);
+                    int passed = 0;
                     for (int c = 1; c < cuts.Count; ++c) {
                         double length = cuts[c] - cuts[c - 1];
                         if (!(length > 0))
                             continue;
+                        double middle = 0.5 * (cuts[c] + cuts[c - 1]);
                         Vector3d q = origin;
-                        q[axis] += 0.5 * (cuts[c] + cuts[c - 1]);
+                        q[axis] += middle;
+                        while (passed < through.Count && through[passed].At <= middle)
+                            ++passed;
+                        bool inside = known && passed % 2 == 1;
+                        if (inside && inWrap == false)
+                            continue;
                         double w = Math.Abs(givenTree.FastWindingFor(q, 0.5, winding, NestedWinding));
                         // (an open sheet beside a body takes from its winding number, and the rays that meet it are odd: the body's own surface closes the place in all the same. Not in a room whose inner walls are a part of their own: there the whole is empty)
                         DMeshAABBTree3 body = null;
@@ -96,25 +108,63 @@ namespace gs
                             continue;
                         if (body == null && referenceTree != givenTree && !(Math.Abs(referenceTree.FastWindingFor(q, winding)) > winding))
                             continue;
-                        double weight = 1 / (size[axis] / length + size[u] / piece_length(givenTree, q, u, box) + size[v] / piece_length(givenTree, q, v, box));
-                        if (wrapTree.FastWindingFor(q, 0.5) > 0.5)
-                            kept[i] += weight;
-                        else if (body != null || w >= NestedWinding || crossed_oddly(givenTree, q, rays))
-                            missing[i] += weight;
+                        // (in a slit as thin as the rounding of the coordinates the crossings say outside and the winding numbers inside: then of the input and of the wrap alike)
+                        if (inside == false && (wrapTree.FastWindingFor(q, 0.5) > 0.5) != inWrap)
+                            continue;
+                        if (inWrap == false && !(body != null || w >= NestedWinding || crossed_oddly(givenTree, q, rays)))
+                            continue;
+                        if (any)
+                            return 1;
+                        sum += 1 / (size[axis] / length + size[u] / piece_length(givenTree, q, u, box) + size[v] / piece_length(givenTree, q, v, box));
                     }
                 }
+                return sum;
             };
-            if (parallel)
-                gParallel.ForEach(Interval1i.Range(3 * n), slab);
-            else
-                for (int i = 0; i < 3 * n; ++i)
-                    slab(i);
+            Func<bool, double[]> all = (inWrap) => {
+                var sums = new double[3 * n];
+                if (parallel)
+                    gParallel.ForEach(Interval1i.Range(3 * n), i => { sums[i] = slab(i, inWrap, false); });
+                else
+                    for (int i = 0; i < 3 * n; ++i)
+                        sums[i] = slab(i, inWrap, false);
+                return sums;
+            };
+            double[] missing = all(false);
             double solid = 0, lost = 0;
-            for (int i = 0; i < 3 * n; ++i) {
-                solid += kept[i] + missing[i];
-                lost += missing[i];
+            foreach (double m in missing)
+                lost += m;
+            if (lost > 0) {
+                double[] kept = all(true);
+                for (int i = 0; i < 3 * n; ++i)
+                    solid += kept[i] + missing[i];
+                return lost / solid;
             }
-            return solid > 0 ? lost / solid : double.NaN;
+            // (nothing is left out: 0 if there is any solid)
+            for (int i = 0; i < 3 * n; ++i)
+                if (slab((i + n / 2) % (3 * n), true, true) > 0)
+                    return 0;
+            return double.NaN;
+        }
+
+        struct Crossing
+        {
+            public double At;
+            public bool In;
+        }
+
+        // where the ray enters and leaves the closed surface of the tree, in order; false if that is not in and out in turn (a hit on an edge or a corner): then nothing is known
+        static bool cross(DMeshAABBTree3 tree, Ray3d ray, List<int> hits, List<Crossing> crossings)
+        {
+            hits.Clear();
+            crossings.Clear();
+            tree.FindAllHitTriangles(ray, hits);
+            foreach (int t in hits)
+                crossings.Add(new Crossing { At = MeshQueries.TriangleIntersection(tree.Mesh, t, ray).RayParameter, In = tree.Mesh.GetTriNormal(t).Dot(ray.Direction) < 0 });
+            crossings.Sort((a, b) => a.At.CompareTo(b.At));
+            for (int c = 0; c < crossings.Count; ++c)
+                if (crossings[c].In != (c % 2 == 0))
+                    return false;
+            return crossings.Count % 2 == 0;
         }
 
         /// <summary> the empty space of given that result keeps, closed in on nearly all sides by its surface, and wrap fills, as a share (0 or more) of the solid of result; NaN if that has none on the grid of points.
