@@ -391,6 +391,7 @@ namespace gs
             long firstExtMs = sheetExtMs;
             DMesh3 firstResult = Result, unconfirmed = null;
             TriangleProvenance[] firstProvenance = ResultProvenance;
+            SourceMap firstSources = Sources;
             string kept = notClean ? "the first result stays" : "the first refusal is the result";
             var s = new SolidBooleanRouteStep { Name = "RepairOnRefusal", Reason = notClean ? "the result is not clean: " + firstReport.NotCleanReason : firstStatus + ": " + firstError };
             firstRoute.Add(s);
@@ -474,6 +475,7 @@ namespace gs
                 : "it failed too (" + Status + ": " + Error + "), so " + kept);
             Result = firstResult;
             ResultProvenance = firstProvenance;
+            Sources = firstSources;
             addStageTimes(firstReport, Report);
             firstReport.RepairMilliseconds += repairMs;
             firstReport.TotalMilliseconds = total.ElapsedMilliseconds;

@@ -17,6 +17,7 @@ namespace gs
             op.CountInsideOutCells = true;      // (the InsideOutInput refusal and Report.InsideOutCells)
             op.PreserveTriangleGroups = PreserveTriangleGroups;
             op.TrackFaceProvenance = TrackFaceProvenance;
+            op.TrackSources = TrackSources && !batchLeaf;
             int[] activeOffsets = null;
             if (GroupOffsets != null) {
                 activeOffsets = new int[active.Count];
