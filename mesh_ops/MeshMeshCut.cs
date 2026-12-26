@@ -78,8 +78,7 @@ namespace g3
         public double VertexSnapTol = 0.00001;
 
         // List of vertices in output Target that are on the
-        // cut path, after calling RemoveContained. 
-        // TODO: still missing some vertices??
+        // cut path, after calling RemoveContained.
         public List<int> CutVertices;
 
         /// <summary>
@@ -591,7 +590,17 @@ namespace g3
                 return c + v.x * e0 + v.y * e1;
             });
 
+            // putting the region back gives its inner vertices new ids: note which vertex of the region had which id
+            List<Index2i> before = new List<Index2i>();    // (id in the submesh, id in Target)
+            foreach (int subV in mesh.VertexIndices()) {
+                int baseV = op.Region.MapVertexToBaseMesh(subV);
+                if (baseV >= 0 && Target.IsVertex(baseV))
+                    before.Add(new Index2i(subV, baseV));
+            }
+
             op.BackPropropagate();
+
+            renumber_vertices(before, op.ReinsertSubToBaseMapV);
 
             // add new cut vertices to cut list
             foreach (int vid in cutVerts)
@@ -602,6 +611,27 @@ namespace g3
 
 
 
+
+
+        // the segment vertices and cut vertices found so far follow their vertex to its new id (all at once: an id that is
+        // freed can be taken by another vertex of the same region)
+        void renumber_vertices(List<Index2i> before, IndexMap subToNew)
+        {
+            Dictionary<int, int> newId = new Dictionary<int, int>();
+            foreach (Index2i pair in before) {
+                int now = subToNew[pair.a];    // (below 0: in no triangle of the region that was put back)
+                if (now >= 0 && now != pair.b)
+                    newId[pair.b] = now;
+            }
+            if (newId.Count == 0)
+                return;
+            foreach (SegmentVtx sv in SegVertices) {
+                int now;
+                if (newId.TryGetValue(sv.vtx_id, out now))
+                    sv.vtx_id = now;
+            }
+            SegmentInsertVertices = new HashSet<int>(SegmentInsertVertices.Select(vid => newId.TryGetValue(vid, out int now) ? now : vid));
+        }
 
 
         void add_edge_vtx(int eid, SegmentVtx vtx)

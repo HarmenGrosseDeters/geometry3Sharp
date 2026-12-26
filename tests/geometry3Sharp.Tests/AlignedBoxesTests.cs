@@ -97,9 +97,128 @@ namespace geometry3Sharp.Tests
             List<Index2i> meet = With(false, () => MeshRepairMetrics.SelfIntersectionPairs(m));
             Assert.True(meet.Count > 200, $"{meet.Count} pairs");
             Assert.Equal(meet, With(true, () => MeshRepairMetrics.SelfIntersectionPairs(m)));
-            if (hubs)
-                foreach (bool touch in new[] { false, true })
-                    Assert.Equal(With(false, () => Rounding(m, touch)), With(true, () => Rounding(m, touch)));
+            foreach (bool touch in new[] { false, true })
+                Assert.Equal(With(false, () => Rounding(m, touch)), With(true, () => Rounding(m, touch)));
+        }
+
+        // a closed pipe without hubs, tilted: its wall triangles are long and thin (a thin wall, so that the triangles of the end
+        // rings are not: those lie in all directions, and no frame fits them all)
+        static DMesh3 Pipe(int slices)
+        {
+            var m = new DMesh3();
+            var q = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 37);
+            for (int i = 0; i < slices; ++i) {
+                double a = 2 * Math.PI * i / slices;
+                for (int k = 0; k < 4; ++k) {
+                    double r = k == 0 || k == 3 ? 10 : 9.9;
+                    m.AppendVertex(q * new Vector3d(r * Math.Cos(a), r * Math.Sin(a), k < 2 ? 0 : 50));
+                }
+            }
+            for (int i = 0; i < slices; ++i)
+                for (int k = 0; k < 4; ++k) {
+                    int j = (i + 1) % slices, l = (k + 1) % 4;
+                    m.AppendTriangle(4 * i + k, 4 * i + l, 4 * j + l);
+                    m.AppendTriangle(4 * i + k, 4 * j + l, 4 * j + k);
+                }
+            return m;
+        }
+
+        [Fact]
+        public void Rounding_WorkOfATiltedPipe_IsNotQuadratic()
+        {
+            // the pairs of boxes that meet but whose triangles are apart along an axis: the candidates of the plain search
+            Func<int, long> work = slices => {
+                DMesh3 m = Pipe(slices);
+                Assert.True(m.IsClosed());
+                var r = new MeshRoundingRepair(m);
+                Assert.True(r.Apply());
+                Assert.Equal(0, r.InitialIntersections);
+                Assert.Equal(8 * slices, r.Mesh.TriangleCount);
+                Assert.Equal(1, r.FullPairSearches);
+                return r.AxisApartPairs;
+            };
+            long w1 = work(500), w2 = work(1000);
+            Assert.True(w2 < 2.8 * w1 && w2 < 100 * 8000, $"{w1} -> {w2}");
+            long world = With(false, () => work(1000));
+            Assert.True(world > 5 * w2, $"{world} with the world boxes, {w2} aligned");
+        }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void Rounding_WithoutHubs_Similarities_SameResultAsWorldBoxes(string name)
+        {
+            DMesh3 m = Wall(120, 37, 60);
+            Similarity s = Similarity.ByName(name);
+            DMesh3 t = Invariance.Transformed(m, s);
+            string aligned = With(true, () => Rounding(t, true));
+            Assert.Equal(With(false, () => Rounding(t, true)), aligned);
+            if (s.IsExact)
+                Assert.Equal(With(true, () => Rounding(m, true)).Split('\n')[0], aligned.Split('\n')[0]);
+        }
+
+        [Fact]
+        public void Rounding_WithoutHubs_SkipsTheExactTriangles_SamePairsAsTheFullSearch()
+        {
+            // the wall is clean and its vertices are exact, those of the cutters are not: only the cutters ask the tree.
+            // The check compares the search with one that tests every pair on the world boxes, and throws if they differ
+            DMesh3 m = Wall(300, 37, 240);
+            Func<string> run = () => {
+                var r = new MeshRoundingRepair(new DMesh3(m)) { MaxPasses = 0, SharedPositionsTouch = true, ExactVertexF = v => v < 600 };
+                long before = ExactMeshAlignedBoxes.Activations;
+                MeshRoundingRepair.CheckOnThisThread = true;
+                try { r.Apply(); } finally { MeshRoundingRepair.CheckOnThisThread = false; }
+                Assert.Equal(ExactMeshAlignedBoxes.ForceOnThisThread, ExactMeshAlignedBoxes.Activations > before);
+                Assert.Equal(600, r.SkippedExactQueries);
+                Assert.Equal(1, r.FullPairSearches);
+                Assert.True(r.InitialIntersections > 200, $"{r.InitialIntersections} pairs");
+                int first = r.InitialIntersections;
+                r.Apply();                                          // (reuse: the exact flags hold for the first Apply only)
+                Assert.Equal(first, r.InitialIntersections);
+                return first.ToString();
+            };
+            Assert.Equal(With(false, run), With(true, run));
+        }
+
+        [Fact]
+        public void Rounding_WithoutHubs_AfterTheMeshMoved_SearchesNewBoxes()
+        {
+            // the cutters (from vertex 600 on) start far from the wall and each other and move into it: boxes of the first search
+            // would miss their pairs
+            DMesh3 m = Wall(300, 37, 240), apart = new DMesh3(m);
+            foreach (int t in m.TriangleIndices()) {
+                Index3i tv = m.GetTriangle(t);
+                if (tv.a >= 600)
+                    for (int j = 0; j < 3; ++j) apart.SetVertex(tv[j], m.GetVertex(tv[j]) + new Vector3d(200 + 50 * t, 0, 0));
+            }
+            var r = new MeshRoundingRepair(apart) { MaxPasses = 0, SharedPositionsTouch = true };
+            With(true, () => r.Apply());
+            Assert.Equal(0, r.InitialIntersections);
+            foreach (int v in m.VertexIndices()) r.Mesh.SetVertex(v, m.GetVertex(v));
+            With(true, () => r.Apply());
+            int again = r.InitialIntersections;
+            var fresh = new MeshRoundingRepair(new DMesh3(r.Mesh)) { MaxPasses = 0, SharedPositionsTouch = true };
+            With(false, () => fresh.Apply());
+            Assert.True(again > 200, $"{again} pairs");
+            Assert.Equal(fresh.InitialIntersections, again);
+        }
+
+        [Fact]
+        public void Rounding_WithoutHubs_SerialParallelReversed_SameResult()
+        {
+            DMesh3 m = Wall(200, 37, 120);
+            Func<string> run = () => With(true, () => Rounding(m, true));
+            string serial, reversed, parallel;
+            gParallel.SerialOnThisThread = true;
+            try {
+                serial = run();
+                gParallel.SerialOrderOnThisThread = -1;
+                reversed = run();
+            } finally { gParallel.SerialOnThisThread = false; gParallel.SerialOrderOnThisThread = 0; }
+            gParallel.SmallLoopBudgetTicksOnThisThread = 1;
+            try { parallel = run(); } finally { gParallel.SmallLoopBudgetTicksOnThisThread = 0; }
+            Assert.Equal(serial, reversed);
+            Assert.Equal(serial, parallel);
+            Assert.Equal(serial, run());
         }
 
         // two crossing cylinders in one mesh: it intersects itself, and with hubs the fans of one cross those of the other

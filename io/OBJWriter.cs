@@ -15,6 +15,10 @@ namespace g3
 	/// a separate UV layer in WriteMesh.UVs replaces per-vertex UVs. With options.bWriteGroups, triangles are
 	/// written sorted by group under "g" lines. With options.bWriteMaterials, OBJMaterial entries of WriteMesh.Materials
 	/// are written to options.MaterialFilePath (via OpenStreamF) and referenced with mtllib/usemtl.
+	/// A "g" or "usemtl" line holds for all faces after it, also those of the next mesh. So the faces of a mesh without groups that
+	/// follow a group are written under "g default", and triangles without a material that follow one with a material get
+	/// "usemtl default", a grey material added to the .mtl file. Different materials with one name are written
+	/// under different names ("name", "name_2").
 	/// Coordinates use default double formatting (options.RealPrecisionDigits is ignored).
 	/// Only the TextWriter overload is implemented.
 	/// 
@@ -47,17 +51,24 @@ namespace g3
         }
 
         /// <summary>
-        /// Write meshes as OBJ text. Returns Ok; if OpenStreamF returns null for the .mtl file, materials are omitted.
+        /// Write meshes as OBJ text. If OpenStreamF returns null for the .mtl file, the meshes are written without materials and the
+        /// result is FileAccessError.
         /// </summary>
         public IOWriteResult Write(TextWriter writer, List<WriteMesh> vMeshes, WriteOptions options)
         {
             IOWriteResult nonFinite;
             if (MeshIOUtil.CheckFinite(vMeshes, options, false, true, false, out nonFinite) == false)
                 return nonFinite;      // a coordinate that is not finite: the file would be unusable (#1873)
-            if (options.groupNamePrefix != null)
-                GroupNamePrefix = options.groupNamePrefix;
-            if (options.GroupNameF != null)
-                GroupNameF = options.GroupNameF;
+            foreach (WriteMesh wm in vMeshes) {
+                if (wm.UVs != null && wm.UVs.TriangleUVs.Length < wm.Mesh.MaxTriangleID && wm.UVs.TriangleUVs.Length != wm.Mesh.TriangleCount)
+                    return new IOWriteResult(IOCode.WriterError, string.Format("the separate UV layer has {0} triangles, its mesh has {1}",
+                        wm.UVs.TriangleUVs.Length, wm.Mesh.TriangleCount));
+            }
+            // (the options hold for this call only, so the fields are not changed)
+            WriteState state = new WriteState() {
+                GroupNamePrefix = options.groupNamePrefix ?? GroupNamePrefix,
+                GroupNameF = options.GroupNameF ?? GroupNameF
+            };
 
             int nAccumCountV = 1;       // OBJ indices always start at 1
             int nAccumCountN = 1;
@@ -66,12 +77,17 @@ namespace g3
 			// collect materials
 			string sMaterialLib = "";
 			int nHaveMaterials = 0;
+			IOWriteResult result = new IOWriteResult(IOCode.Ok, "");
 			if ( options.bWriteMaterials && options.MaterialFilePath.Length > 0 ) {
 				List<GenericMaterial> vMaterials = MeshIOUtil.FindUniqueMaterialList(vMeshes);
-				IOWriteResult ok = write_materials(vMaterials, options);
+				if (needs_default_material(vMeshes))
+					vMaterials.Add(state.DefaultMaterial);
+				IOWriteResult ok = write_materials(vMaterials, options, state.MaterialNames);
 				if ( ok.code == IOCode.Ok ) {
 					sMaterialLib = Path.GetFileName(options.MaterialFilePath);
 					nHaveMaterials = vMeshes.Count;
+				} else {
+					result = new IOWriteResult(ok.code, "The meshes are written without their materials: " + ok.message);
 				}
 			}
 
@@ -147,23 +163,79 @@ namespace g3
 
                 // various ways we can write triangles to minimize state changes...
                 if (options.bWriteGroups && mesh.HasTriangleGroups)
-                    write_triangles_bygroup(writer, vMeshes[mi], mapV, uvSet, mapUV, mapN, bWriteMaterials);
+                    write_triangles_bygroup(writer, vMeshes[mi], mapV, uvSet, mapUV, mapN, bWriteMaterials, state);
                 else
-					write_triangles_flat(writer, vMeshes[mi], mapV, uvSet, mapUV, mapN, bWriteMaterials);
+					write_triangles_flat(writer, vMeshes[mi], mapV, uvSet, mapUV, mapN, bWriteMaterials, state);
 
                 if (options.ProgressFunc != null)
                     options.ProgressFunc(mi+1, vMeshes.Count);
             }
 
 
-            return new IOWriteResult(IOCode.Ok, "");
+            return result;
         }
 
 
 
+		// what one call of Write() has written so far
+		class WriteState
+		{
+			public string GroupNamePrefix;
+			public Func<int, string> GroupNameF;
+			public bool GroupActive;            // the faces written next would belong to a group of a mesh
+			public bool MaterialActive;         // the faces written next would have the material of a triangle before them
+			// the name of each material in the .mtl file
+			public Dictionary<GenericMaterial, string> MaterialNames = new Dictionary<GenericMaterial, string>();
+			public OBJMaterial DefaultMaterial = new OBJMaterial() { name = "default", Kd = new Vector3f(0.8f, 0.8f, 0.8f) };
+		}
+
+
+		// index of the triangle's material in write_mesh.Materials, or -1 if it has none
+		static int material_index(ref WriteMesh write_mesh, int ti)
+		{
+			if (write_mesh.TriToMaterialMap == null || write_mesh.Materials == null)
+				return -1;
+			int mi = write_mesh.TriToMaterialMap[ti];
+			return (mi >= 0 && mi < write_mesh.Materials.Count && write_mesh.Materials[mi] != null) ? mi : -1;
+		}
+
+		// is there a triangle without a material in or after a mesh that has one with a material
+		static bool needs_default_material(List<WriteMesh> vMeshes)
+		{
+			bool bWith = false;
+			for (int k = 0; k < vMeshes.Count; ++k) {
+				WriteMesh wm = vMeshes[k];
+				bool bWithout = false;
+				foreach (int ti in wm.Mesh.TriangleIndices()) {
+					if (material_index(ref wm, ti) >= 0)
+						bWith = true;
+					else
+						bWithout = true;
+					if (bWith && bWithout)
+						return true;
+				}
+			}
+			return false;
+		}
+
+
+		// Entry of the separate UV layer: by triangle id, or (a mesh with deleted triangles, and an entry for each that is left) by
+		// the position of the triangle. null if it is by id
+		static int[] uv_entries(IMesh mesh, DenseUVMesh uvSet)
+		{
+			if (uvSet == null || uvSet.TriangleUVs.Length >= mesh.MaxTriangleID)
+				return null;
+			int[] entries = new int[mesh.MaxTriangleID];
+			int n = 0;
+			foreach (int ti in mesh.TriangleIndices())
+				entries[ti] = n++;
+			return entries;
+		}
+
+
 		// write triangles of mesh with re-ordering to minimize group changes
 		// (note: this may mean lots of material changes, depending on mesh...)
-		void write_triangles_bygroup(TextWriter writer, WriteMesh write_mesh, int[] mapV, DenseUVMesh uvSet, IIndexMap mapUV, int[] mapN, bool bMaterials)
+		void write_triangles_bygroup(TextWriter writer, WriteMesh write_mesh, int[] mapV, DenseUVMesh uvSet, IIndexMap mapUV, int[] mapN, bool bMaterials, WriteState state)
         {
             // This makes N passes over mesh indices, but doesn't use much extra memory.
             // would there be a faster way? could construct integer-pointer-list during initial
@@ -173,6 +245,8 @@ namespace g3
             bool bUVs = (mapUV != null);
             bool bNormals = (mapN != null);
 
+            int[] uvEntries = uv_entries(mesh, uvSet);
+
             HashSet<int> vGroups = new HashSet<int>();
             foreach (int ti in mesh.TriangleIndices())
                 vGroups.Add(mesh.GetTriangleGroup(ti));
@@ -180,13 +254,14 @@ namespace g3
             List<int> sortedGroups = new List<int>(vGroups);
             sortedGroups.Sort();
             foreach ( int g in sortedGroups ) {
-                string group_name = GroupNamePrefix;
-                if (GroupNameF != null) {
-                    group_name = GroupNameF(g);
+                string group_name;
+                if (state.GroupNameF != null) {
+                    group_name = state.GroupNameF(g);
                 } else {
-                    group_name = string.Format("{0}{1}", GroupNamePrefix, g);
+                    group_name = string.Format("{0}{1}", state.GroupNamePrefix, g);
                 }
                 writer.WriteLine("g " + group_name);
+                state.GroupActive = true;
 
                 // Reset active material per group so each group explicitly declares its material.
                 int cur_material = -1;
@@ -195,15 +270,14 @@ namespace g3
                     if (mesh.GetTriangleGroup(ti) != g)
                         continue;
 
-                    if (bMaterials)
-                        set_current_material(writer, ti, write_mesh, ref cur_material);
+                    update_material(writer, ti, ref write_mesh, bMaterials, ref cur_material, state);
 
                     Index3i tri = mesh.GetTriangle(ti);
                     Index3i t = new Index3i(mapV[tri.a], mapV[tri.b], mapV[tri.c]);
                     Index3i tn = bNormals ? new Index3i(mapN[tri.a], mapN[tri.b], mapN[tri.c]) : t;
 
                     if (bUVs) {
-						Index3i tuv = (uvSet != null) ? uvSet.TriangleUVs[ti] : tri;
+						Index3i tuv = (uvSet != null) ? uvSet.TriangleUVs[uvEntries == null ? ti : uvEntries[ti]] : tri;
                         tuv[0] = mapUV[tuv[0]];
                         tuv[1] = mapUV[tuv[1]];
                         tuv[2] = mapUV[tuv[2]];
@@ -218,7 +292,7 @@ namespace g3
 
 
 		// sequential write of input mesh triangles. preserves triangle IDs up to constant shift.
-		void write_triangles_flat(TextWriter writer, WriteMesh write_mesh, int[] mapV, DenseUVMesh uvSet, IIndexMap mapUV, int[] mapN, bool bMaterials)
+		void write_triangles_flat(TextWriter writer, WriteMesh write_mesh, int[] mapV, DenseUVMesh uvSet, IIndexMap mapUV, int[] mapN, bool bMaterials, WriteState state)
         {
             bool bUVs = (mapUV != null);
             bool bNormals = (mapN != null);
@@ -226,16 +300,20 @@ namespace g3
 			int cur_material = -1;
 
 			IMesh mesh = write_mesh.Mesh;
+			int[] uvEntries = uv_entries(mesh, uvSet);
             foreach (int ti in mesh.TriangleIndices() ) { 
-				if ( bMaterials )
-					set_current_material(writer, ti, write_mesh, ref cur_material);
+				if (state.GroupActive) {
+					writer.WriteLine("g default");
+					state.GroupActive = false;
+				}
+				update_material(writer, ti, ref write_mesh, bMaterials, ref cur_material, state);
 
                 Index3i tri = mesh.GetTriangle(ti);
                 Index3i t = new Index3i(mapV[tri.a], mapV[tri.b], mapV[tri.c]);
                 Index3i tn = bNormals ? new Index3i(mapN[tri.a], mapN[tri.b], mapN[tri.c]) : t;
 
                 if (bUVs) {
-					Index3i tuv = (uvSet != null) ? uvSet.TriangleUVs[ti] : tri;
+					Index3i tuv = (uvSet != null) ? uvSet.TriangleUVs[uvEntries == null ? ti : uvEntries[ti]] : tri;
                     tuv[0] = mapUV[tuv[0]];
                     tuv[1] = mapUV[tuv[1]];
                     tuv[2] = mapUV[tuv[2]];
@@ -246,7 +324,26 @@ namespace g3
             }
         }
 
-		// update material state if necessary
+		// write a usemtl line if the triangle has another material than the face before it
+		static void update_material(TextWriter writer, int ti, ref WriteMesh write_mesh, bool bMaterials, ref int cur_material, WriteState state)
+		{
+			int mi = bMaterials ? material_index(ref write_mesh, ti) : -1;
+			if (mi >= 0) {
+				if (mi != cur_material)
+					writer.WriteLine("usemtl " + state.MaterialNames[write_mesh.Materials[mi]]);
+				cur_material = mi;
+				state.MaterialActive = true;
+			} else if (state.MaterialActive) {
+				writer.WriteLine("usemtl " + state.MaterialNames[state.DefaultMaterial]);
+				cur_material = -1;
+				state.MaterialActive = false;
+			}
+		}
+
+		/// <summary>
+		/// Write a usemtl line if the triangle has a material other than cur_material. Write() no longer calls it: it knows neither
+		/// triangles without a material after one with a material, nor two materials with one name.
+		/// </summary>
 		public void set_current_material(TextWriter writer, int ti, WriteMesh mesh, ref int cur_material) 
 		{
 			int mi = mesh.TriToMaterialMap[ti];
@@ -273,8 +370,9 @@ namespace g3
 
 
 
-		// write .mtl file
-		IOWriteResult write_materials(List<GenericMaterial> vMaterials, WriteOptions options) 
+		// write .mtl file. names gets the name of each material there: a name stands for one definition, so a second material with the
+		// same name and another definition gets a name of its own, and one with the same definition is not written again
+		IOWriteResult write_materials(List<GenericMaterial> vMaterials, WriteOptions options, Dictionary<GenericMaterial, string> names)
 		{
             Stream stream = OpenStreamF(options.MaterialFilePath);
             if (stream == null)
@@ -284,54 +382,35 @@ namespace g3
             try { 
                 StreamWriter w = new StreamWriter(stream);
 
+                Dictionary<string, string> written = new Dictionary<string, string>();      // name in the file -> definition
+                HashSet<string> given = new HashSet<string>();
+                foreach (GenericMaterial gmat in vMaterials) {
+                    if (gmat != null)
+                        given.Add(gmat.name ?? "");
+                }
+
 			    foreach ( GenericMaterial gmat in vMaterials ) {
+				    if ( gmat == null )
+					    continue;
+				    string name = gmat.name ?? "";
+				    names[gmat] = name;
 				    if ( gmat is OBJMaterial == false )
 					    continue;
-				    OBJMaterial mat = gmat as OBJMaterial;
 
-				    w.WriteLine("newmtl {0}", mat.name);
-				    if ( mat.Ka != GenericMaterial.Invalid )
-					    w.WriteLine(string.Format(CultureInfo.InvariantCulture, "Ka {0} {1} {2}", mat.Ka.x, mat.Ka.y, mat.Ka.z));
-				    if ( mat.Kd != GenericMaterial.Invalid)
-					    w.WriteLine(string.Format(CultureInfo.InvariantCulture, "Kd {0} {1} {2}", mat.Kd.x, mat.Kd.y, mat.Kd.z));
-				    if ( mat.Ks != GenericMaterial.Invalid )
-					    w.WriteLine(string.Format(CultureInfo.InvariantCulture, "Ks {0} {1} {2}", mat.Ks.x, mat.Ks.y, mat.Ks.z));
-				    if ( mat.Ke != GenericMaterial.Invalid )
-					    w.WriteLine(string.Format(CultureInfo.InvariantCulture, "Ke {0} {1} {2}", mat.Ke.x, mat.Ke.y, mat.Ke.z));
-				    if ( mat.Tf != GenericMaterial.Invalid )
-					    w.WriteLine(string.Format(CultureInfo.InvariantCulture, "Tf {0} {1} {2}", mat.Tf.x, mat.Tf.y, mat.Tf.z));
-				    if ( mat.d != Single.MinValue )
-					    w.WriteLine(string.Format(CultureInfo.InvariantCulture, "d {0}", mat.d));
-				    if ( mat.Ns != Single.MinValue )
-					    w.WriteLine(string.Format(CultureInfo.InvariantCulture, "Ns {0}", mat.Ns));
-				    if ( mat.Ni != Single.MinValue )
-					    w.WriteLine(string.Format(CultureInfo.InvariantCulture, "Ni {0}", mat.Ni));
-				    if ( mat.sharpness != Single.MinValue )
-					    w.WriteLine(string.Format(CultureInfo.InvariantCulture, "sharpness {0}", mat.sharpness));
-				    if ( mat.illum != -1 )
-					    w.WriteLine(string.Format(CultureInfo.InvariantCulture, "illum {0}", mat.illum));
-
-				    if ( mat.map_Ka != null && mat.map_Ka != "" )
-					    w.WriteLine("map_Ka {0}", mat.map_Ka);
-				    if ( mat.map_Kd != null && mat.map_Kd != "" )
-					    w.WriteLine("map_Kd {0}", mat.map_Kd);
-				    if ( mat.map_Ks != null && mat.map_Ks != "" )
-					    w.WriteLine("map_Ks {0}", mat.map_Ks);
-				    if ( mat.map_Ke != null && mat.map_Ke != "" )
-					    w.WriteLine("map_Ke {0}", mat.map_Ke);
-				    if ( mat.map_d != null && mat.map_d != "" )
-					    w.WriteLine("map_d {0}", mat.map_d);
-				    if ( mat.map_Ns != null && mat.map_Ns != "" )
-					    w.WriteLine("map_Ns {0}", mat.map_Ns);
-				
-				    if ( mat.bump != null && mat.bump != "" )
-					    w.WriteLine("bump {0}", mat.bump);
-				    if ( mat.disp != null && mat.disp != "" )
-					    w.WriteLine("disp {0}", mat.disp);				
-				    if ( mat.decal != null && mat.decal != "" )
-					    w.WriteLine("decal {0}", mat.decal);
-				    if ( mat.refl != null && mat.refl != "" )
-					    w.WriteLine("refl {0}", mat.refl);
+				    string definition = material_definition(gmat as OBJMaterial);
+				    string unique = name;
+				    if ( written.ContainsKey(name) && written[name] != definition ) {
+					    int k = 2;
+					    do {
+						    unique = name + "_" + (k++).ToString(CultureInfo.InvariantCulture);
+					    } while ( given.Contains(unique) || (written.ContainsKey(unique) && written[unique] != definition) );
+				    }
+				    names[gmat] = unique;
+				    if ( written.ContainsKey(unique) )
+					    continue;
+				    written[unique] = definition;
+				    w.WriteLine("newmtl {0}", unique);
+				    w.Write(definition);
 			    }
                 w.Flush();
 
@@ -340,6 +419,56 @@ namespace g3
             }
 
 			return IOWriteResult.Ok;
+		}
+
+
+		// the lines of a material in the .mtl file, after its newmtl line
+		static string material_definition(OBJMaterial mat)
+		{
+			StringWriter w = new StringWriter(CultureInfo.InvariantCulture);
+			if ( mat.Ka != GenericMaterial.Invalid )
+				w.WriteLine(string.Format(CultureInfo.InvariantCulture, "Ka {0} {1} {2}", mat.Ka.x, mat.Ka.y, mat.Ka.z));
+			if ( mat.Kd != GenericMaterial.Invalid)
+				w.WriteLine(string.Format(CultureInfo.InvariantCulture, "Kd {0} {1} {2}", mat.Kd.x, mat.Kd.y, mat.Kd.z));
+			if ( mat.Ks != GenericMaterial.Invalid )
+				w.WriteLine(string.Format(CultureInfo.InvariantCulture, "Ks {0} {1} {2}", mat.Ks.x, mat.Ks.y, mat.Ks.z));
+			if ( mat.Ke != GenericMaterial.Invalid )
+				w.WriteLine(string.Format(CultureInfo.InvariantCulture, "Ke {0} {1} {2}", mat.Ke.x, mat.Ke.y, mat.Ke.z));
+			if ( mat.Tf != GenericMaterial.Invalid )
+				w.WriteLine(string.Format(CultureInfo.InvariantCulture, "Tf {0} {1} {2}", mat.Tf.x, mat.Tf.y, mat.Tf.z));
+			if ( mat.d != Single.MinValue )
+				w.WriteLine(string.Format(CultureInfo.InvariantCulture, "d {0}", mat.d));
+			if ( mat.Ns != Single.MinValue )
+				w.WriteLine(string.Format(CultureInfo.InvariantCulture, "Ns {0}", mat.Ns));
+			if ( mat.Ni != Single.MinValue )
+				w.WriteLine(string.Format(CultureInfo.InvariantCulture, "Ni {0}", mat.Ni));
+			if ( mat.sharpness != Single.MinValue )
+				w.WriteLine(string.Format(CultureInfo.InvariantCulture, "sharpness {0}", mat.sharpness));
+			if ( mat.illum != -1 )
+				w.WriteLine(string.Format(CultureInfo.InvariantCulture, "illum {0}", mat.illum));
+
+			if ( mat.map_Ka != null && mat.map_Ka != "" )
+				w.WriteLine("map_Ka {0}", mat.map_Ka);
+			if ( mat.map_Kd != null && mat.map_Kd != "" )
+				w.WriteLine("map_Kd {0}", mat.map_Kd);
+			if ( mat.map_Ks != null && mat.map_Ks != "" )
+				w.WriteLine("map_Ks {0}", mat.map_Ks);
+			if ( mat.map_Ke != null && mat.map_Ke != "" )
+				w.WriteLine("map_Ke {0}", mat.map_Ke);
+			if ( mat.map_d != null && mat.map_d != "" )
+				w.WriteLine("map_d {0}", mat.map_d);
+			if ( mat.map_Ns != null && mat.map_Ns != "" )
+				w.WriteLine("map_Ns {0}", mat.map_Ns);
+
+			if ( mat.bump != null && mat.bump != "" )
+				w.WriteLine("bump {0}", mat.bump);
+			if ( mat.disp != null && mat.disp != "" )
+				w.WriteLine("disp {0}", mat.disp);
+			if ( mat.decal != null && mat.decal != "" )
+				w.WriteLine("decal {0}", mat.decal);
+			if ( mat.refl != null && mat.refl != "" )
+				w.WriteLine("refl {0}", mat.refl);
+			return w.ToString();
 		}
 
 
