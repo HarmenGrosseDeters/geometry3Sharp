@@ -35,8 +35,9 @@ namespace TetEnvelopeMesher
                 TetMeshFidelity f = last[2].Fidelity; string time(int k) => best[k] < 1e9 ? $"{best[k]:F3}" : "-";
                 Console.WriteLine($"{id} | refuse | {arm} | {time(0)} | {time(1)} | {time(2)} | {time(3)} | {time(4)} | {f.SolidTopology} | {f.ShapeNote} | whole {100 * f.WholeSurfaceDistance / size:F3} % | same tets {same}");
                 var full = new TetMeshFidelity(); full = TetMeshFidelity.Measure(last[0].Result, mesh); full.Judge(last[0].Result, mesh); full.MeasureWholeDistance(last[0].Result, mesh); Console.WriteLine($"{id} | without limit | {arm} | whole {100 * full.WholeSurfaceDistance / size:F3} %");
+                Console.WriteLine($"{id} | shapes | {arm} | input {f.InputShape} | tets {f.ResultShape}");
+                Console.WriteLine($"{id} | judged | {arm} | {Judge.Line(last[2].Result, mesh, out _)}");
                 if (f.SolidTopology != TetMeshFidelity.TopologyResult.Different && !(f.WholeSurfaceDistance > 0.02 * size)) continue;
-                Console.WriteLine($"{id} | marked | {arm} | {Judge.Line(last[2].Result, mesh, out _)}");
                 foreach (int k in new[] { 3, 4 }) if (last[k] != null) Console.WriteLine($"{id} | {(k == 3 ? "shape refused" : "all refused")} | {arm} | {last[k].Status} | {(last[k].Status == MeshTetrahedralization.TetStatus.Success ? Judge.Line(last[k].Result, mesh, out _) : last[k].Error)}");
             }
         }
