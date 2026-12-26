@@ -234,6 +234,152 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, asked); Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status); Assert.Equal(tolerance, tm.Result == null); Assert.Equal(tolerance, tm.Targets == null);
         }
 
+        // a shape of grid cells, without a boolean: a cell is there unless it is at an odd place along all axes with several cells. One axis with one cell: a frame with through holes; three with three: a hollow shell
+        sealed class Cells
+        {
+            public double[] X, Y, Z; public bool InsideOut;
+            static bool odd(double[] at, double x, ref bool several) { if (at.Length == 2) return true; several = true; int i = Array.FindLastIndex(at, a => a < x); return i % 2 == 1; }
+            public bool Has(Vector3d p)
+            {
+                if (p.x < X[0] || p.x > X[X.Length - 1] || p.y < Y[0] || p.y > Y[Y.Length - 1] || p.z < Z[0] || p.z > Z[Z.Length - 1]) return false;
+                bool several = false; return !(odd(X, p.x, ref several) & odd(Y, p.y, ref several) & odd(Z, p.z, ref several)) || !several;
+            }
+            public DMesh3 Mesh() { DMesh3 m = CellTets(this).ToSurfaceMesh(); Assert.True(m.IsClosed() && BooleanOracle.Volume(m) > 0); if (InsideOut) m.ReverseOrientation(); return m; }
+        }
+        static Cells Shape(double[] x, double[] y, double[] z, bool insideOut = false) => new Cells { X = x, Y = y, Z = z, InsideOut = insideOut };
+        static double[] At(params double[] x) => x;
+        // the tets of what the shapes cover together, six for each cell of their common grid
+        static TetMesh3 CellTets(params Cells[] shapes)
+        {
+            double[] all(Func<Cells, double[]> of) => shapes.SelectMany(of).Distinct().OrderBy(a => a).ToArray(); double[] x = all(c => c.X), y = all(c => c.Y), z = all(c => c.Z);
+            var m = new TetMesh3(); var at = new System.Collections.Generic.Dictionary<Index3i, int>();
+            int vertex(Index3i i) { if (!at.TryGetValue(i, out int v)) { at[i] = v = m.Vertices.Count; m.Vertices.Add(new Vector3d(x[i.a], y[i.b], z[i.c])); } return v; }
+            for (int i = 0; i + 1 < x.Length; ++i) for (int j = 0; j + 1 < y.Length; ++j) for (int k = 0; k + 1 < z.Length; ++k) {
+                var middle = new Vector3d((x[i] + x[i + 1]) / 2, (y[j] + y[j + 1]) / 2, (z[k] + z[k + 1]) / 2); if (!shapes.Any(c => c.Has(middle))) continue;
+                foreach (int[] order in new[] { new[] { 0, 1, 2 }, new[] { 1, 2, 0 }, new[] { 2, 0, 1 }, new[] { 0, 2, 1 }, new[] { 2, 1, 0 }, new[] { 1, 0, 2 } }) {
+                    var corner = new Index3i(i, j, k); var v = new int[4]; v[0] = vertex(corner); for (int n = 0; n < 3; ++n) { corner[order[n]]++; v[n + 1] = vertex(corner); }
+                    m.Tets.Add(new Index4i(v[0], v[1], v[2], v[3]));
+                }
+            }
+            return Oriented(m);
+        }
+        static TetMesh3 Oriented(TetMesh3 m)       // (and with their boundary)
+        {
+            for (int t = 0; t < m.Tets.Count; ++t) { Index4i i = m.Tets[t]; Vector3d a = m.Vertices[i.a]; if ((m.Vertices[i.b] - a).Dot((m.Vertices[i.c] - a).Cross(m.Vertices[i.d] - a)) < 0) m.Tets[t] = new Index4i(i.a, i.c, i.b, i.d); }
+            var once = new System.Collections.Generic.Dictionary<Index3i, Index3i>();
+            foreach (Index4i i in m.Tets) foreach (Index3i f in new[] { new Index3i(i.a, i.c, i.b), new Index3i(i.a, i.b, i.d), new Index3i(i.a, i.d, i.c), new Index3i(i.b, i.c, i.d) }) {
+                int[] v = { f.a, f.b, f.c }; Array.Sort(v); var key = new Index3i(v[0], v[1], v[2]); if (!once.Remove(key)) once[key] = f;
+            }
+            m.BoundaryTriangles.AddRange(once.OrderBy(f => f.Key.a).ThenBy(f => f.Key.b).ThenBy(f => f.Key.c).Select(f => f.Value)); return m;
+        }
+        // the tets of each shape, not joined where they touch
+        static TetMesh3 SideBySide(params Cells[] shapes)
+        {
+            var m = new TetMesh3();
+            foreach (Cells c in shapes) { TetMesh3 one = CellTets(c); int n = m.Vertices.Count; m.Vertices.AddRange(one.Vertices); foreach (Index4i t in one.Tets) m.Tets.Add(new Index4i(t.a + n, t.b + n, t.c + n, t.d + n)); }
+            return Oriented(m);
+        }
+        static TetMeshFidelity Compared(TetMesh3 tets, DMesh3 input, bool hollowsFilled = false) { var f = TetMeshFidelity.Measure(tets, input); f.Judge(tets, input); f.CompareSolid(tets, input, hollowsFilled); return f; }
+        static DMesh3 MeshOf(params Cells[] shapes) => Together(shapes.Select(c => c.Mesh()).ToArray());
+
+        // no faces cross, but the input has a hollow space: a lost body, or the hollow filled, must not be the same because the sums over all shells are
+        [Fact]
+        public void ALostBody_OrAFilledHollow_IsNotHiddenByTheOther()
+        {
+            Cells shell = Shape(At(0, 1, 2, 3), At(0, 1, 2, 3), At(0, 1, 2, 3)), full = Shape(At(0, 3), At(0, 3), At(0, 3)), second = Shape(At(4, 5), At(4, 5), At(4, 5)); DMesh3 input = MeshOf(shell, second);
+            TetMeshFidelity f = Compared(CellTets(shell, second), input); Assert.Equal(TetMeshFidelity.TopologyResult.Same, f.SolidTopology); AssertShape(f.InputShape, 2, 0, 1);
+            f = Compared(CellTets(shell), input); Assert.Equal(TetMeshFidelity.TopologyResult.Different, f.SolidTopology); Assert.Equal("1 parts instead of 2", f.ShapeNote);
+            f = Compared(CellTets(full, second), input); Assert.Equal(TetMeshFidelity.TopologyResult.Different, f.SolidTopology); Assert.Equal("0 hollow spaces instead of 1", f.ShapeNote);
+            Assert.Equal(TetMeshFidelity.TopologyResult.Same, Compared(CellTets(full, second), input, true).SolidTopology);
+        }
+
+        // two cubes that lie on each other, overlap or are apart by less than twice 0.01 % of the diagonal (0.0049): one part or two
+        [Theory, InlineData(0, false), InlineData(-1e-12, false), InlineData(1e-12, false), InlineData(-1e-3, false), InlineData(1e-3, false), InlineData(2.7e-3, false), InlineData(0.1, true), InlineData(-0.1, true)]
+        public void BodiesThatLieOnEachOther_AreOnePartOrTwo(double gap, bool differs)
+        {
+            Cells one = Shape(At(0, 10), At(0, 10), At(0, 10)), other = Shape(At(10 + gap, 20), At(0, 10), At(0, 10)), both = Shape(At(0, 20), At(0, 10), At(0, 10)); DMesh3 input = MeshOf(one, other);
+            TetMeshFidelity joined = Compared(CellTets(both), input), apart = Compared(SideBySide(one, Shape(At(10, 20), At(0, 10), At(0, 10))), input);
+            Assert.Equal(differs && gap > 0, joined.SolidTopology == TetMeshFidelity.TopologyResult.Different); Assert.Equal(differs && gap < 0, apart.SolidTopology == TetMeshFidelity.TopologyResult.Different);
+        }
+
+        // right results that only one rule for contacts keeps from being marked (found by the review of PR 4135 among random shapes)
+        [Fact]
+        public void WhereBodiesTouch_TheExactShape_IsNotDifferent()
+        {
+            void right(TetMesh3 tets, DMesh3 input, bool filled = false) { TetMeshFidelity f = Compared(tets, input, filled); Assert.True(f.SolidTopology != TetMeshFidelity.TopologyResult.Different, f.ShapeNote); }
+            // four bodies kept apart
+            Cells[] a = { Shape(At(1, 3), At(4, 9), At(4, 7)), Shape(At(4, 10), At(7, 10), At(0, 4)), Shape(At(1, 4), At(9, 10), At(2, 7)), Shape(At(3, 4, 8, 9), At(2, 7), At(3, 8, 9, 10)) }; right(SideBySide(a), MeshOf(a));
+            // a hollow space that contacts open, between bodies that are inside out
+            Cells[] b = { Shape(At(13, 33), At(7, 20, 36, 40), At(23, 27, 30, 40), true), Shape(At(15, 22, 27, 38), At(8, 16, 24, 28), At(1, 10, 15, 28), true), Shape(At(19, 34), At(2, 19), At(11, 18)), Shape(At(5, 8), At(5, 12, 14, 18, 21, 31), At(3, 17, 31, 38)) };
+            right(CellTets(b), MeshOf(b));
+            // three frames with slits: 3 to 5 holes
+            Cells[] c = { Shape(At(3, 5), At(0, 1, 2, 3, 4, 5), At(1, 2, 6, 9)), Shape(At(2, 3, 5, 8), At(4, 9), At(3, 4, 5, 10)), Shape(At(1, 3, 5, 8, 9, 10), At(4, 7, 8, 9), At(5, 9)) }; right(CellTets(c), MeshOf(c));
+        }
+
+        // a body fills the hollow space of another one, and a third one touches them: tets with the hollow space open are not the same
+        [Fact]
+        public void ALostInsert_IsNotTheSame_WhereAnotherBodyTouches()
+        {
+            Cells block = Shape(At(0, 20), At(0, 20), At(0, 20)), hollow = Shape(At(0, 5, 15, 20), At(0, 5, 15, 20), At(0, 5, 15, 20)), insert = Shape(At(4, 16), At(4, 16), At(4, 16)); Cells beside(double x) => Shape(At(x, 30), At(20, 30), At(0, 10)); DMesh3 input = MeshOf(hollow, insert, beside(20));
+            TetMeshFidelity whole = Compared(CellTets(block, beside(21)), input), lost = Compared(SideBySide(hollow, beside(21)), input); Assert.Equal(0, whole.InputShape.Value.Hollows); Assert.Equal(TetMeshFidelity.TopologyResult.Same, whole.SolidTopology);
+            Assert.Equal(1, lost.ResultShape.Value.Hollows); Assert.NotEqual(TetMeshFidelity.TopologyResult.Same, lost.SolidTopology); Assert.NotNull(lost.ShapeNote);
+            lost = Compared(CellTets(hollow), MeshOf(hollow, insert)); Assert.Equal(TetMeshFidelity.TopologyResult.Different, lost.SolidTopology);        // (nothing touches: certain)
+        }
+
+        // a plate just thicker than 0.01 % of the diagonal (60) lies 0.0003 deep in a block, in the tets it is a part of its own. If the surface moves inward it is one, but a thin one
+        [Fact]
+        public void AThinPlateOnABlock_KeptApart_IsNotDifferent()
+        {
+            Cells block = Shape(At(0, 40), At(0, 40), At(0, 20)), given = Shape(At(10, 30), At(10, 30), At(19.9997, 20.0066)), made = Shape(At(10, 30), At(10, 30), At(20.001, 20.0083));
+            TetMeshFidelity f = Compared(SideBySide(block, made), MeshOf(block, given)); AssertShape(f.InputShape, 1, 0, 0); AssertShape(f.ResultShape, 2, 0, 0); Assert.True(f.SolidTopology == TetMeshFidelity.TopologyResult.NotComparable, f.ShapeNote);
+        }
+
+        // a lid lies on a pit, or 0.0016 % of the diagonal (64) above it: a hollow space or an open pit. The second pit is just thinner than 0.2 %, in the tets just thicker
+        [Theory, InlineData(0, 10, false, false), InlineData(1e-3, 10, true, false), InlineData(1e-3, 0.125, true, false), InlineData(0.1, 10, true, true)]
+        public void APitUnderALid_IsAHollowSpaceOrNone(double gap, double deep, bool closed, bool differs)
+        {
+            TetMesh3 under(double depth, params Cells[] more) => CellTets(more.Append(Shape(At(0, 10, 30, 40), At(0, 10, 30, 40), At(0, depth))).Append(Shape(At(0, 40), At(0, 40), At(-10, 0))).ToArray());
+            Cells lid(double z) => Shape(At(0, 40), At(0, 40), At(z, 20)); double made = deep < 1 ? deep + 0.01 : deep;
+            TetMeshFidelity f = Compared(under(made, lid(closed ? made : made + 1)), Together(under(deep).ToSurfaceMesh(), lid(deep + gap).Mesh()));
+            AssertShape(f.InputShape, gap > 0 ? 2 : 1, 0, gap > 0 ? 0 : 1); AssertShape(f.ResultShape, closed ? 1 : 2, 0, closed ? 1 : 0);
+            Assert.True(f.SolidTopology == (differs ? TetMeshFidelity.TopologyResult.Different : TetMeshFidelity.TopologyResult.NotComparable), f.ShapeNote);
+        }
+
+        // a hollow space that is a ring: filled where that is meant, its hole goes with it
+        [Fact]
+        public void AFilledRingShapedHollow_IsTheSame_IfItIsMeantToBeFilled()
+        {
+            Cells block = Shape(At(0, 20), At(0, 20), At(0, 20)); DMesh3 input = MeshOf(block, Shape(At(5, 8, 12, 15), At(5, 8, 12, 15), At(8, 12), true)); TetMeshFidelity f = Compared(CellTets(block), input, true);
+            Assert.Equal(TetMeshFidelity.TopologyResult.Same, f.SolidTopology); AssertShape(f.InputShape, 1, 1, 1); Assert.Equal(TetMeshFidelity.TopologyResult.Different, Compared(CellTets(block), input).SolidTopology);
+        }
+
+        // a plate just thinner than 0.01 % of the diagonal (60), or a hollow space just thinner than 0.2 %, that is just thicker in the tets: a rounding of the limit, no other shape
+        [Theory, InlineData(0.0055, 0.0065, false), InlineData(0.115, 0.125, true)]
+        public void AThinBody_AcrossItsLimit_IsTheSame(double given, double made, bool hollow)
+        {
+            Cells block = Shape(At(0, 40), At(0, 40), At(0, 20)); Cells plate(double thick) => Shape(At(10, 30), At(10, 30), hollow ? At(10, 10 + thick) : At(23, 23 + thick), hollow); Cells around(double thick) => Shape(At(0, 10, 30, 40), At(0, 10, 30, 40), At(0, 10, 10 + thick, 20));
+            TetMeshFidelity f = Compared(hollow ? CellTets(around(made)) : SideBySide(block, plate(made)), MeshOf(block, plate(given))); Assert.True(f.SolidTopology == TetMeshFidelity.TopologyResult.Same, f.ShapeNote);
+            AssertShape(f.InputShape, 1, 0, 0); AssertShape(f.ResultShape, hollow ? 1 : 2, 0, hollow ? 1 : 0);
+        }
+
+        // a slit closes if the surface moves by 0.001 %, and two rings that are open by 0.015 % close if it moves by 0.01 %: 2, 0 and 2 holes. The tets have the slit filled and the rings open: right
+        [Fact]
+        public void SlitsAndRings_ThatCloseAtDifferentSteps_AreNotDifferent()
+        {
+            DMesh3 ring(double x) => Less(Less(Box(x, 0, 0, x + 20, 20, 5), Box(x + 5, 5, -1, x + 15, 15, 6)), Box(x + 14, 9, -1, x + 21, 9.012, 6)); double size = new AxisAlignedBox3d(0, 0, 0, 100, 40, 10).DiagonalLength; Assert.InRange(0.012 / size, 1e-4, 1.2e-4);
+            DMesh3 input = Together(Plate(8), Box(10.0005, 10.0005, 0, 17.9995, 17.9995, 10), Box(12, 12, 1, 25, 16, 9), ring(50), ring(80)); Assert.Equal(size, input.GetBounds().DiagonalLength, 9);
+            var tets = new MeshTetrahedralization(Together(Box(0, 0, 0, 40, 40, 10), ring(50), ring(80))) { KeepInputSurface = true }; Assert.True(tets.Compute(), tets.Error); TetMeshFidelity f = Compared(tets.Result, input);
+            AssertShape(f.ResultShape, 3, 0, 0); Assert.Equal(3, f.InputShape.Value.Parts); Assert.True(f.SolidTopology == TetMeshFidelity.TopologyResult.NotComparable, f.ShapeNote + " " + f.InputShape); Assert.Contains("through holes if its surface moves", f.ShapeNote);
+        }
+
+        // some triangles turned over: the body is still one
+        [Fact]
+        public void TurnedTriangles_AreReadLikeTheOthers()
+        {
+            DMesh3 plate = Plate(8); int turned = 0; foreach (int t in plate.TriangleIndices().ToArray()) if (t % 9 == 0) { plate.ReverseTriOrientation(t); ++turned; } Assert.InRange(turned, 2, 6);
+            TetMeshFidelity f = Compared(Tets(Together(Plate(8), Bar)).Result, Together(plate, Bar)); Assert.True(f.SolidTopology == TetMeshFidelity.TopologyResult.Same, f.ShapeNote); AssertShape(f.InputShape, 1, 1, 0);
+        }
+
         // eight boxes in a row, 0.001 apart, a ninth far away, one hollow shell: 7 places where parts touch, in any order of the loops
         [Fact]
         public void PartsThatTouch_AreCounted_InAnyOrderOfTheLoops()
