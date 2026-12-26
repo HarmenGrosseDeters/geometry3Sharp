@@ -631,6 +631,19 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void LocalBarycentric_PointsVeryFarFromAThinTriangle_GiveItsEnd()
+        {
+            // (scaled on its own: the first corner lies between the two others, on their line and beside it)
+            foreach (double height in new[] { 0, 1e-9 }) {
+                Vector3d a = new Vector3d(0.25, height, 0), b = new Vector3d(-1, 0, 0), c = new Vector3d(1, 0, 0);
+                foreach (double far in new[] { 1e70, -1e70 }) {
+                    Vector3d p = new Vector3d(far, 0, 0), end = far > 0 ? new Vector3d(0, 0, 1) : new Vector3d(0, 1, 0);
+                    Assert.True(MeshAttributeTransfer.LocalBarycentric(p, a, b, c).Distance(end) < 1e-12);
+                }
+            }
+        }
+
+        [Fact]
         public void LocalBarycentric_CornersOnALine_GiveThePointOnIt()
         {
             var random = new Random(3930);
