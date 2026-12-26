@@ -498,7 +498,8 @@ namespace geometry3Sharp.Tests
         {
             var p = new SolidBooleanPipeline(Cube(1), Cube(2), U);
             int crossing = PairsOf(p, Crossing());
-            Assert.True(crossing > 0);
+            Assert.True(crossing > 1);
+            Assert.Equal(MeshRepairMetrics.SelfIntersections(Crossing()), crossing);        // (all pairs: the refusal names their number)
             Assert.Equal(0, PairsOf(p, Cube(2)));
             var calls = new List<int>();
             p.RepairCheckObserverForTests = n => calls.Add(n);
