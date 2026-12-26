@@ -701,7 +701,7 @@ namespace gs
             /// used as the tool of a Difference) it is about never where the missing face was: the closed copy can enclose
             /// almost nothing, and the cut would remove almost nothing (#1211). Where that fill crosses the input (an open sheet whose
             /// surface crosses the fill of its boundary loop, eg a non-planar or wavy sheet), the closed copy self-intersects: the
-            /// pipeline checks every MeshAutoRepair copy exactly for self-intersections (its own ExactMeshArrangement) and fails
+            /// pipeline checks every MeshAutoRepair copy exactly for self-intersections and fails
             /// with Status OpenInput if the copy has some and the input as given has none (an input that self-intersects already
             /// is used as before; the check runs only for repaired inputs). That also refuses a flat sheet, whose fill lies on it
             /// (coincident faces count). A sheet whose fill neither crosses nor touches it (eg a U-shaped sheet, whose fill closes
@@ -1172,7 +1172,8 @@ namespace gs
         /// <summary>
         /// Per-triangle provenance of Result, indexed by Result triangle id (compacted), or null unless
         /// <see cref="TrackFaceProvenance"/> is true, Compute() succeeded, and no reduction ran.
-        /// Triangles from inputs repaired by InputRepair carry <see cref="TriangleProvenance.None"/>.
+        /// Triangles from inputs repaired by InputRepair carry <see cref="TriangleProvenance.None"/>, and so do those of the strip
+        /// that <see cref="SheetExtension"/> adds. <see cref="TriangleProvenance.Reversed"/> is about the triangle as the caller passed it.
         /// </summary>
         public TriangleProvenance[] ResultProvenance { get; private set; }
         // (tests) runs before the reduction
