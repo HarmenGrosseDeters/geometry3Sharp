@@ -706,5 +706,130 @@ namespace geometry3Sharp.Tests
                         }
             Assert.True(answered > 15, answered.ToString());
         }
+
+        // a lid of n x n squares, each copy with diagonals of its own
+        static DMesh3 GridLid(double wider, double z, int n, int seed, bool turned)
+        {
+            var random = new Random(seed);
+            var m = new DMesh3();
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= n; ++j)
+                    m.AppendVertex(new Vector3d(1 - wider + (2 + 2 * wider) * i / n, 1 - wider + (2 + 2 * wider) * j / n, z));
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j) {
+                    int a = i * (n + 1) + j, b = a + n + 1, c = b + 1, d = a + 1;
+                    bool other = random.Next(2) == 0;
+                    m.AppendTriangle(a, b, other ? d : c);
+                    m.AppendTriangle(other ? b : a, c, d);
+                }
+            if (turned)
+                m.ReverseOrientation();
+            return m;
+        }
+
+        [Theory]
+        [InlineData("+-", 1, 4, 0.0)] [InlineData("+-", 1, 4, 0.1)] [InlineData("-+", 2, 1, 0.1)] [InlineData("+-", 3, 1, 0.0)]
+        [InlineData("++", 2, 1, 0.0)] [InlineData("+-+", 3, 1, 0.1)] [InlineData("+--", 2, 1, 0.0)] [InlineData("-++", 1, 1, 0.1)]
+        public void ALidInSeveralCopiesWithOtherTriangles_IsNamedAndMarked(string copies, int n, int seed, double wider)
+        {
+            DMesh3 given = Minus(LidBlock(0, 0, 0, 4, 4, 2), LidBlock(1, 1, .5, 3, 3, 3));
+            for (int k = 0; k < copies.Length; ++k)
+                given = Join(given, GridLid(wider, 2.01, n, seed + k, copies[k] == '-'));
+            foreach (bool oblique in new[] { false, true }) {
+                DMesh3 body = oblique ? Oblique(given) : given, far = LidBlock(10, 0, 0, 11, 1, 1);
+                var p = new SolidBooleanPipeline(body, oblique ? Oblique(far) : far, Ops.Union);
+                if (p.Compute() == false)
+                    continue;       // (refused: nothing is lost in silence)
+                Assert.InRange(Invariance.Volume(p.Result), 26.99, 27.01);
+                Assert.NotEmpty(p.Report.LeftOutParts);
+                Assert.True(p.Report.RepairVolumeNotConfirmed);
+                Assert.InRange(p.Report.LeftOutVolumeShare, 0.15, 0.8);
+            }
+        }
+
+        // the lid as above, stored with both sides, needs no repair: this one never was refused
+        [Fact]
+        public void ALidWithBothSidesAndOtherTriangles_NeedsNoRepair_AndIsMarked()
+        {
+            DMesh3 given = Join(Join(Minus(LidBlock(0, 0, 0, 4, 4, 2), LidBlock(1, 1, .5, 3, 3, 3)), Square(.9, 3.1, 2.01)), Square(.9, 3.1, 2.01, true));
+            var back = new HashSet<int>(given.TriangleIndices().OrderByDescending(t => t).Take(2));
+            foreach (int t in back)
+                given.ReverseTriOrientation(t);
+            var p = new SolidBooleanPipeline(given, LidBlock(10, 0, 0, 11, 1, 1), Ops.Union);
+            Assert.True(p.Compute(), p.Error);
+            Assert.Empty(p.Report.RepairedInputs);
+            Assert.Equal(4, p.Report.LeftOutParts.Sum(x => x.Triangles));
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // the same lid sewn to the rim of the pit
+        [Theory]
+        [InlineData(false)] [InlineData(true)]
+        public void ALidOnTheRimWithBothSidesAndOtherTriangles_IsMarked(bool oblique)
+        {
+            DMesh3 lid = Square(1, 3, 2, true);
+            lid.ReverseOrientation();
+            DMesh3 given = Join(Join(Minus(LidBlock(0, 0, 0, 4, 4, 2), LidBlock(1, 1, .5, 3, 3, 3)), Square(1, 3, 2)), lid), far = LidBlock(10, 0, 0, 11, 1, 1);
+            var p = new SolidBooleanPipeline(oblique ? Oblique(given) : given, oblique ? Oblique(far) : far, Ops.Union);
+            Assert.True(p.Compute(), p.Error);
+            Assert.InRange(Invariance.Volume(p.Result), 26.99, 27.01);
+            Assert.Equal(4, p.Report.LeftOutParts.Sum(x => x.Triangles));
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // a body with sides, however thin, is no lid
+        [Theory]
+        [InlineData(1e-8)] [InlineData(1e-6)]
+        public void AVeryThinSlabOverAPit_GetsNoMark(double thick)
+        {
+            DMesh3 given = Join(Minus(LidBlock(0, 0, 0, 4, 4, 2), LidBlock(1, 1, .5, 3, 3, 3)), LidBlock(.9, .9, 2.01, 3.1, 3.1, 2.01 + thick));
+            var p = new SolidBooleanPipeline(given, LidBlock(10, 0, 0, 11, 1, 1), Ops.Union);
+            Assert.True(p.Compute(), p.Error);
+            Assert.Empty(p.Report.LeftOutParts);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // a lid of n x k cells; diagonals: which cells have the first one
+        static DMesh3 Grid(double x0, double x1, double z, int n, int k, System.Func<int, bool> first, bool down)
+        {
+            var m = new DMesh3();
+            for (int j = 0; j <= k; ++j)
+                for (int i = 0; i <= n; ++i)
+                    m.AppendVertex(new Vector3d(x0 + (x1 - x0) * i / n, x0 + (x1 - x0) * j / k, z));
+            for (int j = 0; j < k; ++j)
+                for (int i = 0; i < n; ++i) {
+                    int a = j * (n + 1) + i, b = a + 1, d = a + n + 1, c = d + 1;
+                    m.AppendTriangle(a, b, first(j * n + i) ? c : d);
+                    m.AppendTriangle(first(j * n + i) ? a : b, c, d);
+                }
+            if (down)
+                m.ReverseOrientation();
+            return m;
+        }
+
+        // lids of several layers: both sides and one more with the other diagonals; three with diagonals of their own; two that are farther apart than a fold, but thinner than the check of the result sees
+        [Theory]
+        [InlineData("both sides and other diagonals")] [InlineData("three layers")] [InlineData("a thin plate without sides")]
+        public void ALidOfSeveralLayers_IsNotLostUnsaid(string layers)
+        {
+            DMesh3 pit = Minus(LidBlock(0, 0, 0, 4, 4, 2), LidBlock(1, 1, .5, 3, 3, 3)), far = LidBlock(10, 0, 0, 11, 1, 1);
+            int answered = 0;
+            bool all(int i) => true;
+            bool none(int i) => false;
+            bool half(int i) => i % 2 == 0;
+            foreach (ExactMeshBoolean.OrientationModes orientation in new[] { ExactMeshBoolean.OrientationModes.Refuse, ExactMeshBoolean.OrientationModes.AreaMajority, ExactMeshBoolean.OrientationModes.ByNesting })
+                foreach (bool oblique in new[] { false, true }) {
+                    DMesh3 m = layers == "three layers" ? Join(pit, Grid(1, 3, 2, 3, 2, all, false), Grid(1, 3, 2, 3, 2, half, true), Grid(1, 3, 2, 3, 2, none, false))
+                        : layers == "a thin plate without sides" ? Join(pit, Grid(1, 3, 2, 1, 3, all, false), Grid(1, 3, 2 + 3e-4, 1, 3, none, true))
+                        : Join(pit, Grid(.5, 3.5, 2.0001, 1, 2, all, false), Grid(.5, 3.5, 2.0001, 1, 2, all, true), Grid(.5, 3.5, 2.0001, 1, 2, none, true));
+                    var p = new SolidBooleanPipeline(oblique ? Oblique(m) : m, oblique ? Oblique(far) : far, Ops.Union) { Orientation = orientation, RepairOnRefusalRefuseNotConfirmed = false };
+                    if (p.Compute() == false)
+                        continue;
+                    ++answered;
+                    Assert.True(p.Report.RepairVolumeNotConfirmed, orientation + " " + oblique);
+                    Assert.InRange(p.Report.LeftOutVolumeShare, 0.15, 1.0);
+                }
+            Assert.True(answered >= 3, answered.ToString());
+        }
     }
 }

@@ -397,7 +397,7 @@ namespace gs
         /// <summary>
         /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError, SolidBooleanPipeline.RepairOnRefusalMaxResultError) or lost a part of them (RepairLostParts),
         /// or an input was open so wide that nobody can know the missing part (RepairOnRefusalMarkOpenShare), or the step
-        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or a side of a part stored with both sides is a guess (SolidBooleanDoubledInput.UnclearSides, also without RepairOnRefusal), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or RepairOnRefusal did so for an input with negative and positive winding numbers (SolidBooleanInputRepair.UnclearShellsFilled), or copies of the surface around a hollow space fill it (InputsWithFilledHollows, also without a repair), or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
+        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or a side of a part stored with both sides is a guess (SolidBooleanDoubledInput.UnclearSides, also without RepairOnRefusal), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or RepairOnRefusal did so for an input with negative and positive winding numbers (SolidBooleanInputRepair.UnclearShellsFilled) or thickened a surface that encloses one (ThickenOpenSheet), or copies of the surface around a hollow space fill it (InputsWithFilledHollows, also without a repair), or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
         /// </summary>
         public bool RepairVolumeNotConfirmed;
         /// <summary>
@@ -424,7 +424,7 @@ namespace gs
         /// </summary>
         public List<SolidBooleanLeftOutPart> LeftOutParts = new List<SolidBooleanLeftOutPart>();
         /// <summary>
-        /// the most that LeftOutParts can be worth: the volume of their convex hulls (one for pieces that lie together), or their area times their distance from the used mesh if that is less (a layer on its surface), where the operation can show them, relative to the volume of the result. What bounds a solid of the file does not count here, because
+        /// the most that LeftOutParts can be worth: the volume of their convex hulls (one for pieces that lie together), or their area times their distance from the used mesh if that is less (a layer on its surface), or the space that a piece shuts off if that is more (a lid over a pit, found by rays), where the operation can show them, relative to the volume of the result. What bounds a solid of the file does not count here, because
         /// RepairResultError has seen it, nor does a wall without a repair that ends at other walls all around, eg between two hollow cells. An upper bound, not
         /// an estimate; PositiveInfinity where the result is empty. Above SolidBooleanPipeline.RepairOnRefusalMaxResultError the result is marked (RepairVolumeNotConfirmed)
         /// </summary>
