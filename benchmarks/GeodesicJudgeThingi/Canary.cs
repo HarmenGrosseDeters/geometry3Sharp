@@ -1,0 +1,97 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+
+/// <summary>
+/// Cases with a known result. A sheet folded along parallel lines has the distances of the flat rectangle, so library and judge are compared with a closed formula;
+/// then four faults are planted into the library's answers, and the checks must report each of them.
+/// </summary>
+static class Canary
+{
+    public static bool Run()
+    {
+        bool good = true; double worstJudge = 0, worstLibrary = 0;
+        for (int seed = 0; seed < 40; ++seed) {
+            (DMesh3 m, Vector2d[] flat, double[] xyz, int[] tri) = FoldedSheet(seed);
+            int source = new Random(seed).Next(flat.Length);
+            var g = new PolyhedralGeodesicDistance(m);
+            if (g.Compute(new[] { source }) != PolyhedralGeodesicStatus.Ok) { Console.WriteLine($"canary: sheet {seed} is not answered: {g.Status}"); good = false; continue; }
+            Checker.Truth all = Checker.Judge(xyz, tri, new[] { source }, new int[0], new double[0], long.MaxValue), part = Checker.Judge(xyz, tri, new[] { source }, new int[0], new double[0], all.Windows / 4);
+            for (int v = 0; v < flat.Length; ++v) {
+                double d = (flat[v] - flat[source]).Length;
+                worstJudge = Math.Max(worstJudge, Math.Abs(all.Excess(d, v)) / all.Extent); worstLibrary = Math.Max(worstLibrary, (Math.Abs(g.Distance[v] - d) - g.MaxErrorBound) / all.Extent);
+                if (all.State[v] != 0 || (part.State[v] == 0 && (part.Hi[v] != all.Hi[v] || part.Lo[v] != all.Lo[v]))) { Console.WriteLine($"canary: sheet {seed}, a stopped judge gives another distance"); good = false; }
+            }
+            if (part.State.All(s => s == 0)) { Console.WriteLine($"canary: sheet {seed}, the judge did not stop"); good = false; }
+        }
+        Console.WriteLine($"canary: 40 folded sheets against the closed formula: judge off by at most {worstJudge:E1} of the extent, library beyond its stated error by at most {Math.Max(0, worstLibrary):E1}");
+        good &= worstJudge < 1e-14 && worstLibrary < 1e-14;       // (the corners are rounded: the folds keep the lengths to a few 1e-16)
+
+        good &= Planted("no fault", null, null);
+        good &= Planted("a shifted distance", new Checker.Spoil { Distances = g => { int v = Farthest(g); g.Distance[v] += 1.5 * g.MaxErrorBound + 1e-13; } }, "distance off");
+        good &= Planted("a wrong source", new Checker.Spoil { Distances = g => { int v = Farthest(g); g.NearestSource[v] = g.NearestSource.First(s => s != g.NearestSource[v]); } }, "the named source");
+        good &= Planted("a wrong triangle", new Checker.Spoil { Path = p => { if (p.Faces.Count > 2) p.Faces[1] = p.Faces[^1]; } }, "path with a segment outside");
+        good &= Planted("a detour", new Checker.Spoil { Path = Detour }, "path longer");
+        return good;
+    }
+
+    // expected null: nothing may be reported; else at least one report that starts so, and no other kind
+    static bool Planted(string name, Checker.Spoil spoil, string expected)
+    {
+        (DMesh3 m, Vector2d[] flat, _, _) = FoldedSheet(1000);
+        var reports = new List<string>(); var run = new global::Run();
+        PolyhedralGeodesicDistance Compute(DMesh3 mesh, int[] sources) { var g = new PolyhedralGeodesicDistance(mesh); g.Compute(sources); return g; }
+        Checker.Check(m, m.VertexIndices().ToArray(), new[] { 0, flat.Length - 1 }, Compute, new Random(1), long.MaxValue, run, reports.Add, spoil);
+        bool good = expected == null ? reports.Count == 0 && run.PathsJudged > 40 && run.JudgedSources > 0 : reports.Count > 0 && reports.All(s => s.StartsWith(expected, StringComparison.Ordinal));
+        Console.WriteLine($"canary: {name}: {reports.Count} reports{(reports.Count > 0 ? $", first: {reports[0]}" : "")}{(good ? "" : " - NOT AS EXPECTED")}");
+        return good;
+    }
+
+    static int Farthest(PolyhedralGeodesicDistance g) => Array.IndexOf(g.Distance, g.Distance.Max());
+
+    // moves a point of the path along its edge and gives the path the length it then has
+    static void Detour(PolyhedralGeodesicPath p)
+    {
+        int i = p.Points.FindIndex(q => q.Edge >= 0);
+        if (i < 0) return;
+        SurfacePathPoint moved = p.Points[i]; DMesh3 m = detoured;
+        Index2i e = m.GetEdgeV(moved.Edge);
+        moved.T = moved.T < 0.5 ? moved.T + 0.4 : moved.T - 0.4;
+        moved.Position = m.GetVertex(e.a) + moved.T * (m.GetVertex(e.b) - m.GetVertex(e.a));
+        p.Points[i] = moved;
+        double length = 0;
+        for (int k = 1; k < p.Points.Count; ++k) length += (p.Points[k].Position - p.Points[k - 1].Position).Length;
+        typeof(PolyhedralGeodesicPath).GetProperty(nameof(p.Length)).SetValue(p, length);
+    }
+    static DMesh3 detoured;
+
+    static (DMesh3 mesh, Vector2d[] flat, double[] xyz, int[] tri) FoldedSheet(int seed)
+    {
+        var r = new Random(seed); int nx = 8, ny = 7;
+        double[] xs = Steps(r, nx), ys = Steps(r, ny);
+        var m = new DMesh3(false); var flat = new Vector2d[(nx + 1) * (ny + 1)];
+        Vector3d along = Vector3d.Zero;
+        for (int i = 0; i <= nx; ++i) {
+            if (i > 0) { double angle = 1.2 * (r.NextDouble() - 0.5); along += (xs[i] - xs[i - 1]) * new Vector3d(Math.Cos(angle), 0, Math.Sin(angle)); }
+            for (int j = 0; j <= ny; ++j) { flat[m.AppendVertex(along + ys[j] * Vector3d.AxisY)] = new Vector2d(xs[i], ys[j]); }
+        }
+        for (int i = 0; i < nx; ++i)
+            for (int j = 0; j < ny; ++j) {
+                int a = i * (ny + 1) + j, b = a + ny + 1;
+                if (r.Next(2) == 0) { m.AppendTriangle(a, b, b + 1); m.AppendTriangle(a, b + 1, a + 1); }
+                else { m.AppendTriangle(a, b, a + 1); m.AppendTriangle(b, b + 1, a + 1); }
+            }
+        detoured = m;
+        double[] xyz = m.VertexIndices().SelectMany(v => { Vector3d p = m.GetVertex(v); return new[] { p.x, p.y, p.z }; }).ToArray();
+        int[] tri = m.TriangleIndices().SelectMany(t => { Index3i k = m.GetTriangle(t); return new[] { k.a, k.b, k.c }; }).ToArray();
+        return (m, flat, xyz, tri);
+    }
+
+    static double[] Steps(Random r, int count)
+    {
+        var x = new double[count + 1];
+        for (int i = 1; i <= count; ++i) x[i] = x[i - 1] + 0.05 + r.NextDouble();
+        return x;
+    }
+}
