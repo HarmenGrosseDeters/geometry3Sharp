@@ -11,7 +11,7 @@ namespace gs
 {
     /// <summary>
     /// Opt-in G7 Step 4 prototype: coarse-to-fine adaptive Euclidean mesh offset using a 2:1-balanced
-    /// certified two-sided slab octree (Design C, default MaxCoarseLevel = 3, H &lt;= 8h).
+    /// certified two-sided slab octree (Design C, default MaxCoarseLevel = 2, H &lt;= 4h).
     /// Completely outside <see cref="MeshOffset"/>'s default paths.
     /// </summary>
     public partial class MeshOffsetAdaptivePrototype
@@ -24,7 +24,7 @@ namespace gs
         public int MaxBandSplitDepth = 6;
         /// <summary> how much deeper than MaxBandSplitDepth a triangle is split if it has to be: the triangles of large cells are larger than those of MeshOffset, whose depth it is </summary>
         public int MoreDepthForBigCells = 2;
-        public int MaxCoarseLevel = 3;
+        public int MaxCoarseLevel = 2;
         public long MaxStoredNodes = 10000000;
         public int MaxCellRefinements = 2;
         public bool RetryAtSuggestedCell = true;
@@ -581,12 +581,12 @@ namespace gs
 
             public bool HasHalfSpaceViolation(
                 ref AxisAlignedBox3d clearBox, ref Vector3d nOut, bool isOutward,
-                double adUpSq, double cutoff, double epsBox, out int witnessTri)
+                double adUpSq, double cutoff, double epsBox, ClearPart clear, out int witnessTri)
             {
                 witnessTri = -1;
                 if (root_index < 0) return false;
                 Vector3d center = clearBox.Center;
-                return FindHalfSpaceViolRec(root_index, ref clearBox, ref center, ref nOut, isOutward, adUpSq, cutoff, epsBox, out witnessTri);
+                return FindHalfSpaceViolRec(root_index, ref clearBox, ref center, ref nOut, isOutward, adUpSq, cutoff, epsBox, clear, out witnessTri);
             }
 
             bool BoxNeedsHalfSpaceVisit(int iBox, ref AxisAlignedBox3d clearBox, ref Vector3d nOut, bool isOutward, double adUpSq, double cutoff, double epsBox)
@@ -615,7 +615,7 @@ namespace gs
             }
 
             bool FindHalfSpaceViolRec(int iBox, ref AxisAlignedBox3d clearBox, ref Vector3d center, ref Vector3d nOut, bool isOutward,
-                double adUpSq, double cutoff, double epsBox, out int witnessTri)
+                double adUpSq, double cutoff, double epsBox, ClearPart clear, out int witnessTri)
             {
                 witnessTri = -1;
                 if (!BoxNeedsHalfSpaceVisit(iBox, ref clearBox, ref nOut, isOutward, adUpSq, cutoff, epsBox))
@@ -634,6 +634,7 @@ namespace gs
                         double minY = Math.Min(a.y, Math.Min(b.y, c.y)), maxY = Math.Max(a.y, Math.Max(b.y, c.y));
                         double minZ = Math.Min(a.z, Math.Min(b.z, c.z)), maxZ = Math.Max(a.z, Math.Max(b.z, c.z));
                         if (BoxBoxLowerSq(ref clearBox, minX, minY, minZ, maxX, maxY, maxZ) > adUpSq) continue;
+                        if (clear != null && clear.ProvenAwayFrom(a, b, c, adUpSq)) continue;
                         witnessTri = ti;
                         return true;
                     }
@@ -641,17 +642,17 @@ namespace gs
                 }
                 int i0 = index_list[idx];
                 if (i0 < 0)
-                    return FindHalfSpaceViolRec((-i0) - 1, ref clearBox, ref center, ref nOut, isOutward, adUpSq, cutoff, epsBox, out witnessTri);
+                    return FindHalfSpaceViolRec((-i0) - 1, ref clearBox, ref center, ref nOut, isOutward, adUpSq, cutoff, epsBox, clear, out witnessTri);
                 i0 = i0 - 1;
                 int i1 = index_list[idx + 1] - 1;
                 double d0 = center.DistanceSquared(box_centers[i0]);
                 double d1 = center.DistanceSquared(box_centers[i1]);
                 if (d0 <= d1) {
-                    if (FindHalfSpaceViolRec(i0, ref clearBox, ref center, ref nOut, isOutward, adUpSq, cutoff, epsBox, out witnessTri)) return true;
-                    return FindHalfSpaceViolRec(i1, ref clearBox, ref center, ref nOut, isOutward, adUpSq, cutoff, epsBox, out witnessTri);
+                    if (FindHalfSpaceViolRec(i0, ref clearBox, ref center, ref nOut, isOutward, adUpSq, cutoff, epsBox, clear, out witnessTri)) return true;
+                    return FindHalfSpaceViolRec(i1, ref clearBox, ref center, ref nOut, isOutward, adUpSq, cutoff, epsBox, clear, out witnessTri);
                 } else {
-                    if (FindHalfSpaceViolRec(i1, ref clearBox, ref center, ref nOut, isOutward, adUpSq, cutoff, epsBox, out witnessTri)) return true;
-                    return FindHalfSpaceViolRec(i0, ref clearBox, ref center, ref nOut, isOutward, adUpSq, cutoff, epsBox, out witnessTri);
+                    if (FindHalfSpaceViolRec(i1, ref clearBox, ref center, ref nOut, isOutward, adUpSq, cutoff, epsBox, clear, out witnessTri)) return true;
+                    return FindHalfSpaceViolRec(i0, ref clearBox, ref center, ref nOut, isOutward, adUpSq, cutoff, epsBox, clear, out witnessTri);
                 }
             }
 
@@ -733,12 +734,98 @@ namespace gs
         }
 
         // Per-thread scratch for parallel TryAcceptSlabLeaf (zero per-cell heap allocations)
+        internal static bool ProveClearParts = true;       // (measurement) false: a triangle whose box is too near blocks a large cell, as before
+
+        // The part of a box on one side of a plane, that no input triangle may come near. The box around a long slanted triangle reaches far beyond it, so it says little: this one looks for
+        // a direction in which the two are apart by the distance
+        internal sealed class ClearPart
+        {
+            const int MaxSteps = 40;
+            readonly Vector3d[] corners = new Vector3d[20];     // of the box (8), and its edges (12) at the plane
+            int count;
+
+            // the part of B with n.x >= s (above), or n.x <= s
+            public void Set(AxisAlignedBox3d B, Vector3d n, double s, bool above)
+            {
+                count = 0;
+                double sign = above ? 1 : -1;
+                for (int i = 0; i < 8; ++i) {
+                    Vector3d p = corner(B, i);
+                    double f = sign * (n.Dot(p) - s);
+                    if (f >= 0) corners[count++] = p;
+                    for (int axis = 1; axis < 8; axis <<= 1) {
+                        if ((i & axis) != 0) continue;
+                        Vector3d q = corner(B, i | axis);
+                        double g = sign * (n.Dot(q) - s);
+                        if ((f < 0) != (g < 0)) corners[count++] = p + (f / (f - g)) * (q - p);
+                    }
+                }
+            }
+
+            static Vector3d corner(AxisAlignedBox3d B, int i)
+            {
+                return new Vector3d((i & 1) != 0 ? B.Max.x : B.Min.x, (i & 2) != 0 ? B.Max.y : B.Min.y, (i & 4) != 0 ? B.Max.z : B.Min.z);
+            }
+
+            // true: proven to be farther apart than sqrt(needSq). For any direction v the gap between the two along v is a lower bound of their distance. The steps go towards the nearest
+            // point of the difference of the two shapes (as in Gilbert's method), whose direction has the largest gap. false: too near, or not found in MaxSteps
+            public bool ProvenAwayFrom(Vector3d a, Vector3d b, Vector3d c, double needSq)
+            {
+                if (count == 0) return true;
+                double need = Math.Sqrt(needSq);
+                Vector3d v = Vector3d.Zero;
+                for (int i = 0; i < count; ++i) v += corners[i];
+                v = v / count - (a + b + c) / 3.0;
+                Vector3d last = v, before = v;
+                for (int step = 0; step < MaxSteps; ++step) {
+                    double length = v.Length;
+                    if (!(length > need)) return false;         // (v is the difference of two points of the shapes)
+                    double low = double.PositiveInfinity;
+                    int at = 0;
+                    for (int i = 0; i < count; ++i) {
+                        double t = v.Dot(corners[i]);
+                        if (t < low) { low = t; at = i; }
+                    }
+                    double ta = v.Dot(a), tb = v.Dot(b), tc = v.Dot(c), high = Math.Max(ta, Math.Max(tb, tc));
+                    if ((low - high) / length > need) return true;
+                    Vector3d s = corners[at] - (high == ta ? a : high == tb ? b : c);
+                    Vector3d best = NearestOfSegment(v, s);
+                    if (step > 0) NearestOfTriangle(v, s, last, ref best);
+                    if (step > 1) { NearestOfTriangle(v, s, before, ref best); NearestOfTriangle(s, last, before, ref best); }
+                    before = last; last = s;
+                    v = best;
+                }
+                return false;
+            }
+
+            // the point nearest to the origin
+            static Vector3d NearestOfSegment(Vector3d p, Vector3d q)
+            {
+                Vector3d e = q - p;
+                double l = e.LengthSquared;
+                return l > 0 ? p + MathUtil.Clamp(-p.Dot(e) / l, 0, 1) * e : p;
+            }
+
+            static void NearestOfTriangle(Vector3d a, Vector3d b, Vector3d c, ref Vector3d best)
+            {
+                Vector3d x = NearestOfSegment(a, c), y = NearestOfSegment(b, c);
+                if (x.LengthSquared < best.LengthSquared) best = x;
+                if (y.LengthSquared < best.LengthSquared) best = y;
+                Vector3d n = (b - a).Cross(c - a);
+                double l = n.LengthSquared;
+                if (!(l > 0)) return;
+                x = (a.Dot(n) / l) * n;
+                if ((b - a).Cross(x - a).Dot(n) >= 0 && (c - b).Cross(x - b).Dot(n) >= 0 && (a - c).Cross(x - c).Dot(n) >= 0 && x.LengthSquared < best.LengthSquared) best = x;
+            }
+        }
+
         sealed class SlabScratch
         {
             public readonly Vector3d[] Corners = new Vector3d[8];
             public readonly Vector3d[] BPadCorners = new Vector3d[8];
             public readonly Vector3d[] ClipCorners = new Vector3d[8];
             public readonly double[] ClipS = new double[8];
+            public readonly ClearPart Clear = new ClearPart();
             public readonly HashSet<int> Visited = new HashSet<int>();
             public readonly Queue<int> Queue = new Queue<int>();
             public readonly List<int> PatchTris = new List<int>(64);
@@ -1883,7 +1970,8 @@ namespace gs
             if (clearBox.Max.x >= clearBox.Min.x) {
                 double adUpSq = (ad + slack) * (ad + slack);
                 double cutoff = d > 0 ? (alpha + deltaB - ad - slack) : (alpha - deltaB + ad + slack);
-                bool viol1 = tree.HasHalfSpaceViolation(ref clearBox, ref nOut, d > 0, adUpSq, cutoff, epsBox, out int witnessTri);
+                sc.Clear.Set(Bext, nOut, d > 0 ? alpha + deltaB : alpha - deltaB, d > 0);
+                bool viol1 = tree.HasHalfSpaceViolation(ref clearBox, ref nOut, d > 0, adUpSq, cutoff, epsBox, ProveClearParts ? sc.Clear : null, out int witnessTri);
                 if (viol1) {
                     if (witnessTri >= 0 && witnessTri != seedTid && RuleE3Prunes(mesh, seedTid, witnessTri, B.Center, sc.Corners, ad, slack))
                         return 1; // Empty!

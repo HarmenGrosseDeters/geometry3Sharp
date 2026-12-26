@@ -908,7 +908,7 @@ namespace gs
             // 8. Exact Self-Intersection Resolution (same movedTree algorithm as DualContouring.SelfIntersections.cs)
             selfIntersectionFree = ResolveMeshSelfIntersections(
                 mesh, octree, h, qefMargin, coveredTriangles, transitionVertices,
-                vertexMass, vertexPlane, vertexLeaf, vertexLast, vertexPatches);
+                vertexMass, vertexPlane, vertexLeaf, vertexLast, vertexPatches, areaFloor);
             PhaseMilliseconds["c_res"] = cSw.ElapsedMilliseconds;
 
             // 9. Safety net: positive signed volume orientation
@@ -1182,7 +1182,37 @@ namespace gs
             DMesh3 mesh, AdaptiveOctree octree, double h, double qefMargin,
             HashSet<int> coveredTriangles, HashSet<int> transitionVertices,
             List<Vector3d> vertexMass, List<Vector3d> vertexPlane,
-            List<OctreeLeaf> vertexLeaf, List<Vector3d> vertexLast, List<int> vertexPatches)
+            List<OctreeLeaf> vertexLeaf, List<Vector3d> vertexLast, List<int> vertexPatches, double areaFloor)
+        {
+            // Triangles below the area floor are removed like crossings (as DualContouring.MoveNeedles): their vertices move in their cells until none is left. If that fails,
+            // the result is the one without it, and Compute() starts anew on another grid
+            List<int> thin = MoveNeedles && areaFloor > 0 ? new List<int>() : null;
+            if (thin != null)
+                foreach (int t in mesh.TriangleIndices()) {
+                    Index3i it = mesh.GetTriangle(t);
+                    if (DualContouring.BelowFloor(areaFloor, mesh.GetVertex(it.a), mesh.GetVertex(it.b), mesh.GetVertex(it.c))) thin.Add(t);
+                }
+            NeedlesFound = thin != null ? thin.Count : 0;
+            NeedlesRemoved = false;
+            if (NeedlesFound > 0) {
+                var before = new Dictionary<int, Vector3d>();
+                NeedlesRemoved = ResolveRounds(mesh, octree, h, qefMargin, coveredTriangles, transitionVertices, vertexMass, vertexPlane, vertexLeaf, vertexLast, vertexPatches, areaFloor, thin, before);
+                if (NeedlesRemoved) return true;
+                foreach (var kv in before) mesh.SetVertex(kv.Key, kv.Value);
+            }
+            return ResolveRounds(mesh, octree, h, qefMargin, coveredTriangles, transitionVertices, vertexMass, vertexPlane, vertexLeaf, vertexLast, vertexPatches, areaFloor, null, null);
+        }
+
+        /// <summary> (measurements) false: a triangle below the area floor always starts the computation anew </summary>
+        internal static bool MoveNeedles = true;
+        internal int NeedlesFound;
+        internal bool NeedlesRemoved;
+
+        bool ResolveRounds(
+            DMesh3 mesh, AdaptiveOctree octree, double h, double qefMargin,
+            HashSet<int> coveredTriangles, HashSet<int> transitionVertices,
+            List<Vector3d> vertexMass, List<Vector3d> vertexPlane,
+            List<OctreeLeaf> vertexLeaf, List<Vector3d> vertexLast, List<int> vertexPatches, double areaFloor, List<int> thin, Dictionary<int, Vector3d> before)
         {
             const int MaxResolveRounds = 10;
             const double MaxMovedShare = 0.1;
@@ -1191,6 +1221,7 @@ namespace gs
             foreach (int t in mesh.TriangleIndices())
                 if (!coveredTriangles.Contains(t))
                     candidates.Add(t);
+            if (thin != null) candidates.UnionWith(thin);
             if (candidates.Count == 0) return true;
 
             var tree = new DMeshAABBTree3(mesh, true);
@@ -1203,7 +1234,10 @@ namespace gs
 
             void WriteMoved()
             {
-                foreach (var kv in moved) mesh.SetVertex(kv.Key, kv.Value);
+                foreach (var kv in moved) {
+                    if (before != null && !before.ContainsKey(kv.Key)) before[kv.Key] = mesh.GetVertex(kv.Key);
+                    mesh.SetVertex(kv.Key, kv.Value);
+                }
                 moved.Clear();
                 movedTris.Clear();
                 movedTree = null;
@@ -1275,7 +1309,12 @@ namespace gs
                 if (UseParallel && cand.Length >= 32) gParallel.ForIndex(cand.Length, checkCand);
                 else for (int k = 0; k < cand.Length; ++k) checkCand(k);
 
-                if (pairs == 0) {
+                if (thin != null)
+                    foreach (int t in thin) {
+                        Index3i it = mesh.GetTriangle(t);
+                        moving.Add(it.a); moving.Add(it.b); moving.Add(it.c);
+                    }
+                if (moving.Count == 0) {
                     WriteMoved();
                     return true;
                 }
@@ -1304,6 +1343,13 @@ namespace gs
                     foreach (int tt in mesh.VtxTrianglesItr(moveSorted[mi]))
                         candidates.Add(tt);
                 movedTris.UnionWith(candidates);
+                if (thin != null) {
+                    thin = new List<int>();
+                    foreach (int t in candidates) {
+                        Index3i it = mesh.GetTriangle(t);
+                        if (DualContouring.BelowFloor(areaFloor, Position(it.a), Position(it.b), Position(it.c))) thin.Add(t);
+                    }
+                }
                 if (movedTris.Count > MaxMovedShare * mesh.TriangleCount) {
                     WriteMoved();
                     tree = new DMeshAABBTree3(mesh, true);
