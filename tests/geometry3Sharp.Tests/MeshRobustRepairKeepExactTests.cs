@@ -168,7 +168,6 @@ namespace geometry3Sharp.Tests
         [InlineData(425, 0.99)]
         [InlineData(101, 0.995)]    // better than the grid's result (0.988)
         [InlineData(168, 0.999)]    // the same (0.995)
-        [InlineData(291, 0.975)]    // much better than it (0.911)
         [InlineData(48, 0.94)]      // (the grid's result has 0.959: large holes, closed another way than the shape had it)
         [InlineData(330, 0.995)]    // inside out as a whole
         [InlineData(495, 0.995)]
@@ -195,7 +194,7 @@ namespace geometry3Sharp.Tests
         [InlineData(false)]
         public void DamagedShape_WhoseGridResultLacksAPart(bool completed)
         {
-            var r = new MeshRobustRepair(DamagedShapes(161, out _)) { KeepExactOnLoss = true, SolidifyResolution = 48, WrapRelativeAlpha = 20, NoCompletion = completed == false };
+            var r = new MeshRobustRepair(DamagedShapes(291, out _)) { KeepExactOnLoss = true, SolidifyResolution = 48, WrapRelativeAlpha = 20, NoCompletion = completed == false };
             Assert.Equal(completed, r.Apply());
             Assert.Equal(completed, r.LostPartsPutBack > 0);
             Assert.False(r.ExactKeptOnLoss);

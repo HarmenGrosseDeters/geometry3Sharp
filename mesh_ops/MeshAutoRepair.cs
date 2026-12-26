@@ -296,17 +296,18 @@ namespace gs
 
 
             /*
+             * triangles that are not joined yet have no neighbours to agree with: the cracks would be closed
+             * between triangles that face different ways. (Before anything is removed: the sides that are open
+             * then are those of the file, and what lies inside is told by the direction of the triangles)
+             */
+            orient_loose(); stage("orient_loose");
+                if (Cancelled()) return false;
+
+            /*
              * Remove parts of the mesh we don't want before we bother with anything else
              * TODO: maybe we need to repair orientation first? if we want to use MWN...
              */
 			do_remove_inside();
-                if (Cancelled()) return false;
-
-            /*
-             * triangles that are not joined yet have no neighbours to agree with: the cracks would be closed
-             * between triangles that face different ways
-             */
-            orient_loose(); stage("orient_loose");
                 if (Cancelled()) return false;
 
             int repeat_count = 0;
