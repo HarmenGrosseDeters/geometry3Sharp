@@ -96,7 +96,7 @@ Only the places where a border piece crosses an edge of the surface are rounded:
 
 **Construction,** after the refinement and per hull side: if a point within its depth is more than `MaxError` off the straight side, the side becomes a chain. The chain is quickhull and Douglas-Peucker in one: first the point farthest outside of an edge, else the worst point within its depth. Vertices within their depth go on the chain too, else they leave triangles as thin as the wall. Of points at the same place along the side the outermost is taken. The chain becomes fixed edges, the strip in front gets a tag, and the refinement goes on.
 
-**Why chains can't cross.** Each side takes only points nearer to it than to any other side. In a convex hull these fill one convex part per side, which holds the whole chain. Points behind a breakline are left out. At the end every point is checked to be behind the chain (exact `Orient2d`), otherwise the side stays straight (not seen in 3,900 clouds with uneven spacing).
+**Why chains can't cross.** Each side takes only points nearer to it than to any other side. In a convex hull these fill one convex part per side, which holds the whole chain. Points behind a breakline are left out. At the end every point is checked to be behind the chain (exact `Orient2d`), otherwise the side stays straight (not seen in 3,800 clouds with uneven spacing).
 
 **What changes.** A cloud without such a side keeps its output bit for bit. Otherwise the area shrinks by the strip, which holds no point. A notch deeper than the depth stays closed, as in every convex hull.
 
@@ -104,7 +104,7 @@ Only the places where a border piece crosses an edge of the surface are rounded:
 
 **Checked by** a separate program without library code for the border:
 
-- 3,900 clouds with spacing that varies 100 to 10,000 times, notches of 0.3 to 30 %, scan lines, dense corners with sparse sides and thin real triangles, stored as doubles, in millimetres and in centimetres: no border edge off, no point lost. Before, 891 of the first 900 had an edge off.
+- 3,800 clouds with spacing that varies 100 to 10,000 times, notches of 0.3 to 30 %, scan lines, dense corners with sparse sides and thin real triangles, stored as doubles, in millimetres and in centimetres: no border edge off, no point lost. Before, 891 of the first 900 had an edge off.
 - Real scans (USGS: city, farmland, forest, canyon) as turned grids and raw, with five kinds of breaklines along the side, a hole across it and an outline at it: 4,632 runs, no refusal, no border edge off, no point lost.
 - 33,000 random scenes with lines and rings, judged in whole numbers: no refusal, no point lost.
 
