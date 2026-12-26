@@ -165,7 +165,7 @@ namespace g3 {
             double shift = Ellipse2d.SetAxes(Extent.x * linear.Transform(Axis0), Extent.y * linear.Transform(Axis1), ref axis0, ref axis1, ref extent)
                 * MathUtil.Rad2Deg;
             bool flat = Extent.x == 0 || Extent.y == 0;     // before
-            if (!flat && (extent.x == 0 || extent.y == 0))
+            if (!flat && linear.IsFlat)
                 throw new InvalidOperationException("EllipseArc2d.Transform: the transform flattens the arc to a line");
 
             // The angles are directions of points as seen from the center, not the parameter s of a*cos(s) + b*sin(s), in which the ellipse

@@ -7,7 +7,7 @@ namespace g3
     /// <summary>
     /// A transform of the plane. Segment2d, Circle2d, Ellipse2d and EllipseArc2d take the results of TransformN and TransformScalar for
     /// their directions and sizes, so a self-written transform has to keep shapes near such a curve. Scales that differ in x and y
-    /// are known to these curves only from a TransformSequence2.
+    /// are known to these curves only from a TransformSequence2 that holds no self-written transform.
     /// </summary>
     public interface ITransform2
     {
@@ -41,6 +41,14 @@ namespace g3
             // (written so that NaN counts as a similarity and goes on into the result)
             IsSimilarity = known == false
                 || !(Math.Abs(x - y) > MathUtil.Epsilonf * scale || Math.Abs(axisX.Dot(axisY)) > MathUtil.Epsilonf * scale * scale);
+        }
+
+        /// <summary> Everything ends on one line, eg a scale of 0 in x. (After a turn the rounding leaves a width of about 1e-17.) </summary>
+        public bool IsFlat {
+            get {
+                double scale = Math.Max(axisX.Length, axisY.Length);
+                return known && Math.Abs(axisX.x * axisY.y - axisX.y * axisY.x) <= 1e-14 * scale * scale;
+            }
         }
 
         public Vector2d Transform(Vector2d v)

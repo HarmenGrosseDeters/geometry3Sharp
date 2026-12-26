@@ -226,6 +226,8 @@ namespace geometry3Sharp.Tests
             var flat = new EllipseArc2d(V(1, 1), 0, 0, 1, 10, 50);
             flat.Transform(new TransformSequence2().Scale(V(2, 1)));
             Assert.True(flat.Center == V(2, 1) && flat.Extent == V(0, 1) && flat.AngleStartDeg == 10 && flat.AngleEndDeg == 50);
+            flat.Transform(new TransformSequence2().Scale(V(1, 0)));
+            Assert.True(flat.Center == V(2, 0) && flat.Extent == V(0, 0));
         }
 
         [Fact]
@@ -253,6 +255,16 @@ namespace geometry3Sharp.Tests
             var flat = new EllipseArc2d(V(1, 2), 10, 3, 1, 10, 50);
             Assert.Throws<InvalidOperationException>(() => flat.Transform(new TransformSequence2().Scale(V(1, 0))));
             Assert.True(flat.Center == V(1, 2) && flat.Extent == V(3, 1) && flat.AngleStartDeg == 10);
+            // also if the line is not along an axis, where a rounding error is left of the width
+            for (int i = 0; i < 90; ++i) {
+                var press = new TransformSequence2().RotationDeg(4 * i).Scale(V(1, 0)).RotationDeg(7 * i + 5);
+                Assert.Throws<InvalidOperationException>(() => flat.Transform(press));
+                Assert.Throws<InvalidOperationException>(() => CurveUtils2.TransformCurve(new Arc2d(V(0, 0), 1, 30, 200), press));
+            }
+            // very thin is not flat
+            var thin = new EllipseArc2d(V(1, 2), 0, 3, 1, 10, 50);
+            thin.Transform(new TransformSequence2().Scale(V(1, 1e-9)));
+            Assert.True(thin.Extent.EpsilonEqual(V(3, 1e-9), 1e-15));
         }
 
         [Fact]
