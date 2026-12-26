@@ -359,8 +359,7 @@ namespace gs
 
                         double total_curv_cur = curvature_metric_cached(ev.a, ev.b, ov.a, ov.b);
 
-                        double a = aspect_metric(ei);
-                        if (a > 1)
+                        if (flip_improves_shape(ei) == false)
                             continue;
 
                         DMesh3.EdgeFlipInfo info;
@@ -553,17 +552,35 @@ namespace gs
 
 
 
-        double aspect_metric(int eid)
+        // Better triangles by their aspect ratio. Not where the hole touches itself: an edge between two corners of the rim at the same place stays, and is always taken, as its triangles
+        // vanish with it, while those of the flipped edge lie on each other, one facing each way. Where a triangle is flat before and after the flip, the ratios
+        // are rounding noise or infinite: there the clearly shorter edge is the better one, and else the edge stays
+        bool flip_improves_shape(int eid)
         {
+            Index2i ev = fillmesh.GetEdgeV(eid), ov = fillmesh.GetEdgeOpposingV(eid);
+            double length = fillmesh.GetVertex(ev.a).Distance(fillmesh.GetVertex(ev.b)), flipped = fillmesh.GetVertex(ov.a).Distance(fillmesh.GetVertex(ov.b));
+            if (length == 0 || flipped == 0)
+                return length > 0;
             Index3i ta, tb, ota, otb;
             MeshUtil.GetEdgeFlipTris(fillmesh, eid, out ta, out tb, out ota, out otb);
             double aspect_a = get_tri_aspect(fillmesh, ref ta);
             double aspect_b = get_tri_aspect(fillmesh, ref tb);
             double aspect_c = get_tri_aspect(fillmesh, ref ota);
             double aspect_d = get_tri_aspect(fillmesh, ref otb);
+            if ((is_flat(ta) || is_flat(tb)) && (is_flat(ota) || is_flat(otb)))
+                return flipped < (1 - 1e-6) * length;
             double metric_ab = Math.Abs(aspect_a - 1.0) + Math.Abs(aspect_b - 1.0);
             double metric_cd = Math.Abs(aspect_c - 1.0) + Math.Abs(aspect_d - 1.0);
-            return metric_cd / metric_ab;
+            return metric_cd <= metric_ab;
+        }
+
+        // without area but for the rounding of its corners: lower than 1e-10 of its longest edge, or than a few steps of its coordinates
+        bool is_flat(Index3i t)
+        {
+            Vector3d a = fillmesh.GetVertex(t.a), b = fillmesh.GetVertex(t.b), c = fillmesh.GetVertex(t.c);
+            double longest = Math.Max(a.Distance(b), Math.Max(b.Distance(c), c.Distance(a)));
+            double far = Math.Max(a.MaxAbs, Math.Max(b.MaxAbs, c.MaxAbs));
+            return 2 * MathUtil.Area(a, b, c) <= longest * Math.Max(1e-10 * longest, 16 * MathUtil.Epsilon * far);
         }
 
 
