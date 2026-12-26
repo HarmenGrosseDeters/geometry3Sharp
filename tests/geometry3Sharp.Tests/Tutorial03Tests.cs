@@ -82,18 +82,18 @@ namespace geometry3Sharp.Tests
                 r0.CertificatePassed, r0.CertificateWithinBand));
 
             Assert.Equal(340, r0.InputTriangles);
-            Assert.Equal(134, r0.ClassicTriangles);
-            Assert.InRange(r0.ClassicMinAngleDeg, 0.975, 0.985);
-            Assert.InRange(r0.ClassicWorst1PctDeg, 13.515, 13.525);
-            Assert.Equal(4, r0.ClassicSelfIntersections);
-            Assert.InRange(r0.ClassicMaxHausdorff, 3.2235, 3.2245);
+            Assert.Equal(142, r0.ClassicTriangles);
+            Assert.InRange(r0.ClassicMinAngleDeg, 1.443, 1.453);
+            Assert.InRange(r0.ClassicWorst1PctDeg, 1.757, 1.767);
+            Assert.Equal(6, r0.ClassicSelfIntersections);
+            Assert.InRange(r0.ClassicMaxHausdorff, 3.3820, 3.3830);
             Assert.Equal(778, r0.SafeTriangles);
             Assert.InRange(r0.SafeMinAngleDeg, 8.385, 8.395);
             Assert.InRange(r0.SafeWorst1PctDeg, 15.475, 15.485);
             Assert.Equal(0, r0.SafeSelfIntersections);
             Assert.Equal(714, r0.QualityTriangles);
             Assert.Equal(RemeshQualityStatus.Improved, r0.QualityStatus);
-            Assert.Equal(72, r0.QualityOpsApplied);
+            Assert.Equal(74, r0.QualityOpsApplied);
             Assert.Equal(0, r0.QualitySelfIntersections);
             Assert.InRange(r0.QualityMinAngleDeg, 29.975, 29.985);
             Assert.InRange(r0.QualityWorst1PctDeg, 30.835, 30.845);

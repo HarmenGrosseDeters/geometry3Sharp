@@ -13,6 +13,9 @@ namespace g3
         int N;
         int[] ToMeshV, ToIndex;
         double[] Px, Py, Pz;
+        // positions are relative to this point: the tolerance of the solver is relative to the size of the coordinates (as LaplacianMeshSmoother)
+        // (per row: a vertex that no triangle uses has its own position, so that a far one does not coarsen the tolerance of the others)
+        Vector3d[] origin;
         int[] nbr_counts;
         double[] MLx, MLy, MLz;
 
@@ -81,6 +84,16 @@ namespace g3
                 N++;
             }
 
+            // (without unused vertices: a far one must not move the origin away from the surface)
+            AxisAlignedBox3d used = AxisAlignedBox3d.Empty;
+            for (int i = 0; i < N; ++i)
+                if (Mesh.GetVtxEdgeCount(ToMeshV[i]) > 0)
+                    used.Contain(Mesh.GetVertex(ToMeshV[i]));
+            Vector3d center = (used.Max.x >= used.Min.x) ? used.Center : Vector3d.Zero;
+            if (center.IsFinite == false)
+                center = Vector3d.Zero;
+            origin = new Vector3d[N];
+
             Px = new double[N];
             Py = new double[N];
             Pz = new double[N];
@@ -90,6 +103,8 @@ namespace g3
             for (int i = 0; i < N; ++i) {
                 int vid = ToMeshV[i];
                 Vector3d v = Mesh.GetVertex(vid);
+                origin[i] = (Mesh.GetVtxEdgeCount(vid) > 0 || v.IsFinite == false) ? center : v;
+                v -= origin[i];
                 Px[i] = v.x; Py[i] = v.y; Pz[i] = v.z;
                 nbr_counts[i] = Mesh.GetVtxEdgeCount(vid);
             }
@@ -168,7 +183,7 @@ namespace g3
                     w = w * w;
 
                 WeightsM.Set(i, i, w);
-                Vector3d pos = constraint.Value.Position;
+                Vector3d pos = constraint.Value.Position - origin[i];
                 Cx[i] = w * pos.x;
                 Cy[i] = w * pos.y;
                 Cz[i] = w * pos.z;
@@ -182,10 +197,9 @@ namespace g3
             }
 
             // update basic preconditioner
-            // [RMS] currently not using this...it actually seems to make things worse!! 
             for ( int i = 0; i < N; i++ ) {
                 double diag_value = PackedM[i, i] + WeightsM[i, i];
-                Preconditioner.Set(i, i, 1.0 / diag_value);
+                Preconditioner.Set(i, i, (diag_value == 0) ? 1 : 1.0 / diag_value);    // (0: an unused vertex without a constraint)
             }
 
             need_solve_update = false;
@@ -229,17 +243,24 @@ namespace g3
             bool[] ok = new bool[3];
             int[] indices = new int[3] { 0, 1, 2 };
 
-            // preconditioned solve is slower =\
-            //Action<int> SolveF = (i) => {  ok[i] = solvers[i].SolvePreconditioned(); };
-            Action<int> SolveF = (i) => {  ok[i] = solvers[i].Solve(); };
+            // (not Solve(): with large constraint weights its test accepts wrong positions of the free vertices)
+            Action<int> SolveF = (i) => {  ok[i] = solvers[i].SolvePreconditioned(); };
             gParallel.ForEach(indices, SolveF);
 
-            if (ok[0] == false || ok[1] == false || ok[2] == false)
-                return false;
+            // (a direct solve where the steps were not enough)
+            for (int k = 0; k < 3; ++k)
+                if (ok[k] == false && solvers[k].Iterations < solvers[k].MaxIterations)
+                    return false;
+            if (Array.IndexOf(ok, false) >= 0) {
+                int[] left = Array.FindAll(indices, (k) => { return ok[k] == false; });
+                if (LaplacianDirectSolve.Solve(PackedM, WeightsM.D, Array.ConvertAll(left, (k) => { return solvers[k].B; }),
+                                               Array.ConvertAll(left, (k) => { return solvers[k].X; })) == false)
+                    return false;
+            }
 
             for ( int i = 0; i < N; ++i ) {
                 int vid = ToMeshV[i];
-                Result[vid] = new Vector3d(Sx[i], Sy[i], Sz[i]);
+                Result[vid] = new Vector3d(Sx[i], Sy[i], Sz[i]) + origin[i];
             }
 
             // apply post-fixed constraints
@@ -278,20 +299,29 @@ namespace g3
                 });
             };
 
+            Action<double[][], double[][]> CombinedPreconditionerMultiply = (Xt, Bt) => {
+                gParallel.ForEach(Interval1i.Range(3), (j) => {
+                    Preconditioner.Multiply(Xt[j], Bt[j]);
+                });
+            };
+
             SparseSymmetricCGMultipleRHS Solver = new SparseSymmetricCGMultipleRHS() {
                 B = B, X = X,
-                MultiplyF = CombinedMultiply, PreconditionMultiplyF = null,
+                MultiplyF = CombinedMultiply, PreconditionMultiplyF = CombinedPreconditionerMultiply,
                 UseXAsInitialGuess = true
             };
 
-            bool ok = Solver.Solve();
+            bool ok = Solver.SolvePreconditioned();
+            // (a direct solve where the steps were not enough)
+            if (ok == false && Solver.Iterations >= Solver.MaxIterations)
+                ok = LaplacianDirectSolve.Solve(PackedM, WeightsM.D, B, X);
 
             if (ok == false)
                 return false;
 
             for (int i = 0; i < N; ++i) {
                 int vid = ToMeshV[i];
-                Result[vid] = new Vector3d(X[0][i], X[1][i], X[2][i]);
+                Result[vid] = new Vector3d(X[0][i], X[1][i], X[2][i]) + origin[i];
             }
 
             // apply post-fixed constraints

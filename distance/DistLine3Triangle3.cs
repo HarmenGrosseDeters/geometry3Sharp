@@ -32,6 +32,10 @@ namespace g3
         public Vector3d TriangleBaryCoords;
 
 
+        // squared area of the triangle seen along the line against that of its edges (2^-20, so an area of 2^-10) below
+        // which the determinants are computed without cancellation; above, their error is below about 1e-12
+        const double ThinDeterminantSqr = 1.0 / (1 << 20);
+
         public DistLine3Triangle3(Line3d LineIn, Triangle3d TriangleIn)
         {
             this.triangle = TriangleIn; this.line = LineIn;
@@ -53,6 +57,10 @@ namespace g3
         {
             if (DistanceSquared >= 0)
                 return DistanceSquared;
+
+            // (input that is not finite sets none of them: not those of an earlier query)
+            LineClosest = TriangleClosest = TriangleBaryCoords = Vector3d.Zero;
+            LineParam = 0;
 
             // Test if line intersects triangle.  If so, the squared distance is zero.
             Vector3d edge0 = triangle.V1 - triangle.V0;
@@ -76,11 +84,23 @@ namespace g3
                 double VdE0 = V.Dot(edge0);
                 double VdE1 = V.Dot(edge1);
                 double VdDiff = V.Dot(diff);
-                double invDet = (1) / (UdE0 * VdE1 - UdE1 * VdE0);
+                double det = UdE0 * VdE1 - UdE1 * VdE0;
 
                 // Barycentric coordinates for the point of intersection.
-                double b1 = (VdE1 * UdDiff - UdE1 * VdDiff) * invDet;
-                double b2 = (UdE0 * VdDiff - VdE0 * UdDiff) * invDet;
+                double b1 = VdE1 * UdDiff - UdE1 * VdDiff;
+                double b2 = UdE0 * VdDiff - VdE0 * UdDiff;
+                if (!(det * det > ThinDeterminantSqr * edge0.LengthSquared * edge1.LengthSquared)) {
+                    // Seen along the line the triangle is thin (or its corners are on one line): the differences above are
+                    // mostly rounding, and a line far away got coordinates inside the triangle and the distance 0 (#3916).
+                    // Without that rounding they are those of a triangle and a line moved by the rounding of the
+                    // coordinates, so a line that counts as crossing passes within that of the triangle
+                    det = NearParallelDistance.DiffProd(UdE0, VdE1, UdE1, VdE0);
+                    b1 = NearParallelDistance.DiffProd(VdE1, UdDiff, UdE1, VdDiff);
+                    b2 = NearParallelDistance.DiffProd(UdE0, VdDiff, VdE0, UdDiff);
+                }
+                double invDet = (1) / det;      // (corners exactly on one line: infinite, so no crossing below)
+                b1 *= invDet;
+                b2 *= invDet;
                 double b0 = 1 - b1 - b2;
 
                 if (b0 >= 0 && b1 >= 0 && b2 >= 0) {
@@ -116,7 +136,7 @@ namespace g3
                     TriangleClosest = queryLS.SegmentClosest;
                     sqrDist = sqrDistTmp;
                     LineParam = queryLS.LineParameter;
-                    double ratio = queryLS.SegmentParameter / segment.Extent;
+                    double ratio = (segment.Extent > 0) ? queryLS.SegmentParameter / segment.Extent : 0;    // (0: two corners at the same place)
                     TriangleBaryCoords = Vector3d.Zero;
                     TriangleBaryCoords[i0] = (0.5) * (1 - ratio);
                     TriangleBaryCoords[i1] = 1 - TriangleBaryCoords[i0];

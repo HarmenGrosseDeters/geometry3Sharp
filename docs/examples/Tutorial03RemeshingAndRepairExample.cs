@@ -270,7 +270,7 @@ namespace g3.Examples
         {
             DMesh3 input = CreateCreasedSteppedPlate(scale);
             double band = 0.16 * scale;
-            double targetEdge = 1.15 * scale;
+            double targetEdge = 1.2 * scale;
 
             // <snippet:t03-classic-remesh>
             DMesh3 classic = new DMesh3(input);
