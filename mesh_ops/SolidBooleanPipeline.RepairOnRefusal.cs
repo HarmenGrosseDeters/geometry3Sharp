@@ -12,7 +12,7 @@ namespace gs
         /// On by default, for inputs that are meant to be solids but may be defective (holes, self-intersections, flipped or duplicated triangles). false: a refusal stays a refusal, no input is repaired or turned
         /// (InputRepair still does what it says; AutomaticSteps = None does not switch this off). With it the run is the
         /// one without the option, and its result is returned bit for bit where it has one that is a clean solid or has only contacts.
-        /// Except where a closed inside-out part lies beside the others (Report.TurnedInputs): it is turned before the first run, so the result can be another one, also where the run without the option succeeds.
+        /// Except where a closed inside-out part lies beside the others (Report.TurnedInputs): it is turned after the first run, so the result can be another one, also where the run without the option succeeds. Such a result is marked (Report.RepairVolumeNotConfirmed).
         /// The defaults repair exactly and refuse what the check of the result cannot confirm (RepairOnRefusalNewSurface, RepairOnRefusalRefuseNotConfirmed; owner decision 2026-12-25). Only a run that refuses for a reason that a repair can answer
         /// (OpenInput, InconsistentOrientation, InsideOutInput, or BooleanFailed with RoundingNotClean or with an open first input under a sheet) is done once more
         /// with every solid input repaired by MeshRobustRepair on a copy. If a repair refuses, if no repair changes an input, or if that run fails too, the inputs as given are run
@@ -440,7 +440,7 @@ namespace gs
                     rejected = "its result may differ from the operation on the inputs as given";
             }
             if (done && rejected == null) {
-                findFilledHollows(given, true);
+                findFilledHollows(given);
                 hollowsLooked = true;
             }
             bool notConfirmed = RepairOnRefusalRefuseNotConfirmed && done && rejected == null && (marked || readingNotConfirmed(repairs) || Report.InputsWithFilledHollows.Count > 0);
@@ -488,7 +488,7 @@ namespace gs
 
         // whether the winding number of the mesh as given is negative in front of one of its triangles, what the boolean refuses as InsideOutInput (asked also of an open mesh and where another defect was
         // refused first), and positive behind one. (The winding number falls along a normal, so the other sides need no look.) A file that is inside out as a whole, eg a solid stored twice that way, has
-        // no positive one: it is turned as a whole, and no hollow is filled
+        // no positive one: it is turned as a whole, with its hollow spaces (copies of the solid that fill one: FilledHollows)
         static bool hasBothSigns(DMesh3 mesh)
         {
             var winding = new ResultCheck.WindingNumber(mesh);

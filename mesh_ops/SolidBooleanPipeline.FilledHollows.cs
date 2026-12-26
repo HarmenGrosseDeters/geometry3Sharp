@@ -18,9 +18,11 @@ namespace gs
             /// <summary> how far in front of a triangle a point is taken, as a share of the diagonal </summary>
             const double Step = 1e-5;
 
-            /// <summary> a point in front of each triangle that looks into such a space, null if there is none </summary>
-            public static List<Vector3d> Find(DMesh3 mesh, Func<bool> cancel)
+            /// <summary> the mesh with every triangle stored once if a triangle looks into such a space, else null </summary>
+            public static DMesh3 Find(DMesh3 mesh, Func<bool> cancel)
             {
+                if (!MayRepeatTriangles(mesh))
+                    return null;
                 var at = new Dictionary<(Vector3d, Vector3d, Vector3d), int>();
                 var first = new List<int>();
                 var count = new List<int>();
@@ -49,20 +51,44 @@ namespace gs
                 var given = new ResultCheck.WindingNumber(new DMesh3(mesh));
                 var single = new ResultCheck.WindingNumber(once);
                 double step = Step * MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
-                var points = new Vector3d[first.Count];
-                var filled = new bool[first.Count];
+                bool found = false;
                 gParallel.ForEach(Interval1i.Range(first.Count), k => {
                     // (what fills a space is stored more often than its walls)
-                    if (count[k] == most || cancel())
+                    if (count[k] == most || System.Threading.Volatile.Read(ref found) || cancel())
                         return;
-                    points[k] = mesh.GetTriCentroid(first[k]) + step * mesh.GetTriNormal(first[k]);
-                    filled[k] = Math.Abs(single.At(points[k], true)) < Empty && Math.Abs(given.At(points[k], true)) > Solid;
+                    // (both sides: in a file that is inside out as a whole the space is behind the walls)
+                    for (int side = 1; side >= -1; side -= 2) {
+                        Vector3d p = mesh.GetTriCentroid(first[k]) + side * step * mesh.GetTriNormal(first[k]);
+                        if (Math.Abs(single.At(p, true)) < Empty && Math.Abs(given.At(p, true)) > Solid)
+                            System.Threading.Volatile.Write(ref found, true);
+                    }
                 });
-                var found = new List<Vector3d>();
-                for (int k = 0; k < filled.Length; ++k)
-                    if (filled[k])
-                        found.Add(points[k]);
-                return found.Count == 0 || cancel() ? null : found;
+                return found && !cancel() ? once : null;
+            }
+
+            // whether two triangles have the same corners, by a hash of 64 bit: the quick answer for most files, and only a no is sure
+            internal static bool MayRepeatTriangles(DMesh3 mesh)
+            {
+                ulong mix(ulong h)
+                {
+                    h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9UL;
+                    h = (h ^ (h >> 27)) * 0x94d049bb133111ebUL;
+                    return h ^ (h >> 31);
+                }
+                // (0.0 is added so that -0.0 counts as 0.0, as in a comparison)
+                ulong bits(double d) => (ulong)BitConverter.DoubleToInt64Bits(d + 0.0);
+                var corner = new ulong[mesh.MaxVertexID];
+                foreach (int v in mesh.VertexIndices()) {
+                    Vector3d p = mesh.GetVertex(v);
+                    corner[v] = mix(mix(mix(bits(p.x) + 1) + bits(p.y)) + bits(p.z));
+                }
+                var seen = new HashSet<long>(EdgeKeyComparer.Instance);
+                foreach (int t in mesh.TriangleIndices()) {
+                    Index3i i = mesh.GetTriangle(t);
+                    if (!seen.Add(unchecked((long)(corner[i.a] + corner[i.b] + corner[i.c]))))
+                        return true;
+                }
+                return false;
             }
 
             // the corners in the order of the orientation, from the smallest on
@@ -78,38 +104,43 @@ namespace gs
 
         bool hollowsLooked;     // (by the running Compute(), for the result with repaired copies)
 
-        // Report.InputsWithFilledHollows: the inputs as given with such a space where the operation keeps or removes it. After a success
-        void findFilledHollows(List<DMesh3> given, bool repaired)
+        // Report.InputsWithFilledHollows: the inputs as given with such a space, where the result depends on it. After a success; where the inputs as given are refused, the operation cannot say it, and they are named
+        void findFilledHollows(List<DMesh3> given)
         {
-            ResultCheck.WindingNumber[] solids = null;
+            List<DMesh3> empty = null;
+            var found = new List<int>();
             for (int i = 0; i < given.Count; ++i) {
-                // (free for a run without repairs: the classification has seen a winding number above 1 there)
-                if (given[i] == null || isSheet(i) || (!repaired && !Report.InputsWithWindingOutsideZeroOne.Contains(i)))
+                // (not only the inputs in Report.InputsWithWindingOutsideZeroOne: with a body that floats in the hollow the classification does not name the solid around it)
+                if (given[i] == null || isSheet(i))
                     continue;
-                List<Vector3d> points = FilledHollows.Find(given[i], () => Cancellation.IsCancellationRequested);
-                if (points == null)
+                DMesh3 once = FilledHollows.Find(given[i], () => Cancellation.IsCancellationRequested);
+                if (once == null)
                     continue;
-                solids = solids ?? new ResultCheck.WindingNumber[given.Count];
-                if (points.Exists(p => decides(given, i, p, solids)))
-                    Report.InputsWithFilledHollows.Add(i);
+                empty = empty ?? new List<DMesh3>(given);
+                empty[i] = once;
+                found.Add(i);
             }
-            Report.RepairVolumeNotConfirmed |= Report.InputsWithFilledHollows.Count > 0;
+            if (found.Count == 0 || sameResult(given, empty))
+                return;
+            Report.InputsWithFilledHollows.AddRange(found);
+            Report.RepairVolumeNotConfirmed = true;
         }
 
-        // whether the result at p depends on input i being solid there
-        bool decides(List<DMesh3> given, int i, Vector3d p, ResultCheck.WindingNumber[] solids)
+        // whether the operation gives solids of the same volume for both readings (all inputs with such a space together: two of them can have the same one). A run that fails says nothing: false
+        bool sameResult(List<DMesh3> a, List<DMesh3> b)
         {
-            for (int j = 0; j < given.Count; ++j) {
-                if (j == i || given[j] == null)
-                    continue;
-                bool wanted = Operation == ExactMeshBoolean.Operations.Intersection || (Operation == ExactMeshBoolean.Operations.Difference && j == 0);
-                if (isSheet(j))
-                    continue;
-                solids[j] = solids[j] ?? new ResultCheck.WindingNumber(new DMesh3(given[j]));
-                if (Math.Abs(solids[j].At(p)) >= 0.5 != wanted)
+            var volumes = new double[2];
+            for (int k = 0; k < 2; ++k) {
+                var run = new SolidBooleanPipeline(k == 0 ? a : b, Operation) { RepairOnRefusal = false, InputRoles = InputRoles, Orientation = Orientation, AllowInsideOutInputs = AllowInsideOutInputs, Cancellation = Cancellation };
+                run.lookForFilledHollows = false;
+                if (run.Compute() == false)
                     return false;
+                Vector3d c = a[0].CachedBounds.Center;
+                volumes[k] = MeshMeasurements.VolumeArea(run.Result, run.Result.TriangleIndices(), v => run.Result.GetVertex(v) - c).x;
             }
-            return true;
+            return Math.Abs(volumes[0] - volumes[1]) <= 1e-9 * Math.Max(Math.Abs(volumes[0]), Math.Abs(volumes[1]));
         }
+
+        bool lookForFilledHollows = true;
     }
 }

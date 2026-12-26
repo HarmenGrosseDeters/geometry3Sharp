@@ -180,5 +180,79 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Compute(), p.Error);
             AssertMarked(p, 5, 9);
         }
+
+        // the other input is not at the walls of the hollow (or everywhere at them), but its surface runs through it: a rod, a body that floats in it, a lining over the walls
+        [Theory]
+        [InlineData("rod", ExactMeshBoolean.Operations.Intersection, false, true)]
+        [InlineData("rod", ExactMeshBoolean.Operations.Difference, true, true)]
+        [InlineData("floating", ExactMeshBoolean.Operations.Intersection, false, true)]
+        [InlineData("floating", ExactMeshBoolean.Operations.Difference, true, true)]
+        [InlineData("lining", ExactMeshBoolean.Operations.Union, false, true)]
+        [InlineData("lining", ExactMeshBoolean.Operations.Difference, false, true)]
+        [InlineData("same", ExactMeshBoolean.Operations.Union, false, true)]
+        [InlineData("filling", ExactMeshBoolean.Operations.Union, false, false)]
+        [InlineData("wall", ExactMeshBoolean.Operations.Intersection, false, false)]
+        public void AnInputThatRunsThroughTheHollow(string other, ExactMeshBoolean.Operations op, bool swap, bool marked)
+        {
+            DMesh3 box(double a, double b, bool inward = false)
+            {
+                DMesh3 m = DegenerateFamilies.Box(a * Vector3d.One, b * Vector3d.One);
+                if (inward)
+                    m.ReverseOrientation();
+                return m;
+            }
+            DMesh3 hollow = box(0, 10), second = null;
+            MeshEditor.Append(hollow, box(0, 10));
+            MeshEditor.Append(hollow, box(2, 8, true));
+            switch (other) {
+                case "rod": second = DegenerateFamilies.Box(new Vector3d(4, 4, -1), new Vector3d(6, 6, 11)); break;
+                case "floating": second = box(4, 6); break;
+                case "lining": second = box(1.5, 8.5); MeshEditor.Append(second, box(3, 7, true)); break;
+                case "same": second = new DMesh3(hollow); break;
+                case "filling": second = box(2, 8); break;
+                case "wall": second = box(9, 11); break;
+            }
+            var p = new SolidBooleanPipeline(swap ? second : hollow, swap ? hollow : second, op);
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal(marked, p.Report.InputsWithFilledHollows.Contains(swap ? 1 : 0));
+            Assert.Equal(marked, p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // the quick question before the search: another first corner, corners of their own and -0.0 are no difference
+        [Fact]
+        public void RepeatedTriangles_AreSeenBeforeTheSearch()
+        {
+            DMesh3 m = DegenerateFamilies.Box(Vector3d.Zero, Vector3d.One);
+            Assert.False(SolidBooleanPipeline.FilledHollows.MayRepeatTriangles(m));
+            foreach (int t in new[] { 0, 5, 11 }) {
+                var copy = new DMesh3(m);
+                Index3i v = m.GetTriangle(t);
+                Vector3d at(int id)
+                {
+                    Vector3d p = m.GetVertex(id);
+                    return new Vector3d(p.x == 0 ? -0.0 : p.x, p.y == 0 ? -0.0 : p.y, p.z);
+                }
+                copy.AppendTriangle(copy.AppendVertex(at(v.b)), copy.AppendVertex(at(v.c)), copy.AppendVertex(at(v.a)));
+                Assert.True(SolidBooleanPipeline.FilledHollows.MayRepeatTriangles(copy));
+            }
+        }
+
+        // the whole file inside out: the space of the hollow is behind its walls, not in front of them. The repair turns the file and fills the hollow
+        [Theory]
+        [InlineData(2, 1, false)]
+        [InlineData(2, 1, true)]
+        [InlineData(3, 2, false)]
+        [InlineData(4, 1, true)]
+        public void AHollowOfAFileThatIsInsideOut_IsNotFilledWithoutAWord(int solid, int wall, bool loose)
+        {
+            DMesh3 m = Stored(solid, wall, loose);
+            m.ReverseOrientation();
+            var strict = new SolidBooleanPipeline(m, Box(10, 11), Ops.Union);
+            Assert.False(strict.Compute());
+            Assert.True(strict.Report.RepairResultRefused);
+            var p = new SolidBooleanPipeline(m, Box(10, 11), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalRefuseNotConfirmed = false };
+            Assert.True(p.Compute(), p.Error);
+            AssertMarked(p, 0);
+        }
     }
 }
