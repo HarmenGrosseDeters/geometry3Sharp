@@ -209,8 +209,9 @@ namespace gs
         /// <summary>
         /// Opt-in (default false, #2623): when the result is Success but still not band certified (after RefineUncertified, if that is on), the offset is computed once more
         /// on a grid of half the cell (CellSize or RelativeCellSize halved, up to 8 times the nodes) with the tolerance of the requested cell (BandTolerance, or half the
-        /// requested cell), and that result replaces the first only if it is Success, band certified, closed and manifold, and no worse in SelfIntersectionFree. A grid
-        /// over MaxGridNodes / MaxStoredNodes, a cancel or a result that does not certify leave the first result as it was (FinerCellUsed false). UsedCellSize and the
+        /// requested cell), and that result replaces the first only if it is Success, within the band (BandDeviation at most BandTolerance), closed and manifold, no worse in
+        /// SelfIntersectionFree and not less complete: SurfaceComplete, or else the first result is not SurfaceComplete either and MissingBound does not grow. A grid
+        /// over MaxGridNodes / MaxStoredNodes, a cancel or a finer result that fails one of these leave the first result as it was (FinerCellUsed false). UsedCellSize and the
         /// refine outputs then describe the finer result. Changes the output only where it is on and the result was not certified.
         /// </summary>
         public bool FallbackToFinerCell;
@@ -346,7 +347,7 @@ namespace gs
             return true;
         }
 
-        // (FallbackToFinerCell) the same offset on a grid of half the cell with the tolerance of the requested cell; kept only if it certifies
+        // (FallbackToFinerCell) the same offset on a grid of half the cell with the tolerance of the requested cell; kept only if it is within the band and lacks no more surface
         void finer_cell_fallback()
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -363,6 +364,8 @@ namespace gs
             // self-intersects where the first is free is conceivable in a far frame), so no test covers them without a hook)
             if (!okf || o.ResultStatus != Status.Success || o.Result == null || !o.bandWithin || o.NonManifoldTriangles != 0 || !o.Result.IsClosed()) return;
             if (SelfIntersectionFree && !o.SelfIntersectionFree) return;
+            // (the band side says nothing about surface that is missing: the finer run has the same limit of the repair on smaller cells and can lose what the first had)
+            if (!o.SurfaceComplete && (SurfaceComplete || o.MissingBound > MissingBound)) return;
             long firstMs = 0; foreach (var kv in PhaseMilliseconds) firstMs += kv.Value;
             new Snapshot(o).Restore(this);
             PhaseMilliseconds["first"] = firstMs;
