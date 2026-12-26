@@ -185,12 +185,14 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = StraightRimFanTests.Bar(600, 30);
             Func<int, bool, string> run = (from, linear) => {
-                ExactMeshArrangement.PutOffFromOnThisThread = from;
-                var b = new ExactMeshBoolean(new DMesh3(m), Tool(m), op) { ArrangementLinearCoplanarPairs = linear };
-                Assert.True(b.Compute(), b.Error);
-                Assert.True(b.Result.IsClosed());
-                Assert.Equal("", MeshRobustRepair.NotCleanReason(b.Result));
-                return RoundingDirtyTreeTests.Print(b.Result);
+                try {
+                    ExactMeshArrangement.PutOffFromOnThisThread = from;
+                    var b = new ExactMeshBoolean(new DMesh3(m), Tool(m), op) { ArrangementLinearCoplanarPairs = linear };
+                    Assert.True(b.Compute(), b.Error);
+                    Assert.True(b.Result.IsClosed());
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(b.Result));
+                    return RoundingDirtyTreeTests.Print(b.Result);
+                } finally { ExactMeshArrangement.PutOffFromOnThisThread = 0; }
             };
             string own = run(int.MaxValue, true);
             Assert.Equal(own, run(0, true));
@@ -278,10 +280,12 @@ namespace geometry3Sharp.Tests
         {
             MeshRoundingRepair.NoLocalFirstSearchOnThisThread = true;
             Func<bool, long> apart = check => {
-                MeshRoundingRepair.CheckOnThisThread = check;
-                var r = new MeshRoundingRepair(StraightRimFanTests.Bar(300, 30)) { MaxPasses = 0, RemoveTinyComponents = false };
-                r.Apply();
-                return r.AxisApartPairs;
+                try {
+                    MeshRoundingRepair.CheckOnThisThread = check;
+                    var r = new MeshRoundingRepair(StraightRimFanTests.Bar(300, 30)) { MaxPasses = 0, RemoveTinyComponents = false };
+                    r.Apply();
+                    return r.AxisApartPairs;
+                } finally { MeshRoundingRepair.CheckOnThisThread = false; }
             };
             long plain = apart(false), all = apart(true);
             Assert.True(plain > 0 && all > 2 * plain, $"{plain} pairs apart in the search, {all} with those left out");
