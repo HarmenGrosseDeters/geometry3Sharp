@@ -29,7 +29,7 @@ on:
         description: 'Evaluate this set instead of a draw: study_default, study_tight, heldout_default, heldout_tight, confirm_default (count fresh ones by seed), or all_default (study, held-out and confirm)'
         default: ''
       arms:
-        description: 'Arms of the evaluation (cure, retry3, both, next, time)'
+        description: 'Arms of the evaluation (cure, retry3, both, next, time, lib, spread)'
         default: 'cure,retry3,next'
       sets_run:
         description: 'Run id of the draw that made the sets'
