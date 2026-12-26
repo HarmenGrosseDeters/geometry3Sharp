@@ -831,7 +831,7 @@ namespace gs
         /// at a vertex (exact winding number; a cavity, every vertex inside, stays, a thin one too) is
         /// dropped from a copy of the input before the boolean and listed in Report.DroppedInsideOutComponents: two nearly
         /// coincident sheets of the wrong orientation, a residue that the rounding cannot resolve; the run is not refused for it.
-        /// Never all of an input: an input that is nothing but such components is used as it is. The bound does not depend on the
+        /// The same for a residue that is stored several times, or as loose triangles (joined by the positions of its corners). Never all of an input: an input that is nothing but such components is used as it is. The bound does not depend on the
         /// other inputs or on the other components of the input (until #1567 it was relative to the largest component of all closed
         /// inputs, so a real 10 x 10 x 0.01 plate of one input could be dropped next to a large other input): a flipped part that is
         /// not a sheet-like residue by its own size is refused (InsideOutInput) whatever the inputs around it. Check

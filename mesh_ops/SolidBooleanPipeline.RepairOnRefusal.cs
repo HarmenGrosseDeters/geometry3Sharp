@@ -12,6 +12,7 @@ namespace gs
         /// On by default, for inputs that are meant to be solids but may be defective (holes, self-intersections, flipped or duplicated triangles). false: a refusal stays a refusal, no input is repaired or turned
         /// (InputRepair still does what it says; AutomaticSteps = None does not switch this off). With it the run is the
         /// one without the option, and its result is returned bit for bit where it has one that is a clean solid or has only contacts.
+        /// Except where a closed inside-out part lies beside the others (Report.TurnedInputs): it is turned before the first run, so the result can be another one, also where the run without the option succeeds.
         /// The defaults repair exactly and refuse what the check of the result cannot confirm (RepairOnRefusalNewSurface, RepairOnRefusalRefuseNotConfirmed; owner decision 2026-12-25). Only a run that refuses for a reason that a repair can answer
         /// (OpenInput, InconsistentOrientation, InsideOutInput, or BooleanFailed with RoundingNotClean or with an open first input under a sheet) is done once more
         /// with every solid input repaired by MeshRobustRepair on a copy. If a repair refuses, if no repair changes an input, or if that run fails too, the inputs as given are run

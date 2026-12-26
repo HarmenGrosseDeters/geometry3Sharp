@@ -172,5 +172,65 @@ namespace geometry3Sharp.Tests
             Assert.Empty(p.Report.DroppedInsideOutComponents);
             Assert.Equal(0.5 + 0.25 * SolidBooleanPipelineThinInsideOutTests.ThinLift / 3, Invariance.Volume(p.Result), 12);
         }
+
+        // a paper-thin inside-out leftover stored several times, or as loose triangles, is no closed component. It is dropped too, and not turned: that would add a sliver to a right result
+        [Theory]
+        [InlineData(1, 1e-9, false)] [InlineData(2, 1e-9, false)] [InlineData(3, 1e-9, false)] [InlineData(2, 1e-6, false)] [InlineData(1, 1e-9, true)] [InlineData(2, 1e-9, true)]
+        public void AThinLeftoverStoredSeveralTimes_IsNotTurned(int copies, double thickness, bool loose)
+        {
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 leftover = Box(3.3, 0.3, 0.3, 3.3 + thickness, 0.7, 0.7);
+                leftover.ReverseOrientation();
+                DMesh3 a = Box(0, 0, 0, 2, 2, 2);
+                for (int i = 0; i < copies; ++i)
+                    if (loose)
+                        foreach (Index3i t in leftover.Triangles())
+                            a.AppendTriangle(a.AppendVertex(leftover.GetVertex(t.a)), a.AppendVertex(leftover.GetVertex(t.b)), a.AppendVertex(leftover.GetVertex(t.c)));
+                    else
+                        MeshEditor.Append(a, leftover);
+                a = Invariance.Transformed(a, s);
+                foreach (Ops op in new[] { Ops.Union, Ops.Difference }) {
+                    var p = new SolidBooleanPipeline(a, Invariance.Transformed(Box(1, 1, 1, 3, 3, 3), s), op);
+                    Assert.True(p.Compute(), s + " " + p.Status + " " + p.Error);
+                    Assert.Empty(p.Report.TurnedInputs);
+                    Assert.Single(MeshConnectedComponents.Separate(p.Result));
+                    AssertSolid(p.Result, (op == Ops.Union ? 15 : 7) * Math.Pow(s.Scale, 3), 1e-6 * Math.Pow(s.Scale, 3) + 200 * s.Resolution(3) * Math.Pow(s.Scale, 3));
+                }
+            }
+        }
+
+        // the same shape 100 times as thick is a part that was meant, also where it is stored twice
+        [Theory]
+        [InlineData(1)] [InlineData(2)]
+        public void APlateThatIsNotPaperThin_IsTurned_AlsoStoredTwice(int copies)
+        {
+            DMesh3 plate = Box(3.3, 0.3, 0.3, 3.31, 0.7, 0.7);
+            plate.ReverseOrientation();
+            DMesh3 a = Box(0, 0, 0, 2, 2, 2);
+            for (int i = 0; i < copies; ++i)
+                MeshEditor.Append(a, plate);
+            var p = new SolidBooleanPipeline(a, Box(1, 1, 1, 3, 3, 3), Ops.Union);
+            Assert.True(p.Compute(), p.Status + " " + p.Error);
+            Assert.Single(p.Report.TurnedInputs);
+            AssertSolid(p.Result, 15 + 0.01 * 0.16, 1e-9);
+        }
+
+        // a hollow stored more often than the solid around it: it may not be filled without a word
+        [Theory]
+        [InlineData(2, 3)] [InlineData(3, 5)]
+        public void AHollowStoredMoreOftenThanItsSolid_IsNotFilledWithoutAWord(int solid, int wall)
+        {
+            var a = new DMesh3();
+            for (int i = 0; i < solid; ++i)
+                MeshEditor.Append(a, Box(0, 0, 0, 6, 6, 6));
+            DMesh3 hollow = Box(2, 2, 2, 4, 4, 4);
+            hollow.ReverseOrientation();
+            for (int i = 0; i < wall; ++i)
+                MeshEditor.Append(a, hollow);
+            var p = new SolidBooleanPipeline(a, Box(10, 0, 0, 11, 1, 1), Ops.Union);
+            Assert.False(p.Compute());
+            Assert.True(p.Result == null && p.Report.RepairResultRefused);
+            Assert.Equal(217, Invariance.Volume(p.Report.UnconfirmedResult), 9);
+        }
     }
 }
