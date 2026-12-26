@@ -81,7 +81,7 @@
   },
   {
     "file": "mesh_generators/DualContouring.cs",
-    "text": "return append_quad(poly[0], poly[1], poly[2], poly[3]);   // (the edge is too short to split in double)",
+    "text": "return append_quad(poly[0], poly[1], poly[2], poly[3], split);   // (the edge is too short to split in double)",
     "after": [
       "if (edge_point(e, edge_surface_t(e, hpoints[ci], genNormals != null ? genNormals[ci] : Vector3d.Zero), out ve) == false)",
       "Vector3d ve;"

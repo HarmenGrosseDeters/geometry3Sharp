@@ -72,10 +72,9 @@ namespace gs
             Func<Vector3i, bool> contoured = (c) => { int at; return c.x >= 0 && c.y >= 0 && c.z >= 0 && ring.TryGetValue(pack(c.x, c.y, c.z), out at) && at <= LocalContoured; };
             foreach (Vector3i c in b.Cells) if (contoured(c)) part.Add(c);
             if (b.Previous != null) {     // (the finer cells of the round before that reach into the part)
-                int all = fineCells.Count;
+                // (also where these are nearly all of them: the contour of the whole grid has them all too, and the rest of the grid, and its cells count towards the limit once more)
                 allCells = allCells.FindAll(c => contoured(c));
                 fineCells = fineCells.FindAll(c => contoured(new Vector3i(c.x / F, c.y / F, c.z / F)));
-                if (fineCells.Count > all * 3L / 4) return null;      // (most of them: no gain)
             } else if (!b.Finest && part.Count > b.Cells.Count / 2) return null;      // (most of the surface: no gain)
             DualContouring dc = b.Contour(part);
             dc.SearchWithinF = contoured;

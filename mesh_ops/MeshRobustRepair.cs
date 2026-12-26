@@ -109,7 +109,7 @@ namespace gs
     /// Clean parts (PassThroughCleanParts, on by default): a closed component that is clean on its own and whose box meets no other component's box is passed through
     /// untouched, and only the other components go through the stages (design note, option B, stage 0); see PassThroughCleanParts. An input that is clean as a
     /// whole (NotCleanReason empty; any number of parts, their boxes may meet, eg a cavity) is returned as it is (ResultPath PassThrough), unless ConfigureRepair
-    /// is set (a configured tolerance asks for a change of a clean mesh).
+    /// is set (a configured tolerance asks for a change of a clean mesh; clean parts beside a broken one still pass through).
     ///
     /// Supported input range (docs/internal/QA.md 2.5a): every nonzero coordinate has a magnitude in [2^-200, 2^400], no subnormal coordinates, and the extent of the input is
     /// at least 2^-40 of the largest magnitude. Parts that lie far apart
@@ -1174,7 +1174,8 @@ namespace gs
         /// the other components go through the repair stages (at most 64 components; the result is the union). Where the repair result of the others
         /// reaches the box of a passed part, or the union is not clean by NotCleanReason (a part far away makes its degenerate area too large), the input is repaired as a whole
         /// (then, if that fails, the union is returned with ScaleDisparity). An input that is clean as a whole is returned as it is (the needle cleanup of the
-        /// repair would move its corners, #1337), unless ConfigureRepair is set. Off: the whole input goes through the stages, as before.
+        /// repair would move its corners, #1337), unless ConfigureRepair is set: then all parts go through the stages. Clean parts beside a broken one pass through
+        /// with ConfigureRepair too. Off: the whole input goes through the stages, as before.
         /// </summary>
         public bool PassThroughCleanParts = true;
         /// <summary> triangles of the clean parts the last Apply() passed through untouched (PassThroughCleanParts; 0 if none) </summary>
@@ -1227,6 +1228,7 @@ namespace gs
             } finally {
                 ResolvesAsked = resolves.Asked;
                 ResolvesKept = resolves.Hits;
+                RoundingsKept = resolves.RoundingHits;
                 AsGivenRepeats = resolves.RepeatedResults;
                 WallsAsked = resolves.WallsAsked;
                 WallsKept = resolves.WallHits;
@@ -1362,6 +1364,8 @@ namespace gs
         /// <summary> (tests, benchmarks) exact resolves the last Apply() asked for, and how many of them it had already computed </summary>
         internal int ResolvesAsked { get; private set; }
         internal int ResolvesKept { get; private set; }
+        /// <summary> (tests) the roundings of a separated result that the last Apply() asked for and had run already </summary>
+        internal int RoundingsKept { get; private set; }
         /// <summary> output, for the tests: walls and bodies of hollow spaces to be closed in the last Apply(), and those that had been closed before </summary>
         internal int WallsAsked { get; private set; }
         internal int WallsKept { get; private set; }
@@ -1873,6 +1877,9 @@ namespace gs
             }
             bool split = PassThroughCleanParts && passThroughOff == false && RepairF == null && Mesh.TriangleCount > 0
                 && MeshRobustRepairPassThrough.Split(Mesh, MaxFarParts, CheckSelfIntersections, out passed, out rest, out passedBoxes);
+            // (every part is clean, one with a hollow too, whose two boxes meet, but ConfigureRepair asks for a change: as for one part)
+            if (split && ConfigureRepair != null && (rest.TriangleCount == 0 || not_clean_reason(rest, CheckSelfIntersections) == ""))
+                split = false;
             end_phase("pre_pass_through");
             if (split)
                 return apply_passing_through(passed, rest, passedBoxes);
@@ -5045,7 +5052,10 @@ namespace gs
                             PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
                             CleanUntouchedVertexF = cleanUntouched
                         };
-                        rounding.Apply();
+                        if (resolves == null)
+                            rounding.Apply();
+                        else
+                            rounding = resolves.Round(rounding, cleanUntouched == null ? null : separated);
                         if (rounding.UsedLocalNonExactScan)
                             ApplyCacheSeparatedLocalScans++;
                         SeparatedRounding = rounding;
@@ -5980,7 +5990,8 @@ namespace gs
         /// <summary>
         /// Collapses the triangles below the degenerate area of NotCleanReason (1e-12 * diagonal^2): for each, its
         /// shortest edge that is shorter than maxCollapse * diagonal and whose collapse keeps the mesh valid (link
-        /// condition), the vertices moved to the midpoint; otherwise an edge flipped, the longest first (caps).
+        /// condition), the vertices moved to the midpoint; where the surface has a neck of three edges that short there (and of a degenerate area), it is
+        /// cut and both rims are closed; otherwise an edge flipped, the longest first (caps).
         /// Closed components with a sliver and a total area below 1e-8 * diagonal^2 are removed (also a small but
         /// real separate part, about 1e-4 * diagonal across). Unlike MeshPostRepairCleanup it does not avoid
         /// distorting or folding the neighbours: they are tiny (the slivers come from intersection points that
@@ -6040,6 +6051,10 @@ namespace gs
                             done = true;
                             break;
                         }
+                        if (cut_neck(mesh, ev, maxLength, areaEps)) {
+                            done = true;
+                            break;
+                        }
                     }
                     // otherwise flip an edge (longest first): caps, and needles whose ends have more than two common
                     // neighbours (the collapse would not be manifold) until the next pass
@@ -6058,6 +6073,75 @@ namespace gs
                     break;
             }
             return fixedCount;
+        }
+
+        // A short edge whose ends have a third neighbour close by in common: the surface has a neck there, a ring of three edges
+        // that is no triangle, and no edge of the ring can be collapsed. Cut along the ring, the two rims closed with a triangle each: the
+        // surface stays where it is, and the needles beside the ring can be collapsed on both sides. The caller separates the parts, which touch there
+        internal static bool cut_neck(DMesh3 mesh, Index2i ends, double maxLength, double areaEps)
+        {
+            int eid = mesh.FindEdge(ends.a, ends.b);
+            if (eid == DMesh3.InvalidID || mesh.IsBoundaryEdge(eid))
+                return false;
+            Index2i opposite = mesh.GetEdgeOpposingV(eid);
+            Vector3d a = mesh.GetVertex(ends.a), b = mesh.GetVertex(ends.b);
+            foreach (int w in mesh.VtxVerticesItr(ends.a).OrderBy(v => v).ToArray()) {
+                if (w == opposite.a || w == opposite.b || mesh.FindEdge(ends.b, w) == DMesh3.InvalidID)
+                    continue;
+                Vector3d c = mesh.GetVertex(w);
+                if (a.Distance(c) < maxLength && b.Distance(c) < maxLength && MathUtil.Area(a, b, c) < areaEps && cut_ring(mesh, new Index3i(ends.a, ends.b, w)))
+                    return true;
+            }
+            return false;
+        }
+
+        static bool cut_ring(DMesh3 mesh, Index3i ring)
+        {
+            for (int k = 0; k < 3; ++k)
+                if (mesh.IsBoundaryVertex(ring[k]) || mesh.IsBowtieVertex(ring[k]))
+                    return false;
+            // the triangles at the ring on the side of those that run along it in its direction
+            var side = new HashSet<int>();
+            for (int k = 0; k < 3; ++k) {
+                int v = ring[k], before = ring[(k + 2) % 3], after = ring[(k + 1) % 3];
+                for (int far = after; far != before;) {
+                    int tid = triangle_along(mesh, v, far);
+                    if (tid == DMesh3.InvalidID)
+                        return false;
+                    side.Add(tid);
+                    Index3i t = mesh.GetTriangle(tid);
+                    far = t.a == v ? t.c : t.b == v ? t.a : t.b;
+                }
+            }
+            var triangles = side.OrderBy(t => t).Select(t => new KeyValuePair<Index3i, int>(mesh.GetTriangle(t), mesh.GetTriangleGroup(t))).ToArray();
+            foreach (int tid in side)
+                mesh.RemoveTriangle(tid, false, false);
+            int[] copy = { mesh.AppendVertex(mesh, ring.a), mesh.AppendVertex(mesh, ring.b), mesh.AppendVertex(mesh, ring.c) };
+            int of(int v) => v == ring.a ? copy[0] : v == ring.b ? copy[1] : v == ring.c ? copy[2] : v;
+            foreach (var t in triangles)
+                mesh.AppendTriangle(new Index3i(of(t.Key.a), of(t.Key.b), of(t.Key.c)), t.Value);
+            // (each lid with the triangle group of its own side)
+            int other = mesh.FindEdge(ring.a, ring.b);
+            mesh.AppendTriangle(ring, mesh.GetTriangleGroup(other == DMesh3.InvalidID ? DMesh3.InvalidID : mesh.GetEdgeT(other).a));
+            mesh.AppendTriangle(new Index3i(copy[2], copy[1], copy[0]), triangles[0].Value);
+            return true;
+        }
+
+        // the triangle that has the edge from a to b in this direction
+        static int triangle_along(DMesh3 mesh, int a, int b)
+        {
+            int eid = mesh.FindEdge(a, b);
+            if (eid == DMesh3.InvalidID)
+                return DMesh3.InvalidID;
+            Index2i et = mesh.GetEdgeT(eid);
+            foreach (int tid in new[] { et.a, et.b }) {
+                if (tid == DMesh3.InvalidID)
+                    continue;
+                Index3i t = mesh.GetTriangle(tid);
+                if ((t.a == a && t.b == b) || (t.b == a && t.c == b) || (t.c == a && t.a == b))
+                    return tid;
+            }
+            return DMesh3.InvalidID;
         }
 
         static int remove_tiny_components(DMesh3 mesh, double areaEps, double tinyArea)

@@ -415,6 +415,24 @@ namespace g3cli.Tests
             Assert.Equal(0, I(r1["passed_through_triangles"]));
         }
 
+        // two clean parts too
+        [Fact]
+        public void Repair_TwoCleanParts_ATolerance_RunsTheRepair()
+        {
+            DMesh3 mesh = TestMeshes.CubeMesh(Vector3d.Zero);
+            MeshEditor.Append(mesh, TestMeshes.CubeMesh(new Vector3d(5, 0, 0)));
+            string input = m.Path_("two_clean_cubes.obj");
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, mesh, WriteOptions.Defaults).code);
+            var (e0, r0) = Run("repair", input, m.Path_("two_clean_out.obj"), "--compact");
+            Assert.Equal(0, e0);
+            Assert.Equal("PassThrough", S(r0["result_path"]));
+            var (e1, r1) = Run("repair", input, m.Path_("two_clean_tol.obj"), "--compact", "--tolerance", "1e-6");
+            Assert.Equal(0, e1);
+            Assert.Equal("Repair", S(r1["result_path"]));
+            Assert.Equal(0, I(r1["passed_through_triangles"]));
+            Assert.Equal(24, I(r1["mesh"]["triangles"]));
+        }
+
         [Fact]
         public void Repair_NewOptions_AreValidated()
         {
