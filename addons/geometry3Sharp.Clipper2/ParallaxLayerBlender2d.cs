@@ -134,6 +134,7 @@ namespace g3.Clipper2
             }
 
             Clipper2Options baseOpts = options ?? new Clipper2Options();
+            ValidateOptions(baseOpts);
             Clipper2Options opts = BuildSharedOptions(baseOpts, bounds, 0.0);
             var accumulatedFront = new List<GeneralPolygon2d>();
 
@@ -146,12 +147,22 @@ namespace g3.Clipper2
                 if (i == 0 || accumulatedFront.Count == 0 || layerUnion.Polygons.Count == 0) {
                     visible = layerUnion.Polygons;
                 } else if (skirtOverlapMargin > 0.0) {
-                    Clipper2Result occluder = EnsureOk(Clipper2Polygons.Offset(accumulatedFront, -skirtOverlapMargin, opts), $"Layer {layer.LayerId} occluder inset");
-                    if (occluder.Polygons.Count == 0) {
+                    // Guard against huge margins overflowing long inside ClipperOffset: an inset >= half the smallest extent is empty.
+                    var accBounds = AxisAlignedBox2d.Empty;
+                    AccumulateBounds(accumulatedFront, ref accBounds);
+                    double halfW = 0.5 * accBounds.Max.x - 0.5 * accBounds.Min.x;
+                    double halfH = 0.5 * accBounds.Max.y - 0.5 * accBounds.Min.y;
+                    double minHalfDim = halfW < halfH ? halfW : halfH;
+                    if (!(skirtOverlapMargin < minHalfDim)) {
                         visible = layerUnion.Polygons;
                     } else {
-                        Clipper2Result diff = EnsureOk(Clipper2Polygons.Difference(layerUnion.Polygons, occluder.Polygons, opts), $"Layer {layer.LayerId} difference");
-                        visible = diff.Polygons;
+                        Clipper2Result occluder = EnsureOk(Clipper2Polygons.Offset(accumulatedFront, -skirtOverlapMargin, opts), $"Layer {layer.LayerId} occluder inset");
+                        if (occluder.Polygons.Count == 0) {
+                            visible = layerUnion.Polygons;
+                        } else {
+                            Clipper2Result diff = EnsureOk(Clipper2Polygons.Difference(layerUnion.Polygons, occluder.Polygons, opts), $"Layer {layer.LayerId} difference");
+                            visible = diff.Polygons;
+                        }
                     }
                 } else {
                     Clipper2Result diff = EnsureOk(Clipper2Polygons.Difference(layerUnion.Polygons, accumulatedFront, opts), $"Layer {layer.LayerId} difference");
@@ -174,7 +185,7 @@ namespace g3.Clipper2
         }
 
         /// <summary>
-        /// Computes the overlap region between a foreground and background layer and optionally builds a triangulated
+        /// Computes the overlap region between a foreground and background layer and builds a triangulated
         /// cross-fade mesh whose grayscale vertex colors transition from <c>0</c> (back-exposed boundary) to <c>1</c> (front-exposed boundary).
         /// </summary>
         /// <param name="frontLayer">Foreground parallax layer.</param>
@@ -187,10 +198,11 @@ namespace g3.Clipper2
         /// When 0, builds a constrained Delaunay triangulation without interior refinement.
         /// </param>
         /// <param name="options">Optional Clipper2 configuration; when <see cref="Clipper2Options.Frame"/> is null a shared frame is fitted across both layers.</param>
-        /// <returns>The computed <see cref="ParallaxTransitionZone"/>.</returns>
+        /// <returns>The computed <see cref="ParallaxTransitionZone"/> (<see cref="ParallaxTransitionZone.BlendMesh"/> is null only when overlap is empty).</returns>
         /// <exception cref="ArgumentNullException"><paramref name="frontLayer"/> or <paramref name="backLayer"/> is null.</exception>
-        /// <exception cref="ArgumentException">A numeric parameter is negative/non-finite or a polygon coordinate is non-finite.</exception>
-        /// <exception cref="InvalidOperationException">An underlying Clipper2 or triangulation step failed.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">An option such as <c>PrecisionBits</c> or <paramref name="meshEdgeLength"/> is out of representable range (underflow/overflow).</exception>
+        /// <exception cref="ArgumentException">A numeric parameter is negative/non-finite, an option is invalid, or a polygon coordinate is non-finite.</exception>
+        /// <exception cref="InvalidOperationException">An underlying Clipper2 operation failed, overlap triangulation failed, or <see cref="QualityMesh2"/> hit its Steiner limit.</exception>
         public static ParallaxTransitionZone ComputeTransitionMask(
             ParallaxLayerInput frontLayer,
             ParallaxLayerInput backLayer,
@@ -215,6 +227,7 @@ namespace g3.Clipper2
                 return new ParallaxTransitionZone(frontLayer.LayerId, backLayer.LayerId, Array.Empty<GeneralPolygon2d>(), null);
 
             Clipper2Options baseOpts = options ?? new Clipper2Options();
+            ValidateOptions(baseOpts);
             double margin = 0.5 * transitionWidth * MarginFactor(baseOpts);
             Clipper2Options opts = BuildSharedOptions(baseOpts, bounds, margin);
 
@@ -235,11 +248,11 @@ namespace g3.Clipper2
             if (overlap.Polygons.Count == 0)
                 return new ParallaxTransitionZone(frontLayer.LayerId, backLayer.LayerId, overlap.Polygons, null);
 
-            DMesh3? blendMesh = BuildBlendMesh(overlap.Polygons, effectiveFront, backUnion.Polygons, meshEdgeLength, opts.Frame!.Value);
+            DMesh3 blendMesh = BuildBlendMesh(overlap.Polygons, effectiveFront, backUnion.Polygons, meshEdgeLength, opts.Frame!.Value);
             return new ParallaxTransitionZone(frontLayer.LayerId, backLayer.LayerId, overlap.Polygons, blendMesh);
         }
 
-        static DMesh3? BuildBlendMesh(
+        static DMesh3 BuildBlendMesh(
             List<GeneralPolygon2d> overlap,
             List<GeneralPolygon2d> effectiveFront,
             List<GeneralPolygon2d> backPolygons,
@@ -249,17 +262,23 @@ namespace g3.Clipper2
             var overlapBounds = AxisAlignedBox2d.Empty;
             AccumulateBounds(overlap, ref overlapBounds);
             if (overlapBounds.Min.x > overlapBounds.Max.x)
-                return null;
+                throw new InvalidOperationException("ParallaxLayerBlender2d: non-empty overlap has empty bounds.");
 
             double width = overlapBounds.Width;
             double height = overlapBounds.Height;
             double extent = width > height ? width : height;
             if (!(extent > 0.0) || !MathUtil.IsFinite(extent))
-                return null;
+                throw new InvalidOperationException($"ParallaxLayerBlender2d: non-empty overlap has degenerate or non-finite extent ({extent}).");
 
-            int exp = CeilPow2Exponent(extent);
-            double scale = Pow2(exp);
-            double invScale = Pow2(-exp);
+            // Clamp exponent into [-1022, 1022] so both scale and invScale are normal finite positive powers of two.
+            int exp = ClipperFrame.CeilExponent(extent);
+            if (exp < -1022) exp = -1022;
+            else if (exp > 1022) exp = 1022;
+            double scale = ClipperFrame.PowerOfTwo(exp);
+            double invScale = ClipperFrame.PowerOfTwo(-exp);
+            if (!(scale > 0.0) || !(invScale > 0.0) || !MathUtil.IsFinite(scale) || !MathUtil.IsFinite(invScale))
+                throw new InvalidOperationException($"ParallaxLayerBlender2d: overlap extent {extent} cannot be normalized for triangulation.");
+
             Vector2d origin = new Vector2d(
                 0.5 * overlapBounds.Min.x + 0.5 * overlapBounds.Max.x,
                 0.5 * overlapBounds.Min.y + 0.5 * overlapBounds.Max.y);
@@ -277,7 +296,7 @@ namespace g3.Clipper2
                 }
             }
             if (rings.Count == 0)
-                return null;
+                throw new InvalidOperationException("ParallaxLayerBlender2d: non-empty overlap contains no valid closed rings.");
 
             var input = new ConstrainedMesh2Input {
                 Points = points,
@@ -287,7 +306,20 @@ namespace g3.Clipper2
             ConstrainedTriangulation2Result triResult;
             if (meshEdgeLength > 0.0) {
                 double localH = meshEdgeLength * invScale;
+                if (!(localH > 0.0) || !MathUtil.IsFinite(localH))
+                    throw new ArgumentOutOfRangeException(nameof(meshEdgeLength), $"Effective meshEdgeLength ({meshEdgeLength}) underflows or overflows relative to overlap extent ({extent}).");
                 double maxArea = (Math.Sqrt(3.0) * 0.25) * localH * localH;
+                if (!(maxArea > 0.0) || !MathUtil.IsFinite(maxArea))
+                    throw new ArgumentOutOfRangeException(nameof(meshEdgeLength), $"Derived maximum triangle area for meshEdgeLength ({meshEdgeLength}) underflows or overflows.");
+
+                int segCount = 0;
+                for (int r = 0; r < rings.Count; ++r)
+                    segCount += rings[r].Vertices.Length;
+                double defaultSteinerLimit = 10.0 * (points.Count + segCount) + 100000.0;
+                double localArea = SumLocalArea(overlap, origin, invScale);
+                if (localArea / maxArea > 2.0 * (points.Count + defaultSteinerLimit) + 4.0)
+                    throw new InvalidOperationException($"ParallaxLayerBlender2d: meshEdgeLength ({meshEdgeLength}) is too fine for the default Steiner limit.");
+
                 var qm = new QualityMesh2 {
                     MinAngle = 20.0,
                     MaxArea = maxArea,
@@ -300,16 +332,19 @@ namespace g3.Clipper2
 
             if (triResult.Status != Triangulation2Status.Success || triResult.Mesh == null)
                 throw new InvalidOperationException("ParallaxLayerBlender2d: overlap triangulation failed: " + (triResult.FailureDetail ?? triResult.Status.ToString()));
+            if (triResult.Mesh.SteinerLimitReached)
+                throw new InvalidOperationException("ParallaxLayerBlender2d: overlap triangulation hit SteinerLimit before meeting meshEdgeLength.");
 
             ConstrainedMesh2 cmesh = triResult.Mesh;
             if (cmesh.TriangleCount == 0)
-                return null;
+                throw new InvalidOperationException("ParallaxLayerBlender2d: overlap triangulation produced zero triangles.");
 
-            // Classify exposed seam segments of the overlap against effectiveFront and backPolygons so shared silhouette edges do not bias weights.
-            var frontAllSegs = CollectBoundarySegments(effectiveFront);
-            var backAllSegs = CollectBoundarySegments(backPolygons);
-            var overlapSegs = CollectBoundarySegments(overlap);
-            double seamEps = Math.Max(4.0 * frame.Resolution, 1e-11 * extent);
+            // Classify exposed seam segments and compute distances in the normalized (origin, invScale) frame
+            // so extreme coordinates (e.g. 2^540 or 2^-540) never overflow/underflow squared distances.
+            var frontAllSegs = CollectBoundarySegmentsLocal(effectiveFront, origin, invScale);
+            var backAllSegs = CollectBoundarySegmentsLocal(backPolygons, origin, invScale);
+            var overlapSegs = CollectBoundarySegmentsLocal(overlap, origin, invScale);
+            double localSeamEps = Math.Max(4.0 * (frame.Resolution * invScale), 1e-11 * (extent * invScale));
 
             var frontSeam = new List<(Vector2d a, Vector2d b)>();
             var backSeam = new List<(Vector2d a, Vector2d b)>();
@@ -318,8 +353,8 @@ namespace g3.Clipper2
                 Vector2d mid = new Vector2d(0.5 * seg.a.x + 0.5 * seg.b.x, 0.5 * seg.a.y + 0.5 * seg.b.y);
                 double df = DistanceToSegments(mid, frontAllSegs);
                 double db = DistanceToSegments(mid, backAllSegs);
-                bool onFront = df <= seamEps;
-                bool onBack = db <= seamEps;
+                bool onFront = df <= localSeamEps;
+                bool onBack = db <= localSeamEps;
                 if (onBack && !onFront)
                     backSeam.Add(seg);
                 else if (onFront && !onBack)
@@ -335,14 +370,14 @@ namespace g3.Clipper2
             var mesh = new DMesh3(false, true, false, false);
             for (int v = 0; v < cmesh.Vertices.Count; ++v) {
                 Vector2d lv = cmesh.Vertices[v];
-                Vector2d wp = new Vector2d(origin.x + lv.x * scale, origin.y + lv.y * scale);
-                double df = DistanceToSegments(wp, frontSeam);
-                double db = DistanceToSegments(wp, backSeam);
+                double df = DistanceToSegments(lv, frontSeam);
+                double db = DistanceToSegments(lv, backSeam);
                 double denom = df + db;
                 double w = denom > 0.0 ? db / denom : 0.5;
-                if (w < 0.0) w = 0.0;
+                if (!(w >= 0.0)) w = 0.0;
                 else if (w > 1.0) w = 1.0;
                 float wf = (float)w;
+                Vector2d wp = new Vector2d(origin.x + lv.x * scale, origin.y + lv.y * scale);
                 int vid = mesh.AppendVertex(new Vector3d(wp.x, wp.y, 0.0));
                 mesh.SetVertexColor(vid, new Vector3f(wf, wf, wf));
             }
@@ -370,29 +405,31 @@ namespace g3.Clipper2
             rings.Add(new Mesh2Ring(indices, hole: isHole));
         }
 
-        static List<(Vector2d a, Vector2d b)> CollectBoundarySegments(List<GeneralPolygon2d> polygons)
+        static List<(Vector2d a, Vector2d b)> CollectBoundarySegmentsLocal(List<GeneralPolygon2d> polygons, Vector2d origin, double invScale)
         {
             var segs = new List<(Vector2d a, Vector2d b)>();
             for (int i = 0; i < polygons.Count; ++i) {
                 GeneralPolygon2d gp = polygons[i];
                 if (gp.Outer != null)
-                    AppendRingSegments(gp.Outer, segs);
+                    AppendRingSegmentsLocal(gp.Outer, origin, invScale, segs);
                 for (int h = 0; h < gp.Holes.Count; ++h) {
                     if (gp.Holes[h] != null)
-                        AppendRingSegments(gp.Holes[h], segs);
+                        AppendRingSegmentsLocal(gp.Holes[h], origin, invScale, segs);
                 }
             }
             return segs;
         }
 
-        static void AppendRingSegments(Polygon2d ring, List<(Vector2d a, Vector2d b)> segs)
+        static void AppendRingSegmentsLocal(Polygon2d ring, Vector2d origin, double invScale, List<(Vector2d a, Vector2d b)> segs)
         {
             int count = ring.VertexCount;
             if (count < 2)
                 return;
             for (int i = 0; i < count; ++i) {
-                Vector2d a = ring[i];
-                Vector2d b = ring[i + 1 == count ? 0 : i + 1];
+                Vector2d va = ring[i];
+                Vector2d vb = ring[i + 1 == count ? 0 : i + 1];
+                Vector2d a = new Vector2d((va.x - origin.x) * invScale, (va.y - origin.y) * invScale);
+                Vector2d b = new Vector2d((vb.x - origin.x) * invScale, (vb.y - origin.y) * invScale);
                 if (a.x != b.x || a.y != b.y)
                     segs.Add((a, b));
             }
@@ -409,7 +446,7 @@ namespace g3.Clipper2
                 double dy = seg.b.y - seg.a.y;
                 double len2 = dx * dx + dy * dy;
                 double u = len2 > 0.0 ? ((p.x - seg.a.x) * dx + (p.y - seg.a.y) * dy) / len2 : 0.0;
-                if (u < 0.0) u = 0.0;
+                if (!(u > 0.0)) u = 0.0;
                 else if (u > 1.0) u = 1.0;
                 double qx = seg.a.x + u * dx - p.x;
                 double qy = seg.a.y + u * dy - p.y;
@@ -418,6 +455,39 @@ namespace g3.Clipper2
                     bestSq = d2;
             }
             return Math.Sqrt(bestSq);
+        }
+
+        static double SumLocalArea(List<GeneralPolygon2d> polygons, Vector2d origin, double invScale)
+        {
+            double total = 0.0;
+            for (int i = 0; i < polygons.Count; ++i) {
+                GeneralPolygon2d gp = polygons[i];
+                if (gp.Outer == null)
+                    continue;
+                double area = RingLocalArea(gp.Outer, origin, invScale);
+                for (int h = 0; h < gp.Holes.Count; ++h) {
+                    if (gp.Holes[h] != null)
+                        area -= RingLocalArea(gp.Holes[h], origin, invScale);
+                }
+                total += area;
+            }
+            return Math.Max(0.0, total);
+        }
+
+        static double RingLocalArea(Polygon2d ring, Vector2d origin, double invScale)
+        {
+            int n = ring.VertexCount;
+            if (n < 3)
+                return 0.0;
+            double sum = 0.0;
+            for (int i = 0; i < n; ++i) {
+                Vector2d va = ring[i];
+                Vector2d vb = ring[i + 1 == n ? 0 : i + 1];
+                double ax = (va.x - origin.x) * invScale, ay = (va.y - origin.y) * invScale;
+                double bx = (vb.x - origin.x) * invScale, by = (vb.y - origin.y) * invScale;
+                sum += ax * by - ay * bx;
+            }
+            return Math.Abs(sum) * 0.5;
         }
 
         static void AccumulateBoundsAndValidate(IReadOnlyList<GeneralPolygon2d> shapes, ref AxisAlignedBox2d bounds)
@@ -461,6 +531,29 @@ namespace g3.Clipper2
             }
         }
 
+        static void ValidateOptions(Clipper2Options options)
+        {
+            if (options.Frame.HasValue) {
+                ClipperFrame f = options.Frame.Value;
+                if (!(f.Scale > 0.0) || !ClipperFrame.IsFinite(f.Scale) || !ClipperFrame.IsFinite(1.0 / f.Scale)
+                    || !ClipperFrame.IsFinite(f.Origin.x) || !ClipperFrame.IsFinite(f.Origin.y)) {
+                    throw new ArgumentException("Frame scale must be positive, finite, and non-subnormal with a finite origin.", nameof(options));
+                }
+            } else if (options.PrecisionBits < ClipperFrame.MinPrecisionBits || options.PrecisionBits > ClipperFrame.MaxPrecisionBits) {
+                throw new ArgumentOutOfRangeException(nameof(options), $"PrecisionBits must be in [{ClipperFrame.MinPrecisionBits}, {ClipperFrame.MaxPrecisionBits}].");
+            }
+            if (!Enum.IsDefined(typeof(FillRule), options.FillRule))
+                throw new ArgumentException("Unknown FillRule.", nameof(options));
+            if (!Enum.IsDefined(typeof(JoinType), options.JoinType))
+                throw new ArgumentException("Unknown JoinType.", nameof(options));
+            if (!Enum.IsDefined(typeof(EndType), options.EndType))
+                throw new ArgumentException("Unknown EndType.", nameof(options));
+            if (!ClipperFrame.IsFinite(options.MiterLimit) || options.MiterLimit < 1.0)
+                throw new ArgumentException("MiterLimit must be finite and at least 1.", nameof(options));
+            if (!ClipperFrame.IsFinite(options.ArcTolerance) || options.ArcTolerance < 0.0)
+                throw new ArgumentException("ArcTolerance must be finite and non-negative.", nameof(options));
+        }
+
         static Clipper2Options BuildSharedOptions(Clipper2Options baseOpts, AxisAlignedBox2d bounds, double margin)
         {
             ClipperFrame frame;
@@ -498,31 +591,6 @@ namespace g3.Clipper2
             if (!result.Ok)
                 throw new InvalidOperationException($"ParallaxLayerBlender2d ({stage}) failed: {result.Status}: {result.Error}");
             return result;
-        }
-
-        static int CeilPow2Exponent(double value)
-        {
-            long bits = BitConverter.DoubleToInt64Bits(value);
-            int exp = (int)((bits >> 52) & 0x7FFL) - 1023;
-            long frac = bits & 0xFFFFFFFFFFFFFL;
-            if (exp == -1023) {
-                exp = -1022;
-                while ((frac & (1L << 52)) == 0 && frac != 0) {
-                    frac <<= 1;
-                    exp--;
-                }
-                return exp + 1;
-            }
-            return frac == 0 ? exp : exp + 1;
-        }
-
-        static double Pow2(int exp)
-        {
-            if (exp < -1022)
-                return 0.0;
-            if (exp > 1023)
-                return double.PositiveInfinity;
-            return BitConverter.Int64BitsToDouble(((long)(exp + 1023)) << 52);
         }
     }
 }

@@ -216,7 +216,11 @@ namespace gs
             double localHeight = height * invScale;
             double localDiag = Math.Sqrt(localWidth * localWidth + localHeight * localHeight);
 
-            double[] weights = new double[checked(n * m)];
+            long weightEntries = (long)n * m;
+            if (weightEntries > MaxWeightEntries)
+                return Fail(CageWeightsStatus.InvalidInput, $"Weight matrix size {n} x {m} exceeds maximum supported entry count ({MaxWeightEntries}).");
+
+            double[] weights = new double[weightEntries];
             bool ok = Method == CageWeightMethod.MeanValue
                 ? ComputeMeanValue(localCage, localPoints, localDiag, weights)
                 : ComputeHarmonic(localCage, localPoints, localDiag, invScale, weights);
@@ -230,6 +234,8 @@ namespace gs
             Status = CageWeightsStatus.Success;
             return true;
         }
+
+        const long MaxWeightEntries = int.MaxValue / sizeof(double);
 
         /// <summary>
         /// Evaluates deformed positions for all bound points given deformed cage vertex positions.
@@ -246,10 +252,15 @@ namespace gs
         }
 
         /// <summary>
-        /// Evaluates deformed positions into a caller-supplied array without allocating.
+        /// Evaluates deformed positions into a caller-supplied output array (safe for in-place aliasing when
+        /// <paramref name="deformedCage"/> and <paramref name="destination"/> reference the same array).
+        /// Allocates only <c>O(CageVertexCount)</c> scratch arrays for translation-accurate offsets.
         /// </summary>
-        /// <param name="deformedCage">New cage vertex coordinates, matching <see cref="CageVertexCount"/>.</param>
+        /// <param name="deformedCage">New finite cage vertex coordinates, matching <see cref="CageVertexCount"/>.</param>
         /// <param name="destination">Output array of length at least <see cref="PointCount"/>.</param>
+        /// <exception cref="InvalidOperationException">Weights have not been computed successfully.</exception>
+        /// <exception cref="ArgumentNullException"><paramref name="deformedCage"/> or <paramref name="destination"/> is null.</exception>
+        /// <exception cref="ArgumentException">Array lengths mismatch or <paramref name="deformedCage"/> contains a non-finite coordinate.</exception>
         public void DeformInto(IReadOnlyList<Vector2d> deformedCage, Vector2d[] destination)
         {
             double[]? weights = Weights;
@@ -268,25 +279,55 @@ namespace gs
             if (n == 0)
                 return;
 
-            // Anchor affine combination at deformedCage[0] so large translations (e.g. UTM) never amplify weight rounding.
+            // Validate all vertices and snapshot offsets before writing destination so aliasing is safe.
             Vector2d d0 = deformedCage[0];
+            if (!MathUtil.IsFinite(d0.x) || !MathUtil.IsFinite(d0.y))
+                throw new ArgumentException("Deformed cage contains a non-finite vertex at index 0.", nameof(deformedCage));
+
             var relX = new double[m];
             var relY = new double[m];
+            bool useAnchored = true;
             for (int j = 1; j < m; ++j) {
                 Vector2d dj = deformedCage[j];
-                relX[j] = dj.x - d0.x;
-                relY[j] = dj.y - d0.y;
+                if (!MathUtil.IsFinite(dj.x) || !MathUtil.IsFinite(dj.y))
+                    throw new ArgumentException($"Deformed cage contains a non-finite vertex at index {j}.", nameof(deformedCage));
+                double rx = dj.x - d0.x;
+                double ry = dj.y - d0.y;
+                if (!MathUtil.IsFinite(rx) || !MathUtil.IsFinite(ry)) {
+                    useAnchored = false;
+                    break;
+                }
+                relX[j] = rx;
+                relY[j] = ry;
             }
 
-            if (UseParallel && n >= 256) {
-                gParallel.ForRange(n, i => DeformRow(weights, i * m, m, d0, relX, relY, destination, i));
+            if (useAnchored) {
+                // Anchor affine combination at deformedCage[0] so large translations (e.g. UTM) never amplify weight rounding.
+                if (UseParallel && n >= 256) {
+                    gParallel.ForRange(n, i => DeformRowAnchored(weights, i * m, m, d0, relX, relY, destination, i));
+                } else {
+                    for (int i = 0; i < n; ++i)
+                        DeformRowAnchored(weights, i * m, m, d0, relX, relY, destination, i);
+                }
             } else {
-                for (int i = 0; i < n; ++i)
-                    DeformRow(weights, i * m, m, d0, relX, relY, destination, i);
+                // Extreme coordinates spanning opposite sides of +-1e308: halve before summing to avoid intermediate overflow.
+                var halfX = new double[m];
+                var halfY = new double[m];
+                for (int j = 0; j < m; ++j) {
+                    Vector2d dj = deformedCage[j];
+                    halfX[j] = 0.5 * dj.x;
+                    halfY[j] = 0.5 * dj.y;
+                }
+                if (UseParallel && n >= 256) {
+                    gParallel.ForRange(n, i => DeformRowHalved(weights, i * m, m, halfX, halfY, destination, i));
+                } else {
+                    for (int i = 0; i < n; ++i)
+                        DeformRowHalved(weights, i * m, m, halfX, halfY, destination, i);
+                }
             }
         }
 
-        static void DeformRow(double[] weights, int row, int m, Vector2d d0, double[] relX, double[] relY, Vector2d[] destination, int outIdx)
+        static void DeformRowAnchored(double[] weights, int row, int m, Vector2d d0, double[] relX, double[] relY, Vector2d[] destination, int outIdx)
         {
             double sx = 0.0;
             double sy = 0.0;
@@ -296,6 +337,18 @@ namespace gs
                 sy += w * relY[j];
             }
             destination[outIdx] = new Vector2d(d0.x + sx, d0.y + sy);
+        }
+
+        static void DeformRowHalved(double[] weights, int row, int m, double[] halfX, double[] halfY, Vector2d[] destination, int outIdx)
+        {
+            double sx = 0.0;
+            double sy = 0.0;
+            for (int j = 0; j < m; ++j) {
+                double w = weights[row + j];
+                sx += w * halfX[j];
+                sy += w * halfY[j];
+            }
+            destination[outIdx] = new Vector2d(2.0 * sx, 2.0 * sy);
         }
 
         bool ComputeMeanValue(Vector2d[] localCage, Vector2d[] localPoints, double localDiag, double[] weights)
@@ -315,9 +368,13 @@ namespace gs
                     return;
                 }
                 if (!ComputeMeanValuePoint(localCage, localPoints[idx], eps, sBuf, rBuf, tBuf, weights, idx * m)) {
-                    int prev = Interlocked.CompareExchange(ref failedIndex, idx, -1);
-                    if (prev == -1 || idx < prev)
-                        Volatile.Write(ref failedIndex, idx);
+                    while (true) {
+                        int cur = Volatile.Read(ref failedIndex);
+                        if (cur != -1 && idx >= cur)
+                            break;
+                        if (Interlocked.CompareExchange(ref failedIndex, idx, cur) == cur)
+                            break;
+                    }
                 }
             }
 
@@ -369,7 +426,7 @@ namespace gs
             // Rescale extreme far-field offsets to prevent overflow in s_i x s_{i+1} and r_i * r_{i+1}.
             double localEps = eps;
             if (maxAbs > 1e100) {
-                int e = CeilPow2Exponent(maxAbs);
+                int e = Math.Min(CeilPow2Exponent(maxAbs), 1022);
                 double inv = Pow2(-e);
                 if (!(inv > 0.0) || !MathUtil.IsFinite(inv))
                     return false;
@@ -454,6 +511,11 @@ namespace gs
             if (!(maxArea > 0.0) || !MathUtil.IsFinite(maxArea))
                 return Fail(CageWeightsStatus.InvalidInput, "Derived maximum triangle area is non-finite or zero.");
 
+            double defaultSteinerLimit = 10.0 * (2.0 * m) + 100000.0;
+            double localArea = Math.Abs(ComputeAnchoredSignedArea2(localCage)) * 0.5;
+            if (localArea / maxArea > 2.0 * (m + defaultSteinerLimit) + 4.0)
+                return Fail(CageWeightsStatus.TriangulationFailed, "HarmonicTargetEdgeLength is too fine for the default Steiner limit.");
+
             var mesher = new QualityMesh2 {
                 MinAngle = 20.0,
                 MaxArea = maxArea,
@@ -473,10 +535,18 @@ namespace gs
                 return Fail(CageWeightsStatus.Cancelled, "Computation was cancelled.");
             if (triResult.Status != Triangulation2Status.Success || triResult.Mesh == null || triResult.Mesh.TriangleCount == 0)
                 return Fail(CageWeightsStatus.TriangulationFailed, triResult.FailureDetail ?? triResult.Status.ToString());
+            if (triResult.Mesh.SteinerLimitReached)
+                return Fail(CageWeightsStatus.TriangulationFailed, "Interior triangulation hit SteinerLimit before meeting HarmonicTargetEdgeLength.");
+            if (triResult.Mesh.DroppedInputPoints.Length > 0 || triResult.Mesh.DroppedInputSegments.Length > 0)
+                return Fail(CageWeightsStatus.TriangulationFailed, "Cage vertices or edges were dropped during triangulation (feature narrower than 2^-41 tolerance).");
 
             ConstrainedMesh2 mesh = triResult.Mesh;
             int nv = mesh.Vertices.Count;
             int nt = mesh.TriangleCount;
+
+            long meshWeightEntries = (long)nv * m;
+            if (meshWeightEntries > MaxWeightEntries)
+                return Fail(CageWeightsStatus.TriangulationFailed, $"Harmonic mesh weight matrix {nv} x {m} exceeds maximum supported entry count ({MaxWeightEntries}).");
 
             var meshToCage = new int[nv];
             for (int i = 0; i < nv; ++i)
@@ -546,7 +616,7 @@ namespace gs
                 interiorIdx[v] = isBoundary[v] ? -1 : nInt++;
 
             // Dense harmonic weight table across all mesh vertices (nv x m).
-            var meshWeights = new double[checked(nv * m)];
+            var meshWeights = new double[meshWeightEntries];
             for (int v = 0; v < nv; ++v) {
                 if (!isBoundary[v])
                     continue;
@@ -646,6 +716,17 @@ namespace gs
                         }
                     }
                 }
+
+                for (int v = 0; v < nv; ++v) {
+                    if (interiorIdx[v] < 0)
+                        continue;
+                    int row = v * m;
+                    double rowSum = 0.0;
+                    for (int j = 0; j < m; ++j)
+                        rowSum += meshWeights[row + j];
+                    if (!MathUtil.IsFinite(rowSum) || Math.Abs(rowSum - 1.0) > 1e-6)
+                        return Fail(CageWeightsStatus.SolveFailed, $"Harmonic weight partition-of-unity check failed at mesh vertex {v} (sum={rowSum}).");
+                }
             }
 
             // Locate each query point and interpolate barycentrically (outside points project onto the nearest cage edge).
@@ -710,19 +791,64 @@ namespace gs
             // Outside the cage (or beyond TryLocate coordinate limit): project onto the nearest cage edge.
             int bestEdge = 0;
             double bestU = 0.0;
-            double bestDist2 = double.PositiveInfinity;
-            for (int e = 0; e < m; ++e) {
-                int next = e + 1 == m ? 0 : e + 1;
-                double d2 = PointToSegmentDistSq(p, localCage[e], localCage[next], out double u);
-                if (d2 < bestDist2) {
-                    bestDist2 = d2;
-                    bestEdge = e;
-                    bestU = u;
+            double pMax = Math.Max(Math.Abs(p.x), Math.Abs(p.y));
+            if (pMax > 1e100) {
+                // Far-field exact ordering: ||p - q||^2 - ||p||^2 = -2 ||p|| (pHat . q) + ||q||^2.
+                // Maximize (pHat . q) first, breaking ties by smallest ||q||^2 so huge |p| never swallows O(1) cage offsets.
+                double invP = Pow2(-Math.Min(CeilPow2Exponent(pMax), 1022));
+                double phx = p.x * invP;
+                double phy = p.y * invP;
+                double bestDot = double.NegativeInfinity;
+                double bestQ2 = double.PositiveInfinity;
+                for (int e = 0; e < m; ++e) {
+                    int next = e + 1 == m ? 0 : e + 1;
+                    Vector2d a = localCage[e];
+                    Vector2d b = localCage[next];
+                    double u = ProjectOntoSegmentParamFar(phx, phy, a, b);
+                    double qx = a.x + u * (b.x - a.x);
+                    double qy = a.y + u * (b.y - a.y);
+                    double dot = phx * qx + phy * qy;
+                    double q2 = qx * qx + qy * qy;
+                    if (dot > bestDot || (dot == bestDot && q2 < bestQ2)) {
+                        bestDot = dot;
+                        bestQ2 = q2;
+                        bestEdge = e;
+                        bestU = u;
+                    }
+                }
+            } else {
+                double bestDist2 = double.PositiveInfinity;
+                for (int e = 0; e < m; ++e) {
+                    int next = e + 1 == m ? 0 : e + 1;
+                    double d2 = PointToSegmentDistSq(p, localCage[e], localCage[next], out double u);
+                    if (d2 < bestDist2) {
+                        bestDist2 = d2;
+                        bestEdge = e;
+                        bestU = u;
+                    }
                 }
             }
             int bestNext = bestEdge + 1 == m ? 0 : bestEdge + 1;
             outWeights[row + bestEdge] = 1.0 - bestU;
             outWeights[row + bestNext] = bestU;
+        }
+
+        static double ProjectOntoSegmentParamFar(double phx, double phy, Vector2d a, Vector2d b)
+        {
+            double dx = b.x - a.x;
+            double dy = b.y - a.y;
+            double len2 = dx * dx + dy * dy;
+            if (!(len2 > 0.0))
+                return 0.0;
+            double pDotD = phx * dx + phy * dy;
+            if (pDotD > 0.0)
+                return 1.0;
+            if (pDotD < 0.0)
+                return 0.0;
+            double u = -(a.x * dx + a.y * dy) / len2;
+            if (!(u > 0.0)) return 0.0;
+            if (u >= 1.0) return 1.0;
+            return u;
         }
 
         static void AddRhsContribution(
@@ -818,11 +944,36 @@ namespace gs
         {
             double dx = b.x - a.x;
             double dy = b.y - a.y;
+            double px = p.x - a.x;
+            double py = p.y - a.y;
+            if (!MathUtil.IsFinite(dx) || !MathUtil.IsFinite(dy) || !MathUtil.IsFinite(px) || !MathUtil.IsFinite(py)) {
+                double maxCoord = Math.Max(Math.Max(Math.Abs(p.x), Math.Abs(p.y)),
+                    Math.Max(Math.Max(Math.Abs(a.x), Math.Abs(a.y)), Math.Max(Math.Abs(b.x), Math.Abs(b.y))));
+                if (!(maxCoord > 0.0) || !MathUtil.IsFinite(maxCoord))
+                    return 0.0;
+                double invCoord = 1.0 / maxCoord;
+                dx = b.x * invCoord - a.x * invCoord;
+                dy = b.y * invCoord - a.y * invCoord;
+                px = p.x * invCoord - a.x * invCoord;
+                py = p.y * invCoord - a.y * invCoord;
+            }
+
+            double maxAbs = Math.Max(Math.Max(Math.Abs(dx), Math.Abs(dy)), Math.Max(Math.Abs(px), Math.Abs(py)));
+            if (!(maxAbs > 0.0) || !MathUtil.IsFinite(maxAbs))
+                return 0.0;
+            if (maxAbs > 1e100 || maxAbs < 1e-100) {
+                double inv = 1.0 / maxAbs;
+                dx *= inv;
+                dy *= inv;
+                px *= inv;
+                py *= inv;
+            }
+
             double len2 = dx * dx + dy * dy;
             if (!(len2 > 0.0))
                 return 0.0;
-            double u = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
-            if (u <= 0.0) return 0.0;
+            double u = (px * dx + py * dy) / len2;
+            if (!(u > 0.0)) return 0.0;
             if (u >= 1.0) return 1.0;
             return u;
         }
@@ -835,11 +986,23 @@ namespace gs
             return qx * qx + qy * qy;
         }
 
+        static double ComputeAnchoredSignedArea2(Vector2d[] poly)
+        {
+            int m = poly.Length;
+            Vector2d p0 = poly[0];
+            double sum = 0.0;
+            for (int i = 1; i < m - 1; ++i) {
+                double ax = poly[i].x - p0.x, ay = poly[i].y - p0.y;
+                double bx = poly[i + 1].x - p0.x, by = poly[i + 1].y - p0.y;
+                sum += ax * by - ay * bx;
+            }
+            return sum;
+        }
+
         static string? ValidateSimplePolygon(Vector2d[] poly, CancellationToken cancellation)
         {
             int m = poly.Length;
             var seen = new HashSet<Vector2d>();
-            double signedArea2 = 0.0;
             for (int i = 0; i < m; ++i) {
                 Vector2d a = poly[i];
                 if (!seen.Add(a))
@@ -847,18 +1010,33 @@ namespace gs
                 Vector2d b = poly[i + 1 == m ? 0 : i + 1];
                 if (a.x == b.x && a.y == b.y)
                     return $"Cage edge {i} is degenerate (zero length).";
-                signedArea2 += a.x * b.y - b.x * a.y;
             }
-            if (signedArea2 == 0.0)
+
+            // A simple closed polygon has zero area iff all vertices are collinear.
+            bool allCollinear = true;
+            for (int i = 2; i < m; ++i) {
+                if (ExactPredicates.Orient2d(poly[0], poly[1], poly[i]) != 0) {
+                    allCollinear = false;
+                    break;
+                }
+            }
+            if (allCollinear)
                 return "Cage has zero area.";
 
             // Reject 180-degree adjacent foldbacks (straight collinear vertices are allowed).
+            // Normalize direction vectors by max component so tiny collinear segments never underflow dot to 0.
             for (int i = 0; i < m; ++i) {
                 Vector2d prev = poly[i == 0 ? m - 1 : i - 1];
                 Vector2d curr = poly[i];
                 Vector2d next = poly[i + 1 == m ? 0 : i + 1];
                 if (ExactPredicates.Orient2d(prev, curr, next) == 0) {
-                    double dot = (prev.x - curr.x) * (next.x - curr.x) + (prev.y - curr.y) * (next.y - curr.y);
+                    double v1x = prev.x - curr.x, v1y = prev.y - curr.y;
+                    double v2x = next.x - curr.x, v2y = next.y - curr.y;
+                    double s1 = Math.Max(Math.Abs(v1x), Math.Abs(v1y));
+                    double s2 = Math.Max(Math.Abs(v2x), Math.Abs(v2y));
+                    if (s1 == 0.0 || s2 == 0.0)
+                        return $"Cage folds back on itself at vertex {i}.";
+                    double dot = (v1x / s1) * (v2x / s2) + (v1y / s1) * (v2y / s2);
                     if (dot >= 0.0)
                         return $"Cage folds back on itself at vertex {i}.";
                 }
@@ -929,16 +1107,18 @@ namespace gs
         static int CeilPow2Exponent(double value)
         {
             long bits = BitConverter.DoubleToInt64Bits(value);
-            int exp = (int)((bits >> 52) & 0x7FFL) - 1023;
+            int biased = (int)((bits >> 52) & 0x7FFL);
             long frac = bits & 0xFFFFFFFFFFFFFL;
-            if (exp == -1023) {
-                exp = -1022;
-                while ((frac & (1L << 52)) == 0 && frac != 0) {
-                    frac <<= 1;
-                    exp--;
+            if (biased == 0) {
+                // Subnormal: value = frac * 2^-1074
+                int e = -1074;
+                while (frac > 1) {
+                    frac = (frac + 1) >> 1;
+                    ++e;
                 }
-                return exp + 1;
+                return e;
             }
+            int exp = biased - 1023;
             return frac == 0 ? exp : exp + 1;
         }
 

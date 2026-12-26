@@ -277,9 +277,9 @@ namespace geometry3Sharp.Tests
                         ry += w * (tc[j].y - tc[0].y);
                     }
                     Assert.True(Math.Abs(sum - 1.0) <= 1e-11, $"{sim.Name}: sum={sum}");
-                    double err = Math.Sqrt(
-                        Math.Pow(tc[0].x + rx - tp[i].x, 2) +
-                        Math.Pow(tc[0].y + ry - tp[i].y, 2));
+                    double ex = tc[0].x + rx - tp[i].x;
+                    double ey = tc[0].y + ry - tp[i].y;
+                    double err = Math.Sqrt(ex * ex + ey * ey);
                     double posTol = 1e-9 * Math.Max(1.0, sim.Scale);
                     Assert.True(err <= posTol, $"{sim.Name}: linear repro err={err}");
                 }
@@ -494,6 +494,175 @@ namespace geometry3Sharp.Tests
             Assert.False(collapsed.Compute());
             Assert.Equal(CageWeightsStatus.SolveFailed, collapsed.Status);
             Assert.Null(collapsed.Weights);
+        }
+
+        static double Pow2(int exp) => BitConverter.Int64BitsToDouble(((long)(exp + 1023)) << 52);
+
+        [Theory]
+        [InlineData(CageWeightMethod.MeanValue)]
+        [InlineData(CageWeightMethod.Harmonic)]
+        public void ExtremeScales_2PowMinus540_And_2Pow540_BitIdentical(CageWeightMethod method)
+        {
+            Polygon2d baseCage = UShapeCage();
+            List<Vector2d> basePts = SampleInteriorPoints(baseCage, 7, 7);
+            var baseSolver = new CageWeights2d { Cage = baseCage, Points = basePts, Method = method };
+            Assert.True(baseSolver.Compute(), baseSolver.Error);
+            double[] w0 = baseSolver.Weights!;
+
+            foreach (int exp in new[] { -540, 540 }) {
+                double scale = Pow2(exp);
+                var tc = new Vector2d[baseCage.VertexCount];
+                for (int j = 0; j < baseCage.VertexCount; ++j)
+                    tc[j] = new Vector2d(baseCage[j].x * scale, baseCage[j].y * scale);
+                var tp = new Vector2d[basePts.Count];
+                for (int i = 0; i < basePts.Count; ++i)
+                    tp[i] = new Vector2d(basePts[i].x * scale, basePts[i].y * scale);
+
+                var s = new CageWeights2d { Cage = new Polygon2d(tc), Points = tp, Method = method };
+                Assert.True(s.Compute(), $"scale 2^{exp}: {s.Error}");
+                for (int k = 0; k < w0.Length; ++k)
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(w0[k]), BitConverter.DoubleToInt64Bits(s.Weights![k]));
+            }
+        }
+
+        [Fact]
+        public void TinyCollinearSegments_AreAccepted_NotRejectedAsFoldback()
+        {
+            double tiny = Pow2(-540);
+            var cage = new Polygon2d(new[] {
+                new Vector2d(0.0, 0.0),
+                new Vector2d(tiny, 0.0),
+                new Vector2d(2.0 * tiny, 0.0),
+                new Vector2d(2.0 * tiny, 2.0 * tiny),
+                new Vector2d(0.0, 2.0 * tiny)
+            });
+            var pts = new[] { new Vector2d(tiny, tiny) };
+            var solver = new CageWeights2d { Cage = cage, Points = pts, Method = CageWeightMethod.MeanValue };
+            Assert.True(solver.Compute(), solver.Error);
+            AssertPartitionAndLinearReproduction(solver, cage, pts, requireNonNegative: true);
+        }
+
+        [Fact]
+        public void Harmonic_FarOutsideQuery_ProjectsOntoNearestEdge_AndSteinerLimitFails()
+        {
+            // Square [0, 2]^2: (1e160, 0) is strictly closest to corner (2, 0) (vertex 1), NOT vertex 0.
+            Polygon2d cage = SquareCage();
+            var solver = new CageWeights2d { Cage = cage, Points = new[] { new Vector2d(1e160, 0.0) }, Method = CageWeightMethod.Harmonic };
+            Assert.True(solver.Compute(), solver.Error);
+            Assert.Equal(0.0, solver.GetWeight(0, 0), 12);
+            Assert.Equal(1.0, solver.GetWeight(0, 1), 12);
+            Assert.Equal(0.0, solver.GetWeight(0, 2), 12);
+            Assert.Equal(0.0, solver.GetWeight(0, 3), 12);
+
+            // Centered at y = 1: (1e160, 1) and (1e308, 1) project onto the midpoint of right edge x = 2 (vertices 1 and 2).
+            foreach (double fx in new[] { 1e160, 1e308 }) {
+                solver.Points = new[] { new Vector2d(fx, 1.0) };
+                Assert.True(solver.Compute(), solver.Error);
+                Assert.Equal(0.0, solver.GetWeight(0, 0), 12);
+                Assert.Equal(0.5, solver.GetWeight(0, 1), 12);
+                Assert.Equal(0.5, solver.GetWeight(0, 2), 12);
+                Assert.Equal(0.0, solver.GetWeight(0, 3), 12);
+            }
+
+            // Extremely fine HarmonicTargetEdgeLength hits Steiner limit guard and returns TriangulationFailed.
+            var tooFine = new CageWeights2d {
+                Cage = cage,
+                Points = new[] { new Vector2d(1.0, 1.0) },
+                Method = CageWeightMethod.Harmonic,
+                HarmonicTargetEdgeLength = 1e-100
+            };
+            Assert.False(tooFine.Compute());
+            Assert.Equal(CageWeightsStatus.TriangulationFailed, tooFine.Status);
+            Assert.Null(tooFine.Weights);
+        }
+
+        [Fact]
+        public void DeformInto_SupportsAliasing_RejectsNonFinite_AndHandlesMaxDoubleCage()
+        {
+            Polygon2d cage = SquareCage();
+            // Bind 4 points (matching CageVertexCount == 4) to test safe in-place aliasing.
+            var pts = new[] {
+                new Vector2d(0.5, 0.5),
+                new Vector2d(1.5, 0.5),
+                new Vector2d(1.5, 1.5),
+                new Vector2d(0.5, 1.5)
+            };
+            var solver = new CageWeights2d { Cage = cage, Points = pts, Method = CageWeightMethod.MeanValue };
+            Assert.True(solver.Compute(), solver.Error);
+
+            var shifted = new[] {
+                new Vector2d(10.0, 0.0), new Vector2d(12.0, 0.0),
+                new Vector2d(12.0, 2.0), new Vector2d(10.0, 2.0)
+            };
+            Vector2d[] expected = solver.Deform(shifted);
+            var aliased = (Vector2d[])shifted.Clone();
+            solver.DeformInto(aliased, aliased);
+            for (int i = 0; i < expected.Length; ++i)
+                Assert.Equal(expected[i], aliased[i]);
+
+            // Non-finite deformed cage vertex throws ArgumentException.
+            var bad = (Vector2d[])shifted.Clone();
+            bad[2] = new Vector2d(double.NaN, 2.0);
+            Assert.Throws<ArgumentException>(() => solver.DeformInto(bad, new Vector2d[4]));
+
+            // Extreme +-1e308 deformed cage must avoid dj - d0 overflow and stay finite.
+            var extreme = new[] {
+                new Vector2d(-1e308, -1e308), new Vector2d(1e308, -1e308),
+                new Vector2d(1e308, 1e308), new Vector2d(-1e308, 1e308)
+            };
+            Vector2d[] extremeOut = solver.Deform(extreme);
+            for (int i = 0; i < extremeOut.Length; ++i) {
+                Assert.True(MathUtil.IsFinite(extremeOut[i].x) && MathUtil.IsFinite(extremeOut[i].y));
+                double ex = (pts[i].x - 1.0) * 1e308;
+                double ey = (pts[i].y - 1.0) * 1e308;
+                Assert.True(Math.Abs(extremeOut[i].x - ex) <= 1e-10 * 1e308);
+                Assert.True(Math.Abs(extremeOut[i].y - ey) <= 1e-10 * 1e308);
+            }
+        }
+
+        [Theory]
+        [InlineData(CageWeightMethod.MeanValue)]
+        [InlineData(CageWeightMethod.Harmonic)]
+        public void MidRunCancellation_ReportsCancelled(CageWeightMethod method)
+        {
+            using var cts = new CancellationTokenSource();
+            var pts = new CancellingPointList(SampleInteriorPoints(UShapeCage(), 16, 16), cancelAtRead: 5, cts);
+            var solver = new CageWeights2d {
+                Cage = UShapeCage(),
+                Points = pts,
+                Method = method,
+                UseParallel = false,
+                Cancellation = cts.Token
+            };
+            Assert.False(solver.Compute());
+            Assert.Equal(CageWeightsStatus.Cancelled, solver.Status);
+            Assert.Null(solver.Weights);
+        }
+
+        sealed class CancellingPointList : IReadOnlyList<Vector2d>
+        {
+            readonly List<Vector2d> inner;
+            readonly int cancelAtRead;
+            readonly CancellationTokenSource cts;
+            int reads;
+
+            public CancellingPointList(List<Vector2d> inner, int cancelAtRead, CancellationTokenSource cts)
+            {
+                this.inner = inner;
+                this.cancelAtRead = cancelAtRead;
+                this.cts = cts;
+            }
+
+            public int Count => inner.Count;
+            public Vector2d this[int index] {
+                get {
+                    if (++reads == cancelAtRead)
+                        cts.Cancel();
+                    return inner[index];
+                }
+            }
+            public IEnumerator<Vector2d> GetEnumerator() => inner.GetEnumerator();
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
         }
 
         static CageWeightsStatus RunStatus(Polygon2d? cage, IReadOnlyList<Vector2d>? pts)
