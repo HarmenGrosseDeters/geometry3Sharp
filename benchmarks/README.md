@@ -149,6 +149,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/intern
 | [ExactToDoubleBenchmark](ExactToDoubleBenchmark/README.md) | `ExactPoint3.ToDouble` (num / den * 2^e, correctly rounded since #1410) in isolation and `ExactPoint3.ToVector3d`, ns per call, before and after |
 | [IntrinsicIntegerCoordinates](IntrinsicIntegerCoordinates/README.md) | Research spike: integer (normal) coordinates against the traced common subdivision of `IntrinsicTriangulation` |
 | [GeodesicOracleBenchmark](GeodesicOracleBenchmark/README.md) | Window counts, interval width, and timing of `ExactMeshGeodesicDistance` and `PolyhedralGeodesicDistance` |
+| [GeodesicJudgeThingi](GeodesicJudgeThingi/README.md) | `PolyhedralGeodesicDistance` on random Thingi10K models against an independent judge in 113-bit numbers: distances, nearest sources, paths, refusals (#3930) |
 | [ParameterizationBenchmark](ParameterizationBenchmark/README.md) | Timings and distortion metrics for LSCM, BFF, ARAP, SLIM, and Tutte parameterizations |
 | [PointCloudSurfaceBenchmark](PointCloudSurfaceBenchmark/README.md) | `PointCloudSurface` on a Fibonacci sphere: time, grid nodes, winding-number evaluations and a mesh hash; #1842 before/after (every grid node remembered) |
 | [Remesh2Reference](Remesh2Reference/README.md) | Remesh 2.0 step 0 (#2229): `Reducer` / `Remesher` against meshoptimizer and the PMP library (black boxes, built on a runner), judged by one oracle (clean, self-intersections, angles, certified Hausdorff, time) |

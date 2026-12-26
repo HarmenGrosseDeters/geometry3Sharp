@@ -269,7 +269,7 @@ namespace geometry3Sharp.Tests
                 foreach (string id in Rules)
                     Assert.True(Severity(set, root, f, id) == ReportDiagnostic.Error, f + " " + id);
             }
-            foreach (string f in new[] { "math/MathUtil.cs", "mesh/DMesh3.cs", "core/gParallel.cs", "mesh_ops/MeshRoundingRepair.cs",
+            foreach (string f in new[] { "math/MathUtil.cs", "mesh/DMesh3.cs", "core/gParallel.cs", "mesh_ops/MeshRoundingRepair.cs", "mesh_ops/MeshRoundingRepair.Edits.cs", "mesh_ops/MeshRoundingRepair.Effort.cs", "mesh_ops/MeshRoundingRepair.Evaluation.cs", "mesh_ops/MeshRoundingRepair.Partners.cs", "mesh_ops/MeshRoundingRepair.Searches.cs", "mesh_ops/MeshRoundingRepair.SpatialIndex.cs",
                                          "core/ExactCodeAllowList.cs" })
                 foreach (string id in Rules)
                     Assert.True(Severity(set, root, f, id) == ReportDiagnostic.Suppress, f + " " + id);
@@ -289,7 +289,7 @@ namespace geometry3Sharp.Tests
                                          "mesh_ops/TerrainSlope.cs", "mesh_ops/TerrainSlopeDesign.cs", "mesh_ops/TerrainSlopeMap.cs", "mesh_ops/TerrainSlopeComposite.cs",
                                          "mesh_ops/TerrainSlopeOverlay.cs", "mesh_ops/TerrainSlopeLocalFrame.cs", "mesh_ops/TerrainSlopeCatchLineBound.cs",
                                          // the quad pipeline (#1713)
-                                         "mesh_ops/CrossField.cs", "mesh_ops/PositionField.cs", "mesh_ops/QuadRemesher.cs", "mesh_ops/IntegrableFrames.cs", "mesh_ops/MeshPrincipalCurvature.cs" }) {
+                                         "mesh_ops/CrossField.cs", "mesh_ops/PositionField.cs", "mesh_ops/QuadRemesher.cs", "mesh_ops/QuadRemesher.Extraction.cs", "mesh_ops/QuadRemesher.Retries.cs", "mesh_ops/QuadRemesher.SurfaceRepair.cs", "mesh_ops/IntegrableFrames.cs", "mesh_ops/MeshPrincipalCurvature.cs" }) {
                 Assert.True(File.Exists(Path.Combine(root, f)), f);
                 Assert.True(Severity(set, root, f, ExactCodeApiAnalyzer.LibmId) == ReportDiagnostic.Error, f);
             }

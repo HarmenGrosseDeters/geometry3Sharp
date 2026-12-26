@@ -538,7 +538,11 @@ the realization repaired by thresholds that scale with e_xy:
 - the merge of positions and the needle flips (`SlopeMap.FlipNeedles`) act below r = 64·e_xy;
 - `CollapseShortEdges` acts on edges shorter than `MinFeatureSize`; the kept end then stands for the removed one on the
   barriers of both (`JoinBarriers`), or the edge along a toe whose end was removed would no longer count as a toe edge, and
-  its whole slope would be missing from the region (two toes whose ends are 1 cm apart at map coordinates);
+  its whole slope would be missing from the region (two toes whose ends are 1 cm apart at map coordinates).
+  A corner of the domain that moves by d takes a strip up to d wide along its other barrier with it: over more than 1e-4 of
+  Tolerance a vertex goes only onto one that is on all its barriers (at map coordinates `MinFeatureSize` is about
+  1.5 cm, and that cost up to 0.4 % of the volume). At a step (below, "Several toes") the vertices of all sides at the removed end
+  go with it, as the composite takes a step only from equal edges on both sides;
 - δ covers only triangles with h_min ≥ `MinFeatureSize` ≈ 16·e_xy/δ.
 
 A cap needle (long edges, small altitude) with r ≤ h < `MinFeatureSize` is covered by none of them.
@@ -1071,6 +1075,21 @@ documentation says so.
   its own vertices (`find_sectors`: the corners at a position that are connected without crossing a step share one). The
   two boundary edges of a step lie on one segment in XY (`SlopeTerrainOverlay.StepTwin`); the region goes on across it where the
   terrain is beyond the slope on both sides, and the composite's terrain part has an edge there only where exactly one side is worked.
+- **Ends on one line.** Toes whose ends lie level (facing each other, one above or beside the other) have their end limits on one
+  line. In turned or moved coordinates that holds up to rounding only, and between the two limits lies a strip of 1e-16 of the
+  size with slopes of its own; a ridge that crosses it is shorter than a rounding, and the surface or the composite failed
+  (about half of all directions). A limit that passes the end of a toe within 4e-9 of the size (twice `MinFeatureSize` at the default
+  margin; at least 8 ulps of the coordinates), along that end's own limit, goes through that end (`SlopeMap.limits_through_ends`):
+  a chain of segments, then the ray. Both limits are then the same edges. A corner of the chain is a bend by the rounding only, so
+  `Simplify` sends no ray from it (`straightCorners`). Ends farther apart than that are left as given: a strip of 1e-7 to 1e-5 m
+  at UTM coordinates without `LocalFrame` can still be refused (`SlopeViolation`), as before.
+  Two cases with three or more toes are refused that were built before, both only with ends 1e-8 to 1e-7 m off one line: ends joined in a row,
+  A with B and B with C, where A and C are farther apart than the limit; and three toes' sides at one step, where the
+  joint collapse moves a side without a neighbour there (a bowtie in the composite).
+- **A toe on another toe's end line.** A merge joins the vertices of both, so their edge is on the toe and on the limit: it
+  counts as the toe, where the slope region starts.
+- **Slopes that touch in one point.** The end line of one toe can pass the end of another that runs at an angle: the two
+  parts of the domain then share only that point, at different heights. Like at a step each gets its own vertex there (`find_sectors`).
 
 **Ground at the toe height (the toe band, #3818).** The slope is realized λ below the toe (fill: above). Where the
 terrain is within λ of the toe's height, that leaves a region about λ·(horizontal per vertical) wide, narrower than

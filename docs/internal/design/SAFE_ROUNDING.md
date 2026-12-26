@@ -1698,3 +1698,62 @@ results of touching solids and 632 of six Thingi10K models with near copies of t
 
 **What is left.** 21 of the 154,332 are wrong and clean as before: the whole result is one tetrahedron thinner than a fifth of a unit in the last place, turned over by
 the rounding. Section 9.6 does not remove all of a mesh.
+
+### 9.8 The cure for open surfaces: whole points move (#3913, 2026-12-25)
+
+**What blocks the repair there.** Real models are often open. Of 3,000 random Thingi10K models, 2.1 % of the Booleans leave a defect at the default bound: about 16 % of the
+open results and 0.45 % of the closed ones. Every stage above holds a vertex at an open edge, and an edge of more than two triangles is stored as several open edges, so a
+seam between sheets counts as open too. The distance limit is not what blocks: the positions exist, nobody may move there.
+
+**The unit is the point.** All vertices at one position with one exact point id (the copies) move together, so no seam opens. A vertex without a known id that shares its position
+stays, and so does a hard-fixed one. Two sheets that lie at one position by rounding only (different ids) are a contact, and can part.
+
+**The rule** (`MeshRoundingRepair.OpenEdges.cs`, `MovePointsAtOpenEdges`; `ExactMeshBoolean.RoundingLeftoverCure`; off by default). After every stage above, if a defect is left:
+- *The joint sample again* (9.5), with whole points. The room of a point is the intersection of the balls around the anchors of all its corners, in triangles and ghosts, each
+  with the maximum displacement less the carried bound; a proposal outside is pulled in, a few times. 512, then 8,192 proposals per defect.
+- *A walk of points* (`MeshRoundingRepair.PointWalk.cs`) for each group of defects that the sample leaves: one to three points of a random defect, or neighbours, move at a time.
+  A step stays if it leaves no more defects at its triangles than before and, at the same number, no greater depth; one in 24 may add one. After 400 steps without a better
+  state it starts again, from the mesh or from the best state. This is the min-conflicts search with random steps and restarts of constraint solving.
+- *Crossed contacts* (9.3) of closed parts are defects as well, in a second run after that stage. The first run may not make more of them.
+- *Not tried:* more than 1,000 defects. A triangle with two corners at one point has no area wherever its points go: it stays, and no work is spent on it.
+
+**What is accepted.** The walk happens beside the mesh. Its last state, or the best one with fewer defects and no kind of defect more, goes into the mesh only through the checks of
+the joint sample: no moved point on another one, every triangle and ghost within the drift bound, no part jumped over or taken to the wrong side (9.4).
+
+**Guarantees.** Only positions change: triangles, vertices and seams are the same, so nothing can be added, removed or turned around as a whole. The drift bound holds as for
+every edit. The defects fall with every change. A result that is clean before the stage keeps its bits (with
+`RoundingRetryOrders` the stage comes before the retries, so a result that a retry would clean can become another clean one). The numbers come from a fixed sequence, so runs repeat, and a 2^k
+scale gives the same bits. The depth orders the steps only; exact tests decide what counts as a defect.
+
+**The work limit** is `OpenEdgeMaxPairTests` (12.5 million pair tests, `RoundingLeftoverCureMaxPairTests` of the Boolean), on top of `MaxPairTests`. A proposal of the
+sample costs one test, and it and a step of the walk half a test per triangle they move: most are refused before any pair test, and in dense tangles (12 to 16 near copies of an open sheet)
+such free proposals took over 20 s. Counted, the longest cure of ten such sheets adds 7 s; on the real leftovers below a cure that worked added about 2 s at most and one that failed about 2 s in the
+median and up to 9 s.
+
+**Result.** Two draws of 2,000 random Thingi10K models each that were not used while it was built (about 14,000 Booleans each, 1.7 and 2.0 % left unclean at the default bound), one leftover per
+model, both registered before the run (#3913):
+
+| | first draw | second draw | both |
+|---|---|---|---|
+| all | 43 of 75 | 64 of 88 | 107 of 163 (66 %; 95 % range 58 to 72 %) |
+| results with open edges | 37 of 51 | 45 of 53 | 82 of 104 (79 %) |
+| closed results | 6 of 24 | 19 of 35 | 25 of 59 (42 %) |
+
+A separate exact check (another program: crossings, areas, contacts, seams, distance to the unrepaired surface, turned triangles, parts) passed all 107. Six more have no defect left and stay marked for
+removed parts. Of the 56 not clean 43 have fewer defects and none has more. The registered hypothesis was 60 %; the first draw missed it (44 of 75 before refused proposals counted). At first the check
+refused one of the 64: it had overlooked an old rim at a triangle with two corners at one point (the cure had only moved points there, by at most 0.7 of the bound), and was corrected. If the option were on for every Boolean, the time would rise by about 5 % (estimated from the
+first draw), most of it for cures that fail.
+
+**What it does not promise.** The cured surface is not nearer to the exact one than before; it is as near, within the bound, and free of defects. Rims of an open mesh move
+by up to the bound, and walls that only touched can part. What it gives is a clean mark, and a next cut that starts from a clean mesh: without the cure, 12 of 42 such results left
+a new defect in the next cut, with it none (measured with the prototype of the cure).
+
+**Tried and dropped: a share of the work for the walk.** In 6 of 8 closed results that were looked at, the sample used up the limit and no walk started. With a tenth of the work per round for the
+sample, 48 instead of 44 of the first draw came out clean, but in the second, fresh draw the same 64 of 88, with and without it. By the registered rule it is not in the code. (In very dense
+tangles it left fewer defects, 3 and 7 instead of 43 and 80, but not a clean result.)
+
+**What is left:**
+- Tangles in closed results, some of them with a small room left by earlier edits (one had 3 % of the bound).
+- Triangles with two corners at one point (about 5 of the 51 open results). Taking them out was tried and dropped: it leaves two fans at a vertex, which `CheckValidity` refuses.
+  Letting the two sheets part there cured every generated case but 1 of 5 real ones; in the others a seam holds the corners together. A cure would have to split a vertex.
+- What is no defect that a move could remove: a removed part that counts as real, and scale disparity.

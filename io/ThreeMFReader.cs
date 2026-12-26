@@ -20,7 +20,7 @@ namespace g3
     /// The namespace of the 3MF 0.93 drafts (<see cref="LegacyNamespace"/>) is read like the core namespace. A model part
     /// whose root is not a model of one of the two is an error; an unknown unit, an object without triangles, a repeated
     /// object id and a required extension that may carry geometry give a warning.
-    /// Errors (not a zip package, missing model part, bad XML or numbers, result larger than <see cref="MaxElements"/>) are returned as
+    /// Errors (not a zip package, missing model part, data that does not match its checksum, bad XML or numbers, result larger than <see cref="MaxElements"/>) are returned as
     /// <see cref="IOCode.FileParsingError"/>, exceptions are caught. A file without build items reads Ok with no meshes.
     /// The stream is left open.
     /// </summary>
@@ -64,6 +64,7 @@ namespace g3
         public long MaxElements = 50000000;
 
         long nParsed, nAppended;
+        ZipChecksums checksums;
 
 
         class Mesh3MF
@@ -135,14 +136,25 @@ namespace g3
         IOReadResult read(Stream stream, IMeshBuilder builder)
         {
             nParsed = nAppended = 0;
-            ZipArchive zip;
+            if (stream.CanSeek == false) {      // (ZipArchive would make the same copy, but the checksums need it too)
+                MemoryStream copy = new MemoryStream();
+                stream.CopyTo(copy);
+                copy.Position = 0;
+                stream = copy;
+            }
+            ZipArchive zip = null;
             try {
                 zip = new ZipArchive(stream, ZipArchiveMode.Read, true);
+                checksums = new ZipChecksums(stream, zip);
             } catch (Exception e) {
+                if (zip != null)
+                    zip.Dispose();
                 return new IOReadResult(IOCode.FileParsingError, "3MF file is not a valid zip package: " + e.Message);
             }
 
             using (zip) {
+                if (checksums.Known == false)
+                    emit_warning("the checksums of the 3MF package are not readable: damaged data is not noticed");
                 string startPart = find_start_part(zip);
                 if (startPart == null)
                     return new IOReadResult(IOCode.FileParsingError, "3MF package has no 3D model part");
@@ -198,14 +210,14 @@ namespace g3
         }
 
 
-        static string find_start_part(ZipArchive zip)
+        string find_start_part(ZipArchive zip)
         {
             ZipArchiveEntry rels = zip.GetEntry("_rels/.rels");
             if (rels != null) {
                 // OPC parts must not contain DTDs; prohibiting them also rules out entity expansion bombs
                 XmlDocument doc = new XmlDocument() { XmlResolver = null };
                 XmlReaderSettings settings = new XmlReaderSettings() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
-                using (Stream s = rels.Open())
+                using (Stream s = checksums.Open(rels))
                 using (XmlReader xml = XmlReader.Create(s, settings))
                     doc.Load(xml);
                 foreach (XmlNode node in doc.GetElementsByTagName("Relationship", RelsNamespace)) {
@@ -233,7 +245,7 @@ namespace g3
             parts[path] = objects;
 
             XmlReaderSettings settings = new XmlReaderSettings() { IgnoreComments = true, IgnoreWhitespace = true, DtdProcessing = DtdProcessing.Prohibit };
-            using (Stream s = entry.Open())
+            using (Stream s = checksums.Open(entry))
             using (XmlReader xml = XmlReader.Create(s, settings)) {
                 Object3MF cur = null;
                 bool haveRoot = false;

@@ -28,7 +28,13 @@ namespace geometry3Sharp.Tests
                 MaxError = MaxError, Breaklines = Lines, Outline = Outline, Holes = Holes
             };
 
-            public TerrainLineChecker Checker() => new TerrainLineChecker(Points, Lines, Outline, Holes, MaxError);
+            public TerrainLineChecker Checker()
+            {
+                // without outline and holes the border of the points is checked by itself; with them it is what they are cut out of
+                var plain = new TerrainScatteredTIN(Points) { MaxError = MaxError, Breaklines = Lines, CheckLineHeights = false };
+                List<Vector2d> border = plain.Compute() ? TerrainLineChecker.BorderOf(plain.Result, Points) : null;
+                return new TerrainLineChecker(Points, Lines, Outline, Holes, MaxError, border);
+            }
 
             /// <summary> computes and checks everything the checker knows </summary>
             public TerrainScatteredTIN Good()
@@ -283,7 +289,7 @@ namespace geometry3Sharp.Tests
             Assert.False(tin.MaxErrorMet);
             Assert.False(tin.RawMaxErrorMet);
             Assert.False(tin.LinesAgree);
-            Assert.Contains("2 point(s) lie exactly on a breakline", tin.Message);
+            Assert.Contains("2 point(s) lie on a breakline", tin.Message);
             Assert.Single(tin.BreaklineEdges);
             Assert.Contains(tin.Result.Vertices(), v => v == c.Points[on + 1]);
             Assert.NotEmpty(tin.StepTriangles);
@@ -1096,6 +1102,7 @@ namespace geometry3Sharp.Tests
                     continue;
                 }
                 TerrainLineChecker checker = c.Checker();
+                checker.CrossingsAtBorder = true;
                 TerrainLineChecker.Snapshot result = TerrainLineChecker.Snapshot.Of(tin);
                 List<string> faults = checker.Check(result);
                 // (which of two overlapping lines within a tolerance of each other counts once is open)

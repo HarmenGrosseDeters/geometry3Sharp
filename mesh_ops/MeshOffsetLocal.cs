@@ -33,8 +33,7 @@ namespace gs
         internal bool LocalRefinement = true;      // (tests: false gives the contour of the whole grid)
         internal bool ReuseRounds = true;          // (tests: false contours a repeated round from the beginning)
         internal int LocalRounds { get; private set; }
-        internal int LocalRejects; internal Action<DMesh3, DMesh3, DMesh3, Vector3d, double> SeamHook; internal int LooseJoins;
-        // (probe #3201) the seam vertex within 1e-6 cells: the other grid computes some of them with other last digits
+        // the seam vertex within 1e-6 cells: the other grid computes some of them with other last digits
         bool near_seam(Dictionary<Vector3i, List<int>> seam, DMesh3 coarse, Vector3d p, Vector3d origin, double h, out int found)
         {
             found = -1;
@@ -45,7 +44,6 @@ namespace gs
                 if (!seam.TryGetValue(new Vector3i(c.x - 1 + q % 3, c.y - 1 + (q / 3) % 3, c.z - 1 + q / 9), out l)) continue;
                 foreach (int v in l) { double e = coarse.GetVertex(v).Distance(p); if (e < best) { best = e; found = v; } }
             }
-            if (found >= 0) ++LooseJoins;
             return found >= 0;
         }
         internal int ReusedRounds { get; private set; }        // of these, the ones that started from the round before
@@ -58,7 +56,7 @@ namespace gs
         DMesh3 refine_local(LocalBase b, Vector3d origin, double h, DMeshAABBTree3 tree, DMesh3 input, DMesh3 first, List<Vector3i> cells, List<Vector3i> allCells, List<Vector3i> fineCells, Func<Vector3i, double> fine,
             double d, double tol, int F, ref double dev, ref int unc, List<Vector3d> badCorners, out Func<Vector3d, bool> nearby, MissingRound round, bool asWhole = false)
         {
-            nearby = null; LocalReject = "";
+            nearby = null;
             if (!b.CoarseFree || (!b.Finest && (!LocalRefinement || tol > h))) return null;
             int covered = (int)Math.Ceiling(covered_reach(h, h, tol) - 1e-9);      // (6 at the default tolerance)
             // the rings, as the distance of a cell from the region
@@ -88,10 +86,9 @@ namespace gs
             Func<Vector3i, bool> contoured = (c) => { int at; return c.x >= 0 && c.y >= 0 && c.z >= 0 && ring.TryGetValue(pack(c.x, c.y, c.z), out at) && at <= LocalContoured; };
             foreach (Vector3i c in b.Cells) if (contoured(c)) part.Add(c);
             if (b.Previous != null) {     // (the finer cells of the round before that reach into the part)
-                int all = fineCells.Count;
+                // (also where these are nearly all of them: the contour of the whole grid has them all too, and the rest of the grid, and its cells count towards the limit once more)
                 allCells = allCells.FindAll(c => contoured(c));
                 fineCells = fineCells.FindAll(c => contoured(new Vector3i(c.x / F, c.y / F, c.z / F)));
-                if (fineCells.Count > all * 3L / 4) return null;      // (most of them: no gain)
             } else if (!b.Finest && !b.OnlyPart && part.Count > b.Cells.Count / 2) return null;      // (most of the surface: no gain)
             DualContouring dc = b.Contour(part);
             dc.SearchWithinF = contoured;
@@ -123,7 +120,7 @@ namespace gs
             var freshMap = new int[fresh.MaxVertexID];
             for (int v = 0; v < freshMap.Length; ++v) freshMap[v] = -1;
             Dictionary<Vector3i, List<int>> seamNear = null;
-            if (FirstMeshF != null || largerPath) {
+            if (largerPath) {
                 seamNear = new Dictionary<Vector3i, List<int>>();
                 foreach (var kv in seam) {
                     Vector3i c = cell_at(kv.Key, origin, h);
@@ -156,8 +153,6 @@ namespace gs
             string reject = refined_reject_reason(dc, first, result, false);
             if (reject == "degenerate triangle") RefineRejectReason = reject;      // (the contour of the whole grid has the same triangle)
             if (reject != "") {
-                LocalReject = reject; ++LocalRejects;
-                if (SeamHook != null) SeamHook(result, coarse, fresh, origin, h);
                 // (a quad at the seam is split along its other diagonal where triangles were moved apart: the cells there for a second try)
                 if (b.Previous != null)
                     foreach (int e in result.BoundaryEdgeIndices()) {

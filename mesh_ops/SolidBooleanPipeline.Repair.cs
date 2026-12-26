@@ -10,25 +10,22 @@ namespace gs
 {
     public partial class SolidBooleanPipeline
     {
-        // The self-intersecting pairs of a repaired copy (its own arrangement, exact, not triangulated) if the input as given has
-        // none, else 0 (the input is used as before: its self-intersections are its own); -1 if cancelled. The input's own
-        // arrangement runs only if the copy has some.
+        // The self-intersecting pairs of a repaired copy (exact) if the input as given has none, else 0 (the input is used as before: its
+        // self-intersections are its own); -1 if cancelled. The input is asked only if the copy has some, and only for one.
         int repairSelfIntersections(DMesh3 input, DMesh3 repaired)
         {
             int copy = selfIntersectingPairs(repaired);
             if (copy <= 0)
                 return copy;
-            int own = selfIntersectingPairs(input);
+            int own = selfIntersectingPairs(input, 0);
             return own < 0 ? -1 : own == 0 ? copy : 0;
         }
 
-        int selfIntersectingPairs(DMesh3 mesh)
+        // (stops above limit)
+        int selfIntersectingPairs(DMesh3 mesh, int limit = int.MaxValue)
         {
             RepairCheckObserverForTests?.Invoke(mesh.TriangleCount);
-            var a = new ExactMeshArrangement(new List<DMesh3> { mesh }) { SelfIntersections = true, Cancellation = Cancellation };
-            a.TriangulateMeshes = new[] { false };
-            a.Compute();
-            return a.Stopped == ExactMeshArrangement.StopReason.Cancelled ? -1 : a.SelfIntersectingPairs;
+            return MeshRepairMetrics.SelfIntersectionsByPosition(mesh, limit, Cancellation);
         }
 
         // the cheapest allowed repair that makes input i closed (on a copy), or null
@@ -122,7 +119,7 @@ namespace gs
                     }
                     continue;
                 }
-                int pairs = k == 0 ? 0 : selfIntersectingPairs(auto.Mesh);
+                int pairs = k == 0 ? 0 : selfIntersectingPairs(auto.Mesh, 0);
                 if (pairs < 0)
                     return null;
                 if (passed == null || pairs == 0) {

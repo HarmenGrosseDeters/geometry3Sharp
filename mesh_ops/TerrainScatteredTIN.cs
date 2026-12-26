@@ -66,16 +66,16 @@ namespace gs
     /// point (up to ~2n triangles). Set <see cref="MaxVertices"/> to bound output size on unfiltered data, or filter ground returns
     /// first. Setting <see cref="MaxError"/> below the noise floor makes the result both larger and worse against the true surface.</para>
     /// <para>Deterministic and exact under power-of-two scalings of (x, y, z, MaxError). Output is a height field (all triangles
-    /// counter-clockwise from above, no XY overlap) covering the exact convex hull of the finite input points.</para>
+    /// counter-clockwise from above, no XY overlap) covering all finite input points: their convex hull,
+    /// less a strip without points where a straight side of the hull would run past points right behind it at another height.</para>
     /// </remarks>
     public partial class TerrainScatteredTIN
     {
         public IReadOnlyList<Vector3d> Points;
 
         /// <summary> Maximum allowed vertical distance |z_TIN(x, y) - z_rep| from every unique input point (0 = exact height interpolation of all unique points; coplanar/collinear points with zero error are omitted). On noisy unfiltered scans, set <see cref="MaxVertices"/> or filter ground returns first.
-        /// It bounds the height at the points, not along the border: an edge on the convex hull can run straight past points that lie less than their
-        /// rounding behind it (the outer row of a grid that is not parallel to the axes) and be many times MaxError off them, although
-        /// <see cref="MaxErrorMet"/> is true (#4108). </summary>
+        /// The border keeps it too: no border edge is more than MaxError off a point behind it by less than 2 % of the spacing of the points around that
+        /// one (the outer row of a grid that is not parallel to the axes, #4108). </summary>
         public double MaxError = 0.1;
 
         /// <summary> Optional cap on total output vertices (stops early with <see cref="TerrainScatteredTINStatus.VertexLimitReached"/> if error remains above MaxError; strict convex-hull corners are always kept to preserve coverage). No cap by default. </summary>
@@ -152,8 +152,20 @@ namespace gs
             var run = new Refinement(cloud, cancel, MaxError, MaxVertices);
             if (!run.Seed(hull) || !run.AssignPoints(null, null) || !run.EvaluateAll() || !run.Refine())
                 return Fail(run.FailStatus, run.FailMessage);
+            bool[] used = null;
+            try {
+                if (!run.HitLimit) {
+                    HullBorder border = FindHullBorder(run, MaxError, Width(cloud, hull), 0);
+                    if (border != null) {
+                        if (!FixHullBorder(run, border)) return Fail(run.FailStatus, run.FailMessage);
+                        used = run.VerticesInDomain();
+                    }
+                }
+            } catch (InvalidOperationException ex) {
+                return Fail(TerrainScatteredTINStatus.TriangulationFailed, ex.Message);
+            }
             var bound = new Bound();
-            if (!run.FinalBound(ref bound, null))
+            if (!run.FinalBound(ref bound, used))
                 return Fail(run.FailStatus, run.FailMessage);
             return Finish(run, bound, null);
         }
@@ -173,6 +185,19 @@ namespace gs
             public int GroupSize(int u) { int r = RankOf(u); return GroupStart[r + 1] - GroupStart[r]; }
             /// <summary> the lowest input index at this position </summary>
             public int FirstInput(int u) => Raw[GroupStart[RankOf(u)]].InputIndex;
+        }
+
+        // the width of the hull: of a long strip its true one, of a square half of it
+        static double Width(Cloud cloud, int[] hull)
+        {
+            double area = 0, around = 0, x0 = cloud.X[hull[0]], y0 = cloud.Y[hull[0]];
+            for (int i = 0; i < hull.Length; ++i) {
+                int p = hull[i], q = hull[i + 1 < hull.Length ? i + 1 : 0];
+                double dx = cloud.X[q] - cloud.X[p], dy = cloud.Y[q] - cloud.Y[p];
+                area += 0.5 * ((cloud.X[p] - x0) * (cloud.Y[q] - y0) - (cloud.Y[p] - y0) * (cloud.X[q] - x0));
+                around += Math.Sqrt(dx * dx + dy * dy);
+            }
+            return 2 * Math.Max(0, area) / around;
         }
 
         bool LoadPoints(Func<bool> cancel, bool keepGroups, out Cloud cloud)
@@ -345,9 +370,9 @@ namespace gs
             if (run.HitLimit) {
                 Status = TerrainScatteredTINStatus.VertexLimitReached;
                 string limMsg = run.TotalVertices > MaxVertices
-                    ? "MaxVertices (" + MaxVertices + ") is below " + (lines == null
+                    ? "MaxVertices (" + MaxVertices + ") is below " + (lines == null && HullVertexCount > MaxVertices
                         ? "HullVertexCount (" + HullVertexCount + "); hull corners are kept to preserve coverage; achieved error "
-                        : "the " + run.TotalVertices + " vertices of the hull, the breaklines, the rings and the points inserted before the rings; these are kept; achieved error ")
+                        : "the " + run.TotalVertices + " vertices of " + (lines == null ? "the points inserted before the border and the border" : "the hull, the breaklines, the rings and the points inserted before the rings") + "; these are kept; achieved error ")
                         + bound.MaxError + (bound.MaxError > MaxError ? " exceeds MaxError " : ", MaxError ") + MaxError
                     : "MaxVertices reached (" + run.TotalVertices + "); achieved error " + bound.MaxError + " exceeds MaxError " + MaxError;
                 Message = skipNote.Length > 0 ? limMsg + " " + skipNote : limMsg;

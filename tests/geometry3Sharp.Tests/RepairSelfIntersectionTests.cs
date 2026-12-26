@@ -8,8 +8,8 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// SolidBooleanPipeline checks every MeshAutoRepair copy of an open input exactly for self-intersections (its own
-    /// ExactMeshArrangement) and fails with OpenInput where the copy self-intersects and the input as given does not (owner
+    /// SolidBooleanPipeline checks every MeshAutoRepair copy of an open input exactly for self-intersections and
+    /// fails with OpenInput where the copy self-intersects and the input as given does not (owner
     /// 2026-11-22: check + refuse). The case: an open, non-planar sheet as a Difference tool, whose boundary fill the sheet
     /// crosses (InsideOutAdviceTests.Diagnosis_...): before, it was InsideOutInput or, depending on which lens decided, a wrong
     /// Success. Clean closures (open box, tube, bowl, deep U) are unchanged.

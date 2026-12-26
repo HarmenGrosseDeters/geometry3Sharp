@@ -154,8 +154,6 @@ namespace gs
             long thinPatches;
             public long ThinPatches { get { return thinPatches; } }
             public Func<Vector3d, bool> Nearby;      // (if set: only the patches there are searched, the others are known to be covered)
-            public Func<Vector3d, double, bool> SkipBox;  // (G7 study/prototype hook, null by default: skip patch ball (y, r) proven covered/empty by octree)
-            public Func<Vector3d, Vector3d, bool> SkipAABB; // (G7 prototype hook, null by default: skip tight 3D AABB proven covered/empty by octree)
             public CrossingProof Crossing;           // (if set: large pieces are proven at once from the band certificate)
             public bool Cancelled;
             readonly long limit;
@@ -178,12 +176,10 @@ namespace gs
                 bool sided = (known & Known.Side) != 0;
                 Vector3d y = p + ad * n;
                 if (Nearby != null && !sided && !Nearby(y)) return false;
-                double r = size + error + slack;
-                if (SkipAABB != null) { if (!sided && size >= 0.45 * h && SkipAABB(y - r * Vector3d.One, y + r * Vector3d.One)) return false; }
-                else if (SkipBox != null && SkipBox(y, r)) return false;
                 if ((++Patches & 1023) == 0 && cancelF()) { Cancelled = true; return false; }
                 bool capped = Patches > limit;
-                if (r < tol && result.FindNearestTriangle(y, tol - r) != DMesh3.InvalidID) return false;
+                double r = size + error + slack;
+                if (covered(y, r, error)) return false;
                 double deep = ad + 0.5 * step, r2 = r * (1 + step / ad);
                 Vector3d y2 = p + (ad + step) * n;
                 // (no part of that depth. A thinner one can be there only for r < 1.5 step: a large face shows it to all_near below on a much larger patch, a small one starts here)
@@ -235,7 +231,7 @@ namespace gs
                 if (at != DMesh3.InvalidID && Math.Sqrt(sq) < ad - r) return false;
                 double below = ad * (1 - 1e-9);
                 if (!(sq < below * below)) at = DMesh3.InvalidID;      // (at |d| up to rounding: the point is on the offset surface)
-                if (r < tol && result.FindNearestTriangle(y, tol - r) != DMesh3.InvalidID) return false;
+                if (covered(y, r, error)) return false;
                 if ((++thinPatches & 1023) == 0 && cancelF()) { Cancelled = true; return false; }
                 if (at != DMesh3.InvalidID && all_near(at, 0, ad, error)) return false;
                 int behind = input.FindNearestTriangle(p + (ad + tiny) * n, ad + 0.5 * tiny);
@@ -292,6 +288,20 @@ namespace gs
             bool none_here(double error)
             {
                 return Crossing.Blocker != DMesh3.InvalidID && all_near(Crossing.Blocker, 0, ad, error);
+            }
+
+            public bool WholePatches = true;
+
+            // the result is nearer than tol to every point of the patch in work: its ball of radius r at y is, or one triangle of the result is near to all of its corners.
+            // (The ball alone needs r below tol also where the result is exactly right, so half the tolerance meant four times the patches, #3894)
+            bool covered(Vector3d y, double r, double error)
+            {
+                if (!WholePatches) return r < tol && result.FindNearestTriangle(y, tol - r) != DMesh3.InvalidID;
+                double sq;
+                int near = result.FindNearestTriangle(y, out sq, tol);
+                if (near == DMesh3.InvalidID) return false;
+                if (r < tol && sq < (tol - r) * (tol - r)) return true;
+                return hull_near(result.Mesh, near, under, dir, ad, bulge, tol - error - slack);
             }
 
             // every point of the patch, moved out by up, is nearer to the triangle than dist
@@ -435,12 +445,14 @@ namespace gs
         static double face_error(double error, double ad, double longest) { return 3 * error * (ad + 2 * longest) + 1e-15 * longest + 1e-14 * ad; }
         const double NeedleError = 1.0 / 2048;      // (in cells: small against the smallest patch)
 
-        [ThreadStatic] internal static Func<DMesh3, DMeshAABBTree3> StudyResultTreeFactory;
+        const double WholePatchBelow = 0.45;
+        /// <summary> (tests) true: the check for missing surface asks for the ball around a patch only, as before #3894 </summary>
+        [ThreadStatic] internal static bool BallsOnlyForTests;
 
-        internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, Func<Vector3d, bool> nearby = null, double block = 512, long thinLimit = -1, long mostPatches = MaxCoverPatches, Func<Vector3d, double, bool> skipBox = null, double initialPatchCells = 0.5, Func<Vector3d, Vector3d, bool> skipAABB = null, Func<DMeshAABBTree3, CrossingProof> crossing = null)
+        internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, Func<Vector3d, bool> nearby = null, double block = 512, long thinLimit = -1, long mostPatches = MaxCoverPatches, Func<DMeshAABBTree3, CrossingProof> crossing = null)
         {
             double ad = Math.Abs(d), sign = d < 0 ? -1 : 1;
-            var resultTree = StudyResultTreeFactory != null ? StudyResultTreeFactory(result) : new DMeshAABBTree3(result, true);
+            var resultTree = new DMeshAABBTree3(result, true);
             var tids = new List<int>(input.TriangleIndices());
             var eids = new List<int>(input.EdgeIndices());
             var vids = new List<int>(input.VertexIndices());
@@ -451,8 +463,8 @@ namespace gs
             double load = block, first = 0;
             for (int i = 0; i < nt + ne + nv; ++i) {
                 double rows, cols;
-                if (i < nt) face_rows(input, tids[i], h, out rows, out cols, initialPatchCells);
-                else if (i < nt + ne) edge_rows(input, eids[i - nt], h, out rows, out cols, initialPatchCells);
+                if (i < nt) face_rows(input, tids[i], h, out rows, out cols);
+                else if (i < nt + ne) edge_rows(input, eids[i - nt], h, out rows, out cols);
                 else { rows = 1; cols = 8; }
                 for (double r = 0; r < rows; ) {
                     if (load >= block) { starts.Add(items.Count); load = 0; }
@@ -465,16 +477,18 @@ namespace gs
             starts.Add(items.Count);
             var done = new PatchSearch[blocks];
             long limit = (long)(PatchesPerFirst * Math.Max(block, 512));
+            // (a first patch, half a cell wide, is mostly within the ball at the default tolerance, half a cell: asking for its corners as well gains nothing there)
+            bool whole = tol < WholePatchBelow * h && !BallsOnlyForTests;
             int cappedFrom = turns_of(blocks);      // the first turn that is
             Action<int, int> one = (blk, turn) => {
                 if (done[blk] != null && turn < cappedFrom) return;      // (done already, not capped)
                 if (cancelF()) return;
-                var s = new PatchSearch(tree, resultTree, d, h, tol, turn >= cappedFrom ? 0 : limit, cancelF) { Nearby = nearby, SkipBox = skipBox, SkipAABB = skipAABB, Crossing = crossing != null ? crossing(resultTree) : null, ThinLimit = limit };
+                var s = new PatchSearch(tree, resultTree, d, h, tol, turn >= cappedFrom ? 0 : limit, cancelF) { Nearby = nearby, ThinLimit = limit, WholePatches = whole, Crossing = crossing != null ? crossing(resultTree) : null };
                 if (thinLimit >= 0) s.ThinLimit = thinLimit;
                 for (int k = starts[blk]; k < starts[blk + 1]; ++k) {
                     PatchRows w = items[k];
-                    if (w.Element < nt) cover_face(input, tids[w.Element], sign, ad, h, w.From, w.To, s, initialPatchCells);
-                    else if (w.Element < nt + ne) cover_edge(input, eids[w.Element - nt], sign, ad, h, w.From, w.To, s, initialPatchCells);
+                    if (w.Element < nt) cover_face(input, tids[w.Element], sign, ad, h, w.From, w.To, s);
+                    else if (w.Element < nt + ne) cover_edge(input, eids[w.Element - nt], sign, ad, h, w.From, w.To, s);
                     else cover_vertex(input, vids[w.Element - nt - ne], s);
                 }
                 if (!s.Cancelled) done[blk] = s;
@@ -540,22 +554,22 @@ namespace gs
         struct PatchRows { public int Element; public double From, To; }
 
         // the rows of patches of half a cell over a face, up from its longest side; cols: patches in the first
-        static void face_rows(DMesh3 input, int tid, double h, out double rows, out double cols, double patchCells = 0.5)
+        static void face_rows(DMesh3 input, int tid, double h, out double rows, out double cols)
         {
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
             input.GetTriVertices(tid, ref a, ref b, ref c);
-            double side = patchCells * h;
+            double side = 0.5 * h;
             double longest = Math.Max((b - a).Length, Math.Max((c - b).Length, (a - c).Length)), area2 = (b - a).Cross(c - a).Length;
             rows = longest > 0 ? Math.Max(1, Math.Ceiling(area2 / longest / side)) : 1; cols = Math.Max(1, Math.Ceiling(longest / side));
         }
         // the rows along an edge; cols: at most this many patches around it
-        static void edge_rows(DMesh3 input, int eid, double h, out double rows, out double cols, double patchCells = 0.5)
+        static void edge_rows(DMesh3 input, int eid, double h, out double rows, out double cols)
         {
             Index2i ev = input.GetEdgeV(eid);
-            rows = Math.Max(1, Math.Ceiling(input.GetVertex(ev.a).Distance(input.GetVertex(ev.b)) / (patchCells * h))); cols = 8;
+            rows = Math.Max(1, Math.Ceiling(input.GetVertex(ev.a).Distance(input.GetVertex(ev.b)) / (0.5 * h))); cols = 8;
         }
 
-        static void cover_face(DMesh3 input, int tid, double sign, double ad, double h, double from, double to, PatchSearch search, double patchCells = 0.5)
+        static void cover_face(DMesh3 input, int tid, double sign, double ad, double h, double from, double to, PatchSearch search)
         {
             Vector3d n; double error, width;
             if (!unit_normal(input, tid, ad, h, out n, out error, out width)) return;        // (a needle: its longest side does it)
@@ -566,14 +580,14 @@ namespace gs
             else if (lca >= lab && lca >= lbc) { Vector3d t = a; a = c; c = b; b = t; lab = lca; }
             Vector3d u = (b - a) / lab, v = n.Cross(u);
             if (v.Dot(c - a) < 0) v = -v;
-            double foot = (c - a).Dot(u), height = (c - a).Dot(v), side = patchCells * h;
+            double foot = (c - a).Dot(u), height = (c - a).Dot(v), side = 0.5 * h;
             if (!(height > 0)) return;
             double err = face_error(error, ad, lab);
             double rows, cols;
-            face_rows(input, tid, h, out rows, out cols, patchCells);
+            face_rows(input, tid, h, out rows, out cols);
             Vector3d sn = sign * n;
             double slack = 1e-11 * (1 + ad);
-            if (search.SkipBox == null && search.SkipAABB == null && search.Crossing == null) {
+            if (search.Crossing == null) {
                 for (double r = from; r < to; ++r) {
                     double y0 = height * r / rows, y1 = height * (r + 1) / rows, left = y0 / height * foot, right = lab - y0 / height * (lab - foot);
                     cols = Math.Max(1, Math.Ceiling((right - left) / side));
@@ -582,36 +596,12 @@ namespace gs
                 }
                 return;
             }
-            Vector3d baseOff = a + ad * sn;
-            double pad = err + slack;
-            bool CanSkipRect(double x0, double x1, double y0, double y1)
-            {
-                if (search.Crossing != null) return search.SettledFace(a, u, v, sn, x0, x1, y0, y1, err);
-                if (search.SkipAABB != null) {
-                    Vector3d c00 = baseOff + x0 * u + y0 * v;
-                    Vector3d c10 = baseOff + x1 * u + y0 * v;
-                    Vector3d c01 = baseOff + x0 * u + y1 * v;
-                    Vector3d c11 = baseOff + x1 * u + y1 * v;
-                    Vector3d mn = new Vector3d(
-                        Math.Min(Math.Min(c00.x, c10.x), Math.Min(c01.x, c11.x)) - pad,
-                        Math.Min(Math.Min(c00.y, c10.y), Math.Min(c01.y, c11.y)) - pad,
-                        Math.Min(Math.Min(c00.z, c10.z), Math.Min(c01.z, c11.z)) - pad);
-                    Vector3d mx = new Vector3d(
-                        Math.Max(Math.Max(c00.x, c10.x), Math.Max(c01.x, c11.x)) + pad,
-                        Math.Max(Math.Max(c00.y, c10.y), Math.Max(c01.y, c11.y)) + pad,
-                        Math.Max(Math.Max(c00.z, c10.z), Math.Max(c01.z, c11.z)) + pad);
-                    return search.SkipAABB(mn, mx);
-                }
-                double dx = x1 - x0, dy = y1 - y0;
-                Vector3d yy = baseOff + 0.5 * (x0 + x1) * u + 0.5 * (y0 + y1) * v;
-                return search.SkipBox(yy, 0.5 * Math.Sqrt(dx * dx + dy * dy) + pad);
-            }
             void visitCols(double y0, double y1, double left, double right, double nCols, long q0, long q1)
             {
                 double x0 = left + (right - left) * q0 / nCols;
                 double x1 = left + (right - left) * q1 / nCols;
                 if (q1 - q0 > 1) {
-                    if (CanSkipRect(x0, x1, y0, y1)) return;
+                    if (search.SettledFace(a, u, v, sn, x0, x1, y0, y1, err)) return;
                     long qm = (q0 + q1) >> 1;
                     visitCols(y0, y1, left, right, nCols, q0, qm);
                     visitCols(y0, y1, left, right, nCols, qm, q1);
@@ -626,7 +616,7 @@ namespace gs
                     double w0 = y0 / height, w1 = y1 / height;
                     double xLo = Math.Min(w0 * foot, w1 * foot);
                     double xHi = Math.Max(lab - w0 * (lab - foot), lab - w1 * (lab - foot));
-                    if (CanSkipRect(xLo, xHi, y0, y1)) return;
+                    if (search.SettledFace(a, u, v, sn, xLo, xHi, y0, y1, err)) return;
                     long rm = (r0 + r1) >> 1;
                     visitRows(r0, rm);
                     visitRows(rm, r1);
@@ -639,7 +629,7 @@ namespace gs
             if ((long)to > (long)from) visitRows((long)from, (long)to);
         }
 
-        static void cover_edge(DMesh3 input, int eid, double sign, double ad, double h, double from, double to, PatchSearch search, double patchCells = 0.5)
+        static void cover_edge(DMesh3 input, int eid, double sign, double ad, double h, double from, double to, PatchSearch search)
         {
             Index2i ev = input.GetEdgeV(eid), et = input.GetEdgeT(eid);
             Vector3d a = input.GetVertex(ev.a), b = input.GetVertex(ev.b), e = b - a;
@@ -672,38 +662,21 @@ namespace gs
                 Vector3d.MakePerpVectors(ref e, out n0, out c);
                 t1 = 2 * Math.PI; err = needle;
             }
-            double rows, cols, arcs = Math.Max(1, Math.Ceiling(ad * (t1 - t0) / (patchCells * h)));
-            edge_rows(input, eid, h, out rows, out cols, patchCells);
+            double rows, cols, arcs = Math.Max(1, Math.Ceiling(ad * (t1 - t0) / (0.5 * h)));
+            edge_rows(input, eid, h, out rows, out cols);
             double eErr = err + 1e-15 * len;
-            if (search.SkipBox == null && search.SkipAABB == null && search.Crossing == null) {
+            if (search.Crossing == null) {
                 for (double i = from; i < to; ++i)
                     for (double j = 0; j < arcs; ++j)
                         search.Edge(a, e, n0, c, len * i / rows, len * (i + 1) / rows, t1 * j / arcs, t1 * (j + 1) / arcs, eErr);
                 return;
             }
-            double slack = 1e-11 * (1 + ad);
-            double tMidAll = 0.5 * t1;
-            Vector3d dirAll = Math.Cos(tMidAll) * n0 + Math.Sin(tMidAll) * c;
-            double arcChordAll = 2.0 * ad * Math.Sin(Math.Min(0.5 * Math.PI, 0.25 * t1));
-            double ePad = arcChordAll + eErr + slack;
-            Vector3d eOff = a + ad * dirAll, dirEnd = Math.Cos(t1) * n0 + Math.Sin(t1) * c;
+            Vector3d dirEnd = Math.Cos(t1) * n0 + Math.Sin(t1) * c;
             void visitEdge(long i0, long i1)
             {
                 double s0 = len * i0 / rows, s1 = len * i1 / rows;
-                if (search.Crossing != null && (i1 - i0) * arcs > 1 && search.SettledEdge(a, e, s0, s1, n0, dirEnd, t1, eErr)) return;
+                if ((i1 - i0) * arcs > 1 && search.SettledEdge(a, e, s0, s1, n0, dirEnd, t1, eErr)) return;
                 if (i1 - i0 > 1) {
-                    bool skip;
-                    if (search.Crossing != null) skip = false;
-                    else if (search.SkipAABB != null) {
-                        Vector3d p0 = eOff + s0 * e, p1 = eOff + s1 * e;
-                        Vector3d mn = new Vector3d(Math.Min(p0.x, p1.x) - ePad, Math.Min(p0.y, p1.y) - ePad, Math.Min(p0.z, p1.z) - ePad);
-                        Vector3d mx = new Vector3d(Math.Max(p0.x, p1.x) + ePad, Math.Max(p0.y, p1.y) + ePad, Math.Max(p0.z, p1.z) + ePad);
-                        skip = search.SkipAABB(mn, mx);
-                    } else {
-                        double hs = 0.5 * (s1 - s0);
-                        skip = search.SkipBox(eOff + 0.5 * (s0 + s1) * e, Math.Sqrt(hs * hs + arcChordAll * arcChordAll) + eErr + slack);
-                    }
-                    if (skip) return;
                     long im = (i0 + i1) >> 1;
                     visitEdge(i0, im);
                     visitEdge(im, i1);
@@ -732,7 +705,8 @@ namespace gs
         // the cells of the triangles that were not certified in a rejected round, with the 26 around each: they join the finer ones when it is repeated
         internal sealed class RejectedCells
         {
-            const int MaxRepeats = 3;
+            // (after the finest factor no other round needs what is left of the work limit. A repeat contours only its new cells, and the limit still ends it. A real model needed the fourth, #3894)
+            const int MaxRepeats = 3, MaxFinestRepeats = 8;
             internal const int MaxWayCells = 1 << 20;       // (the way of about 1,000 cells through a grid of 300: beyond it the way ends early)
             int wayFrom, wayCount;
             readonly HashSet<long> keys = new HashSet<long>(EdgeKeyComparer.Instance);
@@ -774,7 +748,7 @@ namespace gs
                 }
                 last.Clear(); last.AddRange(bad);
                 bad.Clear(); bad.AddRange(all);
-                return all.Count > before && ++repeats <= MaxRepeats && !stop;
+                return all.Count > before && ++repeats <= (F >= FinestRound ? MaxFinestRepeats : MaxRepeats) && !stop;
             }
             void around(Vector3i c)
             {
@@ -910,8 +884,6 @@ namespace gs
                 return joined;
             }
             if (dc == null) { RefineRejectReason = "seam"; return null; }      // (the finest cells: only as a part)
-            ++WholeGridRounds;
-            if (FirstMeshF != null) { RefineRejectReason = "seam"; return null; }
             long whole = first.TriangleCount / 2;      // (the contour of the whole grid)
             if (over_work_limit(whole)) { RefineRejectReason = "work limit"; return null; }
             missingRefineCells += whole;

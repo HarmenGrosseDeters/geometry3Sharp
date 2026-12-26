@@ -164,18 +164,13 @@ namespace gs
             public readonly DMesh3[] Inputs;
             // every On triangle of the boolean's mesh lies on the matched input triangles within this distance
             public readonly double Tolerance;
-            public int Searches;
             readonly List<DMesh3> used;
             readonly List<int> active;
             readonly SourceMap map;
             readonly double bound;
             readonly Dictionary<TriangleProvenance, TriangleProvenance> matched = new Dictionary<TriangleProvenance, TriangleProvenance>();
-            readonly TriangleBoxTree[] trees;
-            readonly int[][] treeTriangles;
-            // per input, the triangles by their corner positions: first[key] is the lowest id, next[id] the next one or -1
-            readonly Dictionary<Vector3d, int>[] points;
-            readonly Dictionary<Index3i, int>[] first;
-            readonly int[][] next;
+            readonly SourceMatcher matcher;
+            public int Searches { get { return matcher.Searches; } }
 
             public SourceMatch(List<DMesh3> inputs, List<DMesh3> used, List<int> active, SourceMap map, double grid)
             {
@@ -183,19 +178,9 @@ namespace gs
                 this.used = used;
                 this.active = active;
                 this.map = map;
-                trees = new TriangleBoxTree[Inputs.Length];
-                treeTriangles = new int[Inputs.Length][];
-                points = new Dictionary<Vector3d, int>[Inputs.Length];
-                first = new Dictionary<Index3i, int>[Inputs.Length];
-                next = new int[Inputs.Length][];
-                double size = 0;
-                foreach (DMesh3 m in Inputs)
-                    foreach (int v in m.VertexIndices()) {
-                        Vector3d p = m.GetVertex(v);
-                        size = Math.Max(size, Math.Max(Math.Abs(p.x), Math.Max(Math.Abs(p.y), Math.Abs(p.z))));
-                    }
                 // (InputGrid moves a vertex by at most half a step along each axis)
-                bound = size * Math.Pow(2, -48) + (grid > 0 ? grid : 0);
+                bound = SourceMatcher.LargestCoordinate(Inputs) * Math.Pow(2, -48) + (grid > 0 ? grid : 0);
+                matcher = new SourceMatcher(Inputs, bound);
                 bool same = true;
                 for (int k = 0; k < used.Count; ++k)
                     same &= ReferenceEquals(used[k], Inputs[active[k]]);
@@ -239,109 +224,11 @@ namespace gs
                 } else {
                     var c = new Vector3d[3];
                     mesh.GetTriVertices(t, ref c[0], ref c[1], ref c[2]);
-                    var candidates = new List<TriangleProvenance>();
-                    // (the same id first: snapping and a repair that only adds triangles keep it)
-                    if (given.IsTriangle(t))
-                        candidates.Add(new TriangleProvenance { MeshIndex = input, SourceTriangle = t });
-                    TriangleProvenance best;
-                    double distance;
-                    bool on = ExactMeshBoolean.best_source(Inputs, candidates, c, bound, out best, out distance);
-                    // (a repair renumbers the triangles it keeps. The same id may then be another triangle, or a reversed copy
-                    // of a face that the input also has the right way round)
-                    if (!on || turned(best, c)) {
-                        int sameId = candidates.Count;
-                        sameCorners(input, c, candidates);
-                        // (no triangle has exactly these corners: search for the ones that hold them)
-                        if (candidates.Count == sameId) {
-                            ++Searches;
-                            near(input, c, candidates);
-                        }
-                        if (!ExactMeshBoolean.best_source(Inputs, candidates, c, bound, out best, out distance))
-                            best = TriangleProvenance.None;
-                    }
-                    if (best.IsValid) {
-                        found = best;
-                        found.Reversed = turned(best, c);
-                    }
+                    // (snapping and a repair that only adds triangles keep the id)
+                    found = matcher.Find(input, 1, t, c);
                 }
                 matched[key] = found;
                 return found;
-            }
-
-            // whether the input triangle faces the other way than the corners
-            bool turned(TriangleProvenance p, Vector3d[] c)
-            {
-                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, d = Vector3d.Zero;
-                Inputs[p.MeshIndex].GetTriVertices(p.SourceTriangle, ref a, ref b, ref d);
-                return ExactMeshBoolean.scaled_cross(c[1] - c[0], c[2] - c[0]).Dot(ExactMeshBoolean.scaled_cross(b - a, d - a)) < 0;
-            }
-
-            // the triangles of an input with these corner positions, in any order
-            void sameCorners(int input, Vector3d[] c, List<TriangleProvenance> candidates)
-            {
-                DMesh3 m = Inputs[input];
-                if (first[input] == null) {
-                    var at = points[input] = new Dictionary<Vector3d, int>(m.VertexCount);
-                    var head = first[input] = new Dictionary<Index3i, int>(m.TriangleCount);
-                    next[input] = new int[m.MaxTriangleID];
-                    Vector3d a = Vector3d.Zero, b = Vector3d.Zero, d = Vector3d.Zero;
-                    for (int t = m.MaxTriangleID - 1; t >= 0; --t) {
-                        if (m.IsTriangle(t) == false)
-                            continue;
-                        m.GetTriVertices(t, ref a, ref b, ref d);
-                        Index3i key = sortedIds(pointId(at, a), pointId(at, b), pointId(at, d));
-                        int after;
-                        next[input][t] = head.TryGetValue(key, out after) ? after : -1;
-                        head[key] = t;
-                    }
-                }
-                int i, j, k, tid;
-                if (points[input].TryGetValue(c[0], out i) && points[input].TryGetValue(c[1], out j) && points[input].TryGetValue(c[2], out k)
-                    && first[input].TryGetValue(sortedIds(i, j, k), out tid))
-                    for (; tid >= 0; tid = next[input][tid])
-                        candidates.Add(new TriangleProvenance { MeshIndex = input, SourceTriangle = tid });
-            }
-
-            static int pointId(Dictionary<Vector3d, int> at, Vector3d p)
-            {
-                int id;
-                if (at.TryGetValue(p, out id) == false)
-                    at[p] = id = at.Count;
-                return id;
-            }
-
-            static Index3i sortedIds(int a, int b, int c)
-            {
-                return new Index3i(Math.Min(a, Math.Min(b, c)), Math.Max(Math.Min(a, b), Math.Min(Math.Max(a, b), c)), Math.Max(a, Math.Max(b, c)));
-            }
-
-            // the triangles of an input near the corners
-            void near(int input, Vector3d[] c, List<TriangleProvenance> candidates)
-            {
-                DMesh3 m = Inputs[input];
-                if (trees[input] == null) {
-                    var ids = new List<int>(m.TriangleCount);
-                    var boxes = new List<AxisAlignedBox3d>(m.TriangleCount);
-                    Vector3d a = Vector3d.Zero, b = Vector3d.Zero, d = Vector3d.Zero;
-                    foreach (int t in m.TriangleIndices()) {
-                        m.GetTriVertices(t, ref a, ref b, ref d);
-                        var box = new AxisAlignedBox3d(a);
-                        box.Contain(b);
-                        box.Contain(d);
-                        ids.Add(t);
-                        boxes.Add(box);
-                    }
-                    treeTriangles[input] = ids.ToArray();
-                    trees[input] = new TriangleBoxTree(boxes);
-                }
-                var query = new AxisAlignedBox3d(c[0]);
-                query.Contain(c[1]);
-                query.Contain(c[2]);
-                var hits = new List<int>();
-                trees[input].Query(new AxisAlignedBox3d(query.Min.x - bound, query.Min.y - bound, query.Min.z - bound,
-                    query.Max.x + bound, query.Max.y + bound, query.Max.z + bound), hits);
-                foreach (int h in hits)
-                    candidates.Add(new TriangleProvenance { MeshIndex = input, SourceTriangle = treeTriangles[input][h] });
             }
         }
     }

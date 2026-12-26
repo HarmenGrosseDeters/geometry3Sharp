@@ -51,7 +51,7 @@ namespace g3
             gs.MeshTopology topo = new gs.MeshTopology(mesh) { CreaseAngle = creaseAngle };
             topo.AddRemeshConstraints(cons);
 
-            double cornerDot = Math.Cos(cornerAngle * MathUtil.Deg2Rad);
+            double cornerDot = Math.Cos(Math.Min(cornerAngle, 180) * MathUtil.Deg2Rad);
             VertexConstraint pinned = VertexConstraint.Pinned;
             pinned.FixedSetID = -1;
             foreach (EdgeSpan span in topo.Spans)

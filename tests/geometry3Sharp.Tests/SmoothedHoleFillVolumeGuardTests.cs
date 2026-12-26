@@ -330,11 +330,11 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Fallback_NotUsedWithOffset()
+        public void Fallback_NotUsedWhereTheOffsetFillIsSound()
         {
             DMesh3 m = TorusWithHole(out EdgeLoop l);
             var f = new SmoothedHoleFill(m, l) { KeepSurroundings = false, TargetEdgeLength = MeanEdge(l), OffsetDistance = 0.01, OffsetDirection = Vector3d.AxisZ };
-            f.Apply();
+            Assert.True(f.Apply());
             Assert.False(f.ConstrainedFallbackUsed);
         }
 

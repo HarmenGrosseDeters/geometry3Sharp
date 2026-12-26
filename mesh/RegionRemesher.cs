@@ -32,6 +32,9 @@ namespace g3
 
         int[] cur_base_tris;
 
+        // the vertices at the openings of BaseMesh in the region keep their ids where BackPropropagate() leaves them in place (else they get new ones)
+        internal bool KeepOpeningVertices;
+
         /// <summary> remesh the triangles regionTris of mesh (the region border is fixed) </summary>
         public RegionRemesher(DMesh3 mesh, int[] regionTris)
         {
@@ -127,14 +130,30 @@ namespace g3
 
             // remove existing submesh triangles
             MeshEditor editor = new MeshEditor(BaseMesh);
-            editor.RemoveTriangles(cur_base_tris, true);
+            HashSet<int> kept = KeepOpeningVertices ? opening_vertices() : null;
+            if (kept == null || kept.Count == 0) {
+                kept = null;
+                editor.RemoveTriangles(cur_base_tris, true);
+            } else {
+                var used = new HashSet<int>();
+                foreach (int tid in cur_base_tris) {
+                    Index3i tri = BaseMesh.GetTriangle(tid);
+                    used.Add(tri.a); used.Add(tri.b); used.Add(tri.c);
+                }
+                editor.RemoveTriangles(cur_base_tris, false);
+                foreach (int vid in used)
+                    if (kept.Contains(vid) == false) remove_unused(vid);
+            }
 
             // insert new submesh
             int[] new_tris = new int[Region.SubMesh.TriangleCount];
             for (int i = 0; i < new_tris.Length; ++i)
                 new_tris[i] = DMesh3.InvalidID;
             ReinsertSubToBaseMapV = null;
-            bool bOK = editor.ReinsertSubmesh(Region, ref new_tris, out ReinsertSubToBaseMapV, ReinsertDuplicateTriBehavior);
+            bool bOK = editor.ReinsertSubmesh(Region, ref new_tris, out ReinsertSubToBaseMapV, ReinsertDuplicateTriBehavior, kept);
+            if (kept != null) {
+                foreach (int vid in kept) remove_unused(vid);
+            }
 
             if (bOK) {
                 // assert that new triangles are all valid (goes wrong sometimes??)
@@ -151,7 +170,26 @@ namespace g3
             return bOK;
         }
 
+        // the vertices of the region at the openings of BaseMesh, as they are before the region is taken out
+        HashSet<int> opening_vertices()
+        {
+            var result = new HashSet<int>();
+            foreach (int tid in cur_base_tris) {
+                Index3i edges = BaseMesh.GetTriEdges(tid);
+                for (int j = 0; j < 3; ++j) {
+                    if (BaseMesh.IsBoundaryEdge(edges[j]) == false) continue;
+                    Index2i ev = BaseMesh.GetEdgeV(edges[j]);
+                    result.Add(ev.a); result.Add(ev.b);
+                }
+            }
+            return result;
+        }
 
+        void remove_unused(int vid)
+        {
+            if (BaseMesh.IsVertex(vid) && BaseMesh.GetVtxEdgeCount(vid) == 0)
+                BaseMesh.RemoveVertex(vid);
+        }
 
 
         /// <summary> options of QuickRemesh() </summary>

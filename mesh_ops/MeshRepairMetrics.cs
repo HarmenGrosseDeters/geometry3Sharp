@@ -128,6 +128,25 @@ namespace gs
             return self_intersection_pairs(after, 1, isNew, cancel).Count > 0;
         }
 
+        /// <summary>
+        /// SelfIntersectionsAtMost(mesh, limit) with the vertices at one position taken as one vertex, so that the triangles of an unwelded
+        /// mesh touch at their common edges and corners without counting: ExactMeshArrangement.SelfIntersectingPairs of the mesh (finite
+        /// coordinates), without its intersection points. -1 if cancelled
+        /// </summary>
+        internal static int SelfIntersectionsByPosition(DMesh3 mesh, int limit = int.MaxValue, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken))
+        {
+            // (a pair that meets beyond its common positions meets beyond its common vertices too, so the positions are needed for those only)
+            var at = new Lazy<int[]>(() => byPosition(mesh));
+            Func<int, int, bool> meets = (ta, tb) => {
+                Index3i ia = mesh.GetTriangle(ta), ib = mesh.GetTriangle(tb);
+                Triangle3d A = triangle(mesh, ta), B = triangle(mesh, tb);
+                return Remesher.pair_intersects(ia, ref A, ib, ref B)
+                    && Remesher.pair_intersects(mapped(ia, at.Value), ref A, mapped(ib, at.Value), ref B);
+            };
+            int count = self_intersection_pairs(mesh, limit >= int.MaxValue - 1 ? int.MaxValue : Math.Max(limit, 0) + 1, meets, cancel).Count;
+            return cancel.IsCancellationRequested ? -1 : count;
+        }
+
         // for each vertex the lowest ID of the vertices at its position (+0.0 makes -0.0 and 0.0 one key)
         static int[] byPosition(DMesh3 mesh)
         {
@@ -223,7 +242,7 @@ namespace gs
                 OutlierBoxPartition part = OutlierBoxPartition.TryBuild(tids.Count, boxes, getTri);
                 if (part == null) {
                     // (#2230 step 2) long thin triangles tilted against the axes: boxes in a frame aligned to them, the same pairs
-                    var tree = new TriangleBoxTree(ExactMeshAlignedBoxes.TryBuild(boxes, getTri) ?? boxes);
+                    var tree = new TriangleBoxTree(ExactMeshAlignedBoxes.TryBuild(boxes, getTri, out _) ?? boxes);
                     List<Index2i> tasks = tree.SelfPairTasks(256);
                     found = new List<Index2i>[tasks.Count];
                     gParallel.ForRange(tasks.Count, () => 0, (k, unused) => {
@@ -400,11 +419,12 @@ namespace gs
                 }
             }
             // (#2230 step 2) as in ExactMeshArrangement.self_pairs_hubs: without the partition, every box in a frame aligned to the triangles
+            Matrix3d frame = Matrix3d.Identity;
             if (partN == null) {
                 boxes = ExactMeshAlignedBoxes.TryBuild(boxes, (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
                     Index3i tv = mesh.GetTriangle(tids[idx]);
                     v0 = mesh.GetVertex(tv.a); v1 = mesh.GetVertex(tv.b); v2 = mesh.GetVertex(tv.c);
-                }) ?? boxes;
+                }, out frame) ?? boxes;
                 if (withoutHub.Count > 0) {
                     var nb = new List<AxisAlignedBox3d>(withoutHub.Count);
                     foreach (int i in withoutHub) nb.Add(boxes[i]);
@@ -637,15 +657,16 @@ namespace gs
                             break;
                         }
                         TriangleBoxTree targetTree = it.Kind == 1 ? treeN : treeG[it.B];
+                        var axes = new double[TriangleSeparatingAxes.Stride];
+                        Matrix3d f = frame;
                         for (int pos = it.From; pos < it.To && !stop; ++pos) {
                             if (cancel.IsCancellationRequested) break;
                             int li = mine[pos];
                             hits.Clear();
-                            // (#2230) when OutlierBoxPartition is null (or for hub-to-hub Kind 2), skip QueryAgainstAxes
-                            // (matching MeshRoundingRepair): world-axis AABB internal nodes rarely prune dense rotated
-                            // strips, so per-node BoxApart is a net wall-time loss despite slightly fewer leaf hits.
-                            targetTree.Query(boxes[li], hits);
-                            w += hits.Count;
+                            // (#4050) a thin triangle of a fan runs across the face, so no frame makes its box flat, and the box alone
+                            // meets all walls up to its far end: its own axes leave out those it does not come near
+                            Index3i tv = mesh.GetTriangle(tids[li]);
+                            ExactMeshAlignedBoxes.Query(targetTree, ref f, boxes[li], mesh.GetVertex(tv.a), mesh.GetVertex(tv.b), mesh.GetVertex(tv.c), mine.Count, pos - it.From, ref w, axes, hits);
                             foreach (int hit in hits) {
                                 int lj = it.Kind == 1 ? withoutHub[hit] : members[it.B][hit];
                                 // (two triangles that share a hub belong to the star of the smallest hub they share)

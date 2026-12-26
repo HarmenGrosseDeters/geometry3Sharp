@@ -50,8 +50,10 @@ namespace gs
             /// there. Not only a part of LostOpenArea: between a surface and a sheet on it that is stored twice, the winding number is that of a solid
             /// </summary>
             public double LayerArea;
-            /// <summary> input triangles with area and more than half of their samples lost (ids of the input) </summary>
+            /// <summary> input triangles with area and more than half (lostShare) of their samples lost (ids of the input) </summary>
             public List<int> LostTriangles = new List<int>();
+            /// <summary> for each of LostTriangles a sample of it that is lost (the middle one of them) </summary>
+            public List<Vector3d> LostAt = new List<Vector3d>();
             /// <summary> the largest distance of a sample to the result (also of a sample that is not lost); PositiveInfinity for an empty result </summary>
             public double MaxDistance;
             /// <summary> the subdivisions of a triangle of the mean area (SubdivisionsFor) </summary>
@@ -93,9 +95,9 @@ namespace gs
         /// minutes where the result is a file of many loose triangles; not with classify. farthest false: without MaxDistance (0), so that no distance is searched farther than the
         /// tolerance (with classify: than moved, if that is more), and the winding numbers are asked for the lost samples only. The areas are the same bit for bit, but LostArea and
         /// LostTriangles are those of all samples with classify too. Many times faster where the result is large or the surface lies deep in its solid.
-        /// resultTree: the tree of result, if the caller has it
+        /// resultTree: the tree of result, if the caller has it. lostShare: LostTriangles are those with more than this share of their samples lost
         /// </summary>
-        public static Report Measure(DMesh3 input, DMesh3 result, double tolerance, bool parallel = true, Func<bool> cancel = null, bool classify = false, double moved = 0, bool outsideArea = true, bool farthest = true, DMeshAABBTree3 resultTree = null)
+        public static Report Measure(DMesh3 input, DMesh3 result, double tolerance, bool parallel = true, Func<bool> cancel = null, bool classify = false, double moved = 0, bool outsideArea = true, bool farthest = true, DMeshAABBTree3 resultTree = null, double lostShare = 0.5)
         {
             if (double.IsNaN(tolerance) || tolerance < 0)
                 throw new ArgumentOutOfRangeException("tolerance", "the tolerance of the lost-area report must be a number of at least 0");
@@ -126,7 +128,7 @@ namespace gs
             DMeshAABBTree3 tree = result.TriangleCount > 0 ? resultTree ?? new DMeshAABBTree3(result, true) : null;
             var options = new BatchOptions() { Parallel = parallel };
             if (farthest == false && tree != null)
-                options.MaxDistance = search_limit(Math.Max(tolerance, classify ? moved : 0), input, result);
+                options.MaxDistance = search_limit(Math.Max(tolerance, classify ? moved : 0), input, result, tolerance, out options.StopDistance);
             bool outsideFirst = farthest && classify && tree != null && result.IsClosed();
             double lost = 0, lostOutside = 0, maxDist = 0;
             var lostPoints = new List<Vector3d>();
@@ -214,8 +216,10 @@ namespace gs
                         lost += areas[i] * ((double)lostSamples / perTri);
                     if (outsideSamples > 0)
                         lostOutside += areas[i] * ((double)outsideSamples / perTri);
-                    if (2 * lostSamples > perTri)
+                    if (lostSamples > lostShare * perTri) {
                         report.LostTriangles.Add(ids[i]);
+                        report.LostAt.Add(lostPoints[nextLost - 1 - lostSamples / 2]);
+                    }
                 }
                 first += count;
             }
@@ -227,14 +231,19 @@ namespace gs
             return report;
         }
 
+        /// <summary> (tests) the nearest triangle is searched for every sample </summary>
+        [ThreadStatic] internal static bool SearchNearestOnThisThread;
+
         // The distance up to which the nearest triangle is searched so that every comparison of the distance with limit comes out as without one. The search compares squared distances, whose rounding
         // error is that of the squared coordinate differences (|p - v|^2 cancels), some 2^-50 of the square of the extent: a distance of limit may read as sqrt(limit^2 + 2^-50 extent^2). The
-        // compared distance is that to the closest point, whose coordinates are rounded
-        static double search_limit(double limit, DMesh3 input, DMesh3 result)
+        // compared distance is that to the closest point, whose coordinates are rounded. stop: a triangle that near is surely within lost, as the nearest one is, whichever it is (-1: no distance is)
+        static double search_limit(double limit, DMesh3 input, DMesh3 result, double lost, out double stop)
         {
             AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(input);
             box.Contain(MeshRepairMetrics.TriangleBounds(result));
-            double extent = box.DiagonalLength, near = limit + 16 * Ulp(Math.Max(box.Min.MaxAbs, box.Max.MaxAbs)), far = Math.Sqrt(near * near * (1 + 1e-6) + 1e-12 * extent * extent);
+            double extent = box.DiagonalLength, round = 16 * Ulp(Math.Max(box.Min.MaxAbs, box.Max.MaxAbs)), near = limit + round, far = Math.Sqrt(near * near * (1 + 1e-6) + 1e-12 * extent * extent);
+            double surely = lost - round, left = surely * surely * (1 - 1e-6) - 1e-12 * extent * extent;
+            stop = SearchNearestOnThisThread == false && surely > 0 && left > 0 ? Math.Sqrt(left) : -1;
             return far > limit && far < double.MaxValue ? far : double.MaxValue;
         }
 

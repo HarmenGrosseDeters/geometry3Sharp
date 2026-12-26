@@ -250,6 +250,11 @@ namespace geometry3Sharp.Tests
             // every face of both boxes is partly outside the other or was cut: all 12 triangles of each are still used
             // or merged, except those inside the other box
             Assert.All(o.Used, used => Assert.InRange(used.Count, 6, 12));
+            // the cut face is new, the rest is on the two boxes
+            Assert.Contains(o.Cut.TriangleIndices(), tid => o.CutSources.Kind(tid) == SourceKind.New);
+            Assert.All(o.Cut.TriangleIndices(), tid => Assert.Contains(o.CutSources.Kind(tid), new[] { SourceKind.On, SourceKind.New }));
+            Assert.Equal(1, o.Filled.TriangleIndices().Count(tid => o.FilledSources.Kind(tid) == SourceKind.New));
+            Assert.Equal(11, o.Filled.TriangleIndices().Count(tid => o.FilledSources.Kind(tid) == SourceKind.On));
         }
 
         [Fact]
@@ -2316,6 +2321,122 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Bevel.Mesh, true));
             Assert.Equal(0.75, r.Bevel.MaxHeight, 12);
             Assert.True(Volume(r.Bevel.Mesh) > 0 && Volume(r.Bevel.Mesh) < Volume(r.FullRoof.Mesh));
+        }
+
+        [Fact]
+        public void BatchQueriesAndCcdExample_SweepsMovingCubeAgainstStationary()
+        {
+            MeshSweepCollision hit = BatchQueriesAndCcdExample.SweepMovingCubeAgainstStationary(out MeshSweepStatus status);
+            Assert.Equal(MeshSweepStatus.Collision, status);
+            Assert.Equal(MeshSweepStatus.Collision, hit.Status);
+            Assert.True(hit.EarliestTimeOfImpact >= 0.24 && hit.EarliestTimeOfImpact <= 0.26, $"TOI={hit.EarliestTimeOfImpact}");
+            Assert.NotEmpty(hit.Contacts);
+
+            MeshSweepStatus clear = BatchQueriesAndCcdExample.SweepClearWithMinSeparation();
+            Assert.Equal(MeshSweepStatus.NoCollision, clear);
+        }
+
+        [Fact]
+        public void MeshIOExample_WriteAndReadMultiMesh3mf_PreservesBothParts()
+        {
+            string dir = MeshFormatTestUtil.TempDir();
+            try {
+                List<DMesh3> parts = MeshIOExample.WriteAndReadMultiMesh3mf(dir);
+                Assert.Equal(2, parts.Count);
+                foreach (DMesh3 m in parts) {
+                    Assert.True(m.IsClosed());
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
+                }
+                Assert.True(parts[0].CachedBounds.Center.Distance(parts[1].CachedBounds.Center) > 4.0);
+                using (var zip = System.IO.Compression.ZipFile.OpenRead(Path.Combine(dir, "plate.3mf")))
+                using (var model = new StreamReader(zip.Entries.Single(e => e.FullName.EndsWith(".model")).Open())) {
+                    string xml = model.ReadToEnd();
+                    Assert.Contains("name=\"part_a\"", xml);
+                    Assert.Contains("name=\"part_b\"", xml);
+                }
+            } finally {
+                Directory.Delete(dir, true);
+            }
+        }
+
+        [Fact]
+        public void MeshIOExample_ReadWithWarnings_CapturesWarningEvent()
+        {
+            string dir = MeshFormatTestUtil.TempDir();
+            try {
+                List<string> warnings;
+                IOReadResult res = MeshIOExample.ReadWithWarnings(dir, out DMesh3 mesh, out warnings);
+                Assert.Equal(IOCode.Ok, res.code);
+                Assert.NotNull(mesh);
+                Assert.True(mesh.TriangleCount > 0);
+                Assert.Contains(warnings, w => w.Contains("after the declared vertices and faces"));
+            } finally {
+                Directory.Delete(dir, true);
+            }
+        }
+
+        [Fact]
+        public void SolidPlaneCutExample_TagsCutFacesAndCutsMultiplePlanes()
+        {
+            DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(2, 1, 1)) }.Generate().MakeDMesh();
+            SolidPlaneCut tagged = SolidPlaneCutExample.CutWithGroupTag(box, Vector3d.Zero, Vector3d.AxisX);
+            Assert.Equal(SolidPlaneCut.CutStatus.Success, tagged.Status);
+            Assert.Equal(SolidPlaneCut.HalfKind.Solid, tagged.KeptKind);
+            Assert.Equal(SolidPlaneCut.HalfKind.Solid, tagged.RemovedKind);
+            Assert.True(tagged.CutGroupID > 0);
+            Assert.True(tagged.Kept.HasTriangleGroups);
+            Assert.True(tagged.Kept.TriangleIndices().Any(tid => tagged.Kept.GetTriangleGroup(tid) == tagged.CutGroupID));
+            Assert.True(tagged.Removed.TriangleIndices().Any(tid => tagged.Removed.GetTriangleGroup(tid) == tagged.CutGroupID));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(tagged.Kept, true));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(tagged.Removed, true));
+
+            SolidPlaneCut[] batch = SolidPlaneCutExample.CutMultiplePlanes(box);
+            Assert.Equal(2, batch.Length);
+            foreach (SolidPlaneCut c in batch) {
+                Assert.Equal(SolidPlaneCut.CutStatus.Success, c.Status);
+                Assert.Equal(SolidPlaneCut.HalfKind.Solid, c.KeptKind);
+                Assert.Equal(SolidPlaneCut.HalfKind.Solid, c.RemovedKind);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(c.Kept, true));
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(c.Removed, true));
+            }
+        }
+
+        [Fact]
+        public void MeshConstructionExample_CappedCylinderIsClosedAlongY()
+        {
+            DMesh3 cyl = MeshConstructionExample.Cylinder();
+            Assert.True(cyl.IsClosed());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(cyl, true));
+            AxisAlignedBox3d bb = cyl.GetBounds();
+            Assert.InRange(bb.Min.y, -1e-9, 1e-9);
+            Assert.InRange(bb.Max.y, 3.0 - 1e-9, 3.0 + 1e-9);
+            double expected = System.Math.PI * 1.5 * 1.5 * 3.0;
+            Assert.InRange(Volume(cyl), expected * 0.98, expected * 1.01);
+        }
+
+        [Fact]
+        public void AnalysisBuildingBlocksExample_ContOrientedBoxFitsRotatedBoxTightly()
+        {
+            ContOrientedBox3 obb = AnalysisBuildingBlocksExample.FitOrientedBox();
+            Assert.True(obb.ResultValid);
+            double[] ext = new[] { obb.Box.Extent.x, obb.Box.Extent.y, obb.Box.Extent.z };
+            System.Array.Sort(ext);
+            Assert.InRange(ext[0], 0.45, 0.55);
+            Assert.InRange(ext[1], 0.95, 1.05);
+            Assert.InRange(ext[2], 2.95, 3.05);
+        }
+
+        [Fact]
+        public void Meshing2DExample_ConvexHull2DFindsOuterPolygon()
+        {
+            ConvexHull2 hull = Meshing2DExample.ConvexHull2D();
+            Assert.Equal(2, hull.Dimension);
+            Assert.Equal(4, hull.NumSimplices);
+            Assert.Equal(4, hull.HullIndices.Length);
+            Polygon2d poly = hull.GetHullPolygon();
+            Assert.NotNull(poly);
+            Assert.Equal(4, poly.VertexCount);
+            Assert.Equal(12.0, poly.Area, 12);
         }
 
         [Fact]

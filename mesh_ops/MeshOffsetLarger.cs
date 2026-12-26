@@ -14,19 +14,21 @@ namespace gs
         public bool LargerCells = false;
         /// <summary> the result comes from the grid with larger cells </summary>
         public bool UsedLargerCells { get; private set; }
-        internal string LargerReason = "";      // why not
-        internal double MaxLargerShare = 0.7;
-        internal string LargerTimes = ""; internal int LargerWholeAgain;
+        internal string LargerReason = "";      // (tests) why not
+        internal LargeCellContour LargerMaker;  // (tests) of the last run
+        internal int LargerJoined, LargerWholeAgain;      // (tests) contours with small cells around a missing place: only the part that changes, or the whole
+        internal bool LargerWholeForTests;
+        internal double MaxLargerShare = 0.7;   // of the cells of a grid of one size. Real models have 0.2 to 0.56 where larger cells pay, 0.8 where they don't
         bool largerPath;
         const int SmallRings = 10;              // cells around a missing place that stay small: the refined ones grow by a few, and the join needs LocalContoured more
 
         // false: nothing is decided, the grid of one cell size is used
-        bool attempt_larger(DMesh3 mesh, MeshOffsetAdaptivePrototype.SlabAABBTree tree, double d, double h, Vector3d origin, double nxd, double nyd, double nzd, Vector3d refPt, bool recentred,
+        bool attempt_larger(DMesh3 mesh, LargeCellContour.SlabAABBTree tree, double d, double h, Vector3d origin, double nxd, double nyd, double nzd, Vector3d refPt, bool recentred,
             double size, double sInv, Action<string> phase)
         {
-            LargerReason = "";
+            LargerReason = ""; LargerJoined = LargerWholeAgain = 0;
             if (gridAttempt > 0) { LargerReason = "way back"; return false; }
-            if (tree == null || !(Math.Max(nxd, Math.Max(nyd, nzd)) <= Math.Min(SparseMaxAxis, MeshOffsetAdaptivePrototype.OctreeKey.MaxAxis))) { LargerReason = "grid"; return false; }
+            if (tree == null || !(Math.Max(nxd, Math.Max(nyd, nzd)) <= Math.Min(SparseMaxAxis, LargeCellContour.OctreeKey.MaxAxis))) { LargerReason = "grid"; return false; }
             int nx = (int)nxd, ny = (int)nyd, nz = (int)nzd;
             double ad = Math.Abs(d), tol = BandTolerance > 0 ? Math.Min(BandTolerance / sInv, double.MaxValue) : 0.5 * h, wayBack = 0;
             if (recentred) {      // (as below)
@@ -34,10 +36,9 @@ namespace gs
                 wayBack = Math.Sqrt(3) * Pow2(Exponent(m) - 52);
             }
             double near = Math.Max(0.5 * tol, tol - wayBack);
-            var maker = new MeshOffsetAdaptivePrototype(mesh, d) { UseParallel = UseParallel, CancelF = CancelF, MaxStoredNodes = MaxStoredNodes, MaxBandSplitDepth = MaxBandSplitDepth, MaxCellShare = MaxLargerShare };
+            var maker = new LargeCellContour { UseParallel = UseParallel, CancelF = CancelF, MaxStoredNodes = MaxStoredNodes, MaxBandSplitDepth = MaxBandSplitDepth, MaxCellShare = MaxLargerShare };
+            LargerMaker = maker;
             var stage = maker.ContourStage(mesh, tree, d, h, origin, nx, ny, nz, tol, near, phase);
-            LargerTimes = string.Join(" ", maker.PhaseMilliseconds.Select(k => k.Key + " " + k.Value));
-            LargerTimes += " share " + maker.CellShare.ToString("F2");
             if (stage == null) { LargerReason = maker.CellShare > MaxLargerShare ? "too few larger cells" : "contour"; return false; }
             if (!maker.CertifyStage(stage, mesh, tree, d, tol, near, phase)) return false;
             if (RefineUncertified && !suppressRefine && stage.Uncertified > 0) { LargerReason = "uncertified"; return false; }      // (its repair needs the grid of one size)
@@ -54,13 +55,14 @@ namespace gs
                     var changed = new HashSet<Vector3i>();
                     double[] known;
                     stage = maker.SmallerStage(before, mesh, tree, d, h, near, origin, out known, changed, phase);
+                    if (LargerWholeForTests) stage = null;
                     if (CancelF()) return false;
                     if (stage == null) {      // (the whole again)
-                        ++LargerWholeAgain; LargerTimes += " again: " + maker.JoinReason;
+                        ++LargerWholeAgain;
                         stage = maker.ContourStage(mesh, tree, d, h, origin, nx, ny, nz, tol, near, phase);
                         if (stage == null) { LargerReason = "contour with small cells"; return false; }
                         known = known_deviations(before, stage.Mesh, origin, h, changed);
-                    }
+                    } else ++LargerJoined;
                     // only the new triangles are measured, and only what the changed ones covered is checked again
                     if (!maker.CertifyStage(stage, mesh, tree, d, tol, near, phase, known)) return false;
                     foreach (Vector3d y in cover.Missing.Concat(cover.Open)) changed.Add(cell_at(y, origin, h));
@@ -96,7 +98,7 @@ namespace gs
         long trianglesOfOneSize;
 
         // the deviation of the triangles of a later contour that are also in the first one (-1: not in it, or not certified), and the cells that touch the triangles that are not in the later one
-        static double[] known_deviations(MeshOffsetAdaptivePrototype.Stage first, DMesh3 later, Vector3d origin, double h, HashSet<Vector3i> changed)
+        static double[] known_deviations(LargeCellContour.Stage first, DMesh3 later, Vector3d origin, double h, HashSet<Vector3i> changed)
         {
             var known = new double[later.MaxTriangleID];
             for (int t = 0; t < known.Length; ++t) known[t] = -1;
@@ -136,7 +138,7 @@ namespace gs
         }
     }
 
-    public partial class MeshOffsetAdaptivePrototype
+    internal partial class LargeCellContour
     {
         // the small cells with a sign change among their corners
         internal List<Vector3i> SmallCrossed(Stage stage)
@@ -155,39 +157,5 @@ namespace gs
             cells.Sort((a, b) => a.z != b.z ? a.z.CompareTo(b.z) : a.y != b.y ? a.y.CompareTo(b.y) : a.x.CompareTo(b.x));
             return cells;
         }
-
-        // small cells that the surface comes near or passes through although no corner around them shows it: there a part of it may be missing
-        internal List<Vector3i> Suspects(AdaptiveOctree grid, Dictionary<long, sbyte> signs, Dictionary<long, double> fields, double nearCells)
-        {
-            var leaves = grid.ByLevel[0].Values.ToArray();
-            var found = new bool[leaves.Length];
-            double near = nearCells * grid.H;
-            Action<int> look = (n) => {
-                OctreeLeaf leaf = leaves[n];
-                if (leaf.Kind != LeafKind.Fine) return;
-                int side = 0;
-                double least = double.MaxValue;
-                for (int q = 0; q < 8; ++q) {
-                    long key = OctreeKey.Pack3(leaf.I + (q & 1), leaf.J + ((q >> 1) & 1), leaf.L + (q >> 2));
-                    sbyte sign; double f;
-                    if (!signs.TryGetValue(key, out sign)) continue;
-                    if (side == 0) side = sign; else if (side != sign) return;
-                    if (fields.TryGetValue(key, out f)) least = Math.Min(least, Math.Abs(f));
-                }
-                if (!(least < near)) return;
-                for (int l = -SuspectRing; l <= 1 + SuspectRing; ++l) for (int j = -SuspectRing; j <= 1 + SuspectRing; ++j) for (int i = -SuspectRing; i <= 1 + SuspectRing; ++i) {
-                    if (leaf.I + i < 0 || leaf.J + j < 0 || leaf.L + l < 0) continue;
-                    sbyte sign;
-                    if (signs.TryGetValue(OctreeKey.Pack3(leaf.I + i, leaf.J + j, leaf.L + l), out sign) && sign != side) return;
-                }
-                found[n] = true;
-            };
-            if (UseParallel && leaves.Length > 1000) gParallel.ForIndex(leaves.Length, look);
-            else for (int n = 0; n < leaves.Length; ++n) look(n);
-            var cells = new List<Vector3i>();
-            for (int n = 0; n < leaves.Length; ++n) if (found[n]) cells.Add(new Vector3i(leaves[n].I, leaves[n].J, leaves[n].L));
-            return cells;
-        }
-        internal static int SuspectRing = 1;
     }
 }

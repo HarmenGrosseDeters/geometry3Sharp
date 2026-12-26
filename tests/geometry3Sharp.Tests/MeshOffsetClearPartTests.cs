@@ -7,10 +7,10 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The proof that lets MeshOffsetAdaptivePrototype take a large cell (#3201): the part of the cell on one side of a plane is farther from a triangle than a distance.
+    /// The proof that lets LargeCellContour take a large cell (#3201): the part of the cell on one side of a plane is farther from a triangle than a distance.
     /// The box around the triangle says so only where that box is far enough.
     /// </summary>
-    [Collection("MeshOffsetAdaptivePrototype switches")]     // (statics of the prototype)
+    [Collection("LargeCellContour switches")]     // (its statics)
     public class MeshOffsetClearPartTests
     {
         static Vector3d Any(Random rnd, double size) { return size * new Vector3d(2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1); }
@@ -49,7 +49,7 @@ namespace geometry3Sharp.Tests
         public void AProvenDistance_IsNeverMoreThanThatOfTwoPoints_AndMostAreFound()
         {
             var rnd = new Random(7);
-            var part = new MeshOffsetAdaptivePrototype.ClearPart();
+            var part = new LargeCellContour.ClearPart();
             int cases = 0, proven = 0, byBox = 0;
             for (int k = 0; k < 400; ++k) {
                 Vector3d half = 0.3 * Vector3d.One + 0.7 * new Vector3d(rnd.NextDouble(), rnd.NextDouble(), rnd.NextDouble());
@@ -76,7 +76,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void APlaneThatCutsTheBox_LeavesOnlyItsSide()
         {
-            var part = new MeshOffsetAdaptivePrototype.ClearPart();
+            var part = new LargeCellContour.ClearPart();
             var box = new AxisAlignedBox3d(-Vector3d.One, Vector3d.One);
             Vector3d a = new Vector3d(-5, -5, -1.5), b = new Vector3d(5, -5, -1.5), c = new Vector3d(0, 5, -1.5);
             // the triangle is 0.5 below the box and 1.75 below its part above z = 0.25
@@ -96,16 +96,16 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = new TrivialBox3Generator { NoSharedVertices = false, Box = new Box3d(Vector3d.Zero, new Vector3d(3, 2, 0.3)) }.Generate().MakeDMesh();
             MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 25));
-            Func<MeshOffsetAdaptivePrototype> run = () => {
-                var o = new MeshOffsetAdaptivePrototype(m, d) { RelativeCellSize = 0.25 };
-                Assert.True(o.Compute());
+            Func<MeshOffset> run = () => {
+                var o = new MeshOffset(m, d) { RelativeCellSize = 0.25, LargerCells = true, MaxLargerShare = 1 };
+                Assert.True(o.Compute() && o.UsedLargerCells, o.LargerReason);
                 Assert.True(o.BandCertified && o.SurfaceComplete);
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
                 return o;
             };
-            MeshOffsetAdaptivePrototype now = run(), before;
-            MeshOffsetAdaptivePrototype.ProveClearParts = false;
-            try { before = run(); } finally { MeshOffsetAdaptivePrototype.ProveClearParts = true; }
+            MeshOffset now = run(), before;
+            LargeCellContour.ProveClearParts = false;
+            try { before = run(); } finally { LargeCellContour.ProveClearParts = true; }
             Assert.True(fewer * now.Result.TriangleCount <= before.Result.TriangleCount, $"{now.Result.TriangleCount}, before {before.Result.TriangleCount}");
             Assert.Equal("", Invariance.Difference(now.Result, run().Result));
         }

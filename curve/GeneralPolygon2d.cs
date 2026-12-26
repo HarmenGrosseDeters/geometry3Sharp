@@ -38,6 +38,11 @@ namespace g3
 		}
 
 
+		/// <summary>
+		/// Adds hole. With bCheckContainment it must lie in the outer polygon and apart from the other holes: it may not
+		/// cross one, lie in one or contain one. With bCheckOrientation it must run against the outer polygon.
+		/// Throws if a check fails.
+		/// </summary>
 		public void AddHole(Polygon2d hole, bool bCheckContainment = true, bool bCheckOrientation = true) {
 			if ( outer == null )
 				throw new Exception("GeneralPolygon2d.AddHole: outer polygon not set!");
@@ -49,6 +54,9 @@ namespace g3
 				foreach ( var hole2 in holes ) {
 					if ( hole.Intersects(hole2) )
 						throw new Exception("GeneralPolygon2D.AddHole: new hole intersects existing hole!");
+					// boundaries apart does not say disjoint: one hole may lie in the other
+					if ( hole.VertexCount > 0 && hole2.VertexCount > 0 && (hole2.Contains(hole) || hole.Contains(hole2)) )
+						throw new Exception("GeneralPolygon2D.AddHole: new hole lies in an existing hole or contains one!");
 				}
 			}
             if ( bCheckOrientation ) {

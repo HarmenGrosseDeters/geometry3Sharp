@@ -33,7 +33,9 @@ import time
 import z3 as z
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-SOURCE = 'mesh_ops/MeshRoundingRepair.cs'
+# the files of MeshRoundingRepair that hold the modelled loops and the ulp function, read as one text
+SOURCES = tuple('mesh_ops/MeshRoundingRepair%s.cs' % part
+                for part in ('', '.SpatialIndex', '.Partners', '.Effort', '.Evaluation', '.Edits', '.Searches'))
 F64 = z.Float64()
 RNE = z.RNE()
 MAX_DOUBLE = struct.unpack('<d', struct.pack('<Q', 0x7FEFFFFFFFFFFFFF))[0]
@@ -44,10 +46,14 @@ def _norm(s):
     return ''.join(s.split())
 
 
+def source_text():
+    return ''.join((ROOT / name).read_text(encoding='utf-8-sig').replace('\r\n', '\n') for name in SOURCES)
+
+
 def source_contracts(text=None):
     """The loops and the ulp function the lemmas model, read from the source; fails on drift."""
     if text is None:
-        text = (ROOT / SOURCE).read_text(encoding='utf-8-sig').replace('\r\n', '\n')
+        text = source_text()
     n = _norm(re.sub(r'//[^\n]*', '', text))      # without line comments
     counts = {
         'for(doubles=s0;s<=bound;s*=4)': 3,

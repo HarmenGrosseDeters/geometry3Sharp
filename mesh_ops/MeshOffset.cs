@@ -286,11 +286,6 @@ namespace gs
         /// <summary> (tests) true: the first attempt counts as having broken on the way back and no later attempt is free and refined, so the first attempt's result is restored (Snapshot) </summary>
         internal bool ForceRetryForTests;
         bool suppressRefine, suppressMissing;
-        // (probe #3201) another first mesh on the same grid; the repair joins its parts to that one
-        internal delegate DMesh3 FirstMeshDelegate(double h, Vector3d origin, DMesh3 own, out int nonManifold, out bool free);
-        internal FirstMeshDelegate FirstMeshF;
-        internal int WholeGridRounds; internal string LocalReject = ""; internal List<Vector3d> FirstMissing; internal double FirstCell; internal Vector3d FirstOrigin; internal string RoundLog = "";
-
         bool bandWithin;            // BandDeviation <= BandTolerance: the band side of BandCertified
 
         /// <summary> (tests) fine cells (sign change on a fine cell) of the last refinement round tried, by RefineUncertified </summary>
@@ -457,16 +452,11 @@ namespace gs
             UsedLargerCells = false; UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; EmptyByCubes = false; EmptyProofEvaluations = 0; EarlyRefusedVolThickness = false; OffsetPointsChecked = 0; MissingPoints = 0; MissingThinPoints = 0; MissingThinDistance = 0; MissingDistance = 0; MissingRefineFactor = 1; MissingBound = double.PositiveInfinity; SurfaceComplete = false; bandWithin = false; OpenPatches = 0; VolumetricThickness = 0; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; LocalRounds = 0; ReusedRounds = 0; RoundsForeseen = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
         }
 
-        // G7 study hooks (null by default: zero effect on library default paths)
-        internal Func<DMesh3, bool, DMeshAABBTree3> StudyTreeFactory;
-        internal Action<string> StudyPhaseHook;
-        internal Action<DMesh3, DMeshAABBTree3, DMesh3, double, double, Vector3d, int, int, int, double, double> StudyCaptureHook;
-
         bool compute_once()
         {
             reset_results();
             var timer = System.Diagnostics.Stopwatch.StartNew();
-            Action<string> phase = (name) => { long before; PhaseMilliseconds.TryGetValue(name, out before); PhaseMilliseconds[name] = before + timer.ElapsedMilliseconds; StudyPhaseHook?.Invoke(name); timer.Restart(); };
+            Action<string> phase = (name) => { long before; PhaseMilliseconds.TryGetValue(name, out before); PhaseMilliseconds[name] = before + timer.ElapsedMilliseconds; timer.Restart(); };
 
             if (Mesh == null || Mesh.TriangleCount == 0)
                 return fail(Status.InvalidInput);
@@ -588,7 +578,7 @@ namespace gs
             phase("inputcheck");
             if (CancelF()) return fail(Status.Cancelled);
 
-            var tree = StudyTreeFactory != null ? StudyTreeFactory(mesh, false) : LargerCells ? new MeshOffsetAdaptivePrototype.SlabAABBTree(mesh, true) : new DMeshAABBTree3(mesh, true);
+            var tree = LargerCells ? new LargeCellContour.SlabAABBTree(mesh, true) : new DMeshAABBTree3(mesh, true);
             UsedThinTriangleBounds = ThinTriangleBounds && tree.UseDirectionBoundsIfTheyPay(d);
             phase("setup");
             if (CancelF()) return fail(Status.Cancelled);
@@ -704,7 +694,7 @@ namespace gs
                 halvingFailed = true; halvingRefused = true;
                 return decide(false);
             };
-            DualContouring dcLast = null; Func<double, Func<Vector3i, double>, int, List<Vector3i>, DualContouring> contourLast = null; List<Vector3i> cellsLast = null; Func<Vector3i, double> nodeValueLast = null; Vector3d originLast = default(Vector3d); double hLast = 0, edgeSideLast = 0; int nxLast = 0, nyLast = 0, nzLast = 0;
+            DualContouring dcLast = null; Func<double, Func<Vector3i, double>, int, List<Vector3i>, DualContouring> contourLast = null; List<Vector3i> cellsLast = null; Func<Vector3i, double> nodeValueLast = null; Vector3d originLast = default(Vector3d); double hLast = 0;
             do {
                 retry = false;
                 dcLast = null;
@@ -714,7 +704,7 @@ namespace gs
                 Vector3d origin = box.Min - margin * Vector3d.One - h * GridShifts[gridAttempt];
                 Vector3d far = box.Max + margin * Vector3d.One;
                 double nxd = Math.Ceiling((far.x - origin.x) / h) + 1, nyd = Math.Ceiling((far.y - origin.y) / h) + 1, nzd = Math.Ceiling((far.z - origin.z) / h) + 1;
-                if (LargerCells && !laterGrid && attempt_larger(mesh, tree as MeshOffsetAdaptivePrototype.SlabAABBTree, d, h, origin, nxd, nyd, nzd, refPt, recentred, s * extent, sInv, phase)) {
+                if (LargerCells && !laterGrid && attempt_larger(mesh, tree as LargeCellContour.SlabAABBTree, d, h, origin, nxd, nyd, nzd, refPt, recentred, s * extent, sInv, phase)) {
                     if (CancelF()) return fail(Status.Cancelled);
                     return ResultStatus == Status.Success;
                 }
@@ -834,10 +824,9 @@ namespace gs
                     dc.Generate();
                     phase("contour");
                     if (CancelF()) return fail(Status.Cancelled);
-                    dcLast = dc; cellsLast = cells; nodeValueLast = nodeValue; originLast = origin; hLast = h; contourLast = contourOf; nxLast = nx; nyLast = ny; nzLast = nz;
+                    dcLast = dc; cellsLast = cells; nodeValueLast = nodeValue; originLast = origin; hLast = h; contourLast = contourOf;
                     resultOfRound = dc.Mesh;
                     nonManifold = dc.NonManifoldTriangles; selfFree = dc.SelfIntersectionFree;
-                    if (FirstMeshF != null) { bool free; resultOfRound = FirstMeshF(h, origin, resultOfRound, out nonManifold, out free); selfFree = free; }
                 }
                 result = resultOfRound;
                 if (cells.Count == 0 || result == null || result.TriangleCount == 0) {
@@ -845,10 +834,8 @@ namespace gs
                     // may be left between the nodes (#1597): refine, or report that it is not resolved
                     // (what a preferred sparse grid cannot exclude, the dense grid cannot either: the nodes of the one are some of the other's)
                     if (preferSparse && useSparse && d < 0 && NodesExcludeAPart(maxU, ad, h)) { denseOnlyAt = h; retry = true; continue; }
-                    if (!(d < 0 && !NodesExcludeAPart(maxU, ad, h))) {
-                        StudyCaptureHook?.Invoke(mesh, tree, null, d, h, origin, nx, ny, nz, tol, 0);
+                    if (!(d < 0 && !NodesExcludeAPart(maxU, ad, h)))
                         return fail(Status.Empty);
-                    }
                     emptyDenseCount = denseCount; emptyUseSparse = useSparse && !preferSparse; emptyStored = emptyUseSparse ? SparseStoredNodes : 0;
                     emptyRanSparse = useSparse; emptyRanStored = SparseStoredNodes;
                     if (decide(true)) { retry = true; continue; }
@@ -901,7 +888,7 @@ namespace gs
                 Cover cover = cover_offset(mesh, tree, result, d, h, near, UseParallel, CancelF);
                 if (CancelF()) return fail(Status.Cancelled);
                 phase("missing");
-                beforeCover = cover; FirstMissing = cover.Missing.Concat(cover.Open).ToList(); FirstCell = hLast; FirstOrigin = originLast;
+                beforeCover = cover;
                 bool repairing = false; missingRefineCells = 0; missingWork = new_missing_work();
                 if (RepairsMissing && !suppressRefine && !suppressMissing && dcLast != null && NonManifoldTriangles == 0) {
                     repairing = cover.Bound > near;
@@ -912,7 +899,6 @@ namespace gs
                 set_cover(cover, beforeCover.Thin, result, h, wayBack, tol, sInv);
             }
 
-            if (StudyCaptureHook != null) StudyCaptureHook(mesh, tree, result, d, hLast, originLast, nxLast, nyLast, nzLast, tol, wayBack);
             bool ok = way_back(result, dev, unc, wayBack, tol, refPt, sInv, recentred, phase);
             if (wayBackBroke && MissingRefineFactor > 1) {
                 // (broken with the finer cells: the result without them, for compute_attempts)
@@ -970,7 +956,7 @@ namespace gs
                 Func<Vector3d, bool> nearby = null; bool free2 = SelfIntersectionFree;
                 var round = new MissingRound();
                 DMesh3 refined = refine_missing(dc, local, nodeValue, origin, hGrid, tree, mesh, result, cover.Missing.Concat(cover.Open).ToList(), badCells, d, tol, F, ref region2, ref dev2, ref unc2, ref free2, out nearby, round, last);
-                last = round; RoundLog += $" F{F}:{(refined != null ? "made" : "no " + RefineRejectReason + "/" + LocalReject)}";
+                last = round;
                 if (refined == null) {
                     if (at_limit(RefineRejectReason)) break;
                     // (a few triangles, mostly at the border of the finer cells, are not certified: the same round once more with their cells among the finer ones)
@@ -1278,6 +1264,8 @@ namespace gs
         // Per-thread reusable traversal state for signed_distance_bounds (zero heap allocations per query; completely reset per call)
         sealed class BandQueryState
         {
+            public readonly PieceBound Piece = new PieceBound();
+            public bool WholePieces;                    // (a closed input only: elsewhere a piece off the input can have two sides)
             public readonly DMesh3 Mesh;
             public Vector3d C;
             public double ULo, ULoSq;
@@ -1288,7 +1276,7 @@ namespace gs
             public double FailedDev = double.NegativeInfinity;
             /// <summary> (the tightening) a sub-triangle whose bound is at most this cannot change the largest one: it is not split </summary>
             public double Floor = double.NegativeInfinity;
-            public long Evals;      // the distances asked, since it was last set to 0
+            public long Evals;      // the distances asked, since it was last set to 0 (a bound of a piece as a whole counts as PieceEvaluations)
             public ExtraCertCollector Collector;
             public bool HasEvalBudget;
             public long EvalsRemaining;
@@ -1369,6 +1357,8 @@ namespace gs
 
         // The distances band_deviation may still ask. Which triangles are done when it runs out depends on the threads, but whether it does not: the count is the same for any number of
         // them (of the tightening, whose batches are larger with more cores, only the triangles that one thread would tighten count)
+        // The bound of a piece as a whole asks every triangle near the piece for a gap: it takes the time of about this many distances (#3894)
+        internal const int PieceEvaluations = 4;
         internal sealed class BandWork { public long Left; public bool Over; }
 
         // limitFor: surface is a part of a mesh of so many triangles, which holds all that can fail: the limit of the tightening is that of the whole mesh
@@ -1386,7 +1376,8 @@ namespace gs
             double failedFrom = StopFailed ? 0 : double.NegativeInfinity;      // (read here, not on the threads of the loop)
             double block = closed ? NearbyBlockEdges * mean_edge(surface, tris) : 0;
             var visitOrder = (block > 0) ? new DMeshAABBTree3.NearestOrder(tree) : null;
-            Func<BandQueryState> newState = () => new BandQueryState(input, closed, (visitOrder != null) ? new NearbyTriangles(input, tree, visitOrder, block) : null);
+            bool whole = closed && !CentreBoundsOnlyForTests;
+            Func<BandQueryState> newState = () => new BandQueryState(input, closed, (visitOrder != null) ? new NearbyTriangles(input, tree, visitOrder, block) : null) { WholePieces = whole };
             Action<int, BandQueryState> one = (ti, st) => {
                 if (cancelled) return;
                 if (cancelF != null && (ti & 15) == 0 && cancelF()) { cancelled = true; return; }      // (many triangles at a large distance take minutes)
@@ -1491,7 +1482,7 @@ namespace gs
                             changed = true;
                         }
                     }
-                    used += MaxTotalExtraEvals - st.EvalsRemaining;
+                    used += st.Evals;      // (more than the budget lost: a bound of a piece as a whole counts here, but does not shorten that pass)
                     if (over()) { uncertified = tris.Length; return double.PositiveInfinity; }
                     if (changed) {
                         keep();
@@ -1625,7 +1616,6 @@ namespace gs
                 st.EvalsRemaining--;
             }
             BandEvaluationsForTests++; st.Evals++;
-            if (StudyTrackBandEvals) System.Threading.Interlocked.Increment(ref StudyBandEvals);
             // any finite point serves as the centre: the rounded barycentric centroid (falling back to box_of midpoints if non-finite)
             Vector3d p0 = l0.x * v0 + l0.y * v1 + l0.z * v2;
             Vector3d p1 = l1.x * v0 + l1.y * v1 + l1.z * v2;
@@ -1663,6 +1653,12 @@ namespace gs
             // own and the largest of its children's (both are proven upper bounds, so is the minimum). tighten >= 0: the levels left in that mode.
             double centre = Math.Max((ExactInterval.Of(sHi) - D).Hi, (D - ExactInterval.Of(sLo)).Hi);
             if (dev <= st.FailedDev && dev > tol) { ok = false; return dev; }
+            // the centre is good and the radius too large: the bound for the sub-triangle as a whole, which does not need a radius below the tolerance (#3894)
+            if (dev > tol && dev > st.Floor && centre <= tol && signOut != 0 && st.WholePieces) {
+                st.Evals += PieceEvaluations; PieceBoundsForTests++;
+                double off = Math.Max(bary_radius_upper(p0, v0, v1, v2, l0), Math.Max(bary_radius_upper(p1, v0, v1, v2, l1), bary_radius_upper(p2, v0, v1, v2, l2)));
+                dev = Math.Min(dev, st.Piece.Deviation(st.Mesh, tree, st.Nearby, p0, p1, p2, off, c, r, (signOut > 0) ? sHi : -sLo, signOut, d, tol));
+            }
             if (dev <= st.Floor) { ok = dev <= tol; return dev; }
             if (dev <= tol || depth == 0 || tighten == 0 || (tighten == -2 && !(centre <= tol))) {
                 ok = dev <= tol;
@@ -1701,8 +1697,8 @@ namespace gs
 
         /// <summary> (tests) the number of signed distance bound evaluations (triangle_deviation calls) on this thread since it was last reset </summary>
         [ThreadStatic] internal static long BandEvaluationsForTests;
-        internal static bool StudyTrackBandEvals;
-        internal static long StudyBandEvals;
+        /// <summary> (tests) the number of bounds of a piece as a whole on this thread since it was last reset </summary>
+        [ThreadStatic] internal static long PieceBoundsForTests;
         /// <summary> (tests) the number of ray casts the band certificate made for a sign on this thread since it was last reset </summary>
         [ThreadStatic] internal static long BandRayCastsForTests;
 

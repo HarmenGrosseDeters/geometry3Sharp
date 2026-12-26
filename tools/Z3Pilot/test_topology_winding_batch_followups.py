@@ -39,7 +39,7 @@ class TopologyWindingBatchFollowupTests(unittest.TestCase):
 
     def test_drift_in_a_pinned_span_is_detected(self):
         for path, start, end, digest in t.ANCHORS:
-            text = (t.ROOT / path).read_text(encoding='utf-8-sig')
+            text = t.read_source(path)
             left = text.index(start)
             cut = left + len(start)
             mutated = text[:cut] + 'X' + text[cut:]

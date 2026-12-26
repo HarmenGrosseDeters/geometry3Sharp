@@ -130,7 +130,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("FC1C645E0E6CB365", MeshHash(m));          // the input (QuadFixtureInputTests pins the same)
             CrossField cf = Field(m);
             Assert.Equal("B93332FEFF0F1833", FieldHash(cf, m));
-            Assert.Equal("9ECAA88B0C3B052D", PositionHash(Positions(m, cf, true), m));
+            Assert.Equal("0ADA482C810B4ECD", PositionHash(Positions(m, cf, true), m));
             // the extraction without the repair of crossing edges drops one face (the defect of QuadRemesherCrossingTests gear/18), the repair closes it
             var without = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = Target, PreserveCreases = true, SkipCrossingRepair = true, ClosedOutputGuard = false };
             Assert.Equal(QuadRemeshStatus.Success, without.Compute());
@@ -156,8 +156,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(QuadRemeshStatus.Success, q.Compute());
             Assert.True(q.SizeAdaptationApplied);
             AssertClosed(q, 0);
-            Assert.Equal("9D966E7CEF4B66DD", PositionHash(q.Positions, q.Positions.Mesh));
-            Assert.Equal("B3DE122F130BE1DF", PolyHash(q.Result));
+            Assert.Equal("C87F6C96A0E15B47", PositionHash(q.Positions, q.Positions.Mesh));
+            Assert.Equal("F49928C53965DBD2", PolyHash(q.Result));
         }
 
         // reuse: the edge factors of IntegrableFrames are built per Compute, a second Compute on the instance gives the same bits. On the first
@@ -170,11 +170,11 @@ namespace geometry3Sharp.Tests
             var q = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = 0.1, CurvatureAlignment = 1, SizeAdaptation = SizeAdaptationMode.ScaleAndRotation, ClosedOutputGuard = false };
             Assert.Equal(QuadRemeshStatus.Success, q.Compute());
             Assert.True(q.SizeAdaptationApplied);
-            Assert.Equal("A9EB817F385BDA4C", PositionHash(q.Positions, m));
-            Assert.Equal("696D61E477B04FD3", PolyHash(q.Result));
+            Assert.Equal("12A1D8AB4B6EDA10", PositionHash(q.Positions, m));
+            Assert.Equal("BE62805D29033E7C", PolyHash(q.Result));
             q.Compute();
-            Assert.Equal("A9EB817F385BDA4C", PositionHash(q.Positions, m));
-            Assert.Equal("696D61E477B04FD3", PolyHash(q.Result));
+            Assert.Equal("12A1D8AB4B6EDA10", PositionHash(q.Positions, m));
+            Assert.Equal("BE62805D29033E7C", PolyHash(q.Result));
         }
 
         [Fact]
@@ -187,8 +187,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(QuadRemeshStatus.Success, q.Compute());
             Assert.True(q.SizeAdaptationApplied);
             AssertClosed(q, 2);
-            Assert.Equal("B92DCF5A2053AB0E", PositionHash(q.Positions, q.Positions.Mesh));
-            Assert.Equal("1625EF86606A071E", PolyHash(q.Result));
+            Assert.Equal("F5AD3C187BE27DB2", PositionHash(q.Positions, q.Positions.Mesh));
+            Assert.Equal("FBBB751A7C3073A8", PolyHash(q.Result));
         }
 
         [Fact]

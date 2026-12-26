@@ -488,6 +488,7 @@ namespace gs
                 AcceptedRemovedVolume = 0;
                 AcceptedRemovedComponents = 0;
             }
+            SlitToSheet = ok && slit_to_sheet();
             return ok;
         }
 
