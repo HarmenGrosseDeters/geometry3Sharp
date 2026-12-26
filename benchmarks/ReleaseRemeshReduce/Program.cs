@@ -222,6 +222,21 @@ static class Program
         return a.IsCompact ? a : new DMesh3(a, true);
     }
 
+    static DMesh3 Torus()
+    {
+        const int n = 24, k = 12;
+        var m = new DMesh3();
+        for (int i = 0; i < n; ++i) for (int j = 0; j < k; ++j) {
+            double a = 2 * Math.PI * i / n, b = 2 * Math.PI * j / k, r = 1 + 0.3 * Math.Cos(b);
+            m.AppendVertex(new Vector3d(r * Math.Cos(a), r * Math.Sin(a), 0.3 * Math.Sin(b)));
+        }
+        for (int i = 0; i < n; ++i) for (int j = 0; j < k; ++j) {
+            int a = i * k + j, b = (i + 1) % n * k + j, c = (i + 1) % n * k + (j + 1) % k, d = i * k + (j + 1) % k;
+            m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d);
+        }
+        return m;
+    }
+
     static int Canary()
     {
         DMesh3 m = TwoBalls();
@@ -252,6 +267,16 @@ static class Program
         MeshEditor.Append(nest, small); MeshEditor.Append(swapped, sphere);
         var same = Judge(nest, swapped, 0, true, new Dictionary<string, object>());
         if (same.Count > 0) bad.Add("nested parts in another order: " + string.Join(",", same));
+        var turned = new DMesh3(m);     // the small ball inside out
+        foreach (int t in turned.TriangleIndices().ToList()) if (turned.GetTriCentroid(t).x > 2) turned.ReverseTriOrientation(t);
+        var shrunk = new DMesh3(m);     // the small ball at 0.8 of its size: half its volume
+        foreach (int v in shrunk.VertexIndices().ToList()) { var p = shrunk.GetVertex(v); if (p.x > 2) shrunk.SetVertex(v, new Vector3d(3, 0, 0) + 0.8 * (p - new Vector3d(3, 0, 0))); }
+        var torus = Torus();
+        var ball = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 9 }.Generate().MakeDMesh();
+        foreach (var (name, input, fault, want) in new[] { ("inside out", m, turned, "inside_out"), ("shrunk part", m, shrunk, "volume"), ("handle", ball, torus, "genus") }) {
+            var f = Judge(input, fault, 0, true, new Dictionary<string, object>());
+            if (!f.Any(x => x.StartsWith(want) || name == "inside out" && x.Contains("inside-out"))) bad.Add(name + " not rejected: " + string.Join(",", f));
+        }
         if (!SameBits(m, new DMesh3(m), 1)) bad.Add("SameBits false on a copy");
         if (SameBits(m, moved, 1)) bad.Add("SameBits true on a changed mesh");
         Console.WriteLine(bad.Count == 0 ? "canary ok" : "CANARY WRONG: " + string.Join(" | ", bad));
