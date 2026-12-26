@@ -119,6 +119,7 @@ namespace geometry3Sharp.Tests
             Assert.True(OnSide(0.5, 32 * u));
             Assert.True(OnSide(0.5, -32 * u));
             Assert.False(OnSide(0.5, 1000 * u));
+            Assert.False(OnSide(0.5, -1000 * u));
             Assert.False(OnSide(0, 0));
             Assert.False(OnSide(1, 0));
             Assert.False(OnSide(-1e-20, 0));
@@ -133,6 +134,8 @@ namespace geometry3Sharp.Tests
             double step = Math.Pow(2, -33);   // one unit in the last place of 1e6
             Assert.True(QualityMesh2.Refiner.OnSide(a, b, new Vector2d(1e6 + 0.5, 1e6 + 16 * step)));
             Assert.False(QualityMesh2.Refiner.OnSide(a, b, new Vector2d(1e6 + 0.5, 1e6 + 200 * step)));
+            // the y coordinate counts as well as x
+            Assert.True(QualityMesh2.Refiner.OnSide(new Vector2d(0, 1e6), new Vector2d(0, 1e6 + 1), new Vector2d(16 * step, 1e6 + 0.5)));
         }
     }
 }
