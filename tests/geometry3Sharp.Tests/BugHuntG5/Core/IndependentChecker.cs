@@ -249,9 +249,23 @@ namespace BugHuntG5.CoreChecker
                 return id;
             }
 
-            double dx = maxX - minX, dy = maxY - minY, dz = maxZ - minZ;
+            double cMinX = double.PositiveInfinity, cMinY = double.PositiveInfinity, cMinZ = double.PositiveInfinity;
+            double cMaxX = double.NegativeInfinity, cMaxY = double.NegativeInfinity, cMaxZ = double.NegativeInfinity;
+            double sumX = 0.0, sumY = 0.0, sumZ = 0.0;
+            for (int i = start; i < start + count; ++i)
+            {
+                int bo = triOrder[i] * 6;
+                double cx = 0.5 * (triBoxes[bo + 0] + triBoxes[bo + 3]);
+                double cy = 0.5 * (triBoxes[bo + 1] + triBoxes[bo + 4]);
+                double cz = 0.5 * (triBoxes[bo + 2] + triBoxes[bo + 5]);
+                if (cx < cMinX) cMinX = cx; if (cx > cMaxX) cMaxX = cx;
+                if (cy < cMinY) cMinY = cy; if (cy > cMaxY) cMaxY = cy;
+                if (cz < cMinZ) cMinZ = cz; if (cz > cMaxZ) cMaxZ = cz;
+                sumX += cx; sumY += cy; sumZ += cz;
+            }
+            double dx = cMaxX - cMinX, dy = cMaxY - cMinY, dz = cMaxZ - cMinZ;
             int axis = (dx >= dy && dx >= dz) ? 0 : (dy >= dz ? 1 : 2);
-            double midCoord = 0.5 * (nodeBoxes[nb + axis] + nodeBoxes[nb + 3 + axis]);
+            double midCoord = (axis == 0 ? sumX : (axis == 1 ? sumY : sumZ)) / count;
 
             int lo = start, hi = start + count - 1;
             while (lo <= hi)
@@ -402,10 +416,11 @@ namespace BugHuntG5.CoreChecker
             return true;
         }
 
-        public void TraverseOverlappingPairs(double pad, Action<int, int> onPair)
+        public void TraverseOverlappingPairs(double pad, Action<int, int> onPair, int maxPairs = 500000)
         {
             if (Root < 0) return;
-            TraverseSelf(Root, pad, onPair);
+            int visited = 0;
+            TraverseSelf(Root, pad, onPair, ref visited, maxPairs);
         }
 
         private bool BoxesOverlap(int a, int b, double pad)
@@ -416,64 +431,74 @@ namespace BugHuntG5.CoreChecker
                 && nodeBoxes[na + 2] <= nodeBoxes[nb + 5] + pad && nodeBoxes[na + 5] + pad >= nodeBoxes[nb + 2];
         }
 
-        private void TraverseSelf(int id, double pad, Action<int, int> onPair)
+        private void TraverseSelf(int id, double pad, Action<int, int> onPair, ref int visited, int maxPairs)
         {
+            if (visited >= maxPairs) return;
             int left = nodeLeft[id];
             if (left < 0)
             {
                 int s = nodeStart[id], cnt = nodeCount[id];
-                for (int i = 0; i < cnt; ++i)
+                for (int i = 0; i < cnt && visited < maxPairs; ++i)
                 {
                     int ti = triOrder[s + i];
-                    for (int j = i + 1; j < cnt; ++j)
+                    for (int j = i + 1; j < cnt && visited < maxPairs; ++j)
                     {
                         int tj = triOrder[s + j];
-                        if (TriBoxesOverlap(ti, tj, pad)) onPair(ti, tj);
+                        if (TriBoxesOverlap(ti, tj, pad)) { visited++; onPair(ti, tj); }
                     }
                 }
                 return;
             }
             int right = nodeRight[id];
-            TraverseSelf(left, pad, onPair);
-            TraverseSelf(right, pad, onPair);
-            TraversePair(left, right, pad, onPair);
+            TraverseSelf(left, pad, onPair, ref visited, maxPairs);
+            TraverseSelf(right, pad, onPair, ref visited, maxPairs);
+            TraversePair(left, right, pad, onPair, ref visited, maxPairs);
         }
 
-        private void TraversePair(int a, int b, double pad, Action<int, int> onPair)
+        private void TraversePair(int a, int b, double pad, Action<int, int> onPair, ref int visited, int maxPairs)
         {
-            if (!BoxesOverlap(a, b, pad)) return;
+            if (visited >= maxPairs || !BoxesOverlap(a, b, pad)) return;
             int aL = nodeLeft[a], bL = nodeLeft[b];
             if (aL < 0 && bL < 0)
             {
                 int sa = nodeStart[a], ca = nodeCount[a];
                 int sb = nodeStart[b], cb = nodeCount[b];
-                for (int i = 0; i < ca; ++i)
+                for (int i = 0; i < ca && visited < maxPairs; ++i)
                 {
                     int ti = triOrder[sa + i];
-                    for (int j = 0; j < cb; ++j)
+                    for (int j = 0; j < cb && visited < maxPairs; ++j)
                     {
                         int tj = triOrder[sb + j];
-                        if (TriBoxesOverlap(ti, tj, pad)) onPair(ti, tj);
+                        if (TriBoxesOverlap(ti, tj, pad)) { visited++; onPair(ti, tj); }
                     }
                 }
                 return;
             }
             if (aL < 0)
             {
-                TraversePair(a, bL, pad, onPair);
-                TraversePair(a, nodeRight[b], pad, onPair);
+                TraversePair(a, bL, pad, onPair, ref visited, maxPairs);
+                TraversePair(a, nodeRight[b], pad, onPair, ref visited, maxPairs);
             }
             else if (bL < 0)
             {
-                TraversePair(aL, b, pad, onPair);
-                TraversePair(nodeRight[a], b, pad, onPair);
+                TraversePair(aL, b, pad, onPair, ref visited, maxPairs);
+                TraversePair(nodeRight[a], b, pad, onPair, ref visited, maxPairs);
             }
             else
             {
-                TraversePair(aL, bL, pad, onPair);
-                TraversePair(aL, nodeRight[b], pad, onPair);
-                TraversePair(nodeRight[a], bL, pad, onPair);
-                TraversePair(nodeRight[a], nodeRight[b], pad, onPair);
+                int na = a * 6, nb = b * 6;
+                double sa = (nodeBoxes[na + 3] - nodeBoxes[na + 0]) + (nodeBoxes[na + 4] - nodeBoxes[na + 1]) + (nodeBoxes[na + 5] - nodeBoxes[na + 2]);
+                double sb = (nodeBoxes[nb + 3] - nodeBoxes[nb + 0]) + (nodeBoxes[nb + 4] - nodeBoxes[nb + 1]) + (nodeBoxes[nb + 5] - nodeBoxes[nb + 2]);
+                if (sa >= sb)
+                {
+                    TraversePair(aL, b, pad, onPair, ref visited, maxPairs);
+                    TraversePair(nodeRight[a], b, pad, onPair, ref visited, maxPairs);
+                }
+                else
+                {
+                    TraversePair(a, bL, pad, onPair, ref visited, maxPairs);
+                    TraversePair(a, nodeRight[b], pad, onPair, ref visited, maxPairs);
+                }
             }
         }
 
@@ -510,6 +535,20 @@ namespace BugHuntG5.CoreChecker
                 raw[i, 0] /= len; raw[i, 1] /= len; raw[i, 2] /= len;
             }
             return raw;
+        }
+
+        private sealed class LongMixComparer : IEqualityComparer<long>
+        {
+            public static readonly LongMixComparer Instance = new LongMixComparer();
+            public bool Equals(long x, long y) { return x == y; }
+            public int GetHashCode(long k)
+            {
+                ulong z = (ulong)k;
+                z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+                z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+                z ^= z >> 31;
+                return (int)(z ^ (z >> 32));
+            }
         }
 
         private static long EdgeKey(int u, int v)
@@ -552,8 +591,8 @@ namespace BugHuntG5.CoreChecker
             rep.BoundingDiagonal = diag;
             double degenAreaTol = 1e-12 * diag * diag;
 
-            var edgeTris = new Dictionary<long, List<int>>(tc * 3 / 2 + 16);
-            var directedCounts = new Dictionary<long, int>(tc * 3 + 16);
+            var edgeTris = new Dictionary<long, List<int>>(tc * 3 / 2 + 16, LongMixComparer.Instance);
+            var directedCounts = new Dictionary<long, int>(tc * 3 + 16, LongMixComparer.Instance);
             var faceMap = new Dictionary<string, int>(tc + 16);
             double[] triAreas = new double[tc];
             double[] triVols = new double[tc];
