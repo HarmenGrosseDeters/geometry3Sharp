@@ -255,7 +255,7 @@ namespace geometry3Sharp.Tests
         {
             string Of(SolidBooleanPipeline p) => p.Status + ";" + p.Report.LeftOutVolumeShare.ToString("R") + ";" + p.Report.ClosedOpeningVolumeShare.ToString("R") + ";" + p.Report.RepairVolumeNotConfirmed + ";" + p.Report.ClosedOpeningNotConfirmed
                 + ";" + string.Join(",", p.Report.LeftOutParts.Select(x => (x.Index, x.FirstTriangle, x.Triangles, x.AreaShare.ToString("R")))) + ";" + string.Join(",", p.Report.RepairedInputs.Select(r => r.AddedSurfaceShare.ToString("R")));
-            DMesh3 A() => Join(Holed(), AroundTheEdge(2), Corner(12, 0.5));
+            DMesh3 A() => Join(Holed(), AroundTheEdge(1.9), Corner(12, 0.5));
             DMesh3 B() => Join(Only(Box(1, 1, 2, 3, 3, 9), n => n.z < 0.5), Corner(-3, 1));
             var cache = new SolidBooleanRepairCache();
             DMesh3 a = A(), b = B();
