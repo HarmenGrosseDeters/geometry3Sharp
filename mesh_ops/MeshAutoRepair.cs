@@ -22,8 +22,8 @@ namespace gs
     /// Behaviour: the input mesh is modified in place, and at the end <see cref="Mesh"/> is replaced by a new,
     /// compacted copy with vertex normals, so always read the result from <see cref="Mesh"/>.
     /// Apply() returns false if Mesh is null or cancelled (see Progress); it returns true even if the mesh could
-    /// not be closed, so check eg Mesh.IsClosed(). Self-intersections are not removed, and erosion can delete
-    /// parts of the input (if erosion empties the mesh, the pre-erosion mesh is restored). Tolerances are
+    /// not be closed, so check eg Mesh.IsClosed(). Self-intersections are not removed (CheckSelfIntersections reports them), and erosion can delete
+    /// parts of the input (if erosion empties the mesh, the pre-erosion mesh is restored; ResultVolumeSamples measures what was lost). Tolerances are
     /// relative to the size of the mesh by default (see ToleranceMode).
     ///
     /// Use MeshRobustRepair to get a clean solid in all cases (it runs this class first and falls back to
@@ -270,10 +270,66 @@ namespace gs
         internal Action StageHook;
 
         /// <summary>
+        /// Report, changes neither the result nor the return value: Apply() also checks whether the result crosses itself (exactly, as <see cref="MeshRepairMetrics.HasSelfIntersections"/>)
+        /// and says it in <see cref="ResultSelfIntersects"/>. The repair removes no crossings, and Apply() returns true for a mesh that has some. Default false: it takes mostly
+        /// 5 to 20 % of the repair's time
+        /// </summary>
+        public bool CheckSelfIntersections = false;
+        /// <summary> output (CheckSelfIntersections): true if the result crosses itself. null: not checked, because the last Apply() did not finish or a corner of the result is not finite, or not asked for </summary>
+        public bool? ResultSelfIntersects { get; private set; }
+
+        /// <summary>
+        /// Report, changes neither the result nor the return value: with more than 0, Apply() measures how much volume the result lost and added, from this many random points (100000:
+        /// about 0.001 of the solid): the figures of <see cref="MeshRepairMetrics.VolumeIoU(DMesh3, DMesh3, out double, out double, int, int)"/> for a copy of the mesh as given. Default 0: not measured, because it takes
+        /// longer than the repair itself (a cancel while it runs has no effect, the repair is done then). Where the file joins triangles of different bodies, its solid is not clear, and a good result can show a difference
+        /// </summary>
+        public int ResultVolumeSamples = 0;
+        /// <summary> output (ResultVolumeSamples): the volume common to input and result over the volume of both together. NaN, never 0 or 1: not measured, or the input encloses nothing, or no point met its solid, or a corner of the result is not finite </summary>
+        public double MeasuredVolumeIoU { get; private set; } = double.NaN;
+        /// <summary> output (ResultVolumeSamples): the share of the input's solid that the result lacks. NaN: as MeasuredVolumeIoU </summary>
+        public double ResultVolumeMissing { get; private set; } = double.NaN;
+        /// <summary> output (ResultVolumeSamples): the volume of the result outside the input's solid, relative to that solid. NaN: as MeasuredVolumeIoU, or not judged (see VolumeIoU) </summary>
+        public double ResultVolumeExtra { get; private set; } = double.NaN;
+
+        /// <summary>
         /// Run the repair pipeline (see class comment).
         /// </summary>
-        /// <returns>false if cancelled, or if the repair removed every triangle of a mesh that had some (eg no triangle shares an edge with another one), otherwise true, also if the mesh could not be closed (check Mesh.IsClosed()); throws ArgumentNullException if Mesh is null</returns>
-		public bool Apply()
+        /// <returns>false if cancelled, or if the repair removed every triangle of a mesh that had some (eg no triangle shares an edge with another one), otherwise true, also if the mesh could not be closed (check Mesh.IsClosed()) or crosses itself (see CheckSelfIntersections); throws ArgumentNullException if Mesh is null</returns>
+        public bool Apply()
+        {
+            ResultSelfIntersects = null;
+            MeasuredVolumeIoU = ResultVolumeMissing = ResultVolumeExtra = double.NaN;
+            DMesh3 given = ResultVolumeSamples > 0 && Mesh != null ? new DMesh3(Mesh, false, MeshComponents.None) : null;
+            if (repair() == false)
+                return false;
+            if (CheckSelfIntersections && triangles_finite(Mesh))
+                ResultSelfIntersects = MeshRepairMetrics.HasSelfIntersections(Mesh);
+            if (given != null && triangles_finite(Mesh)) {
+                // (a triangle with a corner that is not finite encloses nothing)
+                foreach (int tid in given.TriangleIndices().Where(t => corners_finite(given, given.GetTriangle(t)) == false).ToList())
+                    given.RemoveTriangle(tid);
+                double iou = MeshRepairMetrics.VolumeIoU(given, Mesh, out double missing, out double extra, ResultVolumeSamples, 1);
+                // (missing is NaN where no point met the solid of the input: nothing was measured, whatever the share reads)
+                if (double.IsNaN(iou) == false && double.IsNaN(missing) == false && given.TriangleCount > 0) {
+                    MeasuredVolumeIoU = iou;
+                    ResultVolumeMissing = missing;
+                    ResultVolumeExtra = extra;
+                }
+            }
+            return true;
+        }
+
+        // (the exact tests throw for a corner that is not finite, and the repair itself does not)
+        static bool triangles_finite(DMesh3 mesh)
+        {
+            return mesh.Triangles().All(t => corners_finite(mesh, t));
+        }
+        static bool corners_finite(DMesh3 mesh, Index3i t)
+        {
+            return mesh.GetVertex(t.a).IsFinite && mesh.GetVertex(t.b).IsFinite && mesh.GetVertex(t.c).IsFinite;
+        }
+
+        bool repair()
 		{
             minimalFills.Clear();
             EffectiveRepairTolerance = 0;
