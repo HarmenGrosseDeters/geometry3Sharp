@@ -43,7 +43,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(0.5, "lid")] [InlineData(1, "lid")] [InlineData(2, "lid")] [InlineData(1, "through")] [InlineData(2, "through")]
+        [InlineData(0.05, "lid")] [InlineData(0.5, "lid")] [InlineData(1, "lid")] [InlineData(2, "lid")] [InlineData(1, "through")] [InlineData(2, "through")]
         public void ALossOfThePart_IsRefused_AndTheMeshIsAsBefore(double depth, string neighbour)
         {
             DMesh3 m = Part(depth, neighbour);
@@ -67,31 +67,101 @@ namespace geometry3Sharp.Tests
             Assert.InRange(MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x, 0.799 * depth, 0.801 * depth);
         }
 
-        // a long tube of 12 sides with a box on its open rim: the fill cuts the rim off, 0.052 of the cube of the hole's diameter and 2 percent of the
-        // part, which is above the guard and no reason to refuse it. A short one loses the same and is refused, as that is more than a quarter. The
-        // last one, of 6 sides and longer triangles, loses 6 percent of the part, but half the cube of the diameter
-        [Theory]
-        [InlineData(12, 40, 0.5, 0.2, true)] [InlineData(12, 8, 0.5, 0.2, true)] [InlineData(12, 5, 0.5, 0.2, true)] [InlineData(12, 4, 0.5, 0.2, false)] [InlineData(12, 4, 0.5, 0.1, false)]
-        [InlineData(12, 3, 0.5, 0.2, false)] [InlineData(6, 40, 2, 0.4, false)]
-        public void ASmallLossOfALongPart_IsNoReasonToRefuse(int n, int rows, double step, double edge, bool filled)
+        // a tube of n sides with 'rows' rows of corners, open at the top (and at the bottom), with a box on its rim
+        static DMesh3 Tube(int n, int rows, double step, bool bottomOpen)
         {
             var m = new DMesh3();
             for (int k = 0; k < rows; ++k)
                 for (int i = 0; i < n; ++i) m.AppendVertex(new Vector3d(Math.Cos(2 * Math.PI * i / n), Math.Sin(2 * Math.PI * i / n), -step * k));
-            int bottom = m.AppendVertex(new Vector3d(0, 0, -step * (rows - 1)));
+            int bottom = bottomOpen ? -1 : m.AppendVertex(new Vector3d(0, 0, -step * (rows - 1)));
             for (int i = 0; i < n; ++i) {
                 int j = (i + 1) % n;
                 for (int k = 0; k + 1 < rows; ++k) {
                     m.AppendTriangle(k * n + i, (k + 1) * n + i, (k + 1) * n + j);
                     m.AppendTriangle(k * n + i, (k + 1) * n + j, k * n + j);
                 }
-                m.AppendTriangle(bottom, (rows - 1) * n + j, (rows - 1) * n + i);
+                if (!bottomOpen) m.AppendTriangle(bottom, (rows - 1) * n + j, (rows - 1) * n + i);
             }
             Box(m, new Vector3d(-2, -2, 0), new Vector3d(2, 2, 2), false);
-            var f = new SmoothedHoleFill(m, new MeshBoundaryLoops(m)[0]) { TargetEdgeLength = edge };
+            return m;
+        }
+
+        static SmoothedHoleFill FillTop(DMesh3 m, double edge) =>
+            new SmoothedHoleFill(m, new MeshBoundaryLoops(m).OrderByDescending(l => m.GetVertex(l.Vertices[0]).z).First()) { TargetEdgeLength = edge };
+
+        // a long tube with a box on its open rim: the fill cuts the rim off, 0.052 of the cube of the hole's diameter and 2 percent of the part, which is above
+        // the guard and no reason to refuse it. A short one loses the same and is refused, as that is more than a quarter. The
+        // last one, of 6 sides and longer triangles, loses 6 percent of the part, but half the cube of the diameter
+        [Theory]
+        [InlineData(12, 40, 0.5, 0.2, true)] [InlineData(12, 8, 0.5, 0.2, true)] [InlineData(12, 5, 0.5, 0.2, true)] [InlineData(12, 4, 0.5, 0.2, false)]
+        [InlineData(12, 4, 0.5, 0.1, false)] [InlineData(12, 3, 0.5, 0.2, false)] [InlineData(6, 40, 2, 0.4, false)]
+        public void ASmallLossOfALongPart_IsNoReasonToRefuse(int n, int rows, double step, double edge, bool filled)
+        {
+            DMesh3 m = Tube(n, rows, step, false);
+            SmoothedHoleFill f = FillTop(m, edge);
             Assert.Equal(filled, f.Apply());
             Assert.InRange(f.VolumeChange, n == 6 ? -0.6 : -0.25, -0.03);
             if (filled) Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+        }
+
+        // a part that has another opening has no volume to compare: only the cube of the diameter counts
+        [Theory]
+        [InlineData(12, 6, 0.5, 0.2, true)] [InlineData(12, 4, 0.5, 0.2, true)] [InlineData(6, 40, 2, 0.4, false)]
+        public void WithAnotherOpening_OnlyTheHoleIsTheMeasure(int n, int rows, double step, double edge, bool filled)
+        {
+            DMesh3 m = Tube(n, rows, step, true), before = new DMesh3(m);
+            Assert.Equal(filled, FillTop(m, edge).Apply());
+            if (!filled) SameMesh(before, m);
+        }
+
+        // the same verdicts where the triangles face the other way, as those of a hollow do
+        [Theory]
+        [InlineData(5, true)] [InlineData(4, false)]
+        public void TurnedInsideOut(int rows, bool filled)
+        {
+            DMesh3 m = Tube(12, rows, 0.5, false);
+            m.ReverseOrientation();
+            Assert.Equal(filled, FillTop(m, 0.2).Apply());
+        }
+
+        // boxes with a hole over several of their triangles and a small body in it: a refusal has the loss as its reason, and a fill that stays has none. (Often
+        // the region that is left has no triangle of the fill)
+        [Fact]
+        public void ManyBoxes_AreRefusedForALossOnly()
+        {
+            int refused = 0, kept = 0;
+            foreach (int seed in Enumerable.Range(0, 200).Where(s => s % 3 == 0)) {       // (boxes with one hole)
+                DMesh3 m = WithBody(seed, out SmoothedHoleFill f), old = WithBody(seed, out SmoothedHoleFill g), before = new DMesh3(m);
+                g.VolumeGuard = 0;
+                if (!g.Apply() || !g.SurroundingsRemeshed) continue;
+                bool ok = f.Apply();
+                double left = PartVolume(old) / PartVolume(before);
+                if (ok) { ++kept; Assert.True(left > 0.7, $"seed {seed} left {left}"); }
+                else {
+                    ++refused;
+                    Assert.True(left < 0.8 || f.VolumeChange < -0.25, $"seed {seed} left {left} change {f.VolumeChange}");
+                    SameMesh(before, m);
+                }
+            }
+            Assert.True(kept > 5 && refused > 5, $"{kept} {refused}");
+        }
+
+        static DMesh3 WithBody(int seed, out SmoothedHoleFill f)
+        {
+            DMesh3 m = SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out EdgeLoop loop);
+            double mean = SmoothedHoleFillLiepaStartBaseTests.MeanEdge(loop);
+            Vector3d c = loop.Vertices.Aggregate(Vector3d.Zero, (s, v) => s + m.GetVertex(v)) / loop.Vertices.Length;
+            Box(m, c - 0.1 * mean * Vector3d.One, c + 0.1 * mean * Vector3d.One, false);
+            f = new SmoothedHoleFill(m, loop) { TargetEdgeLength = 2 * mean };
+            return m;
+        }
+
+        // the volume, with the holes closed by fans
+        static double PartVolume(DMesh3 mesh)
+        {
+            var m = new DMesh3(mesh);
+            foreach (EdgeLoop l in new MeshBoundaryLoops(m)) new SimpleHoleFiller(m, l).Fill();
+            return MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
         }
 
         // the guard decides: with 0 it is off, and the old fill comes back
@@ -106,16 +176,19 @@ namespace geometry3Sharp.Tests
             Assert.True(f.SurroundingsRemeshed);
         }
 
-        // (above the loss of this case, 0.38 of the cube of the hole's diameter)
+        // a guard above a quarter lets more of the hole's diameter go, but not the part
         [Fact]
-        public void ASmallerLossThanTheGuard_IsKept()
+        public void AWiderGuard()
         {
-            DMesh3 m = Part(1, "lid");
-            SmoothedHoleFill f = Fill(m);
-            f.VolumeGuard = 0.5;
+            DMesh3 m = Tube(6, 40, 2, false);
+            SmoothedHoleFill f = FillTop(m, 0.4);
+            f.VolumeGuard = 0.6;
             Assert.True(f.Apply());
-            Assert.True(m.IsClosed());
-            Assert.InRange(f.VolumeChange, -0.5, -0.3);
+            Assert.InRange(f.VolumeChange, -0.6, -0.3);
+            m = Part(1, "lid");
+            f = Fill(m);
+            f.VolumeGuard = 0.6;
+            Assert.False(f.Apply());
         }
 
         public static IEnumerable<object[]> Frames() => Similarity.Names();
