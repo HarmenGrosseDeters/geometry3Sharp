@@ -195,6 +195,8 @@ namespace g3
                 if (axis.Count == 0 || axis[axis.Count - 1] != p)
                     axis.Add(p);
             }
+            if (Axis.Length < 2)
+                throw new ArgumentException("Curve3Curve3RevolveGenerator: the axis needs at least two points");
             SampledArcLengthParam pAxis = axis.Count > 1 ?
                 new SampledArcLengthParam(axis, axis.Count) : new SampledArcLengthParam(Axis, Axis.Length);
             double tAxisLen = pAxis.ArcLength;

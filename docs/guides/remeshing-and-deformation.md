@@ -286,7 +286,7 @@ bool inside = envelope.Status == EnvelopeStatus.Ready
 |---|---|---|---|
 | `g3.ArapMeshDeformer` | As-rigid-as-possible local/global iteration, nonnegative cotan weights, Anderson acceleration with energy safeguard, exact handle positions | **Yes** (compatible with rotations of mesh and targets) | [ARAP_DEFORMATION.md](../internal/design/ARAP_DEFORMATION.md) |
 | `g3.BiharmonicMeshDeformer` | Minimizes squared cotangent Laplacian, exact handle positions, equivariant under similarity transforms, bounded by `MaxMatrixContributions` | No (use `ArapMeshDeformer` for large rotations) | [BIHARMONIC_DEFORMATION.md](../internal/design/BIHARMONIC_DEFORMATION.md) |
-| `g3.LaplacianMeshDeformer` | Basic uniform-weight Laplacian deformation via CG solve | No | — |
+| `g3.LaplacianMeshDeformer` | Basic Laplacian deformation with soft constraints; edge weights from the valences (nearly uniform) | No | — |
 
 Both `ArapMeshDeformer` and `BiharmonicMeshDeformer` report an explicit `Status` and a `Residual` in their `ResultInfo` (ARAP: the largest normalized vertex motion of the last iteration, a stopping heuristic; biharmonic: the largest free-vertex gradient over an absolute contribution bound, a backward-error check). For ill-conditioned sliver meshes, `BiharmonicMeshDeformer` escalates from normal equations to an un-squared Schur / sparse QR solve gated by forward-error checks, or returns `LinearSolveFailed` cleanly instead of silent inaccuracy.
 
