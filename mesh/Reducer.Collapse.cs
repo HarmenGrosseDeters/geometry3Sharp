@@ -618,25 +618,32 @@ skip_to_end:
                 return;
             }
             // the projection moves vertices without the check of a collapse: move all, then take back the moved vertices of every
-            // pair of triangles that intersects now and did not before, until there is none
+            // pair of triangles that intersects now and did not before, and of every move that carried the surface past a separate
+            // part (which leaves no intersection), until there is none of either
             var before = new DMesh3(mesh);
             gParallel.ForEachSmall<int>(project_vertices(), project);
+            bool moved(int v) {
+                Vector3d old = before.GetVertex(v), now = mesh.GetVertex(v);
+                return old.x != now.x || old.y != now.y || old.z != now.z;
+            }
+            PartSides sides = PreventPartJumps ? PartSides.Of(mesh) : null;
+            var back = new List<int>();
             while (true) {
-                bool reverted = false;
+                back.Clear();
                 foreach (Index2i pair in gs.MeshRepairMetrics.NewSelfIntersectionPairs(before, mesh)) {
                     for (int side = 0; side < 2; ++side) {
                         Index3i tri = mesh.GetTriangle(side == 0 ? pair.a : pair.b);
-                        for (int k = 0; k < 3; ++k) {
-                            Vector3d old = before.GetVertex(tri[k]), now = mesh.GetVertex(tri[k]);
-                            if (old.x != now.x || old.y != now.y || old.z != now.z) {
-                                mesh.SetVertex(tri[k], old);
-                                reverted = true;
-                            }
-                        }
+                        for (int k = 0; k < 3; ++k)
+                            if (moved(tri[k]))
+                                back.Add(tri[k]);
                     }
                 }
-                if (!reverted)
+                if (back.Count == 0 && sides != null)
+                    find_parts_passed(sides, before, moved, back);
+                if (back.Count == 0)
                     break;
+                foreach (int v in back)
+                    mesh.SetVertex(v, before.GetVertex(v));
             }
         }
 	}
