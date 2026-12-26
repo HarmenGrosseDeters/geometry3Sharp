@@ -82,18 +82,25 @@ namespace geometry3Sharp.Tests
             SameMesh(b, a);
         }
 
-        // ten triangles are left of this box: the hole is all around them, and every fill inside it cuts them
+        // ten triangles are left of this box: the hole is all around them, and every fill inside it cuts them. The other way leaves a closed crumb without
+        // volume, which is refused (#4081); with the guard off it is kept
         [Fact]
-        public void AHoleThatIsMostOfTheSolid_IsFilledTheOldWay()
+        public void AHoleThatIsMostOfTheSolid_IsRefused_WithoutTheGuardFilledTheOldWay()
         {
             DMesh3 m = SmoothedHoleFillUnevenHoleTests.UnevenBox(52, out EdgeLoop loop), n = new DMesh3(m);
             SmoothedHoleFill f = Fill(m, loop), inside = Fill(n, new EdgeLoop(n, loop.Vertices, loop.Edges, false));
             inside.ConstrainToHoleInterior = true; inside.declineSlivers = true;
             Assert.False(inside.Apply());
+            Assert.False(f.Apply());
+            Assert.Equal(inside.AttemptCount + 1, f.AttemptCount);
+            KeepsAll(SmoothedHoleFillUnevenHoleTests.UnevenBox(52, out _), m);
+            f.VolumeGuard = 0;
             Assert.True(f.Apply());
             Assert.True(f.SurroundingsRemeshed);
             Assert.Equal(inside.AttemptCount + 1, f.AttemptCount);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
+            Assert.InRange(Volume(m), 0, 1e-5);
+            f.VolumeGuard = 0.03;
             // the same instance on another hole: the inner fill is tried again, by the guard and the fallback too
             f.Mesh = SmoothedHoleFillUnevenHoleTests.UnevenBox(73, out EdgeLoop second);
             f.FillLoop = second; f.TargetEdgeLength = SmoothedHoleFillLiepaStartBaseTests.MeanEdge(second); f.KeepSurroundings = false;
@@ -101,17 +108,25 @@ namespace geometry3Sharp.Tests
             Assert.True(f.ConstrainedFallbackUsed && !f.SurroundingsRemeshed);
         }
 
-        // the guard's only remedy is the inner fill, which was declined already
-        [Fact]
-        public void AfterADeclinedInnerFill_TheGuardDoesNotTryItAgain()
+        // the guard's only remedy is the inner fill, which was declined already. The other fill loses more than a quarter of this small part and is
+        // refused (#4081), whatever the guard is, but not where it is off
+        [Theory]
+        [InlineData(1e-6)] [InlineData(0.03)] [InlineData(1)]
+        public void AfterADeclinedInnerFill_TheGuardDoesNotTryItAgain(double guard)
         {
             DMesh3 m = SmoothedHoleFillUnevenHoleTests.UnevenBox(178, out EdgeLoop loop), n = SmoothedHoleFillUnevenHoleTests.UnevenBox(178, out EdgeLoop other);
             SmoothedHoleFill f = Fill(m, loop), inside = Fill(n, other);
-            f.VolumeGuard = 1e-6;
+            f.VolumeGuard = guard;
             inside.ConstrainToHoleInterior = true; inside.declineSlivers = true;
             Assert.False(inside.Apply());
-            Assert.True(f.Apply() && f.SurroundingsRemeshed);
+            Assert.False(f.Apply() || f.RestoreIncomplete);
             Assert.True(f.VolumeChange < -1e-6);
+            Assert.Equal(inside.AttemptCount + 1, f.AttemptCount);
+            KeepsAll(SmoothedHoleFillUnevenHoleTests.UnevenBox(178, out _), m);
+            f = Fill(m, loop);
+            f.VolumeGuard = 0;
+            Assert.True(f.Apply() && f.SurroundingsRemeshed);
+            Assert.True(Volume(m) < 0.75 * Volume(SmoothedHoleFillUnevenHoleTests.UnevenBox(178, out _)));
             Assert.Equal(inside.AttemptCount + 1, f.AttemptCount);
         }
 
