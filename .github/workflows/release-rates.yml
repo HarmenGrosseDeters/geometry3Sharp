@@ -53,7 +53,7 @@ permissions:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
-  PACKAGES: numpy==2.5.5 scipy==1.18.1 trimesh==5.2.6 lib3mf==2.5.0 lxml==6.2.1 networkx==3.7 charset_normalizer==3.5.3
+  PACKAGES: numpy==2.5.5 scipy==1.18.1 trimesh==5.2.6 lib3mf==2.5.0 lxml==6.2.1 networkx==3.7 charset_normalizer==3.5.3 pillow==13.0.0
 
 concurrency:
   group: release-rates-${{ github.run_id }}   # (per run: a pending run is never replaced by a newer dispatch)

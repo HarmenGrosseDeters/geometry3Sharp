@@ -259,7 +259,7 @@ def judge(path, fmt, work):
     except ga._CaseTimeout:
         return {**row, "verdict": "not_judged", "reason": "trimesh_timeout"}
     except ImportError as e:    # (a fault of this environment, not of the file)
-        raise SystemExit(f"a package that trimesh needs is missing: {e.name}")
+        raise SystemExit(f"a package that trimesh needs is missing: {e.name or e}")
     except Exception as e:      # (the reference refuses the file: whatever it raises)
         ref, err = None, type(e).__name__
     if info["code"] != "Ok":
@@ -324,6 +324,10 @@ def selfcheck():
         with open(p, "wb") as x:        # (a name that is not UTF-8)
             x.write(b"solid K\xf6rper\n" + b"".join(b"facet normal 0 0 0\nouter loop\n" + b"".join(b"vertex %r %r %r\n" % tuple(map(float, c)) for c in t) + b"endloop\nendfacet\n" for t in T) + b"endsolid K\xf6rper\n")
         want("a name that is not UTF-8", judge(p, "stl", td), "right", "ok")
+        p = os.path.join(td, "material.obj")
+        with open(p, "w") as x:         # (trimesh needs pillow for texture coordinates and a material)
+            x.write("mtllib gone.mtl\nvt 0 0\n" + "".join("v %r %r %r\n" % tuple(map(float, c)) for c in V) + "usemtl a\n" + "".join("f %d/1 %d/1 %d/1\n" % tuple(t + 1) for t in F))
+        want("texture coordinates and a missing material file", judge(p, "obj", td), "right", "ok")
     return bad
 
 

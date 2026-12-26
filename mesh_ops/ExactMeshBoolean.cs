@@ -349,6 +349,10 @@ namespace g3
         /// first mesh. ExactWinding is false for a sheet.
         /// </summary>
         public List<InputRole> Roles;
+        // the numbers that the texts of Error use for the inputs, in the order of Meshes; null: the index in Meshes. For a caller that hands over a part of its own inputs
+        // (SolidBooleanPipeline without its thin inputs, or a batch of a union)
+        internal IReadOnlyList<int> InputNumbers;
+        int input_number(int m) { return InputNumbers != null && m < InputNumbers.Count ? InputNumbers[m] : m; }
         /// <summary>
         /// the side of a sheet that the part of the first mesh is on that no piece of the sheet touches (or reaches only as far as
         /// a free edge does not): Refuse (the default) fails with SheetRefusal.UncutComponents. Outside and Inside are applied only if the first
@@ -722,6 +726,8 @@ namespace g3
         public TriangleProvenance[] ResultProvenance { get; private set; }
         // (for SolidBooleanPipeline's OnlyThinComponents path: provenance of Rounding.Mesh even when StrictRounding cleared Result/ResultProvenance)
         internal TriangleProvenance[] RoundingProvenance;
+        // Sources of the rounding's mesh, also when Compute() then fails with RoundingNotClean (SolidBooleanPipeline keeps such a mesh)
+        internal SourceMap RoundingSources;
         /// <summary>
         /// per input mesh: winding numbers exact (closed mesh, after flipped triangles are reoriented) or generalized
         /// (open mesh)
@@ -1293,6 +1299,7 @@ namespace g3
             ResultProvenance = null;
             Sources = null;
             RoundingProvenance = null;
+            RoundingSources = null;
             currentPrepared = null;
             exactResult = null;
             // (the meshes or the operation may have changed since the last call)
@@ -1427,7 +1434,7 @@ namespace g3
                 if (prepared[m].Refusal != SheetRefusal.None) {
                     SheetWitnessMesh = m;
                     SheetWitnessTriangle = prepared[m].RefusalTriangle;
-                    return refuse_sheet(prepared[m].Refusal, "input " + m + " (a sheet): " + prepared[m].RefusalText);
+                    return refuse_sheet(prepared[m].Refusal, "input " + input_number(m) + " (a sheet): " + prepared[m].RefusalText);
                 }
             if (Orientation == OrientationModes.ByNesting) {
                 // (each input on its own: its nesting is that of its own triangles; the ray is exact, see nest_input)
@@ -1454,7 +1461,7 @@ namespace g3
             // which side is inside (decided per component: other, open components of the mesh do not switch this off)
             for (int m = 0; m < inputs.Count; ++m)
                 if (Orientation == OrientationModes.Refuse && prepared[m].ReorientedInClosed > 0)
-                    return fail(BooleanStatus.InconsistentOrientation, "input mesh " + m + " is inconsistently oriented: " + prepared[m].ReorientedInClosed + " of its " +
+                    return fail(BooleanStatus.InconsistentOrientation, "input mesh " + input_number(m) + " is inconsistently oriented: " + prepared[m].ReorientedInClosed + " of its " +
                         prepared[m].Source.TriangleCount + " triangles disagree with the orientation of the larger part of a closed component (Orientation = AreaMajority reorients by area)");
             if (TriangleWeights != null && ExactWinding[0] == false)
                 return fail(BooleanStatus.OpenInput, "the first mesh is not closed when its triangles count as often as TriangleWeights says");
@@ -1790,8 +1797,10 @@ namespace g3
                 } else if (PreserveTriangleGroups) {
                     rederive_groups(beforeTris, beforeVerts, beforeGroup);
                 }
-                if (beforeSources != null)
+                if (beforeSources != null) {
                     Sources = sources_after_rounding(prepared, beforeSources);
+                    RoundingSources = Sources;
+                }
                 if (StrictRounding && Rounding.IsClean == false && AcceptThinRemovedThickness > 0 && Rounding.OnlyThinRemovedBlocks(AcceptThinRemovedThickness, out double acceptedVolume)) {
                     roundingAcceptedThin = true;
                     AcceptedRemovedVolume = acceptedVolume;

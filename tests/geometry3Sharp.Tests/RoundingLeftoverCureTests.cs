@@ -336,13 +336,13 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
-        /// less work than the default is enough: the sample may not cross a contact edge that is not (1634, else the cure gets lost in repairing that), and the walk sees the
+        /// less work than the default is enough: the sample may not cross a contact edge that is not (1404, else the cure needs 2.1 instead of 1.5 million tests), and the walk sees the
         /// crossings between the triangles it moved (else it makes states that are not better)
         /// </summary>
         [Fact]
         public void LittleWork_IsEnough()
         {
-            ExactMeshBoolean solids = Odd("near", 1634, true, most: 500000), sheets = Union("walk2", true, op => op.RoundingLeftoverCureMaxPairTests = 400000);
+            ExactMeshBoolean solids = Odd("hollow", 1404, true, most: 1800000), sheets = Union("walk2", true, op => op.RoundingLeftoverCureMaxPairTests = 400000);
             AssertClean(solids);
             AssertClean(sheets);
             Assert.True(sheets.Rounding.PointWalkRepairs > 0);

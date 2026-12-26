@@ -281,6 +281,10 @@ namespace g3
 
 
 
+        /// <summary>
+        /// Simplifies the outline and each hole on its own (Polygon2d.Simplify): with a large tolerance a hole can end up
+        /// crossing the outline or another hole.
+        /// </summary>
         public void Simplify(double clusterTol = 0.0001,
                               double lineDeviationTol = 0.01,
                               bool bSimplifyStraightLines = true)

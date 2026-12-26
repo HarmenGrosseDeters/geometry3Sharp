@@ -1727,13 +1727,19 @@ scale gives the same bits. The depth orders the steps only; exact tests decide w
 
 **The work limit** is `OpenEdgeMaxPairTests` (12.5 million pair tests, `RoundingLeftoverCureMaxPairTests` of the Boolean), on top of `MaxPairTests`. A proposal of the
 sample costs one test, and it and a step of the walk half a test per triangle they move: most are refused before any pair test, and in dense tangles (12 to 16 near copies of an open sheet)
+<<<<<<< HEAD
 such free proposals took over 20 s. @@TIME@@
+=======
+such free proposals took over 20 s. Counted, the longest cure of ten such sheets adds 7 s; on the real leftovers below a cure that worked added about 2 s at most and one that failed about 2 s in the
+median and up to 9 s.
+>>>>>>> origin/master
 
 **Result.** Two draws of 2,000 random Thingi10K models each that were not used while it was built (about 14,000 Booleans each, 1.7 and 2.0 % left unclean at the default bound), one leftover per
 model, both registered before the run (#3913):
 
 | | first draw | second draw | both |
 |---|---|---|---|
+<<<<<<< HEAD
 | all | 44 of 75 | 64 of 88 | 108 of 163 (66 %; 95 % range 59 to 73 %) |
 | results with open edges | 37 of 51 | 44 of 53 | 81 of 104 (78 %) |
 | closed results | 7 of 24 | 20 of 35 | 27 of 59 (46 %) |
@@ -1742,13 +1748,28 @@ A separate exact check (another program: crossings, areas, contacts, seams, dist
 removed parts. Of the 29 others 19 have fewer defects and none has more. The registered hypothesis was 60 %, so the first draw missed it by one. In the second draw the check refused one of the 64: it
 had overlooked an old rim at a triangle with two corners at one point (the cure had only moved points there, by at most 0.7 of the bound). With that corrected all 64 pass. If the option were on for every Boolean, the time would rise by about 5 % (estimated from the
 75 cases), most of it for cures that fail.
+=======
+| all | 43 of 75 | 64 of 88 | 107 of 163 (66 %; 95 % range 58 to 72 %) |
+| results with open edges | 37 of 51 | 45 of 53 | 82 of 104 (79 %) |
+| closed results | 6 of 24 | 19 of 35 | 25 of 59 (42 %) |
+
+A separate exact check (another program: crossings, areas, contacts, seams, distance to the unrepaired surface, turned triangles, parts) passed all 107. Six more have no defect left and stay marked for
+removed parts. Of the 56 not clean 43 have fewer defects and none has more. The registered hypothesis was 60 %; the first draw missed it (44 of 75 before refused proposals counted). At first the check
+refused one of the 64: it had overlooked an old rim at a triangle with two corners at one point (the cure had only moved points there, by at most 0.7 of the bound), and was corrected. If the option were on for every Boolean, the time would rise by about 5 % (estimated from the
+first draw), most of it for cures that fail.
+>>>>>>> origin/master
 
 **What it does not promise.** The cured surface is not nearer to the exact one than before; it is as near, within the bound, and free of defects. Rims of an open mesh move
 by up to the bound, and walls that only touched can part. What it gives is a clean mark, and a next cut that starts from a clean mesh: without the cure, 12 of 42 such results left
 a new defect in the next cut, with it none (measured with the prototype of the cure).
 
 **Tried and dropped: a share of the work for the walk.** In 6 of 8 closed results that were looked at, the sample used up the limit and no walk started. With a tenth of the work per round for the
+<<<<<<< HEAD
 sample, 48 instead of 44 of the first draw came out clean, but in the second, fresh draw the same 64 of 88, with and without it. By the registered rule it is not in the code.
+=======
+sample, 48 instead of 44 of the first draw came out clean, but in the second, fresh draw the same 64 of 88, with and without it. By the registered rule it is not in the code. (In very dense
+tangles it left fewer defects, 3 and 7 instead of 43 and 80, but not a clean result.)
+>>>>>>> origin/master
 
 **What is left:**
 - Tangles in closed results, some of them with a small room left by earlier edits (one had 3 % of the bound).

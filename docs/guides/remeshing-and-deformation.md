@@ -286,7 +286,7 @@ bool inside = envelope.Status == EnvelopeStatus.Ready
 |---|---|---|---|
 | `g3.ArapMeshDeformer` | As-rigid-as-possible local/global iteration, nonnegative cotan weights, Anderson acceleration with energy safeguard, exact handle positions | **Yes** (compatible with rotations of mesh and targets) | [ARAP_DEFORMATION.md](../internal/design/ARAP_DEFORMATION.md) |
 | `g3.BiharmonicMeshDeformer` | Minimizes squared cotangent Laplacian, exact handle positions, equivariant under similarity transforms, bounded by `MaxMatrixContributions` | No (use `ArapMeshDeformer` for large rotations) | [BIHARMONIC_DEFORMATION.md](../internal/design/BIHARMONIC_DEFORMATION.md) |
-| `g3.LaplacianMeshDeformer` | Basic uniform-weight Laplacian deformation via CG solve | No | — |
+| `g3.LaplacianMeshDeformer` | Basic Laplacian deformation with soft constraints; edge weights from the valences (nearly uniform). To drag a handle, keep the instance: with the same constrained vertices and weights a further solve is cheaper on up to about 100,000 vertices | No | — |
 
 Both `ArapMeshDeformer` and `BiharmonicMeshDeformer` report an explicit `Status` and a `Residual` in their `ResultInfo` (ARAP: the largest normalized vertex motion of the last iteration, a stopping heuristic; biharmonic: the largest free-vertex gradient over an absolute contribution bound, a backward-error check). For ill-conditioned sliver meshes, `BiharmonicMeshDeformer` escalates from normal equations to an un-squared Schur / sparse QR solve gated by forward-error checks, or returns `LinearSolveFailed` cleanly instead of silent inaccuracy.
 
@@ -324,7 +324,7 @@ Three settings carry what the segments alone do not say:
 
 | Setting | Meaning | Without it |
 |---|---|---|
-| `BoneGroups` | One number per bone: 0 for the trunk, one number per limb. No vertex follows two limbs, and a separate piece of the mesh follows only the limbs that run through it | Legs that touch pull each other, a hand pulls the robe it rests on |
+| `BoneGroups` | One number per bone: 0 for the trunk, one number per limb. No vertex follows two limbs, and a separate piece of the mesh follows only the limbs that run through it, or, if only the trunk does (a jacket, a vest), the bones that start in it | Legs that touch pull each other, a hand pulls the robe it rests on |
 | `BoneAreas` | Triangles that stand for a bone besides its segment, eg the flat area between shoulders and hips for the trunk | The sides of a wide trunk follow the arms and legs |
 | `AllowedBones` | Which vertex may follow which bone | Long hair that lies on the shoulders follows the arms |
 
@@ -334,6 +334,7 @@ Three settings carry what the segments alone do not say:
 
 | Case | What happens | What to do |
 |---|---|---|
+| A vest or jacket and a limb split into several bones | A short bone of the limb can run through the garment, which then follows the whole limb, also a hand in front of it | One bone per upper arm and thigh, or `AllowedBones` for the garment |
 | Limbs that touch (inner thighs) | A vertex on the line of contact can follow the other limb | Set `BoneGroups`; a few vertices on that line can still go to the wrong side. `AllowedBones` decides them |
 | Held or worn objects (sword, bag) | No bone runs through a sword, so its tip follows the body part it comes near | Keep the object a separate piece and allow it only the bone that holds it (`AllowedBones`) |
 | Loose plates (armour, thigh plates) | A plate beside another limb can follow that limb | The same: `AllowedBones` with the bone the plate is fixed to |
