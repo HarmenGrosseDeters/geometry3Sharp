@@ -11,7 +11,7 @@ namespace gs
             // The space that a piece shuts off, whatever its rim is like: beside it nearly every way ends at the copy or at another piece that is left out (a tunnel with two lids), and on its other side
             // some way leads into the open. Between hollow cells no way does. reach grows by that space. file: the winding number of the input as given, null if the result is not checked by points.
             // pieces: the tree of mesh, count: how many pieces there are
-            const int ShutSamples = 16, MostWays = 8;      // (at most ShutSamples^2 points in a triangle, 4 ShutSamples^2 triangles of a piece; 8 of 9 ways)
+            const int ShutSamples = 16, MostWays = 8, FlatWays = 6;      // (at most ShutSamples^2 points in a triangle, 4 ShutSamples^2 triangles of a piece; 8 of 9 steep ways and 6 of 9 flat ones)
             const double ShutDust = 1e-5;                  // (all pieces that are too small to be asked shut off less than this share of the cube of the size)
             static double ShutOff(DMesh3 mesh, List<int> patch, int count, ResultCheck.WindingNumber file, DMeshAABBTree3 copy, ResultCheck.WindingNumber solid, DMeshAABBTree3 pieces, ref AxisAlignedBox3d reach)
             {
@@ -28,7 +28,7 @@ namespace gs
                 double passed = 0;
                 foreach (int t in patch) {
                     double area = mesh.GetTriArea(t);
-                    if (!(area > 0))
+                    if (HasDirections(mesh, t) == false)
                         continue;
                     int triangles = 4 * most * most;
                     if (patch.Count > triangles) {
@@ -65,6 +65,12 @@ namespace gs
                 return Math.Min(sum, reach.Volume);
             }
 
+            // false for a triangle without area, or so small that its normal or its first edge comes out as zero: no ray can start from it
+            static bool HasDirections(DMesh3 mesh, int t)
+            {
+                return mesh.GetTriArea(t) > 0 && mesh.GetTriNormal(t).IsNormalized && (mesh.GetTriVertex(t, 1) - mesh.GetTriVertex(t, 0)).Normalized.IsNormalized;
+            }
+
             // how far it is from c along n to the end of the space on that side that the piece at c shuts off, 0 if it shuts off none. x: a direction in the piece
             static double ShutDepth(Vector3d c, Vector3d n, Vector3d x, double step, ResultCheck.WindingNumber file, DMeshAABBTree3 copy, ResultCheck.WindingNumber solid, DMeshAABBTree3 pieces)
             {
@@ -75,11 +81,21 @@ namespace gs
                 // (no round angles: in a regular grid such ways run through edges)
                 Vector3d way(int j, double rise, double turn) => (rise * n + Math.Cos(Math.PI * j / 4 + turn) * x + Math.Sin(Math.PI * j / 4 + turn) * y).Normalized;
                 bool leadsOut(Vector3d w) => copy.FindNearestHitTriangle(new Ray3d(back, -w, true)) == DMesh3.InvalidID;
-                int ends = 1, open = leadsOut(n) ? 1 : 0;
-                for (int j = 0; j < 8; ++j)
-                    if (double.IsInfinity(DistanceTo(copy, pieces, new Ray3d(from, way(j, 1.07, 0.37), true))) == false)
-                        ++ends;
-                if (ends < MostWays)      // (a single way can slip through an edge)
+                // (it ends where it meets something that has the piece or the copy above it. Beside a sheet that hovers over a face
+                // it does not. The flat ways fall by a quarter of their length, and 6 of 9 are enough: a lid may stand off a narrow slot)
+                bool isShut(Vector3d w) {
+                    double far = DistanceTo(copy, pieces, new Ray3d(from, w, true));
+                    return double.IsInfinity(far) == false && double.IsInfinity(DistanceTo(copy, pieces, new Ray3d(from + 0.98 * far * w, -n, true))) == false;
+                }
+                int open = leadsOut(n) ? 1 : 0;
+                bool manyShut(double rise, int needed) {
+                    int ends = 1;
+                    for (int j = 0; j < 8; ++j)
+                        if (isShut(way(j, rise, 0.37)))
+                            ++ends;
+                    return ends >= needed;
+                }
+                if (manyShut(1.07, MostWays) == false || manyShut(0.25, FlatWays) == false)      // (a single way can slip through an edge)
                     return 0;
                 foreach (double rise in new[] { 1.07, 0.4, 0.15, 0.05 })      // (under a roof only flat ways lead out)
                     for (int j = 0; j < 8 && open < 2; ++j)
