@@ -162,6 +162,114 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // every vertex held with this weight, near its place: the smaller the weight the more steps
+        static LaplacianConstraintSystem AllHeld(int n, double weight, bool keepShape = false, double moveZ = 1)
+        {
+            DMesh3 m = Sheets(n);
+            LaplacianConstraintSystem system = System(m, keepShape);
+            foreach (int v in m.VertexIndices())
+                system.SetConstraint(v, m.GetVertex(v) + new Vector3d(Math.Sin(v), Math.Cos(3 * v), v % 7 == 0 ? moveZ : 0), weight, false);
+            return system;
+        }
+
+        [Theory]
+        [InlineData(31, 0.055, 0)]      // (1024 vertices: about 300 steps left at the first estimates)
+        [InlineData(31, 0.04, 1)]       // (about 600)
+        [InlineData(30, 0.04, 0)]       // (961 vertices)
+        public void TheRule_StartsAt1000Vertices_And400StepsLeft(int n, double weight, int factorizations)
+        {
+            foreach (bool rhs in new[] { false, true }) {
+                LaplacianConstraintSystem system = AllHeld(n, weight);
+                Solve(system, rhs, (n + 1) * (n + 1));
+                Assert.Equal(factorizations, system.Factorizations);
+            }
+        }
+
+        [Fact]
+        public void ACoordinateThatIsDoneEarly_KeepsItsResultOfCG_AndDoesNotStopTheOthers()
+        {
+            const int n = 31, count = (n + 1) * (n + 1);
+            // z needs a few steps only; the others get there too
+            foreach (bool rhs in new[] { false, true }) {
+                LaplacianConstraintSystem system = AllHeld(n, 0.055, true, 1e-6);
+                Vector3d[] result = Solve(system, rhs, count);
+                Assert.Equal(0, system.Factorizations);
+                Assert.Equal(WithoutEstimate(() => Solve(system, rhs, count)), result);
+            }
+            // the others go to the direct solve
+            LaplacianConstraintSystem mixed = AllHeld(n, 0.04, true, 1e-6);
+            Vector3d[] direct = Solve(mixed, false, count), cg = WithoutEstimate(() => Solve(mixed, false, count));
+            Assert.Equal(1, mixed.Factorizations);
+            Assert.Equal(cg.Select(v => v.z), direct.Select(v => v.z));
+            Assert.NotEqual(cg.Select(v => v.x), direct.Select(v => v.x));
+        }
+
+        [Fact]
+        public void FlatMesh_WithNothingToSolveInZ_KeepsTheResultOfCG()
+        {
+            // (z is 0 everywhere: it is done at once, and its error is 0 / 0)
+            const int n = 31, count = (n + 1) * (n + 1);
+            DMesh3 m = Sheets(n);
+            foreach (int v in m.VertexIndices()) m.SetVertex(v, new Vector3d(m.GetVertex(v).x, m.GetVertex(v).y, 0));
+            foreach (bool rhs in new[] { false, true }) {
+                LaplacianConstraintSystem system = System(m, true);
+                foreach (int v in m.VertexIndices())
+                    system.SetConstraint(v, m.GetVertex(v) + new Vector3d(Math.Sin(v), Math.Cos(3 * v), 0), 0.055, false);
+                Vector3d[] result = Solve(system, rhs, count);
+                Assert.Equal(0, system.Factorizations);
+                Assert.Equal(WithoutEstimate(() => Solve(system, rhs, count)), result);
+            }
+        }
+
+        [Fact]
+        public void DirectSolveRefusesOneCoordinate_TheOthersKeepIts()
+        {
+            // a strip held so weakly that the matrix is nearly singular: too close to it for z (moved as a whole), not for y, for which CG runs out of steps
+            const int nx = 4, ny = 600;
+            var m = new DMesh3();
+            for (int j = 0; j <= ny; ++j)
+                for (int i = 0; i <= nx; ++i)
+                    m.AppendVertex(new Vector3d(i, j, 0));
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i) {
+                    int q = j * (nx + 1) + i;
+                    m.AppendTriangle(q, q + 1, q + nx + 2); m.AppendTriangle(q, q + nx + 2, q + nx + 1);
+                }
+            LaplacianMeshSmoother smoother() {
+                var s = new LaplacianMeshSmoother(m) { UseSoftConstraintNormalEquations = false };
+                int sign = 1;
+                for (int v = 0; v < m.MaxVertexID; v += 51, sign = -sign)
+                    s.SetConstraint(v, new Vector3d(0, 1000 * sign, 5), 1e-7, false);
+                return s;
+            }
+            Vector3d[] result = new Vector3d[m.MaxVertexID], today = new Vector3d[m.MaxVertexID];
+            LaplacianMeshSmoother one = smoother();
+            Assert.True(WithoutEstimate(() => one.SolveMultipleCG(today)));
+            Assert.True(smoother().SolveMultipleCG(result));
+            for (int v = 0; v < result.Length; ++v)
+                Assert.True(result[v].Distance(today[v]) < 1e-3, $"vertex {v} at {result[v]}, before {today[v]}");
+        }
+
+        [Fact]
+        public void AFactorAboveTheLimit_IsNotKept_SameBits()
+        {
+            const int n = 32;
+            DMesh3 m = Sheets(n);
+            foreach (bool rhs in new[] { false, true }) {
+                LaplacianConstraintSystem system = System(m, true);
+                SetHandles(system, m, n, new Vector3d(1, 2, 8));
+                Vector3d[] kept = Solve(system, rhs, m.MaxVertexID);
+                Assert.Equal(kept, Solve(system, rhs, m.MaxVertexID));
+                Assert.Equal(1, system.Factorizations);
+                system.MaxKeptFactorValues = 1000;
+                Assert.Equal(kept, Solve(system, rhs, m.MaxVertexID));      // (gives the kept one up)
+                Assert.Equal(1, system.Factorizations);
+                Assert.Equal(kept, Solve(system, rhs, m.MaxVertexID));
+                Assert.Equal(kept, Solve(system, rhs, m.MaxVertexID));
+                Assert.Equal(3, system.Factorizations);
+            }
+        }
+
         [Fact]
         public void PartWithoutAConstraint_DirectSolveRefuses_CGGoesToItsEnd()
         {
@@ -269,7 +377,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Curve_ThreePointsHeld_DirectSolveTakesOver()
         {
-            const int n = 160;      // (small enough for CG to get there in 1024 steps)
+            const int n = 120;      // (small enough for CG to get there in 1024 steps)
             var curve = new DCurve3(Enumerable.Range(0, n).Select(i => new Vector3d(i, Math.Sin(i), Math.Cos(0.7 * i))).ToList(), false);
             foreach (bool rhs in new[] { false, true }) {
                 var system = new LaplacianConstraintSystem();

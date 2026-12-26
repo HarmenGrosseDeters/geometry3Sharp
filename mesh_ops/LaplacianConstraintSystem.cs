@@ -233,27 +233,29 @@ namespace g3
         // (tests: another limit; 0: CG to its end)
         [ThreadStatic] internal static int? MaxStepsLeftForTests;
 
-        // the factor for the present matrix and weights, kept for further solves (eg a dragged handle)
-        const long MaxKeptFactorValues = 1L << 25;      // (256 MB)
+        // the factor for the present matrix and weights, kept for further solves (eg a dragged handle) on up to about 100,000 vertices:
+        // with the index arrays it takes about 2.2 times the memory of its values
+        internal long MaxKeptFactorValues = 1L << 24;       // (128 MB)
         readonly object factorizing = new object();
         LaplacianDirectSolve factor;
 
         internal int Factorizations = 0;        // (tests: how many factors were made)
 
-        bool solve_directly(double[][] b, double[][] x)
+        // calls solve with the factor, if there can be one (see LaplacianDirectSolve.Factorize)
+        void solve_directly(Action<LaplacianDirectSolve> solve)
         {
             lock (factorizing) {
-                if (factor == null || factor.HasWeights(WeightsM.D) == false) {
-                    factor = null;
-                    LaplacianDirectSolve direct = LaplacianDirectSolve.Factorize(PackedM, WeightsM.D);
+                LaplacianDirectSolve direct = (factor != null && factor.HasWeights(WeightsM.D)) ? factor : null;
+                factor = null;
+                if (direct == null) {
+                    direct = LaplacianDirectSolve.Factorize(PackedM, WeightsM.D);
                     if (direct == null)
-                        return false;
+                        return;
                     ++Factorizations;
-                    if (direct.FactorValues > MaxKeptFactorValues)
-                        return direct.Solve(b, x);
-                    factor = direct;
                 }
-                return factor.Solve(b, x);
+                if (direct.FactorValues <= MaxKeptFactorValues)
+                    factor = direct;
+                solve(direct);
             }
         }
 
@@ -289,25 +291,23 @@ namespace g3
                 bool[] ok = new bool[solvers.Length];
                 gParallel.ForEach(Interval1i.Range(solvers.Length), (j) => { ok[j] = solvers[j].SolvePreconditioned(); });
 
-                var open = new List<int>();
-                bool stopped = false;
+                var open = new List<int>();         // (indices into left)
                 for (int j = 0; j < ok.Length; ++j) {
                     if (ok[j])
                         continue;
                     if (solvers[j].Iterations < solvers[j].MaxIterations && solvers[j].StoppedByEstimate == false)
                         return false;       // (not finite)
-                    open.Add(left[j]);
-                    stopped = stopped || solvers[j].StoppedByEstimate;
+                    open.Add(j);
+                    Array.Copy(P[left[j]], X[left[j]], N);
                 }
+                // (each coordinate on its own: the direct solve can refuse one and solve another)
+                if (estimate && open.Count > 0)
+                    solve_directly((direct) => { open.RemoveAll((j) => { return direct.Solve(B[left[j]], X[left[j]]); }); });
                 if (open.Count == 0)
                     break;
-                foreach (int k in open)
-                    Array.Copy(P[k], X[k], N);
-                if (estimate && solve_directly(open.ConvertAll((k) => { return B[k]; }).ToArray(), open.ConvertAll((k) => { return X[k]; }).ToArray()))
-                    break;
-                if (stopped == false)
+                if (open.Exists((j) => { return solvers[j].StoppedByEstimate == false; }))
                     return false;
-                left = open;
+                left = open.ConvertAll((j) => { return left[j]; });
             }
 
             write_result(X, result);
@@ -340,7 +340,10 @@ namespace g3
                     return false;       // (not finite)
                 for (int k = 0; k < 3; ++k)
                     Array.Copy(P[k], X[k], N);
-                if (estimate && solve_directly(B, X))
+                bool solved = false;
+                if (estimate)
+                    solve_directly((direct) => { solved = direct.Solve(B, X); });
+                if (solved)
                     break;
                 // (again without the estimate: CG may still get there)
                 if (solver.StoppedByEstimate == false)
