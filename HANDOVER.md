@@ -981,3 +981,33 @@ Written by a project thread on the coordinator's request. The request said there
 
 ### Lessons
 - Faults that only the combined run showed: a stored outcome table, a generated document, proof source hashes, and two PRs disagreeing on zero-area input.
+
+## 2026-12-26 08:10 (Berlin): since 12-25 07:10
+
+Written by the retro thread on the coordinator's request. Sources: the merge thread's night list (`merge/night-2026-12-26.md`, project files), retros 12-25 and 12-26, issue #3930. PR states read from GitHub at the time of writing.
+
+### Merged (master 591036caf0c0138968952f0705bda41fd99eee81)
+- Day of 12-25: the laptop-checked day batches (on card 09:14 and later), then batch four (#4090, e5f2c951), lignite (#4052) and release notes (#4092).
+- Night, each on a green `full-ci` of the batch head: batch five #4127 (48 PRs, 8dc39abd), six #4139 (48, 17862d49), seven #4165 (20, 882573b4), eight #4182 (9, 591036ca); also #4099 and #4102 (measuring only).
+- User-visible changes per PR, so that single ones can be reverted: the night list above. It is the record; they are not repeated here.
+
+### Owner decisions since 12-25 (times Berlin)
+- Merging goes on without asking per batch until Harmen says otherwise (night yes 12-25 23:50; "yes" 12-26 06:39). Review PASS on the final head and green `full-ci` stay. Releases, API breaks, licences, CI gates, default changes and right results newly refused or worse are still asked.
+- The 06:39 yes also approved #4126, #4166, #4124, #4164, #4068, #4026, #4148, #4174, #4176 and #4128 (not #4021, not #4129).
+- The beta waits until all bug and quality work is done and the core features are rated robust. It needs a new yes. Gate list: `reports/release-gate-beta1.md` (project files).
+- `MeshMiteredOffset` and the quad remesher stay experimental; the beta does not wait for them. Silent wrong results in them are still fixed.
+- Booleans repair defective input by default and refuse what is unsure (#4129, card 12-25 22:48). **Not merged.** The number on that card was wrong (209 were of 630 operations, not of 210 pairs; later 203 with the lid rule, 188 in the last run), and reviews found lids that vanish without a mark. It waits for Harmen's word on corrected numbers.
+
+### Open
+- **Known regression on master:** #4030 (batch four) leaves crossing triangles in about 2.5 % of made-up damaged models that were right before. Cure #4168, open.
+- The last full net48 run (#4101) and the last Nightly were red, both on e5f2c951; no newer run. Batch CI on master completed green at 17862d49.
+- `ExactPoints_ComputedConcurrently_AreComplete` failed once on net11 (run 51667751093, 12-24): no issue yet.
+- Exact geodesics on 100 new real models (run 51894074956): 0 wrong, 20 refused, 17 of them where parts touch at one vertex; that change is registered on #3930 and being built.
+- #3494 (thin alpha-wrap skin) is listed as "decided to leave"; no owner decision is logged.
+
+### Bug hunt (#3930)
+- Search only, fixes in packages afterwards. Bugs that ordinary input can hit come first; extreme numbers get one line.
+- No new wave starts after 12-26 17:00; every report is in by 20:00.
+
+### Retro actions (`retro/OPEN.md`)
+R1225-2 (exact point), R1226-1 (#4168 or revert), R1226-2 (Nightly and daily net48 green), R1226-3 (boolean judge and one number), R1226-4 (#3494), R1224-2 (`wrong-success` label).
