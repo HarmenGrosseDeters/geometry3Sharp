@@ -80,10 +80,17 @@ namespace g3
 			IOWriteResult result = new IOWriteResult(IOCode.Ok, "");
 			if ( options.bWriteMaterials && options.MaterialFilePath.Length > 0 ) {
 				List<GenericMaterial> vMaterials = MeshIOUtil.FindUniqueMaterialList(vMeshes);
-				if (needs_default_material(vMeshes))
+				// a material that is not an OBJMaterial has no .mtl definition: its faces get the default material
+				List<GenericMaterial> others = vMaterials.FindAll((m) => m != null && m is OBJMaterial == false);
+				vMaterials.RemoveAll(others.Contains);
+				if (others.Count > 0 || needs_default_material(vMeshes))
 					vMaterials.Add(state.DefaultMaterial);
 				IOWriteResult ok = write_materials(vMaterials, options, state.MaterialNames);
 				if ( ok.code == IOCode.Ok ) {
+					foreach (GenericMaterial other in others)
+						state.MaterialNames[other] = state.MaterialNames[state.DefaultMaterial];
+					if (others.Count > 0)
+						result = new IOWriteResult(IOCode.Ok, others.Count + " materials are not OBJMaterial: their faces are written with the default material");
 					sMaterialLib = Path.GetFileName(options.MaterialFilePath);
 					nHaveMaterials = vMeshes.Count;
 				} else {

@@ -694,10 +694,14 @@ namespace g3
             double lmax = Math.Max(Math.Max(Math.Abs(linear.Row0.MaxAbs), Math.Abs(linear.Row1.MaxAbs)), Math.Abs(linear.Row2.MaxAbs));
             if (lmax > 0 && !double.IsInfinity(lmax) && !double.IsNaN(lmax)) {
                 Vector3d r0 = linear.Row0 / lmax, r1 = linear.Row1 / lmax, r2 = linear.Row2 / lmax;
-                double det = r0.Dot(r1.Cross(r2));      // dimensionless: the limit is relative to the size of the matrix
-                if (Math.Abs(det) > MathUtil.ZeroTolerance) {
-                    double sign = det < 0 ? -1 : 1;
-                    return new Matrix3d(sign * r1.Cross(r2), sign * r2.Cross(r0), sign * r0.Cross(r1), true);
+                double det = r0.Dot(r1.Cross(r2));
+                // no limit on det: a node scale of 100 x 0.01 x 0.01 is regular, and its normals must still be turned (#3930).
+                // The cofactors are scaled to 1 again, else their small entries are cut off when a normal is normalized
+                Vector3d c0 = r1.Cross(r2), c1 = r2.Cross(r0), c2 = r0.Cross(r1);
+                double cmax = Math.Max(Math.Max(c0.MaxAbs, c1.MaxAbs), c2.MaxAbs);
+                if (det != 0 && cmax > 0) {
+                    double s = (det < 0 ? -1 : 1) / cmax;
+                    return new Matrix3d(s * c0, s * c1, s * c2, true);
                 }
             }
             return Matrix3d.Identity;
