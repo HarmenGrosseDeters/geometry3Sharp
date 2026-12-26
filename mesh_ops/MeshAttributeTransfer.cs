@@ -19,7 +19,9 @@ namespace g3
         /// When true, split shared vertices of the result mesh wherever incident triangle corners disagree on an
         /// interpolated attribute (beyond the tolerances below) or on TriangleGroup (when <see cref="SplitGroupSeams"/>
         /// is true). Duplicate vertices are created at the exact same 3D coordinates, preventing attribute bleeding across
-        /// UV islands, hard creases, or material seams without altering geometry. Note: splitting vertices opens edges
+        /// UV islands, hard creases, or material seams without altering geometry. A duplicate starts as a copy of the vertex as it was
+        /// before, so attributes that are not transferred stay. A corner whose input carries a transferred attribute and one whose input does not
+        /// disagree, whatever the tolerance. Note: splitting vertices opens edges
         /// along seams (and may produce bowtie vertices at checkerboard-like multi-seam corners), so use this as a
         /// rendering/export post-pass rather than before further solid booleans (default false).
         /// </summary>
@@ -28,7 +30,10 @@ namespace g3
         public bool SplitGroupSeams = true;
         /// <summary> non-negative Euclidean UV distance threshold above which corners at a vertex are split (default 1e-5) </summary>
         public double UVSeamTolerance = 1e-5;
-        /// <summary> non-negative normal angle threshold in degrees (values >= 180 disable normal seam splitting; default 1.0) </summary>
+        /// <summary>
+        /// non-negative normal angle threshold in degrees (values >= 180 disable normal seam splitting; default 1.0). Thresholds below 0.1 degrees get
+        /// 1e-9 rad of slack for the rounding of the interpolated normals (float normals resolve about 1e-7 rad), so equal normals are not split at 0 either.
+        /// </summary>
         public double NormalSeamAngleDeg = 1.0;
         /// <summary> non-negative Euclidean RGB color distance threshold above which corners at a vertex are split (default 1e-4) </summary>
         public double ColorSeamTolerance = 1e-4;
@@ -160,25 +165,29 @@ namespace g3
             double d11 = v1.Dot(v1);
             double d20 = v2.Dot(v0);
             double d21 = v2.Dot(v1);
-            double prod = d00 * d11;
-            double denom = prod - d01 * d01;
+            double denom = d00 * d11 - d01 * d01;
+            Vector3d vbc = v1 - v0;
+            double d22 = vbc.Dot(vbc), longestSqr = Math.Max(d00, Math.Max(d11, d22));
+
+            // a triangle not higher than 1e-2 of its longest edge, whichever corner is a
+            bool thin = !(denom > 1e-4 * longestSqr * longestSqr) || !is_finite(denom);
 
             double w1, w2;
-            if (prod <= 0 || !is_finite(denom) || Math.Abs(denom) <= 1e-30 * prod) {
-                // Degenerate or near-collinear source triangle: project onto the longest edge
-                Vector3d vbc = v1 - v0;
-                double d22 = vbc.Dot(vbc);
+            if (thin) {
+                // rounding takes a large share of denom. The weight of the corner opposite the longest edge comes from cross products (error 1e-16 / sine
+                // of the angle, not / its square; 0 below a sine of 1e-13), the others from the place along that edge, which this error does not move
+                double one = pExtraShift == 0 ? 1.0 : ldexp_exact(1.0, pExtraShift);
                 if (d00 >= d11 && d00 >= d22 && d00 > 0) {
-                    w1 = d20 / d00;
-                    w2 = 0;
+                    w2 = apex_weight(v2, v0, v1);
+                    w1 = (v2 - w2 * v1).Dot(v0) / d00;
                 } else if (d11 >= d22 && d11 > 0) {
-                    w1 = 0;
-                    w2 = d21 / d11;
+                    w1 = apex_weight(v2, v1, v0);
+                    w2 = (v2 - w1 * v0).Dot(v1) / d11;
                 } else if (d22 > 0) {
-                    Vector3d v0Scaled = pExtraShift == 0 ? v0 : scale_pow2(v0, pExtraShift);
-                    double t = (v2 - v0Scaled).Dot(vbc) / d22;
-                    w1 = (pExtraShift == 0 ? 1.0 : ldexp_exact(1.0, pExtraShift)) - t;
-                    w2 = t;
+                    Vector3d q = v2 - one * v0;
+                    double w = apex_weight(q, vbc, -v0);
+                    w2 = (q + w * v0).Dot(vbc) / d22;
+                    w1 = one - w - w2;
                 } else {
                     return new Vector3d(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0);
                 }
@@ -195,7 +204,11 @@ namespace g3
                 return new Vector3d(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0);
 
             if (clamp) {
-                if (w0 < 0 || w1 < 0 || w2 < 0) {
+                if (thin && pExtraShift == 0 && (w0 < 0 || w1 < 0 || w2 < 0)) {
+                    // the point is rounded, by more than the height of a very thin triangle, and lies outside it with large weights: cutting off the negative
+                    // ones would move it along the triangle. The nearest point of the outline keeps its place
+                    return nearest_on_outline(v2, v0, v1);
+                } else if (w0 < 0 || w1 < 0 || w2 < 0) {
                     w0 = Math.Max(0.0, w0);
                     w1 = Math.Max(0.0, w1);
                     w2 = Math.Max(0.0, w2);
@@ -211,6 +224,32 @@ namespace g3
                 }
             }
             return new Vector3d(w0, w1, w2);
+        }
+
+        // height of p over the edge from 0 to e, relative to that of the corner f: 0 if f is on the line of the edge up to rounding
+        static double apex_weight(Vector3d p, Vector3d e, Vector3d f)
+        {
+            Vector3d normal = e.Cross(f);
+            double sqr = normal.LengthSquared;
+            return sqr > 1e-26 * e.LengthSquared * f.LengthSquared ? e.Cross(p).Dot(normal) / sqr : 0;
+        }
+
+        // barycentric weights of the point nearest to p on the edges of the triangle (0, b, c)
+        static Vector3d nearest_on_outline(Vector3d p, Vector3d b, Vector3d c)
+        {
+            Vector3d t = new Vector3d(along(p, Vector3d.Zero, b), along(p, b, c), along(p, c, Vector3d.Zero));
+            double ab = p.DistanceSquared(t.x * b), bc = p.DistanceSquared(b + t.y * (c - b)), ca = p.DistanceSquared((1 - t.z) * c);
+            if (ab <= bc && ab <= ca)
+                return new Vector3d(1 - t.x, t.x, 0);
+            return bc <= ca ? new Vector3d(0, 1 - t.y, t.y) : new Vector3d(t.z, 0, 1 - t.z);
+        }
+
+        // parameter in [0, 1] of the point of the segment from a to b nearest to p (0 without length)
+        static double along(Vector3d p, Vector3d a, Vector3d b)
+        {
+            Vector3d d = b - a;
+            double l = d.LengthSquared;
+            return l > 0 ? MathUtil.Clamp((p - a).Dot(d) / l, 0.0, 1.0) : 0;
         }
 
         /// <summary> Double-precision local-frame barycentric UV interpolation. </summary>
@@ -492,6 +531,8 @@ namespace g3
             double colTolSq = double.IsInfinity(options.ColorSeamTolerance) ? double.PositiveInfinity : options.ColorSeamTolerance * options.ColorSeamTolerance;
             double clampedAngle = Math.Min(180.0, options.NormalSeamAngleDeg);
             double normCosMin = clampedAngle >= 180.0 ? -1.0 : Math.Cos(clampedAngle * (Math.PI / 180.0));
+            // (the cosine of an angle below 0.1 degrees says little about it, that of 1e-8 rad is 1: there the distance of the normals decides, NaN: not used)
+            double normChordMax = clampedAngle < 0.1 ? 2.0 * Math.Sin(0.5 * clampedAngle * (Math.PI / 180.0)) + 1e-9 : double.NaN;
             int splitCount = 0;
 
             for (int vid = 0; vid < origMaxV; ++vid) {
@@ -513,7 +554,7 @@ namespace g3
                         var cl = clusters[ci];
                         bool compat = true;
                         for (int j = 0; j < cl.Count; ++j) {
-                            if (!corners_compatible(result, corners, c, cl[j], doUV, doNorm, doCol, doGroupSplit, uvTolSq, normCosMin, colTolSq)) {
+                            if (!corners_compatible(result, corners, c, cl[j], doUV, doNorm, doCol, doGroupSplit, uvTolSq, normCosMin, normChordMax, colTolSq)) {
                                 compat = false;
                                 break;
                             }
@@ -530,13 +571,13 @@ namespace g3
                     }
                 }
 
+                NewVertexInfo before = result.GetVertexAll(vid);
                 write_vertex_attributes(result, vid, clusters[0], corners, doUV, doNorm, doCol);
                 if (clusters.Count <= 1)
                     continue;
 
-                Vector3d pos = result.GetVertex(vid);
                 for (int ci = 1; ci < clusters.Count; ++ci) {
-                    int newVid = result.AppendVertex(pos);
+                    int newVid = result.AppendVertex(before);
                     List<Index2i> cl = clusters[ci];
                     var movedCorners = new List<Index2i>(cl.Count);
                     for (int j = 0; j < cl.Count; ++j) {
@@ -563,7 +604,7 @@ namespace g3
         static bool corners_compatible(
             DMesh3 result, CornerAttributes corners, Index2i a, Index2i b,
             bool doUV, bool doNorm, bool doCol, bool doGroupSplit,
-            double uvTolSq, double normCosMin, double colTolSq)
+            double uvTolSq, double normCosMin, double normChordMax, double colTolSq)
         {
             if (doGroupSplit && result.GetTriangleGroup(a.a) != result.GetTriangleGroup(b.a))
                 return false;
@@ -584,8 +625,8 @@ namespace g3
                 if (ha != hb)
                     return false;
                 if (ha && normCosMin > -1.0) {
-                    double dot = corners.Normals[sa].Dot(corners.Normals[sb]);
-                    if (dot < normCosMin)
+                    Vector3d na = corners.Normals[sa], nb = corners.Normals[sb];
+                    if (double.IsNaN(normChordMax) ? na.Dot(nb) < normCosMin : na.Distance(nb) > normChordMax)
                         return false;
                 }
             }

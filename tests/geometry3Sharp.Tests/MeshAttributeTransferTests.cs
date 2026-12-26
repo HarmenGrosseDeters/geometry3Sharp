@@ -466,5 +466,225 @@ namespace geometry3Sharp.Tests
             Assert.Equal(s2, s3);
             Assert.Equal(0, refused3);
         }
+    
+        // ---- bug hunt wave R2 (#3930) ----
+
+        /// <summary> unit square of two triangles (groups 1 and 2) with own normals, colors and UVs that no transfer gives </summary>
+        static DMesh3 SquareWithOwnAttributes(Vector3f n, Vector3f col, Vector2f uv)
+        {
+            var m = new DMesh3(true, true, true, true);
+            Vector3d[] at = { Vector3d.Zero, new Vector3d(1, 0, 0), new Vector3d(1, 1, 0), new Vector3d(0, 1, 0) };
+            foreach (Vector3d p in at)
+                m.AppendVertex(new NewVertexInfo { v = p, bHaveN = true, n = n, bHaveC = true, c = col, bHaveUV = true, uv = uv });
+            m.AppendTriangle(0, 1, 2, 1);
+            m.AppendTriangle(0, 2, 3, 2);
+            return m;
+        }
+
+        [Fact]
+        public void SplitVertices_KeepTheAttributesThatAreNotTransferred()
+        {
+            var n = new Vector3f(0, 0, 1);
+            var col = new Vector3f(0.25f, 0.5f, 0.75f);
+            var uv = new Vector2f(3, 4);
+
+            // groups only
+            DMesh3 m = SquareWithOwnAttributes(n, col, uv);
+            Assert.Equal(2, MeshAttributeTransfer.ApplyCornerAttributes(m, new CornerAttributes(), new AttributeTransferOptions { SplitAttributeSeams = true }));
+            Assert.Equal(6, m.VertexCount);
+            foreach (int v in m.VertexIndices()) {
+                Assert.Equal(n, m.GetVertexNormal(v));
+                Assert.Equal(col, m.GetVertexColor(v));
+                Assert.Equal(uv, m.GetVertexUV(v));
+            }
+
+            // UVs from an input for the first triangle only: the corners of the other one keep the UV that the vertex had, and don't get the one written beside them
+            m = SquareWithOwnAttributes(n, col, uv);
+            var corners = new CornerAttributes { UVs = new Vector2d[6], HasUV = new bool[6] };
+            for (int k = 0; k < 3; ++k) {
+                corners.UVs[k] = new Vector2d(10 + k, 20);
+                corners.HasUV[k] = true;
+            }
+            Assert.Equal(2, MeshAttributeTransfer.ApplyCornerAttributes(m, corners, new AttributeTransferOptions { SplitAttributeSeams = true, SplitGroupSeams = false }));
+            for (int k = 0; k < 3; ++k) {
+                Assert.Equal(new Vector2f(10 + k, 20), m.GetVertexUV(m.GetTriangle(0)[k]));
+                Assert.Equal(uv, m.GetVertexUV(m.GetTriangle(1)[k]));
+                Assert.Equal(n, m.GetVertexNormal(m.GetTriangle(1)[k]));
+                Assert.Equal(col, m.GetVertexColor(m.GetTriangle(1)[k]));
+            }
+        }
+
+        [Fact]
+        public void SplitGroupSeams_OnABoolean_KeepsTheNormalsOfTheResult()
+        {
+            DMesh3 a = BoxWithLinearAttributes(0, 0, 0, 2, 2, 2, 1, p => Vector2f.Zero, p => Vector3f.One);
+            DMesh3 b = BoxWithLinearAttributes(1, 1, 1, 3, 3, 3, 2, p => Vector2f.Zero, p => Vector3f.One);
+            foreach (Similarity sim in Similarity.All()) {
+                DMesh3 at = new DMesh3(a), bt = new DMesh3(b);
+                foreach (DMesh3 m in new[] { at, bt })
+                    foreach (int v in m.VertexIndices())
+                        m.SetVertex(v, sim.Apply(m.GetVertex(v)));
+                var eb = new ExactMeshBoolean(at, bt, ExactMeshBoolean.Operations.Union) { TrackFaceProvenance = true, PreserveTriangleGroups = true };
+                Assert.True(eb.Compute(), sim.Name);
+                DMesh3 r = eb.Result;
+                var own = new Vector3f(0.6f, 0, 0.8f);
+                r.EnableVertexNormals(own);
+                foreach (int v in r.VertexIndices())
+                    r.SetVertexNormal(v, own);
+                int before = r.VertexCount;
+                int split = MeshAttributeTransfer.Transfer(eb, new AttributeTransferOptions { SplitAttributeSeams = true, TransferNormals = false, TransferColors = false, TransferUVs = false });
+                Assert.True(split > 0 && r.VertexCount == before + split, $"{sim.Name}: {split} split, {before} to {r.VertexCount}, groups {r.HasTriangleGroups}");
+                foreach (int v in r.VertexIndices())
+                    Assert.True(r.GetVertexNormal(v) == own, sim.Name);
+            }
+        }
+
+        /// <summary> two triangles that share an edge, with the normals n1 and n2 on their corners </summary>
+        static int SplitsBetween(Vector3d n1, Vector3d n2, double angleDeg)
+        {
+            DMesh3 m = SquareWithOwnAttributes(Vector3f.AxisZ, Vector3f.One, Vector2f.Zero);
+            var corners = new CornerAttributes { Normals = new Vector3d[6], HasNormal = new bool[6] };
+            for (int k = 0; k < 6; ++k) {
+                corners.Normals[k] = k < 3 ? n1 : n2;
+                corners.HasNormal[k] = true;
+            }
+            return MeshAttributeTransfer.ApplyCornerAttributes(m, corners, new AttributeTransferOptions { SplitAttributeSeams = true, SplitGroupSeams = false, NormalSeamAngleDeg = angleDeg });
+        }
+
+        [Fact]
+        public void NormalSeamAngle_SmallAnglesAreComparedAsAngles()
+        {
+            var random = new Random(3930);
+            for (int i = 0; i < 200; ++i) {
+                Vector3d n = new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5).Normalized;
+                Vector3d side = n.Cross(Math.Abs(n.x) < 0.5 ? Vector3d.AxisX : Vector3d.AxisY).Normalized;
+                Vector3d turned(double rad) => (Math.Cos(rad) * n + Math.Sin(rad) * side).Normalized;
+                foreach (double deg in new[] { 0, 1e-7, 1e-6, 1e-3, 0.0999, 0.1001, 1.0, 90.0 }) {
+                    double rad = deg * MathUtil.Deg2Rad;
+                    Assert.Equal(0, SplitsBetween(n, n, deg));
+                    Assert.Equal(0, SplitsBetween(n, turned(0.99 * rad), deg));
+                    // (above the slack of 1e-9)
+                    Assert.Equal(2, SplitsBetween(n, turned(1.01 * rad + 1.1e-9), deg));
+                }
+                Assert.Equal(0, SplitsBetween(n, turned(0.9e-9), 0));
+                // (nearly opposite normals: the cosine decides)
+                Assert.Equal(2, SplitsBetween(n, turned(Math.PI), 179.999));
+                Assert.Equal(0, SplitsBetween(n, turned(3.1), 180));
+            }
+        }
+
+        [Fact]
+        public void LocalBarycentric_ThinTriangles_LoseNoMoreThanTheirHeight()
+        {
+            // corners on an integer grid, multiples of 4, so that p = (a + b + 2 c) / 4 is exact: the weights are 0.25, 0.25, 0.5 without rounding
+            var random = new Random(3930);
+            double grid(double size) => 4 * Math.Round(size * (random.NextDouble() - 0.5));
+            int thin = 0;
+            foreach (double height in new[] { 1e3, 1e6, 1e8, 1e10, 1e12 })
+                for (int i = 0; i < 200; ++i) {
+                    Vector3d a = new Vector3d(grid(1e12), grid(1e12), grid(1e12)), along = new Vector3d(grid(1e12), grid(1e12), grid(1e12));
+                    Vector3d b = a + along, c = a + 3 * along + new Vector3d(grid(height), grid(height), grid(height));
+                    Vector3d p = 0.25 * a + 0.25 * b + 0.5 * c;
+                    double sine = (b - a).Cross(c - a).Length / ((b - a).Length * (c - a).Length);
+                    if (sine < 1e-11)
+                        continue;
+                    thin += sine < 1e-6 ? 1 : 0;
+                    // (every order of the corners)
+                    double error = 4e-15 / sine + 1e-10;
+                    foreach ((Vector3d w, Vector3d want) in new[] {
+                        (MeshAttributeTransfer.LocalBarycentric(p, a, b, c, false), new Vector3d(0.25, 0.25, 0.5)),
+                        (MeshAttributeTransfer.LocalBarycentric(p, b, c, a, false), new Vector3d(0.25, 0.5, 0.25)),
+                        (MeshAttributeTransfer.LocalBarycentric(p, c, a, b, false), new Vector3d(0.5, 0.25, 0.25)) })
+                        Assert.True((w - want).MaxAbs <= error, $"sine {sine:e2}: {w} instead of {want}, {(w - want).MaxAbs:e2}");
+                    foreach (int e in new[] { -30, 7, 40 }) {
+                        double s = Math.Pow(2, e);
+                        Assert.Equal(MeshAttributeTransfer.LocalBarycentric(p, a, b, c), MeshAttributeTransfer.LocalBarycentric(s * p, s * a, s * b, s * c));
+                    }
+                }
+            Assert.InRange(thin, 200, 900);
+        }
+
+        [Theory]
+        [InlineData(0, 1e-10)]
+        [InlineData(0, 1e-12)]
+        [InlineData(5e6, 9.313225746154785e-10)]        // the spacing of the numbers there
+        [InlineData(5e6, 9.313225746154785e-09)]
+        public void LocalBarycentric_RoundedPointsBesideAThinTriangle_KeepTheirPlaceAlongIt(double at, double height)
+        {
+            // the point is off the triangle by up to twice its height: its weights are large and of both signs, and cutting off the negative ones moved it
+            // along the triangle by up to its length
+            Vector3d a = new Vector3d(at, at, 0), b = new Vector3d(at + 1, at, 0);
+            foreach (double top in new[] { 0.125, 0.5, 0.75 })
+                for (int i = -2; i <= 34; ++i)
+                    foreach (double off in new[] { -2, -1, 0, 1, 2 }) {
+                        Vector3d c = new Vector3d(at + top, at + height, 0), p = new Vector3d(at + i / 32.0, at + off * height, 0);
+                        double want = MathUtil.Clamp(i / 32.0, 0, 1);
+                        Vector3d w = MeshAttributeTransfer.LocalBarycentric(p, b, c, a), u = MeshAttributeTransfer.LocalBarycentric(p, c, a, b);
+                        foreach (Vector3d x in new[] { MeshAttributeTransfer.LocalBarycentric(p, a, b, c), new Vector3d(w.z, w.x, w.y), new Vector3d(u.y, u.z, u.x) }) {
+                            Assert.True(x.x >= 0 && x.y >= 0 && x.z >= 0 && Math.Abs(x.x + x.y + x.z - 1) < 1e-12);
+                            Assert.True(Math.Abs(x.y + top * x.z - want) < 1e-6, $"{i} {off} {top}: {x}");
+                            // (and as high as the triangle there allows)
+                            double high = MathUtil.Clamp(off, 0, Math.Min(want / top, (1 - want) / (1 - top)));
+                            Assert.True(Math.Abs(x.z - high) < 1e-3, $"{i} {off} {top}: {x}, not {high} high");
+                        }
+                    }
+        }
+
+        [Fact]
+        public void LocalBarycentric_PointsVeryFarFromAThinTriangle_GiveItsEnd()
+        {
+            // (scaled on its own: the first corner lies between the two others, on their line and beside it)
+            foreach (double height in new[] { 0, 1e-9 }) {
+                Vector3d a = new Vector3d(0.25, height, 0), b = new Vector3d(-1, 0, 0), c = new Vector3d(1, 0, 0);
+                foreach (double far in new[] { 1e70, -1e70 }) {
+                    Vector3d p = new Vector3d(far, 0, 0), end = far > 0 ? new Vector3d(0, 0, 1) : new Vector3d(0, 1, 0);
+                    Assert.True(MeshAttributeTransfer.LocalBarycentric(p, a, b, c).Distance(end) < 1e-12);
+                    // (not cut off: b and c are 2 apart)
+                    if (height == 0)
+                        Assert.InRange(MeshAttributeTransfer.LocalBarycentric(p, a, b, c, false).z / (far / 2), 1 - 1e-12, 1 + 1e-12);
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData(0, 1e-10)]
+        [InlineData(0, 1e-9)]
+        [InlineData(0, 1e-5)]
+        [InlineData(0, 5e-3)]
+        [InlineData(5e6, 9.313225746154785e-10)]        // the spacing of the numbers there
+        [InlineData(5e6, 9.313225746154785e-09)]
+        public void LocalBarycentric_RoundedPointsBesideANeedle_KeepTheirPlaceAlongIt(double at, double width)
+        {
+            // one short edge a-b, with a right angle at a: the angle at the first corner is small or large, depending on where the list of corners starts
+            Vector3d a = new Vector3d(at, at, 0), b = new Vector3d(at, at + width, 0), c = new Vector3d(at + 1, at, 0);
+            for (int i = 0; i <= 32; ++i)
+                foreach (double off in new[] { -4, -1, 0, 0.5, 2, 6 }) {
+                    double want = i / 32.0;
+                    Vector3d p = new Vector3d(at + want, at + off * width, 0);
+                    Vector3d w = MeshAttributeTransfer.LocalBarycentric(p, b, c, a), u = MeshAttributeTransfer.LocalBarycentric(p, c, a, b);
+                    foreach (Vector3d x in new[] { MeshAttributeTransfer.LocalBarycentric(p, a, b, c), new Vector3d(w.z, w.x, w.y), new Vector3d(u.y, u.z, u.x) }) {
+                        Assert.True(x.x >= 0 && x.y >= 0 && x.z >= 0 && Math.Abs(x.x + x.y + x.z - 1) < 1e-12);
+                        // (the nearest point of the long side b-c is moved by the slope of that side)
+                        Assert.True(Math.Abs(x.z - want) < 1e-6 + 6 * width * width, $"{i} {off}: {x}");
+                    }
+                }
+        }
+
+        [Fact]
+        public void LocalBarycentric_CornersOnALine_GiveThePointOnIt()
+        {
+            var random = new Random(3930);
+            for (int i = 0; i < 2000; ++i) {
+                Vector3d along = new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
+                double t = 3 * random.NextDouble(), at = random.NextDouble() * Math.Max(1, t);
+                // (also with a corner off the line by some units of rounding)
+                foreach (double off in new[] { 0, 1e-15, 1e-14 }) {
+                    Vector3d a = Vector3d.Zero, b = along, c = t * along + off * new Vector3d(1, -1, 1), p = at * along;
+                    Vector3d w = MeshAttributeTransfer.LocalBarycentric(p, a, b, c);
+                    Assert.True(w.x >= 0 && w.y >= 0 && w.z >= 0 && Math.Abs(w.x + w.y + w.z - 1) < 1e-12);
+                    Assert.True((w.x * a + w.y * b + w.z * c).Distance(p) < 1e-11, $"{along} {t} {at} {off}: {w}");
+                }
+            }
+        }
     }
 }
