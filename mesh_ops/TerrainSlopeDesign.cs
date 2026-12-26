@@ -493,6 +493,26 @@ namespace gs
         // the design in the frame of its inputs (Compute; LocalFrame runs it on the translated inputs)
         bool compute_here()
         {
+            // (with a RequiredCatchLineAccuracy each round's catch lines set the Tolerance of the next one, so a round that the third mixed
+            // run builds can lead to another end: that run is made only if the rounds without it are refused)
+            thirdRunLeftOut = false;
+            leaveOutThirdRun = double.IsNaN(RequiredCatchLineAccuracy) == false;
+            try {
+                bool built = compute_rounds();
+                if (built || thirdRunLeftOut == false || Status == Statuses.NoDaylight || Status == Statuses.Cancelled) return built;
+            } finally { leaveOutThirdRun = false; }
+            bool surfaceKept = Status == Statuses.CompositeFailed;
+            bool again = compute_rounds();
+            if (again || surfaceKept == false || Status == Statuses.NoDaylight || Status == Statuses.CompositeFailed || Status == Statuses.Cancelled) return again;
+            // (refused with the third run too: the slope surface and the catch lines that the rounds without it kept)
+            leaveOutThirdRun = true;
+            try { return compute_rounds(); } finally { leaveOutThirdRun = false; }
+        }
+
+        bool leaveOutThirdRun, thirdRunLeftOut;     // (see mixed_failed)
+
+        bool compute_rounds()
+        {
             Status = Statuses.InvalidInput; Message = "";
             SlopeSurface = null; SlopeRegion = null; Composite = null; IsComplete = false; CatchLines = new List<CatchLine>();
             Replacement = null; ReplacedTerrainTriangles = new List<int>(); CompositeTerrainVertices = null; TerrainCompositeVertices = null;
@@ -549,6 +569,7 @@ namespace gs
                         break;
                     }
                     previous = CatchLines; previousTolerance = Tolerance;
+                    Message = "";     // (a failed composite of this round is not one of the next)
                     Tolerance = next; UsedTolerance = next;
                     IllConditionedCatchLine = new List<Index2i>(); TangentialContact = new List<Index2i>();
                 }
@@ -837,7 +858,7 @@ namespace gs
         TerrainSlopeDesign run_of(Directions dir)
         {
             return new TerrainSlopeDesign() {
-                runOfAuto = true,
+                runOfAuto = true, wideToeBand = wideToeBand,
                 Toes = Toes, Terrain = Terrain, Direction = dir, HeightLimit = HeightLimit, Tolerance = Tolerance,
                 SlopeMargin = SlopeMargin, MaxFanDirections = MaxFanDirections, TerrainVerticalUncertainty = TerrainVerticalUncertainty,
                 CatchLineWarningThreshold = CatchLineWarningThreshold, CancelF = CancelF,
@@ -851,8 +872,8 @@ namespace gs
             };
         }
 
-        // (#3818: the mixed composite failed: both runs again with the toe band; if that fails too, the first failure and
-        // its results stay)
+        // (#3818: the mixed composite failed: both runs again with the toe band, then with a band wider than the lowering, #3870;
+        // if that fails too, the first failure and its results stay)
         Statuses mixed_failed(Statuses st, string message)
         {
             if (ForceToeBand || DisableToeBand) return fail(st, message);
@@ -860,12 +881,15 @@ namespace gs
             var results = keep_results();
             var kept = new Diagnostics(this);
             var runs = new[] { AutoCut, AutoFill };
-            ForceToeBand = true;
-            ProblemTriangles = new List<int>(); Message = "";
-            Statuses again;
-            try { again = compute_auto(); }
-            finally { ForceToeBand = false; }
-            if (again == Statuses.Success || again == Statuses.NoDaylight) return again;
+            for (int wide = 0; wide < 2; ++wide) {
+                if (wide == 1 && leaveOutThirdRun) { thirdRunLeftOut = true; break; }
+                ForceToeBand = true; wideToeBand = wide == 1;
+                ProblemTriangles = new List<int>(); Message = "";
+                Statuses again;
+                try { again = compute_auto(); }
+                finally { ForceToeBand = false; wideToeBand = false; }
+                if (again == Statuses.Success || again == Statuses.NoDaylight) return again;
+            }
             results();
             kept.Restore(this);
             ProblemTriangles = problems; AutoCut = runs[0]; AutoFill = runs[1];
@@ -979,7 +1003,7 @@ namespace gs
                 Partner = new SlopeComposite(f.lastOverlay, Pieces.Count, f.UsedMinFeatureSize, CancelF) { GroupOffset = nc },
                 SegmentOfGroup = Pieces.Select(p => ((long)p.Toe << 20) + p.Segment).ToArray(),
                 PartnerSnapRadius = 1e-4 * toeBox.DiagonalLength,
-                JoinHeight = 4 * (c.UsedToeLowering + f.UsedToeLowering)
+                JoinHeight = 4 * (c.UsedToeLowering + f.UsedToeLowering), EndsApart = wideToeBand
             };
             // (a slope triangle of the mixed composite against its run's piece, fill mirrored)
             Action<int, Vector3d, Vector3d, Vector3d, bool[]> check_mixed = (g, a, b, cc, ok) => {
@@ -1534,6 +1558,10 @@ namespace gs
         bool useToeBand, regionViolation;
         // (the runs of Direction Auto, again with the band after the mixed composite failed)
         internal bool ForceToeBand;
+        // (#3870, a mixed run whose first rerun failed too) the band is at least twice the lowering λ: where the ground crosses the toe's
+        // height the cut's region then starts beyond the crossing and the fill's ends before it. With a smaller one both reach across it
+        // by (λ - band) / the ground's slope, and terrain points at the crossing lie in both (SlopeComposite.EndsApart)
+        bool wideToeBand;
         /// <summary> tests: the toe band of the last build (0: none) </summary>
         internal double UsedToeBand;
         /// <summary> tests: no rerun with the toe band (the behaviour before #3818) </summary>
@@ -2404,6 +2432,7 @@ namespace gs
                         }
                 kinds[e] = kind;
             }
+            if (wideToeBand) UsedToeBand = MathUtil.MaxExact(UsedToeBand, 2 * UsedToeLowering);
             var overlay = new SlopeTerrainOverlay(mesh, Terrain, fill, kinds, CancelF, UsedToeBand);
             reachedCap = false;
             bool overlayOk = overlay.Compute();
