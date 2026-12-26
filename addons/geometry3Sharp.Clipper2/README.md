@@ -20,6 +20,11 @@ if (!free.Ok)
 - Bad inputs never throw; check `result.Ok` or `result.Status`.
 - All operations are single-threaded and deterministic.
 
+## Parallax Layer Blending (`ParallaxLayerBlender2d`)
+
+- `ComputeVisibleRegions(layersFrontToBack, skirtOverlapMargin, options)` subtracts accumulated foreground layer unions from subsequent layers on one shared `ClipperFrame` to eliminate hidden overdraw, optionally insetting occluders by `skirtOverlapMargin` to leave a seam-free overlap skirt.
+- `ComputeTransitionMask(frontLayer, backLayer, transitionWidth, meshEdgeLength, options)` computes the overlap region (optionally expanding `frontLayer` by `transitionWidth / 2`) and returns an XY `DMesh3` whose grayscale `VertexColors` ramp from `0` (back-exposed boundary) to `1` (front-exposed boundary) as `d_back / (d_front + d_back)`.
+
 ## Precision, Frames & UTM Coordinates
 
 - **Automatic frame (`ClipperFrame`):** each call maps inputs to an integer grid centered at their bounds center with a power-of-two scale (`PrecisionBits = 40` by default, giving ~`1e-12 * extent` spacing).

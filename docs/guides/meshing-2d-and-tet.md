@@ -85,6 +85,23 @@ if (!free.Ok)
 
 ---
 
+## 2D Cage Deformation Weights (`CageWeights2d`)
+
+- **Namespace & classes:** `gs.CageWeights2d`, `gs.CageWeightMethod`, `gs.CageWeightsStatus`
+- **Example:** [CageWeights2dExample.cs](../examples/CageWeights2dExample.cs)
+- **What it does:** Binds arbitrary 2D points to a simple closed `Polygon2d` cage using either cancellation-free Mean-Value Coordinates (`MeanValue`, Hormann & Floater 2006, zero trigonometry) or cotangent-Laplacian harmonic weights (`Harmonic`, Joshi et al. 2007, solved once via `SparseCholesky` on a `QualityMesh2` interior triangulation). Call `Deform` or `DeformInto` to deform bound points in real time as exact affine combinations of moved cage vertices.
+- **Guarantees & limits:** Both methods preserve partition of unity and linear reproduction on convex and concave cages, normalize inputs by an exact power of two (`2^k` scale bit-identical), call no platform `libm` directly (`Harmonic` delegates meshing to `QualityMesh2`, whose `Refiner` constructor holds an existing transitive `libm` edge), and run parallel rows bit-identically to serial. `Harmonic` weights stay non-negative inside concave cages via Delaunay M-matrix clamping; points outside fall back to the nearest cage edge. Self-intersecting, duplicate-vertex, foldback, zero-area, or non-finite cages report `InvalidInput`.
+
+---
+
+## 2D Parallax Overdraw Culling & Transition Masks (`ParallaxLayerBlender2d`)
+
+- **Namespace & classes:** `g3.Clipper2.ParallaxLayerBlender2d`, `ParallaxLayerInput`, `VisibleParallaxLayer`, `ParallaxTransitionZone` (optional package `geometry3Sharp.Clipper2`)
+- **What it does:** `ComputeVisibleRegions` subtracts accumulated foreground layer unions from each back layer on a shared `ClipperFrame` to eliminate hidden overdraw (with optional `skirtOverlapMargin` inset so back silhouettes tuck beneath front layers). `ComputeTransitionMask` computes exact layer overlap (optionally expanded by `transitionWidth / 2`) and triangulates an XY `DMesh3` whose grayscale `VertexColors` ramp from `0` (back-exposed boundary) to `1` (front-exposed boundary).
+- **Guarantees & limits:** Single-threaded and deterministic; power-of-two scaling is bit-identical on shared integer grids. When `skirtOverlapMargin == 0`, visible areas sum to the total union area without sliver overdraw. Overlap triangles keep positive `+Z` area and finite vertex weights in `[0, 1]`. Empty overlap returns `BlendMesh == null`.
+
+---
+
 ## 2D Convex Partition (`ConvexPartition2d`)
 
 - **Example:** [ConvexPartition2dExample.cs](../examples/ConvexPartition2dExample.cs)
