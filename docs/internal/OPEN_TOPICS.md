@@ -19,6 +19,7 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 
 ## Repair
 
+- #4035 SolidBooleanPipeline: a solid stored twice, both copies inside out, is lost with Success and no mark
 - #3733 Repair: notice a wrong shape without knowing the right one (test of new checks)
 - #3719 MeshRobustRepair: Solidify fills narrow gaps and closes open shells with a false lid, without a mark in ...
 - #3693 20 s rule: MeshRobustRepair takes 26-29 s on 312-600 triangles stored twice (a wrap that is thrown away)
@@ -41,12 +42,11 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 
 ## Terrain
 
+- #4045 Terrain slope: with several toes, an open toe's end line cuts off the slopes of the other toes (Success, ...
 - #3989 TerrainPolygonStatistics: area, height range and volume per plan polygon over one or two height fields ...
 - #3981 Surface with several heights per plan point: one hit per sheet (triangle, barycentrics, height)
-- #3923 PathSection: vertical-curtain section along a 2D polyline across multiple meshes
 - #3908 TerrainSlopeDesign (LocalFrame = false): CatchLines diverges from SlopeRegion border by up to 5 mm at UTM ...
 - #3907 Terrain slope: rounding refusals (U toes at UTM without LocalFrame; toe slit with Direction Auto)
-- #3896 Terrain slope: Success with a bowtie vertex in the composite at UTM coordinates without LocalFrame
 - #3891 Terrain slope: with two open toes, one toe's slope reaches past its end limit, and surface and composite can ...
 - #3870 TerrainSlopeDesign: uncut wall at a toe start, and two Auto refusals left after #3859
 - #3852 Later: route search with a slope limit on a height grid (from the lignite demo)
@@ -56,6 +56,11 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 
 ## Meshing, remeshing and reduction
 
+- #4061 QualityMesh2: zero-area triangles at locked sides with MaxArea
+- #4024 ConstrainedDelaunayMesh2: quadratic time on a sheared comb (64,000 corners: 67 s)
+- #4069 ConstrainedDelaunayMesh2: time grows with the square of the segments that share one end point
+- #4081 SmoothedHoleFill: 71 s on a rim of 374 short edges, six remeshed fills are thrown away for a few triangles at ...
+- #4071 MarchingCubes evaluates the field four times per grid point (MarchingCubesPro: once)
 - #3297 Tet meshing: follow the input with far fewer tets (successor of #2736)
 - #3308 QuadRemesher: the second try of the default check takes up to 58 s on one input (20 s rule)
 - #2964 MeshTetrahedralization: thin slab (seam) gets 15 % volume drift and 9 m boundary deviation at default alpha, ...
@@ -66,6 +71,7 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 
 ## Other modules
 
+- #4050 Checks for crossing triangles are quadratic for many long thin turned triangles
 - #3426 PointCloudSurface refuses thin walls and scan-like clouds (AmbiguousOrientation)
 - #3366 Plane cut: a closed, right solid or an honest failure (class map, registration, results)
 - #3739 SolidFracture: rough break faces
@@ -79,6 +85,7 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 
 ## Tests, bug hunt and checks
 
+- #4018 Duplicate code: twins that miss each other's fixes (9 cases)
 - #3555 Silent-error search: modules without a real-data rate
 - #3968 Quick test selection skips the RobustRepair test classes for a change in MeshRobustRepair
 - #3954 Bug hunt (curve, spatial, intersection, EdgeLoop): files 1-12 done (78 red tests), files 13-17 unread
@@ -109,4 +116,5 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 Walk on stars; hexahedra until a user has a tolerance; quads (paused); medial axis; the fragment puzzle; 90 % on web models
 and rules for single groups of files; closing small rims (#3770); ChooseReadingFirst (#3806); clean-up around changes
 (#3957); booleans twice as fast; a new thin-part method for MiteredOffset (#1806); exact cut halves from one partition (not
-now); a local frame as default for slope design; a list of known failures in CI; a mark for skins beside a solid (#3494).
+now); a local frame as default for slope design; a list of known failures in CI; a mark for skins beside a solid (#3494). Parked items that have no issue are only in the
+old board linked above.

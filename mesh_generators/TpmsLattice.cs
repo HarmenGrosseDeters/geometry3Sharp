@@ -154,6 +154,9 @@ namespace g3
         // with Enclosure the shifted grid must stay exactly representable (dyadic fractions of a cube)
         static readonly double[] DyadicGridShifts = { 0.5, 0.25, 0.75, 0.125 };
 
+        // a Grade's Jacobian bound more than this many times the estimate of a PhaseMap is not used to normalise the field (see Compute)
+        const double LooseGradeBoundFactor = 64;
+
         static readonly ConcurrentDictionary<TpmsType, double> areaRatios = new ConcurrentDictionary<TpmsType, double>();
         /// <summary>
         /// Area of the surface f = 0 per period, in units of L^2 (marching cubes of one period with 48 cubes per period,
@@ -321,6 +324,11 @@ namespace g3
                     Fail(TpmsStatus.InvalidOptions, "the grid does not resolve the smallest local period " + MinLocalCellSize + ": CellSize / Divisions must be at most a quarter of it (set CellSize to the smallest period, raise Divisions)"); return;
                 }
                 jac = Grade != null ? Grade.JacobianBound : 1.5 * gradMax;
+                // A derived bound far above the phase gradient of this domain (a LinearGrade with a wide transverse extent, or a box at the
+                // coarse end of the grade) makes the normalised field so flat that every node of the box was within Snap of the level and the
+                // solid box came back as Ok. Only the Enclosure needs the proven bound: else such a Grade is normalised as a PhaseMap is.
+                // TwoLevelSheet has its own sliver guard and keeps the bound.
+                if (Grade != null && !Enclosure && !TwoLevelSheet && jac > LooseGradeBoundFactor * 1.5 * gradMax) jac = 1.5 * gradMax;
                 mapGradientRatio = Math.Min(1, gradMax / jac);   // the guard scales with the sampled over the bounded phase gradient too
             }
             double lw = map == null ? GradientBound(Type) * k : GradientBound(Type) * 2 * Math.PI * jac;       // Lipschitz bound of g in length units
@@ -426,6 +434,17 @@ namespace g3
                 field.Half = new Vector3d((box.Max.x - box.Min.x) / 2, (box.Max.y - box.Min.y) / 2, (box.Max.z - box.Min.z) / 2);
             }
 
+            // The first true of CancelF counts for the whole call: MarchingCubes returns a partial mesh after it, and a CancelF that reports
+            // a request only once would answer false when asked again.
+            Func<bool> userCancel = CancelF;
+            int cancelRequested = 0;
+            Func<bool> cancel = () => {
+                if (System.Threading.Volatile.Read(ref cancelRequested) != 0) return true;
+                if (!userCancel()) return false;
+                System.Threading.Volatile.Write(ref cancelRequested, 1);
+                return true;
+            };
+
             // ---- contouring, with grid shifts when a sample lies on the level or a sliver appears ----
             // The first grid is moved by half a cube so that the planes of an aligned box fall between nodes.
             DMesh3 result = null;
@@ -434,7 +453,7 @@ namespace g3
             string last = "";
             string reason = "";
             for (int attempt = 0; attempt < GridShifts.Length; ++attempt) {
-                if (CancelF()) { Fail(TpmsStatus.Cancelled, "cancelled"); return; }
+                if (cancel()) { Fail(TpmsStatus.Cancelled, "cancelled"); return; }
                 GridShiftsUsed = attempt;
                 double shift = Enclosure ? DyadicGridShifts[attempt] : GridShifts[attempt];
                 var min = new Vector3d(h * (kmin[0] - shift), h * (kmin[1] - shift), h * (kmin[2] - shift));
@@ -454,27 +473,38 @@ namespace g3
                         var two = new TwoLevelMarchingTetrahedra {
                             Field = new PartFunction(field.SheetValue), HalfWidthF = field.SheetHalfWidth, Domain = new PartFunction(field.DomainValue),
                             Bounds = new AxisAlignedBox3d(min, max), CellSize = h, SliverGuard = SliverGuardCubeFraction > 0 ? 1.0 / 256 : 0,
-                            ParallelCompute = ParallelCompute, CancelF = CancelF, MaxGridNodes = Math.Max(MaxCells, 1)
+                            ParallelCompute = ParallelCompute, CancelF = cancel, MaxGridNodes = Math.Max(MaxCells, 1)
                         };
                         two.Generate();
                         result = two.Mesh; gridCells = two.CellDimensions;
                     } else {
                         var mc = new MarchingCubes {
                             Implicit = field, Bounds = new AxisAlignedBox3d(min, max), CubeSize = h, IsoValue = isoValue,
-                            RootMode = MarchingCubes.RootfindingModes.LinearEdges, ParallelCompute = ParallelCompute, CancelF = CancelF
+                            RootMode = MarchingCubes.RootfindingModes.LinearEdges, ParallelCompute = ParallelCompute, CancelF = cancel
                         };
                         mc.Generate();
                         result = mc.Mesh; gridCells = mc.CellDimensions;
                     }
                 } catch (InvalidOperationException e) {
+                    // TwoLevelSheet throws on a node without a finite half width: a NaN of VolumeFractionAt is the caller's, not a bad grid
+                    if (field.LevelNaN) { Fail(TpmsStatus.ContouringFailed, "VolumeFractionAt returned NaN"); return; }
                     last = e.Message; result = null; continue;
                 } catch (ArgumentException e) {
                     Fail(TpmsStatus.ContouringFailed, e.Message); return;
                 }
-                if (CancelF() || result == null) { Fail(TpmsStatus.Cancelled, "cancelled"); return; }
+                if (cancel() || result == null) { Fail(TpmsStatus.Cancelled, "cancelled"); return; }
                 if (field.WeightNaN) { Fail(TpmsStatus.ContouringFailed, "the blend weight returned NaN"); return; }
                 if (field.LevelNaN) { Fail(TpmsStatus.ContouringFailed, "VolumeFractionAt returned NaN"); return; }
-                if (result.TriangleCount == 0) { Fail(TpmsStatus.ContouringFailed, "the lattice is empty in this domain"); return; }
+                if (result.TriangleCount == 0) {
+                    // a plain sheet realized nothing of the requested fraction: the extreme case of the NotResolved rule below
+                    if (!AllowUnresolved && !Enclosure && !TwoLevelSheet && Style == TpmsStyle.Sheet && !hybrid && VolumeFractionAt == null && fraction > 0) {
+                        CellsEvaluated = MathUtil.ToLongSaturating((gridCells.x + 1.0) * (gridCells.y + 1.0) * (gridCells.z + 1.0));
+                        Fail(TpmsStatus.NotResolved, "Sheet: no wall is left in this domain: the wall is thinner than about two cubes (CellSize / Divisions) and marching cubes "
+                            + "loses it, or the domain is smaller than a period and lies between the walls; set TwoLevelSheet = true or raise Divisions");
+                        return;
+                    }
+                    Fail(TpmsStatus.ContouringFailed, "the lattice is empty in this domain"); return;
+                }
                 // volume and area in the lattice frame (no cancellation from a far origin), then to world coordinates
                 vol = MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex);
                 ToWorld(result);

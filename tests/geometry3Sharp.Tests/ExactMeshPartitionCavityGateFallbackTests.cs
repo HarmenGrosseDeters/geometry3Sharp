@@ -1,4 +1,5 @@
 // Copyright (c) geometry3Sharp contributors. Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1.0.txt
+using System.Collections.Generic;
 using System.Linq;
 using g3;
 using Xunit;
@@ -36,6 +37,56 @@ namespace geometry3Sharp.Tests
             Assert.Equal(without.UnroundedPieceBackMat, p.UnroundedPieceBackMat);
             Assert.Equal(without.UnroundedPieceFrontMat, p.UnroundedPieceFrontMat);
             // without the hook the same scene absorbs the void (GrazingTet_WithAbsorption_FillsTheVoid_AndEveryMaterialIsClean)
+        }
+
+        // #3982: a shell that touches itself (two cubes that meet along an edge) is separated there before the nesting test of a cavity in it. If the
+        // separated copy is not closed (here a triangle is missing), nothing can be said about the cavity, so it is reported
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void CavityInAShellThatTouchesItself_IsReportedOnlyIfTheSeparatedCopyIsOpen(bool open)
+        {
+            var pos = new List<Vector3d>();
+            var ids = new Dictionary<Vector3d, int>();
+            List<Index3i> Shell(bool inward, params AxisAlignedBox3d[] boxes)
+            {
+                var tris = new List<Index3i>();
+                foreach (AxisAlignedBox3d box in boxes) {
+                    DMesh3 m = new TrivialBox3Generator { Box = new Box3d(box) }.Generate().MakeDMesh();
+                    int Id(int v)
+                    {
+                        if (!ids.TryGetValue(m.GetVertex(v), out int id)) { ids[m.GetVertex(v)] = id = pos.Count; pos.Add(m.GetVertex(v)); }
+                        return id;
+                    }
+                    foreach (Index3i t in m.Triangles()) tris.Add(inward ? new Index3i(Id(t.a), Id(t.c), Id(t.b)) : new Index3i(Id(t.a), Id(t.b), Id(t.c)));
+                }
+                return tris;
+            }
+            var shells = new List<List<Index3i>> {
+                Shell(false, new AxisAlignedBox3d(0, 0, 0, 4, 4, 4), new AxisAlignedBox3d(4, 4, 0, 8, 8, 4)),
+                Shell(true, new AxisAlignedBox3d(1, 1, 1, 3, 3, 3))
+            };
+            if (open) shells[0].RemoveAt(shells[0].Count - 1);
+            var cavities = new List<(int Shell, List<int> Enclosers)> { (1, new List<int> { 0 }) };
+            ExactMeshPartition.cavities_not_clean_after_extraction(pos.ToArray(), shells, cavities, out List<int> unclean, out List<int> touching);
+            Assert.Empty(touching);
+            Assert.Equal(open ? new[] { 1 } : new int[0], unclean);
+        }
+
+        // #3982: a shell whose corners are all corners of the other one, too: the middles of its triangles decide, the first one that is not on the surface
+        [Fact]
+        public void ShellWithAllCornersOnTheOther_IsInsideByAMiddleOffTheSurface()
+        {
+            // the unit cube, corner i at (i & 1, i >> 1 & 1, i >> 2), and the tetrahedron of the corners 0, 1, 2, 4: its first three triangles lie on the cube
+            var pos = Enumerable.Range(0, 8).Select(i => new Vector3d(i & 1, i >> 1 & 1, i >> 2)).ToArray();
+            int[] q = { 0, 2, 3, 1, 4, 5, 7, 6, 0, 1, 5, 4, 2, 6, 7, 3, 0, 4, 6, 2, 1, 3, 7, 5 };
+            var cube = new List<Index3i>();
+            for (int i = 0; i < 24; i += 4) { cube.Add(new Index3i(q[i], q[i + 1], q[i + 2])); cube.Add(new Index3i(q[i], q[i + 2], q[i + 3])); }
+            var tetrahedron = new List<Index3i> { new Index3i(0, 2, 1), new Index3i(0, 1, 4), new Index3i(0, 4, 2), new Index3i(1, 2, 4) };
+            var box = new AxisAlignedBox3d(0, 0, 0, 1, 1, 1);
+            Assert.True(ExactMeshPartition.shell_is_inside_other_exact(pos, tetrahedron, cube, box));
+            Assert.False(ExactMeshPartition.shell_is_inside_other_exact(pos, cube, tetrahedron, box));
+            Assert.False(ExactMeshPartition.shell_is_inside_other_exact(pos, cube, cube, box));
         }
     }
 }
