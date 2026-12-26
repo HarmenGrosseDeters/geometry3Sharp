@@ -359,6 +359,11 @@ namespace g3
                 var badSet = new HashSet<int>(bad);
                 List<ContactEdge> crossedEdges = samplePoints ? sample_find_contacts() : null;
                 // (first a few proposals at every defect: two defects at one place often go with a repair at one of them)
+                if (samplePoints && SpreadOnThisProcess) {
+                    walkSpread = true;
+                    any = walk_stage(pairs, bad, crossedEdges);
+                    walkSpread = false;
+                }
                 for (int pass = 0; pass < rounds.Length && any == false; ++pass) {
                     int from = pass == 0 ? 0 : samplePoints ? rounds[pass - 1] : JointSampleFirstTries, to = rounds[pass];
                     foreach (int t in bad)

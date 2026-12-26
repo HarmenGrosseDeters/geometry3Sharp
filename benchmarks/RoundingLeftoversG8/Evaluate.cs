@@ -64,6 +64,13 @@ namespace RoundingLeftoversG8
                     Say(spec, "lib", q.Repair == null ? "none " + q.Note : $"{State(q)} boolean_ms={q.BooleanWithRepairMs:F0} sample_moves={q.Repair.JointSampleMoves} {q.Repair.NotCleanReason}");
                     if (q.IsClean && save != null) HybridCurePrototype.SaveForAudit(Path.Combine(save, spec.Id + "_lib.txt"), RepairSnapshot.Extract(o.Repair), q.Repair.Mesh, o.RawBeforeRepair, Ids(q.Repair));
                 }
+                if (on.Contains("spread")) {
+                    // the option with the new step in front of its search
+                    Generators.BeforeCompute = Generators.Spread;
+                    RunOutcome q = Generators.Execute(spec, thingiDir: dir); Generators.BeforeCompute = null; MeshRoundingRepair.SpreadOnThisProcess = false;
+                    Say(spec, "spread", q.Repair == null ? "none " + q.Note : $"{State(q)} boolean_ms={q.BooleanWithRepairMs:F0} spread={q.Repair.SpreadRepairs}+{q.Repair.SpreadPartial} spread_tests={q.Repair.SpreadTests} {q.Repair.NotCleanReason}");
+                    if (q.IsClean && save != null) HybridCurePrototype.SaveForAudit(Path.Combine(save, spec.Id + "_spread.txt"), RepairSnapshot.Extract(o.Repair), q.Repair.Mesh, o.RawBeforeRepair, Ids(q.Repair));
+                }
                 if (on.Contains("both")) {
                     // the retries first, then the cure on what they leave
                     Generators.BeforeCompute = b => b.RoundingRetryOrders = 3;

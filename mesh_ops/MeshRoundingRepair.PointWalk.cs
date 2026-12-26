@@ -445,7 +445,7 @@ namespace g3
                 order.RemoveAll(g => groups[g].Pairs.Count == 0 && groups[g].Bad.Count == 0);
             for (int k = 0; k < order.Count; ++k) {
                 var g = groups[order[k]];
-                if (walk_group(g.Pairs, g.Bad, g.Edges, k, pairTests + (samplePairTestsEnd - pairTests) / (order.Count - k)))
+                if (walkSpread ? spread_group(g.Pairs, g.Bad, g.Edges) : walk_group(g.Pairs, g.Bad, g.Edges, k, pairTests + (samplePairTestsEnd - pairTests) / (order.Count - k)))
                     return true;
             }
             return false;

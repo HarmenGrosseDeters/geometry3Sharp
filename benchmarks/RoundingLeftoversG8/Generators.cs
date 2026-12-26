@@ -44,6 +44,14 @@ namespace RoundingLeftoversG8
         /// <summary>Diagnostics only: change the options of the boolean before it runs (one limit lifted at a time).</summary>
         public static Action<ExactMeshBoolean> BeforeCompute;
         public static double RealTimeoutSeconds = 45;
+        /// <summary>The trial of #3913 (comment 8085977709): the triangles of a stack pushed apart together, in the order of the exact result.</summary>
+        public static void Spread(ExactMeshBoolean b)
+        {
+            MeshRoundingRepair.SpreadOnThisProcess = true;
+            b.RoundingLeftoverCure = true; b.ComputeExactVertices = true;
+            var ids = typeof(ExactMeshBoolean).GetField("resultPointId", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            MeshRoundingRepair.SpreadExactSource = () => { MeshRoundingRepair.SpreadExactSource = null; MeshRoundingRepair.SpreadExact(b.ResultExactVertices, (int[])ids.GetValue(b)); };
+        }
         /// <summary>Tests only: the loaded models times this (a power of two must give the same result bit for bit).</summary>
         public static double InputScale = 1;
 
