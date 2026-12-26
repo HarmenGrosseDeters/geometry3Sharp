@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class MeshOffsetMixedWindingTests
     {
-        // a block 4 x 1 x 4 with a plate 3 long and 0.19 thick on its side
+        // a block 4 x 0.5 x 4 with a plate 3 long and 0.19 thick on its side
         static DMesh3 BlockWithPlate()
         {
             Vector2d[] p = {
@@ -24,7 +24,7 @@ namespace geometry3Sharp.Tests
             var m = new DMesh3();
             int n = p.Length;
             var bot = p.Select(q => m.AppendVertex(new Vector3d(q.x, 0, q.y))).ToArray();
-            var top = p.Select(q => m.AppendVertex(new Vector3d(q.x, 1, q.y))).ToArray();
+            var top = p.Select(q => m.AppendVertex(new Vector3d(q.x, 0.5, q.y))).ToArray();
             for (int i = 0; i < n; ++i) {
                 int j = (i + 1) % n;
                 m.AppendTriangle(bot[i], top[j], bot[j]);
@@ -170,6 +170,66 @@ namespace geometry3Sharp.Tests
             surface.AppendTriangle(surface.AppendVertex(new Vector3d(double.NaN, 0, 0)), surface.AppendVertex(Vector3d.Zero), surface.AppendVertex(Vector3d.AxisY));
             Assert.False(MeshOffset.CertifyBand(DegenerateFamilies.Box(Vector3d.Zero, Vector3d.One), surface, 0.1, double.PositiveInfinity, out double deviation, out _));
             Assert.Equal(double.PositiveInfinity, deviation);
+        }
+
+        // refused when wound alike (winding number 2), so also with a turned triangle in the outer box, in the inner one or in a part beside: it came out with the inner
+        // solid as a cavity. The outer box stored twice came out as a hollow shell
+        [Theory]
+        [InlineData(false, 0)]
+        [InlineData(false, 13)]
+        [InlineData(false, 25)]
+        [InlineData(true, 0)]
+        [InlineData(true, 13)]
+        public void ASolidInASolid_IsStillRefusedWithATurnedTriangle(bool twice, int turned)
+        {
+            DMesh3 m = DegenerateFamilies.Box(Vector3d.Zero, 3 * Vector3d.One);
+            MeshEditor.Append(m, twice ? DegenerateFamilies.Box(Vector3d.Zero, 3 * Vector3d.One) : DegenerateFamilies.Box(Vector3d.One, 2 * Vector3d.One));
+            MeshEditor.Append(m, DegenerateFamilies.Box(new Vector3d(5, 0, 0), new Vector3d(6, 1, 1)));
+            foreach (DMesh3 input in new[] { m, Turned(m, t => t == turned) }) {
+                var o = new MeshOffset(input, 0.15) { CellSize = 0.075 };
+                Assert.False(o.Compute());
+                Assert.Equal(MeshOffset.Status.InvalidInput, o.ResultStatus);
+            }
+        }
+
+        // most of its area runs outward, but away from the origin the one turned triangle makes the sum of the volume negative
+        [Fact]
+        public void OneTurnedTriangleThatMakesTheVolumeNegative_IsNotInsideOut()
+        {
+            DMesh3 box = DegenerateFamilies.Box(new Vector3d(3, 0, 0), new Vector3d(4, 1, 1));
+            int far = box.TriangleIndices().First(t => box.GetTriCentroid(t).x == 4);
+            DMesh3 mixed = Turned(box, t => t == far);
+            Assert.True(MeshMeasurements.VolumeArea(mixed, mixed.TriangleIndices(), mixed.GetVertex).x < 0);
+            MeshOffset expected = new MeshOffset(box, 0.2) { CellSize = 0.1 }, o = new MeshOffset(mixed, 0.2) { CellSize = 0.1 };
+            Assert.True(expected.Compute());
+            Assert.True(o.Compute(), o.ResultStatus.ToString());
+            Assert.Equal("", Invariance.Difference(expected.Result, o.Result));
+        }
+
+        // a plate between two blocks: its largest triangles all lie on theirs, with solid on both sides, and say nothing about its direction
+        [Fact]
+        public void PlateBetweenTwoBlocks_KeepsItsDirection()
+        {
+            DMesh3 plate = DegenerateFamilies.Box(new Vector3d(0, 0, 1), new Vector3d(2, 2, 1.25));
+            foreach (int e in plate.EdgeIndices().ToList()) {
+                Index2i ev = plate.GetEdgeV(e);
+                Vector3d a = plate.GetVertex(ev.a), b = plate.GetVertex(ev.b);
+                if (a.z == b.z && a.x != b.x && a.y != b.y)
+                    Assert.Equal(MeshResult.Ok, plate.SplitEdge(e, out DMesh3.EdgeSplitInfo _));
+            }
+            foreach (int e in plate.EdgeIndices().ToList()) {
+                Index2i ev = plate.GetEdgeV(e);
+                Vector3d a = plate.GetVertex(ev.a), b = plate.GetVertex(ev.b);
+                if (a.z == b.z && a.x != b.x && a.y != b.y)
+                    Assert.Equal(MeshResult.Ok, plate.SplitEdge(e, out DMesh3.EdgeSplitInfo _));
+            }
+            DMesh3 m = DegenerateFamilies.Box(Vector3d.Zero, new Vector3d(2, 2, 1));
+            MeshEditor.Append(m, plate);
+            MeshEditor.Append(m, DegenerateFamilies.Box(new Vector3d(0, 0, 1.25), new Vector3d(2, 2, 2)));
+            DMesh3 mixed = Turned(m, t => t == 0);
+            DMesh3 wound = MeshOffset.wound_outward(mixed, new DMeshAABBTree3(mixed, true));
+            foreach (int t in m.TriangleIndices())
+                Assert.Equal(m.GetTriNormal(t), wound.GetTriNormal(t));
         }
     }
 }

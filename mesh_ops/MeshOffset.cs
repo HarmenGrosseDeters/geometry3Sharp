@@ -535,6 +535,10 @@ namespace gs
                 DMesh3 wound = wound_outward(mesh, new DMeshAABBTree3(mesh, true));
                 if (MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x < 0 && mostly_turned(mesh, wound))
                     return fail(Status.InsideOut);
+                // (the mesh as given is checked too, each piece read the way most of its area runs: the parity below makes a cavity of a shell nested in, or lying on, another of the
+                // same orientation, which is refused in a consistently wound input)
+                if (SkipOverlapCheckForTests == false && OverlapsItself(mesh))
+                    return fail(Status.InvalidInput);
                 mesh = wound;
             }
             // #1832: the sign of the field is the ray parity of the input, which is the solid only where its winding number is 0 or 1
