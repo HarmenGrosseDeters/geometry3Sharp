@@ -329,6 +329,7 @@ namespace gs
                     if (ioList.Count > 0)
                         lastInsideOutInputs = ioList;
                 }
+                selfPairs = op.SelfIntersectingPairs;
                 if (op.WindingOutsideZeroOneOfInput != null)
                     for (int k = 0; k < op.WindingOutsideZeroOneOfInput.Length && k < active.Count; ++k)
                         if (op.WindingOutsideZeroOneOfInput[k])

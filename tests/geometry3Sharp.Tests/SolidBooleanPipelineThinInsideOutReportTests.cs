@@ -44,7 +44,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void NothingIsDropped_WhereTheLensIsNotThin_OrACavity_OrAllowed()
         {
-            var notThin = new SolidBooleanPipeline(T.Inputs(T.Outside, T.NotThinLift), I);
+            var notThin = new SolidBooleanPipeline(T.Inputs(T.Outside, T.NotThinLift), I) { RepairOnRefusal = false };
             Assert.False(notThin.Compute());
             Assert.Empty(notThin.Report.DroppedInsideOutComponents);
             var cavity = new SolidBooleanPipeline(new List<DMesh3> { T.BoxWithLens(0.375, T.ThinLift), T.Other() }, I);
@@ -58,7 +58,7 @@ namespace geometry3Sharp.Tests
             Assert.Empty(nesting.Report.DroppedInsideOutComponents);
             var lens = new DMesh3();
             T.AddLens(lens, 0.75, 0.5, T.ThinLift);
-            var only = new SolidBooleanPipeline(new List<DMesh3> { lens, T.Other() }, I);
+            var only = new SolidBooleanPipeline(new List<DMesh3> { lens, T.Other() }, I) { RepairOnRefusal = false };
             Assert.False(only.Compute());
             Assert.Empty(only.Report.DroppedInsideOutComponents);
         }
@@ -108,11 +108,11 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void APartOfTheLensThatIsOpenByItsEdges_IsNotDropped()
+        public void ALensOfPartsThatAreOpenByTheirEdges_IsDroppedAsOne()
         {
             // the box and the lens, with two of the fan's triangles on their own copies of the vertices: the input is closed by
             // position (winding-closed), the lens is two components that are open by their edges. Removing one would open the
-            // input: nothing is dropped
+            // input, so both go, or none
             DMesh3 m = T.Box(0, 0, 0, 1, 1, 1);
             double x0 = T.Outside, x1 = x0 + 0.5, y0 = 0.25, y1 = 0.75, z = 0.5;
             Vector3d pa = new Vector3d(x0, y0, z), pb = new Vector3d(x1, y0, z), pc = new Vector3d(x1, y1, z), pd = new Vector3d(x0, y1, z);
@@ -124,11 +124,10 @@ namespace geometry3Sharp.Tests
             m.AppendTriangle(e2, d2, c2); m.AppendTriangle(e2, a2, d2);
             Assert.True(ExactMeshBoolean.IsWindingClosed(m));
             Assert.False(m.IsClosed());
-            var p = new SolidBooleanPipeline(new List<DMesh3> { m, T.Other() }, I);
-            // (as before the change: the boolean decides; here the lens's open parts make an inside-out cell)
-            Assert.False(p.Compute());
-            Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, p.Status);
-            Assert.Empty(p.Report.DroppedInsideOutComponents);
+            var p = new SolidBooleanPipeline(new List<DMesh3> { m, T.Other() }, I) { RepairOnRefusal = false };
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal(6, Assert.Single(p.Report.DroppedInsideOutComponents).Triangles);
+            Assert.Equal(0.5, Invariance.Volume(p.Result), 14);
         }
 
         [Theory]
@@ -174,7 +173,7 @@ namespace geometry3Sharp.Tests
             int v2 = sheet.AppendVertex(new Vector3d(50, 50, 0.25)), v3 = sheet.AppendVertex(new Vector3d(-50, 50, 0.25));
             sheet.AppendTriangle(v0, v1, v2); sheet.AppendTriangle(v0, v2, v3);
             var p = new SolidBooleanPipeline(new List<DMesh3> { a, sheet }, ExactMeshBoolean.Operations.Difference) {
-                InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet }
+                RepairOnRefusal = false, InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet }
             };
             Assert.False(p.Compute());
             Assert.Empty(p.Report.DroppedInsideOutComponents);

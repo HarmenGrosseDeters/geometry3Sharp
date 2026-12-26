@@ -40,7 +40,7 @@ namespace geometry3Sharp.Tests
         static Outcome Pipeline(DMesh3 a, DMesh3 b, Ops op, bool allowInsideOut = false)
         {
             ExactMeshBoolean last = null;
-            var pipeline = new SolidBooleanPipeline(a, b, op) { AllowInsideOutInputs = allowInsideOut, ConfigureBoolean = x => last = x };
+            var pipeline = new SolidBooleanPipeline(a, b, op) { RepairOnRefusal = false, AllowInsideOutInputs = allowInsideOut, ConfigureBoolean = x => last = x };
             pipeline.Compute();
             return Make(pipeline.Status.ToString(), pipeline.Result, last);
         }

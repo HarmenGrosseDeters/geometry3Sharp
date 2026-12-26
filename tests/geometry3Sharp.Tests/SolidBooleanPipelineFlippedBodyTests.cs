@@ -370,7 +370,7 @@ namespace geometry3Sharp.Tests
         public void ABatchedUnion_NamesTheCallersInput(int bad)
         {
             List<DMesh3> inputs = Enumerable.Range(0, 12).Select(i => i == bad ? NotEmbedded(50) : Box(0.7 * i, 0, 0, 0.7 * i + 1, 1, 1)).ToList();
-            var p = new SolidBooleanPipeline(inputs, Ops.Union) { Orientation = Orient.ByNesting, BatchUnion = SolidBooleanPipeline.BatchUnionModes.ForceBatched };
+            var p = new SolidBooleanPipeline(inputs, Ops.Union) { RepairOnRefusal = false, Orientation = Orient.ByNesting, BatchUnion = SolidBooleanPipeline.BatchUnionModes.ForceBatched };
             Assert.False(p.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InconsistentOrientation, p.Status);
             Assert.StartsWith("input mesh " + bad + " is closed modulo 2", p.Error);
@@ -383,7 +383,7 @@ namespace geometry3Sharp.Tests
             int merges = 0;
             for (int bad = 0; bad < 3; ++bad) {
                 List<DMesh3> inputs = Enumerable.Range(0, 3).Select(i => i == bad ? NotEmbedded(100 * i) : Box(100 * i, 0, 0, 100 * i + 1, 1, 1)).ToList();
-                var p = new SolidBooleanPipeline(inputs, Ops.Union) { Orientation = Orient.ByNesting, BatchUnion = SolidBooleanPipeline.BatchUnionModes.ForceBatched };
+                var p = new SolidBooleanPipeline(inputs, Ops.Union) { RepairOnRefusal = false, Orientation = Orient.ByNesting, BatchUnion = SolidBooleanPipeline.BatchUnionModes.ForceBatched };
                 Assert.False(p.Compute());
                 bool merge = p.Error.StartsWith("batch merge 1 ");
                 Assert.True(merge ? p.Error.Contains("input mesh 1 is input " + bad + "): input mesh 1 is closed") : p.Error.StartsWith("input mesh " + bad + " is closed"), p.Error);

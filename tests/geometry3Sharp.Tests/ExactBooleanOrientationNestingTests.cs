@@ -352,20 +352,20 @@ namespace geometry3Sharp.Tests
         public void Pipeline_RefusesAnInsideOutInput_ByDefault_AndDerivesTheSolidByNesting()
         {
             var parts = new List<DMesh3> { Box(-1, -1, -1, 2, 2, 2), FlippedCube(6) };
-            var p = new SolidBooleanPipeline(parts, D);
+            var p = new SolidBooleanPipeline(parts, D) { RepairOnRefusal = false };
             Assert.False(p.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, p.Status);
             Assert.Null(p.Result);
             Assert.Equal(1, p.Report.InsideOutCells);
             Assert.Contains("inside-out", p.Error);
             // taken as given on request
-            var given = new SolidBooleanPipeline(parts, D) { AllowInsideOutInputs = true };
+            var given = new SolidBooleanPipeline(parts, D) { RepairOnRefusal = false, AllowInsideOutInputs = true };
             Assert.True(given.Compute(), given.Error);
             Assert.Equal(27, Invariance.Volume(given.Result), 9);
             Assert.Equal(1, given.Report.InsideOutCells);
             // the enclosed solid by nesting, an inconsistent tool as well
             foreach (int k in new[] { 3, 6 }) {
-                var nested = new SolidBooleanPipeline(new List<DMesh3> { Box(-1, -1, -1, 2, 2, 2), FlippedCube(k) }, D) { Orientation = Nesting };
+                var nested = new SolidBooleanPipeline(new List<DMesh3> { Box(-1, -1, -1, 2, 2, 2), FlippedCube(k) }, D) { RepairOnRefusal = false, Orientation = Nesting };
                 Assert.True(nested.Compute(), nested.Error);
                 Assert.Equal(26, Invariance.Volume(nested.Result), 9);
                 Assert.Equal(0, nested.Report.InsideOutCells);
@@ -377,7 +377,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 top = Box(0, 0, 1, 1, 1, 2);
             top.ReverseTriOrientation(top.TriangleIndices().First());
-            var p = new SolidBooleanPipeline(new List<DMesh3> { Box(-5, -5, -5, 5, 5, 5), Together(Box(0, 0, 0, 1, 1, 1), top) }, D) { Orientation = Nesting };
+            var p = new SolidBooleanPipeline(new List<DMesh3> { Box(-5, -5, -5, 5, 5, 5), Together(Box(0, 0, 0, 1, 1, 1), top) }, D) { RepairOnRefusal = false, Orientation = Nesting };
             Assert.False(p.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InconsistentOrientation, p.Status);
             Assert.Contains("not embedded", p.Error);
@@ -589,12 +589,12 @@ namespace geometry3Sharp.Tests
         {
             // pinned behaviour change: a consistently inverted closed tool was Success with an empty solid (27), now InsideOutInput
             var parts = new List<DMesh3> { Box(-1, -1, -1, 2, 2, 2), Inverted(Box(0, 0, 0, 1, 1, 1)) };
-            var defaults = new SolidBooleanPipeline(parts, D);
+            var defaults = new SolidBooleanPipeline(parts, D) { RepairOnRefusal = false };
             Assert.False(defaults.AllowInsideOutInputs);
             Assert.False(defaults.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, defaults.Status);
             Assert.Null(defaults.Result);
-            var allowed = new SolidBooleanPipeline(parts, D) { AllowInsideOutInputs = true };
+            var allowed = new SolidBooleanPipeline(parts, D) { RepairOnRefusal = false, AllowInsideOutInputs = true };
             Assert.True(allowed.Compute(), allowed.Error);
             Assert.Equal(27, Invariance.Volume(allowed.Result), 9);
         }

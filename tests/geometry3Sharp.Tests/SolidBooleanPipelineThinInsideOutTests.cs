@@ -130,7 +130,7 @@ namespace geometry3Sharp.Tests
         [InlineData(0.25)]
         public void InsideOutLens_NotThin_IsStillRefused(double lift)
         {
-            var p = new SolidBooleanPipeline(Inputs(Outside, lift), I);
+            var p = new SolidBooleanPipeline(Inputs(Outside, lift), I) { RepairOnRefusal = false };
             Assert.False(p.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, p.Status);
             Assert.Equal(1, p.Report.InsideOutCells);
@@ -185,7 +185,7 @@ namespace geometry3Sharp.Tests
         {
             var lens = new DMesh3();
             AddLens(lens, 0.75, 0.5, ThinLift);
-            var p = new SolidBooleanPipeline(new List<DMesh3> { lens, Other() }, I);
+            var p = new SolidBooleanPipeline(new List<DMesh3> { lens, Other() }, I) { RepairOnRefusal = false };
             Assert.False(p.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, p.Status);
         }

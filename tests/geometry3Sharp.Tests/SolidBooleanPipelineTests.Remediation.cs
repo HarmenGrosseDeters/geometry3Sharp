@@ -157,7 +157,7 @@ namespace geometry3Sharp.Tests
 
             // 1. With AllowInsideOutInputs = false, ConfigureBoolean cannot disable CountInsideOutCells (single-pass)
             var locked = new SolidBooleanPipeline(good, inverted, U) {
-                ConfigureBoolean = op => op.CountInsideOutCells = false
+                RepairOnRefusal = false, ConfigureBoolean = op => op.CountInsideOutCells = false
             };
             Assert.False(locked.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, locked.Status);
@@ -172,7 +172,7 @@ namespace geometry3Sharp.Tests
                 RemBox(new Vector3d(2, 0, 0), new Vector3d(4, 2, 2), invert: true)
             };
             var lockedBatch = new SolidBooleanPipeline(batchMeshes, U) {
-                BatchUnion = SolidBooleanPipeline.BatchUnionModes.ForceBatched,
+                RepairOnRefusal = false, BatchUnion = SolidBooleanPipeline.BatchUnionModes.ForceBatched,
                 ConfigureBoolean = op => op.CountInsideOutCells = false
             };
             Assert.False(lockedBatch.Compute());
@@ -181,7 +181,7 @@ namespace geometry3Sharp.Tests
 
             // 3. With AllowInsideOutInputs = true, caller may disable CountInsideOutCells via ConfigureBoolean
             var allowed = new SolidBooleanPipeline(good, inverted, U) {
-                AllowInsideOutInputs = true,
+                RepairOnRefusal = false, AllowInsideOutInputs = true,
                 ConfigureBoolean = op => op.CountInsideOutCells = false
             };
             Assert.True(allowed.Compute(), allowed.Error);
@@ -195,7 +195,7 @@ namespace geometry3Sharp.Tests
             DMesh3 hugeB = RemBox(new Vector3d(0.5 * s, 0, 0), new Vector3d(1.5 * s, s, s));
             bool sawSafeRoundingOff = false;
             var noSafeRound = new SolidBooleanPipeline(hugeA, hugeB, U) {
-                ConfigureBoolean = op => { op.SafeRounding = false; sawSafeRoundingOff = !op.SafeRounding; }
+                RepairOnRefusal = false, ConfigureBoolean = op => { op.SafeRounding = false; sawSafeRoundingOff = !op.SafeRounding; }
             };
             Assert.True(noSafeRound.Compute(), noSafeRound.Error);
             Assert.True(sawSafeRoundingOff);
@@ -213,20 +213,20 @@ namespace geometry3Sharp.Tests
             DMesh3 open = RemOpenBoxMissingTop(Vector3d.Zero, new Vector3d(2, 2, 2));
 
             // Clean success -> NotCleanReason == "" and Clean == true
-            var clean = new SolidBooleanPipeline(a, b, U);
+            var clean = new SolidBooleanPipeline(a, b, U) { RepairOnRefusal = false };
             Assert.True(clean.Compute(), clean.Error);
             Assert.Equal("", clean.Report.NotCleanReason);
             Assert.True(clean.Report.Clean);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(clean.Result));
 
             // Empty intersection -> NotCleanReason == "empty" and Clean == false
-            var empty = new SolidBooleanPipeline(a, far, I);
+            var empty = new SolidBooleanPipeline(a, far, I) { RepairOnRefusal = false };
             Assert.True(empty.Compute(), empty.Error);
             Assert.Equal("empty", empty.Report.NotCleanReason);
             Assert.False(empty.Report.Clean);
 
             // Failed run (OpenInput) -> owner decision F7: Clean stays literally NotCleanReason == ""
-            var failed = new SolidBooleanPipeline(a, open, U);
+            var failed = new SolidBooleanPipeline(a, open, U) { RepairOnRefusal = false };
             Assert.False(failed.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, failed.Status);
             Assert.Equal("", failed.Report.NotCleanReason);
@@ -544,33 +544,33 @@ namespace geometry3Sharp.Tests
             DMesh3 boxB = RemBox(new Vector3d(1, 0, 0), new Vector3d(3, 2, 2));
 
             // ---- A. InvalidInput variants ----
-            var invMulti = new SolidBooleanPipeline(boxA, boxB, U) { TargetTriangleCount = 10, TargetFraction = 0.5 };
+            var invMulti = new SolidBooleanPipeline(boxA, boxB, U) { RepairOnRefusal = false, TargetTriangleCount = 10, TargetFraction = 0.5 };
             Assert.False(invMulti.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InvalidInput, invMulti.Status);
             Assert.Contains(invMulti.Report.Remediations, r => r.ActionId == "use_single_reduction_criterion");
             allRemediations.AddRange(invMulti.Report.Remediations);
 
-            var invPair = new SolidBooleanPipeline(boxA, boxB, U) { PairContacts = true, MaxDeviation = 0.1, MaxDeviationTwoSided = true };
+            var invPair = new SolidBooleanPipeline(boxA, boxB, U) { RepairOnRefusal = false, PairContacts = true, MaxDeviation = 0.1, MaxDeviationTwoSided = true };
             Assert.False(invPair.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InvalidInput, invPair.Status);
             Assert.Contains(invPair.Report.Remediations, r => r.ActionId == "disable_two_sided_deviation_for_pair_contacts");
             Assert.Contains(invPair.Report.Remediations, r => r.ActionId == "disable_pair_contacts");
             allRemediations.AddRange(invPair.Report.Remediations);
 
-            var invNull = new SolidBooleanPipeline(new DMesh3[] { boxA, null }, U);
+            var invNull = new SolidBooleanPipeline(new DMesh3[] { boxA, null }, U) { RepairOnRefusal = false };
             Assert.False(invNull.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InvalidInput, invNull.Status);
             Assert.Contains(invNull.Report.Remediations, r => r.ActionId == "provide_valid_inputs" && r.TargetInput == 1);
             allRemediations.AddRange(invNull.Report.Remediations);
 
-            var invParam = new SolidBooleanPipeline(boxA, boxB, U) { InputGrid = 0.3 };
+            var invParam = new SolidBooleanPipeline(boxA, boxB, U) { RepairOnRefusal = false, InputGrid = 0.3 };
             Assert.False(invParam.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InvalidInput, invParam.Status);
             Assert.Contains(invParam.Report.Remediations, r => r.ActionId == "fix_invalid_parameter");
             allRemediations.AddRange(invParam.Report.Remediations);
 
             // ---- B. OpenInput (Refuse + failing AutoRepair on flat sheet) ----
-            var openRefuse = new SolidBooleanPipeline(boxA, RemOpenBoxMissingTop(Vector3d.Zero, new Vector3d(2, 2, 2)), U);
+            var openRefuse = new SolidBooleanPipeline(boxA, RemOpenBoxMissingTop(Vector3d.Zero, new Vector3d(2, 2, 2)), U) { RepairOnRefusal = false };
             Assert.False(openRefuse.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, openRefuse.Status);
             Assert.NotEmpty(openRefuse.Report.InputDiagnostics);
@@ -580,7 +580,7 @@ namespace geometry3Sharp.Tests
             allRemediations.AddRange(openRefuse.Report.Remediations);
 
             var openAutoFail = new SolidBooleanPipeline(boxA, RemFlatSheet(1.0, -1.0, 3.0), U) {
-                InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair
+                RepairOnRefusal = false, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair
             };
             Assert.False(openAutoFail.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, openAutoFail.Status);
@@ -590,7 +590,7 @@ namespace geometry3Sharp.Tests
             // ---- C. InconsistentOrientation ----
             DMesh3 flipped = RemBox(new Vector3d(1, 0, 0), new Vector3d(3, 2, 2));
             flipped.ReverseTriOrientation(0);
-            var incOrient = new SolidBooleanPipeline(boxA, flipped, U);
+            var incOrient = new SolidBooleanPipeline(boxA, flipped, U) { RepairOnRefusal = false };
             Assert.False(incOrient.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InconsistentOrientation, incOrient.Status);
             Assert.Contains(incOrient.Report.Remediations, r => r.ActionId == "orient_by_nesting" && r.TargetInput == 1);
@@ -598,7 +598,7 @@ namespace geometry3Sharp.Tests
             allRemediations.AddRange(incOrient.Report.Remediations);
 
             // ---- D. InsideOutInput ----
-            var insideOut = new SolidBooleanPipeline(boxA, RemBox(new Vector3d(1, 0, 0), new Vector3d(3, 2, 2), invert: true), U);
+            var insideOut = new SolidBooleanPipeline(boxA, RemBox(new Vector3d(1, 0, 0), new Vector3d(3, 2, 2), invert: true), U) { RepairOnRefusal = false };
             Assert.False(insideOut.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, insideOut.Status);
             Assert.Contains(insideOut.Report.Remediations, r => r.ActionId == "orient_by_nesting" && r.TargetInput == 1);
@@ -608,7 +608,7 @@ namespace geometry3Sharp.Tests
             // ---- E. ThinInput ----
             DMesh3 thinPlate = RemBox(Vector3d.Zero, new Vector3d(2, 2, 0.01));
             var thinRefuse = new SolidBooleanPipeline(boxA, thinPlate, U) {
-                MinThickness = 0.1,
+                RepairOnRefusal = false, MinThickness = 0.1,
                 ThinInputs = SolidBooleanPipeline.ThinInputModes.Refuse
             };
             Assert.False(thinRefuse.Compute());
@@ -620,7 +620,7 @@ namespace geometry3Sharp.Tests
 
             // ---- F. BooleanFailed: BudgetExceeded, SheetRefused (RimInsideWorkpiece & UncutComponents), RoundingNotClean ----
             var budget = new SolidBooleanPipeline(boxA, boxB, U) {
-                ConfigureBoolean = op => op.MaxPieces = 1
+                RepairOnRefusal = false, ConfigureBoolean = op => op.MaxPieces = 1
             };
             Assert.False(budget.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.BooleanFailed, budget.Status);
@@ -629,7 +629,7 @@ namespace geometry3Sharp.Tests
             allRemediations.AddRange(budget.Report.Remediations);
 
             var shortSheet = new SolidBooleanPipeline(boxA, RemFlatSheet(1.0, 0.2, 1.8), D) {
-                InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet },
+                RepairOnRefusal = false, InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet },
                 AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None
             };
             Assert.False(shortSheet.Compute());
@@ -644,7 +644,7 @@ namespace geometry3Sharp.Tests
             DMesh3 twoBoxes = RemBox(Vector3d.Zero, new Vector3d(2, 2, 2));
             MeshEditor.Append(twoBoxes, RemBox(new Vector3d(5, 0, 0), new Vector3d(7, 2, 2)));
             var uncutSheet = new SolidBooleanPipeline(twoBoxes, RemFlatSheet(1.0, -1.0, 3.0), D) {
-                InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet }
+                RepairOnRefusal = false, InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet }
             };
             Assert.False(uncutSheet.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.BooleanFailed, uncutSheet.Status);
@@ -656,7 +656,7 @@ namespace geometry3Sharp.Tests
             // ---- G. VerificationFailed (InputIntentGuard & NoInventedSurface) ----
             DMesh3 outwardCavity = RemOutwardCavityBox();
             var verifyIntent = new SolidBooleanPipeline(outwardCavity, RemBox(new Vector3d(3, 0, 0), new Vector3d(5, 4, 4)), U) {
-                Verification = SolidBooleanPipeline.VerificationModes.InputIntentGuard
+                RepairOnRefusal = false, Verification = SolidBooleanPipeline.VerificationModes.InputIntentGuard
             };
             Assert.False(verifyIntent.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.VerificationFailed, verifyIntent.Status);
@@ -664,7 +664,7 @@ namespace geometry3Sharp.Tests
             allRemediations.AddRange(verifyIntent.Report.Remediations);
 
             var verifyInvented = new SolidBooleanPipeline(boxA, RemOpenBoxMissingTop(new Vector3d(1, 0, 0), new Vector3d(3, 2, 2)), U) {
-                InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair,
+                RepairOnRefusal = false, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair,
                 Verification = SolidBooleanPipeline.VerificationModes.NoInventedSurface,
                 MaxInventedSurfaceShare = 0
             };
@@ -676,7 +676,7 @@ namespace geometry3Sharp.Tests
             // ---- H. Cancelled ----
             var cts = new CancellationTokenSource();
             cts.Cancel();
-            var cancelled = new SolidBooleanPipeline(boxA, boxB, U) { Cancellation = cts.Token };
+            var cancelled = new SolidBooleanPipeline(boxA, boxB, U) { RepairOnRefusal = false, Cancellation = cts.Token };
             Assert.False(cancelled.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.Cancelled, cancelled.Status);
             Assert.Contains(cancelled.Report.Remediations, r => r.ActionId == "retry_without_cancellation");
@@ -684,7 +684,7 @@ namespace geometry3Sharp.Tests
 
             // ---- I. Actionable Warnings on PipelineStatus.Success ----
             // 1. InputsWithWindingOutsideZeroOne
-            var warnWinding = new SolidBooleanPipeline(outwardCavity, RemBox(new Vector3d(3, 0, 0), new Vector3d(5, 4, 4)), U);
+            var warnWinding = new SolidBooleanPipeline(outwardCavity, RemBox(new Vector3d(3, 0, 0), new Vector3d(5, 4, 4)), U) { RepairOnRefusal = false };
             Assert.True(warnWinding.Compute(), warnWinding.Error);
             Assert.Contains(0, warnWinding.Report.InputsWithWindingOutsideZeroOne);
             Assert.Contains(warnWinding.Report.Remediations, r => r.ActionId == "orient_by_nesting" && r.TargetInput == 0);
@@ -693,7 +693,7 @@ namespace geometry3Sharp.Tests
             // 2. EmptyAfterRounding (MinThickness removes thin intersection slab)
             DMesh3 slabA = RemBox(Vector3d.Zero, new Vector3d(2, 2, 2));
             DMesh3 slabB = RemBox(new Vector3d(1.99, 0, 0), new Vector3d(4, 2, 2));
-            var warnEmpty = new SolidBooleanPipeline(slabA, slabB, I) { MinThickness = 0.05 };
+            var warnEmpty = new SolidBooleanPipeline(slabA, slabB, I) { RepairOnRefusal = false, MinThickness = 0.05 };
             Assert.True(warnEmpty.Compute(), warnEmpty.Error);
             Assert.Equal(SolidBooleanResultKind.EmptyAfterRounding, warnEmpty.Report.ResultKind);
             Assert.Contains(warnEmpty.Report.Remediations, r => r.ActionId == "inspect_empty_after_rounding");
@@ -702,7 +702,7 @@ namespace geometry3Sharp.Tests
             // 3. SolidWithContacts (edge-touching boxes in Union)
             DMesh3 touchA = RemBox(Vector3d.Zero, new Vector3d(1, 1, 1));
             DMesh3 touchB = RemBox(new Vector3d(1, 1, 0), new Vector3d(2, 2, 1));
-            var warnContacts = new SolidBooleanPipeline(touchA, touchB, U);
+            var warnContacts = new SolidBooleanPipeline(touchA, touchB, U) { RepairOnRefusal = false };
             Assert.True(warnContacts.Compute(), warnContacts.Error);
             Assert.Equal(SolidBooleanResultKind.SolidWithContacts, warnContacts.Report.ResultKind);
             Assert.Contains(warnContacts.Report.Remediations, r => r.ActionId == "separate_self_contacts");
@@ -712,7 +712,7 @@ namespace geometry3Sharp.Tests
             DMesh3 sphereA = Sphere(Vector3d.Zero, 1.0, 8);
             DMesh3 sphereB = Sphere(new Vector3d(1.0, 0, 0), 1.0, 8);
             var warnStop = new SolidBooleanPipeline(sphereA, sphereB, U) {
-                TargetTriangleCount = 12,
+                RepairOnRefusal = false, TargetTriangleCount = 12,
                 MaxDeviation = 1e-9
             };
             Assert.True(warnStop.Compute(), warnStop.Error);
@@ -721,7 +721,7 @@ namespace geometry3Sharp.Tests
             allRemediations.AddRange(warnStop.Report.Remediations);
 
             // 5. ThinComponentsKept > 0 (thin CAD layers thinner than strict rounding bound -> kept by ScaleDisparity)
-            var warnThinKept = new SolidBooleanPipeline(SolidBooleanPipelineThinSolidTests.Layers(), U);
+            var warnThinKept = new SolidBooleanPipeline(SolidBooleanPipelineThinSolidTests.Layers(), U) { RepairOnRefusal = false };
             Assert.True(warnThinKept.Compute(), warnThinKept.Error);
             Assert.True(warnThinKept.Report.ThinComponentsKept > 0, "Expected ThinComponentsKept > 0 on thin layers union");
             Assert.Contains(warnThinKept.Report.Remediations, r => r.ActionId == "filter_thin_solids");
@@ -751,7 +751,7 @@ namespace geometry3Sharp.Tests
             DMesh3 inv = RemBox(new Vector3d(1, 0, 0), new Vector3d(3, 2, 2), invert: true);
 
             // Reuse single instance across Diagnose (fail) -> Compute (fail) -> Compute (clean) -> Diagnose (clean)
-            var p = new SolidBooleanPipeline(a, open, U);
+            var p = new SolidBooleanPipeline(a, open, U) { RepairOnRefusal = false };
             Assert.False(p.Diagnose());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
             Assert.Equal(2, p.Report.InputDiagnostics.Count);
@@ -773,7 +773,7 @@ namespace geometry3Sharp.Tests
             Assert.Empty(p.Report.Remediations);
 
             // Compare reused clean Compute() bit-for-bit against a fresh instance
-            var fresh = new SolidBooleanPipeline(a, b, U);
+            var fresh = new SolidBooleanPipeline(a, b, U) { RepairOnRefusal = false };
             Assert.True(fresh.Compute(), fresh.Error);
             Assert.Equal(fresh.Result.VertexCount, p.Result.VertexCount);
             Assert.Equal(fresh.Result.TriangleCount, p.Result.TriangleCount);
@@ -781,8 +781,8 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(fresh.Result.GetVertex(vid), p.Result.GetVertex(vid));
 
             // Determinism of Diagnose() and Remediations on repeated runs (Union OpenInput refusal + Difference auto-sheet advisory)
-            var d1 = new SolidBooleanPipeline(a, open, U);
-            var d2 = new SolidBooleanPipeline(a, open, U);
+            var d1 = new SolidBooleanPipeline(a, open, U) { RepairOnRefusal = false };
+            var d2 = new SolidBooleanPipeline(a, open, U) { RepairOnRefusal = false };
             Assert.False(d1.Diagnose());
             Assert.False(d2.Diagnose());
             Assert.Equal(d1.Report.InputDiagnostics.Count, d2.Report.InputDiagnostics.Count);
@@ -791,8 +791,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(d1.Report.Remediations.Select(r => r.ActionId).ToArray(),
                          d2.Report.Remediations.Select(r => r.ActionId).ToArray());
 
-            var ds1 = new SolidBooleanPipeline(a, open, D);
-            var ds2 = new SolidBooleanPipeline(a, open, D);
+            var ds1 = new SolidBooleanPipeline(a, open, D) { RepairOnRefusal = false };
+            var ds2 = new SolidBooleanPipeline(a, open, D) { RepairOnRefusal = false };
             Assert.True(ds1.Diagnose(), ds1.Error);
             Assert.True(ds2.Diagnose(), ds2.Error);
             Assert.Equal(ds1.Report.Remediations.Select(r => r.ActionId).ToArray(),
@@ -1153,10 +1153,10 @@ namespace geometry3Sharp.Tests
             // Control: when the inverted sliver is the ONLY component of input 0, DropThinInsideOut keeps it,
             // so both Diagnose() and Compute() still refuse with InsideOutInput.
             DMesh3 onlySliver = RemBox(new Vector3d(0, 0, 0), new Vector3d(20.0, 20.0, 1e-6), invert: true);
-            var pOnlyDiag = new SolidBooleanPipeline(onlySliver, input1, U);
+            var pOnlyDiag = new SolidBooleanPipeline(onlySliver, input1, U) { RepairOnRefusal = false };
             Assert.False(pOnlyDiag.Diagnose());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, pOnlyDiag.Status);
-            var pOnlyComp = new SolidBooleanPipeline(onlySliver, input1, U);
+            var pOnlyComp = new SolidBooleanPipeline(onlySliver, input1, U) { RepairOnRefusal = false };
             Assert.False(pOnlyComp.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, pOnlyComp.Status);
         }
@@ -1284,7 +1284,7 @@ namespace geometry3Sharp.Tests
             Assert.False(SolidBooleanPipeline.DiagnoseInput(mixed1, 1).IsInsideOut);
 
             // Single-pass
-            var single = new SolidBooleanPipeline(good0, mixed1, U);
+            var single = new SolidBooleanPipeline(good0, mixed1, U) { RepairOnRefusal = false };
             Assert.False(single.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, single.Status);
             Assert.NotEmpty(single.Report.Remediations);
@@ -1294,7 +1294,7 @@ namespace geometry3Sharp.Tests
             // BatchUnion (3+ inputs so ForceBatched uses runBatchUnion)
             DMesh3 good2 = RemBox(new Vector3d(50, 0, 0), new Vector3d(51, 1, 1));
             var batched = new SolidBooleanPipeline(new[] { good0, mixed1, good2 }, U) {
-                BatchUnion = SolidBooleanPipeline.BatchUnionModes.ForceBatched
+                RepairOnRefusal = false, BatchUnion = SolidBooleanPipeline.BatchUnionModes.ForceBatched
             };
             Assert.False(batched.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, batched.Status);
@@ -1399,7 +1399,7 @@ namespace geometry3Sharp.Tests
             };
 
             var diag = new SolidBooleanPipeline(new[] { closedWork, cuttingSheet, openTool }, D) {
-                InputRoles = roles,
+                RepairOnRefusal = false, InputRoles = roles,
                 InputRepair = SolidBooleanPipeline.InputRepairModes.Refuse
             };
             Assert.False(diag.Diagnose());
@@ -1409,7 +1409,7 @@ namespace geometry3Sharp.Tests
             AssertRunRemediationsValid(diag.Report.Remediations);
 
             var comp = new SolidBooleanPipeline(new[] { closedWork, cuttingSheet, openTool }, D) {
-                InputRoles = roles,
+                RepairOnRefusal = false, InputRoles = roles,
                 InputRepair = SolidBooleanPipeline.InputRepairModes.Refuse
             };
             Assert.False(comp.Compute());
@@ -1427,12 +1427,12 @@ namespace geometry3Sharp.Tests
             DMesh3 openWork = RemOpenBoxMissingTop(Vector3d.Zero, new Vector3d(2, 2, 2));
             DMesh3 tool = RemBox(new Vector3d(0.5, 0.5, 0.5), new Vector3d(1.5, 1.5, 3.0));
 
-            var diag = new SolidBooleanPipeline(openWork, tool, D);
+            var diag = new SolidBooleanPipeline(openWork, tool, D) { RepairOnRefusal = false };
             Assert.False(diag.Diagnose());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, diag.Status);
             Assert.DoesNotContain(diag.Report.Remediations, r => r.ActionId == "set_input_role_sheet");
 
-            var comp = new SolidBooleanPipeline(openWork, tool, D);
+            var comp = new SolidBooleanPipeline(openWork, tool, D) { RepairOnRefusal = false };
             Assert.False(comp.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, comp.Status);
             Assert.DoesNotContain(comp.Report.Remediations, r => r.ActionId == "set_input_role_sheet");
@@ -1466,12 +1466,12 @@ namespace geometry3Sharp.Tests
             DMesh3 work = RemBox(Vector3d.Zero, new Vector3d(2, 2, 2));
             DMesh3 openTool = RemOpenBoxMissingTop(new Vector3d(0.5, 0.5, 0.5), new Vector3d(1.5, 1.5, 1.5));
 
-            var diag = new SolidBooleanPipeline(work, openTool, D);
+            var diag = new SolidBooleanPipeline(work, openTool, D) { RepairOnRefusal = false };
             Assert.True(diag.Diagnose(), diag.Status + ": " + diag.Error);
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.Success, diag.Status);
             Assert.Contains(diag.Report.Remediations, r => r.ActionId == "set_input_role_sheet" && r.TargetInput == 1);
 
-            var comp = new SolidBooleanPipeline(work, openTool, D);
+            var comp = new SolidBooleanPipeline(work, openTool, D) { RepairOnRefusal = false };
             Assert.False(comp.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, comp.Status);
         }

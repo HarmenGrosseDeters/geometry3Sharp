@@ -102,23 +102,25 @@ namespace gs
             }
         }
 
-        // Report.InputsWithFilledHollows: the inputs with such a space, where the result depends on it. After a success
-        void findFilledHollows()
+        bool hollowsLooked;     // (by the running Compute(), for the result with repaired copies)
+
+        // Report.InputsWithFilledHollows: the inputs as given with such a space, where the result depends on it. After a success; where the inputs as given are refused, the operation cannot say it, and they are named
+        void findFilledHollows(List<DMesh3> given)
         {
             List<DMesh3> empty = null;
             var found = new List<int>();
-            for (int i = 0; i < Inputs.Count; ++i) {
+            for (int i = 0; i < given.Count; ++i) {
                 // (not only the inputs in Report.InputsWithWindingOutsideZeroOne: with a body that floats in the hollow the classification does not name the solid around it)
-                if (Inputs[i] == null || isSheet(i))
+                if (given[i] == null || isSheet(i))
                     continue;
-                DMesh3 once = FilledHollows.Find(Inputs[i], () => Cancellation.IsCancellationRequested);
+                DMesh3 once = FilledHollows.Find(given[i], () => Cancellation.IsCancellationRequested);
                 if (once == null)
                     continue;
-                empty = empty ?? new List<DMesh3>(Inputs);
+                empty = empty ?? new List<DMesh3>(given);
                 empty[i] = once;
                 found.Add(i);
             }
-            if (found.Count == 0 || sameResult(Inputs, empty))
+            if (found.Count == 0 || sameResult(given, empty))
                 return;
             Report.InputsWithFilledHollows.AddRange(found);
             Report.RepairVolumeNotConfirmed = true;

@@ -63,7 +63,7 @@ namespace geometry3Sharp.Tests
 
         static SolidBooleanPipeline Run(DMesh3 a, DMesh3 b, Ops op, SolidBooleanRepairCache cache = null)
         {
-            var p = new SolidBooleanPipeline(a, b, op) { RepairOnRefusal = true, RepairOnRefusalCache = cache };
+            var p = new SolidBooleanPipeline(a, b, op) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, RepairOnRefusalCache = cache };
             p.Compute();
             return p;
         }
@@ -106,7 +106,7 @@ namespace geometry3Sharp.Tests
             foreach (double height in new[] { 0.3, 0.05 })
                 foreach (bool sheet in new[] { false, true }) {
                     DMesh3 tube = Tube(5, 0.1, height);
-                    var p = new SolidBooleanPipeline(sheet ? Open(Sheet(7), tube) : Open(tube), Tool(), Ops.Union) { RepairOnRefusal = true };
+                    var p = new SolidBooleanPipeline(sheet ? Open(Sheet(7), tube) : Open(tube), Tool(), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false };
                     p.RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 12) return; r.RepairF = m => Box(0, 2); r.PassThroughCleanParts = false; };
                     Assert.Equal(height < 0.1, p.Compute());
                     if (height < 0.1) {
@@ -122,7 +122,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ASolidLostBesideASheet_IsRefused()
         {
-            var p = new SolidBooleanPipeline(Open(Sheet(7), Box(5, 0.02)), Tool(), Ops.Union) { RepairOnRefusal = true };
+            var p = new SolidBooleanPipeline(Open(Sheet(7), Box(5, 0.02)), Tool(), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false };
             p.RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 12) return; r.RepairF = m => Join(Box(0, 2), Box(5, 1)); r.PassThroughCleanParts = false; r.MinVolumeIoU = 0.5; };
             Assert.False(p.Compute());
             Assert.Contains(p.Report.Route, s => s.Change.Contains("MeshRobustRepair refused input 0 (" + MeshRobustRepair.LostFarOpenPart));
@@ -183,7 +183,7 @@ namespace geometry3Sharp.Tests
         public void WallsThatTogetherBoundASolid_AreNoLooseSheets(double gap, bool mixed)
         {
             foreach (double size in new[] { 0.04, 0.4 }) {
-                var p = new SolidBooleanPipeline(Open(Sheet(7), Walls(5, size, gap, mixed)), Tool(), Ops.Union) { RepairOnRefusal = true };
+                var p = new SolidBooleanPipeline(Open(Sheet(7), Walls(5, size, gap, mixed)), Tool(), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false };
                 p.RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 12) return; r.RepairF = m => Box(0, 2); r.PassThroughCleanParts = false; };
                 Assert.False(p.Compute(), size + " " + p.Report.RepairVolumeNotConfirmed);
                 Assert.Contains(p.Report.Route, s => s.Change.Contains("MeshRobustRepair refused input 0"));
@@ -240,7 +240,7 @@ namespace geometry3Sharp.Tests
                 if (open)
                     box.RemoveTriangle(3);
                 MeshTransforms.Translate(box, 0, 0.2, 0.1 + 0.0101);
-                var p = new SolidBooleanPipeline(Open(Sheet(5), box), Tool(), Ops.Union) { RepairOnRefusal = true };
+                var p = new SolidBooleanPipeline(Open(Sheet(5), box), Tool(), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false };
                 p.RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 12) return; r.RepairF = m => Box(0, 2); r.PassThroughCleanParts = false; };
                 bool ok = p.Compute();
                 Assert.True(!ok || Invariance.Volume(p.Result) > 8.5 + 7e-6, "open " + open + ": the small box is missing");

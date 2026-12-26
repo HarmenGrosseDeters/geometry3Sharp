@@ -88,10 +88,10 @@ namespace gs
         internal void AddReading(DMesh3 mesh, bool turn, bool oneSide, DMesh3 copy, SolidBooleanDoubledInput doubled, SolidBooleanTurnedInput turned)
         {
             lock (entries) {
-                readings.RemoveAll(x => ReferenceEquals(x.Input, mesh));
+                readings.RemoveAll(x => ReferenceEquals(x.Input, mesh) && ((x.Turn == turn && x.OneSide == oneSide) || x.Timestamp != mesh.Timestamp));
                 readings.Add(new Reading { Input = mesh, Timestamp = mesh.Timestamp, Copy = copy, CopyTimestamp = copy == null ? 0 : copy.Timestamp, Turn = turn, OneSide = oneSide,
                     Doubled = clone(doubled), Turned = clone(turned) });
-                if (readings.Count > Capacity)
+                if (readings.Count > 2 * Capacity)        // (a run can ask for one with its parts turned and one without)
                     readings.RemoveAt(0);
             }
         }

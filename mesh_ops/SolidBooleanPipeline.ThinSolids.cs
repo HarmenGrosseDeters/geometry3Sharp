@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Diagnostics;
 using System.Numerics;
 using System.Threading;
@@ -91,9 +92,17 @@ namespace gs
         /// no vertex decides; a candidate that crosses the rest with every vertex inside it stays too. An input that would lose all
         /// of its triangles is kept as it is. Returns given itself when nothing is dropped, else a new list with copies of the
         /// changed inputs (the others are the same objects). Volumes are taken relative to a vertex of each component, in a fixed
-        /// order: a scale by 2^k scales every value exactly
+        /// order: a scale by 2^k scales every value exactly. Then the same for the parts joined by the positions of their corners: a leftover stored several times, or as loose triangles, has open edges and is no component. (Such a part of a winding-closed
+        /// input is winding-closed itself)
         /// </summary>
         internal static List<DMesh3> DropThinInsideOut(List<DMesh3> given, bool[] solid, List<SolidBooleanDroppedComponent> dropped)
+        {
+            List<DMesh3> rest = dropThinInsideOut(given, solid, dropped, false);
+            // (a mesh without an open edge has no leftover but its components)
+            return dropThinInsideOut(rest, solid.Select((s, i) => s && !rest[i].IsClosed()).ToArray(), dropped, true);
+        }
+
+        static List<DMesh3> dropThinInsideOut(List<DMesh3> given, bool[] solid, List<SolidBooleanDroppedComponent> dropped, bool byPosition)
         {
             int n = given.Count;
             var tris = new int[n][][];
@@ -105,16 +114,15 @@ namespace gs
                 if (!solid[i] || given[i].TriangleCount == 0)
                     continue;
                 DMesh3 mesh = given[i];
-                var cc = new MeshConnectedComponents(mesh);
-                cc.FindConnectedT();
-                int m = cc.Count;
+                int[][] parts = byPosition ? ResultCheck.Parts(mesh, ResultCheck.Weld(mesh)).ConvertAll(p => p.ToArray()).ToArray() : componentsOf(mesh);
+                int m = parts.Length;
                 tris[i] = new int[m][];
                 vol[i] = new double[m];
                 area[i] = new double[m];
                 boxes[i] = new AxisAlignedBox3d[m];
                 extents[i] = new double[m];
                 for (int c = 0; c < m; ++c) {
-                    int[] ct = cc.Components[c].Indices;
+                    int[] ct = parts[c];
                     tris[i][c] = ct;
                     Vector3d o = mesh.GetVertex(mesh.GetTriangle(ct[0]).a);
                     double v6 = 0, a2 = 0;
@@ -145,7 +153,7 @@ namespace gs
                     // exact sign of the volume: the sign is decided exactly, the doubles only bound the magnitude)
                     if (!(2 * Math.Abs(vol[i][c]) < InsideOutThinBound * extents[i][c] * area[i][c]))
                         continue;
-                    if (!closed_and_consistent(mesh, tris[i][c]) || MeshPostRepairCleanup.volume_sign(mesh, tris[i][c]) >= 0)
+                    if (!(byPosition || closed_and_consistent(mesh, tris[i][c])) || MeshPostRepairCleanup.volume_sign(mesh, tris[i][c]) >= 0)
                         continue;
                     candidates.Add(c);
                     candidateTriangles += tris[i][c].Length;
@@ -186,6 +194,16 @@ namespace gs
                 result[i] = copy;
             }
             return result;
+        }
+
+        static int[][] componentsOf(DMesh3 mesh)
+        {
+            var cc = new MeshConnectedComponents(mesh);
+            cc.FindConnectedT();
+            var parts = new int[cc.Count][];
+            for (int c = 0; c < parts.Length; ++c)
+                parts[c] = cc.Components[c].Indices;
+            return parts;
         }
 
         // every edge of the triangles tris has two triangles that run along it in opposite directions: closed and consistently
