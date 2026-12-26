@@ -171,24 +171,25 @@ namespace geometry3Sharp.Tests
         public void Compute_FillsIt_AndTheTetsAreTheSameWithoutIt()
         {
             DMesh3 input = Grooved(); MeshTetrahedralization make(bool measure) => new MeshTetrahedralization(input) { MeasureDistance = measure };
+            Assert.False(new MeshTetrahedralization(input).MeasureDistance);
             MeshTetrahedralization with = make(true), without = make(false); Assert.True(with.Compute()); Assert.True(without.Compute());
             Assert.Equal(without.Result.Vertices, with.Result.Vertices); Assert.Equal(without.Result.Tets, with.Result.Tets); Assert.True(double.IsNaN(without.Fidelity.WholeSurfaceDistance));
             double d = with.Fidelity.WholeSurfaceDistance; Assert.InRange(with.Fidelity.SurfaceDistance, 0.02, 0.03); Assert.InRange(d, 0.6, 0.8);      // (the wrap rounds the floor of the groove off)
             Assert.Equal(Measured(with.Result, input).WholeSurfaceDistance, d);
             Assert.True(with.Compute()); Assert.Equal(d, with.Fidelity.WholeSurfaceDistance);
             // no limit: nothing is compared with the input
-            var off = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false }; Assert.True(off.Compute()); Assert.True(double.IsNaN(off.Fidelity.WholeSurfaceDistance));
+            var off = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, MeasureDistance = true }; Assert.True(off.Compute()); Assert.True(double.IsNaN(off.Fidelity.WholeSurfaceDistance));
         }
 
         [Fact]
         public void AFilledHollow_OfCompute_FollowsItsOption()
         {
             DMesh3 input = Together(Box(0, 0, 0, 10, 10, 10), Reversed(Box(3, 3, 3, 7, 7, 7)));
-            var t = new MeshTetrahedralization(input) { FillEnclosedCavities = true }; Assert.True(t.Compute(), t.Error); Assert.InRange(t.Fidelity.WholeSurfaceDistance, 0.001, 0.3);
+            var t = new MeshTetrahedralization(input) { FillEnclosedCavities = true, MeasureDistance = true }; Assert.True(t.Compute(), t.Error); Assert.InRange(t.Fidelity.WholeSurfaceDistance, 0.001, 0.3);
             // a hollow between crossing walls, 3 from its middle to a wall
             input = Together(Box(0, 0, 0, 40, 40, 17), Box(0, 0, 23, 40, 40, 40), Box(0, 0, 10, 17, 40, 30), Box(23, 0, 10, 40, 40, 30), Box(10, 0, 10, 30, 17, 30), Box(10, 23, 10, 30, 40, 30));
             foreach (bool fill in new[] { false, true }) {
-                t = new MeshTetrahedralization(input) { FillEnclosedCavities = fill }; Assert.True(t.Compute(), t.Error);
+                t = new MeshTetrahedralization(input) { FillEnclosedCavities = fill, MeasureDistance = true }; Assert.True(t.Compute(), t.Error);
                 Assert.InRange(t.Fidelity.WholeSurfaceDistance, fill ? 0.001 : 16.9, fill ? 1 : 18);
             }
         }
@@ -196,7 +197,7 @@ namespace geometry3Sharp.Tests
         [Theory, InlineData(false, false), InlineData(true, false), InlineData(false, true)]
         public void ACancelWhileMeasuring_EndsCompute(bool tolerance, bool keep)
         {
-            int asked = 0; var t = new MeshTetrahedralization(Grooved()) { SurfaceTolerance = tolerance ? 0.002 : 0, KeepInputSurface = keep };
+            int asked = 0; var t = new MeshTetrahedralization(Grooved()) { SurfaceTolerance = tolerance ? 0.002 : 0, KeepInputSurface = keep, MeasureDistance = true };
             t.CancelF = () => new System.Diagnostics.StackTrace().ToString().Contains("MeasureWholeDistance") && ++asked > 0;
             Assert.False(t.Compute()); Assert.True(asked > 0); Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, t.Status); Assert.Equal(tolerance || keep, t.Result == null);
         }

@@ -66,7 +66,7 @@ namespace g3cli
             c.Run = args => {
                 string output = args.String("output");
                 TetMeshWriter.Format format = TetFormat(args.String("format"), output);
-                var tm = new MeshTetrahedralization((DMesh3)null);
+                var tm = new MeshTetrahedralization((DMesh3)null) { MeasureDistance = true };
                 if (args.Has("relative_alpha")) tm.RelativeAlpha = AtMost(Positive(args, "relative_alpha"), 1000, "relative_alpha");
                 if (args.Has("relative_offset")) tm.RelativeOffset = AtMost(Positive(args, "relative_offset"), 100000, "relative_offset");
                 if (args.Has("min_dihedral")) {
