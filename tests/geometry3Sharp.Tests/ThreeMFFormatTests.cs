@@ -519,5 +519,263 @@ namespace geometry3Sharp.Tests
             Assert.Contains("3D/model.model", result.message);
             Assert.Empty(meshes);
         }
+
+        // ---- checksums (ZipArchive compares none, so a changed byte used to be read as if it were the file) ----
+
+        // two tetrahedra: the parts are the relationships, the model and a second model part
+        static byte[] ThreePartPackage(CompressionLevel level, string comment = "")
+        {
+            string other = Model("<object id=\"1\" type=\"model\">" + TetMesh.Replace("x=\"1\"", "x=\"5\"") + "</object>", "");
+            string root = Model("<object id=\"1\" type=\"model\">" + TetMesh + "</object>" +
+                "<object id=\"2\" type=\"model\"><components xmlns:p=\"http://schemas.microsoft.com/3dmanufacturing/production/2015/06\">" +
+                "<component objectid=\"1\" p:path=\"/3D/other.model\"/></components></object>",
+                "<item objectid=\"2\"/><item objectid=\"1\"/>");
+            MemoryStream ms = new MemoryStream();
+            using (ZipArchive zip = new ZipArchive(ms, ZipArchiveMode.Create, true)) {
+                foreach (string[] part in new[] { new[] { "_rels/.rels", Rels }, new[] { "3D/model.model", root }, new[] { "3D/other.model", other } })
+                    using (Stream s = zip.CreateEntry(part[0], level).Open()) {
+                        byte[] b = Encoding.UTF8.GetBytes(part[1]);
+                        s.Write(b, 0, b.Length);
+                    }
+            }
+            byte[] package = ms.ToArray();
+            if (comment == "")
+                return package;
+            byte[] text = Encoding.ASCII.GetBytes(comment);
+            package[package.Length - 2] = (byte)text.Length;
+            package[package.Length - 1] = (byte)(text.Length >> 8);
+            return package.Concat(text).ToArray();
+        }
+
+        static List<string> Warnings(byte[] package)
+        {
+            List<string> warnings = new List<string>();
+            ThreeMFReader reader = new ThreeMFReader();
+            reader.warningEvent += (text, _) => warnings.Add(text);
+            reader.Read(new MemoryStream(package), ReadOptions.Defaults, new DMesh3Builder());
+            return warnings;
+        }
+
+        static uint Get32(byte[] b, int i) => BitConverter.ToUInt32(b, i);
+
+        // the places of the records of the zip list of entries
+        static List<int> DirectoryRecords(byte[] package)
+        {
+            List<int> records = new List<int>();
+            for (int i = 0; i + 46 <= package.Length; ++i)
+                if (Get32(package, i) == 0x02014b50) records.Add(i);
+            return records;
+        }
+
+        static string UnpackedData(byte[] package)
+        {
+            StringBuilder text = new StringBuilder();
+            using (ZipArchive zip = new ZipArchive(new MemoryStream(package), ZipArchiveMode.Read))
+                foreach (ZipArchiveEntry entry in zip.Entries)
+                    using (Stream s = entry.Open()) {
+                        MemoryStream data = new MemoryStream();
+                        s.CopyTo(data);
+                        text.Append(Convert.ToBase64String(data.ToArray())).Append('|');
+                    }
+            return text.ToString();
+        }
+
+        static string Shape(List<DMesh3> meshes) =>
+            string.Join("|", meshes.Select(m => string.Join(" ", m.Vertices()) + ";" + string.Join(" ", m.Triangles())));
+
+        // every byte of the data of every part, one bit changed: an error, or (a bit that deflate ignores) the same data and meshes
+        [Theory]
+        [InlineData(CompressionLevel.NoCompression)]
+        [InlineData(CompressionLevel.Optimal)]
+        public void Read_ChangedByteOfThePartData_IsAnError(CompressionLevel level)
+        {
+            byte[] package = ThreePartPackage(level);
+            string expected = Shape(Read(package, out IOReadResult ok));
+            Assert.Equal(IOCode.Ok, ok.code);
+            Assert.Empty(Warnings(package));
+            int errors = 0, same = 0;
+            List<int> records = DirectoryRecords(package);
+            Assert.Equal(3, records.Count);
+            foreach (int record in records) {
+                int local = (int)Get32(package, record + 42), size = (int)Get32(package, record + 20);
+                int data = local + 30 + BitConverter.ToUInt16(package, local + 26) + BitConverter.ToUInt16(package, local + 28);
+                for (int i = 0; i < size; ++i) {
+                    byte[] damaged = (byte[])package.Clone();
+                    damaged[data + i] ^= (byte)(1 << (i % 8));
+                    List<DMesh3> meshes = Read(damaged, out IOReadResult result);
+                    if (result.code == IOCode.Ok) {
+                        Assert.Equal(expected, Shape(meshes));
+                        Assert.True(UnpackedData(package) == UnpackedData(damaged), $"changed data of byte {i} read without an error");
+                        ++same;
+                    } else {
+                        Assert.Equal(IOCode.FileParsingError, result.code);
+                        ++errors;
+                    }
+                }
+            }
+            Assert.True(same <= 12, $"{same} changed bytes unpack to the same data, {errors} are errors");
+            Assert.True(errors > 500);
+        }
+
+        // the checksum in the list of entries changed: the data is another than the one written, whichever part it is
+        [Theory]
+        [InlineData(0, "_rels/.rels")]
+        [InlineData(1, "3D/model.model")]
+        [InlineData(2, "3D/other.model")]
+        public void Read_WrongChecksum_IsAnErrorNamingThePart(int part, string name)
+        {
+            byte[] package = ThreePartPackage(CompressionLevel.Optimal);
+            package[DirectoryRecords(package)[part] + 16 + part] ^= 1;
+            Read(package, out IOReadResult result);
+            Assert.Equal(IOCode.FileParsingError, result.code);
+            Assert.Contains(name + " is damaged", result.message);
+        }
+
+        // a stream that cannot seek (a download, eg): the same meshes and the same errors
+        sealed class ForwardStream : MemoryStream
+        {
+            public ForwardStream(byte[] data) : base(data, false) { }
+            public override bool CanSeek => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override long Seek(long offset, SeekOrigin loc) => throw new NotSupportedException();
+        }
+
+        [Fact]
+        public void Read_StreamWithoutSeek_IsCheckedToo()
+        {
+            byte[] package = ThreePartPackage(CompressionLevel.Optimal);
+            string expected = Shape(Read(package, out IOReadResult _));
+            DMesh3Builder builder = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, new ThreeMFReader().Read(new ForwardStream(package), ReadOptions.Defaults, builder).code);
+            Assert.Equal(expected, Shape(builder.Meshes));
+
+            package[DirectoryRecords(package)[1] + 16] ^= 1;
+            Assert.Equal(IOCode.FileParsingError, new ThreeMFReader().Read(new ForwardStream(package), ReadOptions.Defaults, new DMesh3Builder()).code);
+        }
+
+        // a comment behind the zip list (the longest one the format allows too): the checksums are still found
+        [Theory]
+        [InlineData(1)]
+        [InlineData(65535)]
+        public void Read_PackageWithAComment_IsChecked(int length)
+        {
+            byte[] package = ThreePartPackage(CompressionLevel.Optimal, new string('c', length));
+            List<DMesh3> meshes = Read(package, out IOReadResult result);
+            Assert.Equal(IOCode.Ok, result.code);
+            Assert.Equal(2, meshes.Count);
+            package[DirectoryRecords(package)[1] + 16] ^= 1;
+            Read(package, out result);
+            Assert.Equal(IOCode.FileParsingError, result.code);
+        }
+
+        // zip64: the place of the list stands in a record of its own (packages above 4 GB, and some writers always)
+        [Fact]
+        public void Read_Zip64Package_IsChecked()
+        {
+            byte[] package = ThreePartPackage(CompressionLevel.Optimal);
+            List<int> records = DirectoryRecords(package);
+            int end = package.Length - 22;
+            Assert.Equal(0x06054b50u, Get32(package, end));
+            MemoryStream ms = new MemoryStream();
+            BinaryWriter w = new BinaryWriter(ms);
+            w.Write(package, 0, end);
+            w.Write(0x06064b50u); w.Write(44L); w.Write((ushort)45); w.Write((ushort)45); w.Write(0u); w.Write(0u);
+            w.Write(3L); w.Write(3L); w.Write((long)(end - records[0])); w.Write((long)records[0]);
+            w.Write(0x07064b50u); w.Write(0u); w.Write((long)end); w.Write(1u);
+            w.Write(0x06054b50u); w.Write((ushort)0); w.Write((ushort)0); w.Write((ushort)0xffff); w.Write((ushort)0xffff);
+            w.Write(0xffffffffu); w.Write(0xffffffffu); w.Write((ushort)0);
+            w.Flush();
+            byte[] zip64 = ms.ToArray();
+            Assert.Equal(2, Read(zip64, out IOReadResult result).Count);
+            Assert.Equal(IOCode.Ok, result.code);
+            Assert.Empty(Warnings(zip64));
+            zip64[records[1] + 16] ^= 1;
+            Read(zip64, out result);
+            Assert.Equal(IOCode.FileParsingError, result.code);
+            Assert.Contains("3D/model.model is damaged", result.message);
+        }
+
+        // extra fields and comments of the entries (many writers store file times or rights there) lie between the checksums
+        [Fact]
+        public void Read_EntriesWithExtraFieldsAndComments_AreChecked()
+        {
+            byte[] package = ThreePartPackage(CompressionLevel.Optimal);
+            List<int> records = DirectoryRecords(package);
+            int end = package.Length - 22;
+            List<byte> longer = package.Take(records[0]).ToList();
+            for (int k = 0; k < 3; ++k) {
+                byte[] record = package.Skip(records[k]).Take((k < 2 ? records[k + 1] : end) - records[k]).ToArray();
+                record[30] = (byte)(8 + k);     // extra field: id 0x5455, its length, data
+                record[32] = (byte)(3 * k + 1); // comment
+                longer.AddRange(record);
+                longer.AddRange(new byte[] { 0x55, 0x54, (byte)(4 + k), 0 });
+                longer.AddRange(new byte[4 + k]);
+                longer.AddRange(Enumerable.Repeat((byte)'c', 3 * k + 1));
+            }
+            int size = longer.Count - records[0];
+            longer.AddRange(package.Skip(end));
+            byte[] changed = longer.ToArray();
+            BitConverter.GetBytes(size).CopyTo(changed, changed.Length - 22 + 12);
+
+            Assert.Equal(2, Read(changed, out IOReadResult result).Count);
+            Assert.Equal(IOCode.Ok, result.code);
+            Assert.Empty(Warnings(changed));
+            changed[DirectoryRecords(changed)[2] + 16] ^= 1;
+            Read(changed, out result);
+            Assert.Equal(IOCode.FileParsingError, result.code);
+            Assert.Contains("3D/other.model is damaged", result.message);
+        }
+
+        // a list that is not where it should be: said so, nothing compared, no exception
+        [Fact]
+        public void Checksums_ListNotFound_AreNotKnown()
+        {
+            byte[] package = ThreePartPackage(CompressionLevel.Optimal);
+            byte[] outside = (byte[])package.Clone(), elsewhere = (byte[])package.Clone();
+            BitConverter.GetBytes(package.Length).CopyTo(outside, package.Length - 22 + 16);
+            BitConverter.GetBytes(5).CopyTo(elsewhere, package.Length - 22 + 16);
+            using (ZipArchive zip = new ZipArchive(new MemoryStream(package), ZipArchiveMode.Read)) {
+                foreach (byte[] data in new[] { new byte[0], new byte[21], new byte[100], outside, elsewhere }) {
+                    MemoryStream stream = new MemoryStream(data);
+                    stream.Position = data.Length / 2;
+                    ZipChecksums checksums = new ZipChecksums(stream, zip);
+                    Assert.False(checksums.Known);
+                    Assert.Equal(data.Length / 2, stream.Position);
+                    using (Stream s = checksums.Open(zip.Entries[1]))
+                        Assert.Contains("<model", new StreamReader(s).ReadToEnd());
+                }
+            }
+        }
+
+        // the CRC-32 itself: the check value of the standard, and the same sum in pieces of any length
+        [Fact]
+        public void Checksum_KnownValue_AndInPieces()
+        {
+            byte[] digits = Encoding.ASCII.GetBytes("123456789");
+            Assert.Equal(0xCBF43926u, ZipChecksums.Update(0, digits, 0, 9));
+            Assert.Equal(0u, ZipChecksums.Update(0, digits, 0, 0));
+            byte[] data = new byte[1000];
+            new Random(5).NextBytes(data);
+            uint all = ZipChecksums.Update(0, data, 0, data.Length);
+            for (int step = 1; step < 40; ++step) {
+                uint crc = 0;
+                for (int i = 0; i < data.Length; i += step)
+                    crc = ZipChecksums.Update(crc, data, i, Math.Min(step, data.Length - i));
+                Assert.Equal(all, crc);
+            }
+        }
+
+        // the position of the caller's stream does not matter, as before
+        [Fact]
+        public void Read_StreamNotAtItsStart_ReadsThePackage()
+        {
+            byte[] package = ThreePartPackage(CompressionLevel.Optimal);
+            MemoryStream ms = new MemoryStream(package) { Position = 7 };
+            DMesh3Builder builder = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, new ThreeMFReader().Read(ms, ReadOptions.Defaults, builder).code);
+            Assert.Equal(2, builder.Meshes.Count);
+            Assert.True(ms.CanRead);
+        }
     }
 }
