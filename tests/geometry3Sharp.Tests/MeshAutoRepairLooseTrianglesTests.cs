@@ -185,6 +185,88 @@ namespace geometry3Sharp.Tests
             Assert.Equal(count, Invariance.Volume(m), 6);
         }
 
+        // two boxes on a common edge that is cut in pieces, each without the fan of triangles from a far corner to these pieces: most sides of a hole lie on the edge, but by their length they are
+        // less than half of its rim, so the boxes are two bodies. Nothing is turned (the faces of the two boxes that lie in one plane cross after the fill, on every version)
+        [Theory]
+        [InlineData(4, false)]
+        [InlineData(4, true)]
+        [InlineData(8, false)]
+        [InlineData(8, true)]
+        public void MostOfTheRimIsMeasuredByLength(int pieces, bool otherFaces)
+        {
+            var m = new DMesh3(false, false, false, false);
+            foreach (int side in new[] { 1, -1 }) {
+                // (the box around (1,1,0) * (1 - side), its corner line towards the other one at x = y = 1)
+                Vector3d center = (1 - side) * new Vector3d(1, 1, 0);
+                Vector3d at(double x, double y, double z) { return center + new Vector3d(side * x, side * y, z); }
+                void add(Vector3d a, Vector3d b, Vector3d c)
+                {
+                    if ((b - a).Cross(c - a).Dot((a + b + c) / 3 - center) < 0)
+                        (b, c) = (c, b);
+                    m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c));
+                }
+                void quad(Vector3d a, Vector3d b, Vector3d c, Vector3d d) { add(a, b, c); add(a, c, d); }
+                quad(at(-1, -1, -1), at(-1, 1, -1), at(-1, 1, 1), at(-1, -1, 1));
+                quad(at(-1, -1, -1), at(1, -1, -1), at(1, -1, 1), at(-1, -1, 1));
+                foreach (int z in new[] { -1, 1 })
+                    quad(at(-1, -1, z), at(1, -1, z), at(1, 1, z), at(-1, 1, z));
+                // the two faces at the edge
+                foreach (bool x in new[] { true, false }) {
+                    Vector3d far = x ? at(1, -1, -1) : at(-1, 1, -1), top = x ? at(1, -1, 1) : at(-1, 1, 1);
+                    add(far, at(1, 1, 1), top);
+                    for (int i = 0; i < pieces && x == otherFaces; ++i)
+                        add(far, at(1, 1, -1 + 2.0 * i / pieces), at(1, 1, -1 + 2.0 * (i + 1) / pieces));
+                }
+            }
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 r = Invariance.Transformed(m, s);
+                Assert.True(new MeshAutoRepair(r).Apply(), s.Name);
+                Assert.True(r.IsClosed(), s.Name);
+                Assert.InRange(Invariance.Volume(r) / Math.Pow(s.Scale, 3), 16 - 1e-5, 16 + 1e-5);
+            }
+        }
+
+        // two to four boxes of a grid, some without a triangle or two, everything loose and every fifth triangle turned. A turned triangle meets the others all around it, they do not meet it all
+        // around them: one of the two is enough,
+        // whichever comes first. (83, 1487: with triangles that disagree in one patch a triangle more is turned)
+        [Theory]
+        [InlineData(26)]
+        [InlineData(137)]
+        [InlineData(202)]
+        [InlineData(581)]
+        [InlineData(638)]
+        [InlineData(401)]
+        [InlineData(516)]
+        [InlineData(83)]
+        [InlineData(1487)]
+        public void BoxesWithTurnedTriangles_ComeOutRight(int seed)
+        {
+            var random = new Random(seed);
+            int count = random.Next(2, 5), vertices = random.Next(2, 4);
+            var cells = new List<Vector3i>();
+            while (cells.Count < count) {
+                var cell = new Vector3i(random.Next(3), random.Next(3), random.Next(2));
+                if (cells.Contains(cell) == false) cells.Add(cell);
+            }
+            var m = new DMesh3(false, false, false, false);
+            foreach (Vector3i cell in cells) {
+                DMesh3 box = new GridBox3Generator { Box = new Box3d(new Vector3d(cell.x, cell.y, cell.z), 0.5 * Vector3d.One), EdgeVertices = vertices, NoSharedVertices = false }.Generate().MakeDMesh();
+                var missing = new HashSet<int>();
+                for (int i = random.Next(0, 3); i > 0; --i) missing.Add(random.Next(box.TriangleCount));
+                foreach (int t in box.TriangleIndices().Where(t => missing.Contains(t) == false)) {
+                    Index3i c = box.GetTriangle(t);
+                    if (m.TriangleCount % 5 == 4) c = new Index3i(c.a, c.c, c.b);
+                    m.AppendTriangle(m.AppendVertex(box.GetVertex(c.a)), m.AppendVertex(box.GetVertex(c.b)), m.AppendVertex(box.GetVertex(c.c)));
+                }
+            }
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 r = Invariance.Transformed(m, s);
+                Assert.True(new MeshAutoRepair(r).Apply(), s.Name);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(r));
+                Assert.InRange(Invariance.Volume(r) / Math.Pow(s.Scale, 3), count - 1e-5, count + 1e-5);
+            }
+        }
+
         // a whole body, and loose copies of two of its neighbouring triangles, one of them turned: the open sides of the copies are at the same place, but their triangles do not belong together
         [Theory]
         [InlineData("ball", false)]
