@@ -19,8 +19,9 @@ namespace g3
             /// <summary>No longer used: the mesh next to the loop is not remeshed</summary>
             LoopNotKept,
             /// <summary>
-            /// The remeshed wall did not pass the check, or was not tried: the wall would have more than about 500000
-            /// triangles, or the cap more than about 100000 inner points (fewer with a fine outline)
+            /// The wall has one row: neither the remeshed wall nor one built in rows passed the check, or they were not tried,
+            /// as the wall would have more than about 500000 triangles, or the cap more than about 100000 inner points
+            /// (fewer with a fine outline)
             /// </summary>
             RemeshRejected
         }
