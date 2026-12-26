@@ -1090,7 +1090,8 @@ ground needs to fall by λ, and the fill's as far to the other side. A terrain v
 ends on the toe, in both regions. ToeBand can be smaller than λ, so the rerun with it does not always part them, and the two ends were joined
 (`snap_partner`) across the terrain points, which turned one region's outline back. A mixed run whose first rerun fails too is made a third time with
 a band of at least 2 λ, so both regions end short of the crossing, and their ends stay apart (`SlopeComposite.EndsApart`). Synthetic slopes and ground stored in coarse steps have such points often: of 60 smooth grounds in steps of 0.1 m, 12 were
-refused. The third run changes no design that passed one of the first two.
+refused. The third run changes no design that passed one of the first two. With `RequiredCatchLineAccuracy` a round's catch lines set the next round's
+Tolerance, so a round that the third run builds could end elsewhere, in a few cases refused: the rounds run without it first, and with it only if they are refused.
 
 What the region joins to the toe is decided on the terrain as given (#3870): a part that only a hair-thin strip
 beyond the slope joins to the toe, eg a wall behind a floor at the toe's height, is cut, as without the band.

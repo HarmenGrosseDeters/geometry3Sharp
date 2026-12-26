@@ -111,6 +111,43 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the third run can find that there is nothing to cut or fill
+        [Theory]
+        [InlineData(0.55, 150)]
+        [InlineData(0.6, 60)]
+        public void SteepGround_NoDaylight(double grade, double degrees)
+        {
+            var d = Rising(grade, false, Turned(degrees, 0));
+            d.Compute();
+            Assert.True(d.Status == TerrainSlopeDesign.Statuses.NoDaylight, d.Status + " " + d.Message);
+            Assert.Contains("does not reach the terrain", d.Message);
+            Assert.True(d.AutoCut.UsedToeBand >= 2 * d.AutoCut.UsedToeLowering);
+        }
+
+        // a RequiredCatchLineAccuracy takes the next Tolerance from the last round's catch lines, also from a round whose mixed composite failed. The third
+        // run would give other ones: it is made only if the rounds without it are refused, so what was built without it stays the same
+        [Fact]
+        public void RequiredAccuracy_TheThirdRunComesLast()
+        {
+            Func<Func<int, bool>, int, TerrainSlopeDesign> compute = (fails, expectedBuilds) => {
+                var d = Rising(0.3, true, Turned(60, 0));
+                MeshTransforms.Translate(d.Terrain, 0, 0, 0.013);     // (no terrain point at the toe's height)
+                d.RequiredCatchLineAccuracy = 0.1;
+                int builds = 0;
+                SlopeComposite.ThrowOnMixedBuildForTests = () => fails(++builds);
+                try { Built(d, "even slope"); } finally { SlopeComposite.ThrowOnMixedBuildForTests = null; }
+                Assert.Equal(expectedBuilds, builds);
+                Assert.True(d.UsedTolerance < 0.01);
+                return d;
+            };
+            var plain = compute(k => false, 2);                 // (two rounds)
+            var second = compute(k => k <= 2, 3);               // (the first round fails twice)
+            Assert.Equal(0, second.AutoCut.UsedToeBand);
+            Assert.Equal(plain.Volume, second.Volume, 1e-6 * plain.Volume);
+            var third = compute(k => k <= 6, 8);                // (both rounds fail twice; then again with the third run: its first round needs it)
+            Assert.Equal(plain.Volume, third.Volume, 1e-6 * plain.Volume);
+        }
+
         [Fact]
         public void Reuse_GivesTheSame()
         {

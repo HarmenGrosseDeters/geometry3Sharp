@@ -493,6 +493,21 @@ namespace gs
         // the design in the frame of its inputs (Compute; LocalFrame runs it on the translated inputs)
         bool compute_here()
         {
+            // (with a RequiredCatchLineAccuracy each round's catch lines set the Tolerance of the next one, so a round that the third mixed
+            // run builds can lead to another end: that run is made only if the rounds without it are refused)
+            thirdRunLeftOut = false;
+            leaveOutThirdRun = double.IsNaN(RequiredCatchLineAccuracy) == false;
+            try {
+                bool built = compute_rounds();
+                if (built || thirdRunLeftOut == false || Status == Statuses.NoDaylight || Status == Statuses.Cancelled) return built;
+            } finally { leaveOutThirdRun = false; }
+            return compute_rounds();
+        }
+
+        bool leaveOutThirdRun, thirdRunLeftOut;     // (see mixed_failed)
+
+        bool compute_rounds()
+        {
             Status = Statuses.InvalidInput; Message = "";
             SlopeSurface = null; SlopeRegion = null; Composite = null; IsComplete = false; CatchLines = new List<CatchLine>();
             Replacement = null; ReplacedTerrainTriangles = new List<int>(); CompositeTerrainVertices = null; TerrainCompositeVertices = null;
@@ -549,6 +564,7 @@ namespace gs
                         break;
                     }
                     previous = CatchLines; previousTolerance = Tolerance;
+                    Message = "";     // (a failed composite of this round is not one of the next)
                     Tolerance = next; UsedTolerance = next;
                     IllConditionedCatchLine = new List<Index2i>(); TangentialContact = new List<Index2i>();
                 }
@@ -856,6 +872,7 @@ namespace gs
             var kept = new Diagnostics(this);
             var runs = new[] { AutoCut, AutoFill };
             for (int wide = 0; wide < 2; ++wide) {
+                if (wide == 1 && leaveOutThirdRun) { thirdRunLeftOut = true; break; }
                 ForceToeBand = true; wideToeBand = wide == 1;
                 ProblemTriangles = new List<int>(); Message = "";
                 Statuses again;
