@@ -424,7 +424,7 @@ namespace gs
         /// </summary>
         public List<SolidBooleanLeftOutPart> LeftOutParts = new List<SolidBooleanLeftOutPart>();
         /// <summary>
-        /// the most that LeftOutParts can be worth: the volume of their convex hulls (one for pieces that lie together), or their area times their distance from the used mesh if that is less (a layer on its surface), where the operation can show them, relative to the volume of the result. What bounds a solid of the file does not count here, because
+        /// the most that LeftOutParts can be worth: the volume of their convex hulls (one for pieces that lie together), or their area times their distance from the used mesh if that is less (a layer on its surface), or the space that a piece shuts off if that is more (a lid over a pit, found by rays), where the operation can show them, relative to the volume of the result. What bounds a solid of the file does not count here, because
         /// RepairResultError has seen it, nor does a wall without a repair that ends at other walls all around, eg between two hollow cells. An upper bound, not
         /// an estimate; PositiveInfinity where the result is empty. Above SolidBooleanPipeline.RepairOnRefusalMaxResultError the result is marked (RepairVolumeNotConfirmed)
         /// </summary>
