@@ -2240,9 +2240,9 @@ namespace gs
             // (the collapses decided on the build's first realization, made again on the later ones: TERRAIN.md 5.4)
             if (collapsesMade.Made == null) {
                 collapsesMade.Made = new List<Vector2d[]>();
-                SlopeMap.CollapseShortEdges(mesh, map.OutLabels, map.OnBarrier, minFeature, collapsesMade.Made);
+                SlopeMap.CollapseShortEdges(mesh, map.OutLabels, map.OnBarrier, minFeature, collapsesMade.Made, map.HeightOf(mesh, lambda, fill), map.BarriersAt, 1e-4 * Tolerance);
             } else {
-                SlopeMap.ReplayCollapses(mesh, collapsesMade.Made);
+                SlopeMap.ReplayCollapses(mesh, collapsesMade.Made, map.HeightOf(mesh, lambda, fill));
             }
             // (a kept end stands for the removed one: it is on the barriers of both, or the edge along a toe whose end went would be no toe edge)
             map.JoinBarriers(collapsesMade.Made);
