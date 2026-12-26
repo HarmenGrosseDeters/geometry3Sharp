@@ -523,7 +523,9 @@ namespace gs
                 foreach (Vector3d v in p) far = Math.Max(far, Math.Max(Math.Abs(v.x), Math.Abs(v.y)));
                 if (closed[t]) continue;
                 foreach (int i in new[] { 0, n - 1 }) {
-                    Vector2d d = i == 0 ? p[1].xy - p[0].xy : p[n - 1].xy - p[n - 2].xy, u = d.Normalized;
+                    Vector2d d = i == 0 ? p[1].xy - p[0].xy : p[n - 1].xy - p[n - 2].xy, run;
+                    if (StraightEnds.TryGetValue(new Index2i(t, i), out run)) d = run;
+                    Vector2d u = d.Normalized;
                     int id = toeIndex[t] + i;
                     at[id] = p[i].xy; length[id] = d.Length;
                     dirs[id] = domainSign[t] > 0 ? new Vector2d(-u.y, u.x) : new Vector2d(u.y, -u.x);
@@ -1269,6 +1271,8 @@ namespace gs
         /// </summary>
         internal sealed class StraightPoint { public int Toe, Point, Vertex; public HashSet<int> Pieces; public double Drop, Radius; }
         internal List<StraightPoint> StraightPoints = new List<StraightPoint>();
+        /// <summary> per end (toe, point) of an open toe that a straight stretch of several segments ends at: the stretch, first to last point </summary>
+        internal Dictionary<Index2i, Vector2d> StraightEnds = new Dictionary<Index2i, Vector2d>();
         List<int> comp;
         HashSet<int> cut;
         List<int> ordered;
@@ -2474,6 +2478,8 @@ namespace gs
             // (the rounded positions, a function of the exact corners: Approx depends on the lines that define a vertex and on
             // whether it was rounded before, so the choice would depend on the construction's history)
             var pos = v.Select(K.Rounded).ToList();
+            // (a toe end that a limit bends at by the rounding is a reflex corner, see reflex: a triangle across it is turned over)
+            bool bends = v.Any(straightCorners.Contains);
             // best[i, j]: the best smallest quality of the sub-polygon i..j (j > i + 1), -1 if none
             var best = new double[n, n];
             var choice = new int[n, n];
@@ -2486,6 +2492,7 @@ namespace gs
                         if (left < 0 || right < 0) continue;
                         double q = tri_quality(pos[i], pos[k], pos[j]);
                         if (q <= 0 && K.Orient(v[i], v[k], v[j]) == 0) continue;
+                        if (bends && q < 1e-6 && K.Orient(v[i], v[k], v[j]) < 0) continue;
                         if (q <= 0) q = 1e-300;
                         double m = Math.Min(q, Math.Min(left, right));
                         if (m > best[i, j]) { best[i, j] = m; choice[i, j] = k; }
@@ -2519,7 +2526,7 @@ namespace gs
         {
             var tris = new List<Index3i>();
             var poly = new List<int>(v);
-            Func<int, bool> corner = (i) => K.Orient(poly[(i + poly.Count - 1) % poly.Count], poly[i], poly[(i + 1) % poly.Count]) != 0;
+            Func<int, bool> corner = (i) => K.Orient(poly[(i + poly.Count - 1) % poly.Count], poly[i], poly[(i + 1) % poly.Count]) > 0;
             while (poly.Count > 3) {
                 int n = poly.Count;
                 var isCorner = new bool[n];

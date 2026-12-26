@@ -1960,7 +1960,7 @@ namespace gs
                 // the domain, a planar map of convex faces
                 var box2 = toeBox;
                 box2.Expand(1.05 * dMax + 1e-6 * toeBox.MaxDim);
-                var map = new SlopeMap(kernel) { StraightPoints = straightPoints };
+                var map = new SlopeMap(kernel) { StraightPoints = straightPoints, StraightEnds = straightEnds };
                 // (where the planes at such a point meet the strip: within its drop over the slope of the flattest of them against the strip)
                 foreach (var p in straightPoints) p.Radius = Math.Min(1e-4 * Tolerance, 16 * p.Drop / (sMin * CoreMath.Sin(0.5 * theta)));
                 foreach (var run in pieces.Where(p => p.Kind == 0 && p.RunDrop > 0).GroupBy(p => new KeyValuePair<Vector3d, Vector3d>(p.RunA, p.RunB)))
@@ -2841,6 +2841,7 @@ namespace gs
         void straight_runs(List<InPiece> pieces, List<List<Vector3d>> toePts)
         {
             straightPoints = new List<SlopeMap.StraightPoint>();
+            straightEnds = new Dictionary<Index2i, Vector2d>();
             straightDrop = 0;
             // (the rounding is that of the input's coordinates, also in a local frame)
             Vector2d o = UsedOrigin + inputOrigin;
@@ -2885,6 +2886,9 @@ namespace gs
                     double most = 0;
                     for (int k = 1; k < c; ++k) most = Math.Max(most, l[(first + i + k) % n].DropA);
                     for (int k = 1; k < c; ++k) straightPoints[straightPoints.Count - k].Drop = most;
+                    // (the end lines of an open toe are across the whole stretch: a short last segment has the direction of its points' rounding)
+                    if (st.Closed == false && c > 1 && i == 0) straightEnds[new Index2i(toe.Key, 0)] = l[0].RunB.xy - l[0].RunA.xy;
+                    if (st.Closed == false && c > 1 && i + c == n) straightEnds[new Index2i(toe.Key, toePts[toe.Key].Count - 1)] = l[n - 1].RunB.xy - l[n - 1].RunA.xy;
                     for (int k = 0; k < c; ++k) { l[(first + i + k) % n].RunDrop = most; l[(first + i + k) % n].SlopeSide = side; }
                     i += c;
                 }
@@ -2892,6 +2896,7 @@ namespace gs
         }
 
         List<SlopeMap.StraightPoint> straightPoints = new List<SlopeMap.StraightPoint>();
+        Dictionary<Index2i, Vector2d> straightEnds = new Dictionary<Index2i, Vector2d>();     // (toe, end point): the stretch at the end of an open toe
         double straightDrop;
         Vector2d inputOrigin;     // (of a direction's own run in an Auto design: the local frame's origin)
 
