@@ -623,6 +623,9 @@ namespace geometry3Sharp.Tests
                         foreach (Vector3d x in new[] { MeshAttributeTransfer.LocalBarycentric(p, a, b, c), new Vector3d(w.z, w.x, w.y), new Vector3d(u.y, u.z, u.x) }) {
                             Assert.True(x.x >= 0 && x.y >= 0 && x.z >= 0 && Math.Abs(x.x + x.y + x.z - 1) < 1e-12);
                             Assert.True(Math.Abs(x.y + top * x.z - want) < 1e-6, $"{i} {off} {top}: {x}");
+                            // (and as high as the triangle there allows)
+                            double high = MathUtil.Clamp(off, 0, Math.Min(want / top, (1 - want) / (1 - top)));
+                            Assert.True(Math.Abs(x.z - high) < 1e-3, $"{i} {off} {top}: {x}, not {high} high");
                         }
                     }
         }
