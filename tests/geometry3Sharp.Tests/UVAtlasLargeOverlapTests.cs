@@ -62,12 +62,27 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void SmallCharts_AreAlwaysRetried()
+        public void Retry_IsSkippedOnlyForALargeRestWithoutFoldsAfterThreeFailures()
+        {
+            var g = new UVAtlasGenerator(Coil());
+            Assert.True(g.skipSlimRetry(true, 20001, 40000, 3));
+            Assert.False(g.skipSlimRetry(false, 20001, 40000, 3));      // a folded chart is always retried
+            Assert.False(g.skipSlimRetry(true, 20000, 30000, 3));       // and so is a small one
+            Assert.False(g.skipSlimRetry(true, 20001, 40000, 2));       // and any before the third failure
+            Assert.False(g.skipSlimRetry(true, 25000, 50000, 3));       // and a rest of half the failed chart
+            Assert.True(g.skipSlimRetry(true, 25001, 50000, 3));
+        }
+
+        [Fact]
+        public void WithoutThreeFailures_NothingIsSkipped()
         {
             var g = new UVAtlasGenerator(Coil()) { Method = UVAtlasGenerator.Methods.Charts };
-            Assert.Equal(20000, g.SlimRetryFloor);
             Assert.True(g.Compute(), g.Error);
             Assert.Equal(0, g.SlimSkipped);
+            UVAtlasGenerator all = Atlas(Coil(), 0);
+            all.SlimRetryTries = int.MaxValue;
+            Assert.True(all.Compute(), all.Error);
+            Assert.Equal(0, all.SlimSkipped);
         }
     }
 }
