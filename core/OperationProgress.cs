@@ -21,12 +21,13 @@ namespace g3
         public string? Stage { get; }
 
         /// <summary>
-        /// Number of work units completed so far, when unit counts are tracked.
+        /// Non-negative number of work units completed so far (negative inputs are clamped to <c>0</c>).
         /// </summary>
         public int CompletedUnits { get; }
 
         /// <summary>
-        /// Total number of work units expected, or <c>0</c> when unit counts are not tracked or indeterminate.
+        /// Non-negative total number of work units expected, or <c>0</c> when unit counts are not tracked,
+        /// indeterminate, or a negative value was supplied.
         /// </summary>
         public int TotalUnits { get; }
 
@@ -38,17 +39,18 @@ namespace g3
         /// <summary>
         /// Initializes a new <see cref="OperationProgress"/> snapshot.
         /// Finite <paramref name="fraction"/> values are clamped to <c>[0, 1]</c>; non-finite values become <see cref="double.NaN"/>.
+        /// Negative <paramref name="completedUnits"/> or <paramref name="totalUnits"/> values are clamped to <c>0</c>.
         /// </summary>
         /// <param name="fraction">Completion fraction in <c>[0, 1]</c>, or non-finite for indeterminate progress.</param>
         /// <param name="stage">Optional stage label.</param>
-        /// <param name="completedUnits">Optional completed unit count.</param>
-        /// <param name="totalUnits">Optional total unit count.</param>
+        /// <param name="completedUnits">Optional completed unit count (clamped to <c>&gt;= 0</c>).</param>
+        /// <param name="totalUnits">Optional total unit count (clamped to <c>&gt;= 0</c>).</param>
         public OperationProgress(double fraction, string? stage = null, int completedUnits = 0, int totalUnits = 0)
         {
             Fraction = NormalizeFraction(fraction);
             Stage = stage;
-            CompletedUnits = completedUnits;
-            TotalUnits = totalUnits;
+            CompletedUnits = Math.Max(0, completedUnits);
+            TotalUnits = Math.Max(0, totalUnits);
         }
 
         /// <summary>
@@ -62,17 +64,19 @@ namespace g3
 
         /// <summary>
         /// Creates an <see cref="OperationProgress"/> snapshot from completed and total unit counts.
-        /// Returns an indeterminate snapshot when <paramref name="total"/> is less than or equal to zero,
-        /// and clamps the resulting fraction to <c>[0, 1]</c> otherwise.
+        /// When <paramref name="total"/> is less than or equal to zero, returns an indeterminate snapshot with
+        /// <see cref="TotalUnits"/> normalized to <c>0</c> (and negative <paramref name="completed"/> clamped to <c>0</c>).
+        /// Otherwise clamps the resulting fraction to <c>[0, 1]</c> and clamps negative <paramref name="completed"/> to <c>0</c>.
         /// </summary>
-        /// <param name="completed">Completed unit count.</param>
-        /// <param name="total">Total unit count.</param>
+        /// <param name="completed">Completed unit count (clamped to <c>&gt;= 0</c>).</param>
+        /// <param name="total">Total unit count (values <c>&lt;= 0</c> yield indeterminate progress with <see cref="TotalUnits"/> = <c>0</c>).</param>
         /// <param name="stage">Optional stage label.</param>
         public static OperationProgress FromUnits(int completed, int total, string? stage = null)
         {
+            int clampedCompleted = Math.Max(0, completed);
             if (total <= 0)
-                return new OperationProgress(double.NaN, stage, completed, total);
-            return new OperationProgress((double)completed / total, stage, completed, total);
+                return new OperationProgress(double.NaN, stage, clampedCompleted, 0);
+            return new OperationProgress((double)completed / total, stage, clampedCompleted, total);
         }
 
         private static double NormalizeFraction(double fraction)

@@ -8,7 +8,7 @@ This guide covers project setup, target frameworks, namespaces, core `DMesh3` co
 
 Always reference **`geometry3Sharp_netstandard.csproj`**:
 
-- **Targets:** `net10.0` and `netstandard2.0` (compatible with .NET Framework 4.6.1+ / 4.8 and Unity).
+- **Targets:** `net10.0`, `net8.0`, and `netstandard2.0` (compatible with .NET Framework 4.6.1+ / 4.8 and Unity).
 - **Zero external dependencies:** the core package has no third-party runtime dependencies.
 - **API compatibility:** stays public-API-compatible with upstream `geometry3Sharp 1.0.324` (validated during `dotnet pack`).
 - **XML docs & symbols:** `dotnet pack` ships XML API documentation (`.xml`) and symbols (`.snupkg`).

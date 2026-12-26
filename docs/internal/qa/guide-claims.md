@@ -29,7 +29,7 @@ Audit of 2026-11-30 of what the user guides promise, against the tests that chec
 
 | Claim | Section | Class | Status | Test or issue |
 |---|---|---|---|---|
-| Targets net10.0 and netstandard2.0; no third-party runtime dependency; API validated against 1.0.324 by dotnet pack; XML docs and .snupkg; the legacy geometry3Sharp.csproj lacks the gs classes | `project-file` | contract / status | tested | `GuideGettingStartedClaimsTests.Guide_ProjectFile_TargetsDependenciesValidationAndSymbols` (2026-12-01; the validation itself runs in CI's dotnet pack) |
+| Targets net10.0, net8.0, and netstandard2.0; no third-party runtime dependency; API validated against 1.0.324 by dotnet pack; XML docs and .snupkg; the legacy geometry3Sharp.csproj lacks the gs classes | `project-file` | contract / status | tested | `GuideGettingStartedClaimsTests.Guide_ProjectFile_TargetsDependenciesValidationAndSymbols` (2026-12-01; the validation itself runs in CI's dotnet pack) |
 | Core types in g3; repair, wrap, solidify, hole filling, wall thickness, deviation, Hausdorff and geodesic distances, intrinsic triangulations, offset, terrain in gs | `namespaces` | contract / status | tested | `GuideGettingStartedClaimsTests.Guide_Namespaces` (2026-12-01) |
 | DMesh3: a non-manifold AppendTriangle returns NonManifoldID (negative) and changes nothing | `dmesh3-basics` | closed / manifold / clean | tested | `GuideGettingStartedClaimsTests.Guide_DMesh3_Basics` (2026-12-01) |
 | DMesh3: sparse ids; new DMesh3(other) keeps them, bCompact: true removes the gaps; double positions, float attributes | `dmesh3-basics` | contract / status | tested | `GuideGettingStartedClaimsTests.Guide_DMesh3_Basics` (2026-12-01) |
