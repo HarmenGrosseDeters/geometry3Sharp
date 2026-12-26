@@ -41,6 +41,21 @@ namespace TetEnvelopeMesher
                 foreach (int k in new[] { 3, 4 }) if (last[k] != null) Console.WriteLine($"{id} | {(k == 3 ? "shape refused" : "all refused")} | {arm} | {last[k].Status} | {(last[k].Status == MeshTetrahedralization.TetStatus.Success ? Judge.Line(last[k].Result, mesh, out _) : last[k].Error)}");
             }
         }
+        /// <summary> what refusing costs, every status and every result judged (#2964): without checks, marked, shape refused, shape and distance refused, once each after a warm-up. The same tets as the marked ones are not judged twice </summary>
+        public static void RefuseAll(string id, DMesh3 mesh)
+        {
+            double size = mesh.GetBounds().DiagonalLength; var names = new[] { "off", "marked", "shape refused", "all refused" };
+            foreach (string arm in new[] { "default", "tolerance" }) {
+                MeshTetrahedralization make(int k) => new MeshTetrahedralization(mesh) { SurfaceTolerance = arm == "default" ? 0 : 0.001, CheckCrossingInput = k > 0, MeasureDistance = k > 0, RequireSameSolid = k > 1, MaxWholeDistance = k > 2 ? 0.02 : 0 };
+                make(0).Compute(); string marked = null, line = null;
+                for (int k = 0; k < 4; ++k) {
+                    var sw = Stopwatch.StartNew(); MeshTetrahedralization t = make(k); t.Compute(); double s = sw.Elapsed.TotalSeconds; bool passed = t.Status == MeshTetrahedralization.TetStatus.Success; TetMeshFidelity f = t.Fidelity;
+                    string h = passed ? Program.Hash(t.Result) : null, judged = !passed ? t.Error : k == 0 ? "-" : h == marked ? line : Judge.Line(t.Result, mesh, out _); if (k == 1) { marked = h; line = judged; }
+                    long tries = 0; t.Counts?.TryGetValue("fidelity_retries", out tries);
+                    Console.WriteLine($"{id} | again | {arm} | {names[k]} | {s:F3} | {t.Status} | {f?.SolidTopology} | {f?.ShapeNote} | whole {(f == null ? double.NaN : 100 * f.WholeSurfaceDistance / size):F3} % | tries {tries} | {h} | {judged}");
+                }
+            }
+        }
         public static void Run(string id, DMesh3 mesh)
         {
             double size = mesh.GetBounds().DiagonalLength;
