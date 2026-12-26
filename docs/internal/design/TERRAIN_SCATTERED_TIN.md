@@ -92,11 +92,11 @@ Only the places where a border piece crosses an edge of the surface are rounded:
 
 **Rule.** No border edge is more than `MaxError` off a point that lies less than its *depth* behind the edge. The depth is 1/100 of the distance from that point to its 8th nearest neighbour. On the outer row of a grid this distance is twice the spacing, so the depth is 2 % of the spacing around that very point. It is at least 8 units in the last place and at most 1/50 of the hull's width (twice the area divided by the perimeter).
 
-**Why at each point.** The first draft used the mean spacing of the cloud. In clouds whose spacing varies by 100 times it left border edges up to 42 m off in 137 of 600 cases, because a depth that fits the dense part misses the sparse one. The neighbours are searched among the 64 points next to the point in Hilbert order (in clouds under 256 points among all). That can only overestimate the distance. A breakline vertex takes the depth of the scan point beside it. Which points matter depends on their own depth, not on that of the corners of the side, so the search first goes as deep as any point can matter (`reach`).
+**Why at each point.** The first draft used the mean spacing of the cloud. In clouds whose spacing varies by 100 times it left border edges up to 42 m off in 137 of 600 cases, because a depth that fits the dense part misses the sparse one. The neighbours are found with a tree of boxes over the Hilbert order. (A search among the 64 points next to the point in that order was not enough: where the curve leaves a turned square and comes back far away, the distance was 100 times too large, and 2 of 60 grids of 160,000 points lost up to 1.5 cells.) A breakline vertex takes the depth of the scan point beside it. Which points matter depends on their own depth, not on that of the corners of the side, so the search first goes as deep as any point can matter (`reach`). The same tree finds the points behind a side, so a big triangle behind many sides is not read again for each of them.
 
 **Construction,** after the refinement and per hull side: if a point within its depth is more than `MaxError` off the straight side, the side becomes a chain. The chain is quickhull and Douglas-Peucker in one: first the point farthest outside of an edge, else the worst point within its depth. Vertices within their depth go on the chain too, else they leave triangles as thin as the wall. Of points at the same place along the side the outermost is taken. The chain becomes fixed edges, the strip in front gets a tag, and the refinement goes on.
 
-**Why chains can't cross.** Each side takes only points nearer to it than to any other side. In a convex hull these fill one convex part per side, which holds the whole chain. Points behind a breakline are left out. At the end every point is checked to be behind the chain (exact `Orient2d`), otherwise the side stays straight (not seen in 3,800 clouds with uneven spacing).
+**Why chains can't cross.** Each side takes only points nearer to it than to any other side. In a convex hull these fill one convex part per side, which holds the whole chain. Points behind a breakline are left out. At the end every point is checked to be behind the chain (exact `Orient2d`). Points stacked at a corner of the hull belong to the next side and can be in front of the chain by a rounding. There the chain gives up a corner, the deeper of the two beside the point.
 
 **What changes.** A cloud without such a side keeps its output bit for bit. Otherwise the area shrinks by the strip, which holds no point. A notch deeper than the depth stays closed, as in every convex hull.
 
@@ -108,12 +108,14 @@ Only the places where a border piece crosses an edge of the surface are rounded:
 - Real scans (USGS: city, farmland, forest, canyon) as turned grids and raw, with five kinds of breaklines along the side, a hole across it and an outline at it: 4,632 runs, no refusal, no border edge off, no point lost.
 - 33,000 random scenes with lines and rings, judged in whole numbers: no refusal, no point lost.
 
-**Cost** against the version before, 1 million points: 1 to 3 % more time without an outline, 2 to 7 % with one. A circle of 100,000 hull corners takes 1.5 times as long (1.2 s). Near sides are found in the order of the hull, so 40,000 sides with a wall each take 1.7 s.
+**Cost** against the version before, 1 million points: 0 to 10 % more time. Round clouds with 30,000 to 100,000 hull corners take 1.15 to 1.4 times as long (1.4 s with 1 million points inside). The worst case seen has 95 % of its points in a thin band along one side: 1.2 s before, 2.2 s now. Near sides are found in the order of the hull, so 40,000 sides with a wall each take 1.7 s.
 
 **Limits**
 
 - A notch just deeper than the depth stays closed, also where it is steep: in one raw canyon scan a point 9 mm behind the border, with a depth of 6 mm, is 5.8 m off the edge.
-- Clouds only a few units in the last place wide (nearly on one line) can keep edges that are off.
+- In a sharp corner or a very narrow cloud a point belongs to the side it is nearest to. Where the cloud is about as narrow as the depth, the chain of the other side can come closer to that point and be off there: a point or two in 1 to 4 of 100 wedges with an angle of 1e-5 to 1e-1 and random heights.
+- Where the chain gives up a corner (points stacked across the side at a corner of the hull, 1/100 of the spacing apart or less), a point or two there can stay off.
+- With ring corners micrometres apart, or rings that meet at a tiny angle, a border piece can be over the bound: 11 of 21,000 random scenes built for that, the worst by 17 cm (heights over 40 m).
 - A thin triangle at the border has a wide rounding margin, so `AchievedError` can be far above the true error there. `MaxErrorMet` is decided exactly. (This was so before, and more often.)
 
 ## 7. Measured results

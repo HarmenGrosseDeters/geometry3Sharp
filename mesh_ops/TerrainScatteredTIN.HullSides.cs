@@ -41,8 +41,9 @@ namespace gs
             border.Chains = new List<int>[border.Sides.Count];
             border.OnSide = new List<int>[border.Sides.Count];
             bool changed = false;
+            double most = Math.Min(width / 50, run.BuildPointBoxes());
             for (int i = 0; i < border.Chains.Length; ++i) {
-                border.Chains[i] = run.HullChain(border, i, maxError, width / 50);
+                border.Chains[i] = run.HullChain(border, i, maxError, most);
                 changed |= border.Chains[i] != null;
             }
             if (tolerance > 0) run.ListCornersAtLines(border);
@@ -261,27 +262,81 @@ namespace gs
                 }
             }
 
-            readonly double[] nearest = new double[8];
+            // The points inside the triangles as a tree of boxes over the Hilbert order, for the strips behind the sides: a big triangle holds many points
+            // and lies behind many sides. Node i has the children 2i and 2i+1, leaf i the points from BoxPoints * (i - boxLeaves) on.
+            const int BoxPoints = 16;
+            AxisAlignedBox2d[] boxes;
+            bool[] inside;
+            double[] neighbourDistance;   // 0: not yet needed
+            int boxLeaves;
 
-            /// <summary>
-            /// The distance of scan point u to its 8th nearest neighbour among the 64 points next to it in Hilbert order (among all points of a small
-            /// cloud, which has no such order). Points next to each other in that order are next to each other in the plan, so this is hardly ever more
-            /// than 1.5 times the true distance, and it needs no search structure.
-            /// </summary>
+            /// <summary> Builds the tree for the current triangles. Returns the largest depth (<see cref="BorderDepth"/>) that any point can have. </summary>
+            public double BuildPointBoxes()
+            {
+                int n = Cloud.Count;
+                inside = new bool[n];
+                neighbourDistance = new double[n];
+                for (int t = 0; t < Kernel.TriangleSlots; ++t)
+                    for (int p = State.Slots[t].Head; p >= 0; p = State.Next[p]) if (p < n) inside[p] = true;
+                boxLeaves = 1;
+                while (boxLeaves * (long)BoxPoints < n) boxLeaves *= 2;
+                boxes = new AxisAlignedBox2d[2 * boxLeaves];
+                for (int i = 0; i < boxes.Length; ++i) boxes[i] = AxisAlignedBox2d.Empty;
+                for (int u = 0; u < n; ++u) boxes[boxLeaves + u / BoxPoints].Contain(new Vector2d(ux[u], uy[u]));
+                for (int i = boxLeaves - 1; i > 0; --i) { boxes[i] = boxes[2 * i]; boxes[i].Contain(boxes[2 * i + 1]); }
+
+                // The 8 nearest neighbours of a point are no farther away than others in its own box. A box that is much longer than the distances found
+                // so far, because the order jumps there, says little: look at its points.
+                double widest = 0, farthest = 0;
+                for (int from = 0; from < n; from += BoxPoints) {
+                    int to = Math.Min(n, from + BoxPoints);
+                    double most = to - from > nearest.Length ? boxes[boxLeaves + from / BoxPoints].DiagonalLength : double.PositiveInfinity;
+                    if (most > 4 * farthest) {
+                        most = 0;
+                        for (int u = from; u < to; ++u) most = Math.Max(most, NeighbourDistance(u));
+                        farthest = Math.Max(farthest, most);
+                    }
+                    widest = Math.Max(widest, most);
+                }
+                return BorderDepth * widest;
+            }
+
+            readonly double[] nearest = new double[8];
+            readonly Stack<int> boxStack = new Stack<int>();
+
+            /// <summary> the distance of scan point u to its 8th nearest neighbour </summary>
             double NeighbourDistance(int u)
             {
-                int n = Cloud.Count, from = Math.Max(0, Math.Min(u - 32, n - 65)), to = Math.Min(n, from + 65);
-                if (n < 256) { from = 0; to = n; }
+                if (neighbourDistance[u] > 0) return neighbourDistance[u];
                 for (int k = 0; k < nearest.Length; ++k) nearest[k] = double.PositiveInfinity;
-                for (int i = from; i < to; ++i) {
-                    if (i == u) continue;
-                    double dx = ux[i] - ux[u], dy = uy[i] - uy[u], d = dx * dx + dy * dy;
-                    int k = nearest.Length - 1;
-                    if (!(d < nearest[k])) continue;
-                    for (; k > 0 && nearest[k - 1] > d; --k) nearest[k] = nearest[k - 1];
-                    nearest[k] = d;
+                double x = ux[u], y = uy[u];
+                void Look(int leaf)
+                {
+                    int from = BoxPoints * (leaf - boxLeaves), to = Math.Min(Cloud.Count, from + BoxPoints);
+                    for (int i = from; i < to; ++i) {
+                        if (i == u) continue;
+                        double dx = ux[i] - x, dy = uy[i] - y, d = dx * dx + dy * dy;
+                        int k = nearest.Length - 1;
+                        if (!(d < nearest[k])) continue;
+                        for (; k > 0 && nearest[k - 1] > d; --k) nearest[k] = nearest[k - 1];
+                        nearest[k] = d;
+                    }
                 }
-                return Math.Sqrt(nearest[nearest.Length - 1]);
+                // its own box first, so that few others are near enough
+                int own = boxLeaves + u / BoxPoints;
+                Look(own);
+                for (int node = own; node > 1; node /= 2) {
+                    boxStack.Push(node ^ 1);
+                    while (boxStack.Count > 0) {
+                        int i = boxStack.Pop();
+                        AxisAlignedBox2d box = boxes[i];
+                        double dx = Math.Max(0, Math.Max(box.Min.x - x, x - box.Max.x)), dy = Math.Max(0, Math.Max(box.Min.y - y, y - box.Max.y));
+                        if (!(dx * dx + dy * dy < nearest[nearest.Length - 1])) continue;
+                        if (i >= boxLeaves) Look(i);
+                        else { boxStack.Push(2 * i); boxStack.Push(2 * i + 1); }
+                    }
+                }
+                return neighbourDistance[u] = Math.Sqrt(nearest[nearest.Length - 1]);
             }
 
             // over maxError, and by more than the rounding of the heights
@@ -342,18 +397,21 @@ namespace gs
                 }
                 if (keep.Count == 0) return null;
 
-                // every point behind the side has to be inside the chain, also those left out above
-                var chain = new List<int>(keep.Count);
-                foreach (int k in keep) chain.Add(line[k].U);
-                foreach (Behind q in behind) {
-                    double x = Along(q.P);
-                    if (x < from || x > to) continue;
-                    int lo = 0, hi = keep.Count;
-                    while (lo < hi) { int mid = (lo + hi) / 2; if (Along(line[keep[mid]].P) <= x) lo = mid + 1; else hi = mid; }
-                    Vector2d p0 = lo == 0 ? a : line[keep[lo - 1]].P, p1 = lo == keep.Count ? b : line[keep[lo]].P;
-                    if (ExactPredicates.Orient2d(p0, p1, q.P) < 0) return null;
+                // Every point behind the side has to be inside the chain, also those left out above. Several points at the same place along the side as a
+                // corner of the hull belong to the next side, and can be in front of this chain by a rounding: there it gives up the deeper of its corners.
+                for (var drop = new HashSet<int>(); ; drop.Clear()) {
+                    foreach (Behind q in behind) {
+                        double x = Along(q.P);
+                        if (x < from || x > to) continue;
+                        int lo = 0, hi = keep.Count;
+                        while (lo < hi) { int mid = (lo + hi) / 2; if (Along(line[keep[mid]].P) <= x) lo = mid + 1; else hi = mid; }
+                        int before = lo == 0 ? 0 : keep[lo - 1], after = lo == keep.Count ? line.Count - 1 : keep[lo];
+                        if (ExactPredicates.Orient2d(line[before].P, line[after].P, q.P) < 0) drop.Add(after == line.Count - 1 || before > 0 && line[before].Off > line[after].Off ? before : after);
+                    }
+                    if (drop.Count == 0) break;
+                    if (keep.RemoveAll(drop.Contains) == 0 || keep.Count == 0) return null;
                 }
-                return chain;
+                return keep.ConvertAll(k => line[k].U);
             }
 
             // a breakline runs between the side and p
@@ -416,7 +474,6 @@ namespace gs
                     int t = sweep.Pop();
                     if (seen[t] == seenStamp) continue;
                     seen[t] = seenStamp;
-                    for (int p = State.Slots[t].Head; p >= 0; p = State.Next[p]) Add(p, new Vector2d(ux[p], uy[p]), false);
                     for (int e = 3 * t; e < 3 * t + 3; ++e) {
                         int v = Kernel.V[e], w = Kernel.V[NextEdge(e)];
                         if (listed[v] != seenStamp) { listed[v] = seenStamp; Add(State.KToU[v], Kernel.Pts[v], true); }
@@ -431,6 +488,20 @@ namespace gs
                         int next = Kernel.H[e] / 3;
                         if (!Kernel.IsGhost(next)) sweep.Push(next);
                     }
+                }
+                // the points inside the triangles: of all boxes that reach into the strip
+                Vector2d direction = along / length;
+                sweep.Push(1);
+                while (sweep.Count > 0) {
+                    int i = sweep.Pop();
+                    AxisAlignedBox2d box = boxes[i];
+                    if (box.Max.x < box.Min.x) continue;
+                    Vector2d c = box.Center - a, h = box.Diagonal * 0.5;
+                    double s = c.Dot(direction), hs = h.x * Math.Abs(direction.x) + h.y * Math.Abs(direction.y) + 16 * unit, ho = h.x * Math.Abs(direction.y) + h.y * Math.Abs(direction.x) + 16 * unit;
+                    if (s + hs < 0 || s - hs > length || c.y * direction.x - c.x * direction.y - ho > limit) continue;
+                    if (i < boxLeaves) { sweep.Push(2 * i); sweep.Push(2 * i + 1); continue; }
+                    int from = BoxPoints * (i - boxLeaves), to = Math.Min(Cloud.Count, from + BoxPoints);
+                    for (int p = from; p < to; ++p) if (inside[p]) Add(p, new Vector2d(ux[p], uy[p]), false);
                 }
                 // a vertex of a breakline has no neighbours in the scan's order: it takes the depth of the scan point beside it
                 if (behind.All(q => q.Depth >= 0)) return;

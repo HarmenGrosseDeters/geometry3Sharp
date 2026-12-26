@@ -264,6 +264,118 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // how many points are within their own depth behind the border edge nearest to them, but more than maxError off it
+        static int PointsOffTheBorder(DMesh3 mesh, List<Vector3d> points, double maxError)
+        {
+            double[] near = EighthNearest(points);
+            var hull = new ConvexHull2(points.Select(p => p.xy).ToList(), 0, QueryNumberType.QT_DOUBLE).GetHullPolygon();
+            double most = 2 * Math.Abs(hull.SignedArea) / hull.Perimeter / 50;
+            var edges = mesh.BoundaryEdgeIndices().Select(e => mesh.GetEdgeV(e)).Select(e => (A: mesh.GetVertex(e.a), B: mesh.GetVertex(e.b))).ToList();
+            int count = 0;
+            for (int i = 0; i < points.Count; ++i) {
+                double nearest = double.PositiveInfinity, height = 0, margin = 0;
+                foreach ((Vector3d a, Vector3d b) in edges) {
+                    Vector2d d = b.xy - a.xy, p = points[i].xy - a.xy;
+                    double t = p.Dot(d) / d.LengthSquared, off = Math.Abs(d.DotPerp(p)) / d.Length;
+                    if (t < 0 || t > 1 || off >= nearest) continue;
+                    (nearest, height, margin) = (off, a.z + t * (b.z - a.z), Math.Min(t, 1 - t) * d.Length - 2 * off - 1e-9);
+                }
+                if (nearest <= 0.98 * Math.Min(most, near[i] / 100) && margin > 0 && Math.Abs(height - points[i].z) > maxError * (1 + 1e-9) + 1e-9) count++;
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// Two long sides that meet at a sharp corner share the points between them: each side takes only those nearer to it. Where the wedge is
+        /// thinner than the depth, the chain of the other side can pass such a point nearer than its own does: a point or two in one of 20 clouds.
+        /// </summary>
+        [Fact]
+        public void SharpCorners_GiveEachPointToTheNearerSide()
+        {
+            int total = 0;
+            for (int seed = 0; seed < 160; ++seed) {
+                var random = new Random(seed);
+                double slope = Math.Pow(10, -2 - seed % 4);
+                var points = new List<Vector3d> { new Vector3d(0, 0, 1), new Vector3d(100, 0, 2), new Vector3d(100, 100 * slope, 3) };
+                for (int i = 0; i < 300; ++i) {
+                    double x = 100 * random.NextDouble();
+                    points.Add(new Vector3d(x, slope * x * (random.Next(3) == 0 ? 0 : random.Next(3) == 0 ? 1 : random.NextDouble()), 10 * random.NextDouble()));
+                }
+                var tin = new TerrainScatteredTIN(points) { MaxError = 0.5 };
+                Assert.True(tin.Compute(), tin.Message);
+                Assert.True(tin.MaxErrorMet);
+                AssertCovers(tin, points);
+                int off = PointsOffTheBorder(tin.Result, points, 0.5);
+                Assert.True(off <= 2, seed + ": " + off);
+                total += off;
+            }
+            Assert.True(total <= 12, "points off: " + total);
+        }
+
+        /// <summary>
+        /// Points stacked at a corner of the hull belong to the next side and can be in front of the chain by a rounding. The chain gives up a corner there,
+        /// not all of them.
+        /// </summary>
+        [Fact]
+        public void PointsStackedAtACornerOfTheHull_CostOneCornerOfTheChain()
+        {
+            int total = 0;
+            for (int seed = 0; seed < 400; ++seed) {
+                var random = new Random(seed);
+                double angle = seed % 2 * 6.283 * random.NextDouble(), c = Math.Cos(angle), s = Math.Sin(angle);
+                var points = new List<Vector3d>();
+                void Add(double u, double v) => points.Add(new Vector3d(c * u - s * v, s * u + c * v, 10 * random.NextDouble()));
+                for (int i = 0; i <= 25; ++i) {
+                    Add(i, 1e-3 * random.Next(3));
+                    for (int k = random.Next(5); k > 0; --k) Add(i, k * Math.Pow(10, -random.Next(1, 6)));
+                }
+                for (int i = 0; i < 60; ++i) Add(25 * random.NextDouble(), 1 + 15 * random.NextDouble());
+                points = points.GroupBy(p => p.xy).Select(g => g.First()).ToList();
+                var tin = new TerrainScatteredTIN(points) { MaxError = 0.5 };
+                Assert.True(tin.Compute(), tin.Message);
+                int off = PointsOffTheBorder(tin.Result, points, 0.5);
+                Assert.True(off <= 2, seed + ": " + off);
+                total += off;
+            }
+            Assert.True(total <= 12, "points off: " + total);
+        }
+
+        /// <summary>
+        /// The 8th nearest neighbour of a point is not always near it in the Hilbert order that the points are stored in: the curve leaves a turned square and
+        /// comes back far away. A distance taken only from there was 100 times too large, and the border went through the second row.
+        /// </summary>
+        [Fact]
+        public void PointsWhoseNeighboursAreFarAwayInTheOrder_KeepTheirCells()
+        {
+            const int n = 400;
+            double angle = 5.405793574045316, c = Math.Cos(angle), s = Math.Sin(angle);
+            var random = new Random(6);
+            random.NextDouble();
+            var points = new List<Vector3d>();
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j) points.Add(new Vector3d(500000 + c * i - s * j, 5600000 + s * i + c * j, 20 * random.NextDouble()));
+            var tin = new TerrainScatteredTIN(points) { MaxError = 0.5 };
+            Assert.True(tin.Compute(), tin.Message);
+            double lost = (n - 1.0) * (n - 1.0) - PlanArea(tin.Result);
+            Assert.True(Math.Abs(lost) < 0.01, "cells lost at the border: " + lost);
+        }
+
+        /// <summary> Three points close together and far from all others: their 8th nearest neighbour is far away, so the middle one counts 4 mm behind the side. </summary>
+        [Fact]
+        public void AFewPointsFarFromTheRest_AreJudgedByTheirOwnDistance()
+        {
+            var points = new List<Vector3d>();
+            for (int i = 0; i < 4; ++i)
+                for (int j = 0; j < 4; ++j) points.Add(new Vector3d(0.1 * i, 0.1 * j - 0.15, 0));
+            points.Add(new Vector3d(10, -0.1, 0));
+            points.Add(new Vector3d(9.996, 0, 20));
+            points.Add(new Vector3d(10, 0.1, 0));
+            var tin = new TerrainScatteredTIN(points) { MaxError = 1 };
+            Assert.True(tin.Compute(), tin.Message);
+            Assert.True(WorstAtBorder(tin.Result, points, 0.0041) <= 1);
+            AssertCovers(tin, points);
+        }
+
         /// <summary> A hole across a side cuts the same border: next to it the side still goes through the outer row. With a breakline along that side too. </summary>
         [Theory]
         [InlineData(-1)]
