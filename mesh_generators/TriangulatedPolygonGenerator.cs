@@ -5,7 +5,8 @@ namespace g3
 {
     /// <summary>
     /// Triangulate a 2D polygon-with-holes with <see cref="ConstrainedDelaunayMesh2"/> (exact predicates). The triangles are
-    /// counter-clockwise in the xy plane; UVs are those of a rectangle around the polygon, 10 % of its diagonal larger on
+    /// counter-clockwise in the xy plane (<see cref="Generate"/> with Clockwise set: clockwise); both kinds of result have
+    /// <see cref="FixedNormal"/> as their vertex normals. UVs are those of a rectangle around the polygon, 10 % of its diagonal larger on
     /// each side. With <see cref="Subdivisions"/> above 1 the points of a grid of that many points per side over this
     /// rectangle that lie inside the polygon become vertices too.
     /// </summary>
@@ -47,8 +48,10 @@ namespace g3
 
             int NT = compact.TriangleCount;
             triangles = new IndexArray3i(NT);
-            for (int ti = 0; ti < NT; ++ti)
-                triangles[ti] = compact.GetTriangle(ti);
+            for (int ti = 0; ti < NT; ++ti) {
+                Index3i t = compact.GetTriangle(ti);
+                triangles[ti] = Clockwise ? new Index3i(t.a, t.c, t.b) : t;
+            }
 
             return this;
         }
@@ -134,7 +137,7 @@ namespace g3
             ConstrainedMesh2 exact = result.Mesh;
 
             DMesh3 mesh = new DMesh3();
-            mesh.EnableVertexNormals(Vector3f.AxisY);
+            mesh.EnableVertexNormals(FixedNormal);
             mesh.EnableVertexUVs(Vector2f.Zero);
             if (Subdivisions != 1)
                 mesh.EnableTriangleGroups();
@@ -175,7 +178,7 @@ namespace g3
                             // input vertices keep the input's coordinates, without the rounding of the two moves
                             Vector2d p = v < original.Count ? original[v] : local + shift;
                             float u = (float)(local.x / rectgen.Width + 0.5), w = (float)(local.y / rectgen.Height + 0.5);
-                            meshID[v] = mesh.AppendVertex(new NewVertexInfo(new Vector3d(p.x, p.y, 0), Vector3f.AxisY) {
+                            meshID[v] = mesh.AppendVertex(new NewVertexInfo(new Vector3d(p.x, p.y, 0), FixedNormal) {
                                 bHaveUV = true,
                                 uv = new Vector2f(uvMin.x + u * (uvMax.x - uvMin.x), uvMin.y + w * (uvMax.y - uvMin.y))
                             });
