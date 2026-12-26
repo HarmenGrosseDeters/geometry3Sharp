@@ -1001,7 +1001,7 @@ Written by the retro thread on the coordinator's request. Sources: the merge thr
 ### Open
 - **Known regression on master:** #4030 (batch four) leaves crossing triangles in about 2.5 % of made-up damaged models that were right before. Cure #4168, open.
 - The last full net48 run (#4101) and the last Nightly were red, both on e5f2c951; no newer run. Batch CI on master completed green at 17862d49.
-- `ExactPoints_ComputedConcurrently_AreComplete` failed once on net11 (run 51667751093, 12-24): no issue yet.
+- Correction: the failure of `ExactPoints_ComputedConcurrently_AreComplete` (run 51667751093) is closed: #3893, a test leak, cured in #3914. Nothing open.
 - Exact geodesics on 100 new real models (run 51894074956): 0 wrong, 20 refused, 17 of them where parts touch at one vertex; that change is registered on #3930 and being built.
 - #3494 (thin alpha-wrap skin) is listed as "decided to leave"; no owner decision is logged.
 
@@ -1010,4 +1010,4 @@ Written by the retro thread on the coordinator's request. Sources: the merge thr
 - No new wave starts after 12-26 17:00; every report is in by 20:00.
 
 ### Retro actions (`retro/OPEN.md`)
-R1225-2 (exact point), R1226-1 (#4168 or revert), R1226-2 (Nightly and daily net48 green), R1226-3 (boolean judge and one number), R1226-4 (#3494), R1224-2 (`wrong-success` label).
+R1226-1 (#4168 or revert), R1226-2 (Nightly and daily net48 green), R1226-3 (boolean judge and one number), R1226-4 (#3494), R1224-2 (`wrong-success` label).
