@@ -110,17 +110,6 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        /// <summary> the same hole in an egg without any symmetry: on the regular hexagon of the sphere the last bit decides which of two equal diagonals the fill gets </summary>
-        static DMesh3 HoledEgg()
-        {
-            DMesh3 m = HoledSphere();
-            foreach (int v in m.VertexIndices().ToArray()) {
-                Vector3d p = m.GetVertex(v);
-                m.SetVertex(v, new Vector3d(1.3 * p.x, 1.12 * p.y + 0.06 * p.x * p.x, p.z));
-            }
-            return m;
-        }
-
         /// <summary> the upper part of a sphere: a disc, for the parameterizations </summary>
         static DMesh3 Cap()
         {
@@ -166,7 +155,7 @@ namespace geometry3Sharp.Tests
                 Run = (m, s, p) => new Sig(s) { Failed = new AutoHoleFill(m, Hole(m)).Apply() == false }.Mesh("mesh", m) },
             new Op { Name = "SmoothedHoleFill", Type = typeof(SmoothedHoleFill), Input = HoledSphere, Param = 0.15, ParamName = "TargetEdgeLength", Tol = 1e-5, CountTol = 0.02,
                 Run = (m, s, p) => new Sig(s) { Failed = new SmoothedHoleFill(m, Hole(m)) { TargetEdgeLength = p, KeepSurroundings = false }.Apply() == false }.Mesh("mesh", m) },
-            new Op { Name = "SmoothedHoleFill.KeepSurroundings", Type = typeof(SmoothedHoleFill), Input = HoledEgg, Param = 0.2, ParamName = "TargetEdgeLength", Tol = 1e-5, CountTol = 0.02,
+            new Op { Name = "SmoothedHoleFill.KeepSurroundings", Type = typeof(SmoothedHoleFill), Input = HoledSphere, Param = 0.2, ParamName = "TargetEdgeLength", Tol = 1e-5, CountTol = 0.02,
                 Run = (m, s, p) => new Sig(s) { Failed = new SmoothedHoleFill(m, Hole(m)) { TargetEdgeLength = p }.Apply() == false }.Mesh("mesh", m) },
             new Op { Name = "Reducer.TriangleCount", Type = typeof(Reducer), Input = () => Sphere(),
                 Run = (m, s, p) => { new Reducer(m).ReduceToTriangleCount(m.TriangleCount / 3); return new Sig(s).Mesh("mesh", m); } },

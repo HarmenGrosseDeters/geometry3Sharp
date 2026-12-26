@@ -30,9 +30,9 @@ namespace gs
     /// MaxTriangleID may be larger; FillTriangles and FillVertices are empty. A seam counts as a fold above 170 degrees, or above the
     /// sharpest dihedral of the input at the seam plus 3 degrees (a thin wedge with the hole along its edge). The check scans the
     /// whole mesh once per attempt, of which there are up to nine (about 60 ms each on 265k triangles, 9 ms even for a tiny fill: noticeable only when many holes are filled).
-    /// Where TargetEdgeLength is clearly shorter than the boundary's edges (less than 1 / 1.2 of their mean) that length is not tried directly, which rarely gives a sound
-    /// fill: the fill is made with the lengths above and then remeshed to TargetEdgeLength in place, on its own surface. If that is not sound, the coarse fill stays;
-    /// FillEdgeLength tells the length reached. (Not with a ConfigureRemesherF, without RemeshAfterSmooth, or in the mode that remeshes the surroundings.)
+    /// Where TargetEdgeLength is clearly shorter than the boundary's edges (less than 1 / 1.2 of their mean) a fill of that length is rarely sound. It is tried only
+    /// where it is small (about 1,000 triangles); then the fill is made with the lengths above and remeshed to TargetEdgeLength in place, on its own surface. If that is not
+    /// sound, the coarse fill stays; FillEdgeLength tells the length reached. (Not with a ConfigureRemesherF, without RemeshAfterSmooth, or in the mode that remeshes the surroundings.)
     /// </summary>
     public class SmoothedHoleFill
     {
@@ -498,7 +498,7 @@ namespace gs
         // about as many triangles of TargetEdgeLength as fit in a circle with this circumference
         double triangles_in_a_circle(double around) => around * around / (4 * Math.PI) / triangle_area(TargetEdgeLength);
 
-        const double SmallFill = 1000;      // triangles
+        internal double SmallFill = 1000;       // triangles (a field for the tests)
         const double ClearlyCoarser = 1.2;
         const int RefinePasses = 15;
         internal bool DeclineRefinedForTests;
@@ -1199,7 +1199,7 @@ namespace gs
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
                 ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true, mendSlivers = mendSlivers, AllowDegenerate = AllowDegenerate,
-                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests
+                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, SmallFill = SmallFill
             };
         }
 

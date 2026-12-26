@@ -126,6 +126,21 @@ namespace geometry3Sharp.Tests
             Assert.InRange(f.MostTriangles, Math.Max(least, SmoothedHoleFill.LargeFill), most);     // (18,248, 38,098 and 73,762 without the early end)
         }
 
+        // edges far shorter than those of the rim come from a coarse fill: that one swells as much, only with fewer triangles, and is judged by those of the asked length
+        [Fact]
+        public void ACoarseFillThatSwells_IsDeclinedOnce_AndTheFlatOneRefined()
+        {
+            DMesh3 m = Horn(3, true, 24);
+            SmoothedHoleFill f = Fill(m);
+            f.TargetEdgeLength = 0.06;
+            f.ConstrainToHoleInterior = true;
+            Assert.True(f.Apply());
+            Assert.Equal(2, f.AttemptCount);
+            Assert.True(f.FillEdgeLength <= 1.2 * f.TargetEdgeLength, $"{f.FillEdgeLength}");
+            Assert.All(f.FillVertices, v => Assert.Equal(0, m.GetVertex(v).z, 1e-9));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+        }
+
         // the refined fill starts from the triangulation of LiepaHoleFill only: a long loop keeps its remeshed fill
         [Fact]
         public void ALongLoop_KeepsItsRemeshedFill_AlsoWithRefineAndFair()
