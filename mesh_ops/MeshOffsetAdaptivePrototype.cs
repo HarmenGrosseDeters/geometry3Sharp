@@ -25,6 +25,21 @@ namespace gs
         /// <summary> how much deeper than MaxBandSplitDepth a triangle is split if it has to be: the triangles of large cells are larger than those of MeshOffset, whose depth it is </summary>
         public int MoreDepthForBigCells = 2;
         public int MaxCoarseLevel = 2;
+        // (probe #3201: repair on this grid) the grid is given, these cells stay small, and only the first mesh is made, in the frame of the grid
+        internal bool FirstMeshOnly; internal double GivenCell; internal Vector3d GivenOrigin; internal DMesh3 FirstMesh;
+        internal HashSet<long>[] SmallCells;        // per level
+        internal void KeepSmall(IEnumerable<Vector3i> cells, int rings)
+        {
+            var at = new HashSet<Vector3i>(cells);
+            SmallCells = new HashSet<long>[MaxCoarseLevel + 1];
+            for (int k = 1; k <= MaxCoarseLevel; ++k) {
+                var set = SmallCells[k] = new HashSet<long>(EdgeKeyComparer.Instance);
+                foreach (Vector3i c in at) {
+                    int x0 = Math.Max(0, c.x - rings) >> k, y0 = Math.Max(0, c.y - rings) >> k, z0 = Math.Max(0, c.z - rings) >> k;
+                    for (int l = z0; l <= (c.z + rings) >> k; ++l) for (int j = y0; j <= (c.y + rings) >> k; ++j) for (int i = x0; i <= (c.x + rings) >> k; ++i) set.Add(OctreeKey.Pack3(i, j, l));
+                }
+            }
+        }
         public long MaxStoredNodes = 10000000;
         public int MaxCellRefinements = 2;
         public bool RetryAtSuggestedCell = true;
@@ -927,6 +942,7 @@ namespace gs
             double ad = Math.Abs(d);
             double h = (CellSize > 0) ? CellSize * s : RelativeCellSize * ad;
 
+            if (GivenCell > 0) h = GivenCell;
             Vector3d refPt = Vector3d.Zero;
             if (h >= Pow2(-1000)) {
                 double q = Pow2(Exponent(h));
@@ -999,6 +1015,7 @@ namespace gs
                 AxisAlignedBox3d box = new AxisAlignedBox3d(s * box0.Min - refPt, s * box0.Max - refPt);
                 double margin = Math.Max(d, 0) + 2.0 * h;
                 Vector3d origin = box.Min - margin * Vector3d.One - h * GridShifts[gridAttempt];
+                if (GivenCell > 0) origin = GivenOrigin;
                 Vector3d far = box.Max + margin * Vector3d.One;
                 double nxd = Math.Ceiling((far.x - origin.x) / h) + 1;
                 double nyd = Math.Ceiling((far.y - origin.y) / h) + 1;
@@ -1026,6 +1043,7 @@ namespace gs
                 phase("contour");
                 if (CancelF()) return fail(MeshOffset.Status.Cancelled);
 
+                if (FirstMeshOnly) { FirstMesh = result; return result != null; }
                 if (result == null || result.TriangleCount == 0) {
                     if (nothingKept || !(d < 0 && !MeshOffset.NodesExcludeAPart(maxInsideU, ad, h)))
                         return fail(MeshOffset.Status.Empty);
@@ -1308,6 +1326,7 @@ namespace gs
                     Action<int, SlabScratch> testSlab = (q, sc) => {
                         if (!keep[q] || tids[q] == DMesh3.InvalidID) return;
                         PendingCell cell = curCells[q];
+                        if (SmallCells != null && SmallCells[k].Contains(OctreeKey.Pack3(cell.I, cell.J, cell.L))) return;
                         AxisAlignedBox3d B = octree.CellBox(k, cell.I, cell.J, cell.L);
                         CellCorners(B, sc.Corners);
                         int outcome = TryAcceptSlabLeaf(

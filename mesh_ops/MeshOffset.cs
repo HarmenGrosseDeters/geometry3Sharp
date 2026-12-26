@@ -286,6 +286,11 @@ namespace gs
         /// <summary> (tests) true: the first attempt counts as having broken on the way back and no later attempt is free and refined, so the first attempt's result is restored (Snapshot) </summary>
         internal bool ForceRetryForTests;
         bool suppressRefine, suppressMissing;
+        // (probe #3201) another first mesh on the same grid; the repair joins its parts to that one
+        internal delegate DMesh3 FirstMeshDelegate(double h, Vector3d origin, DMesh3 own, out int nonManifold, out bool free);
+        internal FirstMeshDelegate FirstMeshF;
+        internal int WholeGridRounds; internal string LocalReject = ""; internal List<Vector3d> FirstMissing; internal double FirstCell; internal Vector3d FirstOrigin; internal string RoundLog = "";
+
         bool bandWithin;            // BandDeviation <= BandTolerance: the band side of BandCertified
 
         /// <summary> (tests) fine cells (sign change on a fine cell) of the last refinement round tried, by RefineUncertified </summary>
@@ -853,6 +858,7 @@ namespace gs
                     dcLast = dc; cellsLast = cells; nodeValueLast = nodeValue; originLast = origin; hLast = h; contourLast = contourOf; nxLast = nx; nyLast = ny; nzLast = nz;
                     resultOfRound = dc.Mesh;
                     nonManifold = dc.NonManifoldTriangles; selfFree = dc.SelfIntersectionFree;
+                    if (FirstMeshF != null) { bool free; resultOfRound = FirstMeshF(h, origin, resultOfRound, out nonManifold, out free); selfFree = free; }
                 }
                 result = resultOfRound;
                 if (cells.Count == 0 || result == null || result.TriangleCount == 0) {
@@ -916,7 +922,7 @@ namespace gs
                 Cover cover = cover_offset(mesh, tree, result, d, h, near, UseParallel, CancelF);
                 if (CancelF()) return fail(Status.Cancelled);
                 phase("missing");
-                beforeCover = cover;
+                beforeCover = cover; FirstMissing = cover.Missing.Concat(cover.Open).ToList(); FirstCell = hLast; FirstOrigin = originLast;
                 bool repairing = false; missingRefineCells = 0; missingWork = new_missing_work();
                 if (RepairsMissing && !suppressRefine && !suppressMissing && dcLast != null && NonManifoldTriangles == 0) {
                     repairing = cover.Bound > near;
@@ -929,7 +935,7 @@ namespace gs
                         Func<Vector3d, bool> nearby = null; bool free2 = SelfIntersectionFree;
                         var round = new MissingRound();
                         DMesh3 refined = refine_missing(dcLast, localBase, nodeValueLast, originLast, hLast, tree, mesh, result, cover.Missing.Concat(cover.Open).ToList(), badCells, d, tol, F, ref region2, ref dev2, ref unc2, ref free2, out nearby, round, last);
-                        last = round;
+                        last = round; RoundLog += $" F{F}:{(refined != null ? "made" : "no " + RefineRejectReason + "/" + LocalReject)}";
                         if (refined == null) {
                             if (at_limit(RefineRejectReason)) break;
                             // (a few triangles, mostly at the border of the finer cells, are not certified: the same round once more with their cells among the finer ones)

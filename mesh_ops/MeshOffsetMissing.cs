@@ -910,6 +910,8 @@ namespace gs
                 return joined;
             }
             if (dc == null) { RefineRejectReason = "seam"; return null; }      // (the finest cells: only as a part)
+            ++WholeGridRounds;
+            if (FirstMeshF != null) { RefineRejectReason = "seam"; return null; }
             long whole = first.TriangleCount / 2;      // (the contour of the whole grid)
             if (over_work_limit(whole)) { RefineRejectReason = "work limit"; return null; }
             missingRefineCells += whole;
