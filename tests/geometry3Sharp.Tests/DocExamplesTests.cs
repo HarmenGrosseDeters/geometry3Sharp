@@ -1647,6 +1647,17 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TerrainPolygonStatisticsExample_ReportsCutAndFillInTheHoledSquare()
+        {
+            PolygonHeightStatistics r = TerrainPolygonStatisticsExample.CutAndFill();
+            Assert.Equal(PolygonHeightStatisticsStatus.Ok, r.Status);
+            Assert.Equal(new[] { 32.0, 32, 0, -3, 3 }, new[] { r.PolygonArea, r.CoveredArea, r.UncoveredArea, r.Minimum, r.Maximum });
+            Assert.Equal(26.0, r.PositivePart, 9);
+            Assert.Equal(26.0, r.NegativePart, 9);
+            Assert.Equal(0.0, r.Integral, 9);
+        }
+
+        [Fact]
         public void TerrainToolsExample_CertifiesTinComputesCellVolumesAndFiltersGround()
         {
             TerrainGridTin tin = TerrainToolsExample.GridToCertifiedTin(0.05);
@@ -1829,6 +1840,16 @@ namespace geometry3Sharp.Tests
             Assert.True(occ.RoundingClean);
             Assert.Equal(7, occ.MaterialIds.Length);
             Assert.Equal(7, occ.OccupancyMaskOfMaterial.Count);
+        }
+
+        [Fact]
+        public void ExactMeshPartitionExample_ListsTheWalls()
+        {
+            MaterialInterface[] walls = ExactMeshPartitionExample.ListWalls(out int[] neighborsOfCore, out DMesh3 wallOfCore);
+            Assert.Equal(new[] { (1, 0, 2.0), (2, 0, 52.0), (2, 1, 12.0) }, walls.Select(w => (w.Material, w.Other, Math.Round(w.Area, 12))));
+            Assert.Equal(new[] { 2 }, neighborsOfCore);
+            Assert.Equal(12.0, wallOfCore.TriangleIndices().Sum(t => wallOfCore.GetTriArea(t)), 12);
+            Assert.Equal(2, new MeshBoundaryLoops(wallOfCore).Count);
         }
 
         [Fact]

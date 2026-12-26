@@ -364,6 +364,7 @@ namespace g3
             foreach (NewVertexInfo info in vertexInfos)
                 vertexMap.Add(builder.AppendVertex(info));
             List<int> face = new List<int>();
+            var notFlat = new PolygonTriangles.NotFlatFaces();
             foreach (KeyValuePair<int[], int> f in faces) {
                 face.Clear();
                 face.AddRange(f.Key);
@@ -372,12 +373,15 @@ namespace g3
                     var corners = new Vector3d[face.Count];
                     for (int k = 0; k < corners.Length; ++k)
                         corners[k] = vertexInfos[face[k]].v;
+                    notFlat.Add(corners);
                     ears = PolygonTriangles.Ears(corners, out bool overlaps);
                     if (overlaps)
                         emit_warning("PLY face with an inward corner could not be split: its triangles overlap");
                 }
                 append_polygon(face, vertexMap, builder, f.Value, ears);
             }
+            if (notFlat.Count > 0)
+                emit_warning("PLY: " + notFlat.Message);
             return IOReadResult.Ok;
         }
 
