@@ -272,5 +272,57 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(expected * cube, d.Volume);
             }
         }
+
+        // the start of a ramp is a point on a straight side of the toe. These directions (a ramp around a corner) needed 3 to 6 attempts or were left
+        // with needles while the two parts of the side had their own planes (TerrainSlopeRampRotationRegressionTests); 0 is the plain case
+        [Theory]
+        [InlineData(0)]
+        [InlineData(13)]
+        [InlineData(100)]
+        [InlineData(117)]
+        [InlineData(127)]
+        [InlineData(301)]
+        public void RampAroundACorner_NeedsOneAttempt_AndHasNoNeedles(int degrees)
+        {
+            var d = TerrainSlopeRampRotationRegressionTests.Make(degrees, straightSideInParts: false);
+            Assert.True(d.Compute(), d.Status + " " + d.Message);
+            Assert.Equal(1, d.StraightPointCount);
+            Assert.Equal(1, d.Attempts);
+            Assert.Equal(MeshRobustRepair.Defects.NotClosed, MeshRobustRepair.FindDefects(d.SlopeSurface));
+            TerrainSlopeRampTests.AssertRamps(d);
+        }
+
+        [Fact]
+        public void RampAroundACorner_Pow2Scales_BitForBit()
+        {
+            var r = TerrainSlopeRampRotationRegressionTests.Make(301, straightSideInParts: false);
+            Assert.True(r.Compute(), r.Message);
+            foreach (string name in new[] { "scale 2^-10", "scale 2^10" }) {
+                Similarity s = Similarity.ByName(name);
+                var d = TerrainSlopeRampRotationRegressionTests.Make(301, s, false);
+                Assert.True(d.Compute(), name + " " + d.Message);
+                Assert.Equal("", Invariance.Difference(r.SlopeSurface, Invariance.MappedBack(d.SlopeSurface, s)));
+            }
+        }
+
+        // every direction of the ramp around a corner: Success and the ramp's own oracle. 14 of 360 keep triangles below the area of
+        // FindDefects (51 while the side was in parts). Nightly: 360 designs of about 1 s are the check
+        static readonly HashSet<int> Needles = new HashSet<int> { 46, 57, 118, 136, 139, 208, 212, 217, 223, 241, 274, 280, 319, 332 };
+
+        public static IEnumerable<object[]> Shards() => Enumerable.Range(0, 72).Select(i => new object[] { i });
+
+        [Theory]
+        [MemberData(nameof(Shards))]
+        [Trait("Category", "Nightly")]
+        public void RampAroundACorner_EveryDegree(int shard)
+        {
+            for (int degrees = 5 * shard; degrees < 5 * shard + 5; ++degrees) {
+                var d = TerrainSlopeRampRotationRegressionTests.Make(degrees, straightSideInParts: false);
+                Assert.True(d.Compute(), degrees + ": " + d.Status + " " + d.Message);
+                TerrainSlopeRampTests.AssertRamps(d);
+                var expected = MeshRobustRepair.Defects.NotClosed | (Needles.Contains(degrees) ? MeshRobustRepair.Defects.DegenerateTriangles : 0);
+                Assert.True(expected == MeshRobustRepair.FindDefects(d.SlopeSurface), degrees + ": " + MeshRobustRepair.FindDefects(d.SlopeSurface));
+            }
+        }
     }
 }

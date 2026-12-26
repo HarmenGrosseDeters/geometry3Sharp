@@ -1104,6 +1104,8 @@ documentation says so.
     other barrier) is taken as the point itself (`merge_at_straight_points`);
   - an end limit runs across the whole stretch (`StraightEnds`): the rounding of a last segment of millimetres turns its own normal by 1e-7.
   Points farther off the line are bends, as before.
+  `NoStraightRuns` (internal) leaves every segment its own planes: the tests of the sliver repairs (strict and zip realization, flip share, mode map
+  cache) need the needles that a ramp around a corner had from its start point.
 
 **Ground at the toe height (the toe band, #3818).** The slope is realized λ below the toe (fill: above). Where the
 terrain is within λ of the toe's height, that leaves a region about λ·(horizontal per vertical) wide, narrower than

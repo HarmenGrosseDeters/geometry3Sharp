@@ -843,7 +843,7 @@ namespace gs
                 // (each run checks its own clipped region; the mixed composite is built and checked here)
                 BuildComposite = BuildComposite, CompositeKind = CompositeKinds.Replacement,
                 InsertionOrder = InsertionOrder, InsertionSeed = InsertionSeed, CheckCanonical = CheckCanonical,
-                CompactDuringInsert = CompactDuringInsert, PartSectors = PartSectors, NoPrefilters = NoPrefilters, AfterSimplify = AfterSimplify,
+                CompactDuringInsert = CompactDuringInsert, PartSectors = PartSectors, NoPrefilters = NoPrefilters, NoStraightRuns = NoStraightRuns, AfterSimplify = AfterSimplify,
                 CapEstimateRounds = CapEstimateRounds, RebuildForEachLowering = RebuildForEachLowering, EnableModeMapCache = EnableModeMapCache,
                 EnableKernelOriginShift = EnableKernelOriginShift && LocalFrame == false && UsedOrigin == Vector2d.Zero,
                 ForceToeBand = ForceToeBand, DisableToeBand = DisableToeBand, inputOrigin = UsedOrigin + inputOrigin
@@ -2165,6 +2165,8 @@ namespace gs
         internal bool PartSectors = true;
         /// <summary> tests: SlopeMap.NoPrefilters (the reference labels) </summary>
         internal bool NoPrefilters;
+        /// <summary> tests: every segment of a toe keeps its own planes (for designs whose needles the repairs are tested on) </summary>
+        internal bool NoStraightRuns;
         /// <summary> tests: called with each build's map after Simplify, and after each piece's insertion </summary>
         internal Action<SlopeMap> AfterSimplify, AfterInsert;
         /// <summary> tests: insert every piece again after Simplify (timed, ReinsertSeconds / ReinsertSplits), then Simplify again </summary>
@@ -2848,6 +2850,7 @@ namespace gs
             // (the rounding is that of the input's coordinates, also in a local frame)
             Vector2d o = UsedOrigin + inputOrigin;
             foreach (var pc in pieces) { pc.RunA = pc.A; pc.RunB = pc.B; }
+            if (NoStraightRuns) return;
             var indexOf = new Dictionary<InPiece, int>();
             for (int k = 0; k < pieces.Count; ++k) indexOf[pieces[k]] = k;
             foreach (var toe in pieces.Where(p => p.Kind == 0).GroupBy(p => p.Toe)) {
