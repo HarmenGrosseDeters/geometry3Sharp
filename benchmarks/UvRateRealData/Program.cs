@@ -24,7 +24,7 @@ static class Program
         }
         if (!Canary())
             return 1;
-        bool compare = args.Length == 2 && args[0] == "compare";     // the atlas without and with the SLIM skip of #4205
+        bool compare = args.Length == 2 && args[0] == "compare";     // the atlas without and with the distance split of #4205
         if (compare)
             Arms = new[] { "atlasold", "atlasnew" };
         string[] files = Directory.GetFiles(args[^1], "thingi_*").OrderBy(f => f, StringComparer.Ordinal).ToArray();
@@ -141,25 +141,25 @@ static class Program
         public int Charts;
     }
 
-    // retryFloor: the internal UVAtlasGenerator.SlimRetryFloor (int.MaxValue: every chart is retried, as before #4205)
-    static string Atlas(DMesh3 m, int? retryFloor = null)
+    // splitFloor: the internal UVAtlasGenerator.DistanceSplitFloor (int.MaxValue: every split by normals, as before)
+    static string Atlas(DMesh3 m, int? splitFloor = null)
     {
         var g = new UVAtlasGenerator(m);
         const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-        var floor = typeof(UVAtlasGenerator).GetField("SlimRetryFloor", hidden);
-        if (retryFloor.HasValue)
-            floor.SetValue(g, retryFloor.Value);
+        var floor = typeof(UVAtlasGenerator).GetField("DistanceSplitFloor", hidden);
+        if (splitFloor.HasValue)
+            floor.SetValue(g, splitFloor.Value);
         g.Compute();
         if (g.AtlasMesh == null || g.UV == null || g.Status == UVAtlasStatus.Failed)
             return "refused " + g.Status;
         var map = new Map { Mesh = g.AtlasMesh, UV = g.UV, ToInputVertex = g.AtlasToInputVertex, ToInputTriangle = g.AtlasToInputTriangle, Chart = g.TriangleChart, Charts = g.ChartCount };
         List<string> faults = Judge(m, map, g.PaddingLowered ? 0 : g.Padding, g.Status == UVAtlasStatus.Success,
             g.MaxAreaDistortion, g.MaxConformalDistortion, g.FloatRoundingDefects);
-        var skipped = typeof(UVAtlasGenerator).GetField("SlimSkipped", hidden);
+        var skipped = typeof(UVAtlasGenerator).GetField("DistanceSplits", hidden);
         long hash = 17;
         foreach (Vector2d uv in g.UV)
             hash = hash * 31 + BitConverter.DoubleToInt64Bits(uv.x) * 7 + BitConverter.DoubleToInt64Bits(uv.y);
-        string detail = $"skipped {(skipped == null ? -1 : skipped.GetValue(g))} hash {hash:x} status {g.Status} triangles {m.TriangleCount} charts {g.ChartCount} over {g.ChartsOverLimit} lowered {g.PaddingLowered} float {g.FloatRoundingDefects}";
+        string detail = $"skipped {(skipped == null ? -1 : skipped.GetValue(g))} hash {hash:x} coverage {g.Coverage:F3} seam {g.SeamLength / Math.Sqrt(Math.Max(1e-300, Enumerable.Range(0, m.MaxTriangleID).Where(m.IsTriangle).Sum(t => m.GetTriArea(t)))):F1} status {g.Status} triangles {m.TriangleCount} charts {g.ChartCount} over {g.ChartsOverLimit} lowered {g.PaddingLowered} float {g.FloatRoundingDefects}";
         if (faults.Count > 0)
             return "wrong " + detail + " faults: " + string.Join("; ", faults);
         return (g.Status == UVAtlasStatus.Success && !g.PaddingLowered && g.FloatRoundingDefects == 0 ? "right " : "marked ") + detail;
