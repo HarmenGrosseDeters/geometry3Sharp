@@ -436,5 +436,48 @@ namespace geometry3Sharp.Tests
             Assert.True(double.IsPositiveInfinity(cancelledAfterContacts.EarliestNearContactTime));
             Assert.Equal(ExactCcdTime.NoContact, cancelledAfterContacts.ExactEarliestTimeOfImpact);
         }
+
+        [Fact]
+        public void SetEndPositions_OneArrayAfterAShift_KeepsBStandingStill()
+        {
+            DMesh3 a = Box(new Vector3d(-0.5, 0, 0), 1.0);
+            DMesh3 b = Box(new Vector3d(0.75, 0.25, 0.125), 1.0);
+            Vector3d[] hitEndA = TranslateArray(a, new Vector3d(0.5, 0, 0));
+            var reference = new MeshSweepCollision(a, hitEndA, b, TranslateArray(b, Vector3d.Zero));
+            Assert.Equal(MeshSweepStatus.Collision, reference.Compute());
+
+            // from the shift constructor, and from SetTranslation on a sweep that had arrays
+            var shifted = new MeshSweepCollision(a, new Vector3d(0.1, 0, 0), b);
+            var switched = new MeshSweepCollision(a, hitEndA, b, TranslateArray(b, new Vector3d(5, 0, 0)));
+            switched.SetTranslation(new Vector3d(0.1, 0, 0));
+            foreach (MeshSweepCollision sweep in new[] { shifted, switched }) {
+                Assert.Equal(MeshSweepStatus.NoCollision, sweep.Compute());
+                sweep.SetEndPositions(hitEndA);
+                Assert.Equal(MeshSweepStatus.Collision, sweep.Compute());
+                AssertBitIdentical(reference, sweep, "one_array_after_shift");
+            }
+        }
+
+        // the boxes and trees of both meshes are built with polls between them, so that a cancel does not wait for all of it (review of PR 3940);
+        // 11 is what a run of two meshes that stay apart polls, the polls between the parts of the preparation among them
+        [Fact]
+        public void CancelF_IsPolledWhileBothMeshesArePrepared()
+        {
+            DMesh3 small = Box(new Vector3d(-3, 0, 0), 1.0);
+            DMesh3 large = new Sphere3Generator_NormalizedCube { Radius = 0.5, EdgeVertices = 6 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(large, new Vector3d(3, 0, 0));
+            foreach (var (a, b, leaveOutFar) in new[] { (small, large, true), (large, small, true), (small, large, false) }) {
+                int polls = 0;
+                var sweep = new MeshSweepCollision(a, new Vector3d(0.1, 0, 0), b) { Parallel = false, LeaveOutFar = leaveOutFar, CancelF = () => { ++polls; return false; } };
+                Assert.Equal(MeshSweepStatus.NoCollision, sweep.Compute());
+                Assert.True(polls >= 11, leaveOutFar + " " + a.TriangleCount + " " + polls);
+                // and a cancel at any of them ends the run
+                for (int at = 1; at <= polls; ++at) {
+                    int n = 0;
+                    var cancelled = new MeshSweepCollision(a, new Vector3d(0.1, 0, 0), b) { Parallel = false, LeaveOutFar = leaveOutFar, CancelF = () => ++n >= at };
+                    Assert.Equal(MeshSweepStatus.Cancelled, cancelled.Compute());
+                }
+            }
+        }
     }
 }
