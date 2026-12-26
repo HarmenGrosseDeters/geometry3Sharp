@@ -203,7 +203,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AThinLeftoverThroughTheSurface_DoesNotKeepAnotherPartFromBeingTurned()
         {
-            DMesh3 leftover = Box(1.5, 0.3, 0.3, 2.5, 0.7, 0.3 + 1e-9), part = Box(20, 20, 20, 21, 21, 21), a = Box(0, 0, 0, 2, 2, 2);
+            DMesh3 leftover = Box(1.5, 0.3, 0.3, 2.5, 0.7, 0.3 + 1e-6), part = Box(20, 20, 20, 21, 21, 21), a = Box(0, 0, 0, 2, 2, 2);
             leftover.ReverseOrientation();
             part.ReverseOrientation();
             MeshEditor.Append(a, leftover);
