@@ -252,10 +252,7 @@ namespace gs
                             add_part(i, j);
                             continue;
                         }
-                        if (chord[ij] == Meets) {
-                            skippedCandidate = true;
-                            continue;
-                        }
+                        if (chord[ij] == Meets) continue;
                         // a chord that is an edge of the mesh already (the closing chord (0, n-1) is the loop edge itself)
                         if (d < n - 1 && Mesh.FindEdge(V[i], V[j]) != DMesh3.InvalidID)
                             continue;
