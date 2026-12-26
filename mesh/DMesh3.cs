@@ -7,10 +7,10 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 
 // DMesh3: this file holds the fields, constructors, copying, counts and the building of a mesh (appending and inserting). Further parts:
-//   DMesh3._access.cs: reading and writing vertices, triangles and edges, and the geometry of a triangle
-//   DMesh3._queries.cs: iterators, finding edges and triangles, and the one-ring of a vertex
-//   DMesh3._properties.cs: boundary and group tests, bowties, bounds, closedness, winding number, metadata and the raw buffers
-//   DMesh3._compact.cs: compact copies, compacting in place and rebuilding the topology
+//   DMesh3_access.cs: reading and writing vertices, triangles and edges, and the geometry of a triangle
+//   DMesh3_queries.cs: iterators, finding edges and triangles, and the one-ring of a vertex
+//   DMesh3_properties.cs: boundary and group tests, bowties, bounds, closedness, winding number, metadata and the raw buffers
+//   DMesh3_compact.cs: compact copies, compacting in place and rebuilding the topology
 namespace g3
 {
     public enum MeshResult
