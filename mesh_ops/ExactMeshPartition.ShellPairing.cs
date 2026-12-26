@@ -129,6 +129,7 @@ namespace g3
             readonly IReadOnlyList<int> sheets;
             readonly List<Index2i> sheetKeys;
             readonly Dictionary<int, Dictionary<int, List<int[]>>> byMaterial = new Dictionary<int, Dictionary<int, List<int[]>>>();
+            readonly Dictionary<int, Dictionary<int, List<int>>> shellsByMaterial = new Dictionary<int, Dictionary<int, List<int>>>();
 
             /// <summary>
             /// The vertices merged into each surviving vertex by the rounding (Policy R2's and the coupled escalation's MergedVerts: survivor
@@ -170,13 +171,7 @@ namespace g3
             {
                 if (byMaterial.TryGetValue(material, out Dictionary<int, List<int[]>> fans))
                     return fans;
-                var matTris = new List<Index3i>();
-                for (int i = 0; i < tris.Count; ++i) {
-                    Index2i sk = sheetKeys[sheets[i]];
-                    Index3i t = tris[i];
-                    if (sk.a == material) matTris.Add(t);
-                    if (sk.b == material) matTris.Add(new Index3i(t.a, t.c, t.b));
-                }
+                List<Index3i> matTris = triangles_of(material);
                 int[] cornerParent = pair_material_edges(null, this, matTris, null);
                 var vertices = new List<int>();
                 var seen = new HashSet<int>();
@@ -192,6 +187,69 @@ namespace g3
                 return fans;
             }
 
+            // the triangles of a material, seen from outside of it
+            List<Index3i> triangles_of(int material)
+            {
+                var matTris = new List<Index3i>();
+                for (int i = 0; i < tris.Count; ++i) {
+                    Index2i sk = sheetKeys[sheets[i]];
+                    Index3i t = tris[i];
+                    if (sk.a == material) matTris.Add(t);
+                    if (sk.b == material) matTris.Add(new Index3i(t.a, t.c, t.b));
+                }
+                return matTris;
+            }
+
+            // the shells of a material in the exact complex, by number, that each of its vertices lies on
+            Dictionary<int, List<int>> shells_at(int material)
+            {
+                if (shellsByMaterial.TryGetValue(material, out Dictionary<int, List<int>> shells))
+                    return shells;
+                List<Index3i> matTris = triangles_of(material);
+                var parent = new int[matTris.Count];
+                for (int i = 0; i < parent.Length; ++i) parent[i] = i;
+                pair_material_edges(null, this, matTris, parent);
+                shells = new Dictionary<int, List<int>>();
+                for (int i = 0; i < parent.Length; ++i)
+                    for (int k = 0; k < 3; ++k) {
+                        if (!shells.TryGetValue(matTris[i][k], out List<int> at)) shells[matTris[i][k]] = at = new List<int>();
+                        add_sorted_unique(at, uf_find(parent, i));
+                    }
+                shellsByMaterial[material] = shells;
+                return shells;
+            }
+
+            /// <summary>
+            /// Adds the shells of the exact complex, as (material, number), that a rounded triangle of the material can come from: all of its vertices do.
+            /// sure: only if there is one such shell.
+            /// </summary>
+            internal void AddShellsOf(int material, Index3i rounded, bool sure, List<Index2i> found)
+            {
+                Dictionary<int, List<int>> shells = shells_at(material);
+                List<int> common = null;
+                for (int k = 0; k < 3; ++k) {
+                    int v = rounded[k];
+                    var at = new List<int>();
+                    if (shells.TryGetValue(v, out List<int> of))
+                        foreach (int s in of) add_sorted_unique(at, s);
+                    if (Merged != null && v < Merged.Length && Merged[v] != null)
+                        foreach (int u in Merged[v])
+                            if (shells.TryGetValue(u, out of))
+                                foreach (int s in of) add_sorted_unique(at, s);
+                    // (a vertex that the rounding made says nothing)
+                    if (at.Count == 0) continue;
+                    if (common == null) { common = at; continue; }
+                    var both = new List<int>();
+                    foreach (int s in common) if (at.Contains(s)) both.Add(s);
+                    common = both;
+                }
+                if (common == null || (sure && common.Count > 1)) return;
+                foreach (int s in common) {
+                    var shell = new Index2i(material, s);
+                    if (!found.Contains(shell)) found.Add(shell);
+                }
+            }
+
             // the surviving vertex of each merged one (built per call: the coupled state's array changes in place between audits)
             Dictionary<int, int> merged_into()
             {
@@ -201,6 +259,41 @@ namespace g3
                         if (Merged[keep] != null)
                             foreach (int drop in Merged[keep]) into[drop] = keep;
                 return into;
+            }
+
+            // the exact fan that alone has each vertex (mapped to its survivor, into) at an exact vertex; -1 for a vertex of two exact fans
+            static Dictionary<int, int> owners(List<int[]> fansAt, Dictionary<int, int> into)
+            {
+                var owner = new Dictionary<int, int>();
+                for (int j = 0; j < fansAt.Count; ++j)
+                    foreach (int w in fansAt[j]) {
+                        int sw = into.TryGetValue(w, out int k) ? k : w;
+                        if (!owner.TryGetValue(sw, out int o)) owner[sw] = j;
+                        else if (o != j) owner[sw] = -1;
+                    }
+                return owner;
+            }
+
+            /// <summary>
+            /// Whether two rounded fans of the material at the vertex (their other vertices, as fan_neighbours gives them) both have vertices of one exact fan
+            /// there that no other exact fan has: the rounding parted them, so they belong to one cell of the exact complex.
+            /// </summary>
+            internal bool FromOneFan(int material, int vtx, int[] fan, int[] other)
+            {
+                Dictionary<int, List<int[]>> exactByVertex = Of(material);
+                Dictionary<int, int> into = merged_into();
+                var members = new List<int> { vtx };
+                if (Merged != null && vtx < Merged.Length && Merged[vtx] != null)
+                    foreach (int x in Merged[vtx]) members.Add(x);
+                foreach (int member in members) {
+                    if (!exactByVertex.TryGetValue(member, out List<int[]> fansAt)) continue;
+                    Dictionary<int, int> owner = owners(fansAt, into);
+                    foreach (int x in fan)
+                        if (owner.TryGetValue(x, out int o) && o >= 0)
+                            foreach (int y in other)
+                                if (y != x && owner.TryGetValue(y, out int q) && q == o) return true;
+                }
+                return false;
             }
 
             /// <summary>
@@ -226,14 +319,7 @@ namespace g3
                 // were not in contact before (the merge made the pinch)
                 foreach (int member in classMembers) {
                     if (!exactByVertex.TryGetValue(member, out List<int[]> fansAt)) continue;
-                    // the exact fan that alone has each (mapped) vertex there; -1 for a vertex of two exact fans
-                    var owner = new Dictionary<int, int>();
-                    for (int j = 0; j < fansAt.Count; ++j)
-                        foreach (int w in fansAt[j]) {
-                            int sw = into.TryGetValue(w, out int k) ? k : w;
-                            if (!owner.TryGetValue(sw, out int o)) owner[sw] = j;
-                            else if (o != j) owner[sw] = -1;
-                        }
+                    Dictionary<int, int> owner = owners(fansAt, into);
                     var used = new bool[fansAt.Count];
                     bool all = true;
                     List<int[]> unowned = null;

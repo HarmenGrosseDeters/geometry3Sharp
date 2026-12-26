@@ -107,3 +107,28 @@ $$\|p(v) - p_0(u)\|_2 \le D_2(u) := \max\bigl(\texttt{RoundingMaxDisplacement} \
 ## 5. Measured In-Process Escalation Benchmark & Blind Verification
 
 Full in-process before/after measurements (`EnableCoupledEscalation = false` vs `true`) on both the 276-scene dev corpus and the 200-scene unseen blind corpus (`C3` seeds `6000+`, `C4` seeds `9100+`)—reporting strict `NotCleanReason(checkSelfIntersections: true) == ""`, `PinchSafeNC`, `RoundingClean`, and wall-clock timings—are recorded in [benchmarks/PartitionCoupledEscalationBenchmark/README.md](../../../benchmarks/PartitionCoupledEscalationBenchmark/README.md).
+
+## 6. The last step: flat layers and tiny places (#3982)
+
+`ExactMeshPartition.TinySpots.cs` runs after the escalation, for results that are still not clean. Two causes were left on real scenes and on turned boxes with faces in one plane:
+
+- **Flat layers.** Two inputs with a common plane that a rotation parts in the last digit leave layers without a thickness that `double` can hold. The rounding makes them flat and cuts them off from their material at single vertices (a pinch that the exact complex does not have). Their two sides have different triangles, so nothing cancels.
+- **Tiny places.** All corners of the defect triangles lie within the displacement bound, where several walls meet. No single edge there can collapse (the link condition of one wall fails).
+
+**Steps.** Each round starts from the defect lists of the audits, and ends with an audit of the whole complex; at most 8 rounds, each with fewer defects than the one before.
+
+1. `fill_flat_pieces`: a closed piece of a material between two parallel planes goes to the neighbour with the largest wall to it. That wall goes, the others change their material. No vertex moves.
+2. `TryCut`: a flat fan that hangs on its material elsewhere is cut off with a cap over its ring, and goes to a neighbour in the same way.
+3. `TryDraw`: all vertices in a ball go to one of them. The ball grows from the size of the defect to the displacement bound. Of triangles with the same three corners only the wall between the outer two materials stays (`net_wall`).
+
+**Why the result is right.**
+
+- *Closed.* Steps 1 and 2 give a closed region from one material to another, so the boundary of each changes by a closed surface. Step 3 maps every boundary by a map of the vertices, and a mapped cycle is a cycle; `net_wall` only cancels opposite triangles.
+- *Close.* In step 3 the new place is within the displacement bound of the exact place of every vertex merged into it (`within_orig_bounds`). In steps 1 and 2 the way from the exact wall to its new place is at most the way that the rounding moved the vertex plus the thickness of the piece, and `is_flat` keeps this sum within the bound.
+- *No cell is lost.* A cell or a hollow of the exact complex never goes as a whole; that stays with `AbsorbThinCells`, its limit of 4 ulp and its list `AbsorbedCells`. Step 1 takes only pieces with a contact where the piece and another one come from one fan of the exact complex (`FromOneFan`), and leaves one piece of each cell. Steps 2 and 3 look for every shell of the exact complex that had triangles in the step whether a triangle of it is left (`loses_shell`): a triangle comes from a shell if all of its vertices, or vertices merged into them, lie on it, and for "is left" it must be the only such shell.
+- *What this rule costs.* Without it, 3 of 146 cured scenes had lost one or two tiny cells (turned over by the rounding, thicker than 4 ulp). They stay marked.
+- *Clean.* The result is taken only if all audits pass (degenerate, crossing and double triangles, orientation of the shells, pinches, nesting of the materials, area floor of the sheets), and only in place of a result that was not clean. Everything else stays bit for bit.
+
+The weight of a defect in the comparison of a step is 4, that of a pinch 1: a cut can leave pinches that the next round removes.
+
+**Order.** The step must run last. Before the escalation it changed results that the escalation makes clean without it (4 clean scenes became marked, 38 other ones changed).

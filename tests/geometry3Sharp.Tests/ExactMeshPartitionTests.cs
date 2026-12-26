@@ -2757,7 +2757,7 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        static DMesh3[] BuildIssue2077CrossingOnlyScene()
+        internal static DMesh3[] BuildIssue2077CrossingOnlyScene()
         {
             // Three 12-triangle rotated boxes at UTM coordinates (5712043.5) with a ~1.5-ulp gap and tiny relative
             // tilt: after Stage 1 + Policy R2 with AbsorbThinCells=false, ZERO degenerate triangles, ZERO shared=3
@@ -2796,7 +2796,8 @@ namespace geometry3Sharp.Tests
                 SafeRounding = true,
                 StrictRounding = false,
                 AbsorbThinCells = false,
-                RoundingMaxDisplacement = 0.0
+                RoundingMaxDisplacement = 0.0,
+                WithoutTinySpotsForTest = true      // (it makes the scene clean)
             };
             Assert.True(pOff.Compute(), pOff.Error);
             Assert.False(pOff.RoundingClean);

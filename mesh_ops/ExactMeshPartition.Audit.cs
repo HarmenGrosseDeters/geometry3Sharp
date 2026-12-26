@@ -173,6 +173,19 @@ namespace g3
             }
         }
 
+        // the vertices of a small shell as a place for SpotCollapse (a closed one has at most two triangles per vertex, up to its holes)
+        static void add_shell_place(List<(int[] Vertices, bool Shell)> places, List<Index3i> shell)
+        {
+            if (places == null || shell.Count > 2 * MaxSpotVertices) return;
+            var vertices = new List<int>();
+            foreach (Index3i t in shell) {
+                add_sorted_unique(vertices, t.a);
+                add_sorted_unique(vertices, t.b);
+                add_sorted_unique(vertices, t.c);
+            }
+            places.Add((vertices.ToArray(), true));
+        }
+
         // Exact post-rounding orientation audit (B1): for every positive material m, splits its rounded boundary into
         // edge-connected 2-manifold shells and checks exact signed volume via ExactPredicates.VolumeSign against exact
         // nesting depth (ExactRayTriangle.RayHitPerturbedDirection). Any zero-volume shell, inverted outer shell,
@@ -183,7 +196,8 @@ namespace g3
         internal static void audit_rounded_orientations(
             Vector3d[] pos, Index3i[] tris, int[] sheets, List<Index2i> sheetKeys, ExactComplexFans exactFans,
             out List<int> invertedMaterials, out List<AxisAlignedBox3d> invertedShellBoxes,
-            out List<int> touchingCandidateMaterials, out List<AxisAlignedBox3d> touchingCandidateBoxes, out List<AxisAlignedBox3d> pinchBoxes)
+            out List<int> touchingCandidateMaterials, out List<AxisAlignedBox3d> touchingCandidateBoxes, out List<AxisAlignedBox3d> pinchBoxes,
+            List<(int[] Vertices, bool Shell)> places = null)
         {
             pinchBoxes = new List<AxisAlignedBox3d>();
             invertedMaterials = new List<int>();
@@ -262,6 +276,7 @@ namespace g3
                     if (shellSigns[0] <= 0) {
                         matHasDefect = true;
                         invertedShellBoxes.Add(shellBoxes[0]);
+                        add_shell_place(places, shellList[0]);
                     }
                 } else {
                     List<(int Shell, List<int> Enclosers)> cavities = null;
@@ -269,6 +284,7 @@ namespace g3
                         if (shellSigns[s] == 0) {
                             matHasDefect = true;
                             invertedShellBoxes.Add(shellBoxes[s]);
+                            add_shell_place(places, shellList[s]);
                             continue;
                         }
                         int depth = 0;
@@ -285,6 +301,7 @@ namespace g3
                         if (expectedPositive ? (shellSigns[s] < 0) : (shellSigns[s] > 0)) {
                             matHasDefect = true;
                             invertedShellBoxes.Add(shellBoxes[s]);
+                            add_shell_place(places, shellList[s]);
                         } else if (!expectedPositive) {
                             (cavities ?? (cavities = new List<(int, List<int>)>())).Add((s, enclosers));
                         }
@@ -297,6 +314,7 @@ namespace g3
                             // candidates from the flagged materials, and the cell to absorb is the one inside the cavity
                             matHasDefect = true;
                             invertedShellBoxes.Add(shellBoxes[s]);
+                            add_shell_place(places, shellList[s]);
                             foreach (int inside in shellOther[s])
                                 if (inside >= 0)
                                     add_sorted_unique(invertedMaterials, inside);
@@ -339,6 +357,7 @@ namespace g3
                                     add_sorted_unique(invertedMaterials, other);
                             }
                             pinchBoxes.Add(box);
+                            places?.Add((new[] { vf.a }, false));
                         }
                     }
                 }
