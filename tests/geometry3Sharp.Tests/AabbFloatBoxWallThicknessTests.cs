@@ -8,7 +8,8 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// MeshWallThickness runs its ray and inscribed sphere queries through DMeshAABBTree3's float boxes. Removing the
     /// allocation of their conversion must not change a value: the hashes of the bits of the thicknesses were
-    /// captured on master (de27acb0f) before the change.
+    /// captured on master (de27acb0f) before the change (InscribedSphere of ball and utm again for #3930: 8 of 588 values moved by 2e-15, see
+    /// WallThicknessNarrowPartsTests).
     /// They show that whole results are unchanged, not that the boxes are right: the box padding (box_eps) hides a
     /// 1 ulp change of a float box. AabbFloatBoxConversionTests pins the conversion bit for bit.
     /// </summary>
@@ -30,11 +31,11 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [InlineData("ball", MeshWallThickness.Methods.Ray, 8226361526986142141L, -2172566634898287569L)]
-        [InlineData("ball", MeshWallThickness.Methods.InscribedSphere, 5242517821820672126L, 2316458370016775326L)]
+        [InlineData("ball", MeshWallThickness.Methods.InscribedSphere, -1736445747793803303L, 6332333324849845016L)]
         [InlineData("slab", MeshWallThickness.Methods.Ray, 3618955474339045745L, -8442333840870196037L)]
         [InlineData("slab", MeshWallThickness.Methods.InscribedSphere, 1089291909249682422L, 4540719142137217727L)]
         [InlineData("utm", MeshWallThickness.Methods.Ray, -8657043621785081128L, -6190624186114228469L)]
-        [InlineData("utm", MeshWallThickness.Methods.InscribedSphere, 4219822554023826897L, 3394173155689200977L)]
+        [InlineData("utm", MeshWallThickness.Methods.InscribedSphere, -7716170951311479200L, 3706173043440110689L)]
         public void Thickness_BitIdenticalToMaster(string name, MeshWallThickness.Methods method, long vertexHash, long triangleHash)
         {
             DMesh3 m = name == "ball" ? Ball(2, 8, Vector3d.Zero)

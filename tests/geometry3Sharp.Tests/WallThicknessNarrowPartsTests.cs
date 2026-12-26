@@ -1,0 +1,294 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// MeshWallThickness.InscribedSphere where the ball of the inward ray sees a wall close to the point (ribs, steps and grooves of few large
+    /// triangles), and the inputs that made a value depend on something else than the solid (#3930)
+    /// </summary>
+    public class WallThicknessNarrowPartsTests
+    {
+        // the closed solid of the filled cells between the planes, two triangles per side of a cell
+        static DMesh3 Cells(double[] x, double[] y, double[] z, Func<double, double, double, bool> filled)
+        {
+            var mesh = new DMesh3();
+            var ids = new Dictionary<Vector3i, int>();
+            double[][] at = { x, y, z };
+            Func<Vector3i, int> vertex = (i) => {
+                if (ids.TryGetValue(i, out int v) == false)
+                    ids[i] = v = mesh.AppendVertex(new Vector3d(x[i.x], y[i.y], z[i.z]));
+                return v;
+            };
+            Func<Vector3i, bool> has = (i) => {
+                for (int k = 0; k < 3; ++k)
+                    if (i[k] < 0 || i[k] + 1 >= at[k].Length) return false;
+                return filled((x[i.x] + x[i.x + 1]) / 2, (y[i.y] + y[i.y + 1]) / 2, (z[i.z] + z[i.z + 1]) / 2);
+            };
+            for (int i = 0; i + 1 < x.Length; ++i)
+                for (int j = 0; j + 1 < y.Length; ++j)
+                    for (int l = 0; l + 1 < z.Length; ++l) {
+                        var c = new Vector3i(i, j, l);
+                        if (has(c) == false) continue;
+                        for (int k = 0; k < 3; ++k)
+                            for (int side = 0; side < 2; ++side) {
+                                var next = c;
+                                next[k] += 2 * side - 1;
+                                if (has(next)) continue;
+                                Vector3i p = c, u = Vector3i.Zero, w = Vector3i.Zero;
+                                p[k] += side;
+                                u[(k + 1) % 3] = 1;
+                                w[(k + 2) % 3] = 1;
+                                int a = vertex(p), b = vertex(p + u), d = vertex(p + u + w), e = vertex(p + w);
+                                if (side == 0) { int t = b; b = e; e = t; }
+                                mesh.AppendTriangle(a, b, d);
+                                mesh.AppendTriangle(a, d, e);
+                            }
+                    }
+            Assert.True(mesh.IsClosed());
+            Assert.True(Invariance.Volume(mesh) > 0);
+            return mesh;
+        }
+
+        static DMesh3 Rib(double width, double height, double plate)
+        {
+            return Cells(new double[] { 0, 30, 30 + width, 80 }, new double[] { 0, 40 }, new[] { 0, plate, plate + height }, (x, y, z) => z < plate || (x > 30 && x < 30 + width));
+        }
+
+        // the thickest ball that touches p (outward normal n) from inside and holds no point of the solid's surface. Exact for walls along the axes: they are cut into
+        // triangles, and on a triangle the point that limits the ball is searched on a fine grid that shrinks around the best one
+        static double TrueBall(DMesh3 mesh, Vector3d p, Vector3d n)
+        {
+            double best = double.MaxValue;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                double u0 = 0.5, v0 = 0.5, size = 0.5;
+                for (int round = 0; round < 40; ++round, size *= 0.6) {
+                    double bu = u0, bv = v0, br = double.MaxValue;
+                    for (int i = -4; i <= 4; ++i)
+                        for (int j = -4; j <= 4; ++j) {
+                            double u = MathUtil.Clamp(u0 + size * i / 4, 0.0, 1.0), v = MathUtil.Clamp(v0 + size * j / 4, 0.0, 1.0);
+                            Vector3d w = a + u * ((1 - v) * (b - a) + v * (c - a)) - p;
+                            double down = -n.Dot(w), r = down > 1e-9 ? w.LengthSquared / down : double.MaxValue;
+                            if (r < br) { br = r; bu = u; bv = v; }
+                        }
+                    u0 = bu; v0 = bv;
+                    best = Math.Min(best, br);
+                }
+            }
+            return best;
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void InscribedSphere_OnARibOfLargeTriangles_IsTheRibNotTheSolidBelow(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 mesh = Invariance.Transformed(Rib(2, 3, 10), s);
+            Vector3d p = s.Apply(new Vector3d(31, 20, 13)), n = s.ApplyDirection(Vector3d.AxisZ);
+            var w = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere };
+            Assert.InRange(w.ThicknessAt(p, n) / s.Scale, 2 - 1e-5, 2 + 1e-5);
+            // (the middle of the triangles of the rib's top is a third of its width away from the nearest side)
+            Assert.True(w.Compute());
+            foreach (int tid in mesh.TriangleIndices())
+                if (mesh.GetTriNormal(tid).Dot(n) > 0.999 && Math.Abs((mesh.GetTriCentroid(tid) - p).Dot(n)) < 0.1 * s.Scale)
+                    Assert.InRange(w.TriangleThickness[tid] / s.Scale, 4.0 / 3 - 1e-5, 4.0 / 3 + 1e-5);
+        }
+
+        [Fact]
+        public void InscribedSphere_OnARib_ScalesBitForBit_AndRepeats()
+        {
+            DMesh3 mesh = Rib(2, 3, 10);
+            var w = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere };
+            Assert.True(w.Compute());
+            double[] first = (double[])w.TriangleThickness.Clone();
+            Assert.True(w.Compute());
+            Assert.Equal(first, w.TriangleThickness);
+            bool before = gParallel.SerialOnThisThread;
+            try {
+                gParallel.SerialOnThisThread = true;
+                Assert.True(w.Compute());
+                Assert.Equal(first, w.TriangleThickness);
+            } finally { gParallel.SerialOnThisThread = before; }
+            foreach (Similarity s in new[] { Similarity.Pow2Small, Similarity.Pow2Large }) {
+                var scaled = new MeshWallThickness(Invariance.Transformed(mesh, s)) { Method = MeshWallThickness.Methods.InscribedSphere };
+                Assert.True(scaled.Compute());
+                Assert.Equal(first.Select(t => t * s.Scale), scaled.TriangleThickness);
+            }
+        }
+
+        [Fact]
+        public void InscribedSphere_OnRibsStepsAndGrooves_IsTheTrueBall()
+        {
+            var r = new Random(7);
+            for (int k = 0; k < 30; ++k) {
+                double plate = 5 + 10 * r.NextDouble(), width = plate * (0.2 + 0.5 * r.NextDouble()), height = width * (0.6 + r.NextDouble()), from = 20 + 20 * r.NextDouble();
+                double far = k % 3 == 1 ? 90 : from + width;
+                DMesh3 mesh = k % 3 == 2
+                    ? Cells(new[] { 0, from, far, 90 }, new double[] { 0, 40 }, new[] { 0, height, plate + height }, (x, y, z) => z > height || x < from || x > far)
+                    : Cells(k % 3 == 1 ? new[] { 0, from, 90 } : new[] { 0, from, far, 90 }, new double[] { 0, 40 }, new[] { 0, plate, plate + height }, (x, y, z) => z < plate || (x > from && x < far));
+                var w = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere, ComputeVertices = false };
+                Assert.True(w.Compute());
+                foreach (int tid in mesh.TriangleIndices()) {
+                    double t = TrueBall(mesh, mesh.GetTriCentroid(tid), mesh.GetTriNormal(tid));
+                    Assert.True(Math.Abs(w.TriangleThickness[tid] - t) < 1e-3 * t, $"case {k}, triangle {tid}: {w.TriangleThickness[tid]}, true {t}");
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData(16, 45)]
+        [InlineData(20, 36)]
+        [InlineData(40, 36)]
+        public void InscribedSphere_OnTheFacetsOfACylinder_PassesOverTheNextFacets(int slices, double firstWall)
+        {
+            // the next facets are long triangles that fold by less than SeparationAngle: no wall, although the ball cuts them. It stops at the first facet that folds by
+            // more (firstWall degrees): at a distance o from the middle of a facet its radius is the one of the facets' middles less o * cot(half of that angle)
+            DMesh3 mesh = new CappedCylinderGenerator { BaseRadius = 2, TopRadius = 2, Height = 30, Slices = slices }.Generate().MakeDMesh();
+            var w = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere };
+            Assert.True(w.Compute());
+            double o = 4 * Math.Sin(Math.PI / slices) / 6, expected = 2 * (2 * Math.Cos(Math.PI / slices) - o / Math.Tan(firstWall / 2 * MathUtil.Deg2Rad));
+            int count = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Vector3d p = mesh.GetTriCentroid(tid);
+                if (Math.Abs(mesh.GetTriNormal(tid).y) > 0.5 || p.y < 3 || p.y > 27)
+                    continue;
+                count++;
+                Assert.InRange(w.TriangleThickness[tid], expected - 1e-5, expected + 1e-5);
+            }
+            Assert.Equal(2 * slices, count);
+            // near the edge of a facet the ball cuts the next ones deeper
+            Vector3d n = new Vector3d(Math.Cos(Math.PI / slices), 0, Math.Sin(Math.PI / slices)), along = new Vector3d(-n.z, 0, n.x);
+            foreach (double part in new[] { 0.5, 0.8, 0.95 }) {
+                o = part * 2 * Math.Sin(Math.PI / slices);
+                expected = 2 * (2 * Math.Cos(Math.PI / slices) - o / Math.Tan(firstWall / 2 * MathUtil.Deg2Rad));
+                Assert.InRange(w.ThicknessAt(2 * Math.Cos(Math.PI / slices) * n + o * along + 15 * Vector3d.AxisY, n), expected - 1e-5, expected + 1e-5);
+            }
+        }
+
+        [Theory]
+        [InlineData(3, 0.2)]
+        [InlineData(2, 0.2)]
+        [InlineData(1, 0.5)]
+        public void InscribedSphere_OnALowBoss_IsNotBelowTheTrueBall(double width, double height)
+        {
+            // (its sides are low: they do not reach out of the cone around the point, only the lines of their edges do)
+            DMesh3 mesh = Cells(new[] { 0, 20, 20 + width, 50 }, new[] { 0, 20, 20 + width, 50 }, new[] { 0, 10, 10 + height }, (x, y, z) => z < 10 || (x > 20 && x < 20 + width && y > 20 && y < 20 + width));
+            var w = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere };
+            Vector3d p = new Vector3d(20 + width / 2, 20 + width / 2, 10 + height);
+            Assert.InRange(w.ThicknessAt(p, Vector3d.AxisZ), TrueBall(mesh, p, Vector3d.AxisZ) - 1e-6, 10 + height + 1e-9);
+        }
+
+        [Fact]
+        public void ManyPartsStoredInsideOut_AreTurnedByTheSignOfTheirVolume()
+        {
+            // (more parts than FindInvertedComponents looks at)
+            var mesh = new DMesh3();
+            for (int i = 0; i < 600; ++i)
+                MeshEditor.Append(mesh, Cells(new double[] { 2 * i, 2 * i + 1 }, new double[] { 0, 1 }, new double[] { 0, 1 }, (x, y, z) => true));
+            Assert.Null(MeshWallThickness.InvertedTriangles(mesh));
+            mesh.ReverseOrientation();
+            bool[] flip = MeshWallThickness.InvertedTriangles(mesh);
+            Assert.True(flip != null && mesh.TriangleIndices().All(t => flip[t]));
+        }
+
+        [Fact]
+        public void InscribedSphere_ATriangleWithoutArea_IsNoWall()
+        {
+            DMesh3 mesh = Cells(new double[] { 0, 10 }, new double[] { 0, 10 }, new double[] { 0, 10 }, (x, y, z) => true);
+            mesh.AppendTriangle(mesh.AppendVertex(new Vector3d(4, 5, 6)), mesh.AppendVertex(new Vector3d(5, 5, 6)), mesh.AppendVertex(new Vector3d(6, 5, 6)));
+            var w = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere };
+            Assert.Equal(10, w.ThicknessAt(new Vector3d(5, 5, 0), -Vector3d.AxisZ), 9);
+        }
+
+        [Theory]
+        [InlineData(1e3)]
+        [InlineData(1e7)]
+        [InlineData(1e12)]
+        public void InscribedSphere_ALargeMaxDistance_ChangesNothing(double maxDistance)
+        {
+            DMesh3 mesh = Cells(new[] { 0, 1e-5 }, new[] { 0, 2e-6 }, new[] { 0, 1e-5 }, (x, y, z) => true);
+            var plain = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere };
+            var far = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere, MaxDistance = maxDistance };
+            Vector3d p = new Vector3d(0, 1e-6, 5e-6);
+            Assert.InRange(far.ThicknessAt(p, -Vector3d.AxisX), 2e-6 * (1 - 1e-6), 2e-6 * (1 + 1e-6));
+            Assert.True(plain.Compute() && far.Compute());
+            Assert.Equal(plain.TriangleThickness, far.TriangleThickness);
+        }
+
+        [Fact]
+        public void PartsFarApart_AreNotReadAsInsideOut()
+        {
+            // (the terms of the volume are 1e10 times the volume of the slabs; its sign was rounding)
+            int turned = 0;
+            for (int k = 0; k < 20; ++k) {
+                double at = 9999900.3 + 0.7 * k;
+                DMesh3 mesh = Cells(new[] { 0.2, 51.1 }, new[] { 0.2, 51.1 }, new[] { 0.2, 0.3 }, (x, y, z) => true);
+                DMesh3 other = new DMesh3(mesh);
+                MeshTransforms.Translate(other, new Vector3d(at, at, at));
+                MeshEditor.Append(mesh, other);
+                Assert.Null(MeshWallThickness.InvertedTriangles(mesh));
+                double volume = 0;
+                Vector3d o = mesh.GetVertex(0);
+                foreach (int tid in mesh.TriangleIndices()) {
+                    Index3i t = mesh.GetTriangle(tid);
+                    volume += (mesh.GetVertex(t.a) - o).Dot((mesh.GetVertex(t.b) - o).Cross(mesh.GetVertex(t.c) - o));
+                }
+                if (volume < 0) turned++;
+                var w = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.Ray, ComputeVertices = false };
+                Assert.True(w.Compute());
+                Assert.Equal(8, w.Statistics.Count);
+                Assert.InRange(w.Statistics.Min, 0.0999, 0.1001);
+                Assert.InRange(w.Statistics.Max, 0.0999, 0.1001);
+                // the same parts stored inside out are still turned as a whole
+                mesh.ReverseOrientation();
+                bool[] flip = MeshWallThickness.InvertedTriangles(mesh);
+                Assert.True(flip != null && mesh.TriangleIndices().All(t => flip[t]));
+                // only the larger one stored inside out: it is turned and the other one is not
+                DMesh3 small = Cells(new[] { 0.2, 51.1 }, new[] { 0.2, 51.1 }, new[] { 0.2, 0.3 }, (x, y, z) => true);
+                DMesh3 large = Cells(new[] { 0.2, 51.1 }, new[] { 0.2, 51.1 }, new[] { 0.2, 0.5 }, (x, y, z) => true);
+                MeshTransforms.Translate(large, new Vector3d(at, at, at));
+                large.ReverseOrientation();
+                int first = small.MaxTriangleID;
+                MeshEditor.Append(small, large);
+                flip = MeshWallThickness.InvertedTriangles(small);
+                Assert.True(flip != null && small.TriangleIndices().All(t => flip[t] == (t >= first)));
+            }
+            Assert.InRange(turned, 1, 20);
+        }
+
+        [Fact]
+        public void Reuse_AfterTheMeshMovedFarAway_KeepsNoOldTree()
+        {
+            DMesh3 mesh = Cells(new double[] { 0, 1 }, new double[] { 0, 1 }, new double[] { 0, 1 }, (x, y, z) => true);
+            var w = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.Ray };
+            Assert.True(w.Compute());
+            Assert.True(w.Spatial.IsValid);
+            foreach (double at in new[] { 1e5, -1e5 }) {
+                MeshTransforms.Translate(mesh, new Vector3d(at, 0, 0));
+                Assert.True(w.Compute());
+                Assert.True(w.Spatial == null || w.Spatial.IsValid);
+                Assert.InRange(w.Statistics.Max, 1 - 1e-9, 1 + 1e-9);
+            }
+            Assert.NotNull(w.Spatial);
+        }
+
+        [Fact]
+        public void Deviation_OrientInvertedParts_CanBeChangedBetweenQueries()
+        {
+            DMesh3 mesh = Cells(new double[] { 0, 1 }, new double[] { 0, 1 }, new double[] { 0, 1 }, (x, y, z) => true);
+            mesh.ReverseOrientation();
+            var d = new MeshDeviation(mesh, mesh) { Sign = MeshDeviation.Signs.PseudoNormal };
+            Vector3d p = new Vector3d(2, 0.5, 0.5);
+            foreach (bool orient in new[] { true, false, true }) {
+                d.OrientInvertedParts = orient;
+                Assert.Equal(orient ? 1 : -1, d.SignedDistance(p, out _, out _), 12);
+            }
+        }
+    }
+}

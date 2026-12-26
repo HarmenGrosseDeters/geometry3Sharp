@@ -394,7 +394,7 @@ namespace gs
         {
             lock (prepareLock) {
                 prepare_reference();
-                if (Sign == Signs.PseudoNormal && vertexNormals == null)
+                if (Sign == Signs.PseudoNormal && (vertexNormals == null || flippedMode != OrientInvertedParts))
                     compute_pseudonormals();
             }
             Vector3d q = p - refOffset;
@@ -501,6 +501,7 @@ namespace gs
         // angle weighted vertex pseudo-normals of the reference (Baerentzen and Aanaes 2005)
         Vector3d[] vertexNormals;
         bool[] flipped;
+        bool flippedMode;       // OrientInvertedParts as it was for them
 
         // zero for degenerate triangles (area below 1e-12 diag^2): their normal is rounding noise
         Vector3d tri_normal(int tid)
@@ -515,7 +516,8 @@ namespace gs
 
         void compute_pseudonormals()
         {
-            flipped = OrientInvertedParts ? MeshWallThickness.InvertedTriangles(refMesh) : null;
+            flippedMode = OrientInvertedParts;
+            flipped = flippedMode ? MeshWallThickness.InvertedTriangles(refMesh) : null;
             double diag = refMesh.CachedBounds.DiagonalLength;
             degenerateArea = 1e-12 * diag * diag;
             // the winding number decides where degenerate triangles leave no normal: build its cache now,
