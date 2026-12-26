@@ -882,7 +882,11 @@ namespace geometry3Sharp.Tests
             foreach (var (i, j) in new[] { (1, 2), (2, 3), (3, 1) }) {
                 Wall(exact, 0, i, j, left); Wall(exact, 4, 4 + i, 4 + j, right); Wall(exact, i, j, 4 + j, mid); Wall(exact, i, 4 + j, 4 + i, mid);
                 Wall(c, 0, i, j, left);
-                if (tip && i == 3) { Wall(c, 4, 5, 11, right); Wall(c, 5, 7, 11, right); Wall(c, 7, 4, 11, right); } else Wall(c, 4, 4 + i, 4 + j, right);
+                if (tip && i == 3) {
+                    // (the tip stands on the side 4, 5, 6 at its edge 4, 5, so this triangle looks to the middle of that side)
+                    Wall(c, 4, 5, 11, exact.Pos[4] + exact.Pos[5] - center); Wall(c, 5, 7, 11, right); Wall(c, 7, 4, 11, right);
+                } else
+                    Wall(c, 4, 4 + i, 4 + j, right);
             }
             Wall(c, 1, 2, 3, left); Wall(c, 5, 6, 7, right);
             Assert.True(Keeps(c, exact));
