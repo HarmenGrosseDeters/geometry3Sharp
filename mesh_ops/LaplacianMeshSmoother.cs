@@ -89,9 +89,7 @@ namespace g3
         /// </summary>
         public bool SolveMultipleCG(Vector3d[] Result)
         {
-            if (system.IsInitialized == false)
-                Initialize();
-            return system.SolveMultipleCG(Result, new bool[] { true, true, true });
+            return system.SolveMultipleCG(Initialize, Result, new bool[] { true, true, true });
         }
 
 
@@ -101,9 +99,7 @@ namespace g3
         /// </summary>
         public bool SolveMultipleRHS(Vector3d[] Result)
         {
-            if (system.IsInitialized == false)
-                Initialize();
-            return system.SolveMultipleRHS(Result);
+            return system.SolveMultipleRHS(Initialize, Result);
         }
 
 

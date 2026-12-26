@@ -72,9 +72,7 @@ namespace g3
         // Result must be as large as Curve.VertexCount
         public bool SolveMultipleCG(Vector3d[] Result)
         {
-            if (system.IsInitialized == false)
-                Initialize();
-            ConvergeFailed = system.SolveMultipleCG(Result, new bool[] { SolveX, SolveY, SolveZ }) == false;
+            ConvergeFailed = system.SolveMultipleCG(Initialize, Result, new bool[] { SolveX, SolveY, SolveZ }) == false;
             return ConvergeFailed == false;
         }
 
@@ -86,9 +84,7 @@ namespace g3
             if ((SolveX && SolveY && SolveZ) == false)
                 return SolveMultipleCG(Result);
 
-            if (system.IsInitialized == false)
-                Initialize();
-            ConvergeFailed = system.SolveMultipleRHS(Result) == false;
+            ConvergeFailed = system.SolveMultipleRHS(Initialize, Result) == false;
             return ConvergeFailed == false;
         }
 

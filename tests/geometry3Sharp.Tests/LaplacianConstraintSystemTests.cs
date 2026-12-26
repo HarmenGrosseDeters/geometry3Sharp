@@ -251,26 +251,42 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SeveralThreads_SolveOnOneInstance()
         {
-            DMesh3 m = Sheet(40, Wavy);
-            var smoother = new LaplacianMeshSmoother(m);
-            foreach (int v in m.VertexIndices())
-                if (m.IsBoundaryVertex(v)) smoother.SetConstraint(v, m.GetVertex(v), 10);
+            DMesh3 m = Sheet(16, Wavy);
+            LaplacianMeshSmoother held()
+            {
+                var smoother = new LaplacianMeshSmoother(m);
+                foreach (int v in m.VertexIndices())
+                    if (m.IsBoundaryVertex(v)) smoother.SetConstraint(v, m.GetVertex(v), 10);
+                return smoother;
+            }
             foreach (bool rhs in new[] { false, true }) {
-                Vector3d[] alone = new Vector3d[m.MaxVertexID];
-                Assert.True(rhs ? smoother.SolveMultipleRHS(alone) : smoother.SolveMultipleCG(alone));
-                Vector3d[][] results = new Vector3d[4][];
-                var threads = new System.Threading.Thread[results.Length];
-                for (int t = 0; t < threads.Length; ++t) {
-                    int me = t;
-                    threads[t] = new System.Threading.Thread(() => {
-                        var result = new Vector3d[m.MaxVertexID];
-                        if (rhs ? smoother.SolveMultipleRHS(result) : smoother.SolveMultipleCG(result)) results[me] = result;
-                    });
+                Vector3d[] solve(LaplacianMeshSmoother smoother)
+                {
+                    Vector3d[] result = new Vector3d[m.MaxVertexID];
+                    return (rhs ? smoother.SolveMultipleRHS(result) : smoother.SolveMultipleCG(result)) ? result : null;
                 }
-                foreach (var t in threads) t.Start();
-                foreach (var t in threads) t.Join();
-                foreach (Vector3d[] result in results)
-                    Assert.Equal(alone, result);
+                Vector3d[] alone = solve(held());
+                Assert.NotNull(alone);
+                // a new instance each time: the first solve has to initialize; the second time the constraints have to be taken over
+                for (int trial = 0; trial < 20; ++trial) {
+                    var smoother = held();
+                    for (int round = 0; round < 2; ++round) {
+                        Vector3d[][] results = new Vector3d[4][];
+                        Exception thrown = null;
+                        var start = new System.Threading.Barrier(results.Length);
+                        var threads = Enumerable.Range(0, results.Length).Select(t => new System.Threading.Thread(() => {
+                            start.SignalAndWait();
+                            try { results[t] = solve(smoother); } catch (Exception e) { thrown = e; }
+                        })).ToArray();
+                        foreach (var t in threads) t.Start();
+                        foreach (var t in threads) t.Join();
+                        Assert.Null(thrown);
+                        foreach (Vector3d[] result in results)
+                            Assert.Equal(alone, result);
+                        Assert.Equal(alone, solve(smoother));
+                        smoother.SetConstraint(0, m.GetVertex(0), 10);      // (the same again)
+                    }
+                }
             }
         }
 

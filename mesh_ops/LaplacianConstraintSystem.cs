@@ -40,7 +40,18 @@ namespace g3
         double[][] B;
 
 
-        public bool IsInitialized { get { return PackedM != null; } }
+        // Several threads may solve on one instance: the first one prepares the system, the others wait for it, and after that a solve only
+        // reads (its solution is its own). Setting constraints or Initialize() while another thread solves is not covered.
+        readonly object preparing = new object();
+
+        void prepare(Action initializeFirst)
+        {
+            lock (preparing) {
+                if (PackedM == null)
+                    initializeFirst();
+                update_for_solve();
+            }
+        }
 
 
         /// <summary> pull vertex vid towards position; replaces an existing constraint of the vertex </summary>
@@ -208,12 +219,12 @@ namespace g3
 
         /// <summary>
         /// One CG solve per coordinate, in parallel; a coordinate that is off in solveAxis keeps its start values. false: not converged,
-        /// result (by vertex id) is not written.
+        /// result (by vertex id) is not written. initializeFirst is called if there was no Initialize() yet.
         /// </summary>
-        public bool SolveMultipleCG(Vector3d[] result, bool[] solveAxis)
+        public bool SolveMultipleCG(Action initializeFirst, Vector3d[] result, bool[] solveAxis)
         {
-            update_for_solve();
-            double[][] X = BufferUtil.InitNxM(3, N, P);     // (of this call: several threads may solve at the same time)
+            prepare(initializeFirst);
+            double[][] X = BufferUtil.InitNxM(3, N, P);
 
             Action<double[], double[]> multiply = (x, b) => {
                 PackedM.Multiply_Parallel(x, b);
@@ -248,10 +259,10 @@ namespace g3
 
 
         /// <summary> as <see cref="SolveMultipleCG"/> for all three coordinates, with one CG solver for them (faster for many vertices) </summary>
-        public bool SolveMultipleRHS(Vector3d[] result)
+        public bool SolveMultipleRHS(Action initializeFirst, Vector3d[] result)
         {
-            update_for_solve();
-            double[][] X = BufferUtil.InitNxM(3, N, P);     // (of this call: several threads may solve at the same time)
+            prepare(initializeFirst);
+            double[][] X = BufferUtil.InitNxM(3, N, P);
 
             var solver = new SparseSymmetricCGMultipleRHS() {
                 B = B, X = X, UseXAsInitialGuess = true,

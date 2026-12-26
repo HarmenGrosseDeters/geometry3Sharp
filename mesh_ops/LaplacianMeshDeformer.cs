@@ -59,18 +59,14 @@ namespace g3
         // Result must be as large as Mesh.MaxVertexID
         public bool SolveMultipleCG(Vector3d[] Result)
         {
-            if (system.IsInitialized == false)
-                Initialize();
-            return system.SolveMultipleCG(Result, new bool[] { true, true, true });
+            return system.SolveMultipleCG(Initialize, Result, new bool[] { true, true, true });
         }
 
 
         // Result must be as large as Mesh.MaxVertexID
         public bool SolveMultipleRHS(Vector3d[] Result)
         {
-            if (system.IsInitialized == false)
-                Initialize();
-            return system.SolveMultipleRHS(Result);
+            return system.SolveMultipleRHS(Initialize, Result);
         }
 
 
