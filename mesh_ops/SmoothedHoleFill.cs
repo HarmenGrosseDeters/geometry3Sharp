@@ -242,6 +242,7 @@ namespace gs
                 blownUp = false;
                 FillTriangles = new int[0];
                 FillVertices = new int[0];
+                ZzT("start");
                 bool fromLiepa = attempt >= lengths.Count;
                 int fill_result;
                 if (attempt >= bareAttempt)
@@ -280,6 +281,7 @@ namespace gs
                 // the fill inside the hole has no triangle below the degenerate area of NotCleanReason (#3789)
                 bool degenerate = guarded && judge_degenerate && sound && HoleFillDegenerate.Spoils(Mesh, FillTriangles);
                 bool slivers = sound && declineSlivers && HasSliver(Mesh, FillTriangles);
+                ZzA((guarded ? "g" : "u") + attempt + (blownUp ? "blown" : !sound ? "bad" : degenerate ? "degen" : slivers ? "sliver" : "OK") + ":" + FillTriangles.Length);
                 if (attempt == bareAttempt && judge_degenerate && ConstrainToHoleInterior && HoleFillDegenerate.Spoils(Mesh, FillTriangles))
                     order.Insert(next + 1, cleanAttempt);       // (also where it is declined: the clean one may pass)
                 else if (blownUp || (degenerate && !slivers)) {
@@ -838,6 +840,8 @@ namespace gs
 
 
         // 1: filled, 0: the initial fill failed, -1: filled with the one triangle of a hole of three vertices
+        public static System.Text.StringBuilder ZzLog = new System.Text.StringBuilder(); static System.Diagnostics.Stopwatch zzAll = System.Diagnostics.Stopwatch.StartNew(); static void ZzT(string s) { }
+        static void ZzA(string s) { ZzLog.Append(s + ":" + zzAll.ElapsedMilliseconds + ","); zzAll.Restart(); }
         int fill_once(EdgeLoop useLoop, double targetEdgeLength, bool fromLiepa = false)
         {
             for (int i = 0; i < useLoop.Vertices.Length; ++i)
@@ -863,6 +867,7 @@ namespace gs
                 return -1;
             }
 
+            ZzT("first "+first.Length);
             guard_begin(useLoop, first);
             MeshFaceSelection tris = new MeshFaceSelection(Mesh);
             tris.Select(first);
@@ -923,6 +928,7 @@ namespace gs
                 }
             }
 
+            ZzT("remesh1 -> "+tris.Count);
             if (ConstrainToHoleInterior) {
                 if (SmoothSolveIterations <= 0)
                     FillTriangles = tris.ToArray();
@@ -935,6 +941,7 @@ namespace gs
                 tris = new MeshFaceSelection(Mesh); tris.Select(FillTriangles);
             }
 
+            ZzT("smooth+remesh2 -> "+FillTriangles.Length);
             MeshVertexSelection fill_verts = new MeshVertexSelection(Mesh);
             fill_verts.SelectInteriorVertices(tris);
             FillVertices = fill_verts.ToArray();
