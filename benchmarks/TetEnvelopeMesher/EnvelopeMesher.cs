@@ -98,7 +98,7 @@ namespace TetEnvelopeMesher
             Inserted = new DMesh3(S, true);
             foreach (int v in Inserted.VertexIndices()) Inserted.SetVertex(v, scaled(Inserted.GetVertex(v), exponent));
         }
-        internal bool Uncrossed = true, CheckFirstStage = true, GrowAtOnce = true;       // (to measure what they do)
+        internal bool Uncrossed = true, CheckFirstStage = true, GrowAtOnce = false;       // (to measure what they do)
         DMesh3 simplified(bool noNewCrossings)
         {
             var s = new DMesh3(input, true); double rest = 0.8;

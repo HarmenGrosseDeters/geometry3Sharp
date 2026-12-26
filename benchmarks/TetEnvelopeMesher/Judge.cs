@@ -163,12 +163,12 @@ namespace TetEnvelopeMesher
             return most;
         }
 
-        /// <summary> arm: envelope, envelope-before, default, tolerance (SurfaceTolerance 0.001), finished (the same with FinishSurfaceTolerance), or a file of doubles and ints written from another program's result </summary>
+        /// <summary> arm: envelope, envelope-grow, default, tolerance (SurfaceTolerance 0.001), finished (the same with FinishSurfaceTolerance), or a file of doubles and ints written from another program's result </summary>
         public static TetMesh3 Run(string arm, DMesh3 mesh, out string note)
         {
             note = "";
-            if (arm == "envelope" || arm == "envelope-before") {       // (before: without the cure of the improvement, #2964 8083130833)
-                var steps = new List<string>(); var m = new EnvelopeMesher { GrowAtOnce = arm == "envelope", Log = l => { if (l.StartsWith("  ") && !l.StartsWith("   ") || l.Contains(" s  ")) steps.Add(l.Trim()); } }; TetMesh3 r = m.Compute(mesh);
+            if (arm == "envelope" || arm == "envelope-grow") {       // (grow: sizes grow at once and a lower target energy, 18 % more tets and a ninth of the flat ones, #2964 8084122721)
+                var steps = new List<string>(); var m = new EnvelopeMesher { GrowAtOnce = arm == "envelope-grow", Log = l => { if (l.StartsWith("  ") && !l.StartsWith("   ") || l.Contains(" s  ")) steps.Add(l.Trim()); } }; TetMesh3 r = m.Compute(mesh);
                 note = $"tolerance {m.UsedTolerance}, rounds {m.Rounds}, never inserted {m.NeverInserted}, bits {Program.Hash(r)} | steps: {string.Join("; ", steps)}"; if (m.Refused != null) note = $"refused: {m.Refused} | {note}"; return m.Refused == null ? r : null;
             }
             if (arm == "default" || arm == "tolerance" || arm == "finished") {
