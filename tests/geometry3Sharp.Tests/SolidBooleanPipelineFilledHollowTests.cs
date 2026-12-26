@@ -221,5 +221,20 @@ namespace geometry3Sharp.Tests
                 Assert.True(SolidBooleanPipeline.FilledHollows.MayRepeatTriangles(copy));
             }
         }
+
+        // the whole file inside out: the space of the hollow is behind its walls, not in front of them. The repair turns the file and fills the hollow
+        [Theory]
+        [InlineData(2, 1, false)]
+        [InlineData(2, 1, true)]
+        [InlineData(3, 2, false)]
+        [InlineData(4, 1, true)]
+        public void AHollowOfAFileThatIsInsideOut_IsNotFilledWithoutAWord(int solid, int wall, bool loose)
+        {
+            DMesh3 m = Stored(solid, wall, loose);
+            m.ReverseOrientation();
+            var p = new SolidBooleanPipeline(m, Box(10, 11), Ops.Union) { RepairOnRefusal = true };
+            Assert.True(p.Compute(), p.Error);
+            AssertMarked(p, 0);
+        }
     }
 }

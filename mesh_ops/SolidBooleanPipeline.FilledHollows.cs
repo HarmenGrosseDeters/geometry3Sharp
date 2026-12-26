@@ -56,9 +56,12 @@ namespace gs
                     // (what fills a space is stored more often than its walls)
                     if (count[k] == most || System.Threading.Volatile.Read(ref found) || cancel())
                         return;
-                    Vector3d p = mesh.GetTriCentroid(first[k]) + step * mesh.GetTriNormal(first[k]);
-                    if (Math.Abs(single.At(p, true)) < Empty && Math.Abs(given.At(p, true)) > Solid)
-                        System.Threading.Volatile.Write(ref found, true);
+                    // (both sides: in a file that is inside out as a whole the space is behind the walls)
+                    for (int side = 1; side >= -1; side -= 2) {
+                        Vector3d p = mesh.GetTriCentroid(first[k]) + side * step * mesh.GetTriNormal(first[k]);
+                        if (Math.Abs(single.At(p, true)) < Empty && Math.Abs(given.At(p, true)) > Solid)
+                            System.Threading.Volatile.Write(ref found, true);
+                    }
                 });
                 return found && !cancel() ? once : null;
             }
