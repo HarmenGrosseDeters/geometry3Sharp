@@ -774,6 +774,13 @@ def canary(fix=None):
     r1, s1 = r["paths"].get("repair", {}), r["paths"].get("pipeline_strict", {}).get("Union", {})
     print("canary notch", r1.get("divided_A"), r1.get("losses_A"), s1.get("status"), (s1.get("step_failed") or "")[-300:], len(F))
     if not 0.01 < r1.get("divided_A", 0) < 0.06 or "DividedSpace" not in r1.get("losses_A", "") or s1.get("status") != "refused": bad.append("notch not seen")
+    # (run branch only) a hollow space across two bodies that touch: the repair keeps it (before the change it came back solid, without a mark; the space is a third of the solid)
+    hv, hf = box((-0.7, -0.6, -0.6), (0.7, 0.6, 0.6))
+    write_off(os.path.join(d, "across.off"), *join(box((-1, -1, -1), (0, 1, 1)), box((0, -1, -1), (1, 1, 1)), (hv, [f[::-1] for f in hf])))
+    r = case(os.path.join(d, "across.off"), os.path.join(d, "clean.off"), "random", q, t, 120, fix)
+    r1, v1 = r["paths"].get("repair", {}), verdicts(r, "repair")
+    print("canary across", r1.get("repair_A"), r1.get("losses_A"), v1, [r1.get(o, {}).get("wrong") for o in OPS])
+    if v1 != ["right"] * 3: bad.append("hollow across two bodies not kept")
     # a touch is no crossing: two cubes with a common edge are right on every path of ours and marked as touching; two overlapping shells handed on as they are cross
     edge = box((1, 1, 0), (2, 2, 1)); write_off(os.path.join(d, "edge.off"), *join(clean, edge))
     for f in ("edge", "two"):
