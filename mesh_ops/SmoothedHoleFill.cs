@@ -36,6 +36,7 @@ namespace gs
         public DMesh3 Mesh;
 
         // after initial coarse hole fill, (optionally) offset fill patch in this direction/distance
+        // (no effect on a hole of three vertices, which gets its one triangle: remeshing and moving so small a fill takes volume from the solid around it)
         public Vector3d OffsetDirection = Vector3d.Zero;
         public double OffsetDistance = 0.0;
 
@@ -80,7 +81,7 @@ namespace gs
         /// the enclosed volume between the first fill of the hole and the final fill (the triangles of the remeshed region and 6 rings around it)
         /// is measured; when it is below -VolumeGuard times the cube of the diameter of the hole's bounding box, the fill is undone and the hole is
         /// filled with ConstrainToHoleInterior = true (<see cref="VolumeGuardRetried"/>). If that fill is not possible (it declines some holes) the
-        /// unconstrained fill is kept as it was, so the guard never makes a fill fail. Not used with an offset, with ConstrainToHoleInterior, or for holes of three vertices.
+        /// unconstrained fill is kept as it was, so the guard never makes a fill fail. Not used with an offset, with ConstrainToHoleInterior, or for holes of three vertices (one triangle, which moves nothing around it).
         /// </summary>
         public double VolumeGuard = 0.03;
 
@@ -259,8 +260,8 @@ namespace gs
                     return false;
                 }
                 if (fill_result < 0) {
-                    // a 3-vertex loop: the one triangle, which no attempt can change; judged as the others are (constrained mode only: #2657)
-                    if (ConstrainToHoleInterior && OffsetDistance <= 0 && (fill_cuts_mesh(FillTriangles) || (judge_degenerate && HoleFillDegenerate.Spoils(Mesh, FillTriangles)))) {
+                    // a 3-vertex loop: the one triangle, which no attempt can change; judged as the others are, in either mode (it stays inside the hole in both)
+                    if (fill_cuts_mesh(FillTriangles) || (judge_degenerate && HoleFillDegenerate.Spoils(Mesh, FillTriangles))) {
                         foreach (int tid in FillTriangles)
                             if (Mesh.IsTriangle(tid))
                                 Mesh.RemoveTriangle(tid, true, false);
@@ -827,7 +828,7 @@ namespace gs
         }
 
 
-        // 1: filled, 0: the initial fill failed, -1: filled, the hole had three vertices or fewer
+        // 1: filled, 0: the initial fill failed, -1: filled with the one triangle of a hole of three vertices
         int fill_once(EdgeLoop useLoop, double targetEdgeLength, bool fromLiepa = false)
         {
             for (int i = 0; i < useLoop.Vertices.Length; ++i)
@@ -847,7 +848,7 @@ namespace gs
                 first = filler.NewTriangles;
             }
 
-            if (useLoop.Vertices.Length <= 3 ) {
+            if (useLoop.Vertices.Length <= 3) {
                 FillTriangles = first;
                 FillVertices = new int[0];
                 return -1;

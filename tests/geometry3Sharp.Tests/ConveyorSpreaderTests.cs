@@ -3030,25 +3030,23 @@ namespace geometry3Sharp.Tests
             Assert.NotEqual(at27, free);
         }
 
-        /// <summary> I10 with the pit design's face check (wet layers, Fs 1.25): a 30 m face asked for at 38 degrees is cut at the stable angle, below 38; the run installs the limit itself. </summary>
-        [Fact]
-        public void I10_AThirtyMetreFaceAt38Degrees_IsCutAtTheStableAngleOfTheLayers()
+        /// <summary>
+        /// I10 as the run installs it: a 30 m working face of sand asked for at the demo's 38 degrees stands at 38 degrees (published bucket wheel faces: about 1:1.3),
+        /// a face asked for at 55 degrees is cut back to the stable angle. The angle is read off the cut ground.
+        /// </summary>
+        [Theory]
+        [InlineData(38.0, 37.0, 39.0)]
+        [InlineData(55.0, 37.5, 39.5)]
+        public void I10_TheWorkingFaceStandsAtThePublishedBucketWheelAngle(double askedDeg, double minDeg, double maxDeg)
         {
-            const double h = 30.0;
-            double floorOf(DgmTileStore st) => st.SampleHeight(500.0, 500.0) - 6.0;
-            var probe = MineTestTerrain.TerracedPit(9);
-            double stable = PitSlopeSizing.StableFaceDeg(h, floorOf(probe), z => SlopeStability3D.SampleLayerClassAt(probe, 500.0, 500.0, z), AutoMineCoordinator.FaceLimitPoreRatio, AutoMineCoordinator.FaceLimitTargetFs);
-            Assert.InRange(stable, 10.0, 37.9);   // the demo's own wet strengths do not hold 38 degrees at 30 m
-            double Removed(bool install, double deg)
-            {
-                var st = MineTestTerrain.TerracedPit(9);
-                if (install) AutoMineCoordinator.InstallStableFaceLimit(st);
-                st.CarveSector(500.0, 500.0, 0.0, 0.0, 1.0, 10.0, 60.0, floorOf(st), h, Math.Tan(deg * Math.PI / 180.0), out double r);
-                return r;
-            }
-            double clamped = Removed(true, 38.0), atStable = Removed(false, Math.Max(10.0, stable)), unclamped = Removed(false, 38.0);
-            Assert.Equal(atStable, clamped, 6);
-            Assert.NotEqual(unclamped, clamped);
+            var st = MineTestTerrain.FromFunction(2, (x, y) => 100.0);
+            AutoMineCoordinator.InstallStableFaceLimit(st);
+            const double rOut = 60.0, h = 30.0;
+            st.CarveSector(500.0, 500.0, 0.0, 0.5, 0.5, 10.0, rOut, 70.0, h, Math.Tan(askedDeg * Math.PI / 180.0), out double removed);
+            Assert.True(removed > 1000.0, "the cut must remove something");
+            // both samples lie on the face for any angle up to 62 degrees (30 m high: a 55 degree face is 21 m deep)
+            double rise = st.SampleHeight(500.0 + rOut + 15.0, 500.0) - st.SampleHeight(500.0 + rOut + 5.0, 500.0);
+            Assert.InRange(Math.Atan(rise / 10.0) * 180.0 / Math.PI, minDeg, maxDeg);
         }
 
         /// <summary> Canary of the detectors: a belt laid up a steep slope and a machine capacity bound that is too low are reported (the checks can see a violation). </summary>

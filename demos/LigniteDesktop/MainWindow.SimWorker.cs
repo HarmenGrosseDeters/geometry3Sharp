@@ -153,7 +153,7 @@ namespace LigniteDesktop
         volatile bool _egoWheelOn;
         volatile bool _egoIgnoreBreakdowns;
         volatile bool _egoReallyFunMode;
-        volatile float _egoFunSpeedScale = 60f;
+        volatile float _egoFunSpeedScale = 10f;
 
         // Rolling worker tick + Ego Mode step trace (read via MCP get_perf_trace and Copy Trace button)
         readonly object _traceLock = new object();

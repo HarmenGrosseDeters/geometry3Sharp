@@ -78,6 +78,7 @@ namespace g3
 
         /// <summary>
         /// compute w/o allocating temporaries/etc
+        /// If the segment runs parallel to the ray, rayT is the smallest one with the least distance.
         /// </summary>
         public static double SquaredDistance(ref Ray3d ray, ref Segment3d segment, 
             out double rayT, out double segT)
@@ -194,20 +195,17 @@ namespace g3
                            out s0, out s1, out sqrDist)) {
                 // Small angle (det < SmallDetThreshold) but not parallel: solved after GTE (R65).
             } else {
-                // Ray and Segment are parallel.
-                if (a01 > 0) {
-                    // Opposite direction vectors.
-                    s1 = -extent;
-                } else {
-                    // Same direction vectors.
-                    s1 = extent;
-                }
+                // Ray and Segment are parallel: many pairs of points have the same distance. Take the one the ray reaches first,
+                // so the end of the segment that comes first along the ray (a01 > 0: opposite directions).
+                s1 = (a01 > 0) ? extent : -extent;
 
                 s0 = -(a01 * s1 + b0);
                 if (s0 > 0) {
                     sqrDist = -s0 * s0 + s1 * (s1 + (2) * b1) + c;
                 } else {
+                    // That end is behind the origin: the point next to the origin, or the other end if all is behind.
                     s0 = 0;
+                    s1 = MathUtil.Clamp(-b1, -extent, extent);
                     sqrDist = s1 * (s1 + (2) * b1) + c;
                 }
                 if (NearParallelDistance.TryRecomputeCancelled3D(
