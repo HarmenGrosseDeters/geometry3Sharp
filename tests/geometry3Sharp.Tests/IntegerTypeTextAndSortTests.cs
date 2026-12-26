@@ -24,6 +24,9 @@ namespace g3.Tests
                 Assert.Equal("[-1,-2]", new Index2i(-1, -2).ToString());
                 Assert.Equal("[-1,-2,-3]", new Index3i(-1, -2, -3).ToString());
                 Assert.Equal("[-1,-2,-3,-4]", new Index4i(-1, -2, -3, -4).ToString());
+                Assert.Equal("[-2,-1]", new Interval1i(-2, -1).ToString());
+                Assert.Equal("x[-2,-1] y[-4,-3]", new AxisAlignedBox2i(-2, -4, -1, -3).ToString());
+                Assert.Equal("x[-2,-1] y[-4,-3] z[-6,-5]", new AxisAlignedBox3i(-2, -4, -6, -1, -3, -5).ToString());
             } finally {
                 CultureInfo.CurrentCulture = before;
             }
