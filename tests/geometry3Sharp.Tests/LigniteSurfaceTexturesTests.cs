@@ -125,20 +125,6 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < 4; ++i) Assert.Equal(a.Tiles[i], b.Tiles[i]);
         }
 
-        const string ApiJson = "{\"foundAssets\":[" +
-            "{\"assetId\":\"Nope001\",\"downloadFolders\":{\"default\":{\"downloadFiletypeCategories\":{\"zip\":{\"downloads\":[{\"attribute\":\"2K-JPG\",\"downloadLink\":\"https://ambientcg.com/get?file=Nope001_2K-JPG.zip\"}]}}}}}," +
-            "{\"assetId\":\"Evil002\",\"downloadFolders\":{\"default\":{\"downloadFiletypeCategories\":{\"zip\":{\"downloads\":[{\"attribute\":\"1K-JPG\",\"downloadLink\":\"https://example.org/x.zip\"}]}}}}}," +
-            "{\"assetId\":\"Gravel021\",\"downloadFolders\":{\"default\":{\"downloadFiletypeCategories\":{\"zip\":{\"downloads\":[{\"attribute\":\"1K-JPG\",\"downloadLink\":\"https://ambientcg.com/get?file=Gravel021_1K-JPG.zip\"}]}}}}}]}";
-
-        [Fact]
-        public void PickDownload_TakesTheFirstOneKJpgOnAmbientCg()
-        {
-            var p = SurfaceMaterialStore.PickDownload(ApiJson);
-            Assert.Equal(("Gravel021", "https://ambientcg.com/get?file=Gravel021_1K-JPG.zip"), p.Value);
-            Assert.Null(SurfaceMaterialStore.PickDownload("{\"foundAssets\":[]}"));
-            Assert.Null(SurfaceMaterialStore.PickDownload("not json"));
-        }
-
         static byte[] Zip(params (string name, byte[] data)[] entries)
         {
             var ms = new MemoryStream();
@@ -157,24 +143,32 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void MaterialLoad_FallsBackToLaterKeywords_RecordsSources_AndReusesTheCache() => SyncAsync.Run(MaterialLoad_FallsBackToLaterKeywords_RecordsSources_AndReusesTheCacheAsync);   // (#2752: no test method returns a Task)
+        public void MaterialLoad_UsesTheFixedAssets_AndReplacesAnotherCachedAsset() => SyncAsync.Run(MaterialLoad_UsesTheFixedAssets_AndReplacesAnotherCachedAssetAsync);   // (#2752: no test method returns a Task)
 
-        async Task MaterialLoad_FallsBackToLaterKeywords_RecordsSources_AndReusesTheCacheAsync()
+        async Task MaterialLoad_UsesTheFixedAssets_AndReplacesAnotherCachedAssetAsync()
         {
             byte[] zip = Zip(("M_1K-JPG_Color.jpg", new byte[] { 5, 6, 7 }));
             var calls = new List<string>();
-            Func<string, Task<byte[]>> dl = url => {
-                lock (calls) calls.Add(url);
-                if (url.EndsWith("coal") || url.EndsWith("charcoal")) return Task.FromResult(Encoding.UTF8.GetBytes("{\"foundAssets\":[]}"));   // no coal, no charcoal
-                if (url.Contains("/api/")) return Task.FromResult(Encoding.UTF8.GetBytes(ApiJson));
-                return Task.FromResult(zip);
-            };
+            Func<string, Task<byte[]>> dl = url => { lock (calls) calls.Add(url); return Task.FromResult(zip); };
+
+            // the cache an earlier version left behind: a hazard sign as soil
+            Directory.CreateDirectory(_dir);
+            string jpg = Path.Combine(_dir, "soil_color.jpg"), note = Path.Combine(_dir, "soil_source.txt");
+            File.WriteAllBytes(jpg, new byte[] { 1 });
+            File.WriteAllText(note, "ambientCG Sign031B (CC0 1.0), https://ambientcg.com/a/Sign031B");
+
+            // offline, the wrong file is not used
+            SurfaceMaterialSet offline = await SurfaceMaterialStore.LoadAsync(_dir, url => Task.FromResult<byte[]>(null));
+            Assert.Null(offline.Jpeg[2]);
+            Assert.Equal("", offline.Sources[2]);
+
             SurfaceMaterialSet set = await SurfaceMaterialStore.LoadAsync(_dir, dl);
             Assert.Equal(new[] { "sand", "gravel", "soil", "clay", "coal" }, set.Names);
-            Assert.All(set.Jpeg, j => Assert.Equal(new byte[] { 5, 6, 7 }, j));   // coal: "coal" and "charcoal" find nothing, "asphalt" does
-            Assert.Contains(calls, u => u.EndsWith("q=charcoal"));
+            Assert.All(set.Jpeg, j => Assert.Equal(new byte[] { 5, 6, 7 }, j));
+            Assert.Equal(new[] { "Ground054", "Ground111", "Ground048", "Clay005", "Asphalt033" }.Select(a => $"https://ambientcg.com/get?file={a}_1K-JPG.zip"), calls);
+            Assert.Contains("Ground048", File.ReadAllText(note));
+            Assert.Equal(new byte[] { 5, 6, 7 }, File.ReadAllBytes(jpg));
             Assert.All(set.Sources, src => Assert.Contains("CC0 1.0", src));
-            Assert.Contains("Gravel021", set.Sources[4]);
 
             // second run offline: everything comes from the cache, with the same source notes
             SurfaceMaterialSet again = await SurfaceMaterialStore.LoadAsync(_dir, url => throw new InvalidOperationException("offline: " + url));

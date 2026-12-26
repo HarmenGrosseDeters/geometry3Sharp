@@ -216,7 +216,7 @@ the usual GIS distinction between constrained and conforming TINs with breakline
 
 ## Scattered-point TIN (`TerrainScatteredTIN`, issue #2973)
 
-`mesh_ops/TerrainScatteredTIN.cs`, design in [TERRAIN_SCATTERED_TIN.md](../internal/design/TERRAIN_SCATTERED_TIN.md). No external code read or ported (no Triangle / Triangle.NET, CGAL, GEOS, or proprietary LiDAR tools).
+`mesh_ops/TerrainScatteredTIN*.cs`, design in [TERRAIN_SCATTERED_TIN.md](../internal/design/TERRAIN_SCATTERED_TIN.md). No external code read or ported (no Triangle / Triangle.NET, CGAL, GEOS, or proprietary LiDAR tools).
 
 | Part | Source |
 |---|---|
@@ -224,6 +224,7 @@ the usual GIS distinction between constrained and conforming TINs with breakline
 | Exact 2D convex hull seed (monotone chain with exact `Orient2d`) | A. M. Andrew, *Another efficient algorithm for convex hulls in two dimensions*, Inf. Process. Lett. 9(5), 1979 |
 | Exact incremental Delaunay insertion and Lawson legalization (`DelaunayKernel2`) | A. Bowyer 1981; D. F. Watson 1981; C. L. Lawson 1977 (existing repo kernel, see `docs/sources/meshing-and-repair.md`) |
 | Context: feature-point TINs, minimal roughness, data-dependent triangulations, streaming LiDAR TINs | R. J. Fowler, J. J. Little, SIGGRAPH 1979; S. Rippa, CAGD 7, 1990; N. Dyn, D. Levin, S. Rippa, IMA J. Numer. Anal. 10(1), 1990; M. Isenburg, Y. Liu, J. Shewchuk, J. Snoeyink, ACM TOG 25(3), 2006 (papers only) |
+| Breaklines, outline and holes (#3844): constrained triangulation, segment recovery by flips, one plan stage that cuts all lines first | S. W. Sloan, *A fast algorithm for generating constrained Delaunay triangulations*, Computers & Structures 47(3), 1993 (existing `DelaunayKernel2` and `ConstrainedDelaunayMesh2`, see `docs/sources/meshing-and-repair.md`); the order of the steps, the heights at crossings and the reports are the library's own |
 | Floating-point plane-evaluation rounding guard and exact `BigInteger` boundary check | N. J. Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd ed., SIAM 2002 (standard model); exact IEEE 754 binary64 decomposition over `BigInteger` (own code) |
 
 ## ALKIS cadastral data (2D mesher benchmark, `benchmarks/Meshing2Benchmark/corpus/alkis_*.py`)
@@ -448,3 +449,18 @@ Own implementation from standard triangle linear-interpolation rules and existin
 | Unsmoothed per-triangle linear contour extraction on TINs (prior art reference) | Esri ArcGIS Pro documentation, *How Surface Contour works* (<https://doc.esri.com/en/arcgis-pro/3.7/tool-reference/3d-analyst/how-surface-contour-works.html>) |
 | Exact `z >= level` half-edge orientation, 1D knife-edge cancellation, saddle simple-cycle split, and exact rational `Orient2d` segment-triangle profile clipping | Own construction using existing `ExactPredicates.Orient2d` (Shewchuk 1997) and `TriangleQuadtree2d` |
 | External real-data verification tiles (not committed; fetched to temp storage for testing only) | Copernicus DEM GLO-30 (ESA / DLR / Airbus, AWS Open Data Registry), Copernicus DEM Open Data Licence (<https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf>) |
+
+---
+
+## Multi-mesh vertical-curtain sections (`PathSection`)
+
+Own implementation from standard exact geometric predicates, half-plane clipping, and existing library structures (`ExactPredicates.Orient2d`, `ExactPoint3.ToDouble`, `DMeshAABBTree3`, and exact rational helpers from `TerrainProfile` / `TerrainContours`). No GPL code read or ported.
+
+| Part | Source |
+|---|---|
+| Multi-surface polyline profiling prior art (documentation only) | Esri ArcGIS Pro 3.6, *Stack Profile (3D Analyst)* (<https://pro.arcgis.com/en/pro-app/3.6/tool-reference/3d-analyst/stack-profile.htm>) |
+| Spatial-tree-accelerated mesh-plane slicing prior art (documentation only) | VTK `vtkPlaneCutter` (BSD-3-Clause, <https://vtk.org/doc/nightly/html/classvtkPlaneCutter.html>); `trimesh.intersections` (MIT, <https://trimesh.org/trimesh.intersections.html>) |
+| Exact 2D half-plane clipping for coplanar triangles in `(t, h)` strip `[0, 1]` | I. E. Sutherland, G. W. Hodgman, *Reentrant Polygon Clipping*, CACM 17(1), 1974, pp. 32–42; own exact `BigInteger` rational implementation |
+| Exact curtain side classification and exact rational rounding | Existing `ExactPredicates.Orient2d` (Shewchuk 1997) and `ExactPoint3.ToDouble` |
+| External real-data verification inputs (not committed; fetched to temp storage and deleted after runs) | USGS 3DEP Elevation Program DEM windows (US Government public domain, 17 U.S.C. § 105); public permissive (CC0 / CC-BY) web 3D models |
+

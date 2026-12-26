@@ -94,7 +94,7 @@ namespace gs
 
         static double Volume(Vector3d a, Vector3d b, Vector3d c, Vector3d d)
         {
-            return (b - a).Cross(c - a).Dot(d - a) / 6.0;
+            return Delaunay3.CellVolume(a, b, c, d);      // (right also for a needle whose far vertex is a)
         }
 
         static (int, int, int) canonical(int a, int b, int c)

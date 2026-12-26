@@ -178,7 +178,8 @@ jobs:
           [ -n "$URL" ] || { echo "chunk $CHUNK not in the list of the dataset page"; exit 1; }
           echo "chunk URL host: $(echo "$URL" | cut -d/ -f3)"
           sudo mkdir -p /mnt/abc && sudo chown "$USER" /mnt/abc
-          curl -fL --retry 6 --retry-delay 30 --retry-all-errors -C - -o /mnt/abc/chunk.7z "$URL"
+          # a time limit on the whole download: the server can answer 503 with Retry-After of 6 h, and curl --retry then waits that long
+          timeout 900 curl -fL --retry 6 --retry-delay 30 --retry-all-errors -C - -o /mnt/abc/chunk.7z "$URL" || { echo "download failed or took more than 15 min"; exit 1; }
           7z l -slt /mnt/abc/chunk.7z > listing.txt
       - name: Select, extract and filter the models (as abc-chained)
         env:
@@ -250,7 +251,7 @@ jobs:
             model_features.csv
 
   publish:
-    needs: [measure, guard]
+    needs: [plan, measure, guard]
     if: ${{ needs.guard.result == 'success' && (!cancelled() && needs.measure.result != 'skipped' && github.repository == 'harmengrossedeters/geometry3Sharp') }}
     runs-on: ubuntu-latest
     concurrency:
@@ -265,12 +266,20 @@ jobs:
         with:
           path: art
       - name: Table of the whole run
+        env:
+          MATRIX: ${{ needs.plan.outputs.matrix }}
         run: |
           set -o pipefail
           shopt -s nullglob
+          # a job without rows (eg its download failed) is named in the table and in run.txt
+          python3 benchmarks/BooleanComparison/data/abc_pairs.py missing art "$MATRIX" > missing.txt
+          if [ -n "$(cat missing.txt)" ]; then
+            echo "**Incomplete: no rows from the jobs $(cat missing.txt).**" | tee table.md >> "$GITHUB_STEP_SUMMARY"
+            echo >> table.md
+          fi
           files=(art/pairs-*/results-*.jsonl)
           [ ${#files[@]} -gt 0 ] || { echo "no result rows"; exit 0; }
-          python3 benchmarks/BooleanComparison/data/abc_pairs.py summary "${files[@]}" | tee table.md >> "$GITHUB_STEP_SUMMARY"
+          python3 benchmarks/BooleanComparison/data/abc_pairs.py summary "${files[@]}" | tee -a table.md >> "$GITHUB_STEP_SUMMARY"
           # every job must have prepared the same models
           n=$(cat art/pairs-*/lib_sha.txt | grep '^clean list ' | sort -u | wc -l)
           if [ "$n" -gt 1 ]; then echo "::error::the jobs prepared $n different clean lists"; exit 1; fi
@@ -284,6 +293,7 @@ jobs:
           d=$(mktemp -d)
           git worktree add -q --detach "$d"
           [ -f table.md ] && cp table.md "$RUNNER_TEMP/table.md"
+          missing=$(cat missing.txt)
           cd "$d"
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
@@ -300,6 +310,7 @@ jobs:
           for a in "$GITHUB_WORKSPACE"/art/pairs-*; do mkdir -p "$r/$(basename "$a")" && cp "$a"/* "$r/$(basename "$a")/"; done
           [ -f "$RUNNER_TEMP/table.md" ] && cp "$RUNNER_TEMP/table.md" "$r/table.md"
           printf 'library_ref %s\nchunk %s\n' "$LIB_REF" "$CHUNK" > "$r/run.txt"
+          if [ -n "$missing" ]; then echo "missing_jobs $missing" >> "$r/run.txt"; fi
           git add .
           git diff --cached --quiet && exit 0
           git commit -q -m "ABC pairwise booleans run $GITHUB_RUN_ID ($LABEL)"

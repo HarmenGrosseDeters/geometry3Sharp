@@ -40,13 +40,15 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void IntegerVectors_LengthOfAnOverflowedSquare_IsTheSameOnEveryRuntime()
         {
-            // (LengthSquared wraps to a negative int, its square root is NaN: the length is 0, not int.MinValue)
+            // (LengthSquared wraps to a negative int; Length is summed in double and is right, #3947)
             var v3 = new Index3i(46341, 0, 0);
             Assert.True(v3.LengthSquared < 0);
-            Assert.Equal(0, v3.Length);
+            Assert.Equal(46341, v3.Length);
             var v2 = new Index2i(46341, 0);
             Assert.True(v2.LengthSquared < 0);
-            Assert.Equal(0, v2.Length);
+            Assert.Equal(46341, v2.Length);
+            // (beyond the int range it saturates)
+            Assert.Equal(int.MaxValue, new Index2i(int.MaxValue, int.MaxValue).Length);
         }
 
         [Fact]
