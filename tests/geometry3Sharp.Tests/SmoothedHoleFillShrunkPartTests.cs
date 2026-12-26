@@ -131,15 +131,16 @@ namespace geometry3Sharp.Tests
         [InlineData(1, false)] [InlineData(1, true)] [InlineData(5, false)] [InlineData(5, true)]
         public void ABodyAtOneCorner_DoesNotCount(double size, bool open)
         {
-            DMesh3 m = Part(0.2, "lid");
-            Vector3d p = m.GetVertex(0);        // (a corner at the bottom)
-            int a = m.AppendVertex(p + new Vector3d(-size, 0, -size)), b = m.AppendVertex(p + new Vector3d(0, -size, -size)), c = m.AppendVertex(p + new Vector3d(-size, -size, -size));
-            m.AppendTriangle(0, b, a); m.AppendTriangle(0, c, b); m.AppendTriangle(0, a, c);
+            DMesh3 m = Tube(12, 5, 0.5, false);
+            const int corner = 4 * 12;      // (at the lower rim, so the remeshing leaves the body as it is)
+            Vector3d p = m.GetVertex(corner);
+            int a = m.AppendVertex(p + new Vector3d(size, 0, -2 * size)), b = m.AppendVertex(p + new Vector3d(size, size, -size)), c = m.AppendVertex(p + new Vector3d(size, 0, -0.5 * size));
+            m.AppendTriangle(corner, b, a); m.AppendTriangle(corner, c, b); m.AppendTriangle(corner, a, c);
             if (!open) m.AppendTriangle(a, b, c);
             var before = new DMesh3(m);
-            SmoothedHoleFill f = FillTop(m, 0.9);
+            SmoothedHoleFill f = FillTop(m, 0.4);
             Assert.False(f.Apply());
-            Assert.InRange(f.VolumeChange, -0.25, 0);      // (so the part decides)
+            Assert.InRange(f.VolumeChange, -0.25, -0.03);      // (so the part decides)
             SameMesh(before, m);
         }
 

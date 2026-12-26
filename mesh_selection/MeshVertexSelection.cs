@@ -281,13 +281,15 @@ namespace g3
         }
         /// <summary>
         /// Grow selection outwards from seed vertex, until it hits boundaries defined by vertex filter.
+        /// Vertices that were selected before do not stop it.
         /// </summary>
         public void FloodFill(int[] Seeds, Func<int, bool> VertIncludedF = null)
         {
             DVector<int> stack = new DVector<int>();
+            HashSet<int> reached = new HashSet<int>();
             for (int k = 0; k < Seeds.Length; ++k) {
                 int vid = Seeds[k];
-                if (Mesh.IsVertex(vid)) {
+                if (Mesh.IsVertex(vid) && reached.Add(vid)) {
                     stack.push_back(vid);
                     add(vid);
                 }
@@ -297,8 +299,9 @@ namespace g3
                 stack.pop_back();
 
                 foreach ( int nbr_vid in Mesh.VtxVerticesItr(vID) ) {
-                    if ( IsSelected(nbr_vid) == true || (VertIncludedF != null && VertIncludedF(nbr_vid) == false) )
+                    if ( reached.Contains(nbr_vid) || (VertIncludedF != null && VertIncludedF(nbr_vid) == false) )
                         continue;
+                    reached.Add(nbr_vid);
                     add(nbr_vid);
                     stack.push_back(nbr_vid);
                 }

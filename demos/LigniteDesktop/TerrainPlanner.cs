@@ -21,6 +21,12 @@ namespace LigniteDesktop
         public static double EarthworkBatterHperV { get; set; } = 3.0;
         public static double EarthworkTanBatter => 1.0 / Math.Max(0.5, EarthworkBatterHperV);
         /// <summary>
+        /// Batters of the level planum under an excavator, the face next to the machine: cut 1:1.3 (the published working face of a bucket wheel excavator,
+        /// 38 degrees, as the dig faces stand); fill 1:1.5 (34 degrees), ASSUMED for loose sandy fill. Not the 1:3 of <see cref="EarthworkBatterHperV"/>, which is the general
+        /// inclination of a whole pit side and drew wide flat cones around every machine.
+        /// </summary>
+        public const double StandCutTanBatter = 1.0 / 1.3, StandFillTanBatter = 1.0 / 1.5;
+        /// <summary>
         /// Batter of a belt trench or embankment (named parameter), ASSUMED 1:2: no public figure for it. It is kept steeper than <see cref="EarthworkBatterHperV"/> because the
         /// belt corridors of one network overlap, and a flat batter of a later belt cuts into the graded line of an earlier one (measured: 1:3 gave 21 degrees on a belt graded to 16).
         /// </summary>

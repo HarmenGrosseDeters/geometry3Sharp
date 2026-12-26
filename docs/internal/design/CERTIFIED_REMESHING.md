@@ -1019,7 +1019,7 @@ end is an end of the curve. So S ∩ F_pq is one arc iff these edges form one co
   changed since the last round, which the probe measured as cut_lazy. Neither changes a proof: every check is decided at
   the end on the final state (`final_check`), and only the order of insertions depends on the keys.
 - **Initial sample.** The input vertices in id order, skipping those within 4 r_max of an earlier choice along the mesh
-  (a breadth-first search through vertices within that distance), then `Insert` with separation 4 r_max. This replaces
+  (a breadth-first search through vertices within that distance), then `Insert` with separation max(4 r_max, h_min). This replaces
   trying `Insert` on every vertex, which cost two thirds of the run on the sphere (refused insertions of nearly
   cospherical points reach the BigInteger in-sphere test). Theorem C needs only an h-separated set of input vertices.
 - **Output orientation.** Each facet pqr takes the orientation of the triangle t of its point, by `DetSitesNormal(p, q, r;
@@ -1040,19 +1040,22 @@ end is an end of the curve. So S ∩ F_pq is one arc iff these edges form one co
   points, the queue keys) then see the same bits at every scale 2^k: the output is the same bits times 2^k, unless a
   coordinate leaves the normal range
   (`ExtremePowerOfTwoScales_GiveTheSameBits` at 2^-900 to 2^1000). A floor h_min ≥ 2^-100 (in the frame of S) and the
-  area bound of the gate keep the terms of the degree-5 kind-3 construction far from under- and overflow (it is a
-  heuristic point either way; `Delaunay3` itself inserts correctly at any scale, its predicates being exact).
-- **What the constructions guarantee.** The inserted points (kind-2 points on their mesh edge, kind-3 points from the
-  float formula) carry no computed error bound. The certificate does not depend on them: `final_check` decides every
-  clause exactly on the final state. Termination holds by the h_min separation (Theorem C (i)) and `MaxSamples` (at most
-  2^21, the range of the triple keys; also checked in the initial sample). The size bound of Theorem C (ii), which needs
-  each inserted point within ε0 of S, is not claimed for this implementation: a kind-3 point lies in plane(t) only up to
-  rounding.
+  area bound of the gate keep the terms of the degree-5 kind-3 construction far from under- and overflow (`Delaunay3`
+  itself inserts correctly at any scale, its predicates being exact).
+- **What the constructions guarantee.** A kind-2 point lies on its mesh edge (the parameter is clamped). A kind-3 point is
+  taken from the float formula only if a first-order rounding bound proves it within 2^-30 of its distance to the site from
+  the exact point; else it is computed exactly and rounded (`btpi`, #3930). That is the case where the Voronoi edge is almost
+  parallel to plane(t), eg with cospherical sites on a turned cube: det was rounding noise there, and samples up to a
+  quarter of the ball radius and more off S became vertices of a Certified result. The certificate itself never depended on
+  the points: `final_check` decides every clause exactly on the final state. Termination holds by the h_min separation
+  (Theorem C (i)) and `MaxSamples` (at most 2^21, the range of the triple keys; also checked in the initial sample). The
+  size bound of Theorem C (ii), which needs each inserted point within ε0 of S, is not claimed for this implementation: the
+  bound on the float formula is first order, not a computed interval.
 - **Counts.** `BadArcs` counts each pair once: from its smaller site, or from the site when the other one is a box corner
   (a corner's cell is not summarised; `BadArcsOnce`).
 - **Lemma B (no corner cell at the end).** The box is the bounding box of S grown by margin ≥ diag (and ≥ 8 h_min) on
   every side, so a corner is at least margin · √3 > diag from every point of S, and every point of S is within diag of
-  any site on S. Once one site of S exists, no corner cell meets S. If `Insert`'s separation 4 r_max refuses every
+  any site on S. Once one site of S exists, no corner cell meets S. If `Insert`'s separation refuses every
   initial sample, the corners cover S and the cell rule R0 inserts a polygon vertex of a corner's piece, a point of S
   farther than h_min from every corner (margin · √3 > h_min), which `Insert` accepts. So `CornerCells` is 0 at the end of
   every run: its count is a defensive check of the certificate, and the mutant that drops it is equivalent
@@ -1060,8 +1063,9 @@ end is an end of the curve. So S ∩ F_pq is one arc iff these edges form one co
 - **Results near the subnormal range.** An output vertex counts as an `OutputErrors` if its scale-back is not exact or
   if any nonzero coordinate is below 2^-970 in magnitude (the rule of the guide), so such a result is `Uncertified`.
 - **What is not part of the certificate.** The exemption count of R3 (`ExemptFacets`, facets left above rho because of
-  h_min) is taken against the rounded rho², and RadiusEdgeBound is not guaranteed on every facet. If the sample limit
-  is reached on the insertion that would have finished the refinement, the status is `LimitReached` (conservative).
+  h_min) is taken against the rounded rho², and RadiusEdgeBound is not guaranteed on every facet.
+- **The sample limit.** The run ends with `LimitReached` when an insertion succeeds beyond the limit; that insertion is
+  taken back. So a run that needs exactly `MaxSamples` samples gives the result and status of a run without a limit.
 - **No final recompute.** A full `ComputeAll` before `final_check` would make the certificate independent of the
   incremental update (which `IncrementalCells_EqualAFullRecompute` checks against it after every insertion). It costs
   15-25 % on the d120 smooth set (sphere 203-213 -> 233-243 us per vertex), above the 5 % allowed for it, so it is not

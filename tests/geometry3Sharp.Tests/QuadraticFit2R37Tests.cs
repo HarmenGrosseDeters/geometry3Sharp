@@ -24,71 +24,44 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void OrdinaryInputs_BitIdenticalToMaster()
+        public void NoisyInputs_NearAndFar_PowerOfTwoScalesAreBitIdentical()
         {
-            // Pinned IEEE 754 bit patterns produced by origin/master QuadraticFit2.FitCircle2
-            // using exact dyadic coordinates (no libm trig) so bits are identical across platforms/TFMs.
-            // Kills dropping the legacy guard and kills mutating maxCoord <= 1024 * ext to <.
-            (string label, Vector2d[] pts, long cxBits, long cyBits, long rBits, long errBits)[] cases = {
-                (
-                    "tri01",
-                    new[] { new Vector2d(0.0, 0.0), new Vector2d(1.0, 0.0), new Vector2d(0.0, 1.0) },
-                    0x3FE0000000000000L, 0x3FE0000000000000L, 0x3FE6A09E667F3BCDL, 0x3C4EFC9FED2B5135L
-                ),
+            // dyadic coordinates, so that the scaled inputs are exact
+            (string label, Vector2d[] pts, Vector2d center, double r)[] cases = {
+                ("tri01", new[] { new Vector2d(0.0, 0.0), new Vector2d(1.0, 0.0), new Vector2d(0.0, 1.0) }, new Vector2d(0.5, 0.5), Math.Sqrt(0.5)),
                 (
                     "noisy_full",
                     new[] {
                         new Vector2d(6.75, -2.25), new Vector2d(4.5, 1.5), new Vector2d(1.5, 2.5),
                         new Vector2d(-1.75, 1.75), new Vector2d(-3.25, -2.25), new Vector2d(-1.5, -6.5),
                         new Vector2d(1.5, -7.0), new Vector2d(4.75, -6.0)
-                    },
-                    0x3FF8677FA9CB97FDL, unchecked((long)0xC0022F38974BEE05UL), 0x4013E9A347DC8E6CL, 0x3F897E611C5553D0L
+                    }, new Vector2d(1.535, -2.28), 4.97
                 ),
                 (
                     "noisy_arc",
                     new[] {
                         new Vector2d(15.25, -20.0), new Vector2d(14.0, -17.0), new Vector2d(13.0, -15.75),
                         new Vector2d(10.0, -15.25), new Vector2d(7.25, -16.0)
-                    },
-                    0x402469766952CA18L, unchecked((long)0xC034266135D0FE2EUL), 0x401427AF100ADE1DL, 0x3ED6BE1864C23FBEL
+                    }, new Vector2d(10.206, -20.15), 5.04
                 ),
-                (
-                    // ext = 2.0 on X (p0.x interior), maxCoord = 2048.0 == 1024 * ext -> stays on legacy path
-                    // (kills <= -> < and dropping minX/maxX updates).
-                    "ratio_eq_1024_x",
-                    new[] {
-                        new Vector2d(2047.0, 1.0), new Vector2d(2046.0, 0.0),
-                        new Vector2d(2048.0, 0.0), new Vector2d(2047.0, -0.75)
-                    },
-                    0x409FFBFF21878D8CL, 0x3FBD6A029F78A271L, 0x3FEE2E0372727325L, 0x3D70015777699CE7L
-                ),
-                (
-                    // ext = 2.0 on Y (p0.y interior), maxCoord = 2048.0 == 1024 * ext -> stays on legacy path
-                    // (kills dropping minY/maxY updates).
-                    "ratio_eq_1024_y",
-                    new[] {
-                        new Vector2d(1.0, 2047.0), new Vector2d(0.0, 2046.0),
-                        new Vector2d(0.0, 2048.0), new Vector2d(-0.75, 2047.0)
-                    },
-                    0x3FBBD3B20145346FL, 0x409FFC00025D84C3L, 0x3FEE2B561A5EA42DL, 0x3CD879AF85DF4A62L
-                ),
+                ("far_x", new[] { new Vector2d(2047.0, 1.0), new Vector2d(2046.0, 0.0), new Vector2d(2048.0, 0.0), new Vector2d(2047.0, -0.75) }, new Vector2d(2047, 0.115), 0.943),
+                ("far_y", new[] { new Vector2d(1.0, 2047.0), new Vector2d(0.0, 2046.0), new Vector2d(0.0, 2048.0), new Vector2d(-0.75, 2047.0) }, new Vector2d(0.115, 2047), 0.943),
             };
-
             foreach (var c in cases) {
                 double err = QuadraticFit2.FitCircle2(c.pts, out Circle2d circle);
-                Assert.True(Bits(circle.Center.x) == c.cxBits, $"{c.label} cx: got 0x{Bits(circle.Center.x):X16}, expected 0x{c.cxBits:X16}");
-                Assert.True(Bits(circle.Center.y) == c.cyBits, $"{c.label} cy: got 0x{Bits(circle.Center.y):X16}, expected 0x{c.cyBits:X16}");
-                Assert.True(Bits(circle.Radius) == c.rBits, $"{c.label} r: got 0x{Bits(circle.Radius):X16}, expected 0x{c.rBits:X16}");
-                Assert.True(Bits(err) == c.errBits, $"{c.label} err: got 0x{Bits(err):X16}, expected 0x{c.errBits:X16}");
+                Assert.True(circle.Center.Distance(c.center) < 0.05 && Math.Abs(circle.Radius - c.r) < 0.05, $"{c.label}: {circle.Center}, {circle.Radius}");
+                foreach (int exp in new[] { -40, -17, -1, 1, 5, 17, 40 }) {
+                    double k = Math.Pow(2, exp);
+                    double errK = QuadraticFit2.FitCircle2(c.pts.Select(p => k * p).ToArray(), out Circle2d scaled);
+                    Assert.True(Bits(err) == Bits(errK) && Bits(scaled.Radius) == Bits(k * circle.Radius) && Bits(scaled.Center.x) == Bits(k * circle.Center.x)
+                        && Bits(scaled.Center.y) == Bits(k * circle.Center.y), $"{c.label} 2^{exp}");
+                }
             }
         }
 
         [Fact]
-        public void GuardBoundaries_SelectNewPathAndPreserveAccuracy()
+        public void NoisyArcs_OfDifferentSizesAndPlaces_PowerOfTwoScalesAreBitIdentical()
         {
-            // Noisy dyadic arc with maxCoord == 65536 (2^16) and ext == 16384 (2^14):
-            // only maxCoord < 2^16 fails, so it must take the centred/normalized path and be 2^k bit-exact
-            // with 2x-scaled copy (kills mutating maxCoord < 2^16 to <= or true).
             Vector2d[] ptsAtMaxCoord = {
                 new Vector2d(65536.0, 0.0),
                 new Vector2d(61440.0, 4096.0),
@@ -103,9 +76,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Bits(cMax1.Center.x), Bits(cMax2.Center.x * 0.5));
             Assert.Equal(Bits(cMax1.Center.y), Bits(cMax2.Center.y * 0.5));
 
-            // Scale by 2^-30 so ext == 2^-16 exactly, maxCoord == 2^-14 < 2^16, maxCoord == 4 * ext <= 1024 * ext:
-            // only ext > 2^-16 fails, so it must take the centred/normalized path and be 2^k bit-exact
-            // with 0.5x-scaled copy (kills mutating ext > 2^-16 to >= or true).
             double sMinExt = Math.Pow(2.0, -30);
             Vector2d[] ptsAtMinExt = ptsAtMaxCoord.Select(p => sMinExt * p).ToArray();
             double errMin1 = QuadraticFit2.FitCircle2(ptsAtMinExt, out Circle2d cMin1);
@@ -115,9 +85,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Bits(cMin1.Center.x), Bits(cMin2.Center.x * 2.0));
             Assert.Equal(Bits(cMin1.Center.y), Bits(cMin2.Center.y * 2.0));
 
-            // Inside maxCoord < 2^16 and ext > 2^-16, but maxCoord > 1024 * ext (10002 > 2048):
-            // only maxCoord <= 1024 * ext fails, so it must take the centred/normalized path and be 2^k bit-exact
-            // with 1024x-scaled copy (kills dropping maxCoord <= 1024 * ext).
             Vector2d[] ptsOverRatio = {
                 new Vector2d(10000.0, 0.0),
                 new Vector2d(10000.5, 1.0),
@@ -132,7 +99,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Bits(cRat1.Center.x), Bits(cRat2.Center.x / 1024.0));
             Assert.Equal(Bits(cRat1.Center.y), Bits(cRat2.Center.y / 1024.0));
 
-            // Exact circle inside 2^16 box with maxCoord > 1024 * ext stays accurate.
+            // an exact circle far from the origin
             Vector2d offCenter = new Vector2d(10000.0, 0.0);
             Vector2d[] offPts = CirclePoints(offCenter, 1.0, 8);
             double errOff = QuadraticFit2.FitCircle2(offPts, out Circle2d cOff);
@@ -204,8 +171,7 @@ namespace geometry3Sharp.Tests
             Assert.True(cArc.Center.Distance(utm) < 1e-6, $"UTM arc center error {cArc.Center.Distance(utm):E2}");
             Assert.True(Math.Abs(cArc.Radius - 10.0) < 1e-6, $"UTM arc radius {cArc.Radius}");
 
-            // Shallow arcs touching an axis with maxCoord >= 2^16 so they take the centred/normalized path
-            // and exercise negative normShift on both X and Y.
+            // shallow arcs that touch an axis: negative normShift in X and in Y
             double halfChord = 1e5;
             double rShallow = 1e7;
             double sagitta = rShallow - Math.Sqrt(rShallow * rShallow - halfChord * halfChord);
@@ -227,10 +193,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void ExtremePowerOfTwoScales_OnNewPath_BitExact()
+        public void ExtremePowerOfTwoScales_BitExact()
         {
-            // Asymmetric noisy arc with maxCoord / ext > 1024 so every 2^k scale (including k = 0)
-            // takes the centred/normalized path and is bit-exact across exponents.
+            // an asymmetric noisy arc far from the origin
             Vector2d offCenter = new Vector2d(10000.0, -20000.0);
             double baseRadius = 3.0;
             Vector2d[] offPts = CirclePoints(offCenter, baseRadius, 9, 0.1, Math.PI * 0.75);
@@ -253,8 +218,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(Bits(refCircle.Center.y), Bits(c.Center.y / s));
             }
 
-            // Near-origin noisy arc at scales strictly outside the legacy box (|exp| >= 20) is also bit-exact
-            // across all large and tiny power-of-two scales on the centred/normalized path.
+            // and one near the origin
             Vector2d nearCenter = new Vector2d(1.25, -2.5);
             Vector2d[] nearPts = CirclePoints(nearCenter, baseRadius, 9, 0.1, Math.PI * 0.75);
             for (int i = 0; i < nearPts.Length; ++i)
@@ -262,7 +226,7 @@ namespace geometry3Sharp.Tests
 
             double sRef = Math.Pow(2.0, 20);
             double nearRefErr = QuadraticFit2.FitCircle2(nearPts.Select(p => sRef * p).ToArray(), out Circle2d nearRef);
-            foreach (int exp in new[] { -500, -200, -56, -24, -20, 24, 56, 200, 500 }) {
+            foreach (int exp in new[] { -500, -200, -56, -24, -20, -3, 0, 3, 24, 56, 200, 500 }) {
                 double s = Math.Pow(2.0, exp);
                 double err = QuadraticFit2.FitCircle2(nearPts.Select(p => s * p).ToArray(), out Circle2d c);
                 double relScale = Math.Pow(2.0, 20 - exp);
@@ -373,8 +337,7 @@ namespace geometry3Sharp.Tests
 
             Vector2d mappedCenter = s.Apply2d(refCircle.Center);
             double mappedRadius = refCircle.Radius * s.Scale;
-            // Crossing the legacy/centred guard or non-power-of-two scaling changes the ||C'|| = 1 weighting
-            // on noisy data; the circle stays close to the true noisy arc.
+            // (a scale that is no power of two changes the ||C'|| = 1 weighting on noisy data)
             double tol = 0.05 * mappedRadius + 64.0 * s.Scale * s.Resolution(5.0);
             Assert.True(c.Center.Distance(mappedCenter) <= tol, $"{name}: noisy center err {c.Center.Distance(mappedCenter):E2} > {tol:E2}");
             Assert.True(Math.Abs(c.Radius - mappedRadius) <= tol, $"{name}: noisy radius err {Math.Abs(c.Radius - mappedRadius):E2} > {tol:E2}");
@@ -382,9 +345,8 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
-        public void AllSimilarities2D_NewPathNoisyArc_BitExactOnPow2AndConsistent(string name)
+        public void AllSimilarities2D_NoisyArcFarAway_BitExactOnPow2AndConsistent(string name)
         {
-            // maxCoord / ext > 1024 so pure 2^k scalings always stay on the centred/normalized path and are bit-exact.
             Similarity s = Similarity.ByName(name);
             Vector2d baseCenter = new Vector2d(10000.0, -20000.0);
             double baseRadius = 3.0;
@@ -408,8 +370,8 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(Bits(mappedCenter.y), Bits(c.Center.y));
             } else {
                 double tol = 0.05 * mappedRadius + 64.0 * s.Scale * s.Resolution(25000.0);
-                Assert.True(c.Center.Distance(mappedCenter) <= tol, $"{name}: new-path noisy center err {c.Center.Distance(mappedCenter):E2} > {tol:E2}");
-                Assert.True(Math.Abs(c.Radius - mappedRadius) <= tol, $"{name}: new-path noisy radius err {Math.Abs(c.Radius - mappedRadius):E2} > {tol:E2}");
+                Assert.True(c.Center.Distance(mappedCenter) <= tol, $"{name}: far noisy center err {c.Center.Distance(mappedCenter):E2} > {tol:E2}");
+                Assert.True(Math.Abs(c.Radius - mappedRadius) <= tol, $"{name}: far noisy radius err {Math.Abs(c.Radius - mappedRadius):E2} > {tol:E2}");
             }
         }
 
@@ -477,7 +439,7 @@ namespace geometry3Sharp.Tests
                 }
             }
 
-            // Negative-axis collinear lines on the centred/normalized path:
+            // Negative-axis collinear lines:
             // kill dropping Math.Abs(p.x) or Math.Abs(p.y).
             foreach (Vector2d[] negLine in new[] {
                 new[] { new Vector2d(-1e5, 0), new Vector2d(-1e5 - 1, 0), new Vector2d(-1e5 - 2, 0) },
