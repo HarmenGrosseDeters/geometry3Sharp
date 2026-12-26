@@ -105,8 +105,90 @@ namespace geometry3Sharp.Tests
             Assert.Equal(fallBack ? 2 : 1, f.AttemptCount);
             Assert.True(f.MostTriangles < 10000, $"{f.MostTriangles}");
             if (fallBack) { Assert.Equal("", MeshRobustRepair.NotCleanReason(m)); return; }
+            AssertSameMesh(before, m);
+        }
+
+        static void AssertSameMesh(DMesh3 before, DMesh3 m)
+        {
             Assert.Equal(Triples(before, before.TriangleIndices()), Triples(m, m.TriangleIndices()));
             foreach (int v in before.VertexIndices()) Assert.Equal(before.GetVertex(v), m.GetVertex(v));
+        }
+
+        // a prism of n sides, H high, with a hole of four edges in one side, 'size' high from the top; the bottom and the top are fans
+        static DMesh3 Prism(int n, double R, double H, double size)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < 2 * n; ++i) {
+                double a = 2 * Math.PI * (i % n) / n;
+                m.AppendVertex(new Vector3d(R * Math.Cos(a), R * Math.Sin(a), i < n ? 0 : H));
+            }
+            int bottom = m.AppendVertex(Vector3d.Zero), top = m.AppendVertex(new Vector3d(0, 0, H));
+            int u0 = m.AppendVertex(m.GetVertex(n) - size * Vector3d.AxisZ), u1 = m.AppendVertex(m.GetVertex(n + 1) - size * Vector3d.AxisZ);
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n, ti = n + i, tj = n + j;
+                m.AppendTriangle(top, ti, tj);
+                m.AppendTriangle(bottom, j, i);
+                if (i == 0) { m.AppendTriangle(0, 1, u1); m.AppendTriangle(0, u1, u0); }
+                else if (i == 1) { m.AppendTriangle(1, j, tj); m.AppendTriangle(1, tj, u1); m.AppendTriangle(u1, tj, n + 1); }
+                else if (j == 0) { m.AppendTriangle(i, 0, u0); m.AppendTriangle(i, u0, ti); m.AppendTriangle(ti, u0, n); }
+                else { m.AppendTriangle(i, j, tj); m.AppendTriangle(i, tj, ti); }
+            }
+            return m;
+        }
+
+        // the remeshing of the surroundings pulls a long thin prism together to needles and splits those on and on: 70,000 triangles for an area
+        // of 4,800, whose fill is declined
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void ARemeshingThatRunsAway_IsStopped(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 m = Invariance.Transformed(Prism(29, 0.5, 40, 0.1), s), before = new DMesh3(m);
+            var f = new SmoothedHoleFill(m, new MeshBoundaryLoops(m)[0]) { TargetEdgeLength = 0.28 * s.Scale, KeepSurroundings = false, FallBackToConstrained = false };
+            Assert.False(f.Apply());
+            Assert.False(f.RestoreIncomplete);
+            Assert.True(f.MostTriangles < 1000, $"{f.MostTriangles}");      // (5,000 left of them before)
+            AssertSameMesh(before, m);
+        }
+
+        // where the fill inside the hole is declined and the surroundings would need far more triangles than the hole, they are not remeshed;
+        // a hole that is a good part of the surroundings, and a caller who asks for them, get their fill tried as before
+        [Theory]
+        [InlineData(0.05, 5000, true, true)] [InlineData(0.05, 6500, true, false)]
+        [InlineData(0.05, 5000, false, false)] [InlineData(0.4, 100, true, false)]
+        public void SurroundingsOfFarMoreTriangles_AreNotRemeshed(double size, double limit, bool keep, bool declined)
+        {
+            // (a cube with a hole over the whole width of a side strip: area 6)
+            DMesh3 m = Prism(4, Math.Sqrt(0.5), 1, size), before = new DMesh3(m);
+            var f = new SmoothedHoleFill(m, new MeshBoundaryLoops(m)[0]) {
+                TargetEdgeLength = 0.05, KeepSurroundings = keep, FallBackToConstrained = false, DeclineConstrainedForTests = keep, SurroundingsTriangles = limit };
+            bool ok = f.Apply();
+            Assert.Equal(declined, f.MostTriangles < 100);
+            if (declined) { Assert.False(ok); Assert.False(f.RestoreIncomplete); AssertSameMesh(before, m); }
+        }
+
+        // (14 million triangles, out of memory or hours before)
+        [Fact]
+        public void ATinyHole_EndsAtOnce()
+        {
+            DMesh3 m = Prism(4, Math.Sqrt(0.5), 1, 1e-3), before = new DMesh3(m);
+            var f = new SmoothedHoleFill(m, new MeshBoundaryLoops(m)[0]) { TargetEdgeLength = 1e-3, DeclineConstrainedForTests = true };
+            Assert.False(f.Apply());
+            Assert.Equal("", f.RestoreIncomplete ? "not put back" : "");
+            AssertSameMesh(before, m);
+        }
+
+        // a caller who sets up the remeshing, eg with shorter edges, gets what they ask for
+        [Fact]
+        public void WithOwnRemesherSettings_NothingEndsEarly()
+        {
+            DMesh3 m = Horn(2, true, N0, 2);
+            SmoothedHoleFill f = Fill(m);
+            f.KeepSurroundings = false;
+            f.FallBackToConstrained = false;
+            f.ConfigureRemesherF = (r, first) => { };
+            f.Apply();
+            Assert.True(f.MostTriangles > 10000, $"{f.MostTriangles}");
         }
 
         // a small one is remeshed and checked as before (no time to save); the second case passes 10,000 triangles with the third length only

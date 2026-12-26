@@ -906,7 +906,7 @@ namespace gs
                     ConfigureRemesherF(remesh, true);
                 for (int k = 0; k < InitialRemeshPasses; ++k) {
                     remesh.BasicRemeshPass();
-                    if (ConstrainToHoleInterior == false && OffsetDistance <= 0 && runs_away(remesh.Mesh, targetEdgeLength)) {
+                    if (ConstrainToHoleInterior == false && ends_early && runs_away(remesh.Mesh, targetEdgeLength)) {
                         blownUp = true;
                         FillTriangles = tris.ToArray();         // (the mesh has the triangles from before the remeshing)
                         return 1;
@@ -1178,6 +1178,9 @@ namespace gs
         // the smoothing of this attempt blew the fill up, or its remeshing ran away or would need far too many triangles: declined at once
         bool blownUp;
 
+        // not with an offset, whose fill is meant to leave the surface, and not where the caller sets up the remeshing, eg with other edge lengths
+        bool ends_early => OffsetDistance <= 0 && ConfigureRemesherF == null;
+
         const double BlownUpArea = 10;
         const double BlownUpAreaAnyway = 50;
         const double BlownUpTriangles = 10000;
@@ -1186,7 +1189,6 @@ namespace gs
         // a hole cut through a detailed model, the fill can swell to hundreds of times its area, far through the rest of the mesh, and the
         // remeshing then makes up to millions of triangles of a fill that the check declines (#4081). True if the fill would get more than
         // BlownUpTriangles triangles, and grew more than BlownUpArea times and cuts the mesh as it is, or grew more than BlownUpAreaAnyway times.
-        // (Not with an offset, whose fill is meant to leave the surface)
         bool blows_up(MeshFaceSelection tris, double areaBefore, double targetEdgeLength)
         {
             double area = area_of(tris);
@@ -1195,7 +1197,7 @@ namespace gs
             return area > BlownUpAreaAnyway * areaBefore || fill_cuts_mesh(tris.ToArray());
         }
 
-        const double SurroundingsTriangles = 200000;
+        internal double SurroundingsTriangles = 200000;     // (a field for the tests)
         const double SurroundingsShare = 100;
 
         // The last way of KeepSurroundings remeshes two rings of triangles around the hole to the edge length of the hole. Next to a tiny hole
@@ -1203,7 +1205,7 @@ namespace gs
         // SurroundingsShare times those of the hole itself.
         bool needs_too_many(int[] first, MeshFaceSelection tris, double targetEdgeLength)
         {
-            if (!(RemeshBeforeSmooth || RemeshAfterSmooth) || OffsetDistance > 0)
+            if (!(RemeshBeforeSmooth || RemeshAfterSmooth) || !ends_early)
                 return false;
             double area = area_of(tris), hole = 0;
             foreach (int tid in first)
@@ -1211,9 +1213,10 @@ namespace gs
             return area > SurroundingsTriangles * triangle_area(targetEdgeLength) && area > SurroundingsShare * hole;
         }
 
-        // The remeshing of the hole with its surroundings can fall into needles that it splits on and on (448,000 triangles where the area
-        // needs 6,000, #4081): more than BlownUpTriangles triangles, and more than BlownUpArea times those that the area needs.
-        internal static bool runs_away(DMesh3 part, double targetEdgeLength)
+        // The remeshing of the hole with its surroundings can fall into needles that it splits on and on, eg around a small hole in a long thin
+        // cylinder, which its smoothing pulls together (448,000 triangles where the area needs 6,000, #4081). True for more than
+        // BlownUpTriangles triangles, and more than BlownUpArea times those that the area needs. (77 of 77 such fills were declined at the end.)
+        static bool runs_away(DMesh3 part, double targetEdgeLength)
         {
             if (part.TriangleCount <= BlownUpTriangles)
                 return false;
@@ -1232,7 +1235,7 @@ namespace gs
                 return true;
             double before = area_of(tris);
             if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, preserveSurroundings) == false) SmoothingFailed = true;
-            if (RemeshAfterSmooth && OffsetDistance <= 0 && blows_up(tris, before, targetEdgeLength)) {
+            if (RemeshAfterSmooth && ends_early && blows_up(tris, before, targetEdgeLength)) {
                 blownUp = true;
                 FillTriangles = tris.ToArray();
                 return false;
