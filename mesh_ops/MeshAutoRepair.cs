@@ -1045,12 +1045,50 @@ namespace gs
                 join(et.a, et.b, places);
                 taken.Add(places);
             }
-            disagree = false;
+            var pairs = new List<(int t, int u, Index2i places)>();
             foreach (KeyValuePair<Index2i, List<int>> side in sides)
-                if (side.Value.Count == 2 && taken.Contains(side.Key) == false && same_corners(side.Value[0], side.Value[1]) == false) {
-                    join(side.Value[0], side.Value[1], side.Key);
-                    disagree = disagree || runs_along(side.Value[0], side.Key) == runs_along(side.Value[1], side.Key);
-                }
+                if (side.Value.Count == 2 && taken.Contains(side.Key) == false && same_corners(side.Value[0], side.Value[1]) == false)
+                    pairs.Add((side.Value[0], side.Value[1], side.Key));
+
+            // patches: triangles that agree with each other
+            bool agree(int t, int u, Index2i places) { return runs_along(t, places) != runs_along(u, places); }
+            var patch = new int[m.MaxTriangleID];
+            for (int i = 0; i < patch.Length; ++i) patch[i] = i;
+            int patch_of(int t) { while (patch[t] != t) t = patch[t] = patch[patch[t]]; return t; }
+            void merge(int t, int u, Index2i places)
+            {
+                if (agree(t, u, places) == false) return;
+                int i = patch_of(t), j = patch_of(u);
+                patch[Math.Max(i, j)] = Math.Min(i, j);
+            }
+            foreach (int e in m.EdgeIndices()) {
+                Index2i et = m.GetEdgeT(e), places = places_of(m.GetEdgeV(e));
+                if (et.b != DMesh3.InvalidID && places.a != places.b) merge(et.a, et.b, places);
+            }
+            foreach (var pair in pairs) merge(pair.t, pair.u, pair.places);
+
+            // Two patches that disagree belong together if they meet all around one of them: the sides at which a patch meets such others are more than half of its rim. Bodies that touch can
+            // have two open sides at one place too, where both have a hole: those are a straight piece of the rim of the hole, which is never more than half of it
+            var rim = new double[patch.Length];
+            var meets = new double[patch.Length];
+            double length_of(Index2i places) { return m.GetVertex(places.a).Distance(m.GetVertex(places.b)); }
+            foreach (KeyValuePair<Index2i, List<int>> side in sides)
+                foreach (int t in side.Value) rim[patch_of(t)] += length_of(side.Key);
+            foreach (var pair in pairs) {
+                bool same = agree(pair.t, pair.u, pair.places);
+                foreach (int t in new int[] { pair.t, pair.u })
+                    if (same) rim[patch_of(t)] -= length_of(pair.places);
+                    else meets[patch_of(t)] += length_of(pair.places);
+            }
+            bool goes_around(int t) { int i = patch_of(t); return meets[i] > (0.5 + 1e-6) * rim[i]; }
+            disagree = false;
+            foreach (var pair in pairs) {
+                bool same = agree(pair.t, pair.u, pair.places);
+                if (same == false && goes_around(pair.t) == false && goes_around(pair.u) == false)
+                    continue;
+                join(pair.t, pair.u, pair.places);
+                disagree = disagree || same == false;
+            }
 
             var joined = new DMesh3(false, false, false, false);
             var vertex = new int[root.Length];
