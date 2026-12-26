@@ -855,33 +855,43 @@ namespace geometry3Sharp.Tests
             Assert.False(Keeps(c, exact, new Dictionary<int, int> { [8] = 4, [9] = 5, [10] = 6 }));
         }
 
-        [Fact]
-        public void ALostCell_IsNotFoundInAPartOfAnotherOne()
+        [Theory]
+        [InlineData(1, false)]
+        [InlineData(0.6, false)]    // (from here on the part has less than a quarter of the walls of its cell)
+        [InlineData(0.3, false)]
+        [InlineData(1, true)]       // the tip of the lost cell is left, in the wall 4, 5, 7
+        public void ALostCell_IsNotFoundInAPartOfAnotherOne(double size, bool tip)
         {
             // exact: two tetrahedra (0 to 3, 4 to 7) with a passage, one cell, and a flat one (8 to 11) just above the side 4, 5, 6
             Complex exact = new Complex(), c = new Complex();
             const double g = 1e-6;
             exact.Add(-2, 0, 0); exact.Add(0, -1, -1); exact.Add(0, 1, -1); exact.Add(0, 0, 1);
-            exact.Add(2, 0, 0); exact.Add(g, -1, -1); exact.Add(g, 1, -1); exact.Add(g, 0, 1);
-            Vector3d n = new Vector3d(1, 0, -2).Normalized, center = (exact.Pos[4] + exact.Pos[5] + exact.Pos[6]) / 3;
+            exact.Add(2, 0, 0); exact.Add(0, -1, -1); exact.Add(0, 1, -1); exact.Add(0, 0, 1);
+            var o = new Vector3d(0, 0, -1.0 / 3);
+            for (int v = 4; v < 8; ++v) exact.Pos[v] = o + size * (exact.Pos[v] - o) + g * Vector3d.AxisX;
+            Vector3d n = (exact.Pos[6] - exact.Pos[4]).Cross(exact.Pos[5] - exact.Pos[4]).Normalized, center = (exact.Pos[4] + exact.Pos[5] + exact.Pos[6]) / 3;
+            if (n.Dot(center - o - size * 0.5 * Vector3d.AxisX) < 0) n = -n;
             foreach (int v in new[] { 4, 5, 6 }) exact.Pos.Add(center + (1 - g) * (exact.Pos[v] - center) + g * n);
-            exact.Pos.Add(exact.Pos[8] + 0.1 * g * (center - exact.Pos[4]) + g * n);
+            exact.Pos.Add((tip ? (exact.Pos[8] + exact.Pos[9]) / 2 : exact.Pos[8]) + 0.1 * g * (center - exact.Pos[4]) + g * n);
             c.Pos.AddRange(exact.Pos);
             void Wall(Complex to, int a, int b, int d, Vector3d inside) {
                 bool turned = (to.Pos[b] - to.Pos[a]).Cross(to.Pos[d] - to.Pos[a]).Dot(to.Pos[a] - inside) < 0;
                 to.Wall(a, turned ? d : b, turned ? b : d, 1, 0);
             }
-            Vector3d left = new Vector3d(-0.5, 0, -0.2), right = new Vector3d(0.5, 0, -0.2), mid = new Vector3d(g / 2, 0, -0.2);
+            Vector3d left = new Vector3d(-0.5, 0, -0.2), right = o + size * 0.5 * Vector3d.AxisX, mid = o + g / 2 * Vector3d.AxisX;
             foreach (var (i, j) in new[] { (1, 2), (2, 3), (3, 1) }) {
                 Wall(exact, 0, i, j, left); Wall(exact, 4, 4 + i, 4 + j, right); Wall(exact, i, j, 4 + j, mid); Wall(exact, i, 4 + j, 4 + i, mid);
-                Wall(c, 0, i, j, left); Wall(c, 4, 4 + i, 4 + j, right);
+                Wall(c, 0, i, j, left);
+                if (tip && i == 3) { Wall(c, 4, 5, 11, right); Wall(c, 5, 7, 11, right); Wall(c, 7, 4, 11, right); } else Wall(c, 4, 4 + i, 4 + j, right);
             }
             Wall(c, 1, 2, 3, left); Wall(c, 5, 6, 7, right);
             Assert.True(Keeps(c, exact));
             exact.Tetrahedron(8, 9, 10, 11, 1);
             // rounded: the passage is cut, so there are two cells, and all corners of the flat one are merged into the second
             Assert.True(Keeps(exact, exact));
-            Assert.False(Keeps(c, exact, new Dictionary<int, int> { [8] = 4, [9] = 5, [10] = 6, [11] = 4 }));
+            var merged = new Dictionary<int, int> { [8] = 4, [9] = 5, [10] = 6 };
+            if (!tip) merged[11] = 4;
+            Assert.False(Keeps(c, exact, merged));
         }
 
         [Theory]
@@ -1233,8 +1243,12 @@ namespace geometry3Sharp.Tests
             Assert.False(FromOneFan(fans, 1, 0, new[] { 3 }, new[] { 1 }));
             Assert.False(FromOneFan(fans, 1, 0, new[] { 3 }, new[] { 3, 7 }));
             Assert.False(FromOneFan(fans, 2, 0, new[] { 3 }, new[] { 5 }));
-            // 5 merged into 7, then the vertex 0 itself into 2
+            // another vertex merged into 0 changes nothing for its own fans
             fans.Merged = new List<int>[8];
+            fans.Merged[0] = new List<int> { 2 };
+            Assert.True(FromOneFan(fans, 1, 0, new[] { 3 }, new[] { 5 }));
+            // 5 merged into 7, then the vertex 0 itself into 2
+            fans.Merged[0] = null;
             fans.Merged[7] = new List<int> { 5 };
             Assert.True(FromOneFan(fans, 1, 0, new[] { 3 }, new[] { 7 }));
             Assert.False(FromOneFan(fans, 1, 0, new[] { 3 }, new[] { 5 }));

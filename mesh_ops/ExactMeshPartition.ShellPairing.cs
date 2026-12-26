@@ -243,7 +243,7 @@ namespace g3
             /// Whether every cell of the exact complex, a hollow included (a cell of material 0), still has a shell of its own in the rounded complex, with at
             /// least half of the area of its outer shell in triangles that can come from it, and no rounded shell has a quarter of the walls of two cells in
             /// triangles that can only come from these: then the two were joined, though one of them may have another part that is large enough. A rounded
-            /// shell with a quarter of the walls of one cell is not taken for another cell. A cell that loses less than a quarter to another one counts as
+            /// shell with a quarter of the walls of one cell is not taken for another cell, nor one that has triangles only of others. A cell that loses less than a quarter to another one counts as
             /// still there. It does not matter what step did it. A shell around something else inside a cell needs no other one: what it holds is a cell
             /// itself, and two of them become one where two solids come to touch.
             /// </summary>
@@ -269,7 +269,8 @@ namespace g3
                 var isCell = new HashSet<int>();
                 foreach (int r in nowOrder) isCell.Add(r);
                 // the area of each rounded cell that can come from each exact one
-                // (only: in triangles that can come from no other one; met: the rounded cells with such an area)
+                // (only: in triangles that can come from no other one, claimed: the rounded cells with such triangles; met: the rounded cells with an area)
+                var claimed = new HashSet<int>();
                 var met = new Dictionary<int, List<int>>();
                 var from = new Dictionary<int, Dictionary<int, double>>();
                 var only = new Dictionary<int, Dictionary<int, double>>();
@@ -288,6 +289,7 @@ namespace g3
                         if (!from[s].TryGetValue(r, out double area)) met[s].Add(r);
                         from[s][r] = area + area_normal(pos, now[i]).Length;
                         if (common.Count > 1) continue;
+                        claimed.Add(r);
                         only[s].TryGetValue(r, out area);
                         only[s][r] = area + area_normal(pos, now[i]).Length;
                     }
@@ -304,7 +306,8 @@ namespace g3
                 foreach (int s in order) {
                     candidates[s] = new List<int>();
                     foreach (int r in met[s])
-                        if (2 * from[s][r] >= cells[s] && (!mostly.TryGetValue(r, out int o) || o == s)) candidates[s].Add(r);
+                        if (2 * from[s][r] >= cells[s] && (only[s].ContainsKey(r) || !claimed.Contains(r)) && (!mostly.TryGetValue(r, out int o) || o == s))
+                            candidates[s].Add(r);
                 }
                 // a rounded cell for each exact one, by augmenting paths
                 var taken = new Dictionary<int, int>();
