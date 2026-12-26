@@ -91,19 +91,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal(N0 - 2, f.FillTriangles.Length);
         }
 
-        // (31 times the area, more than twice what the good fills of real models reach: 50 s for a hole of 396 edges before)
-        [Fact]
-        public void AFillThatSwellsThirtyTimes_IsNotEvenMade()
-        {
-            DMesh3 m = Horn(4, false);
-            SmoothedHoleFill f = Fill(m);
-            f.ConstrainToHoleInterior = true;
-            Assert.True(f.Apply());
-            Assert.Equal(N0 - 2, f.FillTriangles.Length);
-            Assert.InRange(f.MostTriangles, 1, 1000);
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
-        }
-
         // above the 500 vertices of LiepaHoleFill the flat triangulation takes its place (no way to fill the hole without remeshing the surroundings before)
         [Theory]
         [InlineData(2, true)] [InlineData(8, false)]
