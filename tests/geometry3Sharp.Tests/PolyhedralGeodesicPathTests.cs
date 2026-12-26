@@ -130,7 +130,7 @@ namespace geometry3Sharp.Tests
             return s;
         }
 
-        static void AssertValidPath(DMesh3 m, PolyhedralGeodesicDistance g, PolyhedralGeodesicPath r, int[] sources, double ext)
+        internal static void AssertValidPath(DMesh3 m, PolyhedralGeodesicDistance g, PolyhedralGeodesicPath r, int[] sources, double ext, double tol = 0)
         {
             Assert.Equal(PolyhedralGeodesicPathStatus.Ok, r.Status);
             Assert.Contains(r.Source, sources);
@@ -138,7 +138,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(r.Points.Count - 1, r.Faces.Count);
             double sum = 0; for (int i = 0; i + 1 < r.Points.Count; ++i) sum += r.Points[i].Position.Distance(r.Points[i + 1].Position);
             Assert.Equal(sum, r.Length);                            // Length is the sum of the segments, not a copy of Distance
-            Assert.True(Math.Abs(r.Length - r.Distance) <= Tol(r.Distance, ext), $"length {r.Length:R} against the distance {r.Distance:R}");
+            Assert.True(Math.Abs(r.Length - r.Distance) <= Math.Max(tol, Tol(r.Distance, ext)), $"length {r.Length:R} against the distance {r.Distance:R}");
             for (int i = 0; i < r.Faces.Count; ++i) {
                 Assert.True(m.IsTriangle(r.Faces[i]));
                 Assert.True(OnFace(m, r.Faces[i], r.Points[i]) && OnFace(m, r.Faces[i], r.Points[i + 1]), $"segment {i} is not inside its triangle {r.Faces[i]}");

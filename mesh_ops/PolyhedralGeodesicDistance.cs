@@ -8,7 +8,7 @@ namespace g3
     /// <summary> PartiallyReached: the run finished, but a vertex of a source's connected component (reachable over the edges) has no distance
     /// (MaxDistance infinite); the reached values are in Distance, UnreachedVertices counts the rest. Seen on triangles of aspect ratio beyond about 1e5. </summary>
     /// <summary> NonManifoldInput: not returned any more; a mesh whose parts touch at a vertex (a bowtie vertex) is computed, with paths through that vertex (#3930). </summary>
-    /// <summary> DegenerateTriangles: a triangle without area, and also edge lengths more than 2^200 apart (the shortest non-zero edge below 2^-200 of the longest: the products of four lengths of the geometry would leave the double range), or needle triangles next to which no distances within 1e-4 of the extent could be found. </summary>
+    /// <summary> DegenerateTriangles: a triangle with two corners at one place or nearly on one line, or one without area that can't be taken out without changing the surface (one whose third corner lies exactly on its longest edge mostly can, and then the mesh is computed); <see cref="gs.MeshRobustRepair"/> removes such triangles. Also edge lengths more than 2^200 apart (the shortest non-zero edge below 2^-200 of the longest: the products of four lengths of the geometry would leave the double range), or needle triangles next to which no distances within 1e-4 of the extent could be found. </summary>
     public enum PolyhedralGeodesicStatus { NotComputed, Ok, NoSource, NonManifoldInput, DegenerateTriangles, WindowLimit, Cancelled, PartiallyReached }
 
     /// <summary>
@@ -195,12 +195,13 @@ namespace g3
             var given = sourceVertices == null ? null : new List<int>(sourceVertices);
             ForgetRun(n); RepeatedRuns = 0; lossBefore = null;
             try {
-                Proven = FirstRunReplaced = false; LastCheck = null; SecondWork = 0; lost = 0; proofError = double.PositiveInfinity; kind = null; flat = null;
+                Proven = FirstRunReplaced = false; LastCheck = proof = null; Pauses = 0; SecondWork = 0; lost = 0; proofError = double.PositiveInfinity; kind = null; flat = null; withoutArea = false; split = null; onSplit = null;
                 Status = Run(given);
+                if (withoutArea && SplitFlatTriangles && (split = FlatTriangleSplit.Of(Mesh)) != null) return Status = RunOnSplit(given);
                 CloseReserve(given);
-                if (SecondAttempt && !SecondOnlyChecks && (Status == PolyhedralGeodesicStatus.DegenerateTriangles || Status == PolyhedralGeodesicStatus.WindowLimit || Status == PolyhedralGeodesicStatus.PartiallyReached))
+                if (SecondAttempt && (Status == PolyhedralGeodesicStatus.DegenerateTriangles || Status == PolyhedralGeodesicStatus.WindowLimit || Status == PolyhedralGeodesicStatus.PartiallyReached))
                     Status = TrySecond(Status);
-                else if (SecondAttempt && Status == PolyhedralGeodesicStatus.Ok && (hasNarrow || FirstRunIsUncertain))
+                else if (SecondAttempt && !Proven && Status == PolyhedralGeodesicStatus.Ok && (hasNarrow || FirstRunIsUncertain))
                     Status = CheckFirst();
                 if (!Proven && !double.IsNaN(MaxErrorBound)) MaxErrorBound = Up(StatedError(Down(MaxErrorBound), OpenLosses > 0 ? double.PositiveInfinity : lost, proofError, BoundLimit * extent));
             } finally {
@@ -242,7 +243,7 @@ namespace g3
                 ExactInterval ux = ExactInterval.Of(b.x) - ExactInterval.Of(a.x), uy = ExactInterval.Of(b.y) - ExactInterval.Of(a.y), uz = ExactInterval.Of(b.z) - ExactInterval.Of(a.z);
                 ExactInterval wx = ExactInterval.Of(c.x) - ExactInterval.Of(a.x), wy = ExactInterval.Of(c.y) - ExactInterval.Of(a.y), wz = ExactInterval.Of(c.z) - ExactInterval.Of(a.z);
                 ExactInterval area2 = ExactInterval.Square(uy * wz - uz * wy) + ExactInterval.Square(uz * wx - ux * wz) + ExactInterval.Square(ux * wy - uy * wx);
-                if (!(area2.Lo > 0)) return PolyhedralGeodesicStatus.DegenerateTriangles;
+                if (!(area2.Lo > 0)) { withoutArea = true; return PolyhedralGeodesicStatus.DegenerateTriangles; }
             }
             extent = Down(Math.Max(bounds.Max.x - bounds.Min.x, Math.Max(bounds.Max.y - bounds.Min.y, bounds.Max.z - bounds.Min.z)));
             cEps = 16 * Eps * extent; delta = 1e-12 * extent; xiCap = 1e-6 * extent;
@@ -318,10 +319,11 @@ namespace g3
             wcount = 0; hn = 0;
 
             foreach (int s in src) { kind[s] = 1; root[s] = near[s] = upperRoot[s] = s; dist[s] = 0; vrec[s].Kind = 1; Push(~s, 0); }
-            long pops = 0;
+            long pops = 0; nextPause = SecondAttempt ? PauseVisits : long.MaxValue;
             while (hn > 0) {
                 if (Windows > maxWindows) { KeepFinalAtStop(n); return PolyhedralGeodesicStatus.WindowLimit; }
                 if ((++pops & 1023) == 0 && CancelRequested != null && CancelRequested()) return PolyhedralGeodesicStatus.Cancelled;
+                if (WindowVisits >= nextPause && PauseForSecond(out PolyhedralGeodesicStatus ended)) return ended;
                 int id = PopMin();
                 if (id < 0) { int v = ~id; if (dist[v] < emitted[v]) Emit(v); continue; }
                 ref Window w = ref W(id);

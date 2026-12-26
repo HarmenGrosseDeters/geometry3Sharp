@@ -202,20 +202,42 @@ private:
     }
 };
 
-// Distances of the nv vertices and of the np points (triangle, barycentric coordinates; at most one per triangle) from the nearest source, each as the sum hi + lo.
+// Distances of the nv vertices and of the np points (triangle, barycentric coordinates; at most one inside a triangle and one on an edge: a coordinate that is 0) from the nearest source, each as the sum hi + lo.
 // state: 0 final, 1 not judged (the run stopped at maxWindows before), 2 on a part without a source. Returns the windows, or -1 for a mesh it does not take
+// (non-manifold, a triangle without area, or one lower than 1e-27 of the extent)
 extern "C" long geodesic_judge(int nv, const double* xyz, int nt, const int* tri, int ns, const int* sources, int np, const int* pointTriangle, const double* bary,
     long maxWindows, double* hi, double* lo, int* state, double* extent)
 {
     Mesh m;
     for (int i = 0; i < nv; ++i) m.points.push_back({xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]});
     m.corners.assign(tri, tri + 3 * nt);
+    if (nt == 0 || !m.build()) return -1;
+    for (const Q& h : m.apexY) if (h < 1e-27Q * m.extent) return -1;       // near the rounding of these numbers: whether two borders touch can't be told
+    auto onEdge = [&](int q) { for (int k = 0; k < 3; ++k) if (bary[3 * q + k] == 0) return k; return -1; };
+    for (int q = 0; q < np; ++q) {
+        int f = pointTriangle[q];
+        m.points.push_back(barycentric(m.points[tri[3 * f]], m.points[tri[3 * f + 1]], m.points[tri[3 * f + 2]], bary + 3 * q));
+    }
     for (int q = 0; q < np; ++q) {             // the point splits its triangle into three
         int f = pointTriangle[q], a = tri[3 * f], b = tri[3 * f + 1], c = tri[3 * f + 2], v = nv + q;
-        m.points.push_back(barycentric(m.points[a], m.points[b], m.points[c], bary + 3 * q));
+        if (onEdge(q) >= 0) continue;
         m.corners[3 * f + 2] = v;
         int more[6] = {b, c, v, c, a, v};
         m.corners.insert(m.corners.end(), more, more + 6);
+    }
+    for (int q = 0; q < np; ++q) {             // or the triangles at its edge into two each
+        int k = onEdge(q), f = pointTriangle[q], v = nv + q;
+        if (k < 0) continue;
+        int a = tri[3 * f + (k + 1) % 3], b = tri[3 * f + (k + 2) % 3];
+        for (size_t t = 0, n = m.corners.size(); t < n; t += 3)
+            for (int j = 0; j < 3; ++j) {
+                int x = m.corners[t + j], y = m.corners[t + (j + 1) % 3], z = m.corners[t + (j + 2) % 3];
+                if (!((x == a && y == b) || (x == b && y == a))) continue;
+                m.corners[t] = x; m.corners[t + 1] = v; m.corners[t + 2] = z;
+                int more[3] = {v, y, z};
+                m.corners.insert(m.corners.end(), more, more + 3);
+                break;
+            }
     }
     if (!m.build()) return -1;
     Judge judge(m);
@@ -230,7 +252,7 @@ extern "C" long geodesic_judge(int nv, const double* xyz, int nt, const int* tri
 }
 
 // The length (hi + lo) of a path of m points: kind 0 vertex a, 1 on the edge a-b at the fraction t from a, 2 the point `bary` of triangle a. Segment i lies in triangle
-// faces[i]. off: the largest distance of a stated position from its point. Returns 0, or 1: fraction outside the edge, 2: no such triangle, 3: a segment outside its triangle, 4: a stated position that is no finite number
+// faces[i] (its corners and edges, or by position: a vertex can lie on an edge of a triangle that it is no corner of). off: the largest distance of a stated position from its point. Returns 0, or 1: fraction outside the edge, 2: no such triangle, 3: a segment outside its triangle, 4: a stated position that is no finite number
 extern "C" int geodesic_path(const double* xyz, int nt, const int* tri, int m, const int* kind, const int* a, const int* b, const double* t, const double* bary,
     const double* position, const int* faces, double* hi, double* lo, double* off)
 {
@@ -249,13 +271,31 @@ extern "C" int geodesic_path(const double* xyz, int nt, const int* tri, int m, c
         if (!(here <= 1e300)) return 4;
         *off = std::max(*off, here);
     }
+    Q size = 0;
+    for (const Point& q : p) size = std::max(size, std::max(fabsq(q.x), std::max(fabsq(q.y), fabsq(q.z))));
+    auto inside = [&](const Point& q, int f, Q room) {
+        Point c[3]; Q n[3], largest = 0;
+        for (int k = 0; k < 3; ++k) c[k] = vertex(tri[3 * f + k]);
+        auto cross = [](const Point& u, const Point& v, Q* w) { w[0] = u.y * v.z - u.z * v.y; w[1] = u.z * v.x - u.x * v.z; w[2] = u.x * v.y - u.y * v.x; };
+        cross(c[1] - c[0], c[2] - c[0], n);
+        largest = sqrtq(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (!(largest > 0)) return false;           // (no area)
+        Point d = q - c[0];
+        if (!(fabsq(d.x * n[0] + d.y * n[1] + d.z * n[2]) / largest <= room * size)) return false;
+        for (int k = 0; k < 3; ++k) {
+            Point e = c[(k + 1) % 3] - c[k]; Q w[3];
+            cross(e, q - c[k], w);
+            if (!((w[0] * n[0] + w[1] * n[1] + w[2] * n[2]) / (largest * length(e)) >= -room * size)) return false;
+        }
+        return true;
+    };
     Q sum = 0;
     for (int i = 0; i + 1 < m; ++i) {
         int f = faces[i];
         if (f < 0 || f >= nt) return 2;
         auto corner = [&](int v) { return tri[3 * f] == v || tri[3 * f + 1] == v || tri[3 * f + 2] == v; };
         for (int j = i; j <= i + 1; ++j)
-            if (kind[j] == 2 ? a[j] != f : !corner(a[j]) || (kind[j] == 1 && !corner(b[j]))) return 3;
+            if ((kind[j] == 2 ? a[j] != f : !corner(a[j]) || (kind[j] == 1 && !corner(b[j]))) && !inside(p[j], f, kind[j] == 2 ? 1e-14Q : 1e-25Q)) return 3;    // (the end next to a corner or an edge can be named in the triangle beside it)
         sum += length(p[i + 1] - p[i]);
     }
     *hi = (double)sum; *lo = (double)(sum - (Q)*hi);
