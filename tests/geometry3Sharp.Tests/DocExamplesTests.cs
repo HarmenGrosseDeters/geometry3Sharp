@@ -250,6 +250,11 @@ namespace geometry3Sharp.Tests
             // every face of both boxes is partly outside the other or was cut: all 12 triangles of each are still used
             // or merged, except those inside the other box
             Assert.All(o.Used, used => Assert.InRange(used.Count, 6, 12));
+            // the cut face is new, the rest is on the two boxes
+            Assert.Contains(o.Cut.TriangleIndices(), tid => o.CutSources.Kind(tid) == SourceKind.New);
+            Assert.All(o.Cut.TriangleIndices(), tid => Assert.Contains(o.CutSources.Kind(tid), new[] { SourceKind.On, SourceKind.New }));
+            Assert.Equal(1, o.Filled.TriangleIndices().Count(tid => o.FilledSources.Kind(tid) == SourceKind.New));
+            Assert.Equal(11, o.Filled.TriangleIndices().Count(tid => o.FilledSources.Kind(tid) == SourceKind.On));
         }
 
         [Fact]
