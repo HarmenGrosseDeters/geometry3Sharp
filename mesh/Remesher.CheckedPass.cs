@@ -76,8 +76,14 @@ namespace g3
                     BasicRemeshPass();
                     if (everywhere)
                         PassesFullyGuarded++;
-                    if (Cancelled())
+                    if (Cancelled()) {
+                        restore();
+                        nestingCached = nesting;
+                        nestingTimestamp = mesh.Timestamp;
+                        ModifiedEdgesLastPass = 0;
+                        OnPassRolledBack();
                         return true;
+                    }
                     // the pass turned a part inside out and was undone: free of crossings, but no pass. The next one would start from the same mesh and mostly
                     // do the same, so the guard, which keeps the walls apart, has to help
                     if (everywhere == false && InvertingPassesRejected > inverting) {

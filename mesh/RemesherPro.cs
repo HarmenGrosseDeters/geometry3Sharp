@@ -1,4 +1,4 @@
-﻿// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
+// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections;
@@ -369,8 +369,11 @@ namespace gs
             ModifiedEdgesLastPass = 0;
             int processedLastPass = 0;
             foreach (int cur_eid in edgesItr) {
-                if (Cancelled())
+                if (Cancelled()) {
+                    ResetQueue();
+                    end_ops();
                     goto abort_compute;
+                }
 
                 if (mesh.IsEdge(cur_eid)) {
                     Index2i ev = mesh.GetEdgeV(cur_eid);
@@ -448,8 +451,12 @@ namespace gs
             ModifiedEdgesLastPass = 0;
             int processedLastPass = 0;
             foreach (int cur_eid in edgesItr) {
-                if (Cancelled())
+                if (Cancelled()) {
+                    ResetQueue();
+                    end_ops();
+                    end_pass();
                     return false;
+                }
 
                 if (mesh.IsEdge(cur_eid)) {
                     Index2i ev = mesh.GetEdgeV(cur_eid);
@@ -484,8 +491,11 @@ namespace gs
             //    startEdges, Mesh.EdgeCount, processedLastPass, ModifiedEdgesLastPass, modified_edges.Count);
             //System.Console.WriteLine("   flips {0}  splits {1}  collapses {2}", flips, splits, collapes);
 
-            if (Cancelled())
+            if (Cancelled()) {
+                ResetQueue();
+                end_pass();
                 return false;
+            }
 
             beforeSmoothing = null;
             begin_smooth();
@@ -495,8 +505,11 @@ namespace gs
             }
             end_smooth();
 
-            if (Cancelled())
+            if (Cancelled()) {
+                ResetQueue();
+                end_pass();
                 return false;
+            }
 
             begin_project();
             if (ProjectionTarget != null && ProjectionMode == TargetProjectionMode.AfterRefinement) {

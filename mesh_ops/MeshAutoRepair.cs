@@ -1,4 +1,4 @@
-﻿// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
+// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
@@ -287,6 +287,7 @@ namespace gs
             UnsmoothedFillCount = 0;
 
 			if ( do_checks ) Mesh.CheckValidity();
+                if (Cancelled()) return false;
 
             // (joined to the mesh, a copy of a triangle takes the edges of the triangle's real neighbours, #3654)
             MeshRobustRepairRepeats.DropMistakes(Mesh);
@@ -319,8 +320,8 @@ namespace gs
              */
 
             repair_cracks(true, EffectiveRepairTolerance); stage("cracks_unique");
-                if (Mesh.IsClosed()) goto all_done;
                 if (Cancelled()) return false;
+                if (Mesh.IsClosed()) goto all_done;
 
             /*
              * Collapse tiny edges and then try easy cases again, and

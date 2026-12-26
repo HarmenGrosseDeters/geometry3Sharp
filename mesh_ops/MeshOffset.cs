@@ -888,6 +888,7 @@ namespace gs
                     if (refined == null) break;
                     result = refined; selfFree = SelfIntersectionFree; badTriangles = nextBad; RefineRounds = round + 1;
                 }
+                if (CancelF()) return fail(Status.Cancelled);
                 phase("refine");
             }
 
@@ -1055,7 +1056,7 @@ namespace gs
                 var round = new MissingRound { F = F };
                 Func<Vector3d, bool> nearby;
                 DMesh3 joined = refine_local(local, origin, h, tree, input, first, region, region, fineCells, fine, d, tol, F, ref dev2, ref unc2, new List<Vector3d>(), out nearby, round, asWhole: true);
-                if (CancelF()) { RefineRejectReason = "not closed or non-manifold"; return null; }
+                if (CancelF()) return null;
                 if (joined != null) {
                     if (!(dev2 < dev || (dev2 == dev && unc2 < unc))) { RefineRejectReason = "bound not lower"; return null; }
                     newBad.AddRange(round.Bad);
@@ -1069,11 +1070,13 @@ namespace gs
             if (!dc.IndicesFit()) { RefineRejectReason = "node limit"; return null; }
             dc.Generate();
             DMesh3 second = dc.Mesh;
-            if (CancelF() || second == null) { RefineRejectReason = "not closed or non-manifold"; return null; }
+            if (CancelF()) return null;
+            if (second == null) { RefineRejectReason = "not closed or non-manifold"; return null; }
             string reject = refined_reject_reason(dc, first, second, firstSelfFree);
             if (reject != "") { RefineRejectReason = reject; return null; }
             dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, newBad,
                 ExtraCertifyDepth, CancelF);
+            if (CancelF()) return null;
             if (!(dev2 < dev || (dev2 == dev && unc2 < unc))) { RefineRejectReason = "bound not lower"; return null; }
             dev = dev2; unc = unc2;
             RefineRejectReason = ""; priorRegion = region; RefinedCells = region.Count; NonManifoldTriangles = 0; SelfIntersectionFree = dc.SelfIntersectionFree;
