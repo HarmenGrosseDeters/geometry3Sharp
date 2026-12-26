@@ -103,8 +103,7 @@ namespace gs
                 foreach (int c in changed)
                     if (alive[c]) rescan(c);
             }
-            build_result();
-            return true;
+            return build_result();
         }
 
         int add_triangle(int a, int b, int c)
@@ -263,7 +262,8 @@ namespace gs
             lo = Math.Min(lo, x); hi = Math.Max(hi, x);
         }
 
-        void build_result()
+        // false: cancelled while vertices were removed
+        bool build_result()
         {
             var mesh = new DMesh3(MeshComponents.None);
             var map = new Dictionary<int, int>();
@@ -283,8 +283,10 @@ namespace gs
             }
             Result = mesh;
             RemovedVertices = 0;
-            if (RemoveVertices)
-                remove_vertices(mesh);
+            if (RemoveVertices == false || remove_vertices(mesh))
+                return true;
+            Result = null;      // (cancelled: as during the insertion)
+            return false;
         }
 
         int node_of(Vector3d p)
@@ -297,12 +299,12 @@ namespace gs
         // the one-ring polygon (star-shaped, so ear clipping always finds an ear) is triangulated by ears,
         // the best fitting ear (smallest largest error, then sum of squares) first; the removal is kept if
         // no ear exceeds MaxError. Interior vertices only; passes until nothing changes.
-        void remove_vertices(DMesh3 mesh)
+        bool remove_vertices(DMesh3 mesh)
         {
             var nodeOf = new Dictionary<int, int>();
             foreach (int v in mesh.VertexIndices()) nodeOf[v] = node_of(mesh.GetVertex(v));
             for (int pass = 0; pass < 8; ++pass) {
-                if (CancelF()) return;
+                if (CancelF()) return false;
                 int removed = 0;
                 // flattest first: the vertical distance of the vertex from the mean of its neighbours
                 var order = new List<KeyValuePair<double, int>>();
@@ -319,6 +321,15 @@ namespace gs
                 if (removed == 0) break;
             }
             Result = new DMesh3(mesh, true);
+            // the removed triangles may have been the worst ones: measure what is left (#3930)
+            AchievedError = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i t = mesh.GetTriangle(tid);
+                double mx, sq;
+                scan(nodeOf[t.a], nodeOf[t.b], nodeOf[t.c], out mx, out sq);
+                AchievedError = Math.Max(AchievedError, mx);
+            }
+            return true;
         }
 
         bool try_remove(DMesh3 mesh, int v, Dictionary<int, int> nodeOf)
@@ -343,7 +354,6 @@ namespace gs
             }
             var poly = new List<int>();
             foreach (int u in ring) poly.Add(nodeOf[u]);
-            double bestEarError = 0;
             // ear clipping, best fitting ear first
             var ears = new List<Index3i>();
             var idx = new List<int>();
@@ -366,7 +376,6 @@ namespace gs
                     if (mx < bestMax || (mx == bestMax && sq < bestSq)) { bestMax = mx; bestSq = sq; bestK = k; }
                 }
                 if (bestK < 0) return false;
-                bestEarError = Math.Max(bestEarError, bestMax);
                 ears.Add(new Index3i(idx[(bestK + idx.Count - 1) % idx.Count], idx[bestK], idx[(bestK + 1) % idx.Count]));
                 idx.RemoveAt(bestK);
             }
@@ -377,13 +386,11 @@ namespace gs
                 scan(a, b, c, out mx, out sq);
                 if (mx > MaxError) return false;
                 ears.Add(new Index3i(idx[0], idx[1], idx[2]));
-                bestEarError = Math.Max(bestEarError, mx);
             }
             // apply: the ring vertices stay, v and its triangles go
             if (mesh.RemoveVertex(v, true, false) != MeshResult.Ok) return false;
             foreach (Index3i e in ears)
                 mesh.AppendTriangle(ring[e.a], ring[e.b], ring[e.c]);
-            AchievedError = Math.Max(AchievedError, bestEarError);
             return true;
         }
 
