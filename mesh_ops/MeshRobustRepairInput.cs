@@ -1,0 +1,185 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System;
+using System.Globalization;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using g3;
+
+// MeshRobustRepair: the input's solid, welded and oriented per component
+namespace gs
+{
+    public partial class MeshRobustRepair
+    {
+        // (full: every triangle is kept, see apply_reported)
+        internal static DMesh3 OrientedReference(DMesh3 input, bool full = false)
+        {
+            DMesh3 welded = WeldedOriented(input, null, full, false, out _);
+            return welded == null ? null : WindingContouring.OrientedCopy(welded);
+        }
+
+        DMesh3 oriented_reading(DMesh3 input)
+        {
+            DMesh3 welded = welded_reading(input, null, false, out _);
+            return welded == null ? null : WindingContouring.OrientedCopy(welded);
+        }
+
+        // the welded, per component consistently oriented mesh of OrientedReference (before the nesting and the global orientation), null for a welded,
+        // consistently oriented input
+        // touching: three or more triangles meet at an edge after the weld. repeats: triangles were stored twice; then open components that are inside out are turned too
+        static DMesh3 WeldedOriented(DMesh3 input, Func<bool> cancelF, bool full, bool repeats, out bool touching)
+        {
+            touching = false;
+            if (input.TriangleCount == 0)
+                return null;
+            int maxV = input.MaxVertexID;
+            var onBoundary = new bool[maxV];
+            bool conflict = false;
+            foreach (int eid in input.EdgeIndices()) {
+                Index2i et = input.GetEdgeT(eid);
+                Index2i ev = input.GetEdgeV(eid);
+                if (et.b == DMesh3.InvalidID) {
+                    onBoundary[ev.a] = onBoundary[ev.b] = true;
+                } else if (conflict == false) {
+                    Index3i ta = input.GetTriangle(et.a), tb = input.GetTriangle(et.b);
+                    conflict = (IndexUtil.find_tri_ordered_edge(ev.a, ev.b, ref ta) != DMesh3.InvalidID)
+                        == (IndexUtil.find_tri_ordered_edge(ev.a, ev.b, ref tb) != DMesh3.InvalidID);
+                }
+            }
+            // (a closed mesh has nothing to weld: the scan above is its gate)
+            bool anyBoundary = false;
+            foreach (bool b in onBoundary)
+                anyBoundary |= b;
+            if (anyBoundary == false && conflict == false)
+                return null;
+            // the shortest edge at each vertex: a vertex is welded to another only within a hundredth of it, and of the median of those (the weld
+            // distance of MeshAutoRepair is 1e-8 of the diagonal, capped by a hundredth of the median edge; here the hundredth only, so that a soup with
+            // noise on its corners is welded too, and local, so that a small part far from the others keeps its vertices)
+            var shortest = new double[maxV];
+            for (int i = 0; i < maxV; ++i)
+                shortest[i] = double.PositiveInfinity;
+            foreach (int eid in input.EdgeIndices()) {
+                Index2i ev = input.GetEdgeV(eid);
+                double len = input.GetVertex(ev.a).Distance(input.GetVertex(ev.b));
+                if (len < shortest[ev.a]) shortest[ev.a] = len;
+                if (len < shortest[ev.b]) shortest[ev.b] = len;
+            }
+            var finite = new List<double>();
+            for (int i = 0; i < maxV; ++i)
+                if (shortest[i] < double.PositiveInfinity)
+                    finite.Add(shortest[i]);
+            finite.Sort();
+            double tol = finite.Count > 0 ? 0.01 * finite[finite.Count / 2] : 0;
+            if (!(tol > 0 && tol < double.PositiveInfinity))
+                return null;
+            // the vertices on boundary edges, welded by the cells of the tolerance (the first one of a cell is the representative)
+            var rep = new int[maxV];
+            var cells = new Dictionary<Tuple<long, long, long>, List<int>>();
+            bool welded = false;
+            foreach (int vid in input.VertexIndices()) {
+                rep[vid] = vid;
+                if (onBoundary[vid] == false)
+                    continue;
+                Vector3d p = input.GetVertex(vid);
+                if (!(Math.Abs(p.x) < double.PositiveInfinity && Math.Abs(p.y) < double.PositiveInfinity && Math.Abs(p.z) < double.PositiveInfinity))
+                    return null;
+                if (Math.Max(Math.Abs(p.x), Math.Max(Math.Abs(p.y), Math.Abs(p.z))) / tol > 1e18)
+                    return null;      // (cells that a long cannot index: no weld)
+                long cx = (long)Math.Floor(p.x / tol), cy = (long)Math.Floor(p.y / tol), cz = (long)Math.Floor(p.z / tol);
+                int found = -1;
+                for (long dx = -1; dx <= 1 && found < 0; ++dx)
+                    for (long dy = -1; dy <= 1 && found < 0; ++dy)
+                        for (long dz = -1; dz <= 1 && found < 0; ++dz) {
+                            List<int> list;
+                            if (cells.TryGetValue(Tuple.Create(cx + dx, cy + dy, cz + dz), out list))
+                                foreach (int r in list) {
+                                    double d = input.GetVertex(r).Distance(p);
+                                    if (d <= tol && d <= 0.01 * Math.Min(shortest[r], shortest[vid])) {
+                                        found = r;
+                                        break;
+                                    }
+                                }
+                        }
+                if (found >= 0) {
+                    rep[vid] = found;
+                    welded = true;
+                } else {
+                    List<int> list;
+                    var key = Tuple.Create(cx, cy, cz);
+                    if (cells.TryGetValue(key, out list) == false)
+                        cells[key] = list = new List<int>();
+                    list.Add(vid);
+                }
+            }
+            if (welded == false && conflict == false)
+                return null;
+            var tris = new List<Index3i>(input.TriangleCount);
+            foreach (int tid in input.TriangleIndices()) {
+                Index3i t = input.GetTriangle(tid);
+                t = new Index3i(rep[t.a], rep[t.b], rep[t.c]);
+                if (t.a != t.b && t.b != t.c && t.a != t.c)
+                    tris.Add(t);
+            }
+            DMesh3 m = welded_copy(input, rep, tris, null);
+            touching = m == null;
+            if (touching && full == false)
+                m = welded_copy(input, rep, tris, null, true);
+            else if (touching) {
+                // an edge of three or more triangles (eg solids that touch along a face or an edge): how many each edge has decides which of them share it.
+                // (a copy of an earlier triangle, eg a rounding apart before the weld, adds nothing)
+                var seen = new HashSet<Index3i>();
+                tris.RemoveAll(t => seen.Add(t.a < t.b && t.a < t.c ? t : t.b < t.c ? new Index3i(t.b, t.c, t.a) : new Index3i(t.c, t.a, t.b)) == false);
+                var count = new Dictionary<Index2i, int>();
+                foreach (Index3i t in tris)
+                    for (int j = 0; j < 3; ++j) {
+                        Index2i e = MeshRobustRepairPatches.Edge(t, j);
+                        count.TryGetValue(e, out int n);
+                        count[e] = n + 1;
+                    }
+                MeshRobustRepairPatches.Orient(input, tris, count, cancelF);
+                m = welded_copy(input, rep, tris, count);
+            }
+            if (m.TriangleCount == 0)
+                return null;
+            new MeshRepairOrientation(m).OrientComponents();
+            if (repeats)
+                MeshRobustRepairPatches.TurnOpenInsideOut(m, cancelF);
+            return m;
+        }
+
+        // the mesh of tris, triangles of representatives (rep) of the input's vertices, for WeldedOriented. Without edgeCount: null if an edge would get
+        // three triangles (leaveOut: such a triangle is left out). With it (the triangles per edge) every triangle is kept: at an edge of three or more only two that agree in orientation share
+        // it, and a triangle that cannot be attached keeps corners of its own. Left out, the solid would have a hole there
+        static DMesh3 welded_copy(DMesh3 input, int[] rep, List<Index3i> tris, Dictionary<Index2i, int> edgeCount, bool leaveOut = false)
+        {
+            var m = new DMesh3(false, false, false);
+            var newId = new int[input.MaxVertexID];
+            foreach (int vid in input.VertexIndices())
+                if (rep[vid] == vid)
+                    newId[vid] = m.AppendVertex(input.GetVertex(vid));
+            foreach (Index3i t in tris) {
+                int a = newId[t.a], b = newId[t.b], c = newId[t.c];
+                bool attach = edgeCount == null
+                    || (may_share(m, a, b) && may_share(m, b, c) && may_share(m, c, a));
+                if (attach && m.AppendTriangle(a, b, c) >= 0)
+                    continue;
+                if (leaveOut)
+                    continue;
+                if (edgeCount == null)
+                    return null;
+                m.AppendTriangle(m.AppendVertex(m.GetVertex(a)), m.AppendVertex(m.GetVertex(b)), m.AppendVertex(m.GetVertex(c)));
+            }
+            return m;
+        }
+
+        // may a new triangle that runs from a to b share this edge: not with one that runs the same way
+        static bool may_share(DMesh3 m, int a, int b)
+        {
+            int eid = m.FindEdge(a, b);
+            if (eid == DMesh3.InvalidID)
+                return true;
+            Index3i other = m.GetTriangle(m.GetEdgeT(eid).a);
+            return IndexUtil.find_tri_ordered_edge(a, b, ref other) == DMesh3.InvalidID;
+        }
+    }
+}
