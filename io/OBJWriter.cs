@@ -80,10 +80,23 @@ namespace g3
 			IOWriteResult result = new IOWriteResult(IOCode.Ok, "");
 			if ( options.bWriteMaterials && options.MaterialFilePath.Length > 0 ) {
 				List<GenericMaterial> vMaterials = MeshIOUtil.FindUniqueMaterialList(vMeshes);
-				if (needs_default_material(vMeshes))
+				// a material that is not an OBJMaterial has no .mtl definition: its faces get the default material
+				List<GenericMaterial> others = vMaterials.FindAll((m) => m != null && m is OBJMaterial == false);
+				vMaterials.RemoveAll(others.Contains);
+				// (one with the name of an OBJMaterial in the list keeps that one's definition, as before)
+				List<GenericMaterial> namesakes = others.FindAll((m) => vMaterials.Exists((o) => o != null && o.name == m.name));
+				others.RemoveAll(namesakes.Contains);
+				int nUsed = others.FindAll((m) => is_used(vMeshes, m)).Count;
+				if (nUsed > 0 || needs_default_material(vMeshes))
 					vMaterials.Add(state.DefaultMaterial);
 				IOWriteResult ok = write_materials(vMaterials, options, state.MaterialNames);
 				if ( ok.code == IOCode.Ok ) {
+					foreach (GenericMaterial namesake in namesakes)
+						state.MaterialNames[namesake] = namesake.name ?? "";
+					foreach (GenericMaterial other in others)
+						state.MaterialNames[other] = nUsed > 0 ? state.MaterialNames[state.DefaultMaterial] : "";
+					if (nUsed > 0)
+						result = new IOWriteResult(IOCode.Ok, nUsed + " materials are not OBJMaterial: their faces are written with the default material");
 					sMaterialLib = Path.GetFileName(options.MaterialFilePath);
 					nHaveMaterials = vMeshes.Count;
 				} else {
@@ -197,6 +210,19 @@ namespace g3
 				return -1;
 			int mi = write_mesh.TriToMaterialMap[ti];
 			return (mi >= 0 && mi < write_mesh.Materials.Count && write_mesh.Materials[mi] != null) ? mi : -1;
+		}
+
+		static bool is_used(List<WriteMesh> vMeshes, GenericMaterial material)
+		{
+			for (int k = 0; k < vMeshes.Count; ++k) {
+				WriteMesh wm = vMeshes[k];
+				foreach (int ti in wm.Mesh.TriangleIndices()) {
+					int mi = material_index(ref wm, ti);
+					if (mi >= 0 && wm.Materials[mi] == material)
+						return true;
+				}
+			}
+			return false;
 		}
 
 		// is there a triangle without a material in or after a mesh that has one with a material
