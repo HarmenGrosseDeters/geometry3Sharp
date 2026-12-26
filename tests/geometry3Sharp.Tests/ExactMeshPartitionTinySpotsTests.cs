@@ -860,6 +860,7 @@ namespace geometry3Sharp.Tests
         [InlineData(0.6, false)]    // (from here on the part has less than a quarter of the walls of its cell)
         [InlineData(0.3, false)]
         [InlineData(1, true)]       // the tip of the lost cell is left, in the wall 4, 5, 7
+        [InlineData(0.6, true)]     // (then it is still there: it has a triangle of its own, and no other cell has a quarter of its walls there)
         public void ALostCell_IsNotFoundInAPartOfAnotherOne(double size, bool tip)
         {
             // exact: two tetrahedra (0 to 3, 4 to 7) with a passage, one cell, and a flat one (8 to 11) just above the side 4, 5, 6
@@ -895,7 +896,12 @@ namespace geometry3Sharp.Tests
             Assert.True(Keeps(exact, exact));
             var merged = new Dictionary<int, int> { [8] = 4, [9] = 5, [10] = 6 };
             if (!tip) merged[11] = 4;
-            Assert.False(Keeps(c, exact, merged));
+            bool kept = tip && size < 0.7;
+            Assert.Equal(kept, Keeps(c, exact, merged));
+            // also if the lost cell comes first
+            exact.Tris.Reverse();
+            exact.Sheets.Reverse();
+            Assert.Equal(kept, Keeps(c, exact, merged));
         }
 
         [Theory]
