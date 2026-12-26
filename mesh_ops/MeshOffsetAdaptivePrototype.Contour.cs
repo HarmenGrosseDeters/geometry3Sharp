@@ -990,6 +990,9 @@ namespace gs
                 mesh, octree, h, qefMargin, coveredTriangles, transitionVertices,
                 vertexMass, vertexPlane, vertexLeaf, vertexLast, vertexPatches, areaFloor);
             PhaseMilliseconds["c_res"] = cSw.ElapsedMilliseconds;
+            cSw.Restart();
+            if (selfIntersectionFree && nonManifoldTriangles == 0) MergeThin(mesh, octree, metaList);
+            PhaseMilliseconds["c_thin"] = cSw.ElapsedMilliseconds;
 
             // 9. Safety net: positive signed volume orientation
             if (mesh.TriangleCount > 0) {

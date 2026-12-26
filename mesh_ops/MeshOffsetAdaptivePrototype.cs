@@ -26,7 +26,7 @@ namespace gs
         public int MoreDepthForBigCells = 2;
         public int MaxCoarseLevel = 2;
         // (probe #3201: repair on this grid) the grid is given, these cells stay small, and only the first mesh is made, in the frame of the grid
-        internal bool FirstMeshOnly; internal double GivenCell; internal Vector3d GivenOrigin; internal DMesh3 FirstMesh;
+        internal bool FirstMeshOnly; internal double GivenCell; internal Vector3d GivenOrigin; internal DMesh3 FirstMesh; internal AdaptiveOctree FirstGrid;
         internal HashSet<long>[] SmallCells;        // per level
         internal void KeepSmall(IEnumerable<Vector3i> cells, int rings)
         {
@@ -1043,7 +1043,7 @@ namespace gs
                 phase("contour");
                 if (CancelF()) return fail(MeshOffset.Status.Cancelled);
 
-                if (FirstMeshOnly) { FirstMesh = result; return result != null; }
+                if (FirstMeshOnly) { FirstMesh = result; FirstGrid = octree; return result != null; }
                 if (result == null || result.TriangleCount == 0) {
                     if (nothingKept || !(d < 0 && !MeshOffset.NodesExcludeAPart(maxInsideU, ad, h)))
                         return fail(MeshOffset.Status.Empty);
