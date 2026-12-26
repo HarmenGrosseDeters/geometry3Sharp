@@ -180,6 +180,8 @@ For meshes that are already topological discs (or cut with `MeshDiscCut`), all p
 | `g3.TutteEmbedding` | Convex-combination fixed-boundary embedding |
 | `g3.FoldoverFreeParameterization` | Untangles inverted/degenerate triangles in supplied UVs while keeping every boundary vertex fixed bit-for-bit |
 
+Only `SLIMParameterization`, `TutteEmbedding` (on a disc) and a successful `FoldoverFreeParameterization` avoid flipped triangles by construction. The others, `ConeFlattening` included, can fold: with flipped, zero-area or nearly collapsed UV triangles the status is `FlippedTriangles` instead of `Success`, and `UV` and `Distortion` still hold the map, so a caller that accepts a few flipped triangles can use it. `UVAtlasGenerator` tests each chart itself and replaces a folded one.
+
 ### `FoldoverFreeParameterization` Contract
 
 - **Input:** One connected open manifold mesh (including annuli) without degenerate surface triangles, plus finite starting UVs indexed by vertex ID. Input mesh and UV array are left unchanged.
