@@ -30,6 +30,8 @@ namespace g3
         public Vector2d Extent;
         public bool IsReversed;		// use cw orientation instead of ccw
 
+		// Parameter angle of the point SampleT(0): 0 until a transform moves that point off Axis0 (as in Circle2d)
+		internal double start_angle = 0;
 
         public Ellipse2d(Vector2d center, Vector2d axis0, Vector2d axis1, Vector2d extent) {
             Center = center;
@@ -184,6 +186,7 @@ namespace g3
                 u0 = (h >= 0) ? new Vector2d(a01 / (h + r), -1).Normalized : new Vector2d(-1, a01 / (r - h)).Normalized;
 
             Center = K;
+            start_angle = 0;
             Axis0 = u0;
             Axis1 = new Vector2d(-u0.y, u0.x);
             Extent = new Vector2d(Math.Sqrt(rightSide) / Math.Sqrt(lambda0), Math.Sqrt(rightSide) / Math.Sqrt(lambda1));
@@ -247,18 +250,58 @@ namespace g3
 
         public IParametricCurve2d Clone() {
             return new Ellipse2d(this.Center, this.Axis0, this.Axis1, this.Extent)
-                { IsReversed = this.IsReversed };
+                { IsReversed = this.IsReversed, start_angle = this.start_angle };
         }
 
 
         public bool IsTransformable { get { return true; } }
         public void Transform(ITransform2 xform)
         {
+            var linear = new LinearTransform2(xform);
             Center = xform.TransformP(Center);
-            Axis0 = xform.TransformN(Axis0);
-            Axis1 = xform.TransformN(Axis1);
-            Extent.x = xform.TransformScalar(Extent.x);
-            Extent.y = xform.TransformScalar(Extent.y);
+            if (linear.IsSimilarity) {
+                Axis0 = xform.TransformN(Axis0);
+                Axis1 = xform.TransformN(Axis1);
+                Extent.x = linear.TransformLength(xform, Extent.x);
+                Extent.y = linear.TransformLength(xform, Extent.y);
+            } else
+                start_angle -= SetAxes(Extent.x * linear.Transform(Axis0), Extent.y * linear.Transform(Axis1), ref Axis0, ref Axis1, ref Extent);
+        }
+
+        /// <summary>
+        /// Axes and extents of the ellipse a*cos(s) + b*sin(s), for any two vectors a and b: the image of an ellipse under a transform that
+        /// stretches it is given by the images of its half axes, which are in general not perpendicular any more. Returns the angle f with
+        /// a*cos(s) + b*sin(s) = extent.x*cos(s-f)*axis0 + extent.y*sin(s-f)*axis1; it is at most 45 degrees, so axis0 is the one near a.
+        /// </summary>
+        internal static double SetAxes(Vector2d a, Vector2d b, ref Vector2d axis0, ref Vector2d axis1, ref Vector2d extent)
+        {
+            // Without the size, so that the squares below stay in the range of double
+            double size = Math.Max(Math.Max(Math.Abs(a.x), Math.Abs(a.y)), Math.Max(Math.Abs(b.x), Math.Abs(b.y)));
+            if (size == 0) {
+                extent = Vector2d.Zero;     // all points in one: any axes
+                return 0;
+            }
+            a /= size;
+            b /= size;
+
+            // The half axes are the longest and the shortest point: there the derivative of the squared length is 0
+            double product = 2 * a.Dot(b), difference = (a.Length - b.Length) * (a.Length + b.Length);
+            double f = 0.5 * (difference >= 0 ? Math.Atan2(product, difference) : Math.Atan2(-product, -difference));
+            double c = Math.Cos(f), s = Math.Sin(f);
+            Vector2d h0 = c * a + s * b, h1 = c * b - s * a;
+
+            // The short one can have lost its digits: take it perpendicular to the long one, with the same area
+            double area = a.x * b.y - a.y * b.x, long0 = h0.Length, long1 = h1.Length;
+            if (long0 >= long1) {
+                axis0 = h0 / long0;
+                axis1 = (area < 0) ? new Vector2d(axis0.y, -axis0.x) : new Vector2d(-axis0.y, axis0.x);
+                extent = size * new Vector2d(long0, Math.Abs(area) / long0);
+            } else {
+                axis1 = h1 / long1;
+                axis0 = (area < 0) ? new Vector2d(-axis1.y, axis1.x) : new Vector2d(axis1.y, -axis1.x);
+                extent = size * new Vector2d(Math.Abs(area) / long1, long1);
+            }
+            return f;
         }
 
 
@@ -283,16 +326,16 @@ namespace g3
 			get { return 1.0f; }
 		}
 
-		// t in range[0,1] spans ellipse
+		// t in range[0,1] spans ellipse, from Axis0 (or where a transform moved that point)
 		public Vector2d SampleT(double t) {
-			double theta = (IsReversed) ? -t*MathUtil.TwoPI : t*MathUtil.TwoPI;
+			double theta = start_angle + ((IsReversed) ? -t*MathUtil.TwoPI : t*MathUtil.TwoPI);
 			double c = Math.Cos(theta), s = Math.Sin(theta);
             return Center + (Extent.x * c * Axis0) + (Extent.y * s * Axis1);
 		}
 
 		// t in range[0,1] spans ellipse
 		public Vector2d TangentT(double t) {
-			double theta = (IsReversed) ? -t*MathUtil.TwoPI : t*MathUtil.TwoPI;
+			double theta = start_angle + ((IsReversed) ? -t*MathUtil.TwoPI : t*MathUtil.TwoPI);
 			double c = Math.Cos(theta), s = Math.Sin(theta);
             Vector2d tangent = -Extent.x * s * Axis0 + Extent.y * c * Axis1;
             if (IsReversed)

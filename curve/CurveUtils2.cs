@@ -36,6 +36,22 @@ namespace g3
 
 
         /// <summary>
+        /// Transform the curve and return it. If the transform turns a Circle2d or Arc2d into an ellipse (a scale that differs in x and y), the
+        /// result is a new Ellipse2d or EllipseArc2d with the same start and direction, and c stays as it is; every other curve is changed
+        /// in place. Throws if an arc is flattened to a line.
+        /// </summary>
+        public static IParametricCurve2d TransformCurve(IParametricCurve2d c, ITransform2 xform)
+        {
+            if (c is Circle2d circle && circle.CanTransform(xform) == false)
+                c = circle.ToEllipse();
+            else if (c is Arc2d arc && arc.CanTransform(xform) == false)
+                c = arc.ToEllipseArc();
+            c.Transform(xform);
+            return c;
+        }
+
+
+        /// <summary>
         /// if the children of C are a tree, iterate through all the leaves
         /// </summary>
         public static IEnumerable<IParametricCurve2d> LeafCurvesIteration(IParametricCurve2d c)
