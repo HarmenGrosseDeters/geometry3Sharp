@@ -13,9 +13,9 @@ namespace g3
         bool walkSpread;
         long spreadTestsEnd;
         const int SpreadPairCost = 2;
-        internal static double SpreadAreaFactor = 1.001; internal static int SpreadSweeps = int.Parse(Environment.GetEnvironmentVariable("SWEEPS") ?? "400"), SpreadPatience = int.Parse(Environment.GetEnvironmentVariable("PATIENCE") ?? "60"); internal static int SpreadLogRows = 0;
+        internal static double SpreadAreaFactor = 1.001; internal static int SpreadOuter = int.Parse(Environment.GetEnvironmentVariable("OUTER") ?? "12"); internal static double SpreadMargin = double.Parse(Environment.GetEnvironmentVariable("MARGIN") ?? "0"); double spreadReach; internal static int SpreadSweeps = int.Parse(Environment.GetEnvironmentVariable("SWEEPS") ?? "400"), SpreadPatience = int.Parse(Environment.GetEnvironmentVariable("PATIENCE") ?? "60"); internal static int SpreadLogRows = 0;
 
-        struct SpreadRow { public int[] Up, Down, Hinge; public Vector3d Axis; public double Gap, Have; public double[] Weights; }
+        struct SpreadRow { public int[] Up, Down, Hinge; public Vector3d Axis; public double Gap, Have; public bool Area; }
 
         readonly Dictionary<int, Vector3d> spreadAt = new Dictionary<int, Vector3d>();
         readonly Dictionary<int, int> spreadUnit = new Dictionary<int, int>();
@@ -111,6 +111,85 @@ namespace g3
             return score >= 0 ? p + q : score;
         }
 
+        // twice the digits of a double: the order of two exact triangles can hang on less than a unit in the last place
+        struct Two
+        {
+            public double H, L;
+            public Two(double h, double l) { H = h + l; L = l - (H - h); }
+            static Two sum(double a, double b) { double s = a + b, x = s - a; Two t; t.H = s; t.L = (a - (s - x)) + (b - x); return t; }
+            static Two prod(double a, double b)
+            {
+                double p = a * b, c = 134217729.0 * a, ah = c - (c - a), al = a - ah; c = 134217729.0 * b; double bh = c - (c - b), bl = b - bh;
+                Two t; t.H = p; t.L = ((ah * bh - p) + ah * bl + al * bh) + al * bl; return t;
+            }
+            public static Two operator +(Two a, Two b) { Two s = sum(a.H, b.H), t = sum(a.L, b.L); Two u = new Two(s.H, s.L + t.H); return new Two(u.H, u.L + t.L); }
+            public static Two operator -(Two a) { a.H = -a.H; a.L = -a.L; return a; }
+            public static Two operator -(Two a, Two b) { return a + (-b); }
+            public static Two operator *(Two a, Two b) { Two p = prod(a.H, b.H); return new Two(p.H, p.L + (a.H * b.L + a.L * b.H)); }
+            public static Two Of(double a) { Two t; t.H = a; t.L = 0; return t; }
+        }
+        struct Two3
+        {
+            public Two X, Y, Z;
+            public static Two3 operator -(Two3 a, Two3 b) { a.X = a.X - b.X; a.Y = a.Y - b.Y; a.Z = a.Z - b.Z; return a; }
+            public Two3 Cross(Two3 b) { Two3 c; c.X = Y * b.Z - Z * b.Y; c.Y = Z * b.X - X * b.Z; c.Z = X * b.Y - Y * b.X; return c; }
+            public Two Dot(Two3 b) { return X * b.X + Y * b.Y + Z * b.Z; }
+            public Vector3d Near { get { return new Vector3d(X.H, Y.H, Z.H); } }
+            public bool Unit(out Two3 u) { u = this; double l = Near.Length; if (!(l > 0)) return false; Two f = Two.Of(1 / l); u.X = X * f; u.Y = Y * f; u.Z = Z * f; return true; }
+        }
+        static Two3 two3(Vector3d p, Vector3d q) { Two3 t; t.X = new Two(p.x, q.x); t.Y = new Two(p.y, q.y); t.Z = new Two(p.z, q.z); return t; }
+
+        // the axis along which the exact triangles are apart that suits the mesh best; false if there is none (a triangle that a flip made)
+        bool spread_exact_axis(int[] A, int[] B, Func<Vector3d, double> ofMesh, out Vector3d axis, out double have)
+        {
+            axis = Vector3d.Zero; have = double.MinValue;
+            if (PointIdF == null) return false;
+            var X = new Two3[3]; var Y = new Two3[3];
+            (Vector3d P, Vector3d R) e;
+            for (int k = 0; k < 3; ++k) {
+                if (spread_exact_of(PointIdF(A[k]), out e) == false) return false;
+                X[k] = two3(e.P, e.R);
+                if (spread_exact_of(PointIdF(B[k]), out e) == false) return false;
+                Y[k] = two3(e.P, e.R);
+            }
+            Two3 o = X[0]; double size = 0;
+            for (int k = 0; k < 3; ++k) { X[k] = X[k] - o; Y[k] = Y[k] - o; size = Math.Max(size, Math.Max(X[k].Near.Length, Y[k].Near.Length)); }
+            double tol = size * 1e-28;
+            var e1 = new Two3[3]; var f1 = new Two3[3];
+            for (int k = 0; k < 3; ++k) { e1[k] = X[(k + 1) % 3] - X[k]; f1[k] = Y[(k + 1) % 3] - Y[k]; }
+            Two3 na, nb, n; bool ha = e1[0].Cross(e1[1]).Unit(out na), hb = f1[0].Cross(f1[1]).Unit(out nb);
+            Vector3d best = Vector3d.Zero; double most = double.MinValue;
+            if (ha) test(na);
+            if (hb) test(nb);
+            for (int i = 0; i < 3; ++i) {
+                for (int l = 0; l < 3; ++l) if (e1[i].Cross(f1[l]).Unit(out n)) test(n);
+                if (ha && na.Cross(e1[i]).Unit(out n)) test(n);
+                if (hb && nb.Cross(f1[i]).Unit(out n)) test(n);
+            }
+            axis = best; have = most;
+            return most > double.MinValue;
+            void test(Two3 m)
+            {
+                Two lo = Two.Of(double.MaxValue), hi = Two.Of(double.MinValue), LO = lo, HI = hi, hl = lo, hh = hi; bool hinge = false;
+                for (int k = 0; k < 3; ++k) {
+                    Two d = m.Dot(X[k]);
+                    if (Array.IndexOf(B, A[k]) >= 0) { hinge = true; if (less(d, hl)) hl = d; if (less(hh, d)) hh = d; }
+                    else { if (less(d, lo)) lo = d; if (less(HI, d)) HI = d; }
+                    if (Array.IndexOf(A, B[k]) < 0) { d = m.Dot(Y[k]); if (less(hi, d)) hi = d; if (less(d, LO)) LO = d; }
+                }
+                double up, down;
+                if (hinge == false) { up = (lo - hi).H; down = (LO - HI).H; }
+                else {
+                    if ((hh - hl).H > tol) return;
+                    double p = (lo - hh).H, q = (hl - hi).H, P = (LO - hh).H, Q = (hl - HI).H;
+                    up = p >= -tol && q >= -tol ? Math.Max(p, 0) + Math.Max(q, 0) : -1; down = P >= -tol && Q >= -tol ? Math.Max(P, 0) + Math.Max(Q, 0) : -1;
+                }
+                for (int side = 1; side >= -1; side -= 2)
+                    if ((side > 0 ? up : down) > tol) { Vector3d v = side * m.Near; double score = ofMesh(v); if (score > most) { most = score; best = v; } }
+            }
+            bool less(Two a, Two b) { return a.H < b.H || (a.H == b.H && a.L < b.L); }
+        }
+
         double spreadGap;
         // whether one of the plain axes shows that the triangles are more than most apart (the quick way out)
         bool spread_apart(int[] A, int[] B, double most)
@@ -133,7 +212,7 @@ namespace g3
             Index3i a = Mesh.GetTriangle(s), b = Mesh.GetTriangle(t);
             var A = new[] { spread_unit(a.a), spread_unit(a.b), spread_unit(a.c) };
             var B = new[] { spread_unit(b.a), spread_unit(b.b), spread_unit(b.c) };
-            if (Array.IndexOf(B, A[0]) < 0 && Array.IndexOf(B, A[1]) < 0 && Array.IndexOf(B, A[2]) < 0 && spread_apart(A, B, 4 * spreadGap))
+            if (Array.IndexOf(B, A[0]) < 0 && Array.IndexOf(B, A[1]) < 0 && Array.IndexOf(B, A[2]) < 0 && spread_apart(A, B, spreadReach))
                 return false;
             var up = new List<int>(); var down = new List<int>(); var hinge = new List<int>();
             foreach (int x in A) if (Array.IndexOf(B, x) >= 0) hinge.Add(x); else up.Add(x);
@@ -144,14 +223,11 @@ namespace g3
             var P = new Vector3d[3]; var Q = new Vector3d[3];
             for (int k = 0; k < 3; ++k) { P[k] = spread_pos(A[k]) - o; Q[k] = spread_pos(B[k]) - o; }
             var U = new List<Vector3d>(); var D = new List<Vector3d>(); var H = new List<Vector3d>();
-            var xU = new List<Vector3d>(); var xD = new List<Vector3d>(); var xH = new List<Vector3d>();
-            int origin = hinge.Count > 0 ? hinge[0] : A[0];
-            bool exact = true;
-            void put(List<int> from, List<Vector3d> to, List<Vector3d> xto)
+            void put(List<int> from, List<Vector3d> to)
             {
-                foreach (int v in from) { to.Add(spread_pos(v) - o); Vector3d d; exact &= spread_exact(v, origin, out d); xto.Add(d); }
+                foreach (int v in from) to.Add(spread_pos(v) - o);
             }
-            put(up, U, xU); put(down, D, xD); put(hinge, H, xH);
+            put(up, U); put(down, D); put(hinge, H);
             var axes = new List<Vector3d>();
             void add_axes(Vector3d[] X, Vector3d[] Y)
             {
@@ -169,38 +245,19 @@ namespace g3
                 }
             }
             add_axes(P, Q);
-            int own = axes.Count;
-            if (exact) {
-                var X = new Vector3d[3]; var Y = new Vector3d[3];
-                for (int k = 0; k < 3; ++k) { spread_exact(A[k], origin, out X[k]); spread_exact(B[k], origin, out Y[k]); }
-                add_axes(X, Y);
-            }
             bool found = false;
-            Vector3d byMesh = Vector3d.Zero, byBoth = Vector3d.Zero, byExact = Vector3d.Zero;
-            double sMesh = double.MinValue, sBoth = double.MinValue, sExact = double.MinValue, sExactMesh = 0;
+            Vector3d byMesh = Vector3d.Zero, byExact;
+            double sMesh = double.MinValue, sExact;
             for (int i = 0; i < axes.Count; ++i)
                 for (int side = -1; side <= 1; side += 2) {
                     Vector3d m = side * axes[i];
                     double score = spread_score(m, U, D, H);
                     if (score > sMesh) { sMesh = score; byMesh = m; found = true; }
-                    if (exact) {
-                        double x = spread_score(m, xU, xD, xH);
-                        if (x > 0 && score > sBoth) { sBoth = score; byBoth = m; }
-                        if (x > sExact) { sExact = x; byExact = m; sExactMesh = score; }
-                    }
                 }
-            if (sMesh > 0) { row.Axis = byMesh; have = sMesh; }
-            else if (sBoth > double.MinValue) { row.Axis = byBoth; have = sBoth; SpreadPairsByExact++; }
-            else {
-                row.Axis = byMesh; have = sMesh; SpreadPairsByMesh++;
-                if (SpreadLogRows > 0) {
-                    SpreadLogRows--;
-                    double far = 0;
-                    foreach (int v in A) { (Vector3d P, Vector3d R) e; far = Math.Max(far, spreadExact != null && spreadExact.TryGetValue(PointIdF(v), out e) ? e.P.Distance(Mesh.GetVertex(v)) : 1e9); }
-                    foreach (int v in B) { (Vector3d P, Vector3d R) e; far = Math.Max(far, spreadExact != null && spreadExact.TryGetValue(PointIdF(v), out e) ? e.P.Distance(Mesh.GetVertex(v)) : 1e9); }
-                    double lim = maxLength_of(A[0]); string idsOf(int[] c) { string x = ""; foreach (int v in c) x += $" {v}:{PointIdF(v)}{(spreadExact.ContainsKey(PointIdF(v)) ? "" : "!")}"; return x; }
-                    Console.WriteLine($"    pair {s},{t} hinge {hinge.Count} exact {exact} exactScore {sExact / lim:g3} meshScore {sMesh / lim:g3} axes {own}/{axes.Count} known {spreadExact.Count} vertices {Mesh.VertexCount} ids {idsOf(A)} |{idsOf(B)} exact point to mesh {far / lim:g3} P {P[1] / lim} {P[2] / lim} Q {Q[0] / lim} {Q[1] / lim} {Q[2] / lim}");
-                }
+            row.Axis = byMesh; have = sMesh;
+            if (sMesh <= 0) {
+                if (spread_exact_axis(A, B, m => spread_score(m, U, D, H), out byExact, out sExact)) { row.Axis = byExact; have = sExact; found = true; SpreadPairsByExact++; }
+                else SpreadPairsByMesh++;
             }
             row.Up = up.ToArray(); row.Down = down.ToArray(); row.Hinge = hinge.ToArray();
             return found;
@@ -235,16 +292,21 @@ namespace g3
             foreach (int v in r.Up) lo = Math.Min(lo, r.Axis.Dot(spreadPos[v] - o));
             foreach (int v in r.Down) hi = Math.Max(hi, r.Axis.Dot(spreadPos[v] - o));
             double worst = 0;
-            if (r.Weights != null) {
-                // the height of a flat triangle: Up = apex, Down = the two ends of the long edge
-                double h = r.Axis.Dot(spreadPos[r.Up[0]] - o) - r.Weights[0] * r.Axis.Dot(spreadPos[r.Down[0]] - o) - r.Weights[1] * r.Axis.Dot(spreadPos[r.Down[1]] - o);
-                double lack = r.Gap - h;
-                if (lack <= 0) return 0;
-                double w0 = spread_mobile(r.Up[0]), w1 = spread_mobile(r.Down[0]) * r.Weights[0], w2 = spread_mobile(r.Down[1]) * r.Weights[1];
-                double sum = w0 + w1 * r.Weights[0] + w2 * r.Weights[1];
-                if (!(sum > 0)) return lack;
-                spread_move(r.Up[0], w0 * lack / sum * r.Axis); spread_move(r.Down[0], -w1 * lack / sum * r.Axis); spread_move(r.Down[1], -w2 * lack / sum * r.Axis);
-                return lack;
+            if (r.Area) {
+                // the area along the normal of the exact triangle: each corner moves across the side opposite to it
+                Vector3d a = spreadPos[r.Up[0]], b = spreadPos[r.Down[0]], c = spreadPos[r.Hinge[0]];
+                double lackArea = r.Gap - .5 * r.Axis.Dot((b - a).Cross(c - a));
+                if (lackArea <= 0) return 0;
+                Vector3d ga = .5 * (b - c).Cross(r.Axis), gb = .5 * (c - a).Cross(r.Axis), gc = .5 * (a - b).Cross(r.Axis);
+                double wa = spread_mobile(r.Up[0]), wb = spread_mobile(r.Down[0]), wc = spread_mobile(r.Hinge[0]);
+                double total = wa * ga.LengthSquared + wb * gb.LengthSquared + wc * gc.LengthSquared;
+                double side = Math.Sqrt(r.Gap);
+                if (!(total > 0)) return side;
+                double step = lackArea / total, far = step * Math.Sqrt(Math.Max(wa * ga.LengthSquared, Math.Max(wb * gb.LengthSquared, wc * gc.LengthSquared)));
+                // (a triangle with three short sides grows by steps: far from its size the linear step means nothing)
+                if (far > side / 4) step *= side / 4 / far;
+                spread_move(r.Up[0], wa * step * ga); spread_move(r.Down[0], wb * step * gb); spread_move(r.Hinge[0], wc * step * gc);
+                return Math.Min(far, side);
             }
             double cu, cd;
             if (r.Hinge.Length == 0) {
@@ -287,7 +349,7 @@ namespace g3
         bool spread_group(List<Index2i> pairs, List<int> bad, List<ContactEdge> edges)
         {
             int start = pairs.Count + bad.Count + edges.Count;
-            if (pairs.Count == 0 || bad.Count > 0) return false;   // (a triangle that is too small is another kind of defect: the search takes it)
+            if (pairs.Count == 0 && bad.Count == 0) return false;
             walkBalls = new Dictionary<int, List<SampleBall>>();
             spreadUnit.Clear();
             SpreadExactSource?.Invoke();
@@ -311,7 +373,7 @@ namespace g3
                 spreadAt.Clear();
                 var active = new HashSet<int>();
                 foreach (int t in tris) { Index3i c = Mesh.GetTriangle(t); for (int k = 0; k < 3; ++k) active.Add(spread_unit(c[k])); }
-                for (int outer = 0; outer < 12 && best > 0 && pairTests < spreadTestsEnd; ++outer) {
+                for (int outer = 0; outer < SpreadOuter && best > 0 && pairTests < spreadTestsEnd; ++outer) {
                     var rows = new List<SpreadRow>();
                     spread_rows(active, gap, rows);
                     Vector3d o = Mesh.GetVertex(Mesh.GetTriangle(System.Linq.Enumerable.Min(tris)).a);
@@ -321,7 +383,7 @@ namespace g3
                     double least = double.MaxValue; int since = 0;
                     for (int sweep = 0; sweep < SpreadSweeps; ++sweep) {
                         worst = wa = wh = wn = 0;
-                        for (int i = 0; i < rows.Count; ++i) { SpreadRow r = rows[i]; double d = spread_project(ref r, o); worst = Math.Max(worst, d); if (r.Weights != null) wa = Math.Max(wa, d); else if (r.Hinge.Length > 0) wh = Math.Max(wh, d); else wn = Math.Max(wn, d); }
+                        for (int i = 0; i < rows.Count; ++i) { SpreadRow r = rows[i]; double d = spread_project(ref r, o); worst = Math.Max(worst, d); if (r.Area) wa = Math.Max(wa, d); else if (r.Hinge.Length > 0) wh = Math.Max(wh, d); else wn = Math.Max(wn, d); }
                         ExactPairTests += (rows.Count + 3) / 4;
                         if (worst <= gap / 4) break;
                         if (worst < .9 * least) { least = worst; since = 0; }
@@ -371,6 +433,8 @@ namespace g3
         void spread_rows(HashSet<int> active, double gap, List<SpreadRow> rows)
         {
             spreadGap = gap;
+            spreadReach = 4 * gap;
+            foreach (int v in active) { spreadReach = Math.Max(spreadReach, SpreadMargin * maxLength_of(v)); break; }
             var moving = new HashSet<int>();
             foreach (int v in active) {
                 if (walk_balls(v) == null) continue;
@@ -384,7 +448,7 @@ namespace g3
             {
                 Index3i c = Mesh.GetTriangle(t);
                 var x = new AxisAlignedBox3d(spread_pos(c.a)); x.Contain(spread_pos(c.b)); x.Contain(spread_pos(c.c));
-                x.Expand(2 * gap);
+                x.Expand(spreadReach / 2);
                 return x;
             }
             var boxes = new Dictionary<int, AxisAlignedBox3d>();
@@ -397,22 +461,19 @@ namespace g3
                 foreach (int t in sampleNear) {
                     enumeratedNeighbours++; ExactPairTests += SpreadPairCost;
                     SpreadRow r; double have;
-                    if (spread_pair(s, t, out r, out have) == false || have > 4 * gap) continue;
+                    if (spread_pair(s, t, out r, out have) == false || have > spreadReach) continue;
                     r.Gap = gap; r.Have = have;
                     rows.Add(r);
                 }
                 Index3i c = Mesh.GetTriangle(s);
                 double area = areaEps_of(c.a);
-                int k0 = 0; double most = 0;
-                for (int k = 0; k < 3; ++k) { double d = spread_pos(c[k]).Distance(spread_pos(c[(k + 1) % 3])); if (d > most) { most = d; k0 = k; } }
-                if (!(most > 0)) continue;
-                double need = 2 * area / most * SpreadAreaFactor;
-                Vector3d a = spread_pos(c[k0]), b = spread_pos(c[(k0 + 1) % 3]), q = spread_pos(c[(k0 + 2) % 3]), e = (b - a) / most;
-                double w = (q - a).Dot(e) / most;
-                Vector3d off = (q - a) - w * (b - a);
-                Vector3d n;
-                if (off.Length < need + 4 * gap && spread_axis(off, 0, out n))
-                    rows.Add(new SpreadRow { Up = new[] { spread_unit(c[(k0 + 2) % 3]) }, Down = new[] { spread_unit(c[k0]), spread_unit(c[(k0 + 1) % 3]) }, Hinge = new int[0], Axis = n, Gap = need, Weights = new[] { 1 - w, w } });
+                double most = 0;
+                for (int k = 0; k < 3; ++k) most = Math.Max(most, spread_pos(c[k]).Distance(spread_pos(c[(k + 1) % 3])));
+                Vector3d a = spread_pos(c.a), cross = (spread_pos(c.b) - a).Cross(spread_pos(c.c) - a), n, xb, xc;
+                if (cross.Length > 2 * (area * 2 + 4 * gap * most)) continue;
+                if ((spread_exact(c.b, c.a, out xb) && spread_exact(c.c, c.a, out xc) && spread_axis(xb.Cross(xc), 0, out n)) == false && spread_axis(cross, 0, out n) == false) continue;
+                if (.5 * n.Dot(cross) < area * SpreadAreaFactor + 2 * gap * most)
+                    rows.Add(new SpreadRow { Up = new[] { spread_unit(c.a) }, Down = new[] { spread_unit(c.b) }, Hinge = new[] { spread_unit(c.c) }, Axis = n, Gap = area * SpreadAreaFactor, Area = true });
             }
         }
     }
