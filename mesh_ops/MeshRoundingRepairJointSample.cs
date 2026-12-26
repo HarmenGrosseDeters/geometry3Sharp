@@ -360,7 +360,7 @@ namespace g3
                 List<ContactEdge> crossedEdges = samplePoints ? sample_find_contacts() : null;
                 // (first a few proposals at every defect: two defects at one place often go with a repair at one of them)
                 if (samplePoints && SpreadOnThisProcess) {
-                    walkSpread = true; spreadTestsEnd = pairTests + (samplePairTestsEnd - pairTests) / 2;
+                    walkSpread = true; spreadTestsEnd = pairTests + Math.Max(0, Math.Min(samplePairTestsEnd - pairTests, OpenEdgeMaxPairTests / 2 - SpreadTests));
                     any = walk_stage(pairs, bad, crossedEdges);
                     walkSpread = false;
                 }

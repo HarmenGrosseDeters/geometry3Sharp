@@ -7,6 +7,8 @@ namespace g3
     public partial class MeshRoundingRepair
     {
         public static bool SpreadOnThisProcess = false;
+        /// <summary> groups with too small triangles too (extension, comment 8088453684) </summary>
+        public static bool SpreadSmall = Environment.GetEnvironmentVariable("SMALL") != "0";
         internal static bool SpreadLog = false;
         public int SpreadRepairs, SpreadPartial;
         public long SpreadTests;
@@ -79,15 +81,6 @@ namespace g3
                 return ExactPoint3.ScaleB((double)((num << shift) / den), -shift);
             }
             long bitsOf(System.Numerics.BigInteger x) { return (long)Math.Ceiling(System.Numerics.BigInteger.Log(System.Numerics.BigInteger.Abs(x), 2)); }
-        }
-        // where the exact point of v lies from the exact point of o
-        bool spread_exact(int v, int o, out Vector3d d)
-        {
-            d = Vector3d.Zero;
-            (Vector3d P, Vector3d R) a, b;
-            if (PointIdF == null || spread_exact_of(PointIdF(v), out a) == false | spread_exact_of(PointIdF(o), out b) == false) return false;
-            d = (a.P - b.P) + (a.R - b.R);
-            return true;
         }
         internal long SpreadPairsByExact, SpreadPairsByMesh;
 
@@ -188,6 +181,18 @@ namespace g3
                     if ((side > 0 ? up : down) > tol) { Vector3d v = side * m.Near; double score = ofMesh(v); if (score > most) { most = score; best = v; } }
             }
             bool less(Two a, Two b) { return a.H < b.H || (a.H == b.H && a.L < b.L); }
+        }
+
+        bool spread_exact_normal(Index3i c, out Vector3d n)
+        {
+            (Vector3d P, Vector3d R) a, b, d; Two3 u; n = Vector3d.Zero;
+            if (PointIdF == null || spread_exact_of(PointIdF(c.a), out a) == false || spread_exact_of(PointIdF(c.b), out b) == false || spread_exact_of(PointIdF(c.c), out d) == false) return false;
+            Two3 o = two3(a.P, a.R), e = two3(b.P, b.R) - o, f = two3(d.P, d.R) - o;
+            double most = e.Near.Length * f.Near.Length;
+            Two3 x = e.Cross(f);
+            if (!(x.Near.Length > most * 1e-28) || x.Unit(out u) == false) return false;
+            n = u.Near;
+            return true;
         }
 
         double spreadGap;
@@ -349,7 +354,7 @@ namespace g3
         bool spread_group(List<Index2i> pairs, List<int> bad, List<ContactEdge> edges)
         {
             int start = pairs.Count + bad.Count + edges.Count;
-            if (pairs.Count == 0 && bad.Count == 0) return false;
+            if (SpreadSmall ? pairs.Count == 0 && bad.Count == 0 : pairs.Count == 0 || bad.Count > 0) return false;
             walkBalls = new Dictionary<int, List<SampleBall>>();
             spreadUnit.Clear();
             SpreadExactSource?.Invoke();
@@ -469,9 +474,9 @@ namespace g3
                 double area = areaEps_of(c.a);
                 double most = 0;
                 for (int k = 0; k < 3; ++k) most = Math.Max(most, spread_pos(c[k]).Distance(spread_pos(c[(k + 1) % 3])));
-                Vector3d a = spread_pos(c.a), cross = (spread_pos(c.b) - a).Cross(spread_pos(c.c) - a), n, xb, xc;
+                Vector3d a = spread_pos(c.a), cross = (spread_pos(c.b) - a).Cross(spread_pos(c.c) - a), n;
                 if (cross.Length > 2 * (area * 2 + 4 * gap * most)) continue;
-                if ((spread_exact(c.b, c.a, out xb) && spread_exact(c.c, c.a, out xc) && spread_axis(xb.Cross(xc), 0, out n)) == false && spread_axis(cross, 0, out n) == false) continue;
+                if (spread_exact_normal(c, out n) == false && spread_axis(cross, 0, out n) == false) continue;
                 if (.5 * n.Dot(cross) < area * SpreadAreaFactor + 2 * gap * most)
                     rows.Add(new SpreadRow { Up = new[] { spread_unit(c.a) }, Down = new[] { spread_unit(c.b) }, Hinge = new[] { spread_unit(c.c) }, Axis = n, Gap = area * SpreadAreaFactor, Area = true });
             }
