@@ -46,6 +46,9 @@ namespace g3
     /// </remarks>
     public sealed partial class QualityMesh2
     {
+        // the same options in a new instance, for callers that mesh in a frame of their own (ContourLoftStack)
+        internal QualityMesh2 Copy() => (QualityMesh2)MemberwiseClone();
+
         /// <summary> Minimum angle in degrees, at least 0 and below 60 (0: no angle bound). Default 20 (spec O3). </summary>
         public double MinAngle = 20;
         /// <summary>

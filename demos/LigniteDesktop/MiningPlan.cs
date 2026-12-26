@@ -185,6 +185,13 @@ namespace LigniteDesktop
         De
     }
 
+    /// <summary> the main window's size before it is maximized: the wanted size, cut to the work area of the screen (both in device independent units), so that un-maximizing leaves the title bar on screen </summary>
+    public static class WindowFit
+    {
+        public static (double Width, double Height) Size(double wantedWidth, double wantedHeight, double workWidth, double workHeight)
+            => (Math.Min(wantedWidth, workWidth), Math.Min(wantedHeight, workHeight));
+    }
+
     /// <summary>
     /// Bilingual UI dictionary (English / German) supporting live runtime switching across the WPF panel,
     /// camera bookmarks bar, color legend HUD, and MCP status responses.
