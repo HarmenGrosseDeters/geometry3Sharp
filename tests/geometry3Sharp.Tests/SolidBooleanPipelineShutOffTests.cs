@@ -233,6 +233,20 @@ namespace geometry3Sharp.Tests
             AssertNotLostUnsaid(m, share);
         }
 
+        // a lid that lies aslant a little above its pit: flat ways leave below its high side, but the space is much deeper than the rim is high
+        [Theory]
+        [InlineData(.4, .28, false)] [InlineData(.8, .2, true)] [InlineData(1.2, .139, false)] [InlineData(1.2, .139, true)]
+        public void AnAslantLidAboveItsPit_IsNotLostUnsaid(double floor, double share, bool bothSides)
+        {
+            DMesh3 m = Minus(Box(0, 0, 0, 4, 4, 2), Box(1, 1, floor, 3, 3, 3));
+            foreach (bool turned in bothSides ? new[] { false, true } : new[] { false }) {
+                int a = m.AppendVertex(new Vector3d(1, 1, 2.1)), b = m.AppendVertex(new Vector3d(3, 1, 2.3)), c = m.AppendVertex(new Vector3d(3, 3, 2.3)), d = m.AppendVertex(new Vector3d(1, 3, 2.1));
+                m.AppendTriangle(a, turned ? c : b, turned ? b : c);
+                m.AppendTriangle(a, turned ? d : c, turned ? c : d);
+            }
+            AssertNotLostUnsaid(m, share);
+        }
+
         // a tub of two layers without the narrow side at its rim: the file says that the wall between them is solid, but the wall is thinner than the check by points sees.
         // The space in the tub is open, so only the size of the lost layers tells
         [Theory]
