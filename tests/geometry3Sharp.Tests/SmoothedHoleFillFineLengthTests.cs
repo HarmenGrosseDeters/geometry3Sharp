@@ -75,7 +75,8 @@ namespace geometry3Sharp.Tests
             Assert.True(f.FillEdgeLength <= 1.2 * f.TargetEdgeLength, $"{f.FillEdgeLength / f.TargetEdgeLength}");     // (3 times it before)
             Assert.Equal(InnerEdges(m, f.FillTriangles), f.FillEdgeLength, 1e-9 * f.TargetEdgeLength + 1e-9);
             Assert.Equal(before + f.FillTriangles.Length, m.TriangleCount);
-            Assert.True(f.FillVertices.Length > 0 && f.FillVertices.All(v => !m.IsBoundaryVertex(v) && m.VtxTrianglesItr(v).All(f.FillTriangles.Contains)));
+            var fill = new HashSet<int>(f.FillTriangles);
+            Assert.Equal(f.FillTriangles.SelectMany(t => m.GetTriangle(t).array).Distinct().Where(v => m.VtxTrianglesItr(v).All(fill.Contains)).OrderBy(v => v), f.FillVertices.OrderBy(v => v));
             Assert.False(f.SurroundingsRemeshed);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
             var tree = new DMeshAABBTree3(m, true);
@@ -99,14 +100,22 @@ namespace geometry3Sharp.Tests
             var tree = new DMeshAABBTree3(coarse, true);
             double off = f.FillVertices.Max(v => Math.Sqrt(MeshQueries.TriangleDistance(coarse, tree.FindNearestTriangle(m.GetVertex(v)), m.GetVertex(v)).DistanceSquared));
             Assert.True(off < 1e-9, $"{off}");
+            // and its triangles are about equilateral (1: all are)
+            double q = f.FillTriangles.Average(t => {
+                Vector3d a = m.GetTriVertex(t, 0), b = m.GetTriVertex(t, 1), d = m.GetTriVertex(t, 2);
+                return 4 * Math.Sqrt(3) * m.GetTriArea(t) / (a.DistanceSquared(b) + b.DistanceSquared(d) + d.DistanceSquared(a));
+            });
+            Assert.True(q > 0.94, $"{q}");      // (0.952)
         }
 
-        // four edges around a hole of one cell in a flat or a curved face, 1.2 to 10 times as long as asked
+        // four edges around a hole of one cell in a flat or a curved face, 1.2 to 10 times as long as asked, also a cell four times as long as wide
         [Theory]
         [InlineData(true, 0.8)] [InlineData(true, 0.5)] [InlineData(true, 0.25)] [InlineData(true, 0.1)]
         [InlineData(false, 0.8)] [InlineData(false, 0.5)] [InlineData(false, 0.25)] [InlineData(false, 0.1)]
-        public void AHoleOfFourEdges_GetsTheAskedLengthToo(bool flat, double factor)
+        [InlineData(true, 0.5, 4)] [InlineData(true, 0.25, 4)]
+        public void AHoleOfFourEdges_GetsTheAskedLengthToo(bool flat, double factor, double stretch = 1)
         {
+            // (as if the asked length had failed directly: the first way of the refinement splits so few triangles not at all)
             DMesh3 m = flat ? Box() : Waves();
             int t0 = m.TriangleIndices().First(t => !flat || (m.GetTriCentroid(t).z > 0.299 && m.GetTriCentroid(t).Length < 0.5)), longest = -1;
             for (int j = 0; j < 3; ++j) {
@@ -115,8 +124,10 @@ namespace geometry3Sharp.Tests
             }
             Index2i pair = m.GetEdgeT(longest);
             m.RemoveTriangle(pair.a, true, false); m.RemoveTriangle(pair.b, true, false);
+            foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); m.SetVertex(v, new Vector3d(stretch * p.x, p.y, p.z)); }
             Assert.Equal(4, Hole(m).VertexCount);
             SmoothedHoleFill f = Fill(m, factor);
+            f.SmallFill = 0;
             Assert.True(f.Apply());
             Assert.True(f.FillEdgeLength <= 1.2 * f.TargetEdgeLength, $"{f.FillEdgeLength / f.TargetEdgeLength}");
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
@@ -132,6 +143,23 @@ namespace geometry3Sharp.Tests
             int n = f.FillLoop.VertexCount;
             Assert.True(f.Apply());
             Assert.True(f.FillTriangles.Length <= n, $"{f.FillTriangles.Length}");
+        }
+
+        // a small fill is made at the asked length at once: that costs little, and it follows a curved surface better than a refined coarse one
+        [Theory]
+        [InlineData(0.5, 1, true)] [InlineData(0.12, 3, false)]
+        public void OnlyASmallFill_IsTriedAtTheAskedLengthFirst(double factor, int cells, bool direct)
+        {
+            DMesh3 m = Box();
+            foreach (int t in m.TriangleIndices().ToArray()) {
+                Vector3d c = m.GetTriCentroid(t);
+                if (c.z > 0.299 && Math.Abs(c.x) < cells / 7.0 && Math.Abs(c.y) < cells / 7.0) m.RemoveTriangle(t, true, false);
+            }
+            SmoothedHoleFill f = Fill(m, factor);
+            f.ConstrainToHoleInterior = f.DeclineRefinedForTests = true;
+            Assert.True(f.Apply());
+            Assert.Equal(1, f.AttemptCount);
+            Assert.Equal(direct, f.FillEdgeLength <= 1.2 * f.TargetEdgeLength);
         }
 
         // where the refined fill is not sound the coarse one stays, the same mesh as for a caller who asks for the coarse length
@@ -151,6 +179,30 @@ namespace geometry3Sharp.Tests
             Assert.True(f.FillEdgeLength > 2 * f.TargetEdgeLength);
             Assert.True(f.MostTriangles > 5 * f.FillTriangles.Length);      // (the refined ones were made)
             Assert.Equal("", m.CheckValidity(eFailMode: FailMode.ReturnOnly) ? "" : "not valid");
+        }
+
+        // spikes of other bodies end closely under every corner of the coarse fill: the coarse one passes them, a refined one, which cuts the corners, does not
+        [Fact]
+        public void ARefinedFillThatCutsAnotherBody_IsNotTaken()
+        {
+            DMesh3 plain = Holed(), m = Holed();
+            SmoothedHoleFill c = Fill(plain, 0.75);
+            c.ConstrainToHoleInterior = true;
+            Assert.True(c.Apply());
+            double h = 0.1 * c.FillEdgeLength;
+            foreach (int v in c.FillVertices) {
+                Vector3d n = MeshNormals.QuickCompute(plain, v), x = n.UnitCross(Vector3d.AxisZ), y = n.Cross(x), tip = plain.GetVertex(v) - 1e-3 * h * n, foot = tip - h * n;
+                int p = m.AppendVertex(tip), p0 = m.AppendVertex(foot + 0.1 * h * x), p1 = m.AppendVertex(foot + 0.1 * h * y), p2 = m.AppendVertex(foot - 0.1 * h * (x + y));
+                m.AppendTriangle(p, p0, p1); m.AppendTriangle(p, p1, p2); m.AppendTriangle(p, p2, p0); m.AppendTriangle(p0, p2, p1);
+            }
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m));
+            SmoothedHoleFill f = Fill(m, 0.25);
+            f.ConstrainToHoleInterior = true;
+            Assert.True(f.Apply());
+            Assert.Equal(c.FillEdgeLength, f.FillEdgeLength, 1e-9);
+            Assert.True(f.MostTriangles > 5 * f.FillTriangles.Length);
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m));
+            Assert.True(m.IsClosed());
         }
 
         [Theory]
