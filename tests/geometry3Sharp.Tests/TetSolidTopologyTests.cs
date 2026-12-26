@@ -233,5 +233,22 @@ namespace geometry3Sharp.Tests
                 t.CancelF = () => new System.Diagnostics.StackTrace().ToString().Contains("CompareSolid") && ++asked > 0; });
             Assert.Equal(1, asked); Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status); Assert.Equal(tolerance, tm.Result == null); Assert.Equal(tolerance, tm.Targets == null);
         }
+
+        // eight boxes in a row, 0.001 apart, a ninth far away, one hollow shell: 7 places where parts touch, in any order of the loops
+        [Fact]
+        public void PartsThatTouch_AreCounted_InAnyOrderOfTheLoops()
+        {
+            DMesh3 box(double x, double y, double size) => new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(x, y, 0, x + size, y + size, size)) }.Generate().MakeDMesh();
+            var m = new DMesh3(); for (int i = 0; i < 8; ++i) MeshEditor.Append(m, box((i * 3 % 8) * 1.001, 0, 1)); MeshEditor.Append(m, box(0, 5, 1));
+            DMesh3 hollow = box(0.4, 5.4, 0.2); MeshTransforms.Translate(hollow, 0, 0, 0.4); hollow.ReverseOrientation(); MeshEditor.Append(m, hollow);
+            // (four in a square touch at four or more places, but are joined by three)
+            var square = new DMesh3(); for (int i = 0; i < 4; ++i) MeshEditor.Append(square, box((i & 1) * 1.001, (i >> 1) * 1.001, 1)); Assert.Equal(3, TetMeshFidelity.touching_parts(square, 0.0011));
+            Assert.Equal(7, TetMeshFidelity.touching_parts(m, 0.0011)); Assert.Equal(0, TetMeshFidelity.touching_parts(m, 0.0009)); bool before = gParallel.SerialOnThisThread;
+            try {
+                gParallel.SerialOnThisThread = true;
+                foreach (int order in new[] { 0, -1, 7 }) { gParallel.SerialOrderOnThisThread = order; Assert.Equal(7, TetMeshFidelity.touching_parts(m, 0.0011)); }
+            }
+            finally { gParallel.SerialOnThisThread = before; gParallel.SerialOrderOnThisThread = 0; }
+        }
     }
 }

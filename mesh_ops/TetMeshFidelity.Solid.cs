@@ -282,16 +282,16 @@ namespace gs
                 foreach (int t in parts[i].Indices) boxes[i].Contain(m.GetTriBounds(t));
                 boxes[i].Expand(within);
             }
-            DMeshAABBTree3 tree(int i) { return trees[i] = trees[i] ?? new DMeshAABBTree3(new DSubmesh3(m, parts[i].Indices).SubMesh, autoBuild: true); }
             var order = new List<int>(); for (int i = 0; i < parts.Count; ++i) if (outer[i]) order.Add(i);
             order.Sort((x, y) => boxes[x].Min.x != boxes[y].Min.x ? boxes[x].Min.x.CompareTo(boxes[y].Min.x) : x.CompareTo(y));
+            var pairs = new List<Index2i>(); var used = new SortedSet<int>();
+            for (int i = 0; i < order.Count; ++i) for (int j = i + 1; j < order.Count && boxes[order[j]].Min.x <= boxes[order[i]].Max.x; ++j)
+                if (boxes[order[i]].Intersects(boxes[order[j]])) { pairs.Add(new Index2i(order[i], order[j])); used.Add(order[i]); used.Add(order[j]); }
+            gParallel.ForEach(new List<int>(used), i => trees[i] = new DMeshAABBTree3(new DSubmesh3(m, parts[i].Indices).SubMesh, autoBuild: true));
+            var near = new bool[pairs.Count];
+            gParallel.ForEach(Interval1i.Range(pairs.Count), k => { trees[pairs[k].a].FindNearestTriangles(trees[pairs[k].b], null, out double d, 2 * within); near[k] = d <= within; });       // (none: 2 * within)
             int joined = 0;
-            for (int i = 0; i < order.Count; ++i) for (int j = i + 1; j < order.Count && boxes[order[j]].Min.x <= boxes[order[i]].Max.x; ++j) {
-                int p = order[i], q = order[j], a = root(p), b = root(q);
-                if (a == b || !boxes[p].Intersects(boxes[q])) continue;
-                tree(p).FindNearestTriangles(tree(q), null, out double d, 2 * within);       // (none: 2 * within)
-                if (d <= within) { up[a] = b; ++joined; }
-            }
+            for (int k = 0; k < pairs.Count; ++k) if (near[k]) { int a = root(pairs[k].a), b = root(pairs[k].b); if (a != b) { up[a] = b; ++joined; } }
             return joined;
         }
     }
