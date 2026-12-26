@@ -155,6 +155,9 @@ namespace gs
                 why.Add(Report.LeftOutParts.Count + " part(s) of the inputs are left out that could enclose up to " + (100 * Report.LeftOutVolumeShare).ToString("G2", CultureInfo.InvariantCulture) + " % of the solid");
             else if (InputRepair == InputRepairModes.ThickenOpenSheet && Report.LeftOutParts.Count > 0)
                 why.Add("it lacks " + Report.LeftOutParts.Count + " open sheet(s) that ThickenOpenSheet asks to thicken");
+            if (Report.DividedSpaceVolumeShare > RepairOnRefusalMaxResultError)
+                why.Add("an input has walls around a space on all sides without saying whether it is solid, and the repair filled a part of it (at least "
+                    + (100 * Report.DividedSpaceVolumeShare).ToString("G2", CultureInfo.InvariantCulture) + " % of the solid is wrong)");
             return why.Count > 0 ? string.Join(", ", why) : "it cannot be compared with them well enough";
         }
 

@@ -583,7 +583,13 @@ namespace gs
             /// surfaces without thickness became thin plates. More than LostSurfaceMarkShare of the input's area, eg a flat sheet beside a solid, where the grid step or the alpha wrap made the result (with MarkLostSurface,
             /// ThickenedSurfaceShare); or the whole result is no repair but a solid around the surfaces of the file (with WrapInput; see InputWrapReason and UsedSurfaceThickness)
             /// </summary>
-            ThickenedSurface = 256
+            ThickenedSurface = 256,
+            /// <summary>
+            /// a space that the input closes on all sides is partly solid in the result, a shape that the input has under no reading: a notch that has its own walls and, over it, the faces of the whole block. The
+            /// surface contradicts itself there (its winding number is near one half), and the repair cut through the space where the number passes one half. More than LostSurfaceMarkShare of the result's volume is
+            /// wrong, whether the space is meant solid or empty (with MarkLostSurface, DividedSpaceShare)
+            /// </summary>
+            DividedSpace = 512
         }
         /// <summary> KeepExactOnLoss: the share of the result's solid above which ResultLosses has OpenSpaceFilled </summary>
         public const double OpenSpaceMarkShare = 0.1;
@@ -1696,7 +1702,7 @@ namespace gs
             UsedLostAreaTolerance = LostArea = LostAreaShare = LostAreaMaxDistance = LostOutsideArea = LostOutsideShare = double.NaN;
             if (LostTriangleIds == null || LostTriangleIds.Count > 0)
                 LostTriangleIds = new List<int>();
-            ThickenedSurfaceShare = double.NaN;
+            ThickenedSurfaceShare = DividedSpaceShare = double.NaN;
             LostSurfaceShare = LostOpenSurfaceShare = AddedSurfaceShare = FilledSpaceShare = double.NaN;
             LostSurfaceAttempt = LostSurfaceAttempts.None;
             SurfaceInputSolidShare = double.NaN;

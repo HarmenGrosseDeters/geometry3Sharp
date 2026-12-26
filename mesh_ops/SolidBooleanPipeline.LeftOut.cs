@@ -39,6 +39,8 @@ namespace gs
 
             public readonly List<SolidBooleanLeftOutPart> Parts = new List<SolidBooleanLeftOutPart>();
             public readonly List<Reach> LeftOut = new List<Reach>(), Openings = new List<Reach>();
+            /// <summary> closed spaces of the input that the copy divides, each worth the smaller part (MeshRobustRepair.Losses.DividedSpace) </summary>
+            public readonly List<Reach> Divided = new List<Reach>();
             /// <summary> the share of the copy's area that is farther than AddedDistance from the input </summary>
             public double AddedShare;
 
@@ -124,6 +126,14 @@ namespace gs
                     double width = Math.Min(box.DiagonalLength, WidthOf(mesh, patch, area));
                     box.Expand(width / 2);
                     d.Openings.Add(new Reach { Box = box, Volume = area * width / 3 });
+                }
+                if (d.Openings.Count > 0) {
+                    double solidVolume = Math.Abs(MeshMeasurements.VolumeArea(copy, copy.TriangleIndices(), copy.GetVertex).x);
+                    List<MeshRobustRepairDividedSpace.Cut> cuts = MeshRobustRepairDividedSpace.Find(given, copy, solidVolume, cancel);
+                    if (cuts == null)
+                        return null;
+                    foreach (MeshRobustRepairDividedSpace.Cut c in cuts)
+                        d.Divided.Add(new Reach { Box = c.Box, Volume = c.Volume });
                 }
                 return d;
             }
@@ -862,7 +872,7 @@ namespace gs
                 repair.AddedSurfaceShare = d.AddedShare;
             // (ThickenOpenSheet asks for a solid from each open sheet: a repair on a refusal that leaves one out does not give that)
             Report.RepairVolumeNotConfirmed |= InputRepair == InputRepairModes.ThickenOpenSheet && repair != null && repair.Method == "MeshRobustRepair" && d.Parts.Count > 0;
-            if (d.LeftOut.Count == 0 && d.Openings.Count == 0)
+            if (d.LeftOut.Count == 0 && d.Openings.Count == 0)      // (what is divided is among the openings)
                 return;
             AxisAlignedBox3d? region = regionOf(given, i);
             List<Space> solids = solidsAround(given, i, repairs);
@@ -873,7 +883,8 @@ namespace gs
             };
             Report.LeftOutVolumeShare += share(d.LeftOut);
             Report.ClosedOpeningVolumeShare += share(d.Openings);
-            Report.RepairVolumeNotConfirmed |= Report.LeftOutVolumeShare > RepairOnRefusalMaxResultError;
+            Report.DividedSpaceVolumeShare += share(d.Divided);
+            Report.RepairVolumeNotConfirmed |= Report.LeftOutVolumeShare > RepairOnRefusalMaxResultError || Report.DividedSpaceVolumeShare > RepairOnRefusalMaxResultError;
             Report.ClosedOpeningNotConfirmed |= Report.ClosedOpeningVolumeShare > RepairOnRefusalMaxResultError;
         }
 

@@ -163,6 +163,7 @@ static class Program
                 row["repair_" + "AB"[i]] = ok ? rep.ResultPath + (rep.AcceptedAsGiven ? " as given" : "") : "refused: " + rep.ResultReason;
                 if (ok) r[i] = rep.Mesh;
                 if (rep.ResultLosses != MeshRobustRepair.Losses.None) row["losses_" + "AB"[i]] = rep.ResultLosses.ToString();      // (what the repair says it lost)
+                if (double.IsFinite(rep.DividedSpaceShare)) row["divided_" + "AB"[i]] = Math.Round(rep.DividedSpaceShare, 6);
                 if (ok && !double.IsNaN(rep.ResultVolumeIoU)) row["iou_" + "AB"[i]] = Math.Round(rep.ResultVolumeIoU, 5);      // (what the repair itself could say about its result)
             }
             row["repair_ms"] = sw.ElapsedMilliseconds;
@@ -203,6 +204,7 @@ static class Program
                     o["not_confirmed"] = p.Report.RepairVolumeNotConfirmed;
                     o["left_out"] = new object[] { p.Report.LeftOutParts.Count, Math.Round(p.Report.LeftOutParts.Sum(x => x.AreaShare), 5), Finite(p.Report.LeftOutVolumeShare) };
                     o["openings"] = new object[] { p.Report.RepairedInputs.Select(r => Finite(r.AddedSurfaceShare)).ToArray(), Finite(p.Report.ClosedOpeningVolumeShare), p.Report.ClosedOpeningNotConfirmed };
+                    o["divided"] = Finite(p.Report.DividedSpaceVolumeShare);
                     if (!onRefusal) o["one_side"] = p.Report.DoubledInputs.Count(d => d.ReadOneSide);
                     if (onRefusal) {
                         o["result_refused"] = p.Report.RepairResultRefused;
