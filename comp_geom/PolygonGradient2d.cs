@@ -248,9 +248,8 @@ namespace gs
 
                 if (isBoundary[vi]) {
                     distances[vi] = 0.0;
-                    Vector2d ns = normalSum[vi];
-                    double len = ns.Length;
-                    normals[vi] = len > 0.0 ? ns / len : fallbackEdgeNormal[vi];
+                    Vector2d bn = NormalizeScaled(normalSum[vi]);
+                    normals[vi] = bn != Vector2d.Zero ? bn : fallbackEdgeNormal[vi];
                     continue;
                 }
 
@@ -273,9 +272,7 @@ namespace gs
                 distances[vi] = dist;
                 if (dist > maxVertexDist) maxVertexDist = dist;
 
-                Vector2d diff = np - nearestNormPt;
-                double diffLen = diff.Length;
-                normals[vi] = diffLen > 0.0 ? diff / diffLen : Vector2d.Zero;
+                normals[vi] = NormalizeScaled(np - nearestNormPt);
             }
 
             double maxDepth = maxVertexDist;
@@ -311,11 +308,14 @@ namespace gs
         /// <summary>
         /// Builds an XY-plane <see cref="DMesh3"/> (<c>z = 0</c>, <c>+Z</c> CCW triangles) encoding
         /// <see cref="NormalizedDepths"/> and <see cref="InwardNormals"/> in vertex colors as
-        /// <c>(depth, nx * 0.5 + 0.5, ny * 0.5 + 0.5)</c> and planar UVs <c>(x * uvScale, y * uvScale)</c>.
+        /// <c>(depth, nx * 0.5 + 0.5, ny * 0.5 + 0.5)</c> and planar UVs <c>(x * uvScale, y * uvScale)</c>
+        /// (stored as 32-bit floats; choose <paramref name="uvScale"/> so scaled coordinates fit in <c>float</c> range;
+        /// overflowing values are stored as <c>0</c>).
         /// Returns <c>null</c> when <see cref="Status"/> is not <see cref="PolygonGradientStatus.Success"/>.
         /// </summary>
         /// <param name="uvScale"> Uniform UV scale multiplier (must be finite). </param>
         /// <exception cref="ArgumentException"> <paramref name="uvScale"/> is NaN or infinite. </exception>
+        /// <exception cref="InvalidOperationException"> A mesh triangle could not be appended to the output <see cref="DMesh3"/>. </exception>
         public DMesh3? ToShadedMesh2d(double uvScale = 1.0)
         {
             if (!MathUtil.IsFinite(uvScale))
@@ -337,7 +337,11 @@ namespace gs
                 Vector2d p = Mesh.Vertices[i];
                 int vid = dm.AppendVertex(new Vector3d(p.x, p.y, 0.0));
                 dm.SetVertexNormal(vid, new Vector3f(0f, 0f, 1f));
-                dm.SetVertexUV(vid, new Vector2f((float)(p.x * uvScale), (float)(p.y * uvScale)));
+                double ux = p.x * uvScale;
+                double uy = p.y * uvScale;
+                float fux = MathUtil.IsFinite(ux) && Math.Abs(ux) <= float.MaxValue ? (float)ux : 0f;
+                float fuy = MathUtil.IsFinite(uy) && Math.Abs(uy) <= float.MaxValue ? (float)uy : 0f;
+                dm.SetVertexUV(vid, new Vector2f(fux, fuy));
                 Vector2d n = InwardNormals[i];
                 float cr = (float)NormalizedDepths[i];
                 float cg = (float)(n.x * 0.5 + 0.5);
@@ -346,10 +350,23 @@ namespace gs
             }
 
             for (int t = 0; t < tCount; ++t) {
-                dm.AppendTriangle(Mesh.Triangles[t], Mesh.TriangleLabels[t]);
+                int tid = dm.AppendTriangle(Mesh.Triangles[t], Mesh.TriangleLabels[t]);
+                if (tid < 0)
+                    throw new InvalidOperationException($"Failed to append triangle {t} to shaded DMesh3 (code {tid}).");
             }
 
             return dm;
+        }
+
+        static Vector2d NormalizeScaled(Vector2d v)
+        {
+            double maxAbs = Math.Max(Math.Abs(v.x), Math.Abs(v.y));
+            if (maxAbs == 0.0) return Vector2d.Zero;
+            int e = BinaryExp(maxAbs);
+            double sx = ExactPoint3.ScaleB(v.x, -e);
+            double sy = ExactPoint3.ScaleB(v.y, -e);
+            double len = Math.Sqrt(sx * sx + sy * sy);
+            return len > 0.0 ? new Vector2d(sx / len, sy / len) : Vector2d.Zero;
         }
 
         void ResetOutputs()

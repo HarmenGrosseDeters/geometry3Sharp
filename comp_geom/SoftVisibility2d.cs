@@ -224,7 +224,9 @@ namespace g3
 
         /// <summary>
         /// Computes the hard visibility polygon and clipped soft penumbra wedges for a circular area light centered at
-        /// <paramref name="eye"/> with radius <paramref name="lightRadius"/>.
+        /// <paramref name="eye"/> with radius <paramref name="lightRadius"/>. At each silhouette corner at distance
+        /// <c>d</c>, the effective radius is clamped to <c>min(lightRadius, 0.99 * d)</c> and the wedge is further
+        /// clamped against adjacent occluder walls.
         /// </summary>
         /// <exception cref="ArgumentOutOfRangeException"> <paramref name="lightRadius"/> is negative or non-finite. </exception>
         public SoftVisibility2dResult Compute(Vector2d eye, double lightRadius)
@@ -286,7 +288,7 @@ namespace g3
                 if (sinT >= 1.0) sinT = 0.99;
                 double cosT = Math.Sqrt(1.0 - sinT * sinT);
                 Vector2d perp = new Vector2d(-eyeToC.y, eyeToC.x);
-                Vector2d hardDir = farHit - corner;
+                Vector2d hardDir = corner - eye;
                 Vector2d softDir = isLeftSide
                     ? cosT * eyeToC + sinT * perp
                     : cosT * eyeToC - sinT * perp;
@@ -425,11 +427,12 @@ namespace g3
             var cleaned = DeduplicateConsecutive(boundaryPts);
             if (cleaned.Count < 2) return false;
 
-            // Ensure overall CCW wedge has positive span
+            // Ensure overall CCW wedge has positive span (power-of-two scaled so 2^-540 does not underflow)
             Vector2d hardHit = isLeftSide ? cleaned[0] : cleaned[cleaned.Count - 1];
             Vector2d softHit = isLeftSide ? cleaned[cleaned.Count - 1] : cleaned[0];
-            Vector2d dRight = cleaned[0] - corner;
-            Vector2d dLeft = cleaned[cleaned.Count - 1] - corner;
+            Vector2d dRight = ScaledDiffNormalized(corner, cleaned[0], out _);
+            Vector2d dLeft = ScaledDiffNormalized(corner, cleaned[cleaned.Count - 1], out _);
+            if (dRight == Vector2d.Zero || dLeft == Vector2d.Zero) return false;
             double totalAngle = CoreMath.Atan2(dRight.x * dLeft.y - dRight.y * dLeft.x, dRight.x * dLeft.x + dRight.y * dLeft.y);
             if (!(totalAngle > 0.0)) return false;
 
@@ -439,8 +442,8 @@ namespace g3
             verts[0] = corner;
             intensities[0] = 0.5;
 
-            Vector2d shadowDir = softHit - corner;
-            Vector2d litDir = hardHit - corner;
+            Vector2d shadowDir = ScaledDiffNormalized(corner, softHit, out _);
+            Vector2d litDir = ScaledDiffNormalized(corner, hardHit, out _);
             double wedgeAngle = Math.Abs(CoreMath.Atan2(
                 shadowDir.x * litDir.y - shadowDir.y * litDir.x,
                 shadowDir.x * litDir.x + shadowDir.y * litDir.y));
@@ -452,7 +455,7 @@ namespace g3
                 } else if (i == cleaned.Count - 1) {
                     intensities[i + 1] = isLeftSide ? 0.0 : 1.0;
                 } else if (wedgeAngle > 0.0) {
-                    Vector2d di = cleaned[i] - corner;
+                    Vector2d di = ScaledDiffNormalized(corner, cleaned[i], out _);
                     double ang = Math.Abs(CoreMath.Atan2(
                         shadowDir.x * di.y - shadowDir.y * di.x,
                         shadowDir.x * di.x + shadowDir.y * di.y));
@@ -648,11 +651,34 @@ namespace g3
             if (u >= 1.0) return b;
 
             Vector2d hit = new Vector2d(a.x + u * e.x, a.y + u * e.y);
-            // If binary64 rounding pushed hit half a ULP outside wall (a, b), step toward insideRef by <= 4 ULPs
-            for (int step = 0; step < 4 && ExactPredicates.Orient2d(a, b, hit) < 0; ++step) {
-                double nx = Math.Abs(e.y) >= Math.Abs(e.x) ? NudgeToward(hit.x, insideRef.x) : hit.x;
-                double ny = Math.Abs(e.x) > Math.Abs(e.y) ? NudgeToward(hit.y, insideRef.y) : hit.y;
-                hit = new Vector2d(nx, ny);
+            // If binary64 rounding pushed hit half a ULP outside wall (a, b), step toward insideRef along either axis
+            if (ExactPredicates.Orient2d(a, b, hit) < 0) {
+                bool preferX = Math.Abs(e.y) >= Math.Abs(e.x);
+                for (int step = 0; step < 8 && ExactPredicates.Orient2d(a, b, hit) < 0; ++step) {
+                    double candX = NudgeToward(hit.x, insideRef.x);
+                    double candY = NudgeToward(hit.y, insideRef.y);
+                    bool xMoved = candX != hit.x;
+                    bool yMoved = candY != hit.y;
+                    if (!xMoved && !yMoved) break;
+
+                    Vector2d first = preferX ? new Vector2d(candX, hit.y) : new Vector2d(hit.x, candY);
+                    Vector2d second = preferX ? new Vector2d(hit.x, candY) : new Vector2d(candX, hit.y);
+                    if ((preferX ? xMoved : yMoved) && ExactPredicates.Orient2d(a, b, first) >= 0) {
+                        hit = first;
+                        break;
+                    }
+                    if ((preferX ? yMoved : xMoved) && ExactPredicates.Orient2d(a, b, second) >= 0) {
+                        hit = second;
+                        break;
+                    }
+                    hit = (xMoved && yMoved) ? new Vector2d(candX, candY) : (xMoved ? first : second);
+                }
+
+                if (ExactPredicates.Orient2d(a, b, hit) < 0 ||
+                    ExactPredicates.Orient2d(b, insideRef, hit) < 0 ||
+                    ExactPredicates.Orient2d(insideRef, a, hit) < 0) {
+                    hit = ScaledDist(hit, a) <= ScaledDist(hit, b) ? a : b;
+                }
             }
             return hit;
         }
@@ -757,6 +783,13 @@ namespace g3
     /// </summary>
     public sealed class DirectionalLightShafts2d
     {
+        /// <summary> Maximum number of elementary sub-slabs processed by <see cref="Compute"/> before refusing with an error. </summary>
+        public const int MaxProcessedSlabs = 100_000;
+
+        Vector2d lastDir;
+        Vector2d lastPerp;
+        Vector2d lastOrigin;
+        double lastSMin;
         double lastSpanS;
 
         /// <summary> Rectangular clipping region for emitted light shafts. </summary>
@@ -789,6 +822,10 @@ namespace g3
             Ok = false;
             Error = "";
             Shafts = Array.Empty<LightShaft2d>();
+            lastDir = Vector2d.Zero;
+            lastPerp = Vector2d.Zero;
+            lastOrigin = Vector2d.Zero;
+            lastSMin = 0.0;
             lastSpanS = 0.0;
 
             if (Cancellation.IsCancellationRequested) {
@@ -800,6 +837,11 @@ namespace g3
                 !MathUtil.IsFinite(Bounds.Max.x) || !MathUtil.IsFinite(Bounds.Max.y) ||
                 Bounds.Min.x >= Bounds.Max.x || Bounds.Min.y >= Bounds.Max.y) {
                 Error = "Bounds must be finite and have strictly positive width and height.";
+                return false;
+            }
+
+            if (!MathUtil.IsFinite(Bounds.Max.x - Bounds.Min.x) || !MathUtil.IsFinite(Bounds.Max.y - Bounds.Min.y)) {
+                Error = "Bounds dimensions overflow finite double range.";
                 return false;
             }
 
@@ -816,7 +858,11 @@ namespace g3
 
             // Right-handed frame (perp, dir): perp x dir = +1
             Vector2d perp = new Vector2d(dir.y, -dir.x);
-            Vector2d origin = Bounds.Center;
+            Vector2d origin = new Vector2d(0.5 * Bounds.Min.x + 0.5 * Bounds.Max.x, 0.5 * Bounds.Min.y + 0.5 * Bounds.Max.y);
+            if (!MathUtil.IsFinite(origin.x) || !MathUtil.IsFinite(origin.y)) {
+                Error = "Bounds center overflows finite double range.";
+                return false;
+            }
 
             // Collect box edges in (u, s) frame
             Vector2d[] boxCorners = {
@@ -835,6 +881,10 @@ namespace g3
                 Vector2d p = boxCorners[i] - origin;
                 double u = p.Dot(perp);
                 double s = p.Dot(dir);
+                if (!MathUtil.IsFinite(p.x) || !MathUtil.IsFinite(p.y) || !MathUtil.IsFinite(u) || !MathUtil.IsFinite(s)) {
+                    Error = "Bounds overflow in light-direction frame.";
+                    return false;
+                }
                 critU.Add(u);
                 if (u < uMin) uMin = u;
                 if (u > uMax) uMax = u;
@@ -843,8 +893,8 @@ namespace g3
             }
             double uSpan = uMax - uMin;
             double sSpan = sMax - sMin;
-            if (!(uSpan > 0.0) || !(sSpan > 0.0)) {
-                Error = "Bounds degenerate along LightDirection.";
+            if (!MathUtil.IsFinite(uSpan) || !MathUtil.IsFinite(sSpan) || !(uSpan > 0.0) || !(sSpan > 0.0)) {
+                Error = "Bounds degenerate or overflow along LightDirection.";
                 return false;
             }
 
@@ -870,9 +920,17 @@ namespace g3
                         Error = $"OccluderSegments[{i}] contains non-finite coordinates.";
                         return false;
                     }
+                    if (!MathUtil.IsFinite(b.x - a.x) || !MathUtil.IsFinite(b.y - a.y)) {
+                        Error = $"OccluderSegments[{i}] overflows finite double range.";
+                        return false;
+                    }
                     if (ClipSegmentToBox(a, b, Bounds, out Vector2d ca, out Vector2d cb)) {
                         double ua = (ca - origin).Dot(perp), sa = (ca - origin).Dot(dir);
                         double ub = (cb - origin).Dot(perp), sb = (cb - origin).Dot(dir);
+                        if (!MathUtil.IsFinite(ua) || !MathUtil.IsFinite(sa) || !MathUtil.IsFinite(ub) || !MathUtil.IsFinite(sb)) {
+                            Error = $"OccluderSegments[{i}] overflows in light-direction frame.";
+                            return false;
+                        }
                         if (AddUSeg(ua, sa, ub, sb, occSegs, uSpan)) {
                             critU.Add(ua);
                             critU.Add(ub);
@@ -904,13 +962,22 @@ namespace g3
                     for (int vi = 0; vi < vc; ++vi) {
                         Vector2d a = pts[vi];
                         Vector2d b = pts[(vi + 1) % vc];
+                        if (!MathUtil.IsFinite(b.x - a.x) || !MathUtil.IsFinite(b.y - a.y)) {
+                            Error = $"OccluderPolygons[{pi}] edge {vi} overflows finite double range.";
+                            return false;
+                        }
                         if (ClipSegmentToBox(a, b, Bounds, out Vector2d ca, out Vector2d cb)) {
                             double ua = (ca - origin).Dot(perp), sa = (ca - origin).Dot(dir);
                             double ub = (cb - origin).Dot(perp), sb = (cb - origin).Dot(dir);
-                            if (AddUSeg(ua, sa, ub, sb, occSegs, uSpan)) {
-                                critU.Add(ua);
-                                critU.Add(ub);
+                            if (!MathUtil.IsFinite(ua) || !MathUtil.IsFinite(sa) || !MathUtil.IsFinite(ub) || !MathUtil.IsFinite(sb)) {
+                                Error = $"OccluderPolygons[{pi}] edge {vi} overflows in light-direction frame.";
+                                return false;
                             }
+                            // Always keep polygon edge u coordinates even when parallel to LightDirection
+                            // (e.g. a vertical column spanning top-to-bottom of Bounds)
+                            critU.Add(ua);
+                            critU.Add(ub);
+                            AddUSeg(ua, sa, ub, sb, occSegs, uSpan);
                         }
                     }
                 }
@@ -928,74 +995,128 @@ namespace g3
                     uniqueU.Add(u);
             }
 
-            var slabs = new Stack<(double u0, double u1, int depth)>();
-            for (int i = uniqueU.Count - 2; i >= 0; --i)
-                slabs.Push((uniqueU[i], uniqueU[i + 1], 0));
-
             var shafts = new List<LightShaft2d>();
             double sEps = 1e-12 * sSpan;
+            int processedSlabs = 0;
 
-            while (slabs.Count > 0) {
+            for (int ui = 0; ui + 1 < uniqueU.Count; ++ui) {
                 if (Cancellation.IsCancellationRequested) {
                     Error = "Computation was cancelled.";
                     return false;
                 }
-                var (u0, u1, depth) = slabs.Pop();
-                if (!(u1 - u0 > uEps)) continue;
+                double slabU0 = uniqueU[ui];
+                double slabU1 = uniqueU[ui + 1];
+                if (!(slabU1 - slabU0 > uEps)) continue;
 
-                double uMid = 0.5 * (u0 + u1);
-                if (!EvalBoxBounds(boxSegs, u0, u1, uMid, out double entry0, out double entry1, out double exit0, out double exit1))
+                double slabMid = 0.5 * (slabU0 + slabU1);
+                if (!EvalBoxBounds(boxSegs, slabU0, slabU1, slabMid, out double entry0, out double entry1, out double exit0, out double exit1))
                     continue;
 
                 // Check if ray entry midpoint lies strictly inside a solid occluder polygon
                 if (occPolys.Count > 0) {
                     double entryMid = 0.5 * (entry0 + entry1);
-                    Vector2d probe = origin + uMid * perp + (entryMid + sEps * 10.0) * dir;
+                    Vector2d probe = origin + slabMid * perp + (entryMid + sEps * 10.0) * dir;
                     if (IsInsideAnyPolygon(probe, occPolys))
                         continue;
                 }
 
-                // Find earliest blocking occluder segment at u0 and u1 (splitting if two segments cross inside the slab)
-                int best0 = -1, best1 = -1;
-                double block0 = exit0, block1 = exit1;
+                var entryLine = new USeg(slabU0, entry0, slabU1, entry1);
+                var exitLine = new USeg(slabU0, exit0, slabU1, exit1);
+                var active = new List<USeg>();
                 for (int si = 0; si < occSegs.Count; ++si) {
                     USeg seg = occSegs[si];
-                    if (seg.U0 > uMid || seg.U1 < uMid) continue;
-                    double s0 = seg.Eval(u0);
-                    double s1 = seg.Eval(u1);
+                    if (seg.U0 > slabMid || seg.U1 < slabMid) continue;
+                    double s0 = seg.Eval(slabU0);
+                    double s1 = seg.Eval(slabU1);
                     if (s0 < entry0 - sEps && s1 < entry1 - sEps) continue;
-                    if (s0 < entry0) s0 = entry0;
-                    if (s1 < entry1) s1 = entry1;
-                    if (s0 < block0) { block0 = s0; best0 = si; }
-                    if (s1 < block1) { block1 = s1; best1 = si; }
+                    if (s0 > exit0 + sEps && s1 > exit1 + sEps) continue;
+                    active.Add(seg);
                 }
 
-                if (best0 >= 0 && best1 >= 0 && best0 != best1 && depth < 16) {
-                    if (TryIntersectU(occSegs[best0], occSegs[best1], out double ux) && ux > u0 + uEps && ux < u1 - uEps) {
-                        slabs.Push((ux, u1, depth + 1));
-                        slabs.Push((u0, ux, depth + 1));
-                        continue;
+                // Exact lower-envelope sweep across [slabU0, slabU1] handling arbitrary numbers of crossing occluders
+                double curU = slabU0;
+                while (curU < slabU1 - uEps) {
+                    if (processedSlabs++ >= MaxProcessedSlabs) {
+                        Error = $"Exceeded directional light-shaft slab work limit ({MaxProcessedSlabs}).";
+                        return false;
                     }
+                    if ((processedSlabs & 255) == 0 && Cancellation.IsCancellationRequested) {
+                        Error = "Computation was cancelled.";
+                        return false;
+                    }
+
+                    double xCur = exitLine.Eval(curU);
+                    double uProbe = curU + Math.Min(uEps, 0.25 * (slabU1 - curU));
+
+                    int winIdx = -1;
+                    double winS = xCur;
+                    double winProbe = exitLine.Eval(uProbe);
+                    double winSlope = exitLine.Slope();
+
+                    for (int ai = 0; ai < active.Count; ++ai) {
+                        USeg seg = active[ai];
+                        double sCur = seg.Eval(curU);
+                        double sPrb = seg.Eval(uProbe);
+                        double slope = seg.Slope();
+                        if (sCur < winS - sEps ||
+                            (Math.Abs(sCur - winS) <= sEps && (sPrb < winProbe - sEps || (Math.Abs(sPrb - winProbe) <= sEps && slope < winSlope)))) {
+                            winIdx = ai;
+                            winS = sCur;
+                            winProbe = sPrb;
+                            winSlope = slope;
+                        }
+                    }
+
+                    double nextU = slabU1;
+                    if (winIdx >= 0) {
+                        USeg winSeg = active[winIdx];
+                        if (TryIntersectU(winSeg, entryLine, out double uxEntry) && uxEntry > curU + uEps && uxEntry < nextU)
+                            nextU = uxEntry;
+                        if (TryIntersectU(winSeg, exitLine, out double uxExit) && uxExit > curU + uEps && uxExit < nextU)
+                            nextU = uxExit;
+                        for (int ai = 0; ai < active.Count; ++ai) {
+                            if (ai == winIdx) continue;
+                            if (TryIntersectU(winSeg, active[ai], out double ux) && ux > curU + uEps && ux < nextU)
+                                nextU = ux;
+                        }
+                    } else {
+                        for (int ai = 0; ai < active.Count; ++ai) {
+                            if (TryIntersectU(exitLine, active[ai], out double ux) && ux > curU + uEps && ux < nextU)
+                                nextU = ux;
+                        }
+                    }
+
+                    double e0 = entryLine.Eval(curU);
+                    double e1 = entryLine.Eval(nextU);
+                    double x0 = exitLine.Eval(curU);
+                    double x1 = exitLine.Eval(nextU);
+                    double b0 = winIdx >= 0 ? Math.Min(x0, Math.Max(e0, active[winIdx].Eval(curU))) : x0;
+                    double b1 = winIdx >= 0 ? Math.Min(x1, Math.Max(e1, active[winIdx].Eval(nextU))) : x1;
+
+                    if (b0 - e0 > sEps || b1 - e1 > sEps) {
+                        Vector2d p00 = origin + curU * perp + e0 * dir;
+                        Vector2d p10 = origin + nextU * perp + e1 * dir;
+                        Vector2d p11 = origin + nextU * perp + b1 * dir;
+                        Vector2d p01 = origin + curU * perp + b0 * dir;
+
+                        var poly = BuildCleanConvexPolygon(p00, p10, p11, p01, sEps);
+                        if (poly != null && ScaledSignedAreaPositive(poly, origin)) {
+                            double minAlong = Math.Min(e0, e1) - sMin;
+                            double maxAlong = Math.Max(b0, b1) - sMin;
+                            if (minAlong < 0.0) minAlong = 0.0;
+                            if (maxAlong < minAlong) maxAlong = minAlong;
+                            shafts.Add(new LightShaft2d(poly, minAlong, maxAlong, nextU - curU));
+                        }
+                    }
+
+                    curU = nextU;
                 }
-
-                if (block0 - entry0 <= sEps && block1 - entry1 <= sEps)
-                    continue;
-
-                Vector2d p00 = origin + u0 * perp + entry0 * dir;
-                Vector2d p10 = origin + u1 * perp + entry1 * dir;
-                Vector2d p11 = origin + u1 * perp + block1 * dir;
-                Vector2d p01 = origin + u0 * perp + block0 * dir;
-
-                var poly = BuildCleanConvexPolygon(p00, p10, p11, p01, sEps);
-                if (poly == null || poly.SignedArea <= 0.0) continue;
-
-                double minAlong = Math.Min(entry0, entry1) - sMin;
-                double maxAlong = Math.Max(block0, block1) - sMin;
-                if (minAlong < 0.0) minAlong = 0.0;
-                if (maxAlong < minAlong) maxAlong = minAlong;
-                shafts.Add(new LightShaft2d(poly, minAlong, maxAlong, u1 - u0));
             }
 
+            lastDir = dir;
+            lastPerp = perp;
+            lastOrigin = origin;
+            lastSMin = sMin;
             lastSpanS = sSpan;
             Shafts = shafts;
             Ok = true;
@@ -1005,23 +1126,19 @@ namespace g3
         /// <summary>
         /// Emits an XY-plane <see cref="DMesh3"/> (<c>z = 0</c>, <c>+Z</c> normals) of all computed light shafts with
         /// UVs <c>(across 0..1, alongNormalized 0..1)</c> and vertex colors <c>(fade, fade, fade)</c> where
-        /// <c>fade = 1 - alongNormalized</c>. Returns <c>null</c> when <see cref="Ok"/> is <c>false</c>.
+        /// <c>fade = 1 - alongNormalized</c>. Uses the light frame cached from the most recent successful
+        /// <see cref="Compute"/> call so later property edits do not corrupt attributes.
+        /// Returns <c>null</c> when <see cref="Ok"/> is <c>false</c>.
         /// </summary>
         public DMesh3? ToShaftMesh2d()
         {
             if (!Ok || Shafts.Count == 0 || lastSpanS <= 0.0)
                 return null;
 
-            Vector2d dir = NormalizeScaled(LightDirection);
-            Vector2d perp = new Vector2d(dir.y, -dir.x);
-            Vector2d origin = Bounds.Center;
-            double sMin = double.PositiveInfinity;
-            for (int i = 0; i < 4; ++i) {
-                double x = (i & 1) == 0 ? Bounds.Min.x : Bounds.Max.x;
-                double y = (i & 2) == 0 ? Bounds.Min.y : Bounds.Max.y;
-                double s = (new Vector2d(x, y) - origin).Dot(dir);
-                if (s < sMin) sMin = s;
-            }
+            Vector2d dir = lastDir;
+            Vector2d perp = lastPerp;
+            Vector2d origin = lastOrigin;
+            double sMin = lastSMin;
 
             var dm = new DMesh3();
             dm.EnableVertexNormals(new Vector3f(0f, 0f, 1f));
@@ -1079,6 +1196,11 @@ namespace g3
                 if (du == 0.0) return Math.Min(S0, S1);
                 return S0 + (S1 - S0) * ((u - U0) / du);
             }
+            public double Slope()
+            {
+                double du = U1 - U0;
+                return du == 0.0 ? 0.0 : (S1 - S0) / du;
+            }
         }
 
         static bool AddUSeg(double ua, double sa, double ub, double sb, List<USeg> list, double uSpan)
@@ -1119,8 +1241,8 @@ namespace g3
         static bool TryIntersectU(USeg a, USeg b, out double ux)
         {
             ux = 0.0;
-            double ma = (a.S1 - a.S0) / (a.U1 - a.U0);
-            double mb = (b.S1 - b.S0) / (b.U1 - b.U0);
+            double ma = a.Slope();
+            double mb = b.Slope();
             double denom = ma - mb;
             if (denom == 0.0) return false;
             double uRef = Math.Max(a.U0, b.U0);
@@ -1135,13 +1257,51 @@ namespace g3
             var pts = new List<Vector2d>(4);
             for (int i = 0; i < 4; ++i) {
                 Vector2d p = raw[i];
-                if (pts.Count == 0 || (p - pts[pts.Count - 1]).Length > eps)
+                if (pts.Count == 0 || ScaledDist(p, pts[pts.Count - 1]) > eps)
                     pts.Add(p);
             }
-            while (pts.Count > 1 && (pts[pts.Count - 1] - pts[0]).Length <= eps)
+            while (pts.Count > 1 && ScaledDist(pts[pts.Count - 1], pts[0]) <= eps)
                 pts.RemoveAt(pts.Count - 1);
             if (pts.Count < 3) return null;
             return new Polygon2d(pts);
+        }
+
+        static bool ScaledSignedAreaPositive(Polygon2d poly, Vector2d origin)
+        {
+            int n = poly.VertexCount;
+            if (n < 3) return false;
+            double maxAbs = 0.0;
+            for (int i = 0; i < n; ++i) {
+                double dx = Math.Abs(poly[i].x - origin.x);
+                double dy = Math.Abs(poly[i].y - origin.y);
+                if (dx > maxAbs) maxAbs = dx;
+                if (dy > maxAbs) maxAbs = dy;
+            }
+            if (maxAbs == 0.0) return false;
+            int exp = BinaryExp(maxAbs);
+            double ox = ExactPoint3.ScaleB(poly[0].x - origin.x, -exp);
+            double oy = ExactPoint3.ScaleB(poly[0].y - origin.y, -exp);
+            double sum = 0.0;
+            for (int i = 1; i + 1 < n; ++i) {
+                double ax = ExactPoint3.ScaleB(poly[i].x - origin.x, -exp) - ox;
+                double ay = ExactPoint3.ScaleB(poly[i].y - origin.y, -exp) - oy;
+                double bx = ExactPoint3.ScaleB(poly[i + 1].x - origin.x, -exp) - ox;
+                double by = ExactPoint3.ScaleB(poly[i + 1].y - origin.y, -exp) - oy;
+                sum += ax * by - ay * bx;
+            }
+            return sum > 0.0;
+        }
+
+        static double ScaledDist(Vector2d a, Vector2d b)
+        {
+            double dx = b.x - a.x;
+            double dy = b.y - a.y;
+            double maxAbs = Math.Max(Math.Abs(dx), Math.Abs(dy));
+            if (maxAbs == 0.0) return 0.0;
+            int exp = BinaryExp(maxAbs);
+            double sx = ExactPoint3.ScaleB(dx, -exp);
+            double sy = ExactPoint3.ScaleB(dy, -exp);
+            return ExactPoint3.ScaleB(Math.Sqrt(sx * sx + sy * sy), exp);
         }
 
         static bool ClipSegmentToBox(Vector2d a, Vector2d b, AxisAlignedBox2d box, out Vector2d ca, out Vector2d cb)
@@ -1161,7 +1321,7 @@ namespace g3
 
             ca = new Vector2d(a.x + t0 * dx, a.y + t0 * dy);
             cb = new Vector2d(a.x + t1 * dx, a.y + t1 * dy);
-            return true;
+            return MathUtil.IsFinite(ca.x) && MathUtil.IsFinite(ca.y) && MathUtil.IsFinite(cb.x) && MathUtil.IsFinite(cb.y);
         }
 
         static bool ClipEdge(double p, double q, ref double t0, ref double t1)

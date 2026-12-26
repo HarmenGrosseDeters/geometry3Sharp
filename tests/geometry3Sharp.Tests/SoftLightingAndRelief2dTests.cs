@@ -678,5 +678,304 @@ namespace geometry3Sharp.Tests
             cts.Cancel();
             Assert.False(new PolygonReliefGenerator { Polygon = Square(0, 0, 2.0), Cancellation = cts.Token }.Compute());
         }
+
+        // =========================================================================
+        // Review Regression Tests (Blocking #1-#5 & Non-blocking #6-#12)
+        // =========================================================================
+
+        [Fact]
+        public void DirectionalLightShafts2d_VerticalColumnPolygon_ExactGapAndShadow()
+        {
+            // Blocking #1: vertical polygon edges parallel to LightDirection must stay in critU
+            var shafts = new DirectionalLightShafts2d {
+                Bounds = new AxisAlignedBox2d(0, 0, 10, 10),
+                LightDirection = new Vector2d(0, -1),
+                OccluderPolygons = new[] {
+                    new Polygon2d(new[] {
+                        new Vector2d(4, 0), new Vector2d(6, 0),
+                        new Vector2d(6, 10), new Vector2d(4, 10)
+                    })
+                }
+            };
+            Assert.True(shafts.Compute(), shafts.Error);
+            Assert.Equal(2, shafts.Shafts.Count);
+            Assert.Equal(80.0, shafts.Shafts.Sum(s => s.Polygon.SignedArea), 9);
+            Assert.DoesNotContain(shafts.Shafts, s => s.Polygon.Contains(new Vector2d(5, 5)));
+            Assert.Contains(shafts.Shafts, s => s.Polygon.Contains(new Vector2d(2, 5)));
+            Assert.Contains(shafts.Shafts, s => s.Polygon.Contains(new Vector2d(8, 5)));
+        }
+
+        [Fact]
+        public void DirectionalLightShafts2d_TwentyCrossingChords_ExactLowerEnvelope()
+        {
+            // Blocking #2: 20 chords forming a concave ceiling envelope across [0, 10] x [0, 10]
+            // Chord k is tangent to y = 2 + 0.1 * (x - 5)^2 at x_k, so the top-lit region must never go below min_k y_k(x)
+            const int count = 20;
+            var segs = new Segment2d[count];
+            for (int k = 0; k < count; ++k) {
+                double xk = 0.5 + 9.0 * k / (count - 1);
+                double yk = 2.0 + 0.1 * (xk - 5.0) * (xk - 5.0);
+                double slope = 0.2 * (xk - 5.0);
+                double y0 = yk + slope * (0.0 - xk);
+                double y1 = yk + slope * (10.0 - xk);
+                segs[k] = new Segment2d(new Vector2d(0.0, y0), new Vector2d(10.0, y1));
+            }
+
+            var shafts = new DirectionalLightShafts2d {
+                Bounds = new AxisAlignedBox2d(0, 0, 10, 10),
+                LightDirection = new Vector2d(0, -1),
+                OccluderSegments = segs
+            };
+            Assert.True(shafts.Compute(), shafts.Error);
+            Assert.True(shafts.Shafts.Count >= count, $"expected >= {count} lower-envelope slabs, got {shafts.Shafts.Count}");
+
+            // Every shaft vertex must lie on or above (y >=) the true highest blocking chord at its x
+            // Because rays travel in (0, -1) from y=10 down, the FIRST blocker encountered is max_k y_k(x)
+            foreach (LightShaft2d sh in shafts.Shafts) {
+                foreach (Vector2d v in sh.Polygon.Vertices) {
+                    double highestBlocker = 0.0;
+                    for (int k = 0; k < count; ++k) {
+                        double t = v.x / 10.0;
+                        double yk = segs[k].P0.y + t * (segs[k].P1.y - segs[k].P0.y);
+                        if (yk > highestBlocker) highestBlocker = yk;
+                    }
+                    Assert.True(v.y >= highestBlocker - 1e-8, $"shaft leaked below blocker at x={v.x}: y={v.y} < {highestBlocker}");
+                }
+            }
+        }
+
+        [Fact]
+        public void DirectionalLightShafts2d_CachedFrameOverflowAndTinyScale()
+        {
+            // Non-blocking #8: mutating LightDirection / Bounds after Compute() must not alter ToShaftMesh2d()
+            var op = new DirectionalLightShafts2d {
+                Bounds = new AxisAlignedBox2d(0, 0, 10, 10),
+                LightDirection = new Vector2d(0.25, -1.0),
+                OccluderSegments = new[] { new Segment2d(new Vector2d(2, 6), new Vector2d(7, 5)) }
+            };
+            Assert.True(op.Compute(), op.Error);
+            DMesh3 mBefore = op.ToShaftMesh2d();
+            op.LightDirection = new Vector2d(-1.0, 0.0);
+            op.Bounds = new AxisAlignedBox2d(-100, -100, 100, 100);
+            DMesh3 mAfter = op.ToShaftMesh2d();
+            Assert.Equal("", Invariance.Difference(mBefore, mAfter));
+            foreach (int vid in mBefore.VertexIndices()) {
+                Assert.Equal(mBefore.GetVertexUV(vid), mAfter.GetVertexUV(vid));
+                Assert.Equal(mBefore.GetVertexColor(vid), mAfter.GetVertexColor(vid));
+            }
+
+            // Non-blocking #9: ±1e308 bounds overflow must be refused cleanly
+            var huge = new DirectionalLightShafts2d {
+                Bounds = new AxisAlignedBox2d(-1e308, -1e308, 1e308, 1e308),
+                LightDirection = new Vector2d(0, -1)
+            };
+            Assert.False(huge.Compute());
+            Assert.False(huge.Ok);
+            Assert.NotEmpty(huge.Error);
+
+            // Blocking #4: extreme 2^-540 scale must preserve shaft count and normalized geometry
+            double tiny = ExactPoint3.ScaleB(1.0, -540);
+            var baseOp = new DirectionalLightShafts2d {
+                Bounds = new AxisAlignedBox2d(0, 0, 10, 10),
+                LightDirection = new Vector2d(0, -1),
+                OccluderSegments = new[] {
+                    new Segment2d(new Vector2d(0, 7), new Vector2d(4, 7)),
+                    new Segment2d(new Vector2d(6, 7), new Vector2d(10, 7))
+                }
+            };
+            Assert.True(baseOp.Compute(), baseOp.Error);
+
+            var tinyOp = new DirectionalLightShafts2d {
+                Bounds = new AxisAlignedBox2d(0, 0, 10 * tiny, 10 * tiny),
+                LightDirection = new Vector2d(0, -1),
+                // Use center/direction/extent because upstream Segment2d(p0, p1) squares direction in Normalize() and underflows below 2^-511.
+                OccluderSegments = new[] {
+                    new Segment2d(new Vector2d(2 * tiny, 7 * tiny), new Vector2d(1, 0), 2 * tiny),
+                    new Segment2d(new Vector2d(8 * tiny, 7 * tiny), new Vector2d(1, 0), 2 * tiny)
+                }
+            };
+            Assert.True(tinyOp.Compute(), tinyOp.Error);
+            Assert.Equal(baseOp.Shafts.Count, tinyOp.Shafts.Count);
+            for (int i = 0; i < baseOp.Shafts.Count; ++i) {
+                Assert.Equal(baseOp.Shafts[i].Width * tiny, tinyOp.Shafts[i].Width);
+                Assert.Equal(baseOp.Shafts[i].MaxAlongRay * tiny, tinyOp.Shafts[i].MaxAlongRay);
+            }
+
+            // Also verify OccluderPolygons at 2^-540 (raw Vector2d vertices, no Segment2d involved)
+            var tinyPolyOp = new DirectionalLightShafts2d {
+                Bounds = new AxisAlignedBox2d(0, 0, 10 * tiny, 10 * tiny),
+                LightDirection = new Vector2d(0, -1),
+                OccluderPolygons = new[] {
+                    new Polygon2d(new[] {
+                        new Vector2d(4 * tiny, 0), new Vector2d(6 * tiny, 0),
+                        new Vector2d(6 * tiny, 10 * tiny), new Vector2d(4 * tiny, 10 * tiny)
+                    })
+                }
+            };
+            Assert.True(tinyPolyOp.Compute(), tinyPolyOp.Error);
+            Assert.Equal(2, tinyPolyOp.Shafts.Count);
+            Assert.Equal(4 * tiny, tinyPolyOp.Shafts[0].Width);
+            Assert.Equal(4 * tiny, tinyPolyOp.Shafts[1].Width);
+        }
+
+        [Fact]
+        public void SoftVisibility2d_TinyScaleDiagonalWallsAndInstanceReuse()
+        {
+            // Blocking #4: extreme 2^-540 scale must preserve penumbras bit-identically
+            double tiny = ExactPoint3.ScaleB(1.0, -540);
+            var baseRes = new SoftVisibility2d(BuildRoomWithPillar()).Compute(new Vector2d(2, 5), 0.5);
+            Assert.True(baseRes.Ok && baseRes.Penumbras.Count >= 2);
+
+            var tinySim = new Similarity("2^-540", tiny, Matrix3d.Identity, Vector3d.Zero);
+            ConstrainedMesh2 tinyMesh = BuildRoomWithPillar(tinySim);
+            SoftVisibility2dResult tinyRes = new SoftVisibility2d(tinyMesh).Compute(new Vector2d(2 * tiny, 5 * tiny), 0.5 * tiny);
+            Assert.True(tinyRes.Ok);
+            Assert.Equal(baseRes.Penumbras.Count, tinyRes.Penumbras.Count);
+            for (int i = 0; i < baseRes.Penumbras.Count; ++i) {
+                Assert.Equal(baseRes.Penumbras[i].IsLeftSide, tinyRes.Penumbras[i].IsLeftSide);
+                Assert.Equal(baseRes.Penumbras[i].Intensities, tinyRes.Penumbras[i].Intensities);
+                foreach (Vector2d v in tinyRes.Penumbras[i].ClippedVertices)
+                    Assert.True(tinyMesh.TryLocate(v, out _), $"2^-540 vertex leaked: {v}");
+            }
+
+            // Blocking #3: diagonal walls across multiple rotation angles must never leak
+            foreach (double deg in new[] { 13.0, 37.0, 45.0, 61.0 }) {
+                var rot = new Similarity($"rot {deg}", 1.0, Matrix3d.AxisAngleD(Vector3d.AxisZ, deg), Vector3d.Zero);
+                ConstrainedMesh2 rm = BuildRoomWithPillar(rot);
+                var rsv = new SoftVisibility2d(rm);
+                SoftVisibility2dResult rr = rsv.Compute(rot.Apply2d(new Vector2d(2, 5)), 0.75);
+                Assert.True(rr.Ok);
+                Assert.True(rr.Penumbras.Count >= 2);
+                foreach (PenumbraWedge2d w in rr.Penumbras) {
+                    foreach (Vector2d v in w.ClippedVertices)
+                        Assert.True(rm.TryLocate(v, out _), $"rot {deg}: vertex {v} leaked outside mesh");
+                }
+            }
+
+            // Non-blocking #12: reuse on a single SoftVisibility2d instance including lightRadius >= dClose
+            ConstrainedMesh2 room = BuildRoomWithPillar();
+            var shared = new SoftVisibility2d(room);
+            SoftVisibility2dResult q1 = shared.Compute(new Vector2d(2, 5), 0.5);
+            SoftVisibility2dResult q2 = shared.Compute(new Vector2d(8, 5), 100.0); // > dClose
+            SoftVisibility2dResult q3 = shared.Compute(new Vector2d(2, 5), 0.0);
+            Assert.True(q1.Ok && q1.Penumbras.Count >= 2);
+            Assert.True(q2.Ok && q2.Penumbras.Count >= 2);
+            foreach (PenumbraWedge2d w in q2.Penumbras)
+                foreach (Vector2d v in w.ClippedVertices)
+                    Assert.True(room.TryLocate(v, out _), $"clamped large radius leaked: {v}");
+            Assert.True(q3.Ok && q3.Penumbras.Count == 0);
+        }
+
+        [Fact]
+        public void PolygonGradient2d_RefinedPow2NonFiniteAndHugeUvScale()
+        {
+            var sq = Square(0, 0, 2.0);
+            var g0 = new PolygonGradient2d { Polygon = sq, TargetEdgeLength = 0.5 };
+            Assert.True(g0.Compute(), g0.Error);
+
+            foreach (Similarity s in new[] { Similarity.Pow2Small, Similarity.Pow2Large }) {
+                var gs = new PolygonGradient2d {
+                    GeneralPolygon = Transform2D(new GeneralPolygon2d(sq), s),
+                    TargetEdgeLength = 0.5 * s.Scale
+                };
+                Assert.True(gs.Compute(), s.Name + ": " + gs.Error);
+                Assert.Equal(g0.Mesh.Vertices.Count, gs.Mesh.Vertices.Count);
+                Assert.Equal(g0.MaxDepth * s.Scale, gs.MaxDepth);
+                for (int i = 0; i < g0.Mesh.Vertices.Count; ++i) {
+                    Assert.Equal(g0.NormalizedDepths[i], gs.NormalizedDepths[i]);
+                    Assert.Equal(g0.InwardNormals[i], gs.InwardNormals[i]);
+                }
+            }
+
+            // Huge uvScale overflows float -> guarded cleanly to finite 0f UVs
+            DMesh3 shaded = g0.ToShadedMesh2d(uvScale: 1e300);
+            Assert.NotNull(shaded);
+            foreach (int vid in shaded.VertexIndices()) {
+                Vector2f uv = shaded.GetVertexUV(vid);
+                Assert.True(MathUtil.IsFinite(uv.x) && MathUtil.IsFinite(uv.y));
+            }
+
+            // Non-finite polygon vertices refused cleanly
+            var bad = new PolygonGradient2d {
+                Polygon = new Polygon2d(new[] { new Vector2d(0, 0), new Vector2d(double.NaN, 0), new Vector2d(1, 1) })
+            };
+            Assert.False(bad.Compute());
+            Assert.Equal(PolygonGradientStatus.InvalidInput, bad.Status);
+        }
+
+        [Fact]
+        public void PolygonReliefGenerator_ExtremeScalesCapsNegativeProfileAndMultiHole()
+        {
+            // Blocking #5: 2^550 and 2^-550 must produce finite unit normals (not NaN or collapsed to (0,0,1))
+            foreach (int exp in new[] { 550, -550 }) {
+                double sc = ExactPoint3.ScaleB(1.0, exp);
+                var g = new PolygonReliefGenerator {
+                    Polygon = Square(0, 0, 2.0 * sc),
+                    BevelWidth = 0.5 * sc,
+                    Height = 1.0 * sc,
+                    ProfileSteps = 4,
+                    Profile = ReliefBevelProfile.QuarterCircle,
+                    IncludeBackCap = false,
+                    UvScale = 1.0
+                };
+                Assert.True(g.Compute(), $"exp={exp}: {g.Error}");
+                Assert.True(Invariance.AllFinite(g.Result));
+                bool anyTilted = false;
+                foreach (int vid in g.Result.VertexIndices()) {
+                    Vector3f n = g.Result.GetVertexNormal(vid);
+                    Assert.True(MathUtil.IsFinite(n.x) && MathUtil.IsFinite(n.y) && MathUtil.IsFinite(n.z), $"exp={exp}: non-finite normal {n}");
+                    Assert.InRange(n.Length, 0.999f, 1.001f);
+                    if (n.x * n.x + n.y * n.y > 0.01f) anyTilted = true;
+                    Vector2f uv = g.Result.GetVertexUV(vid);
+                    Assert.True(MathUtil.IsFinite(uv.x) && MathUtil.IsFinite(uv.y), $"exp={exp}: non-finite uv {uv}");
+                }
+                Assert.True(anyTilted, $"exp={exp}: bevel normals collapsed to pure +Z");
+            }
+
+            // Non-blocking #11: ProfileSteps > MaxProfileSteps and negative CustomProfileF refused
+            var overSteps = new PolygonReliefGenerator {
+                Polygon = Square(0, 0, 2.0),
+                ProfileSteps = PolygonReliefGenerator.MaxProfileSteps + 1
+            };
+            Assert.False(overSteps.Compute());
+            Assert.Equal(PolygonReliefStatus.InvalidInput, overSteps.Status);
+
+            var maxIntSteps = new PolygonReliefGenerator {
+                Polygon = Square(0, 0, 2.0),
+                ProfileSteps = int.MaxValue
+            };
+            Assert.False(maxIntSteps.Compute());
+            Assert.Equal(PolygonReliefStatus.InvalidInput, maxIntSteps.Status);
+
+            var negProfile = new PolygonReliefGenerator {
+                Polygon = Square(0, 0, 2.0),
+                CustomProfileF = u => u - 0.5
+            };
+            Assert.False(negProfile.Compute());
+            Assert.Equal(PolygonReliefStatus.InvalidInput, negProfile.Status);
+
+            // ProfileSteps=1 vs 4 on QuarterCircle: strictly more triangles and closer volume to 8/3
+            var s1 = new PolygonReliefGenerator { Polygon = Square(0, 0, 2.0), BevelWidth = 1.0, Height = 1.0, ProfileSteps = 1, Profile = ReliefBevelProfile.QuarterCircle, IncludeBackCap = true };
+            var s4 = new PolygonReliefGenerator { Polygon = Square(0, 0, 2.0), BevelWidth = 1.0, Height = 1.0, ProfileSteps = 4, Profile = ReliefBevelProfile.QuarterCircle, IncludeBackCap = true };
+            Assert.True(s1.Compute() && s4.Compute());
+            Assert.True(s4.Result.TriangleCount > s1.Result.TriangleCount);
+            Assert.True(Math.Abs(Invariance.Volume(s4.Result) - 8.0 / 3.0) < Math.Abs(Invariance.Volume(s1.Result) - 8.0 / 3.0));
+
+            // Multi-hole polygon with IncludeBackCap = true
+            var multiHole = new GeneralPolygon2d(Square(0, 0, 10.0));
+            multiHole.AddHole(CwSquare(1.5, 1.5, 2.0), bCheckContainment: true, bCheckOrientation: true);
+            multiHole.AddHole(CwSquare(6.5, 6.5, 2.0), bCheckContainment: true, bCheckOrientation: true);
+            var mhGen = new PolygonReliefGenerator {
+                GeneralPolygon = multiHole,
+                BevelWidth = 0.4,
+                Height = 0.8,
+                ProfileSteps = 3,
+                Profile = ReliefBevelProfile.SmoothStep,
+                IncludeBackCap = true
+            };
+            Assert.True(mhGen.Compute(), mhGen.Error);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(mhGen.Result, true));
+            Assert.True(Invariance.Volume(mhGen.Result) > 0.0);
+        }
     }
 }

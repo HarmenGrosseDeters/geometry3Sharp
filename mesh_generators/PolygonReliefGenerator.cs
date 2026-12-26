@@ -66,6 +66,9 @@ namespace gs
         /// <summary> Triangle group ID for the optional back cap at <c>z = 0</c>. </summary>
         public const int BackCapGroupId = 2;
 
+        /// <summary> Maximum allowed value of <see cref="ProfileSteps"/>. </summary>
+        public const int MaxProfileSteps = 1024;
+
         /// <summary> Input polygon with optional holes (takes precedence over <see cref="Polygon"/> when both are set). </summary>
         public GeneralPolygon2d? GeneralPolygon { get; set; }
 
@@ -78,13 +81,17 @@ namespace gs
         /// <summary> Vertical relief elevation at <c>u = 1</c> (must be finite and <c>&gt; 0</c>). </summary>
         public double Height { get; set; } = 1.0;
 
-        /// <summary> Number of bevel elevation bands (<c>&gt;= 1</c>). </summary>
+        /// <summary> Number of bevel elevation bands (in <c>[1, MaxProfileSteps]</c>). </summary>
         public int ProfileSteps { get; set; } = 4;
 
         /// <summary> Built-in bevel elevation profile used when <see cref="CustomProfileF"/> is null. </summary>
         public ReliefBevelProfile Profile { get; set; } = ReliefBevelProfile.QuarterCircle;
 
-        /// <summary> Optional custom elevation profile mapping normalized depth <c>u ∈ [0, 1]</c> to normalized height. </summary>
+        /// <summary>
+        /// Optional custom elevation profile mapping normalized depth <c>u ∈ [0, 1]</c> to a finite, non-negative
+        /// normalized height. Base vertices (<c>t &lt;= 0</c>) are always clamped to <c>z = 0</c> so watertight
+        /// closure with the optional back cap is preserved.
+        /// </summary>
         public Func<double, double>? CustomProfileF { get; set; }
 
         /// <summary> When <c>true</c>, closes the underside at <c>z = 0</c> (group <see cref="BackCapGroupId"/>) and enforces full watertight cleanliness. </summary>
@@ -136,8 +143,8 @@ namespace gs
                 return Fail(PolygonReliefStatus.InvalidInput, "BevelWidth must be finite and strictly positive.");
             if (!MathUtil.IsFinite(Height) || Height <= 0.0)
                 return Fail(PolygonReliefStatus.InvalidInput, "Height must be finite and strictly positive.");
-            if (ProfileSteps < 1)
-                return Fail(PolygonReliefStatus.InvalidInput, "ProfileSteps must be at least 1.");
+            if (ProfileSteps < 1 || ProfileSteps > MaxProfileSteps)
+                return Fail(PolygonReliefStatus.InvalidInput, $"ProfileSteps must be in [1, {MaxProfileSteps}].");
             if (!MathUtil.IsFinite(UvScale))
                 return Fail(PolygonReliefStatus.InvalidInput, "UvScale must be finite.");
             if (CustomProfileF == null && !Enum.IsDefined(typeof(ReliefBevelProfile), Profile))
@@ -291,8 +298,8 @@ namespace gs
                 } else {
                     double u = t >= BevelWidth ? 1.0 : t / BevelWidth;
                     double h = EvaluateProfile(u);
-                    if (!MathUtil.IsFinite(h))
-                        return Fail(PolygonReliefStatus.InvalidInput, $"Profile function returned non-finite value at u={u}.");
+                    if (!MathUtil.IsFinite(h) || h < 0.0)
+                        return Fail(PolygonReliefStatus.InvalidInput, $"Profile function returned invalid value ({h}) at u={u}; expected finite and non-negative.");
                     z = Height * h;
                     if (!MathUtil.IsFinite(z))
                         return Fail(PolygonReliefStatus.MeshNotClean, $"Non-finite elevation at vertex {i}.");
@@ -433,13 +440,36 @@ namespace gs
             var allNormals = new Vector3d[maxVid];
             var hasUpper = new bool[maxVid];
 
+            // Compute a global power-of-two edge scale so Cross() neither overflows at 2^550 nor underflows at 2^-550
+            // while keeping exact relative area weights between all triangles.
+            double maxEdgeCoord = 0.0;
             foreach (int tid in mesh.TriangleIndices()) {
                 Index3i tri = mesh.GetTriangle(tid);
                 Vector3d a = mesh.GetVertex(tri.a);
                 Vector3d b = mesh.GetVertex(tri.b);
                 Vector3d c = mesh.GetVertex(tri.c);
-                // Area-weighted face normal (2x area vector)
-                Vector3d fn = (b - a).Cross(c - a);
+                double m = Math.Max(
+                    Math.Max(Math.Max(Math.Abs(b.x - a.x), Math.Abs(b.y - a.y)), Math.Abs(b.z - a.z)),
+                    Math.Max(Math.Max(Math.Abs(c.x - a.x), Math.Abs(c.y - a.y)), Math.Abs(c.z - a.z)));
+                if (m > maxEdgeCoord) maxEdgeCoord = m;
+            }
+            int edgeExp = maxEdgeCoord > 0.0 ? BinaryExp(maxEdgeCoord) : 0;
+
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i tri = mesh.GetTriangle(tid);
+                Vector3d a = mesh.GetVertex(tri.a);
+                Vector3d b = mesh.GetVertex(tri.b);
+                Vector3d c = mesh.GetVertex(tri.c);
+                Vector3d ab = new Vector3d(
+                    ExactPoint3.ScaleB(b.x - a.x, -edgeExp),
+                    ExactPoint3.ScaleB(b.y - a.y, -edgeExp),
+                    ExactPoint3.ScaleB(b.z - a.z, -edgeExp));
+                Vector3d ac = new Vector3d(
+                    ExactPoint3.ScaleB(c.x - a.x, -edgeExp),
+                    ExactPoint3.ScaleB(c.y - a.y, -edgeExp),
+                    ExactPoint3.ScaleB(c.z - a.z, -edgeExp));
+                // Area-weighted face normal (2x scaled area vector)
+                Vector3d fn = ab.Cross(ac);
                 int g = mesh.GetTriangleGroup(tid);
 
                 allNormals[tri.a] += fn;
@@ -462,7 +492,11 @@ namespace gs
                 Vector3d n = NormalizeScaled3(nSum);
                 if (n == Vector3d.Zero) n = new Vector3d(0.0, 0.0, 1.0);
                 mesh.SetVertexNormal(vid, new Vector3f((float)n.x, (float)n.y, (float)n.z));
-                mesh.SetVertexUV(vid, new Vector2f((float)(p.x * UvScale), (float)(p.y * UvScale)));
+                double ux = p.x * UvScale;
+                double uy = p.y * UvScale;
+                float fux = MathUtil.IsFinite(ux) && Math.Abs(ux) <= float.MaxValue ? (float)ux : 0f;
+                float fuy = MathUtil.IsFinite(uy) && Math.Abs(uy) <= float.MaxValue ? (float)uy : 0f;
+                mesh.SetVertexUV(vid, new Vector2f(fux, fuy));
 
                 double hNorm = maxZ > 0.0 ? p.z / maxZ : 0.0;
                 if (hNorm < 0.0) hNorm = 0.0;
