@@ -66,11 +66,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, Share(Canopy(gap), Canopy(gap)));
         }
 
-        // 80 % of the rim at open edges (gap 2.6): a hole closed almost from edge to edge
+        // over a post of 2.2 x 0.2: about 80 % of the rim lies at open edges, a hole closed almost from edge to edge
         [Fact]
         public void AFloorWithMostOfItsRimAtOpenEdges_ClosesAHole()
         {
-            Assert.Equal(0, Share(Canopy(2.6), FilledCanopy(2.6)));
+            Assert.Equal(0, Share(Canopy(2.9), FilledCanopy(2.9)));
         }
 
         [Theory]
