@@ -275,16 +275,16 @@ namespace gs
         /// 5 to 20 % of the repair's time
         /// </summary>
         public bool CheckSelfIntersections = false;
-        /// <summary> output (CheckSelfIntersections): true if the result crosses itself. null: not checked, or the last Apply() did not finish </summary>
+        /// <summary> output (CheckSelfIntersections): true if the result crosses itself. null: not checked, because the last Apply() did not finish or a corner of the result is not finite, or not asked for </summary>
         public bool? ResultSelfIntersects { get; private set; }
 
         /// <summary>
         /// Report, changes neither the result nor the return value: with more than 0, Apply() measures how much volume the result lost and added, from this many random points (100000:
         /// about 0.001 of the solid): the figures of <see cref="MeshRepairMetrics.VolumeIoU(DMesh3, DMesh3, out double, out double, int, int)"/> for a copy of the mesh as given. Default 0: not measured, because it takes
-        /// longer than the repair itself. Where the file joins triangles of different bodies, its solid is not clear, and a good result can show a difference
+        /// longer than the repair itself (a cancel while it runs has no effect, the repair is done then). Where the file joins triangles of different bodies, its solid is not clear, and a good result can show a difference
         /// </summary>
         public int ResultVolumeSamples = 0;
-        /// <summary> output (ResultVolumeSamples): the volume common to input and result over the volume of both together. NaN, never 0 or 1: not measured, or the input encloses nothing, or no point met its solid </summary>
+        /// <summary> output (ResultVolumeSamples): the volume common to input and result over the volume of both together. NaN, never 0 or 1: not measured, or the input encloses nothing, or no point met its solid, or a corner of the result is not finite </summary>
         public double MeasuredVolumeIoU { get; private set; } = double.NaN;
         /// <summary> output (ResultVolumeSamples): the share of the input's solid that the result lacks. NaN: as MeasuredVolumeIoU </summary>
         public double ResultVolumeMissing { get; private set; } = double.NaN;
@@ -302,9 +302,12 @@ namespace gs
             DMesh3 given = ResultVolumeSamples > 0 && Mesh != null ? new DMesh3(Mesh, false, MeshComponents.None) : null;
             if (repair() == false)
                 return false;
-            if (CheckSelfIntersections)
+            if (CheckSelfIntersections && triangles_finite(Mesh))
                 ResultSelfIntersects = MeshRepairMetrics.HasSelfIntersections(Mesh);
-            if (given != null) {
+            if (given != null && triangles_finite(Mesh)) {
+                // (a triangle with a corner that is not finite encloses nothing)
+                foreach (int tid in given.TriangleIndices().Where(t => corners_finite(given, given.GetTriangle(t)) == false).ToList())
+                    given.RemoveTriangle(tid);
                 double iou = MeshRepairMetrics.VolumeIoU(given, Mesh, out double missing, out double extra, ResultVolumeSamples, 1);
                 // (missing is NaN where no point met the solid of the input: nothing was measured, whatever the share reads)
                 if (double.IsNaN(iou) == false && double.IsNaN(missing) == false && given.TriangleCount > 0) {
@@ -314,6 +317,16 @@ namespace gs
                 }
             }
             return true;
+        }
+
+        // (the exact tests throw for a corner that is not finite, and the repair itself does not)
+        static bool triangles_finite(DMesh3 mesh)
+        {
+            return mesh.Triangles().All(t => corners_finite(mesh, t));
+        }
+        static bool corners_finite(DMesh3 mesh, Index3i t)
+        {
+            return mesh.GetVertex(t.a).IsFinite && mesh.GetVertex(t.b).IsFinite && mesh.GetVertex(t.c).IsFinite;
         }
 
         bool repair()

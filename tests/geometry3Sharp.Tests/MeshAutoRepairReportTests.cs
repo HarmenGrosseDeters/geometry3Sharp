@@ -171,16 +171,65 @@ namespace geometry3Sharp.Tests
             Assert.True(double.IsNaN(r.MeasuredVolumeIoU));
         }
 
-        // no point meets the solid of a thin plate: not measured, never 0
-        [Fact]
-        public void NoPointInTheSolid_IsNotMeasured()
+        // thin plates and so few points that some have none in the solid: then nothing was measured, never 0
+        [Theory]
+        [InlineData(1)]
+        [InlineData(20)]
+        public void NoPointInTheSolid_IsNotMeasured(int samples)
         {
-            DMesh3 plate = Box(Vector3d.Zero, 1);
-            MeshTransforms.Scale(plate, new Vector3d(1, 1, 1e-6), Vector3d.Zero);
-            MeshTransforms.Rotate(plate, Vector3d.Zero, new Quaterniond(new Vector3d(1, 2, 3).Normalized, 40));
-            MeshAutoRepair r = Repair(plate, 1);
+            int none = 0;
+            for (int k = 0; k < 8; ++k) {
+                DMesh3 plate = new GridBox3Generator { Box = new Box3d(new Vector3d(k, 0, 0), new Vector3d(3 + k, 2, 0.002)), EdgeVertices = 3 }.Generate().MakeDMesh();
+                new MergeCoincidentEdges(plate).Apply();
+                MeshTransforms.Rotate(plate, Vector3d.Zero, new Quaterniond(new Vector3d(1, 2, 3).Normalized, 20 + 9 * k));
+                plate = new DMesh3(plate, true);
+                plate.RemoveTriangle(0);
+                MeshAutoRepair r = Repair(plate, samples);
+                Assert.True(r.Apply());
+                Assert.Equal(double.IsNaN(r.ResultVolumeMissing), double.IsNaN(r.MeasuredVolumeIoU));
+                if (double.IsNaN(r.MeasuredVolumeIoU)) {
+                    Assert.True(double.IsNaN(r.ResultVolumeExtra));
+                    ++none;
+                }
+            }
+            Assert.True(none > 0);
+        }
+
+        // a corner of the result that is not finite: the repair goes on as without the reports, and they say "not checked". (The exact test throws for such a corner)
+        [Theory]
+        [InlineData(double.NaN, false)]
+        [InlineData(double.PositiveInfinity, false)]
+        [InlineData(double.NaN, true)]
+        [InlineData(double.PositiveInfinity, true)]
+        public void CornersThatAreNotFinite(double value, bool all)
+        {
+            foreach (string name in new[] { "whole", "hole", "crossing" }) {
+                DMesh3 m = Scene(name);
+                foreach (int v in m.VertexIndices().ToArray())
+                    if (all || v == 5)
+                        m.SetVertex(v, new Vector3d(value, 0, 0));
+                var plain = new MeshAutoRepair(new DMesh3(m));
+                MeshAutoRepair r = Repair(m);
+                Assert.Equal(plain.Apply(), r.Apply());
+                Assert.Equal(plain.Mesh.TriangleCount, r.Mesh.TriangleCount);
+                Assert.Null(r.ResultSelfIntersects);
+                Assert.True(double.IsNaN(r.MeasuredVolumeIoU) && double.IsNaN(r.ResultVolumeMissing) && double.IsNaN(r.ResultVolumeExtra));
+            }
+        }
+
+        // a loose triangle that is not finite, which the repair removes: the rest is measured
+        [Theory]
+        [InlineData(double.NaN)]
+        [InlineData(double.PositiveInfinity)]
+        public void LooseTriangleThatIsNotFinite_LeavesTheRestMeasured(double value)
+        {
+            DMesh3 m = Scene("hole");
+            m.AppendTriangle(m.AppendVertex(new Vector3d(value, 0, 0)), m.AppendVertex(new Vector3d(3, 0, 0)), m.AppendVertex(new Vector3d(3, 1, 0)));
+            MeshAutoRepair r = Repair(m);
             Assert.True(r.Apply());
-            Assert.True(double.IsNaN(r.MeasuredVolumeIoU) && double.IsNaN(r.ResultVolumeMissing) && double.IsNaN(r.ResultVolumeExtra));
+            Assert.True(r.Mesh.IsClosed());
+            Assert.False(r.ResultSelfIntersects);
+            Assert.InRange(r.MeasuredVolumeIoU, 0.99, 1);
         }
 
         [Fact]
