@@ -246,7 +246,7 @@ namespace gs
                 int attempt = order[next];
                 ++AttemptCount;
                 SmoothingFailed = false;
-                blownUp = false;
+                blownUp = largeAndCuts = false;
                 FillTriangles = new int[0];
                 FillVertices = new int[0];
                 bool fromLiepa = attempt >= lengths.Count;
@@ -289,12 +289,19 @@ namespace gs
                 bool slivers = sound && declineSlivers && HasSliver(Mesh, FillTriangles);
                 if (attempt == bareAttempt && judge_degenerate && ConstrainToHoleInterior && HoleFillDegenerate.Spoils(Mesh, FillTriangles))
                     order.Insert(next + 1, cleanAttempt);       // (also where it is declined: the clean one may pass)
-                else if (blownUp || (degenerate && !slivers) || (guarded && !sound && FillTriangles.Length >= LargeFill)) {
+                else if (!sound && (!blownUp || largeAndCuts) && FillTriangles.Length >= LargeFill) {
+                    // a large fill that is not sound, but did not blow up: the clearly coarser lengths next, which cost little and can still give a smooth fill
+                    // (where TargetEdgeLength is far below the edges of the rim), then the bare triangulation. Shorter edges helped after 3 of 251 of those on 173 real models, and took most of the time
+                    double coarser = 1.2 * lengths[attempt % lengths.Count];
+                    List<int> rest = order.GetRange(next + 1, order.Count - next - 1);
+                    order.RemoveRange(next + 1, rest.Count);
+                    order.AddRange(rest.OrderBy(k => k >= bareAttempt ? 1 : lengths[k % lengths.Count] > coarser ? 0 : 2));     // (stable)
+                }
+                else if (blownUp || (degenerate && !slivers)) {
                     // this fill would be taken but for the degenerate triangle: the bare triangulation without one next. The other
                     // lengths change little about it, and on a narrow hole their remeshing can make hundreds of thousands of
                     // triangles. (Where an attempt is declined anyway, the order stays, so other fills are what they were.)
                     // The same after a fill that the smoothing blew up: that comes mostly from the triangles around the hole, not from the length
-                    // And after a large fill that is not sound: another length helped after 3 of 251 of those on 173 real models, and took most of the time
                     int bare = order.IndexOf(bareAttempt, next + 1);
                     if (bare > next + 1) { order.RemoveAt(bare); order.Insert(next + 1, bareAttempt); }
                 }
@@ -1270,6 +1277,8 @@ namespace gs
         internal int MostTriangles;
         // the smoothing of this attempt blew the fill up, or its remeshing ran away or would need far too many triangles: declined at once
         bool blownUp;
+        // it was declined only because it has LargeFill triangles and cuts the mesh: a fill of fewer triangles can still be sound
+        bool largeAndCuts;
 
         // not with an offset, whose fill is meant to leave the surface, and not where the caller sets up the remeshing, eg with other edge lengths
         bool ends_early => OffsetDistance <= 0 && ConfigureRemesherF == null;
@@ -1284,12 +1293,10 @@ namespace gs
         // BlownUpTriangles triangles, and grew more than BlownUpArea times and cuts the mesh as it is, or grew more than BlownUpAreaAnyway times.
         bool blows_up(MeshFaceSelection tris, double areaBefore, double targetEdgeLength)
         {
-            // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 334 on real models), which can make five times the triangles
-            if (tris.Count >= LargeFill && fill_cuts_mesh(tris.ToArray()))
-                return true;
             double area = area_of(tris);
+            // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 334 on real models), which can make five times the triangles
             if (!(area > BlownUpArea * areaBefore && area > BlownUpTriangles * triangle_area(targetEdgeLength)))
-                return false;
+                return largeAndCuts = tris.Count >= LargeFill && fill_cuts_mesh(tris.ToArray());
             return area > BlownUpAreaAnyway * areaBefore || fill_cuts_mesh(tris.ToArray());
         }
 
