@@ -23,7 +23,8 @@ namespace g3
 
         public SetGroupBehavior Group = SetGroupBehavior.AutoGenerate;
 
-        // set new position based on original loop vertex position, normal, and index
+        // set new position based on original loop vertex position, normal, and index. The normal is the one stored in the mesh, if it has
+        // normals (a mesh built with new DMesh3() stores (0, 1, 0) until MeshNormals.QuickCompute(mesh) is called), else a computed one
         public Func<Vector3d, Vector3f, int, Vector3d> ExtrudedPositionF;
 
         // outputs
