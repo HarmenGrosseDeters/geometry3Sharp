@@ -349,7 +349,7 @@ namespace geometry3Sharp.Tests
 
         // a large fill that is in nobody's way: the trial leaves no trace, not even in the ids
         [Theory]
-        [InlineData(0.3, false)] [InlineData(0.1, false)] [InlineData(0.01, true)] [InlineData(0.01, false)]
+        [InlineData(0.7, false)] [InlineData(0.3, false)] [InlineData(0.01, true)] [InlineData(0.01, false)]
         public void ALargeFillThatMeetsNothing_IsTheSameWithTheTrial(double steep, bool lid)
         {
             DMesh3 m = Horn(steep, lid, Large), old = new DMesh3(m);
@@ -379,6 +379,25 @@ namespace geometry3Sharp.Tests
             AssertSameBits(old, m);
         }
 
+        [Fact]
+        public void TheTrial_IsSmall_AndTakesTheSettings()
+        {
+            int size(Action<SmoothedHoleFill> set, out int made)
+            {
+                SmoothedHoleFill f = Fill(Horn(0.01, true, Large));
+                f.ConstrainToHoleInterior = true;
+                set(f);
+                f.Apply();
+                made = f.FillTriangles.Length;
+                return f.TrialSize;
+            }
+            int usual = size(f => { }, out int fine);
+            Assert.True(usual > 100 && 5 * usual < fine, $"{usual} {fine}");
+            Assert.NotEqual(usual, size(f => f.SmoothAlpha = 0.1, out _));
+            Assert.NotEqual(usual, size(f => f.InitialRemeshPasses = 2, out _));
+            Assert.Equal(0, size(f => f.TrialTriangles = NoTrial, out _));
+        }
+
         // the bare triangulation is not possible either (a needle stands through the hole): the others are still tried, and the answer is the same
         [Fact]
         public void WhereTheFlatFillIsNotSoundEither_TheOthersFollow()
@@ -398,18 +417,27 @@ namespace geometry3Sharp.Tests
         }
 
         // where the caller changes what the trial stands on, there is none
-        [Fact]
-        public void WithoutTheSmoothing_OrWithOwnSettings_ThereIsNoTrial()
+        [Theory]
+        [InlineData("no smoothing")] [InlineData("own remesher")] [InlineData("no remeshing before")] [InlineData("no remeshing after")] [InlineData("surroundings remeshed")]
+        [InlineData("no triangulation")] [InlineData("no steps")]
+        public void WithoutTheSmoothing_OrWithOwnSettings_ThereIsNoTrial(string what)
         {
-            foreach (Action<SmoothedHoleFill> set in new Action<SmoothedHoleFill>[] { f => f.EnableLaplacianSmooth = false, f => f.ConfigureRemesherF = (r, first) => { }, f => f.RemeshBeforeSmooth = false }) {
-                DMesh3 m = Horn(0.5, true, Large), old = new DMesh3(m);
-                SmoothedHoleFill f = Fill(m), g = Fill(old);
-                set(f); set(g);
-                g.TrialTriangles = NoTrial;
-                Assert.Equal(g.Apply(), f.Apply());
-                Assert.Equal(g.AttemptCount, f.AttemptCount);
-                AssertSameBits(old, m);
-            }
+            DMesh3 m = Horn(1, true, Large), old = new DMesh3(m);
+            SmoothedHoleFill f = Fill(m), g = Fill(old);
+            foreach (SmoothedHoleFill x in new[] { f, g })
+                switch (what) {
+                    case "no smoothing": x.EnableLaplacianSmooth = false; break;
+                    case "own remesher": x.ConfigureRemesherF = (r, first) => { }; break;
+                    case "no remeshing before": x.RemeshBeforeSmooth = false; break;
+                    case "no remeshing after": x.RemeshAfterSmooth = false; break;
+                    case "surroundings remeshed": x.KeepSurroundings = x.FallBackToConstrained = false; x.VolumeGuard = 0; break;
+                    case "no triangulation": x.startFromLiepa = false; break;
+                    case "no steps": x.SmoothSolveIterations = 0; break;
+                }
+            g.TrialTriangles = NoTrial;
+            Assert.Equal(g.Apply(), f.Apply());
+            Assert.Equal(g.AttemptCount, f.AttemptCount);
+            AssertSameBits(old, m);
         }
 
         [Theory]

@@ -525,11 +525,14 @@ namespace gs
                 TargetEdgeLength = TrialEdges * length, SmoothAlpha = SmoothAlpha, InitialRemeshPasses = InitialRemeshPasses,
                 ConstrainToHoleInterior = true, isTrial = true
             };
-            return trial.fill_once(loop, TrialEdges * length) == 1 && trial.trialCuts;
+            bool filled = trial.fill_once(loop, TrialEdges * length) == 1;
+            TrialSize = trial.TrialSize;
+            return filled && trial.trialCuts;
         }
         const double TrialEdges = 4, TrialGrowth = 2;
         internal double TrialTriangles = 2000;      // (a field for the tests)
         bool isTrial, trialCuts;
+        internal int TrialSize { get; private set; }     // triangles of the trial fill (for the tests)
 
         // a coarse fill is made and refined to TargetEdgeLength
         bool refine;
@@ -1459,6 +1462,7 @@ namespace gs
         {
             double area = area_of(tris);
             if (isTrial) {
+                TrialSize = tris.Count;
                 trialCuts = TrialEdges * TrialEdges * tris.Count >= TrialTriangles && area >= TrialGrowth * areaBefore && fill_cuts_mesh(tris.ToArray());
                 return true;
             }
