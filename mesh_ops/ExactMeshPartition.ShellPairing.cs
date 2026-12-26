@@ -321,15 +321,19 @@ namespace g3
                 // whether each triangle of the rounded cell r with a known origin can come from the cell s or from a shell around something inside it
                 bool comes_from(int r, int s)
                 {
-                    int left = known[r] - shared[s][r];
-                    if (left == 0 || !around.TryGetValue(r, out List<List<int>> walls)) return left == 0;
+                    around.TryGetValue(r, out List<List<int>> walls);
+                    if (shared[s][r] + (walls == null ? 0 : walls.Count) < known[r]) return false;
+                    if (walls == null) return true;
                     var inside = new Dictionary<int, bool>();
-                    foreach (List<int> common in walls)
+                    foreach (List<int> common in walls) {
+                        bool found = false;
                         foreach (int z in common) {
                             if (!inside.TryGetValue(z, out bool isInside)) inside[z] = isInside = is_shell_inside(exact, exactShell, exactPos, z, s);
-                            if (isInside) { --left; break; }
+                            found |= isInside;
                         }
-                    return left == 0;
+                        if (!found) return false;
+                    }
+                    return true;
                 }
                 var candidates = new Dictionary<int, List<int>>();
                 foreach (int s in order) {
