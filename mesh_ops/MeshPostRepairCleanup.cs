@@ -130,6 +130,7 @@ namespace gs
             componentOfTriangle = null;
             componentArea = componentSpent = null;
             refusedNeedles.Clear();
+            trianglesToAsk = edgesToAsk = null;
             ModifiedTriangles?.Clear();
 
             remove_duplicate_triangles();
@@ -139,17 +140,18 @@ namespace gs
                 if (n == 0)
                     break;
             }
+            trianglesToAsk = edgesToAsk = null;
             MeshEditor.RemoveIsolatedTriangles(Mesh);
             if (ModifiedTriangles != null) {
                 int nBowties = 0;
-                foreach (int vid in MeshIterators.BowtieVertices(Mesh)) {
+                foreach (int vid in MeshIterators.bowtie_vertices(Mesh)) {
                     nBowties++;
                     foreach (int tid in Mesh.VtxTrianglesItr(vid))
                         ModifiedTriangles.Add(tid);
                 }
                 DisconnectedBowties = nBowties;
             } else {
-                DisconnectedBowties = MeshIterators.BowtieVertices(Mesh).Count();
+                DisconnectedBowties = MeshIterators.bowtie_vertices(Mesh).Count;
             }
             if (DisconnectedBowties > 0)
                 new MeshEditor(Mesh).DisconnectAllBowties();
@@ -185,20 +187,12 @@ namespace gs
         // would be non-manifold), so the pair is a zero-volume component of its own. Remove both.
         void remove_duplicate_triangles()
         {
-            var seen = new Dictionary<Index3i, int>();
-            var remove = new List<int>();
-            foreach (int tid in Mesh.TriangleIndices()) {
-                Index3i key = sorted(Mesh.GetTriangle(tid));
-                int other;
-                if (seen.TryGetValue(key, out other)) {
-                    remove.Add(tid); remove.Add(other);
-                    seen.Remove(key);
-                } else
-                    seen[key] = tid;
-            }
-            foreach (int tid in remove)
-                if (Mesh.IsTriangle(tid) && Mesh.RemoveTriangle(tid, true, false) == MeshResult.Ok)
-                    RemovedDuplicates++;
+            // (two vertices have one edge at most, so the two triangles share all three edges)
+            List<int> second = MeshIterators.where(Mesh.MaxTriangleID, (tid) => Mesh.IsTriangle(tid) && copy_of(tid) >= 0 && copy_of(tid) < tid);
+            foreach (int copy in second)
+                foreach (int tid in new[] { copy, copy_of(copy) })
+                    if (Mesh.RemoveTriangle(tid, true, false) == MeshResult.Ok)
+                        RemovedDuplicates++;
         }
 
 
@@ -214,14 +208,56 @@ namespace gs
         }
 
 
+        // the other triangle with the vertices of tid, or InvalidID
+        int copy_of(int tid)
+        {
+            Index3i nb = Mesh.GetTriNeighbourTris(tid);
+            return nb.a == nb.b && nb.b == nb.c ? nb.a : DMesh3.InvalidID;
+        }
+
+        // The two loops below ask every triangle or edge in the order of the ids, and edit the mesh on the way. What is asked reads only the triangle, or the two triangles of the
+        // edge, so all are asked before the first edit, in parallel. In all later passes only those are asked again that needed an edit and did not get it (their surroundings
+        // can have changed) or that an edit has touched. No edit makes a new id
+        bool[] trianglesToAsk, edgesToAsk;
+        // tests: true asks every triangle and edge when its turn comes, as before; the same mesh
+        internal bool AskAllInTurn;
+
+        bool[] to_ask(int count, Func<int, bool> f)
+        {
+            var ask = new bool[count];
+            if (AskAllInTurn)
+                f = (i) => true;
+            foreach (int i in MeshIterators.where(count, f))
+                ask[i] = true;
+            return ask;
+        }
+
+        // triangle tid has other corners now, or the same ones in another order (rounding can differ then)
+        void touched(int tid)
+        {
+            if (trianglesToAsk != null)
+                trianglesToAsk[tid] = true;
+            if (edgesToAsk != null) {
+                Index3i te = Mesh.GetTriEdges(tid);
+                edgesToAsk[te.a] = edgesToAsk[te.b] = edgesToAsk[te.c] = true;
+            }
+        }
+
+        const double NeedleRatio = 0.1;
+
         // Degenerate triangles are either "needles" (one very short edge, collapse it) or
         // "caps" (one vertex near the opposite edge, flip that edge).
         int fix_degenerate_triangles()
         {
             int nFixed = 0;
-            foreach (int tid in Mesh.TriangleIndices().ToArray()) {
-                if (!Mesh.IsTriangle(tid) || refusedNeedles.Contains(tid) || !is_bad(tid))
+            trianglesToAsk = trianglesToAsk ?? to_ask(Mesh.MaxTriangleID, (t) => Mesh.IsTriangle(t) && is_bad(t));
+            for (int tid = 0; tid < trianglesToAsk.Length; ++tid) {
+                if (!trianglesToAsk[tid])
                     continue;
+                if (!Mesh.IsTriangle(tid) || refusedNeedles.Contains(tid) || !is_bad(tid)) {
+                    trianglesToAsk[tid] = AskAllInTurn;
+                    continue;
+                }
                 Index3i tv = Mesh.GetTriangle(tid);
                 Index3i te = Mesh.GetTriEdges(tid);
                 double[] len = new double[3];
@@ -231,49 +267,65 @@ namespace gs
                 int iLong = Array.IndexOf(len, len.Max());
 
                 // needle: shortest edge much shorter than the others
-                if (len[iShort] < 0.1 * len[iLong]) {
+                if (len[iShort] < NeedleRatio * len[iLong]) {
                     if (try_collapse(te[iShort])) { nFixed++; continue; }
-                    if (refused(te[iShort])) continue;
+                    if (refused(tid, te[iShort])) continue;
                 }
                 if (try_flip(te[iLong], true)) { nFixed++; continue; }
                 if (try_collapse(te[iShort])) { nFixed++; continue; }
-                refused(te[iShort]);
+                refused(tid, te[iShort]);
             }
             FixedDegenerate += nFixed;
             return nFixed;
         }
 
 
-        // after a try_collapse of edge eid: if the guard refused it, its triangles are refused needles (not tried again, not flipped back
-        // and forth until MaxPasses, counted once each); true if so
-        bool refused(int eid)
+        // after a try_collapse of edge eid for triangle tid: if the guard refused it, tid is a refused needle, and so is the neighbour at
+        // eid if it is a needle too (not tried again, not flipped back and forth until MaxPasses, counted once each); true if so. Any
+        // other neighbour gets its own turn: it may be a triangle without area that a flip removes
+        bool refused(int tid, int eid)
         {
             if (lastCollapseRefused == false)
                 return false;
             lastCollapseRefused = false;
             Index2i et = Mesh.GetEdgeT(eid);
             foreach (int t in new[] { et.a, et.b })
-                if (t != DMesh3.InvalidID && refusedNeedles.Add(t))
+                if (t != DMesh3.InvalidID && (t == tid || is_needle(t)) && refusedNeedles.Add(t))
                     RefusedVolumeCollapses++;
             return true;
+        }
+
+        bool is_needle(int tid)
+        {
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            Mesh.GetTriVertices(tid, ref a, ref b, ref c);
+            double ab = a.Distance(b), bc = b.Distance(c), ca = c.Distance(a);
+            return Math.Min(ab, Math.Min(bc, ca)) < NeedleRatio * Math.Max(ab, Math.Max(bc, ca));
         }
 
         int fix_folds()
         {
             int nFixed = 0;
-            foreach (int eid in Mesh.EdgeIndices().ToArray()) {
-                if (!Mesh.IsEdge(eid) || Mesh.IsBoundaryEdge(eid))
+            edgesToAsk = edgesToAsk ?? to_ask(Mesh.MaxEdgeID, is_fold_to_fix);
+            for (int eid = 0; eid < edgesToAsk.Length; ++eid) {
+                if (!edgesToAsk[eid])
                     continue;
-                Index2i et = Mesh.GetEdgeT(eid);
-                if (is_bad(et.a) || is_bad(et.b))
-                    continue;
-                if (Mesh.GetTriNormal(et.a).Dot(Mesh.GetTriNormal(et.b)) >= foldCos)
-                    continue;
-                if (try_flip(eid, false))
+                if (!is_fold_to_fix(eid))
+                    edgesToAsk[eid] = AskAllInTurn;
+                else if (try_flip(eid, false))
                     nFixed++;
             }
             FixedFolds += nFixed;
             return nFixed;
+        }
+
+
+        bool is_fold_to_fix(int eid)
+        {
+            if (!Mesh.IsEdge(eid) || Mesh.IsBoundaryEdge(eid))
+                return false;
+            Index2i et = Mesh.GetEdgeT(eid);
+            return !is_bad(et.a) && !is_bad(et.b) && !(Mesh.GetTriNormal(et.a).Dot(Mesh.GetTriNormal(et.b)) >= foldCos);
         }
 
 
@@ -340,6 +392,8 @@ namespace gs
             DMesh3.EdgeFlipInfo info;
             if (Mesh.FlipEdge(eid, out info) != MeshResult.Ok)
                 return false;
+            touched(info.t0);
+            touched(info.t1);
             // undo if the flip produced triangles facing against the old patch, or did not reduce
             // folds on the five affected edges (degenerate fixes may keep the count)
             bool bFacingAgainst = oldN.Length > 0 && (Mesh.GetTriNormal(info.t0).Dot(oldN) < 0 || Mesh.GetTriNormal(info.t1).Dot(oldN) < 0);
@@ -455,9 +509,9 @@ namespace gs
             if (Mesh.CollapseEdge(keep, discard, out info) != MeshResult.Ok)
                 return false;
             Mesh.SetVertex(keep, newPos);
-            if (ModifiedTriangles != null) {
-                foreach (int tid in Mesh.VtxTrianglesItr(keep))
-                    ModifiedTriangles.Add(tid);
+            foreach (int tid in Mesh.VtxTrianglesItr(keep)) {
+                touched(tid);
+                ModifiedTriangles?.Add(tid);
             }
             return true;
         }
@@ -608,13 +662,6 @@ namespace gs
                     return true;
             }
             return false;
-        }
-
-
-        static Index3i sorted(Index3i t)
-        {
-            int[] s = { t.a, t.b, t.c }; Array.Sort(s);
-            return new Index3i(s[0], s[1], s[2]);
         }
 
 
