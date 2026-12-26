@@ -364,6 +364,11 @@ namespace gs
         /// </summary>
         public bool RequireSameSolid = false;
         /// <summary>
+        /// true (default): Fidelity.WholeSurfaceDistance says how far the surfaces of the result and the input are apart, between their vertices too. Only reported: MaxRelativeDistance limits the distance at the
+        /// vertices. The tets and the status are the same with and without it. Not used if no limit is set
+        /// </summary>
+        public bool MeasureDistance = true;
+        /// <summary>
         /// the finer tries if the result misses MaxVolumeError, MaxRelativeDistance or RequireSameTopology, 0 to 3 (default 3): RelativeAlpha times 2.5 and RelativeOffset times 4, then times 5 and 25/3 (from the
         /// defaults 100 / 2400 and 200 / 5000), about 6 and 23 times the tets. The third is for thin
         /// walls: the size of the second with a finer offset, and it runs only if the volume alone is missed and most of the error comes from the offset. Counts["fidelity_retries"] says how many ran; the options themselves are not changed.
@@ -580,24 +585,32 @@ namespace gs
         public bool Compute()
         {
             shared = new TetInputStructures { Keep = KeepInputStructures };
-            try { return ComputeWithFallback() && CompareCrossing(); }
+            try { return ComputeWithFallback() && ReportOnResult(); }
             finally { InputStructuresBuilt = shared.Built; shared = null; }
         }
         // (of the input, for one Compute(): the finer tries and the checks ask for the same ones)
         TetInputStructures shared;
         internal bool KeepInputStructures = true; internal int InputStructuresBuilt;       // (tests)
 
-        // the parts and holes of an input whose faces cross, once for the result (RequireSameSolid has compared every try). false: cancelled (Result stays)
-        bool CompareCrossing()
+        // what is only reported, once for the result: the parts and holes of an input whose faces cross (RequireSameSolid has compared every try) and the distance of the whole surfaces.
+        // false: cancelled (the Result of the wrap stays as in a finer try, that of KeepInputSurface or SurfaceTolerance does not)
+        bool ReportOnResult()
         {
-            if (!CheckCrossingInput || RequireSameSolid || !LimitsOnTheInput || Fidelity == null || Result == null) return true;
-            if (CompareSolid()) return true;
+            if (!LimitsOnTheInput || Fidelity == null || Result == null) return true;
+            if ((!CheckCrossingInput || RequireSameSolid || CompareSolid()) && (!MeasureDistance || MeasureWholeDistance())) return true;
+            if (KeepInputSurface || Counts.ContainsKey("surface_tolerance")) { Result = null; Targets = null; }
             Status = TetStatus.Cancelled; return false;
         }
         bool CompareSolid()
         {
             DMesh3 solid = SolidToFollow(); if (!ReferenceEquals(solid, Mesh)) Fidelity.InputCrosses = null;
             return Fidelity.CompareSolid(Result, solid, FillEnclosedCavities && !KeepInputSurface, ReferenceEquals(solid, Mesh) ? shared : new TetInputStructures(), cancel_or_null());
+        }
+
+        bool MeasureWholeDistance()
+        {
+            DMesh3 solid = SolidToFollow(); bool given = ReferenceEquals(solid, Mesh); if (!given) Fidelity.InputCrosses = null;
+            return Fidelity.MeasureWholeDistance(Result, solid, FillEnclosedCavities && !KeepInputSurface, given ? shared : new TetInputStructures(), cancel_or_null());
         }
 
         bool ComputeWithFallback()

@@ -335,6 +335,7 @@ namespace g3cli.Tests
                 Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.Equal("not_comparable", S(r["fidelity"]["topology"]));
                 Assert.Equal("different", S(r["fidelity"]["solid_topology"])); Assert.Equal("0 through holes instead of 1", S(r["fidelity"]["shape_note"]));
                 Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("0 through holes instead of 1"));
+                Assert.True(r["fidelity"]["whole_surface_distance"].GetValue<double>() > 0);
             }
         }
 

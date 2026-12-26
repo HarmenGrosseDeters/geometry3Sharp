@@ -1,0 +1,134 @@
+using System;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    // TetMeshFidelity.WholeSurfaceDistance: the distance between the surfaces themselves. SurfaceDistance looks at vertices only and said 0.96 % where it was 2.05 % (#2964)
+    public class TetWholeDistanceTests
+    {
+        static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1) =>
+            new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(x0, y0, z0, x1, y1, z1)) }.Generate().MakeDMesh();
+        static DMesh3 Together(params DMesh3[] parts) { var all = new DMesh3(); foreach (DMesh3 p in parts) MeshEditor.Append(all, p); return all; }
+        static DMesh3 Reversed(DMesh3 m) { m.ReverseOrientation(); return m; }
+        // the tets of a box itself
+        static TetMesh3 BoxTets(DMesh3 box) { var t = new MeshTetrahedralization(box) { KeepInputSurface = true }; Assert.True(t.Compute(), t.Error); return t.Result; }
+        static TetMesh3 Cube => BoxTets(Box(0, 0, 0, 10, 10, 10));
+        // the cube with a groove 2 deep and 2 wide along its top. All its vertices lie on the cube, its floor does not (the tets have a vertex over it, 0.89 from its walls)
+        static DMesh3 Grooved(double slope = 0)
+        {
+            var profile = new[] { (5.0, 8.0), (4.0, 10.0), (0.0, 10.0), (0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (6.0, 10.0) }; int n = profile.Length;
+            var m = new DMesh3(); foreach (double y in new[] { 0.0, 10.0 }) foreach (var (x, z) in profile) m.AppendVertex(new Vector3d(x, y, z));
+            m.SetVertex(n, new Vector3d(5, 10, 8 - slope));
+            for (int i = 1; i + 1 < n; ++i) { m.AppendTriangle(0, i, i + 1); m.AppendTriangle(n, n + i + 1, n + i); }
+            for (int i = 0; i < n; ++i) { int j = (i + 1) % n; m.AppendTriangle(i, n + i, n + j); m.AppendTriangle(i, n + j, j); }
+            Assert.True(m.IsClosed()); double v = MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x; Assert.InRange(v, 970, 980.000001); return m;
+        }
+        static TetMeshFidelity Measured(TetMesh3 tets, DMesh3 input, bool hollowsFilled = false)
+        {
+            var f = TetMeshFidelity.Measure(tets, input); f.Judge(tets, input); Assert.True(double.IsNaN(f.WholeSurfaceDistance)); f.MeasureWholeDistance(tets, input, hollowsFilled); return f;
+        }
+        // an upper bound, at most 0.01 % of the diagonal too large
+        static void AssertDistance(double expected, TetMeshFidelity f, DMesh3 input, double scale = 1)
+        {
+            Assert.InRange(f.WholeSurfaceDistance / scale, expected * (1 - 1e-12), expected + 1.001e-4 * input.GetBounds().DiagonalLength / scale);
+        }
+
+        [Fact]
+        public void AFilledGroove_BetweenVertices_IsSeen()
+        {
+            DMesh3 input = Grooved(); TetMeshFidelity f = Measured(Cube, input);
+            Assert.Equal(2 / Math.Sqrt(5), f.SurfaceDistance, 12); AssertDistance(2, f, input);
+            // a floor that slopes: the farthest point is where the top is as far as the end, at 3 / 11 of the length
+            input = Grooved(1); AssertDistance(30 / 11.0, Measured(Cube, input), input);
+        }
+
+        [Fact]
+        public void BothWays()
+        {
+            // the tets have the groove and the input does not: only a point of the input is far from the tets' surface (the top over the groove, 2 / sqrt 5 from its walls), and the floor is 2 deep
+            DMesh3 input = Box(0, 0, 0, 10, 10, 10); AssertDistance(2, Measured(BoxTets(Grooved()), input), input);
+            // a lost part: far from the tets, while the tets are near the input
+            input = Together(Box(0, 0, 0, 10, 10, 10), Box(20, 0, 0, 22, 2, 2)); AssertDistance(12, Measured(Cube, input), input);
+        }
+
+        [Fact]
+        public void FacesInsideTheSolid_DoNotCount()
+        {
+            DMesh3 crossing = Together(Box(0, 0, 0, 6, 10, 10), Box(4, 0, 0, 10, 10, 10)), nested = Together(Box(0, 0, 0, 10, 10, 10), Box(3, 3, 3, 7, 7, 7));
+            foreach (DMesh3 input in new[] { crossing, nested }) AssertDistance(0, Measured(Cube, input), input);
+        }
+
+        [Fact]
+        public void AFilledHollow_CountsUnlessItIsMeantToBeFilled()
+        {
+            DMesh3 input = Together(Box(0, 0, 0, 10, 10, 10), Reversed(Box(3, 3, 3, 7, 7, 7)));       // (the middle of a side of the hollow is 3 from the cube)
+            AssertDistance(3, Measured(Cube, input), input); AssertDistance(0, Measured(Cube, input, true), input);
+        }
+
+        [Fact]
+        public void AnOpenInput_IsMeasuredToTheTetsOnly()
+        {
+            // the cube without its top: the tets close it, 5 from the nearest side
+            DMesh3 open = Box(0, 0, 0, 10, 10, 10); foreach (int t in open.TriangleIndices().ToArray()) if (open.GetTriCentroid(t).z > 9.9) open.RemoveTriangle(t);
+            AssertDistance(0, Measured(Cube, open), open);
+            open = Grooved(); foreach (int t in open.TriangleIndices().ToArray()) if (open.GetTriCentroid(t).z < 0.1) open.RemoveTriangle(t);
+            Assert.False(open.IsClosed()); AssertDistance(2, Measured(Cube, open), open);
+        }
+
+        [Fact]
+        public void ATriangleSoup_IsReadAsClosed()
+        {
+            var soup = new DMesh3(); DMesh3 m = Box(0, 0, 0, 10, 10, 10);
+            foreach (int t in m.TriangleIndices()) { Index3i i = m.GetTriangle(t); soup.AppendTriangle(soup.AppendVertex(m.GetVertex(i.a)), soup.AppendVertex(m.GetVertex(i.b)), soup.AppendVertex(m.GetVertex(i.c))); }
+            AssertDistance(2, Measured(BoxTets(Grooved()), soup), soup);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ItMovesWithTheFrame(string frame)
+        {
+            Similarity s = Similarity.ByName(frame); DMesh3 input = Together(Grooved(), Box(1, 1, 1, 12, 9, 3)); TetMesh3 tets = Cube; double scale = s.Apply(new Vector3d(1, 0, 0)).Distance(s.Apply(Vector3d.Zero));
+            double at_home = Measured(tets, input).WholeSurfaceDistance;
+            for (int i = 0; i < tets.Vertices.Count; ++i) tets.Vertices[i] = s.Apply(tets.Vertices[i]);
+            DMesh3 moved = Invariance.Transformed(input, s); TetMeshFidelity f = Measured(tets, moved);
+            if (s.IsExact) Assert.Equal(at_home * scale, f.WholeSurfaceDistance); else Assert.InRange(f.WholeSurfaceDistance / scale, 2 - 1e-6, 2 + 3e-3);
+        }
+
+        [Fact]
+        public void Compute_FillsIt_AndTheTetsAreTheSameWithoutIt()
+        {
+            DMesh3 input = Grooved(); MeshTetrahedralization make(bool measure) => new MeshTetrahedralization(input) { MeasureDistance = measure };
+            MeshTetrahedralization with = make(true), without = make(false); Assert.True(with.Compute()); Assert.True(without.Compute());
+            Assert.Equal(without.Result.Vertices, with.Result.Vertices); Assert.Equal(without.Result.Tets, with.Result.Tets); Assert.True(double.IsNaN(without.Fidelity.WholeSurfaceDistance));
+            double d = with.Fidelity.WholeSurfaceDistance; Assert.InRange(with.Fidelity.SurfaceDistance, 0.02, 0.03); Assert.InRange(d, 0.6, 0.8);      // (the wrap rounds the floor of the groove off)
+            Assert.Equal(Measured(with.Result, input).WholeSurfaceDistance, d);
+            Assert.True(with.Compute()); Assert.Equal(d, with.Fidelity.WholeSurfaceDistance);
+            // no limit: nothing is compared with the input
+            var off = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false }; Assert.True(off.Compute()); Assert.True(double.IsNaN(off.Fidelity.WholeSurfaceDistance));
+        }
+
+        [Fact]
+        public void AFilledHollow_OfCompute_FollowsItsOption()
+        {
+            DMesh3 input = Together(Box(0, 0, 0, 10, 10, 10), Reversed(Box(3, 3, 3, 7, 7, 7)));
+            var t = new MeshTetrahedralization(input) { FillEnclosedCavities = true }; Assert.True(t.Compute(), t.Error); Assert.InRange(t.Fidelity.WholeSurfaceDistance, 0.001, 0.3);
+            // a hollow between crossing walls, 3 from its middle to a wall
+            input = Together(Box(0, 0, 0, 40, 40, 17), Box(0, 0, 23, 40, 40, 40), Box(0, 0, 10, 17, 40, 30), Box(23, 0, 10, 40, 40, 30), Box(10, 0, 10, 30, 17, 30), Box(10, 23, 10, 30, 40, 30));
+            foreach (bool fill in new[] { false, true }) {
+                t = new MeshTetrahedralization(input) { FillEnclosedCavities = fill }; Assert.True(t.Compute(), t.Error);
+                Assert.InRange(t.Fidelity.WholeSurfaceDistance, fill ? 0.001 : 16.9, fill ? 1 : 18);
+            }
+        }
+
+        [Theory, InlineData(false, false), InlineData(true, false), InlineData(false, true)]
+        public void ACancelWhileMeasuring_EndsCompute(bool tolerance, bool keep)
+        {
+            int asked = 0; var t = new MeshTetrahedralization(Grooved()) { SurfaceTolerance = tolerance ? 0.002 : 0, KeepInputSurface = keep };
+            t.CancelF = () => new System.Diagnostics.StackTrace().ToString().Contains("MeasureWholeDistance") && ++asked > 0;
+            Assert.False(t.Compute()); Assert.True(asked > 0); Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, t.Status); Assert.Equal(tolerance || keep, t.Result == null);
+        }
+    }
+}
