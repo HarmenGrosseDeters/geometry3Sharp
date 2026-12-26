@@ -17,8 +17,10 @@ namespace g3
         // collinear corners, whose triangles stay those of the fan
         const double FlipTolerance = 1e-10;
 
-        // a face counts as not flat when a corner lies off the mean plane by more than this share of the face's radius
-        const double FlatTolerance = 1e-3;
+        // a face counts as not flat when a corner lies off the mean plane by more than FlatTolerance of the face's width (the
+        // smaller extent of a long face), and by more than FlatFloor of its radius (rounded coordinates of a thin face)
+        const double FlatTolerance = 1e-2;
+        const double FlatFloor = 1e-4;
 
         /// <summary>
         /// The faces of one read that are not flat: their number and the largest distance of a corner from the mean plane of
@@ -46,8 +48,9 @@ namespace g3
         }
 
         /// <summary>
-        /// The largest distance of a corner from the mean plane of the polygon if it is more than 1/1000 of the polygon's
-        /// radius, else 0; also 0 for fewer than four corners and for a polygon without area (it has no plane).
+        /// The largest distance of a corner from the mean plane of the polygon if it is more than 1/100 of the polygon's
+        /// width (area over diameter) and 1/10,000 of its radius, else 0; also 0 for fewer than four corners and for a
+        /// polygon without area (it has no plane).
         /// </summary>
         public static double OffPlane(IReadOnlyList<Vector3d> corners)
         {
@@ -80,7 +83,9 @@ namespace g3
             double largest = 0;
             for (int k = 0; k < n; ++k)
                 largest = Math.Max(largest, Math.Abs(((corners[k] - center) / size).Dot(normal)));
-            return largest > FlatTolerance * radius ? largest * size : 0;
+            // (length is twice the area: for a square the width is the radius, for a long face its short side)
+            double width = length / (4 * radius);
+            return largest > FlatTolerance * width && largest > FlatFloor * radius ? largest * size : 0;
         }
 
         /// <summary>

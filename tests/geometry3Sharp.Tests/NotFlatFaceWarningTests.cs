@@ -95,11 +95,27 @@ namespace g3.Tests
         }
 
         [Fact]
-        public void OffPlane_ThresholdIsOneThousandthOfTheRadius()
+        public void OffPlane_ThresholdIsOneHundredthOfTheWidth()
         {
-            // radius sqrt(2)/2 = 0.707, the corners h/4 off the mean plane: the limit is h = 0.00283
-            Assert.Equal(0, PolygonTriangles.OffPlane(Quad(0.0027)));
-            Assert.True(PolygonTriangles.OffPlane(Quad(0.0030)) > 0);
+            // radius and width of the square sqrt(2)/2 = 0.707, the corners h/4 off the mean plane: the limit is h = 0.0283
+            Assert.Equal(0, PolygonTriangles.OffPlane(Quad(0.027)));
+            Assert.True(PolygonTriangles.OffPlane(Quad(0.030)) > 0);
+        }
+
+        [Fact]
+        public void OffPlane_LongTwistedFace_JudgedByItsWidth()
+        {
+            // 100 by 1, one corner lifted by half the width: small against the length, large against the width
+            var face = new[] { new Vector3d(0, 0, 0), new Vector3d(100, 0, 0), new Vector3d(100, 1, 0.5), new Vector3d(0, 1, 0) };
+            Assert.InRange(PolygonTriangles.OffPlane(face), 0.1, 0.15);
+        }
+
+        [Fact]
+        public void OffPlane_ThinFaceWithRoundingSizedBend_Zero()
+        {
+            // 100 by 1e-3, lifted by 1e-3: bent against its width, but 5e-6 of its radius, as rounded coordinates are
+            var face = new[] { new Vector3d(0, 0, 0), new Vector3d(100, 0, 0), new Vector3d(100, 1e-3, 1e-3), new Vector3d(0, 1e-3, 0) };
+            Assert.Equal(0, PolygonTriangles.OffPlane(face));
         }
 
         [Fact]
