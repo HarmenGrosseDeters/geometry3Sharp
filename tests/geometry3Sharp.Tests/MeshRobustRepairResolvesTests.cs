@@ -287,6 +287,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(hits + 1 + 12 + 4, kept.Asked);
         }
 
+        /// <summary> who takes a kept resolve gets a mesh of its own, and the rounding that it reports holds that mesh, as for a resolve computed now </summary>
+        [Fact]
+        public void AKeptResolve_ComesWithItsOwnMeshAndRounding()
+        {
+            DMesh3 m = Crossing();
+            var kept = new MeshRobustRepairResolves();
+            MeshRobustRepairResolves.Outcome first = kept.Compute(m, Union(m));
+            Assert.True(first.RoundingHoldsResult);
+            var given = new DMesh3(first.Result);
+            for (int k = 0; k < 3; ++k) {
+                MeshRobustRepairResolves.Outcome o = k == 0 ? first : kept.Compute(m, Union(m));
+                Assert.Equal("", Invariance.Difference(given, o.Result));
+                Assert.Same(o.Result, o.Rounding.Mesh);
+                o.Result.SetVertex(0, new Vector3d(100, 0, 0));
+                o.Result.RemoveTriangle(1);
+            }
+            Assert.Equal(2, kept.Hits);
+        }
+
         /// <summary> a refusal is taken again only where all that its checks depend on is the same (the full reading looks at lost parts in another way, and matters only with them) </summary>
         [Fact]
         public void ARefusalIsKept_ForTheSameQuestionOnly()
@@ -305,10 +324,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AKeptResolve_ReportsTheMeshThatItsAttemptEdited()
         {
-            DMesh3 far = Soup(Crossing(), 4, 1e-11);
+            DMesh3 far = Soup(Crossing(), 2, 1e-12);
             foreach (int vid in far.VertexIndices())
                 far.SetVertex(vid, far.GetVertex(vid) + new Vector3d(60, 0, 0));
-            MeshRobustRepair r = AssertTheSame(Joined(Soup(Crossing(), 3, 1e-11), far), "far");
+            MeshRobustRepair r = AssertTheSame(Joined(Soup(Crossing(), 4, 1e-12), far), "far");
             Assert.True(r.ResolvesKept > 0);
         }
     }
