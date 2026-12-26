@@ -16,7 +16,8 @@ namespace gs
     /// or CAD-like holes). The mesh is modified in place. TargetEdgeLength is absolute (model units) and its
     /// default of 2.5 is arbitrary: set it, eg to the average edge length of the hole boundary. The surface
     /// around the hole is not changed (KeepSurroundings, on by default) unless no fill that stays inside the hole is possible
-    /// (SurroundingsRemeshed) or OffsetDistance is set: then two rings of triangles around the hole are remeshed too. Apply() returns
+    /// (SurroundingsRemeshed) or OffsetDistance is set: then two rings of triangles around the hole are remeshed too, but another opening of the mesh in
+    /// them keeps its rim (the vertices with their ids, the edges with new ids), and a fill that would leave the mesh with a new or a changed opening is not taken (#4178). Apply() returns
     /// false if no loop was found or the initial fan fill failed.
     ///
     /// Inside the hole (KeepSurroundings or ConstrainToHoleInterior, and OffsetDistance = 0) the fill is checked: no fill triangle lies back over
@@ -50,6 +51,7 @@ namespace gs
 
         // optionally allows extended customization of internal remesher
         // bool argument is true before smooth, false after
+        // (the remesher comes with constraints that fix the border of its region and the rims of other openings: without them the fill is refused where they change)
         public Action<Remesher, bool> ConfigureRemesherF = null;
 
         /// <summary>
@@ -75,7 +77,7 @@ namespace gs
         /// </summary>
         public bool KeepSurroundings = true;
 
-        /// <summary> output: the last successful Apply() remeshed triangles around the hole, so the surface there can have moved </summary>
+        /// <summary> output: the last successful Apply() remeshed triangles around the hole, so the surface there can have moved (the rims of other openings have not) </summary>
         public bool SurroundingsRemeshed { get; private set; }
 
         /// <summary>
@@ -94,6 +96,7 @@ namespace gs
         /// <summary>
         /// When no attempt of the unconstrained fill passes the fold and intersection checks, the hole is filled with ConstrainToHoleInterior = true
         /// instead of returning false (#3208). Default true; false gives the old failure (with KeepSurroundings = false: otherwise that fill was tried first). <see cref="ConstrainedFallbackUsed"/> tells which fill was made.
+        /// A fill with an offset falls back as well, and keeps its offset.
         /// </summary>
         public bool FallBackToConstrained = true;
 
@@ -246,7 +249,7 @@ namespace gs
                 int attempt = order[next];
                 ++AttemptCount;
                 SmoothingFailed = false;
-                blownUp = largeAndCuts = false;
+                blownUp = torn = largeAndCuts = false;
                 FillTriangles = new int[0];
                 FillVertices = new int[0];
                 bool fromLiepa = attempt >= lengths.Count;
@@ -283,7 +286,7 @@ namespace gs
                     return true;
                 }
                 MostTriangles = Math.Max(MostTriangles, FillTriangles.Length);
-                bool sound = !blownUp && ((guarded && mendSlivers) ? mend_and_check(FillTriangles) : FillIsSound(Mesh, FillTriangles));
+                bool sound = !blownUp && !torn && ((guarded && mendSlivers) ? mend_and_check(FillTriangles) : FillIsSound(Mesh, FillTriangles));
                 // the fill inside the hole has no triangle below the degenerate area of NotCleanReason (#3789)
                 bool degenerate = guarded && judge_degenerate && sound && HoleFillDegenerate.Spoils(Mesh, FillTriangles);
                 bool slivers = sound && declineSlivers && HasSliver(Mesh, FillTriangles);
@@ -332,7 +335,7 @@ namespace gs
             if (snapshot != null)
                 RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles);
             // no unconstrained attempt passed the checks (#3208): the constrained fill, which stays inside the hole, may still fill it
-            if (FallBackToConstrained && !insideDeclined && snapshot != null && !RestoreIncomplete && OffsetDistance <= 0 && useLoop.Vertices.Length > 3) {
+            if (FallBackToConstrained && !insideDeclined && snapshot != null && !RestoreIncomplete && useLoop.Vertices.Length > 3) {
                 SmoothedHoleFill c = constrained_copy(useLoop);
                 if (c.Apply()) {
                     take_outputs(c);
@@ -921,6 +924,7 @@ namespace gs
             // remesh the initial coarse fill region
             if (RemeshBeforeSmooth) {
                 RegionRemesher remesh = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0 };
+                keep_other_openings(remesh);
                 remesh.SetTargetEdgeLength(targetEdgeLength);
                 remesh.EnableSmoothing = (SmoothAlpha > 0);
                 remesh.SmoothSpeedT = SmoothAlpha;
@@ -934,7 +938,7 @@ namespace gs
                         return 1;
                     }
                 }
-                remesh.BackPropropagate();
+                torn |= !put_back(remesh);
 
                 tris = new MeshFaceSelection(Mesh);
                 tris.Select(remesh.CurrentBaseTriangles);
@@ -943,12 +947,16 @@ namespace gs
                     tris.LocalOptimize(true, true);
                     if (activeSnapshot != null) activeSnapshot.Ensure(tris, SnapshotRings);
                 }
+                if (torn) {
+                    FillTriangles = remesh.CurrentBaseTriangles;
+                    return 1;
+                }
             }
 
             if (ConstrainToHoleInterior) {
                 if (SmoothSolveIterations <= 0)
                     FillTriangles = tris.ToArray();
-                for (int k = 0; k < SmoothSolveIterations && !blownUp; ++k ) {
+                for (int k = 0; k < SmoothSolveIterations && !blownUp && !torn; ++k ) {
                     smooth_and_remesh_preserve(tris, k == SmoothSolveIterations-1, targetEdgeLength);
                     tris = new MeshFaceSelection(Mesh); tris.Select(FillTriangles);
                 }
@@ -1117,10 +1125,11 @@ namespace gs
             DMesh3 mesh = loop.Mesh;
             double sum = 0;
             int count = 0;
-            foreach (int eid in loop.Edges) {
-                if (mesh.IsEdge(eid) == false) continue;
-                Index2i ev = mesh.GetEdgeV(eid);
-                sum += mesh.GetVertex(ev.a).Distance(mesh.GetVertex(ev.b));
+            // (from the vertices: a fill of another hole that remeshed its surroundings leaves this loop its vertices, but gives its edges new ids)
+            for (int i = 0; i < loop.Vertices.Length; ++i) {
+                int va = loop.Vertices[i], vb = loop.Vertices[(i + 1) % loop.Vertices.Length];
+                if (mesh.IsVertex(va) == false || mesh.IsVertex(vb) == false) continue;
+                sum += mesh.GetVertex(va).Distance(mesh.GetVertex(vb));
                 ++count;
             }
             return count == 0 ? 0 : sum / count;
@@ -1331,13 +1340,47 @@ namespace gs
         // the equilateral triangle
         static double triangle_area(double edgeLength) => 0.25 * Math.Sqrt(3) * edgeLength * edgeLength;
 
+        // a remeshing lost a part of the rim of its region, so that the mesh has an opening there: no attempt with it is taken
+        bool torn;
+
+        // RegionRemesher fixes the edges between its region and the rest of the mesh, but not those at an opening of the mesh in the region (one
+        // next to the hole that is filled). With free edges there the passes wear the surface away from that opening on: 3 edges became 39 (#4178)
+        static void keep_other_openings(RegionRemesher remesh)
+        {
+            remesh.KeepOpeningVertices = true;
+            foreach (int eid in remesh.Region.BaseBoundaryE) {
+                Index2i ev = remesh.Region.MapVerticesToSubmesh(remesh.BaseMesh.GetEdgeV(eid));
+                remesh.Constraints.SetOrUpdateEdgeConstraint(remesh.Mesh.FindEdge(ev.a, ev.b), EdgeConstraint.FullyConstrained);
+                remesh.Constraints.SetOrUpdateVertexConstraint(ev.a, VertexConstraint.Pinned);
+                remesh.Constraints.SetOrUpdateVertexConstraint(ev.b, VertexConstraint.Pinned);
+            }
+        }
+
+        // The remeshed region in place of its old triangles. False: a triangle of it did not fit, or it has an open edge that the mesh did not have
+        // before: the region came apart from the rest, or another opening changed (a ConfigureRemesherF can take the constraints away)
+        bool put_back(RegionRemesher remesh)
+        {
+            var open = new HashSet<(Vector3d, Vector3d)>();
+            foreach (int eid in remesh.Region.BaseBoundaryE) {
+                Index2i ev = Mesh.GetOrientedBoundaryEdgeV(eid);
+                open.Add((Mesh.GetVertex(ev.a), Mesh.GetVertex(ev.b)));
+            }
+            bool ok = remesh.BackPropropagate();
+            foreach (int tid in remesh.CurrentBaseTriangles) {
+                Index3i tri = Mesh.GetTriangle(tid), nbrs = Mesh.GetTriNeighbourTris(tid);
+                for (int j = 0; j < 3; ++j)
+                    ok = ok && (nbrs[j] != DMesh3.InvalidID || open.Contains((Mesh.GetVertex(tri[j]), Mesh.GetVertex(tri[(j + 1) % 3]))));
+            }
+            return ok;
+        }
+
         // false: the smoothing blew the fill up, which ends this attempt
         bool smooth(MeshFaceSelection tris, bool preserveSurroundings, double targetEdgeLength)
         {
             if (EnableLaplacianSmooth == false)
                 return true;
             double before = area_of(tris);
-            if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, preserveSurroundings) == false) SmoothingFailed = true;
+            if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, preserveSurroundings, 10.0, 0.0, !preserveSurroundings) == false) SmoothingFailed = true;
             if (RemeshAfterSmooth && ends_early && blows_up(tris, before, targetEdgeLength)) {
                 blownUp = true;
                 FillTriangles = tris.ToArray();
@@ -1369,7 +1412,7 @@ namespace gs
                     ConfigureRemesherF(remesh2, false);
                 for (int k = 0; k < 10; ++k)
                     remesh2.BasicRemeshPass();
-                remesh2.BackPropropagate();
+                torn |= !put_back(remesh2);
 
                 FillTriangles = remesh2.CurrentBaseTriangles;
             } else {
@@ -1391,6 +1434,7 @@ namespace gs
                 MeshProjectionTarget target = MeshProjectionTarget.Auto(Mesh, tris, 5);
 
                 RegionRemesher remesh2 = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0 };
+                keep_other_openings(remesh2);
                 remesh2.SetTargetEdgeLength(targetEdgeLength);
                 remesh2.SmoothSpeedT = 1.0;
                 remesh2.SetProjectionTarget(target);
@@ -1398,7 +1442,7 @@ namespace gs
                     ConfigureRemesherF(remesh2, false);
                 for (int k = 0; k < 10; ++k)
                     remesh2.BasicRemeshPass();
-                remesh2.BackPropropagate();
+                torn |= !put_back(remesh2);
 
                 FillTriangles = remesh2.CurrentBaseTriangles;
                 if (activeSnapshot != null) activeSnapshot.AddOurs(FillTriangles);

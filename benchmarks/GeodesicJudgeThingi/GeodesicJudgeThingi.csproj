@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\geometry3Sharp_netstandard.csproj" />
+  </ItemGroup>
+  <!-- the judge needs g++ and libquadmath (Linux); elsewhere only the C# part is built and the canary fails -->
+  <Target Name="BuildJudge" AfterTargets="Build" Condition="!$([MSBuild]::IsOSPlatform('Windows'))">
+    <Exec Command="g++ -O2 -std=gnu++17 -Wall -shared -fPIC &quot;$(MSBuildProjectDirectory)/judge.cpp&quot; -o &quot;$(MSBuildProjectDirectory)/$(OutDir)libgeodesicjudge.so&quot; -lquadmath" ContinueOnError="true" />
+  </Target>
+</Project>
