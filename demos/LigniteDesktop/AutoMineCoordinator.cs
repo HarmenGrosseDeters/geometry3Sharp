@@ -2332,11 +2332,16 @@ namespace LigniteDesktop
                 inPit, inPitOrRim, dist);
         }
 
-        /// <summary> Pore pressure ratio and target factor of safety of the stable-face limit for cuts (the pit design's bench check values: wet, Fs 1.25). ASSUMED, not certified. </summary>
-        public static double FaceLimitPoreRatio = 0.25, FaceLimitTargetFs = 1.25;
+        /// <summary>
+        /// Pore pressure ratio and target factor of safety of the stable-face limit for cuts. A working face is temporary (the wheel cuts it away again, or it is flattened
+        /// before it becomes a permanent slope) and stands in ground that is dewatered ahead of mining, so it is checked dry at Fs 1.15, not with the wet Fs 1.25 of the
+        /// pit design's permanent benches. Published working faces cut by bucket wheel excavators in the Rhenish lignite area stand at about 1:1.3 (37.6 degrees),
+        /// which these values hold for a 30 m face of sand; the permanent check allowed 27.5 degrees there. ASSUMED, not certified.
+        /// </summary>
+        public static double FaceLimitPoreRatio = 0.0, FaceLimitTargetFs = 1.15;
 
         /// <summary>
-        /// Invariant I10: a cut face is never steeper than the planar face check of the pit design allows for its height and the demo's own layer strengths
+        /// Invariant I10: a cut face is never steeper than the pit design's planar face check, with the working face values above, allows for its height and the demo's own layer strengths
         /// (<see cref="PitSlopeSizing.StableFaceDeg"/>). Installed on the store once per run unless a function was set already.
         /// </summary>
         public static void InstallStableFaceLimit(DgmTileStore store)
@@ -3530,7 +3535,7 @@ namespace LigniteDesktop
         }
 
         /// <summary>
-        /// Dump plan layout rule (docs/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md section 9.2, amendment): a dump bench is laid only over the stretch its
+        /// Dump plan layout rule (docs/internal/design/LIGNITE_CUT_AND_FLOW_CONCEPT.md section 9.2, amendment): a dump bench is laid only over the stretch its
         /// spreader can travel by its own step test (<see cref="SpreaderAgent.TraversableRange"/>), so a spreader can never be laid where it cannot move
         /// along its belt. Off: the old layout (the belt line level, the crawler line 45 m beside it on whatever ground is there).
         /// </summary>

@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The road corridor demo (demos/G3Demos/Demos/CorridorDemo.cs, docs/design/CIVIL_CORRIDOR_DEMO.md): the earthwork accounting is exact and
+    /// The road corridor demo (demos/G3Demos/Demos/CorridorDemo.cs, docs/internal/design/CIVIL_CORRIDOR_DEMO.md): the earthwork accounting is exact and
     /// consistent (slopes against the composite terrain, platform legs against the whole platform), the balance search finds cut = fill, and a
     /// design the library cannot certify is reported, never thrown.
     /// </summary>

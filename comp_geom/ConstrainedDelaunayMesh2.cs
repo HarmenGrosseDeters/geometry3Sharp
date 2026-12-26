@@ -1051,7 +1051,7 @@ namespace g3
                 // So a runaway can occur only via repeated Cross calls without progress, or an unbounded run of splits without finishing
                 // a piece (a LIFO split chain of a single piece visits each vertex at most once).
                 // Because pending is a pure LIFO stack (InsertPiece, Split and Cross only Push onto it and never inspect it), streaming
-                // each initial piece in input order and draining its splits/crossings before moving to the next initial piece executes
+                // each initial piece (in the order chosen below) and draining its splits/crossings before moving to the next initial piece executes
                 // the exact same InsertPiece sequence without buffering O(estEdges) pieces in work and pending.
                 long m = sources.Count, vertexLimit = m * (m - 1) / 2 + 2 * m + 1000, steps = 0;
                 nodingCrosses = 0; nodingConsecutiveSplits = 0;
@@ -1074,41 +1074,80 @@ namespace g3
                     }
                     return null;
                 }
+                // In input order until the insertions have crossed more edges than an ordinary input ever does; the rest then in random
+                // order (#4024). A ring with long parallel sides in their order along it, eg a sheared comb, inserts every side into a
+                // region that still holds all the points beyond it: n^2 / 8 crossed edges. In random order the expected number is
+                // O(n log^2 k) for k segments that do not cross (Agarwal, Arge and Yi, Theorem 10 in J. R. Shewchuk, B. C. Brown, Fast
+                // segment insertion and incremental construction of constrained Delaunay triangulations, 2015). The budget counts
+                // edges, so every run switches at the same segment.
+                crossedEdges = 0;
+                LastSegmentsInRandomOrderOnThisThread = 0;
+                List<Piece> rest = null;
+                foreach (Piece initial in InitialPieces(preloadOffset, segSourceStart)) {
+                    if (rest != null) { rest.Add(initial); continue; }
+                    var failure = Drain(initial);
+                    if (failure != null) return failure;
+                    if (crossedEdges > CrossedEdgeBudget(m + n + k.VertexCount - (k.N + 1)))
+                        rest = new List<Piece>();
+                }
+                if (rest != null) {
+                    LastSegmentsInRandomOrderOnThisThread = rest.Count;
+                    for (int i = rest.Count - 1; i >= 0; --i) {
+                        int j = (int)(DelaunayKernel2.Mix((ulong)i) % (ulong)(i + 1));
+                        Piece next = rest[j];
+                        rest[j] = rest[i];
+                        var failure = Drain(next);
+                        if (failure != null) return failure;
+                    }
+                }
+                LastCrossedEdgesOnThisThread = crossedEdges;
+                return null;
+            }
+
+            /// <summary> the edges the insertions may cross before the remaining segments are inserted in random order; size: input
+            /// points, segments and the vertices made so far </summary>
+            internal static long CrossedEdgeBudget(long size) => CrossedEdgeBudgetForTests != 0 ? CrossedEdgeBudgetForTests : 200000 + 4 * size;
+
+            long crossedEdges;      // (edges crossed by the walks of InsertPiece, also of those that ended in a split)
+
+            /// <summary> tests only: another budget (0: the default; long.MaxValue: input order throughout; -1: random order after the first segment) </summary>
+            [ThreadStatic] internal static long CrossedEdgeBudgetForTests;
+            /// <summary> for tests: the edges crossed by the last run, and the segments it inserted in random order </summary>
+            [ThreadStatic] internal static long LastCrossedEdgesOnThisThread;
+            [ThreadStatic] internal static int LastSegmentsInRandomOrderOnThisThread;
+
+            // the input constraints as pieces, in input order: the edges of the rings and region rings, then the segments (a preloaded source counts through the segments that name it)
+            IEnumerable<Piece> InitialPieces(int preloadOffset, int segSourceStart)
+            {
                 var compact = sources.Items;
                 for (int srcId = 0; srcId < preloadOffset; ++srcId) {
                     var cs = compact[srcId];
-                    if (cs.VA == cs.VB) continue;
-                    var failure = Drain(new Piece { U = cs.VA, W = cs.VB, SingleSource = srcId });
-                    if (failure != null) return failure;
+                    if (cs.VA != cs.VB)
+                        yield return new Piece { U = cs.VA, W = cs.VB, SingleSource = srcId };
                 }
-                if (segs != null) {
-                    int segSrcId = segSourceStart;
-                    for (int si = 0; si < segmentCount; ++si) {
-                        if (SegmentSourceIds != null && si < SegmentSourceIds.Count && SegmentSourceIds[si] != null) {
-                            var s = segs[si];
-                            int u = KV(s.A), w = KV(s.B);
-                            if (u == w) continue;
-                            var ids = SegmentSourceIds[si];
-                            Piece initial;
-                            if (ids.Length == 1) {
-                                initial = new Piece { U = u, W = w, SingleSource = preloadOffset + ids[0] };
-                            } else {
-                                var list = new List<int>(ids.Length);
-                                for (int j = 0; j < ids.Length; ++j) list.Add(preloadOffset + ids[j]);
-                                initial = new Piece { U = u, W = w, Sources = list };
-                            }
-                            var failure = Drain(initial);
-                            if (failure != null) return failure;
+                var segs = input.Segments;
+                int segmentCount = segs != null ? segs.Count : 0;
+                int segSrcId = segSourceStart;
+                for (int si = 0; si < segmentCount; ++si) {
+                    if (SegmentSourceIds != null && si < SegmentSourceIds.Count && SegmentSourceIds[si] != null) {
+                        var s = segs[si];
+                        int u = KV(s.A), w = KV(s.B);
+                        if (u == w) continue;
+                        var ids = SegmentSourceIds[si];
+                        if (ids.Length == 1) {
+                            yield return new Piece { U = u, W = w, SingleSource = preloadOffset + ids[0] };
                         } else {
-                            int srcId = segSrcId++;
-                            var cs = compact[srcId];
-                            if (cs.VA == cs.VB) continue;
-                            var failure = Drain(new Piece { U = cs.VA, W = cs.VB, SingleSource = srcId });
-                            if (failure != null) return failure;
+                            var list = new List<int>(ids.Length);
+                            for (int j = 0; j < ids.Length; ++j) list.Add(preloadOffset + ids[j]);
+                            yield return new Piece { U = u, W = w, Sources = list };
                         }
+                    } else {
+                        int srcId = segSrcId++;
+                        var cs = compact[srcId];
+                        if (cs.VA != cs.VB)
+                            yield return new Piece { U = cs.VA, W = cs.VB, SingleSource = srcId };
                     }
                 }
-                return null;
             }
 
             long nodingCrosses, nodingConsecutiveSplits;
@@ -1345,7 +1384,7 @@ namespace g3
                 var crossed = crossedHalfEdges;
                 crossed.Clear();
                 while (true) {
-                    if (Seg[h] >= 0) return Cross(piece, h, pending);
+                    if (Seg[h] >= 0) { crossedEdges += crossed.Count; return Cross(piece, h, pending); }
                     crossed.Add(h);
                     int g = H[h];
                     int gt = (int)((uint)g / 3u), gtb = 3 * gt, gr = g - gtb;
@@ -1356,11 +1395,13 @@ namespace g3
                     var pv = Pts[v];
                     int ov = ExactPredicates.Orient2d(pu, pw, pv);
                     if (ov == 0 || (checkTol && WithinPieceTolerance(pv.x, pv.y, pu.x, pu.y, uwDx, uwDy, uwL2, tol2) && NearSources(pv.x, pv.y, piece) && Shortens(v, u, w))) {
+                        crossedEdges += crossed.Count;
                         Split(v, piece, pending);
                         return null;
                     }
                     h = ov > 0 ? g1 : g2;
                 }
+                crossedEdges += crossed.Count;
                 int edge = k.RecoverEdge(u, w, crossed);
                 k.SetConstraint(edge, piece.Sources == null ? k.NewConstraint(piece.SingleSource) : k.NewConstraint(piece.Sources));
                 nodingConsecutiveSplits = 0;
@@ -1472,7 +1513,7 @@ namespace g3
 
             /// <summary>
             /// The crossing of segments a-b and c-d (not parallel), computed exactly and rounded to a double point.
-            /// Uses a certified double-word filter (<see cref="TryIntersectionFast"/>; docs/design/CDT_M2_INTERSECTION_FILTER.md)
+            /// Uses a certified double-word filter (<see cref="TryIntersectionFast"/>; docs/internal/design/CDT_M2_INTERSECTION_FILTER.md)
             /// and falls back to <see cref="IntersectionExact"/> (<see cref="BigInteger"/> + <see cref="RatioToDouble"/>) whenever
             /// the rounding cannot be certified. Output is bit-identical to <see cref="IntersectionExact"/> on every input.
             /// </summary>
@@ -1484,7 +1525,7 @@ namespace g3
             /// <summary>
             /// Certified double-word fast path for <see cref="Intersection"/> (no FMA, no float, zero allocations).
             /// Returns true only when both coordinates are certified by <see cref="DoubleWord.RoundsTo"/> to equal
-            /// <see cref="RatioToDouble"/> bit-for-bit (docs/design/CDT_M2_INTERSECTION_FILTER.md).
+            /// <see cref="RatioToDouble"/> bit-for-bit (docs/internal/design/CDT_M2_INTERSECTION_FILTER.md).
             /// </summary>
             internal static bool TryIntersectionFast(Vector2d a, Vector2d b, Vector2d c, Vector2d d, out Vector2d result)
             {
@@ -2377,7 +2418,7 @@ namespace g3
                 }
             }
 
-            // ---- the cover certificate (#2220 PR 3, docs/design/CDT_M2_COVER_CERTIFICATE.md)
+            // ---- the cover certificate (#2220 PR 3, docs/internal/design/CDT_M2_COVER_CERTIFICATE.md)
             // For a vertex v, the sources the cover scans of CoverSubsegment can take from it: the sources in the cells of the grid that v
             // reaches and those of the constraints in the star of v (and across it), that pass the perpendicular filter and the distance
             // test at v. Kept per vertex (computed once, a vertex has several subsegments). A source adds to a subsegment u-w only when it

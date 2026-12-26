@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Cases found by the reader fuzzing (docs/QA.md): out-of-range indices that crashed the OBJ and OFF readers, and a
+    /// Cases found by the reader fuzzing (docs/internal/QA.md): out-of-range indices that crashed the OBJ and OFF readers, and a
     /// PLY header count that made the reader allocate for the claimed size before reading anything.
     /// </summary>
     public class ReaderIndexFixesTests

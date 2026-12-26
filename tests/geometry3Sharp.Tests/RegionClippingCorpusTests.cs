@@ -10,7 +10,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The corpus gate of E' stage 4 (docs/design/COPLANAR_REGION_CLIPPING.md, #1630) on the procedural fuzz families: for each case and operation, ExactMeshBoolean with and without
+    /// The corpus gate of E' stage 4 (docs/internal/design/COPLANAR_REGION_CLIPPING.md, #1630) on the procedural fuzz families: for each case and operation, ExactMeshBoolean with and without
     /// RegionClipping must give the same Status and the same NotCleanReason, an exact difference of the two results that is empty both ways, and a certificate that holds with the
     /// switch on (RegionClippingCompare.Row). The PR tier runs a few seeds per family; the Nightly tier many (the run is the check: about 12 s per family). Thingi10K and the audit
     /// corpus are run by benchmarks/BooleanComparison (region-compare) in .github/workflows/region-clipping-corpus.yml, which fetches the models at run time only.

@@ -71,7 +71,7 @@ namespace g3
         public int A, B;
         /// <summary> The nonzero marker of its sources if they agree, otherwise 0 (decision D7); all of them are in <see cref="Markers"/>. </summary>
         public int Marker;
-        /// <summary> The distinct nonzero markers of its sources, ascending. </summary>
+        /// <summary> The distinct nonzero markers of its sources, ascending. Also names segments that pass within twice the automatic tolerance (2^-41 of the largest coordinate or extent) of the piece without being cut into it. </summary>
         public int[] Markers;
         /// <summary> One of its sources is a locked segment (decision D8). </summary>
         public bool Locked;

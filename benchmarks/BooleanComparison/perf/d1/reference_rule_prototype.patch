@@ -87,7 +87,7 @@ index d334799..f6ac113 100644
          // per vertex: its drift (see the class comment); for the proposed edit: its vertices, and their drift if it is
          // applied
          double[] drift;
-+        // PROTOTYPE (D1 reference rule, docs/design/SAFE_ROUNDING_D1_DRIFT.md): per triangle its reference corners and
++        // PROTOTYPE (D1 reference rule, docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md): per triangle its reference corners and
 +        // carried bound; ghosts per vertex
 +        internal static bool RefRule = Environment.GetEnvironmentVariable("G3_D1") == "ref";
 +        internal long RefDisplacementEdits, RefGenericEdits, RefGhosts, RefLostGhosts;
@@ -255,7 +255,7 @@ index d334799..f6ac113 100644
                  return false;
              if (++evaluations > maxEvaluations || pairTests > MaxPairTests) {
 @@ -1180,8 +1330,10 @@ namespace g3
-         // edit's drift, else every vertex of the removed and added triangles (docs/design/ROUNDING_DRIFT_APEX.md: every
+         // edit's drift, else every vertex of the removed and added triangles (docs/internal/design/ROUNDING_DRIFT_APEX.md: every
          // added triangle then has a vertex with the new drift, and the invariant needs no more; untouched triangles keep
          // their vertices' drifts, which do not decrease)
 +        int refKept = -1, refGone = -1;

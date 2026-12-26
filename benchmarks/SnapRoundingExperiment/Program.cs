@@ -1,4 +1,4 @@
-// The snap-rounding experiment (docs/design/SAFE_ROUNDING.md section 8): SafeRounding against option B (snap to a grid
+// The snap-rounding experiment (docs/internal/design/SAFE_ROUNDING.md section 8): SafeRounding against option B (snap to a grid
 // and resolve again, SnapFallback.cs), one case per call, so that a driver can run every case in its own process with a time limit
 // (run.py; resumable, one JSON line per result).
 //   list <set>                  the case names of a set: clusters (the 198 dense and folded clusters of

@@ -8,7 +8,7 @@ using g3.CoreMathPort;
 namespace gs
 {
     /// <summary>
-    /// One toe line with its slopes (docs/design/TERRAIN.md 6). Values per segment end, so that a jump at a vertex is
+    /// One toe line with its slopes (docs/internal/design/TERRAIN.md 6). Values per segment end, so that a jump at a vertex is
     /// possible; in phase 1a the start and end value of a segment must be equal (one slope per segment).
     /// </summary>
     public class SlopeToe
@@ -151,7 +151,7 @@ namespace gs
 
     /// <summary>
     /// Slope surface (Böschung) from toe lines, as the lower envelope of the slope cones with apexes on the toe (cut;
-    /// the upper envelope of the falling cones for fill): docs/design/TERRAIN.md, phase 1a
+    /// the upper envelope of the falling cones for fill): docs/internal/design/TERRAIN.md, phase 1a
     /// (docs/design/TERRAIN_1A_PLAN.md). Mode: cone envelope (R1). Without a terrain the surface is built up to
     /// HeightLimit (cut) or down to it (fill); it ends at HeightLimit - UsedToeLowering (+ for fill), never beyond
     /// HeightLimit (the whole map is lowered by the toe lowering, the cap with it, so its lines stay). With a terrain (phase 1b) the catch lines
@@ -259,7 +259,7 @@ namespace gs
         /// position shifts by m: m is the largest move of a catch point, below 2 UsedMinFeatureSize in a single run (a snap,
         /// then a merge; with
         /// Direction Auto, the snap at a toe crossing adds up to max(UsedMinFeatureSize, 1e-4 x the toes' size)); a
-        /// composite that cannot be certified so fails with SlopeViolation (docs/design/TERRAIN.md 5.5)
+        /// composite that cannot be certified so fails with SlopeViolation (docs/internal/design/TERRAIN.md 5.5)
         /// </summary>
         public double Tolerance = double.NaN;
         /// <summary> the relative slope margin δ: the planes are built with slope s (1 - δ); raised if the check needs it </summary>
@@ -269,7 +269,7 @@ namespace gs
         /// needs more is refused with InvalidInput, and the message names a Tolerance from which the facets fit. The planar map's
         /// insertion grows faster than linearly in the number of facets (#808: a 48-gon toe of 150 m, 130 m high, takes 8 s at
         /// 256 facets and 27 s at 512; a 7-gon of 11 m takes 39 s at 1089), so the default bounds the run time; a larger
-        /// value allows a smaller Tolerance at that cost (docs/design/TERRAIN.md 5.1)
+        /// value allows a smaller Tolerance at that cost (docs/internal/design/TERRAIN.md 5.1)
         /// </summary>
         public int MaxFanDirections = 512;
         /// <summary> with a terrain: its vertical uncertainty (data units, default 0), part of the catch line's uncertainty </summary>
@@ -329,7 +329,11 @@ namespace gs
         /// <summary> the slope triangles; group id = index into Pieces. Null if Compute failed </summary>
         public DMesh3 SlopeSurface;
         public List<SlopePiece> Pieces = new List<SlopePiece>();
-        /// <summary> with Terrain: where the slope meets the terrain, on the slope surface (closed, or with end reasons) </summary>
+        /// <summary>
+        /// with Terrain: where the slope meets the terrain, on the slope surface (closed, or with end reasons). With a
+        /// composite, the edges its slope part and the terrain share, on their vertices; without one (BuildComposite false,
+        /// CompositeFailed) before the composite's merge of points nearer than UsedMinFeatureSize
+        /// </summary>
         public List<CatchLine> CatchLines = new List<CatchLine>();
         /// <summary>
         /// with Terrain and BuildComposite: the slope surface clipped to the region it excavates (cut) or fills, every
@@ -339,7 +343,10 @@ namespace gs
         /// <summary>
         /// with Terrain and BuildComposite: the terrain with the region replaced by SlopeRegion. Joined through shared
         /// vertices along the catch lines; the slope ends at the lowered toe (z - UsedToeLowering), with a step to the
-        /// terrain there and at the lateral limits, where the caller's design goes
+        /// terrain there and at the lateral limits, where the caller's design goes. With Direction Auto, the cut and the
+        /// fill share one vertex where the terrain crosses the toe; in SlopeRegion each has its own there, by about their two
+        /// toe lowerings apart in height. The triangles at such a vertex are checked for steepness, but their planes can pass the
+        /// toe's ends on the wrong side, up to 2.0e-4 m in measured designs, without a bound; those of SlopeRegion do not
         /// </summary>
         public DMesh3 Composite;
         /// <summary>
@@ -913,10 +920,9 @@ namespace gs
                     SlopeSurface.AppendTriangle(map[tv.a], map[tv.b], map[tv.c], r.SlopeSurface.GetTriangleGroup(t) + off);
                 }
             }
-            CatchLines = c.CatchLines.Concat(f.CatchLines).ToList();
-            int lc = c.CatchLines.Count;
-            IllConditionedCatchLine = c.IllConditionedCatchLine.Concat(f.IllConditionedCatchLine.Select(x => new Index2i(x.a + lc, x.b))).ToList();
-            TangentialContact = c.TangentialContact.Concat(f.TangentialContact.Select(x => new Index2i(x.a + lc, x.b))).ToList();
+            // (the overlays' own lines: each run's follow its own composite, the mixed one's are set with it below. Their
+            // reports, IllConditionedCatchLine and TangentialContact, are made of the final lines: catch_line_accuracy)
+            CatchLines = c.lastOverlay.CatchLines.Concat(f.lastOverlay.CatchLines).ToList();
             CatchLineBandWithoutLine = c.CatchLineBandWithoutLine.Concat(f.CatchLineBandWithoutLine).ToList();
             TerrainLeftAtToe = c.TerrainLeftAtToe.Concat(f.TerrainLeftAtToe).ToList();
             CutVolume = c.Volume; CutArea = c.PlanArea; FillVolume = f.Volume; FillArea = f.PlanArea;
@@ -945,8 +951,16 @@ namespace gs
                 CopyTerrain = CompositeKind == CompositeKinds.Full,
                 Partner = new SlopeComposite(f.lastOverlay, Pieces.Count, f.UsedMinFeatureSize, CancelF) { GroupOffset = nc },
                 SegmentOfGroup = Pieces.Select(p => ((long)p.Toe << 20) + p.Segment).ToArray(),
-                PartnerSnapRadius = 1e-4 * toeBox.DiagonalLength
+                PartnerSnapRadius = 1e-4 * toeBox.DiagonalLength,
+                JoinHeight = 4 * (c.UsedToeLowering + f.UsedToeLowering)
             };
+            // (a slope triangle of the mixed composite against its run's piece, fill mirrored)
+            Action<int, Vector3d, Vector3d, Vector3d, bool[]> check_mixed = (g, a, b, cc, ok) => {
+                bool fillPiece = g >= nc;
+                if (fillPiece) { a.z = -a.z; b.z = -b.z; cc.z = -cc.z; }
+                check_piece(fillPiece ? f.lastPieces[g - nc] : c.lastPieces[g], a, b, cc, out ok[0], out ok[1]);
+            };
+            comp.JoinCheck = (g, a, b, cc) => { var ok = new bool[2]; check_mixed(g, a, b, cc, ok); return ok[0]; };
             if (comp.Build() == false)
                 return mixed_failed(Statuses.CompositeFailed, "composite: " + comp.Problem);
             // the clipped slope triangles of both get the exact check (O1), each with its run's piece (fill mirrored)
@@ -954,13 +968,9 @@ namespace gs
             foreach (int tid in comp.Region.TriangleIndices()) {
                 Vector3d a = Vector3d.Zero, b = Vector3d.Zero, cc = Vector3d.Zero;
                 comp.Region.GetTriVertices(tid, ref a, ref b, ref cc);
-                int g = comp.Region.GetTriangleGroup(tid);
-                bool fillPiece = g >= nc;
-                InPiece pc = fillPiece ? f.lastPieces[g - nc] : c.lastPieces[g];
-                if (fillPiece) { a.z = -a.z; b.z = -b.z; cc.z = -cc.z; }
-                bool slopeOk, supportOk;
-                check_piece(pc, a, b, cc, out slopeOk, out supportOk);
-                if (slopeOk == false || supportOk == false) bad.Add(tid);
+                var ok = new bool[2];
+                check_mixed(comp.Region.GetTriangleGroup(tid), a, b, cc, ok);
+                if (ok[0] == false || ok[1] == false) bad.Add(tid);
             }
             // (final: each run raised its margin and lowering for its own region; the mixed one does not build again)
             if (bad.Count > 0) {
@@ -972,11 +982,14 @@ namespace gs
             {
                 double budget = MathUtil.MaxExact(c.SnapBudget, f.SnapBudget);
                 double dev = comp.SnapDeviation();
+                // (and the heights joined at the toe crossings)
+                if (comp.MaxJoin > 0) dev = ExactInterval.Up(dev + comp.MaxJoin);
                 CatchMove = CatchLineMove(comp);
                 SnapBudget = budget; SnapCertificate = dev; SnapTriangles = comp.SnapTriangles; SnapTriangleBounds = comp.SnapTriangleBounds; SnapStep = comp.SnapStep; SnapMoves = comp.SnapMoves;
                 if (!(ExactInterval.Up(budget + dev) <= Tolerance))
                     return mixed_failed(Statuses.SlopeViolation, cert_message(comp, dev, budget));
             }
+            CatchLines = comp.PlacedCatchLines().Concat(comp.Partner.PlacedCatchLines()).ToList();
             SlopeRegion = comp.Region;
             Composite = CompositeKind == CompositeKinds.Full ? comp.Composite : null;
             Replacement = CompositeKind == CompositeKinds.Replacement ? comp.Composite : null;
@@ -1947,7 +1960,7 @@ namespace gs
                         continue;
                     }
                     map.InsertPiece(k, pieces[k].Strip, pieces[k].FanA, pieces[k].AngA, pieces[k].FanB, pieces[k].AngB,
-                        pieces[k].A1, pieces[k].B1, Math.Min(pieces[k].A1.z, pieces[k].B1.z), pieces[k].Slb, pieces[k].Reach, theta);
+                        pieces[k].A1, pieces[k].B1, Math.Min(pieces[k].A1.z, pieces[k].B1.z), pieces[k].Slb, pieces[k].Reach, theta, pieces[k].Toe);
                     if (CompactDuringInsert) map.Compact();
                     if (AfterInsert != null) AfterInsert(map);
                 }
@@ -1966,7 +1979,7 @@ namespace gs
                     foreach (int k in order) {
                         if (pieces[k].Kind != 0) continue;
                         map.InsertPiece(k, pieces[k].Strip, pieces[k].FanA, pieces[k].AngA, pieces[k].FanB, pieces[k].AngB,
-                            pieces[k].A1, pieces[k].B1, Math.Min(pieces[k].A1.z, pieces[k].B1.z), pieces[k].Slb, pieces[k].Reach, theta);
+                            pieces[k].A1, pieces[k].B1, Math.Min(pieces[k].A1.z, pieces[k].B1.z), pieces[k].Slb, pieces[k].Reach, theta, pieces[k].Toe);
                     }
                     ReinsertSeconds = reSw.Elapsed.TotalSeconds; ReinsertSplits = map.SplitCalls - s0;
                     map.Simplify();
@@ -2058,12 +2071,12 @@ namespace gs
         internal bool EnableModeMapCache = true;
         /// <summary> tests: number of simplified SlopeMap cache hits across realizationMode reruns in the last Compute </summary>
         internal int ModeMapCacheHits;
-        /// <summary> tests: internal exact XY origin shift in ExactSlopeKernel (docs/design/TERRAIN.md 5.8; default true) </summary>
+        /// <summary> tests: internal exact XY origin shift in ExactSlopeKernel (docs/internal/design/TERRAIN.md 5.8; default true) </summary>
         internal bool EnableKernelOriginShift = true;
         /// <summary> tests: the internal exact XY origin used by ExactSlopeKernel on the last build ((0, 0) when unshifted) </summary>
         internal Vector2d UsedKernelOrigin;
 
-        // Internal exact XY origin for ExactSlopeKernel (docs/design/TERRAIN.md 5.8): per axis, shifts by toeBox.Center
+        // Internal exact XY origin for ExactSlopeKernel (docs/internal/design/TERRAIN.md 5.8): per axis, shifts by toeBox.Center
         // only when the entire domain box (and ramp corner reach, toe points, and ramp path points) lies in the Sterbenz
         // band [0.5 o, 2 o] (or [2 o, 0.5 o] for o < 0) and passes ExactDifference; otherwise uses 0. Never shifts when
         // LocalFrame is active so coordinates are never shifted twice.
@@ -2116,7 +2129,7 @@ namespace gs
         /// <summary>
         /// tests: merge the faces of one label during insertion (SlopeMap.Compact after each piece; default), and filter the planes of
         /// each part of a face by its sector (SlopeMap.PartSectors; default). False: the earlier construction, which gives the same
-        /// output (docs/design/SLOPE_ENVELOPE_CANONICAL.md)
+        /// output (docs/internal/design/SLOPE_ENVELOPE_CANONICAL.md)
         /// </summary>
         internal bool CompactDuringInsert = true;
         internal bool PartSectors = true;
@@ -2208,6 +2221,8 @@ namespace gs
             } else {
                 SlopeMap.ReplayCollapses(mesh, collapsesMade.Made);
             }
+            // (a kept end stands for the removed one: it is on the barriers of both, or the edge along a toe whose end went would be no toe edge)
+            map.JoinBarriers(collapsesMade.Made);
             // (the targeted merge of the band, TERRAIN.md 5.4: the short edges of failing needles with different plane
             // sets, chains included, every position moved by at most the band radius; decided anew on each realization,
             // as which triangles fail depends on λ and δ, and the lowering need below is this realization's)
@@ -2437,6 +2452,7 @@ namespace gs
                     br.CertFail = cert_message(comp, dev, SnapBudget);
                     return Statuses.SlopeViolation;
                 }
+                br.CatchLines = comp.PlacedCatchLines();
                 br.Region = comp.Region;
                 br.Composite = comp.Composite;
                 br.Replaced = comp.Replaced.ToList();

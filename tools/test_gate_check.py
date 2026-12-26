@@ -63,7 +63,7 @@ class ParseTests(unittest.TestCase):
             ".github/workflows/ci.yml",
             ".github/workflows/nightly.yml", "BannedSymbols.txt", "core/ExactCodeAllowList.cs", "CompatibilitySuppressions.xml",
             ".editorconfig", "tests/geometry3Sharp.Tests/SLOW_BACKLOG.txt", "DeterministicApis.txt", "tools/ci_scope.py",
-            "tools/new_tests_on_base.py", "tools/trx_durations.py", "tools/changed_line_coverage.py", "docs/REVIEW_CHECKLIST.md",
+            "tools/new_tests_on_base.py", "tools/trx_durations.py", "tools/changed_line_coverage.py", "docs/internal/REVIEW_CHECKLIST.md",
             "CLAUDE.md", "tools/analyzers/G3ExactCodeAnalyzers/ExactCodeAnalyzers.cs", "tools/gate_files.txt", "tools/gate_check.py",
         ]
         for path in required:
@@ -72,7 +72,7 @@ class ParseTests(unittest.TestCase):
     def test_real_list_does_not_flag_ordinary_files(self):
         with open(os.path.join(HERE, "gate_files.txt"), encoding="utf-8") as f:
             gates = g.parse_gates(f.read())
-        for path in ["math/ExactPoint3.cs", "tests/geometry3Sharp.Tests/FooTests.cs", "docs/ROADMAP.md", "README.md",
+        for path in ["math/ExactPoint3.cs", "tests/geometry3Sharp.Tests/FooTests.cs", "docs/internal/ROADMAP.md", "README.md",
                      "benchmarks/Foo/Program.cs"]:
             self.assertEqual(g.find_hits(gates, [path]), [], path)
 

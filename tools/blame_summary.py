@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Names the tests that were running when a blamed `dotnet test` run hung or crashed (docs/QA.md, "Hang diagnosis").
+"""Names the tests that were running when a blamed `dotnet test` run hung or crashed (docs/internal/QA.md, "Hang diagnosis").
 
 `dotnet test --blame --blame-hang --blame-hang-timeout 10m` writes Sequence_<guid>.xml into the results directory: every test
 that started, with Completed="True" once it finished. A test host that hung (killed after the timeout) or crashed leaves the

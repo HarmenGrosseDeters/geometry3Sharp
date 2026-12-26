@@ -59,7 +59,7 @@ namespace g3
 
         /// <summary>
         /// split all graph edges that intersect line, and insert segments
-        /// connecting these points
+        /// connecting these points (with a single crossing: only the split)
         /// </summary>
         public void InsertLine(Line2d line, int insert_edges_id = -1)
         {
@@ -94,6 +94,17 @@ namespace g3
             public int hit_vid;
             public Vector2d hit_pos;
             public double line_t;
+        }
+
+        // the crossing of an edge whose ends are on different sides of the line, from their signed distances (a scale-free interpolation)
+        static void CrossingFromDistances(Line2d line, Vector2d a, Vector2d b, ref edge_hit hit)
+        {
+            double da = SignedDistance(line, a), db = SignedDistance(line, b);
+            double t = da / (da - db);
+            hit.hit_pos = a + t * (b - a);
+            if (!hit.hit_pos.IsFinite)
+                throw new Exception("GraphSplitter2d.Split: signs are different but ray did not it?");     // (an infinite end)
+            hit.line_t = line.Project(hit.hit_pos);
         }
 
         List<edge_hit> hits = new List<edge_hit>();
@@ -175,24 +186,20 @@ namespace g3
                     hit.hit_vid = ev.b;
                     hit.line_t = line.Project(b);
                 } else if (relative) {
-                    // the ends are on different sides beyond the tolerance: the crossing from their signed distances (a scale-free interpolation)
-                    double da = SignedDistance(line, a), db = SignedDistance(line, b);
-                    double t = da / (da - db);
-                    hit.hit_pos = a + t * (b - a);
-                    if (!hit.hit_pos.IsFinite)
-                        throw new Exception("GraphSplitter2d.Split: signs are different but ray did not it?");     // (an infinite end: as on the default path)
-                    hit.line_t = line.Project(hit.hit_pos);
+                    CrossingFromDistances(line, a, b, ref hit);
                 } else {
                     // (the tolerance route, as before the exact decision: the sides of the vertices were decided with OnVertexTol, and a
                     // vertex within rounding of the line must not make Find() miss; an IntervalThreshold above 0 selects it)
                     IntrLine2Segment2 intr = new IntrLine2Segment2(line, new Segment2d(a, b)) { IntervalThreshold = double.Epsilon };
-                    if (intr.Find() == false)
-                        throw new Exception("GraphSplitter2d.Split: signs are different but ray did not it?");
-                    if ( intr.IsSimpleIntersection ) {
+                    if (intr.Find() && intr.IsSimpleIntersection) {
                         hit.hit_pos = intr.Point;
                         hit.line_t = intr.Parameter;
+                    } else if (line.Direction.IsNormalized) {
+                        // an edge almost along the line: the tolerance route calls it parallel, or finds the crossing just outside its
+                        // rounded ends (#3916). Its ends are on different sides, so it does cross.
+                        CrossingFromDistances(line, a, b, ref hit);
                     } else {
-                        throw new Exception("GraphSplitter2d.Split: got parallel edge case!");
+                        throw new Exception("GraphSplitter2d.Split: the direction of the line does not have length 1");
                     }
                 }
                 hits.Add(hit);
@@ -220,27 +227,8 @@ namespace g3
                         continue;
                 }
 
-                if (vi == -1) {
-                    DGraph2.EdgeSplitInfo split;
-                    Index2i ends = Graph.GetEdgeV(hits[i].hit_eid);
-                    var result = Graph.SplitEdge(hits[i].hit_eid, out split);
-                    if (result != MeshResult.Ok)
-                        throw new Exception("GraphSplitter2d.Split: first edge split failed!");
-                    vi = split.vNew;
-                    Graph.SetSplitVertex(vi, hits[i].hit_pos, ends);
-                    edge_hit tmp = hits[i]; tmp.hit_vid = vi; hits[i] = tmp;
-                }
-
-                if ( vj == -1) {
-                    DGraph2.EdgeSplitInfo split;
-                    Index2i ends = Graph.GetEdgeV(hits[j].hit_eid);
-                    var result = Graph.SplitEdge(hits[j].hit_eid, out split);
-                    if (result != MeshResult.Ok)
-                        throw new Exception("GraphSplitter2d.Split: second edge split failed!");
-                    vj = split.vNew;
-                    Graph.SetSplitVertex(vj, hits[j].hit_pos, ends);
-                    edge_hit tmp = hits[j]; tmp.hit_vid = vj; hits[j] = tmp;
-                }
+                vi = split_edge_at(i);
+                vj = split_edge_at(j);
 
                 // check if we actually want to add this segment
                 if ( InsideTestF != null ) {
@@ -253,9 +241,25 @@ namespace g3
                     Graph.AppendEdge(vi, vj, insert_gid);
             }
 
-
+            // the crossings without a segment above: the only one, or one at the same place on the line as its neighbours
+            for (int i = 0; i < N; ++i)
+                split_edge_at(i);
         }
 
+        // splits the edge of hits[i] at the crossing unless that is a vertex already; returns the vertex
+        int split_edge_at(int i)
+        {
+            edge_hit hit = hits[i];
+            if (hit.hit_vid >= 0)
+                return hit.hit_vid;
+            Index2i ends = Graph.GetEdgeV(hit.hit_eid);
+            if (Graph.SplitEdge(hit.hit_eid, out DGraph2.EdgeSplitInfo split) != MeshResult.Ok)
+                throw new Exception("GraphSplitter2d.Split: edge split failed!");
+            Graph.SetSplitVertex(split.vNew, hit.hit_pos, ends);
+            hit.hit_vid = split.vNew;
+            hits[i] = hit;
+            return hit.hit_vid;
+        }
 
 
     }

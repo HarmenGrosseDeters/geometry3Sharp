@@ -32,7 +32,7 @@ namespace g3cli
         {
             var c = new Command() {
                 Name = "tetmesh",
-                Description = "Tetrahedral mesh of any input (MeshTetrahedralization: alpha wrap, Delaunay refinement, flips and smoothing; docs/design/TET_MESHING.md): " +
+                Description = "Tetrahedral mesh of any input (MeshTetrahedralization: alpha wrap, Delaunay refinement, flips and smoothing; docs/algorithms/TET_MESHING.md): " +
                     "a valid tet mesh of a closed, 2-manifold boundary that encloses the input at about 'offset' and follows its detail down to about 'alpha'. " +
                     "Writes Medit .mesh, Gmsh .msh (4.1, or 2.2 with --format msh22) or VTK legacy .vtk (ASCII); no reader exists. Every boundary triangle has a marker " +
                     "(the group id of the nearest input triangle if the input has triangle groups, else its triangle id) and every tet a region id " +

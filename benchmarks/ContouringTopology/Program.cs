@@ -1,4 +1,4 @@
-// Upper bound for a topology guarantee of the contouring (docs/design/CONTOURING_TOPOLOGY.md): how often does today's
+// Upper bound for a topology guarantee of the contouring (docs/internal/design/CONTOURING_TOPOLOGY.md): how often does today's
 // DualContouring / WindingContouring output differ in topology (components, genus per component) from the level set?
 // Measurement only, public API only.
 //

@@ -14,13 +14,13 @@ namespace geometry3Sharp.Tests
         readonly ITestOutputHelper output;
         public TerrainSlopeEnvelopeCanonicalTests(ITestOutputHelper output) { this.output = output; }
 
-        // Stage 1 probes of docs/design/SLOPE_ENVELOPE_CANONICAL.md (section 3): the construction (merging during insertion, the
+        // Stage 1 probes of docs/internal/design/SLOPE_ENVELOPE_CANONICAL.md (section 3): the construction (merging during insertion, the
         // insertion order) does not reach the map after Simplify or the surface. Nightly: the run over the stress set is the check
         // (about 10 s, 55 s and 40 s); the PR-tier tests of stage 1 follow on this branch.
         // the earlier construction: no merge during insertion, every part of a face takes every plane of the face
         static void Earlier(TerrainSlopeDesign d) { d.CompactDuringInsert = false; d.PartSectors = false; }
 
-        // the output depends on the labelled envelope only (docs/design/SLOPE_ENVELOPE_CANONICAL.md): the default construction
+        // the output depends on the labelled envelope only (docs/internal/design/SLOPE_ENVELOPE_CANONICAL.md): the default construction
         // (merge during insertion, planes per part by sector) against the earlier one, reversed, and a seeded order. Checked: the map
         // after every Simplify (labels and rounded corners per face, in OrderedFaces), status, builds, lowering, merges, and the
         // surface bit for bit with its triangle groups. Cheap cases that carry rays, an open toe, a fill and a ramp (InsertPolygonPiece)

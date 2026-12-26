@@ -64,15 +64,17 @@ namespace g3
             if (DistanceSquared >= 0)
                 return DistanceSquared;
 
+            Vector3d d0 = NearParallelDistance.UnitDirection(line.Direction, out double length0);
+            Vector3d d1 = NearParallelDistance.UnitDirection(ray.Direction, out double length1);
             Vector3d kDiff = line.Origin - ray.Origin;
-            double a01 = -line.Direction.Dot(ray.Direction);
-            double b0 = kDiff.Dot(line.Direction);
+            double a01 = -d0.Dot(d1);
+            double b0 = kDiff.Dot(d0);
             double c = kDiff.LengthSquared;
             double det = Math.Abs(1.0 - a01 * a01);
             double b1, s0, s1, sqrDist;
 
             if (det >= NearParallelDistance.SmallDetThreshold) {
-                b1 = -kDiff.Dot(ray.Direction);
+                b1 = -kDiff.Dot(d1);
                 s1 = a01 * b0 - b1;
 
                 if (s1 >= (double)0) {
@@ -89,16 +91,20 @@ namespace g3
                     sqrDist = b0 * s0 + c;
                 }
 
-                if (c > NearParallelDistance.CancelFactor * sqrDist &&
-                    NearParallelDistance.TryFind3D(
-                        line.Origin, line.Direction, double.NegativeInfinity, double.PositiveInfinity,
-                        ray.Origin, ray.Direction, 0, double.PositiveInfinity,
-                        out double gteS0, out double gteS1, out double gteSqrDist)) {
-                    s0 = gteS0; s1 = gteS1; sqrDist = gteSqrDist;
+                if (Math.Max(c, Math.Max(s0 * s0, s1 * s1)) > NearParallelDistance.CancelFactor * sqrDist) {
+                    if (NearParallelDistance.TryFind3D(
+                        line.Origin, d0, double.NegativeInfinity, double.PositiveInfinity,
+                        ray.Origin, d1, 0, double.PositiveInfinity,
+                            out double gteS0, out double gteS1, out double gteSqrDist)) {
+                        s0 = gteS0; s1 = gteS1; sqrDist = gteSqrDist;
+                    } else if (NearParallelDistance.TryRecomputeCancelled3D(      // (a segment that is a point has no direction)
+                            c, sqrDist, line.Origin, d0, s0, ray.Origin, d1, s1, out double pointSqrDist)) {
+                        sqrDist = pointSqrDist;
+                    }
                 }
             } else if (NearParallelDistance.TryFind3D(
-                           line.Origin, line.Direction, double.NegativeInfinity, double.PositiveInfinity,
-                           ray.Origin, ray.Direction, 0, double.PositiveInfinity,
+                           line.Origin, d0, double.NegativeInfinity, double.PositiveInfinity,
+                           ray.Origin, d1, 0, double.PositiveInfinity,
                            out s0, out s1, out sqrDist)) {
                 // Small angle (det < SmallDetThreshold) but not parallel: solved after GTE (R65).
             } else {
@@ -107,16 +113,16 @@ namespace g3
                 s1 = (double)0;
                 sqrDist = b0 * s0 + c;
                 if (NearParallelDistance.TryRecomputeCancelled3D(
-                        c, sqrDist, line.Origin, line.Direction, s0, ray.Origin, ray.Direction, s1,
+                        c, sqrDist, line.Origin, d0, s0, ray.Origin, d1, s1,
                         out double directSqrDist)) {
                     sqrDist = directSqrDist;
                 }
             }
 
-            LineClosest = line.Origin + s0 * line.Direction;
-            RayClosest = ray.Origin + s1 * ray.Direction;
-            LineParameter = s0;
-            RayParameter = s1;
+            LineParameter = s0 / length0;
+            RayParameter = s1 / length1;
+            LineClosest = line.Origin + LineParameter * line.Direction;
+            RayClosest = ray.Origin + RayParameter * ray.Direction;
 
             // Account for numerical round-off errors.
             if (sqrDist < (double)0) {

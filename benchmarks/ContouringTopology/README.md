@@ -1,7 +1,7 @@
 # ContouringTopology
 
 Upper bound for a topology guarantee of the contouring
-([docs/design/CONTOURING_TOPOLOGY.md](../../docs/design/CONTOURING_TOPOLOGY.md)): how often does the output of
+([docs/internal/design/CONTOURING_TOPOLOGY.md](../../docs/internal/design/CONTOURING_TOPOLOGY.md)): how often does the output of
 `DualContouring` / `WindingContouring` differ in topology from the level set, and how many grid cells would fail a
 local certificate? Measurement only, public API only; the tables and findings are in the design note (sections 2 and
 3).

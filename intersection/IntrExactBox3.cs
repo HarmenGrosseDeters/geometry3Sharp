@@ -92,6 +92,11 @@ namespace g3
             public double Expand;
             public static BoxSpec Of(ref AxisAlignedBox3d a, double expand) { return new BoxSpec { Aabb = true, A = a, Expand = expand }; }
             public static BoxSpec Of(ref Box3d b, double expand) { return new BoxSpec { Aabb = false, B = b, Expand = expand }; }
+            /// <summary> an axis-aligned box without a point (eg AxisAlignedBox3d.Empty, the bounds of an empty mesh) </summary>
+            public bool IsEmpty()
+            {
+                return Aabb && (A.Min.x - Expand > A.Max.x + Expand || A.Min.y - Expand > A.Max.y + Expand || A.Min.z - Expand > A.Max.z + Expand);
+            }
             public bool IsFinite()
             {
                 // (the faces moved by Expand must be finite too)
@@ -114,7 +119,7 @@ namespace g3
         internal static bool Find(ref BoxSpec box, ref Vector3d o, ref Vector3d d0, ref Vector3d d1, bool hasMin, double tmin, bool hasMax, double tmax, bool solid, out Hit hit)
         {
             hit = new Hit();
-            if (box.IsFinite() == false || fin(o) == false || fin(d0) == false || fin(d1) == false)
+            if (box.IsEmpty() || box.IsFinite() == false || fin(o) == false || fin(d0) == false || fin(d1) == false)
                 return false;
             Vector3d dd = d1 - d0;
             // (a difference that overflows: the filter's direction would be wrong, the pair goes to the exact route)
@@ -204,7 +209,7 @@ namespace g3
         /// <summary> the exact closed contact of the component with the box, no points (Test, Intersects); false for a non-finite input </summary>
         internal static bool Touches(ref BoxSpec box, ref Vector3d origin, ref Vector3d direction, bool hasMin, double tmin, bool hasMax, double tmax)
         {
-            if (box.IsFinite() == false || fin(origin) == false || fin(direction) == false || IsZero(ref direction))
+            if (box.IsEmpty() || box.IsFinite() == false || fin(origin) == false || fin(direction) == false || IsZero(ref direction))
                 return false;
             if (box.Aabb && hasMin && tmin == 0 && hasMax == false) {
                 double tt;
@@ -325,7 +330,7 @@ namespace g3
         internal static bool RayEntry(ref BoxSpec box, ref Vector3d origin, ref Vector3d direction, out double t)
         {
             t = 0;
-            if (box.IsFinite() == false || fin(origin) == false || fin(direction) == false || IsZero(ref direction))
+            if (box.IsEmpty() || box.IsFinite() == false || fin(origin) == false || fin(direction) == false || IsZero(ref direction))
                 return false;
             if (box.Aabb) {
                 int r = RayAabb(ref origin, ref direction, ref box.A, box.Expand, out t);
@@ -449,7 +454,7 @@ namespace g3
             double eb = exactPQ ? 2.5 * U * Math.Abs(b) + AbsErr : TErr(en2, eQ, ri, b);
             // (a bound is a number (|a| + ea <= 1e290, the relative bounds hold), or certainly beyond every number that the other bounds and the
             // limits of the caller can reach, with their errors: an infinity, compared with the other bounds; anything between is undecided.
-            // docs/design/BOX3_EXACT_FILTER.md "The infinite bounds")
+            // docs/internal/design/BOX3_EXACT_FILTER.md "The infinite bounds")
             int ka = Kind(a, ea, n1, eP, aq, eQ), kb = Kind(b, eb, n2, eP, aq, eQ);
             if (ka == 2 || kb == 2)
                 return 3;

@@ -153,6 +153,11 @@ namespace g3
                 aColPtr = colPtr; aRow = row;
                 analyze();
             }
+            // checked on every call: the limit can change between two calls with the same pattern (an analysis that was
+            // given up for the limit has counted more than it, and runs again on the next call)
+            FactorTooLarge = FactorValueCount > MaxFactorValues;
+            if (FactorTooLarge) Lx = null;
+            else if (Lx == null) Lx = new double[FactorValueCount];
             if (FactorTooLarge) { Error = "the factor exceeds MaxFactorValues"; return false; }
             aVal = val;
             logAbsL = null;
@@ -488,10 +493,9 @@ namespace g3
             perm = an.Perm; iperm = an.IPerm; Lp = an.Lp; Li = an.Li;
             snCount = an.SnCount; snFirst = an.SnFirst; snVal = an.SnVal; colSnode = an.ColSnode; snRowPtr = an.SnRowPtr; snRows = an.SnRows;
             apColPtr = an.ApColPtr; apRow = an.ApRow; apSrc = an.ApSrc;
-            // a caller's bound on the factor, checked before its allocation (the pattern is then kept only to report it)
-            FactorTooLarge = an.ValueCount > MaxFactorValues;
+            // the factor is allocated by Factorize(), within the caller's bound
             FactorValueCount = an.ValueCount;
-            Lx = FactorTooLarge ? null : new double[an.ValueCount];
+            Lx = null;
             scheduleBuilt = false; planBuilt = false;
         }
 

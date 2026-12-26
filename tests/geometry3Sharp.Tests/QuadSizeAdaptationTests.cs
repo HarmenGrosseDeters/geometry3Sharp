@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// gs.IntegrableFrames, PositionField.SpacingFactors / RotationAngles and QuadRemesher.SizeAdaptation (docs/design/QUAD_REMESHING.md 4.5):
+    /// gs.IntegrableFrames, PositionField.SpacingFactors / RotationAngles and QuadRemesher.SizeAdaptation (docs/internal/design/QUAD_REMESHING.md 4.5):
     /// the curl of the lattice frames drops, the spacing and rotation stay in range, the option changes the result on smooth closed shapes
     /// (fewer irregular vertices, more quads, still a faithful manifold mesh) and nothing where it does not help, invariance, reuse, determinism.
     /// The pinned default output is in QuadRemesherDefaultOutputTests.
@@ -241,9 +241,10 @@ namespace geometry3Sharp.Tests
 
         // the curl of the scale-only solve, from the code before the scalar layout (master c57dd5d2, the 2 unknowns layout, without boundary spacing regularization);
         // a change of the solver (the gauge, the step clamp, the backtracking) moves it, a rounding difference of the factorization does not
+        // (torus: the remeshed test mesh moved by up to 1.5e-6 with the exact triangle distance of #3898; the solver before it gives the same curl on that mesh)
         [Theory]
         [InlineData("sphere", 34.46081647091396, 16.67876727883907)]
-        [InlineData("torus", 41.03431585999114, 26.35672846387382)]
+        [InlineData("torus", 41.03419356728794, 26.35672846387382)]
         [InlineData("cap", 38.51016218953355, 22.158187902757724)]
         public void Frames_ScaleOnlyCurlIsThatOfTheSolverBeforeTheScalarLayout(string name, double before, double after)
         {
@@ -480,7 +481,7 @@ namespace geometry3Sharp.Tests
         [InlineData("torus")]
         public void IrregularVertices_AreWithinTheRestatedGate_OfTheCurlMass(string name)
         {
-            // docs/design/QUAD_REMESHING.md 4.5: irregular <= 2 S + 4 + 1.25 C (S singular faces, C the curl mass of the uniform spacing), and the curl
+            // docs/internal/design/QUAD_REMESHING.md 4.5: irregular <= 2 S + 4 + 1.25 C (S singular faces, C the curl mass of the uniform spacing), and the curl
             // mass is what the dislocations come from: the count is not far below it (the cones are only part of it)
             QuadRemesher qr = Run(name, SizeAdaptationMode.Scale);
             int irregular = PolyMeshMetrics.Compute(Run(name, SizeAdaptationMode.Off).Result).IrregularVertices;

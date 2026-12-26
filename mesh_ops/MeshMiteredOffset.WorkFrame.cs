@@ -886,7 +886,7 @@ namespace gs
                 if (trackProv) { provMesh0Kinds = xKinds.ToArray(); provMesh1Kinds = yKinds.ToArray(); }
                 booleanOp = shell_boolean(outer, inner, ExactMeshBoolean.Operations.Difference);
                 if (UsedCoveredLines) {
-                    // Where covered cut lines are left out (docs/design/MITERED_COVERED_CUT_LINES.md) the two surfaces of the shell come from two booleans: X >= 1 is Outward, and M without
+                    // Where covered cut lines are left out (docs/internal/design/MITERED_COVERED_CUT_LINES.md) the two surfaces of the shell come from two booleans: X >= 1 is Outward, and M without
                     // the polyhedra inside and S is Inward. The covers are sound for each of them, but not for X - Y: a corner of C_out that runs through M covers a part of the inner surface,
                     // so that boolean is only asked whether they pay. The outer surface lies outside M and the inner one inside, both about d away from it, so they do not meet
                     booleanOp.OnlyAskCovers = true;
@@ -1007,8 +1007,8 @@ namespace gs
             }
 
             // If a closed input has winding outside {0, 1}:
-            //   1) First check whether any cell has negative winding (e.g. a partially overlapping reversed shell
-            //      or two coincident reversed shells whose parity is even): always refuse as InsideOut.
+            //   1) First check whether any cell has negative winding (e.g. a reversed shell that only partly overlaps,
+            //      so that the triangle the inside-out count reads lies outside the overlap): always refuse as InsideOut.
             //   2) Otherwise all non-zero cells have winding >= 1 (overlapping or nested same-orientation shells):
             //      resolve once via exact self-union (cells with winding >= 1 become the solid) and re-offset.
             if ((Mode == OffsetModes.Inward || Mode == OffsetModes.Outward) && !usedSingleMeshOutward

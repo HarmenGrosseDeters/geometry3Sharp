@@ -8,7 +8,7 @@ namespace g3
     /// A value as an unevaluated sum of two doubles, Hi + Lo (|Lo| &lt;= 2^-53 |Hi|), with a certified bound Err of its
     /// distance to the exact value it stands for: the exact value lies in [Hi + Lo - Err, Hi + Lo + Err]. Used to certify
     /// the correct rounding of an intersection point (IntrTriangle3Triangle3.Find) with a fallback to exact arithmetic
-    /// where the bound cannot decide. The derivation of every bound is in docs/design/TRI3TRI3_DOUBLE_WORD.md
+    /// where the bound cannot decide. The derivation of every bound is in docs/internal/design/TRI3TRI3_DOUBLE_WORD.md
     /// (section numbers in the comments). No FMA, no float: only error-free transforms (TwoSum, Dekker's TwoProduct)
     /// and plain double operations.
     /// <para>

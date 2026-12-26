@@ -13,7 +13,7 @@ reports are unchanged. `G3_ORACLE_SOURCE_INDEX=scan` selects the previous scan;
 Invalid values fail before geometry work. Reference and exact-coordinate runs
 retain the scan. No geometry3Sharp dependency is added to the independent oracle.
 The equivalence argument is in
-[MESHING2D_FAST_ORACLE.md](../../docs/design/MESHING2D_FAST_ORACLE.md).
+[MESHING2D_FAST_ORACLE.md](../../docs/internal/design/MESHING2D_FAST_ORACLE.md).
 
 ## Commands
 

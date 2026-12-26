@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// MinFeatureSize follows from the coordinates' resolution (docs/design/TERRAIN.md 5.4, 5.8.1): it scales with the
+    /// MinFeatureSize follows from the coordinates' resolution (docs/internal/design/TERRAIN.md 5.4, 5.8.1): it scales with the
     /// input, so a toe of a few cm near the origin gives the result of the same toe in metres, scaled bit for bit.
     /// </summary>
     public class TerrainSlopeFeatureSizeTests

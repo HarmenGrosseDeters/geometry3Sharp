@@ -1,6 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 //
-// Cross field benchmark (docs/design/QUAD_REMESHING.md stage 1): gs.CrossField on procedural closed shapes (MarchingCubes, then
+// Cross field benchmark (docs/internal/design/QUAD_REMESHING.md stage 1): gs.CrossField on procedural closed shapes (MarchingCubes, then
 // 20 Remesher passes at edge h), the smoothest and the curvature-aligned field. One Markdown table row per shape, field and size.
 //
 //   dotnet run -c Release --project benchmarks/CrossFieldBenchmark -- [only=<regex>] [h=<edge>] [s=<alignment>] [reps=3] [tol=1e-4] [maxit=200]

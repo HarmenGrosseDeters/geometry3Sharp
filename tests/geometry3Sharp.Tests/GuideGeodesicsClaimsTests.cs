@@ -7,7 +7,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The claims of docs/guides/geodesics-and-uv.md that the contract audit (#1786 section 3) found without a test, or only partly
-    /// pinned; each test names its claim. The mapping is in docs/qa/guide-claims.md.
+    /// pinned; each test names its claim. The mapping is in docs/internal/qa/guide-claims.md.
     /// </summary>
     public class GuideGeodesicsClaimsTests
     {

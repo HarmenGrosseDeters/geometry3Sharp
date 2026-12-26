@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Parallel == serial for the dense and sparse solver paths that had no test above trivial sizes (docs/qa/parallel-determinism-matrix.md,
+    /// Parallel == serial for the dense and sparse solver paths that had no test above trivial sizes (docs/internal/qa/parallel-determinism-matrix.md,
     /// gap 3): dense Cholesky ComputeParallel, DenseMatrix and SymmetricSparseMatrix products, and the conjugate gradient solvers.
     /// Bit for bit under the serial switch, the loop orders -1/1/2/3 of the schedule adversary, and repeated parallel runs.
     /// </summary>

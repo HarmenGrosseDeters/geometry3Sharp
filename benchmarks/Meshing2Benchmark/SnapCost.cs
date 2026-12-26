@@ -8,7 +8,7 @@ using g3;
 namespace Meshing2Acceptance
 {
     /// <summary>
-    /// Cost measurement before building m2.snap (docs/design/MESHING2D_SNAP.md, section 4; coordinator's ask): a prototype of snap
+    /// Cost measurement before building m2.snap (docs/internal/design/MESHING2D_SNAP.md, section 4; coordinator's ask): a prototype of snap
     /// rounding on a grid (Hobby 1999) with the restore step of Belussi, Migliorini, Negri, Pelagatti 2016 (SRR), run on the corpus's
     /// segment sets. It uses SRR's Proposition 4.14: the result equals SR on the hot pixels of SR plus the pixels the restore step
     /// adds, so each round routes every segment through the current hot pixels, finds the critical pixels (a hot pixel whose interior

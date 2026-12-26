@@ -269,13 +269,21 @@ namespace geometry3Sharp.Tests
 
         // every field of the instance that a passed retry takes over (all but the ones that belong to the run as a whole)
         static readonly string[] OwnFields = { "farPartInput", "guardParts", "secondRefused", "PhaseMilliseconds", "phase_timer", "applyCache", "resolves", "readings", "givenFor", "givenStamp", "givenWelded", "LostPartCallsRun", "RetryCountedWork",
-            "wrapAlphaScale", "retryPriorWork", "ResultPath", "LostPartCheckSkipped", "coreInput", "lostPartInput", "lostPartCheckedInput", "lostPartCheckedMesh", "lostPartCheckedStamp", "wrapGuardInput", "wrapEntry" };
+            "wrapAlphaScale", "retryPriorWork", "ResultPath", "LostPartCheckSkipped", "coreInput", "lostPartInput", "lostPartCheckedInput", "lostPartCheckedMesh", "lostPartCheckedStamp", "wrapGuardInput", "wrapEntry",
+            "ApplyCacheOrientedCopyHits" };       // (counted by the cache of the whole run)
+        // what Apply() lets go at its end, so that an instance that is kept holds no copy of the input: the retry ran without Apply(), so it still has them
+        static readonly string[] ReleasedFields = { "readCopy", "readCopyOf", "inputSolid", "inputSolidOf", "coreReference" };
         static string Differences(MeshRobustRepair a, MeshRobustRepair b)
         {
             var sb = new System.Text.StringBuilder();
             foreach (var f in typeof(MeshRobustRepair).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)) {
                 if (Array.IndexOf(OwnFields, f.Name) >= 0 || f.Name.Contains("BackingField") && Array.IndexOf(OwnFields, f.Name.Substring(1, f.Name.IndexOf('>') - 1)) >= 0)
                     continue;
+                if (Array.IndexOf(ReleasedFields, f.Name) >= 0) {
+                    if (f.GetValue(a) != null)
+                        sb.Append(f.Name).Append("(kept) ");
+                    continue;
+                }
                 if (!Equals(f.GetValue(a), f.GetValue(b)))
                     sb.Append(f.Name).Append(' ');
             }

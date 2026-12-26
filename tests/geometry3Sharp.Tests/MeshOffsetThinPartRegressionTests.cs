@@ -70,13 +70,13 @@ namespace geometry3Sharp.Tests
         // inputs that were not Empty before keep their mesh bit for bit (pinned on master), and pay nothing: the same cell
         // Guide claim: contouring-and-offsets#mesh-offset
         [Theory]
-        [InlineData("box", 0.1, 0.25, 0.0, "16156 97284B07F8495B7D", 0.025)]
-        [InlineData("box", -0.1, 0.25, 0.0, "5056 F683297DA1AB0359", 0.025)]
-        [InlineData("box", -0.22, 0.25, 0.0, "216 E7B58B7532EDF583", 0.055)]
-        [InlineData("box", -0.1, 0.25, 0.0125, "20224 54FB7C717EAF26F5", 0.0125)]
-        [InlineData("sphere", 0.1, 0.5, 0.0, "5044 00D6975BC3943AC2", 0.05)]
-        [InlineData("sphere", -0.1, 0.5, 0.0, "2132 35749A3C05C44EC2", 0.05)]
-        [InlineData("box", 0.3, 0.5, 0.0, "824 C5B2B2A7DC89DF61", 0.15)]
+        [InlineData("box", 0.1, 0.25, 0.0, "16156 107A0477D8AFA5A8", 0.025)]
+        [InlineData("box", -0.1, 0.25, 0.0, "5056 3749EAFBB46AEC53", 0.025)]
+        [InlineData("box", -0.22, 0.25, 0.0, "216 417900D37CEDB179", 0.055)]
+        [InlineData("box", -0.1, 0.25, 0.0125, "20224 EA4F8F6691D5E5DC", 0.0125)]
+        [InlineData("sphere", 0.1, 0.5, 0.0, "5044 6065B12F61B96394", 0.05)]
+        [InlineData("sphere", -0.1, 0.5, 0.0, "2132 5D1832C691E118F2", 0.05)]
+        [InlineData("box", 0.3, 0.5, 0.0, "824 1DB5BEE5AF9BB544", 0.15)]
         public void InputsThatWereNotEmpty_KeepTheirMeshBitForBit(string shape, double d, double rel, double cell, string digest, double usedCell)
         {
             DMesh3 m = Box();

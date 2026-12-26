@@ -2,6 +2,10 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+#if NET8_0_OR_GREATER
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+#endif
 
 namespace g3
 {
@@ -61,7 +65,7 @@ namespace g3
             get { return ref_counts.size; }
         }
         public bool is_dense {
-            get { return free_indices.Length == 0; }
+            get { return used_count == ref_counts.size; }     // (allocate_at leaves its entry in the free list)
         }
 
 
@@ -236,7 +240,58 @@ namespace g3
         {
             free_indices = new DVector<int>();
             ref_counts.resize(maxIndex);
+            int valid = maxIndex;
+            int blockSize = ref_counts.BlockCount;
+            int fullBlocks = maxIndex / blockSize;
+            int rem = maxIndex - fullBlocks * blockSize;
+            for (int b = 0; b <= fullBlocks; ++b) {
+                int n = (b < fullBlocks) ? blockSize : rem;
+                if (n == 0)
+                    break;
+                short[] data = ref_counts.RawBlock(b);
+                int baseIdx = b * blockSize;
+                int k = 0;
+#if NET8_0_OR_GREATER
+                if (Vector256.IsHardwareAccelerated) {
+                    Vector256<short> zero = Vector256<short>.Zero;
+                    int vecEnd = n - Vector256<short>.Count;
+                    ref short r0 = ref MemoryMarshal.GetArrayDataReference(data);
+                    for (; k <= vecEnd; k += Vector256<short>.Count) {
+                        Vector256<short> v = Vector256.LoadUnsafe(ref Unsafe.Add(ref r0, k));
+                        if (Vector256.LessThanOrEqualAny(v, zero)) {
+                            for (int j = 0; j < Vector256<short>.Count; ++j) {
+                                if (data[k + j] <= 0) {
+                                    free_indices.Add(baseIdx + k + j);
+                                    valid--;
+                                }
+                            }
+                        }
+                    }
+                }
+#endif
+                for (; k < n; ++k) {
+                    if (data[k] <= 0) {
+                        free_indices.Add(baseIdx + k);
+                        valid--;
+                    }
+                }
+            }
+            used_count = valid;
+        }
+
+        /// <summary>
+        /// Trims a vector whose kept range [0, maxIndex) is already dense (every refcount &gt; 0),
+        /// without scanning the kept entries. Used by DMesh3.CompactInPlace immediately after compacting.
+        /// </summary>
+        internal void TrimDense(int maxIndex)
+        {
+            free_indices = new DVector<int>();
+            ref_counts.resize(maxIndex);
             used_count = maxIndex;
+#if DEBUG
+            for (int i = 0; i < maxIndex; ++i)
+                Util.gDevAssert(ref_counts[i] > 0);
+#endif
         }
 
 

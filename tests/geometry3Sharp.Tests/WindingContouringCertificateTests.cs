@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The contouring's topology certificate end to end: MeshWindingNumberSolidify.ComputeTopologyCertificate on clean
-    /// closed meshes of known topology. The acceptance criterion: never certified on a wrong result (docs/design/
+    /// closed meshes of known topology. The acceptance criterion: never certified on a wrong result (docs/internal/design/
     /// CONTOURING_TOPOLOGY.md, sections 2.1 and 4.6); certified results of generic inputs; the outputs and the statuses.
     /// </summary>
     public class WindingContouringCertificateTests

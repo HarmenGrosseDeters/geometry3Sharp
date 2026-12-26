@@ -1,4 +1,4 @@
-// Tetrahedral mesh files of other meshers, for the comparison with fTetWild (docs/design/TET_MESHING.md): read MEDIT .mesh and
+// Tetrahedral mesh files of other meshers, for the comparison with fTetWild (docs/algorithms/TET_MESHING.md): read MEDIT .mesh and
 // Gmsh MSH 2.x ASCII (public format descriptions), write both, and evaluate a tet mesh with the library's measures.
 // Benchmark tool code, not part of the library.
 using System;

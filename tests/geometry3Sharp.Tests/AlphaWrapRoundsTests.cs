@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The round-based carving of MeshAlphaWrap (Alpha Wrap 3.0 lever (B), docs/design/ALPHA_WRAP_ROUNDS.md): the result
+    /// The round-based carving of MeshAlphaWrap (Alpha Wrap 3.0 lever (B), docs/internal/design/ALPHA_WRAP_ROUNDS.md): the result
     /// does not depend on MaxThreads (1 is the serial reference of the round schedule) or on the run, keeps the wrap's
     /// guarantees, and RoundWindow = 0 is the serial loop before the rounds, bit for bit.
     /// </summary>

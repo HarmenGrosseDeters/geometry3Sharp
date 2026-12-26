@@ -1,4 +1,4 @@
-// QuadFlow3BGate open=1: open and creased shapes (Phase 4c measurement, docs/design/QUAD_REMESHING.md "4c").
+// QuadFlow3BGate open=1: open and creased shapes (Phase 4c measurement, docs/internal/design/QUAD_REMESHING.md "4c").
 //
 // Per shape and variation (scale 1, 0.8, 1.25 at input edge 0.5 s, like the closed set):
 //   stage 2     QuadRemesher (PreserveCreases on the creased shapes): the reference mesh and its feature metrics (feature = boundary edge or crease edge above 30 degrees)

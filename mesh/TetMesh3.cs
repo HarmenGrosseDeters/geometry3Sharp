@@ -7,7 +7,7 @@ namespace g3
     /// A tetrahedral mesh: vertices, tetrahedra and the triangles of its boundary. Every tetrahedron is positively
     /// oriented (ExactPredicates.Orient3d(v0, v1, v2, v3) > 0); boundary triangles are oriented outwards (counter-clockwise
     /// seen from outside), their vertices are vertices of the tetrahedra. See TetMeshQuality for the validity check
-    /// and the quality measures (docs/design/TET_MESHING.md).
+    /// and the quality measures (docs/algorithms/TET_MESHING.md).
     /// </summary>
     public class TetMesh3
     {

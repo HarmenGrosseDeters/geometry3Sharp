@@ -290,7 +290,7 @@ class Program
 
 
     // ---------------------------------------------------------------- greedy insertion TIN
-    // docs/design/TERRAIN_DGM_TO_TIN.md, method B2 vs TerrainGreedyTIN on the same (procedural) grid: n=, eps=, amp=
+    // docs/internal/design/TERRAIN_DGM_TO_TIN.md, method B2 vs TerrainGreedyTIN on the same (procedural) grid: n=, eps=, amp=
     static void TinSpikeCase()
     {
         int n = (int)ArgD("n", 257);
@@ -533,7 +533,7 @@ class Program
         }
         // repeat=N: N runs on the same instance (the first includes the JIT); slope_s is the last, slope_first_s the first
         int repeat = Math.Max(1, (int)ArgD("repeat", 1));
-        // localframe=1: TerrainSlopeDesign.LocalFrame (docs/design/TERRAIN.md 5.8.1)
+        // localframe=1: TerrainSlopeDesign.LocalFrame (docs/internal/design/TERRAIN.md 5.8.1)
         d.LocalFrame = ArgD("localframe", 0) != 0;
         // (allocations and collections of the design: the cost probe of LocalFrame, TERRAIN.md 5.8.1)
         int gc0 = GC.CollectionCount(0), gc1 = GC.CollectionCount(1), gc2 = GC.CollectionCount(2);

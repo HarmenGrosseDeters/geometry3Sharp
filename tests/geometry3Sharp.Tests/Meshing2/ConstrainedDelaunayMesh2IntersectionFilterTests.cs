@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// Differential, boundary, invariance, reuse, and allocation tests for the certified double-word crossing filter
     /// <see cref="ConstrainedDelaunayMesh2.Builder.TryIntersectionFast"/> (#2220 Lever A,
-    /// docs/design/CDT_M2_INTERSECTION_FILTER.md).
+    /// docs/internal/design/CDT_M2_INTERSECTION_FILTER.md).
     /// </summary>
     public class ConstrainedDelaunayMesh2IntersectionFilterTests
     {

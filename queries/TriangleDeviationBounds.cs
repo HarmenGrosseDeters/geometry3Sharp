@@ -99,7 +99,7 @@ namespace g3
         /// (internal, MeshHausdorffDistance.CertifiedUpper) UpperBound is certified: never below the largest exact distance over the
         /// exact triangle with the given double corners, rounding included, if d_i are certified upper bounds of the corners' distances
         /// to their triangles n_i (CertifiedTriangleBounds.PointTriangleUpper). With PatchBound the patch bound used is
-        /// certified_patch_bound (derived error bounds, no estimated slack), not patch_bound. docs/design/HAUSDORFF_CERTIFIED_UPPER.md
+        /// certified_patch_bound (derived error bounds, no estimated slack), not patch_bound. docs/internal/design/HAUSDORFF_CERTIFIED_UPPER.md
         /// </summary>
         internal bool Certified = false;
 
@@ -486,7 +486,7 @@ namespace g3
             public bool Contains(int tid) { return state[slot(tid)] == stamp + 1; }
         }
 
-        // ---- the certified patch bound (#848; docs/design/CERTIFIED_PATCH_BOUND.md) ----
+        // ---- the certified patch bound (#848; docs/internal/design/CERTIFIED_PATCH_BOUND.md) ----
 
         /// <summary>
         /// An enclosure [lo, hi] of lambda = P_a / (P_a - P_b) in [0, 1], the parameter of the crossing of the edge (a, b) of t' with a line,
@@ -542,7 +542,7 @@ namespace g3
         /// real arithmetic), with no frame and no margin: all orientation tests are signs of the 3x3 determinants T(p, q, r) =
         /// det[q - p, r - p, w] of input doubles, w = fl(e1 x e2) (any double vector would do), with a derived running error bound
         /// (CertifiedDet3); a doubtful sign counts as "not shown". The heights are bounded at a superset of the vertices of the clipped
-        /// polygons, by the exact gap formulas. Section numbers: docs/design/CERTIFIED_PATCH_BOUND.md
+        /// polygons, by the exact gap formulas. Section numbers: docs/internal/design/CERTIFIED_PATCH_BOUND.md
         /// </summary>
         internal double certified_patch_bound(Vector3d p0, Vector3d p1, Vector3d p2, int n0, int n1, int n2)
         {
@@ -1102,6 +1102,7 @@ namespace g3
         /// </summary>
         internal bool CoveredByFlatRegion(DMeshAABBTree3 spatial, Vector3d a, Vector3d b, Vector3d c, double eps, int maxDepth, QueryCache cache)
         {
+            if (cache != null && (cache.MaxDist != eps || cache.Tree != spatial)) cache = null;
             double rest = subdivision_rest(a, b, c, maxDepth);
             if (!(rest < eps))
                 return false;
@@ -1370,10 +1371,11 @@ namespace g3
             double a2 = a * a, b2 = b * b, c2 = c * c, l2 = l * l;
             bool acute = (a2 + b2 + c2 - l2) > l2;
             if (acute) {
-                double s = 0.5 * (a + b + c);
-                double area2 = s * (s - a) * (s - b) * (s - c);
-                if (area2 > 0) {
-                    double R = a * b * c / (4 * Math.Sqrt(area2));
+                // (Kahan's form of Heron's formula, with the sides in falling order: the plain one loses a needle's area to rounding)
+                double mid = Math.Max(Math.Min(a, b), Math.Min(Math.Max(a, b), c)), s = Math.Min(a, Math.Min(b, c));
+                double area16 = (l + (mid + s)) * (s - (l - mid)) * (s + (l - mid)) * (l + (mid - s));
+                if (area16 > 0) {
+                    double R = a * b * c / Math.Sqrt(area16);
                     return Math.Max(R, 0.5 * l);
                 }
             }

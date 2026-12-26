@@ -118,15 +118,12 @@ namespace geometry3Sharp.Tests
 
         // master's contour (no area floor) has a degenerate triangle on these inputs: with one attempt the guard says so (the flag is false, the result is the contour of
         // master); with the grid shifts of Compute another grid gives a clean one; with the floor the first contour is clean already
-        // (the first chain's input changed with master (#2178 / #2139: 1084 -> 1098 triangles) and no longer gives the sliver without the floor in any frame: it stays in the
-        // other tests as a regression input, the two inputs that still show the master behaviour are here)
+        // (the chains' own distances no longer give the sliver, their inputs changed with #2178, #2139 and #3898; at distances near them or a multiple of them it is there)
         [Theory]
-        [InlineData(1)] [InlineData(2)]
-        public void TheAreaFloorAvoidsTheDegenerateTriangle_TheGuardAndTheRetryCoverWhatItMisses(int c)
+        [InlineData(0, 1.0005)] [InlineData(1, 1.641)]
+        public void TheAreaFloorAvoidsTheDegenerateTriangle_TheGuardAndTheRetryCoverWhatItMisses(int c, double factor)
         {
-            // (the third input is degenerate only in the frame scale 1e3, the others at the origin)
-            Similarity s = c == 2 ? Similarity.Kilometre : Similarity.Identity;
-            DMesh3 input = Invariance.Transformed(fx.Meshes[c], s); double d = fx.DistanceOf(c, input);
+            DMesh3 input = fx.Meshes[c]; double d = factor * fx.DistanceOf(c, input);
             var single = new MeshOffset(new DMesh3(input), d) { RelativeCellSize = 0.5, UseAreaFloor = false, MaxAttempts = 1 };
             single.Compute();
             Assert.Equal(MeshOffset.Status.Success, single.ResultStatus);

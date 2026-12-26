@@ -10,7 +10,7 @@ using Kind = g3.MeshRoundingRepair.ScriptKind;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The check of MeshRoundingRepair for edits that jump over a separate part (#3463, docs/design/SAFE_ROUNDING.md section 9.4). A solid with a dent in
+    /// The check of MeshRoundingRepair for edits that jump over a separate part (#3463, docs/internal/design/SAFE_ROUNDING.md section 9.4). A solid with a dent in
     /// its top (or a hill on it), a tetrahedron in the way of the surface, and one planted edit that flattens the dent (Script): refused with the
     /// check, applied without it. RoundingPartJumpResultTests: the results of Booleans.
     /// </summary>

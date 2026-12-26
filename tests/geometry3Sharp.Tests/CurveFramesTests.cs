@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Invariance of the 2D curve and graph helpers over Similarity.All2D() (scale and position matrix,
-    /// docs/qa/scale-position-matrix.md, area 3): 2^k frames bit for bit (mapped back), the others within a tolerance
+    /// docs/internal/qa/scale-position-matrix.md, area 3): 2^k frames bit for bit (mapped back), the others within a tolerance
     /// derived from the coordinate resolution. Inputs are mapped with Apply2d, results back with Inverse2d.
     /// </summary>
     public class CurveFramesTests

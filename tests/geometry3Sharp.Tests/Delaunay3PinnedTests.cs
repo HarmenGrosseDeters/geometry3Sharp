@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// Delaunay3 without SymbolicPerturbation (the default) is unchanged: the triangulations of a cospherical lattice and
     /// of random points, an alpha wrap and a tetrahedralization are pinned bit for bit to the values of master before the
-    /// perturbation was added (docs/design/BISECTOR_PREDICATES.md section 3; the hashes were taken on master 20116116,
+    /// perturbation was added (docs/internal/design/BISECTOR_PREDICATES.md section 3; the hashes were taken on master 20116116,
     /// linux net10.0). Only public API, so the test also runs against the base library. The two Delaunay3 pins use exact
     /// predicates only and hold on every runtime; the alpha wrap and the tetrahedralization (floating-point constructions)
     /// are pinned on .NET only. A later intended change of MeshAlphaWrap or MeshTetrahedralization re-pins their two

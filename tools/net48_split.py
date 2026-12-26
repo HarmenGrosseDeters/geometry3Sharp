@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The full net48 suite in jobs split by measured time (owner 2026-12-25; docs/qa/ci-and-gates.md "The daily net48 run").
+"""The full net48 suite in jobs split by measured time (owner 2026-12-25; docs/internal/qa/ci-and-gates.md "The daily net48 run").
 
 The suite runs once a day (nightly.yml) and on manual runs and tags (ci.yml); batched master runs and pull requests run the
 net48 build and a smaller set (tools/ci_scope.py --net48 pr).

@@ -14,7 +14,7 @@ namespace G3Demos.Demos
     }
 
     /// <summary>
-    /// Upper-bound spike for the tunnel digger game idea (docs/design/TUNNEL_DIGGER_GAME.md): one exact Boolean difference per
+    /// Upper-bound spike for the tunnel digger game idea (docs/internal/design/TUNNEL_DIGGER_GAME.md): one exact Boolean difference per
     /// dig on a growing mesh, timed per dig, with a hash chain over the result bits. Same code natively and in the browser,
     /// so that latency per dig and bit identity can be compared (e2e/cases.json, case demo "dig").
     /// </summary>
