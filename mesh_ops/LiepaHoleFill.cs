@@ -208,15 +208,14 @@ namespace gs
                     double bA = 0, bR = 0, bS = 0;
                     Vector3d bN = Vector3d.Zero;
                     int bM = -1;
-                    double cosAbove = 0, cosNotBelow = 0;
+                    double cosLimit = 0;
                     for (int m = i + 1; m < j; ++m) {
                         int im = i * n + m, mj = m * n + j;
                         if (m - i > 1 && choice[im] < 0) continue;
                         if (j - m > 1 && choice[mj] < 0) continue;
                         // the largest angle inside the two parts: the candidate has at least that one
                         double inner = Math.Max(m - i > 1 ? cAngle[im] : 0, j - m > 1 ? cAngle[mj] : 0);
-                        // (with avoidDegenerate the candidate has to be looked at until one was skipped: the failure reason needs it)
-                        if (found && inner > bA + AngleTolerance && (avoidDegenerate == false || skippedDegenerate))
+                        if (found && inner > bA + AngleTolerance)
                             continue;
                         // the triangle runs against the loop: (i, j, m); rescale its edges by a power of two so a
                         // small feature on a large loop cannot underflow its cross product
@@ -251,12 +250,11 @@ namespace gs
                         if (m - i > 1) { sumArea += cArea[im]; maxShape = Math.Max(maxShape, cShape[im]); }
                         if (j - m > 1) { sumArea += cArea[mj]; maxShape = Math.Max(maxShape, cShape[mj]); }
                         if (found) {
-                            // most candidates cannot win, which the cosines of the two angles show without the (correctly rounded, slow) arc tangents.
-                            // Only what is certain is skipped, so the choice is the one of better() for every candidate
+                            // Most candidates cannot win: their angle is not below the best one, and they are not better in area and shape. The cosines
+                            // show the first without the (correctly rounded, slow) arc tangents. Only what is certain is skipped, so the choice is the
+                            // one of better() for every candidate
                             double c0 = tUnit.Dot(nIM), c1 = tUnit.Dot(nMJ);
-                            if (inner > bA + AngleTolerance || surely_above(c0, cosAbove) || surely_above(c1, cosAbove))
-                                continue;
-                            if ((inner >= bA - AngleTolerance || surely_above(c0, cosNotBelow) || surely_above(c1, cosNotBelow))
+                            if ((inner >= bA - AngleTolerance || surely_above(c0, cosLimit) || surely_above(c1, cosLimit))
                                 && better(bA, sumArea, maxShape, bA, bR, bS) == false)
                                 continue;
                         }
@@ -275,8 +273,7 @@ namespace gs
                             if (stopped) { AvoidanceStopped = true; old = null; }
                             found = true;
                             bA = ang; bR = sumArea; bS = maxShape; bN = tUnit; bM = m;
-                            cosAbove = cos_limit(bA + AngleTolerance);
-                            cosNotBelow = cos_limit(bA - AngleTolerance);
+                            cosLimit = cos_limit(bA - AngleTolerance);
                         }
                     }
                     if (found) {

@@ -81,7 +81,9 @@ namespace gs
         /// the enclosed volume between the first fill of the hole and the final fill (the triangles of the remeshed region and 6 rings around it)
         /// is measured; when it is below -VolumeGuard times the cube of the diameter of the hole's bounding box, the fill is undone and the hole is
         /// filled with ConstrainToHoleInterior = true (<see cref="VolumeGuardRetried"/>). If that fill is not possible (it declines some holes) the
-        /// unconstrained fill is kept as it was, so the guard never makes a fill fail. Not used with an offset, with ConstrainToHoleInterior, or for holes of three vertices (one triangle, which moves nothing around it).
+        /// unconstrained fill is kept as it was. With KeepSurroundings (default) that fill was tried and declined before. The unconstrained one is then kept too, but not
+        /// if it lost a large piece of the part (more than a quarter of its volume, or of the cube of the diameter): the hole is put back and Apply() is false,
+        /// because no fill is right (eg an open box that touches a second body at its hole, which shrank to almost nothing). Not used with an offset, with ConstrainToHoleInterior, or for holes of three vertices (one triangle, which moves nothing around it).
         /// </summary>
         public double VolumeGuard = 0.03;
 
@@ -192,6 +194,7 @@ namespace gs
             // shorter edges if it folds back over the seam or intersects the mesh (#1507)
             bool guarded = ConstrainToHoleInterior && OffsetDistance <= 0 && useLoop.Vertices.Length > 3;
             AttemptCount = 0;
+            MostTriangles = 0;
             RestoreIncomplete = false;
             VolumeGuardRetried = false;
             ConstrainedFallbackUsed = false;
@@ -273,8 +276,8 @@ namespace gs
                     FlatTriangleCount = CountSlivers(Mesh, FillTriangles);
                     return true;
                 }
+                MostTriangles = Math.Max(MostTriangles, FillTriangles.Length);
                 bool sound = !blownUp && ((guarded && mendSlivers) ? mend_and_check(FillTriangles) : FillIsSound(Mesh, FillTriangles));
-                ProbeLog.Add($"{attempt}:{probe}:{(blownUp ? 1 : 0)}:{(sound ? 1 : 0)}:{FillTriangles.Length}"); probe = null;
                 // the fill inside the hole has no triangle below the degenerate area of NotCleanReason (#3789)
                 bool degenerate = guarded && judge_degenerate && sound && HoleFillDegenerate.Spoils(Mesh, FillTriangles);
                 bool slivers = sound && declineSlivers && HasSliver(Mesh, FillTriangles);
@@ -284,7 +287,7 @@ namespace gs
                     // this fill would be taken but for the degenerate triangle: the bare triangulation without one next. The other
                     // lengths change little about it, and on a narrow hole their remeshing can make hundreds of thousands of
                     // triangles. (Where an attempt is declined anyway, the order stays, so other fills are what they were.)
-                    // The same after a fill that the smoothing blew up: that comes from the triangles around the hole, not from the length
+                    // The same after a fill that the smoothing blew up: that comes mostly from the triangles around the hole, not from the length
                     int bare = order.IndexOf(bareAttempt, next + 1);
                     if (bare > next + 1) { order.RemoveAt(bare); order.Insert(next + 1, bareAttempt); }
                 }
@@ -294,8 +297,8 @@ namespace gs
                         if (!double.IsNaN(change)) VolumeChange = change;
                         bool loss = !double.IsNaN(change) && change < -VolumeGuard;
                         if (insideDeclined) {
-                            // the fill inside the hole was not possible, and this one takes too much of the part away: none is right
-                            ProbeLog.Add($"INSIDEDECLINED {change:G4}"); if (ProbeMode > 0 && loss && snapshot.Covers(FillTriangles)) break;
+                            // the fill inside the hole was not possible, and this one takes a large piece of the part away: none is right
+                            if (loss && loses_the_part(change) && snapshot.Covers(FillTriangles)) break;
                         }
                         else if (loss && snapshot.Covers(FillTriangles))
                             VolumeGuardRetried = guard_refill(useLoop, snapshot);
@@ -888,6 +891,12 @@ namespace gs
                 if (activeSnapshot != null) activeSnapshot.Ensure(tris, SnapshotRings);
             }
 
+            if (ConstrainToHoleInterior == false && insideDeclined && needs_too_many(first, tris, targetEdgeLength)) {
+                blownUp = true;
+                FillTriangles = tris.ToArray();
+                return 1;
+            }
+
             // remesh the initial coarse fill region
             if (RemeshBeforeSmooth) {
                 RegionRemesher remesh = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0 };
@@ -896,8 +905,14 @@ namespace gs
                 remesh.SmoothSpeedT = SmoothAlpha;
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh, true);
-                for (int k = 0; k < InitialRemeshPasses; ++k)
+                for (int k = 0; k < InitialRemeshPasses; ++k) {
                     remesh.BasicRemeshPass();
+                    if (ConstrainToHoleInterior == false && ends_early && runs_away(remesh.Mesh, targetEdgeLength)) {
+                        blownUp = true;
+                        FillTriangles = tris.ToArray();         // (the mesh has the triangles from before the remeshing)
+                        return 1;
+                    }
+                }
                 remesh.BackPropropagate();
 
                 tris = new MeshFaceSelection(Mesh);
@@ -981,6 +996,27 @@ namespace gs
             foreach (int tid in after) v1 += det_volume(Mesh, tid, guardOrigin);
             double c = (v1 - guardV0) / (guardDiameter * guardDiameter * guardDiameter);
             return double.IsNaN(c) || double.IsInfinity(c) ? double.NaN : c;
+        }
+
+        const double LostShare = 0.25;
+
+        // The change of volume (guard_change, below 0) is a loss of a large piece of the part and not a corner cut off along the hole: more than
+        // LostShare of the volume of the filled part before, or of the cube of the hole's diameter (about a half ball over the hole)
+        bool loses_the_part(double change)
+        {
+            if (change < -LostShare) return true;
+            var part = new HashSet<int>(FillTriangles);
+            var stack = new Stack<int>(FillTriangles);
+            double volume = 0;
+            while (stack.Count > 0) {
+                int tid = stack.Pop();
+                volume += det_volume(Mesh, tid, guardOrigin);
+                Index3i nbrs = Mesh.GetTriNeighbourTris(tid);
+                for (int j = 0; j < 3; ++j)
+                    if (nbrs[j] != DMesh3.InvalidID && part.Add(nbrs[j])) stack.Push(nbrs[j]);
+            }
+            double lost = -change * guardDiameter * guardDiameter * guardDiameter;
+            return lost > LostShare * Math.Abs(volume + lost);
         }
 
         // the guard's fill with the constrained mode: same settings, the loop given
@@ -1159,12 +1195,13 @@ namespace gs
                     Mesh.RemoveTriangle(tid, true, false);
         }
 
-        // PROBE ONLY (#4081): 0 as before, only logged; 2 the change
-        public static int ProbeMode;
-        public static List<string> ProbeLog = new List<string>();
-        string probe;
-        // the smoothing of this attempt blew the fill up, so it was not remeshed: declined
+        // the most triangles that a fill checked by the last Apply() had (for tests of the cost)
+        internal int MostTriangles;
+        // the smoothing of this attempt blew the fill up, or its remeshing ran away or would need far too many triangles: declined at once
         bool blownUp;
+
+        // not with an offset, whose fill is meant to leave the surface, and not where the caller sets up the remeshing, eg with other edge lengths
+        bool ends_early => OffsetDistance <= 0 && ConfigureRemesherF == null;
 
         const double BlownUpArea = 10;
         const double BlownUpAreaAnyway = 50;
@@ -1174,16 +1211,58 @@ namespace gs
         // a hole cut through a detailed model, the fill can swell to hundreds of times its area, far through the rest of the mesh, and the
         // remeshing then makes up to millions of triangles of a fill that the check declines (#4081). True if the fill would get more than
         // BlownUpTriangles triangles, and grew more than BlownUpArea times and cuts the mesh as it is, or grew more than BlownUpAreaAnyway times.
-        // (Not with an offset, which has no other attempt)
         bool blows_up(MeshFaceSelection tris, double areaBefore, double targetEdgeLength)
         {
             double area = area_of(tris);
-            double triangleArea = 0.25 * Math.Sqrt(3) * targetEdgeLength * targetEdgeLength;
-            probe = $"{area / areaBefore:G4}:{area / triangleArea:F0}";
-            if (ProbeMode == 0) return false;
-            if (!(area > BlownUpArea * areaBefore && area > BlownUpTriangles * triangleArea))
+            if (!(area > BlownUpArea * areaBefore && area > BlownUpTriangles * triangle_area(targetEdgeLength)))
                 return false;
             return area > BlownUpAreaAnyway * areaBefore || fill_cuts_mesh(tris.ToArray());
+        }
+
+        internal double SurroundingsTriangles = 200000;     // (a field for the tests)
+        const double SurroundingsShare = 100;
+
+        // The last way of KeepSurroundings remeshes two rings of triangles around the hole to the edge length of the hole. Next to a tiny hole
+        // between large triangles that can be billions of triangles (#4081). True if it needs more than SurroundingsTriangles, more than
+        // SurroundingsShare times those of the hole itself.
+        bool needs_too_many(int[] first, MeshFaceSelection tris, double targetEdgeLength)
+        {
+            if (!(RemeshBeforeSmooth || RemeshAfterSmooth) || !ends_early)
+                return false;
+            double area = area_of(tris), hole = 0;
+            foreach (int tid in first)
+                if (Mesh.IsTriangle(tid)) hole += Mesh.GetTriArea(tid);
+            return area > SurroundingsTriangles * triangle_area(targetEdgeLength) && area > SurroundingsShare * hole;
+        }
+
+        // The remeshing of the hole with its surroundings can fall into needles that it splits on and on, eg around a small hole in a long thin
+        // cylinder, which its smoothing pulls together (448,000 triangles where the area needs 6,000, #4081). True for more than
+        // BlownUpTriangles triangles, and more than BlownUpArea times those that the area needs. (77 of 77 such fills were declined at the end.)
+        static bool runs_away(DMesh3 part, double targetEdgeLength)
+        {
+            if (part.TriangleCount <= BlownUpTriangles)
+                return false;
+            double area = 0;
+            foreach (int tid in part.TriangleIndices()) area += part.GetTriArea(tid);
+            return part.TriangleCount * triangle_area(targetEdgeLength) > BlownUpArea * area;
+        }
+
+        // the equilateral triangle
+        static double triangle_area(double edgeLength) => 0.25 * Math.Sqrt(3) * edgeLength * edgeLength;
+
+        // false: the smoothing blew the fill up, which ends this attempt
+        bool smooth(MeshFaceSelection tris, bool preserveSurroundings, double targetEdgeLength)
+        {
+            if (EnableLaplacianSmooth == false)
+                return true;
+            double before = area_of(tris);
+            if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, preserveSurroundings) == false) SmoothingFailed = true;
+            if (RemeshAfterSmooth && ends_early && blows_up(tris, before, targetEdgeLength)) {
+                blownUp = true;
+                FillTriangles = tris.ToArray();
+                return false;
+            }
+            return true;
         }
 
         double area_of(IEnumerable<int> tris)
@@ -1195,15 +1274,8 @@ namespace gs
 
         void smooth_and_remesh_preserve(MeshFaceSelection tris, bool bFinal, double targetEdgeLength)
         {
-            if (EnableLaplacianSmooth) {
-                double before = area_of(tris);
-                if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, true) == false) SmoothingFailed = true;
-                if (RemeshAfterSmooth && OffsetDistance <= 0 && blows_up(tris, before, targetEdgeLength)) {
-                    blownUp = true;
-                    FillTriangles = tris.ToArray();
-                    return;
-                }
-            }
+            if (smooth(tris, true, targetEdgeLength) == false)
+                return;
 
             if (RemeshAfterSmooth) {
                 MeshProjectionTarget target = (bFinal) ? MeshProjectionTarget.Auto(Mesh, tris, 5) : null;
@@ -1228,9 +1300,8 @@ namespace gs
 
         void smooth_and_remesh(MeshFaceSelection tris, double targetEdgeLength)
         {
-            if (EnableLaplacianSmooth) {
-                if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, false) == false) SmoothingFailed = true;
-            }
+            if (smooth(tris, false, targetEdgeLength) == false)
+                return;
 
             if (RemeshAfterSmooth) {
                 tris.ExpandToOneRingNeighbours(2);
