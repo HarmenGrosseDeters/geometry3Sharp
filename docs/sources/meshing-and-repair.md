@@ -100,6 +100,16 @@ Implemented from the papers; no Pinocchio, libigl or other skinning code was rea
 | Heat equilibrium on the surface, warmed by the nearest visible bone as strongly as `1 / d^2` (section 4) | I. Baran, J. Popović, *Automatic Rigging and Animation of 3D Characters*, ACM Trans. Graph. 26(3), 2007, [doi:10.1145/1276377.1276467](https://doi.org/10.1145/1276377.1276467). The closed surface in place of the input mesh, bones at nearly the same distance warming together, bone areas, bone groups and the rules for separate pieces are own design |
 | `Blending.DualQuaternion`: normalized weighted sum of unit dual quaternions (equation 11), signs taken from the strongest bone (section 4.1) | L. Kavan, S. Collins, J. Žára, C. O'Sullivan, *Geometric Skinning with Approximate Dual Quaternion Blending*, ACM Trans. Graph. 27(4), 2008, [doi:10.1145/1409625.1409627](https://doi.org/10.1145/1409625.1409627). Scale and shear (section 4.2) are not implemented |
 
+## 2D cage deformation weights (`CageWeights2d`)
+
+Implemented strictly from published papers; no third-party code read or ported. Reuses `QualityMesh2`, `ConstrainedMesh2`, `ExactPredicates`, and `SparseCholesky`.
+
+| Part | Source |
+|---|---|
+| Mean-value coordinates definition on planar star-shaped polygons | M. S. Floater, *Mean value coordinates*, Computer Aided Geometric Design 20(1), 2003, pp. 19–27 |
+| Generalized mean-value coordinates for arbitrary simple planar polygons and cancellation-free half-angle tangent Algorithm 1 (zero trigonometry) | K. Hormann, M. S. Floater, *Mean value coordinates for arbitrary planar polygons*, ACM Trans. Graph. 25(4), 2006, pp. 1424–1441 |
+| Harmonic coordinates for cage deformation (Laplace equation with linear boundary values along cage edges; non-negative weights via discrete maximum principle) | P. Joshi, M. Meyer, T. DeRose, B. Green, T. Sanocki, *Harmonic coordinates for character articulation*, ACM Trans. Graph. 26(3), SIGGRAPH 2007, article 71 |
+
 ## Biharmonic hole filling (`BiharmonicHoleFill`)
 
 Implemented from the papers using the existing `RegionRemesher`, `SparseCholesky`, `TriangleBoxTree`, and `ExactTriangleIntersection`; no GPL or third-party code was read or ported.
