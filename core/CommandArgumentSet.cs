@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 
@@ -60,6 +61,11 @@ namespace g3
 		}
 
 
+        /// <summary>
+        /// Reads the arguments. Numbers are written with a decimal point and without group separators ("0.5", "1000"), on
+        /// every machine, whatever its language settings; "0,5" is an invalid value. False at the first argument
+        /// without a value or with an invalid one.
+        /// </summary>
         public bool Parse(string[] arguments)
         {
             int N = arguments.Length;
@@ -76,7 +82,7 @@ namespace g3
                     }
                     string value = arguments[i];
                     int nValue;
-                    if (int.TryParse(value, out nValue) == false) {
+                    if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out nValue) == false) {
                         error_invalid_value(arg, value);
                         return false;
                     }
@@ -91,7 +97,7 @@ namespace g3
                     }
                     string value = arguments[i];
                     float fValue;
-                    if (float.TryParse(value, out fValue) == false) {
+                    if (MeshIOUtil.TryParseFloat(value, out fValue) == false) {
                         error_invalid_value(arg, value);
                         return false;
                     }

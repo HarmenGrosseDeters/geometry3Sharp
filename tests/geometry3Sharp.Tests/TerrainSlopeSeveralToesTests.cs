@@ -540,5 +540,75 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(r.Composite, Invariance.MappedBack(d.Composite, s)));
             Assert.Equal(r.Volume * s.Scale * s.Scale * s.Scale, d.Volume);
         }
+
+        static TerrainSlopeDesign Built(DMesh3 terrain, double angle, params SlopeToe[] toes)
+        {
+            Func<Vector3d, Vector3d> turn = p => angle == 0 ? p : new Vector3d(p.x * Math.Cos(angle) - p.y * Math.Sin(angle), p.x * Math.Sin(angle) + p.y * Math.Cos(angle), p.z);
+            var m = new DMesh3(terrain);
+            foreach (int v in m.VertexIndices().ToArray()) m.SetVertex(v, turn(m.GetVertex(v)));
+            var d = new TerrainSlopeDesign { Terrain = m, Tolerance = 0.02, BuildComposite = true, Direction = TerrainSlopeDesign.Directions.Cut };
+            foreach (SlopeToe t in toes)
+                d.Toes.Add(SlopeToe.Constant(t.Points.Select(turn).ToList(), t.Closed, t.Side, t.CutStart[0]));
+            Assert.True(d.Compute(), d.Status + " " + d.Message);
+            Assert.Equal(TerrainSlopeDesign.Statuses.Success, d.Status);
+            return d;
+        }
+
+        // a grid of the given lines, height 'z', and one vertex at 'raised'
+        static DMesh3 Lines(double[] xs, double[] ys, double z, Vector3d? raised = null)
+        {
+            var m = new DMesh3();
+            foreach (double y in ys)
+                foreach (double x in xs) m.AppendVertex(new Vector3d(x, y, raised.HasValue && raised.Value.x == x && raised.Value.y == y ? raised.Value.z : z));
+            for (int j = 0; j + 1 < ys.Length; ++j)
+                for (int i = 0; i + 1 < xs.Length; ++i) {
+                    int a = j * xs.Length + i, d = a + xs.Length;
+                    m.AppendTriangle(a, a + 1, d + 1); m.AppendTriangle(a, d + 1, d);
+                }
+            return m;
+        }
+
+        // toe 0 along y = -1 (slope 1:1 from height 0), toe 1 on its slope along y = 0 for x < 0 (height 0.9, 2:1): a step along x = 0,
+        // cut on both sides, on the left farther than on the right
+        static SlopeToe[] FlatterSlopeInsideASlope()
+        {
+            return new[] {
+                SlopeToe.Constant(new List<Vector3d>() { new Vector3d(-4, -1, 0), new Vector3d(4, -1, 0) }, false, SlopeToe.Sides.Left, SlopeSpec.Ratio(1)),
+                SlopeToe.Constant(new List<Vector3d>() { new Vector3d(-4, 0, 0.9), new Vector3d(0, 0, 0.9) }, false, SlopeToe.Sides.Left, SlopeSpec.Ratio(2)) };
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(0.5)]
+        public void AStep_CutFartherOnOneSide_HasTheRightVolume(double angle)
+        {
+            // (the hill in the corner keeps the slopes in one piece past both catch lines)
+            DMesh3 flat = Lines(new[] { -12.0, 5, 12 }, new[] { -12.0, 5, 14 }, 3, new Vector3d(5, 14, 9));
+            // right: 4 * 3 * 3 / 2, left: 4 * (2.5 + 2.1 * 4.2 / 2)
+            Assert.Equal(45.64, Built(flat, angle, FlatterSlopeInsideASlope()).Volume, 2);
+        }
+
+        // a hill that only the flatter slope left of the step reaches stays on the right: the ground at the step is below the slope there
+        [Fact]
+        public void AStep_WithTheGroundBelowOneSide_DoesNotCarryTheCutAcross()
+        {
+            var top = new Vector3d(1.5, 3.4, 4.6);
+            DMesh3 hill = Lines(new[] { -12.0, -6, -3, -1, 1.5, 3, 7, 12 }, new[] { -12.0, -5, -2, 2.2, 3.4, 4.6, 8, 14 }, 3, top);
+            TerrainSlopeDesign d = Built(hill, 0, FlatterSlopeInsideASlope());
+            Assert.Contains(top, d.Composite.Vertices());
+        }
+
+        // two slopes that face each other and end on one line: each is cut to its own catch line, also where the two overlap along the line
+        [Theory]
+        [InlineData(1.25, 0)]
+        [InlineData(3, 0)]
+        [InlineData(1.25, 0.5)]
+        public void SlopesFacingEachOtherAcrossAnEndLine_HaveTheirOwnVolumes(double apart, double angle)
+        {
+            DMesh3 flat = Lines(new[] { -8.0, 20 }, new[] { -8.0, 10 }, 1);
+            var a = SlopeToe.Constant(new List<Vector3d>() { new Vector3d(-4, 0, 0), new Vector3d(0, 0, 0) }, false, SlopeToe.Sides.Left, SlopeSpec.Ratio(1));
+            var b = SlopeToe.Constant(new List<Vector3d>() { new Vector3d(0, apart, 0), new Vector3d(4, apart, 0) }, false, SlopeToe.Sides.Right, SlopeSpec.Ratio(1));
+            Assert.Equal(4, Built(flat, angle, a, b).Volume, 3);
+        }
     }
 }

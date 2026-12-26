@@ -1098,6 +1098,23 @@ side by ulps in both coordinates. On a terrain edge along y = 0 the first step o
 scale, and it can pass the next crossing at that vertex, so the region's outline crosses itself. A composite that
 cannot be built is tried once more with such a node kept on a terrain edge that is parallel to an axis.
 
+**Toes along terrain vertices and edges, in turned coordinates (#4110).** Turned, such a toe misses the vertices by rounding only.
+- **Crossing of two edges on one line up to rounding.** Its parameters on the two edges are quotients with a denominator
+  near 0, and rounded they were two places up to metres apart: the XY came from one, the terrain's height from the
+  other. The catch point next to it was then off the terrain (Auto refused by the snap certificate, wrong pieces in the
+  outline, and with toes ending 1 cm apart at UTM volumes up to 0.4 % off with `Success`). Where the denominator is below 2^-20 of its terms,
+  `SlopeTerrainOverlay.crossing` computes both from exact numbers and rounds each once.
+- **All terrain edges at one vertex** cross the toe within ulps of each other there, nearer than the nudge moves them,
+  so they could change their order along the toe. A composite that fails with the nudge along the axes too is tried a third
+  time with a crossing within 16 ulps (of the coordinates' scale) of an end of its terrain edge taken as that vertex,
+  itself nudged off the slope side.
+- **Near the origin** the steps of the nudge grow from the ulp of the coordinate, which can be far below the rounding of a crossing
+  (`LocalFrame` puts the origin on the middle of a straight toe). After 64 such steps it goes on in ulps of the scale.
+- **One height per place.** Crossings that the nudge moves to one XY took their heights along different terrain edges,
+  a few ulps apart: two vertices and a hairline crack (up to 4e-12 m) in a composite with `Success`. They take the height
+  of the first, and that of the terrain vertex where they are on it. With Direction Auto and several toes a rare
+  crack at a catch point is left (5 of 3,100 designs of the review of #4110, at most 5e-9 m).
+
 ### 5.6 Special cases and input validation
 
 | case | handling |
