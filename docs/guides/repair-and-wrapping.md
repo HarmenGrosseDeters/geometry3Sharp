@@ -309,7 +309,7 @@ With the default `Minimal`, `MeshAutoRepair` closes every hole it can, also wher
 
 `MeshAutoRepair.HoleFillMode = HoleFillModes.Liepa` (opt-in; the default stays `Minimal`) fills loops of 4 or more vertices with `LiepaHoleFill` and falls back to `MinimalHoleFill` where it refuses. Note: `CheckFill` scans all mesh triangles per hole (`O(H * M)` across `H` holes on an `M`-triangle mesh). On the 35 procedural holes of [HoleFillBenchmark](../../benchmarks/HoleFillBenchmark/README.md) the worst seam dihedral of `LiepaHoleFill` is 90 degrees against 173 for `MinimalHoleFill`, at 1.3 against 3.3 ms median; it refuses 2 holes that run over a cylinder rim.
 
-`LiepaHoleFill` never picks a triangle that meets the mesh (`AvoidMeshIntersections`; a bound on its work, `MaxAvoidanceWork` (150M units), ends it for large loops, then only the check of the finished fill decides; measured on an 89k-triangle mesh the work grows as about n^4.8 and the bound binds at loops of about 250 to 300 vertices). `CheckFill` of `MinimalHoleFill` and `LiepaHoleFill` scans the mesh once per hole; `MeshAutoRepair`, `BiharmonicHoleFill`, `MeshRobustRepair`'s wrap step and `WindingContouring` call `MinimalHoleFill` with `CheckFill` off (they check or resolve the result themselves).
+`LiepaHoleFill` never picks a triangle that meets the mesh (`AvoidMeshIntersections`; a bound on its work, `MaxAvoidanceWork` (150M units), ends it for large loops, then only the check of the finished fill decides; on 3,855 holes cut into 320 Thingi10K models, with loops of up to about 500 vertices, that happened twice). `CheckFill` of `MinimalHoleFill` and `LiepaHoleFill` scans the mesh once per hole; `MeshAutoRepair`, `BiharmonicHoleFill`, `MeshRobustRepair`'s wrap step and `WindingContouring` call `MinimalHoleFill` with `CheckFill` off (they check or resolve the result themselves).
 
 Bulk use: the check of `MinimalHoleFill` scans the mesh once per hole, `O(M)` per hole (387 holes of 10 triangles in a 356k-triangle mesh took 0.56 s without the check and 1.77 s with it, on 4 cores); to fill many holes set `CheckFill = false` and test the mesh once at the end (`MeshRepairMetrics.HasSelfIntersections`).
 
@@ -324,11 +324,11 @@ For a hole in a flat face, or a missing flat lid, set `SmoothedHoleFill.EnableLa
 
 `SmoothedHoleFill.KeepSurroundings` (on by default) keeps every triangle and vertex around the hole.
 
-- Where no sound fill inside the hole is possible (without folds, intersections and triangles of area 0), two rings of triangles around the hole are remeshed. `SurroundingsRemeshed` is then true, and corners and edges next to the hole can be cut off.
+- Where no sound fill inside the hole is possible (without folds, intersections and triangles of area 0), two rings of triangles around the hole are remeshed. `SurroundingsRemeshed` is then true, and corners and edges next to the hole can be cut off. The rim of another opening near the hole does not change: its vertices keep their places and ids, its edges get new ids.
 - With `ConstrainToHoleInterior` such a hole is refused.
 - Where no fill inside the hole is possible (eg the hole touches another body) and the one that remeshes the surroundings loses more than a quarter of the part's volume (or of the cube of the hole's diameter, and `VolumeGuard`), `Apply()` is false and the mesh is as before; `VolumeChange` tells the loss.
 - `KeepSurroundings = false` always remeshes the surroundings, limited by `VolumeGuard`. On 17 holes of 10 real models this moved the old surface by up to 13 % of the hole's diameter, and the fill was farther from the removed surface on all 17. Neither way was smoother in general (the old one on 8 of 17).
-- With `OffsetDistance` the surroundings are always remeshed.
+- With `OffsetDistance` the surroundings are remeshed, and only where that gives no sound fill is the fill made inside the hole (`FallBackToConstrained`).
 - `SmoothingFailed` is true if the fill was made without its smoothing, because the solve failed (a vertex near the hole that is not finite, for example). `AutoHoleFill` passes it on.
 - A hole of three vertices gets its one triangle, also with `OffsetDistance`. In every mode, `Apply()` returns false and leaves the hole open where that triangle cuts the mesh or has no area.
 - Where the slopes around the hole would make the smooth surface swell far beyond the hole (more than 10 times its area and into the mesh, or more than 50 times, and more than 10,000 triangles), the fill is the bare `LiepaHoleFill` triangulation where that one is sound.

@@ -48,5 +48,15 @@ namespace g3.Examples
             mesh3d = res.Status == Triangulation2Status.Success ? res.Mesh.ToDMesh3(labelsAsGroups: true) : null;
             return res;
         }
+
+        /// <summary> Computes the 2D convex hull of a point set using exact double predicates (ConvexHull2). </summary>
+        public static ConvexHull2 ConvexHull2D()
+        {
+            var pts = new List<Vector2d> {
+                new Vector2d(0, 0), new Vector2d(4, 0), new Vector2d(4, 3), new Vector2d(0, 3),
+                new Vector2d(1.0, 1.0), new Vector2d(2.5, 2.0)
+            };
+            return new ConvexHull2(pts, 0.0, QueryNumberType.QT_DOUBLE);
+        }
     }
 }

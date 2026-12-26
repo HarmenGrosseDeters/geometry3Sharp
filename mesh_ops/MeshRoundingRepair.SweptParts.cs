@@ -15,6 +15,9 @@ namespace g3
         // for tests: Apply without the check on this thread
         [ThreadStatic] internal static bool AllowPartJumpsOnThisThread;
 
+        // for tests: Apply on this thread asks for the side of a part anew for each of its corners
+        [ThreadStatic] internal static bool AskPartsAnewOnThisThread;
+
         readonly List<int> sweptNear = new List<int>();
         readonly HashSet<int> removedNow = new HashSet<int>();
 
@@ -30,6 +33,8 @@ namespace g3
         {
             partBox = boxes;
             partSign = null;
+            stayed.Clear();
+            liesOn.Clear();
             partDiagonal = new double[boxes.Count];
             partsBySize = new int[boxes.Count];
             for (int c = 0; c < boxes.Count; ++c) {
@@ -105,6 +110,7 @@ namespace g3
                 return false;
             removedNow.Clear();
             removedNow.UnionWith(removed);
+            partsNotIn.Clear();     // (part_moves_in, which is asked next for the same edit, uses them too)
             int part1 = componentOf[Mesh.GetTriangle(removed[0]).a], part2 = movedV2 >= 0 ? componentOf[movedV2] : part1;
             AxisAlignedBox3d swept = AxisAlignedBox3d.Empty;
             for (int i = 0; i < removed.Count; ++i) {
@@ -345,32 +351,53 @@ namespace g3
             return partSign[c];
         }
 
+        // the vertices of the parts that no_corner_stays has said no for, in the proposed edit: the answer is that of the part, not of the vertex asked for
+        readonly HashSet<int> partsNotIn = new HashSet<int>();
+        // by component: the corner that was on the right side the last time. It is looked at first, as it mostly is again (the answer does not depend on the order)
+        readonly Dictionary<int, int> stayed = new Dictionary<int, int>();
+
         // after the edit no corner of the part of v (of the component c) is on the right side of the rest
         bool no_corner_stays(int v, int c, bool solid)
         {
+            if (partsNotIn.Contains(v) && AskPartsAnewOnThisThread == false)
+                return false;
             // (the size first: a part that is too large is not judged, and finding its corners is nothing beside their rays. With the rays first, edits
             // beside a large part that lies on the wrong side took thousands of them each, which no limit counts, #2359)
             List<int> part = part_of_at_most(v, CornersLookedAt);
             if (part == null)
                 return false;
-            bool known = false;
-            foreach (int u in part) {
-                int n;
-                if (is_removed(u) == false) {
-                    ++CornersJudged;
-                    if (winding_of_rest(pos_after(u), c, true, out n)) {
-                        if (solid ? n <= 0 : n > 0)
-                            return false;
-                        known = true;
-                    } else if (a_triangle_stays(u, c, solid))
-                        return false;
+            // (part keeps its order, which goes_anyway sums by)
+            int first = AskPartsAnewOnThisThread == false && stayed.TryGetValue(c, out int last) ? Math.Max(0, part.IndexOf(last)) : 0;
+            bool known = false, stays = false;
+            for (int i = 0; i < part.Count && stays == false; ++i) {
+                int u = part[i == 0 ? first : i <= first ? i - 1 : i];
+                if (corner_stays(u, c, solid, ref known)) {
+                    stayed[c] = u;
+                    stays = true;
                 }
             }
-            return known && goes_anyway(triangles_of(part)) == false;
+            if (stays == false && known && goes_anyway(triangles_of(part)) == false)
+                return true;
+            partsNotIn.UnionWith(part);
+            return false;
+        }
+
+        // the corner u, which the edit keeps, is on the right side of the rest, or the middle of one of its triangles where the corner tells nothing. known: it tells something
+        bool corner_stays(int u, int c, bool solid, ref bool known)
+        {
+            if (is_removed(u))
+                return false;
+            ++CornersJudged;
+            if (winding_of_rest(pos_after(u), c, true, out int n) == false)
+                return a_triangle_stays(u, c, solid);
+            known = true;
+            return solid ? n <= 0 : n > 0;
         }
 
         // for tests: the corners that no_corner_stays has cast rays for
         internal long CornersJudged;
+        // for tests: the points that the triangles above were looked for
+        internal long PartRays;
 
         // the vertices connected to v, or null if they are more than most
         List<int> part_of_at_most(int v, int most)
@@ -406,18 +433,31 @@ namespace g3
             return winding_of_rest((pos_after(t.a) + pos_after(t.b) + pos_after(t.c)) / 3, c, true, out n) && (solid ? n <= 0 : n > 0);
         }
 
+        // by point: a triangle that winding_of_rest could not tell its side of
+        readonly Dictionary<Vector3d, int> liesOn = new Dictionary<Vector3d, int>();
+
         // the winding number of all components but c at p, before or after the edit. False if p may lie on one of their triangles
         bool winding_of_rest(Vector3d p, int c, bool afterEdit, out int winding)
         {
+            winding = 0;
+            // (the triangle that said so the last time: one is enough. Parts stored twice have all their corners on the rest)
+            if (AskPartsAnewOnThisThread == false && liesOn.TryGetValue(p, out int on) && Mesh.IsTriangle(on) && (afterEdit == false || removedNow.Contains(on) == false)) {
+                Index3i tv = Mesh.GetTriangle(on);
+                int notCounted = 0;
+                if (componentOf[tv.a] != c && AddCrossing(p, Mesh.GetVertex(tv.a), Mesh.GetVertex(tv.b), Mesh.GetVertex(tv.c), ref notCounted) == false)
+                    return false;
+            }
             var above = new AxisAlignedBox3d(p);
             above.Max.z = double.MaxValue;
+            ++PartRays;
             near_stored(above);
-            winding = 0;
             foreach (int t in sweptNear) {
                 Index3i tv = Mesh.GetTriangle(t);
                 if (componentOf[tv.a] != c && (afterEdit == false || removedNow.Contains(t) == false)
-                    && AddCrossing(p, Mesh.GetVertex(tv.a), Mesh.GetVertex(tv.b), Mesh.GetVertex(tv.c), ref winding) == false)
+                    && AddCrossing(p, Mesh.GetVertex(tv.a), Mesh.GetVertex(tv.b), Mesh.GetVertex(tv.c), ref winding) == false) {
+                    liesOn[p] = t;
                     return false;
+                }
             }
             for (int i = 0; afterEdit && i < added.Count; ++i)
                 if (componentOf[added[i].a] != c && AddCrossing(p, pos_after(added[i].a), pos_after(added[i].b), pos_after(added[i].c), ref winding) == false)
