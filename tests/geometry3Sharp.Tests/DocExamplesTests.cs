@@ -2496,5 +2496,42 @@ namespace geometry3Sharp.Tests
             Assert.False(raised.LinesAgree);
             Assert.All(raised.LineHeightGap, g => Assert.True(g > 0.8));
         }
+
+        [Fact]
+        public void MeshPbrHelpersExample_TangentsLayoutAndBake()
+        {
+            var mesh = new DMesh3();
+            mesh.EnableVertexNormals(Vector3f.AxisZ);
+            mesh.EnableVertexUVs(Vector2f.Zero);
+            int v0 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.1f, 0.1f)));
+            int v1 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.9f, 0.1f)));
+            int v2 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(1, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.9f, 0.9f)));
+            int v3 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.1f, 0.9f)));
+            mesh.AppendTriangle(v0, v1, v2);
+            mesh.AppendTriangle(v0, v2, v3);
+
+            MeshRenderLayout layout = MeshPbrHelpersExample.BuildTangentsAndLayout(mesh, out MeshTangents tangents);
+            Assert.Equal(MeshTangentsStatus.Success, tangents.Status);
+            Assert.Equal(layout.VertexCount * 4, layout.Tangents.Length);
+            Assert.Equal(2, layout.TriangleCount);
+            Assert.InRange(Math.Abs(layout.Tangents[0] - 1.0f), 0.0f, 1e-5f);
+            Assert.Equal(1.0f, layout.Tangents[3]);
+
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 25 }.Generate().MakeDMesh();
+            DMesh3 opt = MeshPbrHelpersExample.OptimizeLayout(sphere, out MeshLayoutOptimizerStatus lStatus, out VertexCacheStats before, out VertexCacheStats after);
+            Assert.Equal(MeshLayoutOptimizerStatus.Success, lStatus);
+            Assert.Equal(sphere.TriangleCount, opt.TriangleCount);
+            Assert.True(opt.IsClosed());
+            Assert.True(after.AcmrLru < before.AcmrLru);
+            Assert.True(after.AcmrLru < 0.75);
+
+            MeshAttributeBaker baker = MeshPbrHelpersExample.BakeMaps(mesh, mesh, resolution: 32);
+            Assert.Equal(MeshAttributeBakerStatus.Success, baker.Status);
+            Assert.True(baker.CoveredTexelCount > 100);
+            Assert.Equal(32 * 32 * 3, baker.TangentSpaceNormals.Length);
+            Assert.Equal(32 * 32, baker.AmbientOcclusion.Length);
+            Assert.Equal(32 * 32, baker.SignedHeight.Length);
+            Assert.Equal(32 * 32, baker.Curvature.Length);
+        }
     }
 }
