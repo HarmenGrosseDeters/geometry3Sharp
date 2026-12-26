@@ -113,6 +113,17 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the second try misses the volume and the distance, the third, made for the volume, has both
+        [Fact]
+        public void MaxWholeDistance_DoesNotStopTheTryForTheVolume()
+        {
+            DMesh3 input = Together(Box(0, 0, 0, 6, 10, 3), Box(6.4, 0, 0, 12, 10, 3));
+            MeshTetrahedralization coarse(int retries, double limit) { var t = new MeshTetrahedralization(input) { RelativeAlpha = 20, RelativeOffset = 10, FidelityRetries = retries, MaxWholeDistance = limit, RequireSameTopology = false }; t.Compute(); return t; }
+            MeshTetrahedralization second = coarse(2, 0.008), without = coarse(3, 0), with = coarse(3, 0.008);
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, second.Status); Assert.Contains("MaxVolumeError", second.Error); Assert.Contains("MaxWholeDistance", second.Error);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, without.Status); Assert.True(with.Status == MeshTetrahedralization.TetStatus.Success, with.Error); Assert.Equal(without.Result.Tets, with.Result.Tets);
+        }
+
         // the tets stick out by 3, more than the limit, and the walls of the slit, up to 5 from the tets, do not count: the 3 stay
         [Fact]
         public void WithALimit_TheOtherWayIsKept()

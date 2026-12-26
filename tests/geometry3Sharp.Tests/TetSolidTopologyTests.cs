@@ -197,6 +197,32 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshTetrahedralization.TetStatus.Success, finer.Status); Assert.Equal(TetMeshFidelity.TopologyResult.Same, finer.Fidelity.SolidTopology); Assert.True(finer.Counts["fidelity_retries"] > 0);
         }
 
+        // two boxes that cross and a third at a gap: the second try is too thick for the volume and bridges the gap, the third, made for the volume, has both right. Where it bridges the gap too, it is refused all the same,
+        // and the third is kept: it misses one limit, the second two
+        [Theory, InlineData(0.4, true), InlineData(0.3, false)]
+        public void RequireSameSolid_DoesNotStopTheTryForTheVolume(double gap, bool open)
+        {
+            DMesh3 input = Together(Box(0, 0, 0, 6, 10, 3), Box(3, 3, 1, 8, 7, 2), Box(8 + gap, 0, 0, 12, 10, 3));
+            MeshTetrahedralization coarse(int retries, bool same) => Tets(input, x => { x.RelativeAlpha = 20; x.RelativeOffset = 10; x.FidelityRetries = retries; x.RequireSameSolid = same; });
+            MeshTetrahedralization second = coarse(2, true), without = coarse(3, false), with = coarse(3, true);
+            Assert.Equal("1 parts instead of 2", second.Fidelity.ShapeNote); Assert.True(second.Fidelity.VolumeError > second.MaxVolumeError);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, without.Status); Assert.Equal(open ? TetMeshFidelity.TopologyResult.Same : TetMeshFidelity.TopologyResult.Different, without.Fidelity.SolidTopology);
+            Assert.Equal(open ? MeshTetrahedralization.TetStatus.Success : MeshTetrahedralization.TetStatus.InputNotFollowed, with.Status); Assert.Equal(without.Result.Tets, with.Result.Tets); Assert.Equal(without.Result.Vertices, with.Result.Vertices);
+            if (!open) { Assert.Contains("1 parts instead of 2 (RequireSameSolid)", with.Error); Assert.DoesNotContain("volume", with.Error); }
+        }
+
+        // a block with a slot that a narrower slit opens: closed in the first try (no hole: right by chance), a ring in the second, which misses the volume and the shape, and right in the third.
+        // The first misses fewer limits than the second, but the third is made from the second
+        [Fact]
+        public void RequireSameSolid_TheTryForTheVolumeStartsFromTheSecond()
+        {
+            DMesh3 input = Together(Less(Less(Box(0, 0, 0, 12, 10, 3), Box(2, 3, -1, 3, 8, 4)), Box(2.2, 7, -1, 2.6, 11, 4)), Box(9, 3, -1, 11, 7, 4));
+            MeshTetrahedralization coarse(int retries, bool same) => Tets(input, x => { x.RelativeAlpha = 20; x.RelativeOffset = 10; x.FidelityRetries = retries; x.RequireSameSolid = same; });
+            MeshTetrahedralization two = coarse(2, true), without = coarse(3, false), with = coarse(3, true);
+            Assert.Equal(TetMeshFidelity.TopologyResult.Same, two.Fidelity.SolidTopology); Assert.True(two.Fidelity.VolumeError > 0.3); Assert.True(coarse(2, false).Fidelity.VolumeError < 0.3);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, without.Status); Assert.Equal(MeshTetrahedralization.TetStatus.Success, with.Status); Assert.Equal(without.Result.Tets, with.Result.Tets);
+        }
+
         [Fact]
         public void TheTetsAreTheSame_WithAndWithoutTheCheck_AndOnASecondRun()
         {
