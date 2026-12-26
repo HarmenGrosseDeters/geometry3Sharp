@@ -12,14 +12,15 @@ namespace TetEnvelopeMesher
         {
             double size = mesh.GetBounds().DiagonalLength;
             foreach (string arm in new[] { "default", "tolerance" }) {
-                MeshTetrahedralization make(bool check) => new MeshTetrahedralization(mesh) { SurfaceTolerance = arm == "default" ? 0 : 0.001, CheckCrossingInput = check };
+                MeshTetrahedralization make(bool check) => new MeshTetrahedralization(mesh) { SurfaceTolerance = arm == "default" ? 0 : 0.001, CheckCrossingInput = check, MeasureDistance = check };
                 var sw = Stopwatch.StartNew(); MeshTetrahedralization t = make(false); bool ok = t.Compute(); double s = sw.Elapsed.TotalSeconds;
                 if (!ok) { Console.WriteLine($"{id} | {arm} | {s:F2} s | refused {t.Status}"); continue; }
-                sw.Restart(); t.Fidelity.CompareSolid(t.Result, mesh); double c = sw.Elapsed.TotalSeconds; TetMeshFidelity f = t.Fidelity;
-                Console.WriteLine($"{id} | {arm} | {s:F2} s | check {c:F2} s | {f.Topology} | {f.SolidTopology} | {f.ShapeNote} | input {f.InputShape} | tets {f.ResultShape} | reported distance {100 * f.SurfaceDistance / size:F2} % | {Judge.Line(t.Result, mesh, out _)}");
-                if (arm == "default") { string h = Program.Hash(t.Result); sw.Restart(); MeshTetrahedralization w = make(true); w.Compute(); Console.WriteLine($"{id} | same tets with the check: {Program.Hash(w.Result) == h && w.Status == t.Status} | {sw.Elapsed.TotalSeconds:F2} s | {w.Fidelity.SolidTopology == f.SolidTopology}"); }
+                TetMeshFidelity f = t.Fidelity; var shared = new TetInputStructures(); sw.Restart(); f.CompareSolid(t.Result, mesh, false, shared, null); double c = sw.Elapsed.TotalSeconds; sw.Restart(); f.MeasureWholeDistance(t.Result, mesh, false, shared, null); double w = sw.Elapsed.TotalSeconds;
+                Console.WriteLine($"{id} | {arm} | {s:F2} s | check {c:F2} s | {f.Topology} | {f.SolidTopology} | {f.ShapeNote} | input {f.InputShape} | tets {f.ResultShape} | reported distance {100 * f.SurfaceDistance / size:F2} % | whole {100 * f.WholeSurfaceDistance / size:F3} % in {w:F2} s | {Judge.Line(t.Result, mesh, out _)}");
+                { string h = Program.Hash(t.Result); sw.Restart(); MeshTetrahedralization on = make(true); on.Compute(); Console.WriteLine($"{id} | same tets with the check: {Program.Hash(on.Result) == h && on.Status == t.Status} | {sw.Elapsed.TotalSeconds:F2} s | {arm} | {on.Fidelity.SolidTopology == f.SolidTopology && on.Fidelity.WholeSurfaceDistance == f.WholeSurfaceDistance}"); }
                 if (f.InputShape == null || arm != "default") continue;
                 // another algorithm for what is there at a given size: the counts of finer wraps (shells inside are not wrapped)
+                if (Environment.GetEnvironmentVariable("CROSSING_WRAPS") == null) continue;
                 foreach (double alpha in new[] { 200.0, 400, 800 }) {
                     sw.Restart(); var wrap = new MeshAlphaWrap(mesh) { RelativeAlpha = alpha, RelativeOffset = 25 * alpha }; bool done = wrap.Compute();
                     Console.WriteLine(done ? $"{id} | wrap {alpha} | {sw.Elapsed.TotalSeconds:F1} s | {TetMeshFidelity.count_shells(wrap.Result, size).Counted()}, {wrap.Result.TriangleCount} triangles" : $"{id} | wrap {alpha} | {sw.Elapsed.TotalSeconds:F1} s | {wrap.Status}");
