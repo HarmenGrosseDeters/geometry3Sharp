@@ -12,8 +12,8 @@ if [ "$MODE" = trace ]; then
   curl -fsSL --retry 4 -m 600 -o "$DIR/83852.stl" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/83852.stl"
   timeout 600 dotnet "$DLL" mesh "$DIR/83852.stl" -v -bits | cut -c1-300 | tee -a "$OUT"; rm -rf "$DIR"; exit 0
 fi
-# cures: the known models and the five that the cures are for (registration 8081116887), with and without them
-CURED="112530 331745 325076 325084 226679"
+# cures: the known models, the five for the cures of the simplification (registration 8081116887) and four slow ones for that of the improvement, with and without the latter
+CURED="112530 331745 325076 325084 226679 77525 99029 288447 314748"
 case "$MODE" in cures) IDS="$KNOWN $CURED";; xpilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; xfull) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
 [ "$SHARD" = 0 ] && IDS="$IDS 218730"
 k=0

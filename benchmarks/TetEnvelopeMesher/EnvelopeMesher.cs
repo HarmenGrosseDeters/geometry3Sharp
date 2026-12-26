@@ -88,7 +88,9 @@ namespace TetEnvelopeMesher
                 // where parts of the input cross or lie on each other, hardly any collapse passes the check for new crossings, and the fine strips that stay cut each other's tets again and again (226679: 12,616
                 // triangles with it, 714 without). The insertion does not mind crossings; what counts is that the solid keeps its parts and holes
                 DMesh3 s = null;
-                if (Uncrossed && MeshRepairMetrics.HasSelfIntersections(input)) { s = simplified(false); if (!same_solid(s)) { s = null; step("simplified with new crossings: another solid, not used"); } else step($"simplified with new crossings: {s.TriangleCount} triangles, the same solid"); }
+                if (Uncrossed && MeshRepairMetrics.HasSelfIntersections(input) && TetMeshFidelity.SolidOf(input, null, out DMesh3 solid, out _) && solid != null) {      // (an open input has no solid to compare with)
+                    s = simplified(false); if (!same_solid(solid, s)) { s = null; step("simplified with new crossings: another solid, not used"); } else step($"simplified with new crossings: {s.TriangleCount} triangles, the same solid");
+                }
                 s = s ?? simplified(true);
                 if (shells_and_euler(s) == shells_and_euler(input)) S = s; else Log("  simplified surface dropped: other parts or holes");
             }
@@ -96,7 +98,7 @@ namespace TetEnvelopeMesher
             Inserted = new DMesh3(S, true);
             foreach (int v in Inserted.VertexIndices()) Inserted.SetVertex(v, scaled(Inserted.GetVertex(v), exponent));
         }
-        internal bool Uncrossed = true, CheckFirstStage = true;       // (to measure what they do)
+        internal bool Uncrossed = true, CheckFirstStage = true, GrowAtOnce = true;       // (to measure what they do)
         DMesh3 simplified(bool noNewCrossings)
         {
             var s = new DMesh3(input, true); double rest = 0.8;
@@ -105,10 +107,10 @@ namespace TetEnvelopeMesher
             new Reducer(s) { EdgeFlipTolerance = -1, MaxDeviation = rest * eps, MaxDeviationTwoSided = true, PreventSelfIntersections = noNewCrossings }.ReduceToTriangleCount(4);
             return new DMesh3(s, true);
         }
-        // the parts, through holes and hollow spaces of the input's solid. false if either has none (an open input)
-        bool same_solid(DMesh3 s)
+        // s has the parts, through holes and hollow spaces of a, the input's solid
+        bool same_solid(DMesh3 a, DMesh3 s)
         {
-            TetMeshFidelity.SolidOf(input, null, out DMesh3 a, out _); TetMeshFidelity.SolidOf(s, null, out DMesh3 b, out _); if (a == null || b == null) return false;
+            TetMeshFidelity.SolidOf(s, null, out DMesh3 b, out _); if (b == null) return false;
             TetMeshFidelity.Shells x = TetMeshFidelity.count_shells(a, diagonal), y = TetMeshFidelity.count_shells(b, diagonal); if (x.Parts != y.Parts || x.Hollows != y.Hollows) return false;
             if (x.Holes == y.Holes) return true;
             TetMeshFidelity.holes_if_moved(input, diagonal, x.Holes, null, out int least, out int most); return y.Holes >= least && y.Holes <= most;
@@ -290,7 +292,7 @@ namespace TetEnvelopeMesher
 
         void improve()
         {
-            var imp = new Improver(M, with_covers_of_openings(), eps, EdgeLength * diagonal) { Log = Log, Bits = Bits, MaxTets = MaxTets / 5 }; if (KeepThin) { imp.Guard = new ThinGuard(M, input, new DMeshAABBTree3(input, true), eps); step($"points on rims of thin walls and gaps: {imp.Guard.Count}"); }
+            var imp = new Improver(M, with_covers_of_openings(), eps, EdgeLength * diagonal) { Log = Log, Bits = Bits, MaxTets = MaxTets / 5 }; if (!GrowAtOnce) { imp.GrowAtOnce = false; imp.TargetEnergy = 10; imp.KeepBelow = 7; } if (KeepThin) { imp.Guard = new ThinGuard(M, input, new DMeshAABBTree3(input, true), eps); step($"points on rims of thin walls and gaps: {imp.Guard.Count}"); }
             int cured = imp.Repair(0.2 * eps); if (cured > 0) step($"places where the border was not a surface: {cured}"); if (KeepThin) step($"thin places at the start: farthest {imp.Guard.Farthest / eps:F2} of the envelope, lost {imp.Guard.Lost}"); volume("repaired"); imp.Run(); Rounds = imp.Rounds; volume("improved");
             if (KeepThin) { long refused = imp.Guard.Refused; imp.Guard.Attach(3 * eps); LostThin = imp.Guard.Lost; step($"thin places at the end: farthest {imp.Guard.Farthest / eps:F2} of the envelope, lost {LostThin}, steps refused {refused}"); }
             step($"improved in {imp.Rounds} rounds");

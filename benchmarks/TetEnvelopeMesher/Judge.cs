@@ -17,6 +17,18 @@ namespace TetEnvelopeMesher
     static class Judge
     {
         const double FarLimit = 0.02, Thin = 0.002;       // of the diagonal; Thin: twice the tolerance of the methods that have one
+        // (the percentile falls when good tets go; this number does not)
+        static int flat(TetMesh3 r, double below)
+        {
+            int n = 0; int[,] e = { { 0, 1, 2, 3 }, { 0, 2, 3, 1 }, { 0, 3, 1, 2 }, { 1, 2, 0, 3 }, { 1, 3, 2, 0 }, { 2, 3, 0, 1 } };
+            foreach (Index4i t in r.Tets) {
+                for (int k = 0; k < 6; ++k) {
+                    Vector3d a = r.Vertices[t[e[k, 0]]], d = r.Vertices[t[e[k, 1]]] - a, u = d.Cross(r.Vertices[t[e[k, 2]]] - a), v = d.Cross(r.Vertices[t[e[k, 3]]] - a);
+                    if (Vector3d.AngleD(u.Normalized, v.Normalized) < below) { ++n; break; }
+                }
+            }
+            return n;
+        }
         public static string Line(TetMesh3 result, DMesh3 given, out bool solved)
         {
             solved = false;
@@ -61,7 +73,7 @@ namespace TetEnvelopeMesher
             DMesh3 reference = union ?? solid; double lost = Farthest(reference, border, reference, union != null, size) / size, added = Farthest(border, reference, null, true, size) / size;
             if (!(lost <= FarLimit)) fails.Add("part of the input lost or filled"); if (closed ? !(added <= FarLimit) : AddedToOpen(border, solid, size)) fails.Add("something added");
             solved = fails.Count == 0;
-            return $"{(solved ? "SOLVED" : "NOT SOLVED")} input {kind}; tets {result.Tets.Count}, volume error {100 * error:F2} % {how}, topology {topology}, {counts}, angles: worst {worst:F2}, 1st percentile {p1:F2}, median {q.MinDihedral.Median:F1}, input at most {100 * lost:F2} % from the border, border {100 * added:F2} % from the input{(fails.Count > 0 ? "; " + string.Join(", ", fails) : "")}";
+            return $"{(solved ? "SOLVED" : "NOT SOLVED")} input {kind}; tets {result.Tets.Count}, volume error {100 * error:F2} % {how}, topology {topology}, {counts}, angles: worst {worst:F2}, 1st percentile {p1:F2}, median {q.MinDihedral.Median:F1}, tets below 10 degrees {flat(result, 10)}, below 15 {flat(result, 15)}, input at most {100 * lost:F2} % from the border, border {100 * added:F2} % from the input{(fails.Count > 0 ? "; " + string.Join(", ", fails) : "")}";
         }
         static DMesh3 Welded(DMesh3 given) { var m = new DMesh3(given, true); new MergeCoincidentEdges(m) { MergeDistance = 0 }.Apply(); return new DMesh3(m, true); }
         static DMesh3 Moved(DMesh3 m, double by)
@@ -155,8 +167,8 @@ namespace TetEnvelopeMesher
         public static TetMesh3 Run(string arm, DMesh3 mesh, out string note)
         {
             note = "";
-            if (arm == "envelope" || arm == "envelope-before") {       // (before: without the two cures of the simplification, #2964 8081116887)
-                var steps = new List<string>(); var m = new EnvelopeMesher { Uncrossed = arm == "envelope", CheckFirstStage = arm == "envelope", Log = l => { if (l.StartsWith("  ") && !l.StartsWith("   ") || l.Contains(" s  ")) steps.Add(l.Trim()); } }; TetMesh3 r = m.Compute(mesh);
+            if (arm == "envelope" || arm == "envelope-before") {       // (before: without the cure of the improvement, #2964 8083130833)
+                var steps = new List<string>(); var m = new EnvelopeMesher { GrowAtOnce = arm == "envelope", Log = l => { if (l.StartsWith("  ") && !l.StartsWith("   ") || l.Contains(" s  ")) steps.Add(l.Trim()); } }; TetMesh3 r = m.Compute(mesh);
                 note = $"tolerance {m.UsedTolerance}, rounds {m.Rounds}, never inserted {m.NeverInserted}, bits {Program.Hash(r)} | steps: {string.Join("; ", steps)}"; if (m.Refused != null) note = $"refused: {m.Refused} | {note}"; return m.Refused == null ? r : null;
             }
             if (arm == "default" || arm == "tolerance" || arm == "finished") {

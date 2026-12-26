@@ -15,8 +15,9 @@ namespace TetEnvelopeMesher
     sealed class Improver
     {
         readonly TetComplex M; readonly DMeshAABBTree3 inputTree; readonly TriangleDeviationBounds bounds;
-        public double Eps, Length, TargetEnergy = 10; public int MaxRounds = 80, MaxTets = int.MaxValue / 3;
-        public double OutsideWeight = 0.1, KeepBelow = 7;      // a collapse may raise the energy of its surroundings up to KeepBelow
+        internal bool GrowAtOnce = true;       // (to measure what it does)
+        public double Eps, Length, TargetEnergy = 7; public int MaxRounds = 80, MaxTets = int.MaxValue / 3;
+        public double OutsideWeight = 0.1, KeepBelow = 6;      // a collapse may raise the energy of its surroundings up to KeepBelow
         public Action<string> Log = _ => { }; public bool Bits;
         public long Splits, Collapses, Swaps, FaceSwaps, Moves, EnvelopeAsked, EnvelopeRefused; public int Rounds;
 
@@ -480,7 +481,7 @@ namespace TetEnvelopeMesher
                 Log($"    round {Rounds}: {M.Count} tets, {inside} inside, worst energy {w:G4}, {bad} above {TargetEnergy}; splits {Splits}, collapses {Collapses}, swaps {Swaps} {FaceSwaps}, moves {Moves}, envelope refused {EnvelopeRefused} of {EnvelopeAsked}{(Bits ? " | bits " + M.Bits() : "")}");
                 if (w < TargetEnergy) break;
                 if (M.Count > Math.Max(MaxTets, 3 * atStart)) throw new EnvelopeMesher.TooManyTets("they were improved");
-                if (w > 0.9 * last && bad > 0.9 * lastBad) refine();
+                bool stuck = w > 0.9 * last && bad > 0.9 * lastBad; if (stuck || GrowAtOnce) set_sizes(stuck);
                 last = w; lastBad = bad;
                 // (thin places may need tets smaller than the smallest edge asked for: no better for 15 rounds, and closing gaps did not help either)
                 if (w < 0.95 * leastWorst || bad < 0.95 * leastBad) { still = 0; leastWorst = Math.Min(w, leastWorst); leastBad = Math.Min(bad, leastBad); } else if (++still >= 15 && Rounds > 21) break;
@@ -536,15 +537,16 @@ namespace TetEnvelopeMesher
             return flip.Count;
         }
         public int Filled { get; private set; }
-        // smaller edges around the bad tets, larger ones again elsewhere
-        void refine()
+        // where the tets are good again, larger edges in every round: else the fine places of all earlier rounds stay as long as the number of bad tets falls (99029: 957,000 tets for 511 bad ones).
+        // Smaller ones around the bad tets if nothing gets better
+        void set_sizes(bool smaller)
         {
             var at = new List<int>(); stamp++;
             for (int t = 0; t < M.NT; ++t) if (M.Alive(t) && M.Label[t] == 1 && energy[t] >= TargetEnergy) for (int i = 0; i < 4; ++i) { int v = M.V[4 * t + i]; if (mark2[v] != stamp) { mark2[v] = stamp; at.Add(v); } }
             int s0 = stamp;
             for (int v = 0; v < M.NV; ++v) if (M.VT[v].N > 0 && mark2[v] != s0) size[v] = Math.Min(1, 1.5 * size[v]);
             double least = Eps / Length;
-            foreach (int v in at) size[v] = Math.Max(least, 0.5 * size[v]);
+            if (smaller) foreach (int v in at) size[v] = Math.Max(least, 0.5 * size[v]);
             // graded: a neighbour at distance x may be larger by x
             var queue = new PriorityQueue<int, (double, int)>(); foreach (int v in at) queue.Enqueue(v, (size[v], v));
             while (queue.TryDequeue(out int v, out var key)) {
