@@ -93,6 +93,18 @@ namespace geometry3Sharp.Tests
             Assert.False(p.Report.RepairVolumeNotConfirmed);
         }
 
+        // a solid stored several times inside out has no hollow, and an inside-out body with a hollow stored more often has a filled one
+        [Fact]
+        public void AnInsideOutFile_IsMarkedOnlyForAHollow()
+        {
+            for (int copies = 1; copies <= 4; ++copies) {
+                SolidBooleanPipeline p = Run(Together(Enumerable.Range(0, copies).Select(_ => Inverted(Cube(0, 6)))), Cube(8, 9));
+                Assert.Equal(217, ResultChecks.Volume(p.Result), 9);
+                Assert.False(p.Report.RepairVolumeNotConfirmed);
+            }
+            Assert.True(Run(Inverted(Stored(2, 3)), Cube(8, 9)).Report.RepairVolumeNotConfirmed);
+        }
+
         // no shell filled: a hollow that the repair keeps, and a hollow body that is inside out as a whole
         [Fact]
         public void AKeptHollow_IsNotMarkedForIt()

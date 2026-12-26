@@ -486,28 +486,30 @@ namespace gs
 
         internal Action BeforeResultCheckForTests;
 
-        // whether the winding number of the mesh as given is negative in front of one of its triangles: what the boolean refuses as
-        // InsideOutInput, asked also of an open mesh and where another defect was refused first. (The winding number falls along a
-        // normal, so the side behind a triangle needs no look: where it is negative, the front is, or an opposite triangle's front.)
-        static bool hasNegativeSide(DMesh3 mesh)
+        // whether the winding number of the mesh as given is negative in front of one of its triangles, what the boolean refuses as InsideOutInput (asked also of an open mesh and where another defect was
+        // refused first), and positive behind one. (The winding number falls along a normal, so the other sides need no look.) A file that is inside out as a whole, eg a solid stored twice that way, has
+        // no positive one: it is turned as a whole, and no hollow is filled
+        static bool hasBothSigns(DMesh3 mesh)
         {
             var winding = new ResultCheck.WindingNumber(mesh);
             double step = 1e-5 * MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
-            int found = 0;
+            int negative = 0, positive = 0;
             gParallel.ForEach(mesh.TriangleIndices(), t => {
-                if (System.Threading.Volatile.Read(ref found) == 0
-                    && winding.At(mesh.GetTriCentroid(t) + step * mesh.GetTriNormal(t)) < -0.75)
-                    System.Threading.Interlocked.Exchange(ref found, 1);
+                Vector3d c = mesh.GetTriCentroid(t), n = step * mesh.GetTriNormal(t);
+                if (System.Threading.Volatile.Read(ref negative) == 0 && winding.At(c + n) < -0.75)
+                    System.Threading.Interlocked.Exchange(ref negative, 1);
+                if (System.Threading.Volatile.Read(ref positive) == 0 && winding.At(c - n) > 0.75)
+                    System.Threading.Interlocked.Exchange(ref positive, 1);
             });
-            return found != 0;
+            return negative + positive == 2;
         }
 
         // sets Report.RepairVolumeNotConfirmed (returned) and RepairResultError of a result with repaired copies
         bool markRepaired(List<DMesh3> given, List<SolidBooleanInputRepair> repairs, bool sheets)
         {
-            // (where an input has a negative winding number, a shell that the repair takes for solid may be a hollow that was meant, eg
+            // (where an input has positive and negative winding numbers, a shell that the repair takes for solid may be a hollow that was meant, eg
             // one stored more often than the solid around it, and the check below reads the inputs as the repair does, so it cannot see that)
-            bool filled = repairs.Exists(r => r.UnclearShellsFilled > 0 && hasNegativeSide(given[r.Index]));
+            bool filled = repairs.Exists(r => r.UnclearShellsFilled > 0 && hasBothSigns(given[r.Index]));
             // (a cutting surface has no solid that a point can be in: there the volumes of the repaired copies decide, also where one is NaN)
             for (int i = 0; i < given.Count; ++i)
                 sheets |= statedSheet(i);
