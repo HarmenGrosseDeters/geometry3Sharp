@@ -517,7 +517,9 @@ namespace gs
         // A large smooth fill that swells and is then declined shows that early (#4081): made with edges TrialEdges times as long, on a copy of the mesh, it
         // swells and cuts the mesh too. That takes a small part of the time: one triangle for 16, and only up to the smoothing. True if the hole has room for
         // TrialTriangles, and its coarse fill gets at least TrialGrowth times the area it had before the smoothing and cuts the mesh. (A lower limit saves more, but
-        // a good fill of 109,000 triangles grew 1.4 times and cut the mesh before its remeshing)
+        // a good fill of 109,000 triangles grew 1.4 times and cut the mesh before its remeshing.) Also true without a cut, where it gets FarSwollen times the area
+        // and the fill would need more than FarSwollenTriangles: the fine fill swells still more than the coarse one (180 and 39 times where that got 18 and 6) and
+        // was never sound, but took up to 60 s. The good fill that swelled most without a cut got 4.2 times the area as a coarse one, and had 87,000 triangles
         bool coarse_fill_cuts(EdgeLoop useLoop, double length)
         {
             if (!(RemeshBeforeSmooth && RemeshAfterSmooth && EnableLaplacianSmooth && ends_early && SmoothSolveIterations > 0 && length > 0)) return false;
@@ -527,13 +529,14 @@ namespace gs
             EdgeLoop loop = EdgeLoop.FromVertices(copy, useLoop.Vertices);
             var trial = new SmoothedHoleFill(copy, loop) {
                 TargetEdgeLength = TrialEdges * length, SmoothAlpha = SmoothAlpha, InitialRemeshPasses = InitialRemeshPasses,
-                ConstrainToHoleInterior = true, isTrial = true
+                ConstrainToHoleInterior = true, isTrial = true, FarSwollenTriangles = FarSwollenTriangles
             };
             bool filled = trial.fill_once(loop, TrialEdges * length) == 1;
             TrialSize = trial.TrialSize;
             return filled && trial.trialCuts;
         }
-        const double TrialEdges = 4, TrialGrowth = 2;
+        const double TrialEdges = 4, TrialGrowth = 2, FarSwollen = 5;
+        internal double FarSwollenTriangles = 100000;   // (a field for the tests)
         internal double TrialTriangles = 2000;      // (a field for the tests)
         bool isTrial, trialCuts;
         internal int TrialSize { get; private set; }     // triangles of the trial fill (for the tests)
@@ -1281,7 +1284,7 @@ namespace gs
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
                 ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true, mendSlivers = mendSlivers, AllowDegenerate = AllowDegenerate,
-                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, SmallFill = SmallFill, TrialTriangles = TrialTriangles
+                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, SmallFill = SmallFill, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles
             };
         }
 
@@ -1473,7 +1476,8 @@ namespace gs
             double area = area_of(tris);
             if (isTrial) {
                 TrialSize = tris.Count;
-                trialCuts = area >= TrialGrowth * areaBefore && fill_cuts_mesh(tris.ToArray());
+                trialCuts = (area >= FarSwollen * areaBefore && area > FarSwollenTriangles * triangle_area(targetEdgeLength / TrialEdges))
+                    || (area >= TrialGrowth * areaBefore && fill_cuts_mesh(tris.ToArray()));
                 return true;
             }
             // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 334 on real models), which can make five times the triangles

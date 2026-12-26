@@ -361,6 +361,25 @@ namespace geometry3Sharp.Tests
             AssertSameBits(old, m);
         }
 
+        // a fill that swells far and would get very many triangles is not made either, although it meets nothing (#4081)
+        [Theory]
+        [InlineData(1.4, 5000, true)] [InlineData(1.4, 100000, false)] [InlineData(0.7, 1000, false)]
+        public void AVeryLargeFillThatSwellsFar_IsNotEvenMade(double steep, double limit, bool declined)
+        {
+            DMesh3 m = Horn(steep, false, Large), old = new DMesh3(m);
+            SmoothedHoleFill f = Fill(m), g = Fill(old);
+            f.FarSwollenTriangles = limit;
+            g.TrialTriangles = NoTrial;
+            Assert.True(f.Apply() && g.Apply());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            if (declined) {
+                Assert.Equal(1, f.AttemptCount);
+                Assert.Equal(Large - 2, f.FillTriangles.Length);
+                Assert.True(g.AttemptCount > 1 || g.FillTriangles.Length > 10000);
+            } else
+                AssertSameBits(old, m);
+        }
+
         // a fill that cuts the mesh but grew little may come out well in the end: it is made (#4081)
         [Theory]
         [InlineData(0.05)] [InlineData(0.07)]
