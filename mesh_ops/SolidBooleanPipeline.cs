@@ -117,8 +117,16 @@ namespace gs
         public int OpenPartsLost;
         /// <summary> see OpenPartsLost </summary>
         public double OpenPartsLostAreaShare;
+        /// <summary>
+        /// the share (0 to 1) of the copy's area that lies farther than 0.5 % of the diagonal from the input: surface that the repair added, eg the lid over an opening that it closed
+        /// (MeshRobustRepair.AddedSurfaceTolerance). NaN if not measured (the run has no result). What it can be worth is in SolidBooleanReport.ClosedOpeningVolumeShare
+        /// </summary>
+        public double AddedSurfaceShare = double.NaN;
         /// <summary> with RepairOnRefusal: the copy was taken from RepairOnRefusalCache, no repair ran </summary>
         public bool Reused;
+        // what the copy lacks and adds, and the copy where that is still to be found (InputRepair)
+        internal SolidBooleanPipeline.CopyDifference Difference;
+        internal DMesh3 Copy;
     }
 
     /// <summary>
@@ -387,6 +395,11 @@ namespace gs
         /// </summary>
         public bool RepairVolumeNotConfirmed;
         /// <summary>
+        /// with SolidBooleanPipeline.RepairOnRefusalRefuseNotConfirmed: the run with repaired copies had a result that is not confirmed by the inputs as given, or was not made because none could be, so the first refusal stands (or the first result, where that one was not clean).
+        /// The step RepairOnRefusal of Route says why; without that option the result is returned, marked with RepairVolumeNotConfirmed
+        /// </summary>
+        public bool RepairResultRefused;
+        /// <summary>
         /// with RepairOnRefusal, for a result made from repaired copies: the share of the solid that the operation on the inputs as given should have and that is on the wrong side
         /// in the result (missing and added), estimated by sample points; the inputs are read by their winding number (an open surface with contradicting triangles both ways). NaN where it was not measured (no repair, a cutting surface among the inputs, or no
         /// sample point in that solid or in the result: it is empty or too thin). Where no error is seen and too few points
@@ -398,6 +411,32 @@ namespace gs
         /// than a quarter of what shows of a solid is missing, or of a hollow space is filled, however small the part is. Found by sample points in each part (for a loss near a quarter the count can depend on the order of the triangles). Above 0 the result is marked (RepairVolumeNotConfirmed)
         /// </summary>
         public int RepairLostParts;
+        /// <summary>
+        /// the pieces of the inputs that the result was made without: surface of an input that is neither at the surface nor in the solid of the mesh that the boolean used in its place, connected at its corners. A repair leaves out what
+        /// a closed mesh cannot hold (open sheets, loose triangles), and triangles that a file stores with both sides cancel in every boolean (without a repair only those with the same corners on both sides are seen). The cut of the operation itself does not count, nor does a sheet by its role.
+        /// Pieces nearer than 2e-5 of the input's diagonal to the used mesh are not seen (0.02 after Solidify or AlphaWrap). Empty for most runs
+        /// </summary>
+        public List<SolidBooleanLeftOutPart> LeftOutParts = new List<SolidBooleanLeftOutPart>();
+        /// <summary>
+        /// the most that LeftOutParts can be worth: the volume of their convex hulls (one for pieces that lie together), or their area times their distance from the used mesh if that is less (a layer on its surface), where the operation can show them, relative to the volume of the result. What bounds a solid of the file does not count here, because
+        /// RepairResultError has seen it, nor does a wall without a repair that ends at other walls all around, eg between two hollow cells. An upper bound, not
+        /// an estimate; PositiveInfinity where the result is empty. Above SolidBooleanPipeline.RepairOnRefusalMaxResultError the result is marked (RepairVolumeNotConfirmed)
+        /// </summary>
+        public double LeftOutVolumeShare;
+        /// <summary>
+        /// for a result made from repaired copies: how much the shape of the closed openings can matter. Nobody knows whether the missing surface was flat or curved; a half ball over a round opening of area A and width d has the volume
+        /// A d / 3, and this is the sum of that over the pieces of added surface, relative to the volume of the result (PositiveInfinity where the result is empty). The added area is in SolidBooleanInputRepair.AddedSurfaceShare
+        /// </summary>
+        public double ClosedOpeningVolumeShare;
+        /// <summary>
+        /// ClosedOpeningVolumeShare is above SolidBooleanPipeline.RepairOnRefusalMaxResultError: the solid depends on how the repair closed an opening. A mark, never a refusal, also with RepairOnRefusalRefuseNotConfirmed
+        /// </summary>
+        public bool ClosedOpeningNotConfirmed;
+        /// <summary>
+        /// with SolidBooleanPipeline.RepairOnRefusalRefuseNotConfirmed: the result that was made and refused, for a caller who wants to look at it; the step RepairOnRefusal of Route says what was not confirmed. null if there is none, also where the
+        /// repair was not tried because no result with it could be confirmed (without the option it is made, and marked)
+        /// </summary>
+        public DMesh3 UnconfirmedResult;
         /// <summary>
         /// the route of the inputs that are not closed, as the steps taken in their order, each with its reason and what it changed (see
         /// SolidBooleanRouteStep), and the Grid step of AutomaticSteps; empty when no input was tried as a sheet, repaired or refused as open
