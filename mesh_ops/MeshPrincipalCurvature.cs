@@ -60,6 +60,7 @@ namespace gs
             // writes its own three slots) and added to the vertices serially in triangle order, so the sums are the serial ones
             int[] tids = mesh.TriangleIndices().ToArray();
             var cornerNormal = new Vector3d[3 * tids.Length];
+            var cornerError = new double[3 * tids.Length];
             gParallel.ForRange(tids.Length, ti => {
                 Index3i t = mesh.GetTriangle(tids[ti]);
                 Vector3d p0 = mesh.GetVertex(t.a), p1 = mesh.GetVertex(t.b), p2 = mesh.GetVertex(t.c);
@@ -67,21 +68,27 @@ namespace gs
                 double nl = n.Length;
                 if (!(nl > 0) || double.IsInfinity(nl)) return;
                 n /= nl;
+                double longest = Math.Max(p0.DistanceSquared(p1), Math.Max(p1.DistanceSquared(p2), p2.DistanceSquared(p0)));
+                // (a triangle without area is not used below; its normal is noise, whose error would hide the normals of the others)
+                double unitError = nl > 1e-12 * longest ? MeshAnalysisNormals.UnitNormalError(longest, nl) : 0;
                 for (int k = 0; k < 3; ++k) {
                     Vector3d a = mesh.GetVertex(t[(k + 1) % 3]) - mesh.GetVertex(t[k]);
                     Vector3d b = mesh.GetVertex(t[(k + 2) % 3]) - mesh.GetVertex(t[k]);
                     double ang = CoreMath.Atan2(a.Cross(b).Length, a.Dot(b));
                     cornerNormal[3 * ti + k] = ang * n;
+                    cornerError[3 * ti + k] = ang * unitError;
                 }
             });
+            var normalError = new double[nv];
             for (int ti = 0; ti < tids.Length; ++ti) {
                 Index3i t = mesh.GetTriangle(tids[ti]);
-                for (int k = 0; k < 3; ++k) c.Normal[t[k]] += cornerNormal[3 * ti + k];
+                for (int k = 0; k < 3; ++k) {
+                    c.Normal[t[k]] += cornerNormal[3 * ti + k];
+                    normalError[t[k]] += cornerError[3 * ti + k];
+                }
             }
-            foreach (int v in mesh.VertexIndices()) {
-                double l = c.Normal[v].Length;
-                c.Normal[v] = l > 0 ? c.Normal[v] / l : Vector3d.Zero;
-            }
+            foreach (int v in mesh.VertexIndices())
+                c.Normal[v] = MeshAnalysisNormals.CancelledUnit(c.Normal[v], normalError[v]);
             // a tangent basis per vertex: the axis least aligned with the normal, projected (deterministic)
             var bu = new Vector3d[nv]; var bv = new Vector3d[nv];
             foreach (int v in mesh.VertexIndices()) {

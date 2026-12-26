@@ -145,6 +145,28 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ATriangleWithoutArea_DoesNotHideTheNormalsOfTheOthers()
+        {
+            // a T-junction closed by a triangle whose corners are on a line up to rounding: its own normal is noise, and its error has no
+            // bound. The vertices keep the normals and curvatures that the other triangles give
+            foreach (Similarity s in Similarity.All()) {
+                Vector3d a = Vector3d.Zero, b = new Vector3d(1, 0.3, 0.7), c = new Vector3d(0.2, 1.1, -0.4);
+                var m = new DMesh3();
+                foreach (Vector3d p in new[] { a, b, c, a + 0.3 * (b - a), b - c })
+                    m.AppendVertex(s.Apply(p));
+                m.AppendTriangle(0, 1, 2);
+                m.AppendTriangle(0, 3, 1);
+                m.AppendTriangle(0, 4, 3);
+                m.AppendTriangle(4, 1, 3);
+                var pc = MeshPrincipalCurvature.Compute(m);
+                foreach (int v in m.VertexIndices()) {
+                    Assert.Equal(1, pc.Normal[v].Length, 12);
+                    Assert.True(pc.Valid[v], s.Name + " " + v);
+                }
+            }
+        }
+
+        [Fact]
         public void DegenerateAndIsolatedVertices_AreNotValid()
         {
             var m = new DMesh3();

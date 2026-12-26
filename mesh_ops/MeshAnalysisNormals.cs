@@ -21,6 +21,24 @@ namespace gs
             return v / len;
         }
 
+        /// <summary>
+        /// bound for the rounding error of a triangle's computed unit normal, from its longest edge squared and twice its area:
+        /// the cross product of two edges is off by a few ulps of the product of their lengths. For CancelledUnit
+        /// </summary>
+        internal static double UnitNormalError(double longestSqr, double dblArea)
+        {
+            return 8 * MathUtil.Epsilon * (1 + longestSqr / dblArea);
+        }
+
+        /// <summary>
+        /// the unit vector of a sum of weighted unit normals, zero if they cancel: if what is left of the sum is within error, the sum
+        /// of the weights times UnitNormalError (two triangles back to back leave a rest of about 1e-16 in a random direction)
+        /// </summary>
+        internal static Vector3d CancelledUnit(Vector3d sum, double error)
+        {
+            return sum.Length > error ? Unit(sum) : Vector3d.Zero;
+        }
+
         /// <summary> unit normal of the triangle (zero if degenerate), and its area </summary>
         public static Vector3d TriNormal(DMesh3 mesh, int tid, out double area)
         {

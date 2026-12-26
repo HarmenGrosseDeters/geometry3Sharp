@@ -69,6 +69,7 @@ namespace gs
             var angleSum = new double[nv];
             var gradient = new Vector3d[nv];
             var normal = new Vector3d[nv];
+            var normalError = new double[nv];
             var atDegenerate = new bool[nv];
             var p = new Vector3d[3];
             var angle = new double[3];
@@ -123,11 +124,13 @@ namespace gs
                 }
                 Vector3d n = cross / dblArea;
                 double area = 0.5 * dblArea;
+                double unitError = MeshAnalysisNormals.UnitNormalError(lmax2, dblArea);
                 bool obtuse = dot[0] < 0 || dot[1] < 0 || dot[2] < 0;
                 for (int j = 0; j < 3; ++j) {
                     int j1 = (j + 1) % 3, j2 = (j + 2) % 3;
                     gradient[t[j]] += 0.5 * n.Cross(p[j2] - p[j1]);
                     normal[t[j]] += angle[j] * n;
+                    normalError[t[j]] += angle[j] * unitError;
                     double a;
                     if (obtuse == false) {
                         // cot(angle at k) = dot_k / (2 area), formed first (the products of lengths and dots overflow far sooner)
@@ -149,7 +152,7 @@ namespace gs
                 if (!(am > 0))
                     continue;
                 Vector3d kn = gradient[vid] / am;
-                Vector3d nrm = MeshAnalysisNormals.Unit(normal[vid]);
+                Vector3d nrm = MeshAnalysisNormals.CancelledUnit(normal[vid], normalError[vid]);
                 double h = 0.5 * kn.Dot(nrm), k = deficit / am;
                 if (kn.IsFinite == false || double.IsInfinity(h) || double.IsNaN(h) || double.IsInfinity(k) || double.IsNaN(k))
                     continue;
