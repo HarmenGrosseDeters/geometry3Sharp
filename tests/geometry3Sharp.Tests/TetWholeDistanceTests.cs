@@ -113,6 +113,28 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the tets stick out by 3, more than the limit, and the walls of the slit, up to 5 from the tets, do not count: the 3 stay
+        [Fact]
+        public void WithALimit_TheOtherWayIsKept()
+        {
+            DMesh3 input = Together(Box(0, 0, 0, 4.99975, 10, 10), Box(5.00025, 0, 0, 10, 10, 10)); double size = input.GetBounds().DiagonalLength;
+            TetMesh3 tets = Cube, tower = BoxTets(Box(4.5, 4.5, 10, 5.5, 5.5, 13)); int n = tets.Vertices.Count; tets.Vertices.AddRange(tower.Vertices);
+            tets.Tets.AddRange(tower.Tets.Select(t => new Index4i(t.a + n, t.b + n, t.c + n, t.d + n))); tets.BoundaryTriangles.AddRange(tower.BoundaryTriangles.Select(t => new Index3i(t.a + n, t.b + n, t.c + n)));
+            foreach (double limit in new[] { 0, 1, 2.9, 4 }) {
+                var f = TetMeshFidelity.Measure(tets, input); f.Judge(tets, input); Assert.True(f.MeasureWholeDistance(tets, input, false, new TetInputStructures(), null, limit / size));
+                Assert.InRange(f.WholeSurfaceDistance, Math.Max(3, limit) * (1 - 1e-12), Math.Max(3.01, limit * (1 + 1e-12)));
+            }
+        }
+
+        // the walls of a slit 3.3 % of the diagonal deep: without a limit of its own the measure asks from 2 % on whether they count
+        [Fact]
+        public void MeasureDistance_AsksFromTwoPercentOn()
+        {
+            DMesh3 rod = Together(Box(0, 0, 0, 29.99975, 4, 4), Box(30.00025, 0, 0, 60, 4, 4)); double size = rod.GetBounds().DiagonalLength;
+            var t = new MeshTetrahedralization(rod) { MeasureDistance = true, FidelityRetries = 0, MaxVolumeError = 0.3, RequireSameTopology = false }; Assert.True(t.Compute(), t.Error);
+            Assert.InRange(t.Fidelity.WholeSurfaceDistance / size, 0.02 * (1 - 1e-12), 0.02 * (1 + 1e-12));
+        }
+
         // a rod of two halves with a slit of no width between them, which a third body bridges: its walls lie 0.9 % of the diagonal (134) inside the tets. A limit below that must not count them
         [Fact]
         public void MaxWholeDistance_BelowTwoPercent_DoesNotCountTheWallsOfASlit()

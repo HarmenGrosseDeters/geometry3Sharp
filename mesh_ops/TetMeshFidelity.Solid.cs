@@ -42,7 +42,7 @@ namespace gs
         /// <param name="hollowsFilled"> hollow spaces of the input are meant to be filled: their surface does not count </param>
         public void MeasureWholeDistance(TetMesh3 result, DMesh3 input, bool hollowsFilled = false) { MeasureWholeDistance(result, input, hollowsFilled, new TetInputStructures(), null); }
         // false: cancelled. limit (of the diagonal; 0: none): only whether the distance is above it matters. Which faces count is then asked only where the answer depends on it, so a value up to the limit may count
-        // faces inside the input or in slits (it is an upper bound all the same), and one above it is the same as without limit
+        // faces inside the input or in slits (it is an upper bound all the same), and one above it is the same as without limit, within its tolerance
         internal bool MeasureWholeDistance(TetMesh3 result, DMesh3 input, bool hollowsFilled, TetInputStructures shared, Func<bool> cancel, double limit = 0)
         {
             if (result == null) throw new ArgumentNullException(nameof(result));
