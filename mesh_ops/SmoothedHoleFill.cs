@@ -1461,7 +1461,7 @@ namespace gs
         bool ends_early => OffsetDistance <= 0 && ConfigureRemesherF == null;
 
         const double BlownUpArea = 10;
-        const double BlownUpAreaAnyway = 50;
+        const double BlownUpAreaAnyway = 25;
         const double BlownUpTriangles = 10000;
 
         // The smoothing continues the slope of the two rings of triangles around the hole into the fill. Where those are steep and jagged, eg at
