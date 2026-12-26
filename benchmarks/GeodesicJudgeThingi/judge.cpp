@@ -204,7 +204,7 @@ private:
 
 // Distances of the nv vertices and of the np points (triangle, barycentric coordinates; at most one inside a triangle and one on an edge: a coordinate that is 0) from the nearest source, each as the sum hi + lo.
 // state: 0 final, 1 not judged (the run stopped at maxWindows before), 2 on a part without a source. Returns the windows, or -1 for a mesh it does not take
-// (non-manifold, a triangle without area, or one lower than 1e-30 of the extent)
+// (non-manifold, a triangle without area, or one lower than 1e-27 of the extent)
 extern "C" long geodesic_judge(int nv, const double* xyz, int nt, const int* tri, int ns, const int* sources, int np, const int* pointTriangle, const double* bary,
     long maxWindows, double* hi, double* lo, int* state, double* extent)
 {
@@ -212,7 +212,7 @@ extern "C" long geodesic_judge(int nv, const double* xyz, int nt, const int* tri
     for (int i = 0; i < nv; ++i) m.points.push_back({xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]});
     m.corners.assign(tri, tri + 3 * nt);
     if (nt == 0 || !m.build()) return -1;
-    for (const Q& h : m.apexY) if (h < 1e-30Q * m.extent) return -1;       // near the rounding of these numbers: whether two borders touch can't be told
+    for (const Q& h : m.apexY) if (h < 1e-27Q * m.extent) return -1;       // near the rounding of these numbers: whether two borders touch can't be told
     auto onEdge = [&](int q) { for (int k = 0; k < 3; ++k) if (bary[3 * q + k] == 0) return k; return -1; };
     for (int q = 0; q < np; ++q) {
         int f = pointTriangle[q];

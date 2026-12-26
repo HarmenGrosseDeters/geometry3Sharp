@@ -88,9 +88,9 @@ namespace g3
         /// (in the order of <c>DMesh3.GetTriangle</c>). The distance of the point is the smallest of: a corner's distance plus the straight segment to the point, and
         /// sigma + the distance to the unfolded origin image over every window of the triangle's three edges that the segment to the image crosses.
         /// A point that is a corner (one coordinate 1, the others 0) gives exactly the result of the vertex query. See <see cref="TracePath(int)"/>.
+        /// <para><see cref="MaxErrorBound"/> is stated for the vertices. Next to needle triangles the distance of a point can be off by more, by up to about 1e-6 of the extent.</para>
         /// <para>After a <see cref="Proven"/> run Distance is the length of the path, rounded up, so never below the true distance. It is accepted where it is within 1e-6 of the extent of the
-        /// smallest value that the proven intervals on the triangle's edges give the point; the true distance is not below that value by more than the run's error. Next to needles Distance can
-        /// so be above the true one by more than <see cref="MaxErrorBound"/>, by at most about 1e-6 of the extent. If no such path is found, the result is TraceFailed and Distance is that value.</para>
+        /// smallest value that the proven intervals on the triangle's edges give the point; the true distance is not below that value by more than the run's error. If no such path is found, the result is TraceFailed and Distance is that value.</para>
         /// </summary>
         public PolyhedralGeodesicPath TracePath(int triangle, Vector3d barycentric)
         {

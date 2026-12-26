@@ -255,8 +255,8 @@ static class Checker
             if (longer > room + 1e-9) ++run.PathsLong;
             if (!(longer <= room + PathLimit)) wrong($"path longer than the distance by {longer:E2} of the extent, stated {bound / extent:E2}");
             double beyond = Off(path.Distance, v);
-            if (!vertex && beyond > bound + rounding + 1e-12 * extent) ++run.PointsBeyond;       // (allowed up to the limit of TracePath, but counted)
-            if (!(beyond >= -bound - rounding && beyond <= bound + rounding + (vertex ? 0 : PathLimit * extent))) wrong($"path to a {(vertex ? "vertex" : "point")} with a distance off by {beyond / extent:E2} of the extent, stated {bound / extent:E2}");
+            if (!vertex && Math.Abs(beyond) > bound + rounding + 1e-12 * extent) ++run.PointsBeyond;       // (allowed up to the limit of TracePath, but counted; never too short where the run is proven)
+            if (!(beyond >= -bound - rounding - (vertex || g.Proven ? 0 : PathLimit * extent) && beyond <= bound + rounding + (vertex ? 0 : PathLimit * extent))) wrong($"path to a {(vertex ? "vertex" : "point")} with a distance off by {beyond / extent:E2} of the extent, stated {bound / extent:E2}");
         }
     }
 

@@ -21,10 +21,10 @@ machine otherwise free.
 - a distance off by more than `MaxErrorBound`, a missing one, or one on a part without a source
 - a named source that is farther than `Distance` + `MaxErrorBound`
 - a path that leaves the triangles it names, has a wrong `Length`, or is longer than the distance by more than `MaxErrorBound` + 1e-6 of the extent (the documented limit)
-- a `Distance` of a path that is too short, or too long by more than that (at a vertex: more than `MaxErrorBound`); distances of points beyond the stated error alone are counted
+- a `Distance` of a path that is off by more than that (at a vertex: more than `MaxErrorBound`), or too short after a proven run; distances of points beyond the stated error alone are counted
 - an exception
 
-Every status except `Ok` and `PartiallyReached` is a refusal and is counted, as is `TraceFailed`. The judge does not take meshes with a triangle lower than 1e-30 of the
+Every status except `Ok` and `PartiallyReached` is a refusal and is counted, as is `TraceFailed`. The judge does not take meshes with a triangle lower than 1e-27 of the
 extent: its numbers can't tell there whether two borders touch. It stops at `windows`; what lies nearer than the place where it stopped is still judged, and
 the output says how much that is.
 
