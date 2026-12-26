@@ -273,6 +273,26 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ReducerAndRemesher_MovedTrianglesAreUnknown(bool remesh)
+        {
+            DMesh3 input = Sphere(new Vector3d(0.1, 0.2, 0.3), 1), result = new DMesh3(input);
+            var tracker = new SourceTracker(input);
+            if (remesh) {
+                var remesher = new Remesher(result);
+                remesher.SetTargetEdgeLength(0.2);
+                remesher.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+                for (int pass = 0; pass < 5; ++pass)
+                    remesher.BasicRemeshPass();
+            } else
+                new Reducer(result).ReduceToTriangleCount(input.TriangleCount / 2);
+            SourceMap map = tracker.Trace(result);
+            Judge(result, map, false, input);
+            Assert.True(Count(result, map, SourceKind.Unknown) > result.TriangleCount / 2);
+        }
+
         [Fact]
         public void MeshPlaneCut_SplitPartsNameTheirTriangle_AndTheCapIsNew()
         {
