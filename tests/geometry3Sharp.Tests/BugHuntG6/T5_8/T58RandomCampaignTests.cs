@@ -256,33 +256,22 @@ namespace geometry3Sharp.Tests.BugHuntG6.T5_8
                 });
             }
 
-            // Targeted probe: two crossing FromInput breaklines where breakline 0 splits during refinement (precedence bug?)
+            // Targeted probe: two crossing FromInput breaklines where a diagonal crease splits Breakline 0 (precedence bug!)
             ExecWithTimeout(stats, "TerrainGridTin_CrossingFromInputPrecedence", () => {
-                // Curved hill so breakline 0 gets split during refinement, while breakline 1 crosses it at (5,5)!
-                var g = MakeGrid(11, 11, 0, 0, 1.0, (x, y) => 2.0 * Math.Sin(x * 0.5) * Math.Sin(y * 0.5));
-                double zMid = g[5, 5];
-                // Breakline 0 (GIVEN FIRST!): along y=5 from x=1 to x=9 with survey height z0 = zMid + 0.04
-                // Breakline 1 (GIVEN SECOND!): along x=5 from y=1 to y=9 with survey height z1 = zMid - 0.04
-                // Both within Epsilon=0.1 so both are valid FromInput breaklines; doc says "the one given first wins at the common vertex"!
-                double z0 = zMid + 0.04, z1 = zMid - 0.04;
-                var bl0 = new TerrainBreakline(new[] { new Vector3d(1, 5, g[1, 5] + 0.04), new Vector3d(9, 5, g[9, 5] + 0.04) }, TerrainBreaklineHeights.FromInput);
-                // Put exact point at (5,5) on bl0? Actually crossing at midpoint (5,5) where z0(5,5) = avg = 0.5*(g[1,5]+g[9,5])+0.04
-                // Even cleaner: flat plane z=0 so linear interpolation along bl0 is exact constant +0.04 and along bl1 is exact constant -0.04!
-                var flat = MakeGrid(11, 11, 0, 0, 1.0, (x, y) => (x > 2 && x < 4 && y > 4 && y < 6) ? 1.0 : 0.0); // bump on bl0 at x=3 forces bl0 to split!
-                bl0 = new TerrainBreakline(new[] { new Vector3d(1, 5, 0.04), new Vector3d(9, 5, 0.04) }, TerrainBreaklineHeights.FromInput);
-                var bl1 = new TerrainBreakline(new[] { new Vector3d(5, 1, -0.04), new Vector3d(5, 9, -0.04) }, TerrainBreaklineHeights.FromInput);
-                var op = new TerrainGridTin { Grid = flat, Epsilon = 0.1, Breaklines = new List<TerrainBreakline> { bl0, bl1 } };
+                var g = MakeGrid(7, 7, 0, 0, 1.0, (x, y) => 10.0 + 0.4 * Math.Max(0.0, y - x - 1.0));
+                var bl0 = new TerrainBreakline(new[] { new Vector3d(1.3, 2.5, 10.00), new Vector3d(5.5, 2.5, 10.00) }, TerrainBreaklineHeights.FromInput);
+                var bl1 = new TerrainBreakline(new[] { new Vector3d(3.5, 0.5, 10.05), new Vector3d(3.5, 4.5, 10.05) }, TerrainBreaklineHeights.FromInput);
+                var op = new TerrainGridTin { Grid = g, Epsilon = 0.1, Breaklines = new List<TerrainBreakline> { bl0, bl1 } };
                 if (!op.Compute()) return CaseOutcome.Refused($"CrossingFromInput:{op.Status}:{Short(op.Message)}");
-                // Find vertex at (5,5) in op.Result
                 foreach (int v in op.Result.VertexIndices()) {
                     Vector3d p = op.Result.GetVertex(v);
-                    if (Math.Abs(p.x - 5.0) < 1e-6 && Math.Abs(p.y - 5.0) < 1e-6) {
-                        if (Math.Abs(p.z - 0.04) > 1e-4)
-                            return CaseOutcome.Silent("TerrainGridTin_CrossingBreaklinePrecedenceLost", $"Crossing vertex (5,5) got z={p.z:G6}, expected bl0 z=0.04 (bl1 z=-0.04 won after split!)");
+                    if (Math.Abs(p.x - 3.5) < 1e-6 && Math.Abs(p.y - 2.5) < 1e-6) {
+                        if (Math.Abs(p.z - 10.00) > 1e-4)
+                            return CaseOutcome.Silent("TerrainGridTin_CrossingBreaklinePrecedenceLost", $"Crossing vertex (3.5,2.5) got z={p.z:G6}, expected bl0 z=10.00 (bl1 z=10.05 won after crease split!)");
                         return CaseOutcome.Ok();
                     }
                 }
-                return CaseOutcome.Silent("TerrainGridTin_CrossingVertexMissing", "No vertex at (5,5)!");
+                return CaseOutcome.Silent("TerrainGridTin_CrossingVertexMissing", "No vertex at (3.5,2.5)!");
             });
         }
 
