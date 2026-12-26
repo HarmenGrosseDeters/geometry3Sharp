@@ -334,6 +334,22 @@ namespace geometry3Sharp.Tests
             TetMeshFidelity f = Compared(SideBySide(block, made), MeshOf(block, given)); AssertShape(f.InputShape, 1, 0, 0); AssertShape(f.ResultShape, 2, 0, 0); Assert.True(f.SolidTopology == TetMeshFidelity.TopologyResult.NotComparable, f.ShapeNote);
         }
 
+        // two bodies nearly touch: one part or two. A third one that is lost is not explained by that, nor if it is a plate just thicker than 0.01 % of the diagonal (0.0038)
+        [Theory, InlineData(5), InlineData(0.006)]
+        public void ALostBody_BesideTwoThatNearlyTouch_IsDifferent(double thick)
+        {
+            Cells one = Shape(At(0, 10), At(0, 10), At(0, 10)), other = Shape(At(10.001, 20), At(0, 10), At(0, 10)), third = Shape(At(0, 20), At(0, 20), At(25, 25 + thick)), both = Shape(At(0, 20), At(0, 10), At(0, 10));
+            TetMeshFidelity f = Compared(CellTets(both), MeshOf(one, other, third)); AssertShape(f.InputShape, 3, 0, 0); Assert.Equal(TetMeshFidelity.TopologyResult.Different, f.SolidTopology); Assert.Equal("1 parts instead of 3", f.ShapeNote);
+        }
+
+        // a plate thinner than 0.02 % of the diagonal (0.0075) is lost: it is gone if the surface moves by half of that. A thicker one is not
+        [Theory, InlineData(0.006, false), InlineData(0.02, true)]
+        public void ALostPlate_NearlyTooThinToCount_IsNotDifferent(double thick, bool differs)
+        {
+            Cells one = Shape(At(0, 20), At(0, 20), At(0, 10)), plate = Shape(At(0, 20), At(0, 20), At(25, 25 + thick)); TetMeshFidelity f = Compared(CellTets(one), MeshOf(one, plate)); AssertShape(f.InputShape, 2, 0, 0);
+            Assert.True(f.SolidTopology == (differs ? TetMeshFidelity.TopologyResult.Different : TetMeshFidelity.TopologyResult.NotComparable), f.ShapeNote);
+        }
+
         // a lid lies on a pit, or 0.0016 % of the diagonal (64) above it: a hollow space or an open pit. The second pit is just thinner than 0.2 %, in the tets just thicker
         [Theory, InlineData(0, 10, false, false), InlineData(1e-3, 10, true, false), InlineData(1e-3, 0.125, true, false), InlineData(0.1, 10, true, true)]
         public void APitUnderALid_IsAHollowSpaceOrNone(double gap, double deep, bool closed, bool differs)

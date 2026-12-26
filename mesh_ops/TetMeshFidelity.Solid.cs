@@ -192,11 +192,13 @@ namespace gs
             if (differs.Count > 0) {
                 // faces that nearly coincide leave slits of no width between crossing bodies, and each is a hole of the exact solid (#2964, 112530: 43 holes, 27 to 31 if its surface moves by 0.01 %).
                 // In the same way bodies that lie on each other are one part or several, and a hollow space that only such a slit opens is one or none
-                Shells least = want, most = want;
-                if (!counts_if_moved(input, size, cancel, ref least, ref most)) return false;
+                Shells least = want, most = want; least.Parts -= joinable;
+                // (a move by 0.01 % joins only bodies nearer to each other than twice that, and takes none that is not nearly as thin: more lost ones than that need no further solids, which cost most of the time)
+                bool lost = got.Parts < least.Parts && got.Parts < count_shells(solid, size, 4).Parts - touching_parts(solid, 2.1 * ThinPart * size);
+                if (!lost && !counts_if_moved(input, size, cancel, ref least, ref most)) return false;
                 // (where the solid touches itself, contacts can open a hollow space of the input, whatever way the surface moves)
                 int opened = touches ? Math.Max(0, count_shells(input, size).Hollows - want.Hollows) : 0;
-                if (got.Holes >= least.Holes && got.Holes <= most.Holes && got.Parts >= least.Parts - joinable && got.Parts <= most.Parts + most.ThinParts
+                if (!lost && got.Holes >= least.Holes && got.Holes <= most.Holes && got.Parts >= least.Parts && got.Parts <= most.Parts + most.ThinParts
                     && (hollowsFilled || got.Hollows >= least.Hollows && got.Hollows <= most.Hollows + most.ThinHollows + opened))
                     return unknown(differs.Count == 1 && !holes && !touches ? "the input has " + range(least.Holes, most.Holes) + " through holes if its surface moves by 0.01 % of the diagonal, the tets have " + got.Holes
                         : "the input has " + range(least.Parts, most.Parts) + " parts, " + range(least.Holes, most.Holes) + " through holes and " + range(least.Hollows, most.Hollows)
@@ -258,12 +260,13 @@ namespace gs
             public ShapeCounts Counted() { return new ShapeCounts { Parts = Parts, ThroughHoles = Holes, Hollows = Hollows }; }
         }
         // outer and inner shells and the holes through them (1 - Euler number / 2). The solid of an exact boolean can have slivers of rounding, and a wrap closes narrow hollow spaces: these are counted apart
-        internal static Shells count_shells(DMesh3 m, double diagonal)
+        // (margin > 1: thin already if that much thicker than the limit)
+        internal static Shells count_shells(DMesh3 m, double diagonal, double margin = 1)
         {
             var parts = new MeshConnectedComponents(m); parts.FindConnectedT(); var n = new Shells();
             foreach (MeshConnectedComponents.Component c in parts) {
                 (double volume, double area, double size) = measure_shell(m, c.Indices);
-                bool thin = size < SmallShell * diagonal || 2 * Math.Abs(volume) < (volume > 0 ? ThinPart : ThinHollow) * diagonal * area;
+                bool thin = size < (SmallShell + (margin - 1) * ThinPart) * diagonal || 2 * Math.Abs(volume) < margin * (volume > 0 ? ThinPart : ThinHollow) * diagonal * area;
                 if (volume > 0) { if (thin) n.ThinParts++; else n.Parts++; } else if (volume < 0) { if (thin) n.ThinHollows++; else n.Hollows++; }
                 if (thin || volume == 0) continue;
                 int holes = 1 - euler_number(m, c.Indices) / 2; n.Holes += holes; if (volume < 0) n.HollowHoles += holes;
