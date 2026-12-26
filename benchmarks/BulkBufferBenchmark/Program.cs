@@ -62,46 +62,60 @@ static class Program
         return mesh;
     }
 
-    static (double[] pos, int[] idx) ExportBaselineLoopDouble(DMesh3 mesh)
+    static (double[] pos, int[] idx, float[] nrm, int[] grp) ExportBaselineLoopDouble(DMesh3 mesh)
     {
-        double[] pos = new double[3 * mesh.VertexCount];
+        int nv = mesh.VertexCount;
+        int nt = mesh.TriangleCount;
+        double[] pos = new double[3 * nv];
+        float[] nrm = new float[3 * nv];
         int[] map = new int[mesh.MaxVertexID];
         int cv = 0;
         foreach (int vid in mesh.VertexIndices()) {
             map[vid] = cv;
             Vector3d p = mesh.GetVertex(vid);
+            Vector3f n = mesh.GetVertexNormal(vid);
             int di = 3 * cv++;
             pos[di] = p.x; pos[di + 1] = p.y; pos[di + 2] = p.z;
+            nrm[di] = n.x; nrm[di + 1] = n.y; nrm[di + 2] = n.z;
         }
-        int[] idx = new int[3 * mesh.TriangleCount];
+        int[] idx = new int[3 * nt];
+        int[] grp = new int[nt];
         int ct = 0;
         foreach (int tid in mesh.TriangleIndices()) {
             Index3i t = mesh.GetTriangle(tid);
-            int di = 3 * ct++;
+            int di = 3 * ct;
             idx[di] = map[t.a]; idx[di + 1] = map[t.b]; idx[di + 2] = map[t.c];
+            grp[ct++] = mesh.GetTriangleGroup(tid);
         }
-        return (pos, idx);
+        return (pos, idx, nrm, grp);
     }
 
-    static (float[] pos, int[] idx) ExportBaselineLoopFloat(DMesh3 mesh, Vector3d offset)
+    static (float[] pos, int[] idx, float[] nrm, int[] grp) ExportBaselineLoopFloat(DMesh3 mesh, Vector3d offset)
     {
-        float[] pos = new float[3 * mesh.VertexCount];
+        int nv = mesh.VertexCount;
+        int nt = mesh.TriangleCount;
+        float[] pos = new float[3 * nv];
+        float[] nrm = new float[3 * nv];
         int[] map = new int[mesh.MaxVertexID];
         int cv = 0;
         foreach (int vid in mesh.VertexIndices()) {
             map[vid] = cv;
             Vector3d p = mesh.GetVertex(vid) - offset;
+            Vector3f n = mesh.GetVertexNormal(vid);
             int di = 3 * cv++;
             pos[di] = (float)p.x; pos[di + 1] = (float)p.y; pos[di + 2] = (float)p.z;
+            nrm[di] = n.x; nrm[di + 1] = n.y; nrm[di + 2] = n.z;
         }
-        int[] idx = new int[3 * mesh.TriangleCount];
+        int[] idx = new int[3 * nt];
+        int[] grp = new int[nt];
         int ct = 0;
         foreach (int tid in mesh.TriangleIndices()) {
             Index3i t = mesh.GetTriangle(tid);
-            int di = 3 * ct++;
+            int di = 3 * ct;
             idx[di] = map[t.a]; idx[di + 1] = map[t.b]; idx[di + 2] = map[t.c];
+            grp[ct++] = mesh.GetTriangleGroup(tid);
         }
-        return (pos, idx);
+        return (pos, idx, nrm, grp);
     }
 
     static float[] ExportBaselineSoupFloat(DMesh3 mesh, Vector3d offset)
@@ -120,7 +134,7 @@ static class Program
 
     static void Main(string[] args)
     {
-        int rounds = args.Length > 0 ? int.Parse(args[0]) : 7;
+        int rounds = (args.Length > 0 && int.TryParse(args[0], out int parsedRounds) && parsedRounds > 0) ? parsedRounds : 7;
         // GridBox3Generator EdgeVertices=92 -> 6 * 91 * 91 * 2 = 99,372 triangles, 49,688 vertices
         DMesh3 src = new GridBox3Generator { EdgeVertices = 92, NoSharedVertices = false }.Generate().MakeDMesh();
         src.EnableVertexNormals(Vector3f.AxisY);
@@ -161,12 +175,12 @@ static class Program
         MeasureInterleaved(
             rounds,
             ("export_double,baseline_loop", () => {
-                var (p, i) = ExportBaselineLoopDouble(src);
-                return p.Length + i.Length;
+                var (p, i, n, grp) = ExportBaselineLoopDouble(src);
+                return p.Length + i.Length + n.Length + grp.Length;
             }),
             ("export_double,DMesh3Buffers_compact", () => {
                 CompactMeshBuffersDouble b = DMesh3Buffers.ToCompactBuffersDouble(src);
-                return b.Positions.Length + b.Indices.Length;
+                return b.Positions.Length + b.Indices.Length + b.Normals!.Length + b.FaceGroups!.Length;
             }),
             ("export_double,DMesh3Buffers_span_copy", () => {
                 DMesh3Buffers.CopyCompactBuffers(src, scratchPosD.AsSpan(), scratchIdx.AsSpan());
@@ -178,12 +192,12 @@ static class Program
         MeasureInterleaved(
             rounds,
             ("export_float_utm,baseline_loop", () => {
-                var (p, i) = ExportBaselineLoopFloat(src, utm);
-                return p.Length + i.Length;
+                var (p, i, n, grp) = ExportBaselineLoopFloat(src, utm);
+                return p.Length + i.Length + n.Length + grp.Length;
             }),
             ("export_float_utm,DMesh3Buffers_compact", () => {
                 CompactMeshBuffersFloat b = DMesh3Buffers.ToCompactBuffersFloat(src, expOptsF);
-                return b.Positions.Length + b.Indices.Length;
+                return b.Positions.Length + b.Indices.Length + b.Normals!.Length + b.FaceGroups!.Length;
             }),
             ("export_float_utm,DMesh3Buffers_span_copy", () => {
                 DMesh3Buffers.CopyCompactBuffers(src, scratchPosF.AsSpan(), scratchIdx.AsSpan(), originOffset: utm);

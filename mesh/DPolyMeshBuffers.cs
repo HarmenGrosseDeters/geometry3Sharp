@@ -161,6 +161,9 @@ namespace g3
             if (positions.Length % 3 != 0)
                 return Fail(PolyMeshBufferImportStatus.InvalidInput, "positions length (" + positions.Length + ") must be a multiple of 3.");
 
+            if (rejectNonFinite && (!IsFinite(originOffset.x) || !IsFinite(originOffset.y) || !IsFinite(originOffset.z)))
+                return Fail(PolyMeshBufferImportStatus.NonFiniteCoordinates, "originOffset contains non-finite coordinates.");
+
             if (positions.Length == 0 && faceIndices.Length == 0
                 && (faceOffsets.Length == 0 || (faceOffsets.Length == 1 && faceOffsets[0] == 0))
                 && (faceGroups == null || faceGroups.Length == 0)) {
@@ -212,6 +215,9 @@ namespace g3
             if (positions.Length % 3 != 0)
                 return Fail(PolyMeshBufferImportStatus.InvalidInput, "positions length (" + positions.Length + ") must be a multiple of 3.");
 
+            if (rejectNonFinite && (!IsFinite(originOffset.x) || !IsFinite(originOffset.y) || !IsFinite(originOffset.z)))
+                return Fail(PolyMeshBufferImportStatus.NonFiniteCoordinates, "originOffset contains non-finite coordinates.");
+
             if (positions.Length == 0 && faceIndices.Length == 0
                 && (faceOffsets.Length == 0 || (faceOffsets.Length == 1 && faceOffsets[0] == 0))
                 && (faceGroups == null || faceGroups.Length == 0)) {
@@ -257,6 +263,9 @@ namespace g3
             if (positions.Length % 3 != 0)
                 return Fail(PolyMeshBufferImportStatus.InvalidInput, "positions length (" + positions.Length + ") must be a multiple of 3.");
 
+            if (rejectNonFinite && (!IsFinite(originOffset.x) || !IsFinite(originOffset.y) || !IsFinite(originOffset.z)))
+                return Fail(PolyMeshBufferImportStatus.NonFiniteCoordinates, "originOffset contains non-finite coordinates.");
+
             if (positions.Length == 0 && faceIndices.Length == 0
                 && (faceOffsets.Length == 0 || (faceOffsets.Length == 1 && faceOffsets[0] == 0))
                 && faceGroups.IsEmpty) {
@@ -282,11 +291,7 @@ namespace g3
             if (topoErr != null)
                 return Fail(errStatus, topoErr);
 
-            double[] posDoubles = ShiftDoublePositionsSpan(positions, originOffset);
-            int[] offsetsArr = faceOffsets.ToArray();
-            int[] indicesArr = faceIndices.ToArray();
-            int[]? groupsArr = hasGroups ? faceGroups.ToArray() : null;
-            return BuildPolyMesh(posDoubles, nv, offsetsArr, indicesArr, groupsArr, faceCount, flipWinding);
+            return BuildPolyMeshFromDoubleSpan(positions, nv, faceOffsets, faceIndices, faceGroups, hasGroups, faceCount, flipWinding, originOffset);
         }
 
         /// <summary>
@@ -304,6 +309,9 @@ namespace g3
         {
             if (positions.Length % 3 != 0)
                 return Fail(PolyMeshBufferImportStatus.InvalidInput, "positions length (" + positions.Length + ") must be a multiple of 3.");
+
+            if (rejectNonFinite && (!IsFinite(originOffset.x) || !IsFinite(originOffset.y) || !IsFinite(originOffset.z)))
+                return Fail(PolyMeshBufferImportStatus.NonFiniteCoordinates, "originOffset contains non-finite coordinates.");
 
             if (positions.Length == 0 && faceIndices.Length == 0
                 && (faceOffsets.Length == 0 || (faceOffsets.Length == 1 && faceOffsets[0] == 0))
@@ -330,11 +338,7 @@ namespace g3
             if (topoErr != null)
                 return Fail(errStatus, topoErr);
 
-            double[] posDoubles = ShiftFloatPositionsSpan(positions, originOffset);
-            int[] offsetsArr = faceOffsets.ToArray();
-            int[] indicesArr = faceIndices.ToArray();
-            int[]? groupsArr = hasGroups ? faceGroups.ToArray() : null;
-            return BuildPolyMesh(posDoubles, nv, offsetsArr, indicesArr, groupsArr, faceCount, flipWinding);
+            return BuildPolyMeshFromFloatSpan(positions, nv, faceOffsets, faceIndices, faceGroups, hasGroups, faceCount, flipWinding, originOffset);
         }
 #endif
 
@@ -398,6 +402,7 @@ namespace g3
 
         /// <summary>
         /// Exports a <see cref="DPolyMesh"/> into compact single-precision polygon buffers.
+        /// Note: coordinates whose shifted values exceed <see cref="float.MaxValue"/> overflow to ±Infinity in single precision.
         /// </summary>
         public static CompactPolyMeshBuffersFloat ToCompactBuffersFloat(
             DPolyMesh mesh,
@@ -454,21 +459,47 @@ namespace g3
 
         /// <summary>
         /// Triangulates a <see cref="DPolyMesh"/> via <see cref="DPolyMesh.ToDMesh3"/> and exports compact double-precision buffers.
+        /// Use the overload with <c>out int skippedFaces</c> to detect invalid or non-manifold faces skipped during conversion.
         /// </summary>
         public static CompactMeshBuffersDouble ToTriangulatedBuffersDouble(DPolyMesh mesh, MeshBufferExportOptions? options = null)
         {
+            return ToTriangulatedBuffersDouble(mesh, out _, options);
+        }
+
+        /// <summary>
+        /// Triangulates a <see cref="DPolyMesh"/> via <see cref="DPolyMesh.ToDMesh3"/>, reporting the number of
+        /// invalid or non-manifold faces skipped during conversion in <paramref name="skippedFaces"/>, and exports compact double-precision buffers.
+        /// </summary>
+        public static CompactMeshBuffersDouble ToTriangulatedBuffersDouble(DPolyMesh mesh, out int skippedFaces, MeshBufferExportOptions? options = null)
+        {
             if (mesh == null) throw new ArgumentNullException(nameof(mesh));
-            DMesh3 triMesh = mesh.ToDMesh3(out _);
+            var skipped = new List<int>();
+            DMesh3 triMesh = mesh.ToDMesh3(out _, skipped);
+            skippedFaces = skipped.Count;
             return DMesh3Buffers.ToCompactBuffersDouble(triMesh, options);
         }
 
         /// <summary>
         /// Triangulates a <see cref="DPolyMesh"/> via <see cref="DPolyMesh.ToDMesh3"/> and exports compact single-precision buffers.
+        /// Note: coordinates whose shifted values exceed <see cref="float.MaxValue"/> overflow to ±Infinity in single precision.
+        /// Use the overload with <c>out int skippedFaces</c> to detect invalid or non-manifold faces skipped during conversion.
         /// </summary>
         public static CompactMeshBuffersFloat ToTriangulatedBuffersFloat(DPolyMesh mesh, MeshBufferExportOptions? options = null)
         {
+            return ToTriangulatedBuffersFloat(mesh, out _, options);
+        }
+
+        /// <summary>
+        /// Triangulates a <see cref="DPolyMesh"/> via <see cref="DPolyMesh.ToDMesh3"/>, reporting the number of
+        /// invalid or non-manifold faces skipped during conversion in <paramref name="skippedFaces"/>, and exports compact single-precision buffers.
+        /// Note: coordinates whose shifted values exceed <see cref="float.MaxValue"/> overflow to ±Infinity in single precision.
+        /// </summary>
+        public static CompactMeshBuffersFloat ToTriangulatedBuffersFloat(DPolyMesh mesh, out int skippedFaces, MeshBufferExportOptions? options = null)
+        {
             if (mesh == null) throw new ArgumentNullException(nameof(mesh));
-            DMesh3 triMesh = mesh.ToDMesh3(out _);
+            var skipped = new List<int>();
+            DMesh3 triMesh = mesh.ToDMesh3(out _, skipped);
+            skippedFaces = skipped.Count;
             return DMesh3Buffers.ToCompactBuffersFloat(triMesh, options);
         }
 
@@ -624,35 +655,97 @@ namespace g3
             return null;
         }
 
-        static double[] ShiftDoublePositionsSpan(ReadOnlySpan<double> positions, Vector3d offset)
+        static PolyMeshBufferImportResult BuildPolyMeshFromDoubleSpan(
+            ReadOnlySpan<double> positions,
+            int nv,
+            ReadOnlySpan<int> faceOffsets,
+            ReadOnlySpan<int> faceIndices,
+            ReadOnlySpan<int> faceGroups,
+            bool hasGroups,
+            int faceCount,
+            bool flipWinding,
+            Vector3d offset)
         {
-            double[] dst = new double[positions.Length];
-            if (offset.x == 0.0 && offset.y == 0.0 && offset.z == 0.0) {
-                positions.CopyTo(dst);
-                return dst;
+            var poly = new DPolyMesh(nv, faceCount, faceIndices.Length);
+            bool hasOffset = offset.x != 0.0 || offset.y != 0.0 || offset.z != 0.0;
+            if (!hasOffset) {
+                for (int i = 0; i < positions.Length; i += 3)
+                    poly.AppendVertex(positions[i], positions[i + 1], positions[i + 2]);
+            } else {
+                for (int i = 0; i < positions.Length; i += 3)
+                    poly.AppendVertex(positions[i] + offset.x, positions[i + 1] + offset.y, positions[i + 2] + offset.z);
             }
-            for (int i = 0; i < positions.Length; i += 3) {
-                dst[i] = positions[i] + offset.x;
-                dst[i + 1] = positions[i + 1] + offset.y;
-                dst[i + 2] = positions[i + 2] + offset.z;
-            }
-            return dst;
+            AppendFacesFromSpan(poly, faceOffsets, faceIndices, faceGroups, hasGroups, faceCount, flipWinding);
+            return new PolyMeshBufferImportResult(PolyMeshBufferImportStatus.Success, poly, string.Empty);
         }
 
-        static double[] ShiftFloatPositionsSpan(ReadOnlySpan<float> positions, Vector3d offset)
+        static PolyMeshBufferImportResult BuildPolyMeshFromFloatSpan(
+            ReadOnlySpan<float> positions,
+            int nv,
+            ReadOnlySpan<int> faceOffsets,
+            ReadOnlySpan<int> faceIndices,
+            ReadOnlySpan<int> faceGroups,
+            bool hasGroups,
+            int faceCount,
+            bool flipWinding,
+            Vector3d offset)
         {
-            double[] dst = new double[positions.Length];
-            if (offset.x == 0.0 && offset.y == 0.0 && offset.z == 0.0) {
-                for (int i = 0; i < positions.Length; ++i)
-                    dst[i] = positions[i];
-                return dst;
+            var poly = new DPolyMesh(nv, faceCount, faceIndices.Length);
+            bool hasOffset = offset.x != 0.0 || offset.y != 0.0 || offset.z != 0.0;
+            if (!hasOffset) {
+                for (int i = 0; i < positions.Length; i += 3)
+                    poly.AppendVertex(positions[i], positions[i + 1], positions[i + 2]);
+            } else {
+                for (int i = 0; i < positions.Length; i += 3)
+                    poly.AppendVertex(positions[i] + offset.x, positions[i + 1] + offset.y, positions[i + 2] + offset.z);
             }
-            for (int i = 0; i < positions.Length; i += 3) {
-                dst[i] = positions[i] + offset.x;
-                dst[i + 1] = positions[i + 1] + offset.y;
-                dst[i + 2] = positions[i + 2] + offset.z;
+            AppendFacesFromSpan(poly, faceOffsets, faceIndices, faceGroups, hasGroups, faceCount, flipWinding);
+            return new PolyMeshBufferImportResult(PolyMeshBufferImportStatus.Success, poly, string.Empty);
+        }
+
+        static void AppendFacesFromSpan(
+            DPolyMesh poly,
+            ReadOnlySpan<int> faceOffsets,
+            ReadOnlySpan<int> faceIndices,
+            ReadOnlySpan<int> faceGroups,
+            bool hasGroups,
+            int faceCount,
+            bool flipWinding)
+        {
+            if (faceCount <= 0)
+                return;
+
+            List<int>? scratch = null;
+            for (int f = 0; f < faceCount; ++f) {
+                int a = faceOffsets[f], b = faceOffsets[f + 1];
+                int len = b - a;
+                int grp = hasGroups ? faceGroups[f] : 0;
+                if (len == 3) {
+                    if (!flipWinding)
+                        poly.AppendTriangle(faceIndices[a], faceIndices[a + 1], faceIndices[a + 2], grp);
+                    else
+                        poly.AppendTriangle(faceIndices[a], faceIndices[a + 2], faceIndices[a + 1], grp);
+                } else if (len == 4) {
+                    if (!flipWinding)
+                        poly.AppendQuad(faceIndices[a], faceIndices[a + 1], faceIndices[a + 2], faceIndices[a + 3], grp);
+                    else
+                        poly.AppendQuad(faceIndices[a], faceIndices[a + 3], faceIndices[a + 2], faceIndices[a + 1], grp);
+                } else {
+                    if (scratch == null)
+                        scratch = new List<int>(len);
+                    else
+                        scratch.Clear();
+                    scratch.Add(faceIndices[a]);
+                    if (!flipWinding) {
+                        for (int k = 1; k < len; ++k)
+                            scratch.Add(faceIndices[a + k]);
+                    } else {
+                        for (int k = 1; k < len; ++k)
+                            scratch.Add(faceIndices[b - k]);
+                    }
+                    poly.AppendFace(scratch, grp);
+                }
             }
-            return dst;
         }
 #endif
 

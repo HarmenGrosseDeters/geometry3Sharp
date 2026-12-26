@@ -631,6 +631,319 @@ namespace geometry3Sharp.Tests
                 DPolyMeshBuffers.FromPolygonBuffers(expD.Positions, new[] { 0, 3 }, new[] { 0, 1, 99 }).Status);
             Assert.Equal(PolyMeshBufferImportStatus.NonFiniteCoordinates,
                 DPolyMeshBuffers.FromPolygonBuffers(new[] { double.NaN, 0, 0, 1, 0, 0, 0, 1, 0 }, new[] { 0, 3 }, new[] { 0, 1, 2 }).Status);
+
+            // Additional DPolyMeshBuffers validation & edge cases
+            Assert.Equal(PolyMeshBufferImportStatus.NonFiniteCoordinates,
+                DPolyMeshBuffers.FromPolygonBuffers(
+                    Array.Empty<double>(), new[] { 0 }, Array.Empty<int>(),
+                    rejectNonFinite: true, originOffset: new Vector3d(double.NaN, 0, 0)).Status);
+            Assert.Equal(PolyMeshBufferImportStatus.Empty,
+                DPolyMeshBuffers.FromPolygonBuffers(
+                    Array.Empty<double>(), new[] { 0 }, Array.Empty<int>(),
+                    rejectNonFinite: false, originOffset: new Vector3d(double.NaN, 0, 0)).Status);
+            Assert.Equal(PolyMeshBufferImportStatus.InvalidInput,
+                DPolyMeshBuffers.FromPolygonBuffers(expD.Positions, Array.Empty<int>(), Array.Empty<int>()).Status);
+            Assert.Equal(PolyMeshBufferImportStatus.InvalidInput,
+                DPolyMeshBuffers.FromPolygonBuffers(expD.Positions, new[] { 1, 4 }, new[] { 0, 1, 2 }).Status);
+            Assert.Equal(PolyMeshBufferImportStatus.InvalidInput,
+                DPolyMeshBuffers.FromPolygonBuffers(expD.Positions, new[] { 0, 4 }, new[] { 0, 1, 2 }).Status);
+            Assert.Equal(PolyMeshBufferImportStatus.InvalidInput,
+                DPolyMeshBuffers.FromPolygonBuffers(expD.Positions, new[] { 0, 4, 3 }, new[] { 0, 1, 2 }).Status);
+            Assert.Equal(PolyMeshBufferImportStatus.InvalidInput,
+                DPolyMeshBuffers.FromPolygonBuffers(expD.Positions, expD.FaceOffsets, expD.FaceIndices, new[] { 1 }).Status);
+
+            // Skipped faces reporting on ToTriangulatedBuffersDouble/Float
+            var badPoly = new DPolyMesh();
+            badPoly.AppendVertex(0, 0, 0);
+            badPoly.AppendVertex(1, 0, 0);
+            badPoly.AppendVertex(0, 1, 0);
+            badPoly.AppendVertex(1, 1, 0);
+            badPoly.AppendVertex(0.5, 0.5, 1);
+            badPoly.AppendTriangle(0, 1, 2, group: 1);
+            badPoly.AppendTriangle(1, 0, 3, group: 2);
+            badPoly.AppendTriangle(0, 1, 4, group: 3); // 3rd triangle on edge (0,1) -> non-manifold skip
+            badPoly.AppendFace(new[] { 0, 1 }, group: 4); // <3 verts -> invalid skip
+            CompactMeshBuffersDouble triSkippedD = DPolyMeshBuffers.ToTriangulatedBuffersDouble(badPoly, out int skippedD);
+            CompactMeshBuffersFloat triSkippedF = DPolyMeshBuffers.ToTriangulatedBuffersFloat(badPoly, out int skippedF);
+            Assert.Equal(2, skippedD);
+            Assert.Equal(2, skippedF);
+            Assert.Equal(2, triSkippedD.TriangleCount);
+            Assert.Equal(2, triSkippedF.TriangleCount);
+        }
+
+        [Fact]
+        public void BulkEdgeOrdering_MatchesSerialAppendTriangle_HighValenceAndScrambled()
+        {
+            // >32-valence fan around vertex 0 plus scrambled corner vertex order (2, 3, 0)
+            const int fanTris = 50;
+            int nv = fanTris + 1;
+            var pos = new double[3 * nv];
+            pos[0] = 0; pos[1] = 0; pos[2] = 0;
+            for (int i = 1; i < nv; ++i) {
+                pos[3 * i] = i;
+                pos[3 * i + 1] = (i & 1) == 0 ? 1.0 : 2.0;
+                pos[3 * i + 2] = 0.25 * i;
+            }
+            var idx = new List<int>(3 * fanTris);
+            // Scrambled corner order (k, k+1, 0) around central vertex 0 (valence 50 > 32)
+            for (int i = 2; i < fanTris; ++i)
+                idx.AddRange(new[] { i, i + 1, 0 });
+            idx.AddRange(new[] { fanTris, 1, 0, 1, 2, 0 });
+            int[] idxArr = idx.ToArray();
+
+            var serial = new DMesh3();
+            for (int v = 0; v < nv; ++v)
+                serial.AppendVertex(new Vector3d(pos[3 * v], pos[3 * v + 1], pos[3 * v + 2]));
+            for (int t = 0; t < idxArr.Length; t += 3)
+                Assert.True(serial.AppendTriangle(idxArr[t], idxArr[t + 1], idxArr[t + 2]) >= 0);
+
+            MeshBufferImportResult bulkArr = DMesh3Buffers.FromIndexedTriangles(pos, idxArr);
+            Assert.Equal(MeshBufferImportStatus.Success, bulkArr.Status);
+            AssertSerialEdgeParity(serial, bulkArr.Mesh!);
+
+#if NET8_0_OR_GREATER
+            MeshBufferImportResult bulkSpan = DMesh3Buffers.FromIndexedTriangles(pos.AsSpan(), idxArr.AsSpan());
+            Assert.Equal(MeshBufferImportStatus.Success, bulkSpan.Status);
+            AssertSerialEdgeParity(serial, bulkSpan.Mesh!);
+#endif
+        }
+
+        static void AssertSerialEdgeParity(DMesh3 expected, DMesh3 actual)
+        {
+            Assert.True(actual.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal(expected.MaxEdgeID, actual.MaxEdgeID);
+            Assert.Equal(expected.EdgeCount, actual.EdgeCount);
+            for (int e = 0; e < expected.MaxEdgeID; ++e) {
+                Assert.Equal(expected.GetEdgeV(e), actual.GetEdgeV(e));
+                Assert.Equal(expected.GetEdgeT(e), actual.GetEdgeT(e));
+            }
+            for (int t = 0; t < expected.MaxTriangleID; ++t)
+                Assert.Equal(expected.GetTriEdges(t), actual.GetTriEdges(t));
+            for (int v = 0; v < expected.MaxVertexID; ++v)
+                Assert.Equal(expected.VtxEdgesItr(v).ToArray(), actual.VtxEdgesItr(v).ToArray());
+        }
+
+        [Fact]
+        public void CopyCompactBuffers_BlockBoundariesAndFastCopy_AreExact()
+        {
+            int[] vertexCounts = { 683, 1366, 2048 }; // cross DVector 2048 block boundaries at phase 2, phase 1, and exact multiple
+            foreach (int nv in vertexCounts) {
+                var pos = new double[3 * nv];
+                for (int i = 0; i < pos.Length; ++i)
+                    pos[i] = (i + 1) * 0.125;
+                int nt = nv - 2;
+                var idx = new int[3 * nt];
+                for (int t = 0; t < nt; ++t) {
+                    idx[3 * t] = 0;
+                    idx[3 * t + 1] = t + 1;
+                    idx[3 * t + 2] = t + 2;
+                }
+                DMesh3 mesh = DMesh3Buffers.FromIndexedTriangles(pos, idx).Mesh!;
+
+                CompactMeshBuffersDouble cmpD = DMesh3Buffers.ToCompactBuffersDouble(mesh);
+                Assert.Equal(pos, cmpD.Positions);
+                Assert.Equal(idx, cmpD.Indices);
+
+                var offset = new Vector3d(100.5, -200.25, 300.75);
+                CompactMeshBuffersDouble cmpOffD = DMesh3Buffers.ToCompactBuffersDouble(
+                    mesh, new MeshBufferExportOptions { OriginOffset = offset, FlipTriangleWinding = true });
+                CompactMeshBuffersFloat cmpOffF = DMesh3Buffers.ToCompactBuffersFloat(
+                    mesh, new MeshBufferExportOptions { OriginOffset = offset, FlipTriangleWinding = true });
+                for (int v = 0; v < nv; ++v) {
+                    Assert.Equal(pos[3 * v] - offset.x, cmpOffD.Positions[3 * v]);
+                    Assert.Equal(pos[3 * v + 1] - offset.y, cmpOffD.Positions[3 * v + 1]);
+                    Assert.Equal(pos[3 * v + 2] - offset.z, cmpOffD.Positions[3 * v + 2]);
+                    Assert.Equal((float)(pos[3 * v] - offset.x), cmpOffF.Positions[3 * v]);
+                    Assert.Equal((float)(pos[3 * v + 1] - offset.y), cmpOffF.Positions[3 * v + 1]);
+                    Assert.Equal((float)(pos[3 * v + 2] - offset.z), cmpOffF.Positions[3 * v + 2]);
+                }
+
+#if NET8_0_OR_GREATER
+                var copyPosD = new double[3 * nv];
+                var copyIdx = new int[3 * nt];
+                DMesh3Buffers.CopyCompactBuffers(mesh, copyPosD.AsSpan(), copyIdx.AsSpan(), flipTriangleWinding: false, originOffset: Vector3d.Zero);
+                Assert.Equal(pos, copyPosD);
+                Assert.Equal(idx, copyIdx);
+
+                var copyPosF = new float[3 * nv];
+                DMesh3Buffers.CopyCompactBuffers(mesh, copyPosF.AsSpan(), copyIdx.AsSpan(), flipTriangleWinding: true, originOffset: offset);
+                Assert.Equal(cmpOffF.Positions, copyPosF);
+                Assert.Equal(cmpOffF.Indices, copyIdx);
+#endif
+            }
+        }
+
+        [Fact]
+        public void PolicyImport_PreservesAttributesAndHandlesMultiDoublingAndMaxGroupId()
+        {
+            double[] pos = {
+                0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1
+            };
+            int[] idx = {
+                0, 1, 2,
+                0, 3, 1,
+                0, 1, 4 // non-manifold on edge (0, 1)
+            };
+            float[] nrm = {
+                0, 0, 1, 1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1
+            };
+            float[] uv = {
+                0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f
+            };
+            float[] col = {
+                1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 1, 1
+            };
+            int[] grp = { 10, 20, int.MaxValue };
+
+            MeshBufferImportResult splitRes = DMesh3Buffers.FromIndexedTriangles(
+                pos, idx, new MeshBufferImportOptions { NonManifoldPolicy = NonManifoldPolicy.SplitVertices },
+                nrm, uv, col, grp);
+            Assert.Equal(MeshBufferImportStatus.Success, splitRes.Status);
+            Assert.Equal(2, splitRes.SplitNonManifoldVertices);
+            DMesh3 sm = splitRes.Mesh!;
+            Assert.True(sm.CheckValidity(true, FailMode.ReturnOnly));
+            Assert.Equal(3, sm.TriangleCount);
+            Assert.Equal(10, sm.GetTriangleGroup(0));
+            Assert.Equal(20, sm.GetTriangleGroup(1));
+            Assert.Equal(int.MaxValue, sm.GetTriangleGroup(2));
+            Assert.Equal(int.MaxValue, sm.MaxGroupID);
+            // Split copies of vertices 0 and 1 keep original attributes
+            Assert.Equal(sm.GetVertexNormal(0), sm.GetVertexNormal(5));
+            Assert.Equal(sm.GetVertexUV(0), sm.GetVertexUV(5));
+            Assert.Equal(sm.GetVertexColor(0), sm.GetVertexColor(5));
+
+            MeshBufferImportResult skipRes = DMesh3Buffers.FromIndexedTriangles(
+                pos, idx, new MeshBufferImportOptions { NonManifoldPolicy = NonManifoldPolicy.SkipTriangles },
+                nrm, uv, col, grp);
+            Assert.Equal(MeshBufferImportStatus.Success, skipRes.Status);
+            Assert.Equal(1, skipRes.SkippedNonManifoldTriangles);
+            Assert.Equal(2, skipRes.Mesh!.TriangleCount);
+            Assert.Equal(10, skipRes.Mesh.GetTriangleGroup(0));
+            Assert.Equal(20, skipRes.Mesh.GetTriangleGroup(1));
+
+            // Multi-doubling high-valence fan (> 2 * 32,766 = 65,532 triangles)
+            const int fanTris = 66000;
+            int nv = fanTris + 2;
+            var fpos = new double[3 * nv];
+            var fnrm = new float[3 * nv];
+            var fuv = new float[2 * nv];
+            var fcol = new float[3 * nv];
+            var fidx = new int[3 * fanTris];
+            var fgrp = new int[fanTris];
+            fnrm[0] = 0; fnrm[1] = 1; fnrm[2] = 0;
+            fuv[0] = 0.25f; fuv[1] = 0.75f;
+            fcol[0] = 0.5f; fcol[1] = 0.6f; fcol[2] = 0.7f;
+            for (int i = 1; i < nv; ++i) {
+                fpos[3 * i] = i;
+                fpos[3 * i + 1] = 1;
+                fnrm[3 * i + 2] = 1;
+            }
+            for (int t = 0; t < fanTris; ++t) {
+                fidx[3 * t] = 0;
+                fidx[3 * t + 1] = t + 1;
+                fidx[3 * t + 2] = t + 2;
+                fgrp[t] = t == fanTris - 1 ? int.MaxValue : (t % 7);
+            }
+            MeshBufferImportResult dblRes = DMesh3Buffers.FromIndexedTriangles(
+                fpos, fidx, new MeshBufferImportOptions { SplitHighValenceVertices = true },
+                fnrm, fuv, fcol, fgrp);
+            Assert.Equal(MeshBufferImportStatus.Success, dblRes.Status);
+            Assert.True(dblRes.DoubledHighValenceVertices >= 2);
+            DMesh3 dm = dblRes.Mesh!;
+            Assert.True(dm.CheckValidity(true, FailMode.ReturnOnly));
+            Assert.Equal(fanTris, dm.TriangleCount);
+            Assert.Equal(int.MaxValue, dm.GetTriangleGroup(fanTris - 1));
+            Assert.Equal(int.MaxValue, dm.MaxGroupID);
+            Assert.Equal(new Vector3f(0, 1, 0), dm.GetVertexNormal(dm.MaxVertexID - 1));
+            Assert.Equal(new Vector2f(0.25f, 0.75f), dm.GetVertexUV(dm.MaxVertexID - 1));
+            Assert.Equal(new Vector3f(0.5f, 0.6f, 0.7f), dm.GetVertexColor(dm.MaxVertexID - 1));
+        }
+
+        [Fact]
+        public void SurfacesSparseFlippedOffset_AndValidationGuards()
+        {
+            DMesh3 sparse = MakeAttributedBox(includeGroups: true);
+            int[] toRemove = sparse.TriangleIndices().Where((t, idx) => idx % 4 == 0).ToArray();
+            foreach (int tid in toRemove)
+                sparse.RemoveTriangle(tid, true);
+            var utm = new Vector3d(500000, 5600000, 0);
+            MeshTransforms.Translate(sparse, utm);
+
+            var opts = new MeshBufferExportOptions {
+                FlipTriangleWinding = true,
+                OriginOffset = utm,
+                IncludeIdMaps = true
+            };
+            IReadOnlyList<SurfaceMeshBuffersFloat> surfaces = DMesh3Buffers.ToSurfaceBuffersByGroupFloat(sparse, opts);
+            int totalTris = 0;
+            foreach (SurfaceMeshBuffersFloat s in surfaces) {
+                totalTris += s.Buffers.TriangleCount;
+                Assert.NotNull(s.Buffers.CompactToMeshVertexId);
+                Assert.NotNull(s.Buffers.CompactToMeshTriangleId);
+                foreach (float p in s.Buffers.Positions)
+                    Assert.True(Math.Abs(p) < 100f);
+                foreach (int i in s.Buffers.Indices)
+                    Assert.InRange(i, 0, s.Buffers.VertexCount - 1);
+            }
+            Assert.Equal(sparse.TriangleCount, totalTris);
+
+            // Isolated vertices only (0 triangles)
+            var isolated = new DMesh3();
+            isolated.AppendVertex(new Vector3d(1, 2, 3));
+            isolated.AppendVertex(new Vector3d(4, 5, 6));
+            IReadOnlyList<SurfaceMeshBuffersDouble> isoSurf = DMesh3Buffers.ToSurfaceBuffersByGroupDouble(isolated);
+            Assert.Empty(isoSurf);
+
+            // Validation guards: non-finite OriginOffset on empty buffers, invalid policy cast, out-of-range inside degenerate tri
+            Assert.Equal(MeshBufferImportStatus.NonFiniteCoordinates,
+                DMesh3Buffers.FromIndexedTriangles(
+                    Array.Empty<double>(), Array.Empty<int>(),
+                    new MeshBufferImportOptions { RejectNonFinite = true, OriginOffset = new Vector3d(double.PositiveInfinity, 0, 0) }).Status);
+            Assert.Equal(MeshBufferImportStatus.Empty,
+                DMesh3Buffers.FromIndexedTriangles(
+                    Array.Empty<double>(), Array.Empty<int>(),
+                    new MeshBufferImportOptions { RejectNonFinite = false, OriginOffset = new Vector3d(double.NaN, 0, 0) }).Status);
+            Assert.Equal(MeshBufferImportStatus.InvalidInput,
+                DMesh3Buffers.FromIndexedTriangles(
+                    new double[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, new[] { 0, 1, 2 },
+                    new MeshBufferImportOptions { NonManifoldPolicy = (NonManifoldPolicy)99 }).Status);
+            Assert.Equal(MeshBufferImportStatus.IndexOutOfRange,
+                DMesh3Buffers.FromIndexedTriangles(
+                    new double[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 }, new[] { -1, -1, 0 }).Status);
+        }
+
+        [Fact]
+        public void DPolyMeshBuffers_SimilarityInvariance()
+        {
+            var poly = new DPolyMesh();
+            poly.AppendVertex(0, 0, 0);
+            poly.AppendVertex(2, 0, 0);
+            poly.AppendVertex(2, 2, 0);
+            poly.AppendVertex(0, 2, 0);
+            poly.AppendQuad(0, 1, 2, 3, group: 7);
+            CompactPolyMeshBuffersDouble baseBuf = DPolyMeshBuffers.ToCompactBuffersDouble(poly);
+
+            foreach (Similarity s in Similarity.All()) {
+                var tPos = new double[baseBuf.Positions.Length];
+                for (int i = 0; i < baseBuf.Positions.Length; i += 3) {
+                    Vector3d p = s.Apply(new Vector3d(baseBuf.Positions[i], baseBuf.Positions[i + 1], baseBuf.Positions[i + 2]));
+                    tPos[i] = p.x; tPos[i + 1] = p.y; tPos[i + 2] = p.z;
+                }
+                PolyMeshBufferImportResult imp = DPolyMeshBuffers.FromPolygonBuffers(
+                    tPos, baseBuf.FaceOffsets, baseBuf.FaceIndices, baseBuf.FaceGroups);
+                Assert.Equal(PolyMeshBufferImportStatus.Success, imp.Status);
+                CompactPolyMeshBuffersDouble round = DPolyMeshBuffers.ToCompactBuffersDouble(imp.Mesh!);
+                Assert.Equal(baseBuf.FaceOffsets, round.FaceOffsets);
+                Assert.Equal(baseBuf.FaceIndices, round.FaceIndices);
+                Assert.Equal(baseBuf.FaceGroups, round.FaceGroups);
+                if (s.IsExact) {
+                    for (int i = 0; i < round.Positions.Length; ++i) {
+                        Assert.Equal(
+                            BitConverter.DoubleToInt64Bits(tPos[i]),
+                            BitConverter.DoubleToInt64Bits(round.Positions[i]));
+                    }
+                }
+            }
         }
     }
 }

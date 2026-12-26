@@ -36,7 +36,10 @@ namespace g3
     {
         /// <summary>Reject the mesh and report <see cref="MeshBufferImportStatus.NonManifoldEdge"/>.</summary>
         Refuse = 0,
-        /// <summary>Duplicate conflicting corner vertices so every triangle is preserved as manifold edges.</summary>
+        /// <summary>
+        /// Duplicate conflicting corner vertices so every triangle is preserved with manifold edges.
+        /// Note: splitting edges can leave bowtie (non-manifold) vertices; <c>DMesh3.CheckValidity(bAllowNonManifoldVertices: true)</c> passes.
+        /// </summary>
         SplitVertices = 1,
         /// <summary>Discard conflicting triangles after the first two manifold incident triangles on an edge.</summary>
         SkipTriangles = 2
@@ -47,7 +50,10 @@ namespace g3
     /// </summary>
     public sealed class MeshBufferImportOptions
     {
-        /// <summary>When true, swaps triangle corners <c>(i0, i1, i2)</c> to <c>(i0, i2, i1)</c> on import (e.g. Godot CW to g3 CCW).</summary>
+        /// <summary>
+        /// When true, swaps triangle corners <c>(i0, i1, i2)</c> to <c>(i0, i2, i1)</c> on import (e.g. Godot CW to g3 CCW).
+        /// Does not negate supplied per-vertex normals.
+        /// </summary>
         public bool FlipTriangleWinding { get; set; } = false;
 
         /// <summary>Controls handling of non-manifold or orientation-conflicting edges. Defaults to <see cref="NonManifoldPolicy.Refuse"/>.</summary>
@@ -120,7 +126,10 @@ namespace g3
     /// </summary>
     public sealed class MeshBufferExportOptions
     {
-        /// <summary>When true, swaps triangle corners <c>(i0, i1, i2)</c> to <c>(i0, i2, i1)</c> on export (e.g. g3 CCW to Godot CW).</summary>
+        /// <summary>
+        /// When true, swaps triangle corners <c>(i0, i1, i2)</c> to <c>(i0, i2, i1)</c> on export (e.g. g3 CCW to Godot CW).
+        /// Does not negate exported per-vertex normals.
+        /// </summary>
         public bool FlipTriangleWinding { get; set; } = false;
 
         /// <summary>Offset subtracted from vertex coordinates on export (e.g. recentering UTM coordinates before casting to <c>float</c>).</summary>
@@ -338,17 +347,25 @@ namespace g3
                 return Fail(MeshBufferImportStatus.InvalidInput, "indices buffer is null.");
 
             MeshBufferImportOptions opts = options ?? DefaultImportOptions;
+            string? policyErr = ValidateImportOptions(opts);
+            if (policyErr != null)
+                return Fail(MeshBufferImportStatus.InvalidInput, policyErr);
+
+            bool hasN = normals != null, hasU = uvs != null, hasC = colors != null, hasG = faceGroups != null;
             string? err = ValidateAttributeArrays(
                 positions.Length, indices.Length,
                 normals?.Length, uvs?.Length, colors?.Length, faceGroups?.Length,
-                normals != null, uvs != null, colors != null, faceGroups != null);
+                hasN, hasU, hasC, hasG);
             if (err != null)
                 return Fail(MeshBufferImportStatus.InvalidInput, err);
+
+            if (opts.RejectNonFinite && !IsFiniteVec3(opts.OriginOffset))
+                return Fail(MeshBufferImportStatus.NonFiniteCoordinates, "OriginOffset contains non-finite coordinates.");
 
             int nv = positions.Length / 3;
             int rawNt = indices.Length / 3;
             if (nv == 0 && rawNt == 0) {
-                var emptyComps = BuildComponents(normals != null, colors != null, uvs != null, faceGroups != null);
+                var emptyComps = BuildComponents(hasN, hasC, hasU, hasG);
                 return new MeshBufferImportResult(MeshBufferImportStatus.Empty, new DMesh3(emptyComps), string.Empty);
             }
 
@@ -358,15 +375,10 @@ namespace g3
                     return Fail(MeshBufferImportStatus.NonFiniteCoordinates, nfErr);
             }
 
-            for (int i = 0; i < indices.Length; ++i) {
-                int v = indices[i];
-                if ((uint)v >= (uint)nv)
-                    return Fail(MeshBufferImportStatus.IndexOutOfRange, "Triangle index " + v + " at slot " + i + " is out of range [0, " + nv + ").");
-            }
-
-            return ImportCoreDouble(
+            return ImportCoreDoubleArray(
                 positions, nv, indices, rawNt, opts,
-                normals, uvs, colors, faceGroups);
+                normals, uvs, colors, faceGroups,
+                hasN, hasU, hasC, hasG);
         }
 
         /// <summary>
@@ -388,17 +400,25 @@ namespace g3
                 return Fail(MeshBufferImportStatus.InvalidInput, "indices buffer is null.");
 
             MeshBufferImportOptions opts = options ?? DefaultImportOptions;
+            string? policyErr = ValidateImportOptions(opts);
+            if (policyErr != null)
+                return Fail(MeshBufferImportStatus.InvalidInput, policyErr);
+
+            bool hasN = normals != null, hasU = uvs != null, hasC = colors != null, hasG = faceGroups != null;
             string? err = ValidateAttributeArrays(
                 positions.Length, indices.Length,
                 normals?.Length, uvs?.Length, colors?.Length, faceGroups?.Length,
-                normals != null, uvs != null, colors != null, faceGroups != null);
+                hasN, hasU, hasC, hasG);
             if (err != null)
                 return Fail(MeshBufferImportStatus.InvalidInput, err);
+
+            if (opts.RejectNonFinite && !IsFiniteVec3(opts.OriginOffset))
+                return Fail(MeshBufferImportStatus.NonFiniteCoordinates, "OriginOffset contains non-finite coordinates.");
 
             int nv = positions.Length / 3;
             int rawNt = indices.Length / 3;
             if (nv == 0 && rawNt == 0) {
-                var emptyComps = BuildComponents(normals != null, colors != null, uvs != null, faceGroups != null);
+                var emptyComps = BuildComponents(hasN, hasC, hasU, hasG);
                 return new MeshBufferImportResult(MeshBufferImportStatus.Empty, new DMesh3(emptyComps), string.Empty);
             }
 
@@ -408,15 +428,10 @@ namespace g3
                     return Fail(MeshBufferImportStatus.NonFiniteCoordinates, nfErr);
             }
 
-            for (int i = 0; i < indices.Length; ++i) {
-                int v = indices[i];
-                if ((uint)v >= (uint)nv)
-                    return Fail(MeshBufferImportStatus.IndexOutOfRange, "Triangle index " + v + " at slot " + i + " is out of range [0, " + nv + ").");
-            }
-
-            return ImportCoreFloat(
+            return ImportCoreFloatArray(
                 positions, nv, indices, rawNt, opts,
-                normals, uvs, colors, faceGroups);
+                normals, uvs, colors, faceGroups,
+                hasN, hasU, hasC, hasG);
         }
 
 #if NET8_0_OR_GREATER
@@ -434,6 +449,10 @@ namespace g3
             ReadOnlySpan<int> faceGroups = default)
         {
             MeshBufferImportOptions opts = options ?? DefaultImportOptions;
+            string? policyErr = ValidateImportOptions(opts);
+            if (policyErr != null)
+                return Fail(MeshBufferImportStatus.InvalidInput, policyErr);
+
             bool hasN = !normals.IsEmpty, hasU = !uvs.IsEmpty, hasC = !colors.IsEmpty, hasG = !faceGroups.IsEmpty;
             string? err = ValidateAttributeArrays(
                 positions.Length, indices.Length,
@@ -441,6 +460,9 @@ namespace g3
                 hasN, hasU, hasC, hasG);
             if (err != null)
                 return Fail(MeshBufferImportStatus.InvalidInput, err);
+
+            if (opts.RejectNonFinite && !IsFiniteVec3(opts.OriginOffset))
+                return Fail(MeshBufferImportStatus.NonFiniteCoordinates, "OriginOffset contains non-finite coordinates.");
 
             int nv = positions.Length / 3;
             int rawNt = indices.Length / 3;
@@ -453,26 +475,20 @@ namespace g3
                     return Fail(MeshBufferImportStatus.NonFiniteCoordinates, nfErr);
             }
 
-            for (int i = 0; i < indices.Length; ++i) {
-                int v = indices[i];
-                if ((uint)v >= (uint)nv)
-                    return Fail(MeshBufferImportStatus.IndexOutOfRange, "Triangle index " + v + " at slot " + i + " is out of range [0, " + nv + ").");
-            }
+            if (3L * rawNt > int.MaxValue)
+                return Fail(MeshBufferImportStatus.InvalidInput, "Triangle count exceeds maximum buffer capacity.");
+
+            if (!PrepareCleanTrianglesFromSpan(indices, nv, rawNt, opts, faceGroups, hasG,
+                    out int[] tris, out int nt, out int skippedDegenerate,
+                    out int[]? compactedGroups, out MeshBufferImportResult? failResult))
+                return failResult!;
 
             double[] posDoubles = BuildDoublePositions(positions, nv, opts.OriginOffset);
-            float[]? nArr = hasN ? normals.ToArray() : null;
-            float[]? uArr = hasU ? uvs.ToArray() : null;
-            float[]? cArr = hasC ? colors.ToArray() : null;
-            int[]? gArr = hasG ? faceGroups.ToArray() : null;
-            int[]? idxArr = null;
-            if (!opts.FlipTriangleWinding && rawNt > 0) {
-                // Only needed if caller spans are non-array; copy once cleanly
-                idxArr = indices.ToArray();
-            }
-
-            return ImportPrepared(
-                posDoubles, nv, indices, idxArr, rawNt, opts,
-                nArr, uArr, cArr, gArr);
+            ReadOnlySpan<int> effectiveGroups = compactedGroups != null ? compactedGroups.AsSpan() : faceGroups;
+            return BuildMeshFromCleanTrianglesSpan(
+                posDoubles, nv, tris, nt, opts,
+                normals, uvs, colors, effectiveGroups,
+                hasN, hasU, hasC, hasG, skippedDegenerate);
         }
 
         /// <summary>
@@ -489,6 +505,10 @@ namespace g3
             ReadOnlySpan<int> faceGroups = default)
         {
             MeshBufferImportOptions opts = options ?? DefaultImportOptions;
+            string? policyErr = ValidateImportOptions(opts);
+            if (policyErr != null)
+                return Fail(MeshBufferImportStatus.InvalidInput, policyErr);
+
             bool hasN = !normals.IsEmpty, hasU = !uvs.IsEmpty, hasC = !colors.IsEmpty, hasG = !faceGroups.IsEmpty;
             string? err = ValidateAttributeArrays(
                 positions.Length, indices.Length,
@@ -496,6 +516,9 @@ namespace g3
                 hasN, hasU, hasC, hasG);
             if (err != null)
                 return Fail(MeshBufferImportStatus.InvalidInput, err);
+
+            if (opts.RejectNonFinite && !IsFiniteVec3(opts.OriginOffset))
+                return Fail(MeshBufferImportStatus.NonFiniteCoordinates, "OriginOffset contains non-finite coordinates.");
 
             int nv = positions.Length / 3;
             int rawNt = indices.Length / 3;
@@ -508,22 +531,20 @@ namespace g3
                     return Fail(MeshBufferImportStatus.NonFiniteCoordinates, nfErr);
             }
 
-            for (int i = 0; i < indices.Length; ++i) {
-                int v = indices[i];
-                if ((uint)v >= (uint)nv)
-                    return Fail(MeshBufferImportStatus.IndexOutOfRange, "Triangle index " + v + " at slot " + i + " is out of range [0, " + nv + ").");
-            }
+            if (3L * rawNt > int.MaxValue)
+                return Fail(MeshBufferImportStatus.InvalidInput, "Triangle count exceeds maximum buffer capacity.");
+
+            if (!PrepareCleanTrianglesFromSpan(indices, nv, rawNt, opts, faceGroups, hasG,
+                    out int[] tris, out int nt, out int skippedDegenerate,
+                    out int[]? compactedGroups, out MeshBufferImportResult? failResult))
+                return failResult!;
 
             double[] posDoubles = BuildDoublePositionsFromFloat(positions, nv, opts.OriginOffset);
-            float[]? nArr = hasN ? normals.ToArray() : null;
-            float[]? uArr = hasU ? uvs.ToArray() : null;
-            float[]? cArr = hasC ? colors.ToArray() : null;
-            int[]? gArr = hasG ? faceGroups.ToArray() : null;
-            int[]? idxArr = (!opts.FlipTriangleWinding && rawNt > 0) ? indices.ToArray() : null;
-
-            return ImportPrepared(
-                posDoubles, nv, indices, idxArr, rawNt, opts,
-                nArr, uArr, cArr, gArr);
+            ReadOnlySpan<int> effectiveGroups = compactedGroups != null ? compactedGroups.AsSpan() : faceGroups;
+            return BuildMeshFromCleanTrianglesSpan(
+                posDoubles, nv, tris, nt, opts,
+                normals, uvs, colors, effectiveGroups,
+                hasN, hasU, hasC, hasG, skippedDegenerate);
         }
 #endif
 
@@ -541,6 +562,7 @@ namespace g3
 
         /// <summary>
         /// Exports a <see cref="DMesh3"/> into compact flat single-precision buffers.
+        /// Note: coordinates exceeding <c>float.MaxValue</c> after subtracting <see cref="MeshBufferExportOptions.OriginOffset"/> will overflow to <c>±Infinity</c>.
         /// </summary>
         public static CompactMeshBuffersFloat ToCompactBuffersFloat(DMesh3 mesh, MeshBufferExportOptions? options = null)
         {
@@ -565,6 +587,7 @@ namespace g3
         /// Splits a <see cref="DMesh3"/> by triangle group ID into independent compact single-precision surface buffers,
         /// ordered deterministically by ascending <see cref="SurfaceMeshBuffersFloat.GroupId"/>.
         /// If the mesh has no triangle groups, returns a single surface with <c>GroupId = 0</c> (or empty list if the mesh has 0 triangles).
+        /// Note: coordinates exceeding <c>float.MaxValue</c> after subtracting <see cref="MeshBufferExportOptions.OriginOffset"/> will overflow to <c>±Infinity</c>.
         /// </summary>
         public static IReadOnlyList<SurfaceMeshBuffersFloat> ToSurfaceBuffersByGroupFloat(DMesh3 mesh, MeshBufferExportOptions? options = null)
         {
@@ -582,6 +605,8 @@ namespace g3
             int nt = mesh.TriangleCount;
             if (nt == 0)
                 return Array.Empty<double>();
+            if (9L * nt > int.MaxValue)
+                throw new OverflowException("Triangle soup length exceeds Int32.MaxValue.");
             double[] soup = new double[9 * nt];
             WriteTriangleSoupDouble(mesh, soup, 0, flipTriangleWinding, originOffset);
             return soup;
@@ -589,6 +614,7 @@ namespace g3
 
         /// <summary>
         /// Exports a <see cref="DMesh3"/> as an unindexed single-precision triangle soup of length <c>9 * mesh.TriangleCount</c>.
+        /// Note: coordinates exceeding <c>float.MaxValue</c> after subtracting <paramref name="originOffset"/> will overflow to <c>±Infinity</c>.
         /// </summary>
         public static float[] ToTriangleSoupFloat(DMesh3 mesh, bool flipTriangleWinding = false, Vector3d originOffset = default)
         {
@@ -596,6 +622,8 @@ namespace g3
             int nt = mesh.TriangleCount;
             if (nt == 0)
                 return Array.Empty<float>();
+            if (9L * nt > int.MaxValue)
+                throw new OverflowException("Triangle soup length exceeds Int32.MaxValue.");
             float[] soup = new float[9 * nt];
             WriteTriangleSoupFloat(mesh, soup, 0, flipTriangleWinding, originOffset);
             return soup;
@@ -615,9 +643,9 @@ namespace g3
             if (mesh == null) throw new ArgumentNullException(nameof(mesh));
             int nv = mesh.VertexCount;
             int nt = mesh.TriangleCount;
-            if (positions.Length < 3 * nv)
+            if (positions.Length < 3L * nv)
                 throw new ArgumentException("positions span length must be at least 3 * mesh.VertexCount.", nameof(positions));
-            if (indices.Length < 3 * nt)
+            if (indices.Length < 3L * nt)
                 throw new ArgumentException("indices span length must be at least 3 * mesh.TriangleCount.", nameof(indices));
 
             if (nv == 0 && nt == 0)
@@ -682,6 +710,7 @@ namespace g3
 
         /// <summary>
         /// Copies compact single-precision vertex positions and triangle indices directly into caller-provided spans.
+        /// Note: coordinates exceeding <c>float.MaxValue</c> after subtracting <paramref name="originOffset"/> will overflow to <c>±Infinity</c>.
         /// </summary>
         public static void CopyCompactBuffers(
             DMesh3 mesh,
@@ -693,9 +722,9 @@ namespace g3
             if (mesh == null) throw new ArgumentNullException(nameof(mesh));
             int nv = mesh.VertexCount;
             int nt = mesh.TriangleCount;
-            if (positions.Length < 3 * nv)
+            if (positions.Length < 3L * nv)
                 throw new ArgumentException("positions span length must be at least 3 * mesh.VertexCount.", nameof(positions));
-            if (indices.Length < 3 * nt)
+            if (indices.Length < 3L * nt)
                 throw new ArgumentException("indices span length must be at least 3 * mesh.TriangleCount.", nameof(indices));
 
             if (nv == 0 && nt == 0)
@@ -769,7 +798,7 @@ namespace g3
         {
             if (mesh == null) throw new ArgumentNullException(nameof(mesh));
             int nt = mesh.TriangleCount;
-            if (soup.Length < 9 * nt)
+            if (soup.Length < 9L * nt)
                 throw new ArgumentException("soup span length must be at least 9 * mesh.TriangleCount.", nameof(soup));
             if (nt == 0)
                 return;
@@ -816,6 +845,7 @@ namespace g3
 
         /// <summary>
         /// Copies unindexed single-precision triangle soup (<c>9 * mesh.TriangleCount</c> floats) directly into <paramref name="soup"/>.
+        /// Note: coordinates exceeding <c>float.MaxValue</c> after subtracting <paramref name="originOffset"/> will overflow to <c>±Infinity</c>.
         /// </summary>
         public static void CopyTriangleSoup(
             DMesh3 mesh,
@@ -825,7 +855,7 @@ namespace g3
         {
             if (mesh == null) throw new ArgumentNullException(nameof(mesh));
             int nt = mesh.TriangleCount;
-            if (soup.Length < 9 * nt)
+            if (soup.Length < 9L * nt)
                 throw new ArgumentException("soup span length must be at least 9 * mesh.TriangleCount.", nameof(soup));
             if (nt == 0)
                 return;
@@ -995,6 +1025,18 @@ namespace g3
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool IsFiniteVec3(Vector3d v) => IsFinite(v.x) && IsFinite(v.y) && IsFinite(v.z);
+
+        static string? ValidateImportOptions(MeshBufferImportOptions opts)
+        {
+            if (opts.NonManifoldPolicy != NonManifoldPolicy.Refuse &&
+                opts.NonManifoldPolicy != NonManifoldPolicy.SplitVertices &&
+                opts.NonManifoldPolicy != NonManifoldPolicy.SkipTriangles)
+                return "Unsupported NonManifoldPolicy value: " + opts.NonManifoldPolicy + ".";
+            return null;
+        }
+
         static string? ValidateAttributeArrays(
             int posLen, int idxLen,
             int? nLen, int? uLen, int? cLen, int? gLen,
@@ -1146,11 +1188,15 @@ namespace g3
         }
 #endif
 
-        static MeshBufferImportResult ImportCoreDouble(
+        static MeshBufferImportResult ImportCoreDoubleArray(
             double[] positions, int nv, int[] indices, int rawNt,
             MeshBufferImportOptions opts,
-            float[]? normals, float[]? uvs, float[]? colors, int[]? faceGroups)
+            float[]? normals, float[]? uvs, float[]? colors, int[]? faceGroups,
+            bool hasN, bool hasU, bool hasC, bool hasG)
         {
+            if (3L * nv > int.MaxValue || 3L * rawNt > int.MaxValue)
+                return Fail(MeshBufferImportStatus.InvalidInput, "Mesh buffer exceeds maximum vertex or triangle capacity.");
+
             Vector3d offset = opts.OriginOffset;
             bool hasOffset = offset.x != 0.0 || offset.y != 0.0 || offset.z != 0.0;
             double[] posDoubles;
@@ -1165,16 +1211,36 @@ namespace g3
                 }
             }
 
-            return ImportPreparedArray(
-                posDoubles, nv, indices, rawNt, opts,
-                normals, uvs, colors, faceGroups);
+            if (!PrepareCleanTrianglesArray(indices, nv, rawNt, opts, faceGroups, hasG,
+                    out int[] tris, out int nt, out int skippedDegenerate,
+                    out int[]? effectiveGroups, out MeshBufferImportResult? failResult))
+                return failResult!;
+
+#if NET8_0_OR_GREATER
+            return BuildMeshFromCleanTrianglesSpan(
+                posDoubles, nv, tris, nt, opts,
+                hasN ? normals.AsSpan() : default,
+                hasU ? uvs.AsSpan() : default,
+                hasC ? colors.AsSpan() : default,
+                hasG ? effectiveGroups.AsSpan() : default,
+                hasN, hasU, hasC, hasG, skippedDegenerate);
+#else
+            return BuildMeshFromCleanTrianglesArray(
+                posDoubles, nv, tris, nt, opts,
+                normals, uvs, colors, effectiveGroups,
+                hasN, hasU, hasC, hasG, skippedDegenerate);
+#endif
         }
 
-        static MeshBufferImportResult ImportCoreFloat(
+        static MeshBufferImportResult ImportCoreFloatArray(
             float[] positions, int nv, int[] indices, int rawNt,
             MeshBufferImportOptions opts,
-            float[]? normals, float[]? uvs, float[]? colors, int[]? faceGroups)
+            float[]? normals, float[]? uvs, float[]? colors, int[]? faceGroups,
+            bool hasN, bool hasU, bool hasC, bool hasG)
         {
+            if (3L * nv > int.MaxValue || 3L * rawNt > int.MaxValue)
+                return Fail(MeshBufferImportStatus.InvalidInput, "Mesh buffer exceeds maximum vertex or triangle capacity.");
+
             Vector3d offset = opts.OriginOffset;
             bool hasOffset = offset.x != 0.0 || offset.y != 0.0 || offset.z != 0.0;
             double[] posDoubles = new double[3 * nv];
@@ -1189,29 +1255,54 @@ namespace g3
                 }
             }
 
-            return ImportPreparedArray(
-                posDoubles, nv, indices, rawNt, opts,
-                normals, uvs, colors, faceGroups);
+            if (!PrepareCleanTrianglesArray(indices, nv, rawNt, opts, faceGroups, hasG,
+                    out int[] tris, out int nt, out int skippedDegenerate,
+                    out int[]? effectiveGroups, out MeshBufferImportResult? failResult))
+                return failResult!;
+
+#if NET8_0_OR_GREATER
+            return BuildMeshFromCleanTrianglesSpan(
+                posDoubles, nv, tris, nt, opts,
+                hasN ? normals.AsSpan() : default,
+                hasU ? uvs.AsSpan() : default,
+                hasC ? colors.AsSpan() : default,
+                hasG ? effectiveGroups.AsSpan() : default,
+                hasN, hasU, hasC, hasG, skippedDegenerate);
+#else
+            return BuildMeshFromCleanTrianglesArray(
+                posDoubles, nv, tris, nt, opts,
+                normals, uvs, colors, effectiveGroups,
+                hasN, hasU, hasC, hasG, skippedDegenerate);
+#endif
         }
 
-        static MeshBufferImportResult ImportPreparedArray(
-            double[] posDoubles, int nv, int[] rawIndices, int rawNt,
-            MeshBufferImportOptions opts,
-            float[]? normals, float[]? uvs, float[]? colors, int[]? faceGroups)
+        static bool PrepareCleanTrianglesArray(
+            int[] rawIndices, int nv, int rawNt,
+            MeshBufferImportOptions opts, int[]? faceGroups, bool hasG,
+            out int[] tris, out int nt, out int skippedDegenerate,
+            out int[]? effectiveGroups, out MeshBufferImportResult? failResult)
         {
-            // Filter degenerate triangles and apply winding flip if needed.
-            int skippedDegenerate = 0;
-            int[] tris;
-            int[]? groups = faceGroups;
-            int nt;
+            skippedDegenerate = 0;
+            effectiveGroups = faceGroups;
+            failResult = null;
 
             bool anyDegenerate = false;
             for (int t = 0; t < rawNt; ++t) {
                 int i = 3 * t;
                 int a = rawIndices[i], b = rawIndices[i + 1], c = rawIndices[i + 2];
+                if ((uint)a >= (uint)nv || (uint)b >= (uint)nv || (uint)c >= (uint)nv) {
+                    failResult = Fail(MeshBufferImportStatus.IndexOutOfRange, "Triangle " + t + " references out-of-range vertex index (" + a + ", " + b + ", " + c + ") for vertexCount=" + nv + ".");
+                    tris = Array.Empty<int>();
+                    nt = 0;
+                    return false;
+                }
                 if (a == b || b == c || c == a) {
-                    if (!opts.SkipDegenerateTriangles)
-                        return Fail(MeshBufferImportStatus.InvalidInput, "Degenerate triangle at index " + t + " with repeated vertices (" + a + ", " + b + ", " + c + ").");
+                    if (!opts.SkipDegenerateTriangles) {
+                        failResult = Fail(MeshBufferImportStatus.InvalidInput, "Degenerate triangle at index " + t + " with repeated vertices (" + a + ", " + b + ", " + c + ").");
+                        tris = Array.Empty<int>();
+                        nt = 0;
+                        return false;
+                    }
                     anyDegenerate = true;
                     skippedDegenerate++;
                 }
@@ -1223,7 +1314,7 @@ namespace g3
             } else {
                 nt = rawNt - skippedDegenerate;
                 tris = nt == 0 ? Array.Empty<int>() : new int[3 * nt];
-                int[]? compactedGroups = (faceGroups != null && anyDegenerate) ? (nt == 0 ? Array.Empty<int>() : new int[nt]) : null;
+                int[]? compactedGroups = (hasG && faceGroups != null && anyDegenerate) ? (nt == 0 ? Array.Empty<int>() : new int[nt]) : null;
                 int dst = 0;
                 bool flip = opts.FlipTriangleWinding;
                 for (int t = 0; t < rawNt; ++t) {
@@ -1240,44 +1331,59 @@ namespace g3
                     dst++;
                 }
                 if (compactedGroups != null)
-                    groups = compactedGroups;
+                    effectiveGroups = compactedGroups;
             }
 
-            return BuildMeshFromCleanTriangles(
-                posDoubles, nv, tris, nt, opts,
-                normals, uvs, colors, groups, skippedDegenerate);
+            return true;
         }
 
 #if NET8_0_OR_GREATER
-        static MeshBufferImportResult ImportPrepared(
-            double[] posDoubles, int nv, ReadOnlySpan<int> rawIndices, int[]? nonFlippedIndices, int rawNt,
-            MeshBufferImportOptions opts,
-            float[]? normals, float[]? uvs, float[]? colors, int[]? faceGroups)
+        static bool PrepareCleanTrianglesFromSpan(
+            ReadOnlySpan<int> rawIndices, int nv, int rawNt,
+            MeshBufferImportOptions opts, ReadOnlySpan<int> faceGroups, bool hasG,
+            out int[] tris, out int nt, out int skippedDegenerate,
+            out int[]? compactedGroups, out MeshBufferImportResult? failResult)
         {
-            int skippedDegenerate = 0;
-            int[] tris;
-            int[]? groups = faceGroups;
-            int nt;
+            skippedDegenerate = 0;
+            compactedGroups = null;
+            failResult = null;
 
             bool anyDegenerate = false;
             for (int t = 0; t < rawNt; ++t) {
                 int i = 3 * t;
                 int a = rawIndices[i], b = rawIndices[i + 1], c = rawIndices[i + 2];
+                if ((uint)a >= (uint)nv || (uint)b >= (uint)nv || (uint)c >= (uint)nv) {
+                    failResult = Fail(MeshBufferImportStatus.IndexOutOfRange, "Triangle " + t + " references out-of-range vertex index (" + a + ", " + b + ", " + c + ") for vertexCount=" + nv + ".");
+                    tris = Array.Empty<int>();
+                    nt = 0;
+                    return false;
+                }
                 if (a == b || b == c || c == a) {
-                    if (!opts.SkipDegenerateTriangles)
-                        return Fail(MeshBufferImportStatus.InvalidInput, "Degenerate triangle at index " + t + " with repeated vertices (" + a + ", " + b + ", " + c + ").");
+                    if (!opts.SkipDegenerateTriangles) {
+                        failResult = Fail(MeshBufferImportStatus.InvalidInput, "Degenerate triangle at index " + t + " with repeated vertices (" + a + ", " + b + ", " + c + ").");
+                        tris = Array.Empty<int>();
+                        nt = 0;
+                        return false;
+                    }
                     anyDegenerate = true;
                     skippedDegenerate++;
                 }
             }
 
-            if (!anyDegenerate && !opts.FlipTriangleWinding && nonFlippedIndices != null) {
-                tris = nonFlippedIndices;
-                nt = rawNt;
+            nt = rawNt - skippedDegenerate;
+            if (nt == 0) {
+                tris = Array.Empty<int>();
+                if (hasG)
+                    compactedGroups = Array.Empty<int>();
+                return true;
+            }
+
+            tris = new int[3 * nt];
+            if (!anyDegenerate && !opts.FlipTriangleWinding) {
+                rawIndices.CopyTo(tris);
             } else {
-                nt = rawNt - skippedDegenerate;
-                tris = nt == 0 ? Array.Empty<int>() : new int[3 * nt];
-                int[]? compactedGroups = (faceGroups != null && anyDegenerate) ? (nt == 0 ? Array.Empty<int>() : new int[nt]) : null;
+                if (hasG && anyDegenerate)
+                    compactedGroups = new int[nt];
                 int dst = 0;
                 bool flip = opts.FlipTriangleWinding;
                 for (int t = 0; t < rawNt; ++t) {
@@ -1289,52 +1395,58 @@ namespace g3
                     tris[di] = a;
                     tris[di + 1] = flip ? c : b;
                     tris[di + 2] = flip ? b : c;
-                    if (compactedGroups != null && faceGroups != null)
+                    if (compactedGroups != null)
                         compactedGroups[dst] = faceGroups[t];
                     dst++;
                 }
-                if (compactedGroups != null)
-                    groups = compactedGroups;
             }
 
-            return BuildMeshFromCleanTriangles(
-                posDoubles, nv, tris, nt, opts,
-                normals, uvs, colors, groups, skippedDegenerate);
+            return true;
         }
-#endif
 
-        static MeshBufferImportResult BuildMeshFromCleanTriangles(
+        static MeshBufferImportResult BuildMeshFromCleanTrianglesSpan(
             double[] posDoubles, int nv, int[] tris, int nt,
             MeshBufferImportOptions opts,
-            float[]? normals, float[]? uvs, float[]? colors, int[]? groups,
+            ReadOnlySpan<float> normals, ReadOnlySpan<float> uvs, ReadOnlySpan<float> colors, ReadOnlySpan<int> groups,
+            bool hasN, bool hasU, bool hasC, bool hasG,
             int skippedDegenerate)
         {
             if (nt == 0) {
                 DMesh3 emptyTriMesh = DMesh3.FromEdgeStructure(
                     posDoubles, Array.Empty<int>(), Array.Empty<int>(), Array.Empty<int>(),
                     new int[nv + 1], Array.Empty<int>());
-                AttachAttributes(emptyTriMesh, nv, 0, normals, uvs, colors, groups);
+                AttachAttributeSpans(emptyTriMesh, nv, 0, normals, uvs, colors, groups, hasN, hasU, hasC, hasG);
                 return new MeshBufferImportResult(
                     MeshBufferImportStatus.Success, emptyTriMesh, string.Empty,
                     0, skippedDegenerate, 0, 0);
             }
 
+            if (3L * nt > int.MaxValue)
+                return Fail(MeshBufferImportStatus.InvalidInput, "Triangle count exceeds maximum buffer capacity.");
+
             int slots = 3 * nt;
-#if NET8_0_OR_GREATER
-            int[] corners = ArrayPool<int>.Shared.Rent(nv);
-            int[] head = ArrayPool<int>.Shared.Rent(nv + 1);
+            int[]? corners = null;
+            int[]? head = null;
             int[]? otherV = null;
             int[]? halfSlot = null;
+            int[]? partner = null;
+            long[]? sortKeys = null;
             int[]? triEdges = null;
             int[]? begin = null;
             int[]? vertexEdges = null;
-            Array.Clear(corners, 0, nv);
-            Array.Clear(head, 0, nv + 1);
+
+            MeshBufferImportResult? fastResult = null;
+            bool valenceRefuse = false;
+            bool highValence = false;
+            bool hasNonManifold = false;
+            bool edgeOverflow = false;
+
             try {
-#else
-            int[] corners = new int[nv];
-            int[] head = new int[nv + 1];
-#endif
+                corners = ArrayPool<int>.Shared.Rent(nv);
+                head = ArrayPool<int>.Shared.Rent(nv + 1);
+                Array.Clear(corners, 0, nv);
+                Array.Clear(head, 0, nv + 1);
+
                 for (int t = 0; t < nt; ++t) {
                     int s = 3 * t;
                     int a = tris[s], b = tris[s + 1], c = tris[s + 2];
@@ -1346,7 +1458,6 @@ namespace g3
                     head[(c < a ? c : a) + 1]++;
                 }
 
-                bool highValence = false;
                 for (int v = 0; v < nv; ++v) {
                     if (corners[v] > MaxDMesh3VertexValence) {
                         highValence = true;
@@ -1357,189 +1468,572 @@ namespace g3
 
                 if (highValence) {
                     if (!opts.SplitHighValenceVertices && opts.NonManifoldPolicy == NonManifoldPolicy.Refuse)
-                        return Fail(MeshBufferImportStatus.VertexValenceExceeded, "A vertex has more than " + MaxDMesh3VertexValence + " incident triangles.");
-                    return BuildWithPolicies(
-                        posDoubles, nv, tris, nt, opts,
-                        normals, uvs, colors, groups, skippedDegenerate);
-                }
+                        valenceRefuse = true;
+                } else {
+                    Array.Clear(corners, 0, nv);
+                    otherV = ArrayPool<int>.Shared.Rent(slots);
+                    halfSlot = ArrayPool<int>.Shared.Rent(slots);
+                    partner = ArrayPool<int>.Shared.Rent(slots);
 
-                Array.Clear(corners, 0, nv);
-#if NET8_0_OR_GREATER
-                otherV = ArrayPool<int>.Shared.Rent(slots);
-                halfSlot = ArrayPool<int>.Shared.Rent(slots);
-#else
-                int[] otherV = new int[slots];
-                int[] halfSlot = new int[slots];
-#endif
-                for (int t = 0; t < nt; ++t) {
-                    int s = 3 * t;
-                    int a = tris[s], b = tris[s + 1], c = tris[s + 2];
-                    int u0 = a < b ? a : b, w0 = a < b ? b : a;
-                    int p0 = head[u0] + corners[u0]++;
-                    otherV[p0] = w0;
-                    halfSlot[p0] = s;
+                    for (int t = 0; t < nt; ++t) {
+                        int s = 3 * t;
+                        int a = tris[s], b = tris[s + 1], c = tris[s + 2];
+                        int u0 = a < b ? a : b, w0 = a < b ? b : a;
+                        int p0 = head[u0] + corners[u0]++;
+                        otherV[p0] = w0;
+                        halfSlot[p0] = s;
 
-                    int u1 = b < c ? b : c, w1 = b < c ? c : b;
-                    int p1 = head[u1] + corners[u1]++;
-                    otherV[p1] = w1;
-                    halfSlot[p1] = s + 1;
+                        int u1 = b < c ? b : c, w1 = b < c ? c : b;
+                        int p1 = head[u1] + corners[u1]++;
+                        otherV[p1] = w1;
+                        halfSlot[p1] = s + 1;
 
-                    int u2 = c < a ? c : a, w2 = c < a ? a : c;
-                    int p2 = head[u2] + corners[u2]++;
-                    otherV[p2] = w2;
-                    halfSlot[p2] = s + 2;
-                }
-
-                bool hasNonManifold = false;
-                int ne = 0;
-                for (int u = 0; u < nv; ++u) {
-                    int start = head[u], end = head[u + 1];
-                    int len = end - start;
-                    if (len == 0)
-                        continue;
-                    if (len <= 32) {
-                        for (int i = start + 1; i < end; ++i) {
-                            int ov = otherV[i];
-                            int hs = halfSlot[i];
-                            int j = i - 1;
-                            while (j >= start && (otherV[j] > ov || (otherV[j] == ov && halfSlot[j] > hs))) {
-                                otherV[j + 1] = otherV[j];
-                                halfSlot[j + 1] = halfSlot[j];
-                                j--;
-                            }
-                            otherV[j + 1] = ov;
-                            halfSlot[j + 1] = hs;
-                        }
-                    } else {
-                        Array.Sort(otherV, halfSlot, start, len);
+                        int u2 = c < a ? c : a, w2 = c < a ? a : c;
+                        int p2 = head[u2] + corners[u2]++;
+                        otherV[p2] = w2;
+                        halfSlot[p2] = s + 2;
                     }
 
-                    int g0 = start;
-                    while (g0 < end) {
-                        int w = otherV[g0];
-                        int g1 = g0 + 1;
-                        while (g1 < end && otherV[g1] == w) g1++;
-                        if (g1 - g0 > 2) {
-                            hasNonManifold = true;
-                            break;
-                        }
-                        if (g1 - g0 == 2) {
-                            int s1 = halfSlot[g0], s2 = halfSlot[g0 + 1];
-                            if ((tris[s1] == u) == (tris[s2] == u)) {
-                                hasNonManifold = true;
-                                break;
-                            }
-                        }
-                        ne++;
-                        g0 = g1;
-                    }
-                    if (hasNonManifold)
-                        break;
-                }
-
-                if (!hasNonManifold) {
-                    int[] edges = new int[4 * ne];
-#if NET8_0_OR_GREATER
-                    triEdges = ArrayPool<int>.Shared.Rent(slots);
-                    begin = ArrayPool<int>.Shared.Rent(nv + 1);
-                    Array.Clear(begin, 0, nv + 1);
-#else
-                    int[] triEdges = new int[slots];
-                    int[] begin = new int[nv + 1];
-#endif
-                    int e = 0;
+                    int ne = 0;
                     for (int u = 0; u < nv; ++u) {
                         int start = head[u], end = head[u + 1];
+                        int len = end - start;
+                        if (len == 0)
+                            continue;
+                        if (len <= 32) {
+                            for (int i = start + 1; i < end; ++i) {
+                                int ov = otherV[i];
+                                int hs = halfSlot[i];
+                                int j = i - 1;
+                                while (j >= start && (otherV[j] > ov || (otherV[j] == ov && halfSlot[j] > hs))) {
+                                    otherV[j + 1] = otherV[j];
+                                    halfSlot[j + 1] = halfSlot[j];
+                                    j--;
+                                }
+                                otherV[j + 1] = ov;
+                                halfSlot[j + 1] = hs;
+                            }
+                        } else {
+                            if (sortKeys == null || sortKeys.Length < len) {
+                                if (sortKeys != null)
+                                    ArrayPool<long>.Shared.Return(sortKeys);
+                                sortKeys = ArrayPool<long>.Shared.Rent(len);
+                            }
+                            for (int i = 0; i < len; ++i) {
+                                int p = start + i;
+                                sortKeys[i] = ((long)(uint)otherV[p] << 32) | (uint)halfSlot[p];
+                            }
+                            Array.Sort(sortKeys, 0, len);
+                            for (int i = 0; i < len; ++i) {
+                                int p = start + i;
+                                long k = sortKeys[i];
+                                otherV[p] = (int)(k >> 32);
+                                halfSlot[p] = (int)(uint)k;
+                            }
+                        }
+
                         int g0 = start;
                         while (g0 < end) {
                             int w = otherV[g0];
                             int g1 = g0 + 1;
                             while (g1 < end && otherV[g1] == w) g1++;
-                            int s1 = halfSlot[g0];
-                            edges[4 * e] = u;
-                            edges[4 * e + 1] = w;
-                            edges[4 * e + 2] = s1 / 3;
-                            triEdges[s1] = e;
-                            if (g1 - g0 == 1) {
-                                edges[4 * e + 3] = DMesh3.InvalidID;
-                            } else {
-                                int s2 = halfSlot[g0 + 1];
-                                edges[4 * e + 3] = s2 / 3;
-                                triEdges[s2] = e;
+                            if (g1 - g0 > 2) {
+                                hasNonManifold = true;
+                                break;
                             }
-                            begin[u + 1]++;
-                            begin[w + 1]++;
-                            e++;
+                            if (g1 - g0 == 1) {
+                                partner[halfSlot[g0]] = -1;
+                            } else {
+                                int s1 = halfSlot[g0], s2 = halfSlot[g0 + 1];
+                                if ((tris[s1] == u) == (tris[s2] == u)) {
+                                    hasNonManifold = true;
+                                    break;
+                                }
+                                partner[s1] = s2;
+                                partner[s2] = -2;
+                            }
+                            ne++;
                             g0 = g1;
                         }
+                        if (hasNonManifold)
+                            break;
                     }
 
-                    for (int v = 0; v < nv; ++v)
-                        begin[v + 1] += begin[v];
-                    Array.Clear(corners, 0, nv);
-#if NET8_0_OR_GREATER
-                    vertexEdges = ArrayPool<int>.Shared.Rent(2 * ne);
-#else
-                    int[] vertexEdges = new int[2 * ne];
-#endif
-                    for (int ei = 0; ei < ne; ++ei) {
-                        int u = edges[4 * ei], w = edges[4 * ei + 1];
-                        vertexEdges[begin[u] + corners[u]++] = ei;
-                        vertexEdges[begin[w] + corners[w]++] = ei;
-                    }
+                    if (!hasNonManifold) {
+                        if (4L * ne > int.MaxValue || 2L * ne > int.MaxValue) {
+                            edgeOverflow = true;
+                        } else {
+                            int[] edges = new int[4 * ne];
+                            triEdges = ArrayPool<int>.Shared.Rent(slots);
+                            begin = ArrayPool<int>.Shared.Rent(nv + 1);
+                            Array.Clear(begin, 0, nv + 1);
 
-                    DMesh3? mesh = DMesh3.FromEdgeStructure(posDoubles, tris, edges, triEdges, begin, vertexEdges);
-                    if (mesh != null) {
-                        AttachAttributes(mesh, nv, nt, normals, uvs, colors, groups);
-                        return new MeshBufferImportResult(
-                            MeshBufferImportStatus.Success, mesh, string.Empty,
-                            0, skippedDegenerate, 0, 0);
+                            // Number undirected edges in first-corner (triangle, corner) order
+                            // matching serial DMesh3.AppendTriangle.
+                            int e = 0;
+                            for (int s = 0; s < slots; ++s) {
+                                int p = partner[s];
+                                if (p == -2)
+                                    continue;
+                                int t1 = s / 3;
+                                int nextS = (s - 3 * t1 == 2) ? s - 2 : s + 1;
+                                int a = tris[s], b = tris[nextS];
+                                int u = a < b ? a : b;
+                                int w = a < b ? b : a;
+                                edges[4 * e] = u;
+                                edges[4 * e + 1] = w;
+                                edges[4 * e + 2] = t1;
+                                triEdges[s] = e;
+                                if (p < 0) {
+                                    edges[4 * e + 3] = DMesh3.InvalidID;
+                                } else {
+                                    edges[4 * e + 3] = p / 3;
+                                    triEdges[p] = e;
+                                }
+                                begin[u + 1]++;
+                                begin[w + 1]++;
+                                e++;
+                            }
+
+                            for (int v = 0; v < nv; ++v)
+                                begin[v + 1] += begin[v];
+                            Array.Clear(corners, 0, nv);
+                            vertexEdges = ArrayPool<int>.Shared.Rent(2 * ne);
+                            for (int ei = 0; ei < ne; ++ei) {
+                                int u = edges[4 * ei], w = edges[4 * ei + 1];
+                                vertexEdges[begin[u] + corners[u]++] = ei;
+                                vertexEdges[begin[w] + corners[w]++] = ei;
+                            }
+
+                            DMesh3? mesh = DMesh3.FromEdgeStructure(posDoubles, tris, edges, triEdges, begin, vertexEdges);
+                            if (mesh != null) {
+                                AttachAttributeSpans(mesh, nv, nt, normals, uvs, colors, groups, hasN, hasU, hasC, hasG);
+                                fastResult = new MeshBufferImportResult(
+                                    MeshBufferImportStatus.Success, mesh, string.Empty,
+                                    0, skippedDegenerate, 0, 0);
+                            }
+                        }
                     }
-                } else if (opts.NonManifoldPolicy == NonManifoldPolicy.Refuse) {
-                    return Fail(MeshBufferImportStatus.NonManifoldEdge, "Input contains a non-manifold edge or conflicting edge orientation.");
                 }
-#if NET8_0_OR_GREATER
             } finally {
-                ArrayPool<int>.Shared.Return(corners);
-                ArrayPool<int>.Shared.Return(head);
+                if (corners != null) ArrayPool<int>.Shared.Return(corners);
+                if (head != null) ArrayPool<int>.Shared.Return(head);
                 if (otherV != null) ArrayPool<int>.Shared.Return(otherV);
                 if (halfSlot != null) ArrayPool<int>.Shared.Return(halfSlot);
+                if (partner != null) ArrayPool<int>.Shared.Return(partner);
+                if (sortKeys != null) ArrayPool<long>.Shared.Return(sortKeys);
                 if (triEdges != null) ArrayPool<int>.Shared.Return(triEdges);
                 if (begin != null) ArrayPool<int>.Shared.Return(begin);
                 if (vertexEdges != null) ArrayPool<int>.Shared.Return(vertexEdges);
             }
-#endif
+
+            if (fastResult != null)
+                return fastResult;
+            if (valenceRefuse)
+                return Fail(MeshBufferImportStatus.VertexValenceExceeded, "A vertex has more than " + MaxDMesh3VertexValence + " incident triangles.");
+            if (edgeOverflow)
+                return Fail(MeshBufferImportStatus.InvalidInput, "Edge count exceeds maximum buffer capacity.");
+            if (hasNonManifold && opts.NonManifoldPolicy == NonManifoldPolicy.Refuse)
+                return Fail(MeshBufferImportStatus.NonManifoldEdge, "Input contains a non-manifold edge or conflicting edge orientation.");
+
+            return BuildWithPoliciesSpan(
+                posDoubles, nv, tris, nt, opts,
+                normals, uvs, colors, groups,
+                hasN, hasU, hasC, hasG, skippedDegenerate);
+        }
+
+        static void SetFirstSpan<T>(DVector<T> dst, ReadOnlySpan<T> src, int count)
+        {
+            for (int done = 0, block = 0; done < count; ++block) {
+                T[] target = dst.RawBlock(block);
+                int n = Math.Min(target.Length, count - done);
+                src.Slice(done, n).CopyTo(target);
+                done += n;
+            }
+        }
+
+        static void AttachAttributeSpans(
+            DMesh3 mesh, int nv, int nt,
+            ReadOnlySpan<float> normals, ReadOnlySpan<float> uvs, ReadOnlySpan<float> colors, ReadOnlySpan<int> groups,
+            bool hasN, bool hasU, bool hasC, bool hasG)
+        {
+            if (hasN) {
+                SetFirstSpan(mesh.NormalsBuffer, normals, 3 * nv);
+            } else {
+                // DMesh3.FromEdgeStructure pre-allocates default normals; discard when not requested.
+                mesh.DiscardVertexNormals();
+            }
+
+            if (hasC) {
+                var c = new DVector<float>();
+                c.ResizeLikePushBack(3 * nv);
+                SetFirstSpan(c, colors, 3 * nv);
+                mesh.ColorsBuffer = c;
+            }
+
+            if (hasU) {
+                var u = new DVector<float>();
+                u.ResizeLikePushBack(2 * nv);
+                SetFirstSpan(u, uvs, 2 * nv);
+                mesh.UVBuffer = u;
+            }
+
+            if (hasG) {
+                var g = new DVector<int>();
+                g.ResizeLikePushBack(nt);
+                SetFirstSpan(g, groups, nt);
+                mesh.GroupsBuffer = g;
+                if (nt > 0) {
+                    int maxG = int.MinValue;
+                    for (int i = 0; i < nt; ++i)
+                        if (groups[i] > maxG) maxG = groups[i];
+                    if (maxG >= 0) {
+                        int orig0 = groups[0];
+                        int clamped = maxG < int.MaxValue ? maxG : int.MaxValue - 1;
+                        mesh.SetTriangleGroup(0, clamped);
+                        mesh.SetTriangleGroup(0, orig0);
+                    }
+                }
+            }
+        }
+
+        static MeshBufferImportResult BuildWithPoliciesSpan(
+            double[] posDoubles, int nv, int[] tris, int nt,
+            MeshBufferImportOptions opts,
+            ReadOnlySpan<float> normals, ReadOnlySpan<float> uvs, ReadOnlySpan<float> colors, ReadOnlySpan<int> groups,
+            bool hasN, bool hasU, bool hasC, bool hasG,
+            int skippedDegenerate)
+        {
+            MeshComponents comps = BuildComponents(hasN, hasC, hasU, hasG);
+            var mesh = new DMesh3(comps);
+
+            var vinfo = new NewVertexInfo();
+            vinfo.bHaveN = hasN;
+            vinfo.bHaveC = hasC;
+            vinfo.bHaveUV = hasU;
+
+            for (int v = 0; v < nv; ++v) {
+                int vi = 3 * v;
+                vinfo.v.Set(posDoubles[vi], posDoubles[vi + 1], posDoubles[vi + 2]);
+                if (hasN)
+                    vinfo.n.Set(normals[vi], normals[vi + 1], normals[vi + 2]);
+                if (hasC)
+                    vinfo.c.Set(colors[vi], colors[vi + 1], colors[vi + 2]);
+                if (hasU) {
+                    int ui = 2 * v;
+                    vinfo.uv.Set(uvs[ui], uvs[ui + 1]);
+                }
+                mesh.AppendVertex(ref vinfo);
+            }
+
+            int[]? activeDouble = opts.SplitHighValenceVertices ? new int[nv] : null;
+            if (activeDouble != null) {
+                for (int i = 0; i < nv; ++i)
+                    activeDouble[i] = -1;
+            }
+
+            int skippedNonManifold = 0;
+            int splitNonManifold = 0;
+            int doubledHighValence = 0;
+
+            for (int t = 0; t < nt; ++t) {
+                int ti = 3 * t;
+                int a0 = tris[ti], a1 = tris[ti + 1], a2 = tris[ti + 2];
+                int gid = hasG ? groups[t] : -1;
+                int safeGid = (hasG && gid == int.MaxValue) ? int.MaxValue - 1 : gid;
+
+                int r0 = PeekTargetVertex(mesh, a0, activeDouble, opts.SplitHighValenceVertices);
+                int r1 = PeekTargetVertex(mesh, a1, activeDouble, opts.SplitHighValenceVertices);
+                int r2 = PeekTargetVertex(mesh, a2, activeDouble, opts.SplitHighValenceVertices);
+
+                bool c0 = HasEdgeConflict(mesh, r0, r1);
+                bool c1 = HasEdgeConflict(mesh, r1, r2);
+                bool c2 = HasEdgeConflict(mesh, r2, r0);
+
+                if (c0 || c1 || c2) {
+                    if (opts.NonManifoldPolicy == NonManifoldPolicy.Refuse)
+                        return Fail(MeshBufferImportStatus.NonManifoldEdge, "Input contains a non-manifold edge or conflicting edge orientation near triangle " + t + ".");
+
+                    if (opts.NonManifoldPolicy == NonManifoldPolicy.SkipTriangles) {
+                        skippedNonManifold++;
+                        continue;
+                    }
+
+                    bool s0 = c0 || c2;
+                    bool s1 = c0 || c1;
+                    bool s2 = c1 || c2;
+
+                    int v0 = s0 ? AppendCopyVertex(mesh, a0, ref splitNonManifold) : MaterializeTargetVertex(mesh, a0, r0, activeDouble, ref doubledHighValence);
+                    if (v0 < 0)
+                        return Fail(MeshBufferImportStatus.VertexValenceExceeded, "Vertex " + a0 + " exceeded maximum incident triangle valence (" + MaxDMesh3VertexValence + ").");
+
+                    int v1 = s1 ? AppendCopyVertex(mesh, a1, ref splitNonManifold) : MaterializeTargetVertex(mesh, a1, r1, activeDouble, ref doubledHighValence);
+                    if (v1 < 0)
+                        return Fail(MeshBufferImportStatus.VertexValenceExceeded, "Vertex " + a1 + " exceeded maximum incident triangle valence (" + MaxDMesh3VertexValence + ").");
+
+                    int v2 = s2 ? AppendCopyVertex(mesh, a2, ref splitNonManifold) : MaterializeTargetVertex(mesh, a2, r2, activeDouble, ref doubledHighValence);
+                    if (v2 < 0)
+                        return Fail(MeshBufferImportStatus.VertexValenceExceeded, "Vertex " + a2 + " exceeded maximum incident triangle valence (" + MaxDMesh3VertexValence + ").");
+
+                    int newTid = mesh.AppendTriangle(v0, v1, v2, safeGid);
+                    if (newTid < 0)
+                        return Fail(MeshBufferImportStatus.InvalidInput, "Failed to append triangle " + t + " (status " + newTid + ").");
+                    if (hasG && gid == int.MaxValue)
+                        mesh.SetTriangleGroup(newTid, int.MaxValue);
+                    continue;
+                }
+
+                if (r0 == -1 || r1 == -1 || r2 == -1) {
+                    int badV = r0 == -1 ? a0 : (r1 == -1 ? a1 : a2);
+                    return Fail(MeshBufferImportStatus.VertexValenceExceeded, "Vertex " + badV + " exceeded maximum incident triangle valence (" + MaxDMesh3VertexValence + ").");
+                }
+
+                int mv0 = MaterializeTargetVertex(mesh, a0, r0, activeDouble, ref doubledHighValence);
+                int mv1 = MaterializeTargetVertex(mesh, a1, r1, activeDouble, ref doubledHighValence);
+                int mv2 = MaterializeTargetVertex(mesh, a2, r2, activeDouble, ref doubledHighValence);
+                int tid = mesh.AppendTriangle(mv0, mv1, mv2, safeGid);
+                if (tid < 0)
+                    return Fail(MeshBufferImportStatus.InvalidInput, "Failed to append triangle " + t + " (status " + tid + ").");
+                if (hasG && gid == int.MaxValue)
+                    mesh.SetTriangleGroup(tid, int.MaxValue);
+            }
+
+            return new MeshBufferImportResult(
+                MeshBufferImportStatus.Success,
+                mesh,
+                string.Empty,
+                skippedNonManifold,
+                skippedDegenerate,
+                splitNonManifold,
+                doubledHighValence);
+        }
+#else
+        static MeshBufferImportResult BuildMeshFromCleanTrianglesArray(
+            double[] posDoubles, int nv, int[] tris, int nt,
+            MeshBufferImportOptions opts,
+            float[]? normals, float[]? uvs, float[]? colors, int[]? groups,
+            bool hasN, bool hasU, bool hasC, bool hasG,
+            int skippedDegenerate)
+        {
+            if (nt == 0) {
+                DMesh3 emptyTriMesh = DMesh3.FromEdgeStructure(
+                    posDoubles, Array.Empty<int>(), Array.Empty<int>(), Array.Empty<int>(),
+                    new int[nv + 1], Array.Empty<int>());
+                AttachAttributes(emptyTriMesh, nv, 0, normals, uvs, colors, groups, hasN, hasU, hasC, hasG);
+                return new MeshBufferImportResult(
+                    MeshBufferImportStatus.Success, emptyTriMesh, string.Empty,
+                    0, skippedDegenerate, 0, 0);
+            }
+
+            if (3L * nt > int.MaxValue)
+                return Fail(MeshBufferImportStatus.InvalidInput, "Triangle count exceeds maximum buffer capacity.");
+
+            int slots = 3 * nt;
+            int[] corners = new int[nv];
+            int[] head = new int[nv + 1];
+
+            for (int t = 0; t < nt; ++t) {
+                int s = 3 * t;
+                int a = tris[s], b = tris[s + 1], c = tris[s + 2];
+                corners[a]++;
+                corners[b]++;
+                corners[c]++;
+                head[(a < b ? a : b) + 1]++;
+                head[(b < c ? b : c) + 1]++;
+                head[(c < a ? c : a) + 1]++;
+            }
+
+            bool highValence = false;
+            for (int v = 0; v < nv; ++v) {
+                if (corners[v] > MaxDMesh3VertexValence) {
+                    highValence = true;
+                    break;
+                }
+                head[v + 1] += head[v];
+            }
+
+            if (highValence) {
+                if (!opts.SplitHighValenceVertices && opts.NonManifoldPolicy == NonManifoldPolicy.Refuse)
+                    return Fail(MeshBufferImportStatus.VertexValenceExceeded, "A vertex has more than " + MaxDMesh3VertexValence + " incident triangles.");
+                return BuildWithPolicies(
+                    posDoubles, nv, tris, nt, opts,
+                    normals, uvs, colors, groups, hasN, hasU, hasC, hasG, skippedDegenerate);
+            }
+
+            Array.Clear(corners, 0, nv);
+            int[] otherV = new int[slots];
+            int[] halfSlot = new int[slots];
+            int[] partner = new int[slots];
+            long[]? sortKeys = null;
+
+            for (int t = 0; t < nt; ++t) {
+                int s = 3 * t;
+                int a = tris[s], b = tris[s + 1], c = tris[s + 2];
+                int u0 = a < b ? a : b, w0 = a < b ? b : a;
+                int p0 = head[u0] + corners[u0]++;
+                otherV[p0] = w0;
+                halfSlot[p0] = s;
+
+                int u1 = b < c ? b : c, w1 = b < c ? c : b;
+                int p1 = head[u1] + corners[u1]++;
+                otherV[p1] = w1;
+                halfSlot[p1] = s + 1;
+
+                int u2 = c < a ? c : a, w2 = c < a ? a : c;
+                int p2 = head[u2] + corners[u2]++;
+                otherV[p2] = w2;
+                halfSlot[p2] = s + 2;
+            }
+
+            bool hasNonManifold = false;
+            int ne = 0;
+            for (int u = 0; u < nv; ++u) {
+                int start = head[u], end = head[u + 1];
+                int len = end - start;
+                if (len == 0)
+                    continue;
+                if (len <= 32) {
+                    for (int i = start + 1; i < end; ++i) {
+                        int ov = otherV[i];
+                        int hs = halfSlot[i];
+                        int j = i - 1;
+                        while (j >= start && (otherV[j] > ov || (otherV[j] == ov && halfSlot[j] > hs))) {
+                            otherV[j + 1] = otherV[j];
+                            halfSlot[j + 1] = halfSlot[j];
+                            j--;
+                        }
+                        otherV[j + 1] = ov;
+                        halfSlot[j + 1] = hs;
+                    }
+                } else {
+                    if (sortKeys == null || sortKeys.Length < len)
+                        sortKeys = new long[len];
+                    for (int i = 0; i < len; ++i) {
+                        int p = start + i;
+                        sortKeys[i] = ((long)(uint)otherV[p] << 32) | (uint)halfSlot[p];
+                    }
+                    Array.Sort(sortKeys, 0, len);
+                    for (int i = 0; i < len; ++i) {
+                        int p = start + i;
+                        long k = sortKeys[i];
+                        otherV[p] = (int)(k >> 32);
+                        halfSlot[p] = (int)(uint)k;
+                    }
+                }
+
+                int g0 = start;
+                while (g0 < end) {
+                    int w = otherV[g0];
+                    int g1 = g0 + 1;
+                    while (g1 < end && otherV[g1] == w) g1++;
+                    if (g1 - g0 > 2) {
+                        hasNonManifold = true;
+                        break;
+                    }
+                    if (g1 - g0 == 1) {
+                        partner[halfSlot[g0]] = -1;
+                    } else {
+                        int s1 = halfSlot[g0], s2 = halfSlot[g0 + 1];
+                        if ((tris[s1] == u) == (tris[s2] == u)) {
+                            hasNonManifold = true;
+                            break;
+                        }
+                        partner[s1] = s2;
+                        partner[s2] = -2;
+                    }
+                    ne++;
+                    g0 = g1;
+                }
+                if (hasNonManifold)
+                    break;
+            }
+
+            if (!hasNonManifold) {
+                if (4L * ne > int.MaxValue || 2L * ne > int.MaxValue)
+                    return Fail(MeshBufferImportStatus.InvalidInput, "Edge count exceeds maximum buffer capacity.");
+
+                int[] edges = new int[4 * ne];
+                int[] triEdges = new int[slots];
+                int[] begin = new int[nv + 1];
+
+                int e = 0;
+                for (int s = 0; s < slots; ++s) {
+                    int p = partner[s];
+                    if (p == -2)
+                        continue;
+                    int t1 = s / 3;
+                    int nextS = (s - 3 * t1 == 2) ? s - 2 : s + 1;
+                    int a = tris[s], b = tris[nextS];
+                    int u = a < b ? a : b;
+                    int w = a < b ? b : a;
+                    edges[4 * e] = u;
+                    edges[4 * e + 1] = w;
+                    edges[4 * e + 2] = t1;
+                    triEdges[s] = e;
+                    if (p < 0) {
+                        edges[4 * e + 3] = DMesh3.InvalidID;
+                    } else {
+                        edges[4 * e + 3] = p / 3;
+                        triEdges[p] = e;
+                    }
+                    begin[u + 1]++;
+                    begin[w + 1]++;
+                    e++;
+                }
+
+                for (int v = 0; v < nv; ++v)
+                    begin[v + 1] += begin[v];
+                Array.Clear(corners, 0, nv);
+                int[] vertexEdges = new int[2 * ne];
+                for (int ei = 0; ei < ne; ++ei) {
+                    int u = edges[4 * ei], w = edges[4 * ei + 1];
+                    vertexEdges[begin[u] + corners[u]++] = ei;
+                    vertexEdges[begin[w] + corners[w]++] = ei;
+                }
+
+                DMesh3? mesh = DMesh3.FromEdgeStructure(posDoubles, tris, edges, triEdges, begin, vertexEdges);
+                if (mesh != null) {
+                    AttachAttributes(mesh, nv, nt, normals, uvs, colors, groups, hasN, hasU, hasC, hasG);
+                    return new MeshBufferImportResult(
+                        MeshBufferImportStatus.Success, mesh, string.Empty,
+                        0, skippedDegenerate, 0, 0);
+                }
+            } else if (opts.NonManifoldPolicy == NonManifoldPolicy.Refuse) {
+                return Fail(MeshBufferImportStatus.NonManifoldEdge, "Input contains a non-manifold edge or conflicting edge orientation.");
+            }
 
             return BuildWithPolicies(
                 posDoubles, nv, tris, nt, opts,
-                normals, uvs, colors, groups, skippedDegenerate);
+                normals, uvs, colors, groups, hasN, hasU, hasC, hasG, skippedDegenerate);
         }
 
         static void AttachAttributes(
             DMesh3 mesh, int nv, int nt,
-            float[]? normals, float[]? uvs, float[]? colors, int[]? groups)
+            float[]? normals, float[]? uvs, float[]? colors, int[]? groups,
+            bool hasN, bool hasU, bool hasC, bool hasG)
         {
-            if (normals != null) {
+            if (hasN && normals != null) {
                 mesh.NormalsBuffer.SetFirst(normals, 3 * nv);
             } else {
+                // DMesh3.FromEdgeStructure pre-allocates default normals; discard when not requested.
                 mesh.DiscardVertexNormals();
             }
 
-            if (colors != null) {
+            if (hasC && colors != null) {
                 var c = new DVector<float>();
                 c.ResizeLikePushBack(3 * nv);
                 c.SetFirst(colors, 3 * nv);
                 mesh.ColorsBuffer = c;
             }
 
-            if (uvs != null) {
+            if (hasU && uvs != null) {
                 var u = new DVector<float>();
                 u.ResizeLikePushBack(2 * nv);
                 u.SetFirst(uvs, 2 * nv);
                 mesh.UVBuffer = u;
             }
 
-            if (groups != null) {
+            if (hasG && groups != null) {
                 var g = new DVector<int>();
                 g.ResizeLikePushBack(nt);
                 g.SetFirst(groups, nt);
@@ -1562,24 +2056,25 @@ namespace g3
             double[] posDoubles, int nv, int[] tris, int nt,
             MeshBufferImportOptions opts,
             float[]? normals, float[]? uvs, float[]? colors, int[]? groups,
+            bool hasN, bool hasU, bool hasC, bool hasG,
             int skippedDegenerate)
         {
-            MeshComponents comps = BuildComponents(normals != null, colors != null, uvs != null, groups != null);
+            MeshComponents comps = BuildComponents(hasN, hasC, hasU, hasG);
             var mesh = new DMesh3(comps);
 
             var vinfo = new NewVertexInfo();
-            vinfo.bHaveN = normals != null;
-            vinfo.bHaveC = colors != null;
-            vinfo.bHaveUV = uvs != null;
+            vinfo.bHaveN = hasN;
+            vinfo.bHaveC = hasC;
+            vinfo.bHaveUV = hasU;
 
             for (int v = 0; v < nv; ++v) {
                 int vi = 3 * v;
                 vinfo.v.Set(posDoubles[vi], posDoubles[vi + 1], posDoubles[vi + 2]);
-                if (normals != null)
+                if (hasN && normals != null)
                     vinfo.n.Set(normals[vi], normals[vi + 1], normals[vi + 2]);
-                if (colors != null)
+                if (hasC && colors != null)
                     vinfo.c.Set(colors[vi], colors[vi + 1], colors[vi + 2]);
-                if (uvs != null) {
+                if (hasU && uvs != null) {
                     int ui = 2 * v;
                     vinfo.uv.Set(uvs[ui], uvs[ui + 1]);
                 }
@@ -1599,10 +2094,9 @@ namespace g3
             for (int t = 0; t < nt; ++t) {
                 int ti = 3 * t;
                 int a0 = tris[ti], a1 = tris[ti + 1], a2 = tris[ti + 2];
-                int gid = groups != null ? groups[t] : -1;
+                int gid = (hasG && groups != null) ? groups[t] : -1;
+                int safeGid = (hasG && gid == int.MaxValue) ? int.MaxValue - 1 : gid;
 
-                // Resolve active vertex IDs without allocating yet:
-                // >= 0: existing vertex with room; -1: valence exceeded (refuse); -2: needs new double.
                 int r0 = PeekTargetVertex(mesh, a0, activeDouble, opts.SplitHighValenceVertices);
                 int r1 = PeekTargetVertex(mesh, a1, activeDouble, opts.SplitHighValenceVertices);
                 int r2 = PeekTargetVertex(mesh, a2, activeDouble, opts.SplitHighValenceVertices);
@@ -1620,7 +2114,6 @@ namespace g3
                         continue;
                     }
 
-                    // NonManifoldPolicy.SplitVertices: duplicate endpoints of every conflicting edge.
                     bool s0 = c0 || c2;
                     bool s1 = c0 || c1;
                     bool s2 = c1 || c2;
@@ -1637,7 +2130,11 @@ namespace g3
                     if (v2 < 0)
                         return Fail(MeshBufferImportStatus.VertexValenceExceeded, "Vertex " + a2 + " exceeded maximum incident triangle valence (" + MaxDMesh3VertexValence + ").");
 
-                    mesh.AppendTriangle(v0, v1, v2, gid);
+                    int newTid = mesh.AppendTriangle(v0, v1, v2, safeGid);
+                    if (newTid < 0)
+                        return Fail(MeshBufferImportStatus.InvalidInput, "Failed to append triangle " + t + " (status " + newTid + ").");
+                    if (hasG && gid == int.MaxValue)
+                        mesh.SetTriangleGroup(newTid, int.MaxValue);
                     continue;
                 }
 
@@ -1649,7 +2146,11 @@ namespace g3
                 int mv0 = MaterializeTargetVertex(mesh, a0, r0, activeDouble, ref doubledHighValence);
                 int mv1 = MaterializeTargetVertex(mesh, a1, r1, activeDouble, ref doubledHighValence);
                 int mv2 = MaterializeTargetVertex(mesh, a2, r2, activeDouble, ref doubledHighValence);
-                mesh.AppendTriangle(mv0, mv1, mv2, gid);
+                int tid = mesh.AppendTriangle(mv0, mv1, mv2, safeGid);
+                if (tid < 0)
+                    return Fail(MeshBufferImportStatus.InvalidInput, "Failed to append triangle " + t + " (status " + tid + ").");
+                if (hasG && gid == int.MaxValue)
+                    mesh.SetTriangleGroup(tid, int.MaxValue);
             }
 
             return new MeshBufferImportResult(
@@ -1661,6 +2162,7 @@ namespace g3
                 splitNonManifold,
                 doubledHighValence);
         }
+#endif
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static int PeekTargetVertex(DMesh3 mesh, int origV, int[]? activeDouble, bool allowSplit)
