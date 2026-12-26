@@ -56,6 +56,17 @@ namespace geometry3Sharp.Tests
             var moved = new DMesh3(tet);
             moved.SetVertex(3, new Vector3d(0, 0, 1 + 1e-12));
             Assert.NotNull(IoRoundTripStep.TriangleLoss("stl", m, moved));
+
+            // turned, and an open mesh with a moved corner
+            var turned = new DMesh3(tet);
+            turned.ReverseOrientation();
+            Assert.NotNull(IoRoundTripStep.TriangleLoss("stl", m, turned));
+            var movedOpen = new DMesh3(moved);
+            movedOpen.RemoveTriangle(0);
+            var open = new DMesh3(tet);
+            open.RemoveTriangle(0);
+            Assert.Null(IoRoundTripStep.TriangleLoss("stl", open, new DMesh3(open, true)));
+            Assert.NotNull(IoRoundTripStep.TriangleLoss("stl", open, movedOpen));
         }
     }
 }

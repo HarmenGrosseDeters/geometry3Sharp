@@ -118,6 +118,8 @@ namespace g3
                 IOReadResult r = parse_glb(data, out json, out glbBin);
                 if (r.code != IOCode.Ok)
                     return r;
+                if (BitConverter.ToUInt32(data, 8) > data.Length)
+                    emit_warning("GLB file is shorter than its header says: it may be truncated");
             } else {
                 json = Encoding.UTF8.GetString(data);
                 if (json.Length > 0 && json[0] == '﻿')
@@ -308,7 +310,7 @@ namespace g3
             uint version = BitConverter.ToUInt32(data, 4);
             if (version != 2)
                 return new IOReadResult(IOCode.FormatNotSupportedError, "only GLB version 2 is supported");
-            long length = Math.Min(BitConverter.ToUInt32(data, 8), data.Length);
+            long length = Math.Min(BitConverter.ToUInt32(data, 8), data.Length);     // (Read() warns where the header declares more)
             long pos = 12;
             while (pos + 8 <= length) {
                 uint chunkLength = BitConverter.ToUInt32(data, (int)pos);

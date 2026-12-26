@@ -167,6 +167,24 @@ Across all `520` runs, `42` are clean `refused` verdicts (`22` verified `NoDayli
 - **Library weakest point:** With `LocalFrame = true`, `TerrainSlopeDesign` has `0` silent wrong answers across `440` pilot+main and `60` flat stress runs, but refuses `auto_open` with `CompositeFailed` (`9/100` unseen, `6/15` flat stress, `#3817`) and `SlopeViolation` (`2/100` unseen, `2/15` flat stress, `#3818`); with `LocalFrame = false` at UTM coordinates (`raw_utm`), `CatchLines` diverges from `SlopeRegion`'s border by `0.22–5.06 mm` on `10/11` `Success` runs (`#3908`).
 - **Measurement weakest point:** Each tile was evaluated on an `80 x 80 m` (`12,800`-triangle) 1 m grid patch rather than a full `1000 x 1000 m` (`2M`-triangle) tile — keeping local runtime tractable (`~12 min` for `520` runs) but causing `5%` (`cut_pad`) and `10%` (`fill_pad`) verified `NoDaylight` exits on steep hillsides (`22–53 m` relief); `TerrainSlopeDesign` was also tested with constant slopes (`1:1.5`, `1:2.0`) without ramps or variable slopes.
 
+## Random USGS lidar ground (cloud runners)
+
+The NRW survey server refuses GitHub runners. `run_usgs.py` draws its tiles from the USGS 3D Elevation Program instead (public domain, open bucket of about
+2,300 point clouds) and runs the same driver, judge, scenarios and canaries on them. A draw is a data set, a random cell of at most 700 m and the ground around its middle; it is
+dropped if less than half of the 1 m squares have a ground point. Tile `i` depends on the seed, its group and `i` only; a download that fails ends the run.
+
+Random ground is mostly flat (median relief 2 to 5 m), so half of the tiles are a group of their own, `steep`: random among the ground with at least 15 m between
+the lowest and highest point of its middle 80 m. Steep patches are 240 m wide, because a slope up or down a hillside leaves 80 m of ground. The two rates are reported apart, with
+the relief; slopes that leave the patch (`NoDaylight`, confirmed by the judge) are counted apart. Every tile runs in three frames: `main` (map coordinates,
+`LocalFrame`), `stress` (heights in steps of 0.25 m) and `pilot` (map coordinates without `LocalFrame`). The log has the SHA-256 of the data set list and of all heights: equal values mean equal ground.
+
+Workflow `terrain-usgs-sample.yml` (manual; `ref` is the library commit, `tiles` 6 for a pilot). Locally, with `numpy`, `laspy` and `lazrs`:
+
+```bash
+python3 benchmarks/TerrainSlopesAndBasins/run_usgs.py fetch --data-dir /tmp/usgs --tiles 6
+python3 benchmarks/TerrainSlopesAndBasins/run_usgs.py run --data-dir /tmp/usgs --out /tmp/usgs/rows.jsonl
+```
+
 ## Usage & Reproduction
 
 ```bash
