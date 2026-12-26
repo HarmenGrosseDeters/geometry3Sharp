@@ -190,6 +190,7 @@ namespace g3
             public int[] ToWorkT;
             public ChartInfo Info = new ChartInfo();
             public bool Injective;
+            public int SlimFailedAt;        // triangles of the last chart on its line of splits that SLIM could not help; 0: none
         }
 
         DMesh3 work;
@@ -221,7 +222,7 @@ namespace g3
         bool compute(int localFrom)
         {
             Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null;
-            ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = FloatRoundingDefects = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
+            ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = FloatRoundingDefects = 0; SlimSkipped = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
             Charts = new List<ChartInfo>(); ConeAttempts = new List<ConeAttempt>();
             Overlap = null; Distortion = null; StoredOverlap = null;
             AtlasToInputVertex = AtlasToInputTriangle = TriangleChart = null;
@@ -314,6 +315,10 @@ namespace g3
         internal int AheadFrom = MeshChartSegmentation.LocalFrom;
         /// <summary> for tests: the segmentations computed beside a cone attempt that the charts then used </summary>
         internal int AheadUsed;
+        /// <summary> for tests: the only overlapping charts that were not retried with SLIM </summary>
+        internal int SlimSkipped;
+        /// <summary> charts of up to this many triangles are always retried: a retry takes under a second there (tests lower it) </summary>
+        internal int SlimRetryFloor = 20000;
         /// <summary> for tests: runs on the second thread before its segmentation </summary>
         internal Action AheadStarted;
 
@@ -441,7 +446,8 @@ namespace g3
                     continue;
                 var a = new List<int>(); var b = new List<int>();
                 for (int i = 0; i < region.Count; ++i) (split[i] == 0 ? a : b).Add(region[i]);
-                Chart[] halves = flattenAll(new List<List<int>> { a, b });
+                int failedSize = leaves[next.Index].Chart == null ? 0 : leaves[next.Index].Chart.SlimFailedAt;
+                Chart[] halves = flattenAll(new List<List<int>> { a, b }, new[] { failedSize, failedSize });
                 add(a, halves[0], next.Path + "0", next.Index);
                 add(b, halves[1], next.Path + "1", leaves.Count);
             }
@@ -522,23 +528,41 @@ namespace g3
 
         // the regions flattened side by side (each on its own copy of the triangles; the mesh is only read). The charts,
         // and Error where a cut fails, are those of one region after the other
-        Chart[] flattenAll(List<List<int>> regions)
+        Chart[] flattenAll(List<List<int>> regions, int[] failedAt = null)
         {
             var result = new Chart[regions.Count];
             var errors = new string[regions.Count];
             gParallel.ForRange(regions.Count, k => {
                 Chart c = flattenDisc(regions[k], out errors[k]);
                 // BFF is conformal; where it folds (eg at sliver triangles) the flip-free SLIM may be good enough
+                // SLIM keeps triangles from folding, not parts apart. Where it could not help a chart that overlaps
+                // itself without a folded triangle, it is tried again only once the splits have halved that chart:
+                // a split often takes a few triangles off, and on a large rest the retry costs seconds each time (#4205)
+                int failed = failedAt == null ? 0 : failedAt[k];
                 if (c != null && !c.Injective) {
-                    Chart s = slim(c);
-                    if (s != null && s.Info.WithinLimits) c = s;
+                    bool noFold = overlapsOnly(c);
+                    if (noFold && failed > 0 && 2 * regions[k].Count > failed && regions[k].Count > SlimRetryFloor)
+                        System.Threading.Interlocked.Increment(ref SlimSkipped);
+                    else {
+                        Chart s = slim(c);
+                        if (s != null && s.Info.WithinLimits) c = s;
+                        else if (noFold) failed = regions[k].Count;
+                    }
                 }
+                if (c != null) c.SlimFailedAt = failed;
                 result[k] = c;
             });
             foreach (string error in errors)
                 if (error != null)
                     Error = error;
             return result;
+        }
+
+        // no UV triangle of the chart's map is flipped, of zero area or nearly collapsed
+        static bool overlapsOnly(Chart c)
+        {
+            ParameterizationDistortion d = c.Info.Distortion;
+            return d != null && d.FlippedTriangles + d.DegenerateUVTriangles == 0;
         }
 
         // cut the region into a disc, flatten with BFF (LSCM if BFF fails)
