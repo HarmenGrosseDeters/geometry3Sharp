@@ -145,10 +145,11 @@ if (hull.Dimension == 2) {
 
 - **Namespace & classes:** `g3.CatmullRomCurve2`, `g3.PolygonFillet2d`, `gs.PolygonEdgeRibbon2d`, `gs.FeatheredSkirt2d`
 - **Example:** [SidescrollerRibbonsExample.cs](../examples/SidescrollerRibbonsExample.cs)
-- **Splines (`CatmullRomCurve2`):** Open or closed 2D splines with `Uniform`, `Centripetal` (cusp-free per segment), or `Chordal` knots, exact Barry–Goldman evaluation, analytic first/second derivatives, curvature, and deterministic curvature-adaptive midpoint sampling (`SampleAdaptive`).
-- **Corner rounding (`PolygonFillet2d`):** Replaces corners above `MinTurnAngleDegrees` on a `Polygon2d` or `GeneralPolygon2d` (outer + holes) with circular arcs of `ArcSegments` segments; `ClampRadiusPerEdge` scales adjacent trim distances down to at most 98% of any shared edge so arcs never overlap (`SuccessClamped`).
-- **Normal-classified ribbons (`PolygonEdgeRibbon2d`):** Splits CCW outer and CW hole boundaries into contiguous `Top` (group `1`), `Side` (group `2`), and `Bottom` (group `3`) runs with continuous arc-length UVs, vertex colors `(zoneId / 2f, v, 1f)`, and miter beveling (`MiterLimit`).
-- **Feathered skirts (`FeatheredSkirt2d`):** Builds outward or inward alpha-feather strips (`VertexColors` `1 -> 0`) in triangle group `1`, optionally combined (`BuildOpaqueCoreAndSkirt`) with a `ConstrainedDelaunayMesh2` / `QualityMesh2` opaque core in group `0`.
+- **Splines (`CatmullRomCurve2`):** Open or closed 2D splines (`Uniform`, cusp-free `Centripetal`, `Chordal`) with Barry–Goldman evaluation, analytic derivatives, and curvature. `Sample`/`Derivative*` clamp `t` to `[0, 1]`; `SampleAdaptive` caps output at `maxSamples` (default `1_000_000`).
+- **Corner rounding (`PolygonFillet2d`):** Replaces corners above `MinTurnAngleDegrees` on a non-zero-area `Polygon2d` or `GeneralPolygon2d` with circular arcs (`ArcSegments` in `1..1024`). `ClampRadiusPerEdge` clamps adjacent trims to 98% of each shared edge so adjacent arcs never overlap; non-adjacent thin waists are not clipped.
+- **Normal-classified ribbons (`PolygonEdgeRibbon2d`):** Splits CCW outer and CW hole rings into contiguous `Top` (group `1`), `Side` (group `2`), and `Bottom` (group `3`) runs with butt ends at transitions, miter bevels, symmetric 180° split caps, and `(arcLength * UvScale, v)` `float` UVs.
+- **Feathered skirts (`FeatheredSkirt2d`):** Emits alpha-feather strips (`1 -> 0` vertex colors) in group `1` plus optional `ConstrainedDelaunayMesh2`/`QualityMesh2` core in group `0` (exposes `SteinerLimitReached`, `BadTriangleCount`). Traces the refined core boundary loops (zero T-junctions); thin waists below `FeatherWidth` can self-overlap.
+- **Range & UV precision:** Core meshing requires coordinates within `1e70` (`DelaunayMesh2.CoordinateLimit`). Both ribbon and skirt fail with `InvalidInput` if any coordinate or `float` UV overflows; recenter UTM coordinates locally or tune `UvScale` to preserve `float` UV precision.
 
 ---
 

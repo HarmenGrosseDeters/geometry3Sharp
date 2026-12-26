@@ -30,7 +30,7 @@ namespace gs
         NotComputed = 0,
         /// <summary> Mesh generated successfully. </summary>
         Success = 1,
-        /// <summary> Input polygon or options are invalid. </summary>
+        /// <summary> Input polygon, options, or UV/coordinate range are invalid. </summary>
         InvalidInput = 2,
         /// <summary> Computation was cancelled via <see cref="CancellationToken"/>. </summary>
         Cancelled = 3
@@ -43,9 +43,9 @@ namespace gs
     /// Assumes counter-clockwise outer ring and clockwise hole rings so that <c>(dy, -dx) / L</c> points outward from the solid
     /// (outward into empty space on the outer boundary, and inward into cave holes on hole boundaries).
     /// Consecutive edges of the same zone (including wrap-around across vertex 0) are merged into continuous quad strips
-    /// in the XY plane (<c>z = 0</c>, <c>+Z</c> CCW triangles), with continuous arc-length UVs, miter limit beveling,
-    /// per-zone triangle groups (<c>1</c> = Top, <c>2</c> = Side, <c>3</c> = Bottom), and vertex colors encoding
-    /// <c>(zoneId / 2f, v, 1f)</c>.
+    /// in the XY plane (<c>z = 0</c>, <c>+Z</c> CCW triangles) with butt ends at zone transitions, continuous arc-length
+    /// <c>float</c> UVs, miter limit beveling, symmetric squared-off caps at 180-degree spikes, per-zone triangle groups
+    /// (<c>1</c> = Top, <c>2</c> = Side, <c>3</c> = Bottom), and vertex colors encoding <c>(zoneId / 2f, v, 1f)</c>.
     /// </para>
     /// </summary>
     public sealed class PolygonEdgeRibbon2d
@@ -71,7 +71,7 @@ namespace gs
         /// <summary> Maximum miter extension factor (<c>&gt;= 1.0</c>); sharper corners are beveled cleanly. </summary>
         public double MiterLimit = 2.0;
 
-        /// <summary> Multiplier mapping boundary arc length to the U texture coordinate (<c>&gt;= 0</c>). </summary>
+        /// <summary> Multiplier mapping boundary arc length to the single-precision <c>float</c> U coordinate (<c>&gt;= 0</c>). </summary>
         public double UvScale = 1.0;
 
         /// <summary> Whether to generate edge ribbons around holes of <see cref="GeneralPolygon"/>. </summary>
@@ -79,6 +79,8 @@ namespace gs
 
         /// <summary> Optional cancellation token checked during ribbon construction. </summary>
         public CancellationToken Cancellation = default;
+
+        internal Action? OnStepForTests;
 
         /// <summary> Outcome status of the most recent <see cref="Compute"/> call. </summary>
         public RibbonStatus Status { get; private set; } = RibbonStatus.NotComputed;
@@ -110,21 +112,21 @@ namespace gs
                 (Polygon != null && GeneralPolygon != null)) {
                 return Fail("Set either Polygon or GeneralPolygon (exclusively).");
             }
-            if (!(OuterWidth >= 0.0) || double.IsInfinity(OuterWidth))
+            if (!(OuterWidth >= 0.0) || !MathUtil.IsFinite(OuterWidth))
                 return Fail("OuterWidth must be finite and non-negative.");
-            if (!(InnerWidth >= 0.0) || double.IsInfinity(InnerWidth))
+            if (!(InnerWidth >= 0.0) || !MathUtil.IsFinite(InnerWidth))
                 return Fail("InnerWidth must be finite and non-negative.");
-            if (!(OuterWidth + InnerWidth > 0.0))
-                return Fail("OuterWidth + InnerWidth must be positive.");
+            if (!(OuterWidth > 0.0 || InnerWidth > 0.0))
+                return Fail("At least one of OuterWidth or InnerWidth must be positive.");
             if (!(TopMinNormalY >= -1.0 && TopMinNormalY <= 1.0))
                 return Fail("TopMinNormalY must be finite and in [-1, 1].");
             if (!(BottomMaxNormalY >= -1.0 && BottomMaxNormalY <= 1.0))
                 return Fail("BottomMaxNormalY must be finite and in [-1, 1].");
             if (BottomMaxNormalY > TopMinNormalY)
                 return Fail("BottomMaxNormalY must be less than or equal to TopMinNormalY.");
-            if (!(MiterLimit >= 1.0) || double.IsInfinity(MiterLimit))
+            if (!(MiterLimit >= 1.0) || !MathUtil.IsFinite(MiterLimit))
                 return Fail("MiterLimit must be finite and at least 1.0.");
-            if (!(UvScale >= 0.0) || double.IsInfinity(UvScale))
+            if (!(UvScale >= 0.0) || !MathUtil.IsFinite(UvScale))
                 return Fail("UvScale must be finite and non-negative.");
 
             var rings = new List<List<Vector2d>>();
@@ -167,8 +169,8 @@ namespace gs
 
                 for (int e = 0; e < n; ++e) {
                     Vector2d diff = pts[(e + 1) % n] - pts[e];
-                    double len = SafeLength(diff);
-                    if (!(len > 0.0) || double.IsInfinity(len))
+                    double len = CatmullRomCurve2.SafeLength(diff);
+                    if (!(len > 0.0) || !MathUtil.IsFinite(len))
                         return Fail($"Ring {r} edge {e} has zero length or overflows double range.");
                     Vector2d t = new Vector2d(diff.x / len, diff.y / len);
                     Vector2d norm = new Vector2d(t.y, -t.x);
@@ -189,7 +191,6 @@ namespace gs
                 }
 
                 if (startEdge == -1) {
-                    // Single closed run covering the entire ring.
                     var allEdges = new int[n];
                     for (int i = 0; i < n; ++i)
                         allEdges[i] = i;
@@ -200,9 +201,12 @@ namespace gs
                         mesh, pts, tangents, normals, lengths, allEdges, isClosed: true,
                         InnerWidth, OuterWidth, MiterLimit, UvScale,
                         groupId: (int)z + 1, colorInner, colorOuter,
-                        innerV: 0.0f, outerV: 1.0f, Cancellation, out _, out bool cancelled);
+                        innerV: 0.0f, outerV: 1.0f, Cancellation, OnStepForTests,
+                        out _, out bool cancelled, out string runErr);
                     if (cancelled)
                         return Cancelled();
+                    if (runErr.Length > 0)
+                        return Fail(runErr);
                     totalRuns++;
                 } else {
                     int cursor = 0;
@@ -223,15 +227,21 @@ namespace gs
                             mesh, pts, tangents, normals, lengths, runEdges, isClosed: false,
                             InnerWidth, OuterWidth, MiterLimit, UvScale,
                             groupId: (int)z + 1, colorInner, colorOuter,
-                            innerV: 0.0f, outerV: 1.0f, Cancellation, out _, out bool cancelled);
+                            innerV: 0.0f, outerV: 1.0f, Cancellation, OnStepForTests,
+                            out _, out bool cancelled, out string runErr);
                         if (cancelled)
                             return Cancelled();
+                        if (runErr.Length > 0)
+                            return Fail(runErr);
 
                         totalRuns++;
                         cursor += runLen;
                     }
                 }
             }
+
+            if (mesh.TriangleCount == 0)
+                return Fail("Ribbon generation produced zero valid triangles.");
 
             Result = mesh;
             RunCount = totalRuns;
@@ -314,11 +324,15 @@ namespace gs
             float innerV,
             float outerV,
             CancellationToken cancellation,
+            Action? onStep,
             out int trianglesAdded,
-            out bool cancelled)
+            out bool cancelled,
+            out string error)
         {
             trianglesAdded = 0;
             cancelled = false;
+            error = string.Empty;
+
             int kCount = runEdges.Length;
             int nRing = pts.Count;
 
@@ -333,32 +347,43 @@ namespace gs
                 Vector2d n0 = normals[e0];
                 Vector2d i0 = p0 - innerWidth * n0;
                 Vector2d o0 = p0 + outerWidth * n0;
-                prevInnerId = AppendRibbonVertex(mesh, i0, colorInner, 0.0f, innerV);
-                prevOuterId = AppendRibbonVertex(mesh, o0, colorOuter, 0.0f, outerV);
+                if (!TryAppendRibbonVertex(mesh, i0, colorInner, 0.0f, innerV, out prevInnerId, out error) ||
+                    !TryAppendRibbonVertex(mesh, o0, colorOuter, 0.0f, outerV, out prevOuterId, out error))
+                    return;
             } else {
                 int ePrev = runEdges[kCount - 1];
-                ComputeJoin(
+                if (!ComputeJoin(
                     p0,
                     tangents[ePrev], normals[ePrev], lengths[ePrev],
                     tangents[e0], normals[e0], lengths[e0],
                     innerWidth, outerWidth, miterLimit,
                     out _, out _,
                     out Vector2d iAfter, out Vector2d oAfter,
-                    out _);
-                prevInnerId = AppendRibbonVertex(mesh, iAfter, colorInner, 0.0f, innerV);
-                prevOuterId = AppendRibbonVertex(mesh, oAfter, colorOuter, 0.0f, outerV);
+                    out _, out error))
+                    return;
+                if (!TryAppendRibbonVertex(mesh, iAfter, colorInner, 0.0f, innerV, out prevInnerId, out error) ||
+                    !TryAppendRibbonVertex(mesh, oAfter, colorOuter, 0.0f, outerV, out prevOuterId, out error))
+                    return;
             }
 
             // Interior stations (1 .. kCount - 1) and closing station (kCount)
             for (int k = 0; k < kCount; ++k) {
+                onStep?.Invoke();
                 if (cancellation.IsCancellationRequested) {
                     cancelled = true;
                     return;
                 }
 
                 int eCurr = runEdges[k];
-                arcLen += lengths[eCurr];
-                float u = (float)(arcLen * uvScale);
+                double nextArc = arcLen + lengths[eCurr];
+                double uDouble = nextArc * uvScale;
+                float u = (float)uDouble;
+                if (!MathUtil.IsFinite(nextArc) || !MathUtil.IsFinite(uDouble) || !MathUtil.IsFinite(u)) {
+                    error = "Ribbon arc length or UV coordinate overflows finite float range.";
+                    return;
+                }
+                arcLen = nextArc;
+
                 int vNextIdx = (eCurr + 1) % nRing;
                 Vector2d pNext = pts[vNextIdx];
 
@@ -367,37 +392,50 @@ namespace gs
                     Vector2d nEnd = normals[eCurr];
                     Vector2d iEnd = pNext - innerWidth * nEnd;
                     Vector2d oEnd = pNext + outerWidth * nEnd;
-                    int nextInnerId = AppendRibbonVertex(mesh, iEnd, colorInner, u, innerV);
-                    int nextOuterId = AppendRibbonVertex(mesh, oEnd, colorOuter, u, outerV);
-                    trianglesAdded += AppendQuad(mesh, prevInnerId, prevOuterId, nextOuterId, nextInnerId, groupId);
+                    if (!TryAppendRibbonVertex(mesh, iEnd, colorInner, u, innerV, out int nextInnerId, out error) ||
+                        !TryAppendRibbonVertex(mesh, oEnd, colorOuter, u, outerV, out int nextOuterId, out error))
+                        return;
+                    if (!TryAppendQuad(mesh, prevInnerId, prevOuterId, nextOuterId, nextInnerId, groupId, out int quadTris, out error))
+                        return;
+                    trianglesAdded += quadTris;
                     break;
                 }
 
                 int eNext = isLast ? runEdges[0] : runEdges[k + 1];
-                ComputeJoin(
+                if (!ComputeJoin(
                     pNext,
                     tangents[eCurr], normals[eCurr], lengths[eCurr],
                     tangents[eNext], normals[eNext], lengths[eNext],
                     innerWidth, outerWidth, miterLimit,
                     out Vector2d iBefore, out Vector2d oBefore,
                     out Vector2d iAfter, out Vector2d oAfter,
-                    out int bevelKind);
+                    out int bevelKind, out error))
+                    return;
 
                 if (bevelKind == 0) {
-                    int nextInnerId = AppendRibbonVertex(mesh, iBefore, colorInner, u, innerV);
-                    int nextOuterId = AppendRibbonVertex(mesh, oBefore, colorOuter, u, outerV);
-                    trianglesAdded += AppendQuad(mesh, prevInnerId, prevOuterId, nextOuterId, nextInnerId, groupId);
+                    if (!TryAppendRibbonVertex(mesh, iBefore, colorInner, u, innerV, out int nextInnerId, out error) ||
+                        !TryAppendRibbonVertex(mesh, oBefore, colorOuter, u, outerV, out int nextOuterId, out error))
+                        return;
+                    if (!TryAppendQuad(mesh, prevInnerId, prevOuterId, nextOuterId, nextInnerId, groupId, out int quadTris, out error))
+                        return;
+                    trianglesAdded += quadTris;
                     prevInnerId = nextInnerId;
                     prevOuterId = nextOuterId;
-                } else if (bevelKind > 0) {
+                } else if (bevelKind == 1) {
                     // Convex bevel on outer side: shared inner vertex, two outer vertices (oBefore, oAfter).
-                    int nextInnerId = AppendRibbonVertex(mesh, iBefore, colorInner, u, innerV);
-                    int nextOuterA = AppendRibbonVertex(mesh, oBefore, colorOuter, u, outerV);
-                    trianglesAdded += AppendQuad(mesh, prevInnerId, prevOuterId, nextOuterA, nextInnerId, groupId);
+                    if (!TryAppendRibbonVertex(mesh, iBefore, colorInner, u, innerV, out int nextInnerId, out error) ||
+                        !TryAppendRibbonVertex(mesh, oBefore, colorOuter, u, outerV, out int nextOuterA, out error))
+                        return;
+                    if (!TryAppendQuad(mesh, prevInnerId, prevOuterId, nextOuterA, nextInnerId, groupId, out int quadTris, out error))
+                        return;
+                    trianglesAdded += quadTris;
 
                     if (outerWidth > 0.0) {
-                        int nextOuterB = AppendRibbonVertex(mesh, oAfter, colorOuter, u, outerV);
-                        if (AppendCheckedTriangle(mesh, nextInnerId, nextOuterA, nextOuterB, groupId))
+                        if (!TryAppendRibbonVertex(mesh, oAfter, colorOuter, u, outerV, out int nextOuterB, out error))
+                            return;
+                        if (!TryAppendCheckedTriangle(mesh, nextInnerId, nextOuterA, nextOuterB, groupId, out bool added, out error))
+                            return;
+                        if (added)
                             trianglesAdded++;
                         prevInnerId = nextInnerId;
                         prevOuterId = nextOuterB;
@@ -405,15 +443,21 @@ namespace gs
                         prevInnerId = nextInnerId;
                         prevOuterId = nextOuterA;
                     }
-                } else {
+                } else if (bevelKind == -1) {
                     // Reflex bevel on inner side: shared outer vertex, two inner vertices (iBefore, iAfter).
-                    int nextOuterId = AppendRibbonVertex(mesh, oBefore, colorOuter, u, outerV);
-                    int nextInnerA = AppendRibbonVertex(mesh, iBefore, colorInner, u, innerV);
-                    trianglesAdded += AppendQuad(mesh, prevInnerId, prevOuterId, nextOuterId, nextInnerA, groupId);
+                    if (!TryAppendRibbonVertex(mesh, oBefore, colorOuter, u, outerV, out int nextOuterId, out error) ||
+                        !TryAppendRibbonVertex(mesh, iBefore, colorInner, u, innerV, out int nextInnerA, out error))
+                        return;
+                    if (!TryAppendQuad(mesh, prevInnerId, prevOuterId, nextOuterId, nextInnerA, groupId, out int quadTris, out error))
+                        return;
+                    trianglesAdded += quadTris;
 
                     if (innerWidth > 0.0) {
-                        int nextInnerB = AppendRibbonVertex(mesh, iAfter, colorInner, u, innerV);
-                        if (AppendCheckedTriangle(mesh, nextInnerA, nextOuterId, nextInnerB, groupId))
+                        if (!TryAppendRibbonVertex(mesh, iAfter, colorInner, u, innerV, out int nextInnerB, out error))
+                            return;
+                        if (!TryAppendCheckedTriangle(mesh, nextInnerA, nextOuterId, nextInnerB, groupId, out bool added, out error))
+                            return;
+                        if (added)
                             trianglesAdded++;
                         prevInnerId = nextInnerB;
                         prevOuterId = nextOuterId;
@@ -421,12 +465,26 @@ namespace gs
                         prevInnerId = nextInnerA;
                         prevOuterId = nextOuterId;
                     }
+                } else {
+                    // bevelKind == 2: 180-degree spike square-off split cap (symmetric on both edges, zero overshoot).
+                    if (!TryAppendRibbonVertex(mesh, iBefore, colorInner, u, innerV, out int nextInnerA, out error) ||
+                        !TryAppendRibbonVertex(mesh, oBefore, colorOuter, u, outerV, out int nextOuterA, out error))
+                        return;
+                    if (!TryAppendQuad(mesh, prevInnerId, prevOuterId, nextOuterA, nextInnerA, groupId, out int quadTris, out error))
+                        return;
+                    trianglesAdded += quadTris;
+
+                    if (!isLast) {
+                        if (!TryAppendRibbonVertex(mesh, iAfter, colorInner, u, innerV, out prevInnerId, out error) ||
+                            !TryAppendRibbonVertex(mesh, oAfter, colorOuter, u, outerV, out prevOuterId, out error))
+                            return;
+                    }
                 }
             }
         }
 
-        // bevelKind: 0 = single miter pair, +1 = convex outer bevel (oBefore -> oAfter), -1 = reflex inner bevel (iBefore -> iAfter)
-        static void ComputeJoin(
+        // bevelKind: 0 = single miter pair, +1 = convex outer bevel, -1 = reflex inner bevel, 2 = 180-deg square split cap
+        static bool ComputeJoin(
             Vector2d p,
             Vector2d t0,
             Vector2d n0,
@@ -441,10 +499,12 @@ namespace gs
             out Vector2d oBefore,
             out Vector2d iAfter,
             out Vector2d oAfter,
-            out int bevelKind)
+            out int bevelKind,
+            out string error)
         {
+            error = string.Empty;
             Vector2d bis = n0 + n1;
-            double bisLen = SafeLength(bis);
+            double bisLen = CatmullRomCurve2.SafeLength(bis);
             double cross = n0.x * n1.y - n0.y * n1.x;
             double dot = n0.x * n1.x + n0.y * n1.y;
             double minEdge = Math.Min(l0, l1);
@@ -459,6 +519,12 @@ namespace gs
                 if (miterFactor <= miterLimit) {
                     double sOut = outerWidth * miterFactor;
                     double sIn = innerWidth * miterFactor;
+                    if (!MathUtil.IsFinite(sOut) || !MathUtil.IsFinite(sIn)) {
+                        iBefore = oBefore = iAfter = oAfter = Vector2d.Zero;
+                        bevelKind = 0;
+                        error = "Miter offset overflows finite double range.";
+                        return false;
+                    }
                     if (sinHalf > 0.0) {
                         double maxProj = 0.45 * minEdge / sinHalf;
                         if (cross >= 0.0 && sIn > maxProj)
@@ -468,10 +534,16 @@ namespace gs
                     }
                     Vector2d iPt = p - sIn * bHat;
                     Vector2d oPt = p + sOut * bHat;
+                    if (!iPt.IsFinite || !oPt.IsFinite) {
+                        iBefore = oBefore = iAfter = oAfter = Vector2d.Zero;
+                        bevelKind = 0;
+                        error = "Mitered join position overflows finite double range.";
+                        return false;
+                    }
                     iBefore = iAfter = iPt;
                     oBefore = oAfter = oPt;
                     bevelKind = 0;
-                    return;
+                    return true;
                 }
 
                 // Miter exceeds limit: bevel on the diverging side and clamp miter on the converging side.
@@ -488,7 +560,6 @@ namespace gs
                     oBefore = p + outerWidth * n0 + lambda * t0;
                     oAfter = p + outerWidth * n1 - lambda * t1;
                     bevelKind = 1;
-                    return;
                 } else {
                     double sOut = outerWidth * capDistFactor;
                     if (sinHalf > 0.0) {
@@ -501,20 +572,41 @@ namespace gs
                     iBefore = p - innerWidth * n0 + lambda * t0;
                     iAfter = p - innerWidth * n1 - lambda * t1;
                     bevelKind = -1;
-                    return;
                 }
+                if (!iBefore.IsFinite || !oBefore.IsFinite || !iAfter.IsFinite || !oAfter.IsFinite) {
+                    error = "Beveled join position overflows finite double range.";
+                    return false;
+                }
+                return true;
             }
 
-            // 180-degree spike fallback: square off along t0 at MiterLimit.
-            double spikeOut = outerWidth * miterLimit;
-            iBefore = iAfter = p;
-            oBefore = p + outerWidth * n0 + spikeOut * t0;
-            oAfter = p + outerWidth * n1 + spikeOut * t0;
-            bevelKind = 1;
+            // 180-degree spike: symmetric squared-off split cap along n0 and n1 preserving both widths.
+            iBefore = p - innerWidth * n0;
+            oBefore = p + outerWidth * n0;
+            iAfter = p - innerWidth * n1;
+            oAfter = p + outerWidth * n1;
+            bevelKind = 2;
+            if (!iBefore.IsFinite || !oBefore.IsFinite || !iAfter.IsFinite || !oAfter.IsFinite) {
+                error = "180-degree cap position overflows finite double range.";
+                return false;
+            }
+            return true;
         }
 
-        static int AppendRibbonVertex(DMesh3 mesh, Vector2d pos, Vector3f color, float u, float v)
+        static bool TryAppendRibbonVertex(
+            DMesh3 mesh,
+            Vector2d pos,
+            Vector3f color,
+            float u,
+            float v,
+            out int vertexId,
+            out string error)
         {
+            if (!pos.IsFinite || !MathUtil.IsFinite(u) || !MathUtil.IsFinite(v)) {
+                vertexId = -1;
+                error = "Ribbon vertex position or UV overflows finite range.";
+                return false;
+            }
             var info = new NewVertexInfo {
                 v = new Vector3d(pos.x, pos.y, 0.0),
                 n = Vector3f.AxisZ,
@@ -524,42 +616,66 @@ namespace gs
                 bHaveC = true,
                 bHaveUV = true
             };
-            return mesh.AppendVertex(info);
+            vertexId = mesh.AppendVertex(info);
+            error = string.Empty;
+            return true;
         }
 
-        static int AppendQuad(DMesh3 mesh, int i0, int o0, int o1, int i1, int groupId)
+        static bool TryAppendQuad(
+            DMesh3 mesh,
+            int i0,
+            int o0,
+            int o1,
+            int i1,
+            int groupId,
+            out int addedCount,
+            out string error)
         {
-            int count = 0;
-            if (AppendCheckedTriangle(mesh, i0, o0, o1, groupId))
-                count++;
-            if (AppendCheckedTriangle(mesh, i0, o1, i1, groupId))
-                count++;
-            return count;
+            addedCount = 0;
+            if (!TryAppendCheckedTriangle(mesh, i0, o0, o1, groupId, out bool a0, out error))
+                return false;
+            if (a0) addedCount++;
+            if (!TryAppendCheckedTriangle(mesh, i0, o1, i1, groupId, out bool a1, out error))
+                return false;
+            if (a1) addedCount++;
+            return true;
         }
 
-        internal static bool AppendCheckedTriangle(DMesh3 mesh, int a, int b, int c, int groupId)
+        internal static bool TryAppendCheckedTriangle(
+            DMesh3 mesh,
+            int a,
+            int b,
+            int c,
+            int groupId,
+            out bool added,
+            out string error)
         {
+            added = false;
             Vector3d pa = mesh.GetVertex(a);
             Vector3d pb = mesh.GetVertex(b);
             Vector3d pc = mesh.GetVertex(c);
-            double area2 = (pb.x - pa.x) * (pc.y - pa.y) - (pb.y - pa.y) * (pc.x - pa.x);
-            if (!(area2 > 0.0))
+            if (!pa.IsFinite || !pb.IsFinite || !pc.IsFinite) {
+                error = "Triangle vertex is not finite.";
                 return false;
-            return mesh.AppendTriangle(a, b, c, groupId) >= 0;
-        }
+            }
 
-        internal static double SafeLength(Vector2d v)
-        {
-            double ax = Math.Abs(v.x);
-            double ay = Math.Abs(v.y);
-            double m = Math.Max(ax, ay);
-            if (m == 0.0)
-                return 0.0;
-            if (double.IsInfinity(m))
-                return double.PositiveInfinity;
-            double rx = ax / m;
-            double ry = ay / m;
-            return m * Math.Sqrt(rx * rx + ry * ry);
+            int orient = ExactPredicates.Orient2d(
+                new Vector2d(pa.x, pa.y),
+                new Vector2d(pb.x, pb.y),
+                new Vector2d(pc.x, pc.y));
+            if (orient <= 0) {
+                error = string.Empty;
+                return true;
+            }
+
+            int tid = mesh.AppendTriangle(a, b, c, groupId);
+            if (tid < 0) {
+                error = $"DMesh3.AppendTriangle rejected triangle ({a}, {b}, {c}) with code {tid}.";
+                return false;
+            }
+            added = true;
+            error = string.Empty;
+            return true;
         }
     }
 }

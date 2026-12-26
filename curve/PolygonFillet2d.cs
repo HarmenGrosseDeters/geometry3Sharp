@@ -16,19 +16,29 @@ namespace g3
         NotComputed = 0,
         /// <summary> All corners were filleted at the requested <see cref="PolygonFillet2d.Radius"/>. </summary>
         Success = 1,
-        /// <summary> Succeeded, with one or more corners clamped to prevent adjacent arcs from overlapping. </summary>
+        /// <summary> Succeeded, with one or more corners clamped to prevent adjacent arcs along any shared edge from overlapping. </summary>
         SuccessClamped = 2,
-        /// <summary> Input polygon or parameters are invalid. </summary>
+        /// <summary> Input polygon or parameters are invalid or overflowed finite double range. </summary>
         InvalidInput = 3
     }
 
     /// <summary>
-    /// Intersection-free 2D polygon corner rounding for a single <see cref="Polygon2d"/> or a
-    /// <see cref="GeneralPolygon2d"/> (outer ring and holes), with proportional per-edge trim clamping
-    /// so adjacent fillet arcs never overlap.
+    /// 2D polygon corner rounding for a single <see cref="Polygon2d"/> or a <see cref="GeneralPolygon2d"/>
+    /// (outer ring and holes), with proportional per-edge trim clamping so adjacent fillet arcs along each
+    /// shared edge never overlap.
+    /// <para>
+    /// Preserves original ring winding (counter-clockwise outer, clockwise holes). Assumes simple, non-zero-area
+    /// rings; per-edge clamping prevents overlap between adjacent corners on every edge, though non-adjacent
+    /// thin waists narrower than <c>2 * Radius</c> are not offset-clipped.
+    /// </para>
     /// </summary>
     public sealed class PolygonFillet2d
     {
+        /// <summary> Upper bound on <see cref="ArcSegments"/> to prevent integer overflow and unbounded allocation. </summary>
+        public const int MaxArcSegments = 1024;
+
+        const int MaxTotalOutputVertices = 10_000_000;
+
         /// <summary> Single polygon to fillet (mutually exclusive with <see cref="InputGeneralPolygon"/>). </summary>
         public Polygon2d? InputPolygon;
 
@@ -38,7 +48,7 @@ namespace g3
         /// <summary> Target fillet radius (must be finite and &gt;= 0). </summary>
         public double Radius;
 
-        /// <summary> Number of circular arc segments per rounded corner (must be &gt;= 1). </summary>
+        /// <summary> Number of circular arc segments per rounded corner (must be in [1, <see cref="MaxArcSegments"/>]). </summary>
         public int ArcSegments = 6;
 
         /// <summary> Corners with turning angle strictly below this threshold in degrees are left unrounded. </summary>
@@ -78,10 +88,10 @@ namespace g3
                 (InputPolygon != null && InputGeneralPolygon != null)) {
                 return Fail("Set either InputPolygon or InputGeneralPolygon (exclusively).");
             }
-            if (!(Radius >= 0.0) || double.IsInfinity(Radius))
+            if (!(Radius >= 0.0) || !MathUtil.IsFinite(Radius))
                 return Fail("Radius must be finite and non-negative.");
-            if (ArcSegments < 1)
-                return Fail("ArcSegments must be at least 1.");
+            if (ArcSegments < 1 || ArcSegments > MaxArcSegments)
+                return Fail($"ArcSegments must be in [1, {MaxArcSegments}].");
             if (!(MinTurnAngleDegrees >= 0.0 && MinTurnAngleDegrees < 180.0))
                 return Fail("MinTurnAngleDegrees must be finite and in [0, 180).");
 
@@ -152,18 +162,17 @@ namespace g3
                 return false;
             }
 
-            if (Radius == 0.0) {
-                filleted = new Polygon2d(cleaned);
-                error = string.Empty;
-                return true;
+            if (!HasNonZeroScaledArea(cleaned)) {
+                error = "Ring has zero or non-finite signed area.";
+                return false;
             }
 
             var edgeLen = new double[n];
             var edgeDir = new Vector2d[n];
             for (int i = 0; i < n; ++i) {
                 Vector2d diff = cleaned[(i + 1) % n] - cleaned[i];
-                double len = SafeLength(diff);
-                if (!(len > 0.0) || double.IsInfinity(len)) {
+                double len = CatmullRomCurve2.SafeLength(diff);
+                if (!(len > 0.0) || !MathUtil.IsFinite(len)) {
                     error = $"Edge {i} has zero length or overflows double range.";
                     return false;
                 }
@@ -171,14 +180,28 @@ namespace g3
                 edgeDir[i] = new Vector2d(diff.x / len, diff.y / len);
             }
 
+            if (Radius == 0.0) {
+                filleted = new Polygon2d(cleaned);
+                error = string.Empty;
+                return true;
+            }
+
+            long maxOutVerts = (long)n * ((long)ArcSegments + 1L);
+            if (maxOutVerts > MaxTotalOutputVertices) {
+                error = $"Filleted vertex budget {maxOutVerts} exceeds limit {MaxTotalOutputVertices}.";
+                return false;
+            }
+
             double minAngleRad = MinTurnAngleDegrees * (Math.PI / 180.0);
             double sinMin = CoreMath.Sin(minAngleRad);
             double cosMin = CoreMath.Cos(minAngleRad);
 
             var active = new bool[n];
+            var preClamped = new bool[n];
             var cosTurn = new double[n];
             var crossTurn = new double[n];
             var absSinTurn = new double[n];
+            var tanHalfTurn = new double[n];
             var dWant = new double[n];
 
             for (int i = 0; i < n; ++i) {
@@ -192,8 +215,9 @@ namespace g3
                 double s = u1.x * u2.y - u1.y * u2.x;
                 double absS = Math.Abs(s);
 
-                // Skip 180-degree hairpin spikes or turns below MinTurnAngleDegrees.
-                if (1.0 + c <= 1e-12)
+                // Cancel-free tan(theta / 2) = |u2 - u1| / |u1 + u2|
+                double lenSum = CatmullRomCurve2.SafeLength(u1 + u2);
+                if (!(lenSum > 1e-12) || 1.0 + c <= 1e-12)
                     continue;
 
                 bool belowMin = MinTurnAngleDegrees == 0.0
@@ -202,11 +226,46 @@ namespace g3
                 if (belowMin || absS == 0.0)
                     continue;
 
+                double lenDiff = CatmullRomCurve2.SafeLength(u2 - u1);
+                double tanHalf = lenDiff / lenSum;
+                if (!(tanHalf > 0.0) || !MathUtil.IsFinite(tanHalf))
+                    continue;
+
+                double minEdge = Math.Min(edgeLen[(i - 1 + n) % n], edgeLen[i]);
+                double capSingle = 0.98 * minEdge;
+                double d;
+                if (ClampRadiusPerEdge) {
+                    if (tanHalf <= 1.0) {
+                        double prod = Radius * tanHalf;
+                        if (!MathUtil.IsFinite(prod) || prod > capSingle) {
+                            d = capSingle;
+                            preClamped[i] = true;
+                        } else {
+                            d = prod;
+                        }
+                    } else {
+                        double maxRadius = capSingle / tanHalf;
+                        if (Radius > maxRadius) {
+                            d = capSingle;
+                            preClamped[i] = true;
+                        } else {
+                            d = Radius * tanHalf;
+                        }
+                    }
+                } else {
+                    d = Radius * tanHalf;
+                    if (!MathUtil.IsFinite(d)) {
+                        error = $"Corner {i} tangent trim length overflows finite double range.";
+                        return false;
+                    }
+                }
+
                 active[i] = true;
                 cosTurn[i] = c;
                 crossTurn[i] = s;
                 absSinTurn[i] = absS;
-                dWant[i] = Radius * (absS / (1.0 + c));
+                tanHalfTurn[i] = tanHalf;
+                dWant[i] = d;
             }
 
             var cornerScale = new double[n];
@@ -216,17 +275,19 @@ namespace g3
             if (ClampRadiusPerEdge) {
                 for (int e = 0; e < n; ++e) {
                     int j = (e + 1) % n;
-                    double sum = dWant[e] + dWant[j];
-                    double maxSum = 0.98 * edgeLen[e];
-                    if (sum > maxSum) {
-                        double sc = maxSum / sum;
+                    // Normalize by edge length so sum cannot overflow even at 1e308.
+                    double r0 = dWant[e] / edgeLen[e];
+                    double r1 = dWant[j] / edgeLen[e];
+                    double rSum = r0 + r1;
+                    if (rSum > 0.98) {
+                        double sc = 0.98 / rSum;
                         if (sc < cornerScale[e]) cornerScale[e] = sc;
                         if (sc < cornerScale[j]) cornerScale[j] = sc;
                     }
                 }
             }
 
-            var outVerts = new List<Vector2d>(n * (ArcSegments + 1));
+            var outVerts = new List<Vector2d>((int)maxOutVerts);
             for (int i = 0; i < n; ++i) {
                 if (!active[i]) {
                     outVerts.Add(cleaned[i]);
@@ -234,7 +295,7 @@ namespace g3
                 }
 
                 double scale = cornerScale[i];
-                if (scale < 1.0)
+                if (preClamped[i] || scale < 1.0)
                     clampedCount++;
 
                 double d = dWant[i] * scale;
@@ -246,7 +307,11 @@ namespace g3
                 double c = cosTurn[i];
                 double s = crossTurn[i];
                 double absS = absSinTurn[i];
-                double r = d * ((1.0 + c) / absS);
+                double r = d / tanHalfTurn[i];
+                if (!MathUtil.IsFinite(r)) {
+                    error = $"Corner {i} arc radius overflows finite double range.";
+                    return false;
+                }
 
                 Vector2d u1 = edgeDir[(i - 1 + n) % n];
                 Vector2d u2 = edgeDir[i];
@@ -260,15 +325,27 @@ namespace g3
                 double theta = CoreMath.Atan2(absS, c);
 
                 Vector2d pCorner = cleaned[i];
-                outVerts.Add(pCorner - d * u1);
+                Vector2d t1Pt = pCorner - d * u1;
+                Vector2d t2Pt = pCorner + d * u2;
+                if (!t1Pt.IsFinite || !t2Pt.IsFinite || !oRel.IsFinite) {
+                    error = $"Corner {i} fillet geometry overflows finite double range.";
+                    return false;
+                }
+
+                outVerts.Add(t1Pt);
                 for (int k = 1; k < ArcSegments; ++k) {
                     double phi = theta * ((double)k / ArcSegments);
                     double cp = CoreMath.Cos(phi);
                     double sp = CoreMath.Sin(phi);
                     Vector2d offset = oRel + r * (cp * ex + sp * ey);
-                    outVerts.Add(pCorner + offset);
+                    Vector2d arcPt = pCorner + offset;
+                    if (!arcPt.IsFinite) {
+                        error = $"Corner {i} arc vertex overflows finite double range.";
+                        return false;
+                    }
+                    outVerts.Add(arcPt);
                 }
-                outVerts.Add(pCorner + d * u2);
+                outVerts.Add(t2Pt);
             }
 
             filleted = new Polygon2d(outVerts);
@@ -276,20 +353,30 @@ namespace g3
             return true;
         }
 
-        static bool SamePoint(Vector2d a, Vector2d b) => a.x == b.x && a.y == b.y;
-
-        static double SafeLength(Vector2d v)
+        internal static bool HasNonZeroScaledArea(List<Vector2d> pts)
         {
-            double ax = Math.Abs(v.x);
-            double ay = Math.Abs(v.y);
-            double m = Math.Max(ax, ay);
-            if (m == 0.0)
-                return 0.0;
-            if (double.IsInfinity(m))
-                return double.PositiveInfinity;
-            double rx = ax / m;
-            double ry = ay / m;
-            return m * Math.Sqrt(rx * rx + ry * ry);
+            double maxCoord = 0.0;
+            for (int i = 0; i < pts.Count; ++i)
+                maxCoord = Math.Max(maxCoord, Math.Max(Math.Abs(pts[i].x), Math.Abs(pts[i].y)));
+            if (!(maxCoord > 0.0) || !MathUtil.IsFinite(maxCoord))
+                return false;
+
+            int exp = (int)(((BitConverter.DoubleToInt64Bits(maxCoord) >> 52) & 0x7FFL) - 1023L);
+            int shift = -exp;
+            double ox = ExactPoint3.ScaleB(pts[0].x, shift);
+            double oy = ExactPoint3.ScaleB(pts[0].y, shift);
+
+            double area2 = 0.0;
+            for (int i = 1; i + 1 < pts.Count; ++i) {
+                double x1 = ExactPoint3.ScaleB(pts[i].x, shift) - ox;
+                double y1 = ExactPoint3.ScaleB(pts[i].y, shift) - oy;
+                double x2 = ExactPoint3.ScaleB(pts[i + 1].x, shift) - ox;
+                double y2 = ExactPoint3.ScaleB(pts[i + 1].y, shift) - oy;
+                area2 += x1 * y2 - y1 * x2;
+            }
+            return MathUtil.IsFinite(area2) && area2 != 0.0;
         }
+
+        static bool SamePoint(Vector2d a, Vector2d b) => a.x == b.x && a.y == b.y;
     }
 }

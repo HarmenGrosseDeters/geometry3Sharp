@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-using System.Collections.Generic;
+using System;
 using g3;
 using gs;
 
@@ -57,7 +57,8 @@ namespace g3.Examples
                 Radius = 0.6,
                 ArcSegments = 6
             };
-            fillet.Compute();
+            if (!fillet.Compute())
+                throw new InvalidOperationException("PolygonFillet2d failed: " + fillet.Error);
 
             // 3. Normal-classified edge trim ribbons (Top = 1, Side = 2, Bottom = 3) around the filleted ledge.
             var ribbon = new PolygonEdgeRibbon2d {
@@ -67,13 +68,16 @@ namespace g3.Examples
                 TopMinNormalY = 0.5,
                 BottomMaxNormalY = -0.5
             };
-            ribbon.Compute();
+            if (!ribbon.Compute())
+                throw new InvalidOperationException("PolygonEdgeRibbon2d failed: " + ribbon.Error);
 
             // 4. Opaque triangulated core (group 0) + alpha-feathered outward skirt (group 1).
             var skirt = FeatheredSkirt2d.BuildOpaqueCoreAndSkirt(
                 fillet.ResultGeneralPolygon,
                 featherWidth: 0.25,
                 coreMaxEdgeLength: 1.5);
+            if (skirt.Status != RibbonStatus.Success)
+                throw new InvalidOperationException("FeatheredSkirt2d failed: " + skirt.Error);
 
             return new Output {
                 SplineIsland = splineIsland,
