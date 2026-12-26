@@ -504,7 +504,7 @@ namespace g3cli
             if (repair.Flags.HasFlag(MeshRobustRepair.Losses.EnclosedSpace))
                 lost += (lost == "" ? "" : "; ") + "space that the input's surface encloses is empty in the result: " +
                     (100 * repair.MissingVolume).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) +
-                    " % of what reads as its solid. Either the alpha wrap went in through openings and the solid is gone, or the space was air (eg a lampshade, a room under a roof) and the result is right: look at it";
+                    " % of what reads as its solid. Mostly this space was air (eg in a lampshade, in a room under a roof) and the result is right; else the alpha wrap went in through openings and the solid is gone: look at it";
             if (repair.Flags.HasFlag(MeshRobustRepair.Losses.ThickenedSurface) == false || double.IsNaN(repair.Thickened))
                 return lost;
             return (lost == "" ? "" : lost + "; ") + "the repair made thin plates of surface without thickness (eg a flat sheet): " +
