@@ -245,10 +245,29 @@ sealed class Tree
                 if ((x > 0 || y > 0 || z > 0) && (x < 0 || y < 0 || z < 0)) continue;
                 if (a.Equals(b) && b.Equals(c)) continue;      // (no surface)
                 if (x == 0 || y == 0 || z == 0) return false;
-                hits.Add(((x * (a - o).Dot(d) + y * (b - o).Dot(d) + z * (c - o).Dot(d)) / (x + y + z), tri, x > 0 ? 1 : -1));
+                hits.Add((Place(o, d, a, b, c, x / (x + y + z), y / (x + y + z), z / (x + y + z)), tri, x > 0 ? 1 : -1));
             }
         }
         return true;
+    }
+
+    // where the line meets a triangle, from the weights of its corners. In a triangle thinner than the rounding the weights are noise and their point is
+    // beside the line, anywhere along the triangle: there the edge nearest to the line gives the place
+    static double Place(P3 o, P3 d, P3 a, P3 b, P3 c, double x, double y, double z)
+    {
+        P3 p = x * (a - o) + y * (b - o) + z * (c - o);
+        double t = p.Dot(d), size = Math.Max((b - a).Length, Math.Max((c - b).Length, (a - c).Length));
+        if ((p - t * d).Length <= 1e-9 * size) return t;
+        double best = double.MaxValue;
+        foreach (var (from, to) in new[] { (a, b), (b, c), (c, a) }) {
+            P3 u = to - from, w = from - o;
+            P3 across = u - u.Dot(d) * d;
+            double length = across.Dot(across), k = length == 0 ? 0 : Math.Clamp(-w.Dot(across) / length, 0, 1);
+            P3 q = w + k * u;
+            double off = (q - q.Dot(d) * d).Length;
+            if (off < best) { best = off; t = q.Dot(d); }
+        }
+        return t;
     }
 
     public double Distance(P3 p, double atMost = double.MaxValue)

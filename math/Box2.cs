@@ -33,8 +33,13 @@ namespace g3 {
 			AxisY = Vector2d.AxisY;
 		}
 		public Box2d(AxisAlignedBox2d aaBox) {
-			Extent = 0.5*aaBox.Diagonal;
-			Center = aaBox.Min + Extent;
+			if (aaBox.Max.x < aaBox.Min.x || aaBox.Max.y < aaBox.Min.y) {     // empty: no negative extents, as Box3d
+				Extent = new Vector2d(aaBox.Width * 0.5, aaBox.Height * 0.5);
+				Center = aaBox.Center;
+			} else {
+				Extent = 0.5*aaBox.Diagonal;
+				Center = aaBox.Min + Extent;
+			}
 			AxisX = Vector2d.AxisX;
 			AxisY = Vector2d.AxisY;
 		}
@@ -392,8 +397,13 @@ namespace g3 {
 			AxisY = Vector2f.AxisY;
 		}
 		public Box2f(AxisAlignedBox2f aaBox) {
-			Extent= 0.5f*aaBox.Diagonal;
-			Center = aaBox.Min + Extent;
+			if (aaBox.Max.x < aaBox.Min.x || aaBox.Max.y < aaBox.Min.y) {     // empty: no negative extents, as Box3f
+				Extent = new Vector2f(aaBox.Width * 0.5f, aaBox.Height * 0.5f);
+				Center = aaBox.Center;
+			} else {
+				Extent = 0.5f*aaBox.Diagonal;
+				Center = aaBox.Min + Extent;
+			}
 			AxisX = Vector2f.AxisX;
 			AxisY = Vector2f.AxisY;
 		}

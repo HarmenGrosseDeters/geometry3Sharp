@@ -130,6 +130,8 @@ namespace g3
                 return +1;
             }
 
+            if (sign0 == 0 && sign1 == 0 && sign2 == 0)
+                return MathUtil.InTriangleBounds(ref test, PointF(v0), PointF(v1), PointF(v2)) ? 0 : +1;
             return ((sign0 != 0 && sign1 != 0 && sign2 != 0) ? -1 : 0);
         }
 
@@ -146,6 +148,8 @@ namespace g3
             if ( (sign0 <= 0 && sign1 >= 0 && sign2 <= 0) ||
                  (sign0 >= 0 && sign1 <= 0 && sign2 >= 0 )) 
             {
+                if (sign0 == 0 && sign1 == 0 && sign2 == 0)
+                    return MathUtil.InTriangleBounds(ref test, PointF(v0), PointF(v1), PointF(v2)) ? 0 : +1;
                 return ((sign0 != 0 && sign1 != 0 && sign2 != 0) ? -1 : 0);
             }
             return +1;
