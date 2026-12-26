@@ -115,7 +115,7 @@ Full in-process before/after measurements (`EnableCoupledEscalation = false` vs 
 - **Flat layers.** Two inputs with a common plane that a rotation parts in the last digit leave layers without a thickness that `double` can hold. The rounding makes them flat and cuts them off from their material at single vertices (a pinch that the exact complex does not have). Their two sides have different triangles, so nothing cancels.
 - **Tiny places.** All corners of the defect triangles lie within the displacement bound, where several walls meet. No single edge there can collapse (the link condition of one wall fails).
 
-**Steps.** Each round starts from the defect lists of the audits, and ends with an audit of the whole complex; at most 8 rounds, each with fewer defects than the one before.
+**Steps.** Each round starts from the defect lists of the audits, and ends with an audit of the whole complex; at most 8 rounds. A round without a step ends them.
 
 1. `fill_flat_pieces`: a closed piece of a material between two parallel planes, and at most 4 ulp thick on average at the exact places of its vertices (`is_thin`, twice the volume over the area; the ulp of the component's largest coordinate; the places are rounded to doubles, so the limit is good to about 1.5 ulp), goes to the neighbour with the largest wall to it. That wall goes, the others change their material. No vertex moves.
 2. `TryCut`: a flat fan that hangs on its material elsewhere is cut off with a cap over its ring, and goes to a neighbour in the same way.

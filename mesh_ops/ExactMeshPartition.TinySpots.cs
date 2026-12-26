@@ -18,7 +18,7 @@ namespace g3
         // how many contacts (pinches) a step may make for each other defect that it removes, less one: a contact has a step of its own (TryCut)
         const int SpotDefectWeight = 4;
 
-        // a layer up to so many units in the last digit thick may go to a neighbour, as in AbsorbThinCells
+        // a layer up to so many units in the last digit thick may go to a neighbour (is_thin)
         const int MaxFlatUlps = 4;
 
         TinySpots lastSpots;

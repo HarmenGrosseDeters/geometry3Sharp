@@ -108,8 +108,14 @@ namespace g3
         {
             var corners = new Dictionary<int, List<int>>(vertices.Count);
             foreach (int vtx in vertices) corners[vtx] = new List<int>();
-            for (int c = 0; c < 3 * matTris.Count; ++c)
-                if (corners.TryGetValue(matTris[c / 3][c % 3], out List<int> at)) at.Add(c);
+            for (int i = 0; i < matTris.Count; ++i) {
+                Index3i t = matTris[i];
+                for (int k = 0; k < 3; ++k) {
+                    // (a triangle that has a vertex twice counts once there)
+                    if ((k > 0 && t[k] == t.a) || (k == 2 && t.c == t.b)) continue;
+                    if (corners.TryGetValue(t[k], out List<int> at)) at.Add(3 * i + k);
+                }
+            }
             return corners;
         }
 

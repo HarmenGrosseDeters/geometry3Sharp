@@ -908,6 +908,24 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ATriangleWithAVertexTwice_IsNoContact()
+        {
+            // it is a defect of its own; its two corners at one vertex are not two parts of the material that touch there
+            Complex exact = new Complex(), c = new Complex();
+            foreach (double at in new[] { 0.0, 5.0 }) {
+                int o = exact.Add(at, 0, 0);
+                exact.Add(at + 1, 0, 0); exact.Add(at, 1, 0); exact.Add(at, 0, 1);
+                exact.Tetrahedron(o, o + 1, o + 2, o + 3, 1);
+            }
+            c.Pos.AddRange(exact.Pos);
+            c.Tetrahedron(0, 1, 2, 3, 1);
+            c.Wall(4, 4, 5, 1, 0);
+            ExactMeshPartition.TinySpots s = c.Spots(exact);
+            Assert.Single(s.Degenerate);
+            Assert.DoesNotContain(s.Places, place => !place.Shell);
+        }
+
+        [Fact]
         public void CornersOfTwoExactFans_SayNothing()
         {
             var c = new Complex();
