@@ -31,6 +31,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.T9
             public int GroupId = -1;
             public string MaterialName = "";
             public short StlAttrib;
+            public int PolygonId = -1;
         }
 
         public sealed class ParsedMaterial
@@ -152,7 +153,8 @@ namespace geometry3Sharp.Tests.BugHuntG6.T9
             while (idx.Count > 3 && guard-- > 0) {
                 bool clipped = false;
                 int m = idx.Count;
-                for (int i = 0; i < m; ++i) {
+                for (int step = 1; step <= m; ++step) {
+                    int i = step % m;
                     int ia = idx[(i + m - 1) % m], ib = idx[i], ic = idx[(i + 1) % m];
                     if (Cross2(p2[ia], p2[ib], p2[ic]) <= 1e-12) continue;
                     bool anyInside = false;
@@ -251,10 +253,12 @@ namespace geometry3Sharp.Tests.BugHuntG6.T9
                     }
                     if (bad) continue;
                     var tris = TriangulatePolygon(fPts);
+                    int polyId = fPts.Length >= 4 ? lineNo : -1;
                     foreach (var (a, b, c) in tris) {
                         var pt = new ParsedTri {
                             Pa = fPts[a], Pb = fPts[b], Pc = fPts[c],
-                            GroupName = curGroup, GroupId = curGroupId, MaterialName = curMat
+                            GroupName = curGroup, GroupId = curGroupId, MaterialName = curMat,
+                            PolygonId = polyId
                         };
                         if (fNi[a] >= 0 && fNi[b] >= 0 && fNi[c] >= 0 && fNi[a] < norms.Count && fNi[b] < norms.Count && fNi[c] < norms.Count) {
                             pt.HasNormals = true;
@@ -467,9 +471,10 @@ namespace geometry3Sharp.Tests.BugHuntG6.T9
                                 fPts[k] = verts[fIdx[k]];
                             }
                             if (bad) continue;
+                            int polyId = fIdx.Length >= 4 ? (i + 1) : -1;
                             foreach (var (a, b, c) in TriangulatePolygon(fPts)) {
                                 int ia = fIdx[a], ib = fIdx[b], ic = fIdx[c];
-                                var pt = new ParsedTri { Pa = verts[ia], Pb = verts[ib], Pc = verts[ic], GroupId = fGroup };
+                                var pt = new ParsedTri { Pa = verts[ia], Pb = verts[ib], Pc = verts[ic], GroupId = fGroup, PolygonId = polyId };
                                 if (hasN) { pt.HasNormals = true; pt.Na = norms[ia]; pt.Nb = norms[ib]; pt.Nc = norms[ic]; }
                                 if (hasC) { pt.HasColors = true; pt.Ca = cols[ia]; pt.Cb = cols[ib]; pt.Cc = cols[ic]; }
                                 if (hasUV) { pt.HasUVs = true; pt.UVa = uvs[ia]; pt.UVb = uvs[ib]; pt.UVc = uvs[ic]; }
@@ -647,8 +652,9 @@ namespace geometry3Sharp.Tests.BugHuntG6.T9
                     if (vi < 0 || vi >= nV) { scene.Errors.Add($"OFF face {i} bad idx {vi}"); return scene; }
                     pts[j] = mesh.Positions[vi];
                 }
+                int polyId = k >= 4 ? (i + 1) : -1;
                 foreach (var (a, b, c) in TriangulatePolygon(pts))
-                    mesh.Triangles.Add(new ParsedTri { Pa = pts[a], Pb = pts[b], Pc = pts[c] });
+                    mesh.Triangles.Add(new ParsedTri { Pa = pts[a], Pb = pts[b], Pc = pts[c], PolygonId = polyId });
             }
             scene.Meshes.Add(mesh);
             return scene;

@@ -238,16 +238,30 @@ namespace geometry3Sharp.Tests.BugHuntG6.T9
             }
 
             var used = new bool[actTris.Count];
+            var matchedExp = new bool[expTris.Count];
             var groupMapE2A = new Dictionary<string, string>();
             var groupMapA2E = new Dictionary<string, string>();
-            double maxPosErr = 0, maxNormErr = 0, maxColErr = 0, maxUvErr = 0;
+            var deferredPolys = new Dictionary<int, List<int>>();
+
+            string CheckAndRecordGroup(T9IndependentParsers.ParsedTri e, T9IndependentParsers.ParsedTri a)
+            {
+                if (!opts.CheckGroupPartition || !expected.HasGroups) return "";
+                string gkE = !string.IsNullOrEmpty(e.GroupName) ? e.GroupName : e.GroupId.ToString();
+                string gkA = !string.IsNullOrEmpty(a.GroupName) ? a.GroupName : a.GroupId.ToString();
+                if (groupMapE2A.TryGetValue(gkE, out string prevA) && prevA != gkA)
+                    return $"{label}: group partition broken for group '{gkE}': mapped to both '{prevA}' and '{gkA}'";
+                if (groupMapA2E.TryGetValue(gkA, out string prevE) && prevE != gkE)
+                    return $"{label}: groups merged: '{prevE}' and '{gkE}' both mapped to '{gkA}'";
+                groupMapE2A[gkE] = gkA;
+                groupMapA2E[gkA] = gkE;
+                return "";
+            }
 
             for (int i = 0; i < expTris.Count; ++i) {
                 var e = expTris[i];
                 Vector3d ce = (e.Pa + e.Pb + e.Pc) / 3.0;
                 var bk = Key(ce);
                 int bestJ = -1;
-                int bestRot = -1;
                 double bestScore = double.MaxValue;
                 bool sawFlipped = false;
                 string nearFailReason = null;
@@ -273,32 +287,129 @@ namespace geometry3Sharp.Tests.BugHuntG6.T9
                         if (score < bestScore) {
                             bestScore = score;
                             bestJ = j;
-                            bestRot = rot;
-                            maxPosErr = Math.Max(maxPosErr, posErr);
-                            maxNormErr = Math.Max(maxNormErr, nErr);
-                            maxColErr = Math.Max(maxColErr, cErr);
-                            maxUvErr = Math.Max(maxUvErr, uErr);
                         }
                     }
                 }
 
                 if (bestJ < 0) {
+                    if (e.PolygonId >= 0) {
+                        if (!deferredPolys.TryGetValue(e.PolygonId, out var pl)) deferredPolys[e.PolygonId] = pl = new List<int>();
+                        pl.Add(i);
+                        continue;
+                    }
                     if (nearFailReason != null) return $"{label}: tri[{i}] attribute mismatch: {nearFailReason}";
                     if (sawFlipped) return $"{label}: tri[{i}] winding FLIPPED at centroid ({ce.x:G6},{ce.y:G6},{ce.z:G6})";
                     return $"{label}: tri[{i}] position lost/moved beyond tol={opts.PosTol:G3} at ({e.Pa.x:G7},{e.Pa.y:G7},{e.Pa.z:G7})";
                 }
                 used[bestJ] = true;
+                matchedExp[i] = true;
+                string gErr = CheckAndRecordGroup(e, actTris[bestJ]);
+                if (gErr != "") return gErr;
+            }
 
-                if (opts.CheckGroupPartition && expected.HasGroups) {
-                    string gkE = !string.IsNullOrEmpty(e.GroupName) ? e.GroupName : e.GroupId.ToString();
-                    var a = actTris[bestJ];
-                    string gkA = !string.IsNullOrEmpty(a.GroupName) ? a.GroupName : a.GroupId.ToString();
-                    if (groupMapE2A.TryGetValue(gkE, out string prevA) && prevA != gkA)
-                        return $"{label}: group partition broken for group '{gkE}': mapped to both '{prevA}' and '{gkA}'";
-                    if (groupMapA2E.TryGetValue(gkA, out string prevE) && prevE != gkE)
-                        return $"{label}: groups merged: '{prevE}' and '{gkE}' both mapped to '{gkA}'";
-                    groupMapE2A[gkE] = gkA;
-                    groupMapA2E[gkA] = gkE;
+            // Diagonal-independent verification for polygons (k >= 4) where reader chose a different valid triangulation diagonal
+            if (deferredPolys.Count > 0) {
+                foreach (var kv in deferredPolys) {
+                    var expPolyTris = kv.Value.Select(idx => expTris[idx]).ToList();
+                    // Collect unique corners of this polygon from its expected triangles
+                    var corners = new List<(Vector3d P, bool HasN, Vector3f N, bool HasC, Vector3f C, bool HasUV, Vector2f UV)>();
+                    int FindOrAddCorner(Vector3d p, bool hn, Vector3f n, bool hc, Vector3f c, bool hu, Vector2f u) {
+                        for (int ci = 0; ci < corners.Count; ++ci)
+                            if ((corners[ci].P - p).Length <= opts.PosTol) return ci;
+                        corners.Add((p, hn, n, hc, c, hu, u));
+                        return corners.Count - 1;
+                    }
+                    var expEdges = new Dictionary<(int, int), int>();
+                    void AddEdge(Dictionary<(int, int), int> map, int u, int v) {
+                        if (map.TryGetValue((v, u), out int rev) && rev > 0) {
+                            if (rev == 1) map.Remove((v, u)); else map[(v, u)] = rev - 1;
+                        } else {
+                            map[(u, v)] = map.TryGetValue((u, v), out int cur) ? cur + 1 : 1;
+                        }
+                    }
+                    Vector3d expAreaVec = Vector3d.Zero;
+                    double expAreaSum = 0;
+                    foreach (var et in expPolyTris) {
+                        int ia = FindOrAddCorner(et.Pa, et.HasNormals, et.Na, et.HasColors, et.Ca, et.HasUVs, et.UVa);
+                        int ib = FindOrAddCorner(et.Pb, et.HasNormals, et.Nb, et.HasColors, et.Cb, et.HasUVs, et.UVb);
+                        int ic = FindOrAddCorner(et.Pc, et.HasNormals, et.Nc, et.HasColors, et.Cc, et.HasUVs, et.UVc);
+                        AddEdge(expEdges, ia, ib); AddEdge(expEdges, ib, ic); AddEdge(expEdges, ic, ia);
+                        Vector3d cr = 0.5 * (et.Pb - et.Pa).Cross(et.Pc - et.Pa);
+                        expAreaVec += cr;
+                        expAreaSum += cr.Length;
+                    }
+                    Vector3d polyNormal = expAreaVec.Length > 0 ? expAreaVec.Normalized : Vector3d.Zero;
+
+                    // Find unused actual triangles whose 3 vertices match corners of this polygon (with attributes!)
+                    var matchedAct = new List<int>();
+                    var actEdges = new Dictionary<(int, int), int>();
+                    double actAreaSum = 0;
+                    Vector3d actAreaVec = Vector3d.Zero;
+                    string cornerAttrErr = null;
+                    for (int j = 0; j < actTris.Count; ++j) {
+                        if (used[j]) continue;
+                        var at = actTris[j];
+                        int MatchCorner(Vector3d p) {
+                            int best = -1; double bd = opts.PosTol;
+                            for (int ci = 0; ci < corners.Count; ++ci) {
+                                double d = (corners[ci].P - p).Length;
+                                if (d <= bd) { bd = d; best = ci; }
+                            }
+                            return best;
+                        }
+                        int ia = MatchCorner(at.Pa), ib = MatchCorner(at.Pb), ic = MatchCorner(at.Pc);
+                        if (ia < 0 || ib < 0 || ic < 0 || ia == ib || ib == ic || ic == ia) continue;
+
+                        // Check material & corner attributes
+                        var refE = expPolyTris[0];
+                        if (opts.CheckMaterials && !string.Equals(refE.MaterialName ?? "", at.MaterialName ?? "", StringComparison.Ordinal)) {
+                            cornerAttrErr = $"material '{at.MaterialName}' != '{refE.MaterialName}'";
+                            continue;
+                        }
+                        bool CheckOneCorner(int ci, Vector3f an, Vector3f ac, Vector2f au) {
+                            var ec = corners[ci];
+                            if (opts.CheckNormals && ec.HasN) {
+                                if (!at.HasNormals) { cornerAttrErr = "missing normals on polygon tri"; return false; }
+                                if (NormalDist(ec.N, an) > opts.NormalTol) { cornerAttrErr = $"polygon corner normal mismatch (exp={ec.N}, act={an})"; return false; }
+                            }
+                            if (opts.CheckColors && ec.HasC) {
+                                if (!at.HasColors) { cornerAttrErr = "missing colors on polygon tri"; return false; }
+                                if ((ec.C - ac).Length > opts.ColorTol) { cornerAttrErr = $"polygon corner color mismatch (exp={ec.C}, act={ac})"; return false; }
+                            }
+                            if (opts.CheckUVs && ec.HasUV) {
+                                if (!at.HasUVs) { cornerAttrErr = "missing UVs on polygon tri"; return false; }
+                                if ((ec.UV - au).Length > opts.UVTol) { cornerAttrErr = $"polygon corner UV mismatch (exp={ec.UV}, act={au})"; return false; }
+                            }
+                            return true;
+                        }
+                        if (!CheckOneCorner(ia, at.Na, at.Ca, at.UVa) ||
+                            !CheckOneCorner(ib, at.Nb, at.Cb, at.UVb) ||
+                            !CheckOneCorner(ic, at.Nc, at.Cc, at.UVc))
+                            continue;
+
+                        Vector3d cr = 0.5 * (at.Pb - at.Pa).Cross(at.Pc - at.Pa);
+                        if (polyNormal.LengthSquared > 0 && cr.Dot(polyNormal) < -1e-9) continue; // flipped!
+                        matchedAct.Add(j);
+                        AddEdge(actEdges, ia, ib); AddEdge(actEdges, ib, ic); AddEdge(actEdges, ic, ia);
+                        actAreaVec += cr;
+                        actAreaSum += cr.Length;
+                        if (matchedAct.Count == expPolyTris.Count) break;
+                    }
+
+                    if (matchedAct.Count != expPolyTris.Count) {
+                        return $"{label}: polygon(id={kv.Key}) unmatched (matched {matchedAct.Count}/{expPolyTris.Count} tris{(cornerAttrErr != null ? ", " + cornerAttrErr : "")})";
+                    }
+                    double areaTol = Math.Max(1e-5 * expAreaSum, opts.PosTol * Math.Max(1.0, Math.Sqrt(expAreaSum)) * 10.0);
+                    if (Math.Abs(actAreaSum - expAreaSum) > areaTol || (actAreaVec - expAreaVec).Length > areaTol)
+                        return $"{label}: polygon(id={kv.Key}) area/orientation mismatch: actArea={actAreaSum:G7}, expArea={expAreaSum:G7}";
+                    if (actEdges.Count != expEdges.Count || expEdges.Any(e => !actEdges.TryGetValue(e.Key, out int v) || v != e.Value))
+                        return $"{label}: polygon(id={kv.Key}) triangulation boundary mismatch (wrong diagonal or flipped winding)";
+
+                    foreach (int j in matchedAct) {
+                        used[j] = true;
+                        string gErr = CheckAndRecordGroup(expPolyTris[0], actTris[j]);
+                        if (gErr != "") return gErr;
+                    }
                 }
             }
             return "";
