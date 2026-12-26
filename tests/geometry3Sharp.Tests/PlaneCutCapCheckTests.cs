@@ -554,7 +554,7 @@ namespace geometry3Sharp.Tests
             int apart = 0;
             for (int i = 0; i < 2000; ++i) {
                 AxisAlignedBox3d[] corners = Enumerable.Range(0, 3).Select(_ => new AxisAlignedBox3d(Point(4), 0.5 * random.NextDouble())).ToArray();
-                ExactMeshCapCheck.Walls.axes_of(ref corners[0], ref corners[1], ref corners[2], axes);
+                ExactMeshAlignedBoxes.AxesOf(ref corners[0], ref corners[1], ref corners[2], axes);
                 for (int k = 0; k < 20; ++k) {
                     double u = random.NextDouble(), v = random.Next(2) * (1 - u);
                     Vector3d p = In(corners[0]) * (1 - u - v) + In(corners[1]) * u + In(corners[2]) * v;
