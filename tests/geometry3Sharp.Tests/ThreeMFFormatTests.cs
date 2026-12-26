@@ -669,12 +669,12 @@ namespace geometry3Sharp.Tests
             Assert.Equal(IOCode.FileParsingError, result.code);
         }
 
-        // zip64: the place of the list stands in a record of its own (packages above 4 GB, and some writers always)
-        [Fact]
-        public void Read_Zip64Package_IsChecked()
+        // zip64: the place of the list stands in a record of its own (packages above 4 GB, and some writers always).
+        // The end record asks for it with all bits set in any of its values; what else it says does not count then.
+        static byte[] Zip64Package(ushort disk, ushort count, uint start, int comment, out List<int> records)
         {
             byte[] package = ThreePartPackage(CompressionLevel.Optimal);
-            List<int> records = DirectoryRecords(package);
+            records = DirectoryRecords(package);
             int end = package.Length - 22;
             Assert.Equal(0x06054b50u, Get32(package, end));
             MemoryStream ms = new MemoryStream();
@@ -683,10 +683,20 @@ namespace geometry3Sharp.Tests
             w.Write(0x06064b50u); w.Write(44L); w.Write((ushort)45); w.Write((ushort)45); w.Write(0u); w.Write(0u);
             w.Write(3L); w.Write(3L); w.Write((long)(end - records[0])); w.Write((long)records[0]);
             w.Write(0x07064b50u); w.Write(0u); w.Write((long)end); w.Write(1u);
-            w.Write(0x06054b50u); w.Write((ushort)0); w.Write((ushort)0); w.Write((ushort)0xffff); w.Write((ushort)0xffff);
-            w.Write(0xffffffffu); w.Write(0xffffffffu); w.Write((ushort)0);
+            w.Write(0x06054b50u); w.Write(disk); w.Write(disk); w.Write(count); w.Write(count);
+            w.Write(0xffffffffu); w.Write(start); w.Write((ushort)comment); w.Write(new byte[comment]);
             w.Flush();
-            byte[] zip64 = ms.ToArray();
+            return ms.ToArray();
+        }
+
+        [Theory]
+        [InlineData(0, 0xffff, 0xffffffff, 0)]
+        [InlineData(0, 3, 0xffffffff, 65535)]
+        [InlineData(0, 0xffff, 0, 0)]
+        [InlineData(0xffff, 3, 0, 0)]
+        public void Read_Zip64Package_IsChecked(int disk, int count, uint start, int comment)
+        {
+            byte[] zip64 = Zip64Package((ushort)disk, (ushort)count, start, comment, out List<int> records);
             Assert.Equal(2, Read(zip64, out IOReadResult result).Count);
             Assert.Equal(IOCode.Ok, result.code);
             Assert.Empty(Warnings(zip64));
@@ -694,6 +704,51 @@ namespace geometry3Sharp.Tests
             Read(zip64, out result);
             Assert.Equal(IOCode.FileParsingError, result.code);
             Assert.Contains("3D/model.model is damaged", result.message);
+        }
+
+        // a zip file stored inside the package has a list and an end record of its own: the last ones count
+        [Fact]
+        public void Read_PackageHoldingAnotherZip_IsChecked()
+        {
+            MemoryStream ms = new MemoryStream();
+            using (ZipArchive zip = new ZipArchive(ms, ZipArchiveMode.Create, true)) {
+                using (Stream s = zip.CreateEntry("Metadata/inner.zip", CompressionLevel.NoCompression).Open()) {
+                    byte[] inner = ThreePartPackage(CompressionLevel.Optimal);
+                    s.Write(inner, 0, inner.Length);
+                }
+                write_entry(zip, "_rels/.rels", Rels);
+                write_entry(zip, "3D/model.model", Model("<object id=\"1\" type=\"model\">" + TetMesh + "</object>", "<item objectid=\"1\"/>"));
+            }
+            byte[] package = ms.ToArray();
+            Assert.Single(Read(package, out IOReadResult result));
+            Assert.Equal(IOCode.Ok, result.code);
+            Assert.Empty(Warnings(package));
+            package[DirectoryRecords(package).Last() + 16] ^= 1;
+            Read(package, out result);
+            Assert.Equal(IOCode.FileParsingError, result.code);
+        }
+
+        // a stream may return fewer bytes than asked for (a network or packed stream)
+        sealed class ShortReadStream : MemoryStream
+        {
+            public ShortReadStream(byte[] data) : base(data, false) { }
+            public override int Read(byte[] buffer, int offset, int count) => base.Read(buffer, offset, Math.Min(count, 7));
+#if NETCOREAPP
+            public override int Read(Span<byte> buffer) => base.Read(buffer.Slice(0, Math.Min(buffer.Length, 7)));
+#endif
+        }
+
+        [Fact]
+        public void Read_StreamWithShortReads_IsChecked()
+        {
+            byte[] package = ThreePartPackage(CompressionLevel.Optimal);
+            List<string> warnings = new List<string>();
+            ThreeMFReader reader = new ThreeMFReader();
+            reader.warningEvent += (text, _) => warnings.Add(text);
+            Assert.Equal(IOCode.Ok, reader.Read(new ShortReadStream(package), ReadOptions.Defaults, new DMesh3Builder()).code);
+            Assert.Empty(warnings);
+            package[DirectoryRecords(package)[1] + 16] ^= 1;
+            Assert.Equal(IOCode.FileParsingError, reader.Read(new ShortReadStream(package), ReadOptions.Defaults, new DMesh3Builder()).code);
         }
 
         // extra fields and comments of the entries (many writers store file times or rights there) lie between the checksums

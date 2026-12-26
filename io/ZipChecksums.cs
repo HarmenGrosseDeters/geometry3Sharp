@@ -45,19 +45,19 @@ namespace g3
         // the checksums in the order of the list, which is that of ZipArchive.Entries, or null
         static List<uint> read_list(Stream stream, int count)
         {
-            // the end record: 22 bytes and a comment of at most 65535, searched from the end as ZipArchive does
+            // the end record: 22 bytes and a comment of at most 65535, searched from the end as ZipArchive does (and 20 bytes of zip64 before it)
             long length = stream.Length;
-            byte[] tail = read_at(stream, Math.Max(0, length - 22 - 65535), (int)Math.Min(length, 22 + 65535));
+            byte[] tail = read_at(stream, Math.Max(0, length - 42 - 65535), (int)Math.Min(length, 42 + 65535));
             int end = tail.Length - 22;
             while (end >= 0 && get32(tail, end) != 0x06054b50)
                 --end;
             if (end < 0)
                 return null;
             long offset = get32(tail, end + 16);
-            if (offset == 0xffffffff) {
-                // zip64: the locator lies before the end record and holds the place of the zip64 end record
-                if (end < 20 || get32(tail, end - 20) != 0x07064b50)
-                    return null;
+            // zip64: the locator lies before the end record and holds the place of the zip64 end record. As in ZipArchive, any value
+            // that does not fit (all bits set: the number of the disk, the count or the place of the list) asks for it.
+            bool masked = offset == 0xffffffff || get16(tail, end + 4) == 0xffff || get16(tail, end + 10) == 0xffff;
+            if (masked && end >= 20 && get32(tail, end - 20) == 0x07064b50) {
                 byte[] end64 = read_at(stream, get64(tail, end - 20 + 8), 56);
                 if (get32(end64, 0) != 0x06064b50)
                     return null;
