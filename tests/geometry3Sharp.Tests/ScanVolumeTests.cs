@@ -8,7 +8,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> Point cloud to solid for survey volumes (docs/design/LIGNITE_POINT_CLOUD_SURFACE.md, pre-registration #2959): canary with a known volume, scale and frame behaviour, simulated scan, optional real NRW laser-scan ground points. </summary>
+    /// <summary> Point cloud to solid for survey volumes (docs/internal/design/LIGNITE_POINT_CLOUD_SURFACE.md, pre-registration #2959): canary with a known volume, scale and frame behaviour, simulated scan, optional real NRW laser-scan ground points. </summary>
     /// <summary> A fact that is reported as skipped (not green) when the real laser-scan window is not given: the real-data figures are manual measurements (G3_LIDAR_XYZ, G3_LIDAR_WINDOW). </summary>
     public sealed class LaserScanFactAttribute : FactAttribute
     {

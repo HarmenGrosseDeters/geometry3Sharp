@@ -163,7 +163,7 @@ namespace geometry3Sharp.Tests
                 for (int e = 0; e < 3; e++) AssertClose(mesh.GetTriFrame(tid, e), mesh.GetTriFrameD(tid, e));
             }
             foreach (int vid in mesh.VertexIndices().Where(v => v % 9 == 0))
-                foreach (bool ny in new[] { false, true }) AssertClose(mesh.GetVertexFrame(vid, ny), mesh.GetVertexFrameD(vid, ny), 5e-2);   // the float method builds its quaternion from non-orthogonal axes: its X, Y are approximate to about 1e-2
+                foreach (bool ny in new[] { false, true }) AssertClose(mesh.GetVertexFrame(vid, ny), mesh.GetVertexFrameD(vid, ny));
         }
 
         static void AssertClose(Frame3f f, Frame3d d, double axisTol = 1e-5)

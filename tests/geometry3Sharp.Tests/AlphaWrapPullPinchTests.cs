@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// MeshAlphaWrap.PullPinchPoints (opt-in, docs/design/ALPHA_WRAP_MANIFOLD_QUALITY.md): the refinement at non-manifold spots
+    /// MeshAlphaWrap.PullPinchPoints (opt-in, docs/internal/design/ALPHA_WRAP_MANIFOLD_QUALITY.md): the refinement at non-manifold spots
     /// also uses the offset projection of a cell's circumcenter pulled back until it lies the separation inside the circumsphere,
     /// at most 2 offsets from the input. The spots that the manifold step resolved with facets below the angle bound of the class
     /// doc become manifold by carving.
@@ -59,7 +59,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the soups whose wrap has a triangle below the bound without the option (a sweep of soups 1..60 at three alphas, both
-        // carvings, docs/design/ALPHA_WRAP_MANIFOLD_QUALITY.md): none with it; the result clean, the separation kept, the vertices
+        // carvings, docs/internal/design/ALPHA_WRAP_MANIFOLD_QUALITY.md): none with it; the result clean, the separation kept, the vertices
         // in the band [offset, 2 offset]
         public static IEnumerable<object[]> BelowOnMaster()
         {

@@ -111,18 +111,18 @@ class CheckDocsUnitTests(unittest.TestCase):
 
     def test_index_completeness_fails_closed_when_index_missing(self):
         with tempfile.TemporaryDirectory() as td:
-            write_file(td, "docs/qa/orphan.md", "# Orphan\n")
+            write_file(td, "docs/internal/qa/orphan.md", "# Orphan\n")
             _, errors = cd.run_checks(td)
-            self.assertTrue(any("docs/qa/README.md: missing index file" in e for e in errors), errors)
+            self.assertTrue(any("docs/internal/qa/README.md: missing index file" in e for e in errors), errors)
 
     def test_index_completeness_uses_boundary_match_and_archive_walk(self):
         with tempfile.TemporaryDirectory() as td:
-            write_file(td, "docs/qa/README.md", "# QA\n- [foo](foo-bar.md)\n")
-            write_file(td, "docs/qa/foo-bar.md", "# Foo Bar\n")
-            write_file(td, "docs/qa/bar.md", "# Bar\n")
-            write_file(td, "docs/archive/README.md", "# Archive\n")
-            write_file(td, "docs/archive/top.md", "# Top\n")
-            write_file(td, "docs/archive/sub/deep.md", "# Deep\n")
+            write_file(td, "docs/internal/qa/README.md", "# QA\n- [foo](foo-bar.md)\n")
+            write_file(td, "docs/internal/qa/foo-bar.md", "# Foo Bar\n")
+            write_file(td, "docs/internal/qa/bar.md", "# Bar\n")
+            write_file(td, "docs/internal/archive/README.md", "# Archive\n")
+            write_file(td, "docs/internal/archive/top.md", "# Top\n")
+            write_file(td, "docs/internal/archive/sub/deep.md", "# Deep\n")
             _, errors = cd.run_checks(td)
             self.assertTrue(any("missing index entry for 'bar.md'" in e for e in errors), errors)
             self.assertTrue(any("missing index entry for 'top.md'" in e for e in errors), errors)

@@ -1,6 +1,6 @@
 # Snap-rounding experiment
 
-The measurement of [docs/design/SAFE_ROUNDING.md](../../docs/design/SAFE_ROUNDING.md) section 8: SafeRounding
+The measurement of [docs/internal/design/SAFE_ROUNDING.md](../../docs/internal/design/SAFE_ROUNDING.md) section 8: SafeRounding
 (`MeshRoundingRepair`, the default of `ExactMeshBoolean`) against two prototypes for what it leaves.
 
 - **A, separation**: the expansion stage of Milenkovic and Sacks extended to degenerate triangles (sequential linear

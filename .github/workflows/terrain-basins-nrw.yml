@@ -1,6 +1,6 @@
 name: TerrainBasins check on NRW DGM1 tiles
 
-# The real-data verdict of the pre-registered check in docs/design/TERRAIN_BASINS.md section 6 (#2704): the hypotheses H1 to H4 and the kill rule of
+# The real-data verdict of the pre-registered check in docs/internal/design/TERRAIN_BASINS.md section 6 (#2704): the hypotheses H1 to H4 and the kill rule of
 # benchmarks/TerrainBasinsBench on NRW DGM1 tiles around the Hambach pit, plain grid and TerrainGridTin at epsilon 0.1 and 0.5. The canary (a pyramid pit
 # with a known volume curve, a random terrain against the brute-force oracle) runs first; the run is invalid if it fails.
 # Data: Geobasis NRW DGM1 (licence dl-de/zero-2-0), downloaded at run time from opengeodata.nrw.de, deleted with the runner, never committed or uploaded;
@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       question:
-        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/internal/qa/benchmark-rules.md'
         default: ''
       queue_override:
         description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
@@ -61,7 +61,7 @@ jobs:
           sparse-checkout: tools/dispatch_guard.py
           path: guard
           persist-credentials: false
-      - name: Dispatch guard (question, queue; docs/qa/benchmark-rules.md)
+      - name: Dispatch guard (question, queue; docs/internal/qa/benchmark-rules.md)
         env:
           G_WORKFLOW: terrain-basins-nrw
           G_PILOT_RULE: 'off'

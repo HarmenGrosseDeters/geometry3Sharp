@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Find the merge that turned a batched master CI run red (docs/qa/ci-and-gates.md "Batched master CI").
+"""Find the merge that turned a batched master CI run red (docs/internal/qa/ci-and-gates.md "Batched master CI").
 
 Master CI runs every 2 hours over all merges since the last tested head (tools/master_batch.py), so a red run can hold several
 merges. This script bisects over the merges only (`git bisect --first-parent`), locally, with the failing tests as the check:

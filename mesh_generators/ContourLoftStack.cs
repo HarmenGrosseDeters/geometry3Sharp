@@ -9,7 +9,7 @@ namespace g3
     /// <summary> How <see cref="ContourLoftStack.Compute"/> ended; anything but Success has no mesh. </summary>
     public enum ContourLoftStackStatus
     {
-        /// <summary> <see cref="ContourLoftStackResult.Mesh"/> is the lofted surface, checked (docs/design/CONTOUR_LOFT.md section 10). </summary>
+        /// <summary> <see cref="ContourLoftStackResult.Mesh"/> is the lofted surface, checked (docs/internal/design/CONTOUR_LOFT.md section 10). </summary>
         Success,
         /// <summary> Fewer than two slices, a contour with fewer than 3 vertices, a vertex that is not finite or repeated, zero area, planes not increasing. </summary>
         InvalidInput,
@@ -78,7 +78,7 @@ namespace g3
     }
 
     /// <summary>
-    /// Contour lofting through a stack of slices with several contours per slice (stage 2 of docs/design/CONTOUR_LOFT.md section 10):
+    /// Contour lofting through a stack of slices with several contours per slice (stage 2 of docs/internal/design/CONTOUR_LOFT.md section 10):
     /// contours of consecutive slices are related when their faces overlap; one-to-one pairs are stage 1 bands, a contour that splits
     /// or joins is tiled through bridged composite contours (at an intermediate plane when the pieces are cut by the overlap), a
     /// contour without a counterpart ends in a planar cap, holes loft like outer contours (tunnels).
@@ -96,7 +96,7 @@ namespace g3
     /// projection along the stacking direction; the exact check of the assembled mesh protects against slices that are not.</para>
     /// <para>Limits (status Unsupported, never a wrong mesh): a hole of a branching or merging solid group may have no island inside it; a
     /// contour that ends must have only children that end too. A hole of a branching or merging group is lofted through the group's intermediate plane
-    /// (docs/design/CONTOUR_LOFT.md section 10.10); where its pieces lie in different solid pieces there is no bridge (BridgeNotFound). Serial and deterministic.</para>
+    /// (docs/internal/design/CONTOUR_LOFT.md section 10.10); where its pieces lie in different solid pieces there is no bridge (BridgeNotFound). Serial and deterministic.</para>
     /// </remarks>
     public sealed class ContourLoftStack
     {
@@ -116,13 +116,20 @@ namespace g3
         /// <summary>
         /// Opt-in (default false, the results are then unchanged): a branching or merging group whose contours are contained in one contour of
         /// the other slice (no intermediate plane) is lofted as a roof over the region between them instead of a band through bridged composite
-        /// contours: the crotch between the branches is lowered (docs/design/CONTOUR_LOFT.md section 10.11). Groups whose contours have holes, cut pieces
+        /// contours: the crotch between the branches is lowered (docs/internal/design/CONTOUR_LOFT.md section 10.11). Groups whose contours have holes, cut pieces
         /// and contours that touch keep the bridged composite; when the roofs make the stack fail (status BandFailed, SelfIntersecting, BridgeNotFound or CapFailed) it is built again without them.
         /// </summary>
         public bool LoweredSaddle;
-        /// <summary> Mesher of the roof of <see cref="LoweredSaddle"/> (contour edges are locked); null: <c>new QualityMesh2()</c> (minimum angle 20 degrees). Not changed by the loft. </summary>
+        /// <summary>
+        /// Mesher of the roof of <see cref="LoweredSaddle"/> (contour edges are locked); null: <c>new QualityMesh2()</c> (minimum angle 20 degrees). Not changed by the loft.
+        /// Its lengths, areas and size function are in input units, as for <see cref="CapMesher"/>.
+        /// </summary>
         public QualityMesh2 SaddleMesher;
-        /// <summary> Options of the cap meshes (not changed by the loft); null: a constrained Delaunay triangulation without refinement. </summary>
+        /// <summary>
+        /// Options of the cap meshes (not changed by the loft); null: a constrained Delaunay triangulation without refinement. Lengths and areas
+        /// (<see cref="QualityMesh2.MaxArea"/>, the tolerances) are in input units. <see cref="QualityMesh2.SizeFunction"/> gets the two input
+        /// coordinates besides the main axis of the stacking direction (x and y for slices along z, z and x along y) and returns an input length.
+        /// </summary>
         public QualityMesh2 CapMesher;
 
         /// <exception cref="ArgumentNullException">slices or a contour is null.</exception>
@@ -137,17 +144,29 @@ namespace g3
                 if (s == null) throw new ArgumentNullException("a slice is null");
                 foreach (var c in s) if (c == null) throw new ArgumentNullException("a contour is null");
             }
-            if (!LoweredSaddle) return new ContourLoftStackRun(this, slices, cancellationToken).Execute();
+            // Holes that lie inside each other take the direct band also under a branching group; where that band crosses the group's
+            // surface, the stack is built again with them through the group's intermediate plane.
+            ContourLoftStackResult Build(bool roofs)
+            {
+                var run = new ContourLoftStackRun(this, slices, cancellationToken, roofs);
+                ContourLoftStackResult first = run.Execute();
+                if (run.HoleSkippedPlane && (first.Status == ContourLoftStackStatus.SelfIntersecting || first.Status == ContourLoftStackStatus.BandFailed)) {
+                    ContourLoftStackResult through = new ContourLoftStackRun(this, slices, cancellationToken, roofs, true).Execute();
+                    if (through.Status == ContourLoftStackStatus.Success) return through;
+                }
+                return first;
+            }
+            if (!LoweredSaddle) return Build(false);
             // The roofs of two neighbouring slabs share the contours of the slice between them: a chord of the mesher across a gap can be the
             // same edge in both. Whatever the roofs make fail (a non-manifold edge, a crossing, no bridge), the stack is built again without
             // them: LoweredSaddle never turns a stack that succeeds without it into a failure.
-            var result = new ContourLoftStackRun(this, slices, cancellationToken, true).Execute();
+            var result = Build(true);
             switch (result.Status) {
                 case ContourLoftStackStatus.BandFailed:
                 case ContourLoftStackStatus.SelfIntersecting:
                 case ContourLoftStackStatus.BridgeNotFound:
                 case ContourLoftStackStatus.CapFailed:
-                    return new ContourLoftStackRun(this, slices, cancellationToken).Execute();
+                    return Build(false);
                 default:
                     return result;
             }

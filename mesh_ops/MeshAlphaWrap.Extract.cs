@@ -44,7 +44,7 @@ namespace gs
 
 
         /// <summary>
-        /// The inside cells of the last successful Compute() as a tetrahedral mesh (docs/design/TET_MESHING.md, stage 0).
+        /// The inside cells of the last successful Compute() as a tetrahedral mesh (docs/algorithms/TET_MESHING.md, stage 0).
         /// The wrap surface is a union of facets of the triangulation, so the inside cells are a valid tetrahedral mesh of the
         /// wrapped volume whose boundary is exactly Result (same vertex positions, no rounding unless the input was moved, see below; with SnapToInput the boundary is the wrap
         /// before the snap, not the snapped Result). Delaunay, positive

@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Bit-for-bit determinism harness (docs/design/DETERMINISM.md).
+// Bit-for-bit determinism harness (docs/internal/design/DETERMINISM.md).
 //   run:      DeterminismHarness run --out <dir> [--serial] [--filter <substring>]
 //   compare:  DeterminismHarness compare <dirA> <dirB>
 //   adversary: DeterminismHarness adversary [--seeds <n>] [--filter <substring>]
@@ -60,7 +60,7 @@ namespace DeterminismHarness
             return trace;
         }
 
-        // The environment adversary for the schedule (docs/design/DETERMINISM_PROOF.md, option B): a result that depends on the
+        // The environment adversary for the schedule (docs/internal/design/DETERMINISM_PROOF.md, option B): a result that depends on the
         // order in which a parallel loop runs its items (shared appends, ids from a counter, a reduction) changes when the
         // loop runs them backwards or permuted. Compared in this process with the serial run in the given order
         // Cases whose result is known to follow the loop order, each with the finding that explains it. The adversary lists

@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// SlopeMap.add_sector, the fan planes a face takes (#1530; docs/design/SLOPE_ENVELOPE_CANONICAL.md section 7). In its own file:
+    /// SlopeMap.add_sector, the fan planes a face takes (#1530; docs/internal/design/SLOPE_ENVELOPE_CANONICAL.md section 7). In its own file:
     /// it calls an internal method that the base library does not have
     /// </summary>
     public class TerrainSlopeAddSectorTests

@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// SafeRounding's full self-intersection search skips the pairs of two triangles that are exact triangles of the
-    /// arrangement (three input vertices, unchanged since the start: docs/design/ROUNDING_EXACT_PAIRS.md). With
+    /// arrangement (three input vertices, unchanged since the start: docs/internal/design/ROUNDING_EXACT_PAIRS.md). With
     /// MeshRoundingRepair.CheckOnThisThread every search, with the skip, is compared with a full search that tests every
     /// pair (it throws if they differ), so the cases here check the lemma: boxes with cut and uncut faces, a turned box
     /// (rounded crossings), coplanar stacks, duplicated input triangles (also at rounded coordinates), A and B touching

@@ -40,7 +40,8 @@ namespace g3
     /// Empty, with no tolerance, the same at every 2^k scale; the line is the line through Origin along Direction exactly as given
     /// and the segment ends are Segment2d.P0 and P1 (rounded from Center and Extent).
     /// <see cref="DotThreshold"/> is not used then. With an IntervalThreshold above 0 the old tolerance route runs
-    /// (the segment is enlarged by the threshold, lines within DotThreshold of parallel count as parallel). Non-finite
+    /// (the segment is enlarged by the threshold, lines within DotThreshold of parallel count as parallel; the segment then lies on
+    /// the line only if its distance to the line is also within the larger of the two thresholds). Non-finite
     /// input is an InvalidQuery; a segment that collapsed to a point in the rounding of its ends takes the tolerance route.
     /// </summary>
     public class IntrLine2Segment2
@@ -99,10 +100,17 @@ namespace g3
         {
             if (Result != IntersectionResult.NotComputed)
                 return (Result == IntersectionResult.Intersects);
+            // (no output of an earlier query of this instance stays, also where this one finds nothing or is invalid)
+            Quantity = 0;
+            Point = Vector2d.Zero;
+            Parameter = 0;
+
+            Quantity = 0;      // (no exit below keeps the count of an earlier query)
 
             // [RMS] if either segment direction is not a normalized vector, 
             //   results are garbage, so fail query
             if (line.Direction.IsNormalized == false || segment.Direction.IsNormalized == false) {
+                Quantity = 0;
                 Type = IntersectionType.Empty;
                 Result = IntersectionResult.InvalidQuery;
                 return false;
@@ -111,6 +119,7 @@ namespace g3
             if (intervalThresh > 0) {
                 find_tolerant();
             } else if (find_exact() == false) {
+                Quantity = 0;
                 Type = IntersectionType.Empty;
                 Result = IntersectionResult.InvalidQuery;
                 return false;
@@ -142,12 +151,27 @@ namespace g3
                     Type = IntersectionType.Empty;
                 }
 
-            } else if (Type == IntersectionType.Line) {
+            } else if (Type == IntersectionType.Line && gap_within_tolerance()) {
                 Type = IntersectionType.Segment;
                 Quantity = int.MaxValue;
             } else {
+                Type = IntersectionType.Empty;
                 Quantity = 0;
             }
+        }
+
+
+        // Classify compares the direction to the segment center with DotThreshold, so the gap it accepts grows with the distance
+        // from the line origin. The gap itself must be within the thresholds too (plus the rounding of the coordinates).
+        bool gap_within_tolerance()
+        {
+            Vector2d diff = segment.Center - line.Origin;
+            double atCenter = Math.Abs(diff.DotPerp(line.Direction));
+            double toEnd = Math.Abs(segment.Extent * segment.Direction.DotPerp(line.Direction));
+            double size = Math.Max(Math.Max(Math.Abs(line.Origin.x), Math.Abs(line.Origin.y)),
+                                   Math.Max(Math.Abs(segment.Center.x), Math.Abs(segment.Center.y)));
+            double allowed = Math.Max(intervalThresh, dotThresh) + 8 * MathUtil.Epsilon * size;
+            return atCenter - toEnd <= allowed;
         }
 
 

@@ -1,7 +1,7 @@
 # Copilot instructions
 
 Follow [AGENTS.md](../AGENTS.md), which summarizes the rules of [CLAUDE.md](../CLAUDE.md) and
-[docs/AGENT_WORKFLOW.md](../docs/AGENT_WORKFLOW.md). Read those files before changing anything.
+[docs/internal/AGENT_WORKFLOW.md](../docs/internal/AGENT_WORKFLOW.md). Read those files before changing anything.
 
 The rules that matter most:
 - Everything is in English: answers to the user, messages between sessions, code, comments, commits, PRs and docs.

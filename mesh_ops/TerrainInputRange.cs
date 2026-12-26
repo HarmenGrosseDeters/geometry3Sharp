@@ -5,7 +5,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// The supported input range of the terrain operations that work on a height field mesh (docs/QA.md 2.5a): the used
+    /// The supported input range of the terrain operations that work on a height field mesh (docs/internal/QA.md 2.5a): the used
     /// vertices are finite, their coordinates have a magnitude of at most 2^200, and the extent (the largest side of the
     /// bounds) is in [2^-8, 2^200]. Below, absolute constants of the operations (a height of 1 above the terrain, a
     /// zero tolerance of at least 1e-10) decide and the results are wrong without a failure; above, squares of

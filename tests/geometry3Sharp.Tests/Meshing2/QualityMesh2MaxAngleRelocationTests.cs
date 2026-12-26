@@ -10,7 +10,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The two phases of the maximum angle (<see cref="QualityMesh2.MaxAngle"/>, docs/design/Q3_MAX_ANGLE.md 4.1): refinement for the
+    /// The two phases of the maximum angle (<see cref="QualityMesh2.MaxAngle"/>, docs/internal/design/Q3_MAX_ANGLE.md 4.1): refinement for the
     /// other bounds first, then the free Steiner vertices moved to lower their stars' largest angles, then the splits for the maximum
     /// angle. Results judged by the oracle, not only by the status.
     /// </summary>

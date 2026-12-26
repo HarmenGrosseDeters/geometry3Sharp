@@ -94,7 +94,7 @@ namespace TetCdtReference
                 catch (NotTerminated) { Console.WriteLine("cap " + Recovery.Cap + " reached in " + sw.ElapsedMilliseconds + " ms"); }
                 return 0;
             }
-            Console.Error.WriteLine("usage: TetCdtReference selftest | facets [cap] [section]   (milestones 1 and 2: segment and facet recovery on constructed inputs; docs/design/TET_CDT_DESIGN.md section 9)");
+            Console.Error.WriteLine("usage: TetCdtReference selftest | facets [cap] [section]   (milestones 1 and 2: segment and facet recovery on constructed inputs; docs/internal/design/TET_CDT_DESIGN.md section 9)");
             return 2;
         }
     }

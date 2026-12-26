@@ -9,8 +9,8 @@ using Family = geometry3Sharp.Tests.SafeRoundingDegenerateInputTests.Family;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Drift cases written for the apex rule of Boolean 2.0 (docs/design/ROUNDING_DRIFT_APEX.md, superseded), kept for
-    /// the reference rule of Boolean 2.1 (docs/design/SAFE_ROUNDING_D1_DRIFT.md), which measures each triangle's
+    /// Drift cases written for the apex rule of Boolean 2.0 (docs/internal/design/ROUNDING_DRIFT_APEX.md, superseded), kept for
+    /// the reference rule of Boolean 2.1 (docs/internal/design/SAFE_ROUNDING_D1_DRIFT.md), which measures each triangle's
     /// displacement from its reference corners: needles that share only the vertices opposite their short edges are
     /// all repaired within a bound of 1.5 times one needle (the rule before the apex rule chained them through the
     /// shared vertices), chains of contractions through one vertex stay within MaxDrift, and the check mode (the

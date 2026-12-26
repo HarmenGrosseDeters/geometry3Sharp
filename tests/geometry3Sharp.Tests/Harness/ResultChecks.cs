@@ -6,7 +6,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Checks of a result itself, for tests of a success path (docs/QA.md 2.3): a status or a count says what the
+    /// Checks of a result itself, for tests of a success path (docs/internal/QA.md 2.3): a status or a count says what the
     /// operation claims, these check whether it holds.
     /// </summary>
     public static class ResultChecks

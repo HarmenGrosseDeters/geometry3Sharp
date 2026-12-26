@@ -20,7 +20,7 @@ namespace geometry3Sharp.Tests
         {
             public OriginsFixture()
             {
-                foreach (int seed in new[] { 300245, 300236, 300399 })
+                foreach (int seed in new[] { 300245, 300236, 300399, 300521 })
                     AtOrigin(seed);
             }
         }
@@ -44,9 +44,9 @@ namespace geometry3Sharp.Tests
 
         public static IEnumerable<object[]> Cases()
         {
-            foreach (int seed in new[] { 300245, 300236, 300399 })
+            foreach (int seed in new[] { 300245, 300236, 300399, 300521 })
                 foreach (Similarity s in Similarity.All())
-                    if (!(seed == 300399 && s == Similarity.RotatedUtmMillimetre) && !(seed == 300245 && s == Similarity.Utm))      // (the two FarFrame tests below)
+                    if (!(seed == 300399 && s == Similarity.Utm) && !(seed == 300521 && s == Similarity.Utm))      // (the two FarFrame tests below)
                         yield return new object[] { seed, s.Name };
         }
 
@@ -57,18 +57,18 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Seed300399_FarFrame_VerdictAndRepeat()
         {
-            Verdict_IsTheSameInEveryFrame_AndTheResultClean(300399, Similarity.RotatedUtmMillimetre.Name);
-            new MeshOffsetFrameVerdictAttemptsTests().FarFrame_RepeatsTheContouring_OriginDoesNot(300399, Similarity.RotatedUtmMillimetre.Name);
+            Verdict_IsTheSameInEveryFrame_AndTheResultClean(300399, Similarity.Utm.Name);
+            new MeshOffsetFrameVerdictAttemptsTests().FarFrame_RepeatsTheContouring_OriginDoesNot(300399, Similarity.Utm.Name);
         }
 
-        // Slow: the offset of seed 300245 in the UTM frame needs three contourings, about 7 s alone by itself; as for seed 300399 above, this one
+        // Slow: the offset of seed 300521 in the UTM frame repeats the contouring too; as for seed 300399 above, this one
         // test runs it once and asserts the verdict of the frame and the repeat (the rows of the theory and of the Attempts theory for this frame)
         [Trait("Category", "Slow")]
         [Fact]
-        public void Seed300245_FarFrame_VerdictAndRepeat()
+        public void Seed300521_FarFrame_VerdictAndRepeat()
         {
-            Verdict_IsTheSameInEveryFrame_AndTheResultClean(300245, Similarity.Utm.Name);
-            new MeshOffsetFrameVerdictAttemptsTests().FarFrame_RepeatsTheContouring_OriginDoesNot(300245, Similarity.Utm.Name);
+            Verdict_IsTheSameInEveryFrame_AndTheResultClean(300521, Similarity.Utm.Name);
+            new MeshOffsetFrameVerdictAttemptsTests().FarFrame_RepeatsTheContouring_OriginDoesNot(300521, Similarity.Utm.Name);
         }
 
         static MeshOffset Offset(DMesh3 m, double d, double scale = 1) =>
@@ -139,8 +139,7 @@ namespace geometry3Sharp.Tests
         }
 
         // two computes on one instance, in a far frame where the contouring is repeated (attempts >= 2): about 1 s alone. It was seed 300245 in the
-        // UTM frame (three attempts, 15 s alone, #1928): the reuse check needs a repeated contouring, not that seed; 300245 in that frame keeps its
-        // verdict and repeat checks in Seed300245_FarFrame_VerdictAndRepeat
+        // UTM frame (three attempts, 15 s alone, #1928): the reuse check needs a repeated contouring, not that seed
         [Fact]
         public void Compute_Twice_GivesTheSameResult_AtTheFarFrame()
         {

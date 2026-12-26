@@ -47,7 +47,7 @@ namespace gs
         public bool Met { get { return MinDihedralMet && RadiusEdgeMet; } }
     }
 
-    /// <summary> Validity check and quality measures for TetMesh3 (docs/design/TET_MESHING.md). </summary>
+    /// <summary> Validity check and quality measures for TetMesh3 (docs/algorithms/TET_MESHING.md). </summary>
     public static class TetMeshQuality
     {
         /// <summary>
@@ -94,7 +94,7 @@ namespace gs
 
         static double Volume(Vector3d a, Vector3d b, Vector3d c, Vector3d d)
         {
-            return (b - a).Cross(c - a).Dot(d - a) / 6.0;
+            return Delaunay3.CellVolume(a, b, c, d);      // (right also for a needle whose far vertex is a)
         }
 
         static (int, int, int) canonical(int a, int b, int c)

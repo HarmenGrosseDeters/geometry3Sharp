@@ -53,16 +53,24 @@ namespace g3
 		{
 			if (Result != IntersectionResult.NotComputed)
 				return (Result == IntersectionResult.Intersects);
+			// (no output of an earlier query of this instance stays, also where this one finds nothing or is invalid)
+			Quantity = 0;
+			RayParam0 = RayParam1 = 0;
+			Point0 = Point1 = Vector3d.Zero;
+
+			Quantity = 0;      // (no exit below keeps the count of an earlier query)
 
 			// [RMS] if either line direction is not a normalized vector, 
 			//   results are garbage, so fail query
 			if ( ray.Direction.IsNormalized == false )  {
+				Quantity = 0;
 				Type = IntersectionType.Empty;
 				Result = IntersectionResult.InvalidQuery;
 				return false;
 			}
 
 			if (IntrExactBox3.IsFinite(ref ray.Origin, ref ray.Direction) == false) {
+				Quantity = 0;
 				Type = IntersectionType.Empty;
 				Result = IntersectionResult.InvalidQuery;
 				return false;

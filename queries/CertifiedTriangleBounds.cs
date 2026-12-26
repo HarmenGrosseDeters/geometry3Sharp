@@ -8,7 +8,7 @@ namespace g3
     /// below the exact value, rounding included. In the normal double range each hot bound uses a range-guarded hardware-double fast
     /// path with static forward error bounds (CTB-1..CTB-4 in tools/ErrorBoundAudit/bounds.py), falling back outside that range to an
     /// outward-rounded (ExactInterval) evaluation or a single rounded operation followed by one step up; a NaN anywhere gives
-    /// +infinity. Derivations: docs/design/HAUSDORFF_CERTIFIED_UPPER.md.
+    /// +infinity. Derivations: docs/internal/design/HAUSDORFF_CERTIFIED_UPPER.md.
     /// </summary>
     internal static class CertifiedTriangleBounds
     {

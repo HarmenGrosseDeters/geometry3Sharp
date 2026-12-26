@@ -10,7 +10,7 @@ namespace geometry3Sharp.Clipper2.Tests
 {
     /// <summary>
     /// The claims of docs/guides/meshing-2d-and-tet.md about the Clipper2 add-on that the contract audit (#1786 section 3) found without
-    /// a test; the others are mapped in docs/qa/guide-claims.md.
+    /// a test; the others are mapped in docs/internal/qa/guide-claims.md.
     /// </summary>
     public class GuideClipper2ClaimsTests
     {

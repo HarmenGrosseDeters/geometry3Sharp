@@ -423,7 +423,7 @@ namespace g3
         /// <summary>
         /// The decision margin of a threshold query from the tree: the tree value wH = chi + bSum decides only when it is
         /// farther from iso than this, so that |wH - W| &lt;= margin where W is the value of the full sum (Evaluate), all in winding
-        /// units (divided by 2 pi). Derivation in docs/design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md ("Which tree", the decision
+        /// units (divided by 2 pi). Derivation in docs/internal/design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md ("Which tree", the decision
         /// margin): bErr covers the summation order, the nodes' approximation and the evaluation error of the replaced edges;
         /// 4e-15 (|chi| + |bSum|) covers the roundings of the division by 2 pi and of chi + bSum (u relative each, about 18
         /// times too large); the factor 1.01 the rounding of the margin and of the accumulation of err.
@@ -517,7 +517,7 @@ namespace g3
         // For a chain node covering a_0 -> ... -> a_k inside ball B(c, r) with r < 0.25 * d and the +x ray
         // strictly outside the cap of B(c, r) seen from p by angular margin eps,
         //     sum_{j<k} edge(a_j, a_{j+1}) = edge(a_0, a_k) + 0.5 * va . (c - p) / d^3 + R,
-        // with |R| <= A_abs * r / (d - r)^3 (docs/design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md §3).
+        // with |R| <= A_abs * r / (d - r)^3 (docs/internal/design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md §3).
         [MethodImpl(JitHints.Optimize)]
         bool try_tree_boundary_sum_x(BoundaryTree tree, Vector3d p, out double bSum, out double bErr)
         {

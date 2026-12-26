@@ -197,8 +197,7 @@ namespace g3
             int NV = Vertices.Length;
             for (int i = 0; i < NV; ++i ) {
                 int eid = Mesh.FindEdge(Vertices[i], Vertices[(i + 1) % NV]);
-                Debug.Assert(eid != DMesh3.InvalidID);
-                if (Mesh.IsBoundaryEdge(eid))
+                if (eid == DMesh3.InvalidID || Mesh.IsBoundaryEdge(eid))
                     return false;
             }
             return true;
@@ -216,8 +215,7 @@ namespace g3
             int NV = Vertices.Length;
             for (int i = 0; i < NV; ++i ) {
                 int eid = useMesh.FindEdge(Vertices[i], Vertices[(i + 1) % NV]);
-                Debug.Assert(eid != DMesh3.InvalidID);
-                if (useMesh.IsBoundaryEdge(eid) == false)
+                if (eid == DMesh3.InvalidID || useMesh.IsBoundaryEdge(eid) == false)
                     return false;
             }
             return true;
@@ -282,39 +280,29 @@ namespace g3
             // find a duplicate starting vertex
             int N = Vertices.Length;
             int N2 = Loop2.Vertices.Length;
-            if (N != N2)
+            if (N != N2 || N == 0)
                 return false;
 
             DMesh3 Mesh2 = Loop2.Mesh;
 
-            int start_i = 0, start_j = -1;
-
-            // try to find a unique same-vertex on each loop. Do not
-            // use vertices that have duplicate positions.
-            bool bFoundGoodStart = false;
-            while ( !bFoundGoodStart && start_i < N ) {
-                Vector3d start_v = Mesh.GetVertex(Vertices[start_i]);      // start_i is a loop index
-                int count = Loop2.CountWithinTolerance(start_v, tolerance, out start_j);
-                if (count == 1)
-                    bFoundGoodStart = true;
-                else
-                    start_i++;
+            // every vertex of Loop2 within tolerance of our first one is a start to try (tolerance 0: the same position;
+            // a tolerance above the edge length has several)
+            Vector3d first = Mesh.GetVertex(Vertices[0]);
+            for (int start_j = 0; start_j < N; ++start_j) {
+                if (first.Distance(Mesh2.GetVertex(Loop2.Vertices[start_j])) > tolerance)
+                    continue;
+                int ii = 1;
+                for ( ; ii < N; ++ii ) {
+                    int j = (bReverse2) ? 
+                        MathUtil.WrapSignedIndex(start_j - ii, N2)
+                        : (start_j + ii) % N2;
+                    if (Mesh.GetVertex(Vertices[ii]).Distance(Mesh2.GetVertex(Loop2.Vertices[j])) > tolerance)
+                        break;
+                }
+                if (ii == N)
+                    return true;
             }
-            if (!bFoundGoodStart)
-                return false;       // no within-tolerance duplicate vtx to start at
-
-            for ( int ii = 0; ii < N; ++ii ) {
-                int i = (start_i + ii) % N;
-                int j = (bReverse2) ? 
-                    MathUtil.WrapSignedIndex(start_j - ii, N2)
-                    : (start_j + ii) % N2;
-                Vector3d v = Mesh.GetVertex(Vertices[i]);
-                Vector3d v2 = Mesh2.GetVertex(Loop2.Vertices[j]);
-                if (v.Distance(v2) > tolerance)
-                    return false;
-            }
-
-            return true;
+            return false;
         }
 
 
@@ -325,7 +313,7 @@ namespace g3
         public int[] GetVertexSpan(int starti, int count, int[] span, bool reverse = false)
         {
             int N = Vertices.Length;
-            if (starti < 0 || starti >= N || count > N - 1)
+            if (starti < 0 || starti >= N || count < 0 || count > N)
                 return null;
             if (reverse) {
                 for (int k = 0; k < count; ++k)
@@ -356,7 +344,12 @@ namespace g3
             }
 
             CheckOrFailF(Vertices.Length == Edges.Length);
+            if (Vertices.Length != Edges.Length)
+                return false;
             for (int ei = 0; ei < Edges.Length; ++ei) {
+                CheckOrFailF(Mesh.IsEdge(Edges[ei]));
+                if (Mesh.IsEdge(Edges[ei]) == false)
+                    continue;
                 Index2i ev = Mesh.GetEdgeV(Edges[ei]);
                 CheckOrFailF(Mesh.IsVertex(ev.a));
                 CheckOrFailF(Mesh.IsVertex(ev.b));
@@ -368,6 +361,8 @@ namespace g3
                 int a = Vertices[vi], b = Vertices[(vi + 1) % Vertices.Length];
                 CheckOrFailF(Mesh.IsVertex(a));
                 CheckOrFailF(Mesh.IsVertex(b));
+                if (Mesh.IsVertex(a) == false || Mesh.IsVertex(b) == false)
+                    continue;
                 CheckOrFailF(Mesh.FindEdge(a,b) != DMesh3.InvalidID);
                 int n = 0, edge_before_b = Edges[vi], edge_after_b = Edges[(vi + 1) % Vertices.Length];
                 foreach ( int nbr_e in Mesh.VtxEdgesItr(b) ) {

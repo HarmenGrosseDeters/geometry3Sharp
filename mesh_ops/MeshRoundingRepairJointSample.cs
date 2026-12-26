@@ -3,7 +3,7 @@ using System.Collections.Generic;
 
 namespace g3
 {
-    // the joint sample stage: docs/design/SAFE_ROUNDING.md section 9.5
+    // the joint sample stage: docs/internal/design/SAFE_ROUNDING.md section 9.5
     public partial class MeshRoundingRepair
     {
         /// <summary>defects that the joint sample stage removed (ConflictSearch): several vertices around the defect, moved at once</summary>

@@ -6,7 +6,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// The local alpha of MeshTetrahedralization.MaxSurfaceDeviation (docs/design/TET_MESHING.md): a graded size function
+    /// The local alpha of MeshTetrahedralization.MaxSurfaceDeviation (docs/algorithms/TET_MESHING.md): a graded size function
     /// alpha(x) = min(alpha0, min_j (alpha_j + L |x - p_j|)) over input surface samples p_j with a finer alpha_j (L = the gradation,
     /// the slope of the field). A size function bounded by its slope is the gradient limiting of Persson, "Mesh size functions for implicit
     /// geometries and PDE-based gradient limiting", Engineering with Computers 22 (2006); the alpha_j come from the distance of the

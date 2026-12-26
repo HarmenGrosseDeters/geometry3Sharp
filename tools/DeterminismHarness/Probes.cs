@@ -1,6 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 // Probes of runtime behaviour that the specification leaves open or that changed between .NET Framework and .NET, and
-// cases for the candidates of docs/design/DETERMINISM_PROOF.md section 5. No library code except the terrain cases.
+// cases for the candidates of docs/internal/design/DETERMINISM_PROOF.md section 5. No library code except the terrain cases.
 using System;
 using System.Collections.Generic;
 using System.Linq;

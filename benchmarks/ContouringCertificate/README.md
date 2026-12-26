@@ -1,7 +1,7 @@
 # ContouringCertificate
 
 The topology certificate of the contouring, stage 1
-([docs/design/CONTOURING_TOPOLOGY.md](../../docs/design/CONTOURING_TOPOLOGY.md), on #749): class P, the winding
+([docs/internal/design/CONTOURING_TOPOLOGY.md](../../docs/internal/design/CONTOURING_TOPOLOGY.md), on #749): class P, the winding
 number of a clean closed mesh, on the leaf grid of `MeshWindingNumberSolidify` (adaptive).
 
 ## Spike (commit 0): what the exact level-set tests refuse, and what they cost

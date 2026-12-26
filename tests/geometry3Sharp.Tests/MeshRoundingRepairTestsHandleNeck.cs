@@ -14,7 +14,7 @@ namespace geometry3Sharp.Tests
     /// within 2.3e-9 of each other; the triangle has three of them as its corners. The triangles at the cluster form a surface of genus 1
     /// with one border (Euler characteristic -1, not a disk), so no contraction of an edge of the cluster passes the link condition, and no
     /// contraction of any connected part of it leaves a disk: every contraction that would remove the triangle changes the topology. These
-    /// tests pin that obstruction, a documented limit (docs/design/SAFE_ROUNDING.md 9.1.2: the rounding keeps the topology, owner 2026-11-30;
+    /// tests pin that obstruction, a documented limit (docs/internal/design/SAFE_ROUNDING.md 9.1.2: the rounding keeps the topology, owner 2026-11-30;
     /// the Grid retry of SolidBooleanPipeline is the fallback).
     /// </summary>
     public class MeshRoundingRepairTestsHandleNeck

@@ -34,11 +34,11 @@ namespace g3
     /// cap cancellation followed by <see cref="ExactMeshBoolean"/> (<c>w &gt; 0</c>).
     /// </summary>
     /// <remarks>
-    /// Design specification and proof: <c>docs/design/SWEPT_VOLUME.md</c>.
+    /// Design specification and proof: <c>docs/internal/design/SWEPT_VOLUME.md</c>.
     /// Unlike outer-boundary flood fill or implicit grid continuation, the winding-number 2-cycle resolves arbitrary
     /// self-intersections, preserves sharp planar faces and creases, and retains all internal voids (both closed-loop
     /// through-holes and internal cavities of hollow tools).
-    /// Rigid rotations are intentionally not implemented in this version (gated in <c>docs/design/SWEPT_VOLUME.md</c>).
+    /// Rigid rotations are intentionally not implemented in this version (gated in <c>docs/internal/design/SWEPT_VOLUME.md</c>).
     /// </remarks>
     public partial class ExactMeshSweptVolume
     {

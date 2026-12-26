@@ -1,6 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 //
-// Quad remeshing feasibility spike (docs/design/QUAD_REMESHING.md, section 3). NOT library code: a throwaway
+// Quad remeshing feasibility spike (docs/internal/design/QUAD_REMESHING.md, section 3). NOT library code: a throwaway
 // prototype that measures what a first quad pipeline built from the library's blocks would deliver.
 //
 //   1. input: implicit shape -> MarchingCubes -> Remesher (isotropic, edge h = s * ratio)

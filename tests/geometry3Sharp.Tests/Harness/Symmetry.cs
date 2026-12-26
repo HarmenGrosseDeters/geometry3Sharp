@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
     /// One of the 48 symmetries of the cube: an axis permutation with signs, q[i] = sign[i] * p[perm[i]]. 24 are rotations,
     /// 24 reflections (they turn the triangle orientation, so a transformed mesh is re-wound and stays outward oriented).
     /// Unlike a rotation by an angle these maps are exact in floating point (a selection and a sign change, no rounding), so
-    /// an operation without an axis-dependent choice must give the mapped result bit for bit. docs/design/METAMORPHIC_RELATIONS.md
+    /// an operation without an axis-dependent choice must give the mapped result bit for bit. docs/internal/design/METAMORPHIC_RELATIONS.md
     /// (relation S1). Not part of <see cref="Similarity.All"/>: 24 of them reverse orientation and the 90+ tests that use All()
     /// would change meaning.
     /// </summary>

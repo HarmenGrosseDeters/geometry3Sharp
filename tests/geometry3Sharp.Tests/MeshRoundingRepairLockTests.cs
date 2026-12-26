@@ -8,7 +8,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// MeshRoundingRepair.FixedHard, LockedEdges, LockedEdgeF and AllowLockedContraction (the exact imprint's rounding,
-    /// docs/design/EXACT_IMPRINT.md 4.2): fixed vertices are never moved or removed, locked edges stay edges.
+    /// docs/internal/design/EXACT_IMPRINT.md 4.2): fixed vertices are never moved or removed, locked edges stay edges.
     /// </summary>
     public class MeshRoundingRepairLockTests
     {

@@ -22,7 +22,7 @@ class Decisions(unittest.TestCase):
                      "addons/geometry3Sharp.Clipper2/Offset.cs"):
             self.assertTrue(c.in_scope(path), path)
         for path in ("tests/A.cs", "benchmarks/A.cs", "docs/examples/A.cs", "Properties/AssemblyInfo.cs",
-                     "tools/PredicateCompiler/A.cs", "tools/analyzers/A.cs", "docs/QA.md"):
+                     "tools/PredicateCompiler/A.cs", "tools/analyzers/A.cs", "docs/internal/QA.md"):
             self.assertFalse(c.in_scope(path), path)
 
     def test_only_changed_executable_lines_and_union_of_hits(self):
@@ -464,7 +464,7 @@ class Summary(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
-    """coverage.yml runs weekly (owner 2026-12-03, docs/qa/mutation-and-coverage.md 2.6): the gate keeps its semantics over a week of
+    """coverage.yml runs weekly (owner 2026-12-03, docs/internal/qa/mutation-and-coverage.md 2.6): the gate keeps its semantics over a week of
     changes, and its base fits the cadence."""
 
     @classmethod

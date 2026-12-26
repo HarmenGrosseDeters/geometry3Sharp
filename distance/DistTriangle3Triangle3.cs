@@ -51,6 +51,9 @@ namespace g3
             if (DistanceSquared >= 0)
                 return DistanceSquared;
 
+            // (input that is not finite sets none of them: not those of an earlier query)
+            Triangle0Closest = Triangle1Closest = Triangle0BaryCoords = Triangle1BaryCoords = Vector3d.Zero;
+
             // Compare edges of triangle0 to the interior of triangle1.
             double sqrDist = Double.MaxValue, sqrDistTmp;
             // touching / intersecting triangles: a distance at the rounding of the coordinates, 16 eps (L + M) for edges L at
@@ -72,7 +75,7 @@ namespace g3
                     Triangle1Closest = queryST.TriangleClosest;
                     sqrDist = sqrDistTmp;
 
-                    ratio = queryST.SegmentParam / edge.Extent;
+                    ratio = (edge.Extent > 0) ? queryST.SegmentParam / edge.Extent : 0;     // (0: two corners at the same place)
                     Triangle0BaryCoords = Vector3d.Zero;
                     Triangle0BaryCoords[i0] = (0.5) * (1 - ratio);
                     Triangle0BaryCoords[i1] = 1 - Triangle0BaryCoords[i0];
@@ -97,7 +100,7 @@ namespace g3
                     Triangle1Closest = queryST.SegmentClosest;
                     sqrDist = sqrDistTmp;
 
-                    ratio = queryST.SegmentParam / edge.Extent;
+                    ratio = (edge.Extent > 0) ? queryST.SegmentParam / edge.Extent : 0;     // (0: two corners at the same place)
                     Triangle1BaryCoords = Vector3d.Zero;
                     Triangle1BaryCoords[i0] = (0.5) * (1 - ratio);
                     Triangle1BaryCoords[i1] = 1 - Triangle1BaryCoords[i0];
