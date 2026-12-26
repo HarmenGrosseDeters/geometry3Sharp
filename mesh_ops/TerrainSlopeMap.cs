@@ -1258,13 +1258,6 @@ namespace gs
 
         // the toe ends that the end limits of other toes go through (limits_through_ends)
         readonly HashSet<int> straightCorners = new HashSet<int>();
-        /// <summary> planes that are one plane (the strips of the segments of a straight stretch): the first of them, for OutLabels </summary>
-        public Dictionary<int, int> SamePlane = new Dictionary<int, int>();
-        List<int> distinct_planes(List<int> l)
-        {
-            if (SamePlane.Count == 0) return l;
-            return l.Select(p => { int q; return SamePlane.TryGetValue(p, out q) ? q : p; }).Distinct().ToList();
-        }
         /// <summary>
         /// a point of a toe inside a straight stretch, beside its line by the rounding only: no corner. Pieces: those of the stretch. Within
         /// Radius their planes meet in a tangle around the point; Realize takes it as the point
@@ -1618,7 +1611,7 @@ namespace gs
                     foreach (int l in sectorLabels[sector]) zs = MathUtil.MinExact(zs, K.Height(l, r.x, r.y, lower));
                     o = mesh.AppendVertex(new Vector3d(r.x, r.y, fill ? -zs : zs));
                     sectorId[sector] = o;
-                    OutLabels.Add(distinct_planes(sectorLabels[sector]));
+                    OutLabels.Add(sectorLabels[sector]);
                     return o;
                 }
                 if (outId.TryGetValue(r, out o)) return o;
@@ -1626,7 +1619,7 @@ namespace gs
                 foreach (int l in labelsAt[r]) z = MathUtil.MinExact(z, K.Height(l, r.x, r.y, lower));     // (the output height: one zero on every runtime)
                 o = mesh.AppendVertex(new Vector3d(r.x, r.y, fill ? -z : z));
                 outId[r] = o;
-                OutLabels.Add(distinct_planes(labelsAt[r]));
+                OutLabels.Add(labelsAt[r]);
                 return o;
             };
             OutLabels.Clear();

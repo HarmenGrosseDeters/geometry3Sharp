@@ -1963,8 +1963,6 @@ namespace gs
                 var map = new SlopeMap(kernel) { StraightPoints = straightPoints, StraightEnds = straightEnds };
                 // (where the planes at such a point meet the strip: within its drop over the slope of the flattest of them against the strip)
                 foreach (var p in straightPoints) p.Radius = Math.Min(1e-4 * Tolerance, 16 * p.Drop / (sMin * CoreMath.Sin(0.5 * theta)));
-                foreach (var run in pieces.Where(p => p.Kind == 0 && p.RunDrop > 0).GroupBy(p => new KeyValuePair<Vector3d, Vector3d>(p.RunA, p.RunB)))
-                    foreach (var pc in run) for (int i = 0; i < pc.Strip.Count; ++i) map.SamePlane[pc.Strip[i]] = run.First().Strip[i];
                 string why;
                 Index2i where;
                 if (map.BuildDomain(toePts, Toes.Select(t => t.Closed).ToList(), Toes.Select(t => t.Side).ToList(), box2, out why, out where, Tolerance) == false) {
@@ -3023,7 +3021,6 @@ namespace gs
                     if (Math.Abs(wrap(sr.Angle - a)) < 0.5 * theta) near = sr;
                 if (near != null) {
                     if (near.Piece == pc || used.Contains(near)) continue;
-                    if (near.Piece.RunA == pc.RunA && near.Piece.RunB == pc.RunB) continue;     // (the strip it shares with the piece of its stretch)
                     used.Add(near);
                     if (Slope.IsNotSteeper(near.P, near.Q, near.R, sb) && Slope.IsPlaneOnOrBelow(near.P, near.Q, near.R, other)
                         && Slope.IsPlaneOnOrBelow(near.P, near.Q, near.R, apex)) {
@@ -3047,7 +3044,6 @@ namespace gs
                     rise *= 1 - 1e-12 * CoreMath.Ldexp(1, tries);     // (doubling steps: any rounding of Q is covered)
                 }
             }
-            if (from > 0) { planes.Reverse(); angles.Reverse(); }
         }
 
         static double wrap(double a)

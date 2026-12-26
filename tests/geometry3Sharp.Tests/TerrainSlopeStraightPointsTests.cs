@@ -119,6 +119,46 @@ namespace geometry3Sharp.Tests
                     }
         }
 
+        // points a millimetre from the corners at UTM coordinates: only the plane next to the slope side's strip separates the segments there
+        [Fact]
+        public void ExtraPoints_CutAndFillAtUtm()
+        {
+            foreach (double degrees in new[] { 124.65, 214.65 }) {
+                var place = Turned(degrees, 5.7e6);
+                double expected = Built(Design("closed", new double[0], place, TerrainSlopeDesign.Directions.Auto), degrees + " degrees");
+                Assert.Equal(expected, Built(Design("closed", NearEnds, place, TerrainSlopeDesign.Directions.Auto), degrees + " degrees, with points"), 1e-4 * Math.Max(1, expected));
+            }
+        }
+
+        // (the planes at a point off the line by an ulp are lowered by more than the rounding of a height)
+        [Fact]
+        public void PointsNearTheCorners_CutAndFill()
+        {
+            var auto = TerrainSlopeDesign.Directions.Auto;
+            double expected = Built(Design("closed", new double[0], Turned(244.65, 0), auto), "without the points");
+            Assert.Equal(expected, Built(Design("closed", new[] { 0.998 }, Turned(244.65, 0), auto), "with the points"), 1e-4 * Math.Max(1, expected));
+        }
+
+        // (the toe lowering starts below the lowered planes)
+        [Fact]
+        public void OnePoint_CutAndFillAtUtmWithLocalFrame()
+        {
+            var place = Turned(94.65, 5.7e6);
+            var auto = TerrainSlopeDesign.Directions.Auto;
+            double expected = Built(Design("level", new double[0], place, auto, true), "without the point");
+            Assert.Equal(expected, Built(Design("level", new[] { 0.5 }, place, auto, true), "with the point"), 1e-6 * Math.Max(1, expected));
+        }
+
+        // points exactly on the line lower nothing
+        [Fact]
+        public void PointsExactlyOnTheLine_LowerNothing()
+        {
+            var plain = Design("level", new double[0], p => p); var d = Design("level", Several, p => p);
+            Assert.Equal(Built(plain, "without points"), Built(d, "with points"), 1e-12);
+            Assert.Equal(plain.UsedToeLowering, d.UsedToeLowering);
+            Assert.Equal(3, d.StraightPointCount);
+        }
+
         // a closed toe may start anywhere on a side
         [Fact]
         public void ClosedToe_TheFirstPointDoesNotMatter()
@@ -176,28 +216,33 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(flat - steep) > 0.1 * flat && Math.Abs(mixed - 0.5 * (flat + steep)) < 0.4 * Math.Abs(flat - steep), $"{flat} {mixed} {steep}");
         }
 
-        // several toes with a last segment of millimetres on their end lines
-        [Fact]
-        public void ShortLastSegments_FacingToes()
+        // two toes with a last segment of millimetres on their end lines: these run across the whole stretch, not across the short
+        // segment, whose direction is off by the rounding; and no triangle is turned over at the other toe's end
+        [Theory]
+        [InlineData(0, 1.25)]
+        [InlineData(300, 0.5)]
+        [InlineData(1000, 0.5)]
+        [InlineData(30000, 0.5)]
+        [InlineData(5712000, 0.5)]
+        [InlineData(5712000, 1.25)]
+        public void ShortLastSegments_FacingToes(double origin, double apart)
         {
-            foreach (double origin in new[] { 0, 5712000.0 })
-                foreach (double last in new[] { 0.03, 0.005 })
-                    foreach (double degrees in new[] { 0, 10, 70, 130, 200, 280 }) {
-                        var place = Turned(degrees, origin);
-                        Func<bool, double> volume = extra => {
-                            var d = Ground(place, TerrainSlopeDesign.Directions.Cut, origin > 0);
-                            foreach (bool first in new[] { true, false }) {
-                                double y = first ? 0 : 1.25;
-                                var l = new List<Vector3d> { new Vector3d(first ? -4 : 4, y, 0), new Vector3d(first ? -last : last, y, 0), new Vector3d(0, y, 0) };
-                                if (extra == false) l.RemoveAt(1);
-                                if (first == false) l.Reverse();
-                                d.Toes.Add(SlopeToe.Constant(l.Select(place).ToList(), false, first ? SlopeToe.Sides.Left : SlopeToe.Sides.Right, SlopeSpec.Ratio(1)));
-                            }
-                            return Built(d, $"{degrees} degrees at {origin}, last segment {last}, {extra}");
-                        };
-                        double expected = volume(false);
-                        Assert.Equal(expected, volume(true), 2e-4 * expected);
-                    }
+            Func<double, double, double> volume = (degrees, last) => {
+                var place = Turned(degrees, origin);
+                var d = Ground(place, TerrainSlopeDesign.Directions.Cut, origin > 0);
+                foreach (bool first in new[] { true, false }) {
+                    double y = first ? 0 : apart;
+                    var l = new List<Vector3d> { new Vector3d(first ? -4 : 4, y, 0), new Vector3d(first ? -last : last, y, 0), new Vector3d(0, y, 0) };
+                    if (last == 0) l.RemoveAt(1);
+                    if (first == false) l.Reverse();
+                    d.Toes.Add(SlopeToe.Constant(l.Select(place).ToList(), false, first ? SlopeToe.Sides.Left : SlopeToe.Sides.Right, SlopeSpec.Ratio(1)));
+                }
+                return Built(d, $"{degrees} degrees at {origin}, last segment {last}");
+            };
+            double expected = volume(0, 0);
+            foreach (double last in new[] { 0.03, 0.005, 0.002 })
+                foreach (double degrees in new[] { 10, 45, 60, 75, 195, 210 })
+                    Assert.Equal(expected, volume(degrees, last), 2e-4 * expected);
         }
 
         [Fact]

@@ -1081,8 +1081,8 @@ documentation says so.
   (about half of all directions). A limit that passes the end of a toe within 4e-9 of the size (twice `MinFeatureSize` at the default
   margin; at least 8 ulps of the coordinates), along that end's own limit, goes through that end (`SlopeMap.limits_through_ends`):
   a chain of segments, then the ray. Both limits are then the same edges. A corner of the chain is a bend by the rounding only, so
-  `Simplify` sends no ray from it (`straightCorners`). Ends farther apart than that are left as given: a strip of 1e-7 to 1e-5 m
-  at UTM coordinates without `LocalFrame` can still be refused (`SlopeViolation`), as before.
+  `Simplify` sends no ray from it (`straightCorners`). A face can then have a corner that is reflex by a rounding, and `triangulate`
+  takes no triangle that is clockwise there. Ends farther apart than that are left as given: a strip of 1e-7 to 1e-5 m at UTM coordinates without `LocalFrame` can still be refused (`SlopeViolation`), as before.
   Two cases with three or more toes are refused that were built before, both only with ends 1e-8 to 1e-7 m off one line: ends joined in a row,
   A with B and B with C, where A and C are farther apart than the limit; and three toes' sides at one step, where the
   joint collapse moves a side without a neighbour there (a bowtie in the composite).
@@ -1101,7 +1101,8 @@ documentation says so.
     so no two of them cross on the slope side near the point except the one line that separates the segments;
   - the toe lowering starts d deeper and its bound is d larger;
   - what is left of the tangle (within 16 d / (s sin(θ/2)), at most 1e-4 of Tolerance, only corners of the stretch's own planes and on no
-    other barrier) is taken as the point itself (`merge_at_straight_points`), and the equal planes count as one when short edges collapse.
+    other barrier) is taken as the point itself (`merge_at_straight_points`);
+  - an end limit runs across the whole stretch (`StraightEnds`): the rounding of a last segment of millimetres turns its own normal by 1e-7.
   Points farther off the line are bends, as before.
 
 **Ground at the toe height (the toe band, #3818).** The slope is realized λ below the toe (fill: above). Where the
