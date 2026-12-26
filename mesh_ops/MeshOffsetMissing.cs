@@ -178,7 +178,7 @@ namespace gs
                 if ((++Patches & 1023) == 0 && cancelF()) { Cancelled = true; return false; }
                 bool capped = Patches > limit;
                 double r = size + error + slack;
-                if (r < tol && result.FindNearestTriangle(y, tol - r) != DMesh3.InvalidID) return false;
+                if (covered(y, r, error)) return false;
                 double deep = ad + 0.5 * step, r2 = r * (1 + step / ad);
                 Vector3d y2 = p + (ad + step) * n;
                 // (no part of that depth. A thinner one can be there only for r < 1.5 step: a large face shows it to all_near below on a much larger patch, a small one starts here)
@@ -230,7 +230,7 @@ namespace gs
                 if (at != DMesh3.InvalidID && Math.Sqrt(sq) < ad - r) return false;
                 double below = ad * (1 - 1e-9);
                 if (!(sq < below * below)) at = DMesh3.InvalidID;      // (at |d| up to rounding: the point is on the offset surface)
-                if (r < tol && result.FindNearestTriangle(y, tol - r) != DMesh3.InvalidID) return false;
+                if (covered(y, r, error)) return false;
                 if ((++thinPatches & 1023) == 0 && cancelF()) { Cancelled = true; return false; }
                 if (at != DMesh3.InvalidID && all_near(at, 0, ad, error)) return false;
                 int behind = input.FindNearestTriangle(p + (ad + tiny) * n, ad + 0.5 * tiny);
@@ -259,6 +259,20 @@ namespace gs
             void corners(Vector3d f0, Vector3d f1, Vector3d f2, Vector3d f3, Vector3d d0, Vector3d d1, Vector3d d2, Vector3d d3, double bulges)
             {
                 under[0] = f0; under[1] = f1; under[2] = f2; under[3] = f3; dir[0] = d0; dir[1] = d1; dir[2] = d2; dir[3] = d3; bulge = bulges;
+            }
+
+            public bool WholePatches = true;
+
+            // the result is nearer than tol to every point of the patch in work: its ball of radius r at y is, or one triangle of the result is near to all of its corners.
+            // (The ball alone needs r below tol also where the result is exactly right, so half the tolerance meant four times the patches, #3894)
+            bool covered(Vector3d y, double r, double error)
+            {
+                if (!WholePatches) return r < tol && result.FindNearestTriangle(y, tol - r) != DMesh3.InvalidID;
+                double sq;
+                int near = result.FindNearestTriangle(y, out sq, tol);
+                if (near == DMesh3.InvalidID) return false;
+                if (r < tol && sq < (tol - r) * (tol - r)) return true;
+                return hull_near(result.Mesh, near, under, dir, ad, bulge, tol - error - slack);
             }
 
             // every point of the patch, moved out by up, is nearer to the triangle than dist
@@ -352,6 +366,10 @@ namespace gs
         static double face_error(double error, double ad, double longest) { return 3 * error * (ad + 2 * longest) + 1e-15 * longest + 1e-14 * ad; }
         const double NeedleError = 1.0 / 2048;      // (in cells: small against the smallest patch)
 
+        const double WholePatchBelow = 0.45;
+        /// <summary> (tests) true: the check for missing surface asks for the ball around a patch only, as before #3894 </summary>
+        [ThreadStatic] internal static bool BallsOnlyForTests;
+
         internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, Func<Vector3d, bool> nearby = null, double block = 512, long thinLimit = -1, long mostPatches = MaxCoverPatches)
         {
             double ad = Math.Abs(d), sign = d < 0 ? -1 : 1;
@@ -380,10 +398,12 @@ namespace gs
             starts.Add(items.Count);
             var done = new PatchSearch[blocks];
             long limit = (long)(PatchesPerFirst * Math.Max(block, 512));
+            // (a first patch, half a cell wide, is mostly within the ball at the default tolerance, half a cell: asking for its corners as well gains nothing there)
+            bool whole = tol < WholePatchBelow * h && !BallsOnlyForTests;
             int cappedFrom = turns_of(blocks);      // the first turn that is
             Action<int, int> one = (blk, turn) => {
                 if (cancelF()) return;
-                var s = new PatchSearch(tree, resultTree, d, h, tol, turn >= cappedFrom ? 0 : limit, cancelF) { Nearby = nearby, ThinLimit = limit };
+                var s = new PatchSearch(tree, resultTree, d, h, tol, turn >= cappedFrom ? 0 : limit, cancelF) { Nearby = nearby, ThinLimit = limit, WholePatches = whole };
                 if (thinLimit >= 0) s.ThinLimit = thinLimit;
                 for (int k = starts[blk]; k < starts[blk + 1]; ++k) {
                     PatchRows w = items[k];
@@ -538,7 +558,8 @@ namespace gs
         // the cells of the triangles that were not certified in a rejected round, with the 26 around each: they join the finer ones when it is repeated
         internal sealed class RejectedCells
         {
-            const int MaxRepeats = 3;
+            // (after the finest factor no other round needs what is left of the work limit. A repeat contours only its new cells, and the limit still ends it. A real model needed the fourth, #3894)
+            const int MaxRepeats = 3, MaxFinestRepeats = 8;
             internal const int MaxWayCells = 1 << 20;       // (the way of about 1,000 cells through a grid of 300: beyond it the way ends early)
             int wayFrom, wayCount;
             readonly HashSet<long> keys = new HashSet<long>(EdgeKeyComparer.Instance);
@@ -580,7 +601,7 @@ namespace gs
                 }
                 last.Clear(); last.AddRange(bad);
                 bad.Clear(); bad.AddRange(all);
-                return all.Count > before && ++repeats <= MaxRepeats && !stop;
+                return all.Count > before && ++repeats <= (F >= FinestRound ? MaxFinestRepeats : MaxRepeats) && !stop;
             }
             void around(Vector3i c)
             {

@@ -64,7 +64,7 @@ namespace geometry3Sharp.Tests
         public void AfterTheCheckUsedItUp_NoRoundStarts()
         {
             DMesh3 m = Box();
-            MeshOffset check = Run(m, 0.04, 40000, work: 768000), certificate = Run(m, 0.04, 40000, work: 2850000);
+            MeshOffset check = Run(m, 0.02, 60000, work: 1000000), certificate = Run(m, 0.02, 60000, work: 1550000);
             foreach (MeshOffset o in new[] { check, certificate })
                 Assert.Equal(("work limit", 2, false, false), (o.RefineRejectReason, o.MissingRefineFactor, o.SurfaceComplete, o.BandCertified));
             Assert.True(check.MissingWorkLeft < 0);
@@ -78,7 +78,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AfterTheCheckUsedItUp_ACompleteResultStays()
         {
-            MeshOffset proven = Run(Box(), 0.05, 8000);
+            MeshOffset proven = Run(Box(), 0.05, 8000, work: 300000);
             Assert.True(proven.MissingWorkLeft < 0);
             Assert.Equal(("", true, true), (proven.RefineRejectReason, proven.SurfaceComplete, proven.BandCertified));
         }
@@ -86,7 +86,7 @@ namespace geometry3Sharp.Tests
         // on one thread and several, at a second run (and scaled by powers of two, below) all is the same, also what is left of the work
         [Theory]
         [InlineData(0.05, 4000, 20000)]      // (in the first certificate)
-        [InlineData(0.04, 16000, -1)]         // (in the check)
+        [InlineData(0.02, 60000, 1000000)]         // (in the check)
         public void TheLimit_StopsAtTheSamePlace_InEveryRun(double cells, long limit, long work)
         {
             DMesh3 m = Box();
@@ -104,7 +104,7 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [InlineData(0.05, 4000, 20000)]      // (in the first certificate)
-        [InlineData(0.04, 16000, -1)]         // (in the check)
+        [InlineData(0.02, 60000, 1000000)]         // (in the check)
         public void TheLimit_StopsAtTheSamePlace_ScaledByPowersOfTwo(double cells, long limit, long work)
         {
             DMesh3 m = Box();
