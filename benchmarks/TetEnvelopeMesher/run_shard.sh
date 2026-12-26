@@ -12,7 +12,9 @@ if [ "$MODE" = trace ]; then
   curl -fsSL --retry 4 -m 600 -o "$DIR/83852.stl" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/83852.stl"
   timeout 600 dotnet "$DLL" mesh "$DIR/83852.stl" -v -bits | cut -c1-300 | tee -a "$OUT"; rm -rf "$DIR"; exit 0
 fi
-case "$MODE" in xpilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; xfull | xcost) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
+FRESH="$(dirname "$0")/fresh100b.txt"
+# xnew, xnewpilot: 100 models nobody has looked at (fresh100b.txt): the check, then its cost; xnew also measures the cost on the 95 known ones (run 51892980937 was replaced by it)
+case "$MODE" in xnewpilot) IDS="$(head -n 5 "$FRESH" | tr '\n' ' ')";; xnew) IDS="$(tail -n +6 "$FRESH" | tr '\n' ' ')";; xpilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; xfull | xcost) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
 [ "$SHARD" = 0 ] && IDS="$IDS 218730"
 k=0
 for id in $IDS; do
@@ -20,6 +22,13 @@ for id in $IDS; do
   [ "$id" = 218730 ] && [ "$SHARD" != 0 ] && continue
   f="$DIR/$id.stl"; curl -fsSL --retry 4 -m 600 -o "$f" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" || { echo "$id | - | MISSING" | tee -a "$OUT"; continue; }
   # xpilot, xfull: the check for inputs that cross themselves (registration 8078836532)
+  if [ "$MODE" = xnew ] || [ "$MODE" = xnewpilot ]; then
+    for what in crossing crossing-cost; do
+      timeout 1500 dotnet "$DLL" $what "$f" 2> "$DIR/err" | tee -a "$OUT"; rc=${PIPESTATUS[0]}
+      [ "$rc" -eq 0 ] || echo "$id | $what | EXIT $rc $(head -c 300 "$DIR/err" | head -n 1 | sed "s#$DIR##g")" | tee -a "$OUT"
+    done
+    rm -f "$f"; continue
+  fi
   if [ "${MODE:0:1}" = x ]; then
     timeout 1500 dotnet "$DLL" $([ "$MODE" = xcost ] && echo crossing-cost || echo crossing) "$f" 2> "$DIR/err" | tee -a "$OUT"; rc=${PIPESTATUS[0]}
     [ "$rc" -eq 0 ] || echo "$id | EXIT $rc $(head -c 300 "$DIR/err" | head -n 1 | sed "s#$DIR##g")" | tee -a "$OUT"
@@ -32,3 +41,5 @@ for id in $IDS; do
   rm -f "$f"
 done
 rm -rf "$DIR"
+[ "$MODE" = xnew ] && exec bash "$0" xcost "$SHARD" "$SHARDS" "$DLL" "$OUT"
+exit 0
