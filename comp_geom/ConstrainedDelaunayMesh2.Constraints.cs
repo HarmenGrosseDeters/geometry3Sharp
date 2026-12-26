@@ -492,19 +492,31 @@ namespace g3
                     x = IntersectionExact(pa, pb, pc, pd);
                 }
                 if (!resolve) return Fail(Triangulation2FailureKind.CrossingConstraints, x, "constraints cross and ResolveCrossings is off");
-                var other = k.UnconstrainSlice(h);
-                // without its constraint the edge r-l may not be Delaunay: restore that before inserting, since Lawson's insertion
-                // assumes a constrained Delaunay triangulation (review of M2: a non-Delaunay edge survived otherwise)
-                k.RestoreDelaunayEdge(h);
-                int before = k.VertexCount;
-                // Locate x once starting from the triangle h / 3 just unconstrained, canonicalizing interior shared edges to
-                // min(e, H[e]) so neither NearVertexInTriangle nor SplitEdge depends on hint or walkState (owner decision 2026-12-07).
-                int startHint = DisableCrossHintForTests ? -1 : h / 3;
-                int located = k.LocatePointFromCanonical(x.x, x.y, startHint, out int exact, out int onEdge);
-                // a vertex within the tolerance of the crossing and of every source of both pieces takes its place (O11): three segments
-                // through one point that is not a double would otherwise leave a triangle a few ulps wide (found with M3)
-                int p = exact >= 0 ? exact : NearVertexInTriangle(x, located, piece, other);
-                if (p < 0) p = k.InsertPointLocated(x.x, x.y, located, onEdge);
+                var other = k.Sources[k.Seg[h]];
+                int before = k.VertexCount, p;
+                // At a vertex with very many edges x splits r-l where it is, and both halves stay constrained. Taking the constraint off
+                // first and recovering the halves afterwards costs as many flips and crossed edges as r-l is non-Delaunay: n of each
+                // for each of n lines from one point that another segment crosses (#4141). Elsewhere that costs little, and the old
+                // way is kept: with vertices within the tolerance of a half, the two ways can end in different meshes
+                bool inPlace = !UnconstrainBeforeSplitForTests && (k.IsHub(r) || k.IsHub(l))
+                    && k.CanSplitEdgeAt(h, x.x, x.y) && ClearOfTheLine(h, r, l) && NearVertexInTriangle(x, h / 3, piece, other) < 0;
+                if (inPlace) {
+                    p = k.InsertPointLocated(x.x, x.y, h / 3, h);
+                    ++CrossingsSplitInPlaceOnThisThread;
+                } else {
+                    other = k.UnconstrainSlice(h);
+                    // without its constraint the edge r-l may not be Delaunay: restore that before inserting, since Lawson's insertion
+                    // assumes a constrained Delaunay triangulation (review of M2: a non-Delaunay edge survived otherwise)
+                    k.RestoreDelaunayEdge(h);
+                    // Locate x once starting from the triangle h / 3 just unconstrained, canonicalizing interior shared edges to
+                    // min(e, H[e]) so neither NearVertexInTriangle nor SplitEdge depends on hint or walkState (owner decision 2026-12-07).
+                    int startHint = DisableCrossHintForTests ? -1 : h / 3;
+                    int located = k.LocatePointFromCanonical(x.x, x.y, startHint, out int exact, out int onEdge);
+                    // a vertex within the tolerance of the crossing and of every source of both pieces takes its place (O11): three segments
+                    // through one point that is not a double would otherwise leave a triangle a few ulps wide (found with M3)
+                    p = exact >= 0 ? exact : NearVertexInTriangle(x, located, piece, other);
+                    if (p < 0) p = k.InsertPointLocated(x.x, x.y, located, onEdge);
+                }
                 if (k.VertexCount > before) SetCrossingHeight(p, piece, other);
                 if (other.Count == 1) {
                     int o0 = other[0];
@@ -524,6 +536,28 @@ namespace g3
                 }
                 return null;
             }
+
+            /// <summary>
+            /// both vertices across the edge h = r-l (no ghosts: <see cref="DelaunayKernel2.CanSplitEdgeAt"/>) are far from its line: nothing lies along the edge within reach of the tolerance,
+            /// which then has no part in how the crossing is inserted
+            /// </summary>
+            bool ClearOfTheLine(int h, int r, int l)
+            {
+                var pr = k.Pts[r]; var pl = k.Pts[l];
+                double dx = Scaled(pl.x - pr.x), dy = Scaled(pl.y - pr.y), limit = 1024 * scaledTolerance;
+                for (int side = 0; side < 2; ++side) {
+                    int apex = k.V[Next(Next(side == 0 ? h : k.H[h]))];
+                    var pa = k.Pts[apex];
+                    double c = dx * Scaled(pa.y - pr.y) - dy * Scaled(pa.x - pr.x);
+                    if (c * c <= limit * limit * (dx * dx + dy * dy)) return false;
+                }
+                return true;
+            }
+
+            /// <summary> tests only: take the constraint off every crossed edge before the crossing is inserted </summary>
+            [ThreadStatic] internal static bool UnconstrainBeforeSplitForTests;
+            /// <summary> for tests: the crossed edges this thread has split in place </summary>
+            [ThreadStatic] internal static long CrossingsSplitInPlaceOnThisThread;
 
             int NearVertexInTriangle(Vector2d x, int t, Piece piece, DelaunayKernel2.ConstraintSourceSlice c)
             {
