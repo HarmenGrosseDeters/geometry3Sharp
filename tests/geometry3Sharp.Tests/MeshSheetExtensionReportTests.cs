@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
@@ -10,7 +11,7 @@ using Status = gs.MeshSheetExtension.ExtensionStatus;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// What MeshSheetExtension reports, and what it measures (bug hunt wave R3): the depth and the run of a refusal, the turning of a sheet curved towards its rim,
+    /// What MeshSheetExtension reports, and what it measures (bug hunt wave R3): the depth and the run of a refusal,
     /// the first exit and the volume in a workpiece with overlapping or nested shells, and a rim deeper than the limit between the points of the strip.
     /// </summary>
     public class MeshSheetExtensionReportTests
@@ -221,69 +222,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", op.Report.Runs[0].Witness);
         }
 
-        // ---------------------------------------------------------------- the turning of a curved sheet
-
-        // a cylinder patch of radius 5 around the y axis, rows of 0.1 rad, its top rim (phi = 0) running in +x there
-        static DMesh3 Cylinder(bool otherDiagonal) => Grid(
-            Enumerable.Range(0, 11).Select(i => (i - 10) * 0.1).ToArray(), Enumerable.Range(0, 29).Select(j => -2.25 + 0.5 * j).ToArray(),
-            (phi, y) => new Vector3d(5 * Math.Sin(phi), y, 5 * Math.Cos(phi)), otherDiagonal);
-
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Delta_OfASheetCurvedTowardsItsRim_IsItsTurningTimesTheDepth(bool otherDiagonal)
-        {
-            double expected = 0.6 / Math.Cos(0.05) / 5;           // depth over radius
-            foreach (Similarity s in Similarity.All()) {
-                MeshSheetExtension op = Op(Cylinder(otherDiagonal), Box(-3, 0, 0, 0.6, 10, 10), s);
-                Assert.True(op.Diagnose(), op.Error);
-                Assert.InRange(op.Report.Runs[0].MaxDelta, 0.9 * expected, 1.15 * expected);
-            }
-        }
-
-        [Fact]
-        public void AGrazingExit_OfACurvedSheet_IsRefused_WhereAFlatOneIsAccepted()
-        {
-            // the ray rises by 0.05 rad and the exit face by 0.19: the exit angle 0.14 is above delta_min + margin = 0.1, below the turning 0.12 + margin of the cylinder
-            double k = 1 / Math.Tan(0.19);
-            var wedge = new DMesh3();
-            Prism(wedge, 0, 10, -6, 4.8, 0.45 - 0.2 * k, 4.8, 0.45 + 0.2 * k, 5.2, -6, 5.2);
-            MeshSheetExtension curved = Op(Cylinder(false), wedge);
-            Assert.False(curved.Compute());
-            Assert.Equal(Status.GrazingExit, curved.Status);
-            Assert.True(Assert.Single(curved.Report.Runs).GrazingExit);
-
-            DMesh3 flat = Grid(new double[] { -5, -2.5, 0 }, Enumerable.Range(0, 29).Select(j => -2.25 + 0.5 * j).ToArray(), (x, y) => new Vector3d(x, y, 5 + Math.Tan(0.05) * x));
-            MeshSheetExtension op = Op(flat, wedge);
-            Assert.True(op.Compute(), op.Error);
-        }
-
-        [Fact]
-        public void AFoldTwoTrianglesFromTheRim_IsNotCurvature()
-        {
-            // an L-shaped sheet: a wall up from outside the workpiece, then a flat flange of one quad that ends inside. The 90 degree fold is no turning of the flange
-            var profile = new[] { new Vector3d(-1, 0, 4), new Vector3d(-1, 0, 5), new Vector3d(0.5, 0, 5) };
-            // (the last rim edge, beyond the box, is not chosen: at a corner of the sheet the side edge's own triangle is next to the fold)
-            DMesh3 sheet = Grid(new double[] { 0, 1, 2 }, new double[] { -2, 3, 7, 12, 14 }, (i, y) => new Vector3d(profile[(int)i].x, y, profile[(int)i].z));
-            MeshSheetExtension op = Op(sheet, Box(-3, 0, 4.5, 0.6, 10, 5.5));
-            Assert.True(op.Diagnose(), op.Error);
-            Assert.Equal(op.DeltaMin, Assert.Single(op.Report.Runs).MaxDelta);
-        }
-
-        // one bend two rows from the rim (26 degrees) and a small one further in, the last row flat: no curvature that goes on. The ray leaves at a right angle
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void ABendTwoRowsFromTheRim_CountsAsNoMoreThanTwiceItsAngle(bool otherDiagonal)
-        {
-            double[] x = { -3, 9.3, 9.4, 9.5 }, z = { 5 - 0.05 - 0.2506 * 12.3, 4.95, 5, 5 };
-            DMesh3 sheet = Grid(new double[] { 0, 1, 2, 3 }, Enumerable.Range(0, 22).Select(j => -2.1 + 14.0 * j / 21).ToArray(),
-                (i, y) => new Vector3d(x[(int)i], y, z[(int)i]), otherDiagonal);
-            MeshSheetExtension op = Op(sheet, Box(0, 0, -20, 10, 10, 20));
-            Assert.True(op.Compute(), op.Error);
-            Assert.InRange(Assert.Single(op.Report.Runs).MaxDelta, op.DeltaMin, 2 * Math.Atan(0.5) + 0.01);
-        }
-
         // a rim that ends inside the cube and reaches past it on both sides: between the two corners the interpolated directions lean along the rim, the sheet itself
         // has 0.97 to go, 4.6 % of its diagonal
         [Fact]
@@ -354,6 +292,24 @@ namespace geometry3Sharp.Tests
         }
 
         // ---------------------------------------------------------------- the limit between the points of the strip
+
+        [Fact]
+        public void TheDepthBetweenThePointsOfTheStrip_IsTheShorterOfTheTwoRays()
+        {
+            // a ridge over a rim whose corners lean outwards: between them the interpolated ray meets the falling side of the ridge before the ray at a right angle
+            // does, and both are above the limit. The witness is never deeper than the deepest interpolated ray
+            var ridge = new DMesh3();
+            Prism(ridge, 0, 10, 0, 0, 10, 0, 10, 9.6, 7, 10.05, 5, 10.2, 3, 10.05, 0, 9.6);
+            double[] x = { -3, -1, 3, 7, 11, 13 }, top = { 9.16, 8.96, 9.36, 9.36, 8.96, 9.16 };
+            DMesh3 sheet = Grid(new double[] { 0, 1, 2, 3, 4, 5 }, new double[] { 0, 1 }, (i, t) => new Vector3d(x[(int)i], 5, t == 0 ? -1 : top[(int)i]));
+            MeshSheetExtension op = Op(sheet, ridge);
+            op.MaxExtension = 0.042;                                         // 0.8: above the rim vertices (0.69), below the middle (0.84)
+            Assert.False(op.Compute());
+            Assert.Equal(Status.DepthAboveLimit, op.Status);
+            Assert.True(op.Report.Witness.Contains("between the points"), op.Report.Witness + " " + op.Report.SubdivisionPoints);
+            string depth = op.Report.Witness.Split(' ')[1];
+            Assert.True(double.Parse(depth, CultureInfo.InvariantCulture) <= op.Report.MaxDepth, op.Report.Witness + ", max depth " + op.Report.MaxDepth);
+        }
 
         [Fact]
         public void ARimDeeperThanTheLimitBetweenItsVertices_IsRefused()

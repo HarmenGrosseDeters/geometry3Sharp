@@ -116,10 +116,8 @@ only length that is local.
   `alpha`, a continuation tilted by `delta` changes the cut by about `(1/2) g^2 sin(delta) sin(alpha) / sin(alpha -
   delta)` per unit length of rim; `U` is the sum over the run. It assumes a straight alternative and a locally flat
   surface. `delta` comes from the sheet itself: `delta(v) = max(delta_min, kappa(v) g(v))`, with `kappa` the sheet's
-  turning per unit length over its last rows of triangles at the rim (the angle between a rim triangle and each
-  triangle one or two edges from it, over the distance of their centroids). Two edges away a turn above 45 degrees is a
-  fold, and a smaller one adds at most twice its own angle to `delta`: one bend there is no curvature that goes on
-  over the depth. A planar sheet gets `delta_min`, a curved one more. Where
+  turning per unit length over its last rows of triangles at the rim (the dihedral angle between neighbouring
+  triangles over the distance of their centroids); a planar sheet gets `delta_min`, a curved one more. Where
   `alpha <= delta` plus a margin the tilted continuation may not exit within the limit at all: that vertex is flagged
   and the helper refuses.
 - Not guaranteed: that the sheet was meant to go through (intent, section 2); that a curved sheet continues with its
