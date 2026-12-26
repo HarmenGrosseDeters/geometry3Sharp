@@ -17,7 +17,8 @@ namespace gs
                 WrapMissingVolumeShare = MeshRobustRepairWrapVolume.MissingShare(given, OrientedReference(given) ?? given, Mesh);
                 end_phase("enclosed_space");
             }
-            if (WrapMissingVolumeShare > MeshRobustRepairWrapVolume.MaxMissingShare)
+            // (a wrap of the file as given is no solid of the file anyway, and says so: ThickenedSurface, InputWrapReason)
+            if (InputWrapReason == "" && WrapMissingVolumeShare > MeshRobustRepairWrapVolume.MaxMissingShare)
                 ResultLosses |= Losses.EnclosedSpace;
         }
     }

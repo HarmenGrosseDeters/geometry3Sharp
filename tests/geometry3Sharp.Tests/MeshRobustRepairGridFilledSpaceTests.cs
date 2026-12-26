@@ -42,6 +42,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, on.ResultPath);
             Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, on.InputWrapReason);
             Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
+            Assert.True(on.WrapMissingVolumeShare > 0.05);      // (the number alone: the mark EnclosedSpace is for wraps in place of a solid)
             Assert.Equal(double.NaN, on.FilledSpaceShare);
             Assert.Equal(wraps, on.WrapInput);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));

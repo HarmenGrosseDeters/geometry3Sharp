@@ -494,6 +494,18 @@ namespace geometry3Sharp.Tests
             Assert.True(double.IsNaN(r.WrapMissingVolumeShare));
         }
 
+        /// <summary> a skin of 2 % of the solid: the number says so, the mark is for more than 5 % </summary>
+        [Fact]
+        public void ASmallSkin_IsMeasured_NotMarked()
+        {
+            DMesh3 m = OpenBox(4);
+            MeshEditor.Append(m, Box(new Vector3d(1.8, 0, 0), 1.5, 6));
+            MeshRobustRepair r = Repair(m, false, Alpha);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.InRange(r.WrapMissingVolumeShare, 0.01, 0.04);
+            Assert.False(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
+        }
+
         /// <summary> parts repaired one by one: the share is the largest of theirs, not that of the attempt as a whole </summary>
         [Theory]
         [InlineData(false)]
