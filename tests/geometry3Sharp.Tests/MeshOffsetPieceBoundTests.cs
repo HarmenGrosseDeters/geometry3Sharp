@@ -218,5 +218,50 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        // far from the origin the dot products of a gap are off by more than the pieces themselves: without the term for it some bounds are too low. All coordinates are multiples
+        // of 2^-30 and the move is a power of two, so the moved meshes are exact, and the errors are measured before the move, where rounding is a million times smaller
+        [Fact]
+        public void FarFromTheOrigin_TheRoundingIsInTheBound()
+        {
+            const double Grid = 1.0 / (1 << 30), D = 0.125;
+            Func<Vector3d, Vector3d> snap = p => new Vector3d(Math.Round(p.x / Grid) * Grid, Math.Round(p.y / Grid) * Grid, Math.Round(p.z / Grid) * Grid);
+            var rnd = new Random(5);
+            Func<Vector3d> any = () => new Vector3d(rnd.NextDouble(), rnd.NextDouble(), rnd.NextDouble());
+            int certified = 0;
+            for (int k = 0; k < 150; ++k) {
+                Vector3d[] c = { snap(any()), snap(any()), snap(any()), snap(any()) };
+                if ((c[1] - c[0]).Cross(c[2] - c[0]).Dot(c[3] - c[0]) > 0) (c[1], c[2]) = (c[2], c[1]);     // (outward: the normal of 0, 1, 2 points away from 3)
+                if (Math.Abs((c[1] - c[0]).Cross(c[2] - c[0]).Dot(c[3] - c[0])) < 0.02) continue;
+                var solid = new DMesh3();
+                foreach (Vector3d p in c) solid.AppendVertex(p);
+                solid.AppendTriangle(0, 1, 2); solid.AppendTriangle(0, 3, 1); solid.AppendTriangle(1, 3, 2); solid.AppendTriangle(2, 3, 0);
+                var pieces = new DMesh3();
+                foreach (Index3i t in solid.Triangles()) {
+                    Vector3d a = c[t.a], b = c[t.b], e = c[t.c], n = (b - a).Cross(e - a).Normalized;
+                    for (int i = 0; i < 6; ++i) {
+                        Func<Vector3d> on = () => { double u = rnd.NextDouble(), v = rnd.NextDouble() * (1 - u); return snap(a + u * (b - a) + v * (e - a) + D * n); };
+                        pieces.AppendTriangle(pieces.AppendVertex(on()), pieces.AppendVertex(on()), pieces.AppendVertex(on()));
+                    }
+                }
+                var move = new Vector3d(1 << rnd.Next(4, 21), 1 << rnd.Next(4, 21), 1 << rnd.Next(4, 21));
+                DMesh3 farSolid = new DMesh3(solid), farPieces = new DMesh3(pieces);
+                MeshTransforms.Translate(farSolid, move);
+                MeshTransforms.Translate(farPieces, move);
+                Run run = Certify(farSolid, farPieces, D, 1e-4 * D);
+                foreach (int t in pieces.TriangleIndices()) {
+                    if (run.Bad.Contains(t)) continue;
+                    ++certified;
+                    var s = new Triangle3d();
+                    pieces.GetTriVertices(t, ref s.V0, ref s.V1, ref s.V2);
+                    foreach (Vector3d p in new[] { s.V0, s.V1, s.V2, (s.V0 + s.V1 + s.V2) / 3, (s.V0 + s.V1) / 2, (s.V1 + s.V2) / 2, (s.V2 + s.V0) / 2 }) {
+                        double sq = solid.TriangleIndices().Min(o => MeshQueries.TriDistanceSqr(solid, o, p));
+                        double off = Math.Abs(Math.Sqrt(sq) - D);
+                        Assert.True(off <= run.Per[t] + 1e-15, $"{off} above {run.Per[t]}, moved by {move}");
+                    }
+                }
+            }
+            Assert.True(certified > 2000, certified + " certified");
+        }
     }
 }
