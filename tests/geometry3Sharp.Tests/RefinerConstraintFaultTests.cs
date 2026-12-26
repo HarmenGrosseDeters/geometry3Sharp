@@ -42,7 +42,7 @@ namespace geometry3Sharp.Tests
         }
 
         // an open flat sheet of two groups, the border between them fully constrained, its vertices free
-        static (DMesh3, MeshConstraints, List<int>) TwoGroupSheet(Func<Vector3d, Vector3d> place)
+        static (DMesh3, MeshConstraints, List<int>) TwoGroupSheet(Func<Vector3d, Vector3d> place, bool otherWay)
         {
             const int nx = 6, ny = 4;
             var sheet = new DMesh3(false, false, false, true);
@@ -52,8 +52,9 @@ namespace geometry3Sharp.Tests
             for (int x = 0; x < nx; ++x) {
                 for (int y = 0; y < ny; ++y) {
                     int a = x * (ny + 1) + y, b = a + ny + 1, group = x < nx / 2 ? 1 : 2;
-                    sheet.AppendTriangle(a, b, b + 1, group);
-                    sheet.AppendTriangle(a, b + 1, a + 1, group);
+                    // (the other way the edges at the border have their triangles on the other side)
+                    sheet.AppendTriangle(a, otherWay ? b + 1 : b, otherWay ? b : b + 1, group);
+                    sheet.AppendTriangle(a, otherWay ? a + 1 : b + 1, otherWay ? b + 1 : a + 1, group);
                 }
             }
             var constraints = new MeshConstraints();
@@ -66,13 +67,15 @@ namespace geometry3Sharp.Tests
         public void ReducerKeepsConstrainedEdgesThatEndOnAnOpenBorder(string name)
         {
             Similarity sim = Similarity.ByName(name);
-            var (sheet, constraints, border) = TwoGroupSheet(sim.Apply);
-            var reducer = new Reducer(sheet) { PreserveBoundaryShape = true };
-            reducer.SetExternalConstraints(constraints);
-            reducer.ReduceToTriangleCount(12);
-            Assert.Equal(4, border.Count);
-            Assert.All(border, e => Assert.True(sheet.IsEdge(e) && !constraints.GetEdgeConstraint(e).IsUnconstrained));
-            Assert.True(sheet.TriangleCount < 48);
+            foreach (bool otherWay in new[] { false, true }) {
+                var (sheet, constraints, border) = TwoGroupSheet(sim.Apply, otherWay);
+                var reducer = new Reducer(sheet) { PreserveBoundaryShape = true };
+                reducer.SetExternalConstraints(constraints);
+                reducer.ReduceToTriangleCount(12);
+                Assert.Equal(4, border.Count);
+                Assert.All(border, e => Assert.True(sheet.IsEdge(e) && !constraints.GetEdgeConstraint(e).IsUnconstrained));
+                Assert.True(sheet.TriangleCount < 48);
+            }
         }
 
         // PairCoincidentVertices worked below MinTriangles and threw from the parts above it
@@ -135,6 +138,84 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(result, ReduceWithProjection(input)));
             if (sim.IsExact)
                 Assert.Equal("", Invariance.Difference(ReduceWithProjection(ring), Invariance.MappedBack(result, sim)));
+        }
+
+        // both walls of a thin plate are projected onto the same points: they must not end up lying on each other
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ReducerProjectionDoesNotLayTwoWallsOnEachOther(string name)
+        {
+            Similarity sim = Similarity.ByName(name);
+            // (n = 2: only the two middle vertices meet, n = 8: whole triangles)
+            foreach (int n in new[] { 2, 8 }) {
+                DMesh3 plate = ThinPlate(n, 0.02), result = Project(plate, sim);
+                Assert.True(result.IsClosed());
+                Assert.Equal(0, MeshRepairMetrics.SelfIntersections(result));
+                Assert.Equal(result.VertexCount, result.Vertices().Distinct().Count());
+                if (sim.IsExact)
+                    Assert.Equal("", Invariance.Difference(Project(plate, Similarity.Identity), Invariance.MappedBack(result, sim)));
+            }
+        }
+
+        // the triangles of an upright sheet all collapse to lines on the target, which crosses nothing
+        [Fact]
+        public void ReducerProjectionLeavesNoCollapsedTriangle()
+        {
+            var sheet = new DMesh3();
+            for (int x = 0; x < 5; ++x)
+                for (int y = 0; y < 5; ++y)
+                    sheet.AppendVertex(new Vector3d(x / 4.0, 0, 0.1 + y / 4.0));
+            for (int x = 0; x < 4; ++x) {
+                for (int y = 0; y < 4; ++y) {
+                    int a = 5 * x + y;
+                    sheet.AppendTriangle(a, a + 5, a + 6);
+                    sheet.AppendTriangle(a, a + 6, a + 1);
+                }
+            }
+            DMesh3 result = Project(sheet, Similarity.Identity);
+            Assert.All(result.TriangleIndices(), t => Assert.True(result.GetTriArea(t) > 1e-3));
+        }
+
+        // the projection onto the plane z = 0, without a collapse
+        static DMesh3 Project(DMesh3 mesh, Similarity sim)
+        {
+            DMesh3 m = Invariance.Transformed(mesh, sim);
+            var r = new Reducer(m) { PreventSelfIntersections = true };
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(Invariance.Transformed(MiddlePlane(), sim)));
+            r.ReduceToTriangleCount(mesh.TriangleCount);
+            return m;
+        }
+
+        // two n x n grids above each other with the same diagonals, closed by a rim
+        static DMesh3 ThinPlate(int n, double thickness)
+        {
+            var m = new DMesh3();
+            for (int side = 0; side < 2; ++side)
+                for (int x = 0; x <= n; ++x)
+                    for (int y = 0; y <= n; ++y)
+                        m.AppendVertex(new Vector3d(x / (double)n, y / (double)n, side == 0 ? thickness / 2 : -thickness / 2));
+            int low = (n + 1) * (n + 1);
+            for (int x = 0; x < n; ++x) {
+                for (int y = 0; y < n; ++y) {
+                    int a = x * (n + 1) + y, b = a + n + 1;
+                    m.AppendTriangle(a, b, b + 1); m.AppendTriangle(a, b + 1, a + 1);
+                    m.AppendTriangle(low + a, low + b + 1, low + b); m.AppendTriangle(low + a, low + a + 1, low + b + 1);
+                }
+            }
+            foreach (int e in m.BoundaryEdgeIndices().Where(e => m.GetEdgeV(e).a < low && m.GetEdgeV(e).b < low).ToArray()) {
+                Index2i v = m.GetOrientedBoundaryEdgeV(e);
+                m.AppendTriangle(v.b, v.a, low + v.a); m.AppendTriangle(v.b, low + v.a, low + v.b);
+            }
+            return m;
+        }
+
+        static DMesh3 MiddlePlane()
+        {
+            var m = new DMesh3();
+            m.AppendVertex(new Vector3d(-2, -2, 0)); m.AppendVertex(new Vector3d(2, -2, 0));
+            m.AppendVertex(new Vector3d(2, 2, 0)); m.AppendVertex(new Vector3d(-2, 2, 0));
+            m.AppendTriangle(0, 1, 2); m.AppendTriangle(0, 2, 3);
+            return m;
         }
     }
 }

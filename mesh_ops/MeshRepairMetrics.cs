@@ -144,7 +144,11 @@ namespace gs
                 if (!ExactTriangleIntersection.IsDegenerate(ref A))
                     found.Add(new Index2i(t, t));
             }
-            int[] atAfter = byPosition(after);
+            // (a triangle that collapsed touches its neighbours too: with its vertices back, most of those pairs are gone)
+            if (found.Count > 0)
+                return found;
+            // (vertices that came to one position only now are not one vertex: two walls that lie on each other after the move intersect)
+            int[] atAfter = byPosition(after, before);
             var atBefore = new Lazy<int[]>(() => byPosition(before));
             found.AddRange(self_intersection_pairs(after, int.MaxValue, new_pair_rule(before, after, moved, atAfter, atBefore)));
             return found;
@@ -166,13 +170,14 @@ namespace gs
         }
 
         // for each vertex the lowest ID of the vertices at its position (+0.0 makes -0.0 and 0.0 one key)
-        static int[] byPosition(DMesh3 mesh)
+        // also: only of those that share their position in that mesh too
+        static int[] byPosition(DMesh3 mesh, DMesh3 also = null)
         {
             var id = new int[mesh.MaxVertexID];
-            var first = new Dictionary<(double, double, double), int>(mesh.VertexCount);
+            var first = new Dictionary<(Vector3d, Vector3d), int>(mesh.VertexCount);
             foreach (int v in mesh.VertexIndices()) {
-                Vector3d p = mesh.GetVertex(v);
-                var key = (p.x + 0.0, p.y + 0.0, p.z + 0.0);
+                Vector3d p = mesh.GetVertex(v), q = also == null ? Vector3d.Zero : also.GetVertex(v);
+                var key = (new Vector3d(p.x + 0.0, p.y + 0.0, p.z + 0.0), new Vector3d(q.x + 0.0, q.y + 0.0, q.z + 0.0));
                 if (!first.TryGetValue(key, out int f))
                     first.Add(key, f = v);
                 id[v] = f;
