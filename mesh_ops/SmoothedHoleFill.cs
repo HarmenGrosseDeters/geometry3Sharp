@@ -240,7 +240,7 @@ namespace gs
             List<double> lengths = new List<double>();
             double boundary = guarded ? mean_boundary_edge(useLoop) : 0;
             // (edges far shorter than those of the rim: a coarse fill first, then refined)
-            bool refine = guarded && RemeshAfterSmooth && ConfigureRemesherF == null && TargetEdgeLength > 0 && ClearlyCoarser * TargetEdgeLength < boundary && boundary < double.MaxValue;
+            bool refine = !ZzOff && guarded && RemeshAfterSmooth && ConfigureRemesherF == null && TargetEdgeLength > 0 && ClearlyCoarser * TargetEdgeLength < boundary && boundary < double.MaxValue;
             if (!refine) lengths.Add(TargetEdgeLength);
             if (guarded) {
                 foreach (double k in RetryBoundaryFactors) {
@@ -488,6 +488,7 @@ namespace gs
             }
         }
 
+        [ThreadStatic] public static bool ZzOff;       // measurement only: PR 4157
         const double ClearlyCoarser = 1.2;
         const int RefinePasses = 15;
 

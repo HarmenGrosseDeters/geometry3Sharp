@@ -34,6 +34,7 @@ static partial class Program
         if (args.Length < 2 || args.Length > 3) { Console.Error.WriteLine("usage: RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|repair|sweep|sweep_planes|convex|sheets> [budget_s], or: sheets <data folder>"); return 1; }
         string id = Path.GetFileNameWithoutExtension(args[0]);
         string module = args[1];
+        if (module == "holefill") { HoleBulge.PerKind = 2; HoleBulge.Run(new[] { "canary" }); HoleBulge.Run(new[] { "A", args[0] }); HoleBulge.Run(new[] { "B", args[0] }); return 0; }
         if (args.Length > 2) budgetS = double.Parse(args[2], ci);
         row = new Dictionary<string, object> { ["id"] = id, ["module"] = module };
         if (module == "sheets") row["case"] = id;   // (before the load, so the row of an unreadable file has it too: the summary of thingi_modules.py keeps one row per case)
