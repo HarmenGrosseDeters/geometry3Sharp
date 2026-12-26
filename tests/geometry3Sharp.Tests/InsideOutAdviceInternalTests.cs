@@ -51,7 +51,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the self-intersection check of a repaired copy runs only for repaired inputs: none for closed inputs (no cost); for a
-        // MeshAutoRepair copy one arrangement, and one more of the input as given only if the copy self-intersects
+        // MeshAutoRepair copy one check, and one more of the input as given only if the copy self-intersects
         [Fact]
         public void TheRepairCheck_RunsOnlyForRepairedInputs()
         {
@@ -92,7 +92,7 @@ namespace geometry3Sharp.Tests
 
         // the check runs in the Grid step's retry too: the fragment of SolidBooleanPipelineGridAfterRoundingTests with a hole in its tool is
         // refused as a sheet, repaired in the fallback, refused by the rounding, and retried once on the grid, where the tool is repaired again
-        // (on the snapped inputs). One check per repair (the copies do not self-intersect: one arrangement each), the second one of the retry
+        // (on the snapped inputs). One check per repair (the copies do not self-intersect: one check each), the second one of the retry
         [Fact]
         public void TheRepairCheck_RunsInTheGridRetry_Too()
         {

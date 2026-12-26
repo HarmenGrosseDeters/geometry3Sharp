@@ -25,7 +25,7 @@ namespace gs
     /// a thousand roundings of its coordinates, and a PlaneOrigin so far away that its rounding leaves the plane open. The exact way needs coordinates
     /// between about 2^-200 and 2^200.
     /// </summary>
-    public class SolidPlaneCut
+    public partial class SolidPlaneCut
     {
         /// <summary> the outcome of Compute() </summary>
         public enum CutStatus
@@ -170,6 +170,7 @@ namespace gs
         void reset()
         {
             Kept = Removed = null;
+            KeptSources = RemovedSources = null;
             KeptKind = RemovedKind = HalfKind.None;
             IsExact = false;
             CutFacesMatch = false;
@@ -194,13 +195,26 @@ namespace gs
             DoubledPartsReading read = reading != null ? reading.Value : new DoubledPartsReading(given, ReadOneSide);
             DoubledInput = read.Doubled;
             Mesh = without_loose_vertices(read.Mesh);
+            if (TrackSources) {
+                cutFaces = new Dictionary<DMesh3, List<int>>();
+                exactSources = new Dictionary<DMesh3, SourceMap>();
+            }
             try {
                 bool done = compute();
                 if (!done || IsExact)
                     LargestMove = double.NaN;
+                if (done && TrackSources) {
+                    // (about the mesh as given: reading one side keeps the positions)
+                    var tracker = new SourceTracker(given);
+                    KeptSources = sources_of(Kept, tracker);
+                    if (Removed != null)
+                        RemovedSources = sources_of(Removed, tracker);
+                }
                 return done;
             } finally {
                 Mesh = given;
+                cutFaces = null;
+                exactSources = null;
             }
         }
 
@@ -472,7 +486,12 @@ namespace gs
                 return null;
             if (mesh.TriangleCount > 0 && MeshRobustRepair.NotCleanReason(mesh) != "")
                 return null;
-            return has_volume_of_side(mesh, n, bounds) ? new DMesh3(mesh, true) : null;
+            if (!has_volume_of_side(mesh, n, bounds))
+                return null;
+            var half = new DMesh3(mesh, true);
+            if (TrackSources)
+                cutFaces[half] = cut_face_ids(mesh, cut);
+            return half;
         }
 
         // in diagonals of the bounds: a part that reaches less far over the plane can vanish (vanishes); in squared diagonals, the area of a wall of it along an edge as long as the diagonal
@@ -583,6 +602,7 @@ namespace gs
                 op.PreserveTriangleGroups = true;
                 op.GroupOffsets = new int[] { 0, CutGroupID };
             }
+            op.TrackSources = TrackSources;
             if (!op.Compute()) {
                 CutStatus status = CutStatus.Failed;
                 if (op.Status == SolidBooleanPipeline.PipelineStatus.OpenInput)
@@ -608,6 +628,8 @@ namespace gs
                 fail(CutStatus.Failed, "the rounding of the result changed its shape" + MergedProblem);
                 return null;
             }
+            if (TrackSources)
+                exactSources[op.Result] = op.Sources;
             return op.Result;
         }
 
