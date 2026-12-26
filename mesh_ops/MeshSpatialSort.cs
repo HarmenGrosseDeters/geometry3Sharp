@@ -127,10 +127,10 @@ namespace gs
             }
 
             // how far from a plane or a line a point must lie to count as beside it. NearShare, a part of the size of the inner mesh, covers coordinates stored
-            // with float precision or about six decimals; RoundingShare, a part of the largest coordinate of the two triangles, covers turning or moving
+            // in floats or with three decimals and more; a crossing shallower than that was never what this test is for (a coarse mesh across a gap). RoundingShare, a part of the largest coordinate of the two triangles, covers turning or moving
             // touching meshes far from the origin, where the size says nothing about the last place. The size is that of the whole inner mesh: a far second part or a
-            // long shape widens the tolerance. Float or decimal coordinates that are large against the size are not covered
-            const double NearShare = 1.0 / (1 << 18), RoundingShare = 1.0 / (1L << 48);
+            // long shape widens the tolerance. Float coordinates more than about 1e4 sizes away from the origin are not covered
+            const double NearShare = 1.0 / (1 << 10), RoundingShare = 1.0 / (1L << 48);
 
             static bool EdgeCrosses(ref Triangle3d edges, ref Triangle3d tri, double near)
             {

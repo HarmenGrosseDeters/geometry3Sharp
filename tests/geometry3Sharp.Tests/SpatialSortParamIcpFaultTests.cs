@@ -157,7 +157,7 @@ namespace geometry3Sharp.Tests
             return r;
         }
 
-        // as a file would store it: 0 as computed, 1 in floats, 2 with six decimals
+        // as a file would store it: 0 as computed, 1 in floats, 2 with six decimals, 3 with three
         static DMesh3 Stored(DMesh3 m, int format)
         {
             var r = new DMesh3(m);
@@ -165,8 +165,10 @@ namespace geometry3Sharp.Tests
                 Vector3d p = r.GetVertex(v);
                 if (format == 1)
                     p = new Vector3d((float)p.x, (float)p.y, (float)p.z);
-                else if (format == 2)
-                    p = new Vector3d(Math.Round(p.x, 6), Math.Round(p.y, 6), Math.Round(p.z, 6));
+                else if (format >= 2) {
+                    int digits = format == 2 ? 6 : 3;
+                    p = new Vector3d(Math.Round(p.x, digits), Math.Round(p.y, digits), Math.Round(p.z, digits));
+                }
                 r.SetVertex(v, p);
             }
             return r;
@@ -182,7 +184,9 @@ namespace geometry3Sharp.Tests
         [InlineData(0.3, 0.3, 0.1, 2.7, 1, 0.9, 2, 1, 0)]
         [InlineData(0.5, 0.25, 0.25, 2.5, 1, 0.75, 0, 2, 0)]
         [InlineData(0.3, 0.3, 0.1, 2.7, 1, 0.9, 2, 2, 0)]
-        [InlineData(0.5, 0.25, 0.25, 2.5, 1, 0.75, 0, 0, 1e12)]        // the last place of the coordinates is far above any share of the size
+        [InlineData(0.5, 0.25, 0.25, 2.5, 1, 0.75, 0, 3, 0)]           // three decimals
+        [InlineData(0.3, 0.3, 0.1, 2.7, 1, 0.9, 0, 1, 3e4)]            // floats 1e4 sizes away from the origin
+        [InlineData(0.5, 0.25, 0.25, 2.5, 1, 0.75, 0, 0, 1e14)]        // the last place of the coordinates is far above any share of the size
         public void Sort_TouchingMeshes_AreStillContained_WhenTurned(double x0, double y0, double z0, double x1, double y1, double z1, int subdivisions, int format, double shift)
         {
             DMesh3 u = Cells((0, 0), (1, 0), (2, 0), (0, 1), (2, 1));
@@ -210,12 +214,12 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, InsideOfCount(Moved(U(), frame), Moved(Box(new Vector3d(0.5, 2, 0.3), new Vector3d(2.5, 2.5, 0.7)), frame)));
         }
 
-        // the tip of the notch reaches 1e-5 into a box of size 0.3: above the tolerance of the box, below one taken from the square or from a coarser share
+        // the tip of the notch reaches 5e-4 into a box of size 0.3: above the tolerance of the box, below one taken from the square or from a coarser share
         [Fact]
         public void Sort_AShallowCrossing_IsSeen_ForASmallMeshInALargeContainer()
         {
-            Assert.Equal(0, InsideOfCount(Notched(), Box(new Vector3d(4.9, 4.9, 5), new Vector3d(5.1, 5 + 1e-5, 5.2))));
-            Assert.Equal(1, InsideOfCount(Notched(), Box(new Vector3d(4.9, 4.9, 5), new Vector3d(5.1, 5 - 1e-5, 5.2))));
+            Assert.Equal(0, InsideOfCount(Notched(), Box(new Vector3d(4.9, 4.9, 5), new Vector3d(5.1, 5 + 5e-4, 5.2))));
+            Assert.Equal(1, InsideOfCount(Notched(), Box(new Vector3d(4.9, 4.9, 5), new Vector3d(5.1, 5 - 5e-4, 5.2))));
         }
 
         // the radius stops the run before the seeds: they have uv all the same, and MaxUVDistance covers them
