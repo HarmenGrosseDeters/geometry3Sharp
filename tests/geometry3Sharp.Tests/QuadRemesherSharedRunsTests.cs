@@ -69,7 +69,7 @@ namespace geometry3Sharp.Tests
         [InlineData(new[] { 6, 11, 16, 27 })]
         [InlineData(new[] { 46, 53, 56, 90 })]
         [InlineData(new[] { 103, 151, 160, 182 })]
-        [InlineData(new[] { 166, 199, 226, 299 })]
+        [InlineData(new[] { 166, 177, 226, 296 })]
         [InlineData(new[] { 269, 275, 310, 345 })]
         [InlineData(new[] { 285, 323, 362, 392 })]
         [InlineData(new[] { 388, 407, 412, 426 })]
@@ -99,11 +99,11 @@ namespace geometry3Sharp.Tests
             AssertSame(separate, Random(seed, true, true), "several threads");
         }
 
-        /// <summary> seed 269 makes every run there is: the three starts and the three runs on the plain copy are made once, not twice </summary>
+        /// <summary> seed 275 makes every run there is: the three starts and the three runs on the plain copy are made once, not twice </summary>
         [Fact]
         public void EveryStepIsMadeOnce()
         {
-            QuadRemesher one = Random(269, true, false);
+            QuadRemesher one = Random(275, true, false);
             Assert.True(one.RemeshedCopyKeepsWalls && one.NotCleanReason != null && one.SharedSteps == 4, one.SharedSteps + " " + one.NotCleanReason);
         }
 
@@ -121,7 +121,7 @@ namespace geometry3Sharp.Tests
             q.MaxResultDistance = 10; q.TargetEdgeLength *= 1.2; q.Compute(); q.TargetEdgeLength = first.TargetEdgeLength; q.MaxResultDistance = limit;
             q.Compute();
             AssertSame(first, q, "again");
-            foreach (int seed in new[] { 199, 426 }) {      // (the result is one of a remeshed copy that was made ahead)
+            foreach (int seed in new[] { 177, 426 }) {      // (the result is one of a remeshed copy that was made ahead)
                 q = Random(seed, true, true);
                 Assert.True(q.FinerScale != 1 && q.RemeshedRun && q.SharedSteps > 1);
                 q.Compute();

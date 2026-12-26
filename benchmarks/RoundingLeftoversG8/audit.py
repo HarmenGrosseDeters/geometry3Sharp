@@ -94,14 +94,15 @@ def surface_dist(tris, S, lim, cap=6000):
     return worst, left
 def rims(T, V, I=None):
     """the edges that not exactly two triangles use, by position alone (no ids of the prototype); with I (only for the library's result) also those that
-    the library's own point ids call so: two edges of a flat triangle can lie on each other and would look like an inner edge, and a loose one can be a point"""
-    c = defaultdict(int); d = defaultdict(int); at = {}
+    the library's own point ids call so: two edges of a flat triangle can lie on each other and would look like an inner edge, and a loose one can be a point.
+    One triangle with two corners at one exact point has the edge twice and counts once"""
+    c = defaultdict(int); d = defaultdict(set); at = {}
     if I:
         for t in T:
-            for k in range(3): e = tuple(sorted((I[t[k]], I[t[(k+1) % 3]]))); d[e] += 1; at[e] = tuple(sorted((V[t[k]], V[t[(k+1) % 3]])))
+            for k in range(3): e = tuple(sorted((I[t[k]], I[t[(k+1) % 3]]))); d[e].add(t); at[e] = tuple(sorted((V[t[k]], V[t[(k+1) % 3]])))
     for t in T:
         for k in range(3): c[tuple(sorted((V[t[k]], V[t[(k+1) % 3]])))] += 1
-    return np.array(sorted({e for e, n in c.items() if n != 2 and e[0] != e[1]} | {at[e] for e, n in d.items() if n != 2})).reshape(-1, 2, 3)
+    return np.array(sorted({e for e, n in c.items() if n != 2 and e[0] != e[1]} | {at[e] for e, n in d.items() if len(n) != 2})).reshape(-1, 2, 3)
 def rim_dist(E, B):
     """largest distance of a sampled point of the edges E to the edges B: a seam that opened shows as a rim where there was none"""
     old = {tuple(map(tuple, e)) for e in B}; E = [e for e in E if tuple(map(tuple, e)) not in old]; w = 0

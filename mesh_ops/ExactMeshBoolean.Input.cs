@@ -356,8 +356,8 @@ namespace g3
         }
 
         // InsideOutCells: per component of each closed input, the winding number of the input in front of one of its triangles
-        // with an area; the component is inside-out where that is odd and negative (see InsideOutCells). Before the box trees of
-        // the arrangement are released.
+        // with an area; the component is inside-out where that is negative, odd or even (see InsideOutCells; a solid stored twice
+        // inside out has -2 there, #4035). Before the box trees of the arrangement are released.
         // The triangle is chosen by its geometry (#1464): the one with the smallest corner by ComparePoints, of those the one
         // whose next corners are smallest. In front of the triangles of a component that intersects itself the winding number
         // need not be the same, and the first triangle by id, as before, made the count, and with it the status of
@@ -401,7 +401,7 @@ namespace g3
                         if (shared >= 0)
                             patchChi[shared] = chi;
                     }
-                    if (chi < 0 && (chi & 1) != 0) {
+                    if (chi < 0) {
                         count++;
                         InsideOutCellsOfInput[m]++;
                     }
@@ -685,6 +685,7 @@ namespace g3
         {
             Result = null;
             ResultProvenance = null;
+            Sources = null;
             TracedSurfaceCarried = TracedSurfaceReplayed = 0;
             TracedSurfaceCarriedPerMesh = null;
             safeSurfaceEdges = null;

@@ -20,14 +20,15 @@ namespace gs
         internal const int Samples = 5000, Directions = 64, MaxAddedTriangles = 600000;
 
         // the share (0 to 1) of the input's area that counts. NaN if cancelled. cell: of the grid that made the result (0: none), which ends its new surface up to a cell away from an open edge
-        internal static double Share(DMesh3 given, DMesh3 result, Func<bool> cancelF, double cell = 0)
+        // givenTree, resultTree: the trees of the two meshes, if the caller has them
+        internal static double Share(DMesh3 given, DMesh3 result, Func<bool> cancelF, double cell = 0, DMeshAABBTree3 givenTree = null, DMeshAABBTree3 resultTree = null)
         {
             AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(given);
             double diagonal = box.DiagonalLength;
             if (given.TriangleCount == 0 || result.TriangleCount == 0 || !(diagonal > 0))
                 return 0;
-            var input = new DMeshAABBTree3(given, true);
-            DMeshAABBTree3 solid = MeshRobustRepairWrapVolume.tree(result, box.Center);
+            DMeshAABBTree3 input = givenTree ?? new DMeshAABBTree3(given, true), solid = resultTree ?? new DMeshAABBTree3(result, true);
+            solid.FastWindingNumber(box.Center);    // (builds its cache before the parallel queries)
             Vector3d[] points, normals;
             sample(given, out points, out normals);
             var middles = new Vector3d[2 * points.Length];

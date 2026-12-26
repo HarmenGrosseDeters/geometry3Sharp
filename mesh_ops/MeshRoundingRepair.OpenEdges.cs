@@ -22,13 +22,15 @@ namespace g3
         // more defects than this are not tried: a tangle (of the known cures none started with more than 97). The proposals per defect, in rounds over all of them
         internal int OpenEdgeMaxDefects = 1000;
         static readonly int[] OpenEdgeRounds = { 512, 8192 };
+        // a proposal of the sample and a step of the walk cost one test per so many triangles that they move, also when they are refused before any pair test
+        const int OpenEdgeTrianglesPerTest = 2;
 
         // whether the crossed contact edges are defects to remove as well, or only not to be made
         bool sampleCrossedContacts;
 
         void open_edge_stage(ref List<Index2i> pairs, ref List<int> bad, bool crossedContacts)
         {
-            if ((long)pairs.Count + bad.Count > OpenEdgeMaxDefects || OpenEdgePairTests >= OpenEdgeMaxPairTests)
+            if ((long)pairs.Count + bad.Count > OpenEdgeMaxDefects)
                 return;
             long before = pairTests;
             samplePoints = true;
@@ -197,8 +199,8 @@ namespace g3
             return gain >= 0;
         }
 
-        // degenerate triangles with two corners at one point: they have no area wherever the points go, so no search takes them for its defect. (To take one out
-        // or to part its corners would leave two fans at a vertex, or open a seam)
+        // degenerate triangles with two corners at one point: they have no area wherever the points go, so no search takes them for its defect. (Two sheets touch there. To
+        // take the triangle out leaves two fans at a vertex, and in most real cases a seam holds the two corners together)
         readonly HashSet<int> pointTriangles = new HashSet<int>();
 
         bool is_point_triangle(int t)

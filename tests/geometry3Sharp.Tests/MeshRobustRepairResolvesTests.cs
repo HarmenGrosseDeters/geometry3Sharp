@@ -15,26 +15,26 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class MeshRobustRepairResolvesTests
     {
-        static DMesh3 Box(Vector3d center, double half, int n = 2)
+        internal static DMesh3 Box(Vector3d center, double half, int n = 2)
         {
             DMesh3 m = new GridBox3Generator() { Box = new Box3d(center, half * Vector3d.One), EdgeVertices = n + 1, NoSharedVertices = false }.Generate().MakeDMesh();
             if (Invariance.Volume(m) < 0) m.ReverseOrientation();
             return m;
         }
-        static DMesh3 Joined(params DMesh3[] parts)
+        internal static DMesh3 Joined(params DMesh3[] parts)
         {
             var m = new DMesh3();
             foreach (DMesh3 p in parts) MeshEditor.Append(m, p);
             return m;
         }
-        static DMesh3 Reversed(DMesh3 m)
+        internal static DMesh3 Reversed(DMesh3 m)
         {
             var r = new DMesh3(m);
             r.ReverseOrientation();
             return r;
         }
         // loose triangles; every n-th is stored a second time at the end of the file, moved by near
-        static DMesh3 Soup(DMesh3 m, int every, double near)
+        internal static DMesh3 Soup(DMesh3 m, int every, double near)
         {
             var soup = new DMesh3();
             Action<int, Vector3d> add = (tid, d) => {
@@ -63,7 +63,7 @@ namespace geometry3Sharp.Tests
         }
 
         // every public number, flag, text and list of the instance, and its meshes
-        static string Report(MeshRobustRepair r)
+        internal static string Report(MeshRobustRepair r)
         {
             var s = new List<string>();
             Action<string, object> add = (name, v) => {
@@ -98,7 +98,7 @@ namespace geometry3Sharp.Tests
         }
 
         // a sheet that no repair can close
-        static DMesh3 Sheet(double x)
+        internal static DMesh3 Sheet(double x)
         {
             var m = new DMesh3();
             int a = m.AppendVertex(new Vector3d(x, -2, 0)), b = m.AppendVertex(new Vector3d(x + 4, -2, 1)), c = m.AppendVertex(new Vector3d(x + 4, 2, 0)), d = m.AppendVertex(new Vector3d(x, 2, 1));
@@ -108,7 +108,7 @@ namespace geometry3Sharp.Tests
         }
 
         // a box, and one inside out that crosses it: the plain reading's result lacks something
-        static DMesh3 Crossing() => Joined(Box(Vector3d.Zero, 2), Reversed(Box(new Vector3d(1, 1, 1), 2)));
+        internal static DMesh3 Crossing() => Joined(Box(Vector3d.Zero, 2), Reversed(Box(new Vector3d(1, 1, 1), 2)));
 
         /// <summary> copies a rounding apart meet the welded surface at edges that are full: both readings leave them out. The second repair would be the first one again </summary>
         [Fact]
@@ -268,7 +268,8 @@ namespace geometry3Sharp.Tests
             foreach (Action<ExactMeshBoolean> set in new Action<ExactMeshBoolean>[] {
                 r => r.SafeRounding = false, r => r.StrictRounding = r.StrictRounding == false, r => r.RoundingConflictSearch = r.RoundingConflictSearch == false,
                 r => r.AllowOpenMeshes = r.AllowOpenMeshes == false, r => r.RoundingMaxDisplacement *= 2, r => r.RoundingUlpFactor *= 2, r => r.RoundingAbsoluteTolerance = 1e-9,
-                r => r.RoundingMaxPairTests += 1, r => r.RoundingPairTestsDefectScale *= 2, r => r.RoundingPairTestsMaxGrowth *= 2 })
+                r => r.RoundingMaxPairTests += 1, r => r.RoundingPairTestsDefectScale *= 2, r => r.RoundingPairTestsMaxGrowth *= 2,
+                r => r.RoundingLeftoverCure = r.RoundingLeftoverCure == false, r => r.RoundingLeftoverCureMaxPairTests += 1 })
                 kept.Compute(m, Union(m, set));
             var moved = new DMesh3(m);
             Vector3d p = moved.GetVertex(3);
@@ -283,7 +284,7 @@ namespace geometry3Sharp.Tests
             foreach (DMesh3 other in new[] { moved, turned, less, order })
                 kept.Compute(other, Union(other, r => r.AllowOpenMeshes = true));
             Assert.Equal(hits, kept.Hits);
-            Assert.Equal(hits + 1 + 10 + 4, kept.Asked);
+            Assert.Equal(hits + 1 + 12 + 4, kept.Asked);
         }
 
         /// <summary> a refusal is taken again only where all that its checks depend on is the same (the full reading looks at lost parts in another way, and matters only with them) </summary>

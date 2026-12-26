@@ -64,17 +64,6 @@ namespace RoundingLeftoversG8
                     Say(spec, "lib", q.Repair == null ? "none " + q.Note : $"{State(q)} boolean_ms={q.BooleanWithRepairMs:F0} sample_moves={q.Repair.JointSampleMoves} {q.Repair.NotCleanReason}");
                     if (q.IsClean && save != null) HybridCurePrototype.SaveForAudit(Path.Combine(save, spec.Id + "_lib.txt"), RepairSnapshot.Extract(o.Repair), q.Repair.Mesh, o.RawBeforeRepair, Ids(q.Repair));
                 }
-                foreach (var (arm, share, charge) in new[] { ("split", 10, 0), ("charge", 0, 2), ("new", 10, 2) })
-                    if (on.Contains(arm)) {
-                        // the same option: with a share of the remaining work per round for the first search, and with the work of refused proposals counted
-                        void set(string name, int value) { typeof(MeshRoundingRepair).GetField(name, BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, value); }
-                        Generators.BeforeCompute = b => b.RoundingLeftoverCure = true;
-                        set("OpenEdgeSampleShare", share); set("OpenEdgeProposalCharge", charge);
-                        RunOutcome q = Generators.Execute(spec, thingiDir: dir); Generators.BeforeCompute = null;
-                        set("OpenEdgeSampleShare", 0); set("OpenEdgeProposalCharge", 0);
-                        Say(spec, arm, q.Repair == null ? "none " + q.Note : $"{State(q)} boolean_ms={q.BooleanWithRepairMs:F0} sample_moves={q.Repair.JointSampleMoves} {q.Repair.NotCleanReason}");
-                        if (q.IsClean && save != null) HybridCurePrototype.SaveForAudit(Path.Combine(save, spec.Id + "_" + arm + ".txt"), RepairSnapshot.Extract(o.Repair), q.Repair.Mesh, o.RawBeforeRepair, Ids(q.Repair));
-                    }
                 if (on.Contains("both")) {
                     // the retries first, then the cure on what they leave
                     Generators.BeforeCompute = b => b.RoundingRetryOrders = 3;

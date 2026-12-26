@@ -401,9 +401,15 @@ def _indirect_users(path, root, text, files, words, indirect, notes):
         indirect.update(named)
 
 
+def _short_names(types):
+    """the type names without their prefix Mesh, from 8 letters on: the tests of MeshRobustRepair are also named RobustRepair...Tests
+    (#3968). A shorter rest (Editor, Queries) would match the classes of other types"""
+    return tuple(t[len("Mesh"):] for t in types if t.startswith("Mesh") and len(t) >= len("Mesh") + 8)
+
+
 def _users(path, text, files, classes, notes):
     """adds the test classes of the files that name a type `path` declares; True if they are too many (broad): then only the
-    classes whose names start with such a type are added"""
+    classes whose names start with such a type (or with its name without Mesh) are added"""
     types = _own_types(path, text)
     if not types:
         notes.append(f"`{path}`: declares no type")
@@ -411,7 +417,8 @@ def _users(path, text, files, classes, notes):
     word = re.compile(r"\b(?:" + "|".join(map(re.escape, types)) + r")\b")
     users = [f for f in files if f != path and word.search(text(f))]
     if len(users) > MAX_CLASSES:
-        named = {c for f in users for c in test_classes_of(text(f)) if any(c.startswith(t) for t in types)}
+        starts = tuple(types) + _short_names(types)
+        named = {c for f in users for c in test_classes_of(text(f)) if c.startswith(starts)}
         classes |= named
         notes.append(f"`{path}`: {len(users)} test files use {', '.join(types[:5])}{' ...' if len(types) > 5 else ''}; only the directly named classes")
         return True
@@ -742,6 +749,9 @@ def main(argv):
         result = quick_tests(sys.stdin.read().split("\n"))
         print("filter=" + quick_filter(result["classes"], result["global"]))
         print("broad=" + ("true" if result["broad"] else "false"))
+        # (on standard error too: a script that reads only `filter=` would take a selection that leaves tests out for a complete one)
+        for note in result["notes"]:
+            print("note: " + note, file=sys.stderr)
         if "--summary" in argv:
             with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
                 f.write(quick_summary(result))
