@@ -134,24 +134,80 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // a box that lies flush on the floor of the gap of a U still is inside it after both are turned and moved: rounding alone moves the
-        // touching vertices across the faces by a unit in the last place
+        // every triangle split into four at its edge midpoints
+        static DMesh3 Subdivided(DMesh3 m)
+        {
+            var r = new DMesh3();
+            var ids = new Dictionary<Vector3d, int>();
+            int Id(Vector3d v)
+            {
+                if (!ids.TryGetValue(v, out int id))
+                    ids[v] = id = r.AppendVertex(v);
+                return id;
+            }
+            foreach (int t in m.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                m.GetTriVertices(t, ref a, ref b, ref c);
+                int i = Id(a), j = Id(b), k = Id(c), ij = Id((a + b) * 0.5), jk = Id((b + c) * 0.5), ki = Id((c + a) * 0.5);
+                r.AppendTriangle(i, ij, ki);
+                r.AppendTriangle(ij, j, jk);
+                r.AppendTriangle(ki, jk, k);
+                r.AppendTriangle(ij, jk, ki);
+            }
+            return r;
+        }
+
+        // as a file would store it: 0 as computed, 1 in floats, 2 with six decimals
+        static DMesh3 Stored(DMesh3 m, int format)
+        {
+            var r = new DMesh3(m);
+            foreach (int v in r.VertexIndices()) {
+                Vector3d p = r.GetVertex(v);
+                if (format == 1)
+                    p = new Vector3d((float)p.x, (float)p.y, (float)p.z);
+                else if (format == 2)
+                    p = new Vector3d(Math.Round(p.x, 6), Math.Round(p.y, 6), Math.Round(p.z, 6));
+                r.SetVertex(v, p);
+            }
+            return r;
+        }
+
+        // a box that lies flush on the floor of the gap of a U still is inside it after both are turned, moved and stored: rounding alone moves the
+        // touching vertices across the faces
         [Theory]
-        [InlineData(0.5, 0.25, 0.25, 2.5, 1, 0.75)]
-        [InlineData(0.25, 0.5, 0.1, 2.75, 1, 0.9)]
-        public void Sort_TouchingMeshes_AreStillContained_WhenTurned(double x0, double y0, double z0, double x1, double y1, double z1)
+        [InlineData(0.5, 0.25, 0.25, 2.5, 1, 0.75, 0, 0, 0)]
+        [InlineData(0.25, 0.5, 0.1, 2.75, 1, 0.9, 0, 0, 0)]
+        [InlineData(0.3, 0.3, 0.1, 2.7, 1, 0.9, 2, 0, 0)]
+        [InlineData(0.5, 0.25, 0.25, 2.5, 1, 0.75, 0, 1, 0)]
+        [InlineData(0.3, 0.3, 0.1, 2.7, 1, 0.9, 2, 1, 0)]
+        [InlineData(0.5, 0.25, 0.25, 2.5, 1, 0.75, 0, 2, 0)]
+        [InlineData(0.3, 0.3, 0.1, 2.7, 1, 0.9, 2, 2, 0)]
+        [InlineData(0.5, 0.25, 0.25, 2.5, 1, 0.75, 0, 0, 1e12)]        // the last place of the coordinates is far above any share of the size
+        public void Sort_TouchingMeshes_AreStillContained_WhenTurned(double x0, double y0, double z0, double x1, double y1, double z1, int subdivisions, int format, double shift)
         {
             DMesh3 u = Cells((0, 0), (1, 0), (2, 0), (0, 1), (2, 1));
+            for (int i = 0; i < subdivisions; ++i)
+                u = Subdivided(u);
             DMesh3 box = Box(new Vector3d(x0, y0, z0), new Vector3d(x1, y1, z1));
             Assert.Equal(1, InsideOfCount(u, box));
             var random = new Random(5);
             double Next() => 2 * random.NextDouble() - 1;
-            for (int trial = 0; trial < 200; ++trial) {
+            for (int trial = 0; trial < 100; ++trial) {
                 var turn = new Quaterniond(new Vector3d(Next(), Next(), Next()).Normalized, 180 * Next());
-                var move = 3 * new Vector3d(Next(), Next(), Next());
+                var move = 3 * new Vector3d(Next(), Next(), Next()) + new Vector3d(shift, shift, shift);
                 var frame = new Similarity("turned", 1, turn.ToRotationMatrix(), move);
-                Assert.True(InsideOfCount(Moved(u, frame), Moved(box, frame)) == 1, "trial " + trial);
+                Assert.True(InsideOfCount(Stored(Moved(u, frame), format), Stored(Moved(box, frame), format)) == 1, "trial " + trial);
             }
+        }
+
+        // the tolerance follows the size of the inner mesh, not the distance from the origin, and holds at large scales
+        [Theory]
+        [InlineData(1, 1e12)]
+        [InlineData(2.037035976334486e90, 0)]         // 2^300: squared lengths of cross products would overflow without normalization
+        public void Sort_ABarAcrossTheGap_IsNotContained_FarAwayAndAtLargeScales(double scale, double shift)
+        {
+            var frame = new Similarity("far", scale, Matrix3d.Identity, new Vector3d(shift, shift, shift));
+            Assert.Equal(0, InsideOfCount(Moved(U(), frame), Moved(Box(new Vector3d(0.5, 2, 0.3), new Vector3d(2.5, 2.5, 0.7)), frame)));
         }
 
         // the radius stops the run before the seeds: they have uv all the same, and MaxUVDistance covers them

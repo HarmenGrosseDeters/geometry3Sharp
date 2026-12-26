@@ -97,12 +97,13 @@ namespace gs
             }
 
             // whether an edge of one of the two meshes passes through the inside of a triangle of the other, from one side to the other. Touching is no crossing, and
-            // neither is what rounding alone does to touching meshes (TouchSlack); a passage through the sides or corners of the triangles cannot be told from
-            // touching and does not count
+            // neither is what the rounding of the input does to touching meshes (NearShare, RoundingShare); a passage through the sides or corners of the triangles
+            // cannot be told from touching and does not count
             bool Crosses(ComponentMesh mesh2)
             {
                 DMesh3 other = mesh2.Mesh;
                 bool crosses = false;
+                double near = NearShare * other.GetBounds().DiagonalLength;
                 foreach (int t in other.TriangleIndices()) {
                     Triangle3d a = default;
                     other.GetTriVertices(t, ref a.V0, ref a.V1, ref a.V2);
@@ -116,7 +117,7 @@ namespace gs
                                 return;
                             Triangle3d b = default;
                             Mesh.GetTriVertices(tid, ref b.V0, ref b.V1, ref b.V2);
-                            crosses = EdgeCrosses(ref a, ref b) || EdgeCrosses(ref b, ref a);
+                            crosses = EdgeCrosses(ref a, ref b, near) || EdgeCrosses(ref b, ref a, near);
                         }
                     });
                     if (crosses)
@@ -125,16 +126,19 @@ namespace gs
                 return crosses;
             }
 
-            // how far from a plane or a line a point must lie to count as beside it, as a part of the largest coordinate of the two triangles: turning or moving
-            // touching meshes leaves their vertices a few units in the last place off
-            const double TouchSlack = 1.0 / (1L << 40);
+            // how far from a plane or a line a point must lie to count as beside it. NearShare, a part of the size of the inner mesh, covers coordinates stored
+            // with float precision or about six decimals; RoundingShare, a part of the largest coordinate of the two triangles, covers turning or moving
+            // touching meshes far from the origin, where the size says nothing about the last place
+            const double NearShare = 1.0 / (1 << 18), RoundingShare = 1.0 / (1L << 48);
 
-            static bool EdgeCrosses(ref Triangle3d edges, ref Triangle3d tri)
+            static bool EdgeCrosses(ref Triangle3d edges, ref Triangle3d tri, double near)
             {
-                int s0 = Side(ref tri, edges.V0, ref edges), s1 = Side(ref tri, edges.V1, ref edges), s2 = Side(ref tri, edges.V2, ref edges);
-                return (s0 * s1 < 0 && PassesInside(edges.V0, edges.V1, ref tri, ref edges))
-                    || (s1 * s2 < 0 && PassesInside(edges.V1, edges.V2, ref tri, ref edges))
-                    || (s2 * s0 < 0 && PassesInside(edges.V2, edges.V0, ref tri, ref edges));
+                double k = Normalization(ref tri, ref edges);
+                double slack = Math.Max(RoundingShare, k * near);          // (in the normalized units, where the largest coordinate is 1)
+                int s0 = Side(ref tri, edges.V0, k, slack), s1 = Side(ref tri, edges.V1, k, slack), s2 = Side(ref tri, edges.V2, k, slack);
+                return (s0 * s1 < 0 && PassesInside(edges.V0, edges.V1, ref tri, k, slack))
+                    || (s1 * s2 < 0 && PassesInside(edges.V1, edges.V2, ref tri, k, slack))
+                    || (s2 * s0 < 0 && PassesInside(edges.V2, edges.V0, ref tri, k, slack));
             }
 
             // the largest coordinate of the two triangles, as the factor that brings it to 1 (all differences and products below then neither overflow nor underflow)
@@ -148,31 +152,30 @@ namespace gs
             static double MaxAbs(Vector3d v) => Math.Max(Math.Abs(v.x), Math.Max(Math.Abs(v.y), Math.Abs(v.z)));
 
             // the side of the triangle's plane p lies on (exact), 0 also within the slack of the plane
-            static int Side(ref Triangle3d tri, Vector3d p, ref Triangle3d other)
+            static int Side(ref Triangle3d tri, Vector3d p, double k, double slack)
             {
                 int side = ExactPredicates.Orient3d(tri.V0, tri.V1, tri.V2, p);
                 if (side == 0)
                     return 0;
-                double k = Normalization(ref tri, ref other);
                 Vector3d v0 = k * tri.V0, normal = (k * tri.V1 - v0).Cross(k * tri.V2 - v0);
-                return Math.Abs(normal.Dot(k * p - v0)) > TouchSlack * normal.Length ? side : 0;
+                return Math.Abs(normal.Dot(k * p - v0)) > slack * normal.Length ? side : 0;
             }
 
             // the line through p and q passes inside the triangle, off its sides and corners by more than the slack
-            static bool PassesInside(Vector3d p, Vector3d q, ref Triangle3d tri, ref Triangle3d other)
+            static bool PassesInside(Vector3d p, Vector3d q, ref Triangle3d tri, double k, double slack)
             {
                 int a = ExactPredicates.Orient3d(p, q, tri.V0, tri.V1);
                 if (a == 0 || ExactPredicates.Orient3d(p, q, tri.V1, tri.V2) != a || ExactPredicates.Orient3d(p, q, tri.V2, tri.V0) != a)
                     return false;
-                double k = Normalization(ref tri, ref other);
-                return Clear(k * p, k * q, k * tri.V0, k * tri.V1) && Clear(k * p, k * q, k * tri.V1, k * tri.V2) && Clear(k * p, k * q, k * tri.V2, k * tri.V0);
+                Vector3d a0 = k * p, a1 = k * q, u = k * tri.V0, v = k * tri.V1, w = k * tri.V2;
+                return Clear(a0, a1, u, v, slack) && Clear(a0, a1, v, w, slack) && Clear(a0, a1, w, u, slack);
             }
 
             // the lines pq and uv pass each other farther apart than the slack
-            static bool Clear(Vector3d p, Vector3d q, Vector3d u, Vector3d v)
+            static bool Clear(Vector3d p, Vector3d q, Vector3d u, Vector3d v, double slack)
             {
                 Vector3d both = (q - p).Cross(v - u);
-                return Math.Abs(both.Dot(u - p)) > TouchSlack * both.Length;
+                return Math.Abs(both.Dot(u - p)) > slack * both.Length;
             }
         }
 
