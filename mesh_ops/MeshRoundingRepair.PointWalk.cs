@@ -283,6 +283,7 @@ namespace g3
                 }
             }
             var added = new List<int>();
+            ExactPairTests += walkStar.Count / OpenEdgeTrianglesPerTest;
             foreach (int t in walkStar)
                 if (sampleTris.Add(t))
                     added.Add(t);

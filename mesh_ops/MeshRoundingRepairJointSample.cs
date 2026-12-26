@@ -269,6 +269,8 @@ namespace g3
                     }
                 }
                 JointSampleProposals++;
+                if (samplePoints)
+                    ExactPairTests += 1 + sampleTris.Count / OpenEdgeTrianglesPerTest;
                 // (the defects of the moved triangles now: the proposal must leave fewer)
                 int oldCross = 0, oldBad = 0;
                 foreach (int t in sampleTris) {
