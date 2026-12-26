@@ -122,10 +122,10 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Unconstrained_OpenCylinder_AllLoopsFromSnapshot_ReturnsFalseWithoutThrowing()
+        public void Unconstrained_OpenCylinder_LoopWithARemovedVertex_ReturnsFalseWithoutThrowing()
         {
-            // #2197: open cylinder (both ends open). Filling loop 0 unconstrained remeshes across the 1-ring wall
-            // and invalidates loop 1; Apply() on loop 1 previously threw NullReferenceException in RegionSnapshot.Restore.
+            // #2197: open cylinder (both ends open). Filling loop 0 unconstrained remeshes across the 1-ring wall. Loop 1 keeps its vertices (since #4178;
+            // before, it lost them there). Apply() on a loop with a vertex that is gone previously threw NullReferenceException in RegionSnapshot.Restore.
             var gen = new OpenCylinderGenerator { BaseRadius = 1, TopRadius = 1, Height = 2, Slices = 24, NoSharedVertices = false };
             gen.Generate();
             DMesh3 m = gen.MakeDMesh();
@@ -134,6 +134,8 @@ namespace geometry3Sharp.Tests
 
             var f0 = new SmoothedHoleFill(m, loops[0]) { KeepSurroundings = false, ConstrainToHoleInterior = false, TargetEdgeLength = 0.5, VolumeGuard = 0 };
             Assert.True(f0.Apply());
+            Assert.All(loops[1].Vertices, v => Assert.True(m.IsBoundaryVertex(v)));
+            Assert.Equal(MeshResult.Ok, m.RemoveVertex(loops[1].Vertices[3]));
             var snapshotBeforeSecond = new DMesh3(m);
 
             var f1 = new SmoothedHoleFill(m, loops[1]) { KeepSurroundings = false, ConstrainToHoleInterior = false, TargetEdgeLength = 0.5 };
@@ -169,6 +171,9 @@ namespace geometry3Sharp.Tests
 
             int failedCount = 0;
             foreach (EdgeLoop loop in loops) {
+                // (the fills before leave this loop its vertices since #4178: take one away, so that the last loop is one that cannot be filled)
+                if (loop == loops[loops.Count - 1])
+                    Assert.Equal(MeshResult.Ok, m.RemoveVertex(loop.Vertices[0]));
                 var before = new DMesh3(m);
                 var fill = new SmoothedHoleFill(m, loop) { KeepSurroundings = false, ConstrainToHoleInterior = false, TargetEdgeLength = 0.25, VolumeGuard = 0 };   // the failing path of the unconstrained fill (the guard changes which fills fail)
                 bool ok = fill.Apply();

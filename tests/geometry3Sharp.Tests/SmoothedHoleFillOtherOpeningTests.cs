@@ -94,6 +94,7 @@ namespace geometry3Sharp.Tests
             Assert.True(f.SurroundingsRemeshed);
             Assert.Equal(other, Openings(m));
             Assert.True(m.CheckValidity(false, FailMode.ReturnOnly) && Invariance.AllFinite(m));
+            Assert.DoesNotContain(m.VertexIndices(), v => m.GetVtxEdgeCount(v) == 0);
             // (and the part is closed once that one is filled too)
             Assert.True(new SimpleHoleFiller(m, new MeshBoundaryLoops(m).Loops.Single()).Fill());
             Assert.True(m.IsClosed());
@@ -201,6 +202,65 @@ namespace geometry3Sharp.Tests
             active = false;
             Assert.True(f.Apply());
             Assert.Equal(3, Openings(m).Count);
+        }
+
+        // the loops of all openings, searched once: the rim of an opening keeps its vertex ids while the others are filled
+        [Theory]
+        [InlineData("remeshed", 0)]
+        [InlineData("remeshed", 1)]
+        [InlineData("no guard", 0)]
+        [InlineData("offset", 1)]
+        public void AllOpenings_FromLoopsSearchedOnce(string way, int rings)
+        {
+            EdgeLoop hole;
+            DMesh3 m = Part(rings, false, out hole);
+            EdgeLoop second = new MeshBoundaryLoops(m).Loops.Single(l => l.VertexCount == 3);
+            Vector3d[] at = second.Vertices.Select(m.GetVertex).ToArray();
+            SmoothedHoleFill f = Fill(m, hole, way);
+            Assert.True(f.Apply() && f.SurroundingsRemeshed);
+            Assert.Equal(at, second.Vertices.Select(m.GetVertex));
+            Assert.All(second.Vertices, v => Assert.True(m.IsBoundaryVertex(v)));
+            Assert.True(Fill(m, second, way).Apply());
+            Assert.True(m.IsClosed());
+        }
+
+        // a remesher that closes the other opening itself: no vertex of its rim is left over
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ARemesherThatClosesTheOtherOpening_LeavesNoLooseVertex(bool firstRemesh)
+        {
+            EdgeLoop hole;
+            DMesh3 m = Part(0, false, out hole);
+            SmoothedHoleFill f = Fill(m, hole, "no guard");
+            f.ConfigureRemesherF = (r, first) => {
+                if (first != firstRemesh) return;
+                var region = ((RegionRemesher)r).Region;
+                Index2i[] rim = region.BaseBoundaryE.Select(e => region.MapVerticesToSubmesh(region.BaseMesh.GetEdgeV(e))).ToArray();
+                Index2i ev = r.Mesh.GetOrientedBoundaryEdgeV(r.Mesh.FindEdge(rim[0].a, rim[0].b));
+                int third = rim[1].a == ev.a || rim[1].a == ev.b ? rim[1].b : rim[1].a;
+                Assert.True(rim.Length == 3 && r.Mesh.AppendTriangle(ev.b, ev.a, third) >= 0);
+            };
+            Assert.True(f.Apply() && f.SurroundingsRemeshed);
+            Assert.True(m.IsClosed());
+            Assert.DoesNotContain(m.VertexIndices(), v => m.GetVtxEdgeCount(v) == 0);
+        }
+
+        // the edge lengths of the further attempts come from the loop's vertices: its edges can have new ids
+        [Fact]
+        public void EdgeIdsOfAnotherFillBefore_DoNotMatter()
+        {
+            EdgeLoop hole;
+            DMesh3 m = Part(1, false, out hole), n = new DMesh3(m);
+            var old = new EdgeLoop(n, hole.Vertices, hole.Edges.Select(e => e + 1).ToArray(), false);
+            foreach (DMesh3 x in new[] { m, n }) {
+                SmoothedHoleFill f = Fill(x, x == m ? hole : old, "default");
+                f.ConstrainToHoleInterior = true;
+                int calls = 0;
+                f.ConfigureRemesherF = (r, first) => { if (calls++ == 0) r.SetExternalConstraints(new MeshConstraints()); };
+                Assert.True(f.Apply() && f.AttemptCount == 2 && f.FillVertices.Length > 0);
+            }
+            Assert.Equal(Print(m), Print(n));
         }
 
         // only the first attempt comes apart: the next edge length still gives a remeshed fill

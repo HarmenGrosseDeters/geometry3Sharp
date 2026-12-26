@@ -17,7 +17,7 @@ namespace gs
     /// default of 2.5 is arbitrary: set it, eg to the average edge length of the hole boundary. The surface
     /// around the hole is not changed (KeepSurroundings, on by default) unless no fill that stays inside the hole is possible
     /// (SurroundingsRemeshed) or OffsetDistance is set: then two rings of triangles around the hole are remeshed too, but another opening of the mesh in
-    /// them keeps its rim, and a fill that would leave the mesh with a new or a changed opening is not taken (#4178). Apply() returns
+    /// them keeps its rim (the vertices with their ids, the edges with new ids), and a fill that would leave the mesh with a new or a changed opening is not taken (#4178). Apply() returns
     /// false if no loop was found or the initial fan fill failed.
     ///
     /// Inside the hole (KeepSurroundings or ConstrainToHoleInterior, and OffsetDistance = 0) the fill is checked: no fill triangle lies back over
@@ -1107,10 +1107,11 @@ namespace gs
             DMesh3 mesh = loop.Mesh;
             double sum = 0;
             int count = 0;
-            foreach (int eid in loop.Edges) {
-                if (mesh.IsEdge(eid) == false) continue;
-                Index2i ev = mesh.GetEdgeV(eid);
-                sum += mesh.GetVertex(ev.a).Distance(mesh.GetVertex(ev.b));
+            // (from the vertices: a fill of another hole that remeshed its surroundings leaves this loop its vertices, but gives its edges new ids)
+            for (int i = 0; i < loop.Vertices.Length; ++i) {
+                int va = loop.Vertices[i], vb = loop.Vertices[(i + 1) % loop.Vertices.Length];
+                if (mesh.IsVertex(va) == false || mesh.IsVertex(vb) == false) continue;
+                sum += mesh.GetVertex(va).Distance(mesh.GetVertex(vb));
                 ++count;
             }
             return count == 0 ? 0 : sum / count;
@@ -1325,6 +1326,7 @@ namespace gs
         // next to the hole that is filled). With free edges there the passes wear the surface away from that opening on: 3 edges became 39 (#4178)
         static void keep_other_openings(RegionRemesher remesh)
         {
+            remesh.KeepOpeningVertices = true;
             foreach (int eid in remesh.Region.BaseBoundaryE) {
                 Index2i ev = remesh.Region.MapVerticesToSubmesh(remesh.BaseMesh.GetEdgeV(eid));
                 remesh.Constraints.SetOrUpdateEdgeConstraint(remesh.Mesh.FindEdge(ev.a, ev.b), EdgeConstraint.FullyConstrained);
