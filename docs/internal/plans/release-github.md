@@ -23,7 +23,8 @@ State on 2026-12-25 (master `4d423f74`): G2, G2b, G3, G5, G6 and G9 are done (PR
 [release-notes-draft.md](release-notes-draft.md)). G1: the alpha wrap leak report #2965 is closed. G8: the README's
 first program calls `SolidBooleanPipeline`, which refuses open and inside-out
 input. G7 is open until a
-nightly run is green on the release commit (one was green on `ebf26e00`, one on `502c41d7`). G4: the tag is the owner's. The owner decided on
+nightly run is green on the release commit (one was green on `ebf26e00`, one on `502c41d7`; both are older than batch
+four, `e5f2c951`). G4: the tag is the owner's. The owner decided on
 2026-12-25 that the beta goes out as a GitHub release, without NuGet, with its known limits named, once the reviewed pull
 requests are merged and a nightly run is green. Sweeps and Minkowski sums are part of it, listed by their real-data rates.
 
@@ -44,6 +45,22 @@ The rates are in the assessment of 2026-12-22 (project files) and partly on #178
 - An import check for 3MF on a larger real sample. glb files are checked against a second reader (`end_to_end.py import`); for 3MF only single files were.
 
 ## 4. How a release would be made
+
+Steps for `2.0.0-beta.1`, in this order:
+
+1. Fix the release commit: a commit on `master` with a nightly run that is green on exactly it (Actions, `nightly`,
+   "Run workflow").
+2. Check the known limits of the [notes](release-notes-draft.md) against the reports closed and opened since their last
+   check. A docs-only commit after the green run is fine; the tag then goes on the last commit that changed code.
+3. In a clean checkout of that commit:
+   `dotnet pack geometry3Sharp_netstandard.csproj -c Release -o out -p:ContinuousIntegrationBuild=true` and the same
+   for `addons/geometry3Sharp.Clipper2/geometry3Sharp.Clipper2.csproj`. Without the switch the dlls and symbol files
+   hold the path of the build folder. Check: unzip every package file and search for the full path of the checkout
+   (`grep -rla "$PWD" <unzipped>`); nothing may match.
+4. Run both package smoke tests (`tests/PackageSmokeTest`, `tests/Clipper2PackageSmokeTest`; commands in `CLAUDE.md`,
+   with `-p:G3PackageVersion=2.0.0-beta.1`).
+5. Owner: tag `v2.0.0-beta.1` on that commit, create the GitHub release as a pre-release with the text below the line of
+   the notes, and attach the `.nupkg` and `.snupkg` files. Nothing goes to NuGet.
 
 Prior art: Manifold [publishes on GitHub](https://github.com/elalish/manifold/releases) with a tag, a list of changes and a few files. The smallest version of that here is a tag, the notes of G6 and the two files that `dotnet pack` already makes, uploaded by hand. A release
 workflow would be a CI change and is the owner's decision; it is not needed for the first release. Only the owner creates the tag and publishes the release.
