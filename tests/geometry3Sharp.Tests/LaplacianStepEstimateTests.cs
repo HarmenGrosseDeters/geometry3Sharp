@@ -397,5 +397,54 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(result, again);
             }
         }
+
+        static LaplacianConstraintSystem Curve(int n, bool holdMiddle, Vector3d move, double weight, out DCurve3 curve)
+        {
+            curve = new DCurve3(Enumerable.Range(0, n).Select(i => new Vector3d(i, Math.Sin(i), Math.Cos(0.7 * i))).ToList(), false);
+            var system = new LaplacianConstraintSystem();
+            system.Initialize(curve, true);
+            foreach (int v in holdMiddle ? new[] { 0, n / 2, n - 1 } : new[] { 0, n - 1 })
+                system.SetConstraint(v, curve[v] + (v == (holdMiddle ? n / 2 : n - 1) ? move : Vector3d.Zero), weight, false);
+            return system;
+        }
+
+        [Fact]
+        public void DisabledCoordinate_StaysAndTheOthersAreSolvedDirectly()
+        {
+            const int n = 120;
+            Vector3d[] all = Solve(Curve(n, true, new Vector3d(5, 20, 0), 10, out DCurve3 curve), false, n);
+            for (int off = 0; off < 3; ++off) {
+                LaplacianConstraintSystem system = Curve(n, true, new Vector3d(5, 20, 0), 10, out _);
+                Vector3d[] part = new Vector3d[n];
+                Assert.True(system.SolveMultipleCG(null, part, Enumerable.Range(0, 3).Select(k => k != off).ToArray()));
+                Assert.Equal(1, system.Factorizations);
+                for (int v = 0; v < n; ++v)
+                    for (int k = 0; k < 3; ++k) {
+                        if (k == off) Assert.Equal(curve[v][k], part[v][k], 1e-12);
+                        else Assert.Equal(all[v][k], part[v][k]);
+                    }
+            }
+        }
+
+        [Fact]
+        public void Curve_TheRuleStartsAt100Points()
+        {
+            foreach (bool rhs in new[] { false, true }) {
+                LaplacianConstraintSystem below = Curve(99, false, new Vector3d(5, 20, 0), 1, out _), at = Curve(100, false, new Vector3d(5, 20, 0), 1, out _);
+                Solve(below, rhs, 99); Solve(at, rhs, 100);
+                Assert.Equal(0, below.Factorizations);
+                Assert.Equal(1, at.Factorizations);
+                LaplacianConstraintSystem.MaxStepsLeftForTests = 400;       // (the estimate alone would stop the shorter one too)
+                try { Solve(below, rhs, 99); } finally { LaplacianConstraintSystem.MaxStepsLeftForTests = null; }
+                Assert.Equal(1, below.Factorizations);
+            }
+        }
+
+        [Fact]
+        public void KeptFactor_IsLimitedTo128MB()
+        {
+            // (the guide and UPSTREAM_CHANGES name the memory that goes with it)
+            Assert.Equal(128L << 20, new LaplacianConstraintSystem().MaxKeptFactorValues * sizeof(double));
+        }
     }
 }
