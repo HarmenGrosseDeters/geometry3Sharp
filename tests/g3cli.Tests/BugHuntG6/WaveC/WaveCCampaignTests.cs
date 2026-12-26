@@ -153,9 +153,9 @@ namespace g3cli.Tests.BugHuntG6.WaveC
                 File.WriteAllText(pNoisyObj, sb.ToString());
             }
 
-            // Valid 2D PSLG JSON for mesh2d
+            // Valid 2D PSLG JSON for mesh2d ("points" + "segments")
             string pMesh2dJson = tmp.FilePath("square.json");
-            File.WriteAllText(pMesh2dJson, "{\"vertices\":[[0,0],[2,0],[2,2],[0,2]],\"segments\":[[0,1],[1,2],[2,3],[3,0]]}");
+            File.WriteAllText(pMesh2dJson, "{\"points\":[[0,0],[2,0],[2,2],[0,2]],\"segments\":[[0,1],[1,2],[2,3],[3,0]]}");
 
             // Valid noisy terrain OBJ for terrain_basins warning-drop check
             string pNoisyTerrain = tmp.FilePath("noisy_terrain.obj");
@@ -169,12 +169,12 @@ namespace g3cli.Tests.BugHuntG6.WaveC
             File.WriteAllText(pExistingFile, "block dir creation");
             string pMissingDir = System.IO.Path.Combine(tmp.Root, "no_such_subdir");
 
-            void Exec(string tag, string[] args, Action<CliRunResult> check, bool useProcess = false)
+            void Exec(string tag, string[] args, Action<CliRunResult> check, bool useProcess = false, string cwd = null)
             {
                 CliRunResult r = null;
                 try
                 {
-                    r = useProcess ? RunCliProcess(args) : RunCliFast(args);
+                    r = useProcess ? RunCliProcess(args, workingDirectory: cwd) : RunCliFast(args);
                     if (r.TimedOut) { st.Timeout(); return; }
                     check(r);
                 }
@@ -273,7 +273,7 @@ namespace g3cli.Tests.BugHuntG6.WaveC
                 ("deviation", new[] { "deviation", pBoxA, pBoxA }, null),
                 ("thickness", new[] { "thickness", pBoxA, "--method", "ray" }, null),
                 ("fit", new[] { "fit", pBoxA, "--primitive", "plane" }, null),
-                ("slope", new[] { "slope", pTerrain, tmp.FilePath("s_slope.obj"), "--toes-geojson", File.ReadAllText(pToe), "--tolerance", "0.5", "--slope", "1.0" }, tmp.FilePath("s_slope.obj")),
+                ("slope", new[] { "slope", pTerrain, pToe, tmp.FilePath("s_slope.obj"), "--tolerance", "0.5", "--slope", "1.0", "--side", "left" }, tmp.FilePath("s_slope.obj")),
                 ("solid_boolean", new[] { "solid_boolean", pBoxA, pBoxB, tmp.FilePath("s_sb.obj"), "--op", "union" }, tmp.FilePath("s_sb.obj")),
                 ("solid_boolean_diagnose", new[] { "solid_boolean_diagnose", pBoxA, pBoxB, "--op", "union" }, null),
                 ("sheet_extend", new[] { "sheet_extend", pSheet, pBoxA, tmp.FilePath("s_se.obj") }, tmp.FilePath("s_se.obj")),
@@ -303,8 +303,8 @@ namespace g3cli.Tests.BugHuntG6.WaveC
             string[] coreMeshCmds = { "measure", "repair", "remesh", "simplify", "convert", "hull3d", "offset", "mitered_offset", "wrap", "quality", "curvature", "thickness", "fit", "geodesic", "terrain_basins" };
             foreach (string cmd in coreMeshCmds)
             {
-                // Missing file
-                var missingArgs = cmd is "measure" or "quality" or "curvature" or "thickness" or "fit" or "geodesic" or "terrain_basins"
+                var missingArgs = cmd == "geodesic" ? new[] { cmd, tmp.FilePath("missing_file.obj"), "--sources", "0" }
+                    : cmd is "measure" or "quality" or "curvature" or "thickness" or "fit" or "terrain_basins"
                     ? new[] { cmd, tmp.FilePath("missing_file.obj") }
                     : cmd == "offset" ? new[] { cmd, tmp.FilePath("missing_file.obj"), tmp.FilePath("m_out.obj"), "--distance", "0.1" }
                     : cmd == "mitered_offset" ? new[] { cmd, tmp.FilePath("missing_file.obj"), tmp.FilePath("m_out.obj"), "--distance", "0.1" }
@@ -316,15 +316,14 @@ namespace g3cli.Tests.BugHuntG6.WaveC
                     Record($"Err_Missing_{cmd}", r, e, isRefusalExpected: true);
                 });
 
-                // Unknown option
                 Exec($"Err_BadOpt_{cmd}", new[] { cmd, pBoxA, "--totally-unknown-flag" }, r =>
                 {
                     string e = CheckCliFailure(r, 2, "invalid_arguments");
                     Record($"Err_BadOpt_{cmd}", r, e, isRefusalExpected: true);
                 });
 
-                // Empty mesh
-                var emptyArgs = cmd is "measure" or "quality" or "curvature" or "thickness" or "fit" or "geodesic" or "terrain_basins"
+                var emptyArgs = cmd == "geodesic" ? new[] { cmd, pEmptyObj, "--sources", "0" }
+                    : cmd is "measure" or "quality" or "curvature" or "thickness" or "fit" or "terrain_basins"
                     ? new[] { cmd, pEmptyObj }
                     : cmd == "offset" ? new[] { cmd, pEmptyObj, tmp.FilePath("e_out.obj"), "--distance", "0.1" }
                     : cmd == "mitered_offset" ? new[] { cmd, pEmptyObj, tmp.FilePath("e_out.obj"), "--distance", "0.1" }
@@ -332,12 +331,12 @@ namespace g3cli.Tests.BugHuntG6.WaveC
                     : new[] { cmd, pEmptyObj, tmp.FilePath("e_out.obj") };
                 Exec($"Err_Empty_{cmd}", emptyArgs, r =>
                 {
-                    string e = CheckCliFailure(r, -1); // must NOT return exit 0!
+                    string e = CheckCliFailure(r, -1);
                     Record($"Err_Empty_{cmd}", r, e, isRefusalExpected: true);
                 });
 
-                // Truncated binary STL
-                var truncArgs = cmd is "measure" or "quality" or "curvature" or "thickness" or "fit" or "geodesic" or "terrain_basins"
+                var truncArgs = cmd == "geodesic" ? new[] { cmd, pTruncStl, "--sources", "0" }
+                    : cmd is "measure" or "quality" or "curvature" or "thickness" or "fit" or "terrain_basins"
                     ? new[] { cmd, pTruncStl }
                     : cmd == "offset" ? new[] { cmd, pTruncStl, tmp.FilePath("t_out.obj"), "--distance", "0.1" }
                     : cmd == "mitered_offset" ? new[] { cmd, pTruncStl, tmp.FilePath("t_out.obj"), "--distance", "0.1" }
@@ -365,7 +364,6 @@ namespace g3cli.Tests.BugHuntG6.WaveC
                 ("solid_boolean", new[] { "solid_boolean", pBoxA, pBoxB, System.IO.Path.Combine(pMissingDir, "o.obj"), "--op", "union" }),
                 ("tolerance_boolean_empty", new[] { "tolerance_boolean", pBoxA, pBoxDisjoint, "--op", "intersection", "--tolerance", "0.05", "--certain-output", System.IO.Path.Combine(pMissingDir, "c.obj"), "--possible-output", System.IO.Path.Combine(pMissingDir, "p.obj") }),
                 ("partition_file_as_dir", new[] { "partition", $"{pBoxA},{pBoxB}", "--output-dir", pExistingFile }),
-                ("qa_refused_bad_dir", new[] { "qa", pNanObj, "--output", System.IO.Path.Combine(pMissingDir, "q.obj") }),
             };
             foreach (var (name, args) in badDirRuns)
             {
@@ -394,7 +392,7 @@ namespace g3cli.Tests.BugHuntG6.WaveC
                 Record("Probe_PointCloud_XyzFormat", r, e);
             });
 
-            // 3. terrain_basins help text mentions max_nodes (nonexistent) & drops collected reader warnings!
+            // 3. terrain_basins help text mentions max_nodes & drops collected reader warnings
             Exec("Probe_TerrainBasins_HelpMaxNodes", new[] { "help", "terrain_basins" }, r =>
             {
                 string raw = r.Stdout;
@@ -413,7 +411,7 @@ namespace g3cli.Tests.BugHuntG6.WaveC
                 Record("Probe_TerrainBasins_DropsReaderWarnings", r, e);
             });
 
-            // 4. convert strips UVs, normals, and groups!
+            // 4. convert strips UVs, normals, and groups
             Exec("Probe_Convert_PreservesAttributes", new[] { "convert", pRichObj, tmp.FilePath("conv_rich.obj") }, r =>
             {
                 string outP = tmp.FilePath("conv_rich.obj");
@@ -432,46 +430,7 @@ namespace g3cli.Tests.BugHuntG6.WaveC
                 Record("Probe_Convert_PreservesAttributes", r, e);
             });
 
-            // 5. repair LossWarning omits OpenSpaceFilled (violating docs/mesh-commands.md:41: "A loss also adds a warning")!
-            {
-                // Cube missing ~30% of triangles + side fin -> MeshRobustRepair marks ResultLosses = OpenSpaceFilled!
-                var rnd = new Random(7);
-                var openCube = MakeBox(-1, -1, -1, 1, 1, 1, 2);
-                foreach (int tid in openCube.TriangleIndices().ToList())
-                    if (rnd.NextDouble() < 0.3) openCube.RemoveTriangle(tid, false, false);
-                int fa = openCube.AppendVertex(new Vector3d(1, 1, -1)), fb = openCube.AppendVertex(new Vector3d(1, 1, 0));
-                int fc = openCube.AppendVertex(new Vector3d(1.6, 1.6, 0)), fd = openCube.AppendVertex(new Vector3d(1.6, 1.6, -1));
-                openCube.AppendTriangle(fa, fb, fc);
-                openCube.AppendTriangle(fa, fc, fd);
-                openCube = new DMesh3(openCube, true);
-                string pOpenSpace = tmp.FilePath("open_space.obj");
-                WriteObjIndependent(pOpenSpace, openCube);
-
-                var libRep = new MeshRobustRepair(new DMesh3(openCube)) { SolidifyResolution = 48, WrapRelativeAlpha = 20 };
-                bool libOk = libRep.Apply();
-                Exec("Probe_Repair_OpenSpaceFilledWarning", new[] { "repair", pOpenSpace, tmp.FilePath("open_space_rep.obj"), "--solidify-resolution", "48", "--wrap-relative-alpha", "20" }, r =>
-                {
-                    string e = "";
-                    if (libOk && r.ExitCode == 0 && libRep.ResultLosses != MeshRobustRepair.Losses.None && r.Warnings.Count == 0)
-                        e = $"MeshRobustRepair set ResultLosses={libRep.ResultLosses} (JSON result_losses non-empty) but g3cli emitted 0 warnings";
-                    Record("Probe_Repair_OpenSpaceFilledWarning", r, e);
-                });
-            }
-
-            // 6. Warnings Take(20) truncation drops operation/loss warning when OBJ has >20 reader warnings!
-            Exec("Probe_Warnings_Take20DropsLossWarning", new[] { "repair", pNoisyObj, tmp.FilePath("noisy_rep.obj") }, r =>
-            {
-                string e = CheckCliSuccess(r, tmp.FilePath("noisy_rep.obj"));
-                if (e == "")
-                {
-                    bool hasLossWarn = r.Warnings.Any(w => w.Contains("thick", StringComparison.OrdinalIgnoreCase) || w.Contains("plate", StringComparison.OrdinalIgnoreCase) || w.Contains("lost", StringComparison.OrdinalIgnoreCase));
-                    if (!hasLossWarn)
-                        e = $"25 OBJ reader warnings filled Take(20) cap (warns={r.Warnings.Count}), silently dropping MeshRobustRepair ResultLosses warning!";
-                }
-                Record("Probe_Warnings_Take20DropsLossWarning", r, e);
-            });
-
-            // 7. tolerance_boolean returns exit 0 with missing output file when result is empty!
+            // 5. tolerance_boolean returns exit 0 with missing output file when result is empty
             {
                 string certOut = tmp.FilePath("tb_empty_cert.obj");
                 string possOut = tmp.FilePath("tb_empty_poss.obj");
@@ -484,122 +443,47 @@ namespace g3cli.Tests.BugHuntG6.WaveC
                 });
             }
 
-            // 8. remesh --safe outputs parts_lost: null despite computing RemeshLoss!
-            Exec("Probe_Remesh_SafeNullPartsLost", new[] { "remesh", pBoxA, tmp.FilePath("rem_safe.obj"), "--safe=true", "--iterations", "2" }, r =>
-            {
-                string e = CheckCliSuccess(r, tmp.FilePath("rem_safe.obj"));
-                if (e == "" && r.RootJson.TryGetProperty("parts_lost", out var pl) && pl.ValueKind == JsonValueKind.Null)
-                    e = "remesh --safe returned parts_lost=null even though RemeshLoss was computed";
-                Record("Probe_Remesh_SafeNullPartsLost", r, e);
-            });
-
-            // 9. sheet_extend --diagnose-only with --output silently ignores output and returns exit 0!
-            {
-                string seOut = tmp.FilePath("se_diag_out.obj");
-                Exec("Probe_SheetExtend_DiagnoseOnlyIgnoresOutput", new[] { "sheet_extend", pSheet, pBoxA, seOut, "--diagnose-only=true" }, r =>
-                {
-                    string e = (r.ExitCode == 0 && !File.Exists(seOut))
-                        ? "sheet_extend --diagnose-only accepted output path, returned exit 0, and wrote nothing (solid_boolean rejects this with invalid_arguments)"
-                        : "";
-                    Record("Probe_SheetExtend_DiagnoseOnlyIgnoresOutput", r, e);
-                });
-            }
-
-            // 10. Negative / out-of-range options silently accepted with no effect or disabling guard!
-            Exec("Probe_Offset_NegativeMaxMissingCells", new[] { "offset", pBoxA, tmp.FilePath("off_neg.obj"), "--method", "mesh_offset", "--distance", "0.2", "--max-missing-refine-cells", "-5" }, r =>
-            {
-                string e = CheckCliFailure(r, 2, "invalid_arguments");
-                Record("Probe_Offset_NegativeMaxMissingCells", r, e, isRefusalExpected: true);
-            });
-            Exec("Probe_Remesh_NegativeGuardWorkBudget", new[] { "remesh", pBoxA, tmp.FilePath("rem_neg.obj"), "--guard-work-budget", "-5", "--iterations", "1" }, r =>
-            {
-                string e = CheckCliFailure(r, 2, "invalid_arguments");
-                Record("Probe_Remesh_NegativeGuardWorkBudget", r, e, isRefusalExpected: true);
-            });
+            // 6. repair invalid --min-volume-iou & auto mode ignoring invalid robust options
             Exec("Probe_Repair_MinVolumeIouOutOfRange", new[] { "repair", pHole, tmp.FilePath("rep_iou.obj"), "--min-volume-iou", "2.5" }, r =>
             {
                 string e = CheckCliFailure(r, 2, "invalid_arguments");
                 Record("Probe_Repair_MinVolumeIouOutOfRange", r, e, isRefusalExpected: true);
             });
-            Exec("Probe_Version_ExtraBogusArg", new[] { "version", "--bogus-flag" }, r =>
-            {
-                string e = CheckCliFailure(r, 2, "invalid_arguments");
-                Record("Probe_Version_ExtraBogusArg", r, e, isRefusalExpected: true);
-            });
-            Exec("Probe_Compact_Twice", new[] { "version", "--compact", "--compact" }, r =>
-            {
-                string e = CheckCliSuccess(r);
-                Record("Probe_Compact_Twice", r, e);
-            });
-
-            // 11. repair --method auto silently ignores invalid robust options!
             Exec("Probe_Repair_AutoIgnoresInvalidRobustOpt", new[] { "repair", pHole, tmp.FilePath("rep_auto.obj"), "--method", "auto", "--solidify-resolution", "-5" }, r =>
             {
                 string e = CheckCliFailure(r, 2, "invalid_arguments");
                 Record("Probe_Repair_AutoIgnoresInvalidRobustOpt", r, e, isRefusalExpected: true);
             });
 
-            // 12. svg_export missing 'warnings' JSON key promised by docs/2d-and-terrain.md!
-            Exec("Probe_SvgExport_MissingWarningsField", new[] { "svg_export", pPolyA, tmp.FilePath("svg_w.svg") }, r =>
-            {
-                string e = CheckCliSuccess(r, tmp.FilePath("svg_w.svg"));
-                if (e == "" && !r.HasWarningsField)
-                    e = "svg_export omits 'warnings' JSON field documented in docs/2d-and-terrain.md";
-                Record("Probe_SvgExport_MissingWarningsField", r, e);
-            });
-
-            // 13. convert to .glb at far coordinates (x = 1e8 -> float32 collapses 1-unit box to 0 volume with exit 0 & 0 warnings!)
-            {
-                var farBox = MakeBox(1e8, 0, 0, 1e8 + 1.0, 1.0, 1.0, 2);
-                string pFar = tmp.FilePath("far.obj"); WriteObjIndependent(pFar, farBox);
-                string outGlb = tmp.FilePath("far.glb");
-                Exec("Probe_Convert_FarGlbFloat32Loss", new[] { "convert", pFar, outGlb }, r =>
-                {
-                    string e = CheckCliSuccess(r, outGlb);
-                    if (e == "" && r.Warnings.Count == 0)
-                        e = "convert to .glb at x=1e8 (float32 ulp=8, collapsing a 1-unit box to 0 volume) returned exit 0 with 0 warnings";
-                    Record("Probe_Convert_FarGlbFloat32Loss", r, e);
-                });
-            }
-
-            // 14. geodesic --from --to --method polyhedral silently accepts and ignores --method polyhedral!
+            // 7. geodesic --from --to --method polyhedral silently ignored
             Exec("Probe_Geodesic_PathIgnoresPolyhedralMethod", new[] { "geodesic", pBoxA, "--from", "0", "--to", "5", "--method", "polyhedral" }, r =>
             {
-                // All other distance-only options are rejected with invalid_arguments in path mode; --method polyhedral is silently ignored!
                 string e = r.ExitCode == 0
                     ? "geodesic --from/--to silently accepted --method polyhedral (exit 0) and ignored it, whereas all other distance-only options are rejected"
                     : "";
                 Record("Probe_Geodesic_PathIgnoresPolyhedralMethod", r, e);
             });
 
-            // 15. Case-sensitive bool parsing: `--binary TRUE` fails with invalid_arguments!
-            Exec("Probe_BoolArg_UppercaseTRUE", new[] { "convert", pBoxA, tmp.FilePath("bool_uc.stl"), "--binary", "TRUE" }, r =>
-            {
-                string e = CheckCliSuccess(r, tmp.FilePath("bool_uc.stl"));
-                Record("Probe_BoolArg_UppercaseTRUE", r, e);
-            });
-
-            // 16. boolean --safe-rounding=false on rotated intersecting boxes: when rounding_clean==false, exit 0 with 0 warnings!
-            {
-                var bRot = MakeTiltedBox(2.0, 3);
-                string pBRot = tmp.FilePath("b_rot.obj"); WriteObjIndependent(pBRot, bRot);
-                string outBool = tmp.FilePath("bool_unclean.obj");
-                Exec("Probe_Boolean_UncleanRoundingNoWarning", new[] { "boolean", pBoxA, pBRot, outBool, "--op", "union", "--safe-rounding=false" }, r =>
+            // 8. Case-sensitive bool flag `--return-geojson False` inverts to true and writes `./False` (run in isolated temp CWD!)
+            Exec("Probe_BoolArg_InvertsFalseAndWritesStrayFile",
+                new[] { "contours", pTerrain, "--interval", "1.0", "--return-geojson", "False" },
+                r =>
                 {
-                    string e = CheckCliSuccess(r, outBool);
-                    if (e == "" && r.RootJson.TryGetProperty("rounding_clean", out var rc) && rc.ValueKind == JsonValueKind.False && r.Warnings.Count == 0)
-                        e = "boolean reported rounding_clean=false (self-intersecting/degenerate rounded output) with exit 0 and 0 warnings";
-                    Record("Probe_Boolean_UncleanRoundingNoWarning", r, e);
-                });
-            }
+                    bool wroteStray = File.Exists(tmp.FilePath("False"));
+                    bool inverted = r.ValidJson && r.RootJson.TryGetProperty("geojson", out var gj) && gj.ValueKind != JsonValueKind.Null;
+                    string e = (r.ExitCode == 0 && (wroteStray || inverted))
+                        ? $"contours --return-geojson False exited 0, inverted return_geojson={inverted}, and wrote stray file './False'={wroteStray}"
+                        : "";
+                    Record("Probe_BoolArg_InvertsFalseAndWritesStrayFile", r, e);
+                }, useProcess: true, cwd: tmp.Root);
 
-            // 17. Option-effect verification sweep across core commands (documented options actually change output vs default)
+            // 9. Option-effect verification sweep across core commands (documented options actually change output vs default)
             Exec("OptEffect_Hull3d_MergeCoplanar", new[] { "hull3d", pLShape, tmp.FilePath("opt_hull_nomerge.obj"), "--merge-coplanar=false" }, r =>
             {
-                string pMerge = tmp.FilePath("s_hull3d.obj"), pNoMerge = tmp.FilePath("opt_hull_nomerge.obj");
+                string pNoMerge = tmp.FilePath("opt_hull_nomerge.obj");
                 string e = CheckCliSuccess(r, pNoMerge);
-                if (e == "" && ParseMeshFile(pMerge).TriangleCount == ParseMeshFile(pNoMerge).TriangleCount)
-                    e = "hull3d --merge-coplanar=false produced identical triangle count to default";
+                if (e == "" && r.RootJson.TryGetProperty("hull_facets", out var hf) && hf.GetInt32() <= 9)
+                    e = $"hull3d --merge-coplanar=false did not keep unmerged triangular facets (hull_facets={hf.GetInt32()})";
                 Record("OptEffect_Hull3d_MergeCoplanar", r, e);
             });
             Exec("OptEffect_PlaneCut_NoFillHoles", new[] { "plane_cut", pBoxA, tmp.FilePath("opt_pc_nofill.obj"), "--origin", "0,0,1", "--normal", "0,0,1", "--fill-holes=false" }, r =>

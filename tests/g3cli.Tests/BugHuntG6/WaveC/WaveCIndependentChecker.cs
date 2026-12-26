@@ -90,7 +90,7 @@ namespace g3cli.Tests.BugHuntG6.WaveC
         // =========================================================================
         // Real child-process g3cli runner ("as a user would use it")
         // =========================================================================
-        public static CliRunResult RunCliProcess(string[] args, int timeoutMs = 30000)
+        public static CliRunResult RunCliProcess(string[] args, int timeoutMs = 30000, string workingDirectory = null)
         {
             string dll = typeof(g3cli.Program).Assembly.Location;
             string dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH");
@@ -105,6 +105,8 @@ namespace g3cli.Tests.BugHuntG6.WaveC
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8
             };
+            if (!string.IsNullOrEmpty(workingDirectory))
+                psi.WorkingDirectory = workingDirectory;
             psi.ArgumentList.Add(dll);
             foreach (string a in args) psi.ArgumentList.Add(a);
 
