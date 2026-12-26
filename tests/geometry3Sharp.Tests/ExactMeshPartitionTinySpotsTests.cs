@@ -1203,38 +1203,47 @@ namespace geometry3Sharp.Tests
             return parted.Count > 0;
         }
 
-        [Fact]
-        public void SeveralPartsOfExactFans_AreGrouped()
+        // this test asserts on wall time: it runs while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks still select it
+        public class WallClock
         {
-            // cells of a material around the vertex 0, each with the vertices 3 i + 1 to 3 i + 3
-            const int n = 3000;
-            var c = new Complex();
-            c.Add(0, 0, 0);
-            for (int i = 0; i < n; ++i) {
-                double z = 1 - 2 * (i + 0.5) / n, f = 2.399963229728653 * i, r = Math.Sqrt(1 - z * z), w = 0.2 / Math.Sqrt(n);
-                var d = new Vector3d(r * Math.Cos(f), r * Math.Sin(f), z);
-                Vector3d u = d.UnitCross(Math.Abs(d.x) < 0.7 ? Vector3d.AxisX : Vector3d.AxisY), v = d.Cross(u);
-                c.Pos.Add(d + w * u); c.Pos.Add(d - w * u + w * v); c.Pos.Add(d - w * u - w * v);
-                c.Tetrahedron(0, 3 * i + 1, 3 * i + 2, 3 * i + 3, 1);
-            }
-            var fans = new ExactMeshPartition.ExactComplexFans(c.Pos.Select(Exact).ToArray(), c.Tris, c.Sheets, c.Keys);
-            List<List<int>> Parted(int[] piece, params int[][] parts) => fans.PartedFans(1, 0, parts.ToList(), piece.ToList(), fans.MergedInto());
-            int[] a = { 1 }, b = { 2 }, d1 = { 3 }, other = { 4 }, second = { 5, 6 };
-            Assert.Equal(new[] { new List<int> { 0, 1, 2 } }, Parted(new[] { 7, 8, 9 }, a, b, d1));
-            Assert.Equal(new[] { new List<int> { 0, 2, 3 }, new List<int> { 1, 4 } }, Parted(new[] { 7, 8, 9, 7, 9 }, a, other, b, d1, second));
-            // parts of one piece are not parted, but all are parted from the other piece
-            Assert.Empty(Parted(new[] { 7, 7, 7 }, a, b, d1));
-            Assert.Equal(new[] { new List<int> { 0, 1, 2 } }, Parted(new[] { 7, 7, 9 }, a, b, d1));
-            // two parts at the same edge only are not parted, but both are from a third one
-            Assert.Equal(new[] { new List<int> { 0, 1, 2 } }, Parted(new[] { 7, 8, 9 }, a, a, b));
-            Assert.Empty(Parted(new[] { 7, 8, 9 }, a, a, other));
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class ExactMeshPartitionTinySpotsTests
+            {
+                [Fact]
+                public void SeveralPartsOfExactFans_AreGrouped()
+                {
+                    // cells of a material around the vertex 0, each with the vertices 3 i + 1 to 3 i + 3
+                    const int n = 3000;
+                    var c = new Complex();
+                    c.Add(0, 0, 0);
+                    for (int i = 0; i < n; ++i) {
+                        double z = 1 - 2 * (i + 0.5) / n, f = 2.399963229728653 * i, r = Math.Sqrt(1 - z * z), w = 0.2 / Math.Sqrt(n);
+                        var d = new Vector3d(r * Math.Cos(f), r * Math.Sin(f), z);
+                        Vector3d u = d.UnitCross(Math.Abs(d.x) < 0.7 ? Vector3d.AxisX : Vector3d.AxisY), v = d.Cross(u);
+                        c.Pos.Add(d + w * u); c.Pos.Add(d - w * u + w * v); c.Pos.Add(d - w * u - w * v);
+                        c.Tetrahedron(0, 3 * i + 1, 3 * i + 2, 3 * i + 3, 1);
+                    }
+                    var fans = new ExactMeshPartition.ExactComplexFans(c.Pos.Select(Exact).ToArray(), c.Tris, c.Sheets, c.Keys);
+                    List<List<int>> Parted(int[] piece, params int[][] parts) => fans.PartedFans(1, 0, parts.ToList(), piece.ToList(), fans.MergedInto());
+                    int[] a = { 1 }, b = { 2 }, d1 = { 3 }, other = { 4 }, second = { 5, 6 };
+                    Assert.Equal(new[] { new List<int> { 0, 1, 2 } }, Parted(new[] { 7, 8, 9 }, a, b, d1));
+                    Assert.Equal(new[] { new List<int> { 0, 2, 3 }, new List<int> { 1, 4 } }, Parted(new[] { 7, 8, 9, 7, 9 }, a, other, b, d1, second));
+                    // parts of one piece are not parted, but all are parted from the other piece
+                    Assert.Empty(Parted(new[] { 7, 7, 7 }, a, b, d1));
+                    Assert.Equal(new[] { new List<int> { 0, 1, 2 } }, Parted(new[] { 7, 7, 9 }, a, b, d1));
+                    // two parts at the same edge only are not parted, but both are from a third one
+                    Assert.Equal(new[] { new List<int> { 0, 1, 2 } }, Parted(new[] { 7, 8, 9 }, a, a, b));
+                    Assert.Empty(Parted(new[] { 7, 8, 9 }, a, a, other));
 
-            // very many of them: the vertices around are looked up once, not for each pair (4.5 million of them)
-            var time = System.Diagnostics.Stopwatch.StartNew();
-            List<int[]> all = Enumerable.Range(0, n).SelectMany(i => new[] { new[] { 3 * i + 1, 3 * i + 2 }, new[] { 3 * i + 3 } }).ToList();
-            List<List<int>> groups = fans.PartedFans(1, 0, all, Enumerable.Range(0, 2 * n).ToList(), fans.MergedInto());
-            Assert.Equal(Enumerable.Range(0, n).Select(i => (2 * i, 2 * i + 1)).OrderBy(x => x), groups.Select(g => (g[0], g[1])).OrderBy(x => x));
-            Assert.True(time.ElapsedMilliseconds < 4000, $"{time.ElapsedMilliseconds} ms");
+                    // very many of them: the vertices around are looked up once, not for each pair (4.5 million of them)
+                    var time = System.Diagnostics.Stopwatch.StartNew();
+                    List<int[]> all = Enumerable.Range(0, n).SelectMany(i => new[] { new[] { 3 * i + 1, 3 * i + 2 }, new[] { 3 * i + 3 } }).ToList();
+                    List<List<int>> groups = fans.PartedFans(1, 0, all, Enumerable.Range(0, 2 * n).ToList(), fans.MergedInto());
+                    Assert.Equal(Enumerable.Range(0, n).Select(i => (2 * i, 2 * i + 1)).OrderBy(x => x), groups.Select(g => (g[0], g[1])).OrderBy(x => x));
+                    Assert.True(time.ElapsedMilliseconds < 4000, $"{time.ElapsedMilliseconds} ms");
+                }
+            }
         }
 
         [Fact]
