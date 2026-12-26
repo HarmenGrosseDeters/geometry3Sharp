@@ -246,6 +246,21 @@ namespace g3
             hint = IsGhost(t) ? (IsGhost(t1) ? t2 : t1) : t;
         }
 
+        /// <summary>
+        /// (x, y) may split the edge of half-edge e although it is not exactly on it: the four triangles of the split are all
+        /// counter-clockwise, ie the point lies strictly inside the two triangles at the edge (no ghost) and sees their four outer
+        /// edges from inside
+        /// </summary>
+        internal bool CanSplitEdgeAt(int e, double x, double y)
+        {
+            int f = H[e];
+            if (IsGhost(e / 3) || IsGhost(f / 3)) return false;
+            var a = Pts[V[e]]; var b = Pts[V[Next(e)]]; var c = Pts[V[Next(Next(e))]]; var d = Pts[V[Next(Next(f))]];
+            var p = new Vector2d(x, y);
+            return ExactPredicates.Orient2d(a, p, c) > 0 && ExactPredicates.Orient2d(p, b, c) > 0
+                && ExactPredicates.Orient2d(b, p, d) > 0 && ExactPredicates.Orient2d(p, a, d) > 0;
+        }
+
         /// <summary> splits half-edge e (in triangle a, b, c, from a to b) and its twin at p </summary>
         void SplitEdge(int e, int p, List<int> stack)
         {

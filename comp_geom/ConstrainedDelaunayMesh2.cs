@@ -526,11 +526,11 @@ namespace g3
                 sax = null; say = null; sdx = null; sdy = null; sl2 = null;
                 smark = null; slock = null;
                 gridX = 0; gridY = 0; gridCellX = 0; gridCellY = 0;
-                nearOff = null; nearLen = null; nearPool = null; nearStamp = null;
+                nearOff = null; nearLen = null; nearPool = null; nearStamp = null; nearDirections = null;
                 nearPoolLen = 0;
                 WorkMergeInserts = 0; WorkPrefilterSteps = 0;
                 WorkGridBuilds = 0; WorkCoverCalls = 0; WorkCoverCandidates = 0; WorkGridHashes = 0; WorkGridTwoPassDense = 0;
-                WorkCoverSkipped = 0; WorkCoverFallbacks = 0; WorkNearBuilt = 0; WorkNearEntries = 0; WorkNearDedupChecks = 0;
+                WorkCoverSkipped = 0; WorkCoverFallbacks = 0; WorkNearBuilt = 0; WorkNearEntries = 0; WorkNearDedupChecks = 0; WorkNearChecks = 0;
                 WorkIntersectionCalls = 0; WorkIntersectionFallbacks = 0;
             }
 
@@ -1449,19 +1449,31 @@ namespace g3
                     x = IntersectionExact(pa, pb, pc, pd);
                 }
                 if (!resolve) return Fail(Triangulation2FailureKind.CrossingConstraints, x, "constraints cross and ResolveCrossings is off");
-                var other = k.UnconstrainSlice(h);
-                // without its constraint the edge r-l may not be Delaunay: restore that before inserting, since Lawson's insertion
-                // assumes a constrained Delaunay triangulation (review of M2: a non-Delaunay edge survived otherwise)
-                k.RestoreDelaunayEdge(h);
-                int before = k.VertexCount;
-                // Locate x once starting from the triangle h / 3 just unconstrained, canonicalizing interior shared edges to
-                // min(e, H[e]) so neither NearVertexInTriangle nor SplitEdge depends on hint or walkState (owner decision 2026-12-07).
-                int startHint = DisableCrossHintForTests ? -1 : h / 3;
-                int located = k.LocatePointFromCanonical(x.x, x.y, startHint, out int exact, out int onEdge);
-                // a vertex within the tolerance of the crossing and of every source of both pieces takes its place (O11): three segments
-                // through one point that is not a double would otherwise leave a triangle a few ulps wide (found with M3)
-                int p = exact >= 0 ? exact : NearVertexInTriangle(x, located, piece, other);
-                if (p < 0) p = k.InsertPointLocated(x.x, x.y, located, onEdge);
+                var other = k.Sources[k.Seg[h]];
+                int before = k.VertexCount, p;
+                // At a vertex with very many edges x splits r-l where it is, and both halves stay constrained. Taking the constraint off
+                // first and recovering the halves afterwards costs as many flips and crossed edges as r-l is non-Delaunay: n of each
+                // for each of n lines from one point that another segment crosses (#4141). Elsewhere that costs little, and the old
+                // way is kept: with vertices within the tolerance of a half, the two ways can end in different meshes
+                bool inPlace = !UnconstrainBeforeSplitForTests && (k.IsHub(r) || k.IsHub(l))
+                    && k.CanSplitEdgeAt(h, x.x, x.y) && ClearOfTheLine(h, r, l) && NearVertexInTriangle(x, h / 3, piece, other) < 0;
+                if (inPlace) {
+                    p = k.InsertPointLocated(x.x, x.y, h / 3, h);
+                    ++CrossingsSplitInPlaceOnThisThread;
+                } else {
+                    other = k.UnconstrainSlice(h);
+                    // without its constraint the edge r-l may not be Delaunay: restore that before inserting, since Lawson's insertion
+                    // assumes a constrained Delaunay triangulation (review of M2: a non-Delaunay edge survived otherwise)
+                    k.RestoreDelaunayEdge(h);
+                    // Locate x once starting from the triangle h / 3 just unconstrained, canonicalizing interior shared edges to
+                    // min(e, H[e]) so neither NearVertexInTriangle nor SplitEdge depends on hint or walkState (owner decision 2026-12-07).
+                    int startHint = DisableCrossHintForTests ? -1 : h / 3;
+                    int located = k.LocatePointFromCanonical(x.x, x.y, startHint, out int exact, out int onEdge);
+                    // a vertex within the tolerance of the crossing and of every source of both pieces takes its place (O11): three segments
+                    // through one point that is not a double would otherwise leave a triangle a few ulps wide (found with M3)
+                    p = exact >= 0 ? exact : NearVertexInTriangle(x, located, piece, other);
+                    if (p < 0) p = k.InsertPointLocated(x.x, x.y, located, onEdge);
+                }
                 if (k.VertexCount > before) SetCrossingHeight(p, piece, other);
                 if (other.Count == 1) {
                     int o0 = other[0];
@@ -1481,6 +1493,28 @@ namespace g3
                 }
                 return null;
             }
+
+            /// <summary>
+            /// both vertices across the edge h = r-l (no ghosts: <see cref="DelaunayKernel2.CanSplitEdgeAt"/>) are far from its line: nothing lies along the edge within reach of the tolerance,
+            /// which then has no part in how the crossing is inserted
+            /// </summary>
+            bool ClearOfTheLine(int h, int r, int l)
+            {
+                var pr = k.Pts[r]; var pl = k.Pts[l];
+                double dx = Scaled(pl.x - pr.x), dy = Scaled(pl.y - pr.y), limit = 1024 * scaledTolerance;
+                for (int side = 0; side < 2; ++side) {
+                    int apex = k.V[Next(Next(side == 0 ? h : k.H[h]))];
+                    var pa = k.Pts[apex];
+                    double c = dx * Scaled(pa.y - pr.y) - dy * Scaled(pa.x - pr.x);
+                    if (c * c <= limit * limit * (dx * dx + dy * dy)) return false;
+                }
+                return true;
+            }
+
+            /// <summary> tests only: take the constraint off every crossed edge before the crossing is inserted </summary>
+            [ThreadStatic] internal static bool UnconstrainBeforeSplitForTests;
+            /// <summary> for tests: the crossed edges this thread has split in place </summary>
+            [ThreadStatic] internal static long CrossingsSplitInPlaceOnThisThread;
 
             int NearVertexInTriangle(Vector2d x, int t, Piece piece, DelaunayKernel2.ConstraintSourceSlice c)
             {
@@ -2451,15 +2485,76 @@ namespace g3
                     nearStamp = new int[sax.Length];
                     nearPool = new int[1024];
                     nearPoolLen = 0;
+                    nearDirections = null;
                 }
                 for (int pass = 0; pass < 2; ++pass) {
                     int v = pass == 0 ? u : w;
                     if (nearOff[v] < 0) BuildNear(v, pass == 0 ? ux : wx, pass == 0 ? uy : wy, tube, tube2, perpFactor);
                     int start = nearOff[v], end = start + nearLen[v];
-                    for (int i = start; i < end; ++i)
+                    double dx = wx - ux, dy = wy - uy;
+                    // a source within the tube of both ends is almost parallel to u-w: the sine of the angle is at most 2 tube / length,
+                    // and the pseudo angle moves no faster than the angle. 8 tube / length leaves room for rounding
+                    double spread = 8 * tube / Math.Sqrt(dx * dx + dy * dy);
+                    if (nearLen[v] > CoverDirectionMin && spread < 0.25 && !NoCoverDirectionsForTests) {
+                        var (keys, byKey) = NearByDirection(v);
+                        double at = PseudoAngle(dx, dy), lo = at - spread - 1e-12, hi = at + spread + 1e-12;
+                        // (-1 and 1 are the same line)
+                        if (WouldAddBetween(keys, byKey, lo, hi, ux, uy, wx, wy, tube2, perpFactor, locked, m0, markerBuf)
+                            || (hi > 1 && WouldAddBetween(keys, byKey, -1, hi - 2, ux, uy, wx, wy, tube2, perpFactor, locked, m0, markerBuf))
+                            || (lo < -1 && WouldAddBetween(keys, byKey, lo + 2, 1, ux, uy, wx, wy, tube2, perpFactor, locked, m0, markerBuf)))
+                            return false;
+                        continue;
+                    }
+                    for (int i = start; i < end; ++i) {
+                        ++WorkNearChecks;
                         if (CoverWouldAdd(nearPool[i], ux, uy, wx, wy, tube2, perpFactor, locked, m0, markerBuf)) return false;
+                    }
                 }
                 return true;
+            }
+
+            /// <summary> a vertex with more sources near it keeps them ordered by direction (else n subsegments at one point cost n^2, #4141) </summary>
+            const int CoverDirectionMin = 64;
+            Dictionary<int, (double[] Keys, int[] Sources)> nearDirections;
+            /// <summary> for tests: every list is scanned from end to end; the sources looked at in the lists </summary>
+            internal bool NoCoverDirectionsForTests;
+            internal long WorkNearChecks;
+
+            (double[] Keys, int[] Sources) NearByDirection(int v)
+            {
+                if (nearDirections == null) nearDirections = new Dictionary<int, (double[], int[])>();
+                if (nearDirections.TryGetValue(v, out var entry)) return entry;
+                int len = nearLen[v];
+                var keys = new double[len];
+                var byKey = new int[len];
+                Array.Copy(nearPool, nearOff[v], byKey, 0, len);
+                for (int i = 0; i < len; ++i) keys[i] = PseudoAngle(sdx[byKey[i]], sdy[byKey[i]]);
+                Array.Sort(keys, byKey);
+                nearDirections.Add(v, (keys, byKey));
+                return (keys, byKey);
+            }
+
+            /// <summary> monotone in the angle of the line through (dx, dy), in [-1, 1] with -1 and 1 the same line, with slope between 1/2 and 1; no libm </summary>
+            static double PseudoAngle(double dx, double dy)
+            {
+                if (dy < 0) { dx = -dx; dy = -dy; }
+                double s = Math.Abs(dx) + dy;
+                return s > 0 ? dx / s : 0;
+            }
+
+            bool WouldAddBetween(double[] keys, int[] byKey, double lo, double hi, double ux, double uy, double wx, double wy, double tube2,
+                double perpFactor, bool locked, int m0, List<int> markerBuf)
+            {
+                int i = 0, end = keys.Length;
+                while (i < end) {
+                    int mid = (i + end) >> 1;
+                    if (keys[mid] < lo) i = mid + 1; else end = mid;
+                }
+                for (; i < keys.Length && keys[i] <= hi; ++i) {
+                    ++WorkNearChecks;
+                    if (CoverWouldAdd(byKey[i], ux, uy, wx, wy, tube2, perpFactor, locked, m0, markerBuf)) return true;
+                }
+                return false;
             }
 
             void BuildNear(int v, double vx, double vy, double tube, double tube2, double perpFactor)
