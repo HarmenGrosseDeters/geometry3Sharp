@@ -399,6 +399,8 @@ namespace OpenScadComparison
                 Fail($"ExactMeshBoolean({op}) failed: status={b.Status}, error={b.Error}");
                 return null;
             }
+            if (Environment.GetEnvironmentVariable("G3_JUDGE") == "1")
+                LineJudge.Check(current.BooleanOps, meshes, op, b.Result);
             if (Environment.GetEnvironmentVariable("G3_SOLIDS") == "1" && b.Result != null) {
                 string why = MeshRobustRepair.NotCleanReason(b.Result, true);
                 if (why != "")

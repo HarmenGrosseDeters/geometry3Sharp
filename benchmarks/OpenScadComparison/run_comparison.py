@@ -1278,7 +1278,7 @@ def main():
             _, stdout, g3_wall_ms, err_eval, g3_stderr = run_dotnet(eval_cmd, args.timeout + 15, sanitize_roots)
             rec["g3_wall_ms"] = g3_wall_ms
             for line in (g3_stderr or "").splitlines():
-                if "DIAGCLEAN" in line or "DIAGTIME" in line:
+                if "DIAGCLEAN" in line or "DIAGTIME" in line or "JUDGE" in line:
                     print(f"{mid} {line.strip()}", flush=True)
             if err_eval == "timeout":
                 ev = {"status": "cancelled", "message": "subprocess timeout"}
@@ -1369,6 +1369,15 @@ def main():
                 for label, path, digits in (("g3_full", obj, 0), ("g3_at_6_digits", obj, 6), ("manifold", ref_m, 0)):
                     words = mesh_stats(path, digits).split(" [")[0] if has_nonempty_file(path) else "unavailable"
                     print(f"DIGITS {mid} {label} {words}", flush=True)
+
+            if os.environ.get("G3_JUDGE") == "1":
+                for label, ref in (("manifold", ref_m), ("cgal", ref_c)):
+                    if has_nonempty_file(ref) and has_nonempty_file(g3_mesh):
+                        err = run_dotnet(["dotnet", args.dll, "--linecompare", str(g3_mesh), str(ref)], 200, sanitize_roots)[4]
+                        print(f"LINECOMPARE {mid} g3_against_{label} {err}", flush=True)
+                        for side, path in (("g3", g3_mesh), (label, ref)):
+                            if path.suffix in (".obj", ".off"):
+                                print(f"LINESTATS {mid} {side} {mesh_stats(path).split(' [')[0]}", flush=True)
 
             cmp_m = ev.get("comparison") or {}
             rec["manifold_clean"] = cmp_m.get("ref_clean") if isinstance(cmp_m.get("ref_clean"), bool) else None

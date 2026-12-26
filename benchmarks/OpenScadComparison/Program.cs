@@ -26,6 +26,8 @@ namespace OpenScadComparison
                 return 0;
             }
 
+            if (args[0] == "--linecompare" && args.Length >= 3) return LineJudge.Compare(ReadMesh(args[1]), ReadMesh(args[2]));
+            if (args[0] == "--judgetest") return LineJudge.SelfTest();
             if (args[0] == "--canary") return CanaryAndSelfTest.RunCanary();
             if (args[0] == "--selftest") return CanaryAndSelfTest.RunSelfTest();
 
