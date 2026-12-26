@@ -195,12 +195,12 @@ namespace g3
             var given = sourceVertices == null ? null : new List<int>(sourceVertices);
             ForgetRun(n); RepeatedRuns = 0; lossBefore = null;
             try {
-                Proven = FirstRunReplaced = false; LastCheck = null; SecondWork = 0; lost = 0; proofError = double.PositiveInfinity; kind = null; flat = null;
+                Proven = FirstRunReplaced = false; LastCheck = proof = null; Pauses = 0; SecondWork = 0; lost = 0; proofError = double.PositiveInfinity; kind = null; flat = null;
                 Status = Run(given);
                 CloseReserve(given);
-                if (SecondAttempt && !SecondOnlyChecks && (Status == PolyhedralGeodesicStatus.DegenerateTriangles || Status == PolyhedralGeodesicStatus.WindowLimit || Status == PolyhedralGeodesicStatus.PartiallyReached))
+                if (SecondAttempt && (Status == PolyhedralGeodesicStatus.DegenerateTriangles || Status == PolyhedralGeodesicStatus.WindowLimit || Status == PolyhedralGeodesicStatus.PartiallyReached))
                     Status = TrySecond(Status);
-                else if (SecondAttempt && Status == PolyhedralGeodesicStatus.Ok && (hasNarrow || FirstRunIsUncertain))
+                else if (SecondAttempt && !Proven && Status == PolyhedralGeodesicStatus.Ok && (hasNarrow || FirstRunIsUncertain))
                     Status = CheckFirst();
                 if (!Proven && !double.IsNaN(MaxErrorBound)) MaxErrorBound = Up(StatedError(Down(MaxErrorBound), OpenLosses > 0 ? double.PositiveInfinity : lost, proofError, BoundLimit * extent));
             } finally {
@@ -318,10 +318,11 @@ namespace g3
             wcount = 0; hn = 0;
 
             foreach (int s in src) { kind[s] = 1; root[s] = near[s] = upperRoot[s] = s; dist[s] = 0; vrec[s].Kind = 1; Push(~s, 0); }
-            long pops = 0;
+            long pops = 0; nextPause = SecondAttempt ? PauseVisits : long.MaxValue;
             while (hn > 0) {
                 if (Windows > maxWindows) { KeepFinalAtStop(n); return PolyhedralGeodesicStatus.WindowLimit; }
                 if ((++pops & 1023) == 0 && CancelRequested != null && CancelRequested()) return PolyhedralGeodesicStatus.Cancelled;
+                if (WindowVisits >= nextPause && PauseForSecond(out PolyhedralGeodesicStatus ended)) return ended;
                 int id = PopMin();
                 if (id < 0) { int v = ~id; if (dist[v] < emitted[v]) Emit(v); continue; }
                 ref Window w = ref W(id);

@@ -50,7 +50,7 @@ static class Program
         Groups("runs judged", runs.Where(r => r.Answered).Select(r => r.JudgedVertices == 0 ? "not at all" : r.JudgedVertices == r.Vertices ? "completely" : "in part"));
         Console.WriteLine($"distances: {runs.Sum(r => r.Vertices)} in answered runs, judged {runs.Sum(r => r.JudgedVertices)}, largest error over the stated one {runs.Select(r => r.WorstOfBound).DefaultIfEmpty(0).Max():F3}, largest error {runs.Select(r => r.WorstError).DefaultIfEmpty(0).Max():E1} of the extent, largest stated error {runs.Where(r => r.Answered).Select(r => r.Bound).DefaultIfEmpty(0).Max():E1}");
         Console.WriteLine($"named sources judged {runs.Sum(r => r.JudgedSources)}");
-        Console.WriteLine($"paths: Ok {runs.Sum(r => r.PathsOk)} (judged {runs.Sum(r => r.PathsJudged)}, longer than the distance by more than the stated error and 1e-9 of the extent {runs.Sum(r => r.PathsLong)}, largest excess {runs.Select(r => r.WorstPath).DefaultIfEmpty(0).Max():E1}), TraceFailed {runs.Sum(r => r.PathsFailed)}, not computed (proven distances) {runs.Sum(r => r.PathsNotComputed)}");
+        Console.WriteLine($"paths: Ok {runs.Sum(r => r.PathsOk)} (judged {runs.Sum(r => r.PathsJudged)}, longer than the distance by more than the stated error and 1e-9 of the extent {runs.Sum(r => r.PathsLong)}, largest excess {runs.Select(r => r.WorstPath).DefaultIfEmpty(0).Max():E1}), distances of points beyond the stated error, within the limit of TracePath {runs.Sum(r => r.PointsBeyond)}, TraceFailed {runs.Sum(r => r.PathsFailed)}, not computed (proven distances) {runs.Sum(r => r.PathsNotComputed)}");
         foreach (var g in models.SelectMany(m => m.Wrong.Select(w => (m.Name, w))).Take(60)) Console.WriteLine($"WRONG {g.Name}: {g.w}");
         double[] times = models.Where(m => m.LoadError == null).Select(m => m.Seconds).OrderBy(t => t).ToArray();
         if (times.Length > 0) Console.WriteLine($"library, one source, machine otherwise free: median {times[times.Length / 2]:F3} s, 90 % {times[times.Length * 9 / 10]:F3} s, largest {times[^1]:F2} s, sum {times.Sum():F1} s");
@@ -61,7 +61,7 @@ static class Program
 class Run
 {
     public string Status; public bool Answered; public double Bound, WorstOfBound, WorstError, WorstPath;
-    public int Vertices, JudgedVertices, JudgedSources, PathsOk, PathsJudged, PathsLong, PathsFailed, PathsNotComputed;
+    public int Vertices, JudgedVertices, JudgedSources, PathsOk, PathsJudged, PathsLong, PointsBeyond, PathsFailed, PathsNotComputed;
 }
 
 class Model
@@ -152,7 +152,7 @@ class Model
 static class Checker
 {
     const double PathLimit = 1e-6;               // of the extent: the documented limit of TracePath next to narrow triangles
-    const int VertexPaths = 40, PointPaths = 20;
+    const int VertexPaths = 40, PointPaths = 20, PointPathsNearCorners = 10, PointPathsOnEdges = 10;
     const string Library = "geodesicjudge";
     [DllImport(Library)] static extern long geodesic_judge(int nv, double[] xyz, int nt, int[] tri, int ns, int[] sources, int np, int[] pointTriangle, double[] bary, long maxWindows, double[] hi, double[] lo, int[] state, out double extent);
     [DllImport(Library)] static extern int geodesic_path(double[] xyz, int nt, int[] tri, int m, int[] kind, int[] a, int[] b, double[] t, double[] bary, double[] position, int[] faces, out double hi, out double lo, out double off);
@@ -185,8 +185,7 @@ static class Checker
         foreach (int v in mesh.VertexIndices()) { Vector3d p = mesh.GetVertex(v); for (int k = 0; k < 3; ++k) { xyz[3 * v + k] = p[k]; largest = Math.Max(largest, Math.Abs(p[k])); } }
         int[] tri = mesh.TriangleIndices().SelectMany(t => { Index3i i = mesh.GetTriangle(t); return new[] { i.a, i.b, i.c }; }).ToArray();      // (the meshes here have no gaps in their ids)
         int nt = tri.Length / 3, nv = mesh.MaxVertexID;
-        int[] targets = Enumerable.Range(0, PointPaths).Select(_ => r.Next(nt)).Distinct().ToArray();
-        double[] bary = targets.SelectMany(_ => { double u = 0.001 + 0.998 * r.NextDouble(), w = 0.001 + 0.998 * r.NextDouble(); if (u + w > 0.999) { u = (1 - u) / 2; w = (1 - w) / 2; } return new[] { u, w, 1 - u - w }; }).ToArray();
+        (int[] targets, double[] bary) = Points(mesh, nt, r);
         Truth truth = Judge(xyz, tri, sources, targets, bary, maxWindows);
         if (truth.Windows < 0) { run.Vertices = used.Length; return; }
         int[] reached = used.Where(v => truth.State[v] != 2).ToArray();       // (on the parts with a source)
@@ -195,6 +194,17 @@ static class Checker
         run.Bound = bound / extent;
         if (!(bound >= 0 && bound <= 1.0001e-4 * extent)) wrong($"MaxErrorBound {bound / extent:E1} of the extent");
 
+        // The points split triangles for the judge, and next to a needle about 1e-20 high that costs it accuracy: what lies beyond the stated error is judged again, a vertex without the points, a point as the only one
+        Truth plain = null;
+        double Off(double d, int v)
+        {
+            double off = truth.Excess(d, v);
+            if (Math.Abs(off) <= bound || targets.Length == 0) return off;
+            if (v < nv) return (plain ??= Judge(xyz, tri, sources, new int[0], new double[0], maxWindows)).State[v] == 0 ? plain.Excess(d, v) : off;
+            int q = v - nv; Truth one = Judge(xyz, tri, sources, new[] { targets[q] }, bary.Skip(3 * q).Take(3).ToArray(), maxWindows);
+            return one.State[nv] == 0 && Math.Abs(one.Excess(d, nv)) < Math.Abs(off) ? one.Excess(d, nv) : off;
+        }
+
         int missing = 0;
         foreach (int v in used) {
             double d = g.Distance[v];
@@ -202,7 +212,7 @@ static class Checker
             if (truth.State[v] == 1) continue;
             ++run.JudgedVertices;
             if (double.IsNaN(d)) { ++missing; continue; }
-            double error = Math.Abs(truth.Excess(d, v));
+            double error = Math.Abs(Off(d, v));
             run.WorstError = Math.Max(run.WorstError, error / extent);
             if (bound > 0) run.WorstOfBound = Math.Max(run.WorstOfBound, error / bound);
             if (!(error <= bound)) wrong($"distance off by {error / extent:E2} of the extent, stated {bound / extent:E2}");
@@ -227,7 +237,11 @@ static class Checker
             PolyhedralGeodesicPath path = vertex ? g.TracePath(v) : g.TracePath(targets[q], at);
             if (path.Status == PolyhedralGeodesicPathStatus.Unreached && truth.State[v] == 2) continue;
             if (path.Status == PolyhedralGeodesicPathStatus.NotComputed) { ++run.PathsNotComputed; continue; }
-            if (path.Status == PolyhedralGeodesicPathStatus.TraceFailed) { ++run.PathsFailed; continue; }
+            if (path.Status == PolyhedralGeodesicPathStatus.TraceFailed) {
+                ++run.PathsFailed;
+                if (g.Proven && !vertex && truth.State[v] == 0 && Off(path.Distance, v) > bound + rounding) wrong("a point without a path, with a distance that is not a lower limit");
+                continue;
+            }
             if (path.Status != PolyhedralGeodesicPathStatus.Ok) { wrong("path " + path.Status); continue; }
             ++run.PathsOk;
             spoil?.Path(path);
@@ -240,8 +254,32 @@ static class Checker
             if (longer < -rounding / extent - 1e-20) wrong($"JUDGE: a path on the surface is shorter than the judge's distance by {-longer:E2} of the extent");
             if (longer > room + 1e-9) ++run.PathsLong;
             if (!(longer <= room + PathLimit)) wrong($"path longer than the distance by {longer:E2} of the extent, stated {bound / extent:E2}");
-            if (!(Math.Abs(truth.Excess(path.Distance, v)) <= bound + rounding)) wrong($"path with a distance off by {Math.Abs(truth.Excess(path.Distance, v)) / extent:E2} of the extent, stated {bound / extent:E2}");
+            double beyond = Off(path.Distance, v);
+            if (!vertex && Math.Abs(beyond) > bound + rounding + 1e-12 * extent) ++run.PointsBeyond;       // (allowed up to the limit of TracePath, but counted; never too short where the run is proven)
+            if (!(beyond >= -bound - rounding - (vertex || g.Proven ? 0 : PathLimit * extent) && beyond <= bound + rounding + (vertex ? 0 : PathLimit * extent))) wrong($"path to a {(vertex ? "vertex" : "point")} with a distance off by {beyond / extent:E2} of the extent, stated {bound / extent:E2}");
         }
+    }
+
+    // points well inside triangles, next to a corner or an edge (down to 1e-15 of the triangle), and on edges: at most one inside each triangle and one on each edge
+    static (int[], double[]) Points(DMesh3 mesh, int nt, Random r)
+    {
+        var targets = new List<int>(); var bary = new List<double>(); var takenEdges = new HashSet<int>();
+        foreach (int t in Enumerable.Range(0, PointPaths + PointPathsNearCorners).Select(_ => r.Next(nt)).Distinct()) {
+            double u = 0.001 + 0.998 * r.NextDouble(), w = 0.001 + 0.998 * r.NextDouble();
+            if (u + w > 0.999) { u = (1 - u) / 2; w = (1 - w) / 2; }
+            if (targets.Count >= PointPaths) { u = Math.Pow(10, -1 - 14 * r.NextDouble()); if (r.Next(2) == 0) w = Math.Pow(10, -1 - 14 * r.NextDouble()); else w *= 1 - u; }
+            Add(t, u, w);
+        }
+        for (int i = 0; i < PointPathsOnEdges; ++i) {
+            int t = r.Next(nt), k = r.Next(3); double u = r.Next(3) == 0 ? Math.Pow(10, -1 - 14 * r.NextDouble()) : 0.001 + 0.998 * r.NextDouble();
+            if (takenEdges.Add(mesh.GetTriEdges(t)[(k + 1) % 3])) Add(t, 0, u, k);       // (the corner k has the weight 0: the edge between the two others)
+        }
+        void Add(int t, double u, double w, int turn = -1)
+        {
+            if (turn < 0) turn = r.Next(3);
+            var p = new double[3]; p[turn] = u; p[(turn + 1) % 3] = w; p[(turn + 2) % 3] = 1 - u - w; targets.Add(t); bary.AddRange(p);
+        }
+        return (targets.ToArray(), bary.ToArray());
     }
 
     // what is wrong with the path itself: its ends, a segment outside the triangle named for it, or the stated positions and length

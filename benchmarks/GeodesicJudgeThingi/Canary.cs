@@ -31,13 +31,14 @@ static class Canary
         good &= Touching();
         good &= Planted("no fault", null, null);
         // (a path states the distance of its end too, and a source is judged by the distance)
-        good &= Planted("a distance too long", new Checker.Spoil { Distances = g => { int v = Farthest(g); g.Distance[v] += 1.5 * g.MaxErrorBound + 1e-13; } }, "distance off", "path with a distance off");
-        good &= Planted("a distance too short", new Checker.Spoil { Distances = g => { int v = Farthest(g); g.Distance[v] -= 1.5 * g.MaxErrorBound + 1e-13; } }, "distance off", "path with a distance off", "the named source");
+        good &= Planted("a distance too long", new Checker.Spoil { Distances = g => { int v = Farthest(g); g.Distance[v] += 1.5 * g.MaxErrorBound + 1e-13; } }, "distance off", "path to a ");
+        good &= Planted("a distance too short", new Checker.Spoil { Distances = g => { int v = Farthest(g); g.Distance[v] -= 1.5 * g.MaxErrorBound + 1e-13; } }, "distance off", "path to a ", "the named source");
         good &= Planted("a missing distance", new Checker.Spoil { Distances = g => g.Distance[Farthest(g)] = double.NaN }, "1 distances missing");
         good &= Planted("a wrong source", new Checker.Spoil { Distances = g => { int v = Farthest(g); g.NearestSource[v] = g.NearestSource.First(s => s != g.NearestSource[v]); } }, "the named source");
         good &= Planted("a wrong triangle", new Checker.Spoil { Path = p => { if (p.Faces.Count > 2) p.Faces[1] = p.Faces[^1]; } }, "path with a segment outside");
         good &= Planted("a detour", new Checker.Spoil { Path = Detour }, "path longer");
-        good &= Planted("a path with a distance that is no number", new Checker.Spoil { Path = p => Set(p, nameof(p.Distance), double.NaN) }, "path with a distance off");
+        good &= Planted("a distance of a point too long", new Checker.Spoil { Path = p => { if (p.Points[^1].Vertex < 0 && p.Status == PolyhedralGeodesicPathStatus.Ok) Set(p, nameof(p.Distance), p.Distance * 1.001); } }, "path to a point");
+        good &= Planted("a path with a distance that is no number", new Checker.Spoil { Path = p => Set(p, nameof(p.Distance), double.NaN) }, "path to a ");
         good &= Planted("a path with a length that is no number", new Checker.Spoil { Path = p => Set(p, nameof(p.Length), double.NaN) }, "path with a wrong Length");
         good &= Planted("a path with a position that is no number", new Checker.Spoil { Path = p => { SurfacePathPoint q = p.Points[0]; q.Position.y = double.NaN; p.Points[0] = q; } }, "path with a position off");
         return good;
