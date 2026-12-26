@@ -1,5 +1,7 @@
 using System;
+using System.Linq;
 using g3;
+using gs;
 using Xunit;
 
 namespace geometry3Sharp.Tests
@@ -67,6 +69,73 @@ namespace geometry3Sharp.Tests
             Assert.Equal(closes ? 2 : 3, new MeshBoundaryLoops(m).Count);
             foreach (int vid in before.VertexIndices())
                 Assert.Equal(before.GetVertex(vid), m.GetVertex(vid));
+        }
+
+        // a triangle of the mesh leans over the opening by a hundredth of its width: the wall crosses it near their common vertex. The check pulled the triangles a little
+        // away from their common vertices and missed it (#3930)
+        [Theory]
+        [InlineData(1000, 0.02)]
+        [InlineData(100, 0.001)]
+        [InlineData(100, 0.05)]
+        public void OverhangNearAVertexOfTheLoop_IsNoSuccessWithACrossing(double height, double overhang)
+        {
+            foreach (Similarity s in new[] { Similarity.Identity, Similarity.Pow2Large, Similarity.Pow2Small }) {
+                var m = new DMesh3();
+                foreach (var p in new[] { new Vector3d(0, 0, 10), new Vector3d(10, 0, 10), new Vector3d(10, 0, 0), new Vector3d(0, 0, 0), new Vector3d(0, 5, 10), new Vector3d(10, 5, 10),
+                                          new Vector3d(10, 5, 0), new Vector3d(-2, 5, -2), new Vector3d(2, -overhang, -1), new Vector3d(2, -overhang, 1) })
+                    m.AppendVertex(s.Apply(p + height * Vector3d.AxisY));
+                int[] t = { 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 3, 0, 4, 3, 4, 7, 3, 7, 8, 3, 8, 9, 2, 3, 9, 2, 9, 6 };
+                for (int i = 0; i < t.Length; i += 3)
+                    m.AppendTriangle(t[i], t[i + 1], t[i + 2]);
+                Assert.Empty(MeshRepairMetrics.SelfIntersectionPairs(m));
+                var before = new DMesh3(m);
+                var close = new MeshLoopClosure(m, EdgeLoop.FromVertices(m, new[] { 0, 1, 2, 3 })) { FlatClosePlane = new Frame3f(Vector3f.Zero, Vector3f.AxisY, 1), TargetEdgeLen = s.Scale };
+                if (close.Close())
+                    Assert.Empty(MeshRepairMetrics.SelfIntersectionPairs(m));
+                else
+                    Assert.Equal("", Invariance.Difference(before, m));
+            }
+        }
+
+        // an open box of a few thousand units in the last place: the pull vanished in the rounding, and its neighbours counted as crossing
+        [Theory]
+        [InlineData(5e-6)]
+        [InlineData(1e-5)]
+        [InlineData(1)]
+        public void SmallBoxFarFromTheOrigin_IsClosed(double size)
+        {
+            Vector3d at = new Vector3d(9e6, 0, -9e6);
+            var m = new DMesh3();
+            for (int i = 0; i < 8; ++i)
+                m.AppendVertex(at + size * new Vector3d(i % 4 == 1 || i % 4 == 2 ? 1 : 0, 1 + i / 4, i % 4 / 2));
+            int[] t = { 4, 6, 5, 4, 7, 6, 0, 4, 1, 1, 4, 5, 1, 5, 2, 2, 5, 6, 2, 6, 3, 3, 6, 7, 3, 7, 0, 0, 7, 4 };
+            for (int i = 0; i < t.Length; i += 3)
+                m.AppendTriangle(t[i], t[i + 1], t[i + 2]);
+            var loops = new MeshBoundaryLoops(m);
+            Assert.Equal(1, loops.Count);
+            Assert.True(new MeshLoopClosure(m, loops[0]) { FlatClosePlane = new Frame3f(Vector3f.Zero, Vector3f.AxisY, 1) }.Close());
+            Assert.True(m.IsClosed());
+            Assert.Empty(MeshRepairMetrics.SelfIntersectionPairs(m));
+            Assert.Equal(0, m.Vertices().Min(v => v.y), 9);
+        }
+
+        // nothing to close: refused at once (the first took a minute, the second threw)
+        [Fact]
+        public void ATriangleThatIsAPoint_OrAnEmptyLoop_IsRefused()
+        {
+            var plane = new Frame3f(new Vector3f(0, -1, 0), Vector3f.AxisY, 1);
+            var m = new DMesh3();
+            for (int i = 0; i < 3; ++i)
+                m.AppendVertex(new Vector3d(1, 2, 3));
+            m.AppendTriangle(0, 1, 2);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Assert.False(new MeshLoopClosure(m, new MeshBoundaryLoops(m)[0]) { FlatClosePlane = plane }.Close());
+            Assert.True(watch.Elapsed.TotalSeconds < 10, watch.Elapsed.ToString());         // (it is a matter of microseconds)
+            Assert.Equal(1, m.TriangleCount);
+
+            DMesh3 box = new TrivialBox3Generator().Generate().MakeDMesh(), before = new DMesh3(box);
+            Assert.False(new MeshLoopClosure(box, new EdgeLoop(box, new int[0], new int[0], false)) { FlatClosePlane = plane }.Close());
+            Assert.Equal("", Invariance.Difference(before, box));
         }
     }
 }

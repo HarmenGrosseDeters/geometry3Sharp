@@ -584,16 +584,47 @@ namespace gs
                     if (!S.IsBoundaryEdge(e))
                         continue;
                     int t = S.GetEdgeT(e).a;
+                    if (NoNormal(t))
+                        continue;
                     Vector3d n = TriNormal(S, t), c = S.GetTriCentroid(t);
-                    Index3i nb = S.GetTriNeighbourTris(t);
-                    for (int i = 0; i < 3; ++i) {
-                        if (nb[i] < 0) continue;
-                        double ang = Math.Acos(Math.Max(-1, Math.Min(1, n.Dot(TriNormal(S, nb[i])))));
-                        double dist = (S.GetTriCentroid(nb[i]) - c).Length;
+                    foreach (int o in NeighboursWithNormal(t)) {
+                        double ang = Math.Acos(Math.Max(-1, Math.Min(1, n.Dot(TriNormal(S, o)))));
+                        double dist = (S.GetTriCentroid(o) - c).Length;
                         if (dist > 0) k = Math.Max(k, ang / dist);
                     }
                 }
                 return k;
+            }
+
+            // the neighbours of t; in place of one without a usable normal (it closes a T-junction, say) those behind it
+            List<int> NeighboursWithNormal(int t)
+            {
+                var res = new List<int>();
+                List<int> open = null;      // (such triangles, and t)
+                Index3i nb = S.GetTriNeighbourTris(t);
+                for (int i = 0; i < 3; ++i) {
+                    if (nb[i] < 0) continue;
+                    if (NoNormal(nb[i]) == false) { res.Add(nb[i]); continue; }
+                    if (open == null) open = new List<int> { t };
+                    if (open.Contains(nb[i]) == false) open.Add(nb[i]);
+                }
+                for (int k = 1; open != null && k < open.Count; ++k) {
+                    nb = S.GetTriNeighbourTris(open[k]);
+                    for (int i = 0; i < 3; ++i) {
+                        if (nb[i] < 0 || open.Contains(nb[i])) continue;
+                        (NoNormal(nb[i]) ? open : res).Add(nb[i]);
+                    }
+                }
+                return res;
+            }
+
+            // the triangle is so low that the rounding of its corners can turn its normal by some 1e-4 and more
+            bool NoNormal(int t)
+            {
+                Triangle3d tri = Tri(S, t);
+                Vector3d e1 = tri.V1 - tri.V0, e2 = tri.V2 - tri.V0, e3 = tri.V2 - tri.V1;
+                double longest = Math.Max(e1.Length, Math.Max(e2.Length, e3.Length)), at = Math.Max(tri.V0.MaxAbs, Math.Max(tri.V1.MaxAbs, tri.V2.MaxAbs));
+                return !(longest > 0) || !((e1 / longest).Cross(e2).Length > 1e4 * MathUtil.Epsilon * at);
             }
 
             // the sheet's curvature behind the rim vertex, towards the rim, and the largest turning seen there (#4136). A quadratic in (x into the sheet, y along the rim)
@@ -971,7 +1002,8 @@ namespace gs
 
             // the outer segment p-q touches the workpiece (exact). An end that lies on the surface (a rim vertex exactly on it, g = 0) is not a contact by itself: for a triangle that contains
             // that end the segment is a contact only if it also lies in that triangle's plane (a line meets a plane once; the segment is conservatively a contact then, also where it
-            // leaves the triangle at once). No window around the end is excluded
+            // leaves the triangle at once). No window around the end is excluded. If both ends lie on it, in different triangles, and it meets no other triangle, it runs inside or
+            // outside as a whole: inside it is a contact too
             bool OuterTouches(OPoint p, OPoint q)
             {
                 Vector3d a = p.P, b = q.P;
@@ -993,7 +1025,7 @@ namespace gs
                         if (ExactPredicates.Orient3d(tri.V0, tri.V1, tri.V2, other) == 0) hit = true;    // in the plane of the triangle that contains the end
                     }
                 });
-                return hit;
+                return hit || (p.OnSurface && q.OnSurface && IsInside((a + b) / 2));
             }
 
             static Vector3d InterpDir(VData va, VData vb, double s)
@@ -1224,6 +1256,7 @@ namespace gs
                 if (diagnose)
                     return Diagnosis(edges);
                 if (edges.Count == 0) {
+                    FinishRuns(Rep.Runs, new double[Rep.Runs.Count]);
                     Rep.ConstructMs = Lap();
                     return RunCutOnly();
                 }
@@ -1479,6 +1512,8 @@ namespace gs
                         NextTriangleF = tid => {
                             if (found) return;
                             Triangle3d b = Tri(W, tid);
+                            if (ExactTriangleIntersection.IsDegenerate(ref b))
+                                return;         // (no face, and every point is in a plane with it)
                             if (ExactPredicates.Orient3d(b.V0, b.V1, b.V2, a.V0) != 0 || ExactPredicates.Orient3d(b.V0, b.V1, b.V2, a.V1) != 0 || ExactPredicates.Orient3d(b.V0, b.V1, b.V2, a.V2) != 0)
                                 return;
                             if (ExactTriangleIntersection.Intersects(ref a, ref b)) { found = true; where = (a.V0 + a.V1 + a.V2) / 3; }

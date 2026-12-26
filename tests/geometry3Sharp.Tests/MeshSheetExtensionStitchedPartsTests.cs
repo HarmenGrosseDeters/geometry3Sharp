@@ -1,0 +1,145 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using geometry3Sharp.Tests.SheetExt;
+using Xunit;
+using Roles = System.Collections.Generic.List<g3.ExactMeshBoolean.InputRole>;
+using Modes = gs.SolidBooleanPipeline.SheetExtensionModes;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// Sheets of the width of the workpiece, and sheets and workpieces with triangles without area as they come from a closed T-junction (#3930): neither the
+    /// ends of the outer edge on the surface nor such a triangle is a contact, and a flat sheet has no curvature
+    /// </summary>
+    public class MeshSheetExtensionStitchedPartsTests
+    {
+        static DMesh3 Triangles(Vector3d[] v, params int[] t)
+        {
+            var m = new DMesh3();
+            foreach (Vector3d p in v) m.AppendVertex(p);
+            for (int i = 0; i < t.Length; i += 3) m.AppendTriangle(t[i], t[i + 1], t[i + 2]);
+            return m;
+        }
+
+        static DMesh3 Sheet(double x0, double x1, double y0, double y1, double z)
+            => Triangles(new[] { new Vector3d(x0, y0, z), new Vector3d(x1, y0, z), new Vector3d(x1, y1, z), new Vector3d(x0, y1, z) }, 0, 1, 2, 0, 2, 3);
+
+        // a cut that is closed and clean, with this volume (of the part above the sheet)
+        static void AssertCut(DMesh3 sheet, DMesh3 workpiece, double volume, double tolerance = 1e-9)
+        {
+            var op = new MeshSheetExtension { Sheet = sheet, Workpiece = workpiece };
+            Assert.True(op.Compute(), op.Status + " " + op.Error);
+            Assert.True(op.Report.Extended);
+            Assert.True(op.Report.NewTriangles > 0);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Report.Cut));
+            Assert.InRange(Math.Abs(SheetRunner.Volume(op.Report.Cut)) / volume, 1 - tolerance, 1 + tolerance);
+        }
+
+        // the frames that keep the sides of the sheet exactly in the faces of the box: no rotation
+        public static IEnumerable<object[]> StraightFrames => Similarity.All().Where(s => s.Name.Contains("rotated") == false).Select(s => new object[] { s.Name });
+
+        [Theory]
+        [MemberData(nameof(StraightFrames))]
+        public void ASheetOfTheWidthOfTheBox_WithOneRimEdge_IsExtended(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            foreach (double shortBy in new[] { 0.1, 0.5, 3 })
+                foreach (double left in new double[] { 0, -5 })
+                    AssertCut(Invariance.Transformed(Sheet(left, 60, -10, 100 - shortBy, 15), s), Invariance.Transformed(SheetGeometry.Box(0, 0, 0, 60, 100, 40), s), 60 * 100 * 25 * Math.Pow(s.Scale, 3), 1e-9 + s.Resolution(100));
+        }
+
+        [Fact]
+        public void ASheetOfTheWidthOfTheBox_IsExtendedInThePipeline_AndScalesBitForBit()
+        {
+            Func<Similarity, DMesh3> run = s => {
+                var p = new SolidBooleanPipeline(new List<DMesh3> { Invariance.Transformed(SheetGeometry.Box(0, 0, 0, 60, 100, 40), s), Invariance.Transformed(Sheet(0, 60, -10, 99.5, 15), s) }, ExactMeshBoolean.Operations.Difference) {
+                    SheetExtension = Modes.StatedSheets,
+                    InputRoles = new Roles(new[] { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet })
+                };
+                Assert.True(p.Compute(), p.Status + " " + p.Error);
+                return p.Result;
+            };
+            DMesh3 one = run(Similarity.Identity);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(one));
+            Assert.InRange(SheetRunner.Volume(one), 60 * 100 * 25 * (1 - 1e-9), 60 * 100 * 25 * (1 + 1e-9));
+            foreach (Similarity s in new[] { Similarity.Pow2Small, Similarity.Pow2Large })
+                Assert.Equal("", Invariance.Difference(one, Invariance.MappedBack(run(s), s)));
+        }
+
+        // the box with a T-junction on the face y = 100 where the sheet at z = 15 leaves it: the triangle (3, 4, 10) without area closes it
+        static DMesh3 StitchedBox(bool stitched)
+        {
+            DMesh3 m = Triangles(new[] {
+                new Vector3d(0, 0, 0), new Vector3d(60, 0, 0), new Vector3d(60, 100, 0), new Vector3d(0, 100, 0), new Vector3d(0, 0, 40), new Vector3d(60, 0, 40), new Vector3d(60, 100, 40), new Vector3d(0, 100, 40),
+                new Vector3d(20, 100, 0), new Vector3d(20, 100, 40), new Vector3d(20, 100, stitched ? 12 : 13) },
+                0, 3, 8, 0, 8, 2, 0, 2, 1, 4, 5, 6, 4, 6, 9, 4, 9, 7, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5, 0, 1, 5, 0, 5, 4, 8, 10, 2, 10, 6, 2, 10, 9, 6);
+            if (stitched) { m.AppendTriangle(3, 7, 9); m.AppendTriangle(3, 9, 8); m.AppendTriangle(8, 9, 10); }
+            else { m.AppendTriangle(3, 7, 10); m.AppendTriangle(7, 9, 10); m.AppendTriangle(3, 10, 8); }
+            Assert.True(m.IsClosed());
+            return m;
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void AWorkpieceWithAClosedTJunctionOnTheExitFace_IsCutLikeThePlainOne(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            foreach (bool stitched in new[] { false, true })
+                AssertCut(Invariance.Transformed(Sheet(-10, 70, -10, 99, 15), s), Invariance.Transformed(StitchedBox(stitched), s), 60 * 100 * 25 * Math.Pow(s.Scale, 3), 1e-9 + s.Resolution(100));
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void AFlatSheetWithAClosedTJunctionAtTheRim_HasNoCurvature(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            foreach (double off in new[] { 0, 5e-12 })
+                AssertNoCurvature(s, off);
+        }
+
+        // off: how far the point on the joint is above the panels, as rounding to some 12 digits leaves it (the triangle there stands upright then)
+        static void AssertNoCurvature(Similarity s, double off)
+        {
+            // two panels, joined at x = 20 with a point more on the left one: closed by (4, 6, 5), next to the rim y = 99
+            var points = new[] { new Vector3d(-10, -10, 15), new Vector3d(20, -10, 15), new Vector3d(70, -10, 15), new Vector3d(70, 99, 15), new Vector3d(20, 99, 15), new Vector3d(20, 97, 15 + off), new Vector3d(20, 90, 15), new Vector3d(-10, 99, 15) };
+            DMesh3 sheet = Triangles(points, 0, 1, 6, 0, 6, 7, 7, 6, 5, 7, 5, 4, 1, 2, 6, 6, 2, 3, 6, 3, 4, 4, 5, 6);
+            var op = new MeshSheetExtension { Sheet = Invariance.Transformed(sheet, s), Workpiece = Invariance.Transformed(SheetGeometry.Box(0, 0, 0, 60, 100, 40), s) };
+            Assert.True(op.Diagnose());
+            Assert.InRange(op.Report.Runs.Single().MaxDelta, op.DeltaMin - 1e-6, op.DeltaMin + 1e-6);
+            AssertCut(op.Sheet, op.Workpiece, 60 * 100 * 25 * Math.Pow(s.Scale, 3), 1e-9 + s.Resolution(100));
+        }
+
+        [Fact]
+        public void ABendBehindAClosedTJunction_IsStillSeen()
+        {
+            // the two panels meet at 40 degrees along x = 20, only from y = 90 to the rim, once with the T-junction and once without it: the same turning
+            double c = Math.Cos(40 * MathUtil.Deg2Rad), h = Math.Sin(40 * MathUtil.Deg2Rad);
+            var delta = new List<double>();
+            foreach (bool stitched in new[] { false, true }) {
+                Func<double, double, Vector3d> right = (x, y) => new Vector3d(20 + x * c, y, 15 + x * h);
+                var points = new[] { new Vector3d(-10, -10, 15), new Vector3d(20, -10, 15), right(50, 90), right(50, 99), new Vector3d(20, 99, 15), new Vector3d(20, 97, 15), new Vector3d(20, 90, 15), new Vector3d(-10, 99, 15) };
+                DMesh3 sheet = stitched ? Triangles(points, 0, 1, 6, 0, 6, 7, 7, 6, 5, 7, 5, 4, 6, 2, 3, 6, 3, 4, 4, 5, 6) : Triangles(points, 0, 1, 6, 0, 6, 7, 7, 6, 5, 7, 5, 4, 6, 2, 3, 6, 3, 5, 5, 3, 4);
+                var op = new MeshSheetExtension { Sheet = sheet, Workpiece = SheetGeometry.Box(0, 0, 0, 60, 100, 80) };
+                Assert.True(op.Diagnose());
+                delta.Add(op.Report.Runs.Max(r => r.MaxDelta));
+            }
+            Assert.True(delta[0] > 0.0501);
+            Assert.InRange(delta[1] / delta[0], 0.9, 1.1);
+        }
+
+        [Fact]
+        public void WhereNothingIsExtended_TheRelativeUncertaintyIsZero()
+        {
+            var op = new MeshSheetExtension { Sheet = Sheet(-10, 70, -10, 110, 15), Workpiece = SheetGeometry.Box(0, 0, 0, 60, 100, 40) };
+            for (int i = 0; i < 2; ++i) {
+                Assert.True(op.Compute());
+                Assert.False(op.Report.Extended);
+                Assert.Equal(0, op.Report.U);
+                Assert.Equal(0, op.Report.URelativeToWorkpiece);
+            }
+        }
+    }
+}

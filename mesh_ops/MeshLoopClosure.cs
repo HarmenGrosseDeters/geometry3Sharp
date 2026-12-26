@@ -72,7 +72,8 @@ namespace g3
 
         /// <summary>
         /// Extrudes the loop to FlatClosePlane and closes it. Returns false, with the mesh unchanged, when the only
-        /// result found changes other boundaries, misses the plane, or has degenerate or crossing triangles.
+        /// result found changes other boundaries, misses the plane, or has degenerate or crossing triangles, and when the
+        /// loop is empty or, without a TargetEdgeLen, all edges of the mesh have the length 0.
         /// </summary>
         public virtual bool Close()
         {
@@ -111,6 +112,11 @@ namespace g3
             double minlen, maxlen, avglen;
             MeshQueries.EdgeLengthStats(Mesh, out minlen, out maxlen, out avglen, 1000);
             double target_edge_len = (TargetEdgeLen <= 0) ? avglen : TargetEdgeLen;
+            // an empty loop, or a mesh whose edges have no length to take over (all of it is a point; the wall would get MaxWallTriangles): there is nothing to close
+            if (InitialBorderLoop.Edges.Length == 0 || target_edge_len == 0) {
+                refused_input = new DMesh3(Mesh);
+                return;
+            }
 
             // the remesh below halves the edges of the wall over and over: time and the triangle count in between grow
             // much faster than its length (minutes for a distant plane)
@@ -404,8 +410,7 @@ namespace g3
 
 
 
-        // true when one of the triangles is degenerate or crosses another triangle of the mesh. Triangles that share a
-        // vertex touch at it, so it is moved a little into each of them
+        // true when one of the triangles is degenerate or crosses another triangle of the mesh: meets it anywhere else than in the vertices and the edge they share (exact)
         bool any_crossing(List<int> triangles, double eps)
         {
             if (triangles.Count == 0)
@@ -448,25 +453,10 @@ namespace g3
 
         bool cross(int ta, int tb)
         {
-            Index3i a = Mesh.GetTriangle(ta), b = Mesh.GetTriangle(tb);
-            return new IntrTriangle3Triangle3(apart(a, b), apart(b, a)).Test();     // an exact test
-        }
-
-        // the triangle t, with the vertices it shares with o pulled a little towards its centre
-        Triangle3d apart(Index3i t, Index3i o)
-        {
-            Vector3d centre = Vector3d.Zero;
-            for (int j = 0; j < 3; ++j)
-                centre += (Mesh.GetVertex(t[j]) - Mesh.GetVertex(t.a)) / 3;
-            centre += Mesh.GetVertex(t.a);
-            Triangle3d result = new Triangle3d();
-            for (int j = 0; j < 3; ++j) {
-                Vector3d v = Mesh.GetVertex(t[j]);
-                if (t[j] == o.a || t[j] == o.b || t[j] == o.c)
-                    v += (centre - v) * 1e-4;
-                result[j] = v;
-            }
-            return result;
+            Triangle3d a = new Triangle3d(), b = new Triangle3d();
+            Mesh.GetTriVertices(ta, ref a.V0, ref a.V1, ref a.V2);
+            Mesh.GetTriVertices(tb, ref b.V0, ref b.V1, ref b.V2);
+            return ExactTriangleIntersection.IntersectsBeyondShared(Mesh.GetTriangle(ta), ref a, Mesh.GetTriangle(tb), ref b);
         }
 
 
