@@ -887,6 +887,89 @@ namespace geometry3Sharp.Tests
             Assert.Equal(-1, Cut(Box(0, 0, 0, 1, 1, 1), new Vector3d(0, 0, 0.5), Vector3d.AxisZ).CutGroupID);
         }
 
+        // #3922: a mesh without groups, with TagCutFaces: the halves get groups, the input does not, and the shape is the same as without
+        [Fact]
+        public void TagCutFaces_GivesTheHalvesOfAMeshWithoutGroupsTheirs()
+        {
+            foreach (bool exact in new[] { false, true }) {
+                DMesh3 box = Join(Box(0, 0, 0, 1, 1, 1), Box(3, 0, 0, 4, 1, 1));
+                var origin = new Vector3d(0, 0, 0.25);
+                SolidPlaneCut plain = Cut(box, origin, Vector3d.AxisZ, exact);
+                Assert.Equal(-1, plain.CutGroupID);
+                var cut = new SolidPlaneCut(box, origin, Vector3d.AxisZ) { TagCutFaces = true, SkipFastPath = exact };
+                for (int run = 0; run < 2; ++run) {
+                    Assert.True(cut.Compute(), cut.Error);
+                    Assert.Equal(exact, cut.IsExact);
+                    Assert.Equal(1, cut.CutGroupID);
+                    Assert.False(box.HasTriangleGroups);
+                    foreach (var (half, same) in new[] { (cut.Kept, plain.Kept), (cut.Removed, plain.Removed) }) {
+                        Assert.False(same.HasTriangleGroups);
+                        Assert.Equal(same.Vertices(), half.Vertices());
+                        Assert.Equal(same.Triangles(), half.Triangles());
+                        foreach (int tid in half.TriangleIndices())
+                            Assert.Equal(Enumerable.Range(0, 3).All(j => half.GetTriVertex(tid, j).z == 0.25) ? 1 : 0, half.GetTriangleGroup(tid));
+                    }
+                }
+                // (an empty half too, and nothing stays without the option)
+                cut.PlaneOrigin = new Vector3d(0, 0, 5);
+                Assert.True(cut.Compute());
+                Assert.True(cut.Removed.HasTriangleGroups);
+                cut.TagCutFaces = false;
+                Assert.True(cut.Compute());
+                Assert.Equal(-1, cut.CutGroupID);
+                Assert.False(cut.Kept.HasTriangleGroups);
+            }
+        }
+
+        // a half that counts as empty beside a thin layer has groups as well, as an empty one of the cut itself
+        [Fact]
+        public void TagCutFaces_AVanishingLayerGivesAnEmptyHalfWithGroups()
+        {
+            DMesh3 box = Box(0, 0, 0, 1, 1, 1);
+            var cut = new SolidPlaneCut(box, new Vector3d(0, 0, 1 - 1e-11 * box.CachedBounds.DiagonalLength), Vector3d.AxisZ) { TagCutFaces = true, SkipFastPath = true };
+            Assert.True(cut.Compute(), cut.Error);
+            Assert.Equal(0, cut.Removed.TriangleCount);
+            Assert.True(cut.Removed.HasTriangleGroups);
+            Assert.True(cut.Kept.HasTriangleGroups);
+        }
+
+        [Fact]
+        public void TagCutFaces_ChangesNothingOnAMeshWithGroups()
+        {
+            DMesh3 box = Box(0, 0, 0, 1, 1, 1);
+            box.EnableTriangleGroups(4);
+            var cut = new SolidPlaneCut(box, new Vector3d(0, 0, 0.5), Vector3d.AxisZ) { TagCutFaces = true };
+            Assert.True(cut.Compute());
+            Assert.Equal(5, cut.CutGroupID);
+            Assert.Equal(new[] { 4, 5 }, cut.Kept.TriangleIndices().Select(cut.Kept.GetTriangleGroup).Distinct().OrderBy(g => g));
+        }
+
+        // the marked faces are the cut face, in every frame
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void TagCutFaces_MarksTheCutFaceInEveryFrame(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 plate = Plate();
+            Vector3d origin = plate.CachedBounds.Center + new Vector3d(0.03, 0.05, 0.02), normal = new Vector3d(1, 0.3, 0.2).Normalized;
+            var cut = new SolidPlaneCut(Invariance.Transformed(plate, s), s.Apply(origin), s.ApplyDirection(normal)) { TagCutFaces = true };
+            Assert.True(cut.Compute(), cut.Error);
+            foreach (var (half, side) in new[] { (cut.Kept, 1), (cut.Removed, -1) }) {
+                Vector3d sum = Vector3d.Zero;
+                double area = 0, rest = 0;
+                foreach (int tid in half.TriangleIndices()) {
+                    if (half.GetTriangleGroup(tid) == 1) {
+                        area += half.GetTriArea(tid);
+                        sum += half.GetTriArea(tid) * half.GetTriNormal(tid);
+                    } else
+                        rest = Math.Max(rest, half.GetTriArea(tid) > 1e-6 * s.Scale * s.Scale ? side * half.GetTriNormal(tid).Dot(s.ApplyDirection(normal)) : 0);
+                }
+                Assert.True(area > 0);
+                Assert.InRange(side * sum.Dot(s.ApplyDirection(normal)) / area, 1 - 1e-6, 1 + 1e-9);
+                Assert.True(rest < 1 - 1e-3, "a part of the cut face has no mark");
+            }
+        }
+
         [Fact]
         public void LargestGroupNumber_LeavesTheCutFacesAnUnusedGroup()
         {

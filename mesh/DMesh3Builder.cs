@@ -133,13 +133,19 @@ namespace g3
         /// the same vertices in the opposite orientation is not a duplicate and is treated as non-manifold (with
         /// NonManifoldTriBehavior = DiscardTriangle it returns DMesh3.NonManifoldID). If it would be
         /// non-manifold, appends it with duplicated vertices (default) or returns DMesh3.NonManifoldID,
-        /// see NonManifoldTriBehavior.
+        /// see NonManifoldTriBehavior. A triangle that repeats a vertex, or with a vertex that does not exist, is not appended: DMesh3.InvalidID.
         /// </summary>
         public int AppendTriangle(int i, int j, int k, int g)
         {
             // [RMS] What to do here? We definitely do not want to add a duplicate triangle!!
             //   But is silently ignoring the right thing to do?
             DMesh3 mesh = Meshes[nActiveMesh];
+            // (before the searches below, which read the edges of the vertices)
+            if (mesh.IsVertex(i) == false || mesh.IsVertex(j) == false || mesh.IsVertex(k) == false) {
+                if (i != j && j != k && i != k)
+                    ++RefusedTriangles;
+                return DMesh3.InvalidID;
+            }
             int existing_tid = mesh.FindTriangle(i, j, k);
             int same_tid = (existing_tid != DMesh3.InvalidID) ? find_same_orientation_triangle(mesh, i, j, k) : DMesh3.InvalidID;
             if (same_tid == DMesh3.InvalidID)
@@ -169,12 +175,9 @@ namespace g3
                 else
                     return DMesh3.NonManifoldID;
             }
-            if (tid == DMesh3.InvalidID && i != j && j != k && i != k) {
-                // (a triangle of three different existing vertices is refused only at the vertex limit)
-                if (mesh.IsVertex(i) && mesh.IsVertex(j) && mesh.IsVertex(k))
-                    return append_on_doubles(mesh, i, j, k, g);
-                ++RefusedTriangles;
-            }
+            // (a triangle of three different existing vertices is refused only at the vertex limit)
+            if (tid == DMesh3.InvalidID && i != j && j != k && i != k)
+                return append_on_doubles(mesh, i, j, k, g);
             return tid;
         }
 
@@ -300,13 +303,10 @@ namespace g3
 
         /// <summary>
         /// The triangle of mesh with vertices (i,j,k) in this cyclic order, or InvalidID if only the opposite
-        /// orientation exists. Called only after FindTriangle(i,j,k) found a triangle. If i, j, k are not distinct
-        /// (a degenerate triangle has no orientation), returns FindTriangle's triangle, as before.
+        /// orientation exists. Called only after FindTriangle(i,j,k) found a triangle, so i, j, k are distinct.
         /// </summary>
         static int find_same_orientation_triangle(DMesh3 mesh, int i, int j, int k)
         {
-            if (i == j || j == k || i == k)
-                return mesh.FindTriangle(i, j, k);
             int eid = mesh.FindEdge(i, j);
             if (eid == DMesh3.InvalidID)
                 return DMesh3.InvalidID;
@@ -362,11 +362,11 @@ namespace g3
             return id;
         }
 
-        /// <summary> Do material assignment to mesh. Throws if either index is out of range. </summary>
+        /// <summary> Do material assignment to mesh. Throws if either index is out of range (materialID -1: no material). </summary>
         public void AssignMaterial(int materialID, int meshID)
         {
-            if (meshID >= MaterialAssignment.Count || materialID >= Materials.Count)
-                throw new ArgumentOutOfRangeException("[SimpleMeshBuilder::AssignMaterial] meshID or materialID are out-of-range");
+            if (meshID < 0 || meshID >= MaterialAssignment.Count || materialID < -1 || materialID >= Materials.Count)
+                throw new ArgumentOutOfRangeException("[DMesh3Builder::AssignMaterial] meshID or materialID are out-of-range");
             MaterialAssignment[meshID] = materialID;
         }
 
@@ -403,7 +403,7 @@ namespace g3
             if ( Normals != null ) {
                 Vector3f[] n = BufferUtil.ToVector3f(Normals);
                 if ( n.Length != v.Length )
-                    throw new Exception("DMesh3Builder.Build: incorrect number of normals provided");
+                    throw new NotSupportedException("DMesh3Builder.Build: incorrect number of normals provided");
                 for (int i = 0; i < n.Length; ++i)
                     mesh.SetVertexNormal(i, n[i]);
             }
@@ -413,7 +413,7 @@ namespace g3
             if ( TriGroups != null ) {
                 groups = new List<int>(TriGroups);
                 if (groups.Count != t.Length)
-                    throw new Exception("DMesh3Builder.Build: incorect number of triangle groups");
+                    throw new NotSupportedException("DMesh3Builder.Build: incorect number of triangle groups");
             }
             // pass the group with the triangle: a triangle that cannot be added (eg non-manifold) gets no id,
             // so triangle ids are not the input indices once one has been skipped

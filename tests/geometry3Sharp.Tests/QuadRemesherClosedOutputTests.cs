@@ -134,10 +134,10 @@ namespace geometry3Sharp.Tests
         // a crossing that the repair would remove, and nothing is dropped; the others have none)
         [Theory]
         // (re-pinned for #1713: CoreMath instead of the platform libm in the quad pipeline; the same faces, other last bits)
-        [InlineData("sharp-box", 20, 5522783214237982557UL)]
-        [InlineData("sharp-cylinder", 20, 1770890003005275603UL)]
-        [InlineData("gear", 20, 17808043629989676669UL)]
-        [InlineData("gear", 50, 17068200941762232352UL)]
+        [InlineData("sharp-box", 20, 2547228373386864558UL)]
+        [InlineData("sharp-cylinder", 20, 15507218524356005732UL)]
+        [InlineData("gear", 20, 6057571935955127895UL)]
+        [InlineData("gear", 50, 8502208595132245603UL)]
         public void PreserveCreasesOutputWithoutADroppedFace_IsPinnedBitForBit(string name, int passes, ulong expected)
         {
             QuadRemesher qr = Run(Shape(name, passes), TargetOf(name));

@@ -472,6 +472,60 @@ class Program
         }
     }
 
+    /// <summary> The crests and toes of <see cref="BenchedPit"/> as closed lines with a vertex about every <paramref name="step"/> metres. </summary>
+    static List<TerrainBreakline> PitLines(double x0, double y0, double size, double step)
+    {
+        double cx = x0 + size / 2, cy = y0 + size / 2;
+        var lines = new List<TerrainBreakline>();
+        for (int bench = 0; bench < 10; ++bench)
+            foreach ((double s, double depth) in new[] { (27.0 * bench + 20, 15.0 * bench), (27.0 * (bench + 1), 15.0 * (bench + 1)) }) {
+                double r = 0.45 * size - s;
+                if (r <= step) continue;
+                int n = (int)Math.Ceiling(2 * Math.PI * r / step);
+                lines.Add(new TerrainBreakline(Enumerable.Range(0, n + 1).Select(i => {
+                    double t = 2 * Math.PI * (i % n) / n;
+                    return new Vector3d(cx + r * Math.Cos(t), cy + r * Math.Sin(t), 100 - depth);
+                }), TerrainBreaklineHeights.FromInput));
+            }
+        return lines;
+    }
+
+    // --lines: the cost and the gain of breaklines on the pit (#3844)
+    static void RunLines(double size, double eps)
+    {
+        Func<double, double, double> pit = BenchedPit(E0, N0, size);
+        List<Vector3d> scan = SimulateScan(pit, E0, N0, size, 1, 0.06, 7), truth = SampleTrueSurface(pit, E0, N0, size, 60000, 99);
+        Console.WriteLine($"\n### Breaklines on the benched pit {size} m, {scan.Count} points, MaxError {eps} m (best of 3)\n");
+        Console.WriteLine("| Run | Line vertices | Time | Factor | Triangles | true p50 | true p99 | true max | LinesAgree |");
+        Console.WriteLine("|---|---:|---:|---:|---:|---:|---:|---:|---|");
+        double first = 0;
+        void Row(string name, List<TerrainBreakline> lines, bool check, bool rings)
+        {
+            TerrainScatteredTIN tin = null;
+            double best = double.MaxValue;
+            for (int i = 0; i < 3; ++i) {
+                var watch = Stopwatch.StartNew();
+                tin = new TerrainScatteredTIN(scan) { MaxError = eps, Breaklines = lines, CheckLineHeights = check };
+                if (rings) {
+                    Vector2d At(double x, double y) => new Vector2d(E0 + x * size, N0 + y * size);
+                    tin.Outline = new[] { At(0.1, 0.1), At(0.9, 0.15), At(0.85, 0.9), At(0.05, 0.8) };
+                    tin.Holes = new[] { new[] { At(0.4, 0.4), At(0.6, 0.45), At(0.5, 0.6) } };
+                }
+                if (!tin.Compute()) throw new Exception(tin.Status + " " + tin.Message);
+                best = Math.Min(best, watch.Elapsed.TotalSeconds);
+            }
+            if (first == 0) first = best;
+            var (p50, p99, max, _) = EvalTrueSurface(tin.Result, truth, E0, N0, 1);
+            Console.WriteLine($"| {name} | {(lines == null ? 0 : lines.Sum(l => l.Points.Count)):N0} | {best:F2} s | {best / first:F2} | {tin.Result.TriangleCount:N0} | {p50:F3} m | {p99:F3} m | {max:F3} m | {tin.LinesAgree?.ToString() ?? "not checked"} |");
+        }
+        new TerrainScatteredTIN(scan) { MaxError = eps, Breaklines = PitLines(E0, N0, size, 5) }.Compute();   // warm-up
+        Row("no lines", null, true, false);
+        Row("lines, 5 m, not compared", PitLines(E0, N0, size, 5), false, false);
+        Row("lines, 5 m", PitLines(E0, N0, size, 5), true, false);
+        Row("lines, 5 m, outline and hole", PitLines(E0, N0, size, 5), true, true);
+        Row("lines, 0.2 m, not compared", PitLines(E0, N0, size, 0.2), false, false);
+    }
+
     static void Main(string[] args)
     {
         Console.WriteLine($"TerrainScatteredTinBench (#2973) — Runtime: {Environment.Version}, OS: {Environment.OSVersion}, Cores: {Environment.ProcessorCount}");
@@ -487,6 +541,7 @@ class Program
             else if (args[i] == "--eps" && i + 1 < args.Length) eps = double.Parse(args[++i]);
             else if (args[i] == "--maxverts" && i + 1 < args.Length) maxVertices = int.Parse(args[++i]);
             else if (args[i] == "--skip-grids") skipGrids = true;
+            else if (args[i] == "--lines") { RunLines(1000, eps); return; }
         }
 
         if (xyzPath != null) {

@@ -21,12 +21,16 @@ namespace g3
 
 
 		public static T[] Array<T>(IEnumerable<T> Input) where T: IDuplicatable<T> {
-			int count = Input.Count();
-			T[] a = new T[count];
-			int i = 0;
-			foreach (T val in Input)
-				a[i++] = val.Duplicate();
-			return a;
+			if (Input == null)
+				throw new ArgumentNullException(nameof(Input));
+			if (Input is ICollection<T> col) {
+				T[] a = new T[col.Count];
+				int i = 0;
+				foreach (T val in Input)
+					a[i++] = val.Duplicate();
+				return a;
+			}
+			return List(Input).ToArray();
 		}
 
 	}

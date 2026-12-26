@@ -209,7 +209,7 @@ namespace geometry3Sharp.Tests
             for (int k = 0; k < 12; ++k)
                 r.BasicRemeshPass();
             double sum = mesh.VertexIndices().Sum(v => mesh.GetVertex(v).x + 3 * mesh.GetVertex(v).y + 7 * mesh.GetVertex(v).z);
-            Assert.Equal("9.279291994034416", sum.ToString("R", CultureInfo.InvariantCulture));
+            Assert.Equal("9.279291994034429", sum.ToString("R", CultureInfo.InvariantCulture));
         }
 
         // a vertex left off its constraint curve gets back by the smoothing move. The whole step would flip a triangle

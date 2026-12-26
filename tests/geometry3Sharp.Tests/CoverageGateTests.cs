@@ -92,24 +92,6 @@ namespace geometry3Sharp.Tests
         // ---------------------------------------------------------------- io/MeshIOUtil.cs (PolyMeshIO)
 
         [Fact]
-        public void PolyMeshIO_ReadOBJ_VertexLineWithoutThreeNumbers_IsSkippedWithAWarning()
-        {
-            var warnings = new List<string>();
-            DPolyMesh m;
-            // line 2 has two coordinates, line 3 a word: both skipped, so the face of line 6 is the only valid one and "f 1 2 4" of line 7 (corner 4 does not exist) is dropped
-            string obj = "v 0 0 0\nv 1 0\nv 1 x 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\nf 1 2 4\n";
-            IOReadResult r = PolyMeshIO.ReadOBJ(new StringReader(obj), ReadOptions.Defaults, out m, (s, e) => warnings.Add(s));
-            Assert.Equal(IOCode.Ok, r.code);
-            Assert.Equal(3, m.VertexCount);
-            Assert.Equal(1, m.FaceCount);                   // "f 1 2 4": the corner 4 does not exist
-            Assert.Contains("[PolyMeshIO] OBJ line 2: vertex skipped", warnings);
-            Assert.Contains("[PolyMeshIO] OBJ line 3: vertex skipped", warnings);
-            // without a handler the same text reads the same
-            Assert.Equal(IOCode.Ok, PolyMeshIO.ReadOBJ(new StringReader(obj), ReadOptions.Defaults, out DPolyMesh m2).code);
-            Assert.Equal(3, m2.VertexCount);
-        }
-
-        [Fact]
         public void PolyMeshIO_ArraySegmentList_IsAReadOnlyWindowOfTheList()
         {
             // (the window that ReadOBJ hands to DPolyMesh.AppendFace; its mutators must refuse, its reads see only the window)

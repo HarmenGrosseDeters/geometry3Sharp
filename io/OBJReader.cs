@@ -152,8 +152,9 @@ namespace g3
         }
 
         /// <summary>
-        /// Parse OBJ text and append the mesh(es) to builder: one mesh, or one mesh per used material
-        /// if there are several materials or vertices with separate normal/UV indices.
+        /// Parse OBJ text and append the mesh(es) to builder: one mesh, or one mesh per used material and one for the faces
+        /// without a material, if there are several of these or vertices with separate normal/UV indices. A material name defined
+        /// again is still one material, with the last definition.
         /// </summary>
         public IOReadResult Read(TextReader reader, ReadOptions options, IMeshBuilder builder)
         {
@@ -178,8 +179,13 @@ namespace g3
             if (nWarningLevel >= 1)
                 emit_warning("[OBJReader] completed parse. building.");
 
+            // (one material and faces without any: they are apart too, or they would get that material)
+            bool bByMaterial = UsedMaterials.Count > 1 || HasComplexVertices;
+            for (int k = 0; UsedMaterials.Count == 1 && bByMaterial == false && k < vTriangles.Length; ++k)
+                bByMaterial = vTriangles[k].nMaterialID == Triangle.InvalidMaterialID;
+
             var buildResult = 
-                (UsedMaterials.Count > 1 || HasComplexVertices) ?
+                bByMaterial ?
                     BuildMeshes_ByMaterial(options, builder) : BuildMeshes_Simple(options, builder);
 
             if (nWarningLevel >= 1)
@@ -526,21 +532,19 @@ namespace g3
                     } else if (tokens[0] == "mtllib" && options.ReadMaterials) {
                         if (MTLFileSearchPaths.Count == 0)
                             emit_warning("Materials requested but Material Search Paths not initialized!");
-						string sMTLPathString = (tokens.Length == 2) ? tokens[1] :
-							line.Substring( line.IndexOf(tokens[1]) );
+						string sMTLPathString = text_after_keyword(line, tokens);
 						bool bRefused;
 						string sFile = FindMTLFile(sMTLPathString, out bRefused);
-                        if (sFile != null) {
-                            IOReadResult result = ReadMaterials(sFile, WarningText(sMTLPathString));
-                            if (result.code != IOCode.Ok)
-                                emit_warning("error parsing " + WarningText(sMTLPathString) + " : " + result.message);
-                        } else if (bRefused)
-                            emit_warning("material file " + WarningText(sMTLPathString) + " is not read: only files inside the directory of the OBJ file are read");
-                        else
-							emit_warning("material file " + WarningText(sMTLPathString) + " could not be found in material search paths");
+                        if (sFile == null && tokens.Length > 2) {
+                            // no file with a blank in its name: a list of files. The first that defines a material counts, and a later
+                            // definition replaces an earlier one, so they are read from the last to the first
+                            for (int k = tokens.Length - 1; k >= 1; --k)
+                                read_material_file(tokens[k], FindMTLFile(tokens[k], out bRefused), bRefused);
+                        } else
+                            read_material_file(sMTLPathString, sFile, bRefused);
 
                     } else if (tokens[0] == "usemtl" && options.ReadMaterials) {
-                        activeMaterial = find_material(tokens[1]);
+                        activeMaterial = find_material(material_name(tokens));
                     }
 
                 } catch (Exception e) {
@@ -744,6 +748,20 @@ namespace g3
         }
 
 
+        // sFile: what FindMTLFile found for the name sName of an mtllib line
+        void read_material_file(string sName, string sFile, bool bRefused)
+        {
+            if (sFile != null) {
+                IOReadResult result = ReadMaterials(sFile, WarningText(sName));
+                if (result.code != IOCode.Ok)
+                    emit_warning("error parsing " + WarningText(sName) + " : " + result.message);
+            } else if (bRefused)
+                emit_warning("material file " + WarningText(sName) + " is not read: only files inside the directory of the OBJ file are read");
+            else
+                emit_warning("material file " + WarningText(sName) + " could not be found in material search paths");
+        }
+
+
         /// <summary>
         /// Parse a .mtl file into the material set used by usemtl lines. Returns FileAccessError if
         /// the file cannot be opened or is empty.
@@ -785,10 +803,12 @@ namespace g3
                             continue;
                         } else if (tokens[0] == "newmtl") {
                             curMaterial = new OBJMaterial();
-                            curMaterial.name = tokens[1];
-                            curMaterial.id = Materials.Count;
+                            curMaterial.name = material_name(tokens);
 
-                            if (Materials.ContainsKey(curMaterial.name))
+                            // a name is one material: a new definition keeps the id, as the next new name gets Materials.Count
+                            bool bRedefined = Materials.TryGetValue(curMaterial.name, out OBJMaterial defined);
+                            curMaterial.id = bRedefined ? defined.id : Materials.Count;
+                            if (bRedefined)
                                 emit_warning("Material file " + sLabel + " / material " + WarningText(curMaterial.name) + " : already exists in Material set. Replacing.");
                             if (nWarningLevel >= 1)
                                 emit_warning("[OBJReader] parsing material " + curMaterial.name);
@@ -859,11 +879,30 @@ namespace g3
 
 
 		private string parse_mtl_path(string line, string[] tokens) {
-			if ( tokens.Length == 2 )
-				return tokens[1];
-			else
-				return line.Substring( line.IndexOf(tokens[1]) );
+			return text_after_keyword(line, tokens);
 		}
+
+        // the rest of the line after its first word, eg a file name with blanks
+        static string text_after_keyword(string line, string[] tokens)
+        {
+            if (tokens.Length <= 2)
+                return tokens[1];
+            return line.Substring(line.IndexOf(tokens[0], StringComparison.Ordinal) + tokens[0].Length).Trim();
+        }
+
+        // The name in a newmtl or usemtl line: all words after the keyword ("wood red" and "wood blue" are two materials)
+        static string material_name(string[] tokens)
+        {
+            return (tokens.Length <= 2) ? tokens[1] : string.Join(" ", tokens, 1, tokens.Length - 1);
+        }
+
+        // a material name without a comment behind it ("red # note"). A # inside the name ("Material #25") is only cut where the
+        // whole names do not match
+        static string without_comment(string sName)
+        {
+            int hash = sName.IndexOf(" #", StringComparison.Ordinal);
+            return (hash > 0) ? sName.Substring(0, hash) : sName;
+        }
 
         private Vector3f parse_mtl_color(string[] tokens)
         {
@@ -889,10 +928,15 @@ namespace g3
                 return Materials[sName];
 
             // try case-insensitive search
-            try {
-                return Materials.First(x => String.Equals(x.Key, sName, StringComparison.OrdinalIgnoreCase)).Value;
-            } catch {
-                // didn't work
+            foreach (OBJMaterial m in Materials.Values) {
+                if (String.Equals(m.name, sName, StringComparison.OrdinalIgnoreCase))
+                    return m;
+            }
+            // a comment behind the name, here or in the material file
+            string sBare = without_comment(sName);
+            foreach (OBJMaterial m in Materials.Values) {
+                if (String.Equals(without_comment(m.name), sBare, StringComparison.OrdinalIgnoreCase))
+                    return m;
             }
 
             emit_warning("unknown material " + sName + " referenced");
