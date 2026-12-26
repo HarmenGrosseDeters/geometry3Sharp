@@ -401,7 +401,12 @@ namespace g3
                 return Grid != null && (object)PhaseMap == null && Grid.Find(ref p, out x, out y, out z);
             }
 
-            public double SheetHalfWidth(Vector3d p) { return ((object)LevelAt != null ? LevelAt(p) : Level) * InvLipschitz; }
+            public double SheetHalfWidth(Vector3d p)
+            {
+                double c = (object)LevelAt != null ? LevelAt(p) : Level;
+                if (double.IsNaN(c)) LevelNaN = true;
+                return c * InvLipschitz;
+            }
 
             public double DomainValue(ref Vector3d p)
             {

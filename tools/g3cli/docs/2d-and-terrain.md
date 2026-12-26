@@ -113,7 +113,7 @@ Supports `--query double` (default) and `int64` (2^20 rounded grid; no exact mod
 
 ## Height Grids (`dgm`, `dgm_tin`)
 
-Reads regular square-lattice XYZ ASCII (`.xyz`, `.txt`, `.csv`), ESRI ASCII Grid (`.asc`), or single-band float32/float64 GeoTIFF (`.tif`, `.tiff`) files (`--format auto|xyz|esri|geotiff`, `--no-data`). Output grids are written as XYZ ASCII or ESRI ASCII (`--output-format auto|xyz|esri`). Invalid grids fail with `read_error` and `grid_status` (`bad_line`, `not_on_grid`, `non_square_cells`, `unsupported_format`, …).
+Reads regular square-lattice XYZ ASCII (`.xyz`, `.txt`, `.csv`), ESRI ASCII Grid (`.asc`), or single-band float32/float64 GeoTIFF (`.tif`, `.tiff`) files (`--format auto|xyz|esri|geotiff`, `--no-data`, `--grid-tolerance`: how far a node may lie off the square lattice, 0.001 cells). Output grids are written as XYZ ASCII or ESRI ASCII (`--output-format auto|xyz|esri`). Invalid grids fail with `read_error` and `grid_status` (`bad_line`, `not_on_grid`, `non_square_cells`, `unsupported_format`, …).
 
 ```bash
 g3cli dgm dgm.tif dgm_copy.asc --mesh dgm_grid.ply
@@ -159,7 +159,7 @@ g3cli slope dgm_tin.ply pit_toe.geojson pit_local.g3mesh --tolerance 0.05 --loca
 - **Coordinates:** Used as given in terrain units (no WGS84 reprojection); `crs` is passed through to outputs.
 - **Properties:** `side` (`left`/`right` for `LineString`, `inside`/`outside` for `Polygon`; fallback `--side`), `slope` or `cut_slope`/`fill_slope` or `segment_slopes` (`n` for `1:n`, or `{"ratio":n}`, `{"percent":p}`, `{"degrees":a}`, `{"rise":s}`; fallback `--slope`).
 - **Outputs & options:** `--composite full|replacement`, `--surface`, `--region`, `--catch-lines`, `--target-heights`, `--target-lines`, `--max-fan-directions` (default `512`, range `16..4096`), `--local-frame` (computes and outputs in local origin `used_origin` for micrometer-scale feature precision at UTM).
-- **Result codes:** `success` and `no_daylight` (`complete: false` + warning) return `ok`. Uncertifiable designs fail with `operation_failed` (never writes violating slopes); bad toes/terrain fail with `read_error` (`invalid_arguments` for inline `--toes-geojson`). Error payloads include `design_status`, `status_kind`, `design_message`, `toe_problems`, and `problem_triangles`. A success with `terrain_left_at_toe` (`[x, y, z]` points, plus a warning) left terrain next to the toe beyond the slope unworked: there is a step steeper than specified.
+- **Result codes:** `success` and `no_daylight` (`complete: false` + warning) return `ok`. Uncertifiable designs fail with `operation_failed` (never writes violating slopes); bad toes/terrain fail with `read_error` (`invalid_arguments` for inline `--toes-geojson`). Error payloads include `design_status`, `status_kind`, `design_message`, `toe_problems`, and `problem_triangles`. A success with `terrain_left_at_toe` (`[x, y, z]` points, plus a warning) left terrain next to the toe beyond the slope unworked: there is a step steeper than specified. `slopes_across_toes` (toe pairs, plus a warning): the first toe's slope runs across the second, open one.
 
 ---
 
