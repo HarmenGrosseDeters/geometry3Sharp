@@ -86,6 +86,12 @@ namespace geometry3Sharp.Tests
             Assert.True(alone.Apply());
             Assert.Equal(Figures(r), Figures(alone));
             Assert.True(double.IsNaN(alone.ResultVolumeIoU));
+            Assert.True(alone.PhaseMilliseconds.ContainsKey("result_iou"));
+            // (neither of the two: no time for it)
+            alone.Mesh = new DMesh3(m);
+            alone.ResultVolumeSamples = 0;
+            Assert.True(alone.Apply());
+            Assert.False(alone.PhaseMilliseconds.ContainsKey("result_iou"));
             // (the same instance again, then with the measure switched off)
             long[] first = Figures(r);
             r.Mesh = new DMesh3(m);
@@ -167,6 +173,34 @@ namespace geometry3Sharp.Tests
             r.WrapInput = MeshRobustRepair.InputWraps.GridFilledSpaces;
             Assert.True(r.Apply(), r.ResultReason);
             Assert.All(new[] { r.MeasuredVolumeIoU, r.ResultVolumeMissing, r.ResultVolumeExtra }, v => Assert.True(double.IsNaN(v), r.ResultPath + " " + v));
+        }
+
+        // (the same, by the last resort of the repair itself: measured, and none of the three is 0)
+        [Fact]
+        public void NoSolidInTheInput_NoneOfTheFiguresIsZero()
+        {
+            var sheet = new DMesh3();
+            int a = sheet.AppendVertex(Vector3d.Zero), b = sheet.AppendVertex(new Vector3d(10, 0, 0)), c = sheet.AppendVertex(new Vector3d(10, 10, 0.001)), d = sheet.AppendVertex(new Vector3d(0, 10, 0.001));
+            sheet.AppendTriangle(a, b, c);
+            sheet.AppendTriangle(a, c, d);
+            MeshRobustRepair r = Repair(sheet, 5000);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
+            Assert.True(r.PhaseMilliseconds.ContainsKey("result_iou"));
+            Assert.All(new[] { r.MeasuredVolumeIoU, r.ResultVolumeMissing, r.ResultVolumeExtra }, v => Assert.True(double.IsNaN(v), v.ToString()));
+        }
+
+        // (a part that lies apart is repaired by itself: the figures are those of the whole, no time goes into any of the part)
+        [Fact]
+        public void NotMeasuredForEachPart()
+        {
+            var parts = new System.Collections.Generic.List<bool>();
+            MeshRobustRepair r = Repair(Scene("two far apart"), 20000);
+            r.ClusterInstanceTestHook = c => parts.Add(c.PhaseMilliseconds.ContainsKey("result_iou"));
+            Assert.True(r.Apply());
+            Assert.False(double.IsNaN(r.MeasuredVolumeIoU));
+            Assert.NotEmpty(parts);
+            Assert.DoesNotContain(true, parts);
         }
 
         [Fact]
