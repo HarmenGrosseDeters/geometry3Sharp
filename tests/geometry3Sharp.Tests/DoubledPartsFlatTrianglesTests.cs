@@ -1,0 +1,221 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// Touching blocks stored with both sides of every wall (#3729), where a triangle without area closes a T-junction on an edge that several walls share (#3930):
+    /// the direction in which such a triangle leaves the edge is rounding, so it must not decide which walls make a chamber
+    /// </summary>
+    public class DoubledPartsFlatTrianglesTests
+    {
+        // the walls of the unit cells, each wall once: its lower corner and its axis
+        static List<Vector3d[]> Walls(ICollection<Vector3i> cells)
+        {
+            var walls = new List<Vector3d[]>();
+            for (int i = 0; i < 4 * 4 * 4 * 3; ++i) {
+                var c = new Vector3i(i / 3 % 4, i / 12 % 4, i / 48);
+                int k = i % 3;
+                Vector3i below = c;
+                below[k] -= 1;
+                if (cells.Contains(c) == false && cells.Contains(below) == false)
+                    continue;
+                Vector3d p = new Vector3d(c.x, c.y, c.z), u = Vector3d.Zero, v = Vector3d.Zero;
+                u[(k + 1) % 3] = 1;
+                v[(k + 2) % 3] = 1;
+                walls.Add(new[] { p, p + u, p + u + v, p + v });
+            }
+            return walls;
+        }
+
+        static bool Same(Vector3d a, Vector3d b) => a.Distance(b) < 1e-9;
+        static bool HasEdge(Vector3d[] wall, Vector3d a, Vector3d b) => wall.Any(p => Same(p, a)) && wall.Any(p => Same(p, b));
+
+        // the walls as a file with both sides of each triangle. On an edge of one wall that 3 or more walls share, points split the wall's side: triangles without
+        // area close the gap to the others, the first of them from end to end
+        static DMesh3 File(List<Vector3d[]> walls, Func<Vector3d, Vector3d> place, Random random, int points)
+        {
+            var shared = new List<(int wall, int k)>();
+            for (int i = 0; i < walls.Count; ++i)
+                for (int k = 0; k < 4; ++k)
+                    if (walls.Count(w => HasEdge(w, walls[i][k], walls[i][(k + 1) % 4])) > 2)
+                        shared.Add((i, k));
+            if (shared.Count == 0)
+                return null;
+            (int at, int side) = shared[random.Next(shared.Count)];
+            var m = new DMesh3();
+            Action<Vector3d, Vector3d, Vector3d> add = (a, b, c) => {
+                m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c));
+                m.AppendTriangle(m.AppendVertex(b), m.AppendVertex(a), m.AppendVertex(c));
+            };
+            for (int i = 0; i < walls.Count; ++i) {
+                Vector3d[] p = Enumerable.Range(0, 4).Select(k => place(walls[i][(k + side) % 4])).ToArray();
+                if (i != at) {
+                    add(p[0], p[1], p[2]);
+                    add(p[0], p[2], p[3]);
+                    continue;
+                }
+                var on = new List<Vector3d> { p[0] };
+                for (int k = 0; k < points; ++k)
+                    on.Add(p[0] + (points == 1 ? 0.2 + 0.6 * random.NextDouble() : (k + 0.5) / points) * (p[1] - p[0]));
+                on.Add(p[1]);
+                for (int k = 0; k <= points; ++k)
+                    add(on[k], on[k + 1], p[3]);
+                add(p[1], p[2], p[3]);
+                AddFlat(on, 0, points + 1, add);
+            }
+            return m;
+        }
+
+        // from end to end, then the same for the two halves: with 3 points both other sides of the first triangle belong to triangles without area
+        static void AddFlat(List<Vector3d> on, int from, int to, Action<Vector3d, Vector3d, Vector3d> add)
+        {
+            if (to - from < 2)
+                return;
+            int mid = (from + to) / 2;
+            add(on[from], on[to], on[mid]);
+            AddFlat(on, from, mid, add);
+            AddFlat(on, mid, to, add);
+        }
+
+        static void AssertVolume(DMesh3 m, double volume, double size, Vector3d far)
+        {
+            Assert.True(DoubledParts.Find(m, 0.45).Any);
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(far, 0.5 * size * Vector3d.One) }.Generate().MakeDMesh();
+            var o = new SolidBooleanPipeline(m, box, ExactMeshBoolean.Operations.Union);
+            Assert.True(o.Compute(), o.Status.ToString());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result));
+            Assert.InRange((Invariance.Volume(o.Result) - Invariance.Volume(box)) / volume, 1 - 1e-6, 1 + 1e-6);
+        }
+
+        [Theory]
+        [InlineData(1, 100)]
+        [InlineData(1, 0.01)]
+        [InlineData(2, 64)]
+        [InlineData(4, 1)]
+        [InlineData(3, 2)]
+        public void TouchingBlocks_WithATJunctionOnASharedEdge_KeepTheirVolume(int points, double size)
+        {
+            var random = new Random(11);
+            for (int n = 0; n < 40; ) {
+                var cells = new HashSet<Vector3i>();
+                for (int i = 0; i < 8; ++i)
+                    if (random.NextDouble() < 0.75) cells.Add(new Vector3i(i % 2, i / 2 % 2, i / 4));
+                // (several points on one edge only where they are exactly on it: rounded ones make flat triangles that cross each other, a fault of the file)
+                Vector3d axis = new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5).Normalized;
+                var turn = points == 1 ? Matrix3d.AxisAngleD(axis, 360 * random.NextDouble()) : Matrix3d.Identity;
+                Vector3d s = new Vector3d(random.Next(1, 4), random.Next(1, 4), random.Next(1, 4));
+                // (blocks that touch in an edge or a corner only are several parts, and no clean result)
+                if (cells.Count < 2 || Connected(cells) == false)
+                    continue;
+                DMesh3 m = File(Walls(cells), p => size * (turn * new Vector3d(p.x * s.x, p.y * s.y, p.z * s.z)), random, points);
+                if (m == null)
+                    continue;
+                n++;
+                AssertVolume(m, cells.Count * s.x * s.y * s.z * size * size * size, size, -20 * size * Vector3d.One);
+            }
+        }
+
+        // no two cells that touch in an edge or a corner without a cell between them that shares a side with both
+        static bool Connected(HashSet<Vector3i> cells)
+        {
+            foreach (Vector3i a in cells)
+                foreach (Vector3i b in cells) {
+                    int apart = Math.Abs(a.x - b.x) + Math.Abs(a.y - b.y) + Math.Abs(a.z - b.z);
+                    if (apart == 2 && cells.Count(c => Math.Abs(a.x - c.x) + Math.Abs(a.y - c.y) + Math.Abs(a.z - c.z) == 1 && Math.Abs(b.x - c.x) + Math.Abs(b.y - c.y) + Math.Abs(b.z - c.z) == 1) == 0)
+                        return false;
+                    if (apart == 3 && cells.Count < 7)
+                        return false;
+                }
+            return true;
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void TouchingBlocks_WithATJunction_KeepTheirVolume_InEveryFrame(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            var cells = new List<Vector3i> { new Vector3i(0, 0, 0), new Vector3i(1, 0, 0), new Vector3i(0, 1, 0), new Vector3i(1, 1, 0), new Vector3i(0, 0, 1), new Vector3i(1, 0, 1), new Vector3i(1, 1, 1) };
+            for (int seed = 0; seed < 8; ++seed)
+                AssertVolume(File(Walls(cells), p => s.Apply(3 * p), new Random(seed), 1), 7 * 27 * s.Scale * s.Scale * s.Scale, s.Scale, s.Apply(new Vector3d(-20, -20, -20)));
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void ATriangleWithoutArea_BetweenTwoPairsOfWalls_GivesNoWrongResult(int first)
+        {
+            // four blocks around an edge: two of its walls run from end to end, two are split, and a triangle without area lies between the pairs. It belongs to none of the walls
+            var cells = new List<Vector3i> { new Vector3i(0, 0, 0), new Vector3i(1, 0, 0), new Vector3i(0, 1, 0), new Vector3i(1, 1, 0) };
+            Vector3d a = new Vector3d(1, 1, 0), b = new Vector3d(1, 1, 1);
+            var turn = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 40);
+            for (int second = first + 1; second < 4; ++second) {
+                var m = new DMesh3();
+                Action<Vector3d, Vector3d, Vector3d> add = (p, q, r) => {
+                    m.AppendTriangle(m.AppendVertex(turn * p), m.AppendVertex(turn * q), m.AppendVertex(turn * r));
+                    m.AppendTriangle(m.AppendVertex(turn * q), m.AppendVertex(turn * p), m.AppendVertex(turn * r));
+                };
+                Vector3d mid = new Vector3d(1, 1, 0.3);
+                int at = 0;
+                foreach (Vector3d[] w in Walls(cells)) {
+                    int k = Enumerable.Range(0, 4).FirstOrDefault(i => (Same(w[i], a) && Same(w[(i + 1) % 4], b)) || (Same(w[i], b) && Same(w[(i + 1) % 4], a)));
+                    bool split = HasEdge(w, a, b) && (at == first || at == second);
+                    if (HasEdge(w, a, b)) at++;
+                    if (split) {
+                        add(w[k], mid, w[(k + 3) % 4]);
+                        add(mid, w[(k + 1) % 4], w[(k + 2) % 4]);
+                        add(mid, w[(k + 2) % 4], w[(k + 3) % 4]);
+                    } else {
+                        add(w[0], w[1], w[2]);
+                        add(w[0], w[2], w[3]);
+                    }
+                }
+                Assert.Equal(4, at);
+                add(a, b, mid);
+                DMesh3 box = new TrivialBox3Generator { Box = new Box3d(-20 * Vector3d.One, 0.5 * Vector3d.One) }.Generate().MakeDMesh();
+                var o = new SolidBooleanPipeline(m, box, ExactMeshBoolean.Operations.Union);
+                if (o.Compute())
+                    Assert.InRange(Invariance.Volume(o.Result), 5 - 1e-6, 5 + 1e-6);
+            }
+        }
+
+        [Fact]
+        public void Join_AWallWhosePointIsOnTheEdge_HasNoOrder()
+        {
+            Vector3d a = new Vector3d(0, 0, 0), b = new Vector3d(6, 10, 14);
+            foreach (Similarity s in Similarity.All())
+                foreach (double t in new[] { 0.5, 0.3, 0.7, -0.4, 1.8 })
+                    foreach (int at in new[] { 0, 1, 2 }) {
+                        var around = new List<DoubledPartChambers.Wall> {
+                            new DoubledPartChambers.Wall { Patch = 0, Third = s.Apply(new Vector3d(1, 0, 0)), Along = true },
+                            new DoubledPartChambers.Wall { Patch = 1, Third = s.Apply(new Vector3d(0, 1, 0)), Along = true }
+                        };
+                        Assert.True(new DoubledPartChambers(3).Join(s.Apply(a), s.Apply(b), around));
+                        around.Insert(at, new DoubledPartChambers.Wall { Patch = 2, Third = s.Apply(a + t * (b - a)), Along = true });
+                        Assert.False(new DoubledPartChambers(3).Join(s.Apply(a), s.Apply(b), around));
+                    }
+        }
+
+        [Fact]
+        public void Join_AThinWall_IsStillOrdered()
+        {
+            // (its third corner is 1e-9 of its length off the edge: a direction, not rounding)
+            foreach (double scale in new[] { 1e-20, 1, 1e20 }) {
+                var chambers = new DoubledPartChambers(3);
+                Vector3d a = Vector3d.Zero, b = scale * Vector3d.AxisZ;
+                Func<double, double, double, Vector3d> at = (x, y, z) => scale * new Vector3d(x, y, z);
+                Assert.True(chambers.Join(a, b, new List<DoubledPartChambers.Wall> {
+                    new DoubledPartChambers.Wall { Patch = 0, Third = at(1, 0, 0), Along = true },
+                    new DoubledPartChambers.Wall { Patch = 1, Third = at(0, 1, 0), Along = true },
+                    new DoubledPartChambers.Wall { Patch = 2, Third = at(-1e-9, 0, 0.5), Along = true } }));
+                // (each front faces the back of the wall before it: three chambers)
+                Assert.Equal(3, chambers.Count);
+            }
+        }
+    }
+}

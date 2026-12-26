@@ -11,7 +11,7 @@ namespace gs
     /// </summary>
     internal sealed class DoubledPartChambers
     {
-        /// <summary> a triangle at an edge a-b: its wall, its third corner, and whether the front of the wall sees it run from a to b </summary>
+        /// <summary> a triangle at an edge a-b: its wall, its third corner (or a point that shows where the wall goes from the edge), and whether the front of the wall sees it run from a to b </summary>
         public struct Wall { public int Patch; public Vector3d Third; public bool Along; }
 
         // side 2 * k is the front of wall k, 2 * k + 1 its back
@@ -36,14 +36,17 @@ namespace gs
             area[wall] = wallArea;
         }
 
-        /// <summary> the walls around the edge a-b; false if two of them leave it in the same direction, so that their order is not clear </summary>
+        /// <summary> the walls around the edge a-b; false if two of them leave it in the same direction, or one has its third corner on the line of the edge, so that their order is not clear </summary>
         public bool Join(Vector3d a, Vector3d b, List<Wall> around)
         {
             if (around.Count == 1) {
                 Join(2 * around[0].Patch, 2 * around[0].Patch + 1);
                 return true;
             }
-            Vector3d axis = (b - a).Normalized, x = Across(around[0].Third - a, axis), y = axis.Cross(x);
+            Vector3d axis = MeshAnalysisNormals.Unit(b - a), x = Across(around[0].Third - a, axis), y = axis.Cross(x);
+            foreach (Wall w in around)
+                if (OffLine(w.Third, a, b, OnTheLine) == false)
+                    return false;
             var angle = new double[around.Count];
             var order = new int[around.Count];
             for (int i = 0; i < around.Count; ++i) {
@@ -70,7 +73,18 @@ namespace gs
         }
         const double SameDirection = 1e-7;
 
-        static Vector3d Across(Vector3d d, Vector3d axis) { return (d - d.Dot(axis) * axis).Normalized; }
+        const double OnTheLine = 1e-12;
+
+        /// <summary> is p farther from the line a-b than this share of the longer of a-b and a-p, and than the rounding of the coordinates? Else its direction from the line says nothing </summary>
+        public static bool OffLine(Vector3d p, Vector3d a, Vector3d b, double share)
+        {
+            const double Rounding = 2e-15;
+            Vector3d e = b - a, d = p - a;
+            double longest = Math.Max(e.Length, d.Length), at = Math.Max(a.MaxAbs, Math.Max(b.MaxAbs, p.MaxAbs));
+            return MeshAnalysisNormals.Unit(e).Cross(d).Length > share * longest + Rounding * at;
+        }
+
+        static Vector3d Across(Vector3d d, Vector3d axis) { return MeshAnalysisNormals.Unit(d - d.Dot(axis) * axis); }
 
         int Root(int i)
         {

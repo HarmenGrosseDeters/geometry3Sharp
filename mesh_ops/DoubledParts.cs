@@ -404,6 +404,34 @@ namespace gs
             return sum;
         }
 
+        // where the wall of triangle t goes from its edge e: its third corner, or, if that lies on the line of the edge (a triangle that closes a T-junction), the first one off
+        // the line of the triangles that go on from there. Its own third corner if there is none (DoubledPartChambers.Join refuses one that is on the line)
+        static Vector3d PointOffEdge(int t, Index2i e, List<Group> groups, Dictionary<Index2i, List<int>> edges, List<Vector3d> points)
+        {
+            const double Clear = 1e-7;
+            Vector3d a = points[e.a], b = points[e.b], own = points[ThirdCorner(groups[t].Corners, e)];
+            if (DoubledPartChambers.OffLine(own, a, b, Clear))
+                return own;
+            var flat = new List<int> { t };
+            for (int k = 0; k < flat.Count; ++k)
+                for (int j = 0; j < 3; ++j) {
+                    Index2i f = MeshRobustRepairRepeats.Edge(groups[flat[k]].Corners, j);
+                    List<int> on = edges[f];
+                    if (GoesOn(on, groups) == false)       // (e itself is one of these)
+                        continue;
+                    int next = on[0] == flat[k] ? on[1] : on[0];
+                    if (flat.Contains(next))
+                        continue;
+                    Vector3d p = points[ThirdCorner(groups[next].Corners, f)];
+                    if (DoubledPartChambers.OffLine(p, a, b, Clear))
+                        return p;
+                    flat.Add(next);
+                }
+            return own;
+        }
+
+        static int ThirdCorner(Index3i t, Index2i e) { return t.a != e.a && t.a != e.b ? t.a : t.b != e.a && t.b != e.b ? t.b : t.c; }
+
         // the chambers between the patches of a body, null if the order of the triangles around an edge is not clear or a patch has no two sides
         static DoubledPartChambers ChambersOf(List<Patch> body, List<Group> groups, Dictionary<Index2i, List<int>> edges, List<Vector3d> points, int[] face)
         {
@@ -427,8 +455,7 @@ namespace gs
                         around.Clear();
                         foreach (int o in on) {
                             Index3i q = groups[o].Corners;
-                            int third = q.a != e.a && q.a != e.b ? q.a : q.b != e.a && q.b != e.b ? q.b : q.c;
-                            around.Add(new DoubledPartChambers.Wall { Patch = of[o], Third = points[third], Along = Along(q, e) == face[o] > 0 });
+                            around.Add(new DoubledPartChambers.Wall { Patch = of[o], Third = PointOffEdge(o, e, groups, edges, points), Along = Along(q, e) == face[o] > 0 });
                         }
                         if (chambers.Join(points[e.a], points[e.b], around) == false)
                             return null;
