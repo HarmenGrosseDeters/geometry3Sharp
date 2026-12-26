@@ -132,6 +132,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Figures(r), Figures(t));
         }
 
+        // (the comparison of two solids by itself takes any size, as VolumeIoU does: a repair without the frame hands them over as they are)
+        [Theory]
+        [InlineData(-400)]
+        [InlineData(0)]
+        [InlineData(400)]
+        public void TwoSolidsOfAnySize(int exponent)
+        {
+            var s = new Similarity("2^" + exponent, Math.Pow(2, exponent), Matrix3d.Identity, Vector3d.Zero);
+            DMesh3 a = Invariance.Transformed(Ball(Vector3d.Zero, 1), s), b = Invariance.Transformed(Ball(new Vector3d(0.3, 0, 0), 1), s);
+            double expected = MeshRepairMetrics.VolumeIoU(a, b, out double missing, out double extra, 5000, 1);
+            double iou = MeshRepairMetrics.VolumeIoU(new MeshRepairMetrics.SolidReference(a), MeshRepairMetrics.SolidReference.Unoriented(b), out double missingHere, out double extraHere, 5000, 1);
+            Assert.InRange(iou, 0.5, 0.8);
+            Assert.Equal((expected, missing, extra), (iou, missingHere, extraHere));
+        }
+
         [Fact]
         public void WhatIsLostAndAddedShows()
         {
@@ -190,17 +205,14 @@ namespace geometry3Sharp.Tests
             Assert.All(new[] { r.MeasuredVolumeIoU, r.ResultVolumeMissing, r.ResultVolumeExtra }, v => Assert.True(double.IsNaN(v), v.ToString()));
         }
 
-        // (a part that lies apart is repaired by itself: the figures are those of the whole, no time goes into any of the part)
+        // (a cluster that is repaired by itself: the figures are those of the whole, no time goes into any of the cluster)
         [Fact]
-        public void NotMeasuredForEachPart()
+        public void NotMeasuredForEachCluster()
         {
-            var parts = new System.Collections.Generic.List<bool>();
-            MeshRobustRepair r = Repair(Scene("two far apart"), 20000);
-            r.ClusterInstanceTestHook = c => parts.Add(c.PhaseMilliseconds.ContainsKey("result_iou"));
-            Assert.True(r.Apply());
-            Assert.False(double.IsNaN(r.MeasuredVolumeIoU));
-            Assert.NotEmpty(parts);
-            Assert.DoesNotContain(true, parts);
+            MeshRobustRepair c = Repair(Scene("two far apart"), 20000).cluster_instance(Scene("hole"));
+            Assert.True(c.Apply());
+            Assert.False(c.PhaseMilliseconds.ContainsKey("result_iou"));
+            Assert.True(double.IsNaN(c.MeasuredVolumeIoU));
         }
 
         [Fact]
