@@ -236,7 +236,7 @@ namespace g3cli
                 if (double.IsNaN(fid.VolumeError) && !tm.FillEnclosedCavities) { fid.Judge(t, input); fid.CompareSolid(t, input); fid.MeasureWholeDistance(t, input); }       // (--max-volume-error 0)
                 if (fid.VolumeError > 0.05)
                     warnings.Add(FormattableString.Invariant($"the tets do not follow the input: the volume is off by {100 * fid.VolumeError:0.#} % (a finer wrap: --relative-alpha and --relative-offset)"));
-                double apart = double.IsNaN(fid.WholeSurfaceDistance) ? fid.SurfaceDistance : Math.Max(fid.SurfaceDistance, fid.WholeSurfaceDistance);
+                double apart = double.IsNaN(fid.WholeSurfaceDistance) ? fid.SurfaceDistance : fid.WholeSurfaceDistance;
                 if (apart > 0.02 * diagonal)
                     warnings.Add(FormattableString.Invariant($"the tets do not follow the input everywhere: the surfaces are up to {100 * apart / diagonal:0.#} % of the diagonal apart, eg a filled pocket"));
                 if (fid.Topology == TetMeshFidelity.TopologyResult.Different)

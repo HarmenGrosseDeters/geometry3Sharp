@@ -29,11 +29,12 @@ namespace gs
 
         /// <summary>
         /// the largest distance between the surfaces themselves, not only at their vertices as SurfaceDistance: an upper bound, at most 0.01 % of the input's diagonal too large. For a closed input both ways, between
-        /// the boundary of the tets and the surface of its solid (faces inside it do not count); for an open one from the input to the tets only, as the tets also close its openings.
+        /// the boundary of the tets and the surface of its solid; for an open one from the input to the tets only, as the tets also close its openings. Faces inside the input do not count, nor do those in
+        /// slits narrower than 0.01 % of the diagonal (judged at up to 15 points of a triangle, which is cut up to a 16th of its size where only a part of it counts); a single sheet inside an open input can count.
         /// NaN until MeasureWholeDistance ran (MeshTetrahedralization.MeasureDistance)
         /// </summary>
         public double WholeSurfaceDistance { get; private set; } = double.NaN;
-        const double WholeDistanceGap = 1e-4; internal const int WholeDistanceSubdivisions = 2000000;
+        const double WholeDistanceGap = 1e-4; internal const int WholeDistanceSubdivisions = 2000000, ExposedCuts = 4; const double PointsApart = 3e-3;
 
         /// <summary> sets WholeSurfaceDistance </summary>
         /// <param name="result"> the tets </param>
@@ -54,10 +55,78 @@ namespace gs
                 if (solid != null) { surface = solid; closed = true; }
             }
             if (hollowsFilled && closed) surface = without_hollows(surface);
-            var d = new MeshHausdorffDistance(surface, boundary) { Symmetric = closed, Tolerance = WholeDistanceGap * input.GetBounds().DiagonalLength, PatchBound = true, MaxSubdivisions = WholeDistanceSubdivisions };
-            if (cancel != null) d.CancelF = cancel;
-            if (!d.Compute() && cancel != null && cancel()) return false;
-            WholeSurfaceDistance = d.UpperBound; return true;
+            double size = input.GetBounds().DiagonalLength, known = 0;
+            DMeshAABBTree3 tets = new DMeshAABBTree3(boundary, autoBuild: true), own = ReferenceEquals(surface, input) ? shared.Tree(input) : new DMeshAABBTree3(surface, autoBuild: true);
+            MeshHausdorffDistance measure(DMesh3 from, DMesh3 to, DMeshAABBTree3 tree)
+            {
+                var d = new MeshHausdorffDistance(from, to) { SpatialB = tree, Symmetric = false, Tolerance = WholeDistanceGap * size, PatchBound = true, MaxSubdivisions = WholeDistanceSubdivisions };
+                if (cancel != null) d.CancelF = cancel;
+                return d.Compute() || cancel == null || !cancel() ? d : null;
+            }
+            MeshHausdorffDistance way;
+            if (closed) { if ((way = measure(boundary, surface, own)) == null) return false; known = way.UpperBound; }
+            if ((way = measure(surface, boundary, tets)) == null) return false;
+            // the pieces are asked one by one only where the farthest point does not count
+            if (way.UpperBound > known) {
+                bool parity = surface.IsClosed(); double gap = ThinPart * size;
+                if (counts(way.WorstPoint, surface, parity, own, gap)) known = way.UpperBound;
+                else {
+                    DMesh3 far = exposed_farther_than(ref known, surface, parity, own, tets, gap, PointsApart * size, cancel);
+                    if (far == null || far.TriangleCount > 0 && (way = measure(far, boundary, tets)) == null) return false;
+                    if (far.TriangleCount > 0) known = Math.Max(known, way.UpperBound);
+                }
+            }
+            WholeSurfaceDistance = known; return true;
+        }
+        // a ball of the diameter gap that touches the surface at q's foot, radius away, fits outside the solid (the parity is the faster test, but only a closed surface has one)
+        static bool fits(Vector3d q, bool closed, DMeshAABBTree3 own, double radius) { return (own.FindNearestTriangle(q, out double d2) == DMesh3.InvalidID || d2 >= 0.81 * radius * radius) && !(closed ? own.IsInside(q) : Math.Abs(own.FastWindingNumber(q)) >= 0.5); }
+        // the point of the surface at p, or right beside it, lies neither inside the solid nor in a slit narrower than gap
+        static bool counts(Vector3d p, DMesh3 surface, bool closed, DMeshAABBTree3 own, double gap)
+        {
+            int t = own.FindNearestTriangle(p, out _); if (t == DMesh3.InvalidID) return false;
+            Vector3d a = Vector3d.Zero, b = a, c = a; surface.GetTriVertices(t, ref a, ref b, ref c); Vector3d n = (b - a).Cross(c - a), m = (a + b + c) / 3 - p; double l = n.Length, k = m.Length; if (!(l > 0)) return false;
+            n *= 0.5 * gap / l; if (k > gap) m *= gap / k;
+            return fits(p + m + n, closed, own, 0.5 * gap) || fits(p + m - n, closed, own, 0.5 * gap);
+        }
+        struct Piece { public Vector3d a, b, c, n; public double distance, most; public int order; }
+        // the pieces of the surface with a point farther than known from the tets, without those inside the solid or in slits narrower than gap: a piece (a triangle, cut into four up to ExposedCuts times where only a
+        // part of it is exposed) is left out if no ball of the diameter gap fits outside the solid at any of its points asked (apart from each other), on either side. least: raised to the distance of the farthest one that counts. null: cancelled
+        static DMesh3 exposed_farther_than(ref double least, DMesh3 surface, bool closed, DMeshAABBTree3 own, DMeshAABBTree3 tets, double gap, double apart, Func<bool> cancel)
+        {
+            double radius = 0.5 * gap, known = least; var result = new DMesh3(); var pieces = new List<Piece>(); var next = new List<Piece>();
+            double distance(Vector3d p) { return tets.FindNearestTriangle(p, out double d2) != DMesh3.InvalidID ? Math.Sqrt(d2) : double.PositiveInfinity; }
+            void add(List<Piece> to, Vector3d a, Vector3d b, Vector3d c, Vector3d n)
+            {
+                Vector3d m = (a + b + c) / 3; double d = distance(m), most = d + Math.Max(m.Distance(a), Math.Max(m.Distance(b), m.Distance(c)));
+                if (most > known) to.Add(new Piece() { a = a, b = b, c = c, n = n, distance = d, most = most, order = to.Count });
+            }
+            Vector3d v0 = Vector3d.Zero, v1 = v0, v2 = v0;
+            foreach (int t in surface.TriangleIndices()) {
+                surface.GetTriVertices(t, ref v0, ref v1, ref v2); Vector3d n = (v1 - v0).Cross(v2 - v0); double l = n.Length;
+                add(pieces, v0, v1, v2, l > 0 ? n * (radius / l) : Vector3d.Zero);
+            }
+            for (int cuts = ExposedCuts; pieces.Count > 0; --cuts) {
+                // the farthest first: once a point that counts is found, only pieces that can be farther are asked
+                pieces.Sort((x, y) => x.distance != y.distance ? y.distance.CompareTo(x.distance) : x.order.CompareTo(y.order));
+                foreach (Piece x in pieces) {
+                    if (x.most <= known) continue;
+                    if (cancel != null && cancel()) return null;
+                    // (a closer bound from the middles of its four quarters, each half as large, is cheaper than asking whether it counts)
+                    Vector3d m = (x.a + x.b + x.c) / 3; if (Math.Max(x.distance, Math.Max(distance(0.5 * (m + x.a)), Math.Max(distance(0.5 * (m + x.b)), distance(0.5 * (m + x.c))))) + 0.5 * (x.most - x.distance) <= known) continue;
+                    int N = (int)Math.Ceiling(Math.Min(4, Math.Max(1, (x.most - x.distance) / apart))), shown = 0, points = 0, all = (N + 1) * (N + 2) / 2 + 1;
+                    for (int i = 0; i < all && (shown == 0 || shown == points && cuts > 0); ++i) {
+                        Vector3d p = m; if (i > 0) { int u = 0, v = i - 1; while (v > N - u) { v -= N - u + 1; ++u; } p = 0.1 * m + 0.9 * (u * x.a + v * x.b + (N - u - v) * x.c) / N; }
+                        ++points; if (x.n != Vector3d.Zero && !fits(p + x.n, closed, own, radius) && !fits(p - x.n, closed, own, radius)) continue;
+                        if (shown++ == 0) known = Math.Max(known, i == 0 ? x.distance : distance(p));
+                    }
+                    if (shown == 0) continue;
+                    if (shown == points && points == all || cuts == 0) { result.AppendTriangle(result.AppendVertex(x.a), result.AppendVertex(x.b), result.AppendVertex(x.c)); continue; }
+                    Vector3d ab = 0.5 * (x.a + x.b), bc = 0.5 * (x.b + x.c), ca = 0.5 * (x.c + x.a);
+                    add(next, ab, bc, ca, x.n); add(next, x.a, ab, ca, x.n); add(next, ab, x.b, bc, x.n); add(next, ca, bc, x.c, x.n);
+                }
+                (pieces, next) = (next, pieces); next.Clear();
+            }
+            least = known; return result;
         }
         static DMesh3 without_hollows(DMesh3 m)
         {
