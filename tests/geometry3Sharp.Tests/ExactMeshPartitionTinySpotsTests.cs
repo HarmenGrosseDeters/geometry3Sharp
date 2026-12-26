@@ -19,6 +19,10 @@ namespace geometry3Sharp.Tests
         // how far the rounding may move a vertex here
         static readonly double Bound = new ExactMeshPartition(new[] { new DMesh3() }).RoundingMaxDisplacement * Diagonal;
 
+        // the unit in the last digit of the coordinates here (CompMaxAbs), and a layer that is thin enough for the step at any shape
+        static readonly double Ulp = Math.Pow(2, -50);
+        static readonly double Thin = 4 * Ulp;
+
         static ExactPoint3 Exact(Vector3d p)
         {
             double scale = Math.Pow(2, 60);
@@ -43,10 +47,12 @@ namespace geometry3Sharp.Tests
                 Sheets.Add(Keys.IndexOf(key));
             }
 
-            public void Tetrahedron(int a, int b, int c, int d, int material, int around = 0)
+            public void Tetrahedron(int a, int b, int c, int d, int material, int around = 0) => Tetrahedron(a, b, c, d, material, Pos, around);
+
+            public void Tetrahedron(int a, int b, int c, int d, int material, List<Vector3d> at, int around = 0)
             {
                 // (d on the inner side of a, b, c)
-                if ((Pos[b] - Pos[a]).Cross(Pos[c] - Pos[a]).Dot(Pos[d] - Pos[a]) > 0) { int t = b; b = c; c = t; }
+                if ((at[b] - at[a]).Cross(at[c] - at[a]).Dot(at[d] - at[a]) > 0) { int t = b; b = c; c = t; }
                 Wall(a, b, c, material, around);
                 Wall(b, a, d, material, around);
                 Wall(c, b, d, material, around);
@@ -122,8 +128,8 @@ namespace geometry3Sharp.Tests
                     Assert.True(spots.TryDraw(new[] { 0, 8 }, false));
                     spots.Compact(out s.Tris, out s.Sheets, out s.Prov);
                 } else {
-                    // (the two are a flat piece of the outside)
-                    Assert.True(s.TryClean());
+                    // (the two are a flat piece of the outside; two cells of one material would become one)
+                    Assert.Equal(above != below, s.TryClean());
                     Assert.Equal((0, 1), (s.Steps, s.FilledPieces));
                 }
                 HashSet<(int, int, int, int, int)> walls = Walls(s);
@@ -137,13 +143,14 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // an exact complex (an open strip) in which all of these vertices lie on one shell of the material, and on one of the outside
-        static Complex OneShell(int vertices, int material = 2)
+        // an exact complex (an open strip) in which all of these vertices lie on one shell of the material, and on one of the outside. turned: seen from the other
+        // side. (The final check asks for the sign of its volume, seen from the vertex 0)
+        static Complex OneShell(int vertices, bool turned = false)
         {
             var c = new Complex();
             for (int i = 0; i + 2 < vertices; ++i)
-                if (i % 2 == 0) c.Wall(i, i + 1, i + 2, material, 0);
-                else c.Wall(i + 1, i, i + 2, material, 0);
+                if (i % 2 == 0 != turned) c.Wall(i, i + 1, i + 2, 2, 0);
+                else c.Wall(i, i + 2, i + 1, 2, 0);
             return c;
         }
 
@@ -163,7 +170,7 @@ namespace geometry3Sharp.Tests
             s.Fans.Merged = s.Fans.Merged ?? new List<int>[s.Pos.Length];
             var spots = new ExactMeshPartition.SpotCollapse {
                 Owner = s.Owner, Pos = s.Pos, OrigPos = s.OrigPos, VComp = s.VComp, CompMaxAbs = s.CompMaxAbs, CompDiag = s.CompDiag,
-                Tris = s.Tris, Sheets = s.Sheets, Prov = s.Prov, SheetKeys = s.SheetKeys, Merged = s.Fans.Merged, Fans = s.Fans
+                Tris = s.Tris, Sheets = s.Sheets, Prov = s.Prov, SheetKeys = s.SheetKeys, Merged = s.Fans.Merged, Fans = s.Fans, Shift = new double[s.Pos.Length]
             };
             spots.Prepare();
             return spots;
@@ -259,7 +266,7 @@ namespace geometry3Sharp.Tests
             c.Tetrahedron(8, 9, 10, 11, 2);
             // (each would be a cell of its own)
             Assert.False(c.Spots().TryClean());
-            ExactMeshPartition.TinySpots s = c.Spots(OneShell(12));
+            ExactMeshPartition.TinySpots s = c.Spots(OneShell(12, true));
             Assert.NotEmpty(s.Crossing);
             Assert.True(s.TryClean());
             Assert.True(s.Steps > 0);
@@ -279,7 +286,7 @@ namespace geometry3Sharp.Tests
                 Complex c = SmallOne(size * Bound);
                 for (int i = 0; i < 4; ++i) c.Tris[i] = new Index3i(c.Tris[i].a, c.Tris[i].c, c.Tris[i].b);
                 Assert.False(c.Spots().TryClean());
-                ExactMeshPartition.TinySpots s = c.Spots(OneShell(8));
+                ExactMeshPartition.TinySpots s = c.Spots(OneShell(8, true));
                 Assert.True(Assert.Single(s.Places).Shell);
                 Assert.Equal(size < 1, s.TryClean());
                 if (size < 1) Assert.Equal((1, 4), (s.Steps, s.Tris.Length));
@@ -336,28 +343,272 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AFlatPieceThatTheRoundingCutOff_GoesToItsNeighbour()
         {
-            ExactMeshPartition.TinySpots s = Hanging(0.5 * Bound).Spots(OneFan());
+            ExactMeshPartition.TinySpots s = Hanging(Thin).Spots(OneFan());
             Assert.Single(s.Places);
             Assert.True(s.TryClean());
             Assert.Equal((0, 1), (s.Steps, s.FilledPieces));
             Assert.Equal(4, s.Tris.Length);
             Assert.All(Walls(s), w => Assert.True(w.Item1 < 4 && w.Item2 < 4 && w.Item3 < 4));
 
-            // too thick, or too thick with the way that its vertices went in the rounding
-            Assert.False(Hanging(2 * Bound).Spots(OneFan()).TryClean());
-            Complex c = Hanging(0.5 * Bound);
+            // twice the volume over the area is a sixth of the height here: up to 4 ulp may go
+            Assert.True(Hanging(24 * Ulp).Spots(OneFan()).TryClean());
+            Assert.False(Hanging(25 * Ulp).Spots(OneFan()).TryClean());
+            // a layer that the rounding pressed flat, but that has a thickness in the exact complex
+            Complex c = Hanging(0);
             Vector3d[] exact = c.Pos.ToArray();
-            exact[5] += 0.7 * Bound * Vector3d.AxisY;
+            exact[6] += 25 * Ulp * Vector3d.AxisZ;
             Assert.False(c.Spots(OneFan(), exactPos: exact).TryClean());
-            c.Add(0, -2 - 0.7 * Bound, 0);
+            // too far with the way that its vertices went in the rounding
+            exact = c.Pos.ToArray();
+            exact[5] += 0.9 * Bound * Vector3d.AxisY;
+            Assert.True(c.Spots(OneFan(), exactPos: exact).TryClean());
+            exact[5] += 0.2 * Bound * Vector3d.AxisY;
+            Assert.False(c.Spots(OneFan(), exactPos: exact).TryClean());
+            c.Add(0, -2 - 1.1 * Bound, 0);
             Assert.False(c.Spots(OneFan(), new Dictionary<int, int> { [7] = 5 }).TryClean());
+        }
+
+        [Fact]
+        public void TheWaysOfTheWalls_AddUp()
+        {
+            Complex c = Hanging(Thin);
+            ExactMeshPartition.TinySpots s = c.Spots(OneFan());
+            Assert.True(s.TryClean());
+            // (the piece went to its neighbour: its walls moved by its height, no vertex did)
+            Assert.Equal(new[] { true, false, false, false, true, true, true }, s.Shift.Select(d => d > 0));
+            Assert.InRange(s.Shift[6], 0.99 * Thin, 1.01 * Thin);
+
+            // a cut does the same
+            c = Layer(new double[] { -2, -2 }, 0, Thin, out int apex);
+            ExactMeshPartition.SpotCollapse spots = Collapse(c.Spots(OneFan(apex)));
+            Assert.True(spots.TryCut(0));
+            Assert.InRange(spots.Shift[6], 0.99 * Thin, 1.01 * Thin);
+
+            // the way counts for the next piece, with the largest one of its vertices, and adds up
+            c = Hanging(Thin);
+            s = c.Spots(OneFan());
+            List<Index3i> piece = c.Tris.GetRange(4, 4);
+            bool Flat(double before, double[] way)
+            {
+                Vector3d[] exact = c.Pos.ToArray();
+                exact[5] += 0.5 * Bound * Vector3d.AxisY;
+                way[6] = before;
+                return s.Owner.is_flat(piece, s.Pos, exact, s.VComp, s.CompMaxAbs, s.CompDiag, new List<int>[7], way, out _, out _);
+            }
+            Assert.True(Flat(0.49 * Bound, new double[7]));
+            Assert.False(Flat(0.51 * Bound, new double[7]));
+            // and so does the height of the piece itself
+            c = Hanging(0.4 * Bound);
+            s = c.Spots(OneFan());
+            piece = c.Tris.GetRange(4, 4);
+            Assert.True(Flat(0, new double[7]));
+            c = Hanging(0.6 * Bound);
+            s = c.Spots(OneFan());
+            Assert.False(Flat(0, new double[7]));
+            var shift = new[] { 0, 5, 0, 0, 1, 2, 3.0 };
+            ExactMeshPartition.add_shift(shift, piece, 10);
+            Assert.Equal(new double[] { 13, 5, 0, 0, 13, 13, 13 }, shift);
+
+            // a place that is drawn together: with the way of its walls no vertex may go farther than the bound, and the vertex that stays has the largest way
+            foreach (double way in new[] { 0.4, 0.6 }) {
+                spots = Collapse(SmallOne(0.5 * Bound).Spots(OneShell(8)));
+                spots.Shift[3] = way * Bound;
+                Assert.Equal(way < 0.5, spots.TryDraw(new[] { 0, 1, 2, 3 }, true));
+                Assert.Equal(way < 0.5 ? way * Bound : 0, spots.Shift[0]);
+            }
+        }
+
+        [Fact]
+        public void TheSearchEndsAtItsLimit()
+        {
+            // two tiny cells across each other, and nothing else of the material: no ball helps
+            Complex Crossed()
+            {
+                var c = new Complex();
+                double a = 0.2 * Bound;
+                c.Add(0, 0, 0); c.Add(a, 0, 0); c.Add(0, a, 0); c.Add(0, 0, a);
+                foreach (int v in new[] { 0, 1, 2, 3 }) c.Pos.Add(c.Pos[v] + 0.1 * a * new Vector3d(1, 1, 1));
+                c.Tetrahedron(0, 1, 2, 3, 2);
+                c.Tetrahedron(4, 5, 6, 7, 3);
+                return c;
+            }
+            ExactMeshPartition.TinySpots s = Crossed().Spots();
+            Assert.True(s.Crossing.Count > 1);
+            Assert.False(s.TryClean());
+            long all = s.Pairs;
+            Assert.True(all > 0);
+            s = Crossed().Spots();
+            s.MaxPairs = 1;
+            Assert.False(s.TryClean());
+            // (the first defect is over the limit, so it is the only one)
+            Assert.InRange(s.Pairs, 1, all - 1);
+
+            // a ball that did not help is not tried again, until a step changes something
+            ExactMeshPartition.SpotCollapse spots = Collapse(Crossed().Spots());
+            var seed = new[] { 0, 1, 2, 3, 4, 5, 6, 7 };
+            Assert.False(spots.TryDraw(seed, false));
+            long once = spots.Pairs;
+            Assert.False(spots.TryDraw(seed, false));
+            Assert.Equal(once, spots.Pairs);
+
+            // a turned over cell may go for the same number of defects, so its ball is tried also if it did not help before
+            Complex mixed = SmallOne(0.5 * Bound), one = OneShell(8);
+            Complex crossed = Crossed();
+            foreach (Vector3d v in crossed.Pos) mixed.Pos.Add(v - new Vector3d(3, 3, 3));
+            foreach (Complex to in new[] { mixed, one }) {
+                to.Tetrahedron(8, 9, 10, 11, 3, mixed.Pos);
+                to.Tetrahedron(12, 13, 14, 15, 4, mixed.Pos);
+            }
+            spots = Collapse(mixed.Spots(one));
+            var small = new[] { 0, 1, 2, 3 };
+            seed = new[] { 8, 9, 10, 11, 12, 13, 14, 15 };
+            Assert.False(spots.TryDraw(small, false));
+            Assert.False(spots.TryDraw(seed, false));
+            Assert.True(spots.TryDraw(small, true));
+            // (after that step the failed balls count no more)
+            once = spots.Pairs;
+            Assert.False(spots.TryDraw(seed, false));
+            Assert.True(spots.Pairs > once);
+
+            // the limit is for all rounds: the first one gives a flat piece away, so there is a second one, which tries the crossing again
+            mixed = Hanging(Thin);
+            one = OneFan();
+            foreach (Vector3d v in crossed.Pos) mixed.Pos.Add(v - new Vector3d(3, 3, 3));
+            foreach (Complex to in new[] { mixed, one }) {
+                to.Tetrahedron(7, 8, 9, 10, 2, mixed.Pos);
+                to.Tetrahedron(11, 12, 13, 14, 3, mixed.Pos);
+            }
+            s = mixed.Spots(one);
+            Assert.False(s.TryClean());
+            Assert.Equal((0, 1), (s.Steps, s.FilledPieces));
+            Assert.Equal(2 * all, s.Pairs);
+
+            using (var source = new CancellationTokenSource()) {
+                s = Crossed().Spots();
+                s.Owner.Cancellation = source.Token;
+                source.Cancel();
+                Assert.False(s.TryClean());
+                Assert.Equal(0, s.Pairs);
+            }
+        }
+
+        // whether every cell of the exact complex is still in the rounded one
+        static bool Keeps(Complex rounded, Complex exact, Dictionary<int, int> merged = null)
+        {
+            ExactMeshPartition.TinySpots s = rounded.Spots(exact, merged);
+            return s.Fans.KeepsCells(s.Pos, s.OrigPos, s.Tris, s.Sheets, s.SheetKeys);
+        }
+
+        // small tetrahedra of these materials at the corners of a grid, each in the material around it
+        static Complex Cells(params (int Material, int Around)[] cells)
+        {
+            var c = new Complex();
+            for (int i = 0; i < cells.Length; ++i) {
+                var at = new Vector3d(-3 + 1.5 * (i % 4), -3 + 1.5 * (i / 4), 0);
+                foreach (Vector3d d in new[] { Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ }) c.Pos.Add(at + d);
+                c.Tetrahedron(4 * i, 4 * i + 1, 4 * i + 2, 4 * i + 3, cells[i].Material, cells[i].Around);
+            }
+            return c;
+        }
+
+        [Fact]
+        public void EveryCellMustBeThere()
+        {
+            foreach (int around in new[] { 0, 3 })
+                foreach (int second in new[] { 1, 2 }) {
+                    Complex exact = Cells((1, around), (second, around)), c = Cells((1, around), (second, around));
+                    Assert.True(Keeps(c, exact));
+                    // the second one is gone
+                    c.Tris.RemoveRange(4, 4); c.Sheets.RemoveRange(4, 4);
+                    Assert.False(Keeps(c, exact));
+                }
+            // a hollow is a cell too: a tetrahedron of nothing in material 1, whose outer walls are a large one
+            var hollow = new Complex();
+            foreach (double a in new[] { 0.5, 4 })
+                foreach (Vector3d d in new[] { Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ })
+                    hollow.Pos.Add(a * d - (a > 1 ? 0.5 : 0) * new Vector3d(1, 1, 1));
+            hollow.Tetrahedron(4, 5, 6, 7, 1);
+            hollow.Tetrahedron(0, 1, 2, 3, 0, 1);
+            var full = new Complex();
+            full.Pos.AddRange(hollow.Pos);
+            full.Tetrahedron(4, 5, 6, 7, 1);
+            Assert.True(Keeps(hollow, hollow));
+            Assert.False(Keeps(full, hollow));
+            // (the outer walls do not stand for it, although after a merge they may come from it)
+            Assert.False(Keeps(full, hollow, new Dictionary<int, int> { [0] = 4, [1] = 5, [2] = 6, [3] = 7 }));
+        }
+
+        [Fact]
+        public void TwoCells_DoNotBecomeOne()
+        {
+            // two tetrahedra with a gap, then on each other with a common side: two cells of one material are one then, two materials are not
+            foreach (int below in new[] { 1, 2 }) {
+                Complex c = new Complex(), exact = new Complex();
+                c.Add(0, 0, 0); c.Add(2, 0, 0); c.Add(0, 2, 0); c.Add(0, 0, 2); c.Add(0, 0, -2);
+                foreach (int v in new[] { 0, 1, 2 }) c.Pos.Add(c.Pos[v] - 0.1 * Bound * Vector3d.AxisZ);
+                exact.Pos.AddRange(c.Pos);
+                exact.Tetrahedron(0, 1, 2, 3, 1);
+                exact.Tetrahedron(5, 6, 7, 4, below);
+                // (seen from above 0, 1, 2 runs to the left)
+                if (below == 2) c.Wall(0, 1, 2, 2, 1);
+                foreach (var side in new[] { (0, 1), (1, 2), (2, 0) }) {
+                    c.Wall(side.Item1, side.Item2, 3, 1, 0);
+                    c.Wall(side.Item2, side.Item1, 4, below, 0);
+                }
+                Assert.Equal(below == 2, Keeps(c, exact, new Dictionary<int, int> { [5] = 0, [6] = 1, [7] = 2 }));
+            }
+        }
+
+        [Fact]
+        public void ACellKeepsHalfOfItsWalls()
+        {
+            Complex exact = Cells((1, 0)), c = Cells((1, 0));
+            foreach (double size in new[] { 0.8, 0.6 }) {
+                // (its area goes with the square: 0.64 and 0.36 of it)
+                for (int v = 1; v < 4; ++v) c.Pos[v] = c.Pos[0] + size * (exact.Pos[v] - exact.Pos[0]);
+                Vector3d[] at = exact.Pos.ToArray();
+                ExactMeshPartition.TinySpots s = c.Spots(exact, exactPos: at);
+                Assert.Equal(size > 0.7, s.Fans.KeepsCells(s.Pos, at, s.Tris, s.Sheets, s.SheetKeys));
+            }
+        }
+
+        [Fact]
+        public void EachCellHasOneOfItsOwn()
+        {
+            // a box (0 to 7) and a tetrahedron (8 to 11) of one material, both small
+            var exact = new Complex();
+            for (int v = 0; v < 8; ++v) exact.Add(0.5 * (v & 1), 0.5 * (v >> 1 & 1), 0.5 * (v >> 2));
+            for (int v = 0; v < 4; ++v) exact.Add(2 + (v == 1 ? 0.5 : 0), v == 2 ? 0.5 : 0, v == 3 ? 0.5 : 0);
+            foreach (string side in new[] { "0264", "1573", "0451", "2376", "0132", "4675" }) {
+                exact.Wall(side[0] - '0', side[2] - '0', side[1] - '0', 1, 0);
+                exact.Wall(side[0] - '0', side[3] - '0', side[2] - '0', 1, 0);
+            }
+            exact.Tetrahedron(8, 9, 10, 11, 1);
+            // the rounding made two tetrahedra of them: one has corners of both, so it may come from either, the other one has corners of the box only.
+            // The box comes first and may have both
+            var merged = new Dictionary<int, int> { [8] = 0, [9] = 1, [10] = 2, [11] = 4 };
+            var c = new Complex();
+            for (int v = 0; v < 12; ++v) c.Add(0, 0, 0);
+            Vector3d[] corners = { Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ };
+            int[] both = { 0, 1, 2, 4 }, box = { 7, 3, 5, 6 };
+            for (int k = 0; k < 4; ++k) { c.Pos[both[k]] = corners[k]; c.Pos[box[k]] = corners[k] - new Vector3d(3, 0, 0); }
+            c.Tetrahedron(0, 1, 2, 4, 1);
+            c.Tetrahedron(7, 3, 5, 6, 1);
+            bool Keep()
+            {
+                ExactMeshPartition.TinySpots s = c.Spots(exact, merged, exact.Pos.ToArray());
+                return s.Fans.KeepsCells(s.Pos, s.OrigPos, s.Tris, s.Sheets, s.SheetKeys);
+            }
+            Assert.True(Keep());
+            c.Tris.RemoveRange(4, 4); c.Sheets.RemoveRange(4, 4);
+            Assert.False(Keep());
         }
 
         [Fact]
         public void AWholeCellOfTheExactPartition_IsNotGivenAway()
         {
             // the rounding merged a corner of the flat cell (7) into the vertex 0 of the large one: the contact is not exact, but the cell is
-            Complex c = Hanging(0.5 * Bound), exact = new Complex();
+            Complex c = Hanging(Thin), exact = new Complex();
             c.Add(0, 0, -0.1 * Bound);
             exact.Pos.AddRange(c.Pos);
             exact.Tetrahedron(0, 1, 2, 3, 1);
@@ -371,19 +622,34 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void OfTwoFlatPiecesOfAMaterial_OneStays()
         {
-            Complex c = Hanging(0.5 * Bound);
-            c.Pos[3] = new Vector3d(2, 2, 0.5 * Bound);
+            Complex c = Hanging(Thin);
+            c.Pos[3] = new Vector3d(2, 2, Thin);
             ExactMeshPartition.TinySpots s = c.Spots(OneFan());
             Assert.True(s.TryClean());
             Assert.Equal((1, 4), (s.FilledPieces, s.Tris.Length));
         }
 
         [Fact]
+        public void OfTwoFlatPieces_TheLargerOneStays()
+        {
+            // the one with the corners 1 to 3, or the one with 4 to 6, is half as long
+            foreach (int small in new[] { 1, 4 }) {
+                Complex c = Hanging(Thin);
+                c.Pos[3] = new Vector3d(2, 2, Thin);
+                for (int v = small; v < small + 3; ++v) c.Pos[v] = 0.5 * c.Pos[v];
+                ExactMeshPartition.TinySpots s = c.Spots(OneFan());
+                Assert.True(s.TryClean());
+                Assert.Equal((1, 4), (s.FilledPieces, s.Tris.Length));
+                Assert.All(s.Tris.SelectMany(t => new[] { t.a, t.b, t.c }), v => Assert.True(v == 0 || v < small || v >= small + 3));
+            }
+        }
+
+        [Fact]
         public void OfTheFlatPiecesOfEachCell_OneStays()
         {
             // the same two flat pieces twice, far from each other: two cells of the material
-            Complex c = Hanging(0.5 * Bound), exact = OneFan();
-            c.Pos[3] = new Vector3d(2, 2, 0.5 * Bound);
+            Complex c = Hanging(Thin), exact = OneFan();
+            c.Pos[3] = new Vector3d(2, 2, Thin);
             int n = c.Pos.Count, tris = c.Tris.Count;
             for (int i = 0; i < n; ++i) c.Pos.Add(c.Pos[i] + 4 * Vector3d.AxisZ);
             for (int i = 0; i < tris; ++i) c.Wall(c.Tris[i].a + n, c.Tris[i].b + n, c.Tris[i].c + n, 1, 0);
@@ -397,7 +663,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AnOpenPiece_IsNotGivenAway()
         {
-            Complex c = Hanging(0.5 * Bound);
+            Complex c = Hanging(Thin);
             c.Tris.RemoveAt(c.Tris.Count - 1);
             c.Sheets.RemoveAt(c.Sheets.Count - 1);
             Assert.False(c.Spots(OneFan()).TryClean());
@@ -408,7 +674,7 @@ namespace geometry3Sharp.Tests
         {
             // the piece lies on a tetrahedron of material 2, with one triangle of its lower side, and has three walls to the outside (0)
             foreach (int below in new[] { 2, 3 }) {
-                var c = Hanging(0.5 * Bound);
+                var c = Hanging(Thin);
                 int deep = c.Add(-1, -1, -2);
                 for (int i = 0; i < 4; ++i) { c.Tris.RemoveAt(4); c.Sheets.RemoveAt(4); }
                 // 0, 4, 5 is the lower side; seen from above 0, 4, 5 runs to the left
@@ -470,7 +736,7 @@ namespace geometry3Sharp.Tests
         public void AFlatLayerThatTouchesItsMaterialAgain_IsCutOffAtTheRing(params double[] ring)
         {
             foreach (int below in new[] { 0, 2 }) {
-                Complex c = Layer(ring, below, 0.5 * Bound, out int apex);
+                Complex c = Layer(ring, below, Thin, out int apex);
                 ExactMeshPartition.TinySpots s = c.Spots(OneFan(apex));
                 Assert.False(Assert.Single(s.Places).Shell);
                 Assert.True(s.TryClean());
@@ -515,10 +781,25 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void AVeryLongRing_IsLeft()
+        {
+            // the ring from 4 to 5 goes along a circle around the vertex 0, with this many vertices in all
+            foreach (int n in new[] { 256, 257 }) {
+                var ring = new List<double>();
+                for (int i = 1; i < n - 1; ++i) {
+                    double at = Math.PI * (1 + 0.5 * i / (n - 1));
+                    ring.Add(2 * Math.Cos(at)); ring.Add(2 * Math.Sin(at));
+                }
+                Complex c = Layer(ring.ToArray(), 0, Thin, out int apex);
+                Assert.Equal(n == 256, Collapse(c.Spots(OneFan(apex))).TryCut(0));
+            }
+        }
+
+        [Fact]
         public void ACapOnATriangleOfTheMaterial_CancelsIt()
         {
             // a flat tetrahedron: the ring round its corner 0 is its fourth triangle
-            ExactMeshPartition.SpotCollapse spots = Collapse(Hanging(0.5 * Bound).Spots(OneFan()));
+            ExactMeshPartition.SpotCollapse spots = Collapse(Hanging(Thin).Spots(OneFan()));
             Assert.True(spots.TryCut(0));
             spots.Compact(out Index3i[] tris, out _, out _);
             Assert.Equal(4, tris.Length);
@@ -531,7 +812,7 @@ namespace geometry3Sharp.Tests
             // (with material 3 above and 2 below, the cut would make a wall between them, turned the other way than the one between 1 and 2)
             foreach (bool three in new[] { false, true })
                 foreach (bool crossed in new[] { false, true }) {
-                    double t = 0.5 * Bound;
+                    double t = Thin;
                     Complex c = Layer(new double[] { -2, -2 }, three ? 2 : 0, t, out int apex, three ? 3 : 0);
                     int n = c.Pos.Count;
                     if (crossed) {
@@ -559,7 +840,7 @@ namespace geometry3Sharp.Tests
         public void ALayerWithAnOpenFan_IsNotCut()
         {
             foreach (bool open in new[] { false, true }) {
-                Complex c = Layer(new double[] { -2, -2 }, 0, 0.5 * Bound, out int apex);
+                Complex c = Layer(new double[] { -2, -2 }, 0, Thin, out int apex);
                 // the lower side
                 if (open) { c.Tris.RemoveAt(4); c.Sheets.RemoveAt(4); }
                 Assert.Equal(!open, Collapse(c.Spots(OneFan(apex))).TryCut(0));
@@ -570,21 +851,21 @@ namespace geometry3Sharp.Tests
         public void AResultThatFailsAnotherAudit_IsNotTaken()
         {
             // a cell of material 2 inside of material 1, which has no wall to it
-            Complex c = Hanging(0.5 * Bound);
+            Complex c = Hanging(Thin);
             c.Add(0.2, 0.2, 0.2); c.Add(0.4, 0.2, 0.2); c.Add(0.2, 0.4, 0.2); c.Add(0.2, 0.2, 0.4);
             c.Tetrahedron(7, 8, 9, 10, 2);
             Assert.False(c.Spots(OneFan()).TryClean());
 
             // a triangle below the area floor of its sheet
-            ExactMeshPartition.TinySpots s = Hanging(0.5 * Bound).Spots(OneFan());
+            ExactMeshPartition.TinySpots s = Hanging(Thin).Spots(OneFan());
             s.SheetFloor = new[] { 1e8 };
             Assert.False(s.TryClean());
-            s = Hanging(0.5 * Bound).Spots(OneFan());
+            s = Hanging(Thin).Spots(OneFan());
             s.SheetFloor = new double[] { 0 };
             Assert.True(s.TryClean());
 
             using (var source = new CancellationTokenSource()) {
-                s = Hanging(0.5 * Bound).Spots(OneFan());
+                s = Hanging(Thin).Spots(OneFan());
                 s.Owner.Cancellation = source.Token;
                 source.Cancel();
                 Assert.False(s.TryClean());

@@ -11,8 +11,15 @@ namespace g3
         // more vertices than this in the ball: no tiny place, and the checks would take long
         const int MaxSpotVertices = 256;
 
+        // the pairs of triangles that all rounds together may compare: a constant, and more for each triangle. Scenes that came out clean needed up to 224,000
+        // pairs (321 triangles); where hundreds of defects lie in one place without a cure, the search ends here
+        const long MaxSpotPairs = 4000000, MaxSpotPairsPerTriangle = 1000;
+
         // how many contacts (pinches) a step may make for each other defect that it removes, less one: a contact has a step of its own (TryCut)
         const int SpotDefectWeight = 4;
+
+        // a layer up to so many units in the last digit thick may go to a neighbour, as in AbsorbThinCells
+        const int MaxFlatUlps = 4;
 
         TinySpots lastSpots;
 
@@ -36,6 +43,10 @@ namespace g3
             public List<SharedThreeHit> Double;
             public List<(int[] Vertices, bool Shell)> Places;
             public int Steps, FilledPieces, TouchingCavities;
+            // how far the pieces that went to a neighbour moved the walls at each vertex
+            internal double[] Shift;
+            // the pairs of triangles compared, and how many may be (0: from the number of triangles)
+            internal long Pairs, MaxPairs;
 
             /// <summary> Whether the complex passes all audits after the steps; the lists above are its lists then. The arrays given are not written to. </summary>
             public bool TryClean()
@@ -45,15 +56,18 @@ namespace g3
                 Tris = (Index3i[])Tris.Clone();
                 Sheets = (int[])Sheets.Clone();
                 Prov = Prov != null ? (TriangleProvenance[])Prov.Clone() : null;
+                Shift = new double[Pos.Length];
+                if (MaxPairs == 0) MaxPairs = MaxSpotPairs + MaxSpotPairsPerTriangle * Tris.Length;
                 int left = int.MaxValue;
                 for (int round = 0; round < MaxSpotRounds; ++round) {
                     int filled = fill_flat_pieces();
                     var spots = new SpotCollapse {
                         Owner = Owner, Pos = Pos, OrigPos = OrigPos, VComp = VComp, CompMaxAbs = CompMaxAbs, CompDiag = CompDiag,
-                        Tris = Tris, Sheets = Sheets, Prov = Prov, SheetKeys = SheetKeys, Merged = Fans.Merged, Fans = Fans
+                        Tris = Tris, Sheets = Sheets, Prov = Prov, SheetKeys = SheetKeys, Merged = Fans.Merged, Fans = Fans, Shift = Shift, Pairs = Pairs
                     };
                     spots.Prepare();
                     draw_all(spots);
+                    Pairs = spots.Pairs;
                     if (spots.Steps + filled == 0 || Owner.Cancellation.IsCancellationRequested) return false;
 
                     Steps += spots.Steps;
@@ -61,7 +75,8 @@ namespace g3
                     spots.Compact(out Tris, out Sheets, out Prov);
                     int now = Audit();
                     if (now == 0)
-                        return audit_cross_material_nesting(Pos, Tris, Sheets, SheetKeys)
+                        return Fans.KeepsCells(Pos, OrigPos, Tris, Sheets, SheetKeys)
+                            && audit_cross_material_nesting(Pos, Tris, Sheets, SheetKeys)
                             && (SheetFloor == null || !below_area_floor(Pos, Tris, Sheets, VComp, CompDiag, floors_of_added_sheets(SheetFloor, SheetKeys)));
                     if (now >= left) return false;
                     left = now;
@@ -138,23 +153,27 @@ namespace g3
                                     uf_union(cell, fanPiece[i], fanPiece[j]);
                                 }
                     }
-                    var rest = new int[cell.Length];
-                    foreach (int r in cut) ++rest[uf_find(cell, r)];
+                    // (the piece of each cell with the largest area stays, whatever it looks like)
+                    var stays = new Dictionary<int, int>();
+                    var most = new Dictionary<int, double>();
                     foreach (int r in cut) {
-                        // (one piece of the cell stays whatever they look like)
+                        double area = 0;
+                        foreach (int i in pieces[r]) area += area_normal(Pos, matTris[i]).Length;
+                        int c = uf_find(cell, r);
+                        if (stays.ContainsKey(c) && !(area > most[c])) continue;
+                        stays[c] = r;
+                        most[c] = area;
+                    }
+                    foreach (int r in cut) {
                         List<Index3i> piece = pieces[r].ConvertAll(i => matTris[i]);
-                        if (rest[uf_find(cell, r)] < 2 || !is_closed(piece) || !is_flat(piece, out _)) continue;
+                        if (stays[uf_find(cell, r)] == r || !is_closed(piece) || !is_thin(piece, OrigPos, VComp, CompMaxAbs)
+                            || !Owner.is_flat(piece, Pos, OrigPos, VComp, CompMaxAbs, CompDiag, Fans.Merged, Shift, out _, out double extent)) continue;
                         fill(pieces[r], ids, matTris, m);
-                        --rest[uf_find(cell, r)];
+                        add_shift(Shift, piece, extent);
                         ++filled;
                     }
                 }
                 return filled;
-            }
-
-            bool is_flat(List<Index3i> piece, out Vector3d normal)
-            {
-                return Owner.is_flat(piece, Pos, OrigPos, VComp, CompMaxAbs, CompDiag, Fans.Merged, out normal);
             }
 
             // whether every edge of the triangles runs as often one way as the other
@@ -204,25 +223,39 @@ namespace g3
 
             void draw_all(SpotCollapse spots)
             {
-                foreach (int t in Degenerate)
-                    spots.TryDraw(new[] { Tris[t].a, Tris[t].b, Tris[t].c }, false);
-                foreach (SharedThreeHit hit in Double)
-                    spots.TryDraw(new[] { hit.A, hit.B, hit.C }, false);
+                var seeds = new List<(int[] Vertices, bool Shell)>();
+                foreach (int t in Degenerate) seeds.Add((new[] { Tris[t].a, Tris[t].b, Tris[t].c }, false));
+                foreach (SharedThreeHit hit in Double) seeds.Add((new[] { hit.A, hit.B, hit.C }, false));
                 foreach (Index2i pair in Crossing) {
                     Index3i a = Tris[pair.a], b = Tris[pair.b];
-                    spots.TryDraw(new[] { a.a, a.b, a.c, b.a, b.b, b.c }, false);
+                    seeds.Add((new[] { a.a, a.b, a.c, b.a, b.b, b.c }, false));
                 }
-                foreach (var place in Places)
-                    if (place.Shell || !spots.TryCut(place.Vertices[0]))
-                        spots.TryDraw(place.Vertices, place.Shell);
+                // (the vertex where the material touches itself, a cut may help there; else -1)
+                var contacts = new List<int>();
+                foreach (var seed in seeds) contacts.Add(-1);
+                foreach (var place in Places) {
+                    seeds.Add(place);
+                    contacts.Add(place.Shell ? -1 : place.Vertices[0]);
+                }
+                for (int i = 0; i < seeds.Count; ++i) {
+                    if (is_over(spots)) return;
+                    if (contacts[i] < 0 || !spots.TryCut(contacts[i])) spots.TryDraw(seeds[i].Vertices, seeds[i].Shell);
+                }
+            }
+
+            bool is_over(SpotCollapse spots)
+            {
+                return spots.Pairs > MaxPairs || Owner.Cancellation.IsCancellationRequested;
             }
         }
 
-        // whether the triangles lie between two parallel planes (normal: theirs) so close that the walls there, moved onto each other, are still within the
-        // displacement bound of every vertex
-        internal bool is_flat(List<Index3i> piece, Vector3d[] pos, Vector3d[] origPos, int[] vComp, double[] compMaxAbs, double[] compDiag, List<int>[] merged, out Vector3d normal)
+        // whether the triangles lie between two parallel planes (normal: theirs, extent: their distance, in the rounded complex) so close that the walls
+        // there, moved onto each other, are still within the displacement bound of every vertex. shift: how far such steps moved the walls at a vertex before
+        internal bool is_flat(List<Index3i> piece, Vector3d[] pos, Vector3d[] origPos, int[] vComp, double[] compMaxAbs, double[] compDiag, List<int>[] merged, double[] shift,
+            out Vector3d normal, out double extent)
         {
             normal = Vector3d.Zero;
+            extent = 0;
             double largest = 0;
             foreach (Index3i t in piece) {
                 Vector3d n = area_normal(pos, t);
@@ -232,29 +265,59 @@ namespace g3
             if (!(largest > 0)) return false;
             normal *= 1 / Math.Sqrt(largest);
             Vector3d origin = pos[piece[0].a];
-            double low = 0, high = 0;
+            double low = 0, high = 0, before = 0;
             foreach (Index3i t in piece)
                 for (int k = 0; k < 3; ++k) {
                     double h = normal.Dot(pos[t[k]] - origin);
                     low = MathUtil.MinExact(low, h);
                     high = MathUtil.MaxExact(high, h);
+                    before = MathUtil.MaxExact(before, shift[t[k]]);
                 }
+            extent = high - low;
             foreach (Index3i t in piece)
-                for (int k = 0; k < 3; ++k) {
-                    // (how far the rounding moved the vertex, or one of those merged into it)
-                    int v = t[k];
-                    double moved = pos[v].Distance(origPos[v]);
-                    if (merged[v] != null)
-                        foreach (int u in merged[v]) moved = MathUtil.MaxExact(moved, pos[v].Distance(origPos[u]));
-                    if (!(moved + (high - low) <= vert_d2_bound(v, vComp, compMaxAbs, compDiag))) return false;
-                }
+                for (int k = 0; k < 3; ++k)
+                    if (!(moved(t[k], pos[t[k]], origPos, merged) + before + extent <= vert_d2_bound(t[k], vComp, compMaxAbs, compDiag))) return false;
             return true;
+        }
+
+        // how far a vertex at a place, or one of those merged into it, is from its exact place
+        static double moved(int v, Vector3d at, Vector3d[] origPos, List<int>[] merged)
+        {
+            double d = at.Distance(origPos[v]);
+            if (merged[v] != null)
+                foreach (int u in merged[v]) d = MathUtil.MaxExact(d, at.Distance(origPos[u]));
+            return d;
+        }
+
+        // whether a closed piece is, at the exact places of its vertices, no thicker on average than the cells that AbsorbThinCells may take (twice the volume
+        // over the area): what the rounding pressed flat can be a real layer
+        internal static bool is_thin(List<Index3i> piece, Vector3d[] origPos, int[] vComp, double[] compMaxAbs)
+        {
+            Vector3d origin = origPos[piece[0].a];
+            double volume6 = 0, area2 = 0, maxAbs = 0;
+            foreach (Index3i t in piece) {
+                volume6 += (origPos[t.a] - origin).Dot((origPos[t.b] - origin).Cross(origPos[t.c] - origin));
+                area2 += area_normal(origPos, t).Length;
+                maxAbs = MathUtil.MaxExact(maxAbs, compMaxAbs[vComp[t.a]]);
+            }
+            // 2 * (volume6 / 6) / (area2 / 2)
+            return area2 > 0 && Math.Abs(volume6) * 2 <= 3 * MaxFlatUlps * ulp_exact(maxAbs) * area2;
         }
 
         // twice the area of a triangle along its normal
         static Vector3d area_normal(Vector3d[] pos, Index3i t)
         {
             return (pos[t.b] - pos[t.a]).Cross(pos[t.c] - pos[t.a]);
+        }
+
+        // the walls of the piece moved by its extent, on top of what they moved before
+        internal static void add_shift(double[] shift, List<Index3i> piece, double extent)
+        {
+            double most = 0;
+            foreach (Index3i t in piece)
+                for (int k = 0; k < 3; ++k) most = MathUtil.MaxExact(most, shift[t[k]]);
+            foreach (Index3i t in piece)
+                for (int k = 0; k < 3; ++k) shift[t[k]] = most + extent;
         }
 
         // makes triangle t the wall between two materials, given with its normal away from the material behind it
@@ -316,7 +379,10 @@ namespace g3
             public List<Index2i> SheetKeys;
             public List<int>[] Merged;
             public ExactComplexFans Fans;
+            public double[] Shift;
             public int Steps;
+            // the pairs of triangles compared so far
+            public long Pairs;
 
             // the step under way (begin)
             List<int> stepTris;
@@ -328,6 +394,8 @@ namespace g3
             List<Index2i> oldShells;
             int oldSize, oldKeys;
             double diag;
+            // the balls that did not help since the last step that did
+            readonly List<List<int>> failed = new List<List<int>>();
 
             bool[] dead;
             List<int>[] vertTris;
@@ -387,8 +455,11 @@ namespace g3
                     if (ball.Count == before) continue;
                     if (ball.Count > MaxSpotVertices) return false;
                     before = ball.Count;
+                    // (the defects of one place have mostly the same balls)
+                    if (!shell && has_failed(ball)) continue;
                     if (!try_ball(ball, shell ? seed : null, out bool tooFar)) {
                         if (tooFar) return false;
+                        if (!shell) failed.Add(ball);
                         continue;
                     }
                     ++Steps;
@@ -439,15 +510,26 @@ namespace g3
                 return false;
             }
 
+            bool has_failed(List<int> ball)
+            {
+                foreach (List<int> other in failed) {
+                    if (other.Count != ball.Count) continue;
+                    int i = 0;
+                    while (i < ball.Count && other[i] == ball[i]) ++i;
+                    if (i == ball.Count) return true;
+                }
+                return false;
+            }
+
             // fan: triangles of material m around a vertex, seen: the same from outside of m, the vertex first
             bool try_cut(int m, List<int> fan, List<Index3i> seen)
             {
-                if (!Owner.is_flat(seen, Pos, OrigPos, VComp, CompMaxAbs, CompDiag, Merged, out Vector3d normal)) return false;
+                if (!Owner.is_flat(seen, Pos, OrigPos, VComp, CompMaxAbs, CompDiag, Merged, Shift, out Vector3d normal, out double extent)) return false;
                 var ring = new List<int> { seen[0].b };
                 while (ring.Count < seen.Count) {
                     int next = -1;
                     foreach (Index3i s in seen) if (s.b == ring[ring.Count - 1]) next = next < 0 ? s.c : -2;
-                    if (next < 0 || ring.Contains(next)) return false;
+                    if (next < 0 || ring.Count == MaxSpotVertices || ring.Contains(next)) return false;
                     ring.Add(next);
                 }
                 if (!seen.Exists(s => s.b == ring[ring.Count - 1] && s.c == ring[0])) return false;
@@ -474,6 +556,12 @@ namespace g3
                 if (to < 0) return false;
                 List<Index3i> caps = cover(ring, cap < 0 ? -normal : normal);
                 if (caps == null) return false;
+                // (the part that goes: the fan, closed by the cap. The sum starts at the vertex of the fan, so the volume is the one over the cap, and its sign,
+                // from the side that the cap is seen from, does not count)
+                var part = new List<Index3i>();
+                foreach (Index3i s in seen) part.Add(s);
+                foreach (Index3i c in caps) part.Add(c);
+                if (!is_thin(part, OrigPos, VComp, CompMaxAbs)) return false;
 
                 // (with the triangles that a cap would lie on)
                 var inc = new List<int>();
@@ -507,6 +595,7 @@ namespace g3
                 relink(left);
                 if (better(left, limit)) {
                     commit(left);
+                    add_shift(Shift, seen, extent);
                     return true;
                 }
                 rollback();
@@ -617,7 +706,8 @@ namespace g3
                 }
                 tooFar = false;
                 for (int i = 0; i < ball.Count && !tooFar; ++i)
-                    tooFar = !Owner.within_orig_bounds(ball[i], Pos[keep], OrigPos, VComp, CompMaxAbs, CompDiag, Merged);
+                    tooFar = !Owner.within_orig_bounds(ball[i], Pos[keep], OrigPos, VComp, CompMaxAbs, CompDiag, Merged)
+                        || (Shift[ball[i]] > 0 && !(moved(ball[i], Pos[keep], OrigPos, Merged) + Shift[ball[i]] <= Owner.vert_d2_bound(ball[i], VComp, CompMaxAbs, CompDiag)));
                 if (tooFar) return false;
 
                 int had = begin(inc);
@@ -646,6 +736,7 @@ namespace g3
                 relink(left);
                 if ((shell == null || !shell_left(shell)) && better(left, limit)) {
                     commit(left);
+                    foreach (int v in ball) Shift[keep] = MathUtil.MaxExact(Shift[keep], Shift[v]);
                     return true;
                 }
                 rollback();
@@ -720,6 +811,7 @@ namespace g3
 
             void commit(List<int> left)
             {
+                failed.Clear();
                 foreach (int t in stepTris) dead[t] = left.BinarySearch(t) < 0;
                 for (int t = oldSize; t < size; ++t) dead[t] = left.BinarySearch(t) < 0;
             }
@@ -778,6 +870,7 @@ namespace g3
 
             int count(List<int> inc, int abortAt)
             {
+                Pairs += (long)inc.Count * (inc.Count + nearIdx.Count);
                 blockers.Reset(inc.Count, inc.Count + nearIdx.Count);
                 return count_local_defects(inc, Pos, Tris, nearIdx, nearTri, nearBox, incTri, incBox, incDegenerate, diag, abortAt, blockers);
             }

@@ -233,6 +233,63 @@ namespace geometry3Sharp.Tests
                 }
         }
 
+        // a box between two corners, sheared a little (turn: a rotation by a tiny angle), then turned by the quaternion and moved
+        static DMesh3 Turned(double[] corners, Vector3d turn, Quaterniond q, Vector3d at)
+        {
+            DMesh3 m = Boxes(new[] { 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1, 1 })[0];
+            q.Normalize();
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v);
+                p = new Vector3d(corners[p.x > 0.5 ? 3 : 0], corners[p.y > 0.5 ? 4 : 1], corners[p.z > 0.5 ? 5 : 2]);
+                m.SetVertex(v, q * (p + turn.Cross(p)) + at);
+            }
+            return m;
+        }
+
+        static double WallArea(ExactMeshPartition p) => p.Complex.TriangleIndices().Sum(t => p.Complex.GetTriArea(t));
+
+        // thin cells that an earlier version of the last step lost, with a clean result
+        [Fact]
+        public void AThinMaterial_IsNotLost()
+        {
+            // three cubes with sides that differ in the last digits: material 2 is a layer of about 99 ulp
+            var at = new Vector3d(-1034.028559007695, 1286.5449913249095, -4275.6702910529775);
+            DMesh3[] cubes = new[] {
+                new[] { -4, -3.999999999998181, -3.999999999987267, 3.9999999999035936, 3.999999999134161, 4 },
+                new[] { -3.999999999994543, -3.999999999854481, -3.999999999998181, 4.000000000163709, 4.000000000010914, 3.9999999999290594 },
+                new[] { -4, -3.999999999983629, -4.000000000007276, 3.999999999998181, 3.999999999996362, 3.999999999989086 }
+            }.Select(k => Turned(k, Vector3d.Zero, new Quaterniond(4, -1, -4, 4), at)).ToArray();
+            var p = new ExactMeshPartition(cubes) { Rule = PartitionMaterialRule.HighestIndexWins };
+            Assert.True(p.Compute());
+            Assert.Equal(new[] { 1, 2, 3 }, p.ExactMaterialVolumes.Keys.OrderBy(m => m));
+            Assert.Empty(p.AbsorbedCells);
+            Assert.True(!p.RoundingClean || p.MaterialIds.Contains(2));
+
+            // a box in the corner of another one, turned by 1e-7: most of material 2 is a thin layer
+            p = new ExactMeshPartition(new[] {
+                Turned(new double[] { -2, 1, -2, 2, 2, 2 }, Vector3d.Zero, new Quaterniond(1, -1, 1, 2), Vector3d.Zero),
+                Turned(new double[] { -2, 1, 1, -1, 2, 2 }, new Vector3d(0, -1e-7, 0), new Quaterniond(1, -1, 1, 2), Vector3d.Zero) });
+            Assert.True(p.Compute());
+            DMesh3 two = p.ExtractMaterial(2);
+            Assert.True(!p.RoundingClean || MeshMeasurements.VolumeArea(two, two.TriangleIndices(), two.GetVertex).y > 2);
+        }
+
+        [Theory]
+        [InlineData(1e-7)]
+        [InlineData(1e-12)]
+        public void AThinHollow_IsNotLost(double angle)
+        {
+            // two boxes on each other, one turned by a small angle, and the material where exactly one is: a hollow between them, which parts their walls
+            var p = new ExactMeshPartition(new[] {
+                Turned(new double[] { -2, -1, 1, -1, 1, 2 }, Vector3d.Zero, new Quaterniond(0, -2, 1, 3), Vector3d.Zero),
+                Turned(new double[] { -2, -1, -2, -1, 1, 1 }, new Vector3d(-angle, 0, 0), new Quaterniond(0, -2, 1, 3), Vector3d.Zero) }) {
+                Rule = PartitionMaterialRule.Custom, MaterialOf = w => w.Count(x => x > 0) == 1 ? 1 : 0
+            };
+            Assert.True(p.Compute());
+            // (the two boxes have 10 and 22, one box of both 30)
+            Assert.True(!p.RoundingClean || WallArea(p) > 31);
+        }
+
         [Fact]
         public void TheSameAfterASecondCompute()
         {

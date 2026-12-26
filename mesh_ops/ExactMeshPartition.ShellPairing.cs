@@ -188,7 +188,9 @@ namespace g3
             }
 
             // the triangles of a material, seen from outside of it
-            List<Index3i> triangles_of(int material)
+            List<Index3i> triangles_of(int material) { return triangles_of(material, tris, sheets, sheetKeys); }
+
+            static List<Index3i> triangles_of(int material, IReadOnlyList<Index3i> tris, IReadOnlyList<int> sheets, List<Index2i> sheetKeys)
             {
                 var matTris = new List<Index3i>();
                 for (int i = 0; i < tris.Count; ++i) {
@@ -206,9 +208,7 @@ namespace g3
                 if (shellsByMaterial.TryGetValue(material, out Dictionary<int, List<int>> shells))
                     return shells;
                 List<Index3i> matTris = triangles_of(material);
-                var parent = new int[matTris.Count];
-                for (int i = 0; i < parent.Length; ++i) parent[i] = i;
-                pair_material_edges(null, this, matTris, parent);
+                int[] parent = ExactComplexFans.shells(null, this, matTris);
                 shells = new Dictionary<int, List<int>>();
                 for (int i = 0; i < parent.Length; ++i)
                     for (int k = 0; k < 3; ++k) {
@@ -224,6 +224,124 @@ namespace g3
             /// if there is more than one such shell.
             /// </summary>
             internal void AddShellOf(int material, Index3i rounded, List<Index2i> found)
+            {
+                List<int> common = shells_of(material, rounded);
+                if (common == null || common.Count != 1) return;
+                var shell = new Index2i(material, common[0]);
+                if (!found.Contains(shell)) found.Add(shell);
+            }
+
+            /// <summary>
+            /// Whether every cell of the exact complex, a hollow included (a cell of material 0), still has a shell of its own in the rounded complex, with at
+            /// least half of the area of its outer shell in triangles that can come from it. If two cells were joined, or one is gone, there are too few
+            /// shells for all, whatever step did it. A shell around something else inside a cell needs no other one: what it holds is a cell itself, and two
+            /// of them become one where two solids come to touch.
+            /// </summary>
+            internal bool KeepsCells(Vector3d[] pos, Vector3d[] exactPos, IReadOnlyList<Index3i> rounded, IReadOnlyList<int> roundedSheets, List<Index2i> roundedKeys)
+            {
+                var materials = new List<int>();
+                foreach (Index2i key in sheetKeys) {
+                    if (key.a >= 0) add_sorted_unique(materials, key.a);
+                    if (key.b >= 0) add_sorted_unique(materials, key.b);
+                }
+                foreach (int m in materials)
+                    if (!keeps_cells(m, pos, exactPos, rounded, roundedSheets, roundedKeys)) return false;
+                return true;
+            }
+
+            bool keeps_cells(int m, Vector3d[] pos, Vector3d[] exactPos, IReadOnlyList<Index3i> rounded, IReadOnlyList<int> roundedSheets, List<Index2i> roundedKeys)
+            {
+                List<Index3i> exact = triangles_of(m, tris, sheets, sheetKeys);
+                Dictionary<int, double> cells = cells_of(exact, shells(null, this, exact), exactPos, true, out List<int> order);
+                List<Index3i> now = triangles_of(m, rounded, roundedSheets, roundedKeys);
+                int[] nowShell = shells(pos, null, now);
+                cells_of(now, nowShell, pos, false, out List<int> nowOrder);
+                // the area of each rounded shell that can come from each exact cell
+                var from = new Dictionary<int, Dictionary<int, double>>();
+                foreach (int s in order) from[s] = new Dictionary<int, double>();
+                for (int i = 0; i < now.Count; ++i) {
+                    int r = uf_find(nowShell, i);
+                    List<int> common = shells_of(m, now[i]);
+                    if (common == null) continue;
+                    foreach (int s in common) {
+                        if (!cells.ContainsKey(s)) continue;
+                        from[s].TryGetValue(r, out double area);
+                        from[s][r] = area + area_normal(pos, now[i]).Length;
+                    }
+                }
+                var candidates = new Dictionary<int, List<int>>();
+                foreach (int s in order) {
+                    candidates[s] = new List<int>();
+                    foreach (int r in nowOrder)
+                        if (from[s].TryGetValue(r, out double area) && 2 * area >= cells[s]) candidates[s].Add(r);
+                }
+                // a rounded cell for each exact one, by augmenting paths
+                var taken = new Dictionary<int, int>();
+                foreach (int s in order)
+                    if (!take(s, candidates, taken, new HashSet<int>())) return false;
+                return true;
+            }
+
+            // the shells of a material around a cell of it (order), and twice their area at the points given; exact: the sign of their volume at the exact points,
+            // else at these. Not the shells around something else inside a cell: their volume is negative
+            Dictionary<int, double> cells_of(List<Index3i> matTris, int[] shell, Vector3d[] pos, bool exact, out List<int> order)
+            {
+                var parts = new Dictionary<int, List<Index3i>>();
+                var all = new List<int>();
+                for (int i = 0; i < matTris.Count; ++i) {
+                    int s = uf_find(shell, i);
+                    if (!parts.TryGetValue(s, out List<Index3i> part)) { parts[s] = part = new List<Index3i>(); all.Add(s); }
+                    part.Add(matTris[i]);
+                }
+                order = new List<int>();
+                var cells = new Dictionary<int, double>();
+                foreach (int s in all) {
+                    int sign = exact ? volume_sign(parts[s]) : exact_volume_sign_of_tris(pos, parts[s], out _);
+                    if (sign <= 0) continue;
+                    order.Add(s);
+                    double area2 = 0;
+                    foreach (Index3i t in parts[s]) area2 += area_normal(pos, t).Length;
+                    cells[s] = area2;
+                }
+                return cells;
+            }
+
+            // the sign of the volume in a shell of the exact complex
+            int volume_sign(List<Index3i> shell)
+            {
+                var points = new Dictionary<int, ExactPoint3>();
+                var used = new List<int>();
+                foreach (Index3i t in shell)
+                    for (int k = 0; k < 3; ++k) {
+                        if (points.ContainsKey(t[k])) continue;
+                        points[t[k]] = Point(t[k]);
+                        used.Add(t[k]);
+                    }
+                return exact_shell_volume_sign(points, used, shell[0].a, shell, false);
+            }
+
+            static bool take(int s, Dictionary<int, List<int>> candidates, Dictionary<int, int> taken, HashSet<int> seen)
+            {
+                foreach (int r in candidates[s]) {
+                    if (!seen.Add(r)) continue;
+                    if (!taken.TryGetValue(r, out int other) || take(other, candidates, taken, seen)) {
+                        taken[r] = s;
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            static int[] shells(Vector3d[] pos, ExactComplexFans exact, List<Index3i> matTris)
+            {
+                var parent = new int[matTris.Count];
+                for (int i = 0; i < parent.Length; ++i) parent[i] = i;
+                pair_material_edges(pos, exact, matTris, parent);
+                return parent;
+            }
+
+            // the shells of the exact complex that all vertices of a rounded triangle of the material can come from; null if its vertices say nothing
+            List<int> shells_of(int material, Index3i rounded)
             {
                 Dictionary<int, List<int>> shells = shells_at(material);
                 List<int> common = null;
@@ -243,9 +361,7 @@ namespace g3
                     foreach (int s in common) if (at.Contains(s)) both.Add(s);
                     common = both;
                 }
-                if (common == null || common.Count != 1) return;
-                var shell = new Index2i(material, common[0]);
-                if (!found.Contains(shell)) found.Add(shell);
+                return common;
             }
 
             // the surviving vertex of each merged one (built per call: the coupled state's array changes in place between audits)
