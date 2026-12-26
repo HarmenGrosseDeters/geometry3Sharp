@@ -888,9 +888,9 @@ namespace gs
                     if (refined == null) break;
                     result = refined; selfFree = SelfIntersectionFree; badTriangles = nextBad; RefineRounds = round + 1;
                 }
-                if (CancelF()) return fail(Status.Cancelled);
                 phase("refine");
             }
+            if (CancelF()) return fail(Status.Cancelled);
 
             double wayBack = 0;
             if (recentred) {

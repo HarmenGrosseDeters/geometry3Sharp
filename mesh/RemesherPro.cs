@@ -178,8 +178,10 @@ namespace gs
                         bContinue = false;
                     if ((double)nSplits / (double)mesh.EdgeCount < 0.01)
                         bContinue = false;
-                    if (Cancelled())
+                    if (Cancelled()) {
+                        ResetQueue();
                         return;
+                    }
                 };
                 ResetQueue();
             }
@@ -241,8 +243,10 @@ namespace gs
                         bContinue = false;
                     if ((double)nSplits / (double)mesh.EdgeCount < 0.01)
                         bContinue = false;
-                    if (Cancelled())
+                    if (Cancelled()) {
+                        ResetQueue();
                         return;
+                    }
                 };
                 ResetQueue();
             }
@@ -453,6 +457,7 @@ namespace gs
             foreach (int cur_eid in edgesItr) {
                 if (Cancelled()) {
                     ResetQueue();
+                    cancel_inversion_guard();
                     end_ops();
                     end_pass();
                     return false;
@@ -493,6 +498,7 @@ namespace gs
 
             if (Cancelled()) {
                 ResetQueue();
+                cancel_inversion_guard();
                 end_pass();
                 return false;
             }
@@ -506,7 +512,9 @@ namespace gs
             end_smooth();
 
             if (Cancelled()) {
+                beforeSmoothing = null;
                 ResetQueue();
+                cancel_inversion_guard();
                 end_pass();
                 return false;
             }

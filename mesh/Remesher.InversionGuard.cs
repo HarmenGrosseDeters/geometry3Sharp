@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections;
 using System.Diagnostics;
@@ -113,6 +113,12 @@ namespace g3 {
                 Mesh = new DMesh3(mesh), Constraints = constraints?.Copy(), Signs = signsCached,
                 Parts = (int[])PartOfVertex?.Clone()
             };
+        }
+
+        /// <summary> Clear inversion-guard tracking when a pass ends early on cancellation without calling end_inversion_guard </summary>
+        private protected void cancel_inversion_guard()
+        {
+            guardRemovedVertices = null;
         }
 
         /// <summary> RejectInvertingPasses: restore the snapshot if the pass turned a closed component inside out. Returns true if it did </summary>

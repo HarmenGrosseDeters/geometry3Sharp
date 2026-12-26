@@ -239,12 +239,6 @@ namespace gs
             // The interior-constrained fill is checked against its surroundings and retried from the original hole with
             // shorter edges if it folds back over the seam or intersects the mesh (#1507)
             bool guarded = ConstrainToHoleInterior && OffsetDistance <= 0 && useLoop.Vertices.Length > 3;
-            AttemptCount = 0;
-            MostTriangles = 0;
-            RestoreIncomplete = false;
-            VolumeGuardRetried = false;
-            ConstrainedFallbackUsed = false;
-            VolumeChange = 0;
             // the fill that leaves the surroundings alone first; it leaves the mesh as it found it where it is declined
             insideDeclined = false;
             if (KeepSurroundings && !ConstrainToHoleInterior && !(OffsetDistance > 0) && useLoop.Vertices.Length > 3) {
