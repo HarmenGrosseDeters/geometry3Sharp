@@ -29,8 +29,8 @@ namespace gs
     ///     close to p, while an opposite wall or a crease is seen at a large angle. Independent of the
     ///     vertex density (large triangles are fine). Creases that fold by less than SeparationAngle count
     ///     as smooth. The angle is judged from the current ball, so a feature that the first ball (the inward ray's) sees as a whole within SeparationAngle
-    ///     of p is taken for such a fold too: a rib, groove or hole narrower than some 0.07 of the thickness below it can keep the thickness
-    ///     of the solid below. The thickness in the sense of a gauge ("does a ball of diameter t fit"), never larger
+    ///     of p is taken for such a fold too, and what is left around it is parallel to the surface at p: a rib or groove lower than some 0.07 of the whole
+    ///     thickness, and a boss or pin of any height whose top is that narrow (2 x 2 x 3 on a plate of 10: 13, not 2), keep the thickness of the solid below. The thickness in the sense of a gauge ("does a ball of diameter t fit"), never larger
     ///     than Ray. A ball tangent at a polyhedral vertex is not defined at creases (it cuts both faces),
     ///     so vertex values are the area weighted mean of the values of the vertex's triangles.
     /// The rays use the watertight ray-triangle test of Woop, Benthin and Wald, "Watertight ray/triangle
@@ -303,7 +303,8 @@ namespace gs
             if (scale == 1 && FarFromOrigin(Mesh) == false)
                 return null;
             lock (toleranceLock) {
-                Spatial = ownSpatial = null;        // (a tree of an earlier state of the mesh, near the origin)
+                Spatial = null;         // (first: a Spatial that is not ownSpatial is taken for the caller's)
+                ownSpatial = null;      // (a tree of an earlier state of the mesh, near the origin)
                 ownSpatialSource = null;
                 if (localCopy == null || localSource != Mesh || localStamp != Mesh.ShapeTimestamp) {
                     localOffset = Mesh.CachedBounds.Center;
@@ -573,7 +574,7 @@ namespace gs
                         Vector3d w = closest - c;
                         double wl = w.Length;
                         // p lies in direction +n from c
-                        if (wl > 0 && n.Dot(w) > cosSep * wl) {
+                        if (wl > 0 && n.Dot(w) > (cosSep + 1e-12) * wl) {      // (at 90 degrees the walls of a rib are on the cone up to rounding: they count)
                             // seen close to p: the folded neighborhood, not a wall. But a large triangle that folds by more than that (the side of a rib,
                             // seen from the ball below its top) can reach out of that cone and still into the ball
                             if (n.Dot(tn) > cosSep) return;
@@ -598,9 +599,9 @@ namespace gs
         }
 
         // the point of tri nearest to c among those that c sees at an angle of at least acos(cosSep) to n, if it is nearer than sqrt(limitSqr): its squared distance
-        // (limitSqr if there is none). Called if the nearest point of all, q, is not such a point and the triangle folds by more than that angle. Then the foot f of c on
-        // its plane is outside the cone too, and the point wanted is where an edge leaves the cone: from any other point outside, the way to q comes nearer until it
-        // meets the cone, and along the cone (in the plane a conic, with f on its axis and outside) the distance falls towards the vertex next to f, where the way to f is free
+        // (limitSqr if there is none). Called if the nearest point of all, q, is not such a point. From any other point of tri outside the cone the way to q comes nearer
+        // until it meets the cone, so the point wanted is on the cone. There (in the plane of tri a conic) the distance from c is n . w / cosSep and has its extremes on
+        // the axis of the conic, the line through the foot of c along the projection of n: the point is one of those, or where an edge leaves the cone
         static double nearest_outside_cone(Triangle3d tri, Vector3d c, Vector3d n, double cosSep, double limitSqr, out Vector3d nearest)
         {
             double best = limitSqr;
@@ -615,6 +616,19 @@ namespace gs
                     }
                 });
             }
+            Vector3d normal = tri.Normal, foot = (tri.V0 - c).Dot(normal) * normal, axis = n - n.Dot(normal) * normal;
+            // (parallel to the surface at p the conic is a circle around the ray from p: each of its points is as near, and the ray would have met a triangle that holds all of it)
+            if (axis.Length > 1e-9)
+                cone_crossings(foot, axis, n, cosSep, (t) => {
+                    Vector3d w = foot + t * axis;
+                    if (!(w.LengthSquared < best))
+                        return;
+                    for (int j = 0; j < 3; ++j)
+                        if (!((tri[(j + 1) % 3] - tri[j]).Cross(c + w - tri[j]).Dot(normal) >= 0))
+                            return;
+                    best = w.LengthSquared;
+                    bestPoint = c + w;
+                });
             nearest = bestPoint;
             return best;
         }

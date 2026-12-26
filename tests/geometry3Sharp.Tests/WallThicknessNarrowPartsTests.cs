@@ -184,6 +184,73 @@ namespace geometry3Sharp.Tests
             Assert.InRange(w.ThicknessAt(p, Vector3d.AxisZ), TrueBall(mesh, p, Vector3d.AxisZ) - 1e-6, 10 + height + 1e-9);
         }
 
+        // a block of 40 x 40 x 20 with a slit under a slanted roof: its roof falls along x from roof by slope per unit, from x0 to x1, half as wide as half
+        static DMesh3 Slit(double x0, double x1, double half, double roof, double slope, double high)
+        {
+            DMesh3 mesh = Cells(new double[] { 0, 40 }, new double[] { 0, 40 }, new double[] { 0, 20 }, (x, y, z) => true);
+            DMesh3 slit = Cells(new[] { x0, x1 }, new[] { 20 - half, 20 + half }, new double[] { 0, 1 }, (x, y, z) => true);
+            foreach (int vid in slit.VertexIndices()) {
+                Vector3d v = slit.GetVertex(vid);
+                slit.SetVertex(vid, new Vector3d(v.x, v.y, roof - slope * (v.x - x0) - (1 - v.z) * high));
+            }
+            slit.ReverseOrientation();
+            MeshEditor.Append(mesh, slit);
+            return mesh;
+        }
+
+        [Fact]
+        public void InscribedSphere_BesideASlitUnderASlantedRoof_IsTheTrueBall()
+        {
+            // the point on the block's top is beside the slit, and the ball below it meets the slit's roof. In the first case it meets it in the middle of a triangle, not
+            // at an edge (without that point: 16.76)
+            Vector3d p = new Vector3d(20, 20, 20);
+            var r = new Random(3930);
+            for (int k = 0; k < 40; ++k) {
+                DMesh3 mesh = k == 0 ? Slit(21.934, 33.589, 5.310, 18.956, 0.328, 0.077)
+                    : Slit(20.5 + 3 * r.NextDouble(), 28 + 8 * r.NextDouble(), 2 + 6 * r.NextDouble(), 14 + 5 * r.NextDouble(), 0.5 * r.NextDouble() - 0.1, 0.05 + 2 * r.NextDouble());
+                double t = TrueBall(mesh, p, Vector3d.AxisZ);
+                var w = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere };
+                if (k == 0)
+                    Assert.InRange(t, 4.45, 4.47);
+                Assert.True(Math.Abs(w.ThicknessAt(p, Vector3d.AxisZ) - t) < 1e-3 * t, $"case {k}: {w.ThicknessAt(p, Vector3d.AxisZ)}, true {t}");
+            }
+        }
+
+        [Theory]
+        [InlineData(60)]
+        [InlineData(90)]
+        public void InscribedSphere_WithOtherSeparationAngles_StopsAtTheSidesOfARib(double angle)
+        {
+            foreach (double tilt in new[] { 0, 17, 40, 73 }) {
+                Matrix3d turn = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, tilt);
+                DMesh3 mesh = Rib(2, 20, 10);
+                MeshTransforms.PerVertexTransform(mesh, (v) => turn * v);
+                var w = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere, SeparationAngle = angle };
+                foreach (double x in new[] { 30.3, 30.7, 31, 31.6 }) {
+                    Vector3d p = turn * new Vector3d(x, 20, 30), n = turn * Vector3d.AxisZ;
+                    double t = w.ThicknessAt(p, n), ball = 2 * Math.Min(x - 30, 32 - x);
+                    // (the rib is so high that the first ball sees its sides at 90 degrees from p, where the last one touches them)
+                    Assert.True(t > ball * (1 - 1e-5) && t < ball * (1 + 1e-3), $"tilt {tilt}, x {x}: {t}, not {ball}");
+                }
+                Assert.True(w.Compute());
+                foreach (int tid in mesh.TriangleIndices())
+                    Assert.True(w.TriangleThickness[tid] > TrueBall(mesh, mesh.GetTriCentroid(tid), mesh.GetTriNormal(tid)) * (1 - 1e-5));
+            }
+        }
+
+        [Theory]
+        [InlineData(100)]
+        [InlineData(150)]
+        public void InscribedSphere_WithASeparationAngleAbove90_DoesNotTakeAFaceNearThePointForAWall(double angle)
+        {
+            // a plate of 10 on a stem 4 wide and 20 high. The ball below the middle of the top is 30 thick (the sides of the stem fold by 90 degrees only, no wall here);
+            // the plate's lower side is above its centre, in the half of the cone's extension that does not count
+            DMesh3 mesh = Cells(new double[] { 0, 38, 42, 80 }, new double[] { 0, 80 }, new double[] { 0, 20, 30 }, (x, y, z) => z > 20 || (x > 38 && x < 42));
+            var w = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere, SeparationAngle = angle };
+            // (at y = 60 the diagonals of the stem's sides are at the height of the first centre, so that neither of their triangles is seen from it below the cone only)
+            Assert.Equal(30, w.ThicknessAt(new Vector3d(40, 60, 30), Vector3d.AxisZ), 9);
+        }
+
         [Fact]
         public void ManyPartsStoredInsideOut_AreTurnedByTheSignOfTheirVolume()
         {
