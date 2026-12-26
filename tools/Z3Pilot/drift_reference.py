@@ -1166,6 +1166,11 @@ def _library_files():
     return sorted(found)
 
 
+# the files of MeshRoundingRepair whose code the facts below are read from, as one text (the class is split into partial files)
+CLASS_FILES = tuple('MeshRoundingRepair%s.cs' % part
+                    for part in ('', '.SpatialIndex', '.Partners', '.Effort', '.Evaluation', '.Edits', '.Searches'))
+
+
 def source_contract():
     """The code against the rule: the facts the note's lemma assumes (section 3.4: one place writes positions, only
     try_move, try_collapse and the joint move try_move_pair propose a moved vertex and list every triangle of it), and the rule itself as implemented
@@ -1173,17 +1178,17 @@ def source_contract():
     the ids of its added triangles before commit_drift; the records start at Apply). The check-mode blocks are in the
     compared methods; what they check is tested by the C# check-mode tests (RoundingDriftApexTests,
     MeshRoundingRepairTestsDriftReference)."""
-    text = (ROOT / 'mesh_ops/MeshRoundingRepair.cs').read_text(encoding='utf-8-sig')
+    text = ''.join((ROOT / 'mesh_ops' / name).read_text(encoding='utf-8-sig') for name in CLASS_FILES)
     norm = lambda x: re.sub(r'\s+', '', re.sub(r'//[^\n]*', '', x))
     # the further parts of the class hold no code that writes a position or a drift record, proposes a moved vertex or judges
-    # an edit: the facts below are read from the main file only
+    # an edit: the facts below are read from CLASS_FILES only
     for part in ('PairTests', 'HubIndex', 'Components'):
         code = re.sub(r'//[^\n]*', '', (ROOT / ('mesh_ops/MeshRoundingRepair.%s.cs' % part)).read_text(encoding='utf-8-sig'))
         found = re.search(r'Mesh\.Set|\bset_vertex\(|\bmoved(V|V2|Pos|Pos2)\s*=[^=]|\bimproves(_core)?\(|\bcommit_drift\b|'
                           r'\bproposed_drift\b|\bwithin_bound\b|\bAllowedPositionF\b|\btry_move_pair\b|\brefCarry\b|'
                           r'\bapply\(|\broom_at\(|\btry_merge_zero_length\(|move_bound', code)
         if found:
-            raise ValueError('MeshRoundingRepair.%s.cs: %s belongs in the main file; review drift_reference.py' % (part, found[0]))
+            raise ValueError('MeshRoundingRepair.%s.cs: %s belongs in a file of CLASS_FILES; review drift_reference.py' % (part, found[0]))
     # one place writes positions
     if text.count('Mesh.SetVertex(') != 1 or 'Mesh.SetVertex(v, p);' not in _method(text, 'void set_vertex('):
         raise ValueError('positions are written outside set_vertex; review drift_reference.py')

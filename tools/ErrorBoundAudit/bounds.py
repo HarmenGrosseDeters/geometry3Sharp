@@ -737,7 +737,7 @@ def along_approx(c, r):
     r.observe_err(v, b)
 
 
-@entry('AR-14 BoxGrid2 box pad', ARR,
+@entry('AR-14 BoxGrid2 box pad', 'mesh_ops/ExactMeshArrangement.Triangulate.cs',
        ['double w = e + 4 * U * (Math.Abs(r[k]) + e);', 'r[k] += (k < 2) ? -w : w;'],
        'the box side moved by w contains the exact coordinate (within e of the approximation)', 'none',
        'e + 4 * 2^-52 (|r| + e)', emin=-300, emax=300, normal_only=True)

@@ -300,39 +300,69 @@ namespace gs
             qtFace.Add(-1);
             for (int f = 0; f < fEdge.Count; ++f) qt_update(f);
 
-            // lateral limits: the normal rays at the ends of open toes
+            // lateral limits: the normal rays at the ends of open toes, each through the toe ends that it passes within rounding
             var limits = new List<OwnLimit>();
+            Dictionary<int, Vector2d> limitDir;
+            var through = limits_through_ends(toes, closed, domainSign, toeIndex, S, out limitDir);
             for (int t = 0; t < toes.Count; ++t) {
                 if (closed[t] || mouth[t]) continue;
                 var p = toes[t];
                 int n = p.Count;
                 Vector2d u0 = (p[1].xy - p[0].xy).Normalized, u1 = (p[n - 1].xy - p[n - 2].xy).Normalized;
-                Func<Vector2d, Vector2d> normal = (u) => domainSign[t] > 0 ? new Vector2d(-u.y, u.x) : new Vector2d(u.y, -u.x);
-                int l0, l1, ahead0, ahead1;
-                Vector2d n0 = normal(u0), n1 = normal(u1);
-                int b0 = add_ray(p[0].xy, n0, u0, 4 * S, t, 0, out l0, out ahead0);
-                int b1 = add_ray(p[n - 1].xy, n1, -u1, 4 * S, t, n - 2, out l1, out ahead1);
-                limits.Add(new OwnLimit { Toe = t, Bar = b0, Line = l0, Ahead = ahead0 });
-                limits.Add(new OwnLimit { Toe = t, Bar = b1, Line = l1, Ahead = ahead1 });
+                Action<int, Vector2d, int> add = (end, domainDir, seg) => {
+                    List<int> ends = through[end];
+                    var l = new OwnLimit { Toe = t, Lines = new List<int>(), Ahead = new List<int>() };
+                    for (int i = 0; i + 1 < ends.Count; ++i) {
+                        Vector2d a = pts[ends[i]], b = pts[ends[i + 1]];
+                        l.Lines.Add(K.PointLine(a, b));
+                        l.Ahead.Add(K.PointLine(a, a + new Vector2d(-(b.y - a.y), b.x - a.x)));
+                        straightCorners.Add(kv[ends[i + 1]]);
+                    }
+                    // (past the last end as the last of them whose own limit runs the same way, so that both are one line)
+                    Vector2d last = pts[ends[ends.Count - 1]], dir = limitDir[ends.Last(q => limitDir[q].Dot(limitDir[end]) > 0)], far = last + 4 * S * dir;
+                    l.Lines.Add(K.PointLine(last, far));
+                    // ahead of the point: negative side of the line through it and it + perp(dir)
+                    l.Ahead.Add(K.PointLine(last, last + 4 * S * new Vector2d(-dir.y, dir.x)));
+                    l.Bar = barToe.Count;
+                    barToe.Add(t); barSeg.Add(seg); barDomainSign.Add(ExactPredicates.Orient2d(last, far, last + 4 * S * domainDir));
+                    for (int i = 0; i < l.Lines.Count; ++i) split_along(l, i);
+                    limits.Add(l);
+                };
+                add(toeIndex[t], u0, 0);
+                add(toeIndex[t] + n - 1, -u1, n - 2);
             }
 
             return set_reach(closed, limits, out why, out where);
         }
 
-        // an end limit of an open toe: the ray along the normal at that end, away from the design side (all of it, also past a toe)
+        // an end limit of an open toe: the ray along the normal at that end, away from the design side (all of it, also past a toe). Where
+        // it passes ends of other toes within rounding (limits_through_ends), the segments through them, then the ray from the last:
+        // piece i is on Lines[i], from Ahead[i] to Ahead[i + 1]
         struct OwnLimit
         {
-            public int Toe, Bar, Line, Ahead;
+            public int Toe, Bar;
+            public List<int> Lines, Ahead;
         }
 
-        bool on_limit(OwnLimit l, int v) { return K.Side(v, l.Line) == 0 && K.Side(v, l.Ahead) <= 0; }
+        bool on_piece(OwnLimit l, int i, int v)
+        {
+            return K.Side(v, l.Lines[i]) == 0 && K.Side(v, l.Ahead[i]) <= 0 && (i + 1 == l.Lines.Count || K.Side(v, l.Ahead[i + 1]) >= 0);
+        }
+
+        // the piece of the limit that the edge from a to b lies on, -1 if none
+        int piece_at(OwnLimit l, int a, int b)
+        {
+            for (int i = 0; i < l.Lines.Count; ++i)
+                if (on_piece(l, i, a) && on_piece(l, i, b)) return i;
+            return -1;
+        }
 
         // the bar of the first of these limits that half-edge h lies on, -1 if none
         int limit_at(List<OwnLimit> own, int h)
         {
             int a = hOrig[h], b = hOrig[hTwin[h]];
             foreach (var l in own)
-                if (on_limit(l, a) && on_limit(l, b)) return l.Bar;
+                if (piece_at(l, a, b) >= 0) return l.Bar;
             return -1;
         }
 
@@ -400,8 +430,9 @@ namespace gs
                 if (own_bar(t, h)) return hBarSide[h] == barDomainSign[hBar[h]] ? 1 : -1;
                 OwnLimit l;
                 if (limitAt.TryGetValue(h, out l) == false) return 0;
+                int line = l.Lines[piece_at(l, hOrig[h], hOrig[hTwin[h]])];
                 foreach (int x in cycle(hFace[h])) {
-                    int s = K.Side(hOrig[x], l.Line);
+                    int s = K.Side(hOrig[x], line);
                     if (s != 0) return s == barDomainSign[l.Bar] ? 1 : -1;
                 }
                 return 0;
@@ -434,11 +465,11 @@ namespace gs
                 if (hAlive[h] == false) continue;
                 int a = hOrig[h];
                 if (own_bar(t, h)) { onToe.Add(a); onToe.Add(hOrig[hTwin[h]]); }
-                if (on_limit(l, a) == false || on_limit(l, hOrig[hTwin[h]]) == false) continue;
+                if (piece_at(l, a, hOrig[hTwin[h]]) < 0) continue;
                 List<int> at;
                 if (from.TryGetValue(a, out at) == false) from[a] = at = new List<int>();
                 at.Add(h);
-                if (K.Side(a, l.Ahead) == 0) v = a;
+                if (K.Side(a, l.Ahead[0]) == 0) v = a;
             }
             var result = new List<int>();
             for (int last = -1; v >= 0; ) {
@@ -448,7 +479,7 @@ namespace gs
                 result.Add(next); result.Add(hTwin[next]);
                 last = v; v = dest(next);
                 // (limits that run towards each other on one line do not end each other)
-                if (onToe.Contains(v) || (on_limit(other, v) && K.Side(last, other.Line) != 0)) break;
+                if (onToe.Contains(v) || Enumerable.Range(0, other.Lines.Count).Any(i => on_piece(other, i, v) && K.Side(last, other.Lines[i]) != 0)) break;
             }
             return result;
         }
@@ -470,6 +501,51 @@ namespace gs
                     reached[g] = true; stack.Push(g);
                 }
             return reached;
+        }
+
+        // Two end limits on one line up to rounding (toes whose ends lie level, facing each other or one behind the other) leave a strip
+        // between them of 1e-16 of the size, with slopes of its own: a ridge across it is shorter than a rounding, and the surface or the
+        // composite closes over it. So a limit that passes the end of another open toe within rounding, along that toe's own limit,
+        // goes through that end. Per end of an open toe (its point's index) the ends its limit goes through, itself first.
+        // dirs: the direction of the limit at each end.
+        Dictionary<int, List<int>> limits_through_ends(List<List<Vector3d>> toes, List<bool> closed, List<int> domainSign, List<int> toeIndex, double S,
+                                                       out Dictionary<int, Vector2d> dirs)
+        {
+            dirs = new Dictionary<int, Vector2d>();
+            var result = new Dictionary<int, List<int>>();
+            var at = new Dictionary<int, Vector2d>();
+            var length = new Dictionary<int, double>();
+            double far = 0;
+            for (int t = 0; t < toes.Count; ++t) {
+                var p = toes[t];
+                int n = p.Count;
+                foreach (Vector3d v in p) far = Math.Max(far, Math.Max(Math.Abs(v.x), Math.Abs(v.y)));
+                if (closed[t]) continue;
+                foreach (int i in new[] { 0, n - 1 }) {
+                    Vector2d d = i == 0 ? p[1].xy - p[0].xy : p[n - 1].xy - p[n - 2].xy, u = d.Normalized;
+                    int id = toeIndex[t] + i;
+                    at[id] = p[i].xy; length[id] = d.Length;
+                    dirs[id] = domainSign[t] > 0 ? new Vector2d(-u.y, u.x) : new Vector2d(u.y, -u.x);
+                }
+            }
+            // (4e-9 of the size: twice MinFeatureSize, below which vertices merge, of a design near the origin or in a local frame at the
+            // default margin; and no finer than the rounding of the coordinates. That rounding over a segment's length turns its normal)
+            double rounding = 8 * MathUtil.Epsilon * far, eps = Math.Max(4e-9 * S, rounding);
+            foreach (int e in at.Keys.OrderBy(x => x)) {
+                Vector2d p = at[e], dir = dirs[e];
+                var passed = new List<KeyValuePair<double, int>>();
+                foreach (int q in at.Keys) {
+                    Vector2d d = at[q] - p;
+                    double along = d.Dot(dir);
+                    if (!(along > eps) || Math.Abs(d.DotPerp(dir)) > eps + rounding * along / length[e]) continue;
+                    if (Math.Abs(dirs[q].DotPerp(dir)) > eps / S + rounding / length[e] + rounding / length[q]) continue;
+                    passed.Add(new KeyValuePair<double, int>(along, q));
+                }
+                var ends = new List<int> { e };
+                ends.AddRange(passed.OrderBy(x => x.Key).ThenBy(x => x.Value).Select(x => x.Value));
+                result[e] = ends;
+            }
+            return result;
         }
 
         // the normals at both ends of open toe t point along the segment between the ends, towards the other end (to within
@@ -517,29 +593,19 @@ namespace gs
             return c0 * c1 <= 0 && a0 * a1 <= 0;
         }
 
-        int add_ray(Vector2d u0, Vector2d dir, Vector2d domainDir, double R, int toe, int seg, out int line, out int ahead)
+        // the faces split along piece i of the limit (Simplify takes the edges beyond it out again)
+        void split_along(OwnLimit l, int i)
         {
-            int bar = barToe.Count;
-            barToe.Add(toe); barSeg.Add(seg);
-            Vector2d far = u0 + R * dir;
-            line = K.PointLine(u0, far);
-            barDomainSign.Add(ExactPredicates.Orient2d(u0, far, u0 + R * domainDir));
-            // ahead of u0: negative side of the line through u0 and u0 + perp(dir)
-            ahead = K.PointLine(u0, u0 + R * new Vector2d(-dir.y, dir.x));
             int nf = fEdge.Count;
             for (int f = 0; f < nf; ++f) {
-                bool anyAhead = false;
-                foreach (int h in cycle(f)) if (K.Side(hOrig[h], ahead) < 0) { anyAhead = true; break; }
-                if (anyAhead == false) continue;
+                bool ahead = false, before = i + 1 == l.Ahead.Count;
+                foreach (int h in cycle(f)) {
+                    ahead |= K.Side(hOrig[h], l.Ahead[i]) < 0;
+                    before = before || K.Side(hOrig[h], l.Ahead[i + 1]) > 0;
+                }
                 int neg, pos, chord;
-                if (split_face(f, line, out neg, out pos, out chord) == false) continue;
-                int a = hOrig[chord], b = hOrig[hTwin[chord]];
-                if (K.Side(a, ahead) > 0 || K.Side(b, ahead) > 0) continue;
-                // neg (the chord's face) is on the negative side of the line, pos on the positive
-                hBar[chord] = bar; hBarSide[chord] = -1;
-                hBar[hTwin[chord]] = bar; hBarSide[hTwin[chord]] = 1;
+                if (ahead && before) split_face(f, l.Lines[i], out neg, out pos, out chord);
             }
-            return bar;
         }
 
         static bool polygon_ccw(List<Vector3d> p)
@@ -1187,6 +1253,8 @@ namespace gs
         /// <summary> Simplify: the number of rays cut (the reflex corners of the components) </summary>
         internal int RayCount;
 
+        // the toe ends that the end limits of other toes go through (limits_through_ends)
+        readonly HashSet<int> straightCorners = new HashSet<int>();
         List<int> comp;
         HashSet<int> cut;
         List<int> ordered;
@@ -1229,6 +1297,8 @@ namespace gs
             int u = hOrig[h], v = hOrig[x], w = hOrig[hTwin[x]];
             if (u == w) return true;
             if (on_one_line(h, x)) return false;
+            // (a limit that goes through another toe's end bends there by the rounding only: a ray would leave a sliver beside it)
+            if (hBar[h] >= toeBarriers && hBar[x] >= toeBarriers && straightCorners.Contains(v)) return false;
             return K.Orient(u, v, w) < 0;
         }
 
@@ -1567,7 +1637,8 @@ namespace gs
         }
 
         // where the surface steps (an end line or a toe with slope faces on both sides), the corners of the faces at a position are
-        // grouped into sectors that are connected without crossing a barrier: each gets its own vertex
+        // grouped into sectors that are connected without crossing a barrier: each gets its own vertex. Likewise where two parts of the
+        // domain touch in a point only (an end line that passes the end of another toe), if their heights there differ
         void find_sectors(Dictionary<Vector2d, Vector2d> repOf, out Dictionary<long, int> sectorOf, out Dictionary<int, List<int>> labels)
         {
             sectorOf = null; labels = null;
@@ -1575,7 +1646,15 @@ namespace gs
             var stepAt = new HashSet<Vector2d>();
             for (int h = 0; h < hOrig.Count; ++h)
                 if (hAlive[h] && hBar[h] >= 0 && in_domain(hFace[h]) && in_domain(hFace[hTwin[h]])) { stepAt.Add(at(hOrig[h])); stepAt.Add(at(hOrig[hTwin[h]])); }
-            if (stepAt.Count == 0) return;
+            // (elsewhere one edge of the domain's boundary starts at a position)
+            var once = new HashSet<Vector2d>();
+            var touchAt = new HashSet<Vector2d>();
+            for (int h = 0; h < hOrig.Count; ++h) {
+                if (hAlive[h] == false || in_domain(hFace[h]) == false || in_domain(hFace[hTwin[h]])) continue;
+                Vector2d p = at(hOrig[h]);
+                if (p != at(hOrig[hTwin[h]]) && once.Add(p) == false && stepAt.Contains(p) == false) touchAt.Add(p);
+            }
+            if (stepAt.Count == 0 && touchAt.Count == 0) return;
             var uf = new int[hOrig.Count];
             for (int i = 0; i < uf.Length; ++i) uf[i] = i;
             for (int h = 0; h < hOrig.Count; ++h) {
@@ -1586,6 +1665,21 @@ namespace gs
                 if (in_domain(hFace[t]) && (hBar[h] < 0 || fLabel[hFace[t]] == fLabel[hFace[h]])) union(uf, h, hNext[t]);
             }
             sectorOf = new Dictionary<long, int>(EdgeKeyComparer.Instance); labels = new Dictionary<int, List<int>>();
+            if (touchAt.Count > 0) {
+                var low = new Dictionary<Vector2d, Dictionary<int, double>>();
+                foreach (int f in OrderedFaces())
+                    foreach (int h in cycle(f)) {
+                        Vector2d p = at(hOrig[h]);
+                        if (touchAt.Contains(p) == false) continue;
+                        Dictionary<int, double> heights;
+                        if (low.TryGetValue(p, out heights) == false) low[p] = heights = new Dictionary<int, double>();
+                        int root = find(uf, h);
+                        double z = K.Height(fLabel[f], p.x, p.y), z0;
+                        heights[root] = heights.TryGetValue(root, out z0) ? MathUtil.MinExact(z0, z) : z;
+                    }
+                foreach (var kv in low)
+                    if (kv.Value.Values.Distinct().Count() > 1) stepAt.Add(kv.Key);
+            }
             foreach (int f in OrderedFaces())
                 foreach (int h in cycle(f)) {
                     if (stepAt.Contains(at(hOrig[h])) == false) continue;
@@ -2052,7 +2146,8 @@ namespace gs
         /// <summary>
         /// Repair (TERRAIN.md 5.4): collapse the edges shorter than minLength, shortest first, onto the end whose planes
         /// contain the other end's planes, so the triangles stay in their cells; vertices on the toe or a lateral limit
-        /// are only removed onto another such vertex. Returns the number of collapses.
+        /// are only removed onto another such vertex, and (barriersAt) over more than cornerMove only onto one that is on all of its barriers.
+        /// Where the surface steps, all sides of the step go together ('height': of a vertex, for a side that ends there). Returns the number of collapses.
         /// </summary>
         public static int CollapseShortEdges(DMesh3 mesh, List<List<int>> labels, List<bool> onBarrier, double minLength)
         {
@@ -2064,9 +2159,11 @@ namespace gs
         /// ReplayCollapses on a realization with the same vertices in XY (another lowering λ: the lengths are in 3D, so
         /// they move with z, and the decisions are made once per build, TERRAIN.md 5.4)
         /// </summary>
-        internal static int CollapseShortEdges(DMesh3 mesh, List<List<int>> labels, List<bool> onBarrier, double minLength, List<Vector2d[]> made)
+        internal static int CollapseShortEdges(DMesh3 mesh, List<List<int>> labels, List<bool> onBarrier, double minLength, List<Vector2d[]> made,
+                                               Func<int, double> height = null, Dictionary<Vector2d, List<int>> barriersAt = null, double cornerMove = 0)
         {
             int count = 0;
+            var steps = step_vertices(mesh);
             for (bool again = true; again;) {
                 again = false;
                 var edges = mesh.EdgeIndices().Select(e => new KeyValuePair<double, int>(edge_length(mesh, e), e))
@@ -2083,8 +2180,19 @@ namespace gs
                         DMesh3.EdgeCollapseInfo info;
                         Vector3d kp = mesh.GetVertex(keep);
                         Vector2d rp = mesh.GetVertex(remove).xy;
+                        // (a corner of the domain that goes takes the area beside its other barrier with it, up to its move times that barrier's length)
+                        List<int> br, bk;
+                        if (barriersAt != null && kp.xy.Distance(rp) > cornerMove && barriersAt.TryGetValue(rp, out br) && (barriersAt.TryGetValue(kp.xy, out bk) == false || br.All(x => bk.Contains(x)) == false)) continue;
+                        List<int> other;
+                        if (steps.TryGetValue(rp, out other) && other.All(w => {
+                            if (w == remove) return true;
+                            int k = neighbour_at(mesh, w, kp.xy);
+                            if (k < 0) return height != null && collapse_keeps_shapes(mesh, keep, w, minLength);
+                            return labels[w].All(l => labels[k].Contains(l)) && collapse_keeps_shapes(mesh, k, w, minLength);
+                        }) == false) continue;
                         if (mesh.CollapseEdge(keep, remove, out info) == MeshResult.Ok) {
                             mesh.SetVertex(keep, kp);
+                            collapse_other_sides(mesh, steps, keep, remove, kp.xy, rp, height);
                             if (made != null) made.Add(new[] { kp.xy, rp });
                             count++;
                             again = true;
@@ -2096,28 +2204,93 @@ namespace gs
             return count;
         }
 
+        // where the surface steps, each side has its own vertex at a place, and the composite takes a step only from equal edges on both sides:
+        // the places with more than one vertex
+        static Dictionary<Vector2d, List<int>> step_vertices(DMesh3 mesh)
+        {
+            var first = new Dictionary<Vector2d, int>();
+            var steps = new Dictionary<Vector2d, List<int>>();
+            foreach (int v in mesh.VertexIndices()) {
+                Vector2d p = mesh.GetVertex(v).xy;
+                int f;
+                List<int> l;
+                if (first.TryGetValue(p, out f) == false) { first[p] = v; continue; }
+                if (steps.TryGetValue(p, out l) == false) steps[p] = l = new List<int> { f };
+                l.Add(v);
+            }
+            return steps;
+        }
+
+        static int neighbour_at(DMesh3 mesh, int v, Vector2d p)
+        {
+            foreach (int n in mesh.VtxVerticesItr(v)) if (mesh.GetVertex(n).xy == p) return n;
+            return -1;
+        }
+
+        // 'remove' at rp has gone to 'keep' at kp: the vertices of the other sides at rp go there too, into their neighbour there, or where
+        // that side has no vertex there (it ends at rp) they move, onto the lowest of their planes ('height', mirrored for fill)
+        static void collapse_other_sides(DMesh3 mesh, Dictionary<Vector2d, List<int>> steps, int keep, int remove, Vector2d kp, Vector2d rp,
+                                         Func<int, double> height)
+        {
+            List<int> other, there;
+            if (steps.TryGetValue(rp, out other) == false) return;
+            steps.Remove(rp);
+            if (steps.TryGetValue(kp, out there) == false) steps[kp] = there = new List<int> { keep };
+            foreach (int w in other) {
+                if (w == remove) continue;
+                int k = neighbour_at(mesh, w, kp);
+                Vector3d p = k >= 0 ? mesh.GetVertex(k) : Vector3d.Zero;
+                DMesh3.EdgeCollapseInfo info;
+                if (k >= 0 && mesh.CollapseEdge(k, w, out info) == MeshResult.Ok) { mesh.SetVertex(k, p); continue; }
+                if (k >= 0 || height == null) continue;
+                mesh.SetVertex(w, new Vector3d(kp.x, kp.y, mesh.GetVertex(w).z));
+                mesh.SetVertex(w, new Vector3d(kp.x, kp.y, height(w)));
+                there.Add(w);
+            }
+        }
+
         /// <summary>
         /// The collapses of CollapseShortEdges again, on a realization with the same vertices in XY: each the edge
         /// between the vertices at the recorded ends, in order, onto the kept one (its position kept). Returns the
         /// number made (fewer if an edge is not there; the exact check of every triangle decides).
         /// </summary>
-        internal static int ReplayCollapses(DMesh3 mesh, List<Vector2d[]> made)
+        internal static int ReplayCollapses(DMesh3 mesh, List<Vector2d[]> made, Func<int, double> height = null)
         {
             var at = new Dictionary<Vector2d, int>();
             foreach (int v in mesh.VertexIndices()) at[mesh.GetVertex(v).xy] = v;
+            var steps = step_vertices(mesh);
             int count = 0;
             foreach (Vector2d[] c in made) {
-                int keep, remove;
-                if (at.TryGetValue(c[0], out keep) == false || at.TryGetValue(c[1], out remove) == false) continue;
-                if (mesh.FindEdge(keep, remove) < 0) continue;
+                int keep = -1, remove;
+                if (at.TryGetValue(c[1], out remove) == false) continue;
+                List<int> sides;
+                if (steps.TryGetValue(c[1], out sides) == false) keep = neighbour_at(mesh, remove, c[0]);
+                else
+                    foreach (int v in sides) {
+                        int k = neighbour_at(mesh, v, c[0]);
+                        if (k >= 0) { keep = k; remove = v; break; }
+                    }
+                if (keep < 0) continue;
                 Vector3d kp = mesh.GetVertex(keep);
                 DMesh3.EdgeCollapseInfo info;
                 if (mesh.CollapseEdge(keep, remove, out info) != MeshResult.Ok) continue;
                 mesh.SetVertex(keep, kp);
+                collapse_other_sides(mesh, steps, keep, remove, c[0], c[1], height);
                 at.Remove(c[1]);
                 count++;
             }
             return count;
+        }
+
+        /// <summary> the height of a vertex of a realization: the lowest of its planes, lowered by 'lower' (as Realize) </summary>
+        internal Func<int, double> HeightOf(DMesh3 mesh, double lower, bool fill)
+        {
+            return v => {
+                Vector3d p = mesh.GetVertex(v);
+                double z = double.MaxValue;
+                foreach (int l in OutLabels[v]) z = MathUtil.MinExact(z, K.Height(l, p.x, p.y, lower));
+                return fill ? -z : z;
+            };
         }
 
         static double edge_length(DMesh3 m, int e)

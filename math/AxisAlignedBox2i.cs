@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 
 
@@ -313,7 +314,7 @@ namespace g3
 
         public override string ToString()
         {
-            return string.Format("x[{0},{1}] y[{2},{3}]", Min.x, Max.x, Min.y, Max.y);
+            return string.Format(CultureInfo.InvariantCulture, "x[{0},{1}] y[{2},{3}]", Min.x, Max.x, Min.y, Max.y);
         }
 
 

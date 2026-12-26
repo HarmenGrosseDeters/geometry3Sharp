@@ -91,6 +91,94 @@ namespace geometry3Sharp.Tests
             Assert.Equal(N0 - 2, f.FillTriangles.Length);
         }
 
+        // above the 500 vertices of LiepaHoleFill the flat triangulation takes its place (no way to fill the hole without remeshing the surroundings before)
+        [Theory]
+        [InlineData(2, true)] [InlineData(8, false)]
+        public void ALongLoop_WhoseFillSwells_GetsTheFlatTriangulation(double steep, bool lid)
+        {
+            const int N = 520;
+            DMesh3 m = Horn(steep, lid, N);
+            EdgeLoop l = Assert.Single(new MeshBoundaryLoops(m));
+            Assert.True(l.Vertices.Length > SmoothedHoleFill.LongLoopVertices);
+            var f = new SmoothedHoleFill(m, l) { TargetEdgeLength = 0.1 };
+            Assert.True(f.Apply());
+            Assert.Equal(2, f.AttemptCount);
+            Assert.Equal(N - 2, f.FillTriangles.Length);
+            Assert.Empty(f.FillVertices);
+            Assert.False(f.SurroundingsRemeshed);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+        }
+
+        // the fill does not swell as much, but is declined. After a large one only the clearly coarser lengths come before the bare triangulation (after a
+        // small one all do, AFillOfFewTriangles_IsStillTried), and where it cuts the mesh already before the second remeshing (the lid), that is not done
+        [Theory]
+        [InlineData(0.2, 0.03, 18000, 20000, 2, 3048)] [InlineData(0.5, 0.03, 5000, 12000, 5, N0 - 2)] [InlineData(1, 0.03, 5000, 14000, 4, N0 - 2)]
+        [InlineData(1, 0.088, 8000, 10000, 2, N0 - 2)]      // (the edges of the rim, 0.098, are not clearly longer)
+        [InlineData(2, 0.0245, 13000, 14000, 2, N0 - 2)]    // (this one blew up: no other length)
+        public void AfterALargeFillThatIsDeclined_ComeTheCoarserLengths_ThenTheBareTriangulation(double steep, double length, int least, int most, int attempts, int triangles)
+        {
+            DMesh3 m = Horn(steep, true);
+            SmoothedHoleFill f = Fill(m);
+            f.TargetEdgeLength = length;
+            f.ConstrainToHoleInterior = true;
+            Assert.True(f.Apply());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            Assert.Equal(attempts, f.AttemptCount);        // (up to 7 before)
+            Assert.Equal(triangles, f.FillTriangles.Length);
+            Assert.InRange(f.MostTriangles, Math.Max(least, SmoothedHoleFill.LargeFill), most);     // (18,248, 38,098 and 73,762 without the early end)
+        }
+
+        // edges far shorter than those of the rim: the large fill is declined, and a coarser one is as smooth and far closer to the surface that was
+        // there than the bare triangulation (0.09 of the hole's diameter)
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void AFineLength_OnACurvedSurface_GetsACoarserSmoothFill(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            const double R = 0.35;
+            DMesh3 full = new Sphere3Generator_NormalizedCube { EdgeVertices = 30, Radius = 1 }.Generate().MakeDMesh();
+            foreach (int v in full.VertexIndices()) {
+                Vector3d p = full.GetVertex(v);
+                full.SetVertex(v, p * (1 + 0.02 * Math.Sin(8 * p.x + 1) * Math.Cos(8 * p.y + 2) * Math.Sin(8 * p.z - 1)));
+            }
+            Vector3d c = new Vector3d(0.95, 0.17, -0.17).Normalized;
+            var a = new DMesh3(full);
+            foreach (int t in full.TriangleIndices())
+                if (full.GetTriCentroid(t).Distance(c) < R) a.RemoveTriangle(t, true, false);
+            DMesh3 m = Invariance.Transformed(a, s);
+            SmoothedHoleFill f = Fill(m);
+            f.TargetEdgeLength *= 0.25;
+            Assert.True(f.Apply());
+            Assert.True(f.AttemptCount > 1);
+            Assert.InRange(f.FillTriangles.Length, 200, 2000);
+            Assert.False(f.SurroundingsRemeshed);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            var tree = new DMeshAABBTree3(m, true);
+            double far = full.VertexIndices().Select(v => full.GetVertex(v)).Where(p => p.Distance(c) < R)
+                .Max(p => Math.Sqrt(MeshQueries.TriangleDistance(m, tree.FindNearestTriangle(s.Apply(p)), s.Apply(p)).DistanceSquared));
+            Assert.True(far < 0.03 * 2 * R * s.Scale, $"{far / (2 * R * s.Scale)}");
+            if (s.IsExact) {
+                SmoothedHoleFill fa = Fill(a);
+                fa.TargetEdgeLength *= 0.25;
+                Assert.True(fa.Apply());
+                Assert.Equal(a.TriangleIndices().Select(t => a.GetTriangle(t)), m.TriangleIndices().Select(t => m.GetTriangle(t)));
+                foreach (int v in a.VertexIndices()) Assert.Equal(s.Apply(a.GetVertex(v)), m.GetVertex(v));
+            }
+        }
+
+        // the refined fill starts from the triangulation of LiepaHoleFill only: a long loop keeps its remeshed fill
+        [Fact]
+        public void ALongLoop_KeepsItsRemeshedFill_AlsoWithRefineAndFair()
+        {
+            DMesh3 m = Horn(0.01, false, 520);
+            var f = new SmoothedHoleFill(m, Assert.Single(new MeshBoundaryLoops(m))) { TargetEdgeLength = 0.1, ConstrainToHoleInterior = true, RefineAndFair = true };
+            Assert.True(f.Apply());
+            Assert.Equal(1, f.AttemptCount);
+            Assert.False(f.RefinedAndFaired);
+            Assert.True(f.FillVertices.Length > 0);
+            Assert.True(m.IsClosed());
+        }
+
         // the fill that also remeshes the surroundings ends as early; without another way to fill the hole the mesh is put back
         [Theory]
         [InlineData(true)] [InlineData(false)]
@@ -227,9 +315,9 @@ namespace geometry3Sharp.Tests
             Assert.True(f.MostTriangles > 10000, $"{f.MostTriangles}");
         }
 
-        // a small one is remeshed and checked as before (no time to save); the second case passes 10,000 triangles with the third length only
+        // a small one is remeshed and checked as before (no time to save); the second case passes 5,000 triangles with the third length only
         [Theory]
-        [InlineData(1, N0, 7)] [InlineData(2, 44, 4)]
+        [InlineData(0.5, 40, 7)] [InlineData(1, 40, 6)]
         public void AFillOfFewTriangles_IsStillTried(double steep, int n, int attempts)
         {
             DMesh3 m = Horn(steep, true, n);
