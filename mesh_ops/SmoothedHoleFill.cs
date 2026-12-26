@@ -476,10 +476,10 @@ namespace gs
                     ok = !runs_away(remesh.Mesh, TargetEdgeLength);
                 }
                 if (!ok) continue;      // (the mesh is as it was)
-                remesh.BackPropropagate();
+                bool placed = remesh.BackPropropagate();
                 FillTriangles = remesh.CurrentBaseTriangles;
                 MostTriangles = Math.Max(MostTriangles, FillTriangles.Length);
-                if (!DeclineRefinedForTests && mean_inner_edge(FillTriangles) <= ClearlyCoarser * TargetEdgeLength && mend_and_check(FillTriangles) && !HasSliver(Mesh, FillTriangles) && !HoleFillDegenerate.Spoils(Mesh, FillTriangles)) {
+                if (placed && !DeclineRefinedForTests && mean_inner_edge(FillTriangles) <= ClearlyCoarser * TargetEdgeLength && mend_and_check(FillTriangles) && !HasSliver(Mesh, FillTriangles) && !HoleFillDegenerate.Spoils(Mesh, FillTriangles)) {
                     MeshVertexSelection inner = new MeshVertexSelection(Mesh);
                     MeshFaceSelection tris = new MeshFaceSelection(Mesh);
                     tris.Select(FillTriangles);
