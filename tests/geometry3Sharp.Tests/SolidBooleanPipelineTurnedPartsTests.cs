@@ -64,6 +64,9 @@ namespace geometry3Sharp.Tests
                 var before = new DMesh3(a);
                 SolidBooleanPipeline p = Run(a, Tool(), op, true);
                 AssertSolid(p, Expected(op), 1e-12);
+                // (the run as given has an answer too, without the foot: another one takes its place only with a mark)
+                Assert.True(p.Report.RepairVolumeNotConfirmed);
+                Assert.Contains("as given, the inputs have another result", p.Report.Route.Single().Change);
                 // the exact boolean of the turned file: no repair, the same mesh as for the file with the right orientation
                 Assert.Empty(p.Report.RepairedInputs);
                 Assert.True(Invariance.Volume(Run(BodyWithFoot(false), Tool(), op, false).Result) == Invariance.Volume(p.Result));
@@ -445,6 +448,126 @@ namespace geometry3Sharp.Tests
                 Turned.Find(Invariance.Transformed(a, s), out double scaled);
                 Assert.Equal(volume * s.Scale * s.Scale * s.Scale, scaled);
             }
+        }
+
+        // the search for such parts comes after the first run and is left out where an answer shows that there is none
+        static List<string> Steps(DMesh3 a, DMesh3 b, Ops op, out SolidBooleanPipeline p, bool always = false, Action<SolidBooleanPipeline, string> at = null)
+        {
+            var steps = new List<string>();
+            var run = p = new SolidBooleanPipeline(a, b, op) { TurnSearchAlwaysForTests = always, RepairOnRefusalRemember = false };
+            run.TurnStepsForTests = s => {
+                steps.Add(s);
+                at?.Invoke(run, s);
+            };
+            run.Compute();
+            return steps;
+        }
+
+        [Fact]
+        public void ASolidWithHollowSpaces_IsNotSearched()
+        {
+            DMesh3 hollow = Join(Box(0, 0, 0, 4, 4, 4), Reversed(Box(1, 1, 1, 2, 2, 2)), Reversed(Box(2.5, 1, 1, 3, 2, 2)), Box(1.25, 1.25, 1.25, 1.75, 1.75, 1.75));
+            foreach (Ops op in AllOps)
+                foreach (bool swap in new[] { false, true }) {
+                    DMesh3 tool = Box(1.5, 1.5, 1.5, 6, 6, 6);
+                    Assert.Empty(Steps(swap ? tool : hollow, swap ? hollow : tool, op, out SolidBooleanPipeline p));
+                    Assert.Equal(PS.Success, p.Status);
+                    Assert.False(p.Report.RepairVolumeNotConfirmed);
+                }
+        }
+
+        // (3, 2, 4) to (8, 7, 7) with an inside-out bar from y = 1 to 3: as given a dent, turned a solid with the bar's end. The small box lies wholly in the dent, so that no surface of it is near a surface with a
+        // winding number of -1, and an Intersection does not look at the crossings of the bar and the body
+        [Theory]
+        [InlineData(Ops.Union, 87.0)]
+        [InlineData(Ops.Intersection, 0.125)]
+        [InlineData(Ops.Difference, 86.875)]
+        public void ABodyInTheDentOfAnInsideOutPart_IsSeen(Ops op, double volume)
+        {
+            DMesh3 a = Join(Box(3, 2, 4, 8, 7, 7), Reversed(Box(4, 1, 5, 7, 3, 8))), small = Box(5, 2.2, 5.2, 5.5, 2.7, 5.7);
+            Assert.Equal(new[] { "search", "turned run" }, Steps(a, small, op, out SolidBooleanPipeline p));
+            AssertSolid(p, volume, 1e-9);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+            Assert.Contains("as given, the inputs have another result", p.Report.Route.Single(s => s.Name == "TurnParts").Change);
+            if (op == Ops.Difference)
+                return;
+            Steps(small, a, op, out p);
+            AssertSolid(p, volume, 1e-9);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        [Fact]
+        public void AnAnswerAsGiven_StaysWhereTheTurnedRunFails()
+        {
+            DMesh3 a = BodyWithFoot(true), open = Box(0, 0, 0, 1, 1, 1);
+            open.RemoveTriangle(0);
+            foreach (Ops op in AllOps) {
+                List<string> steps = Steps(a, Tool(), op, out SolidBooleanPipeline p, false, (run, s) => {
+                    if (s == "turned run")
+                        run.Inputs[0] = open;
+                });
+                Assert.Equal(new[] { "search", "turned run", "run as given" }, steps);
+                Assert.Equal(PS.Success, p.Status);
+                Assert.Equal(op == Ops.Union ? 64 - 0.25 + 4 : op == Ops.Intersection ? 0 : 63.75, Invariance.Volume(p.Result), 12);
+                Assert.True(p.Report.RepairVolumeNotConfirmed);
+                SolidBooleanTurnedInput u = Assert.Single(p.Report.TurnedInputs);
+                Assert.Equal((0, 1), (u.Parts, u.UnclearParts));
+                Assert.DoesNotContain(p.Report.Route, s => s.Name == "TurnParts");
+            }
+        }
+
+        // what the search leaves out changes nothing: the same answers as with a search after every run, and one that differs from the run without RepairOnRefusal is marked
+        [Fact]
+        public void RandomScenes_TheSearchLeavesNothingOut()
+        {
+            int searched = 0, left = 0, changed = 0;
+            for (int seed = 0; seed < 70; ++seed) {
+                var r = new Random(seed);
+                double at() => r.Next(8) + (seed % 3 == 0 ? 0.25 * r.NextDouble() : 0);
+                DMesh3 body()
+                {
+                    var parts = new List<DMesh3>();
+                    for (int n = 1 + r.Next(3), k = 0; k < n; ++k) {
+                        var o = new Vector3d(at(), at(), at());
+                        var d = new Vector3d(1 + at(), 1 + at(), 1 + at());
+                        DMesh3 box(double from, double to) => Box(o.x + from * d.x, o.y + from * d.y, o.z + from * d.z, o.x + to * d.x, o.y + to * d.y, o.z + to * d.z);
+                        int kind = r.Next(5);
+                        parts.Add((kind == 0 || kind == 2) && k > 0 ? Reversed(box(0, 1)) : box(0, 1));
+                        if (kind == 1) {
+                            parts.Add(Reversed(box(0.25, 0.75)));
+                            if (r.Next(2) == 0)
+                                parts.Add(box(0.375, 0.625));
+                        }
+                    }
+                    return Join(parts.ToArray());
+                }
+                DMesh3 a = body(), b = body();
+                // (half of them: a small box in the first body, eg wholly in the dent of an inside-out part)
+                if (seed % 2 == 1) {
+                    AxisAlignedBox3d box = a.CachedBounds;
+                    Vector3d o = box.Min + new Vector3d(r.NextDouble() * box.Width, r.NextDouble() * box.Height, r.NextDouble() * box.Depth);
+                    b = Box(o.x, o.y, o.z, o.x + 0.25, o.y + 0.25, o.z + 0.25);
+                    if (seed % 4 == 1)
+                        (a, b) = (b, a);
+                }
+                foreach (Ops op in AllOps) {
+                    int steps = Steps(a, b, op, out SolidBooleanPipeline p).Count;
+                    Steps(a, b, op, out SolidBooleanPipeline all, true);
+                    Assert.Equal(all.Status, p.Status);
+                    if (p.Status != PS.Success)
+                        continue;
+                    double volume = Invariance.Volume(p.Result);
+                    Assert.True(Math.Abs(volume - Invariance.Volume(all.Result)) < 1e-6, "seed " + seed + " " + op);
+                    Assert.Equal(all.Report.RepairVolumeNotConfirmed, p.Report.RepairVolumeNotConfirmed);
+                    _ = steps > 0 ? ++searched : ++left;
+                    var off = new SolidBooleanPipeline(a, b, op) { RepairOnRefusal = false };
+                    if (off.Compute() && Math.Abs(volume - Invariance.Volume(off.Result)) > 1e-6) {
+                        ++changed;
+                        Assert.True(p.Report.RepairVolumeNotConfirmed, "seed " + seed + " " + op);
+                    }
+                }
+            }
+            Assert.True(searched > 20 && left > 20 && changed > 2, searched + " searched, " + left + " not, " + changed + " changed");
         }
     }
 }

@@ -263,5 +263,22 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Result == null && p.Report.RepairResultRefused);
             Assert.Equal(217, Invariance.Volume(p.Report.UnconfirmedResult), 9);
         }
+
+        // only what is inside out is a leftover: a thin plate that faces out stays, also stored twice with the copy as loose triangles
+        [Fact]
+        public void AThinPlateThatFacesOut_StoredTwice_IsKept()
+        {
+            DMesh3 box(Vector3d a, Vector3d b) => DegenerateFamilies.Box(a, b);
+            DMesh3 m = box(Vector3d.Zero, 2 * Vector3d.One), plate = box(new Vector3d(3, 0.3, 0.3), new Vector3d(3 + 1e-6, 0.7, 0.7));
+            MeshEditor.Append(m, plate);
+            foreach (Index3i t in plate.Triangles())
+                m.AppendTriangle(m.AppendVertex(plate.GetVertex(t.a)), m.AppendVertex(plate.GetVertex(t.b)), m.AppendVertex(plate.GetVertex(t.c)));
+            foreach (bool repair in new[] { false, true }) {
+                var p = new SolidBooleanPipeline(m, box(Vector3d.One, 3 * Vector3d.One), ExactMeshBoolean.Operations.Union) { RepairOnRefusal = repair };
+                Assert.True(p.Compute(), p.Error);
+                Assert.Empty(p.Report.DroppedInsideOutComponents);
+                Assert.Equal(48, p.Result.TriangleCount);
+            }
+        }
     }
 }

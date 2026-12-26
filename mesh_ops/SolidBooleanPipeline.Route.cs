@@ -34,6 +34,8 @@ namespace gs
             conflictLeft = false;
             solidsRoute = false;
             bool result = computeRoute0(total);
+            if (turnSearch && Status != PipelineStatus.Cancelled && mayHavePartsToTurn(result))
+                result = turnedRun(total, result);
             if (!result)
                 result = conflictRetry(total);
             if (!result)

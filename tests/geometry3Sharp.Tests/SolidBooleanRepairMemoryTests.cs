@@ -167,7 +167,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 a = Box(0, 0, 0, 4, 4, 4), b = BothSides(Tool());
             Run(memory, a, b, Ops.Union);
-            Assert.True(memory.Of(b).FindReading(b, true, true, out DMesh3 copy, out _, out _));
+            Assert.True(memory.Of(b).FindReading(b, false, true, out DMesh3 copy, out _, out _));
             DMesh3 repaired = memory.Of(copy).Find(copy).Repaired;
             Assert.NotNull(repaired);
             return new[] { new WeakReference(b), new WeakReference(copy), new WeakReference(repaired) };
