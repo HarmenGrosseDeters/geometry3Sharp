@@ -161,6 +161,28 @@ namespace geometry3Sharp.Tests
             Assert.True(repaired.MissingPoints < cut.MissingPoints);
         }
 
+        // a round of the repair that finds nothing gives no reason; the limit of the refining before it must not count as one, or the repair ends there. The sheet
+        // of 0.1 cells inside the plate lies between the nodes at half a cell and is found at a quarter
+        [Fact]
+        public void TheLimitOfTheRefining_DoesNotEndTheRepairAtItsFirstEmptyRound()
+        {
+            DMesh3 m = TiltedCube();
+            MeshEditor.Append(m, DegenerateFamilies.Box(new Vector3d(4, -0.5, 0.01), new Vector3d(5, 0.5, 0.82)));
+            Func<long, bool, MeshOffset> run = (nodes, repair) => {
+                var o = new MeshOffset(m, D) { RefineMissingSurface = repair, RefineUncertified = true, BandTolerance = TolOverD * Math.Abs(D) };
+                if (nodes > 0) o.MaxStoredNodes = nodes;
+                Assert.True(o.Compute());
+                return o;
+            };
+            long limit = 4 * (run(0, false).RefineFineCells - 1);
+            MeshOffset cut = run(limit, false), repaired = run(limit, true);
+            Assert.Equal("node limit", cut.RefineRejectReason);
+            Assert.True(cut.MissingPoints > 0);
+            Assert.True(repaired.SurfaceComplete, $"{repaired.MissingPoints} missing, factor {repaired.MissingRefineFactor}");
+            Assert.Equal(4, repaired.MissingRefineFactor);
+            Assert.Equal("node limit", repaired.RefineRejectReason);     // (of the refining: the repair itself is done)
+        }
+
         // a CancelF that switches DualContouring's resolver off while off() is true, on the calling thread only: CancelF also runs on worker threads, and the
         // switch is per thread, so one set there stays on after the test and spoils the next test that gets this pool thread
         static Func<bool> SwitchResolver(Func<bool> off)
