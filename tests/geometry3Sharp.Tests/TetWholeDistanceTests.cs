@@ -69,10 +69,23 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Together(open, Box(4, 4, 1, 6, 6, 3)); AssertDistance(0, Measured(Cube, input), input);
             // (one that sticks out does)
             input = Together(open, Box(4, 4, -2, 6, 6, 3)); AssertDistance(2, Measured(Cube, input), input);
-            // (a spike, its base 3 deep inside, its tip 2 outside: of each of its sides only a part counts)
-            var spike = new DMesh3(); foreach (var p in new[] { new Vector3d(4, 4, 3), new Vector3d(6, 4, 3), new Vector3d(5, 6, 3), new Vector3d(5, 5, -2) }) spike.AppendVertex(p);
-            spike.AppendTriangle(0, 1, 2); spike.AppendTriangle(0, 3, 1); spike.AppendTriangle(1, 3, 2); spike.AppendTriangle(2, 3, 0); Assert.True(spike.IsClosed() && BooleanOracle.Volume(spike) > 0);
-            input = Together(open, spike); AssertDistance(2, Measured(Cube, input), input);
+            // (a spike, its base 3 deep inside, its tip 2 outside: of each of its sides only a part counts, whichever corner the tip is)
+            for (int turn = 0; turn < 3; ++turn) {
+                var spike = new DMesh3(); foreach (var p in new[] { new Vector3d(4, 4, 3), new Vector3d(6, 4, 3), new Vector3d(5, 6, 3), new Vector3d(5, 5, -2) }) spike.AppendVertex(p);
+                foreach (int[] t in new[] { new[] { 0, 1, 2 }, new[] { 0, 3, 1 }, new[] { 1, 3, 2 }, new[] { 2, 3, 0 } }) spike.AppendTriangle(t[turn], t[(turn + 1) % 3], t[(turn + 2) % 3]);
+                Assert.True(spike.IsClosed() && BooleanOracle.Volume(spike) > 0); input = Together(open, spike); AssertDistance(2, Measured(Cube, input), input);
+            }
+        }
+
+        // four blocks and a wedge through all of them: the farthest point is where the gaps between the blocks cross, in the middle of the wedge's top triangle, whose corners are inside the blocks
+        [Fact]
+        public void TheMiddleOfATriangle_WithItsCornersInside_Counts()
+        {
+            DMesh3 blocks = Together(Box(0, 0, 0, 20, 20, 20), Box(30, 0, 0, 50, 20, 20), Box(0, 30, 0, 20, 50, 20), Box(30, 30, 0, 50, 50, 20)); TetMesh3 tets = BoxTets(blocks);
+            var open = new DMesh3(blocks, true); open.RemoveTriangle(open.TriangleIndices().First(t => open.GetTriCentroid(t).z > 19.9));
+            var wedge = new DMesh3(); foreach (var p in new[] { new Vector3d(10, 10, 11), new Vector3d(42, 10, 11), new Vector3d(10, 44, 11), new Vector3d(12, 12, 9) }) wedge.AppendVertex(p);
+            wedge.AppendTriangle(0, 1, 2); wedge.AppendTriangle(0, 3, 1); wedge.AppendTriangle(1, 3, 2); wedge.AppendTriangle(2, 3, 0); Assert.True(wedge.IsClosed() && BooleanOracle.Volume(wedge) > 0);
+            DMesh3 input = Together(open, Box(8, 8, 8, 12, 12, 12), wedge); AssertDistance(5 * Math.Sqrt(2), Measured(tets, input), input);
         }
 
         // two halves with a slit between them, held together by a bar: the walls of the slit are 5 deep
