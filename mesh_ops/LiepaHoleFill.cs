@@ -24,9 +24,9 @@ namespace gs
     /// three collinear loop vertices) are skipped. A chord that is already an edge of the mesh is never used (the fill
     /// would make it non-manifold).
     ///
-    /// Cost: O(n^3) time and O(n^2) memory (~28 bytes per table entry) for a loop of n vertices; loops above
+    /// Cost: O(n^3) time and O(n^2) memory (~66 bytes per table entry) for a loop of n vertices; loops above
     /// <see cref="MaxLoopVertices"/> (or above the internal int-indexing limit of 46340, which only prevents int
-    /// overflow — raising MaxLoopVertices near 46340 would allocate ~50 GB) are refused. With <see cref="CheckFill"/>
+    /// overflow — raising MaxLoopVertices near 46340 would allocate ~140 GB) are refused. With <see cref="CheckFill"/>
     /// (default) the fill is checked exactly as SmoothedHoleFill's constrained mode does: no fill triangle intersects
     /// another triangle of the mesh and none folds back over its neighbour across the loop. That check scans all
     /// triangles of the mesh per hole (O(M)). If the check fails, the fill is removed again.
@@ -44,7 +44,7 @@ namespace gs
 
         /// <summary>
         /// Loops with more vertices are refused (the DP is O(n^3) time and O(n^2) memory; raising this to
-        /// thousands of vertices allocates large tables, up to ~50 GB at the internal int-indexing cap of 46340).
+        /// thousands of vertices allocates large tables, up to ~140 GB at the internal int-indexing cap of 46340).
         /// </summary>
         public int MaxLoopVertices = 500;
         /// <summary> check the fill exactly for intersections with the mesh and folds over the loop; remove it if it fails </summary>
@@ -53,8 +53,8 @@ namespace gs
         /// never choose a candidate triangle that intersects a triangle of the mesh (exact test; a triangle that shares a vertex or an
         /// edge with a mesh triangle meets it only there): the DP then finds the best triangulation among those that do not cut the
         /// surround, where the check alone refuses the best one (#2657). A hole whose best triangulation does not meet the mesh gets
-        /// a fill of the same weight as without (a tie within the tolerances may pick another triangulation). Cost: a few exact tests per DP cell (the candidates that would become its best), against the
-        /// mesh triangles inside the loop's box.
+        /// a fill of the same weight as without (a tie within the tolerances may pick another triangulation). Cost: a few exact tests per DP cell that
+        /// can be in the best triangulation (the candidates that would become its best), against the mesh triangles near the candidate.
         /// </summary>
         public bool AvoidMeshIntersections = true;
         /// <summary>
@@ -74,7 +74,7 @@ namespace gs
         internal const double RelativeTolerance = 1e-9;
         internal const double ThinTolerance = 1e-8;
 
-        // floor(sqrt(int.MaxValue)): only prevents n * n int32 overflow (allocating at this cap would take ~50 GB)
+        // floor(sqrt(int.MaxValue)): only prevents n * n int32 overflow (allocating at this cap would take ~140 GB)
         const int HardMaxLoopVertices = 46340;
 
         /*
@@ -200,10 +200,9 @@ namespace gs
             OldTriangles oldUsed = old;
             bool skippedCandidate = false, skippedDegenerate = false;
             HoleFillDegenerate degenerate = avoidDegenerate ? HoleFillDegenerate.Of(Mesh) : default(HoleFillDegenerate);
-            // what the tests found, for the next rounds
-            var tested = new Dictionary<long, byte>(g3.EdgeKeyComparer.Instance);
-            var chord = new byte[N];
-            // the parts (i, m) that have a triangulation, m ascending for each i, and the parts (m, j) by their end
+            var chord = new byte[N];            // whether the chord (i, j) itself meets the mesh, once it was tested
+            // the parts (i, m) that have a triangulation in this round, m ascending for each i, and the parts (m, j) by their end (one that has a triangulation in
+            // a round has one in every later round, with its higher limit)
             var starts = new int[N];
             var startCount = new int[n];
             var ends = new bool[N];
@@ -214,18 +213,9 @@ namespace gs
             {
                 if (c.Usable) return true;
                 int ij = i * n + j;
-                long key = ((long)ij << 32) | (uint)c.M;
-                if (tested.TryGetValue(key, out byte known)) {
-                    if (known == Degenerate) skippedDegenerate = true;
-                    if (known == Meets) skippedCandidate = true;
-                    c.Usable = known == Clear;
-                    c.Unusable = !c.Usable;
-                    return c.Usable;
-                }
                 if (avoidDegenerate && degenerate.Below(Mesh.GetVertex(V[i]), Mesh.GetVertex(V[j]), Mesh.GetVertex(V[c.M]))) {
                     skippedDegenerate = true;
                     c.Unusable = true;
-                    tested[key] = Degenerate;
                     return false;
                 }
                 bool stopped = false;
@@ -234,28 +224,25 @@ namespace gs
                     c.Unusable = true;
                     // most often it is the chord that meets the mesh, and then every triangle on it does: not one test for each
                     if (chord[ij] == 0) chord[ij] = old.ChordMeets(V[i], V[j]) ? Meets : Clear;
-                    tested[key] = Meets;
                     return false;
                 }
                 if (stopped) { AvoidanceStopped = true; old = null; }
                 c.Usable = true;
-                tested[key] = Clear;
                 return true;
             }
 
             // In rounds: the table without the triangulations whose largest angle is above a limit. If that finds one well below the limit it is the best of all,
             // as every part of it is then what it is in the whole table (a part above the limit can only be in a worse one; see LimitMargin). Most parts
             // are above the largest angle of the best one, and need no triangles, exact angles or tests against the mesh
-            double least = n < LimitFrom ? 0 : least_angle(P, ext), margin = LimitMargin * n * n, limit = 0;
+            double margin = LimitMargin * n * n, limit = 0, firstLimit = FirstLimit;
+            if (n >= LimitFrom && double.IsNaN(firstLimit)) firstLimit = least_angle(P, ext) + margin + LimitStart;
             int top = 0 * n + (n - 1);
             for (int round = 0; ; ++round) {
                 double done = limit - margin;           // the parts up to here are final
-                limit = least + margin + FirstLimit + round * LimitStep;
+                limit = firstLimit + round * LimitStep;
                 if (n < LimitFrom || !(limit < Math.PI)) limit = double.PositiveInfinity;
                 double lowestCos = cos_limit(limit);
-                skippedCandidate = skippedDegenerate = false;
                 Array.Clear(startCount, 0, n);
-                Array.Clear(ends, 0, N);
                 for (int i = 0; i + 1 < n; ++i) add_part(i, i + 1);
                 for (int d = 2; d < n; ++d) {
                     for (int i = 0; i + d < n; ++i) {
@@ -265,7 +252,6 @@ namespace gs
                             add_part(i, j);
                             continue;
                         }
-                        choice[ij] = -1;
                         if (chord[ij] == Meets) {
                             skippedCandidate = true;
                             continue;
@@ -468,12 +454,13 @@ namespace gs
             public bool Usable, Unusable;   // tested
         }
         const int SortAfter = 8;
-        const byte Clear = 1, Meets = 2, Degenerate = 3;        // what a test found
+        const byte Clear = 1, Meets = 2;
 
-        // The limits of the rounds, above the lower bound of the largest angle, and the shortest loop that has any
-        internal double FirstLimit = 0.05;
-        const double LimitStep = 0.2;
+        // The limits of the rounds: the first one is this much above the lower bound of the largest angle, and each next one a step higher
+        const double LimitStart = 0.05, LimitStep = 0.2;
+        // the shortest loop with limits, and the first limit if it is given (for tests)
         internal int LimitFrom = 32;
+        internal double FirstLimit = double.NaN;
         // Times the squared number of loop vertices: how far below the limit an angle must be so that its part is the same as in the whole table. At each of up to
         // n levels, up to n candidates can be chained within the tolerance of better(), 2 * AngleTolerance each, in both tables
         const double LimitMargin = 4 * AngleTolerance;
