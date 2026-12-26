@@ -30,6 +30,9 @@ namespace gs
     /// MaxTriangleID may be larger; FillTriangles and FillVertices are empty. A seam counts as a fold above 170 degrees, or above the
     /// sharpest dihedral of the input at the seam plus 3 degrees (a thin wedge with the hole along its edge). The check scans the
     /// whole mesh once per attempt, of which there are up to nine (about 60 ms each on 265k triangles, 9 ms even for a tiny fill: noticeable only when many holes are filled).
+    /// Where TargetEdgeLength is clearly shorter than the boundary's edges (less than 1 / 1.2 of their mean) that length is not tried directly, which rarely gives a sound
+    /// fill: the fill is made with the lengths above and then remeshed to TargetEdgeLength in place, on its own surface. If that is not sound, the coarse fill stays;
+    /// FillEdgeLength tells the length reached. (Not with a ConfigureRemesherF, without RemeshAfterSmooth, or in the mode that remeshes the surroundings.)
     /// </summary>
     public class SmoothedHoleFill
     {
@@ -239,9 +242,10 @@ namespace gs
             activeSnapshot = snapshot;
             List<double> lengths = new List<double>();
             double boundary = guarded ? mean_boundary_edge(useLoop) : 0;
-            // (edges far shorter than those of the rim: a coarse fill first, then refined)
-            bool refine = guarded && RemeshAfterSmooth && ConfigureRemesherF == null && TargetEdgeLength > 0 && ClearlyCoarser * TargetEdgeLength < boundary && boundary < double.MaxValue;
-            if (!refine) lengths.Add(TargetEdgeLength);
+            // (edges far shorter than those of the rim: a coarse fill, then refined; before it the asked length itself where that costs little: it gave a sound
+            // fill on 38 % of 1,141 real holes at half of the rim's length, nearly all small, and follows a curved surface better than a refined coarse one)
+            refine = guarded && RemeshAfterSmooth && ConfigureRemesherF == null && TargetEdgeLength > 0 && ClearlyCoarser * TargetEdgeLength < boundary && boundary < double.MaxValue;
+            if (!refine || triangles_in_a_circle(boundary * useLoop.Edges.Length) < SmallFill) lengths.Add(TargetEdgeLength);
             if (guarded) {
                 foreach (double k in RetryBoundaryFactors) {
                     double retry = k * boundary;
@@ -462,7 +466,7 @@ namespace gs
             for (int way = 0; way < 3; ++way) {
                 RegionSnapshot before = new RegionSnapshot(Mesh);
                 before.Ensure(coarse, 0);
-                var remesh = new RegionRemesher(Mesh, coarse) { SeparateSweeps = way < 2, KeepNarrowGaps = way == 0, SmoothSpeedT = 0.5 };
+                var remesh = new RegionRemesher(Mesh, coarse) { SeparateSweeps = way < 2, KeepNarrowGaps = way == 0, EnableSmoothing = SmoothAlpha > 0, SmoothSpeedT = 0.5 };
                 if (way == 2) remesh.MinTriangleQuality = 0;
                 remesh.SetTargetEdgeLength(TargetEdgeLength);
                 remesh.SetProjectionTarget(target);
@@ -475,7 +479,7 @@ namespace gs
                 remesh.BackPropropagate();
                 FillTriangles = remesh.CurrentBaseTriangles;
                 MostTriangles = Math.Max(MostTriangles, FillTriangles.Length);
-                if (mean_inner_edge(FillTriangles) <= ClearlyCoarser * TargetEdgeLength && mend_and_check(FillTriangles) && !HasSliver(Mesh, FillTriangles) && !HoleFillDegenerate.Spoils(Mesh, FillTriangles)) {
+                if (!DeclineRefinedForTests && mean_inner_edge(FillTriangles) <= ClearlyCoarser * TargetEdgeLength && mend_and_check(FillTriangles) && !HasSliver(Mesh, FillTriangles) && !HoleFillDegenerate.Spoils(Mesh, FillTriangles)) {
                     MeshVertexSelection inner = new MeshVertexSelection(Mesh);
                     MeshFaceSelection tris = new MeshFaceSelection(Mesh);
                     tris.Select(FillTriangles);
@@ -488,8 +492,16 @@ namespace gs
             }
         }
 
+        // a coarse fill is made and refined to TargetEdgeLength
+        bool refine;
+
+        // about as many triangles of TargetEdgeLength as fit in a circle with this circumference
+        double triangles_in_a_circle(double around) => around * around / (4 * Math.PI) / triangle_area(TargetEdgeLength);
+
+        const double SmallFill = 1000;      // triangles
         const double ClearlyCoarser = 1.2;
         const int RefinePasses = 15;
+        internal bool DeclineRefinedForTests;
 
         // the mean length of the edges between two triangles of the fill, NaN if there are none
         double mean_inner_edge(int[] tris)
@@ -1187,7 +1199,7 @@ namespace gs
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
                 ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true, mendSlivers = mendSlivers, AllowDegenerate = AllowDegenerate,
-                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair
+                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests
             };
         }
 
@@ -1377,7 +1389,8 @@ namespace gs
         {
             double area = area_of(tris);
             // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 334 on real models), which can make five times the triangles
-            if (!(area > BlownUpArea * areaBefore && area > BlownUpTriangles * triangle_area(targetEdgeLength)))
+            // (a coarse fill that is refined afterwards gets the triangles of the asked length)
+            if (!(area > BlownUpArea * areaBefore && area > BlownUpTriangles * triangle_area(refine ? Math.Min(targetEdgeLength, TargetEdgeLength) : targetEdgeLength)))
                 return largeAndCuts = tris.Count >= LargeFill && fill_cuts_mesh(tris.ToArray());
             return area > BlownUpAreaAnyway * areaBefore || fill_cuts_mesh(tris.ToArray());
         }
