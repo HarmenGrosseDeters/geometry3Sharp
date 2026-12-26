@@ -51,7 +51,7 @@ Columns: Switch (default) | Determinism test (parallel == serial, repeats) | Str
 | SparseCholesky / SparseHermitianCholesky / CholeskyNestedDissection | none | CholeskyNestedDissectionTests.Determinism_AcrossSerialParallelAndAdversarialSchedules_BitIdentical; CholeskyParallelNumericTests; CholeskyParallelSolveTests | bit | none |
 | PackedSparseMatrix.Square / Multiply | none | LaplacianSquareDeterminismTests; SymmetricSparseSquareDeterminismTests (after #1314) | bit | none |
 | LaplacianMeshSmoother, LaplacianMeshDeformer | none | LaplacianSquareDeterminismTests.Smoother_.../Deformer_... | bit | none |
-| LaplacianCurveDeformer | none | none | - | no test; shares Square and per-axis solves with the mesh deformer (probe candidate) |
+| LaplacianCurveDeformer | none | LaplacianConstraintSystemTests.Curve_ParallelAndSerialRuns_SameBits | bit | none; same solver class as the mesh deformer |
 | SparseSymmetricCG (`gParallel.Evaluate`, `ForEach(rhs)`) | none | none | - | no test. Read: dot products are serial, the two `Evaluate` actions write disjoint buffers, so bit-stable by reading |
 | SparseMatrix.Multiply, DenseMatrix.Multiply(`bParallel` = true) | `bParallel` argument | none | - | no parallel == serial test |
 | CholeskyDecomposition.ComputeParallel (dense) | separate method | SolverIntersectionFixesTests (1x1 and an indefinite matrix only) | - | the parallel path is not tested above 1x1. Probed (120x120, 20 runs): bit-equal to `Compute` |

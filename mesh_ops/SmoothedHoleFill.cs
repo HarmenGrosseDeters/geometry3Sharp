@@ -52,7 +52,10 @@ namespace gs
         // bool argument is true before smooth, false after
         public Action<Remesher, bool> ConfigureRemesherF = null;
 
-        // the laplacian smooth is what gives us the smooth fill
+        /// <summary>
+        /// Smooth the fill, so that it continues the surface around the hole (default). Set it to false for a hole in a flat face or a missing flat lid: the
+        /// smoothing can bend the fill out of the plane of the rim (#3930)
+        /// </summary>
         public bool EnableLaplacianSmooth = true;
 
         // higher iterations == smoother result, but more expensive
@@ -81,8 +84,10 @@ namespace gs
         /// the enclosed volume between the first fill of the hole and the final fill (the triangles of the remeshed region and 6 rings around it)
         /// is measured; when it is below -VolumeGuard times the cube of the diameter of the hole's bounding box, the fill is undone and the hole is
         /// filled with ConstrainToHoleInterior = true (<see cref="VolumeGuardRetried"/>). If that fill is not possible (it declines some holes) the
-        /// unconstrained fill is kept as it was. With KeepSurroundings (default) that fill was tried and declined before: then the hole is put back and Apply()
-        /// is false, because no fill is right (eg an open box that touches a second body at its hole, which shrank to almost nothing). Not used with an offset, with ConstrainToHoleInterior, or for holes of three vertices (one triangle, which moves nothing around it).
+        /// unconstrained fill is kept as it was. With KeepSurroundings (default) that fill was tried and declined before. The unconstrained one is then kept too, but not
+        /// if it lost a large piece of the part: more than a quarter of its volume (its other openings closed by fans), or more than VolumeGuard and a quarter of the cube
+        /// of the diameter. The hole is then put back and Apply() is false, because no fill is right (eg an open box that touches a second body at its hole, which
+        /// shrank to almost nothing). Not used with an offset, with ConstrainToHoleInterior, or for holes of three vertices (one triangle, which moves nothing around it).
         /// </summary>
         public double VolumeGuard = 0.03;
 
@@ -241,7 +246,7 @@ namespace gs
                 int attempt = order[next];
                 ++AttemptCount;
                 SmoothingFailed = false;
-                blownUp = false;
+                blownUp = largeAndCuts = false;
                 FillTriangles = new int[0];
                 FillVertices = new int[0];
                 bool fromLiepa = attempt >= lengths.Count;
@@ -282,15 +287,22 @@ namespace gs
                 // the fill inside the hole has no triangle below the degenerate area of NotCleanReason (#3789)
                 bool degenerate = guarded && judge_degenerate && sound && HoleFillDegenerate.Spoils(Mesh, FillTriangles);
                 bool slivers = sound && declineSlivers && HasSliver(Mesh, FillTriangles);
-                ZzA((guarded ? "g" : "u") + attempt + (blownUp ? "blown" : !sound ? "bad" : degenerate ? "degen" : slivers ? "sliver" : "OK") + ":" + FillTriangles.Length);
+                ZzA((guarded ? "g" : "u") + attempt + (blownUp ? (largeAndCuts ? "cuts" : "blown") : !sound ? "bad" : degenerate ? "degen" : slivers ? "sliver" : "OK") + ":" + FillTriangles.Length);
                 if (attempt == bareAttempt && judge_degenerate && ConstrainToHoleInterior && HoleFillDegenerate.Spoils(Mesh, FillTriangles))
                     order.Insert(next + 1, cleanAttempt);       // (also where it is declined: the clean one may pass)
-                else if (blownUp || (degenerate && !slivers) || (guarded && !sound && FillTriangles.Length >= LargeFill)) {
+                else if (ZzRule == 0 && guarded && !sound && (!blownUp || largeAndCuts) && FillTriangles.Length >= LargeFill && attempt < bareAttempt) {
+                    // too many triangles, or the large fill is what cuts the mesh: the clearly coarser lengths next, which cost little and can still give a smooth
+                    // fill, then the bare triangulation. Shorter edges helped after 3 of 251 of those on 173 real models, and took most of the time
+                    double coarser = 1.2 * lengths[attempt % lengths.Count];
+                    List<int> rest = order.GetRange(next + 1, order.Count - next - 1);
+                    order.RemoveRange(next + 1, rest.Count);
+                    order.AddRange(rest.OrderBy(k => k >= bareAttempt ? 1 : lengths[k % lengths.Count] > coarser ? 0 : 2));     // (stable)
+                }
+                else if (blownUp || (degenerate && !slivers) || (ZzRule == 1 && guarded && !sound && FillTriangles.Length >= LargeFill)) {
                     // this fill would be taken but for the degenerate triangle: the bare triangulation without one next. The other
                     // lengths change little about it, and on a narrow hole their remeshing can make hundreds of thousands of
                     // triangles. (Where an attempt is declined anyway, the order stays, so other fills are what they were.)
-                    // The same after a fill that the smoothing blew up: that comes from the triangles around the hole, not from the length
-                    // And after a large fill that is not sound: another length helped after 3 of 251 of those on 173 real models, and took most of the time
+                    // The same after a fill that the smoothing blew up: that comes mostly from the triangles around the hole, not from the length
                     int bare = order.IndexOf(bareAttempt, next + 1);
                     if (bare > next + 1) { order.RemoveAt(bare); order.Insert(next + 1, bareAttempt); }
                 }
@@ -300,8 +312,8 @@ namespace gs
                         if (!double.IsNaN(change)) VolumeChange = change;
                         bool loss = !double.IsNaN(change) && change < -VolumeGuard;
                         if (insideDeclined) {
-                            // the fill inside the hole was not possible, and this one takes too much of the part away: none is right
-                            if (loss && snapshot.Covers(FillTriangles)) break;
+                            // the fill inside the hole was not possible, and this one takes a large piece of the part away: none is right
+                            if (guardTris != null && loses_the_part(change) && snapshot.Covers(FillTriangles)) break;
                         }
                         else if (loss && snapshot.Covers(FillTriangles))
                             VolumeGuardRetried = guard_refill(useLoop, snapshot);
@@ -809,6 +821,8 @@ namespace gs
         // off the surface, and the fan crosses itself or the mesh (#2749). The triangulation of LiepaHoleFill has the smallest largest dihedral angle and avoids the mesh.
         // It is tried when no attempt from the fan is sound; when no remeshed fill is sound at all, that triangulation itself is the last attempt
         internal bool startFromLiepa = true;
+        // measurement only. 0: this change, 1: PR 4157 at 611e9573, 2: without the two rules for large fills (PR 4137)
+        public static int ZzRule = 0;
         public static System.Text.StringBuilder ZzLog = new System.Text.StringBuilder(); static System.Diagnostics.Stopwatch zzAll = System.Diagnostics.Stopwatch.StartNew();
         static void ZzA(string s) { ZzLog.Append(s + ":" + zzAll.ElapsedMilliseconds + ","); zzAll.Restart(); }
         internal const int LargeFill = 5000;        // triangles
@@ -995,6 +1009,7 @@ namespace gs
             guardOrigin = box.Center; guardDiameter = d;
             guardV0 = 0;
             foreach (int tid in guardTris) guardV0 += det_volume(Mesh, tid, guardOrigin);
+            measure_part(fanTriangles);
         }
 
         // the change of volume of the fill in units of the cube of the diameter, NaN if it was not measured
@@ -1008,6 +1023,83 @@ namespace gs
             foreach (int tid in after) v1 += det_volume(Mesh, tid, guardOrigin);
             double c = (v1 - guardV0) / (guardDiameter * guardDiameter * guardDiameter);
             return double.IsNaN(c) || double.IsInfinity(c) ? double.NaN : c;
+        }
+
+        const double LostShare = 0.25;
+        // the part at the hole before the remeshing, with its first fill, where the fill inside the hole was declined: its triangles, and its volume (0: none to compare)
+        HashSet<int> partTris;
+        double partV0;
+
+        void measure_part(int[] first)
+        {
+            partTris = null; partV0 = 0;
+            if (!insideDeclined) return;
+            double area; bool open;
+            partV0 = part_volume(first, out partTris, out area, out open);
+            // no volume, but rounding: a flat part, eg a sheet with both of its sides. Of a part with other openings only a volume counts that is one: a
+            // surface that is nearly flat has none (a cube has 0.07 times the area to the power of 1.5, a plate of 1 x 1 x 0.03 has 0.01)
+            if (!(Math.Abs(partV0) > (open ? 0.01 * area * Math.Sqrt(area) : 1e-9 * guardDiameter * guardDiameter * guardDiameter)))
+                partV0 = 0;
+        }
+
+        // The fill took a large piece of the part away and not only a corner along the hole: more than LostShare of the volume of the part, or of
+        // the cube of the hole's diameter (and more than VolumeGuard). The triangles of the part may face either way, as those of a hollow do
+        bool loses_the_part(double change)
+        {
+            if (partTris == null) return false;
+            if ((partV0 < 0 ? -change : change) < -Math.Max(VolumeGuard, LostShare)) return true;
+            if (partV0 == 0) return false;
+            // (the triangles around the hole too: the remeshing can leave no triangle of the fill)
+            var seeds = new List<int>(FillTriangles);
+            foreach (int tid in guardTris) if (partTris.Contains(tid)) seeds.Add(tid);
+            return part_volume(seeds, out _, out _, out _) / partV0 < 1 - LostShare;
+        }
+
+        // the volume of the parts connected to these triangles over edges. Each other opening is closed by a fan around the mean of its corners
+        double part_volume(IEnumerable<int> seeds, out HashSet<int> part, out double area, out bool open)
+        {
+            part = new HashSet<int>();
+            var stack = new Stack<int>();
+            foreach (int tid in seeds) if (Mesh.IsTriangle(tid) && part.Add(tid)) stack.Push(tid);
+            double volume = 0;
+            area = 0;
+            var rim = new Dictionary<int, List<Index2i>>();     // the boundary edges at each corner, as their triangle runs
+            while (stack.Count > 0) {
+                int tid = stack.Pop();
+                volume += det_volume(Mesh, tid, guardOrigin);
+                area += Mesh.GetTriArea(tid);
+                Index3i nbrs = Mesh.GetTriNeighbourTris(tid), t = Mesh.GetTriangle(tid);
+                for (int j = 0; j < 3; ++j) {
+                    if (nbrs[j] == DMesh3.InvalidID) {
+                        var e = new Index2i(t[j], t[(j + 1) % 3]);
+                        for (int k = 0; k < 2; ++k) {
+                            if (!rim.TryGetValue(e[k], out List<Index2i> at)) rim.Add(e[k], at = new List<Index2i>());
+                            at.Add(e);
+                        }
+                    } else if (part.Add(nbrs[j]))
+                        stack.Push(nbrs[j]);
+                }
+            }
+            open = rim.Count > 0;
+            var seen = new HashSet<int>();
+            var corners = new List<int>();
+            foreach (int start in rim.Keys) {
+                if (!seen.Add(start)) continue;
+                corners.Clear(); corners.Add(start);
+                Vector3d mean = Vector3d.Zero;
+                for (int i = 0; i < corners.Count; ++i) {
+                    mean += Mesh.GetVertex(corners[i]) - guardOrigin;
+                    foreach (Index2i e in rim[corners[i]])
+                        for (int k = 0; k < 2; ++k)
+                            if (seen.Add(e[k])) corners.Add(e[k]);
+                }
+                mean /= corners.Count;
+                foreach (int v in corners)
+                    foreach (Index2i e in rim[v])
+                        if (e.a == v)
+                            volume += (Mesh.GetVertex(e.b) - guardOrigin).Dot((Mesh.GetVertex(e.a) - guardOrigin).Cross(mean)) / 6.0;
+            }
+            return volume;
         }
 
         // the guard's fill with the constrained mode: same settings, the loop given
@@ -1190,6 +1282,8 @@ namespace gs
         internal int MostTriangles;
         // the smoothing of this attempt blew the fill up, or its remeshing ran away or would need far too many triangles: declined at once
         bool blownUp;
+        // it was declined only because it has LargeFill triangles and cuts the mesh: a fill of fewer triangles can still be sound
+        bool largeAndCuts;
 
         // not with an offset, whose fill is meant to leave the surface, and not where the caller sets up the remeshing, eg with other edge lengths
         bool ends_early => OffsetDistance <= 0 && ConfigureRemesherF == null;
@@ -1204,12 +1298,10 @@ namespace gs
         // BlownUpTriangles triangles, and grew more than BlownUpArea times and cuts the mesh as it is, or grew more than BlownUpAreaAnyway times.
         bool blows_up(MeshFaceSelection tris, double areaBefore, double targetEdgeLength)
         {
-            // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 159 on real models), which can make five times the triangles
-            if (tris.Count >= LargeFill && fill_cuts_mesh(tris.ToArray()))
-                return true;
             double area = area_of(tris);
+            // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 334 on real models), which can make five times the triangles
             if (!(area > BlownUpArea * areaBefore && area > BlownUpTriangles * triangle_area(targetEdgeLength)))
-                return false;
+                return largeAndCuts = ZzRule < 2 && tris.Count >= LargeFill && fill_cuts_mesh(tris.ToArray());
             return area > BlownUpAreaAnyway * areaBefore || fill_cuts_mesh(tris.ToArray());
         }
 

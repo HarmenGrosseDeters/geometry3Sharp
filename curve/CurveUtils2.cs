@@ -36,6 +36,22 @@ namespace g3
 
 
         /// <summary>
+        /// Transform the curve and return it. If the transform turns a Circle2d or Arc2d into an ellipse (a scale that differs in x and y), the
+        /// result is a new Ellipse2d or EllipseArc2d with the same start and direction, and c stays as it is; every other curve is changed
+        /// in place. Throws if an arc is flattened to a line.
+        /// </summary>
+        public static IParametricCurve2d TransformCurve(IParametricCurve2d c, ITransform2 xform)
+        {
+            if (c is Circle2d circle && circle.CanTransform(xform) == false)
+                c = circle.ToEllipse();
+            else if (c is Arc2d arc && arc.CanTransform(xform) == false)
+                c = arc.ToEllipseArc();
+            c.Transform(xform);
+            return c;
+        }
+
+
+        /// <summary>
         /// if the children of C are a tree, iterate through all the leaves
         /// </summary>
         public static IEnumerable<IParametricCurve2d> LeafCurvesIteration(IParametricCurve2d c)
@@ -152,6 +168,8 @@ namespace g3
         /// vertices are only allowed to move at most max_dist from constraint
         /// if bAllowShrink == false, vertices are kept outside input polygon
         /// if bAllowGrow == false, vertices are kept inside input polygon
+        /// (a vertex is not moved in an iteration if the middle of its neighbours or its new position is on the wrong side;
+        /// a new position on an edge, within rounding, is on neither side)
         /// 
         /// max_dist is measured from vertex[i] to original_vertex[i], unless
         /// you set bPerVertexDistances = false, then distance to original polygon
@@ -170,50 +188,43 @@ namespace g3
 
             double max_dist_sqr = max_dist * max_dist;
 
+            // a point this close to an edge is on it, up to rounding
+            AxisAlignedBox2d bounds = origPoly.GetBounds();
+            double on_edge = 8 * MathUtil.Epsilon * Math.Max(Math.Max(-bounds.Min.x, bounds.Max.x), Math.Max(-bounds.Min.y, bounds.Max.y));
+
             double beta = 1.0 - alpha;
             for (int ii = 0; ii < iterations; ++ii) {
                 for (int i = 0; i < N; ++i ) {
                     Vector2d curpos = poly[i];
                     Vector2d smoothpos = (poly[(i + N - 1) % N] + poly[(i + 1) % N]) * 0.5;
 
-                    bool do_smooth = true;
-                    if (bAllowShrink == false || bAllowGrow == false) {
-                        bool is_inside = origPoly.Contains(smoothpos);
-                        if (is_inside == true)
-                            do_smooth = bAllowShrink;
-                        else
-                            do_smooth = bAllowGrow;
-                    }
-
-                    // [RMS] this is old code...I think not correct?
-                    //bool contained = true;
-                    //if (bAllowShrink == false || bAllowGrow == false)
-                    //    contained = origPoly.Contains(smoothpos);
-                    //bool do_smooth = true;
-                    //if (bAllowShrink && contained == false)
-                    //    do_smooth = false;
-                    //if (bAllowGrow && contained == true)
-                    //    do_smooth = false;
-
-                    if ( do_smooth ) { 
-                        Vector2d newpos = beta * curpos + alpha * smoothpos;
-                        // (halve the step until it is within max_dist; when the halving stalls, one ulp from curpos,
-                        // where (newpos + curpos) * 0.5 rounds back to newpos, keep curpos)
-                        if (bPerVertexDistances) {
-                            while (origPoly[i].DistanceSquared(newpos) > max_dist_sqr) {
-                                if (halve_step(ref newpos, curpos) == false)
-                                    break;
-                            }
-                        } else {
-                            while ( origPoly.DistanceSquared(newpos) > max_dist_sqr ) {
-                                if (halve_step(ref newpos, curpos) == false)
-                                    break;
-                            }
-                        }
-                        newV[i] = newpos;
-                    } else {
+                    bool is_constrained = (bAllowShrink == false || bAllowGrow == false);
+                    if (is_constrained && is_allowed(origPoly, smoothpos, bAllowShrink, bAllowGrow) == false) {
                         newV[i] = curpos;
+                        continue;
                     }
+
+                    Vector2d newpos = beta * curpos + alpha * smoothpos;
+                    // (halve the step until it is within max_dist; when the halving stalls, one ulp from curpos,
+                    // where (newpos + curpos) * 0.5 rounds back to newpos, keep curpos)
+                    if (bPerVertexDistances) {
+                        while (origPoly[i].DistanceSquared(newpos) > max_dist_sqr) {
+                            if (halve_step(ref newpos, curpos) == false)
+                                break;
+                        }
+                    } else {
+                        while ( origPoly.DistanceSquared(newpos) > max_dist_sqr ) {
+                            if (halve_step(ref newpos, curpos) == false)
+                                break;
+                        }
+                    }
+
+                    // the way to smoothpos can cross the polygon, so the end of the step can be on the other side
+                    // (a step along an edge ends on it, and only rounding says on which side)
+                    if (is_constrained && is_allowed(origPoly, newpos, bAllowShrink, bAllowGrow) == false
+                         && origPoly.DistanceSquared(newpos) > on_edge * on_edge)
+                        newpos = curpos;
+                    newV[i] = newpos;
                 }
 
                 for (int i = 0; i < N; ++i)
@@ -222,6 +233,12 @@ namespace g3
         }
 
 
+
+
+        static bool is_allowed(Polygon2d origPoly, Vector2d pos, bool bAllowShrink, bool bAllowGrow)
+        {
+            return origPoly.Contains(pos) ? bAllowShrink : bAllowGrow;
+        }
 
 
         // one step of the halving in LaplacianSmoothConstrained. Each coordinate either moves strictly closer to curpos or
@@ -319,7 +336,7 @@ namespace g3
 
 
         /// <summary>
-        /// Remove polygons and polygon-holes smaller than minArea
+        /// Remove polygons and polygon-holes smaller than minArea, and holes without area
         /// </summary>
         public static List<GeneralPolygon2d> FilterDegenerate(List<GeneralPolygon2d> polygons, double minArea)
         {
@@ -335,7 +352,8 @@ namespace g3
                 filteredHoles.Clear();
                 for ( int i = 0; i < poly.Holes.Count; ++i ) {
                     Polygon2d hole = poly.Holes[i];
-                    if (hole.Area > minArea)
+                    double area = hole.Area;
+                    if (area > minArea || (area == minArea && area > 0))
                         filteredHoles.Add(hole);
                 }
                 if ( filteredHoles.Count != poly.Holes.Count ) {
