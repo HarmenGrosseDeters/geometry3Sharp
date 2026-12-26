@@ -82,8 +82,9 @@ namespace gs
         /// is measured; when it is below -VolumeGuard times the cube of the diameter of the hole's bounding box, the fill is undone and the hole is
         /// filled with ConstrainToHoleInterior = true (<see cref="VolumeGuardRetried"/>). If that fill is not possible (it declines some holes) the
         /// unconstrained fill is kept as it was. With KeepSurroundings (default) that fill was tried and declined before. The unconstrained one is then kept too, but not
-        /// if it lost a large piece of the part (more than a quarter of its volume, or of the cube of the diameter): the hole is put back and Apply() is false,
-        /// because no fill is right (eg an open box that touches a second body at its hole, which shrank to almost nothing). Not used with an offset, with ConstrainToHoleInterior, or for holes of three vertices (one triangle, which moves nothing around it).
+        /// if it lost a large piece of the part: more than VolumeGuard and a quarter of the cube of the diameter, or more than a quarter of the volume of a part without
+        /// other openings. The hole is then put back and Apply() is false, because no fill is right (eg an open box that touches a second body at its hole, which
+        /// shrank to almost nothing). Not used with an offset, with ConstrainToHoleInterior, or for holes of three vertices (one triangle, which moves nothing around it).
         /// </summary>
         public double VolumeGuard = 0.03;
 
@@ -298,7 +299,7 @@ namespace gs
                         bool loss = !double.IsNaN(change) && change < -VolumeGuard;
                         if (insideDeclined) {
                             // the fill inside the hole was not possible, and this one takes a large piece of the part away: none is right
-                            if (loss && loses_the_part(change) && snapshot.Covers(FillTriangles)) break;
+                            if (guardTris != null && loses_the_part(change) && snapshot.Covers(FillTriangles)) break;
                         }
                         else if (loss && snapshot.Covers(FillTriangles))
                             VolumeGuardRetried = guard_refill(useLoop, snapshot);
@@ -983,6 +984,7 @@ namespace gs
             guardOrigin = box.Center; guardDiameter = d;
             guardV0 = 0;
             foreach (int tid in guardTris) guardV0 += det_volume(Mesh, tid, guardOrigin);
+            partV0 = insideDeclined ? part_volume() : double.NaN;
         }
 
         // the change of volume of the fill in units of the cube of the diameter, NaN if it was not measured
@@ -999,24 +1001,37 @@ namespace gs
         }
 
         const double LostShare = 0.25;
+        // the volume of the part with its first fill, where the fill inside the hole was declined; NaN: not measured, or the part has other openings
+        double partV0;
 
-        // The change of volume (guard_change, below 0) is a loss of a large piece of the part and not a corner cut off along the hole: more than
-        // LostShare of the volume of the filled part before, or of the cube of the hole's diameter (about a half ball over the hole)
+        // The fill took a large piece of the part away and not only a corner along the hole: more than LostShare of the cube of the hole's
+        // diameter (and more than VolumeGuard), or of the volume of the part. That one is known only for a part without other openings
         bool loses_the_part(double change)
         {
-            if (change < -LostShare) return true;
-            var part = new HashSet<int>(FillTriangles);
-            var stack = new Stack<int>(FillTriangles);
+            if (change < -Math.Max(VolumeGuard, LostShare)) return true;
+            if (double.IsNaN(partV0) || Math.Abs(partV0) < 1e-9 * guardDiameter * guardDiameter * guardDiameter) return false;
+            // (the ratio also holds for a part or a hollow whose triangles face the other way)
+            return part_volume() / partV0 < 1 - LostShare;
+        }
+
+        // the volume of the connected parts at the hole, with its fill; NaN if they have a boundary edge
+        double part_volume()
+        {
+            var part = new HashSet<int>();
+            var stack = new Stack<int>();
+            foreach (int tid in guardTris) if (Mesh.IsTriangle(tid) && part.Add(tid)) stack.Push(tid);
+            foreach (int tid in FillTriangles) if (Mesh.IsTriangle(tid) && part.Add(tid)) stack.Push(tid);
             double volume = 0;
             while (stack.Count > 0) {
                 int tid = stack.Pop();
                 volume += det_volume(Mesh, tid, guardOrigin);
                 Index3i nbrs = Mesh.GetTriNeighbourTris(tid);
-                for (int j = 0; j < 3; ++j)
-                    if (nbrs[j] != DMesh3.InvalidID && part.Add(nbrs[j])) stack.Push(nbrs[j]);
+                for (int j = 0; j < 3; ++j) {
+                    if (nbrs[j] == DMesh3.InvalidID) return double.NaN;
+                    if (part.Add(nbrs[j])) stack.Push(nbrs[j]);
+                }
             }
-            double lost = -change * guardDiameter * guardDiameter * guardDiameter;
-            return lost > LostShare * Math.Abs(volume + lost);
+            return volume;
         }
 
         // the guard's fill with the constrained mode: same settings, the loop given
