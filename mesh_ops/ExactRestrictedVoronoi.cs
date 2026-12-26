@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 
 namespace g3
 {
@@ -35,7 +36,8 @@ namespace g3
             internal int Label;
             /// <summary> R2: the (unweighted) point is farther than r_max from the cell's site (DistanceAbove1-3 &gt; 0) </summary>
             internal bool Far;
-            /// <summary> the point in floating point, from its defining elements (queue keys and insertion points only) </summary>
+            /// <summary> the point in floating point, from its defining elements (queue keys and insertion points only): on its mesh
+            /// edge (kind 2), or within 2^-30 of its distance to the cell's site from the exact point (kind 3) </summary>
             internal Vector3d P;
         }
 
@@ -76,6 +78,8 @@ namespace g3
 
         /// <summary> the number of calls of Side2 and Side3 (each at a point that exists: they never return 0, or this throws) </summary>
         internal long Side2Calls, Side3Calls;
+        /// <summary> tests: the number of kind-3 points made, and of those that needed exact arithmetic (btpi) </summary>
+        internal long Kind3Points, Kind3Exact;
 
         /// <summary> S must be clean and closed, dt built with SymbolicPerturbation and RefinementSupport; r_max &gt; 0 </summary>
         internal ExactRestrictedVoronoi(DMesh3 s, Delaunay3 dt, double rmax)
@@ -238,19 +242,77 @@ namespace g3
             int a = Math.Min(i, A), b = i < A ? A : Math.Min(i, B), c = Math.Max(i, B);
             Index3i tv = S.GetTriangle(t);
             Vector3d t0 = S.GetVertex(tv.a), t1 = S.GetVertex(tv.b), t2 = S.GetVertex(tv.c);
-            Vector3d pa = dt.GetVertex(a), bp = dt.GetVertex(b) - pa, cp = dt.GetVertex(c) - pa;
+            Vector3d pa = dt.GetVertex(a), pb = dt.GetVertex(b), pc = dt.GetVertex(c);
+            Kind3Points++;
+            if (float_btpi(pa, pb, pc, t0, t1, t2, out Vector3d x)) return x;
+            Kind3Exact++;
+            return exact_btpi(pa, pb, pc, t0, t1, t2);
+        }
+
+        /// <summary>
+        /// The point of plane(t0 t1 t2) at the same distance from pa, pb and pc in floating point; false if it is not proven to be
+        /// within 2^-30 |x - pa| (and the rounding of the last sum) of the exact one
+        /// </summary>
+        internal static bool float_btpi(Vector3d pa, Vector3d pb, Vector3d pc, Vector3d t0, Vector3d t1, Vector3d t2, out Vector3d x)
+        {
+            Vector3d bp = pb - pa, cp = pc - pa;
             // N is of degree 5 in the lengths: in the driver S is scaled to [1, 2), its triangles have areas of at least 1e-12
             // of the squared diagonal of the box of all its triangles (the gate) and the sites are at least h_min >= 2^-100
             // apart (RestrictedDelaunayRefinement.scaled_input),
-            // so no term under- or overflows. A heuristic point either way: the decisions are made by the exact predicates on the
-            // symbolic point, and final_check re-decides everything (CERTIFIED_REMESHING.md 14.9).
+            // so no term under- or overflows. The decisions do not depend on it: they are made by the exact predicates on the
+            // symbolic point, and final_check re-decides everything (CERTIFIED_REMESHING.md 14.9). But an inserted point is a
+            // vertex of the result, which must lie on S.
             Vector3d n = (t1 - t0).Cross(t2 - t0);
             double h = n.Dot(t0 - pa);
             double det = bp.Dot(cp.Cross(n));
             Vector3d N = bp.LengthSquared * cp.Cross(n) + cp.LengthSquared * n.Cross(bp) + 2 * h * bp.Cross(cp);
-            Vector3d x = pa + N / (2 * det);
-            if (!(x.x - x.x == 0 && x.y - x.y == 0 && x.z - x.z == 0)) x = (t0 + t1 + t2) / 3;
+            x = pa + N / (2 * det);
+            // Where the Voronoi edge is almost parallel to plane(t) (cospherical sites, eg on a turned cube), det is mostly
+            // rounding noise and x is anywhere. With m = |bp| |cp| |t1 - t0| |t2 - t0| and u = 2^-53, the rounding error of det is
+            // below 32 u m and that of N below 32 u m (|bp| + |cp| + 2 |t0 - pa|), to first order, so x is off by at most
+            // 32 u m (|bp| + |cp| + 2 |t0 - pa| + 2 |x - pa|) / (2 |det|) (and the rounding of the last sum).
+            double lb = bp.Length, lc = cp.Length, lx = (x - pa).Length;
+            double m = lb * lc * (t1 - t0).Length * (t2 - t0).Length;
+            return m * (lb + lc + 2 * (t0 - pa).Length + 2 * lx) <= (1 << 19) * Math.Abs(det) * lx;     // (false for NaN)
+        }
+
+        /// <summary>
+        /// The point of plane(t0 t1 t2) at the same distance from pa, pb and pc (the formula of btpi), each coordinate the exact
+        /// value rounded to nearest. det is not 0 for a point that exists (Lemma Z; the unweighted point is the limit of the
+        /// perturbed ones, CERTIFIED_REMESHING.md 14.8, Theorem D)
+        /// </summary>
+        internal static Vector3d exact_btpi(Vector3d pa, Vector3d pb, Vector3d pc, Vector3d t0, Vector3d t1, Vector3d t2)
+        {
+            // the coordinates as integers times 2^e
+            var p = new[] { pa, pb, pc, t0, t1, t2 };
+            var q = new BigInteger[18];
+            var exp = new int[18];
+            int e = int.MaxValue;
+            for (int k = 0; k < 18; ++k) {
+                ExactPoint3.Decompose(p[k / 3][k % 3], out q[k], out exp[k]);
+                if (!q[k].IsZero && exp[k] < e) e = exp[k];
+            }
+            for (int k = 0; k < 18; ++k) if (!q[k].IsZero) q[k] <<= exp[k] - e;
+            // relative to pa: b, c, t0; the normal n from t0
+            var b = new BigInteger[3]; var c = new BigInteger[3]; var t = new BigInteger[3]; var u = new BigInteger[3]; var v = new BigInteger[3];
+            for (int k = 0; k < 3; ++k) {
+                b[k] = q[3 + k] - q[k]; c[k] = q[6 + k] - q[k]; t[k] = q[9 + k] - q[k];
+                u[k] = q[12 + k] - q[9 + k]; v[k] = q[15 + k] - q[9 + k];
+            }
+            BigInteger[] n = cross(u, v), cn = cross(c, n), nb = cross(n, b), bc = cross(b, c);
+            BigInteger det = 2 * dot(b, cn), bb = dot(b, b), cc = dot(c, c), h = 2 * dot(n, t);
+            if (det.IsZero)
+                throw new InvalidOperationException("ExactRestrictedVoronoi: the point of a Voronoi edge parallel to the plane does not exist");
+            var x = Vector3d.Zero;
+            for (int k = 0; k < 3; ++k)
+                x[k] = ExactPoint3.ToDouble(q[k] * det + bb * cn[k] + cc * nb[k] + h * bc[k], det, e);
             return x;
+        }
+
+        static BigInteger dot(BigInteger[] a, BigInteger[] b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+        static BigInteger[] cross(BigInteger[] a, BigInteger[] b)
+        {
+            return new[] { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
         }
 
         // ---- clipping ----
