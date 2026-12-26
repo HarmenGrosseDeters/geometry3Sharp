@@ -42,6 +42,10 @@ def plan(out, source, first, count, shard=0, shards=1, ids=()):
     path = os.path.join(ra.REPO_ROOT, "demos", "PrintPrep", "data", LISTS[source])
     with open(path, newline="", encoding="utf-8") as f:
         rows = [{"idx": i, "source": source, "id": r["file_id"], "path": r["path"]} for i, r in enumerate(csv.DictReader(f))]
+    if source == "web" and first >= 5500:       # (probe on fresh files: the end of the other random list, positions no earlier run used, without files of the first list)
+        known = {r["id"] for r in rows}
+        with open(os.path.join(ra.REPO_ROOT, "benchmarks", "RealDataModulesThingi", "objaverse_all_shards.csv"), newline="", encoding="utf-8") as f:
+            rows = [{"idx": i, "source": source, "id": r["uid"], "path": f"glbs/{r['shard']}/{r['uid']}.glb", "known": r["uid"] in known} for i, r in enumerate(csv.DictReader(f))]
     if ids:
         by_id = {r["id"]: r for r in rows}
         unknown = [i for i in ids if i not in by_id]
@@ -53,8 +57,8 @@ def plan(out, source, first, count, shard=0, shards=1, ids=()):
             sys.exit(f"{LISTS[source]} has {len(rows)} files: first {first} and count {count} do not fit")
         rows = rows[first:first + count]
     probe = os.path.join(os.path.dirname(os.path.abspath(__file__)), "probe_ids.json")
-    if count > 100 and first >= 5600:      # (probe on fresh files: every file as now, and those that the grid step ends once more with the new limit)
-        rows = [dict(r, modes=["rim50"], fresh=True) for r in rows]
+    if count > 100 and first >= 5500:      # (probe on fresh files: every file as now, and those that the grid step ends once more with the new limit)
+        rows = [dict(r, modes=["rim50"], fresh=True) for r in rows if not r.get("known")]
     elif os.path.exists(probe) and count > 100:     # (probe, #4098: only these files of the slice)
         want = json.load(open(probe))[source]
         rows = [r for r in rows if r["id"] in want["fine"] or r["id"] in want["grid"]]
