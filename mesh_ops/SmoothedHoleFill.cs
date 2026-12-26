@@ -131,6 +131,14 @@ namespace gs
         /// </summary>
         public double FillEdgeLength { get; private set; } = double.NaN;
 
+        /// <summary>
+        /// output: how far the fill of the last Apply() rises beyond its rim, relative to the size of the hole. The heights are taken across the hole (along the
+        /// area vector of its rim): 0 if the fill stays between the lowest and the highest vertex of the rim, 0.5 if it rises by half of the hole's size above the highest
+        /// or below the lowest one. The size is twice the largest distance of a rim vertex from their mean. Above about 0.25 it is mostly a bulge,
+        /// but it can be a part that really stuck out: the fill can't know, so look at it. NaN after a failed Apply(), with <see cref="SurroundingsRemeshed"/>, and for a rim without an area vector
+        /// </summary>
+        public double FillRise { get; private set; } = double.NaN;
+
         /// <summary> output: the volume guard replaced the unconstrained fill by the constrained one </summary>
         public bool VolumeGuardRetried { get; private set; }
 
@@ -182,9 +190,14 @@ namespace gs
         /// <returns>false if the mesh has no boundary loop, the initial fill (or offset extrusion) failed, or no attempt gave a fill without a fold or intersection (the mesh is then unchanged, in either mode, #1830: the unconstrained fill keeps the input triangles and vertices it works on and restores them; a <see cref="ConfigureRemesherF"/> that changes the mesh beyond the region it is given is not covered); true otherwise</returns>
         public bool Apply()
         {
-            FillEdgeLength = double.NaN;
+            FillEdgeLength = FillRise = double.NaN;
+            rim = null;
             bool ok = apply();
-            if (ok) FillEdgeLength = mean_inner_edge(FillTriangles);
+            if (ok) {
+                FillEdgeLength = mean_inner_edge(FillTriangles);
+                if (!SurroundingsRemeshed) FillRise = rise_beyond(rim, FillTriangles);
+            }
+            rim = null;
             return ok;
         }
 
@@ -210,6 +223,7 @@ namespace gs
             }
             if (useLoop == null)
                 return false;
+            rim = Array.ConvertAll(useLoop.Vertices, v => Mesh.IsVertex(v) ? Mesh.GetVertex(v) : new Vector3d(double.NaN, double.NaN, double.NaN));
 
             // The interior-constrained fill is checked against its surroundings and retried from the original hole with
             // shorter edges if it folds back over the seam or intersects the mesh (#1507)
@@ -521,6 +535,37 @@ namespace gs
                 }
             }
             return count > 0 ? sum / count : double.NaN;
+        }
+
+        Vector3d[] rim;     // of the hole of this Apply(), as it was
+
+        double rise_beyond(Vector3d[] rim, int[] tris)
+        {
+            Vector3d mean = Vector3d.Zero;
+            foreach (Vector3d p in rim) mean += (p - rim[0]) / rim.Length;
+            mean += rim[0];
+            double radius = 0;
+            foreach (Vector3d p in rim) radius = Math.Max(radius, p.Distance(mean));
+            Vector3d up = Vector3d.Zero;
+            for (int k = 0; k < rim.Length; ++k)
+                up += ((rim[k] - mean) / radius).Cross((rim[(k + 1) % rim.Length] - mean) / radius);
+            double length = up.Length;
+            if (!(length > 0)) return double.NaN;       // (also where a coordinate is not finite)
+            up /= length;
+            double lowest = double.MaxValue, highest = -double.MaxValue, rise = 0;
+            foreach (Vector3d p in rim) {
+                double h = up.Dot((p - mean) / radius);
+                lowest = Math.Min(lowest, h); highest = Math.Max(highest, h);
+            }
+            foreach (int tid in tris) {
+                if (!Mesh.IsTriangle(tid)) continue;
+                Index3i t = Mesh.GetTriangle(tid);
+                for (int j = 0; j < 3; ++j) {
+                    double h = up.Dot((Mesh.GetVertex(t[j]) - mean) / radius);
+                    rise = Math.Max(rise, Math.Max(h - highest, lowest - h));
+                }
+            }
+            return rise / 2;
         }
 
         // set for the constrained fill of the guard and of the fallback: an attempt with a sliver is retried with shorter edges, or declined, like a fold. (The guard

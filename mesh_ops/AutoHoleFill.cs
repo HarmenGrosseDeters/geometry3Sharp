@@ -56,6 +56,9 @@ namespace gs
         /// <summary> the mean length of the edges inside the smoothed fill of the last Apply() (see <see cref="SmoothedHoleFill.FillEdgeLength"/>); NaN for the other fills </summary>
         public double FillEdgeLength { get; private set; } = double.NaN;
 
+        /// <summary> how far the smoothed fill of the last Apply() rises beyond its rim, relative to the size of the hole (see <see cref="SmoothedHoleFill.FillRise"/>); NaN for the other fills </summary>
+        public double FillRise { get; private set; } = double.NaN;
+
 
         /// <summary> fillLoop must be a boundary loop of mesh, oriented as from MeshBoundaryLoops </summary>
         public AutoHoleFill(DMesh3 mesh, EdgeLoop fillLoop)
@@ -83,7 +86,7 @@ namespace gs
             UseFillType type = classify_hole();
             UsedFill = "";
             SmoothingFailed = false;
-            FillEdgeLength = double.NaN;
+            FillEdgeLength = FillRise = double.NaN;
 
             bool bResult = false;
 
@@ -172,6 +175,7 @@ namespace gs
             bool ok = fill.Apply();
             SmoothingFailed = fill.SmoothingFailed;
             FillEdgeLength = fill.FillEdgeLength;
+            FillRise = fill.FillRise;
             return ok;
         }
 
