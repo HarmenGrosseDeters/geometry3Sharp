@@ -220,7 +220,12 @@ namespace g3
             }
 
             CheckOrFailF(Vertices.Length == Edges.Length + 1);
+            if (Vertices.Length != Edges.Length + 1)
+                return false;
             for (int ei = 0; ei < Edges.Length; ++ei) {
+                CheckOrFailF(Mesh.IsEdge(Edges[ei]));
+                if (Mesh.IsEdge(Edges[ei]) == false)
+                    continue;
                 Index2i ev = Mesh.GetEdgeV(Edges[ei]);
                 CheckOrFailF(Mesh.IsVertex(ev.a));
                 CheckOrFailF(Mesh.IsVertex(ev.b));
@@ -232,6 +237,8 @@ namespace g3
                 int a = Vertices[vi], b = Vertices[vi + 1];
                 CheckOrFailF(Mesh.IsVertex(a));
                 CheckOrFailF(Mesh.IsVertex(b));
+                if (Mesh.IsVertex(a) == false || Mesh.IsVertex(b) == false)
+                    continue;
                 CheckOrFailF(Mesh.FindEdge(a, b) != DMesh3.InvalidID);
                 if (vi < Vertices.Length - 2) {
                     int n = 0, edge_before_b = Edges[vi], edge_after_b = Edges[vi + 1];

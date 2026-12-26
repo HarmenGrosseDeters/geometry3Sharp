@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 
 namespace g3
 {
@@ -14,6 +15,7 @@ namespace g3
 	/// Cut() returns true (it throws if an edge split fails); check CutLoopsFailed for the loop extraction.
 	/// Vertices within 16 * MathUtil.Epsilon times the largest coordinate (of the mesh bounds and the plane origin)
 	/// of the plane count as on the plane, ie within the rounding of (p-o).n (use a unit-length normal). Crossing edges are split at the exact plane intersection.
+	/// On a plane across an axis (one component of the normal is not 0) the new points have the coordinate of the plane exactly.
 	/// Use MeshPlaneCut to trim a mesh or open it along a plane; to cut a mesh with another mesh see
 	/// <see cref="MeshMeshCut"/> and <see cref="ExactMeshBoolean"/>.
 	///
@@ -93,10 +95,19 @@ namespace g3
 		/// after FillHoles(): what is not clean at the cut, also where FillHoles() returns true. Flags of MeshRobustRepair.FindDefects:
 		/// DegenerateTriangles (a triangle at the plane, often from a plane a tiny distance beside a vertex), Bowties (two sheets that meet in one
 		/// vertex on the plane) and SelfIntersections (a cap crosses or touches another triangle, or a triangle that the collapse of short cut
-		/// edges moved does). None says nothing about the rest of the mesh: defects of the input, or a hole that is still open, are not
-		/// reported. For halves that are checked as a whole use <see cref="gs.SolidPlaneCut"/>
+		/// edges moved does; not looked for among the caps when one of their triangles is degenerate). None says nothing about the rest of the
+		/// mesh: defects of the input, or a hole that is still open, are not reported. For halves that are checked as a whole use <see cref="gs.SolidPlaneCut"/>
 		/// </summary>
 		public gs.MeshRobustRepair.Defects CutDefects { get; private set; }
+
+		/// <summary> on a plane across an axis, vertices of Mesh that count as on the plane are moved onto it (by the rounding of their distance) </summary>
+		internal bool SnapVerticesOnPlane = false;
+
+		/// <summary> (after Cut) SnapVerticesOnPlane changed a vertex </summary>
+		internal bool SnappedVertices { get; private set; }
+
+		// from Cut(): a vertex whose signed distance is below it counts as on the plane
+		double on_plane_tol = 0;
 
 		// from Cut() for CutDefects: the vertices on the plane, and those that the collapse of short edges kept
 		Func<int, bool> on_plane;
@@ -171,6 +182,7 @@ namespace g3
 				double maxAbs = Math.Max(bounds.Min.MaxAbs, Math.Max(bounds.Max.MaxAbs, PlaneOrigin.MaxAbs));
 				zeroTol = 16 * MathUtil.Epsilon * maxAbs;
 			}
+			on_plane_tol = zeroTol;
 
 			// compute signs; a vertex within zeroTol of the plane gets sign 0 exactly, so that the on-plane test below
 			// and the removal of the positive side (sign > 0) agree (a vertex with a positive noise sign was removed with
@@ -185,6 +197,19 @@ namespace g3
 				} else
 					signs[vid] = invalidDist;
 			});
+
+			int axis = plane_axis();
+			SnappedVertices = false;
+			if (SnapVerticesOnPlane && axis >= 0) {
+				foreach (int vid in Mesh.VertexIndices()) {
+					if (signs[vid] == 0) {
+						Vector3d v = Mesh.GetVertex(vid);
+						SnappedVertices |= v[axis] != PlaneOrigin[axis];
+						v[axis] = PlaneOrigin[axis];
+						Mesh.SetVertex(vid, v);
+					}
+				}
+			}
 
 			// a closed piece of two triangles on both sides of the plane is clipped first: its edges cannot be split
 			clip_two_triangle_pieces(ref signs);
@@ -228,6 +253,9 @@ namespace g3
 				// no crossing
 				if (f0 * f1 > 0)
 					continue;
+				// (no point on the plane: the plane or a corner is not finite)
+				if (!MathUtil.IsFinite(f0) || !MathUtil.IsFinite(f1))
+					continue;
 
 				DMesh3.EdgeSplitInfo splitInfo;
 				// split at the plane intersection, so that the attributes of the new vertex are those of that point
@@ -238,7 +266,7 @@ namespace g3
 					//return false;
 				}
 
-				Vector3d newPos = (1 - t) * Mesh.GetVertex(ev.a) + (t) * Mesh.GetVertex(ev.b);
+				Vector3d newPos = point_on_plane(Mesh.GetVertex(ev.a), Mesh.GetVertex(ev.b), t);
 				Mesh.SetVertex(splitInfo.vNew, newPos);
 				if (splitInfo.vNew < MaxVID)       // (a free id of the mesh was used again)
 					signs[splitInfo.vNew] = 0;
@@ -271,8 +299,14 @@ namespace g3
                 remove_faces_in_plane(OnPlane, bounds, inward ? -PlaneNormal : PlaneNormal);
 
             // collapse degenerate edges if we got em
+            // (OnCutEdges also has the edge from a new vertex to the corner of the triangle that is beside the plane. Collapsed, it would take that corner to the
+            // plane, and the walls there could close the loop before the cap does)
+            HashSet<int> InPlane(HashSet<int> edges) => new HashSet<int>(edges.Where(eid => Mesh.IsEdge(eid) && OnPlane(Mesh.GetEdgeV(eid).a) && OnPlane(Mesh.GetEdgeV(eid).b)));
+            HashSet<int> cutInPlane = InPlane(OnCutEdges), zeroInPlane = InPlane(ZeroEdges);
+            HasShortCutEdges = cutInPlane.Any(is_short) || zeroInPlane.Any(is_short);
+            LargestCollapseMove = 0;
             if (CollapseDegenerateEdgesOnCut) {
-                collapse_degenerate_edges(OnCutEdges, ZeroEdges);
+                collapse_degenerate_edges(cutInPlane, zeroInPlane);
             }
 
 
@@ -356,12 +390,42 @@ namespace g3
             }
         }
 
+        // The crossing of the segment ab with the plane, at parameter t. A coordinate that a and b share stays as it is (its rounded interpolation can be
+        // off by a unit in the last place), and on a plane across an axis that coordinate is the plane's: so a flat face of an earlier cut
+        // across an axis stays flat in later cuts, and the points of this cut are in the plane exactly.
+        Vector3d point_on_plane(Vector3d a, Vector3d b, double t)
+        {
+            Vector3d p = (1 - t) * a + (t) * b;
+            int axis = plane_axis();
+            for (int j = 0; j < 3; ++j) {
+                if (j == axis)
+                    p[j] = PlaneOrigin[j];
+                else if (a[j] == b[j])
+                    p[j] = a[j];
+            }
+            return p;
+        }
+
+        // the axis the plane is across (0, 1, 2), if its normal has only that component, else -1
+        int plane_axis()
+        {
+            int axis = -1;
+            for (int j = 0; j < 3; ++j) {
+                if (PlaneNormal[j] == 0)
+                    continue;
+                if (axis >= 0)
+                    return -1;
+                axis = j;
+            }
+            return axis;
+        }
+
         // a new vertex at parameter t between the vertices a and b, with their attributes
         int append_between(int a, int b, double t)
         {
             NewVertexInfo u = Mesh.GetVertexAll(a), w = Mesh.GetVertexAll(b);
             float s = (float)t;
-            u.v = (1 - t) * u.v + t * w.v;
+            u.v = point_on_plane(u.v, w.v, t);
             if (u.bHaveN)
                 u.n = ((1 - s) * u.n + s * w.n).Normalized;
             if (u.bHaveC)
@@ -422,7 +486,12 @@ namespace g3
         // twice the area vector of the vertices a, b, c in units of diag
         Vector3d scaled_area_vector(int a, int b, int c, double diag)
         {
-            Vector3d o = Mesh.GetVertex(a), u = Mesh.GetVertex(b) - o, v = Mesh.GetVertex(c) - o;
+            return scaled_area_vector(Mesh.GetVertex(a), Mesh.GetVertex(b), Mesh.GetVertex(c), diag);
+        }
+
+        static Vector3d scaled_area_vector(Vector3d o, Vector3d b, Vector3d c, double diag)
+        {
+            Vector3d u = b - o, v = c - o;
             return new Vector3d(u.x / diag, u.y / diag, u.z / diag).Cross(new Vector3d(v.x / diag, v.y / diag, v.z / diag));
         }
 
@@ -453,6 +522,19 @@ namespace g3
             return m * Math.Sqrt((h.x / m) * (h.x / m) + (h.y / m) * (h.y / m) + (h.z / m) * (h.z / m)) > 0.5 * tol;
         }
 
+        // after Cut(): an edge on the plane was not longer than EffectiveDegenerateEdgeTol, so CollapseDegenerateEdgesOnCut makes a difference
+        internal bool HasShortCutEdges { get; private set; }
+
+        // after Cut(): the largest distance from a point of the cut or a corner in the plane to the vertex that the collapse of short edges left for it
+        internal double LargestCollapseMove { get; private set; }
+
+        bool is_short(int eid)
+        {
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero;
+            Mesh.GetEdgeV(eid, ref a, ref b);
+            return !longer_than(a, b, EffectiveDegenerateEdgeTol, EffectiveDegenerateEdgeTol * EffectiveDegenerateEdgeTol);
+        }
+
         protected void collapse_degenerate_edges(HashSet<int> OnCutEdges, HashSet<int> ZeroEdges)
         {
             HashSet<int>[] sets = new HashSet<int>[2] { OnCutEdges, ZeroEdges };
@@ -462,6 +544,7 @@ namespace g3
             double tol2 = tol * tol;
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero;
             int collapsed = 0;
+            var moved = new Dictionary<int, List<Vector3d>>();       // (where the points that a vertex stands for were)
             do {
                 collapsed = 0;
                 foreach (var edge_set in sets) {
@@ -478,6 +561,17 @@ namespace g3
                         if (result == MeshResult.Ok) {
                             collapsed++;
                             collapsed_vertices.Add(collapseInfo.vKept);
+                            int kept = collapseInfo.vKept, gone = collapseInfo.vRemoved;
+                            Vector3d at = Mesh.GetVertex(kept);
+                            List<Vector3d> points;
+                            if (!moved.TryGetValue(kept, out points))
+                                moved.Add(kept, points = new List<Vector3d>());
+                            points.Add(kept == ev.a ? b : a);
+                            if (moved.TryGetValue(gone, out List<Vector3d> before))
+                                points.AddRange(before);
+                            moved.Remove(gone);
+                            foreach (Vector3d q in points)
+                                LargestCollapseMove = Math.Max(LargestCollapseMove, at.Distance(q));
                         }
                     }
                 }
@@ -489,9 +583,9 @@ namespace g3
 
 
 		/// <summary>
-		/// Fill the closed loops in CutLoops. A loop gets a fan to its centroid where the fan cannot cross itself. The others are
+		/// Fill the closed loops in CutLoops. A loop gets a fan to its centroid where the fan cannot cross itself and has no triangle without area. The others are
 		/// triangulated in the plane (ConstrainedDelaunayMesh2, no new vertices): a loop that is not star-shaped seen from its
-		/// centroid, and nested loops of alternating orientation (a cut through a torus or a tube), where the outer loop and its
+		/// centroid or has an edge in line with it, and nested loops of alternating orientation (a cut through a torus or a tube), where the outer loop and its
 		/// holes are filled together. The triangles of such a fill are in the LoopFillTriangles entry of the outer loop (the
 		/// holes' entries are empty). Where it fails (eg a section that crosses itself), and for nested loops of equal
 		/// orientation, the loops get fans. CutSpans are not filled. Returns false if any loop could not be filled (see
@@ -535,6 +629,8 @@ namespace g3
 				SimpleHoleFiller filler = new SimpleHoleFiller(Mesh, CutLoops[i]);
 				int gid = (constantGroupID >= 0) ? constantGroupID : Mesh.AllocateTriangleGroup();
 				if ( filler.Fill(gid) ) {
+					if ( filler.NewVertex != DMesh3.InvalidID )
+						Mesh.SetVertex(filler.NewVertex, middle_on_plane(CutLoops[i], Mesh.GetVertex(filler.NewVertex)));
 					LoopFillTriangles.Add(filler.NewTriangles);
 				} else {
 					bAllOk = false;
@@ -549,6 +645,95 @@ namespace g3
 		} // FillHoles
 
 
+		// all corners of the loop are on the plane as Cut() decides it. Not so where the loop goes around a part that was not cut (CutFaceSet), or where the
+		// mesh was moved after Cut()
+		bool is_on_plane(EdgeLoop loop)
+		{
+			foreach (int vid in loop.Vertices)
+				if (!(Math.Abs((Mesh.GetVertex(vid) - PlaneOrigin).Dot(PlaneNormal)) < on_plane_tol))
+					return false;
+			return true;
+		}
+
+
+		// where FillHoles() puts the middle of a fan: on a plane across an axis exactly, if its loop is there
+		Vector3d middle_on_plane(EdgeLoop loop, Vector3d mean)
+		{
+			int axis = plane_axis();
+			if (axis >= 0 && is_on_plane(loop))
+				mean[axis] = PlaneOrigin[axis];
+			return mean;
+		}
+
+
+		/// <summary>
+		/// Fill the loops with the caps of other, reversed, so that the two cut faces are the same triangles with the same corners bit for bit. other is the cut,
+		/// filled by FillHoles(), of a copy of the same mesh (with the same ids) with the same plane from the other side. The ids of both cuts agree but for
+		/// what each removed, so a corner keeps its id. Returns false as FillHoles() does, and where the caps do not fit
+		/// (the collapse of short cut edges went another way here); Mesh then has a part of them.
+		/// </summary>
+		internal bool FillHolesLike(MeshPlaneCut other, int constantGroupID)
+		{
+			// (a cap has the corners of its loops, and only a fan one more, in the middle)
+			var corners = new HashSet<int>();
+			foreach (EdgeLoop loop in other.CutLoops)
+				corners.UnionWith(loop.Vertices);
+			var added = new List<int>();
+			var centers = new Dictionary<int, int>();
+			foreach (int[] tids in other.LoopFillTriangles) {
+				foreach (int tid in tids) {
+					Index3i t = other.Mesh.GetTriangle(tid);
+					for (int j = 0; j < 3; ++j) {
+						Vector3d v = other.Mesh.GetVertex(t[j]);
+						if (!corners.Contains(t[j])) {
+							int center;
+							if (!centers.TryGetValue(t[j], out center))
+								centers.Add(t[j], center = Mesh.AppendVertex(v));
+							t[j] = center;
+						} else if (!Mesh.IsVertex(t[j]) || !Mesh.GetVertex(t[j]).Equals(v))
+							return false;
+					}
+					int copy = Mesh.AppendTriangle(new Index3i(t.a, t.c, t.b), constantGroupID);
+					if (copy < 0)
+						return false;
+					added.Add(copy);
+				}
+			}
+			// (all in the first entry: which loop a triangle fills is not needed here)
+			LoopFillTriangles = new List<int[]>();
+			for (int i = 0; i < CutLoops.Count; ++i)
+				LoopFillTriangles.Add(i == 0 ? added.ToArray() : new int[0]);
+			foreach (EdgeLoop loop in CutLoops)
+				foreach (int eid in loop.Edges)
+					if (Mesh.IsBoundaryEdge(eid))
+						return false;
+			CapNotClean = has_bad_cap(out bool touches);
+			CutDefects = find_cut_defects(touches);
+			return !CapNotClean;
+		}
+
+
+		// the bounds of the triangles whose corners are finite
+		AxisAlignedBox3d finite_bounds()
+		{
+			AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
+			foreach (int tid in Mesh.TriangleIndices()) {
+				Index3i t = Mesh.GetTriangle(tid);
+				Vector3d a = Mesh.GetVertex(t.a), b = Mesh.GetVertex(t.b), c = Mesh.GetVertex(t.c);
+				if (!a.IsFinite || !b.IsFinite || !c.IsFinite)       // (a bad corner elsewhere does not switch the check off)
+					continue;
+				bounds.Contain(a);
+				bounds.Contain(b);
+				bounds.Contain(c);
+			}
+			return bounds;
+		}
+
+
+		// (tests) has_bad_cap compares all pairs with overlapping boxes; the pairs of a cap triangle and a wall that it compared otherwise, or -1
+		internal bool CapCheckAllPairs;
+		internal long CapWallPairs = -1;
+
 		// a cap triangle below the degenerate area, one that lies on another cap triangle, or one that another triangle of the mesh crosses. Two caps can be
 		// a rounding apart, so they are compared as they lie in the plane (projected); a crossing wall is possible only where a part of the mesh
 		// was not cut (CutFaceSet). Only triangles that reach the caps' range of distances from the plane can cross a cap, the others are left out
@@ -562,16 +747,7 @@ namespace g3
 					cap.UnionWith(tids);
 			if (cap.Count == 0)
 				return false;
-			AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
-			foreach (int tid in Mesh.TriangleIndices()) {
-				Index3i t = Mesh.GetTriangle(tid);
-				Vector3d a = Mesh.GetVertex(t.a), b = Mesh.GetVertex(t.b), c = Mesh.GetVertex(t.c);
-				if (!a.IsFinite || !b.IsFinite || !c.IsFinite)       // (a bad corner elsewhere does not switch the check off)
-					continue;
-				bounds.Contain(a);
-				bounds.Contain(b);
-				bounds.Contain(c);
-			}
+			AxisAlignedBox3d bounds = finite_bounds();
 			double diag = relative_to_diagonal(bounds, 1);
 			if (!(diag > 0 && diag <= double.MaxValue))
 				return false;
@@ -590,15 +766,27 @@ namespace g3
 			}
 			double rounding = 8 * MathUtil.Epsilon * Math.Max(PlaneOrigin.MaxAbs, Math.Max(bounds.Min.MaxAbs, bounds.Max.MaxAbs));
 
+			bool Reaches(Index3i t)
+			{
+				double a = Height(t.a), b = Height(t.b), c = Height(t.c);
+				if (double.IsNaN(a + b + c) || double.IsInfinity(a + b + c))      // (the exact tests need finite corners)
+					return false;
+				return Math.Min(a, Math.Min(b, c)) <= range.b + 4 * rounding && Math.Max(a, Math.Max(b, c)) >= range.a - 4 * rounding;
+			}
+			// (nearly always: then only the pairs of a cap and another triangle are left. The joins below are quadratic in the corners of straight sides)
+			CapWallPairs = -1;
+			if (!CapCheckAllPairs && caps_are_apart(cap, normal, axisX, axisY, first)) {
+				bool? crossing = any_wall_crossing(cap, new Matrix3d(axisX, axisY, normal, true), Reaches, rounding, out touches);
+				if (crossing != null)
+					return crossing.Value;
+			}
+
 			DMesh3 near = new DMesh3(), flat = new DMesh3();
 			Dictionary<int, int> nearVertex = new Dictionary<int, int>(), flatVertex = new Dictionary<int, int>();
 			var nearCap = new HashSet<int>();
 			foreach (int tid in Mesh.TriangleIndices()) {
 				Index3i t = Mesh.GetTriangle(tid);
-				double a = Height(t.a), b = Height(t.b), c = Height(t.c);
-				if (double.IsNaN(a + b + c) || double.IsInfinity(a + b + c))      // (the exact tests need finite corners)
-					continue;
-				if (Math.Min(a, Math.Min(b, c)) > range.b + 4 * rounding || Math.Max(a, Math.Max(b, c)) < range.a - 4 * rounding)
+				if (!Reaches(t))
 					continue;
 				int added = copy_triangle(t, near, nearVertex, p => p);
 				if (cap.Contains(tid)) {
@@ -609,6 +797,75 @@ namespace g3
 			if (any_crossing(flat, t => true, rounding, out _))
 				return touches = true;
 			return any_crossing(near, nearCap.Contains, rounding, out touches);
+		}
+
+		// the cap triangles are proved to meet only in corners and edges that they share: in space (projected along a coordinate axis, which is exact), and as
+		// they lie in the plane, as has_bad_cap compares them. Not proved for a corner that is not finite (its triangle can have an infinite area)
+		bool caps_are_apart(HashSet<int> cap, Vector3d normal, Vector3d axisX, Vector3d axisY, Vector3d first)
+		{
+			Vector2d flat(Vector3d p) => new Vector2d((p - first).Dot(axisX), (p - first).Dot(axisY));
+			var triangles = new List<Index3i>(cap.Count);
+			var index = new Dictionary<int, int>();
+			var corners = new List<Vector3d>();
+			foreach (int tid in cap) {
+				Index3i t = Mesh.GetTriangle(tid);
+				for (int j = 0; j < 3; ++j) {
+					int v;
+					if (!index.TryGetValue(t[j], out v)) {
+						index.Add(t[j], v = corners.Count);
+						corners.Add(Mesh.GetVertex(t[j]));
+						if (!corners[v].IsFinite || !flat(corners[v]).IsFinite)
+							return false;
+					}
+					t[j] = v;
+				}
+				triangles.Add(t);
+			}
+			int drop = Math.Abs(normal.x) >= Math.Abs(normal.y) && Math.Abs(normal.x) >= Math.Abs(normal.z) ? 0 : (Math.Abs(normal.y) >= Math.Abs(normal.z) ? 1 : 2);
+			var projected = new Vector2d[corners.Count];
+			for (int i = 0; i < projected.Length; ++i)
+				projected[i] = new Vector2d(corners[i][(drop + 1) % 3], corners[i][(drop + 2) % 3]);
+			if (!ExactMeshCapCheck.CoversOnce(triangles, projected))
+				return false;
+			for (int i = 0; i < projected.Length; ++i)
+				projected[i] = flat(corners[i]);
+			return ExactMeshCapCheck.CoversOnce(triangles, projected);
+		}
+
+		// any_crossing for the pairs of a cap triangle and another one (of those that reach the caps), or null if there are too many to compare
+		// (ExactMeshCapCheck.Limit)
+		bool? any_wall_crossing(HashSet<int> cap, Matrix3d frame, Func<Index3i, bool> reaches, double rounding, out bool touches)
+		{
+			touches = false;
+			var walls = new ExactMeshCapCheck.Walls(frame, cap.Select(triangle));
+			foreach (int tid in Mesh.TriangleIndices()) {
+				if (cap.Contains(tid) || !reaches(Mesh.GetTriangle(tid)))
+					continue;
+				Triangle3d t = triangle(tid);
+				if (!ExactTriangleIntersection.IsDegenerate(ref t))
+					walls.Add(tid, t.V0, t.V1, t.V2);
+			}
+			var hits = new List<int>();
+			CapWallPairs = 0;
+			foreach (int tid in cap) {
+				Triangle3d t = triangle(tid);
+				hits.Clear();
+				walls.Near(t.V0, t.V1, t.V2, hits);
+				CapWallPairs += hits.Count;
+				if (CapWallPairs > ExactMeshCapCheck.Limit(cap.Count)) {
+					CapWallPairs = -1;
+					return null;
+				}
+				foreach (int hit in hits) {
+					Triangle3d wall = triangle(hit);
+					if (!Remesher.pair_intersects(Mesh.GetTriangle(tid), ref t, Mesh.GetTriangle(hit), ref wall))
+						continue;
+					touches = true;
+					if (more_than_a_touch(t, wall, rounding))
+						return true;
+				}
+			}
+			return false;
 		}
 
 		// the defects at the cut (CutDefects). All other triangles are as they were in the input
@@ -711,15 +968,29 @@ namespace g3
 			return to.AppendTriangle(t);
 		}
 
-		// two triangles of mesh, one of them with counts(), cross by more than a touch: also with both shrunk by a millionth, or by the rounding of their
-		// corners if that is more. So two boxes side by side, or a hollow with a corner in the plane, do not count
+		// two triangles of mesh, one of them with counts(), cross by more than a touch
 		// (touches: such a pair crosses or touches as it is)
 		static bool any_crossing(DMesh3 mesh, Func<int, bool> counts, double rounding, out bool touches)
 		{
-			bool Shrink(int tid, out Triangle3d t)
+			// (stops at the first such pair: a part that is stored twice has very many)
+			int touched = 0;        // (set from several threads, always to 1)
+			bool crosses = gs.MeshRepairMetrics.HasIntersectionWith(mesh, counts, (ta, tb) => {
+				System.Threading.Volatile.Write(ref touched, 1);
+				Triangle3d a = new Triangle3d(), b = new Triangle3d();
+				mesh.GetTriVertices(ta, ref a.V0, ref a.V1, ref a.V2);
+				mesh.GetTriVertices(tb, ref b.V0, ref b.V1, ref b.V2);
+				return more_than_a_touch(a, b, rounding);
+			});
+			touches = touched != 0;
+			return crosses;
+		}
+
+		// the triangles intersect also with both shrunk by a millionth, or by the rounding of their
+		// corners if that is more. So two boxes side by side, or a hollow with a corner in the plane, do not count
+		static bool more_than_a_touch(Triangle3d a, Triangle3d b, double rounding)
+		{
+			bool Shrink(ref Triangle3d t)
 			{
-				t = new Triangle3d();
-				mesh.GetTriVertices(tid, ref t.V0, ref t.V1, ref t.V2);
 				Vector3d u = t.V1 - t.V0, v = t.V2 - t.V0, o = t.V0;
 				double longest = Math.Max(u.MaxAbs, Math.Max(v.MaxAbs, (v - u).MaxAbs));
 				double height = longest * (u / longest).Cross(v / longest).Length / 2;      // (at most the smallest height)
@@ -731,15 +1002,7 @@ namespace g3
 				t.V2 = o + f * u + (1 - 2 * f) * v;
 				return true;
 			}
-			// (stops at the first such pair: a part that is stored twice has very many)
-			int touched = 0;        // (set from several threads, always to 1)
-			bool crosses = gs.MeshRepairMetrics.HasIntersectionWith(mesh, counts, (ta, tb) => {
-				System.Threading.Volatile.Write(ref touched, 1);
-				Triangle3d a, b;
-				return Shrink(ta, out a) && Shrink(tb, out b) && ExactTriangleIntersection.Intersects(ref a, ref b);
-			});
-			touches = touched != 0;
-			return crosses;
+			return Shrink(ref a) && Shrink(ref b) && ExactTriangleIntersection.Intersects(ref a, ref b);
 		}
 
 		// the diagonal of the mesh bounds, set by FillHoles() before the planar fills
@@ -873,9 +1136,10 @@ namespace g3
 				if (parent[i] >= 0 && depth[i] % 2 != 0)
 					(holes[parent[i]] = holes[parent[i]] ?? new List<int>()).Add(i);
 			}
+			double diag = relative_to_diagonal(finite_bounds(), 1);
 			var groups = new List<int>[n];
 			for (int outer = 0; outer < n; ++outer) {
-				if (depth[outer] % 2 != 0 || (holes[outer] == null && is_fan_safe(polys[outer], area[outer])))
+				if (depth[outer] % 2 != 0 || (holes[outer] == null && is_fan_safe(polys[outer], area[outer]) && !has_flat_fan(CutLoops[outer], diag)))
 					continue;
 				var group = new List<int>() { outer };
 				if (holes[outer] != null)
@@ -887,10 +1151,13 @@ namespace g3
 		}
 
 
-		// no triangle of the fan to the centroid turns against the loop (a triangle without area does not)
+		// no triangle of the fan to the centroid turns against the loop (a triangle without area does not), and a mesh vertex can have
+		// that many triangles (DMesh3.vertex_refs_fit)
 		static bool is_fan_safe(Polygon2d poly, double area)
 		{
 			int n = poly.VertexCount;
+			if (n >= short.MaxValue)
+				return false;
 			Vector2d center = Vector2d.Zero;
 			for (int i = 0; i < n; ++i)
 				center += poly[i];
@@ -903,6 +1170,26 @@ namespace g3
 					return false;
 			}
 			return true;
+		}
+
+
+		// has_bad_cap would refuse the fan of FillHoles() for a triangle below the degenerate area, as where the centroid lies in line with an edge of the
+		// loop. The same points and the same numbers as there, so that a fan it accepts stays one
+		bool has_flat_fan(EdgeLoop cutLoop, double diag)
+		{
+			int[] loop = cutLoop.Vertices;
+			int n = loop.Length;
+			if (n <= 3 || !(diag > 0 && diag <= double.MaxValue))
+				return false;
+			Vector3d center = Vector3d.Zero;
+			foreach (int vid in loop)
+				center += Mesh.GetVertex(vid);
+			center = middle_on_plane(cutLoop, center * (1.0 / n));
+			for (int i = 0; i < n; ++i) {
+				if (scaled_area_vector(center, Mesh.GetVertex(loop[(i + 1) % n]), Mesh.GetVertex(loop[i]), diag).Length < SliverArea)
+					return true;
+			}
+			return false;
 		}
 
 

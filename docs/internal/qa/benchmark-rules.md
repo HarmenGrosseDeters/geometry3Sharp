@@ -21,6 +21,8 @@ The queue check lets a dispatch through when the GitHub API call fails; the job 
 
 Dispatch order: pilot (5 models, canary) with `question`; read the result; only then `full_reason` and the full set, once, with the shard count from the estimate. Runs go from master (`ref` set explicitly). A dispatch from a branch uses that branch's workflow file, so a branch that has not merged master runs without the guard.
 
+A new real-data check needs no workflow of its own if it fits `real-data-run.yml`: one benchmark project or test class from a chosen commit, on a seeded sample of elevation windows and Thingi10K meshes, with a canary. What the code has to print is in the header of the workflow.
+
 ## How fast should it be? (time against expected time)
 
 20 s is the alarm: a library operation above it gets checked. It is not the target and not a verdict. The verdict is the **factor** = measured time / expected time, and it works in both directions: 5 s is bad if 50 ms is possible, and 60 s is fine if the data is large, the machine small and the method near its limit.

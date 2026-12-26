@@ -91,12 +91,15 @@ namespace g3
         {
             if ( dense != null ) {
                 for (int i = 0; i < dense.Length; ++i) {
-                    if ( dense[i].Equals(zeroValue) == false )
+                    if ( EqualityComparer<T>.Default.Equals(dense[i], zeroValue) == false )
                         yield return new KeyValuePair<int, T>(i, dense[i]);
                 }
             } else {
-                foreach (var v in sparse)
-                    yield return v;
+                // an element that was set back to zero is still stored
+                foreach (var v in sparse) {
+                    if ( EqualityComparer<T>.Default.Equals(v.Value, zeroValue) == false )
+                        yield return v;
+                }
             }
         }
     }
@@ -195,8 +198,10 @@ namespace g3
                         yield return new KeyValuePair<int, T>(i, dense[i]);
                 }
             } else {
-                foreach (var v in sparse)
-                    yield return v;
+                foreach (var v in sparse) {
+                    if ( v.Value != null )
+                        yield return v;
+                }
             }
         }
 

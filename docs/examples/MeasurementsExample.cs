@@ -22,7 +22,7 @@ namespace g3.Examples
             result.Bounds = mesh.GetBounds();     // or mesh.CachedBounds (recomputed after edits)
             MeshQueries.EdgeLengthStats(mesh, out result.MinEdge, out result.MaxEdge, out result.AverageEdge);
             MeshMeasurements.GenusResult genus = MeshMeasurements.Genus(mesh);
-            result.Genus = genus.Valid ? genus.Genus : -1;   // not valid for open, multi-component or bowtie meshes
+            result.Genus = genus.Valid ? genus.Genus : -1;   // not valid for open, multi-component, bowtie or one-sided meshes
             return result;
         }
     }

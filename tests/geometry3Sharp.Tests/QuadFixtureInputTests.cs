@@ -32,8 +32,8 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData("gear", 18, "8F12E88272F2CC9F")]
-        [InlineData("sharp-box", 26, "AC17249FA7AC6D15")]
+        [InlineData("gear", 18, "FC1C645E0E6CB365")]
+        [InlineData("sharp-box", 26, "2CFDA908215CF134")]
         public void RemeshedShapes_WhereTheExtractionDropsAFace_ArePinned(string name, int passes, string expected)
         {
             Assert.Equal(expected, PortableMath.Hash(QuadRemesherClosedOutputTests.Shape(name, passes)));

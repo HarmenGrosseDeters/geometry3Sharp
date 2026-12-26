@@ -899,6 +899,19 @@ class Quick(unittest.TestCase):
         self.assertEqual(sorted(set(c.SMOKE) | {"VectorTests"}), r["classes"])
         self.assertIn("Broad change: smoke set only", c.quick_summary(r))
 
+    def test_a_widely_used_mesh_type_also_takes_the_classes_named_without_mesh(self):
+        # (#3968: RobustRepair...Tests are tests of MeshRobustRepair; Editor is too short, it would match other types' tests)
+        self.write("mesh_ops/MeshWidgetFix.cs", "namespace gs { public class MeshWidgetFix { } }\n")
+        self.write("mesh_ops/MeshEditor.cs", "namespace gs { public class MeshEditor { } }\n")
+        for i in range(c.MAX_CLASSES + 1):
+            self.write(c.TEST_DIR + "Use%dTests.cs" % i, self.case("Use%dTests" % i, "MeshWidgetFix w; MeshEditor e;"))
+        for name in ("WidgetFixHoleTests", "MeshWidgetFixTests", "OtherWidgetFixTests", "EditorTests"):
+            self.write(c.TEST_DIR + name + ".cs", self.case(name, "MeshWidgetFix w; MeshEditor e;"))
+        r = self.quick("mesh_ops/MeshWidgetFix.cs")
+        self.assertTrue(r["broad"])
+        self.assertEqual(sorted(set(c.SMOKE) | {"MeshWidgetFixTests", "WidgetFixHoleTests"}), r["classes"])
+        self.assertEqual(sorted(c.SMOKE), self.quick("mesh_ops/MeshEditor.cs")["classes"])
+
     def test_harness_build_settings_and_data_are_broad(self):
         for p in (c.TEST_DIR + "Harness/Oracle.cs", "geometry3Sharp_netstandard.csproj", "BannedSymbols.txt",
                   c.TEST_DIR + "geometry3Sharp.Tests.csproj"):
@@ -989,6 +1002,15 @@ class Quick(unittest.TestCase):
         out = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "ci_scope.py"), "--quick"], input="tools/a.py\n",
                              capture_output=True, text=True, check=True).stdout.splitlines()
         self.assertEqual(["filter=", "broad=false"], out)
+
+    def test_the_repair_tests_and_the_note_on_the_real_tree(self):
+        # (#3968: the selection left these out, and a script that read only `filter=` did not see that it was not complete)
+        import subprocess
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "ci_scope.py"), "--quick"], input="mesh_ops/MeshRobustRepair.cs\n",
+                           capture_output=True, text=True, check=True)
+        self.assertIn("RobustRepairWrapLostPartRetryTests", r.stdout)
+        self.assertIn("note: `mesh_ops/MeshRobustRepair.cs`: ", r.stderr)
+        self.assertEqual(["filter", "broad"], [line.split("=")[0] for line in r.stdout.splitlines()])
 
 
 class Scope(unittest.TestCase):

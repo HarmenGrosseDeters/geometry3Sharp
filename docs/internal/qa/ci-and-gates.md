@@ -164,7 +164,7 @@ of the test files that name them (2026-12-23, #3467: a change to `PointCloudNorm
 `DocExamplesTests` for
 `docs/examples` and `docs/OPERATIONS.md`; and a smoke set (`SMOKE`) of fast core classes for every library change. A change too
 broad to map (the test harness, a csproj or other build setting, a type that more than `MAX_CLASSES` test files use) runs the
-smoke set and the classes whose names start with the changed types, and the job summary says "Broad change: smoke set only".
+smoke set and the classes whose names start with the changed types (from 8 letters on also without their `Mesh`, so `RobustRepair...Tests` for `MeshRobustRepair`), and the job summary says "Broad change: smoke set only".
 Tools, benchmarks and docs the tests do not read build only; the add-on and the other test projects run in the full stage only.
 The quick stage is a signal; it can miss a test, the full stage cannot.
 
