@@ -247,8 +247,10 @@ namespace g3
         // Node indices are in units of h = CellSize / F: a coarse candidate cell c has the nodes F c .. F (c + 1), a fine one c .. c + 1,
         // and the cells around a crossing add one cell (at most F nodes) on each side. The position is monotonic in the index, so the
         // extremes of each axis decide.
-        void check_sparse_nodes_finite()
+        void check_sparse_nodes()
         {
+            if (!IndicesFit())
+                throw new ArgumentException("DualContouring: the cells reach over more than 2^21 grid nodes along an axis (with a refinement, of the fine grid)");
             double[] lo = { double.MaxValue, double.MaxValue, double.MaxValue }, hi = { double.MinValue, double.MinValue, double.MinValue };
             void Extend(Vector3i c, double scale, double pad)
             {
@@ -267,6 +269,27 @@ namespace g3
                 if (double.IsNaN(first) || double.IsInfinity(first) || double.IsNaN(last) || double.IsInfinity(last))
                     throw new ArgumentException("DualContouring: the cells reach a node that is not a finite number (Bounds, CellSize and the cell indices near the largest double)");
             }
+        }
+
+        /// <summary> sparse mode: whether the nodes that the cells reach (as in check_sparse_nodes) have different keys: less than 2^21 indices along each axis, and each an int </summary>
+        internal bool IndicesFit()
+        {
+            long[] lo = { long.MaxValue, long.MaxValue, long.MaxValue }, hi = { long.MinValue, long.MinValue, long.MinValue };
+            void extend(Vector3i c, long scale)
+            {
+                for (int a = 0; a < 3; ++a) {
+                    lo[a] = Math.Min(lo[a], scale * c[a] - F);
+                    hi[a] = Math.Max(hi[a], scale * (c[a] + 1L) + F);
+                }
+            }
+            foreach (Vector3i c in CandidateCells) extend(c, F);
+            if (F > 1) {
+                foreach (Vector3i c in refinedList) extend(c, F);
+                foreach (Vector3i c in fineCandidates) extend(c, 1);
+            }
+            for (int a = 0; a < 3; ++a)
+                if (lo[a] <= hi[a] && (hi[a] - lo[a] >= KeyRange || lo[a] < int.MinValue || hi[a] > int.MaxValue)) return false;
+            return true;
         }
 
         static bool IsFiniteNode(double origin, double h, double n) { double last = origin + h * (n - 1); return !(double.IsNaN(last) || double.IsInfinity(last)); }
@@ -359,12 +382,14 @@ namespace g3
                 }
                 imposedCells = new ConcurrentDictionary<long, Vector3i>(EdgeKeyComparer.Instance);
                 CornerDimensions = Vector3i.Zero;
-                check_sparse_nodes_finite();
+                check_sparse_nodes();
             } else {
                 Vector3d size = Bounds.Diagonal;
                 double ni = Math.Ceiling(size.x / CellSize) + 1, nj = Math.Ceiling(size.y / CellSize) + 1, nk = Math.Ceiling(size.z / CellSize) + 1;
                 if (!(ni * nj * nk <= MaxGridNodes) || ni < 1 || nj < 1 || nk < 1)
                     throw new ArgumentException("DualContouring: grid of " + ni + " x " + nj + " x " + nk + " nodes is too large (or invalid)");
+                if (Math.Max(ni, Math.Max(nj, nk)) > KeyRange)
+                    throw new ArgumentException("DualContouring: grid of " + ni + " x " + nj + " x " + nk + " nodes has more than 2^21 along an axis");
                 // the last node of each axis (origin + h (N - 1), up to one cell beyond Bounds.Max) must be finite: a grid whose corner
                 // overflows has no exact predicates (ExactPredicates.Orient2d of the face vertices throws on a non-finite corner)
                 if (!IsFiniteNode(origin.x, h, ni) || !IsFiniteNode(origin.y, h, nj) || !IsFiniteNode(origin.z, h, nk))
@@ -492,7 +517,7 @@ namespace g3
         void generate_uniform()
         {
             Diagnostics = CollectDiagnostics ? new DiagnosticCounts() : null;
-            coveredTriangles = new HashSet<int>();
+            coveredTriangles = new TriangleMarks();
             edgeVertexIds = new HashSet<int>();
             faceVertexIds = new HashSet<int>();
             certificate = RecordCertificateData ? new CertificateRecord() : null;
@@ -719,59 +744,79 @@ namespace g3
             if (CancelF()) return;
 
             Mesh = new DMesh3();
-            int expected = cellList.Length + cellList.Length / 8;      // (most cells have one patch)
-            var vertexMass = new List<Vector3d>(expected);
-            var vertexPlane = new List<Vector3d>(expected);
-            var vertexCell = new List<Cell>(expected);
-            var vertexLast = new List<Vector3d>(expected);
-            var vertexPatches = new List<int>(expected);
-            VertexCrossings = RecordVertexCrossings ? new List<int[]>() : null;
-            for (int idx = 0; idx < cellList.Length; ++idx) {
-                CellCrossings here = cellsInOrder[idx];
-                PatchVertex[] patches = cellPatches[idx];
-                int[] groupVertex = new int[patches.Length];
-                for (int g = 0; g < groupVertex.Length; ++g) {
-                    groupVertex[g] = Mesh.AppendVertex(patches[g].Pos);
-                    vertexMass.Add(patches[g].Mass);
-                    if (VertexCrossings != null) VertexCrossings.Add(cellGroupCrossings[idx][g]);
-                    vertexPlane.Add(patches[g].Plane);
-                    vertexCell.Add(here.Cell);
-                    vertexPatches.Add(groupVertex.Length);
-                    // last resort for resolving self-intersections:
-                    // - single-patch cell at the finest resolution (!vc.Coarse || F == 1): the cell center (polygons
-                    //   are then squares between cell centers);
-                    // - single-patch coarse cell (vc.Coarse && F > 1, whose center can be far from the surface): the
-                    //   patch's crossing centroid;
-                    // - multi-patch cell: halfway between the patch's in-cell grid-edge crossing centroid and the cell
-                    //   center so opposing patches stay separated inside the cell even when HermiteF projects both onto
-                    //   the same input triangle;
-                    // - in every case, clamped strictly inside the cell with QEFCellMargin so resolve_self_intersections
-                    //   can never move a vertex outside its cell (preserving Wang's disjoint-envelope invariant).
-                    Cell vc = here.Cell;
-                    Vector3d vcmin = node_pos(vc.Min);
-                    double vcsize = h * cell_size(vc);
-                    Vector3d vcenter = vcmin + 0.5 * vcsize * Vector3d.One;
-                    Vector3d last = (groupVertex.Length == 1)
-                        ? ((vc.Coarse && F > 1) ? patches[g].Centroid : vcenter)
-                        : Vector3d.Lerp(patches[g].EdgeCentroid, vcenter, 0.5);
-                    Vector3d vlo = vcmin + QEFCellMargin * vcsize * Vector3d.One;
-                    Vector3d vhi = vcmin + (1 - QEFCellMargin) * vcsize * Vector3d.One;
-                    for (int c = 0; c < 3; ++c)
-                        last[c] = (vlo[c] <= vhi[c] && !double.IsNaN(last[c])) ? MathUtil.Clamp(last[c], vlo[c], vhi[c]) : vcenter[c];
-                    vertexLast.Add(last);
-                }
-                int[] edgeVertex = cellEdgeGroup[idx];      // (the patch of each edge becomes its vertex)
-                for (int le = 0; le < 12; ++le)
-                    if (edgeVertex[le] >= 0) edgeVertex[le] = groupVertex[edgeVertex[le]];
-                here.EdgeVertex = edgeVertex;
-                if (cellFaceGroup[idx] != null) {
-                    List<int> fc = here.FaceCrossings;
-                    var map = new Dictionary<int, int>();
-                    for (int i = 0; i < fc.Count; ++i)
-                        map[fc[i]] = groupVertex[cellFaceGroup[idx][i]];
-                    here.FaceVertex = map;
-                }
+            // (the ids are those of the patches in this order, so the cells can be filled in on several threads)
+            int cellCount = cellList.Length, vertexCount = 0;
+            int[] firstVertex = new int[cellCount];
+            for (int idx = 0; idx < cellCount; ++idx) {
+                firstVertex[idx] = vertexCount;
+                vertexCount += cellPatches[idx].Length;
             }
+            var masses = new Vector3d[vertexCount];
+            var planes = new Vector3d[vertexCount];
+            var ofCell = new Cell[vertexCount];
+            var lasts = new Vector3d[vertexCount];
+            var patchCounts = new int[vertexCount];
+            Action<int> fill_cells = (part) => {
+                for (int idx = part * PlanPart; idx < Math.Min(cellCount, (part + 1) * PlanPart); ++idx) {
+                    CellCrossings here = cellsInOrder[idx];
+                    PatchVertex[] patches = cellPatches[idx];
+                    int first = firstVertex[idx];
+                    for (int g = 0; g < patches.Length; ++g) {
+                        int vid = first + g;
+                        masses[vid] = patches[g].Mass;
+                        planes[vid] = patches[g].Plane;
+                        ofCell[vid] = here.Cell;
+                        patchCounts[vid] = patches.Length;
+                        // last resort for resolving self-intersections:
+                        // - single-patch cell at the finest resolution (!vc.Coarse || F == 1): the cell center (polygons
+                        //   are then squares between cell centers);
+                        // - single-patch coarse cell (vc.Coarse && F > 1, whose center can be far from the surface): the
+                        //   patch's crossing centroid;
+                        // - multi-patch cell: halfway between the patch's in-cell grid-edge crossing centroid and the cell
+                        //   center so opposing patches stay separated inside the cell even when HermiteF projects both onto
+                        //   the same input triangle;
+                        // - in every case, clamped strictly inside the cell with QEFCellMargin so resolve_self_intersections
+                        //   can never move a vertex outside its cell (preserving Wang's disjoint-envelope invariant).
+                        Cell vc = here.Cell;
+                        Vector3d vcmin = node_pos(vc.Min);
+                        double vcsize = h * cell_size(vc);
+                        Vector3d vcenter = vcmin + 0.5 * vcsize * Vector3d.One;
+                        Vector3d last = (patches.Length == 1)
+                            ? ((vc.Coarse && F > 1) ? patches[g].Centroid : vcenter)
+                            : Vector3d.Lerp(patches[g].EdgeCentroid, vcenter, 0.5);
+                        Vector3d vlo = vcmin + QEFCellMargin * vcsize * Vector3d.One;
+                        Vector3d vhi = vcmin + (1 - QEFCellMargin) * vcsize * Vector3d.One;
+                        for (int c = 0; c < 3; ++c)
+                            last[c] = (vlo[c] <= vhi[c] && !double.IsNaN(last[c])) ? MathUtil.Clamp(last[c], vlo[c], vhi[c]) : vcenter[c];
+                        lasts[vid] = last;
+                    }
+                    int[] edgeVertex = cellEdgeGroup[idx];      // (the patch of each edge becomes its vertex)
+                    for (int le = 0; le < 12; ++le)
+                        if (edgeVertex[le] >= 0) edgeVertex[le] += first;
+                    here.EdgeVertex = edgeVertex;
+                    if (cellFaceGroup[idx] != null) {
+                        List<int> fc = here.FaceCrossings;
+                        var map = new Dictionary<int, int>();
+                        for (int i = 0; i < fc.Count; ++i)
+                            map[fc[i]] = first + cellFaceGroup[idx][i];
+                        here.FaceVertex = map;
+                    }
+                }
+            };
+            int parts = (cellCount + PlanPart - 1) / PlanPart;
+            if (ParallelCompute) gParallel.ForIndex(parts, fill_cells);
+            else for (int part = 0; part < parts; ++part) fill_cells(part);
+            VertexCrossings = RecordVertexCrossings ? new List<int[]>() : null;
+            for (int idx = 0; idx < cellCount; ++idx)
+                for (int g = 0; g < cellPatches[idx].Length; ++g) {
+                    Mesh.AppendVertex(cellPatches[idx][g].Pos);
+                    if (VertexCrossings != null) VertexCrossings.Add(cellGroupCrossings[idx][g]);
+                }
+            var vertexMass = new List<Vector3d>(masses);
+            var vertexPlane = new List<Vector3d>(planes);
+            var vertexCell = new List<Cell>(ofCell);
+            var vertexLast = new List<Vector3d>(lasts);
+            var vertexPatches = new List<int>(patchCounts);
 
             // one polygon per crossing edge, connecting the vertices of its patches in the cells around it:
             // a quad, or a triangle for a fine edge inside a face of a coarse cell
@@ -784,13 +829,34 @@ namespace g3
             faceVertices = new Dictionary<EdgeKey, int>();
             builtCrossingIndex = null;
             genPoints = hpoints; genNormals = hnormals;
+            // What is decided about each polygon from the vertices of its cells alone is worked out ahead, a batch of polygons at a time, on several threads. The triangles are still
+            // appended here, in the order of the crossings, so the mesh is the same
+            PolygonPlan[] plans = ParallelCompute && NC >= PlanLeast && F == 1 && (sparse == false || NodeValuesAreStored) ? new PolygonPlan[Math.Min(NC, PlanBatch)] : null;
             for (int ci = 0; ci < NC; ++ci) {
                 GridEdge e = crossings[ci];
+                if (plans != null && ci % PlanBatch == 0) {
+                    int first = ci;
+                    int count = Math.Min(NC - first, PlanBatch);
+                    gParallel.ForIndex((count + PlanPart - 1) / PlanPart, (part) => {
+                        Cell[] partCells = new Cell[4];
+                        int[] partPoly = new int[4];
+                        Vector3d[] corners = new Vector3d[4];
+                        for (int i = part * PlanPart; i < Math.Min(count, (part + 1) * PlanPart); ++i)
+                            plans[i] = plan_polygon(crossings[first + i], quadrants, 4 * (first + i), vertexPatches, partCells, partPoly, corners);
+                    });
+                }
+                PolygonPlan plan = plans != null ? plans[ci % PlanBatch] : default(PolygonPlan);
                 bool valid = true, anyFine = false, anyCoarse = false;
                 for (int q = 0; q < 4 && valid; ++q) {
                     Cell cell;
                     if (quadrant_cell(e, q, out cell) == false) { valid = false; break; }
                     polyCells[q] = cell;
+                    if (plan.Made) {
+                        poly[q] = plan.Poly[q];
+                        if (poly[q] < 0) valid = false;
+                        if (cell.Coarse) anyCoarse = true; else anyFine = true;
+                        continue;
+                    }
                     CellCrossings cc = quadrants[4 * ci + q];
                     int le = cell_edge_slot(cell, e, q);
                     poly[q] = (le >= 0) ? cc.EdgeVertex[le] : cc.FaceVertex[ci];
@@ -806,7 +872,9 @@ namespace g3
                 // faces around e that need a face vertex (between cells of different size or with several patches,
                 // or ambiguous): the polygon becomes a fan around an edge vertex on e (Ju & Udeshi 2006)
                 bool fanCovered = false;
-                List<int> cycle = polygon_cycle(e, poly, polyCells, out fanCovered);
+                List<int> cycle = null;
+                lastCycleFailed = false;
+                if (!plan.Dual) cycle = polygon_cycle(e, poly, polyCells, out fanCovered);
                 if (cycle != null) {
                     if (anyFine && anyCoarse)
                         for (int q = 0; q < 4; ++q) transitionVertices.Add(poly[q]);
@@ -825,12 +893,12 @@ namespace g3
                 // Wang's envelope criterion on a quad of four single-patch cells of one size, before the
                 // orientation swap (it needs the counter-clockwise order): which triangulation stays inside the
                 // envelope of e, so that no other covered triangle can intersect it
-                int envelope = (anyFine && anyCoarse) ? EnvelopeNone : envelope_case(e, poly, polyCells, vertexPatches);
+                int envelope = (anyFine && anyCoarse) ? EnvelopeNone : plan.Dual ? plan.Envelope : envelope_case(e, poly, polyCells, vertexPatches, new Vector3d[4]);
                 if (envelope >= 0 && envelope < 4)
                     forcedVertex = poly[envelope];
                 // cells are ordered counter-clockwise around the +axis direction. The polygon normal must point
                 // from inside to outside, ie along +axis if the edge start corner is inside.
-                if (is_inside(node_value(e.Start)) == false) {
+                if ((plan.Dual ? plan.StartInside : is_inside(node_value(e.Start))) == false) {
                     int tmp = poly[1]; poly[1] = poly[3]; poly[3] = tmp;
                 }
                 if (anyFine && anyCoarse) {
@@ -851,7 +919,7 @@ namespace g3
                     } else if (n != 4)
                         continue;
                 }
-                if (emit_quad(e, ci, envelope, poly, hpoints, vertexMass, vertexPlane, vertexCell, vertexLast, vertexPatches, polyCells[0]) == false)
+                if (emit_quad(e, ci, envelope, poly, hpoints, vertexMass, vertexPlane, vertexCell, vertexLast, vertexPatches, polyCells[0], plan.Split) == false)
                     add_non_manifold_cells(nonManifoldCells, polyCells);
             }
             CoveredTriangles = coveredTriangles.Count;
@@ -991,10 +1059,11 @@ namespace g3
         List<GridEdge> crossings;
         ConcurrentDictionary<EdgeKey, HiddenEdge?> hiddenResults = new ConcurrentDictionary<EdgeKey, HiddenEdge?>();
 
-        // node keys support coordinates in [-2^20, 2^20)
-        const int KeyBias = 1 << 20;
+        // node keys keep 21 bits of each coordinate: they are different within any 2^21 along each axis (IndicesFit), and node_of reads
+        // them back in [-2^20, 2^20)
+        const int KeyBias = 1 << 20, KeyRange = 1 << 21;
         static long node_key(Vector3i n) {
-            return (long)(n.x + KeyBias) | ((long)(n.y + KeyBias) << 21) | ((long)(n.z + KeyBias) << 42);
+            return ((n.x + (long)KeyBias) & 0x1FFFFF) | (((n.y + (long)KeyBias) & 0x1FFFFF) << 21) | (((n.z + (long)KeyBias) & 0x1FFFFF) << 42);
         }
 
         static Vector3i node_of(long key) {
@@ -1164,7 +1233,30 @@ namespace g3
         /// the forced diagonals of the envelope criterion (ForcedDiagonals) do not use this rule
         /// </summary>
         public int DegenerateSplitsAvoided;
-        internal HashSet<int> coveredTriangles = new HashSet<int>();
+        internal TriangleMarks coveredTriangles = new TriangleMarks();
+
+        // a set of triangle ids, one bit each: nearly all triangles are covered, and a hash set of them took a good part of the time of joining the mesh (#3201)
+        internal sealed class TriangleMarks : IEnumerable<int>
+        {
+            ulong[] bits = new ulong[64];
+            public int Count { get; private set; }
+            public void Add(int t)
+            {
+                int k = t >> 6;
+                if (k >= bits.Length) Array.Resize(ref bits, Math.Max(k + 1, 2 * bits.Length));
+                ulong bit = 1UL << (t & 63);
+                if ((bits[k] & bit) != 0) return;
+                bits[k] |= bit; Count++;
+            }
+            public bool Contains(int t) { return (t >> 6) < bits.Length && (bits[t >> 6] & (1UL << (t & 63))) != 0; }
+            public IEnumerator<int> GetEnumerator()
+            {
+                for (int k = 0; k < bits.Length; ++k)
+                    for (int i = 0; bits[k] != 0 && i < 64; ++i)
+                        if ((bits[k] & (1UL << i)) != 0) yield return 64 * k + i;
+            }
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() { return GetEnumerator(); }
+        }
         internal HashSet<int> edgeVertexIds = new HashSet<int>();
 
         const int EnvelopeNone = -2, EnvelopeAny = -1, EnvelopeEdgeVertex = 4;
@@ -1172,7 +1264,7 @@ namespace g3
         // EnvelopeNone: the criterion does not apply (multi-patch, refinement transition, degenerate, a vertex not
         // strictly in its cell); EnvelopeAny: both diagonals are covered; 0..3: only the diagonal through poly[k]
         // (in the counter-clockwise order) is; EnvelopeEdgeVertex: neither is, an edge vertex is needed
-        int envelope_case(GridEdge e, int[] poly, Cell[] cells, List<int> vertexPatches)
+        int envelope_case(GridEdge e, int[] poly, Cell[] cells, List<int> vertexPatches, Vector3d[] v)
         {
             for (int q = 0; q < 4; ++q) {
                 if (vertexPatches[poly[q]] != 1) return EnvelopeNone;
@@ -1183,7 +1275,7 @@ namespace g3
                 for (int k = 0; k < 3; ++k)
                     if (!(p[k] > lo[k] && p[k] < hi[k])) return EnvelopeNone;
             }
-            Vector3d[] v = { Mesh.GetVertex(poly[0]), Mesh.GetVertex(poly[1]), Mesh.GetVertex(poly[2]), Mesh.GetVertex(poly[3]) };
+            for (int q = 0; q < 4; ++q) v[q] = Mesh.GetVertex(poly[q]);
             int concaveAt;
             bool onPlane;
             int concave = ConcaveEnvelopeVertices(v, node_pos(e.Start), node_pos(e.End(F)), out concaveAt, out onPlane);
@@ -1191,16 +1283,47 @@ namespace g3
             return concave == 0 ? EnvelopeAny : concaveAt;
         }
 
+        const int PlanPart = 512;                   // cells or polygons handed to a thread at once
+        internal int PlanBatch = 1 << 16;           // (changed by tests only)
+        internal int PlanLeast = 4096;              // with fewer crossings the polygons are worked out one by one (changed by tests only)
+        // What is known of a polygon before any triangle is appended: the vertices of its cells do not move while the polygons are made. Dual: no face around the edge needs a vertex
+        struct PolygonPlan
+        {
+            public bool Made, Dual, StartInside;
+            public Index4i Poly;
+            public int Envelope;
+            public QuadSplit Split;
+        }
+        // (with one size of cells and stored node values only: nothing here writes)
+        PolygonPlan plan_polygon(GridEdge e, CellCrossings[] quadrants, int at, List<int> vertexPatches, Cell[] cells, int[] poly, Vector3d[] corners)
+        {
+            var plan = new PolygonPlan() { Made = true, Poly = new Index4i(-1, -1, -1, -1) };
+            for (int q = 0; q < 4; ++q) {
+                if (quadrant_cell(e, q, out cells[q]) == false) return plan;
+                poly[q] = quadrants[at + q].EdgeVertex[cell_edge_slot(cells[q], e, q)];
+                plan.Poly[q] = poly[q];
+                if (poly[q] < 0) return plan;
+            }
+            plan.StartInside = is_inside(node_value(e.Start));
+            for (int q = 0; q < 4; ++q)
+                if (face_may_need_vertex(e, plan.StartInside, cells[q], cells[(q + 1) % 4], poly[q], poly[(q + 1) % 4])) return plan;
+            plan.Dual = true;
+            plan.Envelope = envelope_case(e, poly, cells, vertexPatches, corners);
+            if (plan.Envelope == EnvelopeNone || plan.Envelope == EnvelopeAny)
+                plan.Split = plan.StartInside ? quad_split(poly[0], poly[1], poly[2], poly[3]) : quad_split(poly[0], poly[3], poly[2], poly[1]);
+            return plan;
+        }
+
         // appends the polygon (in output orientation) as triangles; covered ones are recorded. forcedAt is the
         // case from envelope_case, with the diagonal given by a vertex id when forced.
         bool emit_quad(GridEdge e, int ci, int envelope, int[] poly, Vector3d[] hpoints, List<Vector3d> vertexMass, List<Vector3d> vertexPlane,
-            List<Cell> vertexCell, List<Vector3d> vertexLast, List<int> vertexPatches, Cell cell)
+            List<Cell> vertexCell, List<Vector3d> vertexLast, List<int> vertexPatches, Cell cell, QuadSplit split)
         {
             if (envelope == EnvelopeNone)
-                return append_quad(poly[0], poly[1], poly[2], poly[3]);
+                return append_quad(poly[0], poly[1], poly[2], poly[3], split);
             int before = Mesh.MaxTriangleID;
             if (envelope == EnvelopeAny) {
-                if (append_quad(poly[0], poly[1], poly[2], poly[3]) == false)
+                if (append_quad(poly[0], poly[1], poly[2], poly[3], split) == false)
                     return false;
                 mark_covered(before);
                 return true;
@@ -1218,7 +1341,7 @@ namespace g3
             // the segment), at the surface point along it, strictly between the end nodes
             Vector3d ve;
             if (edge_point(e, edge_surface_t(e, hpoints[ci], genNormals != null ? genNormals[ci] : Vector3d.Zero), out ve) == false)
-                return append_quad(poly[0], poly[1], poly[2], poly[3]);   // (the edge is too short to split in double)
+                return append_quad(poly[0], poly[1], poly[2], poly[3], split);   // (the edge is too short to split in double)
             int vid = Mesh.AppendVertex(ve);
             if (certificate != null) certificate.EdgeVertex(vid, e);
             // (per-vertex lists are indexed by vertex id; a rolled back edge vertex can leave its id free for reuse)
@@ -1232,7 +1355,7 @@ namespace g3
                 if (tris[i] < 0) {
                     for (int k = 0; k < i; ++k) Mesh.RemoveTriangle(tris[k], false, false);
                     Mesh.RemoveVertex(vid, false, false);
-                    return append_quad(poly[0], poly[1], poly[2], poly[3]);
+                    return append_quad(poly[0], poly[1], poly[2], poly[3], split);
                 }
             }
             mark_covered(before);
@@ -1576,10 +1699,10 @@ namespace g3
             covered = true;
             lastCycleFailed = false;
             // fast path (no allocation): most polygons need no face vertex
-            bool any = false;
+            bool any = false, startInside = is_inside(node_value(e.Start));
             for (int q = 0; q < 4 && !any; ++q) {
                 Cell A = cells[q], B = cells[(q + 1) % 4];
-                if (cell_key(A) != cell_key(B) && face_may_need_vertex(e, A, B, poly[q], poly[(q + 1) % 4]))
+                if (cell_key(A) != cell_key(B) && face_may_need_vertex(e, startInside, A, B, poly[q], poly[(q + 1) % 4]))
                     any = true;
             }
             if (!any)
@@ -1638,7 +1761,7 @@ namespace g3
         // false if the face between A and B around e is certainly dual (the same size, and a multi-patch cell or
         // not ambiguous); e's end nodes have different signs, so the face is ambiguous only if the two corners
         // across it continue the alternation
-        bool face_may_need_vertex(GridEdge e, Cell A, Cell B, int vA, int vB)
+        bool face_may_need_vertex(GridEdge e, bool startInside, Cell A, Cell B, int vA, int vB)
         {
             int sa = cell_size(A), sb = cell_size(B);
             if (sa != sb) return true;
@@ -1654,8 +1777,9 @@ namespace g3
             int d = (A.Min[w] < e.Start[w]) ? -sa : sa;
             Vector3i s0 = e.Start, s1 = e.End(F), t1 = s1, t0 = s0;
             t1[w] += d; t0[w] += d;
-            bool i1 = is_inside(node_value(s1)), j1 = is_inside(node_value(t1)), j0 = is_inside(node_value(t0)), i0 = is_inside(node_value(s0));
-            return i1 != j1 && j1 != j0 && j0 != i0;
+            // (a node value is a search in a table for a sparse grid, so no more of them than it takes)
+            bool i0 = startInside, i1 = !startInside;
+            return is_inside(node_value(t1)) == i0 && is_inside(node_value(t0)) == i1;
         }
 
         bool strictly_in_cell(int vid, Cell c)
@@ -1897,7 +2021,9 @@ namespace g3
                 if (Mesh.IsTriangle(t)) coveredTriangles.Add(t);
         }
 
-        bool append_quad(int v0, int v1, int v2, int v3)
+        // which diagonal a quad is split along, if it is worked out (Made)
+        struct QuadSplit { public bool Made, PreferA, ByAgreement; }
+        QuadSplit quad_split(int v0, int v1, int v2, int v3)
         {
             Vector3d p0 = Mesh.GetVertex(v0), p1 = Mesh.GetVertex(v1), p2 = Mesh.GetVertex(v2), p3 = Mesh.GetVertex(v3);
             // the diagonal whose two triangles' normals agree best; a split with a degenerate triangle (eg three vertices on a
@@ -1910,6 +2036,13 @@ namespace g3
             double splitB = ExactHermite ? triangle_normal(p1, p2, p3).Dot(triangle_normal(p1, p3, p0)) : MathUtil.Normal(p1, p2, p3).Dot(MathUtil.Normal(p1, p3, p0));
             bool byAgreement = splitA >= splitB;
             bool preferA = (degA != degB) ? degB : byAgreement;
+            return new QuadSplit() { Made = true, PreferA = preferA, ByAgreement = byAgreement };
+        }
+
+        bool append_quad(int v0, int v1, int v2, int v3, QuadSplit split)
+        {
+            if (!split.Made) split = quad_split(v0, v1, v2, v3);
+            bool preferA = split.PreferA, byAgreement = split.ByAgreement;
             if (try_split(preferA ? v0 : v1, preferA ? v1 : v2, preferA ? v2 : v3, preferA ? v3 : v0)) {
                 if (preferA != byAgreement) DegenerateSplitsAvoided++;   // the rule changed the choice, and that split was taken
                 return true;

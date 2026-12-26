@@ -10,6 +10,7 @@ namespace geometry3Sharp.Tests
     /// The proof that lets MeshOffsetAdaptivePrototype take a large cell (#3201): the part of the cell on one side of a plane is farther from a triangle than a distance.
     /// The box around the triangle says so only where that box is far enough.
     /// </summary>
+    [Collection("MeshOffsetAdaptivePrototype switches")]     // (statics of the prototype)
     public class MeshOffsetClearPartTests
     {
         static Vector3d Any(Random rnd, double size) { return size * new Vector3d(2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1); }

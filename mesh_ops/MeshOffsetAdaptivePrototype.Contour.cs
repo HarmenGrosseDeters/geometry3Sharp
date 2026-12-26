@@ -485,7 +485,7 @@ namespace gs
 
             var faceVertices = new Dictionary<FaceVertexKey, int>();
             var faceVertexIds = new HashSet<int>();
-            var coveredTriangles = new HashSet<int>();
+            var coveredTriangles = new DualContouring.TriangleMarks();
             var transitionVertices = new HashSet<int>();
 
             int AppendAuxVertex(Vector3d p, OctreeLeaf ownerLeaf)
@@ -518,16 +518,22 @@ namespace gs
                 return true;
             }
 
-            bool AppendQuad(int v0, int v1, int v2, int v3, TriCertMeta meta)
+            // the diagonal whose two triangles agree best, or the one without a degenerate triangle. Reads the mesh only
+            bool PreferFirstDiagonal(int v0, int v1, int v2, int v3)
             {
                 Vector3d p0 = mesh.GetVertex(v0), p1 = mesh.GetVertex(v1), p2 = mesh.GetVertex(v2), p3 = mesh.GetVertex(v3);
                 bool degA = DualContouring.degenerate(p0, p1, p2) || DualContouring.degenerate(p0, p2, p3)
                          || DualContouring.BelowFloor(areaFloor, p0, p1, p2) || DualContouring.BelowFloor(areaFloor, p0, p2, p3);
                 bool degB = DualContouring.degenerate(p1, p2, p3) || DualContouring.degenerate(p1, p3, p0)
                          || DualContouring.BelowFloor(areaFloor, p1, p2, p3) || DualContouring.BelowFloor(areaFloor, p1, p3, p0);
-                double splitA = MathUtil.Normal(p0, p1, p2).Dot(MathUtil.Normal(p0, p2, p3));
-                double splitB = MathUtil.Normal(p1, p2, p3).Dot(MathUtil.Normal(p1, p3, p0));
-                bool preferA = (degA != degB) ? degB : (splitA >= splitB);
+                if (degA != degB) return degB;
+                return MathUtil.Normal(p0, p1, p2).Dot(MathUtil.Normal(p0, p2, p3)) >= MathUtil.Normal(p1, p2, p3).Dot(MathUtil.Normal(p1, p3, p0));
+            }
+
+            sbyte knownSplit = -1;      // the choice for the quad in work, where it was worked out ahead: 1 or 0
+            bool AppendQuad(int v0, int v1, int v2, int v3, TriCertMeta meta)
+            {
+                bool preferA = knownSplit >= 0 ? knownSplit == 1 : PreferFirstDiagonal(v0, v1, v2, v3);
                 if (TrySplitQuad(preferA ? v0 : v1, preferA ? v1 : v2, preferA ? v2 : v3, preferA ? v3 : v0, meta)) return true;
                 if (TrySplitQuad(preferA ? v1 : v0, preferA ? v2 : v1, preferA ? v3 : v2, preferA ? v0 : v3, meta)) return true;
                 return false;
@@ -758,12 +764,52 @@ namespace gs
             var cycleVerts = new List<int>(8);
             var cycleMeta = new List<TriCertMeta>(8);
 
+            // Most polygons are quads of four cells of one size without a face vertex. They depend only on the vertices of the cells, which do not move here, so they are worked out
+            // ahead on several threads, a batch at a time. The triangles are appended in the order of the crossings as before: the same mesh
+            QuadPlan PlanQuad(OctreeEdge e, OctreeLeaf[] cells, int[] ids, Vector3d[] corners)
+            {
+                var plan = new QuadPlan();
+                cells[0] = e.Q0; cells[1] = e.Q1; cells[2] = e.Q2; cells[3] = e.Q3;
+                byte level = cells[0].Level;
+                for (int q = 0; q < 4; ++q) {
+                    if (cells[q].Level != level || ReferenceEquals(cells[q], cells[(q + 1) % 4])) return plan;
+                    ids[q] = level == 0 ? cells[q].FineEdgeVertex[EdgeLocalIndex(e.Axis, q)] : cells[q].SingleVertexId;
+                    if (ids[q] < 0) return plan;
+                }
+                if (level == 0)
+                    for (int q = 0; q < 4; ++q)
+                        if (vertexPatches[ids[q]] == 1 && vertexPatches[ids[(q + 1) % 4]] == 1 && SameLevelFaceAmbiguous(e, cells[q], cells[(q + 1) % 4])) return plan;
+                plan.Made = true;
+                plan.Poly = new Index4i(ids[0], ids[1], ids[2], ids[3]);
+                plan.Envelope = ComputeEnvelopeCase(mesh, e, octree, ids, cells, vertexPatches, corners, out plan.Forced);
+                plan.Split = -1;
+                if (plan.Envelope == EnvNone || plan.Envelope == EnvAny)
+                    plan.Split = (sbyte)((e.StartInside ? PreferFirstDiagonal(ids[0], ids[1], ids[2], ids[3]) : PreferFirstDiagonal(ids[0], ids[3], ids[2], ids[1])) ? 1 : 0);
+                return plan;
+            }
+            QuadPlan[] plans = UseParallel && nc >= PlanLeast ? new QuadPlan[Math.Min(nc, PlanBatch)] : null;
+            Vector3d[] quadCorners = new Vector3d[4];
+
             for (int ci = 0; ci < nc; ++ci) {
                 OctreeEdge e = crossings[ci];
+                if (plans != null && ci % PlanBatch == 0) {
+                    int first = ci, count = Math.Min(nc - ci, PlanBatch);
+                    gParallel.ForIndex((count + PlanPart - 1) / PlanPart, (part) => {
+                        var cells = new OctreeLeaf[4]; var ids = new int[4]; var corners = new Vector3d[4];
+                        for (int i = part * PlanPart; i < Math.Min(count, (part + 1) * PlanPart); ++i)
+                            plans[i] = PlanQuad(crossings[first + i], cells, ids, corners);
+                    });
+                }
+                QuadPlan plan = plans != null ? plans[ci % PlanBatch] : default(QuadPlan);
+                knownSplit = -1;
                 polyLeaves[0] = e.Q0; polyLeaves[1] = e.Q1; polyLeaves[2] = e.Q2; polyLeaves[3] = e.Q3;
+                byte lev0 = polyLeaves[0].Level;
+                if (plan.Made) {
+                    for (int q = 0; q < 4; ++q) poly[q] = plan.Poly[q];
+                    goto quad;
+                }
                 bool valid = true;
                 bool anyDiffLevel = false;
-                byte lev0 = polyLeaves[0].Level;
                 for (int q = 0; q < 4; ++q) {
                     OctreeLeaf ql = polyLeaves[q];
                     if (ql.Level != lev0) anyDiffLevel = true;
@@ -865,6 +911,7 @@ namespace gs
                 }
 
                 // Same-level quad (4 distinct cells of same level lev0, no face vertices needed)
+            quad:
                 TriCertMeta quadMeta;
                 if (lev0 > 0) {
                     int uAx = (e.Axis + 1) % 3, vAx = (e.Axis + 2) % 3;
@@ -880,7 +927,9 @@ namespace gs
                 }
 
                 // Wang's exact envelope criterion (in CCW order before orientation swap!)
-                int envelope = ComputeEnvelopeCase(mesh, e, octree, poly, polyLeaves, vertexPatches, out int forcedVert);
+                int envelope = plan.Envelope, forcedVert = plan.Forced;
+                if (plan.Made) knownSplit = plan.Split;
+                else envelope = ComputeEnvelopeCase(mesh, e, octree, poly, polyLeaves, vertexPatches, quadCorners, out forcedVert);
                 if (!e.StartInside) {
                     int tmp = poly[1]; poly[1] = poly[3]; poly[3] = tmp;
                 }
@@ -1104,11 +1153,16 @@ namespace gs
             return p.x > lo.x && p.x < hi.x && p.y > lo.y && p.y < hi.y && p.z > lo.z && p.z < hi.z;
         }
 
+        const int PlanPart = 512;                       // polygons handed to a thread at once
+        internal static int PlanBatch = 1 << 16;
+        internal static int PlanLeast = 4096;           // with fewer crossings the polygons are worked out one by one (changed by tests only)
+        struct QuadPlan { public bool Made; public Index4i Poly; public int Envelope, Forced; public sbyte Split; }
+
         const int EnvNone = -2, EnvAny = -1, EnvEdgeVertex = 4;
 
         static int ComputeEnvelopeCase(
             DMesh3 mesh, OctreeEdge e, AdaptiveOctree octree, int[] poly, OctreeLeaf[] leaves,
-            List<int> vertexPatches, out int forcedVert)
+            List<int> vertexPatches, Vector3d[] v, out int forcedVert)
         {
             forcedVert = -1;
             for (int q = 0; q < 4; ++q) {
@@ -1123,7 +1177,7 @@ namespace gs
                 for (int k = 0; k < 3; ++k)
                     if (!(p[k] > lo[k] && p[k] < hi[k])) return EnvNone;
             }
-            Vector3d[] v = { mesh.GetVertex(poly[0]), mesh.GetVertex(poly[1]), mesh.GetVertex(poly[2]), mesh.GetVertex(poly[3]) };
+            for (int q = 0; q < 4; ++q) v[q] = mesh.GetVertex(poly[q]);
             int spanE = 1 << e.Level;
             Vector3d eA = octree.NodePos(e.Fx, e.Fy, e.Fz);
             Vector3d eB = eA; eB[e.Axis] += octree.H * spanE;
@@ -1180,7 +1234,7 @@ namespace gs
         // Exact self-intersection resolution (parallel movedTree solver matching DualContouring.SelfIntersections.cs)
         bool ResolveMeshSelfIntersections(
             DMesh3 mesh, AdaptiveOctree octree, double h, double qefMargin,
-            HashSet<int> coveredTriangles, HashSet<int> transitionVertices,
+            DualContouring.TriangleMarks coveredTriangles, HashSet<int> transitionVertices,
             List<Vector3d> vertexMass, List<Vector3d> vertexPlane,
             List<OctreeLeaf> vertexLeaf, List<Vector3d> vertexLast, List<int> vertexPatches, double areaFloor)
         {
@@ -1210,7 +1264,7 @@ namespace gs
 
         bool ResolveRounds(
             DMesh3 mesh, AdaptiveOctree octree, double h, double qefMargin,
-            HashSet<int> coveredTriangles, HashSet<int> transitionVertices,
+            DualContouring.TriangleMarks coveredTriangles, HashSet<int> transitionVertices,
             List<Vector3d> vertexMass, List<Vector3d> vertexPlane,
             List<OctreeLeaf> vertexLeaf, List<Vector3d> vertexLast, List<int> vertexPatches, double areaFloor, List<int> thin, Dictionary<int, Vector3d> before)
         {

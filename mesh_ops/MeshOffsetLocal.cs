@@ -80,6 +80,7 @@ namespace gs
             DualContouring dc = b.Contour(part);
             dc.SearchWithinF = contoured;
             dc.SetRefinement(F, allCells, fineCells, fine);
+            if (!dc.IndicesFit()) { RefineRejectReason = "node limit"; return null; }
             dc.Generate();
             if (CancelF() || dc.Mesh == null || dc.NonManifoldTriangles != 0 || !dc.SelfIntersectionFree) return null;
             DMesh3 fresh = dc.Mesh;
@@ -164,11 +165,13 @@ namespace gs
                     }
             round.Bad = new List<int>();
             round.Dev = new double[result.MaxTriangleID];
+            BandWork work = asWhole ? null : missingWork;      // (only the repair of missing surface has a limit)
             int uncAdded, uncKept = 0;
             var bad = new List<int>();
             var devs = new double[added.MaxTriangleID];
             dev = band_deviation(input, tree, added, d, tol, MaxBandSplitDepth, UseParallel, out uncAdded, bad, ExtraCertifyDepth, CancelF, devs,
-                asWhole ? result.TriangleCount : 0);
+                asWhole ? result.TriangleCount : 0, work);
+            if (work != null && work.Over) { RefineRejectReason = "work limit"; return null; }
             add_corners(added, bad, badCorners);
             for (int i = 0; i < devs.Length; ++i) round.Dev[addedAs[i]] = devs[i];
             foreach (int t in bad) round.Bad.Add(addedAs[t]);
@@ -183,7 +186,8 @@ namespace gs
             if (kept.TriangleCount > 0) {
                 bad.Clear();
                 devs = new double[kept.MaxTriangleID];
-                dev = Math.Max(dev, band_deviation(input, tree, kept, d, tol, MaxBandSplitDepth, UseParallel, out uncKept, bad, ExtraCertifyDepth, CancelF, devs));
+                dev = Math.Max(dev, band_deviation(input, tree, kept, d, tol, MaxBandSplitDepth, UseParallel, out uncKept, bad, ExtraCertifyDepth, CancelF, devs, 0, work));
+                if (work != null && work.Over) { RefineRejectReason = "work limit"; return null; }
                 add_corners(kept, bad, badCorners);
                 for (int i = 0; i < devs.Length; ++i) round.Dev[keptAs[i]] = devs[i];
                 foreach (int t in bad) round.Bad.Add(keptAs[t]);
