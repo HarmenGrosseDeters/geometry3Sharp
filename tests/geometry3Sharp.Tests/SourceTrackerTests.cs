@@ -139,6 +139,29 @@ namespace geometry3Sharp.Tests
             Assert.Equal(moved.TriangleCount, Count(moved, map, SourceKind.Unknown));
         }
 
+        // parts of long thin triangles, split at points on their edges: the library's distance to such a triangle loses digits
+        [Fact]
+        public void PartsOfThinTriangles_AreOnThem()
+        {
+            var random = new Random(7);
+            var thin = new DMesh3();
+            var parts = new DMesh3();
+            var parent = new List<int>();
+            Vector3d Point() => new Vector3d(random.NextDouble() * 20 - 10, random.NextDouble() * 20 - 10, random.NextDouble() * 20 - 10);
+            for (int i = 0; i < 200; ++i) {
+                Vector3d a = Point(), b = Point(), c = a + (b - a) * (1e-3 * random.NextDouble()) + Point() * 2e-4;
+                int tid = thin.AppendTriangle(thin.AppendVertex(a), thin.AppendVertex(b), thin.AppendVertex(c));
+                Vector3d p = a + random.NextDouble() * (b - a), q = a + random.NextDouble() * (c - a);
+                foreach (var f in new[] { (a, p, q), (p, b, c), (p, c, q) }) {
+                    parts.AppendTriangle(parts.AppendVertex(f.Item1), parts.AppendVertex(f.Item2), parts.AppendVertex(f.Item3));
+                    parent.Add(tid);
+                }
+            }
+            SourceMap map = new SourceTracker(thin).Trace(parts);
+            Assert.Equal(parts.TriangleCount, Count(parts, map, SourceKind.On));
+            Assert.All(parts.TriangleIndices(), t => Assert.Equal(parent[t], map.Primary(t).SourceTriangle));
+        }
+
         [Fact]
         public void MeshPlaneCut_SplitPartsNameTheirTriangle_AndTheCapIsNew()
         {

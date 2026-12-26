@@ -71,11 +71,56 @@ namespace g3
                     for (int i = firstInput; i < firstInput + count; ++i)
                         near(i, c, candidates);
                 }
-                if (!ExactMeshBoolean.best_source(Inputs, candidates, c, bound, out best, out distance))
-                    return TriangleProvenance.None;
+                if (!ExactMeshBoolean.best_source(Inputs, candidates, c, bound, out best, out distance)) {
+                    // (its distance loses digits beside a thin triangle: a second look with one that does not)
+                    best = held(candidates, c);
+                    if (!best.IsValid)
+                        return best;
+                }
             }
             best.Reversed = turned(best, c);
             return best;
+        }
+
+        // the candidate that holds all three corners: facing the same way if one does, then the lowest mesh and id; or None
+        TriangleProvenance held(List<TriangleProvenance> candidates, Vector3d[] c)
+        {
+            TriangleProvenance best = TriangleProvenance.None;
+            bool bestTurned = false;
+            foreach (TriangleProvenance p in candidates) {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, d = Vector3d.Zero;
+                Inputs[p.MeshIndex].GetTriVertices(p.SourceTriangle, ref a, ref b, ref d);
+                if (!(distance(c[0], a, b, d) <= bound && distance(c[1], a, b, d) <= bound && distance(c[2], a, b, d) <= bound))
+                    continue;
+                bool away = turned(p, c);
+                if (!best.IsValid || (bestTurned && !away) || (bestTurned == away && ExactMeshBoolean.compare_prov(p, best) < 0)) {
+                    best = p;
+                    bestTurned = away;
+                }
+            }
+            return best;
+        }
+
+        // distance from p to the triangle abc: to its plane where p is over it, else to the nearest edge
+        static double distance(Vector3d p, Vector3d a, Vector3d b, Vector3d c)
+        {
+            Vector3d normal = ExactMeshBoolean.scaled_cross(b - a, c - a);
+            double length = normal.Length;
+            if (length > 0) {
+                normal /= length;
+                Vector3d q = p - (p - a).Dot(normal) * normal;
+                if ((b - a).Cross(q - a).Dot(normal) >= 0 && (c - b).Cross(q - b).Dot(normal) >= 0 && (a - c).Cross(q - c).Dot(normal) >= 0)
+                    return Math.Abs((p - a).Dot(normal));
+            }
+            return Math.Min(to_segment(p, a, b), Math.Min(to_segment(p, b, c), to_segment(p, c, a)));
+        }
+
+        static double to_segment(Vector3d p, Vector3d a, Vector3d b)
+        {
+            Vector3d e = b - a;
+            double length = e.LengthSquared;
+            double t = length > 0 ? Math.Max(0, Math.Min(1, (p - a).Dot(e) / length)) : 0;
+            return (p - a - t * e).Length;
         }
 
         // whether the input triangle faces the other way than the corners
