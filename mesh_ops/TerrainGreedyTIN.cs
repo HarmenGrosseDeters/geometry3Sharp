@@ -283,7 +283,10 @@ namespace gs
             }
             Result = mesh;
             RemovedVertices = 0;
-            return RemoveVertices == false || remove_vertices(mesh);
+            if (RemoveVertices == false || remove_vertices(mesh))
+                return true;
+            Result = null;      // (cancelled: as during the insertion)
+            return false;
         }
 
         int node_of(Vector3d p)

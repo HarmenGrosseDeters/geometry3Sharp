@@ -43,6 +43,33 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a grid as the reader of text files makes it: the cell size comes from the extent of the longer side, with the rounding of its large
+        // northings, and that adds up over the easting as well. Breaklines along the east and the north border, at the coordinates of the file
+        [Theory]
+        [InlineData(500000.0, 5700000.0)]
+        [InlineData(166021.4, 5648210.7)]
+        [InlineData(3512.3, 5648210.7)]
+        [InlineData(5648210.7, 3512.3)]
+        public void GridTinKeepsBorderBreaklines_CellSizeFromTheExtent(double x0, double y0)
+        {
+            foreach (double cell in new[] { 0.05, 0.1, 0.2, 0.3 })
+                for (int n = 3; n <= 40; ++n) {
+                    int nx = x0 < y0 ? n : n + 20, ny = x0 < y0 ? n + 20 : n;
+                    double X(int i) { return (double)((decimal)x0 + i * (decimal)cell); }
+                    double Y(int j) { return (double)((decimal)y0 + j * (decimal)cell); }
+                    double fromExtent = x0 < y0 ? (Y(ny - 1) - Y(0)) / (ny - 1) : (X(nx - 1) - X(0)) / (nx - 1);
+                    var op = new TerrainGridTin { Grid = new HeightGrid(new double[nx * ny], nx, ny, X(0), Y(0), fromExtent), Epsilon = 0.1 };
+                    var east = new List<Vector2d>(); var north = new List<Vector2d>();
+                    for (int j = 0; j < ny; ++j) east.Add(new Vector2d(X(nx - 1), Y(j)));
+                    for (int i = 0; i < nx; ++i) north.Add(new Vector2d(X(i), Y(ny - 1)));
+                    op.Breaklines.Add(new TerrainBreakline(east)); op.Breaklines.Add(new TerrainBreakline(north));
+                    Assert.True(op.Compute(), op.Message);
+                    Assert.True(op.DroppedBreaklineSegments == 0, $"cell {cell}, {nx} x {ny}: {op.DroppedBreaklineSegments} dropped");
+                    foreach (int tid in op.Result.TriangleIndices())
+                        Assert.True(op.Result.GetTriArea(tid) > 1e-3 * cell * cell, $"cell {cell}, {nx} x {ny}");
+                }
+        }
+
         // a stray vertex that no triangle uses must not set the tolerance below which heights count as equal
         [Fact]
         public void VolumeDifferenceIgnoresUnusedVertices()
@@ -110,6 +137,7 @@ namespace geometry3Sharp.Tests
             int seen = 0;
             op.CancelF = () => ++seen >= calls;
             Assert.False(op.Compute());
+            Assert.Null(op.Result);
         }
     }
 }
