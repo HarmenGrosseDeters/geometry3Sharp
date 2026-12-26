@@ -13,7 +13,7 @@ if [ "$MODE" = trace ]; then
   timeout 600 dotnet "$DLL" mesh "$DIR/83852.stl" -v -bits | cut -c1-300 | tee -a "$OUT"; rm -rf "$DIR"; exit 0
 fi
 FRESH="$(dirname "$0")/fresh100b.txt"
-# xnew, xnewpilot: 100 models nobody has looked at (fresh100b.txt): the check, then its cost; xnew also measures the cost on the 95 known ones (run 51892980937 was replaced by it)
+# xnew, xnewpilot: 100 models nobody has looked at (fresh100b.txt): the check, then its cost
 case "$MODE" in xnewpilot) IDS="$(head -n 5 "$FRESH" | tr '\n' ' ')";; xnew) IDS="$(tail -n +6 "$FRESH" | tr '\n' ' ')";; xpilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; xfull | xcost) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
 [ "$SHARD" = 0 ] && IDS="$IDS 218730"
 k=0
@@ -41,5 +41,3 @@ for id in $IDS; do
   rm -f "$f"
 done
 rm -rf "$DIR"
-[ "$MODE" = xnew ] && exec bash "$0" xcost "$SHARD" "$SHARDS" "$DLL" "$OUT"
-exit 0
