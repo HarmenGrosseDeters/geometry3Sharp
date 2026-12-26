@@ -53,6 +53,9 @@ namespace gs
         /// <summary> the fill of the last Apply() is a smoothed one whose smoothing failed (see <see cref="SmoothedHoleFill.SmoothingFailed"/>): sound, but it can be less smooth </summary>
         public bool SmoothingFailed { get; private set; }
 
+        /// <summary> the mean length of the edges inside the smoothed fill of the last Apply() (see <see cref="SmoothedHoleFill.FillEdgeLength"/>); NaN for the other fills </summary>
+        public double FillEdgeLength { get; private set; } = double.NaN;
+
 
         /// <summary> fillLoop must be a boundary loop of mesh, oriented as from MeshBoundaryLoops </summary>
         public AutoHoleFill(DMesh3 mesh, EdgeLoop fillLoop)
@@ -80,6 +83,7 @@ namespace gs
             UseFillType type = classify_hole();
             UsedFill = "";
             SmoothingFailed = false;
+            FillEdgeLength = double.NaN;
 
             bool bResult = false;
 
@@ -167,6 +171,7 @@ namespace gs
             //fill.SmoothSolveIterations = 3;   // do this if we have a complicated hole - should be able to tell by normal histogram...
             bool ok = fill.Apply();
             SmoothingFailed = fill.SmoothingFailed;
+            FillEdgeLength = fill.FillEdgeLength;
             return ok;
         }
 
