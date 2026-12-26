@@ -193,6 +193,9 @@ namespace geometry3Sharp.Tests
             off.CancelF = () => { System.Threading.Interlocked.Increment(ref polls); return false; };
             whole.CancelF = () => { System.Threading.Interlocked.Increment(ref all); return false; };
             Assert.True(off.Apply() && whole.Apply());
+            // (without the questions of the mark DividedSpace: they come when the result stands)
+            polls -= MeshRobustRepairDividedSpaceTests.Questions(ClosedEight(1.5), off);
+            all -= MeshRobustRepairDividedSpaceTests.Questions(ClosedEight(1.5), whole);
             Assert.True(all > polls + 5, polls + " " + all);
             for (int at = polls; at < all; ++at) {
                 int n = 0;
