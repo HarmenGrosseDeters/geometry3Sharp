@@ -47,6 +47,8 @@ namespace gs
             const double AddedDistance = MeshRobustRepair.AddedSurfaceTolerance;
             // boxes grown by this share of their size that meet belong together: walls stored one by one can enclose a room
             const double Together = 1e-3;
+            // a triangle with more than this share of its samples lost is looked at: a lid can lie on the rim of its pit with most of its area
+            const double PartLost = 0.02;
             const long MaxPairs = 1 << 24;
 
             /// <summary> null if cancel. newSurface: the copy comes from a grid or a wrap. cancelled: it is the input without the triangles that cancel, of which folded (null: none) have no equal one </summary>
@@ -54,7 +56,8 @@ namespace gs
             {
                 var d = new CopyDifference();
                 double size = MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
-                List<int> lost = FarFrom(given, copy, (newSurface ? LostDistanceNewSurface : LostDistance) * size, cancel, out _);
+                var lostAt = new Dictionary<int, Vector3d>();
+                List<int> lost = FarFrom(given, copy, (newSurface ? LostDistanceNewSurface : LostDistance) * size, cancel, out _, PartLost, lostAt);
                 if (lost == null)
                     return null;
                 if (lost.Count > 0) {
@@ -62,7 +65,7 @@ namespace gs
                     var outside = new bool[lost.Count];
                     gParallel.ForEach(Interval1i.Range(lost.Count), k => {
                         if (cancel() == false)
-                            outside[k] = solid == null || Math.Abs(solid.At(given.GetTriCentroid(lost[k]))) < 0.5;
+                            outside[k] = solid == null || Math.Abs(solid.At(lostAt[lost[k]])) < 0.5;
                     });
                     if (cancel())
                         return null;
@@ -70,7 +73,7 @@ namespace gs
                     for (int k = 0; k < lost.Count; ++k)
                         if (outside[k])
                             gone.Add(lost[k]);
-                    if (d.AddLeftOut(given, gone, copy, cancelled, folded, cancel) == false)
+                    if (d.AddLeftOut(given, gone, lostAt, copy, cancelled, folded, cancel) == false)
                         return null;
                 }
                 List<int> added = FarFrom(copy, given, AddedDistance * size, cancel, out d.AddedShare);
@@ -189,7 +192,7 @@ namespace gs
 
             static (Vector3d, Vector3d)[] EdgesOf((Vector3d a, Vector3d b, Vector3d c) t) { return new[] { (t.a, t.b), (t.b, t.c), (t.a, t.c) }; }
 
-            bool AddLeftOut(DMesh3 given, List<int> gone, DMesh3 copy, bool cancelled, List<int> folded, Func<bool> cancel)
+            bool AddLeftOut(DMesh3 given, List<int> gone, Dictionary<int, Vector3d> lostAt, DMesh3 copy, bool cancelled, List<int> folded, Func<bool> cancel)
             {
                 List<List<int>> patches = PatchesOf(given, gone, out DMesh3 mesh, out int[] toGiven);
                 if (patches.Count == 0)
@@ -213,7 +216,7 @@ namespace gs
                 }
                 // (a layer that lies on the surface of the copy can enclose with it no more than its area times its distance)
                 double[] away = DistancesOf(mesh, copy);
-                bool[] counts = EnclosesNothing(given, mesh);
+                bool[] counts = EnclosesNothing(given, mesh, t => lostAt[toGiven[t]]);
                 DMeshAABBTree3 copyTree = copy.TriangleCount > 0 ? new DMeshAABBTree3(copy, true) : null;
                 HashSet<(Vector3d, Vector3d)> kept = null;
                 if (cancelled) {
@@ -274,6 +277,7 @@ namespace gs
             // the volume that a piece whose rim ends near the surface of the copy closes off with it, eg a flat lid over a pit: the way from each triangle along its normal to that surface, on the
             // side where it is longer. Its hull and the distance of its corners say nothing about that. reach grows by the space it closes off
             const double RimNear = 0.05;
+            const int LidSamples = 32;      // (a lid of two triangles gets about 1000 rays)
             static double Covered(DMesh3 mesh, List<int> patch, bool[] counts, double[] away, double width, DMeshAABBTree3 copy, bool twice, ref AxisAlignedBox3d reach)
             {
                 if (copy == null)
@@ -305,38 +309,51 @@ namespace gs
                     }
                 if (ends == false)
                     return 0;
+                double total = 0;
+                foreach (int t in once)
+                    total += mesh.GetTriArea(t);
                 double sum = 0;
                 foreach (int t in once) {
                     if (counts[t] == false)
                         continue;
-                    double most = 0;
-                    Vector3d c = mesh.GetTriCentroid(t), n = mesh.GetTriNormal(t), way = Vector3d.Zero;
-                    foreach (int side in new[] { -1, 1 }) {
-                        var ray = new Ray3d(c, side * n);
-                        int hit = copy.FindNearestHitTriangle(ray);
-                        double d = hit == DMesh3.InvalidID ? 0 : MeshQueries.TriangleIntersection(copy.Mesh, hit, ray).RayParameter;
-                        if (d > most) {
-                            most = d;
-                            way = d * side * n;
-                        }
-                    }
-                    sum += mesh.GetTriArea(t) * most;
+                    // (a lid can be larger than its pit, and a pit can have a pillar: the middle of a large triangle says little)
+                    double area = mesh.GetTriArea(t);
+                    int k = Math.Max(1, Math.Min(LidSamples, (int)Math.Ceiling(LidSamples * Math.Sqrt(area / total))));
+                    var samples = new Vector3d[k * k];
                     Index3i v = mesh.GetTriangle(t);
-                    for (int j = 0; j < 3; ++j)
-                        reach.Contain(mesh.GetVertex(v[j]) + way);
+                    MeshRobustRepairLostArea.Samples(mesh.GetVertex(v.a), mesh.GetVertex(v.b), mesh.GetVertex(v.c), k, samples, 0);
+                    Vector3d n = mesh.GetTriNormal(t);
+                    foreach (Vector3d c in samples) {
+                        double most = 0;
+                        Vector3d way = Vector3d.Zero;
+                        foreach (int side in new[] { -1, 1 }) {
+                            var ray = new Ray3d(c, side * n);
+                            int hit = copy.FindNearestHitTriangle(ray);
+                            // (a surface that is met from behind: the way there was through the solid)
+                            if (hit == DMesh3.InvalidID || copy.Mesh.GetTriNormal(hit).Dot(ray.Direction) >= 0)
+                                continue;
+                            double d = MeshQueries.TriangleIntersection(copy.Mesh, hit, ray).RayParameter;
+                            if (d > most) {
+                                most = d;
+                                way = d * side * n;
+                            }
+                        }
+                        sum += area / samples.Length * most;
+                        reach.Contain(c + way);
+                    }
                 }
                 return sum;
             }
 
             // for each triangle of the pieces whether it bounds no solid of the input: the winding number of the input says solid on both sides or on none. What bounds a solid the check of the result
             // by points has seen (ResultCheck)
-            static bool[] EnclosesNothing(DMesh3 given, DMesh3 pieces)
+            static bool[] EnclosesNothing(DMesh3 given, DMesh3 pieces, Func<int, Vector3d> at)
             {
                 var file = new ResultCheck.WindingNumber(given);
                 double step = 1e-5 * MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
                 var nothing = new bool[pieces.MaxTriangleID];
                 gParallel.ForEach(pieces.TriangleIndices(), t => {
-                    Vector3d c = pieces.GetTriCentroid(t), n = step * pieces.GetTriNormal(t);
+                    Vector3d c = at(t), n = step * pieces.GetTriNormal(t);
                     nothing[t] = Math.Abs(file.At(c + n)) >= 0.5 == Math.Abs(file.At(c - n)) >= 0.5;
                 });
                 return nothing;
@@ -369,8 +386,8 @@ namespace gs
                 return Math.Min(Math.Abs(sum), box.Volume);
             }
 
-            // the triangles of mesh that have more than half of their area farther than distance from the other mesh (those that both have need no look). share: of the area of mesh that is so far. null if cancelled
-            static List<int> FarFrom(DMesh3 mesh, DMesh3 other, double distance, Func<bool> cancel, out double share)
+            // the triangles of mesh that have more than half (part) of their area farther than distance from the other mesh (those that both have need no look). share: of the area of mesh that is so far. null if cancelled
+            static List<int> FarFrom(DMesh3 mesh, DMesh3 other, double distance, Func<bool> cancel, out double share, double part = 0.5, Dictionary<int, Vector3d> at = null)
             {
                 share = 0;
                 var there = new HashSet<(Vector3d, Vector3d, Vector3d)>();
@@ -386,10 +403,13 @@ namespace gs
                 if (look.Count == 0 || !(total > 0))
                     return new List<int>();
                 DSubmesh3 sub = PartOf(mesh, look);
-                MeshRobustRepairLostArea.Report r = MeshRobustRepairLostArea.Measure(sub.SubMesh, other, distance, true, cancel, outsideArea: false, farthest: false);
+                MeshRobustRepairLostArea.Report r = MeshRobustRepairLostArea.Measure(sub.SubMesh, other, distance, true, cancel, outsideArea: false, farthest: false, lostShare: part);
                 if (r == null)
                     return null;
                 share = r.LostArea / total;
+                if (at != null)
+                    for (int k = 0; k < r.LostTriangles.Count; ++k)
+                        at[sub.MapTriangleToBaseMesh(r.LostTriangles[k])] = r.LostAt[k];
                 return r.LostTriangles.ConvertAll(t => sub.MapTriangleToBaseMesh(t));
             }
 

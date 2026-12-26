@@ -60,252 +60,45 @@ namespace g3
 			if (DistanceSquared >= 0)
 				return DistanceSquared;
 
+			// (unit directions, and the extents along them)
+			Vector2d d0 = NearParallelDistance.UnitDirection(segment0.Direction, out double length0), d1 = NearParallelDistance.UnitDirection(segment1.Direction, out double length1);
+			double e0 = segment0.Extent * length0, e1 = segment1.Extent * length1;
 			bool deg0 = (segment0.Direction.LengthSquared == 0);
 			bool deg1 = (segment1.Direction.LengthSquared == 0);
 			if (deg0) {
 				double t1;
-				DistanceSquared = segment1.DistanceSquared(segment0.Center, out t1);
+				DistanceSquared = new Segment2d(segment1.Center, d1, e1).DistanceSquared(segment0.Center, out t1);
 				Segment1Parameter = 0;
 				Segment1Closest = segment0.Center;
-				Segment2Parameter = t1;
-				Segment2Closest = segment1.PointAt(t1);
+				Segment2Parameter = given(t1, length1, segment1);
+				Segment2Closest = segment1.Center + t1 * d1;
 				return DistanceSquared;
 			}
 			if (deg1) {
 				double t0;
-				DistanceSquared = segment0.DistanceSquared(segment1.Center, out t0);
-				Segment1Parameter = t0;
-				Segment1Closest = segment0.PointAt(t0);
+				DistanceSquared = new Segment2d(segment0.Center, d0, e0).DistanceSquared(segment1.Center, out t0);
+				Segment1Parameter = given(t0, length0, segment0);
+				Segment1Closest = segment0.Center + t0 * d0;
 				Segment2Parameter = 0;
 				Segment2Closest = segment1.Center;
 				return DistanceSquared;
 			}
 
-            Vector2d diff = segment0.Center - segment1.Center;
-            double a01 = -segment0.Direction.Dot(segment1.Direction);
-            double b0 = diff.Dot(segment0.Direction);
-            double b1 = -diff.Dot(segment1.Direction);
-            double c = diff.LengthSquared;
-            double det = Math.Abs((double)1 - a01 * a01);
-            double s0, s1, sqrDist, extDet0, extDet1, tmpS0, tmpS1;
-
-            if (det >= MathUtil.ZeroTolerance) {
-                // Segments are not parallel.
-                s0 = a01 * b1 - b0;
-                s1 = a01 * b0 - b1;
-                extDet0 = segment0.Extent * det;
-                extDet1 = segment1.Extent * det;
-
-                if (s0 >= -extDet0) {
-                    if (s0 <= extDet0) {
-                        if (s1 >= -extDet1) {
-                            if (s1 <= extDet1)  // region 0 (interior)
-                            {
-                                // Minimum at interior points of segments.
-                                double invDet = ((double)1) / det;
-                                s0 *= invDet;
-                                s1 *= invDet;
-                                sqrDist = (double)0;
-                            } else  // region 3 (side)
-                              {
-                                s1 = segment1.Extent;
-                                tmpS0 = -(a01 * s1 + b0);
-                                if (tmpS0 < -segment0.Extent) {
-                                    s0 = -segment0.Extent;
-                                    sqrDist = s0 * (s0 - ((double)2) * tmpS0) +
-                                        s1 * (s1 + ((double)2) * b1) + c;
-                                } else if (tmpS0 <= segment0.Extent) {
-                                    s0 = tmpS0;
-                                    sqrDist = -s0 * s0 + s1 * (s1 + ((double)2) * b1) + c;
-                                } else {
-                                    s0 = segment0.Extent;
-                                    sqrDist = s0 * (s0 - ((double)2) * tmpS0) +
-                                        s1 * (s1 + ((double)2) * b1) + c;
-                                }
-                            }
-                        } else  // region 7 (side)
-                          {
-                            s1 = -segment1.Extent;
-                            tmpS0 = -(a01 * s1 + b0);
-                            if (tmpS0 < -segment0.Extent) {
-                                s0 = -segment0.Extent;
-                                sqrDist = s0 * (s0 - ((double)2) * tmpS0) +
-                                    s1 * (s1 + ((double)2) * b1) + c;
-                            } else if (tmpS0 <= segment0.Extent) {
-                                s0 = tmpS0;
-                                sqrDist = -s0 * s0 + s1 * (s1 + ((double)2) * b1) + c;
-                            } else {
-                                s0 = segment0.Extent;
-                                sqrDist = s0 * (s0 - ((double)2) * tmpS0) +
-                                    s1 * (s1 + ((double)2) * b1) + c;
-                            }
-                        }
-                    } else {
-                        if (s1 >= -extDet1) {
-                            if (s1 <= extDet1)  // region 1 (side)
-                            {
-                                s0 = segment0.Extent;
-                                tmpS1 = -(a01 * s0 + b1);
-                                if (tmpS1 < -segment1.Extent) {
-                                    s1 = -segment1.Extent;
-                                    sqrDist = s1 * (s1 - ((double)2) * tmpS1) +
-                                        s0 * (s0 + ((double)2) * b0) + c;
-                                } else if (tmpS1 <= segment1.Extent) {
-                                    s1 = tmpS1;
-                                    sqrDist = -s1 * s1 + s0 * (s0 + ((double)2) * b0) + c;
-                                } else {
-                                    s1 = segment1.Extent;
-                                    sqrDist = s1 * (s1 - ((double)2) * tmpS1) +
-                                        s0 * (s0 + ((double)2) * b0) + c;
-                                }
-                            } else  // region 2 (corner)
-                              {
-                                s1 = segment1.Extent;
-                                tmpS0 = -(a01 * s1 + b0);
-                                if (tmpS0 < -segment0.Extent) {
-                                    s0 = -segment0.Extent;
-                                    sqrDist = s0 * (s0 - ((double)2) * tmpS0) +
-                                        s1 * (s1 + ((double)2) * b1) + c;
-                                } else if (tmpS0 <= segment0.Extent) {
-                                    s0 = tmpS0;
-                                    sqrDist = -s0 * s0 + s1 * (s1 + ((double)2) * b1) + c;
-                                } else {
-                                    s0 = segment0.Extent;
-                                    tmpS1 = -(a01 * s0 + b1);
-                                    if (tmpS1 < -segment1.Extent) {
-                                        s1 = -segment1.Extent;
-                                        sqrDist = s1 * (s1 - ((double)2) * tmpS1) +
-                                            s0 * (s0 + ((double)2) * b0) + c;
-                                    } else if (tmpS1 <= segment1.Extent) {
-                                        s1 = tmpS1;
-                                        sqrDist = -s1 * s1 + s0 * (s0 + ((double)2) * b0) + c;
-                                    } else {
-                                        s1 = segment1.Extent;
-                                        sqrDist = s1 * (s1 - ((double)2) * tmpS1) +
-                                            s0 * (s0 + ((double)2) * b0) + c;
-                                    }
-                                }
-                            }
-                        } else  // region 8 (corner)
-                          {
-                            s1 = -segment1.Extent;
-                            tmpS0 = -(a01 * s1 + b0);
-                            if (tmpS0 < -segment0.Extent) {
-                                s0 = -segment0.Extent;
-                                sqrDist = s0 * (s0 - ((double)2) * tmpS0) +
-                                    s1 * (s1 + ((double)2) * b1) + c;
-                            } else if (tmpS0 <= segment0.Extent) {
-                                s0 = tmpS0;
-                                sqrDist = -s0 * s0 + s1 * (s1 + ((double)2) * b1) + c;
-                            } else {
-                                s0 = segment0.Extent;
-                                tmpS1 = -(a01 * s0 + b1);
-                                if (tmpS1 > segment1.Extent) {
-                                    s1 = segment1.Extent;
-                                    sqrDist = s1 * (s1 - ((double)2) * tmpS1) +
-                                        s0 * (s0 + ((double)2) * b0) + c;
-                                } else if (tmpS1 >= -segment1.Extent) {
-                                    s1 = tmpS1;
-                                    sqrDist = -s1 * s1 + s0 * (s0 + ((double)2) * b0) + c;
-                                } else {
-                                    s1 = -segment1.Extent;
-                                    sqrDist = s1 * (s1 - ((double)2) * tmpS1) +
-                                        s0 * (s0 + ((double)2) * b0) + c;
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    if (s1 >= -extDet1) {
-                        if (s1 <= extDet1)  // region 5 (side)
-                        {
-                            s0 = -segment0.Extent;
-                            tmpS1 = -(a01 * s0 + b1);
-                            if (tmpS1 < -segment1.Extent) {
-                                s1 = -segment1.Extent;
-                                sqrDist = s1 * (s1 - ((double)2) * tmpS1) +
-                                    s0 * (s0 + ((double)2) * b0) + c;
-                            } else if (tmpS1 <= segment1.Extent) {
-                                s1 = tmpS1;
-                                sqrDist = -s1 * s1 + s0 * (s0 + ((double)2) * b0) + c;
-                            } else {
-                                s1 = segment1.Extent;
-                                sqrDist = s1 * (s1 - ((double)2) * tmpS1) +
-                                    s0 * (s0 + ((double)2) * b0) + c;
-                            }
-                        } else  // region 4 (corner)
-                          {
-                            s1 = segment1.Extent;
-                            tmpS0 = -(a01 * s1 + b0);
-                            if (tmpS0 > segment0.Extent) {
-                                s0 = segment0.Extent;
-                                sqrDist = s0 * (s0 - ((double)2) * tmpS0) +
-                                    s1 * (s1 + ((double)2) * b1) + c;
-                            } else if (tmpS0 >= -segment0.Extent) {
-                                s0 = tmpS0;
-                                sqrDist = -s0 * s0 + s1 * (s1 + ((double)2) * b1) + c;
-                            } else {
-                                s0 = -segment0.Extent;
-                                tmpS1 = -(a01 * s0 + b1);
-                                if (tmpS1 < -segment1.Extent) {
-                                    s1 = -segment1.Extent;
-                                    sqrDist = s1 * (s1 - ((double)2) * tmpS1) +
-                                        s0 * (s0 + ((double)2) * b0) + c;
-                                } else if (tmpS1 <= segment1.Extent) {
-                                    s1 = tmpS1;
-                                    sqrDist = -s1 * s1 + s0 * (s0 + ((double)2) * b0) + c;
-                                } else {
-                                    s1 = segment1.Extent;
-                                    sqrDist = s1 * (s1 - ((double)2) * tmpS1) +
-                                        s0 * (s0 + ((double)2) * b0) + c;
-                                }
-                            }
-                        }
-                    } else   // region 6 (corner)
-                      {
-                        s1 = -segment1.Extent;
-                        tmpS0 = -(a01 * s1 + b0);
-                        if (tmpS0 > segment0.Extent) {
-                            s0 = segment0.Extent;
-                            sqrDist = s0 * (s0 - ((double)2) * tmpS0) +
-                                s1 * (s1 + ((double)2) * b1) + c;
-                        } else if (tmpS0 >= -segment0.Extent) {
-                            s0 = tmpS0;
-                            sqrDist = -s0 * s0 + s1 * (s1 + ((double)2) * b1) + c;
-                        } else {
-                            s0 = -segment0.Extent;
-                            tmpS1 = -(a01 * s0 + b1);
-                            if (tmpS1 < -segment1.Extent) {
-                                s1 = -segment1.Extent;
-                                sqrDist = s1 * (s1 - ((double)2) * tmpS1) +
-                                    s0 * (s0 + ((double)2) * b0) + c;
-                            } else if (tmpS1 <= segment1.Extent) {
-                                s1 = tmpS1;
-                                sqrDist = -s1 * s1 + s0 * (s0 + ((double)2) * b0) + c;
-                            } else {
-                                s1 = segment1.Extent;
-                                sqrDist = s1 * (s1 - ((double)2) * tmpS1) +
-                                    s0 * (s0 + ((double)2) * b0) + c;
-                            }
-                        }
-                    }
-                }
-            } else if (NearParallelDistance.TryFind(
-                           new Vector3d(segment0.Center.x, segment0.Center.y, 0), new Vector3d(segment0.Direction.x, segment0.Direction.y, 0), -segment0.Extent, segment0.Extent,
-                           new Vector3d(segment1.Center.x, segment1.Center.y, 0), new Vector3d(segment1.Direction.x, segment1.Direction.y, 0), -segment1.Extent, segment1.Extent,
-                           true, out s0, out s1, out sqrDist)) {
-                // Nearly parallel (an angle below about 1e-4) but not parallel: s0, s1 and sqrDist are set.
-            } else {
+            if (NearParallelDistance.TryFind2D(segment0.Center, d0, -e0, e0,
+                                               segment1.Center, d1, -e1, e1,
+                                               out double s0, out double s1, out double sqrDist) == false) {
                 // The segments are parallel.  The average b0 term is designed to
                 // ensure symmetry of the function.  That is, dist(seg0,seg1) and
                 // dist(seg1,seg0) should produce the same number.
-                double e0pe1 = segment0.Extent + segment1.Extent;
+                Vector2d diff = segment0.Center - segment1.Center;
+                double b0 = diff.Dot(d0);
+                double b1 = -diff.Dot(d1);
+                double e0pe1 = e0 + e1;
                 if (e0pe1 == 0) {
                     s0 = (double)0;
                     s1 = (double)0;
-                    sqrDist = c;
                 } else {
-                    double sign = (a01 > (double)0 ? (double) - 1 : (double)1);
+                    double sign = (d0.Dot(d1) < 0 ? (double) - 1 : (double)1);
                     double b0Avr = ((double)0.5) * (b0 - sign * b1);
                     double lambda = -b0Avr;
                     if (lambda < -e0pe1) {
@@ -314,23 +107,25 @@ namespace g3
                         lambda = e0pe1;
                     }
 
-                    s1 = -sign * lambda * segment1.Extent / e0pe1;
-                    s0 = lambda + sign * s1;
-                    sqrDist = lambda * (lambda + ((double)2) * b0Avr) + c;
+                    s1 = MathUtil.Clamp(-sign * lambda * e1 / e0pe1, -e1, e1);
+                    s0 = MathUtil.Clamp(lambda + sign * s1, -e0, e0);    // (rounding)
                 }
+                sqrDist = (diff + s0 * d0 - s1 * d1).LengthSquared;
             }
 
-            // Account for numerical round-off errors.
-            if (sqrDist < (double)0) 
-                sqrDist = (double)0;
-
-            Segment1Parameter = s0;
-            Segment1Closest = segment0.Center + s0 * segment0.Direction;
-            Segment2Parameter = s1;
-            Segment2Closest = segment1.Center + s1*segment1.Direction;
+            Segment1Parameter = given(s0, length0, segment0);
+            Segment1Closest = segment0.Center + s0 * d0;
+            Segment2Parameter = given(s1, length1, segment1);
+            Segment2Closest = segment1.Center + s1*d1;
 
             DistanceSquared = sqrDist;
 			return sqrDist;
+		}
+
+		// the parameter on the segment as it was given, whose direction has this length
+		static double given(double s, double length, Segment2d segment)
+		{
+			return (length == 1) ? s : MathUtil.Clamp(s / length, -segment.Extent, segment.Extent);
 		}
 	}
 

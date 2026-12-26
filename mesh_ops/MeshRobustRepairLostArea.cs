@@ -50,8 +50,10 @@ namespace gs
             /// there. Not only a part of LostOpenArea: between a surface and a sheet on it that is stored twice, the winding number is that of a solid
             /// </summary>
             public double LayerArea;
-            /// <summary> input triangles with area and more than half of their samples lost (ids of the input) </summary>
+            /// <summary> input triangles with area and more than half (lostShare) of their samples lost (ids of the input) </summary>
             public List<int> LostTriangles = new List<int>();
+            /// <summary> for each of LostTriangles a sample of it that is lost (the middle one of them) </summary>
+            public List<Vector3d> LostAt = new List<Vector3d>();
             /// <summary> the largest distance of a sample to the result (also of a sample that is not lost); PositiveInfinity for an empty result </summary>
             public double MaxDistance;
             /// <summary> the subdivisions of a triangle of the mean area (SubdivisionsFor) </summary>
@@ -92,9 +94,10 @@ namespace gs
         /// LostArea, LostTriangles and MaxDistance are those of the outside there. outsideArea false: without LostOutsideArea (0), whose winding numbers take
         /// minutes where the result is a file of many loose triangles; not with classify. farthest false: without MaxDistance (0), so that no distance is searched farther than the
         /// tolerance (with classify: than moved, if that is more), and the winding numbers are asked for the lost samples only. The areas are the same bit for bit, but LostArea and
-        /// LostTriangles are those of all samples with classify too. Many times faster where the result is large or the surface lies deep in its solid
+        /// LostTriangles are those of all samples with classify too. Many times faster where the result is large or the surface lies deep in its solid.
+        /// resultTree: the tree of result, if the caller has it. lostShare: LostTriangles are those with more than this share of their samples lost
         /// </summary>
-        public static Report Measure(DMesh3 input, DMesh3 result, double tolerance, bool parallel = true, Func<bool> cancel = null, bool classify = false, double moved = 0, bool outsideArea = true, bool farthest = true)
+        public static Report Measure(DMesh3 input, DMesh3 result, double tolerance, bool parallel = true, Func<bool> cancel = null, bool classify = false, double moved = 0, bool outsideArea = true, bool farthest = true, DMeshAABBTree3 resultTree = null, double lostShare = 0.5)
         {
             if (double.IsNaN(tolerance) || tolerance < 0)
                 throw new ArgumentOutOfRangeException("tolerance", "the tolerance of the lost-area report must be a number of at least 0");
@@ -122,7 +125,7 @@ namespace gs
                 ks[i] = SubdivisionsOf(areas[i], mean, kBase);
             if (classify && skip_unchanged(input, result, ids, ks) == false)
                 return report;
-            DMeshAABBTree3 tree = result.TriangleCount > 0 ? new DMeshAABBTree3(result, true) : null;
+            DMeshAABBTree3 tree = result.TriangleCount > 0 ? resultTree ?? new DMeshAABBTree3(result, true) : null;
             var options = new BatchOptions() { Parallel = parallel };
             if (farthest == false && tree != null)
                 options.MaxDistance = search_limit(Math.Max(tolerance, classify ? moved : 0), input, result);
@@ -213,8 +216,10 @@ namespace gs
                         lost += areas[i] * ((double)lostSamples / perTri);
                     if (outsideSamples > 0)
                         lostOutside += areas[i] * ((double)outsideSamples / perTri);
-                    if (2 * lostSamples > perTri)
+                    if (lostSamples > lostShare * perTri) {
                         report.LostTriangles.Add(ids[i]);
+                        report.LostAt.Add(lostPoints[nextLost - 1 - lostSamples / 2]);
+                    }
                 }
                 first += count;
             }
@@ -415,8 +420,8 @@ namespace gs
             return n;
         }
 
-        // The distance is that of the sample to the nearest point the query returns, not the query's own distance: that one is the square
-        // root of a quadratic form of the triangle's corners and the point whose terms cancel for a point on the triangle, so it is wrong by
+        // The distance is that of the sample to the nearest point the query returns, not the query's own distance: that one was, until #3898, the square
+        // root of a quadratic form of the triangle's corners and the point whose terms cancel for a point on the triangle, so it was wrong by
         // about sqrt(epsilon) times the triangle's size (4.6e-9 on a unit sphere against itself, at any distance from the origin), where the
         // difference of two points near each other is exact to a few units in the last place of the coordinates. Infinity without a result
         static double sample_distance(NearestPointResult[] found, Vector3d[] points, int j)

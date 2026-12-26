@@ -18,8 +18,8 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(1786843028)]
         [InlineData(2145370764)]
-        [InlineData(2121006363)]
-        [InlineData(1969005907)]
+        [InlineData(1623)]
+        [InlineData(2281)]
         [InlineData(1857005571)]
         public void ConstrainedFill_HasNoFlatTriangle(int seed)
         {
@@ -80,7 +80,7 @@ namespace geometry3Sharp.Tests
             Assert.True(same > 20);
         }
 
-        public static IEnumerable<object[]> Frames() => Similarity.All().SelectMany(s => new[] { new object[] { s.Name, 1786843028 }, new object[] { s.Name, 2121006363 } });
+        public static IEnumerable<object[]> Frames() => Similarity.All().SelectMany(s => new[] { new object[] { s.Name, 1786843028 }, new object[] { s.Name, 1623 } });
 
         [Theory]
         [MemberData(nameof(Frames))]
@@ -286,15 +286,15 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // 2600 to 4132: stacked slivers; 3729: the fill is sound only with a short step; 23590: no triangle can be mended with the long step
+        // 2600 to 9949: stacked slivers; 22715: the fill is sound only with a short step; 23590: no triangle can be mended with the long step
         [Theory]
-        [InlineData(2600)] [InlineData(3460)] [InlineData(3499)] [InlineData(4132)] [InlineData(3729)] [InlineData(23590)]
+        [InlineData(2600)] [InlineData(3541)] [InlineData(9664)] [InlineData(9949)] [InlineData(22715)] [InlineData(23590)]
         public void ConstrainedFill_OfAnUnevenHole_HasNoFlatTriangle(int seed)
         {
             DMesh3 old = SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out EdgeLoop l0);
             var f0 = Constrained(old, l0, false);
             bool filled = f0.Apply();
-            Assert.Equal(seed != 3729 && seed != 23590, filled);     // (their flat triangle touches the input: declined without the change)
+            Assert.Equal(seed != 22715 && seed != 23590, filled);     // (their flat triangle touches the input: declined without the change)
             Assert.True(!filled || f0.FlatTriangleCount > 0, "the fixture must show the triangle");
             DMesh3 m = SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out EdgeLoop l);
             var input = new DMesh3(m);
