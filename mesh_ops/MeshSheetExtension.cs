@@ -584,9 +584,7 @@ namespace gs
                     if (!S.IsBoundaryEdge(e))
                         continue;
                     int t = S.GetEdgeT(e).a;
-                    if (NoNormal(t))
-                        continue;
-                    Vector3d n = TriNormal(S, t), c = S.GetTriCentroid(t);
+                    Vector3d n = RimNormal(t), c = S.GetTriCentroid(t);
                     foreach (int o in NeighboursWithNormal(t)) {
                         double ang = Math.Acos(Math.Max(-1, Math.Min(1, n.Dot(TriNormal(S, o)))));
                         double dist = (S.GetTriCentroid(o) - c).Length;
@@ -596,35 +594,74 @@ namespace gs
                 return k;
             }
 
-            // the neighbours of t; in place of one without a usable normal (it closes a T-junction, say) those behind it
+            // the neighbours of t; in place of one without a usable normal (it closes a T-junction, say) the nearest ones behind it that have one
             List<int> NeighboursWithNormal(int t)
             {
                 var res = new List<int>();
-                List<int> open = null;      // (such triangles, and t)
-                Index3i nb = S.GetTriNeighbourTris(t);
+                Index3i near = S.GetTriNeighbourTris(t);
                 for (int i = 0; i < 3; ++i) {
-                    if (nb[i] < 0) continue;
-                    if (NoNormal(nb[i]) == false) { res.Add(nb[i]); continue; }
-                    if (open == null) open = new List<int> { t };
-                    if (open.Contains(nb[i]) == false) open.Add(nb[i]);
-                }
-                for (int k = 1; open != null && k < open.Count; ++k) {
-                    nb = S.GetTriNeighbourTris(open[k]);
-                    for (int i = 0; i < 3; ++i) {
-                        if (nb[i] < 0 || open.Contains(nb[i])) continue;
-                        (NoNormal(nb[i]) ? open : res).Add(nb[i]);
+                    if (near[i] < 0) continue;
+                    if (NoNormal(near[i]) == false) {
+                        if (res.Contains(near[i]) == false) res.Add(near[i]);
+                        continue;
+                    }
+                    // ring by ring, up to the first ring with a normal
+                    var seen = new HashSet<int> { t, near[i] };
+                    var front = new List<int> { near[i] };
+                    for (bool found = false; found == false && front.Count > 0; ) {
+                        var next = new List<int>();
+                        foreach (int f in front) {
+                            Index3i nb = S.GetTriNeighbourTris(f);
+                            for (int j = 0; j < 3; ++j) {
+                                if (nb[j] < 0 || seen.Add(nb[j]) == false) continue;
+                                if (NoNormal(nb[j])) { next.Add(nb[j]); continue; }
+                                found = true;
+                                if (res.Contains(nb[j]) == false) res.Add(nb[j]);
+                            }
+                        }
+                        front = next;
                     }
                 }
                 return res;
             }
 
-            // the triangle is so low that the rounding of its corners can turn its normal by some 1e-4 and more
-            bool NoNormal(int t)
+            // the normal of the sheet at a rim triangle: its own, or if rounding can account for all that it differs by the one behind the middle of the triangle's longest edge
+            // (the mean, where several triangles meet there). Where it differs by more, the sheet bends there
+            Vector3d RimNormal(int t)
+            {
+                Vector3d own = TriNormal(S, t);
+                double error = NormalError(t);
+                if (error < NoNormalError)
+                    return own;
+                Triangle3d tri = Tri(S, t);
+                double a = (tri.V1 - tri.V0).LengthSquared, b = (tri.V2 - tri.V1).LengthSquared, c = (tri.V0 - tri.V2).LengthSquared;
+                Vector3d mid = a >= b && a >= c ? (tri.V0 + tri.V1) / 2 : b >= c ? (tri.V1 + tri.V2) / 2 : (tri.V2 + tri.V0) / 2;
+                List<int> behind = NeighboursWithNormal(t);
+                var dist = behind.ConvertAll(o => {
+                    Triangle3d to = Tri(S, o);
+                    return new DistPoint3Triangle3(mid, to).Get();
+                });
+                Vector3d n = Vector3d.Zero;
+                for (int i = 0; i < behind.Count; ++i)
+                    if (dist.TrueForAll(d => dist[i] <= 2 * d))
+                        n += TriNormal(S, behind[i]);
+                double l = n.Length;
+                return l > 0 && (own.Dot(n) > 0 || error > 1) && own.Cross(n).Length <= error * l ? n / l : own;
+            }
+
+            // the triangle is so low that the rounding of its corners can turn its normal by some 1e-3
+            bool NoNormal(int t) { return NormalError(t) >= NoNormalError; }
+
+            const double NoNormalError = 8e-4;
+
+            // by how much the rounding of its corners can turn the normal of a triangle (radians, for small angles)
+            double NormalError(int t)
             {
                 Triangle3d tri = Tri(S, t);
                 Vector3d e1 = tri.V1 - tri.V0, e2 = tri.V2 - tri.V0, e3 = tri.V2 - tri.V1;
                 double longest = Math.Max(e1.Length, Math.Max(e2.Length, e3.Length)), at = Math.Max(tri.V0.MaxAbs, Math.Max(tri.V1.MaxAbs, tri.V2.MaxAbs));
-                return !(longest > 0) || !((e1 / longest).Cross(e2).Length > 1e4 * MathUtil.Epsilon * at);
+                double height = longest > 0 ? (e1 / longest).Cross(e2).Length : 0;
+                return height > 0 ? 8 * MathUtil.Epsilon * at / height : double.MaxValue;
             }
 
             // the sheet's curvature behind the rim vertex, towards the rim, and the largest turning seen there (#4136). A quadratic in (x into the sheet, y along the rim)
@@ -641,7 +678,7 @@ namespace gs
                 foreach (int e in S.VtxEdgesItr(vd.V)) {
                     if (!S.IsBoundaryEdge(e))
                         continue;
-                    n += TriNormal(S, S.GetEdgeT(e).a);
+                    n += RimNormal(S.GetEdgeT(e).a);
                     Index2i ev = S.GetEdgeV(e);
                     side = Math.Max(side, 2 * S.GetVertex(ev.a).Distance(S.GetVertex(ev.b)));      // (long triangles along the rim are not cut off)
                 }
@@ -761,7 +798,7 @@ namespace gs
             {
                 Index2i ab = S.GetOrientedBoundaryEdgeV(e);
                 Vector3d A = S.GetVertex(ab.a), B = S.GetVertex(ab.b);
-                Vector3d N = TriNormal(S, S.GetEdgeT(e).a);
+                Vector3d N = RimNormal(S.GetEdgeT(e).a);
                 Vector3d n = (B - A).Cross(N);
                 double l = n.Length;
                 ok = l > 0 && N.LengthSquared > 0.5;
@@ -1295,7 +1332,7 @@ namespace gs
                 if ((O.Verify & Rules.InvertedQuad) != 0) {
                     // no strip triangle is turned against the sheet triangle it continues (a quad whose outer edge runs backwards folds over)
                     foreach (REdge e in edges) {
-                        Vector3d nSheet = TriNormal(S, e.Tri);
+                        Vector3d nSheet = RimNormal(e.Tri);
                         foreach (Index3i lt in StripLocal(e.Outer.Count - 1)) {
                             Vector3d a = LocalPos(e, lt.a), b = LocalPos(e, lt.b), c = LocalPos(e, lt.c);
                             if (a == b || b == c || a == c) continue;
@@ -1574,18 +1611,19 @@ namespace gs
 
             void FinishRuns(List<SheetExtensionRun> runs, double[] gInt)
             {
-                double vw = WorkpieceVolume();
+                // (the volume takes a union where parts overlap: not asked for where nothing is compared with it)
+                Func<double, double> share = u => u == 0 ? 0 : WorkpieceVolume() > 0 ? u / WorkpieceVolume() : double.NaN;
                 for (int i = 0; i < runs.Count; ++i) {
                     SheetExtensionRun r = runs[i];
                     r.MeanDepth = r.InsideLength > 0 ? gInt[i] / r.InsideLength : 0;
                     r.MaxDepthRelative = D > 0 ? r.MaxDepth / D : 0;
                     r.MeanDepthRelative = D > 0 ? r.MeanDepth / D : 0;
-                    r.URelativeToWorkpiece = vw > 0 ? r.U / vw : double.NaN;
+                    r.URelativeToWorkpiece = share(r.U);
                     Rep.U += r.U;
                     Rep.MaxDepth = Math.Max(Rep.MaxDepth, r.MaxDepth);
                 }
                 Rep.MaxDepthRelative = D > 0 ? Rep.MaxDepth / D : 0;
-                Rep.URelativeToWorkpiece = vw > 0 ? Rep.U / vw : double.NaN;
+                Rep.URelativeToWorkpiece = share(Rep.U);
             }
 
             // the volume of the workpiece as the solid the boolean reads. The signed sum over its triangles counts a region inside two shells twice, so where two shells

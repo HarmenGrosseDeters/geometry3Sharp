@@ -130,6 +130,54 @@ namespace geometry3Sharp.Tests
             Assert.InRange(delta[1] / delta[0], 0.9, 1.1);
         }
 
+        // the sheet z = 15 up to y = 95 with a row of triangles of this height at the rim, which rises by the slope
+        static DMesh3 LowRow(double low, double slope, int columns, Func<Vector3d, Vector3d> place)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i <= columns; ++i) {
+                double x = -5 + 70.0 * i / columns;
+                foreach (Vector3d p in new[] { new Vector3d(x, -10, 15), new Vector3d(x, 40, 15), new Vector3d(x, 95 - low, 15), new Vector3d(x, 95, 15 + slope * low) })
+                    m.AppendVertex(place(p));
+            }
+            for (int i = 0; i < columns; ++i)
+                for (int j = 0; j < 3; ++j) {
+                    int a = 4 * i + j;
+                    m.AppendTriangle(a, a + 4, a + 5);
+                    m.AppendTriangle(a, a + 5, a + 1);
+                }
+            return m;
+        }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(3)]
+        public void ARowOfVeryLowTrianglesAtTheRim_DoesNotTiltTheStrip(int columns)
+        {
+            // at map coordinates the normals of the row are turned by rounding: by any angle at 1e-9, by some 1e-3 at 1e-6. The strip continues the triangles behind it
+            var offset = new Vector3d(500000.3, 5000000.7, 100.1);
+            int turned = 0;
+            foreach (double angle in new double[] { 10, 28, 50 })
+                foreach (double low in new[] { 1e-9, 2e-9, 5e-9, 2e-8, 1e-7, 1e-6, 1e-5 }) {
+                    var turn = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, angle);
+                    Func<Vector3d, Vector3d> place = p => turn * p + offset;
+                    DMesh3 sheet = LowRow(low, 0, columns, place), box = SheetGeometry.Box(0, 0, 0, 60, 100, 40);
+                    foreach (int vid in box.VertexIndices().ToList())
+                        box.SetVertex(vid, place(box.GetVertex(vid)));
+                    foreach (int tid in sheet.TriangleIndices())
+                        turned += sheet.GetTriNormal(tid).Dot(turn * Vector3d.AxisZ) < 0.9999 ? 1 : 0;
+                    AssertCut(sheet, box, 60 * 100 * 25, 1e-7);
+                }
+            Assert.True(turned > 0);
+        }
+
+        [Fact]
+        public void ARowOfVeryLowTrianglesThatRises_IsContinuedAsItRises()
+        {
+            // (rounding can turn these triangles by 2e-3, a tenth of what they rise by)
+            DMesh3 sheet = LowRow(1e-10, 0.02, 2, p => p);
+            AssertCut(sheet, SheetGeometry.Box(0, 0, 0, 60, 100, 40), 60 * (100 * 25 - 5 * 5 * 0.02 / 2), 1e-7);
+        }
+
         [Fact]
         public void WhereNothingIsExtended_TheRelativeUncertaintyIsZero()
         {

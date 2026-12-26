@@ -94,6 +94,7 @@ namespace g3
         const double NarrowOpening = 0.1;   // mean width in edge lengths
         const int FineOutline = 1000;
         internal int MaxRemeshTriangles = 50000;   // about 10 s; a test sets less
+        const double MaxVolumeError = 0.01;    // of the space between the opening and the plane
         const double MinCapShare = 0.999;   // of the area of the opening, seen along the normal of the plane
         const double MaxCapPoints = 100000, MaxCapTests = 1e8;     // inner cap points; and times outline points
 
@@ -237,9 +238,10 @@ namespace g3
             FaceGroupUtil.SetGroupToGroup(Mesh, extrude_group, (ExtrudeGroup == -1) ? 0 : ExtrudeGroup);
 
             // where another part of the mesh is in the way, or the outline of the cap crosses itself, the new part is not
-            // clean. Then take the straight closure, in rows or else in one, if it is clean, else keep this result, which
-            // Close refuses
-            if (!IsAcceptable(before)) {
+            // clean, and a coarse wall can be drawn in. Then take the straight closure, in rows or else in one, if it is clean, else
+            // keep this result, which Close refuses if it is not clean
+            bool clean = IsAcceptable(before);
+            if (!clean || !keeps_volume(before)) {
                 DMesh3 remeshed = new DMesh3(Mesh);
                 Mesh.Copy(split);
                 if (!slow && close_in_rows())
@@ -247,7 +249,7 @@ namespace g3
                 Mesh.Copy(before);
                 if (!CloseStraight()) {
                     Mesh.Copy(remeshed);
-                    refused_input = before;
+                    refused_input = clean ? null : before;
                 } else
                     note_unused(UnusedLength.RemeshRejected);
             }
@@ -388,6 +390,34 @@ namespace g3
             for (int i = 1; i + 1 < InitialBorderLoop.Vertices.Length; ++i)
                 opening += 0.5 * (before.GetVertex(InitialBorderLoop.Vertices[i]) - first).Cross(before.GetVertex(InitialBorderLoop.Vertices[i + 1]) - first);
             return cap >= MinCapShare * Math.Abs(opening.Dot(n)) && !any_crossing(changed, eps);
+        }
+
+        // the remesh moves the vertices of the wall, and can draw a wall of few triangles in: the space between the opening and the plane should keep the size it has with
+        // straight walls
+        bool keeps_volume(DMesh3 before)
+        {
+            Vector3d o = before.GetVertex(InitialBorderLoop.Vertices[0]);
+            Func<Vector3d, Vector3d, Vector3d, double> tet = (a, b, c) => (a - o).Dot((b - o).Cross(c - o)) / 6;
+            // of the triangles of one mesh that the other does not have
+            Func<DMesh3, DMesh3, double> only = (mesh, other) => {
+                double sum = 0;
+                foreach (int tid in mesh.TriangleIndices()) {
+                    Index3i t = mesh.GetTriangle(tid);
+                    Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
+                    if (!other.IsTriangle(tid) || other.GetTriangle(tid) != t || other.GetVertex(t.a) != a || other.GetVertex(t.b) != b || other.GetVertex(t.c) != c)
+                        sum += tet(a, b, c);
+                }
+                return sum;
+            };
+            double built = only(Mesh, before) - only(before, Mesh);
+            double straight = 0;
+            Vector3d top = project_to_plane(o);
+            foreach (int eid in InitialBorderLoop.Edges) {
+                Index2i e = before.GetOrientedBoundaryEdgeV(eid);
+                Vector3d a = before.GetVertex(e.a), b = before.GetVertex(e.b), ta = project_to_plane(a), tb = project_to_plane(b);
+                straight += tet(b, a, ta) + tet(b, ta, tb) + tet(tb, ta, top);
+            }
+            return Math.Abs(built - straight) <= MaxVolumeError * Math.Abs(straight);
         }
 
         // from the size of the loop: far-away parts of the mesh, unused vertices or a distant plane must not make the

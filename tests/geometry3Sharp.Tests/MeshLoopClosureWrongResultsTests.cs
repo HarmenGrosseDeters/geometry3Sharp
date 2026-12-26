@@ -119,6 +119,38 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, m.Vertices().Min(v => v.y), 9);
         }
 
+        // the remesh drew the wall in between the opening and the plane: up to a fifth of the volume was missing
+        [Theory]
+        [InlineData(0, 0)]
+        [InlineData(0, 2)]
+        [InlineData(1, 0)]
+        [InlineData(1, 2)]
+        public void AnOpeningFarFromThePlane_KeepsItsWidthUpToThePlane(int shape, double edgeLength)
+        {
+            // an L and a regular hexagon, 6 high, open at y = 0
+            var outline = shape == 0 ? new[] { new Vector2d(0, 0), new Vector2d(12, 0), new Vector2d(12, 5), new Vector2d(4, 5), new Vector2d(4, 12), new Vector2d(0, 12) }
+                : Enumerable.Range(0, 6).Select(i => 5 * new Vector2d(Math.Cos(i * Math.PI / 3), Math.Sin(i * Math.PI / 3))).ToArray();
+            double area = new Polygon2d(outline).SignedArea;
+            int n = outline.Length;
+            foreach (double distance in new double[] { 3, 8, 15, 25 }) {
+                var m = new DMesh3();
+                foreach (double y in new double[] { 0, 6 })
+                    foreach (Vector2d p in outline)
+                        m.AppendVertex(new Vector3d(p.x, y, -p.y));
+                for (int i = 0; i < n; ++i) {
+                    int j = (i + 1) % n;
+                    m.AppendTriangle(i, j, n + j);
+                    m.AppendTriangle(i, n + j, n + i);
+                }
+                foreach (Index3i t in new[] { new Index3i(0, 1, 2), new Index3i(0, 2, 3), new Index3i(0, 3, 4), new Index3i(0, 4, 5) })
+                    m.AppendTriangle(n + t.a, n + t.b, n + t.c);
+                Assert.True(new MeshLoopClosure(m, new MeshBoundaryLoops(m)[0]) { FlatClosePlane = new Frame3f(new Vector3f(0, -distance, 0), Vector3f.AxisY, 1), TargetEdgeLen = edgeLength }.Close());
+                Assert.True(m.IsClosed());
+                Assert.Empty(MeshRepairMetrics.SelfIntersectionPairs(m));
+                Assert.InRange(Math.Abs(Invariance.Volume(m)) / (area * (6 + distance)), 0.99, 1.01);
+            }
+        }
+
         // nothing to close: refused at once (the first took a minute, the second threw)
         [Fact]
         public void ATriangleThatIsAPoint_OrAnEmptyLoop_IsRefused()
