@@ -1460,7 +1460,7 @@ namespace gs
             double area = area_of(tris);
             if (isTrial) {
 ZzTrial=$"T{area/areaBefore:F2} {tris.Count} {(fill_cuts_mesh(tris.ToArray())?1:0)}";
-                trialCuts = TrialEdges * TrialEdges * tris.Count >= TrialTriangles && area >= TrialGrowth * areaBefore && fill_cuts_mesh(tris.ToArray());
+                trialCuts = area >= TrialGrowth * areaBefore && fill_cuts_mesh(tris.ToArray());
                 return true;
             }
             // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 334 on real models), which can make five times the triangles
