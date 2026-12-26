@@ -200,15 +200,32 @@ namespace gs
             OldTriangles oldUsed = old;
             bool skippedCandidate = false, skippedDegenerate = false;
             HoleFillDegenerate degenerate = avoidDegenerate ? HoleFillDegenerate.Of(Mesh) : default(HoleFillDegenerate);
-            bool chordMeets = false, chordJudged = false;
+            // what the tests found, for the next rounds
+            var tested = new Dictionary<long, byte>(g3.EdgeKeyComparer.Instance);
+            var chord = new byte[N];
+            // the parts (i, m) that have a triangulation, m ascending for each i, and the parts (m, j) by their end
+            var starts = new int[N];
+            var startCount = new int[n];
+            var ends = new bool[N];
+            void add_part(int i, int j) { starts[i * n + startCount[i]++] = j; ends[j * n + i] = true; }
 
             // the triangle on the chord (i, j) is not below the degenerate area, where that counts, and meets no triangle of the mesh
             bool usable(ref Candidate c, int i, int j)
             {
                 if (c.Usable) return true;
+                int ij = i * n + j;
+                long key = ((long)ij << 32) | (uint)c.M;
+                if (tested.TryGetValue(key, out byte known)) {
+                    if (known == Degenerate) skippedDegenerate = true;
+                    if (known == Meets) skippedCandidate = true;
+                    c.Usable = known == Clear;
+                    c.Unusable = !c.Usable;
+                    return c.Usable;
+                }
                 if (avoidDegenerate && degenerate.Below(Mesh.GetVertex(V[i]), Mesh.GetVertex(V[j]), Mesh.GetVertex(V[c.M]))) {
                     skippedDegenerate = true;
                     c.Unusable = true;
+                    tested[key] = Degenerate;
                     return false;
                 }
                 bool stopped = false;
@@ -216,126 +233,132 @@ namespace gs
                     skippedCandidate = true;
                     c.Unusable = true;
                     // most often it is the chord that meets the mesh, and then every triangle on it does: not one test for each
-                    if (chordJudged == false) chordMeets = old.ChordMeets(V[i], V[j]);
-                    chordJudged = true;
+                    if (chord[ij] == 0) chord[ij] = old.ChordMeets(V[i], V[j]) ? Meets : Clear;
+                    tested[key] = Meets;
                     return false;
                 }
                 if (stopped) { AvoidanceStopped = true; old = null; }
                 c.Usable = true;
+                tested[key] = Clear;
                 return true;
             }
 
-            for (int d = 2; d < n; ++d) {
-                for (int i = 0; i + d < n; ++i) {
-                    int j = i + d;
-                    int ij = i * n + j;
-                    // a chord that is an edge of the mesh already (the closing chord (0, n-1) is the loop edge itself)
-                    if (d < n - 1 && Mesh.FindEdge(V[i], V[j]) != DMesh3.InvalidID)
-                        continue;
-                    // every triangle (i, j, m) on the chord, with the cosine of its largest angle, inside the two parts included
-                    int count = 0;
-                    for (int m = i + 1; m < j; ++m) {
-                        int im = i * n + m, mj = m * n + j;
-                        if (m - i > 1 && choice[im] < 0) continue;
-                        if (j - m > 1 && choice[mj] < 0) continue;
-                        // the triangle runs against the loop: (i, j, m); rescale its edges by a power of two so a
-                        // small feature on a large loop cannot underflow its cross product
-                        Vector3d ab = P[j] - P[i], ac = P[m] - P[i];
-                        double cmax = Math.Max(Math.Max(Math.Abs(ab.x), Math.Abs(ab.y)), Math.Max(Math.Abs(ab.z),
-                                      Math.Max(Math.Abs(ac.x), Math.Max(Math.Abs(ac.y), Math.Abs(ac.z)))));
-                        if (cmax == 0)
+            // In rounds: the table without the triangulations whose largest angle is above a limit. If that finds one well below the limit it is the best of all,
+            // as every part of it is then what it is in the whole table (a part above the limit can only be in a worse one; see LimitMargin). Most parts
+            // are above the largest angle of the best one, and need no triangles, exact angles or tests against the mesh
+            double least = n < LimitFrom ? 0 : least_angle(P, ext), margin = LimitMargin * n * n, limit = 0;
+            int top = 0 * n + (n - 1);
+            for (int round = 0; ; ++round) {
+                double done = limit - margin;           // the parts up to here are final
+                limit = least + margin + FirstLimit + round * LimitStep;
+                if (n < LimitFrom || !(limit < Math.PI)) limit = double.PositiveInfinity;
+                double lowestCos = cos_limit(limit);
+                skippedCandidate = skippedDegenerate = false;
+                Array.Clear(startCount, 0, n);
+                Array.Clear(ends, 0, N);
+                for (int i = 0; i + 1 < n; ++i) add_part(i, i + 1);
+                for (int d = 2; d < n; ++d) {
+                    for (int i = 0; i + d < n; ++i) {
+                        int j = i + d;
+                        int ij = i * n + j;
+                        if (choice[ij] >= 0 && cAngle[ij] <= done) {
+                            add_part(i, j);
                             continue;
-                        double ts = pow2_inv(cmax);
-                        Vector3d abS = ab * ts, acS = ac * ts;
-                        Vector3d tn = abS.Cross(acS);
-                        double len2 = tn.LengthSquared;
-                        double e0 = abS.LengthSquared, e1 = (acS - abS).LengthSquared, e2 = acS.LengthSquared;
-                        double emax = Math.Max(e0, Math.Max(e1, e2));
-                        // degenerate, overflowing or so thin (twice the area below ThinTolerance times the squared longest
-                        // edge) that rounding decides its normal: collinear loop vertices are skipped in every frame
-                        if (!(len2 > ThinTolerance * ThinTolerance * emax * emax) || double.IsInfinity(len2) || double.IsInfinity(emax))
+                        }
+                        choice[ij] = -1;
+                        if (chord[ij] == Meets) {
+                            skippedCandidate = true;
                             continue;
-                        double len = Math.Sqrt(len2);
-                        double areaScaled = 0.5 * len;
-                        double area = (areaScaled / ts) / ts;
-                        double shape = emax / areaScaled;
-                        Vector3d normal = tn / len;
-                        double cos = Math.Min(cos_between(normal, m - i == 1 ? ext[i] : nrm[im]), cos_between(normal, j - m == 1 ? ext[m] : nrm[mj]));
-                        if (d == n - 1)     // the whole loop: the closing chord is the loop edge (V[n-1], V[0])
-                            cos = Math.Min(cos, cos_between(normal, ext[n - 1]));
-                        double inner = 0;   // the largest angle inside the two parts
-                        if (m - i > 1) { area += cArea[im]; shape = Math.Max(shape, cShape[im]); inner = cAngle[im]; cos = Math.Min(cos, cCos[im]); }
-                        if (j - m > 1) { area += cArea[mj]; shape = Math.Max(shape, cShape[mj]); inner = Math.Max(inner, cAngle[mj]); cos = Math.Min(cos, cCos[mj]); }
-                        cands[count++] = new Candidate() { M = m, Cos = cos, Inner = inner, Area = area, Shape = shape, Normal = normal };
-                    }
+                        }
+                        // a chord that is an edge of the mesh already (the closing chord (0, n-1) is the loop edge itself)
+                        if (d < n - 1 && Mesh.FindEdge(V[i], V[j]) != DMesh3.InvalidID)
+                            continue;
+                        // every triangle (i, j, m) on the chord, with the cosine of its largest angle, inside the two parts included
+                        int count = 0;
+                        for (int s = i * n, last = s + startCount[i]; s < last; ++s) {
+                            int m = starts[s];
+                            if (ends[j * n + m] == false) continue;
+                            int im = i * n + m, mj = m * n + j;
+                            if (triangle(P[i], P[j], P[m], out Vector3d normal, out double area, out double shape) == false) continue;
+                            double cos = Math.Min(cos_between(normal, m - i == 1 ? ext[i] : nrm[im]), cos_between(normal, j - m == 1 ? ext[m] : nrm[mj]));
+                            if (d == n - 1)     // the whole loop: the closing chord is the loop edge (V[n-1], V[0])
+                                cos = Math.Min(cos, cos_between(normal, ext[n - 1]));
+                            double inner = 0;   // the largest angle inside the two parts
+                            if (m - i > 1) { area += cArea[im]; shape = Math.Max(shape, cShape[im]); inner = cAngle[im]; cos = Math.Min(cos, cCos[im]); }
+                            if (j - m > 1) { area += cArea[mj]; shape = Math.Max(shape, cShape[mj]); inner = Math.Max(inner, cAngle[mj]); cos = Math.Min(cos, cCos[mj]); }
+                            if (cos < lowestCos) continue;
+                            cands[count++] = new Candidate() { M = m, Cos = cos, Inner = inner, Area = area, Shape = shape, Normal = normal };
+                        }
 
-                    // The best one that may be used, by the cosines alone. The others need no exact angle and no test against the mesh, unless
-                    // their angle is close to its: the tolerance of better() then decides
-                    int best = -1;
-                    chordMeets = chordJudged = false;
-                    for (int rejected = 0; best < 0; ++rejected) {
-                        int k = -1;
-                        if (rejected < SortAfter) {
-                            for (int q = 0; q < count; ++q)
-                                if (cands[q].Unusable == false && (k < 0 || cands[q].Cos > cands[k].Cos)) k = q;
-                        } else {
-                            if (rejected == SortAfter) {        // (many are rejected: not a search among all each time)
-                                for (int q = 0; q < count; ++q) { sorted[q] = q; sortKeys[q] = cands[q].Unusable ? double.PositiveInfinity : -cands[q].Cos; }
-                                Array.Sort(sortKeys, sorted, 0, count);
+                        // The best one that may be used, by the cosines alone. The others need no exact angle and no test against the mesh, unless
+                        // their angle is close to its: the tolerance of better() then decides
+                        int best = -1;
+                        for (int rejected = 0; best < 0; ++rejected) {
+                            int k = -1;
+                            if (rejected < SortAfter) {
+                                for (int q = 0; q < count; ++q)
+                                    if (cands[q].Unusable == false && (k < 0 || cands[q].Cos > cands[k].Cos)) k = q;
+                            } else {
+                                if (rejected == SortAfter) {        // (many are rejected: not a search among all each time)
+                                    for (int q = 0; q < count; ++q) { sorted[q] = q; sortKeys[q] = cands[q].Unusable ? double.PositiveInfinity : -cands[q].Cos; }
+                                    Array.Sort(sortKeys, sorted, 0, count);
+                                }
+                                int next = rejected - SortAfter;
+                                if (next < count && double.IsPositiveInfinity(sortKeys[next]) == false) k = sorted[next];
                             }
-                            int next = rejected - SortAfter;
-                            if (next < count && double.IsPositiveInfinity(sortKeys[next]) == false) k = sorted[next];
+                            if (k < 0) break;
+                            if (usable(ref cands[k], i, j)) best = k;
+                            else if (chord[ij] == Meets) break;
                         }
-                        if (k < 0) break;
-                        if (usable(ref cands[k], i, j)) best = k;
-                        else if (chordMeets) break;
-                    }
-                    if (best < 0) continue;
-                    // all others whose angle is less than twice the tolerance above that of the last one taken in: a candidate beyond that gap
-                    // would lose against each of these, and each of these would win against it
-                    double worst = cands[best].Cos;
-                    for (; ; ) {
-                        double limit = cos_limit(g3.CoreMathPort.CoreMath.Acos(Math.Max(-1, Math.Min(1, worst) - CosineMargin)) + 2 * AngleTolerance), w = worst;
-                        for (int q = 0; q < count; ++q)
-                            if (cands[q].Unusable == false && cands[q].Cos >= limit && cands[q].Cos < w) w = cands[q].Cos;
-                        if (w == worst) break;
-                        worst = w;
-                    }
+                        if (best < 0) continue;
+                        // all others whose angle is less than twice the tolerance above that of the last one taken in: a candidate beyond that gap
+                        // would lose against each of these, and each of these would win against it
+                        double worst = cands[best].Cos;
+                        for (; ; ) {
+                            double close = cos_limit(g3.CoreMathPort.CoreMath.Acos(Math.Max(-1, Math.Min(1, worst) - CosineMargin)) + 2 * AngleTolerance), w = worst;
+                            for (int q = 0; q < count; ++q)
+                                if (cands[q].Unusable == false && cands[q].Cos >= close && cands[q].Cos < w) w = cands[q].Cos;
+                            if (w == worst) break;
+                            worst = w;
+                        }
 
-                    bool found = false;
-                    double bA = 0, bR = 0, bS = 0;
-                    int bK = -1;
-                    double cosLimit = 0;
-                    for (int q = 0; q < count; ++q) {
-                        if (cands[q].Unusable || cands[q].Cos < worst) continue;
-                        double inner = cands[q].Inner, area = cands[q].Area, shape = cands[q].Shape;
-                        // Most candidates cannot win: their angle is not below the best one, and they are not better in area and shape. The cosines
-                        // show the first without the (correctly rounded, slow) arc tangents. Only what is certain is skipped, so the choice is the
-                        // one of better() for every candidate
-                        if (found && (inner >= bA - AngleTolerance || cands[q].Cos < cosLimit) && better(bA, area, shape, bA, bR, bS) == false)
-                            continue;
-                        ++ExactAngles;
-                        int m = cands[q].M;
-                        double cosMax = cands[q].Cos + CosineMargin;        // (a normal with a cosine above it has a smaller angle than the largest)
-                        double ang = Math.Max(inner, Math.Max(angle_if_largest(cands[q].Normal, m - i == 1 ? ext[i] : nrm[i * n + m], cosMax),
-                                                              angle_if_largest(cands[q].Normal, j - m == 1 ? ext[m] : nrm[m * n + j], cosMax)));
-                        if (d == n - 1)
-                            ang = Math.Max(ang, angle_if_largest(cands[q].Normal, ext[n - 1], cosMax));
-                        // (only a candidate that would become the best is tested: the best valid one is the same as testing all)
-                        if ((found == false || better(ang, area, shape, bA, bR, bS)) && usable(ref cands[q], i, j)) {
-                            found = true;
-                            bA = ang; bR = area; bS = shape; bK = q;
-                            cosLimit = cos_limit(bA - AngleTolerance);
+                        bool found = false;
+                        double bA = 0, bR = 0, bS = 0;
+                        int bK = -1;
+                        double cosLimit = 0;
+                        for (int q = 0; q < count; ++q) {
+                            if (cands[q].Unusable || cands[q].Cos < worst) continue;
+                            double inner = cands[q].Inner, area = cands[q].Area, shape = cands[q].Shape;
+                            // Most candidates cannot win: their angle is not below the best one, and they are not better in area and shape. The cosines
+                            // show the first without the (correctly rounded, slow) arc tangents. Only what is certain is skipped, so the choice is the
+                            // one of better() for every candidate
+                            if (found && (inner >= bA - AngleTolerance || cands[q].Cos < cosLimit) && better(bA, area, shape, bA, bR, bS) == false)
+                                continue;
+                            ++ExactAngles;
+                            int m = cands[q].M;
+                            double cosMax = cands[q].Cos + CosineMargin;        // (a normal with a cosine above it has a smaller angle than the largest)
+                            double ang = Math.Max(inner, Math.Max(angle_if_largest(cands[q].Normal, m - i == 1 ? ext[i] : nrm[i * n + m], cosMax),
+                                                                  angle_if_largest(cands[q].Normal, j - m == 1 ? ext[m] : nrm[m * n + j], cosMax)));
+                            if (d == n - 1)
+                                ang = Math.Max(ang, angle_if_largest(cands[q].Normal, ext[n - 1], cosMax));
+                            // (only a candidate that would become the best is tested: the best valid one is the same as testing all)
+                            if ((found == false || better(ang, area, shape, bA, bR, bS)) && usable(ref cands[q], i, j)) {
+                                found = true;
+                                bA = ang; bR = area; bS = shape; bK = q;
+                                cosLimit = cos_limit(bA - AngleTolerance);
+                            }
                         }
-                    }
-                    if (found) {
-                        cAngle[ij] = bA; cArea[ij] = bR; cShape[ij] = bS; nrm[ij] = cands[bK].Normal; choice[ij] = cands[bK].M; cCos[ij] = cands[bK].Cos;
+                        if (found) {
+                            cAngle[ij] = bA; cArea[ij] = bR; cShape[ij] = bS; nrm[ij] = cands[bK].Normal; choice[ij] = cands[bK].M; cCos[ij] = cands[bK].Cos;
+                            add_part(i, j);
+                        }
                     }
                 }
+
+                if (double.IsPositiveInfinity(limit) || (choice[top] >= 0 && cAngle[top] <= limit - margin)) break;
             }
 
             if (oldUsed != null) AvoidanceWork = oldUsed.Work;
-            int top = 0 * n + (n - 1);
             if (choice[top] < 0)
                 return fail(skippedCandidate ? "the fill intersects the mesh or folds over the loop" :
                     skippedDegenerate ? NoCleanTriangulation : "no valid triangulation of the loop");
@@ -376,6 +399,55 @@ namespace gs
         }
 
 
+        // The unit normal, area and shape of the triangle (a, b, c); false if it is degenerate, overflows or is so thin (twice the area below ThinTolerance
+        // times the squared longest edge) that rounding decides its normal: collinear loop vertices are skipped in every frame
+        static bool triangle(Vector3d a, Vector3d b, Vector3d c, out Vector3d normal, out double area, out double shape)
+        {
+            normal = Vector3d.Zero; area = shape = 0;
+            // rescale its edges by a power of two so a small feature on a large loop cannot underflow its cross product
+            Vector3d ab = b - a, ac = c - a;
+            double cmax = Math.Max(Math.Max(Math.Abs(ab.x), Math.Abs(ab.y)), Math.Max(Math.Abs(ab.z),
+                          Math.Max(Math.Abs(ac.x), Math.Max(Math.Abs(ac.y), Math.Abs(ac.z)))));
+            if (cmax == 0)
+                return false;
+            double ts = pow2_inv(cmax);
+            Vector3d abS = ab * ts, acS = ac * ts;
+            Vector3d tn = abS.Cross(acS);
+            double len2 = tn.LengthSquared;
+            double e0 = abS.LengthSquared, e1 = (acS - abS).LengthSquared, e2 = acS.LengthSquared;
+            double emax = Math.Max(e0, Math.Max(e1, e2));
+            if (!(len2 > ThinTolerance * ThinTolerance * emax * emax) || double.IsInfinity(len2) || double.IsInfinity(emax))
+                return false;
+            double len = Math.Sqrt(len2);
+            double areaScaled = 0.5 * len;
+            area = (areaScaled / ts) / ts;
+            shape = emax / areaScaled;
+            normal = tn / len;
+            return true;
+        }
+
+        // A lower bound of the largest angle of every triangulation: each loop edge has a triangle, and none is less steep to the mesh there than this
+        static double least_angle(Vector3d[] P, Vector3d[] ext)
+        {
+            int n = P.Length;
+            double least = 1;
+            for (int k = 0; k < n; ++k) {
+                double cos = -1;
+                for (int m = 0; m < n; ++m) {
+                    // (the corners in the order of the table)
+                    int i, j, mid;
+                    if (k == n - 1) { i = 0; j = n - 1; mid = m; if (m == 0 || m == n - 1) continue; }
+                    else if (m > k + 1) { i = k; j = m; mid = k + 1; }
+                    else if (m < k) { i = m; j = k + 1; mid = k; }
+                    else continue;
+                    if (triangle(P[i], P[j], P[mid], out Vector3d normal, out double area, out double shape))
+                        cos = Math.Max(cos, cos_between(normal, ext[k]));
+                }
+                least = Math.Min(least, cos);
+            }
+            return g3.CoreMathPort.CoreMath.Acos(Math.Max(-1, least));
+        }
+
         // lexicographic: dihedral angle, area, shape; within the tolerances a later candidate does not replace an earlier one
         static bool better(double ang, double area, double shape, double bAng, double bArea, double bShape)
         {
@@ -396,6 +468,15 @@ namespace gs
             public bool Usable, Unusable;   // tested
         }
         const int SortAfter = 8;
+        const byte Clear = 1, Meets = 2, Degenerate = 3;        // what a test found
+
+        // The limits of the rounds, above the lower bound of the largest angle, and the shortest loop that has any
+        internal double FirstLimit = 0.05;
+        const double LimitStep = 0.2;
+        internal int LimitFrom = 32;
+        // Times the squared number of loop vertices: how far below the limit an angle must be so that its part is the same as in the whole table. At each of up to
+        // n levels, up to n candidates can be chained within the tolerance of better(), 2 * AngleTolerance each, in both tables
+        const double LimitMargin = 4 * AngleTolerance;
 
         // the cosine of NormalAngleR
         static double cos_between(Vector3d a, Vector3d b)
