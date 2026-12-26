@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using g3;
 using gs;
@@ -504,6 +505,71 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Apply(), r.ResultReason);
             Assert.InRange(r.WrapMissingVolumeShare, 0.01, 0.04);
             Assert.False(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
+        }
+
+        /// <summary> a somewhat larger skin, just above the 5 %: the mark </summary>
+        [Fact]
+        public void ASkinJustAboveTheLimit_IsMarked()
+        {
+            DMesh3 m = OpenBox(4);
+            MeshEditor.Append(m, Box(new Vector3d(1.4, 0, 0), 1.1, 6));
+            MeshRobustRepair r = Repair(m, false, Alpha);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.InRange(r.WrapMissingVolumeShare, 0.051, 0.08);
+            Assert.True(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
+        }
+
+        /// <summary> a flat disc whose middle bulges up as a ball of radius 0.5 over a neck of radius 0.35, as a boulder in a scanned terrain, and a closed box beside it </summary>
+        static DMesh3 Boulder(double rim)
+        {
+            const int n = 40, rings = 16;
+            double neck = Math.Asin(0.7), height = 0.5 * Math.Cos(neck);
+            var profile = new List<Vector2d>();
+            for (double r = rim; r > 0.36; r -= 0.1)
+                profile.Add(new Vector2d(r, 0));
+            for (int i = 0; i < rings; ++i) {
+                double a = (Math.PI - neck) * (rings - i) / rings;
+                profile.Add(new Vector2d(0.5 * Math.Sin(a), height + 0.5 * Math.Cos(a)));
+            }
+            var m = new DMesh3();
+            foreach (Vector2d p in profile)
+                for (int j = 0; j < n; ++j)
+                    m.AppendVertex(new Vector3d(p.x * Math.Cos(2 * Math.PI * j / n), p.x * Math.Sin(2 * Math.PI * j / n), p.y));
+            int top = m.AppendVertex(new Vector3d(0, 0, height + 0.5));
+            for (int i = 0; i < profile.Count; ++i)
+                for (int j = 0; j < n; ++j) {
+                    int a = i * n + j, b = i * n + (j + 1) % n;
+                    m.AppendTriangle(a, b, i + 1 < profile.Count ? b + n : top);
+                    if (i + 1 < profile.Count)
+                        m.AppendTriangle(a, b + n, a + n);
+                }
+            MeshEditor.Append(m, Box(new Vector3d(rim + 0.5, 0, 0.3), 0.3, 3));
+            return m;
+        }
+
+        /// <summary> what the relief of a surface closes in is empty in the result. Where more than half of the area is surface without a solid that was never a body, and ThickenedSurface says what the result is: only the number is set </summary>
+        [Theory]
+        [InlineData(0.8, true)]
+        [InlineData(1.4, false)]
+        public void AFileThatIsMostlySurface_HasTheNumberOnly(double rim, bool marked)
+        {
+            DMesh3 m = Boulder(rim);
+            MeshRobustRepair r = Repair(m, false, m.CachedBounds.DiagonalLength / 0.08);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.InRange(r.WrapMissingVolumeShare, 0.55, 0.75);
+            Assert.InRange(r.ThickenedSurfaceShare, marked ? 0.2 : 0.6, marked ? 0.45 : 0.85);
+            Assert.True(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.ThickenedSurface));
+            Assert.Equal(marked, r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
+        }
+
+        /// <summary> a body of loose plates is not taken for a file of flat sheets: a wrap that goes in between them is marked </summary>
+        [Fact]
+        public void ABodyOfLoosePlates_IsMarked()
+        {
+            MeshRobustRepair r = Repair(Plates(4), false, 100);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.True(r.WrapMissingVolumeShare > 0.7);
+            Assert.True(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
         }
 
         /// <summary> parts repaired one by one: the share is the largest of theirs, not that of the attempt as a whole </summary>

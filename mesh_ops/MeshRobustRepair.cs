@@ -280,7 +280,7 @@ namespace gs
         /// </summary>
         public bool RefuseWrapMissingVolume = false;
         /// <summary>
-        /// the share (0 to 1; sampled) of the input's solid that the alpha wrap of the result leaves out; what the input's surface encloses counts as solid. Above 5 %, ResultLosses has EnclosedSpace, except for a wrap of the file as given (InputWrapReason). NaN if not measured (MarkLostSurface and
+        /// the share (0 to 1; sampled) of the input's solid that the alpha wrap of the result leaves out; what the input's surface encloses counts as solid. Above 5 %, ResultLosses has EnclosedSpace, except for a wrap of the file as given (InputWrapReason) or of a file that is mostly surface without a solid (ThickenedSurfaceShare above 50 %). NaN if not measured (MarkLostSurface and
         /// RefuseWrapMissingVolume off, no wrap, a false Apply() for another reason, cancelled) or if the input encloses nothing: such a wrap is neither marked nor refused
         /// </summary>
         public double WrapMissingVolumeShare { get; private set; } = double.NaN;
@@ -590,7 +590,8 @@ namespace gs
             /// <summary>
             /// space that the input's surface encloses is empty in the result: more than 5 % of the space that reads as solid lies outside the alpha wrap that made the result (with MarkLostSurface, WrapMissingVolumeShare). Either the wrap went
             /// in through openings wider than alpha and the solid is gone, or the space was air, eg in a lampshade or under a roof on walls, and the result is right: the file does not say which. RefuseWrapMissingVolume refuses such a wrap.
-            /// Not set for a wrap of the file as given (InputWrapReason): that is a skin around the surfaces in any case
+            /// On real files it was air each time (5 marks on 16 wraps), so read it as a question. Not set for a wrap of the file as given (InputWrapReason)
+            /// and where more than half of the input is surface without a solid (ThickenedSurfaceShare), eg a scanned terrain: that is a skin around the surfaces in any case
             /// </summary>
             EnclosedSpace = 512
         }
