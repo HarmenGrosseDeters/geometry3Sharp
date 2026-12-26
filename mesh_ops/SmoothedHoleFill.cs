@@ -527,9 +527,9 @@ namespace gs
             };
             return trial.fill_once(loop, TrialEdges * length) == 1 && trial.trialCuts;
         }
-        const double TrialEdges = 4, TrialGrowth = 1.05;
+        const double TrialEdges = 4, TrialGrowth = 2;
         internal double TrialTriangles = 2000;      // (a field for the tests)
-        bool isTrial, trialCuts;
+        bool isTrial, trialCuts; public static string ZzTrial="T";
 
         // a coarse fill is made and refined to TargetEdgeLength
         bool refine;
@@ -1459,6 +1459,7 @@ namespace gs
         {
             double area = area_of(tris);
             if (isTrial) {
+ZzTrial=$"T{area/areaBefore:F2} {tris.Count} {(fill_cuts_mesh(tris.ToArray())?1:0)}";
                 trialCuts = TrialEdges * TrialEdges * tris.Count >= TrialTriangles && area >= TrialGrowth * areaBefore && fill_cuts_mesh(tris.ToArray());
                 return true;
             }
