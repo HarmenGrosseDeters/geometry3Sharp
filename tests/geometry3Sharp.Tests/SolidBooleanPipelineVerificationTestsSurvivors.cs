@@ -482,7 +482,7 @@ namespace geometry3Sharp.Tests
         static int PairsOf(SolidBooleanPipeline p, DMesh3 mesh)
         {
             MethodInfo m = typeof(SolidBooleanPipeline).GetMethod("selfIntersectingPairs", NP);
-            return (int)m.Invoke(p, new object[] { mesh });
+            return (int)m.Invoke(p, new object[] { mesh, int.MaxValue });
         }
 
         // two boxes in one mesh that cross
