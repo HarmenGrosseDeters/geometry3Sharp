@@ -269,6 +269,8 @@ namespace g3
                     }
                 }
                 JointSampleProposals++;
+                if (samplePoints && OpenEdgeProposalCharge > 0)
+                    ExactPairTests += 1 + sampleTris.Count / OpenEdgeProposalCharge;
                 // (the defects of the moved triangles now: the proposal must leave fewer)
                 int oldCross = 0, oldBad = 0;
                 foreach (int t in sampleTris) {
@@ -390,6 +392,8 @@ namespace g3
 
         // measurement of #3913 only: 0 = no share (the first search may use all), 10 = a tenth of what is left per round
         internal static int OpenEdgeSampleShare = 0;
+        // 0 = a refused proposal is free, 2 = each proposal and step costs half a pair test per triangle it moves
+        internal static int OpenEdgeProposalCharge = 0;
 
         List<int> sample_corners(int a, int b) { return sample_corners(new List<int>() { a, b }); }
 

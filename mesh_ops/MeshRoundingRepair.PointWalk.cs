@@ -283,6 +283,8 @@ namespace g3
                 }
             }
             var added = new List<int>();
+            if (OpenEdgeProposalCharge > 0)
+                ExactPairTests += walkStar.Count / OpenEdgeProposalCharge;
             foreach (int t in walkStar)
                 if (sampleTris.Add(t))
                     added.Add(t);
