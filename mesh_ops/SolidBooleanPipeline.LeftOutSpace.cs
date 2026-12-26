@@ -46,11 +46,21 @@ namespace gs
                     foreach (Vector3d c in samples)
                         asked.Add((c, t, area / samples.Length));
                 }
+                // how far the rim is from the copy, on average over its length
+                double gap = 0, length = 0;
+                foreach (var e in RimOf(mesh, patch, out _)) {
+                    double l = e.edge.Item1.Distance(e.edge.Item2);
+                    Vector3d at = 0.5 * (e.edge.Item1 + e.edge.Item2);
+                    int near = copy.FindNearestTriangle(at);
+                    gap += l * Math.Sqrt(MeshQueries.TriDistanceSqr(copy.Mesh, near, at));
+                    length += l;
+                }
+                gap = length > 0 ? gap / length : 0;
                 var depths = new double[2 * asked.Count];
                 var layers = new int[depths.Length];
                 gParallel.ForEach(Interval1i.Range(depths.Length), i => {
                     var a = asked[i / 2];
-                    double depth = ShutDepth(a.at, (i % 2 == 0 ? -1 : 1) * mesh.GetTriNormal(a.tid), (mesh.GetTriVertex(a.tid, 1) - mesh.GetTriVertex(a.tid, 0)).Normalized, step, file, copy, solid, pieces);
+                    double depth = ShutDepth(a.at, (i % 2 == 0 ? -1 : 1) * mesh.GetTriNormal(a.tid), (mesh.GetTriVertex(a.tid, 1) - mesh.GetTriVertex(a.tid, 0)).Normalized, step, file, copy, solid, pieces, gap);
                     depths[i] = depth;
                     if (depth > 0)
                         layers[i] = LayersAt(pieces, a.at, mesh.GetTriNormal(a.tid), 2 * step);
@@ -72,7 +82,7 @@ namespace gs
             }
 
             // how far it is from c along n to the end of the space on that side that the piece at c shuts off, 0 if it shuts off none. x: a direction in the piece
-            static double ShutDepth(Vector3d c, Vector3d n, Vector3d x, double step, ResultCheck.WindingNumber file, DMeshAABBTree3 copy, ResultCheck.WindingNumber solid, DMeshAABBTree3 pieces)
+            static double ShutDepth(Vector3d c, Vector3d n, Vector3d x, double step, ResultCheck.WindingNumber file, DMeshAABBTree3 copy, ResultCheck.WindingNumber solid, DMeshAABBTree3 pieces, double gap)
             {
                 Vector3d from = c + step * n, back = c - step * n, y = n.Cross(x);
                 double depth = DistanceTo(copy, pieces, new Ray3d(from, n, true));
@@ -84,6 +94,8 @@ namespace gs
                 // (it ends where it meets something that has the piece or the copy above it. Beside a sheet that hovers over a face
                 // it does not. The flat ways fall by a quarter of their length, and 6 of 9 are enough: a lid may stand off a narrow slot)
                 bool isShut(Vector3d w) {
+                    if (depth > 2 * gap)      // (much deeper than its rim is high: no sheet over a face)
+                        return double.IsInfinity(DistanceTo(copy, pieces, new Ray3d(from, w, true))) == false;
                     double far = DistanceTo(copy, pieces, new Ray3d(from, w, true));
                     return double.IsInfinity(far) == false && double.IsInfinity(DistanceTo(copy, pieces, new Ray3d(from + 0.98 * far * w, -n, true))) == false;
                 }
@@ -95,7 +107,7 @@ namespace gs
                             ++ends;
                     return ends >= needed;
                 }
-                if (manyShut(1.07, MostWays) == false || manyShut(0.25, FlatWays) == false)      // (a single way can slip through an edge)
+                if (manyShut(1.07, MostWays) == false || depth <= 2 * gap && manyShut(0.25, FlatWays) == false)      // (a single way can slip through an edge)
                     return 0;
                 foreach (double rise in new[] { 1.07, 0.4, 0.15, 0.05 })      // (under a roof only flat ways lead out)
                     for (int j = 0; j < 8 && open < 2; ++j)
