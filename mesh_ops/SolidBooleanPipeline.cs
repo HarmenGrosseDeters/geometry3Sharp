@@ -378,12 +378,17 @@ namespace gs
         public List<SolidBooleanDoubledInput> DoubledInputs = new List<SolidBooleanDoubledInput>();
         /// <summary> with RepairOnRefusal: the inputs with closed parts that were inside out and were turned on a copy, or that may be meant that way (UnclearParts) (empty if none) </summary>
         public List<SolidBooleanTurnedInput> TurnedInputs = new List<SolidBooleanTurnedInput>();
+        /// <summary>
+        /// the closed inputs with a hollow space that the result takes for solid only because the surface around it is stored more often than its own walls, eg a box stored twice with its hollow stored once (empty if none).
+        /// A full box and a hollow one in one file have the same triangles, so the file does not say which is meant. Sets RepairVolumeNotConfirmed; the result itself is not changed. ExactMeshBoolean alone does not look for it
+        /// </summary>
+        public List<int> InputsWithFilledHollows = new List<int>();
         /// <summary> the inputs that were repaired, with the method (empty if none) </summary>
         public List<SolidBooleanInputRepair> RepairedInputs = new List<SolidBooleanInputRepair>();
         /// <summary>
         /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError, SolidBooleanPipeline.RepairOnRefusalMaxResultError) or lost a part of them (RepairLostParts),
         /// or an input was open so wide that nobody can know the missing part (RepairOnRefusalMarkOpenShare), or the step
-        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or a side of a part stored with both sides is a guess (SolidBooleanDoubledInput.UnclearSides, also without RepairOnRefusal), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
+        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or a side of a part stored with both sides is a guess (SolidBooleanDoubledInput.UnclearSides, also without RepairOnRefusal), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces), or copies of the surface around a hollow space fill it (InputsWithFilledHollows, also without a repair), or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
         /// </summary>
         public bool RepairVolumeNotConfirmed;
         /// <summary>

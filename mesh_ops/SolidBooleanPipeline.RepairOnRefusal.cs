@@ -516,7 +516,8 @@ namespace gs
                 refused = "MeshRobustRepair refused input " + i + " (" + e.Refused + ")";
                 return false;
             }
-            if (e.Path == MeshRobustRepair.ResultPaths.PassThrough)
+            // (a solid with a repeated triangle is clean once that one is gone: the copy is another mesh then)
+            if (e.Path == MeshRobustRepair.ResultPaths.PassThrough && e.Repaired.TriangleCount == given[i].TriangleCount)
                 return true;
             var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, UnclearShellsFilled = e.UnclearShellsFilled, HollowSpacesPutBack = e.HollowSpacesPutBack, OpenPartsLost = e.OpenPartsLost, OpenPartsLostAreaShare = e.OpenPartsLostAreaShare, ClosedSurface = surface, OpenShare = OpenShare(given[i]), Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
             MeasureInput(given[i], out r.VolumeBefore, out r.AreaBefore);
