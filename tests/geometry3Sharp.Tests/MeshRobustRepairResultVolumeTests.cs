@@ -205,6 +205,30 @@ namespace geometry3Sharp.Tests
             Assert.All(new[] { r.MeasuredVolumeIoU, r.ResultVolumeMissing, r.ResultVolumeExtra }, v => Assert.True(double.IsNaN(v), v.ToString()));
         }
 
+        // a thin plate and so few points that some seeds of the scene have none in it: then nothing was measured, and none of the three is a number
+        [Theory]
+        [InlineData(1)]
+        [InlineData(20)]
+        public void NoPointInTheSolid_IsNotMeasured(int samples)
+        {
+            int none = 0;
+            for (int k = 0; k < 8; ++k) {
+                DMesh3 plate = new GridBox3Generator { Box = new Box3d(new Vector3d(k, 0, 0), new Vector3d(3 + k, 2, 0.002)), EdgeVertices = 3 }.Generate().MakeDMesh();
+                new MergeCoincidentEdges(plate).Apply();
+                MeshTransforms.Rotate(plate, Vector3d.Zero, new Quaterniond(new Vector3d(1, 2, 3).Normalized, 20 + 9 * k));
+                plate = new DMesh3(plate, true);
+                plate.RemoveTriangle(0);
+                MeshRobustRepair r = Repair(plate, samples);
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.Equal(double.IsNaN(r.ResultVolumeMissing), double.IsNaN(r.MeasuredVolumeIoU));
+                if (double.IsNaN(r.MeasuredVolumeIoU)) {
+                    Assert.True(double.IsNaN(r.ResultVolumeExtra));
+                    ++none;
+                }
+            }
+            Assert.True(none > 0);
+        }
+
         // (a cluster that is repaired by itself: the figures are those of the whole, no time goes into any of the cluster)
         [Fact]
         public void NotMeasuredForEachCluster()

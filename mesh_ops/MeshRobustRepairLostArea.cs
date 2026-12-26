@@ -20,7 +20,7 @@ namespace gs
         /// <summary> about this many samples in all for triangles of the mean area (k*k per triangle, k in 1..MaxSubdivisions): the cost is that many nearest-triangle queries </summary>
         internal const int SamplesTarget = 1 << 19;
         internal const int MaxSubdivisions = 4;
-        /// <summary> the largest distance of a point on a triangle to that triangle, as computed, in units in the last place of the largest coordinate (as MeshRobustRepair.LostAreaQueryUlps) </summary>
+        /// <summary> a distance this small can be rounding alone, in units in the last place of the largest coordinate (as MeshRobustRepair.LostAreaQueryUlps); on a needle the computed distance of a point to its own triangle can be larger </summary>
         internal const double RoundingUlps = MeshRobustRepair.LostAreaQueryUlps;
         /// <summary>
         /// a triangle of more than the mean area gets k scaled by the square root of its area over the mean (so about the same area per sample),
