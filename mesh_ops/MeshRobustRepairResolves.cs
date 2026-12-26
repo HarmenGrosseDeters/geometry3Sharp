@@ -88,6 +88,48 @@ namespace gs
             return rounding;
         }
 
+        // the closed walls and bodies of the hollow spaces (MeshRobustRepairHollows), by the wall as the file has it; null: it cannot be closed
+        readonly Dictionary<string, DMesh3> closed = new Dictionary<string, DMesh3>();
+        internal int WallsAsked { get; private set; }
+        internal int WallHits { get; private set; }
+
+        /// <summary> repair(wall, ofAWall): a copy of a kept one, or computed now. The repair may change wall. One that was cancelled is not kept </summary>
+        internal DMesh3 Closed(DMesh3 wall, bool ofAWall, Func<bool> cancelF, Func<DMesh3, Func<bool>, bool, DMesh3> repair)
+        {
+            string key = Key(wall) + (ofAWall ? "w" : "");
+            ++WallsAsked;
+            if (closed.TryGetValue(key, out DMesh3 done)) {
+                ++WallHits;
+                return done == null ? null : new DMesh3(done);
+            }
+            done = repair(wall, cancelF, ofAWall);
+            if (cancelF() == false)
+                closed[key] = done == null ? null : new DMesh3(done);
+            return done;
+        }
+
+        // results with the walls of their hollow spaces put back, by all that this depends on; null: none fits
+        readonly Dictionary<string, DMesh3> withWalls = new Dictionary<string, DMesh3>();
+        internal int PutBackHits { get; private set; }
+        /// <summary> are they kept (each is one more mesh in memory)? </summary>
+        internal bool KeepsPutBack;
+
+        /// <summary> putBack(): a copy of a kept one for the same meshes (the reading of the input, the input, the result), or computed now. One that was cancelled is not kept </summary>
+        internal DMesh3 PutBack(DMesh3[] meshes, bool checkSelfIntersections, bool ofAWall, Func<bool> cancelF, Func<DMesh3> putBack)
+        {
+            string key = (checkSelfIntersections ? "s" : "") + (ofAWall ? "w" : "");
+            foreach (DMesh3 m in meshes)
+                key += " " + Key(m);
+            if (withWalls.TryGetValue(key, out DMesh3 done)) {
+                ++PutBackHits;
+                return done == null ? null : new DMesh3(done);
+            }
+            done = putBack();
+            if (cancelF() == false)
+                withWalls[key] = done == null ? null : new DMesh3(done);
+            return done;
+        }
+
         internal static Outcome Run(ExactMeshBoolean resolve)
         {
             DMesh3 result = resolve.Compute() ? resolve.Result : null;
