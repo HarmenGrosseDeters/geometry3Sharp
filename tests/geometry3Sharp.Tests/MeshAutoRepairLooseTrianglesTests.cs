@@ -65,6 +65,24 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // what lies inside is told by the direction of the triangles, so they agree before it is removed: with a smaller body inside, only the outer one is left
+        [Theory]
+        [InlineData("ball", MeshAutoRepair.RemoveModes.Interior)]
+        [InlineData("ball", MeshAutoRepair.RemoveModes.Occluded)]
+        [InlineData("box", MeshAutoRepair.RemoveModes.Interior)]
+        [InlineData("box", MeshAutoRepair.RemoveModes.Occluded)]
+        public void LooseTrianglesAgreeBeforeTheInsideIsRemoved(string name, MeshAutoRepair.RemoveModes mode)
+        {
+            DMesh3 body = Body(name), given = Loose(body, t => t % 5 == 0, t => true), small = Body(name);
+            MeshTransforms.Scale(small, 0.4);
+            MeshEditor.Append(given, Loose(small, t => t % 5 == 0, t => true));
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = Invariance.Transformed(given, s);
+                Assert.True(new MeshAutoRepair(m) { RemoveMode = mode }.Apply(), s.Name);
+                IsBody(body, m, s.Scale, s.Name);
+            }
+        }
+
         // the upper half loose and turned, the lower half joined
         [Theory]
         [InlineData("ball")]
