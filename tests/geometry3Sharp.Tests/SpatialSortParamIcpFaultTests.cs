@@ -210,6 +210,14 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, InsideOfCount(Moved(U(), frame), Moved(Box(new Vector3d(0.5, 2, 0.3), new Vector3d(2.5, 2.5, 0.7)), frame)));
         }
 
+        // the tip of the notch reaches 1e-5 into a box of size 0.3: above the tolerance of the box, below one taken from the square or from a coarser share
+        [Fact]
+        public void Sort_AShallowCrossing_IsSeen_ForASmallMeshInALargeContainer()
+        {
+            Assert.Equal(0, InsideOfCount(Notched(), Box(new Vector3d(4.9, 4.9, 5), new Vector3d(5.1, 5 + 1e-5, 5.2))));
+            Assert.Equal(1, InsideOfCount(Notched(), Box(new Vector3d(4.9, 4.9, 5), new Vector3d(5.1, 5 - 1e-5, 5.2))));
+        }
+
         // the radius stops the run before the seeds: they have uv all the same, and MaxUVDistance covers them
         [Fact]
         public void LocalParam_MaxUVDistance_CoversTheSeeds_WhenTheRadiusStopsBeforeThem()
