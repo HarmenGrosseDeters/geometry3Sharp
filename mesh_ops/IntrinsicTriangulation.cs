@@ -470,7 +470,8 @@ namespace gs
                 if (queued.Add(rep)) queue.Enqueue(rep);
             }
             int flips = 0;
-            long maxFlips = 100L * 3 * F + 1000;
+            // a guard against cycling by rounding only: a sheared strip needs about F^2 / 8 flips (#3930)
+            long maxFlips = 100L * 3 * F + 1000 + Math.Min((long)F * F, 1000000000);
             while (queue.Count > 0 && flips < maxFlips) {
                 int h = queue.Dequeue();
                 queued.Remove(h);
@@ -712,7 +713,8 @@ namespace gs
             int t; Vector2d p, d;
             start_walk(hV[h], hAngle[h], out t, out p, out d);
             var steps = new List<WalkCrossing>();
-            walk_input(ref t, ref p, ref d, hLen[h], steps);
+            // an edge after many flips crosses the input many times: the usual limit of a walk cut the path short (#3930)
+            walk_input(ref t, ref p, ref d, hLen[h], steps, 1000000 + 6 * F0);
             foreach (var c in steps) path.Add(to_world(c.Halfedge / 3, c.Point));
             path.Add(to_world(t, p));
             return path;
@@ -760,10 +762,10 @@ namespace gs
         // Walks straight from p (in the layout of input triangle t) in the unit direction d for the given
         // length over the input triangles (see walk). Returns false if it ran into the boundary or did not
         // arrive.
-        internal bool walk_input(ref int t, ref Vector2d p, ref Vector2d d, double length, List<WalkCrossing> crossings)
+        internal bool walk_input(ref int t, ref Vector2d p, ref Vector2d d, double length, List<WalkCrossing> crossings, int maxSteps = 0)
         {
             int hit;
-            return walk(ref t, ref p, ref d, length, input_layout, inTwin, 6 * F0 + 20, true, crossings, out hit) == WalkEnd.Reached;
+            return walk(ref t, ref p, ref d, length, input_layout, inTwin, maxSteps > 0 ? maxSteps : 6 * F0 + 20, true, crossings, out hit) == WalkEnd.Reached;
         }
 
         void input_layout(int t, Vector2d[] q)
