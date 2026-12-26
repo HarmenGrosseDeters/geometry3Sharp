@@ -1226,6 +1226,8 @@ namespace gs
         // Per-thread reusable traversal state for signed_distance_bounds (zero heap allocations per query; completely reset per call)
         sealed class BandQueryState
         {
+            public readonly PieceBound Piece = new PieceBound();
+            public bool WholePieces;                    // (a closed input only: elsewhere a piece off the input can have two sides)
             public readonly DMesh3 Mesh;
             public Vector3d C;
             public double ULo, ULoSq;
@@ -1326,7 +1328,8 @@ namespace gs
             bool cancelled = false;
             double block = closed ? NearbyBlockEdges * mean_edge(surface, tris) : 0;
             var visitOrder = (block > 0) ? new DMeshAABBTree3.NearestOrder(tree) : null;
-            Func<BandQueryState> newState = () => new BandQueryState(input, closed, (visitOrder != null) ? new NearbyTriangles(input, tree, visitOrder, block) : null);
+            bool whole = closed && !CentreBoundsOnlyForTests;
+            Func<BandQueryState> newState = () => new BandQueryState(input, closed, (visitOrder != null) ? new NearbyTriangles(input, tree, visitOrder, block) : null) { WholePieces = whole };
             Action<int, BandQueryState> one = (ti, st) => {
                 if (cancelled) return;
                 if (cancelF != null && (ti & 15) == 0 && cancelF()) { cancelled = true; return; }      // (many triangles at a large distance take minutes)
@@ -1588,6 +1591,11 @@ namespace gs
             // own and the largest of its children's (both are proven upper bounds, so is the minimum). tighten >= 0: the levels left in that mode.
             double centre = Math.Max((ExactInterval.Of(sHi) - D).Hi, (D - ExactInterval.Of(sLo)).Hi);
             if (dev <= st.FailedDev && dev > tol) { ok = false; return dev; }
+            // the centre is good and the radius too large: the bound for the sub-triangle as a whole, which does not need a radius below the tolerance (#3894)
+            if (dev > tol && dev > st.Floor && centre <= tol && signOut != 0 && st.WholePieces) {
+                double off = Math.Max(bary_radius_upper(p0, v0, v1, v2, l0), Math.Max(bary_radius_upper(p1, v0, v1, v2, l1), bary_radius_upper(p2, v0, v1, v2, l2)));
+                dev = Math.Min(dev, st.Piece.Deviation(st.Mesh, tree, st.Nearby, p0, p1, p2, off, c, r, (signOut > 0) ? sHi : -sLo, signOut, d, tol));
+            }
             if (dev <= st.Floor) { ok = dev <= tol; return dev; }
             if (dev <= tol || depth == 0 || tighten == 0 || (tighten == -2 && !(centre <= tol))) {
                 ok = dev <= tol;
