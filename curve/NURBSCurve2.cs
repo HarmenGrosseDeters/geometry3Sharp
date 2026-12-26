@@ -413,16 +413,16 @@ namespace g3
 			set { is_closed = value; }
         }
 
-		// can call SampleT in range [0,ParamLength]
+		// can call SampleT in range [0,ParamLength]: t is measured from the start of the time interval, see SetTimeInterval
 		public double ParamLength {
             get { return mTMax - mTMin; }
         }
 		public Vector2d SampleT(double t) {
-            return GetPosition(t);
+            return GetPosition(mTMin + t);
         }
 
         public Vector2d TangentT(double t) {
-            return GetFirstDerivative(t).Normalized;
+            return GetFirstDerivative(mTMin + t).Normalized;
         }
 
 		public bool HasArcLength {
@@ -450,6 +450,8 @@ namespace g3
             c2.mBasis = this.mBasis.Clone();
             c2.mReplicate = this.mReplicate;
             c2.is_closed = this.is_closed;
+            c2.mTMin = this.mTMin;
+            c2.mTMax = this.mTMax;
             return c2;
         }
 
@@ -459,6 +461,12 @@ namespace g3
         {
             for (int k = 0; k < mCtrlPoint.Length; ++k)
                 mCtrlPoint[k] = xform.TransformP(mCtrlPoint[k]);
+        }
+
+
+        // the curve repeats with the period 1
+        internal bool IsPeriodic {
+            get { return mBasis.IsOpen() == false; }
         }
 
 
