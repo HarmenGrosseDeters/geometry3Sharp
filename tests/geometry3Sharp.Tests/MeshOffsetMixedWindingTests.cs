@@ -231,5 +231,27 @@ namespace geometry3Sharp.Tests
             foreach (int t in m.TriangleIndices())
                 Assert.Equal(m.GetTriNormal(t), wound.GetTriNormal(t));
         }
+
+        /// <summary> the side of a triangle was asked at a fixed distance: from below a finer plate through it and out of it, and across the gap into the body, so the plate was turned inside out (#3930) </summary>
+        [Theory]
+        [InlineData(1e-3)]
+        [InlineData(1e-8)]
+        [InlineData(1e-10)]
+        public void WoundOutward_AlsoAPlateAndAGap_FinerThanTheStep(double fine)
+        {
+            DMesh3 m = DegenerateFamilies.Box(Vector3d.Zero, new Vector3d(1, 1, 0.5));
+            int plate = m.TriangleCount;
+            MeshEditor.Append(m, DegenerateFamilies.Box(new Vector3d(0, 0, 0.5 + fine), new Vector3d(1, 1, 0.5 + 2 * fine)));
+            // (the largest faces of the plate are those towards the body)
+            Predicate<int> below = t => m.GetTriCentroid(t).z < 0.5 + 1.5 * fine;
+            for (int round = 0; round < 4; ++round)
+                foreach (int t in m.TriangleIndices().ToList())
+                    if (t >= plate && (round == 0 || below(t) == false))
+                        m.PokeTriangle(t, out _);
+            DMesh3 mixed = Turned(m, t => t == m.TriangleIndices().First());
+            DMesh3 wound = MeshOffset.wound_outward(mixed, new DMeshAABBTree3(mixed, true));
+            foreach (int t in m.TriangleIndices())
+                Assert.Equal(m.GetTriNormal(t), wound.GetTriNormal(t));
+        }
     }
 }
