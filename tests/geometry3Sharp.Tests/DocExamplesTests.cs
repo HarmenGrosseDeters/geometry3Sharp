@@ -2496,5 +2496,27 @@ namespace geometry3Sharp.Tests
             Assert.False(raised.LinesAgree);
             Assert.All(raised.LineHeightGap, g => Assert.True(g > 0.8));
         }
+
+        [Fact]
+        public void SoftLightingAndReliefExample_BuildsGradientSoftShadowsShaftsAndRelief()
+        {
+            SoftLightingAndReliefExample.Output o = SoftLightingAndReliefExample.Run();
+            Assert.Equal(PolygonGradientStatus.Success, o.Gradient.Status);
+            Assert.True(o.Gradient.MaxDepth > 0.0);
+            Assert.True(o.ShadedGradientMesh.HasVertexColors && o.ShadedGradientMesh.HasVertexUVs);
+
+            Assert.True(o.SoftVisibility.Ok);
+            Assert.True(o.SoftVisibility.Penumbras.Count >= 2);
+            Assert.True(o.LightMesh.HasVertexColors && o.LightMesh.TriangleCount > 0);
+
+            Assert.True(o.LightShafts.Ok);
+            Assert.True(o.LightShafts.Shafts.Count > 0);
+            Assert.True(o.ShaftMesh.HasVertexUVs && o.ShaftMesh.HasVertexColors && o.ShaftMesh.TriangleCount > 0);
+
+            Assert.Equal(PolygonReliefStatus.Success, o.Relief.Status);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(o.ReliefMesh, true));
+            Assert.True(o.Relief.HasFlatTop);
+            Assert.True(Invariance.Volume(o.ReliefMesh) > 0.0);
+        }
     }
 }

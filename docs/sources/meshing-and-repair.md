@@ -47,6 +47,18 @@ Patent check: the foundational straight skeleton and SLAV wavefront algorithms w
 
 ---
 
+## 2D gradients, soft visibility, light shafts & curved relief (`PolygonGradient2d`, `SoftVisibility2d`, `DirectionalLightShafts2d`, `PolygonReliefGenerator`)
+
+Implemented from the repository's existing computational geometry primitives and standard geometric constructions; no third-party code was read or ported.
+
+| Part | Source |
+|---|---|
+| Triangular-expansion cone clipping for soft penumbra wedges originating at silhouette vertices | F. Bungiu, M. Hemmer, J. Hershberger, K. Huang and A. Kröller, *Efficient Computation of Visibility Polygons*, arXiv:1403.3905, 2014 (reused formulation of `Visibility2d`, applied from occluder corners with exact algebraic circle-tangent directions) |
+| Constant-time isoline slicing of monotone straight-skeleton faces for curved multi-step bevels | O. Aichholzer, F. Aurenhammer, D. Alberts and B. Gärtner, *A Novel Type of Skeleton for Polygons*, J. UCS 1(12), 1995 (reusing `StraightSkeleton2d`); own canonical shared edge-split cache, chord slicing, and ear-clipping triangulation |
+| Exact boundary distance & directional slab light shafts | Own constructions using `SegmentQuadtree2d`, `QualityMesh2` / `ConstrainedDelaunayMesh2`, Liang–Barsky segment-box clipping (Y.-D. Liang and B. A. Barsky, *A New Concept and Method for Line Clipping*, ACM TOG 3(1), 1984), and critical-coordinate slab sweeping |
+
+---
+
 ## Willmore fairing
 
 K. Crane, U. Pinkall and P. Schröder, *Robust Fairing via Conformal Curvature Flow*, ACM TOG 32(4), 2013. The authors describe a curvature-space formulation with fixed connectivity. The ring-torus study uses its own restricted radius descent and the library's mixed-area curvature estimator. [Authors’ publication summary](https://www.cs.cmu.edu/~kmcrane/Projects/ConformalWillmoreFlow/)

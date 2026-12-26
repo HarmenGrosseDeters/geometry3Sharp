@@ -122,6 +122,18 @@ if (!free.Ok)
 
 ---
 
+## 2D Gradients, Soft Visibility, Light Shafts & Curved Relief
+
+- **Namespace & classes:** `gs.PolygonGradient2d`, `g3.SoftVisibility2d`, `g3.DirectionalLightShafts2d`, `gs.PolygonReliefGenerator`
+- **Example:** [SoftLightingAndReliefExample.cs](../examples/SoftLightingAndReliefExample.cs)
+- **Polygon gradients (`PolygonGradient2d`):** Triangulates a polygon (with optional holes) via `ConstrainedDelaunayMesh2`, or `QualityMesh2` when `TargetEdgeLength > 0`. Computes exact boundary distance (`SegmentQuadtree2d` above 32 edges), `StraightSkeleton2d`-normalized interior depth (`0..1`), and unit inward normals. `ToShadedMesh2d` encodes `(depth, nx*0.5+0.5, ny*0.5+0.5)` as XY vertex colors with planar UVs.
+- **Soft area-light visibility (`SoftVisibility2d`):** Extends `Visibility2d` for a circular light of radius `lightRadius` by emitting wall-clipped outer half-penumbra wedges from silhouette corners (exact triangular expansion from the corner). Wedges interpolate intensity linearly by angle from `1.0` (lit hard edge) to `0.0` (shadow tangent edge), with `0.5` at the corner. Every vertex stays inside `ConstrainedMesh2`.
+- **Directional light shafts (`DirectionalLightShafts2d`):** Sweeps critical coordinates perpendicular to `LightDirection` to produce exact convex god-ray polygons clipped to `Bounds` against segment and polygon occluders, splitting slabs at crossing occluders. `ToShaftMesh2d` emits UVs `(across, along)` and linear atmospheric fade vertex colors.
+- **Curved 2.5D relief (`PolygonReliefGenerator`):** Slices `StraightSkeleton2d` faces along constant-time isolines using canonical shared edge splits and exact ear clipping (`Linear`, `QuarterCircle`, `SmoothStep`, `SteepRock`, or `CustomProfileF`). Groups: `0` flat top, `1` bevel rim, `2` optional back cap. Outputs smooth normals, planar UVs, and height-based AO colors; `IncludeBackCap = true` enforces `NotCleanReason == ""`.
+- **Determinism & limits:** All four classes are deterministic, `2^k` scale-invariant, and avoid platform transcendental calls. Input polygons are not mutated. Invalid, degenerate, non-finite, or cancelled runs report explicit refusal statuses or return `false`.
+
+---
+
 ## Loop Nesting & 2D Convex Hull (Core Library)
 
 - **Solid regions from arbitrary loops (`g3.PlanarComplex.FindSolidRegions`):** Groups outer rings and nested holes purely by containment regardless of input winding. Note that default simplification tolerance is `0.1` (absolute); set it smaller or `0` for closely spaced loops. A hole that crosses or touches another hole, or lies in it, is left out and listed in `DroppedHoles`. With `TrustOrientations`, a hole that crosses or touches its outer loop, or lies inside two, becomes a polygon of its own and is listed in `HolesAsSolids`; without it that is not listed. Check both lists before using the result.
