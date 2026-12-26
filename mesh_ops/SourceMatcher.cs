@@ -101,18 +101,53 @@ namespace g3
             return best;
         }
 
-        // distance from p to the triangle abc: to its plane where p is over it, else to the nearest edge
+        // The distance from p to a point of the triangle abc: the point under p where p is over it, else the nearest on an
+        // edge. Both are points of the triangle also where rounding noise is all that is left of its height, so the true
+        // distance is never larger than the result, and On is never claimed wrongly
         static double distance(Vector3d p, Vector3d a, Vector3d b, Vector3d c)
         {
-            Vector3d normal = ExactMeshBoolean.scaled_cross(b - a, c - a);
-            double length = normal.Length;
-            if (length > 0) {
-                normal /= length;
-                Vector3d q = p - (p - a).Dot(normal) * normal;
-                if ((b - a).Cross(q - a).Dot(normal) >= 0 && (c - b).Cross(q - b).Dot(normal) >= 0 && (a - c).Cross(q - c).Dot(normal) >= 0)
-                    return Math.Abs((p - a).Dot(normal));
+            // (relative to a and scaled by a power of two: squares of tiny or huge coordinates would be 0 or infinite)
+            p -= a; b -= a; c -= a;
+            double size = Math.Max(p.MaxAbs, Math.Max(b.MaxAbs, c.MaxAbs));
+            if (!(size < double.PositiveInfinity))
+                return double.PositiveInfinity;
+            if (size == 0)
+                return 0;
+            int scale = ExactMeshBoolean.ilogb_pos(size);
+            a = Vector3d.Zero; p = scaled(p, -scale); b = scaled(b, -scale); c = scaled(c, -scale);
+            // (the longest edge as the base ab)
+            double ab = (b - a).LengthSquared, bc = (c - b).LengthSquared, ca = (a - c).LengthSquared;
+            if (bc > ab && bc >= ca) {
+                Vector3d t = a; a = b; b = c; c = t;
+            } else if (ca > ab && ca > bc) {
+                Vector3d t = a; a = c; c = b; b = t;
             }
-            return Math.Min(to_segment(p, a, b), Math.Min(to_segment(p, b, c), to_segment(p, c, a)));
+            double best = Math.Min(to_segment(p, a, b), Math.Min(to_segment(p, b, c), to_segment(p, c, a)));
+            Vector3d u = b - a, h = c - a, q = p - a;
+            double length = u.Length;
+            if (!(length > 0))
+                return ExactMeshBoolean.ldexp_exact(best, scale);
+            u /= length;
+            double along = h.Dot(u);
+            h -= along * u;
+            // (again: beside a thin triangle the first time leaves rounding noise along the base)
+            h -= h.Dot(u) * u;
+            double height = h.Length;
+            if (!(height > 0))
+                return ExactMeshBoolean.ldexp_exact(best, scale);
+            h /= height;
+            // the point under p in the plane, moved into the triangle
+            double y = Math.Max(0, Math.Min(height, q.Dot(h)));
+            double s = y / height;
+            along = Math.Max(0, Math.Min(length, along));
+            double x = Math.Max(along * s, Math.Min(length + (along - length) * s, q.Dot(u)));
+            double over = (q - x * u - y * h).Length;
+            return ExactMeshBoolean.ldexp_exact(over < best ? over : best, scale);
+        }
+
+        static Vector3d scaled(Vector3d v, int shift)
+        {
+            return new Vector3d(ExactMeshBoolean.ldexp_exact(v.x, shift), ExactMeshBoolean.ldexp_exact(v.y, shift), ExactMeshBoolean.ldexp_exact(v.z, shift));
         }
 
         static double to_segment(Vector3d p, Vector3d a, Vector3d b)

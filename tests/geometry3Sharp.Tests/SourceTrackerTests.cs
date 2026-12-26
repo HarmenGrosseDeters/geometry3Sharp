@@ -162,6 +162,84 @@ namespace geometry3Sharp.Tests
             Assert.All(parts.TriangleIndices(), t => Assert.Equal(parent[t], map.Primary(t).SourceTriangle));
         }
 
+        // a triangle whose corners lie on one line: rounding noise is its normal, and no point beyond its end is on it
+        [Fact]
+        public void FlatTriangle_APointBeyondItsEndIsNotOnIt()
+        {
+            var a = new Vector3d(0.2, 0.6, 0.7);
+            var d = new Vector3d(1, 1, 1);
+            var mesh = new DMesh3();
+            mesh.AppendTriangle(mesh.AppendVertex(a), mesh.AppendVertex(a + d), mesh.AppendVertex(a + d * 0.7));
+            var result = new DMesh3();
+            result.AppendTriangle(result.AppendVertex(a), result.AppendVertex(a - d), result.AppendVertex(a + d));
+            result.AppendTriangle(result.AppendVertex(a + d * 0.1), result.AppendVertex(a + d * 0.2), result.AppendVertex(a + d * 0.9));
+            SourceMap map = new SourceTracker(mesh).Trace(result);
+            Assert.Equal(SourceKind.Unknown, map.Kind(0));
+            Assert.Equal(SourceKind.On, map.Kind(1));
+
+            // an obtuse one, its third corner beyond the end of the first side: nothing above that end is on it
+            var obtuse = new DMesh3();
+            obtuse.AppendTriangle(obtuse.AppendVertex(Vector3d.Zero), obtuse.AppendVertex(new Vector3d(1, 0, 0)), obtuse.AppendVertex(new Vector3d(3, 1, 0)));
+            var above = new DMesh3();
+            above.AppendTriangle(above.AppendVertex(new Vector3d(1, 0.9, 0)), above.AppendVertex(new Vector3d(0.9, 0.8, 0)), above.AppendVertex(new Vector3d(1, 0.8, 0)));
+            Assert.Equal(SourceKind.Unknown, new SourceTracker(obtuse).Trace(above).Kind(0));
+        }
+
+        // flat and nearly flat triangles of every width, with triangles beyond their ends, beside them and inside them,
+        // also in tiny and huge coordinates: On only where it is true, and always for a triangle inside
+        [Fact]
+        public void ThinAndFlatTriangles_OnOnlyWhereTrue_AndAlwaysInside()
+        {
+            var kinds = new List<string>();
+            foreach (double scale in new[] { 1.0, Math.Pow(2, -600), Math.Pow(2, 400) }) {
+                var random = new Random(1);
+                double Next() => random.NextDouble() * 2 - 1;
+                Vector3d Direction() => new Vector3d(Next(), Next(), Next());
+                var text = new System.Text.StringBuilder();
+                for (int i = 0; i < 4000; ++i) {
+                    Vector3d a = Direction(), d = i % 3 == 0 ? new Vector3d(1, 1, 1) * Next() : Direction();
+                    double width = i % 8 == 0 ? 0 : Math.Pow(10, -17 + 2 * (i % 8 - 1) + 2 * random.NextDouble());
+                    Vector3d aside = d.Cross(Direction()).Normalized;
+                    // (the third corner also beyond an end, and the corners in every order: any side can be the longest)
+                    Vector3d third = a + d * (random.NextDouble() * 3 - 1) + aside * (width * d.Length);
+                    var input = new[] { a, a + d, third };
+                    input = new[] { input[i / 32 % 3], input[(i / 32 + 1) % 3], input[(i / 32 + 2) % 3] };
+                    int where = i / 8 % 4;
+                    var corners = new Vector3d[3];
+                    for (int k = 0; k < 3; ++k) {
+                        double x = random.NextDouble(), y = random.NextDouble();
+                        if (x + y > 1) {
+                            x = 1 - x;
+                            y = 1 - y;
+                        }
+                        corners[k] = where == 0 ? a + d * (random.NextDouble() * 4 - 2)                      // on the line
+                            : where == 1 ? a + new Vector3d(d.x * x, d.y * y, d.z * random.NextDouble())     // in the box
+                            : where == 2 ? a + d * x + aside * (Next() * Math.Pow(10, -random.Next(2, 16)))  // beside
+                            : input[0] + (input[1] - input[0]) * x + (input[2] - input[0]) * y;              // inside
+                    }
+                    input = input.Select(v => v * scale).ToArray();
+                    corners = corners.Select(v => v * scale).ToArray();
+                    var mesh = new DMesh3();
+                    var result = new DMesh3();
+                    foreach (Vector3d v in input)
+                        mesh.AppendVertex(v);
+                    foreach (Vector3d v in corners)
+                        result.AppendVertex(v);
+                    mesh.AppendTriangle(0, 1, 2);
+                    result.AppendTriangle(0, 1, 2);
+                    SourceMap map = new SourceTracker(mesh).Trace(result);
+                    text.Append(map.Kind(0) == SourceKind.On ? '1' : '0');
+                    if (where == 3)
+                        Assert.True(map.Kind(0) == SourceKind.On, $"case {i} at {scale}: inside, not On");
+                    if (map.Kind(0) == SourceKind.On)
+                        Assert.All(corners, c => Assert.True(ExactWithin.Triangle(c, input, 2 * map.Tolerance), $"case {i} at {scale}: not on"));
+                }
+                kinds.Add(text.ToString());
+            }
+            Assert.Equal(kinds[0], kinds[1]);
+            Assert.Equal(kinds[0], kinds[2]);
+        }
+
         [Fact]
         public void MeshPlaneCut_SplitPartsNameTheirTriangle_AndTheCapIsNew()
         {
