@@ -8,8 +8,11 @@ namespace g3
     /// <summary>
     /// Sweep a 2D Profile Polygon along a 3D Path.
     /// Supports closed and open paths, and capping open paths.
-    /// The ring at a path point is halfway between the two segments that meet there (without widening at corners);
-    /// a segment shorter than the profile counts in proportion to its length, and repeated points are passed over.
+    /// The ring at a path point is halfway between the two segments that meet there, widened into a mitre joint, so
+    /// that both segments keep the radius of the profile (a segment shorter than the profile counts in proportion to
+    /// its length, and repeated points are passed over). The widening is at most 2 and at most what the shorter segment
+    /// can take; where the ring would still fold a segment over or press it flat, it is left unwidened or lies across
+    /// the difference of the two neighbors.
     /// Triangles face outward for either direction of the profile. Clockwise = true turns those of a
     /// counter-clockwise profile inward (reverse a clockwise profile for that).
     /// However caps are triangulated using a fan around a center vertex (which you
@@ -109,10 +112,10 @@ namespace g3
             double size = 0;
             foreach (Vector2d pv in Polygon.Vertices)
                 size = Math.Max(size, pv.Length);
-            int[] before = distinct_neighbours(-1), after = distinct_neighbours(1);
+            Ring[] rings = make_rings(size);
 
             Frame3f fCur = new Frame3f(Frame);
-            Vector3d dv = path_direction(0, before, after, size);
+            Vector3d dv = rings[0].Direction;
             fCur.Origin = (Vector3f)Vertices[0];
             align_to(ref fCur, dv);
             Frame3f fStart = new Frame3f(fCur);
@@ -124,9 +127,13 @@ namespace g3
             if (ClosedLoop) {
                 Frame3f fLoop = new Frame3f(fStart);
                 for (int ri = 1; ri <= NV; ++ri)
-                    align_to(ref fLoop, path_direction(ri % NV, before, after, size));
+                    align_to(ref fLoop, rings[ri % NV].Direction);
                 seam_twist = MathUtil.PlaneAngleSignedD(fLoop.X, fStart.X, fStart.Z);
             }
+            // spread over the points that differ from the one before, so that a copy gets the ring of its point
+            int[] step = new int[NV + 1];
+            for (int i = 1; i <= NV; ++i)
+                step[i] = step[i - 1] + ((Vertices[i % NV] != Vertices[i - 1]) ? 1 : 0);
 
             double circumference = Polygon.ArcLength;
             double pathLength = CurveUtils.ArcLength(Vertices, ClosedLoop);
@@ -137,10 +144,11 @@ namespace g3
                 int vi = ri % NV;
 
                 // propagate frame
-                Vector3d tangent = path_direction(vi, before, after, size);
+                Ring ring = rings[vi];
+                Vector3d tangent = ring.Direction;
                 fCur.Origin = (Vector3f)Vertices[vi];
                 align_to(ref fCur, tangent);
-                Frame3f fRing = (seam_twist != 0) ? fCur.Rotated(seam_twist * (float)ri / (float)NV, 2) : fCur;
+                Frame3f fRing = (seam_twist != 0) ? fCur.Rotated(seam_twist * (float)step[ri] / (float)step[NV], 2) : fCur;
 
                 // generate vertices
                 int nStartR = ri * nRingSize;
@@ -151,7 +159,8 @@ namespace g3
                     Vector2d pv = Polygon.Vertices[j % Slices];
                     Vector2d pvNext = Polygon.Vertices[(j + 1) % Slices];
                     Vector3d v = fRing.FromPlaneUV((Vector2f)pv, 2);
-                    vertices[k] = v;
+                    // (the normal is that of the ring before it is widened)
+                    vertices[k] = (ring.Widen == 1) ? v : v + (ring.Widen - 1) * (v - (Vector3d)fCur.Origin).Dot(ring.Bend) * ring.Bend;
 
                     uv[k] = new Vector2f(accum_path_u, accum_ring_v);
                     accum_ring_v += (pv.Distance(pvNext) / circumference);
@@ -232,6 +241,110 @@ namespace g3
             return this;
         }
 
+
+        // the ring at a path point: across Direction, stretched by Widen along Bend (a unit vector across Direction)
+        internal struct Ring
+        {
+            public Vector3d Direction, Bend;
+            public double Widen;
+        }
+
+        // Each corner gets the mitre ring (halfway between the segments, widened by 1 / cos(half the turn), at most 2)
+        // unless that would fold a segment over, ie the two rings at its ends would cross within it. Such a corner
+        // first loses the widening and then, if the segment still folds, takes the ring across the difference of its
+        // neighbors. A segment that folds in the result therefore has that last kind of ring at both ends.
+        internal Ring[] make_rings(double size)
+        {
+            const int Plain = 0, Halfway = 1, Mitre = 2;
+            int NV = Vertices.Count;
+            int[] before = distinct_neighbours(-1), after = distinct_neighbours(1);
+
+            // copies of a point share one ring, kept at the first of them
+            int[] first = new int[NV];
+            for (int i = 0; i < NV; ++i)
+                first[i] = (i > 0 && Vertices[i] == Vertices[i - 1]) ? first[i - 1] : i;
+            if (ClosedLoop) {
+                for (int i = 0; i < NV - 1 && Vertices[i] == Vertices[NV - 1] && first[i] == 0; ++i)
+                    first[i] = first[NV - 1];
+            }
+
+            var level = new int[NV];
+            var rings = new Ring[NV];
+            var todo = new Queue<int>();        // starts of the segments to look at
+            for (int i = 0; i < NV; ++i) {
+                if (first[i] != i)
+                    continue;
+                level[i] = Mitre;
+                rings[i] = ring_at(i, Mitre, before, after, size);
+                if (after[i] >= 0)
+                    todo.Enqueue(i);
+            }
+
+            while (todo.Count > 0) {
+                int a = todo.Dequeue(), b = first[after[a]];
+                int top = Math.Max(level[a], level[b]);
+                if (top == Plain || folds(Vertices[after[a]] - Vertices[a], rings[a], rings[b], size) == false)
+                    continue;
+                foreach (int i in new[] { a, b }) {
+                    if (level[i] != top)
+                        continue;
+                    level[i] = top - 1;
+                    rings[i] = ring_at(i, level[i], before, after, size);
+                    if (after[i] >= 0)
+                        todo.Enqueue(i);
+                    if (before[i] >= 0)
+                        todo.Enqueue(first[before[i]]);
+                }
+                todo.Enqueue(a);
+            }
+
+            for (int i = 0; i < NV; ++i)
+                rings[i] = rings[first[i]];
+            return rings;
+        }
+
+        Ring ring_at(int i, int level, int[] before, int[] after, double size)
+        {
+            Vector3d from = (before[i] < 0) ? Vertices[i] : Vertices[before[i]];
+            Vector3d to = (after[i] < 0) ? Vertices[i] : Vertices[after[i]];
+            Ring plain = new Ring { Direction = (to - from).Normalized, Widen = 1 };
+            if (level == 0)
+                return plain;
+            Ring ring = new Ring { Direction = path_direction(i, before, after, size), Widen = 1 };
+            if (before[i] < 0 || after[i] < 0)
+                return ring;
+            Vector3d incoming = Vertices[i] - from, outgoing = to - Vertices[i];
+            double inLength = incoming.Normalize(), outLength = outgoing.Normalize();
+            // where the path all but turns back, the difference of the neighbors can lie less flat to the segments
+            double flat = Math.Min(Math.Abs(ring.Direction.Dot(incoming)), Math.Abs(ring.Direction.Dot(outgoing)));
+            if (Math.Min(Math.Abs(plain.Direction.Dot(incoming)), Math.Abs(plain.Direction.Dot(outgoing))) > flat + 1e-6)
+                return plain;
+            if (level == 1)
+                return ring;
+            double cos = 0.5 * (incoming + outgoing).Length;
+            Vector3d bend = outgoing - incoming;
+            bend -= bend.Dot(ring.Direction) * ring.Direction;
+            if (cos > 1 - 1e-12 || bend.Normalize() < 1e-9)
+                return ring;
+            // a mitre reaches radius * tan(half the turn) along its segments: at most half of the shorter one
+            double reach = 0.5 * Math.Min(inLength, outLength) / size;
+            ring.Widen = Math.Min(Math.Min(2, Math.Sqrt(1 + reach * reach)), 1 / cos);
+            ring.Bend = bend;
+            return ring;
+        }
+
+        // A ring point lies, along the segment, at most radius * |lean| from its path point: lean is the part of the
+        // ring's normal across the segment (times the widening). The rings cross within the segment if the difference
+        // of their leans reaches further than the segment is long.
+        internal static bool folds(Vector3d segment, in Ring a, in Ring b, double size)
+        {
+            double length = segment.Normalize();
+            if (a.Direction.Dot(segment) < 0 || b.Direction.Dot(segment) < 0)
+                return true;
+            Vector3d lean = a.Widen * (a.Direction - a.Direction.Dot(segment) * segment)
+                - b.Widen * (b.Direction - b.Direction.Dot(segment) * segment);
+            return !(length > size * lean.Length);
+        }
 
         // The direction of the path at vertex i: halfway between the segments that meet there. A segment longer than
         // the profile counts the same however long it is (a difference of the neighbors leans towards the longer

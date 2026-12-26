@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
+using gs;
 using Xunit;
 
 namespace geometry3Sharp.Tests
@@ -42,14 +43,14 @@ namespace geometry3Sharp.Tests
             return Math.Abs(area);
         }
 
-        // the rings at the corners bisect them, so the short side has the section 1 / sqrt(2), whatever the long side
+        // the rings at the corners are mitred, so the short side has the whole section, whatever the long side
         [Theory]
         [InlineData(10)]
         [InlineData(100)]
         [InlineData(10000)]
         public void Corner_BetweenSidesOfUnequalLength_DoesNotFlattenTheTube(double width)
         {
-            Assert.InRange(ShortSideSection(width), Math.Sqrt(0.5) - 1e-3, Math.Sqrt(0.5) + 1e-3);
+            Assert.InRange(ShortSideSection(width), 1 - 1e-3, 1 + 1e-3);
         }
 
         [Theory]
@@ -123,24 +124,196 @@ namespace geometry3Sharp.Tests
                 Assert.InRange((gen.vertices[8 + j] - path[1]).Dot(chord), -1e-6, 1e-6);
         }
 
-        // equal segments: the rings are those of the difference of the neighbors, bit for bit
-        [Fact]
-        public void EqualSegments_KeepTheRingsOfTheNeighborDifference()
+        static double DistanceToLine(Vector3d p, Vector3d a, Vector3d b)
+        {
+            Vector3d d = (b - a).Normalized;
+            return (p - a - (p - a).Dot(d) * d).Length;
+        }
+
+        // mitre joints: every ring point is at its profile radius from both segments that meet there, so that each
+        // segment is a cylinder of the asked radius
+        [Theory]
+        [InlineData(0.3)]
+        [InlineData(1.2)]
+        [InlineData(1.9)]
+        public void Corners_KeepTheRadiusAlongBothSegments(double turn)
         {
             var path = new List<Vector3d>();
-            for (int i = 0; i < 30; ++i)
-                path.Add(new Vector3d(5 * Math.Cos(0.3 * i), 5 * Math.Sin(0.3 * i), 0.4 * i));
-            var profile = Polygon2d.MakeCircle(1, 6);
-            var gen = new TubeGenerator { Vertices = path, Polygon = profile, Capped = false, NoSharedVertices = false };
+            for (int i = 0; i < 12; ++i)
+                path.Add(new Vector3d(20 * Math.Cos(turn * i), 20 * Math.Sin(turn * i), 3.0 * i));
+            var gen = new TubeGenerator { Vertices = path, Polygon = Polygon2d.MakeCircle(1, 8), Capped = false, NoSharedVertices = false };
             gen.Generate();
+            for (int i = 1; i + 1 < path.Count; ++i)
+                for (int j = 0; j < 8; ++j) {
+                    Assert.InRange(DistanceToLine(gen.vertices[i * 8 + j], path[i - 1], path[i]), Math.Cos(Math.PI / 8) - 1e-5, 1 + 1e-5);
+                    // the same point on both sides: the two segments meet without a step
+                    Assert.InRange(DistanceToLine(gen.vertices[i * 8 + j], path[i - 1], path[i])
+                        - DistanceToLine(gen.vertices[i * 8 + j], path[i], path[i + 1]), -1e-5, 1e-5);
+                }
+        }
+
+        // on a straight path nothing is widened
+        [Fact]
+        public void StraightPath_KeepsTheProfile()
+        {
+            var path = new List<Vector3d> { Vector3d.Zero, new Vector3d(3, 0, 0), new Vector3d(4, 0, 0), new Vector3d(19, 0, 0) };
+            var gen = new TubeGenerator { Vertices = path, Polygon = Polygon2d.MakeCircle(1, 8), NoSharedVertices = false };
+            gen.Generate();
+            for (int i = 0; i < 4; ++i)
+                for (int j = 0; j < 8; ++j)
+                    Assert.InRange(gen.vertices[i * 8 + j].Distance(path[i]), 1 - 1e-6, 1 + 1e-6);
+        }
+
+        // the widening is at most 2, and a corner between short segments is widened only as far as they reach
+        [Theory]
+        [InlineData(100, 2.7, 2.0)]
+        [InlineData(0.5, 2.0, 1.04)]
+        public void Widening_IsLimited(double leg, double turn, double largest)
+        {
+            var path = new List<Vector3d> { Vector3d.Zero, new Vector3d(leg, 0, 0), new Vector3d(leg * (1 + Math.Cos(turn)), leg * Math.Sin(turn), 0) };
+            var gen = new TubeGenerator { Vertices = path, Polygon = Polygon2d.MakeCircle(1, 16), NoSharedVertices = false };
+            gen.Generate();
+            double widest = Enumerable.Range(0, 16).Max(j => gen.vertices[16 + j].Distance(path[1]));
+            Assert.InRange(widest, 1 - 1e-5, largest + 1e-5);
+        }
+
+        // a path that all but turns back keeps the whole section where the difference of its neighbors does
+        [Theory]
+        [InlineData(1e-3)]
+        [InlineData(0.05)]
+        public void PathThatNearlyTurnsBack_IsNotPressedFlat(double aside)
+        {
+            var path = new List<Vector3d> { Vector3d.Zero, new Vector3d(20, 0, 0), new Vector3d(12, aside, 0) };
+            var gen = new TubeGenerator { Vertices = path, Polygon = Polygon2d.MakeCircle(1, 16), NoSharedVertices = false };
+            gen.Generate();
+            for (int j = 0; j < 16; ++j)
+                Assert.InRange((gen.vertices[16 + j] - path[1]).Dot(Vector3d.AxisX), -0.1, 0.1);
+        }
+
+        // a segment that folds in the result has the ring across the difference of the neighbors at both ends, also where
+        // only the change of the ring at a neighbor made it fold
+        [Fact]
+        public void SegmentsThatFold_HaveThePlainRingAtBothEnds()
+        {
+            var paths = new List<List<Vector3d>> {
+                Path(0,0,0, -0.6,2.9,1.5, -1.7,4.2,1.1, -2.1,3.5,1.2, -2.5,3.3,1.4, -3.5,2.9,1.2, -3.6,2.4,1.5),
+                Path(0,0,0, 5.5,1.3,-2.3, 6.2,2.4,-2.1, 6.8,2,-2.3, 7.2,1.9,-2.3, 7.1,0.2,-2.7),
+            };
+            var random = new Random(3);
+            for (int k = 0; k < 300; ++k) {
+                var path = new List<Vector3d> { Vector3d.Zero };
+                for (int i = 0; i < 8; ++i)
+                    path.Add(path[i] + (0.1 + 3 * random.NextDouble()) * new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5).Normalized);
+                paths.Add(path);
+            }
+            foreach (var path in paths) {
+                TubeGenerator.Ring[] rings = new TubeGenerator { Vertices = path }.make_rings(1.0);
+                for (int i = 0; i + 1 < path.Count; ++i) {
+                    if (TubeGenerator.folds(path[i + 1] - path[i], rings[i], rings[i + 1], 1.0) == false)
+                        continue;
+                    for (int end = i; end <= i + 1; ++end) {
+                        Assert.Equal(1, rings[end].Widen);
+                        Assert.Equal(CurveUtils.GetTangent(path, end), rings[end].Direction);
+                    }
+                }
+            }
+        }
+
+        static List<Vector3d> Path(params double[] xyz)
+        {
+            var path = new List<Vector3d>();
+            for (int i = 0; i < xyz.Length; i += 3)
+                path.Add(new Vector3d(xyz[i], xyz[i + 1], xyz[i + 2]));
+            return path;
+        }
+
+        // two corners of 90 degrees in different planes, 1.05 radii apart: the widened rings would cross, the unwidened do not
+        [Fact]
+        public void ShortSegmentBetweenTwoCorners_IsNotFolded()
+        {
+            var path = Path(0,0,0, 10,0,0, 10,1.05,0, 10,1.05,10);
+            var gen = new TubeGenerator { Vertices = path, Polygon = Polygon2d.MakeCircle(1, 16), NoSharedVertices = false };
+            gen.Generate();
+            // both corners keep the halfway ring without the widening
+            for (int i = 16; i < 48; ++i)
+                Assert.InRange(gen.vertices[i].Distance(path[i / 16]), 1 - 1e-5, 1 + 1e-5);
+        }
+
+        // short segments at which a ring would face against its segment
+        [Fact]
+        public void RingThatWouldFaceBackwards_IsNotUsed()
+        {
+            var path = Path(0,0,0, 6.7,0.6,0, 7,0.2,0.1, 9.4,3.6,-0.7, 7.7,4.2,-0.5, 5.8,3,-0.7);
+            var gen = new TubeGenerator { Vertices = path, Polygon = Polygon2d.MakeCircle(1, 8), Capped = false, NoSharedVertices = false };
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(gen.Generate().MakeDMesh()));
+        }
+
+        // the tube with every ring across the difference of the neighbors, as before the mitre joints
+        static DMesh3 NeighborDifferenceTube(List<Vector3d> path, Polygon2d profile)
+        {
+            var mesh = new DMesh3();
             Frame3f f = Frame3f.Identity;
             f.AlignAxis(2, (Vector3f)CurveUtils.GetTangent(path, 0));
+            int n = profile.VertexCount;
             for (int i = 0; i < path.Count; ++i) {
                 f.Origin = (Vector3f)path[i];
                 f.AlignAxis(2, (Vector3f)CurveUtils.GetTangent(path, i));
-                for (int j = 0; j < 6; ++j)
-                    Assert.Equal((Vector3d)f.FromPlaneUV((Vector2f)profile[j], 2), gen.vertices[i * 6 + j]);
+                for (int j = 0; j < n; ++j)
+                    mesh.AppendVertex((Vector3d)f.FromPlaneUV((Vector2f)profile[j], 2));
             }
+            for (int i = 0; i + 1 < path.Count; ++i)
+                for (int k = 0; k < n; ++k) {
+                    int a = i * n + k, b = i * n + (k + 1) % n;
+                    mesh.AppendTriangle(a, b, b + n);
+                    mesh.AppendTriangle(a, b + n, a + n);
+                }
+            return mesh;
+        }
+
+        // true if two parts of the path that are far apart along it come within a diameter of each other
+        static bool ComesNearItself(List<Vector3d> path, double diameter)
+        {
+            for (int i = 0; i + 1 < path.Count; ++i)
+                for (int j = i + 2; j + 1 < path.Count; ++j) {
+                    double between = 0;
+                    for (int k = i + 1; k < j; ++k)
+                        between += path[k].Distance(path[k + 1]);
+                    if (between < 2 * diameter)
+                        continue;
+                    var d = new DistSegment3Segment3(new Segment3d(path[i], path[i + 1]), new Segment3d(path[j], path[j + 1]));
+                    d.Compute();
+                    if (d.DistanceSquared < diameter * diameter)
+                        return true;
+                }
+            return false;
+        }
+
+        // no mitre folds a tube that was clean: paths with segments far shorter and longer than the profile, which
+        // nowhere come near themselves
+        [Fact]
+        public void NoPathWhoseTubeWasClean_CrossesItselfNow()
+        {
+            var random = new Random(5);
+            var profile = Polygon2d.MakeCircle(1, 8);
+            int tried = 0, wasClean = 0;
+            for (int k = 0; k < 4000 && tried < 400; ++k) {
+                var path = new List<Vector3d> { Vector3d.Zero };
+                double heading = 0;
+                for (int i = 0; i < 6; ++i) {
+                    heading += (random.NextDouble() - 0.5) * 3;
+                    double length = (i % 2 == 0) ? 3 + 6 * random.NextDouble() : 0.1 + 2 * random.NextDouble();
+                    path.Add(path[i] + length * new Vector3d(Math.Cos(heading), Math.Sin(heading), 0.2 * random.NextDouble()).Normalized);
+                }
+                if (ComesNearItself(path, 2.5))
+                    continue;
+                ++tried;
+                if (MeshRepairMetrics.HasSelfIntersections(NeighborDifferenceTube(path, profile)))
+                    continue;
+                ++wasClean;
+                var gen = new TubeGenerator { Vertices = path, Polygon = profile, Capped = false, NoSharedVertices = false };
+                Assert.False(MeshRepairMetrics.HasSelfIntersections(gen.Generate().MakeDMesh()), "path " + k);
+            }
+            Assert.True(wasClean > 50, wasClean + " of " + tried);
         }
 
         // how long a segment counts is measured against the profile, not in absolute units
@@ -220,7 +393,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ClosedPathWhoseLastPointRepeatsTheFirst_GivesTheSameRings()
         {
-            var points = new List<Vector3d> { Vector3d.Zero, new Vector3d(10, 0, 0), new Vector3d(10, 0, 3), new Vector3d(0, 0, 10) };
+            var points = new List<Vector3d> { Vector3d.Zero, new Vector3d(10, 0, 0), new Vector3d(10, 4, 3), new Vector3d(0, 0, 10) };
             var withCopy = new List<Vector3d>(points) { points[0] };
             Func<List<Vector3d>, TubeGenerator> make = path => {
                 var g = new TubeGenerator { Vertices = path, Polygon = Square(1), ClosedLoop = true, NoSharedVertices = false };
@@ -300,7 +473,10 @@ namespace geometry3Sharp.Tests
             Func<Similarity, TubeGenerator> make = sim => {
                 var g = new TubeGenerator {
                     Vertices = path.Select(sim.Apply).ToList(), Polygon = new Polygon2d(profile.Select(v => v * sim.Scale).ToArray()),
-                    ClosedLoop = closed, Capped = !closed, NoSharedVertices = false
+                    ClosedLoop = closed, Capped = !closed, NoSharedVertices = false,
+                    // the profile starts where the frame says: turned with the path
+                    Frame = new Frame3f(Vector3f.Zero, (Vector3f)sim.ApplyDirection(Vector3d.AxisX),
+                        (Vector3f)sim.ApplyDirection(Vector3d.AxisY), (Vector3f)sim.ApplyDirection(Vector3d.AxisZ))
                 };
                 g.Generate();
                 return g;
@@ -316,11 +492,8 @@ namespace geometry3Sharp.Tests
                     for (int i = 0; i < gen.vertices.Count; ++i)
                         Assert.Equal(reference.vertices[i], sim.Inverse(gen.vertices[i]));
                 } else {
-                    // the profile may start at another angle around the path; its distance from each path point stays
-                    for (int ri = 0; ri < path.Count; ++ri)
-                        for (int j = 0; j < 3; ++j)
-                            Assert.InRange(gen.vertices[ri * 3 + j].Distance(sim.Apply(path[ri])) / sim.Scale,
-                                profile[j].Length - 1e-5, profile[j].Length + 1e-5);
+                    for (int i = 0; i < gen.vertices.Count; ++i)
+                        Assert.InRange(gen.vertices[i].Distance(sim.Apply(reference.vertices[i])) / sim.Scale, 0, 1e-4);
                 }
             }
         }
