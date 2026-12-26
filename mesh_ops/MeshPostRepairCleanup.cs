@@ -734,7 +734,8 @@ namespace gs
         /// or touched, if more than half of its surface by area lies inside that shell, measured on points at the depth of the samples, whether or not the
         /// box of the shell contains the component's (so that the choice does not depend on the frame, except where walls touch or are coplanar), unless
         /// that shell lies mostly inside this one too (then neither encloses the other, and each stands alone; the same for the mirror, an outward shell in
-        /// an inside-out body). Limits: a flagged shell that touches, dents or crosses the wall of a container keeps its orientation (a crossing part), so an outward cavity that touches the wall of an
+        /// an inside-out body). A shell that none encloses by itself, but that lies in several of the other orientation together, all but a hundredth of its surface,
+        /// is their cavity too (across_joints: a hollow across the joint of two bodies that touch). Limits: a flagged shell that touches, dents or crosses the wall of a container keeps its orientation (a crossing part), so an outward cavity that touches the wall of an
         /// inside-out body is reversed with the body, and the scene differs from its mirror; identical outward and inward shells with a small shell inside stay refused, as before; and a point that lies on another shell's wall is decided by rounding, which differs between frames. With the per-Apply cache (it holds the result of this rule).
         /// </summary>
         internal static List<int[]> OrientationFlips(DMesh3 mesh, InvertedComponentsCache cache)
@@ -859,6 +860,9 @@ namespace gs
                     if (nestedIn != null)
                         foreach (int j in nestedIn)
                             around += signs[j];
+                    // (no shell encloses it by itself, but several bodies of the other orientation do together, eg a hollow across the joint of two that touch)
+                    if (nestedIn == null && across_joints(boxes, overlaps[i], pts_i ?? (pts_i = pointsOf(i)), treeOf))
+                        around = -signs[i];
                     bool flag = inverted[i] ? around != 1 : (signs[i] > 0 && around == -1);
                     // (#3513) an inward shell around this one can be the wall of a hollow in a nearly closed open body, which no closed component shows: then it is no inverted
                     // body, and each such open body counts as one more outward shell around. (Asked at those walls and at an inward shell itself; not at an outward one: a body near the
@@ -1503,6 +1507,33 @@ namespace gs
                     (found ?? (found = new List<int>())).Add(j);
             }
             return found ?? new List<int>();
+        }
+
+        // do the components near together enclose the points, all but a hundredth by area, two of them at least? By the sum of their winding numbers: where two touch each has about a half
+        static bool across_joints(List<AxisAlignedBox3d> boxes, List<int> near, List<(double area, Vector3d p)> pts, Func<int, DMeshAABBTree3> treeOf)
+        {
+            const double Outside = 0.01;
+            if (near.Count < 2 || pts.Count == 0)
+                return false;
+            // (the boxes first: no tree is built for a shell that reaches out of all of them)
+            double total = 0, outside = 0;
+            foreach (var (area, p) in pts) {
+                total += area;
+                if (near.Exists(j => boxes[j].Contains(p)) == false)
+                    outside += area;
+            }
+            if (outside > Outside * total)
+                return false;
+            outside = 0;
+            foreach (var (area, p) in pts) {
+                double sum = 0;
+                foreach (int j in near)
+                    if (boxes[j].Contains(p))
+                        sum += treeOf(j).FastWindingNumber(p);
+                if (Math.Abs(sum) <= 0.5 && (outside += area) > Outside * total)
+                    return false;
+            }
+            return true;
         }
 
         // for each box, the other boxes that overlap it and for which keep(i, j) holds: a sweep along x. (The pairs are recorded only if kept: for many
