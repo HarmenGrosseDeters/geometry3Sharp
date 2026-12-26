@@ -92,12 +92,16 @@ namespace geometry3Sharp.Tests
         }
 
         // 2 to 8 triangles missing around a corner of a coarser box: where three corners of a rim lie on a line, a triangle stays flat whichever way its edge is flipped, and the shorter edge is the better one.
-        // (Four cases that the flips by the ratios alone leave with crossings. In 3000 such cases the rule turns as many the other way: it is there for a fixed answer, not for more right ones)
+        // (Four cases that the flips by the ratios alone leave with crossings, then four that need the shorter edge: with "a flat edge stays" they keep flat triangles or crossings)
         [Theory]
         [InlineData(1041)]
         [InlineData(1849)]
         [InlineData(1895)]
         [InlineData(2345)]
+        [InlineData(190)]
+        [InlineData(1154)]
+        [InlineData(2123)]
+        [InlineData(2588)]
         public void SeveralTrianglesAroundACorner_AreFilled(int seed)
         {
             DMesh3 m = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1.1, 1.2)), EdgeVertices = 4, NoSharedVertices = false }.Generate().MakeDMesh();

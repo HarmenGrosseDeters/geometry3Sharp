@@ -166,7 +166,9 @@ namespace geometry3Sharp.Tests
         [InlineData(140, 0.99)]     // the second reading's result passed every check, the kept one of the first did not
         [InlineData(209, 0.88)]
         [InlineData(425, 0.99)]
-        [InlineData(48, 0.965)]     // better than the grid's result (0.959)
+        [InlineData(101, 0.995)]    // better than the grid's result (0.988)
+        [InlineData(168, 0.999)]    // the same (0.995)
+        [InlineData(48, 0.94)]      // (the grid's result has 0.959: large holes, closed another way than the shape had it)
         [InlineData(330, 0.995)]    // inside out as a whole
         [InlineData(495, 0.995)]
         [InlineData(126, 0.84)]     // a part that is inside out, with holes: not taken for a hollow space

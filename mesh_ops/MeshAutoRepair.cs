@@ -13,7 +13,7 @@ namespace gs
     /// orientation, bowties, tiny edges) into a closed, consistently and outward oriented mesh while keeping
     /// the input triangles where possible. Steps: optional removal of interior/occluded triangles (RemoveMode),
     /// removal of repeated triangles (the same corners bit for bit, facing the same way) if they are the only fault,
-    /// component orientation (MeshRepairOrientation), crack closing (MergeCoincidentEdges), collapse of tiny
+    /// component orientation (MeshRepairOrientation; triangles that are not joined agree with their neighbours), crack closing (MergeCoincidentEdges), collapse of tiny
     /// boundary edges, hole filling (SimpleHoleFiller / MinimalHoleFill / SmoothedHoleFill), bowtie
     /// disconnection, and as a last resort repeated erosion of boundary triangles (ErosionIterations) before
     /// filling again. Finally tiny edges are collapsed (MinEdgeLengthTol), the global orientation is solved and
@@ -300,6 +300,13 @@ namespace gs
              * TODO: maybe we need to repair orientation first? if we want to use MWN...
              */
 			do_remove_inside();
+                if (Cancelled()) return false;
+
+            /*
+             * triangles that are not joined yet have no neighbours to agree with: the cracks would be closed
+             * between triangles that face different ways
+             */
+            orient_loose(); stage("orient_loose");
                 if (Cancelled()) return false;
 
             int repeat_count = 0;
@@ -973,6 +980,116 @@ namespace gs
 
 
 
+
+        // m with its triangles joined where they belong together, compact and in the same order: triangle i is given[i] of m. What m has joined stays joined, two open sides at the same place are
+        // joined too, but not where more than two are, eg at the common edge of two boxes: nothing says which belong together. Corners are joined by the sides at them, not by their position
+        // alone: bodies that touch at a corner or along an edge get corners of their own
+        static DMesh3 joined_copy(DMesh3 m, out List<int> given)
+        {
+            given = new List<int>(m.TriangleIndices());
+            // (by the lowest vertex id at a position)
+            var at = new Dictionary<Vector3d, int>();
+            var place = new int[m.MaxVertexID];
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v);
+                if (at.TryGetValue(p, out place[v]) == false)
+                    at[p] = place[v] = v;
+            }
+            Index2i places_of(Index2i ev) { int a = place[ev.a], b = place[ev.b]; return new Index2i(Math.Min(a, b), Math.Max(a, b)); }
+
+            // corner k of triangle t is 3*t + k; joined across the sides
+            var root = new int[3 * m.MaxTriangleID];
+            for (int i = 0; i < root.Length; ++i) root[i] = i;
+            int find(int c) { while (root[c] != c) c = root[c] = root[root[c]]; return c; }
+            int corner_at(int t, int p) { Index3i tv = m.GetTriangle(t); return 3 * t + (place[tv.a] == p ? 0 : (place[tv.b] == p ? 1 : 2)); }
+            void join(int t, int u, Index2i places)
+            {
+                for (int k = 0; k < 2; ++k) {
+                    int c = find(corner_at(t, places[k])), d = find(corner_at(u, places[k]));
+                    if (c != d) root[Math.Max(c, d)] = Math.Min(c, d);
+                }
+            }
+
+            // (a triangle and its copy are no neighbours: at the rim of a hole the only two open sides can be theirs)
+            bool same_corners(int t, int u)
+            {
+                Index3i a = m.GetTriangle(t), b = m.GetTriangle(u);
+                bool has(int p) { return place[b.a] == p || place[b.b] == p || place[b.c] == p; }
+                return has(place[a.a]) && has(place[a.b]) && has(place[a.c]);
+            }
+
+            // the triangles at each place with open sides
+            var sides = new Dictionary<Index2i, List<int>>();
+            foreach (int e in m.BoundaryEdgeIndices()) {
+                Index2i places = places_of(m.GetEdgeV(e));
+                if (places.a == places.b) continue;
+                if (sides.TryGetValue(places, out List<int> open) == false)
+                    sides[places] = open = new List<int>(2);
+                open.Add(m.GetEdgeT(e).a);
+            }
+            // what m has joined stays so. Open sides at the same place are not joined to each other: they can be of copies of the two triangles there
+            var taken = new HashSet<Index2i>();
+            foreach (int e in m.EdgeIndices()) {
+                Index2i et = m.GetEdgeT(e);
+                if (et.b == DMesh3.InvalidID) continue;
+                Index2i places = places_of(m.GetEdgeV(e));
+                if (places.a == places.b) continue;
+                join(et.a, et.b, places);
+                taken.Add(places);
+            }
+            foreach (KeyValuePair<Index2i, List<int>> side in sides)
+                if (side.Value.Count == 2 && taken.Contains(side.Key) == false && same_corners(side.Value[0], side.Value[1]) == false)
+                    join(side.Value[0], side.Value[1], side.Key);
+
+            var joined = new DMesh3(false, false, false, false);
+            var vertex = new int[root.Length];
+            for (int i = 0; i < vertex.Length; ++i) vertex[i] = -1;
+            foreach (int tid in given) {
+                Index3i t = m.GetTriangle(tid), j = Index3i.Zero;
+                for (int k = 0; k < 3; ++k) {
+                    int r = find(3 * tid + k);
+                    if (vertex[r] < 0)
+                        vertex[r] = joined.AppendVertex(m.GetVertex(t[k]));
+                    j[k] = vertex[r];
+                }
+                // (one that does not fit there, eg with two corners joined: with corners of its own)
+                if (j.a == j.b || j.b == j.c || j.c == j.a || joined.AppendTriangle(j) < 0)
+                    joined.AppendTriangle(joined.AppendVertex(m.GetVertex(t.a)), joined.AppendVertex(m.GetVertex(t.b)), joined.AppendVertex(m.GetVertex(t.c)));
+            }
+            return joined;
+        }
+
+        // turns the triangles of Mesh as they agree with each other once open sides at the same place are joined
+        void orient_loose()
+        {
+            if (loose_disagree() == false)
+                return;
+            DMesh3 joined = joined_copy(Mesh, out List<int> given);
+            DMesh3 before = new DMesh3(joined);
+            new MeshRepairOrientation(joined).OrientComponents();
+            if (Cancelled()) return;
+            foreach (int t in joined.TriangleIndices())
+                if (turned(before, joined, t))
+                    Mesh.ReverseTriOrientation(given[t]);
+        }
+
+        // do two open edges with the same ends run in the same direction? (the triangles beside a crack that agree run along it in opposite directions)
+        bool loose_disagree()
+        {
+            var open = new HashSet<(Vector3d, Vector3d)>();
+            foreach (int eid in Mesh.BoundaryEdgeIndices()) {
+                Index2i ev = Mesh.GetOrientedBoundaryEdgeV(eid);
+                if (open.Add((Mesh.GetVertex(ev.a), Mesh.GetVertex(ev.b))) == false)
+                    return true;
+            }
+            return false;
+        }
+
+        static bool turned(DMesh3 before, DMesh3 after, int t)
+        {
+            Index3i p = before.GetTriangle(t), q = after.GetTriangle(t);
+            return p.a != q.a || p.b != q.b;
+        }
 
 		bool remove_interior(out int nRemoved)
 		{
