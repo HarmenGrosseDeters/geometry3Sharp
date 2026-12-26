@@ -142,25 +142,30 @@ namespace geometry3Sharp.Tests
 
         // ---- SingularValueDecomposition without a result
 
-        [Theory]
-        [InlineData(false, 3, 3)]
-        [InlineData(true, 3, 3)]
-        [InlineData(true, 5, 4)]
-        public void Svd_WithoutConvergence_TheMatricesEnd(bool solve, int rows, int cols)
+        // asserts on wall time (the wait for a getter that once did not end): runs while no other test runs
+        [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+        public class WallClock
         {
-            var rng = new Random(2);
-            double[] a = Enumerable.Range(0, rows * cols).Select(k => rng.NextDouble()).ToArray();
-            var svd = new SingularValueDecomposition(rows, cols, 1);
-            double[] u = new double[rows * rows], v = new double[cols * cols], s = new double[cols];
-            if (solve) Assert.Equal(0xFFFFFFFF, svd.Solve(a));
-            Assert.True(Task.Run(() => { svd.GetU(u); svd.GetV(v); svd.GetSingularValues(s); }).Wait(20000), "GetU or GetV does not end");
-            Orthogonal(u, rows); Orthogonal(v, cols);
+            [Theory]
+            [InlineData(false, 3, 3)]
+            [InlineData(true, 3, 3)]
+            [InlineData(true, 5, 4)]
+            public void Svd_WithoutConvergence_TheMatricesEnd(bool solve, int rows, int cols)
+            {
+                var rng = new Random(2);
+                double[] a = Enumerable.Range(0, rows * cols).Select(k => rng.NextDouble()).ToArray();
+                var svd = new SingularValueDecomposition(rows, cols, 1);
+                double[] u = new double[rows * rows], v = new double[cols * cols], s = new double[cols];
+                if (solve) Assert.Equal(0xFFFFFFFF, svd.Solve(a));
+                Assert.True(Task.Run(() => { svd.GetU(u); svd.GetV(v); svd.GetSingularValues(s); }).Wait(20000), "GetU or GetV does not end");
+                Orthogonal(u, rows); Orthogonal(v, cols);
 
-            // with more iterations the same matrix converges, and the values are sorted
-            var again = new SingularValueDecomposition(rows, cols, 32);
-            Assert.True(again.Solve(a) < 32);
-            again.GetSingularValues(s);
-            for (int k = 1; k < cols; ++k) Assert.True(s[k - 1] >= s[k]);
+                // with more iterations the same matrix converges, and the values are sorted
+                var again = new SingularValueDecomposition(rows, cols, 32);
+                Assert.True(again.Solve(a) < 32);
+                again.GetSingularValues(s);
+                for (int k = 1; k < cols; ++k) Assert.True(s[k - 1] >= s[k]);
+            }
         }
 
         [Fact]
