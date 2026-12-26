@@ -116,13 +116,11 @@ namespace g3
                 int k = M; M = N; N = k;
             } else {
                 for (int r = 0; r < N; ++r) {
-                    for (int c = 0; c < M; ++c) {
-                        if (c != r) {
-							int i0 = r * M + c, i1 = c * M + r;
-                            double tmp = d[i0];
-                            d[i0] = d[i1];
-                            d[i1] = tmp;
-                        }
+                    for (int c = r + 1; c < M; ++c) {
+                        int i0 = r * M + c, i1 = c * M + r;
+                        double tmp = d[i0];
+                        d[i0] = d[i1];
+                        d[i1] = tmp;
                     }
                 }
             }
@@ -236,6 +234,7 @@ namespace g3
             Multiply(M2, ref R, bParallel);
             return R;
         }
+        /// <summary> R = this * M2. R may be one of the two factors (the product is then computed into a new buffer first). </summary>
         public void Multiply(DenseMatrix M2, ref DenseMatrix R, bool bParallel = true)
         {
             int rows1 = N, cols1 = M;
@@ -249,6 +248,11 @@ namespace g3
 
             if (R.Rows != rows1 || R.Columns != cols2)
                 throw new Exception("DenseMatrix.Multiply: Result matrix has incorrect dimensions");
+
+            if (ReferenceEquals(R, this) || ReferenceEquals(R, M2)) {
+                Array.Copy(Multiply(M2, bParallel).d, R.d, R.d.Length);
+                return;
+            }
 
             if (bParallel) {
                 DenseMatrix Rt = R;

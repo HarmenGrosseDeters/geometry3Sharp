@@ -125,6 +125,8 @@ namespace g3
                 return +1;
             }
 
+            if (sign0 == 0 && sign1 == 0 && sign2 == 0)
+                return MathUtil.InTriangleBounds(ref test, mVertices[v0], mVertices[v1], mVertices[v2]) ? 0 : +1;
             return ((sign0 != 0 && sign1 != 0 && sign2 != 0) ? -1 : 0);
         }
 

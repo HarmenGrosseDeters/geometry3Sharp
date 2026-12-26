@@ -169,6 +169,8 @@ namespace g3
         /// </summary>
         public void AppendGraph(DGraph2 graph, int gid = -1)
         {
+            if (graph == this)
+                graph = new DGraph2(this);      // (else the loops run over what they append)
             int[] mapV = new int[graph.MaxVertexID];
             foreach ( int vid in graph.VertexIndices()) {
                 mapV[vid] = this.AppendVertex(graph.GetVertex(vid), graph.GetVertexColor(vid));

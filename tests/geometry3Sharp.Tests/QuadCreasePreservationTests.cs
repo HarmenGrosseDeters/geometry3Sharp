@@ -504,7 +504,7 @@ namespace geometry3Sharp.Tests
             Assert.True(cov > 0.95 && ang <= 10.0 && haus <= 0.1, name + "/" + passes + ": cov " + cov + " ang " + ang + " haus " + haus);
         }
 
-        // the check finds one degenerate face there: by default the finer run at 0.85, clean but farther from the input and without the gate, is passed over for the nearer one at 0.75
+        // the check finds one degenerate face there: by default the finer runs, clean but farther from the input, are passed over and the first result is kept
         // (with Refuse the first result would be refused, so there the run at 0.85 is taken)
         [Theory]
         [InlineData(QuadResultCheckMode.RefuseFolded)]
@@ -520,7 +520,19 @@ namespace geometry3Sharp.Tests
                 Assert.True(q2.Success && q2.FinerScale == 0.85 && q2.ResultDistance > first.ResultDistance, q2.FinerScale + " " + q2.ResultDistance);
                 return;
             }
-            Assert.True(q2.Success && q2.FinerScale == 0.75 && q2.NotCleanReason == null && q2.ResultDistance < first.ResultDistance, q2.FinerScale + " " + q2.ResultDistance);
+            Assert.True(q2.Success && q2.FinerScale == 1 && q2.NotCleanReason == first.NotCleanReason && q2.ResultDistance == first.ResultDistance, q2.FinerScale + " " + q2.ResultDistance);
+        }
+
+        // the finer run is clean and nearer to the input: taken by default too
+        [Fact]
+        public void Check_TakesANearerRun_ForADegenerateFace()
+        {
+            DMesh3 m = Shape("gear", 48);
+            double s = TargetOf("gear");
+            QuadRemesher Run(bool retry) { var q = new QuadRemesher(m) { TargetEdgeLength = s, PreserveCreases = true, ResultCheck = QuadResultCheckMode.RefuseFolded, RetryNotClean = retry }; q.Compute(); return q; }
+            QuadRemesher first = Run(false), q2 = Run(true);
+            Assert.True(first.Success && first.NotCleanReason != null, first.Status + " " + first.NotCleanReason);
+            Assert.True(q2.Success && q2.FinerScale == 0.85 && q2.NotCleanReason == null && q2.ResultDistance < first.ResultDistance, q2.FinerScale + " " + q2.ResultDistance);
             MeasureFeatures(m, q2.Result, s, 30, out double cov, out double ang, out double haus, out _);
             Assert.True(cov > 0.95 && ang <= 10.0 && haus <= 0.1, "cov " + cov + " ang " + ang + " haus " + haus + " d " + q2.ResultDistance + " first " + first.ResultDistance);
         }

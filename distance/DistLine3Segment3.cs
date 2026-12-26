@@ -64,18 +64,21 @@ namespace g3
 			if (DistanceSquared >= 0)
 				return DistanceSquared;
 
+            Vector3d d0 = NearParallelDistance.UnitDirection(line.Direction, out double length0);
+            Vector3d d1 = NearParallelDistance.UnitDirection(segment.Direction, out double length1);
+            double extent = length1 * segment.Extent;
             Vector3d diff = line.Origin - segment.Center;
-            double a01 = -line.Direction.Dot(segment.Direction);
-            double b0 = diff.Dot(line.Direction);
+            double a01 = -d0.Dot(d1);
+            double b0 = diff.Dot(d0);
             double c = diff.LengthSquared;
             double det = Math.Abs(1 - a01 * a01);
             double b1, s0, s1, sqrDist, extDet;
 
             if (det >= NearParallelDistance.SmallDetThreshold) {
                 // The line and segment are not parallel.
-                b1 = -diff.Dot(segment.Direction);
+                b1 = -diff.Dot(d1);
                 s1 = a01 * b0 - b1;
-                extDet = segment.Extent * det;
+                extDet = extent * det;
 
                 if (s1 >= -extDet) {
                     if (s1 <= extDet) {
@@ -89,28 +92,32 @@ namespace g3
                     } else {
                         // The endpoint e1 of the segment and an interior point of
                         // the line are closest.
-                        s1 = segment.Extent;
+                        s1 = extent;
                         s0 = -(a01 * s1 + b0);
                         sqrDist = -s0 * s0 + s1 * (s1 + (2) * b1) + c;
                     }
                 } else {
                     // The end point e0 of the segment and an interior point of the
                     // line are closest.
-                    s1 = -segment.Extent;
+                    s1 = -extent;
                     s0 = -(a01 * s1 + b0);
                     sqrDist = -s0 * s0 + s1 * (s1 + (2) * b1) + c;
                 }
 
-                if (c > NearParallelDistance.CancelFactor * sqrDist &&
-                    NearParallelDistance.TryFind3D(
-                        line.Origin, line.Direction, double.NegativeInfinity, double.PositiveInfinity,
-                        segment.Center, segment.Direction, -segment.Extent, segment.Extent,
-                        out double gteS0, out double gteS1, out double gteSqrDist)) {
-                    s0 = gteS0; s1 = gteS1; sqrDist = gteSqrDist;
+                if (Math.Max(c, Math.Max(s0 * s0, s1 * s1)) > NearParallelDistance.CancelFactor * sqrDist) {
+                    if (NearParallelDistance.TryFind3D(
+                        line.Origin, d0, double.NegativeInfinity, double.PositiveInfinity,
+                        segment.Center, d1, -extent, extent,
+                            out double gteS0, out double gteS1, out double gteSqrDist)) {
+                        s0 = gteS0; s1 = gteS1; sqrDist = gteSqrDist;
+                    } else if (NearParallelDistance.TryRecomputeCancelled3D(      // (a segment that is a point has no direction)
+                            c, sqrDist, line.Origin, d0, s0, segment.Center, d1, s1, out double pointSqrDist)) {
+                        sqrDist = pointSqrDist;
+                    }
                 }
             } else if (NearParallelDistance.TryFind3D(
-                           line.Origin, line.Direction, double.NegativeInfinity, double.PositiveInfinity,
-                           segment.Center, segment.Direction, -segment.Extent, segment.Extent,
+                           line.Origin, d0, double.NegativeInfinity, double.PositiveInfinity,
+                           segment.Center, d1, -extent, extent,
                            out s0, out s1, out sqrDist)) {
                 // Small angle (det < SmallDetThreshold) but not parallel: solved after GTE (R65).
             } else {
@@ -120,16 +127,16 @@ namespace g3
                 s0 = -b0;
                 sqrDist = b0 * s0 + c;
                 if (NearParallelDistance.TryRecomputeCancelled3D(
-                        c, sqrDist, line.Origin, line.Direction, s0, segment.Center, segment.Direction, s1,
+                        c, sqrDist, line.Origin, d0, s0, segment.Center, d1, s1,
                         out double directSqrDist)) {
                     sqrDist = directSqrDist;
                 }
             }
 
-            LineClosest = line.Origin + s0 * line.Direction;
-            SegmentClosest = segment.Center + s1 * segment.Direction;
-            LineParameter = s0;
-            SegmentParameter = s1;
+            LineParameter = s0 / length0;
+            SegmentParameter = (length1 == 1) ? s1 : MathUtil.Clamp(s1 / length1, -segment.Extent, segment.Extent);
+            LineClosest = line.Origin + LineParameter * line.Direction;
+            SegmentClosest = segment.Center + SegmentParameter * segment.Direction;
 
             // Account for numerical round-off errors.
             if (sqrDist < 0) {

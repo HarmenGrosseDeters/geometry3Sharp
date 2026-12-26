@@ -288,6 +288,8 @@ namespace g3
         {
             if (vA == vB)
                 return InvalidID;       // no edge has the same vertex twice, but every edge at vA has it
+            if (IsVertex(Math.Min(vA, vB)) == false)
+                return InvalidID;       // (a removed vertex has no list of edges)
             int vO = Math.Max(vA, vB);
             List<int> e0 = vertex_edges[Math.Min(vA, vB)];
             int N = e0.Count;
