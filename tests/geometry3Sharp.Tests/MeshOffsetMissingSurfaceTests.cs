@@ -1140,6 +1140,7 @@ namespace geometry3Sharp.Tests
         {
             const double S = 0.625;
             DMesh3 m = Box(0, 0, 0, S, S, S);
+            using var old = new BallsOnly();      // (asked for whole patches, the check needs far fewer: MeshOffsetWholePatchTests)
             MeshOffset o = Run(m, -Ad, true, false, set: x => x.BandTolerance = 1e-4 * Ad);
             Assert.False(o.SurfaceComplete);
             Assert.False(o.BandCertified);
