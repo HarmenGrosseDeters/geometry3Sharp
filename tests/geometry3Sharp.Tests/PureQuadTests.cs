@@ -1056,14 +1056,15 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SecondAttempt_WithSizeAdaptation_Compute_CanBeCalledAgain()
         {
-            // the local spacing of SizeAdaptation and the second attempt on one instance: the first attempt fails (FlippedFaces), the second is clean;
+            // the local spacing of SizeAdaptation and the second attempt on one instance: the first attempt fails (OrientationFolds; it takes the solver
+            // without the sign penalty, since #3930 the first attempt succeeds with it), the second is clean;
             // a second Compute() gives the same mesh, and switching the size field off and on again leaves no state of either
-            const double s = 0.25;
-            var qr = new QuadRemesher(Shape("cylinder")) { ResultCheck = QuadResultCheckMode.Off, Field = FieldOf("cylinder"), TargetEdgeLength = s, PureQuads = true, SizeAdaptation = SizeAdaptationMode.ScaleAndRotation };
+            const double s = 0.31;
+            var qr = new QuadRemesher(Shape("cylinder")) { ResultCheck = QuadResultCheckMode.Off, Field = FieldOf("cylinder"), TargetEdgeLength = s, PureQuads = true, SizeAdaptation = SizeAdaptationMode.ScaleAndRotation, SignPenalty = false };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             Assert.True(qr.SizeAdaptationApplied);
             Assert.True(qr.PureQuadRetried);
-            Assert.Equal(PureQuadStatus.FlippedFaces, qr.PureQuadFirstStatus);
+            Assert.Equal(PureQuadStatus.OrientationFolds, qr.PureQuadFirstStatus);
             AssertCleanPureQuads(qr, "cylinder", s * qr.MaxSpacing, 2);
             Assert.True(qr.PureQuadRepair.FreeFrozenEdges);
             DPolyMesh first = qr.Result; int[] offsets = qr.PureQuadRepair.Offsets(); QuadFlowRepair firstRepair = qr.PureQuadRepair;
@@ -1074,14 +1075,14 @@ namespace geometry3Sharp.Tests
             Assert.Equal(offsets, qr.PureQuadRepair.Offsets());
             AssertSame(first, qr.Result);
             // without the second attempt this input is the stage 2 fallback
-            var old = new QuadRemesher(Shape("cylinder")) { ResultCheck = QuadResultCheckMode.Off, Field = FieldOf("cylinder"), TargetEdgeLength = s, PureQuads = true, SizeAdaptation = SizeAdaptationMode.ScaleAndRotation, PureQuadRetry = false };
+            var old = new QuadRemesher(Shape("cylinder")) { ResultCheck = QuadResultCheckMode.Off, Field = FieldOf("cylinder"), TargetEdgeLength = s, PureQuads = true, SizeAdaptation = SizeAdaptationMode.ScaleAndRotation, SignPenalty = false, PureQuadRetry = false };
             Assert.Equal(QuadRemeshStatus.Success, old.Compute());
-            Assert.Equal(PureQuadStatus.FlippedFaces, old.PureQuadStatus);
+            Assert.Equal(PureQuadStatus.OrientationFolds, old.PureQuadStatus);
             // the size field off on the same instance: the same as a fresh instance; and on again: the first mesh
             qr.SizeAdaptation = SizeAdaptationMode.Off;
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             Assert.False(qr.SizeAdaptationApplied);
-            QuadRemesher fresh = Run("cylinder", s);
+            QuadRemesher fresh = Run("cylinder", s, 0, true, q => q.SignPenalty = false);
             Assert.Equal(fresh.PureQuadStatus, qr.PureQuadStatus);
             Assert.Equal(fresh.PureQuadRetried, qr.PureQuadRetried);
             AssertSame(fresh.Result, qr.Result);

@@ -268,7 +268,8 @@ namespace geometry3Sharp.Tests
             foreach (Action<ExactMeshBoolean> set in new Action<ExactMeshBoolean>[] {
                 r => r.SafeRounding = false, r => r.StrictRounding = r.StrictRounding == false, r => r.RoundingConflictSearch = r.RoundingConflictSearch == false,
                 r => r.AllowOpenMeshes = r.AllowOpenMeshes == false, r => r.RoundingMaxDisplacement *= 2, r => r.RoundingUlpFactor *= 2, r => r.RoundingAbsoluteTolerance = 1e-9,
-                r => r.RoundingMaxPairTests += 1, r => r.RoundingPairTestsDefectScale *= 2, r => r.RoundingPairTestsMaxGrowth *= 2 })
+                r => r.RoundingMaxPairTests += 1, r => r.RoundingPairTestsDefectScale *= 2, r => r.RoundingPairTestsMaxGrowth *= 2,
+                r => r.RoundingLeftoverCure = r.RoundingLeftoverCure == false, r => r.RoundingLeftoverCureMaxPairTests += 1 })
                 kept.Compute(m, Union(m, set));
             var moved = new DMesh3(m);
             Vector3d p = moved.GetVertex(3);
@@ -283,7 +284,7 @@ namespace geometry3Sharp.Tests
             foreach (DMesh3 other in new[] { moved, turned, less, order })
                 kept.Compute(other, Union(other, r => r.AllowOpenMeshes = true));
             Assert.Equal(hits, kept.Hits);
-            Assert.Equal(hits + 1 + 10 + 4, kept.Asked);
+            Assert.Equal(hits + 1 + 12 + 4, kept.Asked);
         }
 
         /// <summary> a refusal is taken again only where all that its checks depend on is the same (the full reading looks at lost parts in another way, and matters only with them) </summary>

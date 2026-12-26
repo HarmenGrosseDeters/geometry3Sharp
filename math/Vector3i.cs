@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Globalization;
 using System.Collections.Generic;
 using System.Text;
 
@@ -155,7 +156,7 @@ namespace g3
 
 
         public override string ToString() {
-            return string.Format("{0} {1} {2}", x, y, z);
+            return string.Format(CultureInfo.InvariantCulture, "{0} {1} {2}", x, y, z);
         }
 
 

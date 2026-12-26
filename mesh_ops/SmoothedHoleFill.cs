@@ -237,17 +237,19 @@ namespace gs
             }
             // the same lengths again from the triangulation of LiepaHoleFill, then that triangulation as it is (#2749)
             int attempts = !guarded ? 1 : startFromLiepa ? 2 * lengths.Count + 1 : lengths.Count;
+            bool longLoop = useLoop.Vertices.Length > LongLoopVertices;
             liepaTriangles = null;
             noCleanTriangulation = false;
             // the bare triangulation, and the one without degenerate triangles that follows it only where it has one (#3789)
             int bareAttempt = 2 * lengths.Count, cleanAttempt = bareAttempt + 1;
             var order = new List<int>(attempts);
-            for (int k = 0; k < attempts; ++k) order.Add(k);
+            for (int k = 0; k < attempts; ++k)
+                if (!(longLoop && startFromLiepa && k >= lengths.Count && k < bareAttempt)) order.Add(k);     // (a long loop has the bare one only)
             for (int next = 0; next < order.Count; ++next) {
                 int attempt = order[next];
                 ++AttemptCount;
                 SmoothingFailed = false;
-                blownUp = torn = false;
+                blownUp = torn = largeAndCuts = false;
                 FillTriangles = new int[0];
                 FillVertices = new int[0];
                 bool fromLiepa = attempt >= lengths.Count;
@@ -290,6 +292,14 @@ namespace gs
                 bool slivers = sound && declineSlivers && HasSliver(Mesh, FillTriangles);
                 if (attempt == bareAttempt && judge_degenerate && ConstrainToHoleInterior && HoleFillDegenerate.Spoils(Mesh, FillTriangles))
                     order.Insert(next + 1, cleanAttempt);       // (also where it is declined: the clean one may pass)
+                else if (!sound && (!blownUp || largeAndCuts) && FillTriangles.Length >= LargeFill) {
+                    // a large fill that is not sound, but did not blow up: the clearly coarser lengths next, which cost little and can still give a smooth fill
+                    // (where TargetEdgeLength is far below the edges of the rim), then the bare triangulation. Shorter edges helped after 3 of 251 of those on 173 real models, and took most of the time
+                    double coarser = 1.2 * lengths[attempt % lengths.Count];
+                    List<int> rest = order.GetRange(next + 1, order.Count - next - 1);
+                    order.RemoveRange(next + 1, rest.Count);
+                    order.AddRange(rest.OrderBy(k => k >= bareAttempt ? 1 : lengths[k % lengths.Count] > coarser ? 0 : 2));     // (stable)
+                }
                 else if (blownUp || (degenerate && !slivers)) {
                     // this fill would be taken but for the degenerate triangle: the bare triangulation without one next. The other
                     // lengths change little about it, and on a narrow hole their remeshing can make hundreds of thousands of
@@ -403,7 +413,7 @@ namespace gs
             RegionSnapshot before = new RegionSnapshot(Mesh);
             before.Ensure(remeshed, 0);
             undo_fill();
-            bool ok = fill_liepa(useLoop);
+            bool ok = useLoop.Vertices.Length <= LongLoopVertices && fill_liepa(useLoop);
             if (ok) {
                 HoleFillFairing fairing = new HoleFillFairing();
                 ok = fairing.Apply(Mesh, useLoop.Vertices, FillTriangles);
@@ -813,9 +823,12 @@ namespace gs
         // off the surface, and the fan crosses itself or the mesh (#2749). The triangulation of LiepaHoleFill has the smallest largest dihedral angle and avoids the mesh.
         // It is tried when no attempt from the fan is sound; when no remeshed fill is sound at all, that triangulation itself is the last attempt
         internal bool startFromLiepa = true;
+        internal const int LargeFill = 5000;        // triangles
+        internal static readonly int LongLoopVertices = new LiepaHoleFill(null, null).MaxLoopVertices;
         List<Index3i> liepaTriangles;       // (of the hole of this Apply(): made once, it is the same for every attempt)
 
         // fill the hole with the triangulation of LiepaHoleFill; it is not checked here but after the attempt, like every other fill
+        // A loop above LongLoopVertices, too long for LiepaHoleFill, gets the triangulation in its plane if it is flat (#4081)
         bool fill_liepa(EdgeLoop useLoop, bool avoidDegenerate = false)
         {
             if (avoidDegenerate) {      // the best triangulation without a degenerate triangle (#3789): its own, not the cached one
@@ -827,6 +840,10 @@ namespace gs
                 }
                 FillTriangles = clean.FillTriangles;
                 return true;
+            }
+            if (liepaTriangles == null && useLoop.Vertices.Length > LongLoopVertices) {
+                liepaTriangles = PlanarLoopTriangulation.Triangulate(Mesh, useLoop.Vertices);
+                if (liepaTriangles == null) return false;
             }
             if (liepaTriangles == null) {
                 LiepaHoleFill liepa = new LiepaHoleFill(Mesh, useLoop) { CheckFill = false };
@@ -1269,6 +1286,8 @@ namespace gs
         internal int MostTriangles;
         // the smoothing of this attempt blew the fill up, or its remeshing ran away or would need far too many triangles: declined at once
         bool blownUp;
+        // it was declined only because it has LargeFill triangles and cuts the mesh: a fill of fewer triangles can still be sound
+        bool largeAndCuts;
 
         // not with an offset, whose fill is meant to leave the surface, and not where the caller sets up the remeshing, eg with other edge lengths
         bool ends_early => OffsetDistance <= 0 && ConfigureRemesherF == null;
@@ -1284,8 +1303,9 @@ namespace gs
         bool blows_up(MeshFaceSelection tris, double areaBefore, double targetEdgeLength)
         {
             double area = area_of(tris);
+            // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 334 on real models), which can make five times the triangles
             if (!(area > BlownUpArea * areaBefore && area > BlownUpTriangles * triangle_area(targetEdgeLength)))
-                return false;
+                return largeAndCuts = tris.Count >= LargeFill && fill_cuts_mesh(tris.ToArray());
             return area > BlownUpAreaAnyway * areaBefore || fill_cuts_mesh(tris.ToArray());
         }
 

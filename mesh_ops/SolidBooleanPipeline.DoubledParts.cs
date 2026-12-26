@@ -83,7 +83,8 @@ namespace gs
                 DMesh3 copy = null;
                 SolidBooleanDoubledInput d = null;
                 SolidBooleanTurnedInput u = null;
-                bool cached = (oneSide || turn) && RepairOnRefusalCache != null && RepairOnRefusalCache.FindReading(given[i], turn, oneSide, out copy, out d, out u);
+                SolidBooleanRepairCache kept = oneSide || turn ? keptFor(given[i], false) : null;
+                bool cached = kept != null && kept.FindReading(given[i], turn, oneSide, out copy, out d, out u);
                 if (!cached) {
                     DoubledParts parts = DoubledParts.Find(given[i], DoubledMaxOpenShare);
                     if (parts != null)
@@ -101,8 +102,9 @@ namespace gs
                             copy = TurnedParts.Turned(copy ?? given[i], inward);
                         }
                     }
-                    if (oneSide || turn)
-                        RepairOnRefusalCache?.AddReading(given[i], turn, oneSide, copy, d, u);
+                    // (without a cache of the caller only a copy is worth keeping: its repair is found by it)
+                    if ((oneSide || turn) && (RepairOnRefusalCache != null || copy != null))
+                        keptFor(given[i], true)?.AddReading(given[i], turn, oneSide, copy, d, u);
                 }
                 if (d != null) {
                     d.Index = i;
@@ -146,6 +148,22 @@ namespace gs
             return ok;
         }
 
+        // ResultProvenance names the triangles of the read copies: where the reading turned one, Reversed is set about the caller's triangle
+        void reversedAsGiven(List<DMesh3> read)
+        {
+            for (int t = 0; ResultProvenance != null && t < ResultProvenance.Length; ++t) {
+                TriangleProvenance p = ResultProvenance[t];
+                if (p.IsValid == false || read[p.MeshIndex] == Inputs[p.MeshIndex])
+                    continue;
+                Index3i g = Inputs[p.MeshIndex].GetTriangle(p.SourceTriangle), r = read[p.MeshIndex].GetTriangle(p.SourceTriangle);
+                // (a copy keeps the vertex ids and their order, except where the reading turned the triangle)
+                if (r.a == g.a && r.b == g.b && r.c == g.c)
+                    continue;
+                p.Reversed = !p.Reversed;
+                ResultProvenance[t] = p;
+            }
+        }
+
         // The route with the doubled parts of the inputs read by one side, where the mode asks for it, and with RepairOnRefusal the inside-out parts turned
         bool computeRoute(Stopwatch total)
         {
@@ -164,13 +182,21 @@ namespace gs
                 if (read != null)
                     Inputs = read;
                 done = refuse ? refuseDoubled(found, total) : computeRouteAsRead(total);
-                if (done)
+                if (done) {
                     reportOtherDifferences(Inputs);
+                    if (lookForFilledHollows)
+                        findFilledHollows();
+                }
             } finally {
                 Inputs = given;
             }
+            if (read != null)
+                reversedAsGiven(read);
             Report.DoubledInputs = found;
             Report.TurnedInputs = turned;
+            // (a report that is kept does not keep the copies)
+            foreach (SolidBooleanInputRepair r in Report.RepairedInputs)
+                r.Copy = null;
             Report.RepairResultRefused |= !done && dustRefused;
             Report.RepairVolumeNotConfirmed |= done && readingNotConfirmed(Report.RepairedInputs);
             if (read != null) {

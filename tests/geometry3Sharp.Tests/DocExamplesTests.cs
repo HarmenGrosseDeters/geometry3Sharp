@@ -250,6 +250,11 @@ namespace geometry3Sharp.Tests
             // every face of both boxes is partly outside the other or was cut: all 12 triangles of each are still used
             // or merged, except those inside the other box
             Assert.All(o.Used, used => Assert.InRange(used.Count, 6, 12));
+            // the cut face is new, the rest is on the two boxes
+            Assert.Contains(o.Cut.TriangleIndices(), tid => o.CutSources.Kind(tid) == SourceKind.New);
+            Assert.All(o.Cut.TriangleIndices(), tid => Assert.Contains(o.CutSources.Kind(tid), new[] { SourceKind.On, SourceKind.New }));
+            Assert.Equal(1, o.Filled.TriangleIndices().Count(tid => o.FilledSources.Kind(tid) == SourceKind.New));
+            Assert.Equal(11, o.Filled.TriangleIndices().Count(tid => o.FilledSources.Kind(tid) == SourceKind.On));
         }
 
         [Fact]
@@ -1644,6 +1649,17 @@ namespace geometry3Sharp.Tests
             // above the ridge the two pits are one lake: the volume of the parent node at level 7 exceeds the sum of the two pits at level 5.9
             int parent = b.Nodes[left].Parent;
             Assert.True(b.VolumeBelow(parent, 7.0) > b.VolumeBelow(left, 5.9) + b.VolumeBelow(right, 5.9));
+        }
+
+        [Fact]
+        public void TerrainPolygonStatisticsExample_ReportsCutAndFillInTheHoledSquare()
+        {
+            PolygonHeightStatistics r = TerrainPolygonStatisticsExample.CutAndFill();
+            Assert.Equal(PolygonHeightStatisticsStatus.Ok, r.Status);
+            Assert.Equal(new[] { 32.0, 32, 0, -3, 3 }, new[] { r.PolygonArea, r.CoveredArea, r.UncoveredArea, r.Minimum, r.Maximum });
+            Assert.Equal(26.0, r.PositivePart, 9);
+            Assert.Equal(26.0, r.NegativePart, 9);
+            Assert.Equal(0.0, r.Integral, 9);
         }
 
         [Fact]

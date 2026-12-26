@@ -603,6 +603,9 @@ namespace gs
                 if (LocalFrame == false && Message.Contains("LocalFrame") == false && CoordinateRatio < CoordinateRatioNote && ((Status == Statuses.Success && Attempts > 1) || failed))
                     Message = (Message.Length > 0 ? Message + "; " : "") + FormattableString.Invariant(
                         $"the coordinates are large against the design (extent / ulp {CoordinateRatio:G3}, below 1e10): {(failed ? "the result could not be certified at this resolution" : Attempts + " attempts were needed")}; LocalFrame = true computes in a local frame near the toes (TERRAIN.md 5.8.1)");
+                // (the composite's build failed at rounding: finer coordinates can avoid it, as for the bowtie vertices of invalid_output)
+                else if (Status == Statuses.CompositeFailed && LocalFrame == false && runOfAuto == false && Message.Contains("LocalFrame") == false)
+                    Message += LocalFrameHint;
             }
             IsComplete = Status == Statuses.Success;
             StatusKind = kind_of(Status, undercutThroughDesign);
@@ -663,8 +666,10 @@ namespace gs
             if (count == 0)
                 return null;
             return FormattableString.Invariant($"{name} is not a valid mesh: {count} bowtie vertex(es), the first at {at}") +
-                (LocalFrame ? "" : "; LocalFrame = true computes in a local frame near the toes and can avoid this (TERRAIN.md 5.8.1)");
+                (LocalFrame ? "" : LocalFrameHint);
         }
+
+        const string LocalFrameHint = "; LocalFrame = true computes in a local frame near the toes and can avoid this (TERRAIN.md 5.8.1)";
 
         // whether a bowtie vertex of Replacement is still one when the terrain triangles that are not replaced are joined to it
         Func<int, bool> bowtie_in_terrain()
@@ -2235,9 +2240,9 @@ namespace gs
             // (the collapses decided on the build's first realization, made again on the later ones: TERRAIN.md 5.4)
             if (collapsesMade.Made == null) {
                 collapsesMade.Made = new List<Vector2d[]>();
-                SlopeMap.CollapseShortEdges(mesh, map.OutLabels, map.OnBarrier, minFeature, collapsesMade.Made);
+                SlopeMap.CollapseShortEdges(mesh, map.OutLabels, map.OnBarrier, minFeature, collapsesMade.Made, map.HeightOf(mesh, lambda, fill), map.BarriersAt, 1e-4 * Tolerance);
             } else {
-                SlopeMap.ReplayCollapses(mesh, collapsesMade.Made);
+                SlopeMap.ReplayCollapses(mesh, collapsesMade.Made, map.HeightOf(mesh, lambda, fill));
             }
             // (a kept end stands for the removed one: it is on the barriers of both, or the edge along a toe whose end went would be no toe edge)
             map.JoinBarriers(collapsesMade.Made);
@@ -2352,7 +2357,11 @@ namespace gs
                 int kind = SlopeTerrainOverlay.KindOther;
                 if (map.BarriersAt.TryGetValue(mesh.GetVertex(ev.a).xy, out b0) && map.BarriersAt.TryGetValue(mesh.GetVertex(ev.b).xy, out b1))
                     foreach (int bar in b0)
-                        if (b1.Contains(bar)) { kind = bar < map.ToeBarrierCount ? SlopeTerrainOverlay.KindToe : SlopeTerrainOverlay.KindLateral; break; }
+                        // (a toe on another toe's end line, joined by a merge: the edge is on both, and the toe counts)
+                        if (b1.Contains(bar)) {
+                            kind = bar < map.ToeBarrierCount ? SlopeTerrainOverlay.KindToe : SlopeTerrainOverlay.KindLateral;
+                            if (kind == SlopeTerrainOverlay.KindToe) break;
+                        }
                 kinds[e] = kind;
             }
             var overlay = new SlopeTerrainOverlay(mesh, Terrain, fill, kinds, CancelF, UsedToeBand);

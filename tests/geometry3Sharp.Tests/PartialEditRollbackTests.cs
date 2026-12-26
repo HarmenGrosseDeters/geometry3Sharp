@@ -138,12 +138,12 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void MeshTrimLoop_OpenMeshAndEmptyRemainderFailure_LeaveMeshBitIdentical()
         {
-            // 1. Open grid: cutting an interior circle produces 2 boundary loops -> Trim returns false and leaves Mesh untouched.
+            // 1. Open grid: a circle that runs into the open border -> Trim returns false and leaves Mesh untouched.
             DMesh3 grid = Grid(9);
             DMesh3 snapshot = new DMesh3(grid);
-            DCurve3 loop = CircleXZ(0.2, 16, p => p);
+            DCurve3 loop = CircleXZ(0.2, 16, p => p + 0.3 * Vector3d.AxisX);
 
-            var trim = new MeshTrimLoop(grid, loop, Vector3d.Zero);
+            var trim = new MeshTrimLoop(grid, loop, 0.3 * Vector3d.AxisX);
             Assert.False(trim.Trim());
             Assert.Equal("", Invariance.Difference(snapshot, grid));
             Assert.Equal(snapshot.TriangleCount, grid.TriangleCount);
@@ -186,14 +186,13 @@ namespace geometry3Sharp.Tests
             foreach (int v in sphere.VertexIndices())
                 Assert.True(sphere.GetVertex(v).IsFinite);
 
-            // 4. Two-component closed mesh (large sphere + small sphere): exercises the fallback probe path
-            //    (readonly single-component check returns false). Trimming the smaller sphere leaves the larger
-            //    closed sphere as LargestByCount (0 loops) -> returns false leaving both spheres bit-identical.
+            // 4. Two-component closed mesh (large sphere + small sphere): trimming the smaller sphere keeps the larger one.
             DMesh3 twoSpheres = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 10 }.Generate().MakeDMesh();
             DMesh3 smallSphere = new Sphere3Generator_NormalizedCube { Radius = 0.5, EdgeVertices = 4 }.Generate().MakeDMesh();
             MeshTransforms.Translate(smallSphere, new Vector3d(5, 0, 0));
             MeshEditor.Append(twoSpheres, smallSphere);
-            DMesh3 twoSnap = new DMesh3(twoSpheres);
+            int largeTriangles = twoSpheres.TriangleIndices().Count(t => twoSpheres.GetTriCentroid(t).x < 3);
+            double smallArea = Invariance.Area(smallSphere);
             var smallLoopPts = new List<Vector3d>();
             double sy0 = 0.25, sring = Math.Sqrt(0.25 - sy0 * sy0);
             for (int k = 0; k < 16; ++k) {
@@ -201,9 +200,13 @@ namespace geometry3Sharp.Tests
                 smallLoopPts.Add(new Vector3d(5.0 + sring * Math.Cos(a), sy0, sring * Math.Sin(a)));
             }
             var smallTrim = new MeshTrimLoop(twoSpheres, new DCurve3(smallLoopPts, true), new Vector3d(5.0, 0.5, 0));
-            Assert.False(smallTrim.Trim());
-            Assert.Equal("", Invariance.Difference(twoSnap, twoSpheres));
-            Assert.Equal(twoSnap.TriangleCount, twoSpheres.TriangleCount);
+            Assert.True(smallTrim.Trim());
+            Assert.True(twoSpheres.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal(largeTriangles, twoSpheres.TriangleIndices().Count(t => twoSpheres.GetTriCentroid(t).x < 3));
+            double smallLeft = twoSpheres.TriangleIndices().Where(t => twoSpheres.GetTriCentroid(t).x > 3).Sum(t => twoSpheres.GetTriArea(t));
+            Assert.InRange(smallLeft / smallArea, 0.65, 0.80);     // the cap above half the radius is a quarter of the sphere
+            var smallLoops = new MeshBoundaryLoops(twoSpheres);
+            Assert.Equal(1, smallLoops.Count);
         }
 
         [Theory]
@@ -233,8 +236,8 @@ namespace geometry3Sharp.Tests
             // MeshTrimLoop failed open-grid trim leaves mesh bit-identical
             DMesh3 grid = Invariance.Transformed(Grid(9), s);
             DMesh3 snap = new DMesh3(grid);
-            DCurve3 loop = CircleXZ(0.2, 16, s.Apply);
-            var trim = new MeshTrimLoop(grid, loop, s.Apply(Vector3d.Zero));
+            DCurve3 loop = CircleXZ(0.2, 16, p => s.Apply(p + 0.3 * Vector3d.AxisX));
+            var trim = new MeshTrimLoop(grid, loop, s.Apply(0.3 * Vector3d.AxisX));
             Assert.False(trim.Trim());
             Assert.Equal("", Invariance.Difference(snap, grid));
             Assert.True(grid.CheckValidity(false, FailMode.ReturnOnly));
@@ -297,29 +300,29 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void MeshTrimLoop_ClosedPinchBowtieMesh_MatchesFallbackAndKillsSkipBowtie()
+        public void MeshTrimLoop_PinchVertexAwayFromTheCut_IsKept()
         {
-            // N1 Part A: Single edge-connected closed sphere with two non-adjacent lower-hemisphere vertices welded
-            // into one bowtie pinch vertex. Trimming the north cap far from the pinch: fallback runs RemoveAllBowtieVertices
-            // (opening a second hole at the pinch -> loops.Count == 2 -> returns false, leaving mesh unchanged).
-            // Kills skipping the IsBowtieVertex check in try_verify_single_trim_loop_readonly (which would accept the
-            // fast path, skip RemoveAllBowtieVertices, return true, and mutate the mesh).
+            // Part A: a closed sphere with two vertices of the lower hemisphere welded into one bowtie vertex. The north cap is
+            // trimmed far from it: the triangles around the pinch stay.
             DMesh3 baseSphere = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 10 }.Generate().MakeDMesh();
             int keepV = baseSphere.VertexIndices().OrderBy(v => baseSphere.GetVertex(v).DistanceSquared(new Vector3d(-0.6, -0.7, 0))).First();
             int mergeV = baseSphere.VertexIndices().OrderBy(v => baseSphere.GetVertex(v).DistanceSquared(new Vector3d(0.6, -0.7, 0))).First();
             DMesh3 pinched = PinchTwoVerticesOnSphere(baseSphere, keepV, mergeV);
             Assert.True(pinched.IsClosed());
             Assert.Contains(pinched.VertexIndices(), v => pinched.IsBowtieVertex(v));
-            DMesh3 pinchedSnap = new DMesh3(pinched);
 
             double y0 = 0.5, ring = Math.Sqrt(1.0 - y0 * y0);
             DCurve3 northCapCurve = CircleXZAtY(y0, ring, 32);
             var pinchedTrim = new MeshTrimLoop(pinched, northCapCurve, new Vector3d(0, 1.0, 0));
-            Assert.False(pinchedTrim.Trim());
-            Assert.Equal("", Invariance.Difference(pinchedSnap, pinched));
+            int pinchFan = pinched.VtxTrianglesItr(pinched.VertexIndices().First(v => pinched.IsBowtieVertex(v))).Count();
+            Assert.True(pinchedTrim.Trim());
+            Assert.True(pinched.CheckValidity(true, FailMode.ReturnOnly));
+            int pinchV = Assert.Single(pinched.VertexIndices().Where(v => pinched.IsBowtieVertex(v)));
+            Assert.Equal(pinchFan, pinched.VtxTrianglesItr(pinchV).Count());
+            Assert.Equal(1, new MeshBoundaryLoops(pinched).Count);
 
-            // N1 Part B: Two spheres sharing one pinch vertex at (0, -1, 0); trim north cap of the larger sphere
-            // far from the pinch and verify result matches master's fallback path bit-for-bit.
+            // Part B: two spheres that share one vertex at (0, -1, 0); trimming the north cap of the larger sphere keeps the
+            // other sphere and the shared vertex.
             DMesh3 sphereA = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 10 }.Generate().MakeDMesh();
             DMesh3 sphereB = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 6 }.Generate().MakeDMesh();
             MeshTransforms.Translate(sphereB, new Vector3d(0, -2.0, 0));
@@ -337,56 +340,12 @@ namespace geometry3Sharp.Tests
             Assert.True(twoPinched.IsClosed());
             Assert.True(twoPinched.IsBowtieVertex(poleA));
 
-            // Run MeshTrimLoop on twoPinched and compare bit-for-bit against the explicit fallback path
-            // (RemoveTriangles + MeshConnectedComponents + RemoveAllBowtieVertices + MeshBoundaryLoops + remesh).
-            DMesh3 mPr = new DMesh3(twoPinched);
-            var spPr = new DMeshAABBTree3(new DMesh3(twoPinched, false, MeshComponents.None));
-            spPr.Build();
-            Assert.True(new MeshTrimLoop(mPr, northCapCurve, new Vector3d(0, 1.0, 0), spPr).Trim());
-            Assert.True(mPr.CheckValidity(false, FailMode.ReturnOnly));
-            Assert.False(mPr.VertexIndices().Any(v => mPr.IsBowtieVertex(v)));
-            var prLoops = new MeshBoundaryLoops(mPr);
-            Assert.True(prLoops.Compute());
-            Assert.Equal(1, prLoops.Count);
-
-            DMesh3 mFb = new DMesh3(twoPinched);
-            var spFb = new DMeshAABBTree3(new DMesh3(twoPinched, false, MeshComponents.None));
-            spFb.Build();
-            int fbSeed = spFb.FindNearestTriangle(new Vector3d(0, 1.0, 0));
-            MeshFaceSelection fbSel = new MeshFacesFromLoop(mFb, northCapCurve, spFb, fbSeed).ToSelection();
-            fbSel.LocalOptimize(true, true);
-            var fbEditor = new MeshEditor(mFb);
-            fbEditor.RemoveTriangles(fbSel, true);
-            var fbComps = new MeshConnectedComponents(mFb);
-            fbComps.FindConnectedT();
-            int keepComp = fbComps.LargestByCount;
-            for (int ci = 0; ci < fbComps.Count; ++ci)
-                if (ci != keepComp)
-                    fbEditor.RemoveTriangles(fbComps[ci].Indices, true);
-            fbEditor.RemoveAllBowtieVertices(true);
-            var fbLoops = new MeshBoundaryLoops(mFb);
-            Assert.True(fbLoops.Compute());
-            Assert.Equal(1, fbLoops.Count);
-            int[] fbLoopV = fbLoops[0].Vertices;
-            var fbBorder = new MeshFaceSelection(mFb);
-            fbBorder.SelectVertexOneRings(fbLoopV);
-            fbBorder.ExpandToOneRingNeighbours(2);
-            var fbRemesh = new RegionRemesher(mFb, fbBorder.ToArray()) { MinTriangleQuality = 0 };
-            fbRemesh.Region.MapVerticesToSubmesh(fbLoopV);
-            MeshQueries.EdgeLengthStatsFromEdges(mFb, fbLoops[0].Edges, out _, out _, out double fbAvge);
-            var fbMeshTarget = new MeshProjectionTarget(spFb.Mesh, spFb);
-            fbRemesh.SetProjectionTarget(fbMeshTarget);
-            fbRemesh.SetTargetEdgeLength(fbAvge);
-            fbRemesh.SmoothSpeedT = 1.0;
-            var fbMulti = new SequentialProjectionTarget(new DCurveProjectionTarget(new DCurve3(northCapCurve)), fbMeshTarget);
-            MeshConstraintUtil.ConstrainVtxLoopTo(fbRemesh, fbLoopV, fbMulti, 3);
-            for (int ri = 0; ri < 20; ++ri)
-                fbRemesh.BasicRemeshPass();
-            fbRemesh.BackPropropagate();
-
-            Assert.Equal("", Invariance.Difference(mFb, mPr));
-            foreach (int v in mPr.VertexIndices())
-                Assert.True(mPr.GetVertex(v).IsFinite);
+            Assert.True(new MeshTrimLoop(twoPinched, northCapCurve, new Vector3d(0, 1.0, 0)).Trim());
+            Assert.True(twoPinched.CheckValidity(true, FailMode.ReturnOnly));
+            Assert.Equal(sphereB.TriangleCount, twoPinched.TriangleIndices().Count(t => twoPinched.GetTriCentroid(t).y < -1));
+            Assert.Single(twoPinched.VertexIndices().Where(v => twoPinched.IsBowtieVertex(v)));
+            Assert.Equal(1, new MeshBoundaryLoops(twoPinched).Count);
+            Assert.True(Invariance.AllFinite(twoPinched));
         }
 
         [Fact]

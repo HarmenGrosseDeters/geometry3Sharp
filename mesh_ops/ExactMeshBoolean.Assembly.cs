@@ -1214,10 +1214,32 @@ namespace g3
             if (m == 0)
                 return 0.0;
             int e = ilogb_pos(m);
-            double dsq = point_triangle_dist_sq(scale_vec_pow2(p, -e), scale_vec_pow2(a, -e), scale_vec_pow2(b, -e), scale_vec_pow2(c, -e));
+            p = scale_vec_pow2(p, -e);
+            a = scale_vec_pow2(a, -e);
+            b = scale_vec_pow2(b, -e);
+            c = scale_vec_pow2(c, -e);
+            double dsq;
+            if (is_thin(a, b, c)) {
+                // (Ericson's formulas lose digits beside a thin triangle, about eps / sin^2 of its angles; the library's query does not)
+                var triangle = new Triangle3d(a, b, c);
+                dsq = DistPoint3Triangle3.DistanceSqr(ref p, ref triangle, out _, out _);
+            } else
+                dsq = point_triangle_dist_sq(p, a, b, c);
             if (double.IsNaN(dsq))
                 return double.PositiveInfinity;
             return dsq <= 0 ? 0.0 : ldexp_exact(Math.Sqrt(dsq), e);
+        }
+
+        // whether the height on the longest edge is at most about a thirtieth of it (the library's query switches at the same bound)
+        static bool is_thin(Vector3d a, Vector3d b, Vector3d c)
+        {
+            Vector3d ab = b - a, ac = c - a;
+            double longest = ab.LengthSquared, other = ac.LengthSquared, third = (c - b).LengthSquared;
+            if (other > longest)
+                longest = other;
+            if (third > longest)
+                longest = third;
+            return ab.Cross(ac).LengthSquared <= 1e-3 * longest * longest;
         }
 
         internal static double min_vertex_dist_sq(Vector3d p, Vector3d a, Vector3d b, Vector3d c)
