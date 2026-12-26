@@ -52,11 +52,17 @@ namespace g3
         }
 
 
+        /// <summary>
+        /// Result of a step. The squared edge lengths are those of the edges at moved vertices, after the deformation.
+        /// If there are none, the largest is 0 and the smallest double.MaxValue. bNoChange: no vertex was moved, eg none was in the brush.
+        /// </summary>
         public struct DeformInfo
         {
             public bool bNoChange;
             public double maxEdgeLenSqr;
             public double minEdgeLenSqr;
+
+            internal static readonly DeformInfo NoChange = new DeformInfo() { bNoChange = true, maxEdgeLenSqr = 0, minEdgeLenSqr = double.MaxValue };
         }
         public virtual DeformInfo UpdateDeformation(Frame3f vNextPos)
         {
@@ -103,8 +109,6 @@ namespace g3
 
         public override DeformInfo Apply(Frame3f vNextPos)
         {
-            Interval1d edgeRangeSqr = Interval1d.Empty;
-
             int N = Curve.VertexCount;
             if (N > NewV.size) 
                 NewV.resize(N);
@@ -127,13 +131,6 @@ namespace g3
                         double t = WeightFunc(Math.Sqrt(d2), Radius);
 
                         Vector3d vNew = DeformF(i, t);
-
-                        if (bSmooth == false) {
-                            if (i > 0)
-                                edgeRangeSqr.Contain(vNew.DistanceSquared(Curve[i - 1]));
-                            if (i < N - 1)
-                                edgeRangeSqr.Contain(vNew.DistanceSquared(Curve[i + 1]));
-                        }
 
                         NewV[i] = vNew;
                         ModifiedV[i] = true;
@@ -162,11 +159,6 @@ namespace g3
                             Vector3d c = (vPrev + vNext) * 0.5f;
                             NewV[i] = (1 - a) * v + (a) * c;
                             ModifiedV[i] = true;
-
-                            if (i > 0)
-                                edgeRangeSqr.Contain(NewV[i].DistanceSquared(Curve[i - 1]));
-                            if (i < N - 1)
-                                edgeRangeSqr.Contain(NewV[i].DistanceSquared(Curve[i + 1]));
                         }
                     }
                 }
@@ -174,12 +166,25 @@ namespace g3
             }
 
             // bake
+            DeformInfo result = DeformInfo.NoChange;
             for ( int i = 0; i < N; ++i ) {
-                if (ModifiedV[i])
+                if (ModifiedV[i]) {
                     Curve[i] = NewV[i];
+                    result.bNoChange = false;
+                }
             }
 
-            return new DeformInfo() { bNoChange = false, minEdgeLenSqr = edgeRangeSqr.a, maxEdgeLenSqr = edgeRangeSqr.b };
+            // edge lengths, once all vertices are in place
+            int nEdges = (Curve.Closed && N > 1) ? N : N - 1;
+            for ( int i = 0; i < nEdges; ++i ) {
+                int j = (i + 1) % N;
+                if (ModifiedV[i] || ModifiedV[j]) {
+                    double d2 = Curve[i].DistanceSquared(Curve[j]);
+                    result.minEdgeLenSqr = Math.Min(result.minEdgeLenSqr, d2);
+                    result.maxEdgeLenSqr = Math.Max(result.maxEdgeLenSqr, d2);
+                }
+            }
+            return result;
         }
     }
 
@@ -209,13 +214,31 @@ namespace g3
         }
 
 
+        // if we did not move brush far enough, don't do anything
+        bool is_small_step(Frame3f vNextPos)
+        {
+            Vector3d vDelta = (vNextPos.Origin - vPreviousPos.Origin);
+            return vDelta.Length < 0.0001f;
+        }
+
+
+        // a step that is too small is not lost: the next one is measured from the same point, so many small steps move the curve too
+        public override DeformInfo UpdateDeformation(Frame3f vNextPos)
+        {
+            bool small = is_small_step(vNextPos);
+            Vector3f origin = vPreviousPos.Origin;
+            DeformInfo result = base.UpdateDeformation(vNextPos);
+            if (small)
+                vPreviousPos.Origin = origin;
+            return result;
+        }
+
+
         // returns max edge length of moved vertices, after deformation
         public override DeformInfo Apply(Frame3f vNextPos)
         {
-            // if we did not move brush far enough, don't do anything
-            Vector3d vDelta = (vNextPos.Origin - vPreviousPos.Origin);
-            if (vDelta.Length < 0.0001f)
-                return new DeformInfo() { bNoChange = true, maxEdgeLenSqr = 0, minEdgeLenSqr = double.MaxValue };
+            if (is_small_step(vNextPos))
+                return DeformInfo.NoChange;
 
             // otherwise apply base deformation
             DeformF = (idx, t) => {

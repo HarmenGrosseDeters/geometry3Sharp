@@ -676,6 +676,19 @@ namespace g3
             } else
                 return InvalidTriangle;
         }
+        /// <summary> GetTriNeighbourTris(t) for all triangles t with which[t] == value (valid ids) at 3t, 3t+1, 3t+2; the entries of the others mean nothing </summary>
+        internal int[] neighbour_tris_of(byte[] which, byte value)
+        {
+            int[] nbrs = triangle_edges.ToArray();
+            for (int t = 0; t < which.Length; ++t) {
+                if (which[t] != value) continue;
+                for (int i = 3 * t; i < 3 * t + 3; ++i) {
+                    int ei = 4 * nbrs[i], first = edges[ei + 2];
+                    nbrs[i] = first == t ? edges[ei + 3] : first;
+                }
+            }
+            return nbrs;
+        }
         public IEnumerable<int> TriTrianglesItr(int tID) {
             if (triangles_refcount.isValid(tID)) {
                 int tei = 3 * tID;
@@ -1546,7 +1559,7 @@ namespace g3
         // queries
 
         /// <summary>
-        /// Find edgeid for edge [a,b]
+        /// Find edgeid for edge [a,b], or InvalidID if there is none (also if a and b are the same vertex)
         /// </summary>
         public int FindEdge(int vA, int vB) {
             debug_check_is_vertex(vA);
@@ -2121,6 +2134,8 @@ namespace g3
             //   commented out code is robust to incorrect ordering, but slower.
             int vO = Math.Max(vA, vB);
             int vI = Math.Min(vA, vB);
+            if (vI == vO)
+                return InvalidID;       // (the search below would find an edge from a smaller vertex to vO)
             // The list of a vertex of high degree is long: search the shorter one. An edge of vO whose smaller vertex is vI is the
             // edge (vI, vO), and a valid mesh has at most one, so both searches find the same edge.
             int n = vertex_edges.Count(vI);
