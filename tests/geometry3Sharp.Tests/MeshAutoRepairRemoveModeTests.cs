@@ -219,6 +219,72 @@ namespace geometry3Sharp.Tests
         }
 
         // a third box in the corner between them has a face in common with each: those faces are inside
+        // three or four small boxes and balls in a box, some of them overlapping and some inside out: whether a corner is inside is asked right beside it. (In front of the middle of the triangle
+        // another body can lie, which made each of these files a wrong solid)
+        [Theory]
+        [InlineData(48)]
+        [InlineData(500)]
+        [InlineData(633)]
+        [InlineData(723)]
+        public void SmallBodiesThatOverlapInABox_OnlyTheBoxStays(int seed)
+        {
+            var r = new Random(seed);
+            DMesh3 given = Box(Vector3d.Zero, 1, 2 + r.Next(3));
+            int count = 3 + r.Next(2);
+            bool someInsideOut = r.Next(2) == 0;
+            for (int i = 0; i < count; ++i) {
+                Vector3d c = new Vector3d(r.NextDouble() - .5, r.NextDouble() - .5, r.NextDouble() - .5) * .8;
+                double half = .12 + .2 * r.NextDouble();
+                DMesh3 body;
+                if (r.Next(2) == 0)
+                    body = Box(c, half, 2 + r.Next(2));
+                else {
+                    body = new DMesh3(new Sphere3Generator_NormalizedCube { Radius = half, EdgeVertices = 3 + r.Next(3) }.Generate().MakeDMesh(), false, MeshComponents.None);
+                    MeshTransforms.Translate(body, c);
+                }
+                if (someInsideOut && r.Next(2) == 0)
+                    body.ReverseOrientation();
+                MeshEditor.Append(given, body);
+            }
+            VolumeStays(given, 8);
+        }
+
+        // boxes on a grid that may share faces, every triangle with corners of its own and every fifth turned: a wrongly turned triangle beside a corner takes a part off the winding number
+        // there, so an outer face can come out a little above 0. (With a limit of 0.01 each of these files lost or gained volume)
+        [Theory]
+        [InlineData(71)]
+        [InlineData(12)]
+        [InlineData(53)]
+        [InlineData(144)]
+        public void LooseBoxesWithTurnedTriangles_KeepTheirVolume(int seed)
+        {
+            var r = new Random(seed);
+            int count = 2 + r.Next(4), n = 2 + r.Next(2);
+            var cells = new List<Vector3i>();
+            while (cells.Count < count) {
+                var c = new Vector3i(r.Next(3), r.Next(3), r.Next(3));
+                if (cells.Contains(c) == false) cells.Add(c);
+            }
+            DMesh3 given = All(cells.Select(c => Box(new Vector3d(c.x, c.y, c.z), .5, n)).ToArray());
+            foreach (int t in given.TriangleIndices().ToArray())
+                if (r.Next(5) == 0) given.ReverseTriOrientation(t);
+            VolumeStays(Loose(given), count);
+        }
+
+        static void VolumeStays(DMesh3 given, double volume)
+        {
+            DMesh3 first = null;
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = Invariance.Transformed(given, s);
+                Assert.True(new MeshAutoRepair(m) { RemoveMode = MeshAutoRepair.RemoveModes.Interior, PostRepairCleanup = true }.Apply(), s.Name);
+                Assert.True(m.IsClosed(), s.Name);
+                Assert.InRange(Invariance.Volume(m) / Math.Pow(s.Scale, 3), 0.999 * volume, 1.001 * volume);
+                first = first ?? m;
+                if (s.IsExact)
+                    Assert.True(first.IsSameMesh(Invariance.MappedBack(m, s), true, Epsilon: 0), s.Name);
+            }
+        }
+
         [Fact]
         public void FacesBetweenBoxesGo()
         {
