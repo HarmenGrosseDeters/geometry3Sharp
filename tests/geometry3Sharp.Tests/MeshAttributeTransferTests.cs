@@ -639,8 +639,35 @@ namespace geometry3Sharp.Tests
                 foreach (double far in new[] { 1e70, -1e70 }) {
                     Vector3d p = new Vector3d(far, 0, 0), end = far > 0 ? new Vector3d(0, 0, 1) : new Vector3d(0, 1, 0);
                     Assert.True(MeshAttributeTransfer.LocalBarycentric(p, a, b, c).Distance(end) < 1e-12);
+                    // (not cut off: b and c are 2 apart)
+                    if (height == 0)
+                        Assert.InRange(MeshAttributeTransfer.LocalBarycentric(p, a, b, c, false).z / (far / 2), 1 - 1e-12, 1 + 1e-12);
                 }
             }
+        }
+
+        [Theory]
+        [InlineData(0, 1e-10)]
+        [InlineData(0, 1e-9)]
+        [InlineData(0, 1e-5)]
+        [InlineData(0, 5e-3)]
+        [InlineData(5e6, 9.313225746154785e-10)]        // the spacing of the numbers there
+        [InlineData(5e6, 9.313225746154785e-09)]
+        public void LocalBarycentric_RoundedPointsBesideANeedle_KeepTheirPlaceAlongIt(double at, double width)
+        {
+            // one short edge a-b, with a right angle at a: the angle at the first corner is small or large, depending on where the list of corners starts
+            Vector3d a = new Vector3d(at, at, 0), b = new Vector3d(at, at + width, 0), c = new Vector3d(at + 1, at, 0);
+            for (int i = 0; i <= 32; ++i)
+                foreach (double off in new[] { -4, -1, 0, 0.5, 2, 6 }) {
+                    double want = i / 32.0;
+                    Vector3d p = new Vector3d(at + want, at + off * width, 0);
+                    Vector3d w = MeshAttributeTransfer.LocalBarycentric(p, b, c, a), u = MeshAttributeTransfer.LocalBarycentric(p, c, a, b);
+                    foreach (Vector3d x in new[] { MeshAttributeTransfer.LocalBarycentric(p, a, b, c), new Vector3d(w.z, w.x, w.y), new Vector3d(u.y, u.z, u.x) }) {
+                        Assert.True(x.x >= 0 && x.y >= 0 && x.z >= 0 && Math.Abs(x.x + x.y + x.z - 1) < 1e-12);
+                        // (the nearest point of the long side b-c is moved by the slope of that side)
+                        Assert.True(Math.Abs(x.z - want) < 1e-6 + 6 * width * width, $"{i} {off}: {x}");
+                    }
+                }
         }
 
         [Fact]

@@ -165,18 +165,17 @@ namespace g3
             double d11 = v1.Dot(v1);
             double d20 = v2.Dot(v0);
             double d21 = v2.Dot(v1);
-            double prod = d00 * d11;
-            double denom = prod - d01 * d01;
+            double denom = d00 * d11 - d01 * d01;
+            Vector3d vbc = v1 - v0;
+            double d22 = vbc.Dot(vbc), longestSqr = Math.Max(d00, Math.Max(d11, d22));
 
-            // a triangle whose edges at a lie within 1e-2 rad of one line, or without area
-            bool thin = !(denom > 1e-4 * prod) || !is_finite(denom);
+            // a triangle not higher than 1e-2 of its longest edge, whichever corner is a
+            bool thin = !(denom > 1e-4 * longestSqr * longestSqr) || !is_finite(denom);
 
             double w1, w2;
             if (thin) {
                 // rounding takes a large share of denom. The weight of the corner opposite the longest edge comes from cross products (error 1e-16 / sine
                 // of the angle, not / its square; 0 below a sine of 1e-13), the others from the place along that edge, which this error does not move
-                Vector3d vbc = v1 - v0;
-                double d22 = vbc.Dot(vbc);
                 double one = pExtraShift == 0 ? 1.0 : ldexp_exact(1.0, pExtraShift);
                 if (d00 >= d11 && d00 >= d22 && d00 > 0) {
                     w2 = apex_weight(v2, v0, v1);
