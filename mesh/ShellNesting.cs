@@ -24,6 +24,9 @@ namespace g3
 
         public int PairCount => inside.Count;
 
+        /// <summary> the number of closed components (0 or 1 for a connected mesh) </summary>
+        public int PartCount => parts;
+
         public static ShellNesting Of(DMesh3 mesh)
         {
             var find = new MeshConnectedComponents(mesh);
