@@ -214,6 +214,8 @@ namespace gs
         }
 
 
+        const double NeedleRatio = 0.1;
+
         // Degenerate triangles are either "needles" (one very short edge, collapse it) or
         // "caps" (one vertex near the opposite edge, flip that edge).
         int fix_degenerate_triangles()
@@ -231,31 +233,40 @@ namespace gs
                 int iLong = Array.IndexOf(len, len.Max());
 
                 // needle: shortest edge much shorter than the others
-                if (len[iShort] < 0.1 * len[iLong]) {
+                if (len[iShort] < NeedleRatio * len[iLong]) {
                     if (try_collapse(te[iShort])) { nFixed++; continue; }
-                    if (refused(te[iShort])) continue;
+                    if (refused(tid, te[iShort])) continue;
                 }
                 if (try_flip(te[iLong], true)) { nFixed++; continue; }
                 if (try_collapse(te[iShort])) { nFixed++; continue; }
-                refused(te[iShort]);
+                refused(tid, te[iShort]);
             }
             FixedDegenerate += nFixed;
             return nFixed;
         }
 
 
-        // after a try_collapse of edge eid: if the guard refused it, its triangles are refused needles (not tried again, not flipped back
-        // and forth until MaxPasses, counted once each); true if so
-        bool refused(int eid)
+        // after a try_collapse of edge eid for triangle tid: if the guard refused it, tid is a refused needle, and so is the neighbour at
+        // eid if it is a needle too (not tried again, not flipped back and forth until MaxPasses, counted once each); true if so. Any
+        // other neighbour gets its own turn: it may be a triangle without area that a flip removes
+        bool refused(int tid, int eid)
         {
             if (lastCollapseRefused == false)
                 return false;
             lastCollapseRefused = false;
             Index2i et = Mesh.GetEdgeT(eid);
             foreach (int t in new[] { et.a, et.b })
-                if (t != DMesh3.InvalidID && refusedNeedles.Add(t))
+                if (t != DMesh3.InvalidID && (t == tid || is_needle(t)) && refusedNeedles.Add(t))
                     RefusedVolumeCollapses++;
             return true;
+        }
+
+        bool is_needle(int tid)
+        {
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            Mesh.GetTriVertices(tid, ref a, ref b, ref c);
+            double ab = a.Distance(b), bc = b.Distance(c), ca = c.Distance(a);
+            return Math.Min(ab, Math.Min(bc, ca)) < NeedleRatio * Math.Max(ab, Math.Max(bc, ca));
         }
 
         int fix_folds()
