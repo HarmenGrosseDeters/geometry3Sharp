@@ -874,7 +874,40 @@ namespace geometry3Sharp.Tests
 
             Assert.True(loopV.Compute(), loopV.Error);
             Assert.True(loopE.Compute(), loopE.Error);
-            Assert.Equal("", Invariance.Difference(loopV.Result, loopE.Result));
+            Assert.Equal("", DMeshFullDifference(loopV.Result, loopE.Result));
+
+            // Math.Max merge when SetCrease and SetCreaseEdge target the same edge.
+            var loopMerge = new LoopSubdivision(oct) { Levels = 2 };
+            loopMerge.SetCrease(0, 2, 0.5);
+            loopMerge.SetCreaseEdge(e02, double.PositiveInfinity);
+            loopMerge.SetCrease(2, 1, double.PositiveInfinity);
+            loopMerge.SetCreaseEdge(oct.FindEdge(2, 1), 0.5);
+            loopMerge.SetCrease(1, 3, double.PositiveInfinity);
+            loopMerge.SetCrease(3, 0, double.PositiveInfinity);
+            Assert.True(loopMerge.Compute(), loopMerge.Error);
+            Assert.Equal("", DMeshFullDifference(loopV.Result, loopMerge.Result));
+
+            // ClearCreases removes both vertex-pair and edge-ID creases.
+            var loopPlain = new LoopSubdivision(oct) { Levels = 2 };
+            Assert.True(loopPlain.Compute(), loopPlain.Error);
+            loopMerge.ClearCreases();
+            Assert.True(loopMerge.Compute(), loopMerge.Error);
+            Assert.Equal("", DMeshFullDifference(loopPlain.Result, loopMerge.Result));
+
+            // Dart vertex (single sharp edge) matches smooth; 4-crease corner stays fixed.
+            var loopDart = new LoopSubdivision(oct) { Levels = 1 };
+            var loopSmooth1 = new LoopSubdivision(oct) { Levels = 1 };
+            loopDart.SetCrease(0, 2, double.PositiveInfinity);
+            Assert.True(loopDart.Compute(), loopDart.Error);
+            Assert.True(loopSmooth1.Compute(), loopSmooth1.Error);
+            Assert.Equal(loopSmooth1.Result.GetVertex(0), loopDart.Result.GetVertex(0));
+
+            var loopCorner = new LoopSubdivision(oct) { Levels = 2 };
+            loopCorner.SetCrease(0, 2, double.PositiveInfinity);
+            loopCorner.SetCrease(0, 3, double.PositiveInfinity);
+            loopCorner.SetCrease(0, 4, double.PositiveInfinity);
+            Assert.True(loopCorner.Compute(), loopCorner.Error);
+            Assert.Equal(oct.GetVertex(0), loopCorner.Result.GetVertex(0));
 
             // Equatorial hard crease loop stays on z = 0 plane.
             for (int v = 0; v < 4; ++v)
@@ -918,15 +951,19 @@ namespace geometry3Sharp.Tests
                 Assert.True(Math.Abs(uv.y - (3.0 * p.y - 0.25 * p.x)) < 1e-5, $"uv.y mismatch at {p}: {uv}");
             }
 
-            // Sparse DMesh3 (with deleted dummy vertices & triangles before the real octahedron).
-            var sparse = new DMesh3(true, false, false, true);
+            // Sparse DMesh3 (with deleted dummy vertices & triangles before the real octahedron, preserving all attributes).
+            var sparse = new DMesh3(true, true, true, true);
             int d0 = sparse.AppendVertex(new Vector3d(9, 9, 9));
             int d1 = sparse.AppendVertex(new Vector3d(9, 10, 9));
             int d2 = sparse.AppendVertex(new Vector3d(10, 9, 9));
             int dt = sparse.AppendTriangle(d0, d1, d2, 99);
             int[] map = new int[oct.MaxVertexID];
-            foreach (int v in oct.VertexIndices())
-                map[v] = sparse.AppendVertex(oct.GetVertex(v));
+            foreach (int v in oct.VertexIndices()) {
+                int nv = sparse.AppendVertex(oct.GetVertex(v));
+                sparse.SetVertexColor(nv, oct.GetVertexColor(v));
+                sparse.SetVertexUV(nv, oct.GetVertexUV(v));
+                map[v] = nv;
+            }
             foreach (int t in oct.TriangleIndices()) {
                 Index3i tri = oct.GetTriangle(t);
                 sparse.AppendTriangle(map[tri.a], map[tri.b], map[tri.c], oct.GetTriangleGroup(t));
@@ -940,7 +977,7 @@ namespace geometry3Sharp.Tests
             loopSparse.SetCrease(map[1], map[3], double.PositiveInfinity);
             loopSparse.SetCrease(map[3], map[0], double.PositiveInfinity);
             Assert.True(loopSparse.Compute(), loopSparse.Error);
-            Assert.Equal("", Invariance.Difference(loopSparse.Result, loopV.Result));
+            Assert.Equal("", DMeshFullDifference(loopSparse.Result, loopV.Result));
         }
 
         [Fact]
@@ -1049,10 +1086,52 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        static int FloatBits(float f) => BitConverter.ToInt32(BitConverter.GetBytes(f), 0);
+
+        static string DMeshFullDifference(DMesh3 x, DMesh3 y)
+        {
+            string geom = Invariance.Difference(x, y);
+            if (geom != "")
+                return geom;
+            if (x.HasTriangleGroups != y.HasTriangleGroups) return "groups presence differs";
+            if (x.HasVertexNormals != y.HasVertexNormals) return "normals presence differs";
+            if (x.HasVertexUVs != y.HasVertexUVs) return "uvs presence differs";
+            if (x.HasVertexColors != y.HasVertexColors) return "colors presence differs";
+            if (x.HasTriangleGroups) {
+                for (int t = 0; t < x.MaxTriangleID; ++t)
+                    if (x.IsTriangle(t) && x.GetTriangleGroup(t) != y.GetTriangleGroup(t))
+                        return $"group {t}: {x.GetTriangleGroup(t)} vs {y.GetTriangleGroup(t)}";
+            }
+            for (int v = 0; v < x.MaxVertexID; ++v) {
+                if (!x.IsVertex(v)) continue;
+                if (x.HasVertexNormals) {
+                    Vector3f a = x.GetVertexNormal(v), b = y.GetVertexNormal(v);
+                    if (FloatBits(a.x) != FloatBits(b.x) ||
+                        FloatBits(a.y) != FloatBits(b.y) ||
+                        FloatBits(a.z) != FloatBits(b.z))
+                        return $"normal {v}: {a} vs {b}";
+                }
+                if (x.HasVertexUVs) {
+                    Vector2f a = x.GetVertexUV(v), b = y.GetVertexUV(v);
+                    if (FloatBits(a.x) != FloatBits(b.x) ||
+                        FloatBits(a.y) != FloatBits(b.y))
+                        return $"uv {v}: {a} vs {b}";
+                }
+                if (x.HasVertexColors) {
+                    Vector3f a = x.GetVertexColor(v), b = y.GetVertexColor(v);
+                    if (FloatBits(a.x) != FloatBits(b.x) ||
+                        FloatBits(a.y) != FloatBits(b.y) ||
+                        FloatBits(a.z) != FloatBits(b.z))
+                        return $"color {v}: {a} vs {b}";
+                }
+            }
+            return "";
+        }
+
         [Fact]
         public void Loop_SimilarityAll_Invariance()
         {
-            DMesh3 oct = MakeOctahedron();
+            DMesh3 oct = MakeOctahedron(withColors: true, withUVs: true);
             var baseline = new LoopSubdivision(oct) { Levels = 2, ProjectToLimitSurface = true, PreserveAttributes = true };
             baseline.SetCrease(0, 2, 1.5);
             Assert.True(baseline.Compute(), baseline.Error);
@@ -1075,6 +1154,11 @@ namespace geometry3Sharp.Tests
                         Assert.Equal(BitConverter.DoubleToInt64Bits(b.x), BitConverter.DoubleToInt64Bits(inv.x));
                         Assert.Equal(BitConverter.DoubleToInt64Bits(b.y), BitConverter.DoubleToInt64Bits(inv.y));
                         Assert.Equal(BitConverter.DoubleToInt64Bits(b.z), BitConverter.DoubleToInt64Bits(inv.z));
+                        Vector3f nb = baseline.Result.GetVertexNormal(v);
+                        Vector3f ni = loop.Result.GetVertexNormal(v);
+                        Assert.Equal(FloatBits(nb.x), FloatBits(ni.x));
+                        Assert.Equal(FloatBits(nb.y), FloatBits(ni.y));
+                        Assert.Equal(FloatBits(nb.z), FloatBits(ni.z));
                     }
                 } else {
                     double tol = 16.0 * s.Resolution(2.0);
@@ -1091,7 +1175,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Both_Reuse_ResetsStateAndMatchesBitExact()
+        public void Both_Reuse_ResetsStateMatchesDifferentMeshAndRecoversFromCancel()
         {
             DPolyMesh cube = MakeCubePoly();
             var cc = new CatmullClarkSubdivision(cube) { Levels = 2, ProjectToLimitSurface = true, ComputeLimitNormals = true };
@@ -1109,23 +1193,64 @@ namespace geometry3Sharp.Tests
             Assert.Null(cc.Result);
             Assert.Null(cc.LimitNormals);
 
-            DMesh3 oct = MakeOctahedron();
+            // Reuse with a different mesh B after ClearCreases matches a fresh instance bit-for-bit.
+            DPolyMesh prism = MakeNGonPrism(5);
+            cc.ClearCreases();
+            cc.Input = prism;
+            cc.Levels = 1;
+            Assert.True(cc.Compute(), cc.Error);
+            var ccFresh = new CatmullClarkSubdivision(prism) { Levels = 1, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            Assert.True(ccFresh.Compute(), ccFresh.Error);
+            Assert.Equal("", PolyDifference(ccFresh.Result, cc.Result));
+            Assert.Equal("", NormalsDifference(ccFresh.LimitNormals, cc.LimitNormals));
+
+            // Cancel, then clear cancellation and reuse cleanly.
+            using (var cts = new CancellationTokenSource()) {
+                cts.Cancel();
+                cc.Cancellation = cts.Token;
+                Assert.False(cc.Compute());
+                Assert.Equal(SubdivisionStatus.Cancelled, cc.Status);
+            }
+            cc.Cancellation = default;
+            Assert.True(cc.Compute(), cc.Error);
+            Assert.Equal("", PolyDifference(ccFresh.Result, cc.Result));
+
+            // Same reuse checks for LoopSubdivision.
+            DMesh3 oct = MakeOctahedron(withColors: true, withUVs: true);
             var loop = new LoopSubdivision(oct) { Levels = 2, ProjectToLimitSurface = true, PreserveAttributes = true };
             loop.SetCrease(0, 2, 1.5);
             Assert.True(loop.Compute(), loop.Error);
             DMesh3 l1 = loop.Result;
             Assert.True(loop.Compute(), loop.Error);
-            Assert.Equal("", Invariance.Difference(l1, loop.Result));
+            Assert.Equal("", DMeshFullDifference(l1, loop.Result));
 
             loop.Levels = -1;
             Assert.False(loop.Compute());
             Assert.Null(loop.Result);
+
+            DMesh3 ico = MakeIcosahedron();
+            loop.ClearCreases();
+            loop.Input = ico;
+            loop.Levels = 1;
+            Assert.True(loop.Compute(), loop.Error);
+            var loopFresh = new LoopSubdivision(ico) { Levels = 1, ProjectToLimitSurface = true, PreserveAttributes = true };
+            Assert.True(loopFresh.Compute(), loopFresh.Error);
+            Assert.Equal("", DMeshFullDifference(loopFresh.Result, loop.Result));
+
+            using (var cts = new CancellationTokenSource()) {
+                cts.Cancel();
+                loop.Cancellation = cts.Token;
+                Assert.False(loop.Compute());
+                Assert.Equal(SubdivisionStatus.Cancelled, loop.Status);
+            }
+            loop.Cancellation = default;
+            Assert.True(loop.Compute(), loop.Error);
+            Assert.Equal("", DMeshFullDifference(loopFresh.Result, loop.Result));
         }
 
         [Fact]
-        public void Both_ParallelMatchesSerialBitExact_And100kSanity()
+        public void CatmullClark_ParallelMatchesSerialBitExact_100k()
         {
-            // 160x160 grid -> 25,600 quads -> 1 level = 102,400 quads (well above ParallelThreshold=4096).
             DPolyMesh bigQuad = MakeQuadGridPoly(160, 160, (x, y) => 0.1 * Math.Sin(4.0 * x) * Math.Cos(4.0 * y));
             var ccSerial = new CatmullClarkSubdivision(bigQuad) { Levels = 1, UseParallel = false, ProjectToLimitSurface = true, ComputeLimitNormals = true };
             var ccPar = new CatmullClarkSubdivision(bigQuad) { Levels = 1, UseParallel = true, ProjectToLimitSurface = true, ComputeLimitNormals = true };
@@ -1138,7 +1263,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", NormalsDifference(ccSerial.LimitNormals, ccPar.LimitNormals));
             Assert.True(sw.Elapsed.TotalSeconds < 5.0, $"Catmull-Clark 102k took {sw.Elapsed.TotalSeconds:F3}s");
 
-            // Check reversed parallel schedule via SerialOrderOnThisThread.
             var ccRev = new CatmullClarkSubdivision(bigQuad) { Levels = 1, UseParallel = true, ProjectToLimitSurface = true, ComputeLimitNormals = true };
             gParallel.SerialOnThisThread = true;
             gParallel.SerialOrderOnThisThread = -1;
@@ -1150,18 +1274,309 @@ namespace geometry3Sharp.Tests
             }
             Assert.Equal("", PolyDifference(ccSerial.Result, ccRev.Result));
             Assert.Equal("", NormalsDifference(ccSerial.LimitNormals, ccRev.LimitNormals));
+        }
 
-            // 112x112 tri grid -> 25,088 tris -> 1 level = 100,352 tris.
-            DMesh3 bigTri = MakeTriGrid(112, 112, (x, y) => 0.1 * Math.Sin(4.0 * x) * Math.Cos(4.0 * y));
+        [Fact]
+        public void Loop_ParallelMatchesSerialBitExact_100k()
+        {
+            DMesh3 bigTri = MakeTriGrid(112, 112, (x, y) => 0.1 * Math.Sin(4.0 * x) * Math.Cos(4.0 * y), withUVs: true, withColors: true);
             var loopSerial = new LoopSubdivision(bigTri) { Levels = 1, UseParallel = false, ProjectToLimitSurface = true, PreserveAttributes = true };
             var loopPar = new LoopSubdivision(bigTri) { Levels = 1, UseParallel = true, ProjectToLimitSurface = true, PreserveAttributes = true };
             Assert.True(loopSerial.Compute(), loopSerial.Error);
-            sw.Restart();
+            var sw = Stopwatch.StartNew();
             Assert.True(loopPar.Compute(), loopPar.Error);
             sw.Stop();
             Assert.Equal(100352, loopPar.Result.TriangleCount);
-            Assert.Equal("", Invariance.Difference(loopSerial.Result, loopPar.Result));
+            Assert.Equal("", DMeshFullDifference(loopSerial.Result, loopPar.Result));
             Assert.True(sw.Elapsed.TotalSeconds < 5.0, $"Loop 100k took {sw.Elapsed.TotalSeconds:F3}s");
+
+            var loopRev = new LoopSubdivision(bigTri) { Levels = 1, UseParallel = true, ProjectToLimitSurface = true, PreserveAttributes = true };
+            gParallel.SerialOnThisThread = true;
+            gParallel.SerialOrderOnThisThread = -1;
+            try {
+                Assert.True(loopRev.Compute(), loopRev.Error);
+            } finally {
+                gParallel.SerialOrderOnThisThread = 0;
+                gParallel.SerialOnThisThread = false;
+            }
+            Assert.Equal("", DMeshFullDifference(loopSerial.Result, loopRev.Result));
+        }
+
+        // ---- review regression tests (Findings 1-9) ----
+
+        [Fact]
+        public void BoundaryNormals_PinAllAndHardInteriorCrease_UseCornerAverageNormal()
+        {
+            Func<double, double, double> zFn = (x, y) => 0.35 * (x * x - y * y) + 0.2 * x * y;
+
+            // Catmull-Clark PinAll on curved fans k=2,3,4 matches exact incident corner-normal average.
+            for (int quads = 2; quads <= 4; ++quads) {
+                DPolyMesh fan = MakeBoundaryFanPoly(quads, zFn);
+                var ccPin = new CatmullClarkSubdivision(fan) {
+                    Levels = 0, BoundaryMode = SubdivisionBoundaryMode.PinAll, ProjectToLimitSurface = true, ComputeLimitNormals = true
+                };
+                Assert.True(ccPin.Compute(), ccPin.Error);
+                Assert.Equal(fan.GetVertex(0), ccPin.Result.GetVertex(0));
+                Vector3d expected = ComputeAverageVertexNormal(fan, 0);
+                Assert.True(ccPin.LimitNormals[0].Distance(expected) < 1e-12, $"CC PinAll k={quads}: {ccPin.LimitNormals[0]} vs {expected}");
+
+                // Smooth boundary mode with an interior hard crease meeting vertex 0 pins vertex 0 and uses corner normal.
+                var ccCrease = new CatmullClarkSubdivision(fan) {
+                    Levels = 0, BoundaryMode = SubdivisionBoundaryMode.Smooth, ProjectToLimitSurface = true, ComputeLimitNormals = true
+                };
+                ccCrease.SetCrease(0, 2, double.PositiveInfinity);
+                Assert.True(ccCrease.Compute(), ccCrease.Error);
+                Assert.Equal(fan.GetVertex(0), ccCrease.Result.GetVertex(0));
+                Assert.True(ccCrease.LimitNormals[0].Distance(expected) < 1e-12, $"CC bnd+hard k={quads}: {ccCrease.LimitNormals[0]} vs {expected}");
+            }
+
+            // Loop PinAll and Smooth+hard interior crease on curved fans k=2,3,4,5.
+            for (int tris = 2; tris <= 5; ++tris) {
+                DMesh3 fan = MakeBoundaryFanTri(tris, zFn);
+                var loopPin = new LoopSubdivision(fan) {
+                    Levels = 0, BoundaryMode = SubdivisionBoundaryMode.PinAll, ProjectToLimitSurface = true, PreserveAttributes = true
+                };
+                Assert.True(loopPin.Compute(), loopPin.Error);
+                Assert.Equal(fan.GetVertex(0), loopPin.Result.GetVertex(0));
+                Vector3d expected = ComputeAverageVertexNormal(fan, 0);
+                Assert.True(((Vector3d)loopPin.Result.GetVertexNormal(0)).Distance(expected) < 1e-6, $"Loop PinAll k={tris}");
+
+                var loopCrease = new LoopSubdivision(fan) {
+                    Levels = 0, BoundaryMode = SubdivisionBoundaryMode.Smooth, ProjectToLimitSurface = true, PreserveAttributes = true
+                };
+                loopCrease.SetCrease(0, 2, double.PositiveInfinity);
+                Assert.True(loopCrease.Compute(), loopCrease.Error);
+                Assert.Equal(fan.GetVertex(0), loopCrease.Result.GetVertex(0));
+                Assert.True(((Vector3d)loopCrease.Result.GetVertexNormal(0)).Distance(expected) < 1e-6, $"Loop bnd+hard k={tris}");
+            }
+        }
+
+        [Fact]
+        public void FractionalCreases_AreContinuousAcrossBoundaryAndMixedInfiniteRegimes()
+        {
+            Func<double, double, double> zFn = (x, y) => 0.3 * (x * x - y * y) + 0.15 * x * y;
+            DPolyMesh qFan = MakeBoundaryFanPoly(3, zFn);
+
+            // Boundary vertex meeting fractional interior crease: s=0.001 close to s=0; s=1.999 (decays to 0.999) close to s=+inf.
+            var cc0 = new CatmullClarkSubdivision(qFan) { Levels = 1, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            var ccSmall = new CatmullClarkSubdivision(qFan) { Levels = 1, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            var ccNear2 = new CatmullClarkSubdivision(qFan) { Levels = 1, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            var ccInf = new CatmullClarkSubdivision(qFan) { Levels = 1, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            ccSmall.SetCrease(0, 2, 0.001);
+            ccNear2.SetCrease(0, 2, 1.999);
+            ccInf.SetCrease(0, 2, double.PositiveInfinity);
+            Assert.True(cc0.Compute() && ccSmall.Compute() && ccNear2.Compute() && ccInf.Compute());
+            Assert.True(ccSmall.Result.GetVertex(0).Distance(cc0.Result.GetVertex(0)) < 0.01, "CC bnd s->0 pos");
+            Assert.True(ccSmall.LimitNormals[0].Distance(cc0.LimitNormals[0]) < 0.01, "CC bnd s->0 n");
+            Assert.True(ccNear2.Result.GetVertex(0).Distance(ccInf.Result.GetVertex(0)) < 0.01, "CC bnd s->inf pos");
+            Assert.True(ccNear2.LimitNormals[0].Distance(ccInf.LimitNormals[0]) < 0.01, "CC bnd s->inf n");
+
+            // Interior cube vertex: 1 inf + 1 frac (s=0.001 near dart s=0; s=0.999 near 2-hard crease).
+            DPolyMesh cube = MakeCubePoly();
+            var cDart0 = new CatmullClarkSubdivision(cube) { Levels = 0, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            var cDartSmall = new CatmullClarkSubdivision(cube) { Levels = 0, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            var cDartNear1 = new CatmullClarkSubdivision(cube) { Levels = 0, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            var cTwoHard = new CatmullClarkSubdivision(cube) { Levels = 0, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            cDart0.SetCrease(0, 1, double.PositiveInfinity);
+            cDartSmall.SetCrease(0, 1, double.PositiveInfinity); cDartSmall.SetCrease(0, 3, 0.001);
+            cDartNear1.SetCrease(0, 1, double.PositiveInfinity); cDartNear1.SetCrease(0, 3, 0.999);
+            cTwoHard.SetCrease(0, 1, double.PositiveInfinity); cTwoHard.SetCrease(0, 3, double.PositiveInfinity);
+            Assert.True(cDart0.Compute() && cDartSmall.Compute() && cDartNear1.Compute() && cTwoHard.Compute());
+            Assert.True(cDartSmall.Result.GetVertex(0).Distance(cDart0.Result.GetVertex(0)) < 0.01, "CC 1h+1f s->0");
+            Assert.True(cDartNear1.Result.GetVertex(0).Distance(cTwoHard.Result.GetVertex(0)) < 0.01, "CC 1h+1f s->1");
+
+            // Interior cube vertex: 2 hard + 1 frac (s=0.001 near 2-hard; s=0.999 near 3-hard corner).
+            var c2hSmall = new CatmullClarkSubdivision(cube) { Levels = 0, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            var c2hNear1 = new CatmullClarkSubdivision(cube) { Levels = 0, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            var c3h = new CatmullClarkSubdivision(cube) { Levels = 0, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            c2hSmall.SetCrease(0, 1, double.PositiveInfinity); c2hSmall.SetCrease(0, 3, double.PositiveInfinity); c2hSmall.SetCrease(0, 4, 0.001);
+            c2hNear1.SetCrease(0, 1, double.PositiveInfinity); c2hNear1.SetCrease(0, 3, double.PositiveInfinity); c2hNear1.SetCrease(0, 4, 0.999);
+            c3h.SetCrease(0, 1, double.PositiveInfinity); c3h.SetCrease(0, 3, double.PositiveInfinity); c3h.SetCrease(0, 4, double.PositiveInfinity);
+            Assert.True(c2hSmall.Compute() && c2hNear1.Compute() && c3h.Compute());
+            Assert.True(c2hSmall.Result.GetVertex(0).Distance(cTwoHard.Result.GetVertex(0)) < 0.01, "CC 2h+1f s->0");
+            Assert.True(c2hNear1.Result.GetVertex(0).Distance(c3h.Result.GetVertex(0)) < 0.01, "CC 2h+1f s->1");
+
+            // Fractional s=0.5 with limit projection and normals stays strictly finite and normalized.
+            var cHalf = new CatmullClarkSubdivision(cube) { Levels = 0, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            cHalf.SetCrease(0, 1, 0.5); cHalf.SetCrease(0, 3, 0.5);
+            Assert.True(cHalf.Compute(), cHalf.Error);
+            Assert.InRange(cHalf.LimitNormals[0].Length, 0.999999, 1.000001);
+
+            // Same boundary continuity check on Loop (s=0.001 vs 0; s=1.999 decaying to 0.999 vs +inf).
+            DMesh3 tFan = MakeBoundaryFanTri(3, zFn);
+            var l0 = new LoopSubdivision(tFan) { Levels = 1, ProjectToLimitSurface = true, PreserveAttributes = true };
+            var lSmall = new LoopSubdivision(tFan) { Levels = 1, ProjectToLimitSurface = true, PreserveAttributes = true };
+            var lNear2 = new LoopSubdivision(tFan) { Levels = 1, ProjectToLimitSurface = true, PreserveAttributes = true };
+            var lInf = new LoopSubdivision(tFan) { Levels = 1, ProjectToLimitSurface = true, PreserveAttributes = true };
+            lSmall.SetCrease(0, 2, 0.001);
+            lNear2.SetCrease(0, 2, 1.999);
+            lInf.SetCrease(0, 2, double.PositiveInfinity);
+            Assert.True(l0.Compute() && lSmall.Compute() && lNear2.Compute() && lInf.Compute());
+            Assert.True(lSmall.Result.GetVertex(0).Distance(l0.Result.GetVertex(0)) < 0.01, "Loop bnd s->0 pos");
+            Assert.True(((Vector3d)lSmall.Result.GetVertexNormal(0)).Distance((Vector3d)l0.Result.GetVertexNormal(0)) < 0.01, "Loop bnd s->0 n");
+            Assert.True(lNear2.Result.GetVertex(0).Distance(lInf.Result.GetVertex(0)) < 0.01, "Loop bnd s->inf pos");
+            Assert.True(((Vector3d)lNear2.Result.GetVertexNormal(0)).Distance((Vector3d)lInf.Result.GetVertexNormal(0)) < 0.01, "Loop bnd s->inf n");
+        }
+
+        [Fact]
+        public void ExtremeCoordinateRanges_AndIsolatedVertices_StayFiniteAndExact()
+        {
+            // ±1e308 cube & octahedron stay finite and produce unit limit normals.
+            double big = 1e308;
+            DPolyMesh bigCube = TransformPoly(MakeCubePoly(), new Similarity("1e308", big, Matrix3d.Identity, new Vector3d(-0.5 * big, -0.5 * big, -0.5 * big)));
+            var ccBig = new CatmullClarkSubdivision(bigCube) { Levels = 1, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            Assert.True(ccBig.Compute(), ccBig.Error);
+            Assert.All(ccBig.Result.VertexCoordinates, c => Assert.True(MathUtil.IsFinite(c)));
+            Assert.All(ccBig.LimitNormals, n => Assert.InRange(n.Length, 0.999999, 1.000001));
+
+            DMesh3 bigOct = Invariance.Transformed(MakeOctahedron(), new Similarity("1e308", big, Matrix3d.Identity, Vector3d.Zero));
+            var loopBig = new LoopSubdivision(bigOct) { Levels = 1, ProjectToLimitSurface = true, PreserveAttributes = true };
+            Assert.True(loopBig.Compute(), loopBig.Error);
+            Assert.True(Invariance.AllFinite(loopBig.Result));
+            Assert.All(loopBig.Result.VertexIndices(), v => Assert.InRange(((Vector3d)loopBig.Result.GetVertexNormal(v)).Length, 0.9999, 1.0001));
+
+            // Exact 2^520 and 2^-520 scaling: positions scale bit-exact and normals match baseline (never vanish to zero).
+            DPolyMesh cube = MakeCubePoly();
+            var ccBase = new CatmullClarkSubdivision(cube) { Levels = 1, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            Assert.True(ccBase.Compute(), ccBase.Error);
+            DMesh3 oct = MakeOctahedron();
+            var loopBase = new LoopSubdivision(oct) { Levels = 1, ProjectToLimitSurface = true, PreserveAttributes = true };
+            Assert.True(loopBase.Compute(), loopBase.Error);
+
+            double[] scales = { Math.Pow(2.0, -520), Math.Pow(2.0, 520) };
+            foreach (double sc in scales) {
+                var s = new Similarity($"2^{Math.Log(sc, 2)}", sc, Matrix3d.Identity, Vector3d.Zero);
+                var ccS = new CatmullClarkSubdivision(TransformPoly(cube, s)) { Levels = 1, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+                Assert.True(ccS.Compute(), ccS.Error);
+                Assert.Equal("", NormalsDifference(ccBase.LimitNormals, ccS.LimitNormals));
+                for (int v = 0; v < ccS.Result.VertexCount; ++v)
+                    Assert.Equal(ccBase.Result.GetVertex(v), s.Inverse(ccS.Result.GetVertex(v)));
+
+                var loopS = new LoopSubdivision(Invariance.Transformed(oct, s)) { Levels = 1, ProjectToLimitSurface = true, PreserveAttributes = true };
+                Assert.True(loopS.Compute(), loopS.Error);
+                for (int v = 0; v < loopS.Result.VertexCount; ++v) {
+                    Assert.Equal(loopBase.Result.GetVertex(v), s.Inverse(loopS.Result.GetVertex(v)));
+                    Assert.Equal(loopBase.Result.GetVertexNormal(v), loopS.Result.GetVertexNormal(v));
+                }
+            }
+
+            // Isolated extreme vertex beside a UTM cube does not corrupt local framing or itself.
+            DPolyMesh utmWithIso = TransformPoly(cube, Similarity.Utm);
+            int isoId = utmWithIso.AppendVertex(1e308, -1e308, 1e308);
+            var ccIso = new CatmullClarkSubdivision(utmWithIso) { Levels = 1, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            Assert.True(ccIso.Compute(), ccIso.Error);
+            Assert.Equal(new Vector3d(1e308, -1e308, 1e308), ccIso.Result.GetVertex(isoId));
+            Assert.Equal(Vector3d.Zero, ccIso.LimitNormals[isoId]);
+            Assert.True(ccIso.LimitNormals[0].Distance(ccBase.LimitNormals[0]) < 1e-12);
+        }
+
+        [Fact]
+        public void FaceLimits_DefaultsExactCapOverflowAndNonFiniteAttributes()
+        {
+            var ccDefault = new CatmullClarkSubdivision();
+            var loopDefault = new LoopSubdivision();
+            Assert.Equal(2_000_000, ccDefault.MaxOutputFaces);
+            Assert.Equal(4_000_000, loopDefault.MaxOutputTriangles);
+
+            DPolyMesh cube = MakeCubePoly();
+            ccDefault.Input = cube;
+            ccDefault.Levels = 1;
+            ccDefault.MaxOutputFaces = 0;
+            Assert.False(ccDefault.Compute());
+            Assert.Equal(SubdivisionStatus.InvalidInput, ccDefault.Status);
+            ccDefault.MaxOutputFaces = -5;
+            Assert.False(ccDefault.Compute());
+            Assert.Equal(SubdivisionStatus.InvalidInput, ccDefault.Status);
+            ccDefault.MaxOutputFaces = 24;
+            Assert.True(ccDefault.Compute(), ccDefault.Error);
+            ccDefault.MaxOutputFaces = 23;
+            Assert.False(ccDefault.Compute());
+            Assert.Equal(SubdivisionStatus.FaceLimitExceeded, ccDefault.Status);
+            ccDefault.MaxOutputFaces = int.MaxValue;
+            ccDefault.Levels = 20;
+            Assert.False(ccDefault.Compute());
+            Assert.Equal(SubdivisionStatus.FaceLimitExceeded, ccDefault.Status);
+
+            DMesh3 oct = MakeOctahedron();
+            loopDefault.Input = oct;
+            loopDefault.Levels = 1;
+            loopDefault.MaxOutputTriangles = 0;
+            Assert.False(loopDefault.Compute());
+            Assert.Equal(SubdivisionStatus.InvalidInput, loopDefault.Status);
+            loopDefault.MaxOutputTriangles = -5;
+            Assert.False(loopDefault.Compute());
+            Assert.Equal(SubdivisionStatus.InvalidInput, loopDefault.Status);
+            loopDefault.MaxOutputTriangles = 32;
+            Assert.True(loopDefault.Compute(), loopDefault.Error);
+            loopDefault.MaxOutputTriangles = 31;
+            Assert.False(loopDefault.Compute());
+            Assert.Equal(SubdivisionStatus.FaceLimitExceeded, loopDefault.Status);
+            loopDefault.MaxOutputTriangles = int.MaxValue;
+            loopDefault.Levels = 20;
+            Assert.False(loopDefault.Compute());
+            Assert.Equal(SubdivisionStatus.FaceLimitExceeded, loopDefault.Status);
+
+            // Non-finite UV and color rejected when PreserveAttributes = true, ignored when false.
+            DMesh3 badUV = MakeOctahedron(withColors: true, withUVs: true);
+            badUV.SetVertexUV(0, new Vector2f(float.NaN, 0.0f));
+            var loopBadUV = new LoopSubdivision(badUV) { PreserveAttributes = true };
+            Assert.False(loopBadUV.Compute());
+            Assert.Equal(SubdivisionStatus.InvalidInput, loopBadUV.Status);
+            loopBadUV.PreserveAttributes = false;
+            Assert.True(loopBadUV.Compute(), loopBadUV.Error);
+
+            DMesh3 badCol = MakeOctahedron(withColors: true, withUVs: true);
+            badCol.SetVertexColor(0, new Vector3f(0.0f, float.PositiveInfinity, 0.0f));
+            var loopBadCol = new LoopSubdivision(badCol) { PreserveAttributes = true };
+            Assert.False(loopBadCol.Compute());
+            Assert.Equal(SubdivisionStatus.InvalidInput, loopBadCol.Status);
+        }
+
+        [Fact]
+        public void EdgeCases_SingleFacesLargeBoundaryFanAndTwoFaceShell()
+        {
+            // Single triangle & single quad in Catmull-Clark.
+            var singleTriPoly = new DPolyMesh();
+            singleTriPoly.AppendVertex(0, 0, 0); singleTriPoly.AppendVertex(1, 0, 0); singleTriPoly.AppendVertex(0, 1, 0);
+            singleTriPoly.AppendTriangle(0, 1, 2);
+            var ccTri = new CatmullClarkSubdivision(singleTriPoly) { Levels = 2, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            Assert.True(ccTri.Compute(), ccTri.Error);
+            Assert.True(ccTri.Result.IsAllQuads());
+            Assert.Equal(3 * 4, ccTri.Result.FaceCount);
+
+            var singleQuad = new DPolyMesh();
+            singleQuad.AppendVertex(0, 0, 0); singleQuad.AppendVertex(1, 0, 0); singleQuad.AppendVertex(1, 1, 0); singleQuad.AppendVertex(0, 1, 0);
+            singleQuad.AppendQuad(0, 1, 2, 3);
+            var ccQuad = new CatmullClarkSubdivision(singleQuad) { Levels = 2, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            Assert.True(ccQuad.Compute(), ccQuad.Error);
+            Assert.Equal(16, ccQuad.Result.FaceCount);
+
+            // Single triangle in Loop.
+            var singleTri = new DMesh3(true, false, false, false);
+            singleTri.AppendVertex(new Vector3d(0, 0, 0)); singleTri.AppendVertex(new Vector3d(1, 0, 0)); singleTri.AppendVertex(new Vector3d(0, 1, 0));
+            singleTri.AppendTriangle(0, 1, 2);
+            var loopTri = new LoopSubdivision(singleTri) { Levels = 2, ProjectToLimitSurface = true, PreserveAttributes = true };
+            Assert.True(loopTri.Compute(), loopTri.Error);
+            Assert.Equal(16, loopTri.Result.TriangleCount);
+
+            // Large boundary fan (k = 16) in Loop exercises cancellation-free cot(theta/2) path.
+            Func<double, double, double> zFn = (x, y) => 0.15 * (x * x - y * y) + 0.05 * x * y;
+            DMesh3 fan16 = MakeBoundaryFanTri(16, zFn);
+            var l16Lim = new LoopSubdivision(fan16) { Levels = 0, ProjectToLimitSurface = true, PreserveAttributes = true };
+            var l16Hi = new LoopSubdivision(fan16) { Levels = 4, PreserveAttributes = true };
+            Assert.True(l16Lim.Compute() && l16Hi.Compute());
+            Vector3d n16Hi = ComputeAverageVertexNormal(l16Hi.Result, 0);
+            Assert.True(((Vector3d)l16Lim.Result.GetVertexNormal(0)).Dot(n16Hi) > 0.999);
+
+            // Closed 2-face quad shell (every vertex has valence n == 2, interior).
+            var shell = new DPolyMesh();
+            shell.AppendVertex(0, 0, 0); shell.AppendVertex(1, 0, 0); shell.AppendVertex(1, 1, 0); shell.AppendVertex(0, 1, 0);
+            shell.AppendQuad(0, 1, 2, 3);
+            shell.AppendQuad(3, 2, 1, 0);
+            var ccShell = new CatmullClarkSubdivision(shell) { Levels = 1, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+            Assert.True(ccShell.Compute(), ccShell.Error);
+            Assert.Equal(8, ccShell.Result.FaceCount);
+            Assert.All(ccShell.Result.VertexCoordinates, c => Assert.True(MathUtil.IsFinite(c)));
         }
     }
 }

@@ -36,10 +36,10 @@ namespace gs
         /// <summary> When true, projects final vertices onto the exact Catmull-Clark limit surface. </summary>
         public bool ProjectToLimitSurface = false;
 
-        /// <summary> When true, computes analytic unit limit normals at every output vertex in <see cref="LimitNormals"/>. </summary>
+        /// <summary> When true, computes analytic unit limit normals at every output vertex in <see cref="LimitNormals"/>. Pinned boundary, crease, and corner vertices receive a single area-weighted average corner normal. </summary>
         public bool ComputeLimitNormals = false;
 
-        /// <summary> Maximum allowed face count before allocating each subdivision level. </summary>
+        /// <summary> Maximum allowed face count before allocating each subdivision level. Must be positive. </summary>
         public int MaxOutputFaces = 2_000_000;
 
         /// <summary> Enables deterministic parallel execution above the internal work threshold. </summary>
@@ -57,7 +57,10 @@ namespace gs
         /// <summary> Subdivided polygon mesh produced by the most recent successful <see cref="Compute"/> call. </summary>
         public DPolyMesh? Result { get; private set; }
 
-        /// <summary> Analytic unit limit normals per output vertex when <see cref="ComputeLimitNormals"/> is true (zero vector if degenerate or isolated). </summary>
+        /// <summary>
+        /// Analytic unit limit normals per output vertex when <see cref="ComputeLimitNormals"/> is true (zero vector if degenerate or isolated).
+        /// Smooth interior and unpinned smooth boundary vertices use exact eigenbasis tangents; pinned boundary, crease, and corner vertices use the incident corner-normal average.
+        /// </summary>
         public Vector3d[]? LimitNormals { get; private set; }
 
         private readonly Dictionary<long, double> creases = new Dictionary<long, double>(EdgeKeyComparer.Instance);
@@ -75,6 +78,7 @@ namespace gs
         /// Sets the semi-sharp crease sharpness on the undirected edge (<paramref name="v0"/>, <paramref name="v1"/>).
         /// A sharpness of <c>0</c> removes the crease; <see cref="double.PositiveInfinity"/> marks an infinitely sharp crease.
         /// Negative or NaN sharpness values cause <see cref="Compute"/> to return <see cref="SubdivisionStatus.InvalidInput"/>.
+        /// Configured creases persist on this instance across <see cref="Input"/> changes until cleared with <see cref="ClearCreases"/>.
         /// </summary>
         public void SetCrease(int v0, int v1, double sharpness)
         {
@@ -109,8 +113,8 @@ namespace gs
                 return Fail(SubdivisionStatus.InvalidInput, "Input mesh is null.");
             if (Levels < 0)
                 return Fail(SubdivisionStatus.InvalidInput, "Levels must be non-negative.");
-            if (MaxOutputFaces < 0)
-                return Fail(SubdivisionStatus.InvalidInput, "MaxOutputFaces must be non-negative.");
+            if (MaxOutputFaces <= 0)
+                return Fail(SubdivisionStatus.InvalidInput, "MaxOutputFaces must be positive.");
             if (Input.VertexCount == 0 || Input.FaceCount == 0)
                 return Fail(SubdivisionStatus.InvalidInput, "Input mesh must contain at least one vertex and one face.");
 
@@ -126,17 +130,36 @@ namespace gs
             if (Input.FaceCount > MaxOutputFaces)
                 return Fail(SubdivisionStatus.FaceLimitExceeded, $"Input face count {Input.FaceCount} exceeds MaxOutputFaces {MaxOutputFaces}.");
 
-            PolyLevel? level = BuildInitialLevel(Input, out Vector3d localOrigin, out SubdivisionStatus buildStatus, out string buildError);
+            PolyLevel? level = BuildInitialLevel(Input, out Vector3d localOrigin, out double scaleFromLocal, out bool[] referenced, out SubdivisionStatus buildStatus, out string buildError);
             if (level == null)
                 return Fail(buildStatus, buildError);
+
+            // Pre-check projected counts across all requested levels before allocating any subdivided level.
+            {
+                long projNv = level.VertexCount;
+                long projNf = level.FaceCount;
+                long projNe = level.EdgeCount;
+                long projCorners = level.FaceVerts.Length;
+                for (int lvl = 0; lvl < Levels; ++lvl) {
+                    long nextNf = projCorners;
+                    long nextNv = projNv + projNe + projNf;
+                    long nextNe = 2L * projNe + nextNf;
+                    long nextCorners = 4L * nextNf;
+                    long nextRingEntries = 2L * nextNe;
+                    if (nextNf > MaxOutputFaces)
+                        return Fail(SubdivisionStatus.FaceLimitExceeded, $"Subdivision level {lvl + 1} would produce {nextNf} faces, exceeding MaxOutputFaces {MaxOutputFaces}.");
+                    if (nextNv > int.MaxValue || nextNv * 3L > int.MaxValue || nextNf + 1L > int.MaxValue || nextNe > int.MaxValue || nextCorners > int.MaxValue || nextRingEntries > int.MaxValue)
+                        return Fail(SubdivisionStatus.FaceLimitExceeded, $"Subdivision level {lvl + 1} exceeds 32-bit indexing capacity.");
+                    projNv = nextNv;
+                    projNf = nextNf;
+                    projNe = nextNe;
+                    projCorners = nextCorners;
+                }
+            }
 
             for (int lvl = 0; lvl < Levels; ++lvl) {
                 if (Cancellation.IsCancellationRequested)
                     return Fail(SubdivisionStatus.Cancelled, "Cancelled during subdivision.");
-
-                long nextFaces = level.FaceVerts.Length;
-                if (nextFaces > MaxOutputFaces || nextFaces > int.MaxValue)
-                    return Fail(SubdivisionStatus.FaceLimitExceeded, $"Subdivision level {lvl + 1} would produce {nextFaces} faces, exceeding MaxOutputFaces {MaxOutputFaces}.");
 
                 bool needRingsOnChild = (lvl + 1 < Levels) || ProjectToLimitSurface || ComputeLimitNormals;
                 PolyLevel? next = SubdivideOnce(level, needRingsOnChild, out SubdivisionStatus stepStatus, out string stepError);
@@ -147,6 +170,17 @@ namespace gs
 
             if (Cancellation.IsCancellationRequested)
                 return Fail(SubdivisionStatus.Cancelled, "Cancelled before limit evaluation.");
+
+            // Precompute face centroids once when evaluating limit positions/normals on a level-0 n-gon mesh.
+            if (!level.IsAllQuads && (ProjectToLimitSurface || ComputeLimitNormals)) {
+                Vector3d[] centroids = new Vector3d[level.FaceCount];
+                bool ok = SubdivisionHelpers.ForEachIndexCancellable(level.FaceCount, UseParallel, Cancellation, f => {
+                    centroids[f] = ComputeFaceCentroid(level, f);
+                });
+                if (!ok)
+                    return Fail(SubdivisionStatus.Cancelled, "Cancelled while computing face centroids.");
+                level.FaceCentroids = centroids;
+            }
 
             Vector3d[]? limitPositions = null;
             if (ProjectToLimitSurface) {
@@ -171,7 +205,11 @@ namespace gs
             if (limitPositions != null)
                 level.Verts = limitPositions;
 
-            Result = BuildOutputMesh(level, localOrigin);
+            DPolyMesh? output = BuildOutputMesh(level, localOrigin, scaleFromLocal, referenced, out string outError);
+            if (output == null)
+                return Fail(SubdivisionStatus.InvalidInput, outError);
+
+            Result = output;
             LimitNormals = limitNormals;
             Status = SubdivisionStatus.Success;
             return true;
@@ -193,6 +231,7 @@ namespace gs
             public int EdgeCount;
             public bool IsAllQuads;
             public Vector3d[] Verts = Array.Empty<Vector3d>();
+            public Vector3d[]? FaceCentroids;
             public int[] FaceOffsets = Array.Empty<int>();
             public int[] FaceVerts = Array.Empty<int>();
             public int[] FaceEdges = Array.Empty<int>();
@@ -211,9 +250,13 @@ namespace gs
             public bool[] VertIsBoundary = Array.Empty<bool>();
         }
 
-        private PolyLevel? BuildInitialLevel(DPolyMesh input, out Vector3d localOrigin, out SubdivisionStatus status, out string error)
+        private PolyLevel? BuildInitialLevel(
+            DPolyMesh input, out Vector3d localOrigin, out double scaleFromLocal, out bool[] referenced,
+            out SubdivisionStatus status, out string error)
         {
             localOrigin = Vector3d.Zero;
+            scaleFromLocal = 1.0;
+            referenced = Array.Empty<bool>();
             status = SubdivisionStatus.Success;
             error = "";
 
@@ -224,7 +267,7 @@ namespace gs
             IReadOnlyList<int> inIndices = input.FaceIndices;
             IReadOnlyList<int> inGroups = input.FaceGroups;
 
-            if (coords.Count != nv * 3 || inOffsets.Count != nf + 1 || inGroups.Count != nf || inOffsets[0] != 0 || inOffsets[nf] != inIndices.Count) {
+            if ((long)nv * 3L != coords.Count || inOffsets.Count != nf + 1 || inGroups.Count != nf || inOffsets[0] != 0 || inOffsets[nf] != inIndices.Count) {
                 status = SubdivisionStatus.InvalidInput;
                 error = "Input polygon mesh arrays are inconsistent.";
                 return null;
@@ -242,17 +285,13 @@ namespace gs
                 }
                 verts[i] = new Vector3d(x, y, z);
             }
-            localOrigin = SubdivisionHelpers.ComputeLocalOrigin(verts);
-            if (localOrigin != Vector3d.Zero) {
-                for (int i = 0; i < nv; ++i)
-                    verts[i] -= localOrigin;
-            }
 
             int totalCorners = inIndices.Count;
             int[] faceOffsets = new int[nf + 1];
             int[] faceVerts = new int[totalCorners];
             int[] faceGroups = new int[nf];
             int[] stamp = new int[nv];
+            referenced = new bool[nv];
             bool allQuads = true;
 
             for (int f = 0; f < nf; ++f) {
@@ -287,10 +326,25 @@ namespace gs
                         return null;
                     }
                     stamp[v] = tag;
+                    referenced[v] = true;
                     faceVerts[k] = v;
                 }
             }
             faceOffsets[nf] = totalCorners;
+
+            SubdivisionHelpers.ComputeLocalFrame(verts, referenced, out localOrigin, out double scaleToLocal, out scaleFromLocal);
+            if (localOrigin != Vector3d.Zero || scaleToLocal != 1.0) {
+                for (int i = 0; i < nv; ++i) {
+                    if (!referenced[i])
+                        continue;
+                    Vector3d p = verts[i];
+                    if (localOrigin != Vector3d.Zero)
+                        p -= localOrigin;
+                    if (scaleToLocal != 1.0)
+                        p *= scaleToLocal;
+                    verts[i] = p;
+                }
+            }
 
             // Assign canonical edge IDs in deterministic face/corner traversal order.
             int[] faceEdges = new int[totalCorners];
@@ -452,11 +506,22 @@ namespace gs
             }
 
             int[] ringOffsets = new int[nv + 1];
-            int totalEntries = 0;
+            long totalEntriesLong = 0;
             for (int v = 0; v < nv; ++v) {
-                ringOffsets[v] = totalEntries;
-                totalEntries += vertEdgeDeg[v];
+                if (totalEntriesLong > int.MaxValue) {
+                    status = SubdivisionStatus.FaceLimitExceeded;
+                    error = "Vertex ring table exceeds 32-bit indexing capacity.";
+                    return false;
+                }
+                ringOffsets[v] = (int)totalEntriesLong;
+                totalEntriesLong += vertEdgeDeg[v];
             }
+            if (totalEntriesLong > int.MaxValue) {
+                status = SubdivisionStatus.FaceLimitExceeded;
+                error = "Vertex ring table exceeds 32-bit indexing capacity.";
+                return false;
+            }
+            int totalEntries = (int)totalEntriesLong;
             ringOffsets[nv] = totalEntries;
 
             int[] ringEdges = new int[totalEntries];
@@ -742,59 +807,49 @@ namespace gs
                 return pv;
 
             bool isBoundary = level.VertIsBoundary[v];
-            if (isBoundary) {
-                if (BoundaryMode == SubdivisionBoundaryMode.PinAll)
-                    return pv;
-                if (BoundaryMode == SubdivisionBoundaryMode.PinCorners && n == 2)
-                    return pv;
-            }
-
-            int sharpCount = 0;
-            int sNbr0 = -1, sNbr1 = -1;
-            double sSum = 0.0;
-            bool anyInfinite = false;
-
-            for (int i = rStart; i < rEnd; ++i) {
-                int e = level.VertRingEdges[i];
-                double s = level.EdgeSharpness[e];
-                if (level.EdgeIsBoundary[e] || s > 0.0) {
-                    if (sharpCount == 0)
-                        sNbr0 = level.VertRingNbrs[i];
-                    else if (sharpCount == 1)
-                        sNbr1 = level.VertRingNbrs[i];
-                    sharpCount++;
-                    if (level.EdgeIsBoundary[e] || double.IsPositiveInfinity(s))
-                        anyInfinite = true;
-                    else
-                        sSum += s;
-                }
-            }
-
-            if (sharpCount >= 3 && anyInfinite)
+            if (isBoundary && (BoundaryMode == SubdivisionBoundaryMode.PinAll || (BoundaryMode == SubdivisionBoundaryMode.PinCorners && n == 2)))
                 return pv;
 
-            Vector3d vSmooth = ComputeSmoothVertexPoint(level, facePoints, v, rStart, rEnd, n, isBoundary);
-            if (sharpCount <= 1)
-                return vSmooth;
+            SubdivisionHelpers.CreaseInfo info = SubdivisionHelpers.ClassifyCreases(
+                level.VertRingEdges, level.VertRingNbrs, level.EdgeIsBoundary, level.EdgeSharpness, rStart, rEnd);
+            if (info.HardCount >= 3)
+                return pv;
 
-            if (sharpCount == 2) {
-                Vector3d vCrease = 0.125 * level.Verts[sNbr0] + 0.75 * pv + 0.125 * level.Verts[sNbr1];
-                if (anyInfinite)
+            if (info.HardCount == 2) {
+                Vector3d vCrease = 0.125 * level.Verts[info.HardNbr0] + 0.75 * pv + 0.125 * level.Verts[info.HardNbr1];
+                if (info.FracCount == 0)
                     return vCrease;
-                double meanS = 0.5 * sSum;
-                return meanS >= 1.0 ? vCrease : (1.0 - meanS) * vSmooth + meanS * vCrease;
+                double t = info.FracSum / info.FracCount;
+                return (1.0 - t) * vCrease + t * pv;
             }
 
-            // Corner (>= 3 incident finite sharp edges).
-            double meanCornerS = sSum / sharpCount;
-            return meanCornerS >= 1.0 ? pv : (1.0 - meanCornerS) * vSmooth + meanCornerS * pv;
+            Vector3d vSmooth = ComputeSmoothVertexPoint(level, facePoints, v, rStart, rEnd, n, isBoundary);
+            if (info.HardCount == 1) {
+                if (info.FracCount == 0)
+                    return vSmooth;
+                if (info.FracCount == 1) {
+                    Vector3d vCrease = 0.125 * level.Verts[info.HardNbr0] + 0.75 * pv + 0.125 * level.Verts[info.FracNbr0];
+                    return (1.0 - info.FracSum) * vSmooth + info.FracSum * vCrease;
+                }
+                double t = info.FracSum / info.FracCount;
+                return (1.0 - t) * vSmooth + t * pv;
+            }
+
+            if (info.FracCount <= 1)
+                return vSmooth;
+            if (info.FracCount == 2) {
+                Vector3d vCrease = 0.125 * level.Verts[info.FracNbr0] + 0.75 * pv + 0.125 * level.Verts[info.FracNbr1];
+                double t = 0.5 * info.FracSum;
+                return (1.0 - t) * vSmooth + t * vCrease;
+            }
+            double cornerT = info.FracSum / info.FracCount;
+            return (1.0 - cornerT) * vSmooth + cornerT * pv;
         }
 
         private static Vector3d ComputeSmoothVertexPoint(PolyLevel level, Vector3d[] facePoints, int v, int rStart, int rEnd, int n, bool isBoundary)
         {
             Vector3d pv = level.Verts[v];
             if (isBoundary) {
-                // Fallback only reachable if a boundary vertex were evaluated without crease pinning.
                 return 0.125 * level.Verts[level.VertRingNbrs[rStart]] + 0.75 * pv + 0.125 * level.Verts[level.VertRingNbrs[rEnd - 1]];
             }
             Vector3d sumQ = Vector3d.Zero;
@@ -820,54 +875,43 @@ namespace gs
                 return pv;
 
             bool isBoundary = level.VertIsBoundary[v];
-            if (isBoundary) {
-                if (BoundaryMode == SubdivisionBoundaryMode.PinAll)
-                    return pv;
-                if (BoundaryMode == SubdivisionBoundaryMode.PinCorners && n == 2)
-                    return pv;
-            }
-
-            int sharpCount = 0;
-            int sNbr0 = -1, sNbr1 = -1;
-            double sSum = 0.0;
-            bool anyInfinite = false;
-
-            for (int i = rStart; i < rEnd; ++i) {
-                int e = level.VertRingEdges[i];
-                double s = level.EdgeSharpness[e];
-                if (level.EdgeIsBoundary[e] || s > 0.0) {
-                    if (sharpCount == 0)
-                        sNbr0 = level.VertRingNbrs[i];
-                    else if (sharpCount == 1)
-                        sNbr1 = level.VertRingNbrs[i];
-                    sharpCount++;
-                    if (level.EdgeIsBoundary[e] || double.IsPositiveInfinity(s))
-                        anyInfinite = true;
-                    else
-                        sSum += s;
-                }
-            }
-
-            if (sharpCount >= 3 && anyInfinite)
+            if (isBoundary && (BoundaryMode == SubdivisionBoundaryMode.PinAll || (BoundaryMode == SubdivisionBoundaryMode.PinCorners && n == 2)))
                 return pv;
 
-            Vector3d vSmoothLim = Vector3d.Zero;
-            if (!isBoundary)
-                vSmoothLim = ComputeSmoothInteriorLimitPosition(level, v, rStart, rEnd, n);
+            SubdivisionHelpers.CreaseInfo info = SubdivisionHelpers.ClassifyCreases(
+                level.VertRingEdges, level.VertRingNbrs, level.EdgeIsBoundary, level.EdgeSharpness, rStart, rEnd);
+            if (info.HardCount >= 3)
+                return pv;
 
-            if (sharpCount <= 1)
-                return isBoundary ? pv : vSmoothLim;
-
-            if (sharpCount == 2) {
-                Vector3d vCreaseLim = (level.Verts[sNbr0] + 4.0 * pv + level.Verts[sNbr1]) / 6.0;
-                if (anyInfinite)
+            if (info.HardCount == 2) {
+                Vector3d vCreaseLim = (level.Verts[info.HardNbr0] + 4.0 * pv + level.Verts[info.HardNbr1]) / 6.0;
+                if (info.FracCount == 0)
                     return vCreaseLim;
-                double meanS = 0.5 * sSum;
-                return meanS >= 1.0 ? vCreaseLim : (1.0 - meanS) * vSmoothLim + meanS * vCreaseLim;
+                double t = info.FracSum / info.FracCount;
+                return (1.0 - t) * vCreaseLim + t * pv;
             }
 
-            double meanCornerS = sSum / sharpCount;
-            return meanCornerS >= 1.0 ? pv : (1.0 - meanCornerS) * vSmoothLim + meanCornerS * pv;
+            Vector3d vSmoothLim = isBoundary ? pv : ComputeSmoothInteriorLimitPosition(level, v, rStart, rEnd, n);
+            if (info.HardCount == 1) {
+                if (info.FracCount == 0)
+                    return vSmoothLim;
+                if (info.FracCount == 1) {
+                    Vector3d vCreaseLim = (level.Verts[info.HardNbr0] + 4.0 * pv + level.Verts[info.FracNbr0]) / 6.0;
+                    return (1.0 - info.FracSum) * vSmoothLim + info.FracSum * vCreaseLim;
+                }
+                double t = info.FracSum / info.FracCount;
+                return (1.0 - t) * vSmoothLim + t * pv;
+            }
+
+            if (info.FracCount <= 1)
+                return vSmoothLim;
+            if (info.FracCount == 2) {
+                Vector3d vCreaseLim = (level.Verts[info.FracNbr0] + 4.0 * pv + level.Verts[info.FracNbr1]) / 6.0;
+                double t = 0.5 * info.FracSum;
+                return (1.0 - t) * vSmoothLim + t * vCreaseLim;
+            }
+            double cornerT = info.FracSum / info.FracCount;
+            return (1.0 - cornerT) * vSmoothLim + cornerT * pv;
         }
 
         private static Vector3d ComputeSmoothInteriorLimitPosition(PolyLevel level, int v, int rStart, int rEnd, int n)
@@ -891,7 +935,7 @@ namespace gs
             for (int i = rStart; i < rEnd; ++i) {
                 sumE += level.Verts[level.VertRingNbrs[i]];
                 int f = level.VertRingFaces[i];
-                sumFCentroid += ComputeFaceCentroid(level, f);
+                sumFCentroid += GetFaceCentroidCached(level, f);
             }
             return ((double)n * (n - 1) * pv + 2.0 * sumE + 4.0 * sumFCentroid) / denom;
         }
@@ -905,42 +949,32 @@ namespace gs
                 return Vector3d.Zero;
 
             bool isBoundary = level.VertIsBoundary[v];
-            if (isBoundary) {
-                if (BoundaryMode == SubdivisionBoundaryMode.PinCorners && n == 2) {
-                    Vector3d pv = level.Verts[v];
-                    Vector3d d0 = level.Verts[level.VertRingNbrs[rStart]] - pv;
-                    Vector3d d1 = level.Verts[level.VertRingNbrs[rStart + 1]] - pv;
-                    return SubdivisionHelpers.SafeNormalize(d0.Cross(d1));
-                }
-                return ComputeBoundaryLimitNormal(level, v, rStart, n);
-            }
+            if (isBoundary && (BoundaryMode == SubdivisionBoundaryMode.PinAll || (BoundaryMode == SubdivisionBoundaryMode.PinCorners && n == 2)))
+                return ComputeAverageCornerNormal(level, v, rStart, n);
 
-            int sharpCount = 0;
-            double sSum = 0.0;
-            bool anyInfinite = false;
-            for (int i = rStart; i < rEnd; ++i) {
-                int e = level.VertRingEdges[i];
-                double s = level.EdgeSharpness[e];
-                if (s > 0.0) {
-                    sharpCount++;
-                    if (double.IsPositiveInfinity(s))
-                        anyInfinite = true;
-                    else
-                        sSum += s;
-                }
+            SubdivisionHelpers.CreaseInfo info = SubdivisionHelpers.ClassifyCreases(
+                level.VertRingEdges, level.VertRingNbrs, level.EdgeIsBoundary, level.EdgeSharpness, rStart, rEnd);
+            if (info.HardCount >= 3)
+                return ComputeAverageCornerNormal(level, v, rStart, n);
+
+            if (info.HardCount == 2) {
+                if (!isBoundary)
+                    return ComputeAverageCornerNormal(level, v, rStart, n);
+                Vector3d nBnd = ComputeBoundaryLimitNormal(level, v, rStart, n);
+                if (info.FracCount == 0)
+                    return nBnd;
+                Vector3d nCorner = ComputeAverageCornerNormal(level, v, rStart, n);
+                double tb = info.FracSum / info.FracCount;
+                return SubdivisionHelpers.SafeNormalize((1.0 - tb) * nBnd + tb * nCorner);
             }
 
             Vector3d nSmooth = ComputeSmoothInteriorLimitNormal(level, v, rStart, n);
-            if (sharpCount <= 1)
+            if (info.HardCount + info.FracCount <= 1)
                 return nSmooth;
 
             Vector3d nAvg = ComputeAverageCornerNormal(level, v, rStart, n);
-            if (anyInfinite)
-                return nAvg;
-            double meanS = sSum / sharpCount;
-            if (meanS >= 1.0)
-                return nAvg;
-            return SubdivisionHelpers.SafeNormalize((1.0 - meanS) * nSmooth + meanS * nAvg);
+            double t = info.FracSum / info.FracCount;
+            return SubdivisionHelpers.SafeNormalize((1.0 - t) * nSmooth + t * nAvg);
         }
 
         private static Vector3d ComputeSmoothInteriorLimitNormal(PolyLevel level, int v, int rStart, int n)
@@ -968,7 +1002,7 @@ namespace gs
 
                 Vector3d ej = level.Verts[level.VertRingNbrs[rStart + j]] - pv;
                 int f = level.VertRingFaces[rStart + j];
-                Vector3d fj = (level.IsAllQuads ? level.Verts[GetQuadOppositeVertex(level, f, v)] : ComputeFaceCentroid(level, f)) - pv;
+                Vector3d fj = (level.IsAllQuads ? level.Verts[GetQuadOppositeVertex(level, f, v)] : GetFaceCentroidCached(level, f)) - pv;
 
                 double we1 = ae * cj;
                 double we2 = ae * sj;
@@ -979,7 +1013,7 @@ namespace gs
                 t2 += we2 * ej + wf2 * fj;
             }
 
-            Vector3d normal = SubdivisionHelpers.SafeNormalize(t1.Cross(t2));
+            Vector3d normal = SubdivisionHelpers.SafeCrossNormalize(t1, t2);
             return normal == Vector3d.Zero ? ComputeAverageCornerNormal(level, v, rStart, n) : normal;
         }
 
@@ -1013,7 +1047,7 @@ namespace gs
                     e0 = 0.5 * w0;
                     ek = 0.5 * wk;
                     for (int j = 0; j < k; ++j)
-                        fOpp[j] = ComputeFaceCentroid(level, level.VertRingFaces[rStart + j]) - pv;
+                        fOpp[j] = GetFaceCentroidCached(level, level.VertRingFaces[rStart + j]) - pv;
                     for (int j = 1; j < k; ++j) {
                         Vector3d wj = level.Verts[level.VertRingNbrs[rStart + j]] - pv;
                         eInt[j - 1] = 0.25 * (wj + fOpp[j - 1] + fOpp[j]);
@@ -1048,22 +1082,38 @@ namespace gs
                 }
             }
 
-            Vector3d normal = SubdivisionHelpers.SafeNormalize(tAlong.Cross(tIn));
+            Vector3d normal = SubdivisionHelpers.SafeCrossNormalize(tAlong, tIn);
             return normal == Vector3d.Zero ? ComputeAverageCornerNormal(level, v, rStart, n) : normal;
         }
 
         private static Vector3d ComputeAverageCornerNormal(PolyLevel level, int v, int rStart, int n)
         {
             Vector3d pv = level.Verts[v];
+            double maxDist = 0.0;
+            for (int j = 0; j < n; ++j) {
+                Vector3d d = level.Verts[level.VertRingNbrs[rStart + j]] - pv;
+                double m = Math.Max(Math.Abs(d.x), Math.Max(Math.Abs(d.y), Math.Abs(d.z)));
+                if (m > maxDist)
+                    maxDist = m;
+            }
+            if (maxDist == 0.0 || !MathUtil.IsFinite(maxDist))
+                return Vector3d.Zero;
+
+            double invMax = 1.0 / maxDist;
             Vector3d sum = Vector3d.Zero;
             int faces = level.VertIsBoundary[v] ? n - 1 : n;
             for (int j = 0; j < faces; ++j) {
                 int jNext = (j + 1 == n) ? 0 : j + 1;
-                Vector3d d0 = level.Verts[level.VertRingNbrs[rStart + j]] - pv;
-                Vector3d d1 = level.Verts[level.VertRingNbrs[rStart + jNext]] - pv;
+                Vector3d d0 = (level.Verts[level.VertRingNbrs[rStart + j]] - pv) * invMax;
+                Vector3d d1 = (level.Verts[level.VertRingNbrs[rStart + jNext]] - pv) * invMax;
                 sum += d0.Cross(d1);
             }
             return SubdivisionHelpers.SafeNormalize(sum);
+        }
+
+        private static Vector3d GetFaceCentroidCached(PolyLevel level, int f)
+        {
+            return level.FaceCentroids != null ? level.FaceCentroids[f] : ComputeFaceCentroid(level, f);
         }
 
         private static int GetQuadOppositeVertex(PolyLevel level, int f, int v)
@@ -1075,16 +1125,28 @@ namespace gs
             return level.FaceVerts[start + 1];
         }
 
-        private static DPolyMesh BuildOutputMesh(PolyLevel level, Vector3d localOrigin)
+        private static DPolyMesh? BuildOutputMesh(PolyLevel level, Vector3d localOrigin, double scaleFromLocal, bool[] referenced, out string error)
         {
+            error = "";
             int nv = level.VertexCount;
             int nf = level.FaceCount;
             var mesh = new DPolyMesh(nv, nf, level.FaceVerts.Length);
 
             double[] xyz = new double[nv * 3];
             bool shift = localOrigin != Vector3d.Zero;
+            bool rescale = scaleFromLocal != 1.0;
             for (int i = 0; i < nv; ++i) {
-                Vector3d p = shift ? level.Verts[i] + localOrigin : level.Verts[i];
+                Vector3d p = level.Verts[i];
+                if (i >= referenced.Length || referenced[i]) {
+                    if (rescale)
+                        p *= scaleFromLocal;
+                    if (shift)
+                        p += localOrigin;
+                }
+                if (!p.IsFinite) {
+                    error = $"Output vertex {i} has non-finite coordinates.";
+                    return null;
+                }
                 xyz[3 * i] = p.x;
                 xyz[3 * i + 1] = p.y;
                 xyz[3 * i + 2] = p.z;

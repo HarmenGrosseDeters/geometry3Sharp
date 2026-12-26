@@ -33,10 +33,10 @@ namespace gs
         /// <summary> When true, projects final vertices onto the exact Loop limit surface. </summary>
         public bool ProjectToLimitSurface = false;
 
-        /// <summary> When true, interpolates UVs and vertex colors, propagates triangle groups, and computes analytic limit normals when present on <see cref="Input"/>. </summary>
+        /// <summary> When true, interpolates UVs and vertex colors, propagates triangle groups, and computes analytic limit normals when present on <see cref="Input"/>. Pinned boundary, crease, and corner vertices receive a single area-weighted average corner normal. </summary>
         public bool PreserveAttributes = true;
 
-        /// <summary> Maximum allowed triangle count before allocating each subdivision level. </summary>
+        /// <summary> Maximum allowed triangle count before allocating each subdivision level. Must be positive. </summary>
         public int MaxOutputTriangles = 4_000_000;
 
         /// <summary> Enables deterministic parallel execution above the internal work threshold. </summary>
@@ -71,6 +71,8 @@ namespace gs
         /// (<paramref name="v0"/>, <paramref name="v1"/>). A sharpness of <c>0</c> removes the crease;
         /// <see cref="double.PositiveInfinity"/> marks an infinitely sharp crease.
         /// Negative or NaN sharpness values cause <see cref="Compute"/> to return <see cref="SubdivisionStatus.InvalidInput"/>.
+        /// If both <see cref="SetCrease"/> and <see cref="SetCreaseEdge"/> target the same edge, the larger sharpness is used (<see cref="Math.Max(double, double)"/>).
+        /// Configured creases persist on this instance across <see cref="Input"/> changes until cleared with <see cref="ClearCreases"/>.
         /// </summary>
         public void SetCrease(int v0, int v1, double sharpness)
         {
@@ -84,6 +86,8 @@ namespace gs
         /// <summary>
         /// Sets the semi-sharp crease sharpness on <see cref="Input"/> edge ID <paramref name="eid"/>.
         /// A sharpness of <c>0</c> removes the crease; <see cref="double.PositiveInfinity"/> marks an infinitely sharp crease.
+        /// If both <see cref="SetCrease"/> and <see cref="SetCreaseEdge"/> target the same edge, the larger sharpness is used (<see cref="Math.Max(double, double)"/>).
+        /// Configured creases persist on this instance across <see cref="Input"/> changes until cleared with <see cref="ClearCreases"/>.
         /// </summary>
         public void SetCreaseEdge(int eid, double sharpness)
         {
@@ -117,8 +121,8 @@ namespace gs
                 return Fail(SubdivisionStatus.InvalidInput, "Input mesh is null.");
             if (Levels < 0)
                 return Fail(SubdivisionStatus.InvalidInput, "Levels must be non-negative.");
-            if (MaxOutputTriangles < 0)
-                return Fail(SubdivisionStatus.InvalidInput, "MaxOutputTriangles must be non-negative.");
+            if (MaxOutputTriangles <= 0)
+                return Fail(SubdivisionStatus.InvalidInput, "MaxOutputTriangles must be positive.");
             if (Input.VertexCount == 0 || Input.TriangleCount == 0)
                 return Fail(SubdivisionStatus.InvalidInput, "Input mesh must contain at least one vertex and one triangle.");
 
@@ -139,23 +143,45 @@ namespace gs
 
             if (Input.TriangleCount > MaxOutputTriangles)
                 return Fail(SubdivisionStatus.FaceLimitExceeded, $"Input triangle count {Input.TriangleCount} exceeds MaxOutputTriangles {MaxOutputTriangles}.");
+            if (3L * Input.TriangleCount > int.MaxValue)
+                return Fail(SubdivisionStatus.FaceLimitExceeded, "Input triangle index buffer exceeds 32-bit indexing capacity.");
 
             bool keepGroups = PreserveAttributes && Input.HasTriangleGroups;
             bool keepUVs = PreserveAttributes && Input.HasVertexUVs;
             bool keepColors = PreserveAttributes && Input.HasVertexColors;
             bool keepNormals = PreserveAttributes && Input.HasVertexNormals;
 
-            TriLevel? level = BuildInitialLevel(Input, keepGroups, keepUVs, keepColors, out Vector3d localOrigin, out SubdivisionStatus buildStatus, out string buildError);
+            TriLevel? level = BuildInitialLevel(
+                Input, keepGroups, keepUVs, keepColors,
+                out Vector3d localOrigin, out double scaleFromLocal, out bool[] referenced,
+                out SubdivisionStatus buildStatus, out string buildError);
             if (level == null)
                 return Fail(buildStatus, buildError);
+
+            // Pre-check projected counts across all requested levels before allocating any subdivided level.
+            {
+                long projNv = level.VertexCount;
+                long projNt = level.TriCount;
+                long projNe = level.EdgeCount;
+                for (int lvl = 0; lvl < Levels; ++lvl) {
+                    long nextNt = 4L * projNt;
+                    long nextNv = projNv + projNe;
+                    long nextNe = 2L * projNe + 3L * projNt;
+                    long nextCorners = 3L * nextNt;
+                    long nextRingEntries = 2L * nextNe;
+                    if (nextNt > MaxOutputTriangles)
+                        return Fail(SubdivisionStatus.FaceLimitExceeded, $"Subdivision level {lvl + 1} would produce {nextNt} triangles, exceeding MaxOutputTriangles {MaxOutputTriangles}.");
+                    if (nextNv > int.MaxValue || nextNt > int.MaxValue || nextNe > int.MaxValue || nextCorners > int.MaxValue || nextRingEntries > int.MaxValue)
+                        return Fail(SubdivisionStatus.FaceLimitExceeded, $"Subdivision level {lvl + 1} exceeds 32-bit indexing capacity.");
+                    projNv = nextNv;
+                    projNt = nextNt;
+                    projNe = nextNe;
+                }
+            }
 
             for (int lvl = 0; lvl < Levels; ++lvl) {
                 if (Cancellation.IsCancellationRequested)
                     return Fail(SubdivisionStatus.Cancelled, "Cancelled during subdivision.");
-
-                long nextTris = 4L * level.TriCount;
-                if (nextTris > MaxOutputTriangles || nextTris > int.MaxValue)
-                    return Fail(SubdivisionStatus.FaceLimitExceeded, $"Subdivision level {lvl + 1} would produce {nextTris} triangles, exceeding MaxOutputTriangles {MaxOutputTriangles}.");
 
                 bool needRingsOnChild = (lvl + 1 < Levels) || ProjectToLimitSurface || keepNormals;
                 TriLevel? next = SubdivideOnce(level, needRingsOnChild, out SubdivisionStatus stepStatus, out string stepError);
@@ -206,7 +232,11 @@ namespace gs
             if (limitColors != null)
                 level.Colors = limitColors;
 
-            Result = BuildOutputMesh(level, localOrigin, keepGroups, keepUVs, keepColors, limitNormals);
+            DMesh3? output = BuildOutputMesh(level, localOrigin, scaleFromLocal, referenced, keepGroups, keepUVs, keepColors, limitNormals, out string outError);
+            if (output == null)
+                return Fail(SubdivisionStatus.InvalidInput, outError);
+
+            Result = output;
             Status = SubdivisionStatus.Success;
             return true;
         }
@@ -243,9 +273,14 @@ namespace gs
             public bool[] VertIsBoundary = Array.Empty<bool>();
         }
 
-        private TriLevel? BuildInitialLevel(DMesh3 input, bool keepGroups, bool keepUVs, bool keepColors, out Vector3d localOrigin, out SubdivisionStatus status, out string error)
+        private TriLevel? BuildInitialLevel(
+            DMesh3 input, bool keepGroups, bool keepUVs, bool keepColors,
+            out Vector3d localOrigin, out double scaleFromLocal, out bool[] referenced,
+            out SubdivisionStatus status, out string error)
         {
             localOrigin = Vector3d.Zero;
+            scaleFromLocal = 1.0;
+            referenced = Array.Empty<bool>();
             status = SubdivisionStatus.Success;
             error = "";
 
@@ -271,18 +306,45 @@ namespace gs
                 verts[writeV] = p;
                 if (uvs != null) {
                     Vector2f uv = input.GetVertexUV(vid);
+                    if (!MathUtil.IsFinite(uv.x) || !MathUtil.IsFinite(uv.y)) {
+                        status = SubdivisionStatus.InvalidInput;
+                        error = $"Vertex {vid} has non-finite UV coordinates.";
+                        return null;
+                    }
                     uvs[writeV] = new Vector2d(uv.x, uv.y);
                 }
                 if (colors != null) {
                     Vector3f c = input.GetVertexColor(vid);
+                    if (!MathUtil.IsFinite(c.x) || !MathUtil.IsFinite(c.y) || !MathUtil.IsFinite(c.z)) {
+                        status = SubdivisionStatus.InvalidInput;
+                        error = $"Vertex {vid} has non-finite color values.";
+                        return null;
+                    }
                     colors[writeV] = new Vector3d(c.x, c.y, c.z);
                 }
                 writeV++;
             }
-            localOrigin = SubdivisionHelpers.ComputeLocalOrigin(verts);
-            if (localOrigin != Vector3d.Zero) {
-                for (int i = 0; i < nv; ++i)
-                    verts[i] -= localOrigin;
+
+            // Determine face-referenced vertices before computing local origin/scale so isolated vertices do not skew the frame.
+            referenced = new bool[nv];
+            foreach (int tid in input.TriangleIndices()) {
+                Index3i t = input.GetTriangle(tid);
+                if (t.a >= 0 && t.a < maxVid && oldToNew[t.a] >= 0) referenced[oldToNew[t.a]] = true;
+                if (t.b >= 0 && t.b < maxVid && oldToNew[t.b] >= 0) referenced[oldToNew[t.b]] = true;
+                if (t.c >= 0 && t.c < maxVid && oldToNew[t.c] >= 0) referenced[oldToNew[t.c]] = true;
+            }
+            SubdivisionHelpers.ComputeLocalFrame(verts, referenced, out localOrigin, out double scaleToLocal, out scaleFromLocal);
+            if (localOrigin != Vector3d.Zero || scaleToLocal != 1.0) {
+                for (int i = 0; i < nv; ++i) {
+                    if (!referenced[i])
+                        continue;
+                    Vector3d p = verts[i];
+                    if (localOrigin != Vector3d.Zero)
+                        p -= localOrigin;
+                    if (scaleToLocal != 1.0)
+                        p *= scaleToLocal;
+                    verts[i] = p;
+                }
             }
 
             // Build compact-keyed crease map combining vertex-pair and edge-ID creases.
@@ -495,11 +557,22 @@ namespace gs
             }
 
             int[] ringOffsets = new int[nv + 1];
-            int totalEntries = 0;
+            long totalEntriesLong = 0;
             for (int v = 0; v < nv; ++v) {
-                ringOffsets[v] = totalEntries;
-                totalEntries += vertEdgeDeg[v];
+                if (totalEntriesLong > int.MaxValue) {
+                    status = SubdivisionStatus.FaceLimitExceeded;
+                    error = "Vertex ring table exceeds 32-bit indexing capacity.";
+                    return false;
+                }
+                ringOffsets[v] = (int)totalEntriesLong;
+                totalEntriesLong += vertEdgeDeg[v];
             }
+            if (totalEntriesLong > int.MaxValue) {
+                status = SubdivisionStatus.FaceLimitExceeded;
+                error = "Vertex ring table exceeds 32-bit indexing capacity.";
+                return false;
+            }
+            int totalEntries = (int)totalEntriesLong;
             ringOffsets[nv] = totalEntries;
 
             int[] ringEdges = new int[totalEntries];
@@ -835,20 +908,27 @@ namespace gs
                 return;
 
             bool isBoundary = level.VertIsBoundary[v];
-            if (isBoundary) {
-                if (BoundaryMode == SubdivisionBoundaryMode.PinAll)
-                    return;
-                if (BoundaryMode == SubdivisionBoundaryMode.PinCorners && n == 2)
-                    return;
-            }
-
-            ClassifySharpEdges(level, rStart, rEnd, out int sharpCount, out int sNbr0, out int sNbr1, out double sSum, out bool anyInfinite);
-            if (sharpCount >= 3 && anyInfinite)
+            if (isBoundary && (BoundaryMode == SubdivisionBoundaryMode.PinAll || (BoundaryMode == SubdivisionBoundaryMode.PinCorners && n == 2)))
                 return;
+
+            SubdivisionHelpers.CreaseInfo info = SubdivisionHelpers.ClassifyCreases(
+                level.VertRingEdges, level.VertRingNbrs, level.EdgeIsBoundary, level.EdgeSharpness, rStart, rEnd);
+            if (info.HardCount >= 3)
+                return;
+
+            if (info.HardCount == 2) {
+                EvalCrease(level, outP, outUV, outCol, info.HardNbr0, info.HardNbr1, 0.125, 0.75, out Vector3d cp, out Vector2d cuv, out Vector3d cc);
+                if (info.FracCount == 0) {
+                    outP = cp; outUV = cuv; outCol = cc;
+                    return;
+                }
+                double tb = info.FracSum / info.FracCount;
+                BlendVertex(cp, cuv, cc, outP, outUV, outCol, tb, out outP, out outUV, out outCol);
+                return;
+            }
 
             double beta = n >= 2 ? LoopBeta(n) : 0.0;
             double selfW = 1.0 - n * beta;
-
             Vector3d pSmooth = selfW * outP;
             Vector2d uvSmooth = selfW * outUV;
             Vector3d cSmooth = selfW * outCol;
@@ -863,30 +943,7 @@ namespace gs
                 }
             }
 
-            if (sharpCount <= 1) {
-                outP = pSmooth;
-                outUV = uvSmooth;
-                outCol = cSmooth;
-                return;
-            }
-
-            if (sharpCount == 2) {
-                Vector3d pCrease = 0.125 * level.Verts[sNbr0] + 0.75 * outP + 0.125 * level.Verts[sNbr1];
-                Vector2d uvCrease = level.UVs != null ? 0.125 * level.UVs[sNbr0] + 0.75 * outUV + 0.125 * level.UVs[sNbr1] : Vector2d.Zero;
-                Vector3d cCrease = level.Colors != null ? 0.125 * level.Colors[sNbr0] + 0.75 * outCol + 0.125 * level.Colors[sNbr1] : Vector3d.Zero;
-                double t = anyInfinite ? 1.0 : Math.Min(1.0, 0.5 * sSum);
-                outP = t >= 1.0 ? pCrease : (1.0 - t) * pSmooth + t * pCrease;
-                outUV = t >= 1.0 ? uvCrease : (1.0 - t) * uvSmooth + t * uvCrease;
-                outCol = t >= 1.0 ? cCrease : (1.0 - t) * cSmooth + t * cCrease;
-                return;
-            }
-
-            double cornerT = Math.Min(1.0, sSum / sharpCount);
-            if (cornerT < 1.0) {
-                outP = (1.0 - cornerT) * pSmooth + cornerT * outP;
-                outUV = (1.0 - cornerT) * uvSmooth + cornerT * outUV;
-                outCol = (1.0 - cornerT) * cSmooth + cornerT * outCol;
-            }
+            ApplySoftCreaseRules(level, info, outP, outUV, outCol, pSmooth, uvSmooth, cSmooth, 0.125, 0.75, out outP, out outUV, out outCol);
         }
 
         private void ComputeLimitVertex(TriLevel level, int v, out Vector3d outP, out Vector2d outUV, out Vector3d outCol)
@@ -901,16 +958,24 @@ namespace gs
                 return;
 
             bool isBoundary = level.VertIsBoundary[v];
-            if (isBoundary) {
-                if (BoundaryMode == SubdivisionBoundaryMode.PinAll)
-                    return;
-                if (BoundaryMode == SubdivisionBoundaryMode.PinCorners && n == 2)
-                    return;
-            }
-
-            ClassifySharpEdges(level, rStart, rEnd, out int sharpCount, out int sNbr0, out int sNbr1, out double sSum, out bool anyInfinite);
-            if (sharpCount >= 3 && anyInfinite)
+            if (isBoundary && (BoundaryMode == SubdivisionBoundaryMode.PinAll || (BoundaryMode == SubdivisionBoundaryMode.PinCorners && n == 2)))
                 return;
+
+            SubdivisionHelpers.CreaseInfo info = SubdivisionHelpers.ClassifyCreases(
+                level.VertRingEdges, level.VertRingNbrs, level.EdgeIsBoundary, level.EdgeSharpness, rStart, rEnd);
+            if (info.HardCount >= 3)
+                return;
+
+            if (info.HardCount == 2) {
+                EvalCrease(level, outP, outUV, outCol, info.HardNbr0, info.HardNbr1, 1.0 / 6.0, 4.0 / 6.0, out Vector3d cp, out Vector2d cuv, out Vector3d cc);
+                if (info.FracCount == 0) {
+                    outP = cp; outUV = cuv; outCol = cc;
+                    return;
+                }
+                double tb = info.FracSum / info.FracCount;
+                BlendVertex(cp, cuv, cc, outP, outUV, outCol, tb, out outP, out outUV, out outCol);
+                return;
+            }
 
             Vector3d pSmoothLim = outP;
             Vector2d uvSmoothLim = outUV;
@@ -937,56 +1002,65 @@ namespace gs
                     cSmoothLim = (3.0 * outCol + wNbr * sumC) * invDenom;
             }
 
-            if (sharpCount <= 1) {
-                outP = pSmoothLim;
-                outUV = uvSmoothLim;
-                outCol = cSmoothLim;
-                return;
-            }
-
-            if (sharpCount == 2) {
-                Vector3d pCreaseLim = (level.Verts[sNbr0] + 4.0 * outP + level.Verts[sNbr1]) / 6.0;
-                Vector2d uvCreaseLim = level.UVs != null ? (level.UVs[sNbr0] + 4.0 * outUV + level.UVs[sNbr1]) / 6.0 : Vector2d.Zero;
-                Vector3d cCreaseLim = level.Colors != null ? (level.Colors[sNbr0] + 4.0 * outCol + level.Colors[sNbr1]) / 6.0 : Vector3d.Zero;
-                double t = anyInfinite ? 1.0 : Math.Min(1.0, 0.5 * sSum);
-                outP = t >= 1.0 ? pCreaseLim : (1.0 - t) * pSmoothLim + t * pCreaseLim;
-                outUV = t >= 1.0 ? uvCreaseLim : (1.0 - t) * uvSmoothLim + t * uvCreaseLim;
-                outCol = t >= 1.0 ? cCreaseLim : (1.0 - t) * cSmoothLim + t * cCreaseLim;
-                return;
-            }
-
-            double cornerT = Math.Min(1.0, sSum / sharpCount);
-            if (cornerT < 1.0) {
-                outP = (1.0 - cornerT) * pSmoothLim + cornerT * outP;
-                outUV = (1.0 - cornerT) * uvSmoothLim + cornerT * outUV;
-                outCol = (1.0 - cornerT) * cSmoothLim + cornerT * outCol;
-            }
+            ApplySoftCreaseRules(level, info, outP, outUV, outCol, pSmoothLim, uvSmoothLim, cSmoothLim, 1.0 / 6.0, 4.0 / 6.0, out outP, out outUV, out outCol);
         }
 
-        private static void ClassifySharpEdges(
-            TriLevel level, int rStart, int rEnd,
-            out int sharpCount, out int sNbr0, out int sNbr1, out double sSum, out bool anyInfinite)
+        private static void ApplySoftCreaseRules(
+            TriLevel level, SubdivisionHelpers.CreaseInfo info,
+            Vector3d pv, Vector2d uvv, Vector3d cv,
+            Vector3d pSmooth, Vector2d uvSmooth, Vector3d cSmooth,
+            double wNbr, double wSelf,
+            out Vector3d outP, out Vector2d outUV, out Vector3d outCol)
         {
-            sharpCount = 0;
-            sNbr0 = -1;
-            sNbr1 = -1;
-            sSum = 0.0;
-            anyInfinite = false;
-            for (int i = rStart; i < rEnd; ++i) {
-                int e = level.VertRingEdges[i];
-                double s = level.EdgeSharpness[e];
-                if (level.EdgeIsBoundary[e] || s > 0.0) {
-                    if (sharpCount == 0)
-                        sNbr0 = level.VertRingNbrs[i];
-                    else if (sharpCount == 1)
-                        sNbr1 = level.VertRingNbrs[i];
-                    sharpCount++;
-                    if (level.EdgeIsBoundary[e] || double.IsPositiveInfinity(s))
-                        anyInfinite = true;
-                    else
-                        sSum += s;
+            if (info.HardCount == 1) {
+                if (info.FracCount == 0) {
+                    outP = pSmooth; outUV = uvSmooth; outCol = cSmooth;
+                    return;
                 }
+                if (info.FracCount == 1) {
+                    EvalCrease(level, pv, uvv, cv, info.HardNbr0, info.FracNbr0, wNbr, wSelf, out Vector3d cp, out Vector2d cuv, out Vector3d cc);
+                    BlendVertex(pSmooth, uvSmooth, cSmooth, cp, cuv, cc, info.FracSum, out outP, out outUV, out outCol);
+                    return;
+                }
+                double t = info.FracSum / info.FracCount;
+                BlendVertex(pSmooth, uvSmooth, cSmooth, pv, uvv, cv, t, out outP, out outUV, out outCol);
+                return;
             }
+
+            if (info.FracCount <= 1) {
+                outP = pSmooth; outUV = uvSmooth; outCol = cSmooth;
+                return;
+            }
+            if (info.FracCount == 2) {
+                EvalCrease(level, pv, uvv, cv, info.FracNbr0, info.FracNbr1, wNbr, wSelf, out Vector3d cp, out Vector2d cuv, out Vector3d cc);
+                double t = 0.5 * info.FracSum;
+                BlendVertex(pSmooth, uvSmooth, cSmooth, cp, cuv, cc, t, out outP, out outUV, out outCol);
+                return;
+            }
+            double cornerT = info.FracSum / info.FracCount;
+            BlendVertex(pSmooth, uvSmooth, cSmooth, pv, uvv, cv, cornerT, out outP, out outUV, out outCol);
+        }
+
+        private static void EvalCrease(
+            TriLevel level, Vector3d pv, Vector2d uvv, Vector3d cv,
+            int n0, int n1, double wNbr, double wSelf,
+            out Vector3d cp, out Vector2d cuv, out Vector3d cc)
+        {
+            cp = wNbr * level.Verts[n0] + wSelf * pv + wNbr * level.Verts[n1];
+            cuv = level.UVs != null ? wNbr * level.UVs[n0] + wSelf * uvv + wNbr * level.UVs[n1] : Vector2d.Zero;
+            cc = level.Colors != null ? wNbr * level.Colors[n0] + wSelf * cv + wNbr * level.Colors[n1] : Vector3d.Zero;
+        }
+
+        private static void BlendVertex(
+            Vector3d p0, Vector2d uv0, Vector3d c0,
+            Vector3d p1, Vector2d uv1, Vector3d c1,
+            double t,
+            out Vector3d outP, out Vector2d outUV, out Vector3d outCol)
+        {
+            double s = 1.0 - t;
+            outP = s * p0 + t * p1;
+            outUV = s * uv0 + t * uv1;
+            outCol = s * c0 + t * c1;
         }
 
         private Vector3d ComputeLimitNormal(TriLevel level, int v)
@@ -998,28 +1072,32 @@ namespace gs
                 return Vector3d.Zero;
 
             bool isBoundary = level.VertIsBoundary[v];
-            if (isBoundary) {
-                if (BoundaryMode == SubdivisionBoundaryMode.PinCorners && n == 2) {
-                    Vector3d pv = level.Verts[v];
-                    Vector3d d0 = level.Verts[level.VertRingNbrs[rStart]] - pv;
-                    Vector3d d1 = level.Verts[level.VertRingNbrs[rStart + 1]] - pv;
-                    return SubdivisionHelpers.SafeNormalize(d0.Cross(d1));
-                }
-                return ComputeBoundaryLimitNormal(level, v, rStart, n);
+            if (isBoundary && (BoundaryMode == SubdivisionBoundaryMode.PinAll || (BoundaryMode == SubdivisionBoundaryMode.PinCorners && n == 2)))
+                return ComputeAverageCornerNormal(level, v, rStart, n);
+
+            SubdivisionHelpers.CreaseInfo info = SubdivisionHelpers.ClassifyCreases(
+                level.VertRingEdges, level.VertRingNbrs, level.EdgeIsBoundary, level.EdgeSharpness, rStart, rEnd);
+            if (info.HardCount >= 3)
+                return ComputeAverageCornerNormal(level, v, rStart, n);
+
+            if (info.HardCount == 2) {
+                if (!isBoundary)
+                    return ComputeAverageCornerNormal(level, v, rStart, n);
+                Vector3d nBnd = ComputeBoundaryLimitNormal(level, v, rStart, n);
+                if (info.FracCount == 0)
+                    return nBnd;
+                Vector3d nCorner = ComputeAverageCornerNormal(level, v, rStart, n);
+                double tb = info.FracSum / info.FracCount;
+                return SubdivisionHelpers.SafeNormalize((1.0 - tb) * nBnd + tb * nCorner);
             }
 
-            ClassifySharpEdges(level, rStart, rEnd, out int sharpCount, out _, out _, out double sSum, out bool anyInfinite);
             Vector3d nSmooth = ComputeSmoothInteriorLimitNormal(level, v, rStart, n);
-            if (sharpCount <= 1)
+            if (info.HardCount + info.FracCount <= 1)
                 return nSmooth;
 
             Vector3d nAvg = ComputeAverageCornerNormal(level, v, rStart, n);
-            if (anyInfinite)
-                return nAvg;
-            double meanS = sSum / sharpCount;
-            if (meanS >= 1.0)
-                return nAvg;
-            return SubdivisionHelpers.SafeNormalize((1.0 - meanS) * nSmooth + meanS * nAvg);
+            double t = info.FracSum / info.FracCount;
+            return SubdivisionHelpers.SafeNormalize((1.0 - t) * nSmooth + t * nAvg);
         }
 
         private static Vector3d ComputeSmoothInteriorLimitNormal(TriLevel level, int v, int rStart, int n)
@@ -1037,7 +1115,7 @@ namespace gs
                 t1 += CoreMath.Cos(i * theta) * p;
                 t2 += CoreMath.Sin(i * theta) * p;
             }
-            Vector3d normal = SubdivisionHelpers.SafeNormalize(t1.Cross(t2));
+            Vector3d normal = SubdivisionHelpers.SafeCrossNormalize(t1, t2);
             return normal == Vector3d.Zero ? ComputeAverageCornerNormal(level, v, rStart, n) : normal;
         }
 
@@ -1058,12 +1136,13 @@ namespace gs
                 tIn = 2.0 * ((level.Verts[level.VertRingNbrs[rStart + 1]] - pv) + (level.Verts[level.VertRingNbrs[rStart + 2]] - pv)) - (w0 + wk);
             } else {
                 // Biermann et al. (2000) exact across-boundary left eigenvector for k >= 4 incident triangles.
+                // Use cot(theta/2) = cos(theta/2) / sin(theta/2) to avoid 1 - cos(theta) cancellation for large k.
                 double theta = Math.PI / k;
                 double c = CoreMath.Cos(theta);
                 double s = CoreMath.Sin(theta);
                 double lambdaS = 0.375 + 0.25 * c;
                 double r1 = -0.125 * s;
-                double r2 = -0.375 * s / (1.0 - c);
+                double r2 = -0.375 * CoreMath.Cos(0.5 * theta) / CoreMath.Sin(0.5 * theta);
                 double m12 = 0.5 - lambdaS;
                 double m21 = 0.75 - lambdaS;
                 double det = 0.125 - m12 * m21;
@@ -1074,37 +1153,71 @@ namespace gs
                     tIn += CoreMath.Sin(j * theta) * (level.Verts[level.VertRingNbrs[rStart + j]] - pv);
             }
 
-            Vector3d normal = SubdivisionHelpers.SafeNormalize(tAlong.Cross(tIn));
+            Vector3d normal = SubdivisionHelpers.SafeCrossNormalize(tAlong, tIn);
             return normal == Vector3d.Zero ? ComputeAverageCornerNormal(level, v, rStart, n) : normal;
         }
 
         private static Vector3d ComputeAverageCornerNormal(TriLevel level, int v, int rStart, int n)
         {
             Vector3d pv = level.Verts[v];
+            double maxDist = 0.0;
+            for (int j = 0; j < n; ++j) {
+                Vector3d d = level.Verts[level.VertRingNbrs[rStart + j]] - pv;
+                double m = Math.Max(Math.Abs(d.x), Math.Max(Math.Abs(d.y), Math.Abs(d.z)));
+                if (m > maxDist)
+                    maxDist = m;
+            }
+            if (maxDist == 0.0 || !MathUtil.IsFinite(maxDist))
+                return Vector3d.Zero;
+
+            double invMax = 1.0 / maxDist;
             Vector3d sum = Vector3d.Zero;
             int faces = level.VertIsBoundary[v] ? n - 1 : n;
             for (int j = 0; j < faces; ++j) {
                 int jNext = (j + 1 == n) ? 0 : j + 1;
-                Vector3d d0 = level.Verts[level.VertRingNbrs[rStart + j]] - pv;
-                Vector3d d1 = level.Verts[level.VertRingNbrs[rStart + jNext]] - pv;
+                Vector3d d0 = (level.Verts[level.VertRingNbrs[rStart + j]] - pv) * invMax;
+                Vector3d d1 = (level.Verts[level.VertRingNbrs[rStart + jNext]] - pv) * invMax;
                 sum += d0.Cross(d1);
             }
             return SubdivisionHelpers.SafeNormalize(sum);
         }
 
-        private static DMesh3 BuildOutputMesh(TriLevel level, Vector3d localOrigin, bool keepGroups, bool keepUVs, bool keepColors, Vector3d[]? limitNormals)
+        private static DMesh3? BuildOutputMesh(
+            TriLevel level, Vector3d localOrigin, double scaleFromLocal, bool[] referenced,
+            bool keepGroups, bool keepUVs, bool keepColors, Vector3d[]? limitNormals, out string error)
         {
+            error = "";
             var mesh = new DMesh3(limitNormals != null, keepColors, keepUVs, keepGroups);
             int nv = level.VertexCount;
             bool shift = localOrigin != Vector3d.Zero;
+            bool rescale = scaleFromLocal != 1.0;
             for (int v = 0; v < nv; ++v) {
-                mesh.AppendVertex(shift ? level.Verts[v] + localOrigin : level.Verts[v]);
+                Vector3d p = level.Verts[v];
+                if (v >= referenced.Length || referenced[v]) {
+                    if (rescale)
+                        p *= scaleFromLocal;
+                    if (shift)
+                        p += localOrigin;
+                }
+                if (!p.IsFinite) {
+                    error = $"Output vertex {v} has non-finite coordinates.";
+                    return null;
+                }
+                mesh.AppendVertex(p);
                 if (keepUVs && level.UVs != null) {
                     Vector2d uv = level.UVs[v];
+                    if (!MathUtil.IsFinite(uv.x) || !MathUtil.IsFinite(uv.y)) {
+                        error = $"Output vertex {v} has non-finite UV coordinates.";
+                        return null;
+                    }
                     mesh.SetVertexUV(v, new Vector2f((float)uv.x, (float)uv.y));
                 }
                 if (keepColors && level.Colors != null) {
                     Vector3d c = level.Colors[v];
+                    if (!MathUtil.IsFinite(c.x) || !MathUtil.IsFinite(c.y) || !MathUtil.IsFinite(c.z)) {
+                        error = $"Output vertex {v} has non-finite color values.";
+                        return null;
+                    }
                     mesh.SetVertexColor(v, new Vector3f((float)c.x, (float)c.y, (float)c.z));
                 }
                 if (limitNormals != null) {
