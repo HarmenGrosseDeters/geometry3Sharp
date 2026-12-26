@@ -300,6 +300,7 @@ namespace gs
             qtFace.Add(-1);
             for (int f = 0; f < fEdge.Count; ++f) qt_update(f);
 
+            foreach (var p in StraightPoints) { p.Vertex = kv[toeIndex[p.Toe] + p.Point]; straightCorners.Add(p.Vertex); }
             // lateral limits: the normal rays at the ends of open toes, each through the toe ends that it passes within rounding
             var limits = new List<OwnLimit>();
             Dictionary<int, Vector2d> limitDir;
@@ -608,7 +609,7 @@ namespace gs
             }
         }
 
-        static bool polygon_ccw(List<Vector3d> p)
+        internal static bool polygon_ccw(List<Vector3d> p)
         {
             int best = 0;
             for (int i = 1; i < p.Count; ++i)
@@ -1255,6 +1256,19 @@ namespace gs
 
         // the toe ends that the end limits of other toes go through (limits_through_ends)
         readonly HashSet<int> straightCorners = new HashSet<int>();
+        /// <summary> planes that are one plane (the strips of the segments of a straight stretch): the first of them, for OutLabels </summary>
+        public Dictionary<int, int> SamePlane = new Dictionary<int, int>();
+        List<int> distinct_planes(List<int> l)
+        {
+            if (SamePlane.Count == 0) return l;
+            return l.Select(p => { int q; return SamePlane.TryGetValue(p, out q) ? q : p; }).Distinct().ToList();
+        }
+        /// <summary>
+        /// a point of a toe inside a straight stretch, beside its line by the rounding only: no corner. Pieces: those of the stretch. Within
+        /// Radius their planes meet in a tangle around the point; Realize takes it as the point
+        /// </summary>
+        internal sealed class StraightPoint { public int Toe, Point, Vertex; public HashSet<int> Pieces; public double Drop, Radius; }
+        internal List<StraightPoint> StraightPoints = new List<StraightPoint>();
         List<int> comp;
         HashSet<int> cut;
         List<int> ordered;
@@ -1298,7 +1312,7 @@ namespace gs
             if (u == w) return true;
             if (on_one_line(h, x)) return false;
             // (a limit that goes through another toe's end bends there by the rounding only: a ray would leave a sliver beside it)
-            if (hBar[h] >= toeBarriers && hBar[x] >= toeBarriers && straightCorners.Contains(v)) return false;
+            if (hBar[h] >= toeBarriers == hBar[x] >= toeBarriers && straightCorners.Contains(v)) return false;
             return K.Orient(u, v, w) < 0;
         }
 
@@ -1600,7 +1614,7 @@ namespace gs
                     foreach (int l in sectorLabels[sector]) zs = MathUtil.MinExact(zs, K.Height(l, r.x, r.y, lower));
                     o = mesh.AppendVertex(new Vector3d(r.x, r.y, fill ? -zs : zs));
                     sectorId[sector] = o;
-                    OutLabels.Add(sectorLabels[sector]);
+                    OutLabels.Add(distinct_planes(sectorLabels[sector]));
                     return o;
                 }
                 if (outId.TryGetValue(r, out o)) return o;
@@ -1608,7 +1622,7 @@ namespace gs
                 foreach (int l in labelsAt[r]) z = MathUtil.MinExact(z, K.Height(l, r.x, r.y, lower));     // (the output height: one zero on every runtime)
                 o = mesh.AppendVertex(new Vector3d(r.x, r.y, fill ? -z : z));
                 outId[r] = o;
-                OutLabels.Add(labelsAt[r]);
+                OutLabels.Add(distinct_planes(labelsAt[r]));
                 return o;
             };
             OutLabels.Clear();
@@ -1701,8 +1715,9 @@ namespace gs
                                           Dictionary<Vector2d, Vector2d> repOf)
         {
             MergedCount = 0;
+            merge_at_straight_points(labelsAt, barriersAt, repOf);
             if (!(radius > 0)) return;
-            var order = labelsAt.Keys.ToList();
+            var order = labelsAt.Keys.Where(p => repOf.ContainsKey(p) == false).ToList();
             order.Sort((a, b) => {
                 bool ba = barrierPos.Contains(a), bb = barrierPos.Contains(b);
                 if (ba != bb) return ba ? -1 : 1;
@@ -1741,6 +1756,35 @@ namespace gs
                 List<Vector2d> list;
                 if (grid.TryGetValue(k, out list) == false) { list = new List<Vector2d>(); grid[k] = list; }
                 list.Add(p);
+            }
+            foreach (Vector2d p in repOf.Keys.ToList()) { Vector2d q; if (repOf.TryGetValue(repOf[p], out q)) repOf[p] = q; }
+        }
+
+        // the positions around the points inside straight stretches go to them (StraightPoint): only corners of the stretch's own planes, on no
+        // other barrier than the two segments at the point
+        void merge_at_straight_points(Dictionary<Vector2d, List<int>> labelsAt, Dictionary<Vector2d, List<int>> barriersAt, Dictionary<Vector2d, Vector2d> repOf)
+        {
+            var at = new List<KeyValuePair<Vector2d, StraightPoint>>();
+            foreach (var s in StraightPoints) {
+                Vector2d p = K.Rounded(s.Vertex);
+                if (s.Radius > 0 && labelsAt.ContainsKey(p)) at.Add(new KeyValuePair<Vector2d, StraightPoint>(p, s));
+            }
+            if (at.Count == 0) return;
+            at = at.OrderBy(kv => kv.Key.x).ThenBy(kv => kv.Key.y).ToList();
+            double most = at.Max(kv => kv.Value.Radius);
+            List<double> xs = at.Select(kv => kv.Key.x).ToList();
+            foreach (Vector2d p in labelsAt.Keys.OrderBy(p => p.x).ThenBy(p => p.y).ToList()) {
+                int i = xs.BinarySearch(p.x - most);
+                for (i = i < 0 ? ~i : i; i < at.Count && xs[i] <= p.x + most; ++i) {
+                    Vector2d q = at[i].Key;
+                    StraightPoint s = at[i].Value;
+                    if (p == q || p.Distance(q) > s.Radius || labelsAt[p].All(l => s.Pieces.Contains(owner[l])) == false) continue;
+                    List<int> bp, bq;
+                    if (barriersAt.TryGetValue(p, out bp) && (barriersAt.TryGetValue(q, out bq) == false || bp.All(b => bq.Contains(b)) == false)) continue;
+                    repOf[p] = q;
+                    foreach (int l in labelsAt[p]) if (labelsAt[q].Contains(l) == false) labelsAt[q].Add(l);
+                    break;
+                }
             }
         }
 

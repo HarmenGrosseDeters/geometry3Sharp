@@ -1085,6 +1085,19 @@ documentation says so.
   at UTM coordinates without `LocalFrame` can still be refused (`SlopeViolation`), as before.
 - **Slopes that touch in one point.** The end line of one toe can pass the end of another that runs at an angle: the two
   parts of the domain then share only that point, at different heights. Like at a step each gets its own vertex there (`find_sectors`).
+- **Points on a straight stretch of a toe.** A point between the ends of a straight segment lies, turned or moved, beside the line
+  by a rounding. The strip planes of the two segments are then almost one plane, pass through one point and cross along an
+  arbitrary line: a needle of the length of the slope (1 turned design of 200 with such points was refused, 1 of 10 with segments of 4 mm).
+  Consecutive segments of one slope whose points lie within 8 ulps of the input's coordinates of the line between the first and the last
+  (`straight_runs`; with `LocalFrame` the ulps of the coordinates before the move) share the strip planes of the whole stretch.
+  Every piece keeps its own cones, so each segment keeps its part of the surface and its group. With d the largest distance of the
+  planes from the points (slope times offset plus height; 0 if the points are exactly on the line, and then nothing is lowered):
+  - the apex at such a point is d lower, the strip on the design side and all cone planes but the one next to the slope side's strip 4 d,
+    so no two of them cross on the slope side near the point except the one line that separates the segments;
+  - the toe lowering starts d deeper and its bound is d larger;
+  - what is left of the tangle (within 16 d / (s sin(θ/2)), at most 1e-4 of Tolerance, only corners of the stretch's own planes and on no
+    other barrier) is taken as the point itself (`merge_at_straight_points`), and the equal planes count as one when short edges collapse.
+  Points farther off the line are bends, as before.
 
 **Ground at the toe height (the toe band, #3818).** The slope is realized λ below the toe (fill: above). Where the
 terrain is within λ of the toe's height, that leaves a region about λ·(horizontal per vertical) wide, narrower than
