@@ -1122,6 +1122,10 @@ part can end up to ToeBand off the terrain there, which the snap certificate's b
 height slack count. The band scales with 2^k (ulps only). Designs that passed before are unchanged bit for bit, except with
 RequiredCatchLineAccuracy, where a first round that succeeds now changes the rounds after it (the result meets the
 accuracy as before).
+λ can be above ToeBand: with LocalFrame at map coordinates MinFeatureSize is that of the local coordinates (3e-10), while the measured rounding of
+short edges and the offsets of points on a straight stretch raise λ to 1e-8 to 1e-6. Ground at the toe's height then lies outside the band and
+the region keeps its strip. So where the run with ToeBand is refused too, it is made once more with a band of at least 2 λ, counted in the same
+bounds. It changes no design that one of the two runs before builds.
 
 **Ground that crosses the toe height at terrain points (#3870).** With Direction Auto the cut's region reaches λ over the crossing, as far as the
 ground needs to fall by λ, and the fill's as far to the other side. A terrain vertex or edge at exactly the toe's height lies between their two
