@@ -20,8 +20,9 @@ PARTIAL_ORDER = {f'MeshAlphaWrap.{n}.cs': i for i, n in enumerate(('Setup', 'Car
 
 
 def read_source(path, root=ROOT):
-    """the text of a library file; ExactMeshBoolean.cs and MeshAlphaWrap.cs are split into partial files (mesh_ops/<Name>.*.cs), read as one text"""
-    if str(path) in ('mesh_ops/ExactMeshBoolean.cs', 'mesh_ops/MeshAlphaWrap.cs'):
+    """the text of a library file; ExactMeshArrangement.cs, ExactMeshBoolean.cs and MeshAlphaWrap.cs are split into partial files (mesh_ops/<Name>.*.cs),
+    read as one text"""
+    if str(path) in ('mesh_ops/ExactMeshArrangement.cs', 'mesh_ops/ExactMeshBoolean.cs', 'mesh_ops/MeshAlphaWrap.cs'):
         stem = Path(str(path)).stem
         parts = sorted((root / 'mesh_ops').glob(stem + '.*.cs'), key=lambda f: (PARTIAL_ORDER.get(f.name, 0), f.name))
         if stem == 'MeshAlphaWrap':
