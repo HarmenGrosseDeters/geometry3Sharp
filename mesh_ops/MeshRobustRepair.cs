@@ -1083,6 +1083,7 @@ namespace gs
             reset_outputs();
             ComponentsFlippedByNesting = 0;
             HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = 0;
+            UnclearShellPoints = null;
             HollowsAskedTwice = false;
             HollowSpacesPutBack = false;
             ResultVolumeIoU = double.NaN;
@@ -1139,6 +1140,9 @@ namespace gs
             };
             foreach (LostPart part in LostParts)
                 part.Bounds = new AxisAlignedBox3d(s * part.Bounds.Min, s * part.Bounds.Max);
+            if (UnclearShellPoints != null)
+                foreach (MeshRobustRepairHollows.ShellPoints shell in UnclearShellPoints)
+                    shell.Scale(s);
             back(callersMesh);          // (the mesh the caller handed over, which Mesh may no longer be: it was scaled into the frame)
             back(Mesh);
             if (Solidify != null) {
@@ -1613,6 +1617,7 @@ namespace gs
                 HollowSpacesFilled = counts.Filled;
                 ThinHollowSpacesFilled = counts.Thin;
                 UnclearShellsFilled = counts.Unclear;
+                UnclearShellPoints = counts.UnclearPoints;
                 if (counts.Filled > counts.Thin && RefuseFilledHollows) {
                     ResultReason = ResultReason == "" ? HollowFilled : HollowFilled + "; " + ResultReason;
                     ok = false;
@@ -3562,6 +3567,8 @@ namespace gs
         /// also sees shells and bodies with holes, and looks at the result. Only reported
         /// </summary>
         public int UnclearShellsFilled { get; private set; }
+        // these shells, for the check of SolidBooleanPipeline
+        internal List<MeshRobustRepairHollows.ShellPoints> UnclearShellPoints;
 
         /// <summary>
         /// ResultReason of an Apply() that is false because the input has an outward shell inside an outward one (#2609) whose volume is more than half

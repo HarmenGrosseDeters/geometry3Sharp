@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
@@ -91,6 +92,45 @@ namespace geometry3Sharp.Tests
             var p = new SolidBooleanPipeline(inputs, Ops.Union) { RepairOnRefusal = true, RepairOnRefusalRefuseNotConfirmed = false };
             Assert.True(p.Compute(), p.Status + ": " + p.Error);
             Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        static DMesh3 Moved(DMesh3 mesh, double d, double across = 0) { MeshTransforms.Translate(mesh, d, across, 0.6 * across); return mesh; }
+        // a box with two inside-out boxes in it that overlap: the winding number is -1 where they do, and no turning helps
+        static DMesh3 Negative(double x) => Together(new[] { Moved(Cube(0, 2), x), Moved(Inverted(Cube(0.5, 1)), x), Moved(Inverted(Cube(0.7, 1.3)), x) });
+
+        /// <summary> a body in a body that runs the same way is solid, also in a file that is inside out elsewhere: the winding number is 2 in it and 1 around it (web pairs 838 and 869) </summary>
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ABodyInABody_IsSolid_AlsoWhereTheFileIsInsideOutElsewhere(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 open = Moved(Cube(0, 1), 30);        // (what the run refuses)
+            open.RemoveTriangle(open.TriangleIndices().First());
+            var p = new SolidBooleanPipeline(new List<DMesh3> { Invariance.Transformed(Together(new[] { Cube(0, 6), Cube(2, 4), Negative(20), open }), s), Invariance.Transformed(Cube(8, 9), s) }, Ops.Union);
+            Assert.True(p.Compute(), p.Status + ": " + p.Error + string.Join("|", p.Report.Route.Select(r => r.Name + ": " + r.Change)));
+            Assert.True(p.Report.RepairedInputs.Exists(r => r.UnclearShellsFilled > 0), string.Join("|", p.Report.Route.Select(r => r.Name + ": " + r.Change)));
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        /// <summary> any number of copies of the solid and of the shell in it, in both directions, exactly the same or a little apart: a shell with the other sign than around it is marked where it is filled </summary>
+        [Theory]
+        [InlineData(0.0)] [InlineData(1e-4)] [InlineData(0.03)]
+        public void AShellWithTheOtherSign_IsAlwaysMarked(double apart)
+        {
+            int asked = 0, settled = 0;
+            IEnumerable<DMesh3> Copies(int n, double lo, double hi) => Enumerable.Range(0, Math.Abs(n)).Select(i => Moved(n > 0 ? Cube(lo, hi) : Inverted(Cube(lo, hi)), i * apart, 0.7 * i * apart));
+            for (int solid = -3; solid <= 3; ++solid)
+                for (int shell = -5; shell <= 5; ++shell) {
+                    if (solid == 0 || shell == 0 || solid + shell == 0)
+                        continue;
+                    var p = new SolidBooleanPipeline(new List<DMesh3> { Together(Copies(solid, 0, 6).Concat(Copies(shell, 2, 4)).Concat(new[] { Negative(20) })), Cube(8, 9) }, Ops.Union) { RepairOnRefusalRefuseNotConfirmed = false };
+                    if (!p.Compute() || !p.Report.RepairedInputs.Exists(r => r.UnclearShellsFilled > 0))
+                        continue;
+                    ++asked;
+                    Assert.True(solid * (solid + shell) > 0 || p.Report.RepairVolumeNotConfirmed, solid + " copies of the solid, " + shell + " of the shell: filled without a mark");
+                    if (!p.Report.RepairVolumeNotConfirmed) ++settled;
+                }
+            Assert.True(asked > 10 && settled > 3, asked + " asked, " + settled + " settled");
         }
 
         // a shell filled in an input without a negative winding number, here one with a hole, is only reported, as before

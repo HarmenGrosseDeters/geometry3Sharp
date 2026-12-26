@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.Linq;
 using g3;
 
 namespace gs
@@ -495,30 +496,44 @@ namespace gs
 
         internal Action BeforeResultCheckForTests;
 
-        // whether the winding number of the mesh as given is negative in front of one of its triangles, what the boolean refuses as InsideOutInput (asked also of an open mesh and where another defect was
-        // refused first), and positive behind one. (The winding number falls along a normal, so the other sides need no look.) A file that is inside out as a whole, eg a solid stored twice that way, has
-        // no positive one: it is turned as a whole, with its hollow spaces (copies of the solid that fill one: FilledHollows)
-        static bool hasBothSigns(DMesh3 mesh)
+        // may one of the shells that the repair of this input took for solid be a hollow space that was meant? The wall of a hollow space runs against the solid, so where it is stored more often than the
+        // solid the winding number has the other sign behind it. So a shell is settled as solid where the number of the file as given has one sign at the points in it, and no triangle at its box has the
+        // other sign on a side, whatever else in the file is inside-out. (The number falls along a normal: only the front can be the negative side, only the back the positive one.) A file that is inside
+        // out as a whole has one sign too: it is turned as a whole, with its hollow spaces (copies of the solid that fill one: FilledHollows)
+        static bool mayBeHollow(DMesh3 given, List<MeshRobustRepairHollows.ShellPoints> shells)
         {
-            var winding = new ResultCheck.WindingNumber(mesh);
-            double step = 1e-5 * MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
-            int negative = 0, positive = 0;
-            gParallel.ForEach(mesh.TriangleIndices(), t => {
-                Vector3d c = mesh.GetTriCentroid(t), n = step * mesh.GetTriNormal(t);
-                if (System.Threading.Volatile.Read(ref negative) == 0 && winding.At(c + n) < -0.75)
-                    System.Threading.Interlocked.Exchange(ref negative, 1);
-                if (System.Threading.Volatile.Read(ref positive) == 0 && winding.At(c - n) > 0.75)
-                    System.Threading.Interlocked.Exchange(ref positive, 1);
+            var winding = new ResultCheck.WindingNumber(given);
+            double step = 1e-5 * MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
+            int[] triangles = given.TriangleIndices().ToArray();
+            var negative = new bool[triangles.Length];
+            var positive = new bool[triangles.Length];
+            gParallel.ForEach(Interval1i.Range(triangles.Length), k => {
+                Vector3d c = given.GetTriCentroid(triangles[k]), n = step * given.GetTriNormal(triangles[k]);
+                negative[k] = winding.At(c + n) < -0.75;
+                positive[k] = winding.At(c - n) > 0.75;
             });
-            return negative + positive == 2;
+            if (!Array.Exists(negative, x => x) || !Array.Exists(positive, x => x))
+                return false;
+            foreach (MeshRobustRepairHollows.ShellPoints shell in shells) {
+                double first = winding.At(shell.Inside[0]);
+                if (!shell.Inside.TrueForAll(p => winding.At(p) * Math.Sign(first) > 0.75))
+                    return true;
+                AxisAlignedBox3d box = shell.Box;
+                box.Expand(step + 0.01 * box.DiagonalLength);
+                bool[] other = first > 0 ? negative : positive;
+                for (int k = 0; k < triangles.Length; ++k)
+                    if (other[k] && box.Intersects(given.GetTriBounds(triangles[k])))
+                        return true;
+            }
+            return false;
         }
 
         // sets Report.RepairVolumeNotConfirmed (returned) and RepairResultError of a result with repaired copies
         bool markRepaired(List<DMesh3> given, List<SolidBooleanInputRepair> repairs, bool sheets)
         {
-            // (where an input has positive and negative winding numbers, a shell that the repair takes for solid may be a hollow that was meant, eg
+            // (where the winding number has one sign in a shell that the repair takes for solid and the other around it, the shell may be a hollow that was meant, eg
             // one stored more often than the solid around it, and the check below reads the inputs as the repair does, so it cannot see that)
-            bool filled = mayFillHollow = repairs.Exists(r => r.UnclearShellsFilled > 0 && hasBothSigns(given[r.Index]));
+            bool filled = mayFillHollow = repairs.Exists(r => r.UnclearShellsFilled > 0 && mayBeHollow(given[r.Index], r.UnclearShellPoints));
             // (a cutting surface has no solid that a point can be in: there the volumes of the repaired copies decide, also where one is NaN)
             for (int i = 0; i < given.Count; ++i)
                 sheets |= statedSheet(i);
@@ -647,6 +662,7 @@ namespace gs
                     e.Path = robust.ResultPath;
                     e.VolumeIoU = robust.ResultVolumeIoU;
                     e.UnclearShellsFilled = robust.UnclearShellsFilled;
+                    e.UnclearShellPoints = robust.UnclearShellPoints;
                     e.HollowSpacesPutBack = robust.HollowSpacesPutBack;
                     e.Difference = CopyDifference.Find(given[i], robust.Mesh, e.Path == MeshRobustRepair.ResultPaths.Solidify || e.Path == MeshRobustRepair.ResultPaths.AlphaWrap, () => Cancellation.IsCancellationRequested);
                     if (e.Difference == null)
@@ -665,7 +681,7 @@ namespace gs
             // (a solid with a repeated triangle is clean once that one is gone: the copy is another mesh then)
             if (e.Path == MeshRobustRepair.ResultPaths.PassThrough && e.Repaired.TriangleCount == given[i].TriangleCount)
                 return true;
-            var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, UnclearShellsFilled = e.UnclearShellsFilled, HollowSpacesPutBack = e.HollowSpacesPutBack, OpenPartsLost = e.OpenPartsLost, OpenPartsLostAreaShare = e.OpenPartsLostAreaShare, ClosedSurface = surface, OpenShare = OpenShare(given[i]), Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
+            var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, UnclearShellsFilled = e.UnclearShellsFilled, UnclearShellPoints = e.UnclearShellPoints, HollowSpacesPutBack = e.HollowSpacesPutBack, OpenPartsLost = e.OpenPartsLost, OpenPartsLostAreaShare = e.OpenPartsLostAreaShare, ClosedSurface = surface, OpenShare = OpenShare(given[i]), Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
             r.Difference = e.Difference;
             r.Copy = e.Repaired;
             MeasureInput(given[i], out r.VolumeBefore, out r.AreaBefore);

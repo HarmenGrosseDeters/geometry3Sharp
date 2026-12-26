@@ -239,6 +239,7 @@ namespace gs
             // (what describes the replaced repair and is not in take_attempt)
             AcceptedAsGiven = ResolvedOpenInput = HollowSpacesPutBack = TopologyChanged = false;
             HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = 0;
+            UnclearShellPoints = null;
             ThinComponentsRemoved = 0;
             ThinComponentsArea = 0;
             GenusBefore = GenusAfter = double.NaN;
