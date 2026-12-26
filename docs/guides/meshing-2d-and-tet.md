@@ -141,6 +141,17 @@ if (hull.Dimension == 2) {
 
 ---
 
+## 2D Splines, Fillets, and Sidescroller Ribbons
+
+- **Namespace & classes:** `g3.CatmullRomCurve2`, `g3.PolygonFillet2d`, `gs.PolygonEdgeRibbon2d`, `gs.FeatheredSkirt2d`
+- **Example:** [SidescrollerRibbonsExample.cs](../examples/SidescrollerRibbonsExample.cs)
+- **Splines (`CatmullRomCurve2`):** Open or closed 2D splines with `Uniform`, `Centripetal` (cusp-free per segment), or `Chordal` knots, exact Barry–Goldman evaluation, analytic first/second derivatives, curvature, and deterministic curvature-adaptive midpoint sampling (`SampleAdaptive`).
+- **Corner rounding (`PolygonFillet2d`):** Replaces corners above `MinTurnAngleDegrees` on a `Polygon2d` or `GeneralPolygon2d` (outer + holes) with circular arcs of `ArcSegments` segments; `ClampRadiusPerEdge` scales adjacent trim distances down to at most 98% of any shared edge so arcs never overlap (`SuccessClamped`).
+- **Normal-classified ribbons (`PolygonEdgeRibbon2d`):** Splits CCW outer and CW hole boundaries into contiguous `Top` (group `1`), `Side` (group `2`), and `Bottom` (group `3`) runs with continuous arc-length UVs, vertex colors `(zoneId / 2f, v, 1f)`, and miter beveling (`MiterLimit`).
+- **Feathered skirts (`FeatheredSkirt2d`):** Builds outward or inward alpha-feather strips (`VertexColors` `1 -> 0`) in triangle group `1`, optionally combined (`BuildOpaqueCoreAndSkirt`) with a `ConstrainedDelaunayMesh2` / `QualityMesh2` opaque core in group `0`.
+
+---
+
 ## 3D Tetrahedral Meshing (`MeshTetrahedralization`)
 
 - **Namespace & classes:** `gs.MeshTetrahedralization`, `gs.TetMeshMarkers`, `gs.TetMeshWriter`

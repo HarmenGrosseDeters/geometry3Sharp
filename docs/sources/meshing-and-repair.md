@@ -698,3 +698,10 @@ Implemented from published papers only; **no external code read or ported**. Reu
 |---|---|
 | Centre lines from level curves of the surface distance from each end | F. Lazarus, A. Verroust, *Level set diagrams of polyhedral objects*, Solid Modeling 1999 (idea; no code) |
 | Body segment lengths as shares of the height | R. Drillis, R. Contini, *Body segment parameters*, 1966 |
+
+## 2D Catmull-Rom splines (`CatmullRomCurve2`)
+
+| Component | Source |
+|---|---|
+| Centripetal (`alpha = 0.5`) and chordal (`alpha = 1.0`) Catmull-Rom knot parameterization guaranteeing cusp- and self-intersection-free segments | C. Yuksel, S. Schaefer, J. Keyser, *Parameterization and Applications of Catmull-Rom Curves*, Computer-Aided Design 43(7):747-755, 2011 |
+| Pyramidal evaluation of Catmull-Rom splines (implemented with analytic first/second derivatives from the recurrence) | P. J. Barry, R. N. Goldman, *A Recursive Evaluation Algorithm for a Class of Catmull-Rom Splines*, SIGGRAPH 1988, pp. 199-204 |
