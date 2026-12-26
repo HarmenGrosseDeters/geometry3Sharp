@@ -610,7 +610,7 @@ namespace gs
         public bool MeasureFilledSpace = false;
         /// <summary>
         /// MeasureFilledSpace: the share (0 to 1) of the input's area in front of which a large empty space, open to the outside, is solid in the result although its opening was no hole in the
-        /// surface, eg an attic between beams that got a false floor. A hole closed from open edge to open edge does not count, nor do gaps narrower than 1.5 % of the diagonal and rooms that
+        /// surface, eg an attic between beams that got a false floor. A hole closed from open edge to open edge (at least 75 % of the new surface's rim) does not count, nor do gaps narrower than 1.5 % of the diagonal and rooms that
         /// are closed all around. 0 for most results; from about 0.001 on it is worth a look at the result. NaN if not measured, if there is no result, or if cancelled
         /// </summary>
         public double FilledSpaceShare { get; private set; } = double.NaN;

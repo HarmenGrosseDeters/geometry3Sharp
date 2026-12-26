@@ -53,6 +53,19 @@ namespace geometry3Sharp.Tests
         internal static DMesh3 Attic() => Join(WithoutBottom(Box(0, 0, 3, 8, 6, 5), 3), Minus(Box(1, 1, 0, 7, 5, 3.2), Box(1.3, 1.3, -1, 6.7, 4.7, 4)));
         internal static DMesh3 FilledAttic() => Plus(Box(0, 0, 3, 8, 6, 5), Minus(Box(1, 1, 0, 7, 5, 3.2), Box(1.3, 1.3, -1, 6.7, 4.7, 4)));
 
+        // a roof of single sheets, open below, over a massive block: the way in is the gap of this width all around. The false floor of a filled one ends at the open edge of the roof outside and
+        // in the middle of the block's walls inside: 54 % (gap 0.5) to 70 % (gap 2) of its rim lies at open edges
+        internal static DMesh3 Canopy(double gap) => Join(WithoutBottom(Box(0, 0, 3, 8, 6, 5), 3), Box(gap, gap, 0, 8 - gap, 6 - gap, 3.2));
+        internal static DMesh3 FilledCanopy(double gap) => Plus(Box(0, 0, 3, 8, 6, 5), Box(gap, gap, 0, 8 - gap, 6 - gap, 3.2));
+
+        [Theory]
+        [InlineData(0.5)] [InlineData(1)] [InlineData(1.5)] [InlineData(2)]
+        public void AFloorBetweenOpenEdgesAndTheMiddleOfWalls_ClosesNoHole(double gap)
+        {
+            Assert.InRange(Share(Canopy(gap), FilledCanopy(gap)), 0.05, 0.9);
+            Assert.Equal(0, Share(Canopy(gap), Canopy(gap)));
+        }
+
         [Theory]
         [InlineData("room filled", 0.005, 0.05)]
         [InlineData("door closed", 0.003, 0.02)]

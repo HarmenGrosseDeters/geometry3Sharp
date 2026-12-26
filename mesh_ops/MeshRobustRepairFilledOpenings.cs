@@ -10,13 +10,13 @@ namespace gs
     /// - it is wide: the next triangle in the direction of the normal is at least MinWidth away, and the point q in the middle (at most MaxDepth from the surface) is at least MinClearance from every triangle
     /// - q is solid in the result
     /// - at least MinRays of the rays from q leave the input without a hit, and there run out of the result through new surface that does not close a hole of the input
-    /// New surface (farther than NewSurface from the input) is taken in connected patches. A patch closes a hole if at least half of its rim lies at open edges of the input: a hole of a scan is
-    /// closed from edge to edge, a false floor ends in the middle of walls and beams. Lengths are shares of the diagonal of the input's bounding box.
+    /// New surface (farther than NewSurface from the input) is taken in connected patches. A patch closes a hole if at least ClosedRim of its rim lies at open edges of the input: a hole of a scan is
+    /// closed from edge to edge, a false floor ends in the middle of walls and beams (and may lie at open edges elsewhere, eg where parts meet that share no corners). Lengths are shares of the diagonal of the input's bounding box.
     /// Not seen: narrow gaps, and rooms from which no ray gets out
     /// </summary>
     internal static class MeshRobustRepairFilledOpenings
     {
-        internal const double MinWidth = 0.015, MaxDepth = 0.02, MinClearance = 0.0075, NewSurface = 0.002, PatchEdge = 0.005, SamePoint = 1e-6, MinRays = 0.05;
+        internal const double MinWidth = 0.015, MaxDepth = 0.02, MinClearance = 0.0075, NewSurface = 0.002, PatchEdge = 0.005, SamePoint = 1e-6, MinRays = 0.05, ClosedRim = 0.75;
         internal const int Samples = 5000, Directions = 64, MaxAddedTriangles = 600000;
 
         // the share (0 to 1) of the input's area that counts. NaN if cancelled. cell: of the grid that made the result (0: none), which ends its new surface up to a cell away from an open edge
@@ -252,7 +252,7 @@ namespace gs
                             }
                         }
                     }
-                    closesHole.Add(rim > 0 && 2 * atEdges >= rim);
+                    closesHole.Add(rim > 0 && atEdges >= ClosedRim * rim);
                 }
             }
 

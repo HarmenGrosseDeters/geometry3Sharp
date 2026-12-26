@@ -224,7 +224,7 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 `MeasureFilledSpace = true` (off by default) sets `FilledSpaceShare`: the share of the input's area in front of which a large space, open to the outside in the input, is solid in the result, although its opening was no hole in the surface. It changes no result.
 
 - **What it finds:** eg an attic of thin roof sheets, open between the beams, that came back as a solid block; a door or a cup that was closed.
-- **What does not count:** a hole that was closed from open edge to open edge, as in a scan without a base.
+- **What does not count:** a hole that was closed from open edge to open edge, as in a scan without a base: at least 75 % of the rim of the new surface lies at open edges. A false floor that ends partly in the middle of walls counts, also where the rest of its rim runs along the edges of other sheets.
 - **What it cannot see:** gaps narrower than 1.5 % of the diagonal, rooms without any opening, and a body that was emptied.
 - **Single sheets:** a space whose opening ends in open edges counts as a closed hole, also when all of the space behind it was filled, eg a cup of single sheets. For such models 0 means little.
 - **Many bodies:** all lengths and the share refer to the whole file. Among many bodies, or beside one stray triangle far away, a filled body gives a small number or 0; then measure the bodies one by one.
