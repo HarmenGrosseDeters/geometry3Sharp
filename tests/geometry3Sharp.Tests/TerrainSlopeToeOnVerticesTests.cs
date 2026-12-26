@@ -144,5 +144,30 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        // a toe not quite along the terrain edge: the crossing is still off by up to centimetres if it is computed from rounded products
+        [Theory]
+        [InlineData(2e-11)]
+        [InlineData(1e-10)]
+        [InlineData(1e-9)]
+        public void Auto_ToeNearlyAlongATerrainEdge_TheCutEndsWhereTheTerrainCrossesTheToe(double off)
+        {
+            int crossings = 0;
+            foreach (int degrees in new[] { 10, 15, 20, 25, 30, 40, 50, 65 }) {
+                Func<Vector3d, Vector3d> place = Turned(degrees, 0), back = Turned(-degrees, 0);
+                var d = Design(0, false, TerrainSlopeDesign.Directions.Auto, false, place);
+                d.Toes.Clear();
+                d.Toes.Add(SlopeToe.Constant(new List<Vector3d> { place(new Vector3d(10.3, 10 - off / 2, 91.3)), place(new Vector3d(20.3, 10 + off / 2, 91.3)) },
+                                             false, SlopeToe.Sides.Left, SlopeSpec.Ratio(1)));
+                Assert.True(d.Compute(), $"{degrees}: {d.Status} {d.Message}");
+                foreach (Vector3d p in d.CatchLines.SelectMany(l => new[] { l.Points[0], l.Points[l.Points.Count - 1] }).Select(back).Where(p => Math.Abs(p.y - 10) < 1e-6)) {
+                    double x = Math.Floor(p.x), h0 = (x * 7 + 30) % 5 * 0.2, h1 = ((x + 1) * 7 + 30) % 5 * 0.2;
+                    if (p.x < 10.3 + 1e-6 || p.x > 20.3 - 1e-6) continue;
+                    Assert.Equal(91.3, 91 + h0 + (p.x - x) * (h1 - h0), 1e-7);
+                    crossings++;
+                }
+            }
+            Assert.True(crossings > 0);
+        }
     }
 }
