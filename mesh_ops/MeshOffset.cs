@@ -913,6 +913,8 @@ namespace gs
                 bool repairing = false; missingRefineCells = 0; missingWork = new_missing_work();
                 if (RepairsMissing && !suppressRefine && !suppressMissing && dcLast != null && NonManifoldTriangles == 0) {
                     repairing = cover.Bound > near;
+                    string reasonBefore = RefineRejectReason;
+                    if (at_limit(reasonBefore)) RefineRejectReason = "";      // (that of RefineUncertified: it does not end this repair)
                     var badCells = new List<Vector3i>();
                     var again = new RejectedCells(cell_at(mesh.CachedBounds.Max + ad * Vector3d.One, originLast, hLast));
                     MissingRound last = null;        // (the round before)
@@ -937,6 +939,7 @@ namespace gs
                     }
                     if (cover.Bound > near && !at_limit(RefineRejectReason) && !CancelF())
                         refine_tips(dcLast, localBase, finest, nodeValueLast, originLast, hLast, contourLast, tree, mesh, d, tol, near, ref result, ref cover, region, ref dev, ref unc);
+                    if (RefineRejectReason == "" && at_limit(reasonBefore)) RefineRejectReason = reasonBefore;
                     phase("refinemissing");
                 }
                 if (repairing && CancelF()) RefineRejectReason = Cut;       // (the result of the last round that was kept)
@@ -1034,15 +1037,19 @@ namespace gs
             if (region.Count == 0) return null;
             Func<Vector3i, double> fine = fine_node_value(tree, nodeValue, origin, h, d, F);
             var found = new List<Vector3i>[region.Count];
+            long most = MaxFineCells, all = 0;      // (once there are more the round is rejected, whichever cells were first)
             Action<int> cross = (i) => {
+                if (System.Threading.Interlocked.Read(ref all) > most) return;
                 Vector3i c = region[i];
                 long count = 0;
                 found[i] = new List<Vector3i>();
                 crossed_fine_cells(tree, fine, origin, h, Math.Abs(d), new Vector3i(F * c.x, F * c.y, F * c.z), F, F, found[i], ref count);
                 found[i].Sort((x, y) => x.z != y.z ? x.z.CompareTo(y.z) : (x.y != y.y ? x.y.CompareTo(y.y) : x.x.CompareTo(y.x)));
+                System.Threading.Interlocked.Add(ref all, found[i].Count);
             };
             if (UseParallel) gParallel.ForEach(Interval1i.Range(region.Count), cross);
             else for (int i = 0; i < region.Count; ++i) cross(i);
+            if (all > most) { if (!CancelF()) RefineRejectReason = "node limit"; return null; }
             var fineCells = new List<Vector3i>();
             foreach (List<Vector3i> l in found) fineCells.AddRange(l);
             RefineFineCells = fineCells.Count;
