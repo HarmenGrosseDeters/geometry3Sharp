@@ -67,19 +67,20 @@ namespace geometry3Sharp.Tests
             });
         }
 
-        // the library's own parser, which .NET Framework uses; its platform parser reads "-0" as 0
+        // with the library's own parser, which .NET Framework uses
         [Fact]
-        public void Arguments_use_the_exact_parser_where_the_platform_needs_it()
+        public void Arguments_read_a_float_with_the_exact_parser_too()
         {
             MeshIOUtil.ForceExactDecimal = true;        // (the same numbers either way, so tests that run now are not disturbed)
             try {
-                float value;
-                Assert.True(MeshIOUtil.TryParseFloat("16777217.00000000000000000001", out value));
-                Assert.Equal(16777218f, value);
-                Assert.True(MeshIOUtil.TryParseFloat("-1e60", out value));
-                Assert.Equal(float.NegativeInfinity, value);
-                Assert.False(MeshIOUtil.TryParseFloat("0,5", out value));
-                Assert.Equal(0f, value);
+                WithDecimalComma(() => {
+                    CommandArgumentSet args = Arguments();
+                    Assert.True(args.Parse(new[] { "-scale", "16777217.00000000000000000001" }));
+                    Assert.Equal(16777218f, args.Floats["-scale"]);
+                    Assert.True(args.Parse(new[] { "-scale", "-1e60" }));
+                    Assert.Equal(float.NegativeInfinity, args.Floats["-scale"]);
+                    Assert.False(args.Parse(new[] { "-scale", "0,5" }));
+                });
             } finally {
                 MeshIOUtil.ForceExactDecimal = false;
             }
