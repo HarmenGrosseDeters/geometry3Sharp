@@ -81,8 +81,9 @@ namespace gs
         /// the enclosed volume between the first fill of the hole and the final fill (the triangles of the remeshed region and 6 rings around it)
         /// is measured; when it is below -VolumeGuard times the cube of the diameter of the hole's bounding box, the fill is undone and the hole is
         /// filled with ConstrainToHoleInterior = true (<see cref="VolumeGuardRetried"/>). If that fill is not possible (it declines some holes) the
-        /// unconstrained fill is kept as it was. With KeepSurroundings (default) that fill was tried and declined before: then the hole is put back and Apply()
-        /// is false, because no fill is right (eg an open box that touches a second body at its hole, which shrank to almost nothing). Not used with an offset, with ConstrainToHoleInterior, or for holes of three vertices (one triangle, which moves nothing around it).
+        /// unconstrained fill is kept as it was. With KeepSurroundings (default) that fill was tried and declined before. The unconstrained one is then kept too, but not
+        /// if it lost a large piece of the part (more than a quarter of its volume, or of the cube of the diameter): the hole is put back and Apply() is false,
+        /// because no fill is right (eg an open box that touches a second body at its hole, which shrank to almost nothing). Not used with an offset, with ConstrainToHoleInterior, or for holes of three vertices (one triangle, which moves nothing around it).
         /// </summary>
         public double VolumeGuard = 0.03;
 
@@ -288,7 +289,7 @@ namespace gs
                     // this fill would be taken but for the degenerate triangle: the bare triangulation without one next. The other
                     // lengths change little about it, and on a narrow hole their remeshing can make hundreds of thousands of
                     // triangles. (Where an attempt is declined anyway, the order stays, so other fills are what they were.)
-                    // The same after a fill that the smoothing blew up: that comes from the triangles around the hole, not from the length
+                    // The same after a fill that the smoothing blew up: that comes mostly from the triangles around the hole, not from the length
                     // And after a large fill that is not sound: another length helped after 3 of 251 of those on 173 real models, and took most of the time
                     int bare = order.IndexOf(bareAttempt, next + 1);
                     if (bare > next + 1) { order.RemoveAt(bare); order.Insert(next + 1, bareAttempt); }
@@ -299,8 +300,8 @@ namespace gs
                         if (!double.IsNaN(change)) VolumeChange = change;
                         bool loss = !double.IsNaN(change) && change < -VolumeGuard;
                         if (insideDeclined) {
-                            // the fill inside the hole was not possible, and this one takes too much of the part away: none is right
-                            if (loss && snapshot.Covers(FillTriangles)) break;
+                            // the fill inside the hole was not possible, and this one takes a large piece of the part away: none is right
+                            if (loss && loses_the_part(change) && snapshot.Covers(FillTriangles)) break;
                         }
                         else if (loss && snapshot.Covers(FillTriangles))
                             VolumeGuardRetried = guard_refill(useLoop, snapshot);
@@ -1007,6 +1008,27 @@ namespace gs
             return double.IsNaN(c) || double.IsInfinity(c) ? double.NaN : c;
         }
 
+        const double LostShare = 0.25;
+
+        // The change of volume (guard_change, below 0) is a loss of a large piece of the part and not a corner cut off along the hole: more than
+        // LostShare of the volume of the filled part before, or of the cube of the hole's diameter (about a half ball over the hole)
+        bool loses_the_part(double change)
+        {
+            if (change < -LostShare) return true;
+            var part = new HashSet<int>(FillTriangles);
+            var stack = new Stack<int>(FillTriangles);
+            double volume = 0;
+            while (stack.Count > 0) {
+                int tid = stack.Pop();
+                volume += det_volume(Mesh, tid, guardOrigin);
+                Index3i nbrs = Mesh.GetTriNeighbourTris(tid);
+                for (int j = 0; j < 3; ++j)
+                    if (nbrs[j] != DMesh3.InvalidID && part.Add(nbrs[j])) stack.Push(nbrs[j]);
+            }
+            double lost = -change * guardDiameter * guardDiameter * guardDiameter;
+            return lost > LostShare * Math.Abs(volume + lost);
+        }
+
         // the guard's fill with the constrained mode: same settings, the loop given
         internal SmoothedHoleFill constrained_copy(EdgeLoop loop)
         {
@@ -1201,7 +1223,7 @@ namespace gs
         // BlownUpTriangles triangles, and grew more than BlownUpArea times and cuts the mesh as it is, or grew more than BlownUpAreaAnyway times.
         bool blows_up(MeshFaceSelection tris, double areaBefore, double targetEdgeLength)
         {
-            // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 159 on real models), which can make five times the triangles
+            // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 334 on real models), which can make five times the triangles
             if (tris.Count >= LargeFill && fill_cuts_mesh(tris.ToArray()))
                 return true;
             double area = area_of(tris);

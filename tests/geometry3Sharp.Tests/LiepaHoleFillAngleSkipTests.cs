@@ -29,7 +29,8 @@ namespace geometry3Sharp.Tests
         }
 
         // 0 flat circle, 1 to 4 more and more uneven circles, 5 flat star, 6 wild, 7 saddle, 8 flat comb of points on a grid (points on lines),
-        // 9 a tiny loop on a long tube (many triangles below the degenerate area of the mesh), 10 triangles without a normal at the loop
+        // 9 a tiny loop on a long tube (many triangles below the degenerate area of the mesh), 10 triangles without a normal at the loop,
+        // 11 the skirt folded back under the hole, by almost 180 degrees
         static DMesh3 Case(int kind, int seed, int n)
         {
             var r = new Random(seed);
@@ -41,8 +42,9 @@ namespace geometry3Sharp.Tests
                 if (kind == 8) p[i] = i < n / 2 ? new Vector3d(i, 0, 0) : new Vector3d(n - 1 - i, 2 + (i % 3 == 0 ? 1 : 0), 0);
             }
             if (kind == 9) return Skirt(p, r, (seed % 5 - 2) * 0.3, Math.Pow(10, 5 + seed % 4 * 0.25));
+            if (kind == 11) return Skirt(p.Select(q => new Vector3d(q.x, q.y, 1e-9 * q.z)).ToArray(), r, -0.5, Math.Pow(10, -7 - seed % 3));
             DMesh3 m = Skirt(p, r, (seed % 5 - 2) * 0.3);
-            for (int i = 0; kind == 10 && i < n; i += 3) m.SetVertex(n + i, 0.5 * (m.GetVertex(i) + m.GetVertex((i + n - 1) % n)));
+            for (int i = 0; kind == 10 && i < n; i += 3) m.SetVertex(n + i, m.GetVertex((i + n - 1) % n));
             return m;
         }
 
@@ -106,7 +108,7 @@ namespace geometry3Sharp.Tests
         static string Key(Index3i t) { var a = new[] { t.a, t.b, t.c }; int k = Array.IndexOf(a, a.Min()); return $"{a[k]} {a[(k + 1) % 3]} {a[(k + 2) % 3]}"; }
 
         [Theory]
-        [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)] [InlineData(4)] [InlineData(5)] [InlineData(6)] [InlineData(7)] [InlineData(8)] [InlineData(9)] [InlineData(10)]
+        [InlineData(0)] [InlineData(1)] [InlineData(2)] [InlineData(3)] [InlineData(4)] [InlineData(5)] [InlineData(6)] [InlineData(7)] [InlineData(8)] [InlineData(9)] [InlineData(10)] [InlineData(11)]
         public void TheFill_IsThatOfThePlainTable(int kind)
         {
             int failed = 0, second = 0;

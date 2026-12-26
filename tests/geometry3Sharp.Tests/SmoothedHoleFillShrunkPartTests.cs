@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
@@ -64,6 +65,33 @@ namespace geometry3Sharp.Tests
             Assert.True(Fill(m).Apply());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
             Assert.InRange(MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x, 0.799 * depth, 0.801 * depth);
+        }
+
+        // a long tube of 12 sides with a box on its open rim: the fill cuts the rim off, 0.052 of the cube of the hole's diameter and 2 percent of the
+        // part, which is above the guard and no reason to refuse it. A short one loses the same and is refused, as that is more than a quarter. The
+        // last one, of 6 sides and longer triangles, loses 6 percent of the part, but half the cube of the diameter
+        [Theory]
+        [InlineData(12, 40, 0.5, 0.2, true)] [InlineData(12, 8, 0.5, 0.2, true)] [InlineData(12, 5, 0.5, 0.2, true)] [InlineData(12, 4, 0.5, 0.2, false)] [InlineData(12, 4, 0.5, 0.1, false)]
+        [InlineData(12, 3, 0.5, 0.2, false)] [InlineData(6, 40, 2, 0.4, false)]
+        public void ASmallLossOfALongPart_IsNoReasonToRefuse(int n, int rows, double step, double edge, bool filled)
+        {
+            var m = new DMesh3();
+            for (int k = 0; k < rows; ++k)
+                for (int i = 0; i < n; ++i) m.AppendVertex(new Vector3d(Math.Cos(2 * Math.PI * i / n), Math.Sin(2 * Math.PI * i / n), -step * k));
+            int bottom = m.AppendVertex(new Vector3d(0, 0, -step * (rows - 1)));
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n;
+                for (int k = 0; k + 1 < rows; ++k) {
+                    m.AppendTriangle(k * n + i, (k + 1) * n + i, (k + 1) * n + j);
+                    m.AppendTriangle(k * n + i, (k + 1) * n + j, k * n + j);
+                }
+                m.AppendTriangle(bottom, (rows - 1) * n + j, (rows - 1) * n + i);
+            }
+            Box(m, new Vector3d(-2, -2, 0), new Vector3d(2, 2, 2), false);
+            var f = new SmoothedHoleFill(m, new MeshBoundaryLoops(m)[0]) { TargetEdgeLength = edge };
+            Assert.Equal(filled, f.Apply());
+            Assert.InRange(f.VolumeChange, n == 6 ? -0.6 : -0.25, -0.03);
+            if (filled) Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
         }
 
         // the guard decides: with 0 it is off, and the old fill comes back

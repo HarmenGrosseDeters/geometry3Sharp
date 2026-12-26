@@ -322,7 +322,7 @@ namespace g3
 
 
         // SolveMultipleRHS() without the conjugate gradients where the direct solve succeeds. For a region that is held at its border only they
-        // ran out of steps in all 17 smoothings of more than 10,000 vertices on real models (#4081), 1 to 15 s before the same direct solve
+        // ran out of steps in all 51 smoothings of more than 10,000 vertices on real models (#4081), 1 to 15 s before the same direct solve
         internal bool DirectFirst;
 
         /// <summary>
