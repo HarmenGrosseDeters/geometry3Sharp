@@ -211,6 +211,41 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", Invariance.Difference(Run(Similarity.Identity), Invariance.MappedBack(r, sim)));
         }
 
+        // the surface moves far past a box that stays: at the end no triangle of it is near the box
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ReducerProjectionKeepsAFixedPartOutsideOfAFarMove(string name)
+        {
+            Similarity sim = Similarity.ByName(name);
+            DMesh3 Ball(double radius)
+            {
+                var gen = new Sphere3Generator_NormalizedCube { EdgeVertices = 12, Radius = radius };
+                gen.Generate();
+                return new DMesh3(gen.MakeDMesh(), true, false, false);
+            }
+            DMesh3 m = Ball(1);
+            int first = m.MaxVertexID;
+            var box = new TrivialBox3Generator { Box = new Box3d(1.2 * new Vector3d(1, 0.3, 0.2).Normalized, new Vector3d(0.01, 0.01, 0.01)), NoSharedVertices = false };
+            box.Generate();
+            new MeshEditor(m).AppendMesh(box.MakeDMesh());
+            DMesh3 result = Invariance.Transformed(m, sim);
+            var constraints = new MeshConstraints();
+            for (int v = first; v < result.MaxVertexID; ++v)
+                constraints.SetOrUpdateVertexConstraint(v, VertexConstraint.Pinned);
+            var reducer = new Reducer(result) { PreventSelfIntersections = true };
+            reducer.SetExternalConstraints(constraints);
+            reducer.SetProjectionTarget(MeshProjectionTarget.Auto(Invariance.Transformed(Ball(3), sim)));
+            reducer.ReduceToTriangleCount(result.TriangleCount - 4);
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(result));
+            var parts = new MeshConnectedComponents(result);
+            parts.FindConnectedT();
+            Assert.Equal(2, parts.Count);
+            var meshes = parts.Components.Select(c => new DSubmesh3(result, c.Indices).SubMesh).OrderByDescending(x => x.TriangleCount).ToArray();
+            var tree = new DMeshAABBTree3(meshes[0], true);
+            Assert.All(meshes[1].Vertices(), v => Assert.True(Math.Abs(tree.WindingNumber(v)) < 0.5));
+            Assert.True(meshes[0].CachedBounds.MaxDim > 5 * sim.Scale);      // (the rest did move)
+        }
+
         // the projection onto the plane z = 0, without a collapse
         static DMesh3 Project(DMesh3 mesh, Similarity sim)
         {
