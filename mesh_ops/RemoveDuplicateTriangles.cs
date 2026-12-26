@@ -20,14 +20,14 @@ namespace gs
 
 		/// <summary>
 		/// maximum distance between corresponding vertices of duplicate triangles (they must be nearer than this; 0: triangles
-		/// with exactly the same corners). A finite value is an absolute distance. NaN (default): relative to the mesh, MathUtil.ZeroTolerancef times the diagonal of the
+		/// with exactly the same corners). A finite value is an absolute distance; one near the rounding of the coordinates can miss exact copies. NaN (default): relative to the mesh, MathUtil.ZeroTolerancef times the diagonal of the
 		/// bounds of its triangles (the 1.0.324 value 1e-6 for a mesh of diagonal 1); see EffectiveVertexTolerance
 		/// </summary>
 		public double VertexTolerance = double.NaN;
 
 		/// <summary> the vertex tolerance the last Apply() used (model units) </summary>
 		public double EffectiveVertexTolerance { get; private set; }
-        /// <summary> if true, only remove duplicates whose normals agree (dot &gt;= 0.99) </summary>
+        /// <summary> if true, only remove duplicates whose normals agree (dot &gt;= 0.99; with VertexTolerance 0: whose corners run the same way round) </summary>
         public bool CheckOrientation = true;
 
         /// <summary> number of triangles removed by the last Apply() </summary>
@@ -91,7 +91,10 @@ namespace gs
                         Mesh.GetTriVertices(buffer[i], ref x, ref y, ref z);
                         if (is_same_triangle(ref a, ref b, ref c, ref x, ref y, ref z, merge_r2) == false)
                             continue;
-                        remove_if_same_side(buffer[i], n, MathUtil.Normal(x, y, z));
+                        if (CheckOrientation && n.Dot(MathUtil.Normal(x, y, z)) < 0.99)
+                            continue;
+                        if (Mesh.RemoveTriangle(buffer[i], true, false) == MeshResult.Ok)
+                            ++Removed;
 					}
 				}
 			}
@@ -101,35 +104,22 @@ namespace gs
 
 
 
-		bool remove_if_same_side(int tid, Vector3d n, Vector3d n2)
-		{
-			if (CheckOrientation && n.Dot(n2) < 0.99)
-				return false;
-			if (Mesh.RemoveTriangle(tid, true, false) != MeshResult.Ok)
-				return false;
-			++Removed;
-			return true;
-		}
-
-
-		// VertexTolerance 0: the triangles with the same three corners, whatever their order (their centroids can differ by rounding, so the search below would miss some)
+		// VertexTolerance 0: the triangles with the same three corners, whatever their order (their centroids can differ by rounding, so the search above would miss some)
 		void remove_exact()
 		{
-			var kept = new Dictionary<Corners, List<Vector3d>>();      // the normals of the triangles that stay
+			var kept = new Dictionary<Corners, int>();      // which sides of the triangles stay (1 and 2; without a side: 1)
 			Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
 			for (int tid = 0; tid < Mesh.MaxTriangleID; ++tid) {
 				if (!Mesh.IsTriangle(tid))
 					continue;
 				Mesh.GetTriVertices(tid, ref a, ref b, ref c);
-				Vector3d n = MathUtil.Normal(a, b, c);
-				var key = new Corners(a, b, c);
-				if (kept.TryGetValue(key, out List<Vector3d> normals) == false)
-					kept[key] = normals = new List<Vector3d>();
-				bool removed = false;
-				for (int i = 0; i < normals.Count && removed == false; ++i)
-					removed = remove_if_same_side(tid, normals[i], n);
-				if (removed == false)
-					normals.Add(n);
+				var key = new Corners(a, b, c, out bool turned);
+				int side = CheckOrientation && turned ? 2 : 1;
+				kept.TryGetValue(key, out int sides);
+				if ((sides & side) != 0 && Mesh.RemoveTriangle(tid, true, false) == MeshResult.Ok)
+					++Removed;
+				else
+					kept[key] = sides | side;
 			}
 		}
 
@@ -137,12 +127,16 @@ namespace gs
 		struct Corners : IEquatable<Corners>
 		{
 			readonly Vector3d p, q, r;
-			public Corners(Vector3d a, Vector3d b, Vector3d c)
+			// turned: does a, b, c run the other way round than the ordered corners (exact, unlike normals; false if two of them are the same point)
+			public Corners(Vector3d a, Vector3d b, Vector3d c, out bool turned)
 			{
+				turned = false;
 				a = no_negative_zero(a); b = no_negative_zero(b); c = no_negative_zero(c);
-				if (b.CompareTo(a) < 0) { Vector3d t = a; a = b; b = t; }
-				if (c.CompareTo(b) < 0) { Vector3d t = b; b = c; c = t; }
-				if (b.CompareTo(a) < 0) { Vector3d t = a; a = b; b = t; }
+				if (b.CompareTo(a) < 0) { Vector3d t = a; a = b; b = t; turned = !turned; }
+				if (c.CompareTo(b) < 0) { Vector3d t = b; b = c; c = t; turned = !turned; }
+				if (b.CompareTo(a) < 0) { Vector3d t = a; a = b; b = t; turned = !turned; }
+				if (a == b || b == c)
+					turned = false;
 				p = a; q = b; r = c;
 			}
 			static Vector3d no_negative_zero(Vector3d v) { return new Vector3d(v.x + 0.0, v.y + 0.0, v.z + 0.0); }

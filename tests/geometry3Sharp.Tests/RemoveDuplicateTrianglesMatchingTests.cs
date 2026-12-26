@@ -148,6 +148,33 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ToleranceZero_WithoutAUsableNormal_TellsTheSidesApart()
+        {
+            // (thin, without area though the corners differ, tiny and huge: the normal is rounding or zero, the order of the corners is not)
+            Vector3d a = new Vector3d(0.1, 0.2, 0.3), b = new Vector3d(1.1, 0.7, 0.4);
+            foreach (Vector3d[] t in new[] {
+                new[] { a, b, 0.5 * (a + b) + new Vector3d(0, 1e-16, 0) }, new[] { a, b, a + 2 * (b - a) }, new[] { Vector3d.Zero, Vector3d.AxisX, 2 * Vector3d.AxisX },
+                new[] { 1e-200 * a, 1e-200 * b, 1e-200 * Vector3d.AxisZ }, new[] { 1e200 * a, 1e200 * b, 1e200 * Vector3d.AxisZ } })
+                foreach (bool checkOrientation in new[] { true, false }) {
+                    var m = new DMesh3();
+                    for (int k = 0; k < 6; ++k)
+                        m.AppendTriangle(m.AppendVertex(t[k % 3]), m.AppendVertex(t[(k + 1 + k / 3) % 3]), m.AppendVertex(t[(k + 2 - k / 3) % 3]));
+                    var op = new RemoveDuplicateTriangles(m) { VertexTolerance = 0, CheckOrientation = checkOrientation };
+                    Assert.True(op.Apply());
+                    Assert.Equal(checkOrientation ? new[] { 0, 3 } : new[] { 0 }, m.TriangleIndices().ToArray());
+                }
+            // two or three corners at one point: no sides
+            foreach (Vector3d c in new[] { a, b }) {
+                var m = new DMesh3();
+                foreach (Vector3d[] t in new[] { new[] { a, b, c }, new[] { b, a, c }, new[] { c, a, b }, new[] { a, c, b } })
+                    m.AppendTriangle(m.AppendVertex(t[0]), m.AppendVertex(t[1]), m.AppendVertex(t[2]));
+                var op = new RemoveDuplicateTriangles(m) { VertexTolerance = 0 };
+                Assert.True(op.Apply());
+                Assert.Equal(3, op.Removed);
+            }
+        }
+
+        [Fact]
         public void ToleranceZero_KeepsTheOtherSide_AndTrianglesNearby()
         {
             Vector3d a = new Vector3d(0.1, 0.2, 0), b = new Vector3d(1.3, 0.1, 0), c = new Vector3d(0.7, 0.9, 0);
