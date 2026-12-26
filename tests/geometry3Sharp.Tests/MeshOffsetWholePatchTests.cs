@@ -109,6 +109,47 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // A round edge whose result has one flat cut, a little deeper than the tolerance. The strips are long, so one triangle is near to a whole patch: the corners of a
+        // patch over the cut can all be near enough while the arc between them is not, and only its bulge tells
+        [Fact]
+        public void AFlatCutInARoundEdge_IsSeen_WhereverItLies()
+        {
+            const double Far = 0.3, Cell = 0.25 * Far;
+            DMesh3 m = Box(1);
+            foreach (double depth in new[] { 0.02 * Cell, 0.05 * Cell })
+                for (int i = 0; i < 60; ++i) {
+                    double half = Math.Acos(1 - depth / Far), at = 0.25 + i * (0.5 * Math.PI - 0.5) / 59;
+                    DMesh3 result = CutEdge(Far, at - half, at + half);
+                    // the middle of the cut is the farthest place of the arc over it
+                    double off = Distance(new DMeshAABBTree3(result, true), new Vector3d(0.5, 1 + Far * Math.Cos(at), 1 + Far * Math.Sin(at)));
+                    Assert.InRange(off, 0.999 * depth, 1.001 * depth);
+                    Func<Vector3d, bool> nearby = y => y.x > 0.3 && y.x < 0.7 && y.y > 1 && y.z > 1 && Math.Abs(Math.Atan2(y.z - 1, y.y - 1) - at) < 0.35;
+                    MeshOffset.Cover cover = MeshOffset.cover_offset(m, new DMeshAABBTree3(m, true), result, Far, Cell, 0.97 * depth, true, () => false, nearby);
+                    Assert.True(cover.Bound >= off, "cut at " + at + ", depth " + depth + ": bound " + cover.Bound + " below " + off);
+                }
+        }
+
+        // the strip of the offset over the edge y = z = 1 of the unit box: fine flat strips along x, and one flat cut between two angles
+        static DMesh3 CutEdge(double far, double from, double to)
+        {
+            var angles = new List<double>();
+            for (int k = 0; k <= 100; ++k) {
+                double a = -0.1 + k * (0.5 * Math.PI + 0.2) / 100;
+                if (a < from || a > to) angles.Add(a);
+            }
+            angles.Add(from); angles.Add(to);
+            angles.Sort();
+            var strip = new DMesh3();
+            foreach (double a in angles)
+                foreach (double x in new[] { -1.0, 200.0 })
+                    strip.AppendVertex(new Vector3d(x, 1 + far * Math.Cos(a), 1 + far * Math.Sin(a)));
+            for (int k = 0; k + 1 < angles.Count; ++k) {
+                strip.AppendTriangle(2 * k, 2 * k + 1, 2 * k + 3);
+                strip.AppendTriangle(2 * k, 2 * k + 3, 2 * k + 2);
+            }
+            return strip;
+        }
+
         // one corner of the patch out of reach is enough: the result may end there
         [Fact]
         public void EveryCornerOfAPatch_IsAsked()
