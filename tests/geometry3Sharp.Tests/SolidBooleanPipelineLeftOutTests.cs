@@ -570,7 +570,7 @@ namespace geometry3Sharp.Tests
             Assert.True(marked.Report.RepairVolumeNotConfirmed, marked.Report.LeftOutVolumeShare.ToString());
             Assert.InRange(marked.Report.LeftOutVolumeShare, pillars ? 1.2 : 0.09, pillars ? 1.6 : 0.12);
 
-            var strict = new SolidBooleanPipeline(single, LidBlock(20, 0, 0, 21, 1, 1), ExactMeshBoolean.Operations.Union) { RepairOnRefusal = true, RepairOnRefusalRefuseNotConfirmed = true };
+            var strict = new SolidBooleanPipeline(single, LidBlock(20, 0, 0, 21, 1, 1), ExactMeshBoolean.Operations.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = true };
             Assert.False(strict.Compute());
             Assert.True(strict.Report.RepairResultRefused);
         }

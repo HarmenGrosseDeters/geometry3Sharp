@@ -199,6 +199,37 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a leftover that would be neither (it comes out of the solid) does not keep a real inside-out part from being turned
+        [Fact]
+        public void AThinLeftoverThroughTheSurface_DoesNotKeepAnotherPartFromBeingTurned()
+        {
+            DMesh3 leftover = Box(1.5, 0.3, 0.3, 2.5, 0.7, 0.3 + 1e-9), part = Box(20, 20, 20, 21, 21, 21), a = Box(0, 0, 0, 2, 2, 2);
+            leftover.ReverseOrientation();
+            part.ReverseOrientation();
+            MeshEditor.Append(a, leftover);
+            MeshEditor.Append(a, part);
+            var p = new SolidBooleanPipeline(a, Box(1, 1, 1, 3, 3, 3), Ops.Union);
+            Assert.True(p.Compute(), p.Status + " " + p.Error);
+            Assert.Equal(1, Assert.Single(p.Report.TurnedInputs).Parts);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+            AssertSolid(p.Result, 16, 1e-9);
+        }
+
+        // an open input keeps everything: there the rest says nothing about where a part lies
+        [Fact]
+        public void AnInputThatIsNoSolid_KeepsItsLeftovers()
+        {
+            DMesh3 a = Box(0, 0, 0, 2, 2, 2), leftover = Box(3.3, 0.3, 0.3, 3.3 + 1e-9, 0.7, 0.7);
+            foreach (Index3i t in leftover.Triangles())
+                a.AppendTriangle(a.AppendVertex(leftover.GetVertex(t.a)), a.AppendVertex(leftover.GetVertex(t.c)), a.AppendVertex(leftover.GetVertex(t.b)));
+            var given = new List<DMesh3> { a };
+            var dropped = new List<SolidBooleanDroppedComponent>();
+            Assert.Same(given, SolidBooleanPipeline.DropThinInsideOut(given, new[] { false }, dropped));
+            Assert.Empty(dropped);
+            Assert.NotSame(given, SolidBooleanPipeline.DropThinInsideOut(given, new[] { true }, dropped));
+            Assert.Equal(12, Assert.Single(dropped).Triangles);
+        }
+
         // the same shape 100 times as thick is a part that was meant, also where it is stored twice
         [Theory]
         [InlineData(1)] [InlineData(2)]
