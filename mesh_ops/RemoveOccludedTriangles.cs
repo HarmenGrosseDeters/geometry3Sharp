@@ -49,7 +49,7 @@ namespace gs
 
         /// <summary>
         /// with PerVertex: a corner that is inside counts for a triangle only if the point in front of the triangle itself beside this corner is inside too. In front of a corner, along the mean
-        /// normal of its triangles, there can be another body that only touches this one along an edge
+        /// normal of its triangles, there can be another body that only touches this one along an edge. And a triangle goes if it is inside beside all three corners, whatever its corners are
         /// </summary>
         internal bool AskEachCorner = false;
 
@@ -200,7 +200,7 @@ namespace gs
             if (Cancelled())
                 return false;
 
-            bool insideBeside(int tid, int vid)
+            bool insideBeside(int tid, int vid, double iso)
             {
                 Vector3d n = Mesh.GetTriNormal(tid), c = Mesh.GetVertex(vid);
                 if (n.LengthSquared == 0)
@@ -208,7 +208,7 @@ namespace gs
                 Vector3d pt = c + (Mesh.GetTriCentroid(tid) - c) / 64 + n * EffectiveNormalOffset;
                 // (a triangle that is stored a second time the other way round takes about a half off the winding number in front of itself; in front of an outer face it is about 0)
                 if (InsideMode == CalculationMode.FastWindingNumber && pt.IsFinite)
-                    return spatial.FastWindingNumber(pt) > WindingIsoValue / 2;
+                    return spatial.FastWindingNumber(pt) > iso;
                 return isOccludedF(pt);
             }
 
@@ -224,7 +224,14 @@ namespace gs
                     Index3i tri = Mesh.GetTriangle(tid);
                     inside = false;
                     for (int k = 0; k < 3 && inside == false; ++k)
-                        inside = vertices[tri[k]] && (AskEachCorner == false || insideBeside(tid, tri[k]));
+                        inside = vertices[tri[k]] && (AskEachCorner == false || insideBeside(tid, tri[k], WindingIsoValue / 2));
+                    // (at the rim of a face that two boxes have in common the normals of the vertices point out of both. A triangle without area has no side in front.
+                    // Clearly inside: in front of an outer face that is stored a second time the other way round it is about a half)
+                    if (AskEachCorner && inside == false && Mesh.GetTriNormal(tid).LengthSquared > 0)
+                        {
+                        double clear = (1 + WindingIsoValue) / 2;
+                        inside = insideBeside(tid, tri[0], clear) && insideBeside(tid, tri[1], clear) && insideBeside(tid, tri[2], clear);
+                    }
 
                 } else {
                     Vector3d c = Mesh.GetTriCentroid(tid);

@@ -182,9 +182,26 @@ namespace geometry3Sharp.Tests
                 DMesh3 m = All(Box(Vector3d.Zero, 0.5, 3), Box(new Vector3d(1, 0, 0), 0.5, 3), Box(new Vector3d(1, 1, 0), 0.5, 3));
                 int n = m.TriangleCount;
                 Assert.True(new MeshAutoRepair(m) { RemoveMode = mode, PostRepairCleanup = true }.Apply());
-                Assert.True(m.IsClosed());
-                Assert.True(m.TriangleCount < n);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+                Assert.Equal(n - 4 * 8, m.TriangleCount);       // (all of them, also those with every corner at the rim of the common face)
                 Assert.Equal(3, Invariance.Volume(m), 9);
+            }
+        }
+
+        // a triangle without area has no side in front: it stays where it is, on the outside
+        [Fact]
+        public void ATriangleWithoutAreaIsNotInside()
+        {
+            DMesh3 m = Box(Vector3d.Zero, 1, 3);
+            int e = m.EdgeIndices().First();
+            Index2i ends = m.GetEdgeV(e);
+            Assert.Equal(MeshResult.Ok, m.SplitEdge(e, out DMesh3.EdgeSplitInfo split));
+            m.SetVertex(split.vNew, m.GetVertex(ends.a));       // (two triangles with two corners at one place)
+            Assert.Contains(m.TriangleIndices(), t => m.GetTriNormal(t).LengthSquared == 0);
+            foreach (var mode in new[] { RemoveOccludedTriangles.CalculationMode.FastWindingNumber, RemoveOccludedTriangles.CalculationMode.SimpleOcclusionTest }) {
+                var remove = new RemoveOccludedTriangles(m) { PerVertex = true, AskEachCorner = true, InsideMode = mode };
+                Assert.True(remove.Apply());
+                Assert.Empty(remove.RemovedT);
             }
         }
 
