@@ -492,6 +492,22 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary> a non-finite vertex elsewhere does not stop the option: the finite part reduces, both directions within eps </summary>
+        // A large reduction makes millions of certificates: they reuse their lists (#4171). Before, this reduction allocated about twice as much.
+        [Fact]
+        public void TwoSidedReductionAllocatesLittle()
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 41 }.Generate().MakeDMesh();
+            gParallel.SerialOnThisThread = true;
+            try {
+                var r = new Reducer(m) { MaxDeviation = 0.01, MaxDeviationTwoSided = true };
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                r.ReduceToTriangleCount(4);
+                long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.InRange(m.TriangleCount, 50, 5000);
+                Assert.True(bytes < 1_000_000_000, $"{bytes} bytes");     // 835 MB, before 1,157 MB
+            } finally { gParallel.SerialOnThisThread = false; }
+        }
+
         [Fact]
         public void TwoSided_InputWithANonFiniteTriangle()
         {

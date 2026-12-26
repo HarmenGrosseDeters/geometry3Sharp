@@ -480,7 +480,7 @@ namespace g3
                 }
             }
             bool ok = true;
-            gParallel.ForRange(tris.Count, (k) => {
+            gParallel.ForRangeSmall(tris.Count, (k) => {
                 if (ok && deviationBounds.IsWithin(deviationTarget, tris[k].V0, tris[k].V1, tris[k].V2, MaxDeviation, MaxDeviationDepth, cache, ParallelDeviationCheck) == false)
                     ok = false;
             });
