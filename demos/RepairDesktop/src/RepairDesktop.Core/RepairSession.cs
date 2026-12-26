@@ -251,11 +251,15 @@ public static class RepairSession
                 ? new Dictionary<string, long>(repair.PhaseMilliseconds)
                 : new Dictionary<string, long>();
 
+            int lostOpenPieces = LeftoverPieces.CountLostOpenPieces(input, volume.LostTriangleIds);
+            int flatTriangles = hasResult ? LeftoverPieces.CountFlatTriangles(result!) : 0;
+
             (VerdictKind verdict, string headline, List<string> marks) = EvaluateVerdict(
                 options, applied, hasResult, oracleClean, oracleReason,
                 after, repair.ResultLosses, repair.HollowSpacesFilled, repair.ThinHollowSpacesFilled,
                 filledSpaces, volume, refusal, printable,
-                repair.UnclearShellsFilled, repair.ComponentsFlippedByNesting, repair.ResultPath, repair.LooseTrianglesLeftOut);
+                repair.UnclearShellsFilled, repair.ComponentsFlippedByNesting, repair.ResultPath, repair.LooseTrianglesLeftOut, repair.ThinComponentsRemoved,
+                lostOpenPieces, flatTriangles);
 
             sw.Stop();
             progress?.Report(new ProgressUpdate($"Done: {verdict}", sw.Elapsed.TotalSeconds, headline));
@@ -288,6 +292,9 @@ public static class RepairSession
             {
                 UnclearShellsFilled = repair.UnclearShellsFilled,
                 LooseTrianglesLeftOut = repair.LooseTrianglesLeftOut,
+                ThinPiecesLeftOut = repair.ThinComponentsRemoved,
+                OpenPiecesMissing = lostOpenPieces,
+                FlatTrianglesInResult = flatTriangles,
                 SourcePath = sourcePath
             };
         }
@@ -333,7 +340,10 @@ public static class RepairSession
         int unclearShellsFilled = 0,
         int componentsFlippedByNesting = 0,
         MeshRobustRepair.ResultPaths resultPath = MeshRobustRepair.ResultPaths.None,
-        int looseTrianglesLeftOut = 0)
+        int looseTrianglesLeftOut = 0,
+        int thinPiecesLeftOut = 0,
+        int openPiecesMissing = 0,
+        int flatTrianglesInResult = 0)
     {
         var marks = new List<string>();
 
@@ -400,6 +410,15 @@ public static class RepairSession
 
         if (looseTrianglesLeftOut > 0)
             marks.Add($"Loose triangles of the file left out of the result: {looseTrianglesLeftOut}");
+
+        if (thinPiecesLeftOut > 0)
+            marks.Add($"Pieces without thickness (loose sheets) left out of the result: {thinPiecesLeftOut}");
+
+        if (openPiecesMissing > 0)
+            marks.Add($"Open pieces of the file missing from the result: {openPiecesMissing}");
+
+        if (flatTrianglesInResult > 0)
+            marks.Add($"Places without thickness in the result (cannot be printed): {flatTrianglesInResult} triangles");
 
         if (unclearShellsFilled > 0)
             marks.Add($"Unclear inner shells filled as solid: {unclearShellsFilled}");

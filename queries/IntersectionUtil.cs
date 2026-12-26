@@ -48,6 +48,21 @@ namespace g3
 
 
         /// <summary>
+        /// The discriminant a1*a1 - a0 of the line against the sphere, with a1 = direction.diff and a0 = |diff|^2 - r^2 (diff = origin -
+        /// center). That form loses all digits for an origin far from the sphere. Beyond 8 radii the same value is taken as r^2 minus
+        /// the squared distance of the center from the line, which does not. Nearer, and for a direction that is not normalized, the
+        /// first form is used.
+        /// </summary>
+        internal static double SphereDiscriminant(ref Vector3d diff, ref Vector3d direction, double radius, double a1, double a0)
+        {
+            double dd = direction.LengthSquared;
+            if (diff.LengthSquared <= 64 * radius * radius || !(Math.Abs(dd - 1) < 1e-5))
+                return a1 * a1 - a0;
+            return radius * radius - diff.Cross(direction).LengthSquared / dd;
+        }
+
+
+        /// <summary>
         /// Test if line intersects sphere
         /// </summary>
         public static bool LineSphereTest(ref Vector3d lineOrigin, ref Vector3d lineDirection, ref Vector3d sphereCenter, double sphereRadius)
@@ -65,7 +80,7 @@ namespace g3
             double a1 = lineDirection.Dot(diff);
 
             // Intersection occurs when Q(t) has real roots.
-            double discr = a1 * a1 - a0;
+            double discr = SphereDiscriminant(ref diff, ref lineDirection, sphereRadius, a1, a0);
             return (discr >= 0);
         }
 
@@ -87,7 +102,7 @@ namespace g3
             double a1 = lineDirection.Dot(diff);
 
             // Intersection occurs when Q(t) has real roots.
-            double discr = a1 * a1 - a0;
+            double discr = SphereDiscriminant(ref diff, ref lineDirection, sphereRadius, a1, a0);
             if (discr > 0) {
                 result.intersects = true;
                 result.numIntersections = 2;
@@ -137,7 +152,7 @@ namespace g3
                 return false;
 
             // Intersection occurs when Q(t) has double roots.
-            double discr = a1 * a1 - a0;
+            double discr = SphereDiscriminant(ref diff, ref rayDirection, sphereRadius, a1, a0);
             return (discr >= 0);
         }
 

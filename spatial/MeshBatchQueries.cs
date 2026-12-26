@@ -99,8 +99,7 @@ namespace g3
     /// Thread safety: the tree and its mesh are only read; the mesh must not change during a call, and a
     /// DMeshAABBTree3.TriangleFilterF must be thread-safe with Parallel (the default).
     /// A batch does not throw for a bad query (see RayStatus and PointStatus), and a stale or unbuilt tree is
-    /// BatchStatus.MeshModified instead of the single call's exception (an unbuilt tree of an empty mesh is not told apart
-    /// from a built one: every query has no result). An exception of the user's TriangleFilterF, or a mesh modified during
+    /// BatchStatus.MeshModified instead of the single call's exception. An exception of the user's TriangleFilterF, or a mesh modified during
     /// the call, ends the batch as it ends a single call (several at once from the worker threads as AggregateException)
     /// with the results partly written.
     /// </summary>
@@ -234,7 +233,7 @@ namespace g3
                     for (int i = 0; i < points.Length; ++i)
                         if (points[i].IsFinite) { tree.FastWindingNumber(points[i]); break; }
                 } else if (method == InsideMethod.ExactWindingNumber) {
-                    if (tree.GetType() == typeof(DMeshAABBTree3) && !tree.ForceLegacyWindingCache) {
+                    if (tree.WindingNumberIsExactCache) {
                         for (int i = 0; i < points.Length; ++i)
                             if (points[i].IsFinite) {
                                 exactCache = tree.GetExactWindingCache();
@@ -276,7 +275,7 @@ namespace g3
             if (bs != BatchStatus.Ok)
                 return bs;
             double maxDist = options.MaxDistance;
-            bool empty = tree.Mesh.TriangleCount == 0;      // (nothing to hit; an unbuilt tree of an empty mesh is not told apart from a built one)
+            bool empty = tree.Mesh.TriangleCount == 0;      // (nothing to hit)
             Action<int> one = i => {
                 Ray3d ray = rays[i];
                 RayStatus rs = RayStatus.Ok;

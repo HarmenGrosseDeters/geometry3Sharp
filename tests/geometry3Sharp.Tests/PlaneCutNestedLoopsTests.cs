@@ -38,6 +38,128 @@ namespace geometry3Sharp.Tests
             return cut;
         }
 
+        // a block 4 wide and 1 high with a boss 2 wide and 1 high in its middle, 3 long: the mean of the corners of a section lies in line with the top of the block
+        static DMesh3 BlockWithBoss(double height = 1)
+        {
+            var mesh = new DMesh3();
+            var profile = new[] { (-2.0, -1.0), (2, -1), (2, 0), (1, 0), (1, height), (-1, height), (-1, 0), (-2, 0) };
+            foreach (double x in new[] { 0.0, 3.0 })
+                foreach (var (y, z) in profile)
+                    mesh.AppendVertex(new Vector3d(x, y, z));
+            foreach (var (a, b, c) in new[] { (0, 1, 2), (0, 2, 3), (0, 3, 6), (0, 6, 7), (3, 4, 5), (3, 5, 6) }) {
+                mesh.AppendTriangle(a, c, b);
+                mesh.AppendTriangle(a + 8, b + 8, c + 8);
+            }
+            for (int i = 0; i < 8; ++i) {
+                int j = (i + 1) % 8;
+                mesh.AppendTriangle(i, j, j + 8);
+                mesh.AppendTriangle(i, j + 8, i + 8);
+            }
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(mesh));
+            return mesh;
+        }
+
+        // the fan to that mean has two triangles without area, so FillHoles refused the cap and SolidPlaneCut took the exact way
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void LoopWithItsMeanInLineWithAnEdge_GetsACleanCap(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            foreach (double side in new[] { 1.0, -1.0 }) {
+                DMesh3 mesh = Invariance.Transformed(BlockWithBoss(), s);
+                Vector3d origin = s.Apply(new Vector3d(1.3, 0.1, 0.2)), normal = s.ApplyDirection(new Vector3d(side, 0, 0));
+                MeshPlaneCut cut = CutAt(mesh, origin, normal);
+                Assert.Single(cut.CutLoops);
+                Assert.True(cut.FillHoles(7));
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true));
+                int[] cap = cut.LoopFillTriangles.Single();
+                Assert.Equal(cut.CutLoops[0].VertexCount - 2, cap.Length);      // (no vertex in the middle)
+                Assert.Equal(6 * s.Scale * s.Scale, cap.Sum(mesh.GetTriArea), 6e-5 * s.Scale * s.Scale);
+                if (frame == Similarity.RotatedUtmMillimetre.Name)      // (its coordinates are too coarse for the plain cut)
+                    continue;
+                var solid = new SolidPlaneCut(Invariance.Transformed(BlockWithBoss(), s), origin, normal);
+                Assert.True(solid.Compute(), solid.Error);
+                Assert.False(solid.IsExact);
+            }
+        }
+
+        // a boss a little lower, so that the flat triangles of the fan are just large enough for the check of the cap: still a fan
+        [Fact]
+        public void LoopWithItsMeanNearlyInLineWithAnEdge_KeepsItsFan()
+        {
+            foreach (var (below, fan) in new[] { (1e-9, true), (4.01e-10, true), (4.002e-10, false), (1e-10, false) }) {
+                DMesh3 mesh = BlockWithBoss(1 - below);
+                mesh.AppendVertex(new Vector3d(-5, 1e9, 3));      // (in no triangle: does not count for the size)
+                MeshPlaneCut cut = CutAt(mesh, new Vector3d(1.3, 0, 0), Vector3d.AxisX);
+                Assert.True(cut.FillHoles());
+                int n = cut.CutLoops[0].VertexCount;
+                Assert.Equal(fan ? n : n - 2, cut.LoopFillTriangles[0].Length);
+            }
+        }
+
+        // at large coordinates the mean is off the line by its rounding, more or less than the limit: no cap is refused, and both kinds come up
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void LoopWithItsMeanInLineWithAnEdge_LargeCoordinates(bool across)
+        {
+            int fans = 0, planar = 0;
+            for (int i = 0; i < 40; ++i) {
+                foreach (double below in new[] { 0, 1e-9 }) {
+                    var move = across ? new Vector3d((i % 2 == 0 ? 632000 : 5712000) + 0.1 * i, 100.1, 100.1) : new Vector3d(100, 632000 + 0.1 * i, 5712000 + 0.1 * i);
+                    DMesh3 mesh = BlockWithBoss(1 - below);
+                    MeshTransforms.Translate(mesh, move);
+                    MeshPlaneCut cut = CutAt(mesh, move + new Vector3d(1.3, 0, 0), Vector3d.AxisX);
+                    var fanned = new DMesh3(mesh);
+                    var filler = new SimpleHoleFiller(fanned, cut.CutLoops[0]);
+                    Assert.True(filler.Fill());
+                    Vector3d middle = fanned.GetVertex(filler.NewVertex);
+                    middle.x = cut.PlaneOrigin.x;      // (as FillHoles)
+                    fanned.SetVertex(filler.NewVertex, middle);
+                    double smallest = filler.NewTriangles.Min(fanned.GetTriArea) * 2 / 21.69;      // (the squared diagonal of the kept part)
+                    Assert.True(cut.FillHoles());
+                    bool fan = cut.LoopFillTriangles[0].Length == cut.CutLoops[0].VertexCount;
+                    // (a fan can touch a wall within the rounding: CutDefects says so)
+                    if (!fan || cut.CutDefects == MeshRobustRepair.Defects.None)
+                        Assert.Equal("", MeshRobustRepair.NotCleanReason(mesh));
+                    Assert.True(!fan || smallest > 2e-12 * (1 - 1e-3));
+                    fans += fan ? 1 : 0;
+                    planar += fan ? 0 : 1;
+                }
+            }
+            Assert.True(fans > 0 && planar > 0);
+        }
+
+        // one edge in line with the mean, at each place of the loop: a strip of six triangles, the plane goes through the middles of their edges
+        [Fact]
+        public void LoopWithItsMeanInLineWithOneEdge_AtEachPlaceOfTheLoop()
+        {
+            var section = new[] { (-1.0, -1.0), (2, -1), (2, 0), (1, 0), (1, 1), (-1, 1) };
+            for (int first = 0; first < 6; ++first) {
+                foreach (double side in new[] { 1.0, -1.0 }) {
+                    // corners at x = -1 and 1 in turn, so that each middle of two neighbours is a point of the section
+                    var corners = new Vector3d[6];
+                    corners[0] = new Vector3d(-1, 0.1, 0.2);
+                    for (int i = 0; i < 5; ++i) {
+                        var (y, z) = section[(first + i) % 6];
+                        corners[i + 1] = new Vector3d(-corners[i].x, 2 * y - corners[i].y, 2 * z - corners[i].z);
+                    }
+                    var mesh = new DMesh3();
+                    foreach (Vector3d c in corners)
+                        mesh.AppendVertex(c);
+                    var (yl, zl) = section[(first + 5) % 6];
+                    // (the strip closes: the last middle belongs to the last and the first corner)
+                    Assert.Equal(0, (0.5 * (corners[5] + corners[0]) - new Vector3d(0, yl, zl)).Length, 12);
+                    for (int i = 0; i < 6; ++i)
+                        mesh.AppendTriangle(i % 2 == 0 ? new Index3i(i, (i + 1) % 6, (i + 2) % 6) : new Index3i((i + 1) % 6, i, (i + 2) % 6));
+                    MeshPlaneCut cut = CutAt(mesh, Vector3d.Zero, side * Vector3d.AxisX);
+                    Assert.Equal(6, cut.CutLoops.Single().VertexCount);
+                    Assert.True(cut.FillHoles());
+                    Assert.Equal(4, cut.LoopFillTriangles[0].Length);
+                }
+            }
+        }
+
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void RingSection_GetsACleanCap(string frame)
@@ -83,8 +205,14 @@ namespace geometry3Sharp.Tests
             MeshPlaneCut cut = CutAt(mesh, new Vector3d(0.05, 0, 0), Vector3d.AxisX);
             Assert.Equal(2, cut.CutLoops.Count);
             var fanned = new DMesh3(mesh);
-            foreach (EdgeLoop loop in cut.CutLoops)
-                Assert.True(new SimpleHoleFiller(fanned, loop).Fill(fanned.AllocateTriangleGroup()));
+            foreach (EdgeLoop loop in cut.CutLoops) {
+                var filler = new SimpleHoleFiller(fanned, loop);
+                Assert.True(filler.Fill(fanned.AllocateTriangleGroup()));
+                // (the mean of equal coordinates is rounded; FillHoles puts the middle into a plane across an axis, #3922)
+                Vector3d middle = fanned.GetVertex(filler.NewVertex);
+                Assert.Equal(0.05, middle.x, 15);
+                fanned.SetVertex(filler.NewVertex, new Vector3d(0.05, middle.y, middle.z));
+            }
             Assert.True(cut.FillHoles());
             Assert.Equal(fanned.VertexIndices().Select(fanned.GetVertex), mesh.VertexIndices().Select(mesh.GetVertex));
             Assert.Equal(fanned.TriangleIndices().Select(fanned.GetTriangle), mesh.TriangleIndices().Select(mesh.GetTriangle));

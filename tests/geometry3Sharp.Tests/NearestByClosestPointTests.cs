@@ -20,15 +20,14 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary> the triangle found is the one of least |p - c| over all triangles (brute force, the same evaluation), for points
-        /// in the plane of a jittered grid, just off it and far from it; FindNearestTriangle's choice, by the cancelling form, is
-        /// farther for some of the points in the plane </summary>
+        /// in the plane of a jittered grid, just off it and far from it; FindNearestTriangle's choice is as near (its squared distance
+        /// cancelled until #3898, and some of its triangles were farther) </summary>
         [Fact]
         public void FindsTheLeastClosestPointDistance()
         {
             DMesh3 grid = HausdorffCoplanarTests.Grid(9, 0.3, 11);
             var tree = new DMeshAABBTree3(grid, true);
             var rnd = new Random(12);
-            int worseByForm = 0;
             foreach (double z in new[] { 0.0, 1e-12, 1e-6, 0.3, 50 })
                 for (int k = 0; k < 400; ++k) {
                     var p = new Vector3d(1.2 * rnd.NextDouble() - 0.1, 1.2 * rnd.NextDouble() - 0.1, z);
@@ -38,10 +37,10 @@ namespace geometry3Sharp.Tests
                         best = Math.Min(best, ClosestPointDistance(grid, tid, p));
                     Assert.Equal(best, d);
                     Assert.Equal(d, ClosestPointDistance(grid, t, p));
-                    if (ClosestPointDistance(grid, tree.FindNearestTriangle(p), p) > d) ++worseByForm;
+                    Assert.True(ClosestPointDistance(grid, tree.FindNearestTriangle(p), p) <= d + 1e-15);
                 }
             // (points in the plane up to 1e-8 beside an edge: inside the square their exact distance is 0, the found one within an
-            // ulp of it; the form's noise, about 1e-8 here, can pick the triangle on the other side of the edge)
+            // ulp of it)
             var rnd2 = new Random(13);
             foreach (int eid in grid.EdgeIndices()) {
                 Index2i ev = grid.GetEdgeV(eid);
@@ -50,9 +49,8 @@ namespace geometry3Sharp.Tests
                 if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1) continue;
                 tree.FindNearestTriangleByClosestPoint(p, out double d);
                 Assert.True(d <= 1e-15, $"{d:R}");
-                if (ClosestPointDistance(grid, tree.FindNearestTriangle(p), p) > 1e-15) ++worseByForm;
+                Assert.True(ClosestPointDistance(grid, tree.FindNearestTriangle(p), p) <= 1e-15);
             }
-            Assert.True(worseByForm > 0);
         }
 
         [Fact]
@@ -65,8 +63,8 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary> a small triangle in the plane of two target triangles, across their shared edge (the corners nearest to different
-        /// ones): with PointDistance the cascade's bound is the rounding (the plane split puts the cut points on the shared edge, at
-        /// distance 0 from both); without it the corners' distances to the other triangle are the cancelling form's noise </summary>
+        /// ones): the cascade's bound is the rounding (the plane split puts the cut points on the shared edge, at
+        /// distance 0 from both), with PointDistance and, since the squared distance no longer cancels (#3898), without it </summary>
         [Fact]
         public void PointDistance_CoplanarAcrossAnEdge()
         {
@@ -89,8 +87,7 @@ namespace geometry3Sharp.Tests
                     ClosestPointDistance(target, t1, p1), ClosestPointDistance(target, t1, p2), t0, t1, t1, 0));
             }
             Assert.True(worst <= 1e-15, $"{worst:R}");
-            // (the flag is what makes the difference: by the form some of these bounds are the noise, about 1e-9)
-            Assert.True(worstByForm > 1e-12, $"{worstByForm:R}");
+            Assert.True(worstByForm <= 1e-15, $"{worstByForm:R}");
         }
     }
 }
