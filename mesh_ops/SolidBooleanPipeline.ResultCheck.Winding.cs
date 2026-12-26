@@ -50,6 +50,20 @@ namespace gs
                     onSurface = OnSurface * Math.Max(box.Min.MaxAbs, box.Max.MaxAbs);
                 }
 
+                /// <summary> to, or where a surface lies between the triangle at from and to, the middle between the two: a part thinner than the step from its triangle, or a gap </summary>
+                internal Vector3d NotBeyond(Vector3d from, Vector3d to)
+                {
+                    double step = from.Distance(to);
+                    if (tree == null || !(step > 0))
+                        return to;
+                    // (started a little off the triangle, which can be there several times, up to the rounding of its corners)
+                    double off = Math.Max(1e-6 * step, 1e-14 * from.MaxAbs);
+                    var ray = new Ray3d(from + off / step * (to - from), (to - from) / step, true);
+                    int hit = tree.FindNearestHitTriangle(ray, step);
+                    double at = hit == DMesh3.InvalidID ? step : MeshQueries.TriangleIntersection(tree.Mesh, hit, ray).RayParameter;
+                    return at > off && at < step ? ray.PointAt(0.5 * at) : to;
+                }
+
                 /// <summary> the full sum </summary>
                 public double Exact(Vector3d p) { return tree == null ? 0 : tree.WindingNumber(p); }
 
