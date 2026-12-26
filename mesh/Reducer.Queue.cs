@@ -136,8 +136,11 @@ namespace g3
 			} else {
                 Vector3d result = Vector3d.Zero;
                 Vector3d mid = (mesh.GetVertex(ea) * 0.5 + mesh.GetVertex(eb) * 0.5 - quadricOrigin) * quadricScale;
-                if (q.OptimalPoint(ref result, mid, QuadricRegularization))
-                    return project(result * (1.0 / quadricScale) + quadricOrigin);
+                if (q.OptimalPoint(ref result, mid, QuadricRegularization)) {
+                    Vector3d at = result * (1.0 / quadricScale) + quadricOrigin, pa = mesh.GetVertex(ea), pb = mesh.GetVertex(eb);
+                    if (!TrialBoundedPlacement || at.DistanceSquared(pa * 0.5 + pb * 0.5) <= pa.DistanceSquared(pb))
+                        return project(at);
+                }
 
                 // degenerate matrix, evaluate quadric at edge end and midpoints
 				// (could do line search here...)

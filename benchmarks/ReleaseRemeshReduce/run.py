@@ -39,6 +39,14 @@ def sources(d, min_faces, max_faces):
     return [("thingi", thingi, lambda k: (f"{tp.BASE}/resolve/main/{files[k]}", os.path.splitext(files[k])[1], False)),
             ("web", order(web), lambda k: (f"{ss.HF}/glbs/{web[k]}/{k}.glb", ".glb", True))]
 
+def sources_all(d):
+    """as sources(), but every model has its address, used or not"""
+    files = tp.file_list(d)
+    with open(ss.WEB_LIST, newline="") as f:
+        web = {r["uid"]: r["shard"] for r in csv.DictReader(f)}
+    return [("thingi", None, lambda k: (f"{tp.BASE}/resolve/main/{files[k]}", os.path.splitext(files[k])[1], False)),
+            ("web", None, lambda k: (f"{ss.HF}/glbs/{web[k]}/{k}.glb", ".glb", True))]
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--out", required=True); a.add_argument("--tool", required=True)
@@ -47,6 +55,7 @@ def main():
     a.add_argument("--min-tris", type=int, default=0); a.add_argument("--max-tris", type=int, default=150000)
     a.add_argument("--kinds", default="closed", help="closed, or closed,open: the quota per source and shard is for each")
     a.add_argument("--screen-minutes", type=int, default=120)
+    a.add_argument("--ids", help="placement comparison (#4153): a file of 'source id' lines, shard I takes every S-th")
     args = a.parse_args()
     d = os.path.realpath(args.out)
     if not tm.outside_repository(d):
@@ -62,6 +71,32 @@ def main():
     if canary.returncode != 0:
         sys.exit("canary wrong: the run is invalid")
     want = math.ceil(args.per_source / args.shards)
+    if args.ids:
+        wanted = [l.split() for l in open(args.ids) if l.strip()]
+        table = {source: where for source, _, where in sources_all(d)}
+        for source, k in wanted[args.shard::args.shards]:
+            url, ext, weld = table[source](k)
+            path = os.path.join(d, "meshes", "model" + ext)
+            env = dict(os.environ, G3_WELD="1" if weld else "0")
+            ss.download(url, path, 200_000_000)
+            try:
+                p = subprocess.run(dll + ["place", path, k], capture_output=True, text=True, timeout=args.timeout, env=env)
+                text, code = p.stdout, p.returncode
+            except subprocess.TimeoutExpired as e:
+                text, code = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or ""), "timeout"
+            started = []
+            for line in text.splitlines():
+                if line.startswith("{"):
+                    r = json.loads(line)
+                    if "start" in r:
+                        started.append(r["op"])
+                    else:
+                        started.remove(r["op"])
+                        emit(dict(r, source=source))
+            for op in started:
+                emit({"id": k, "op": op, "source": source, "verdict": "timeout" if code == "timeout" else "crash", "exit": code})
+            os.remove(path)
+        return
     kinds = args.kinds.split(",")
     sizes = {"RR_MIN_TRIS": str(args.min_tris), "RR_MAX_TRIS": str(args.max_tris)}
     for source, pool, where in sources(d, args.min_tris, args.max_tris):

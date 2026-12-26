@@ -43,6 +43,13 @@ static class Program
             foreach (var op in Ops) Run(m, args[2], op);
             return 0;
         }
+        if (args.Length == 3 && args[0] == "place") {
+            DMesh3 m = Load(args[1]);
+            if (m == null) { Console.WriteLine("{\"error\":\"load-failed\"}"); return 1; }
+            foreach (var (name, ratio) in new[] { ("r50", 0.5), ("r10", 0.1) })
+                foreach (string arm in new[] { "A", "B", "C" }) Place(m, args[2], name, ratio, arm);
+            return 0;
+        }
         Console.Error.WriteLine("usage: screen <mesh> | run <mesh> <id> | canary");
         return 2;
     }
@@ -137,6 +144,29 @@ static class Program
         } catch (Exception e) {
             string msg = e.GetType().Name + ": " + e.Message.Split('\n')[0];
             row["verdict"] = "exception"; row["error"] = msg.Length > 200 ? msg.Substring(0, 200) : msg;
+        }
+        Console.WriteLine(JsonSerializer.Serialize(row));
+        Console.Out.Flush();
+    }
+
+    static void Place(DMesh3 input, string id, string op, double ratio, string arm)
+    {
+        var row = new Dictionary<string, object> { ["id"] = id, ["op"] = op + "_" + arm, ["tris_in"] = input.TriangleCount };
+        Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["start"] = id, ["op"] = op + "_" + arm }));
+        Console.Out.Flush();
+        try {
+            Reducer.TrialBoundedPlacement = arm == "C";
+            var m = new DMesh3(input);
+            var sw = Stopwatch.StartNew();
+            var r = new Reducer(m) { PreventSelfIntersections = true, MinimizeQuadricPositionError = arm != "B" };
+            r.ReduceToTriangleCount(Math.Max(4, (int)(input.TriangleCount * ratio)));
+            row["seconds"] = Math.Round(sw.Elapsed.TotalSeconds, 3);
+            row["tris_out"] = m.TriangleCount;
+            var faults = Judge(input, m, 0, false, row);
+            row["faults"] = faults;
+            row["verdict"] = faults.Count == 0 ? "good" : "bad";
+        } catch (Exception e) {
+            row["verdict"] = "exception"; row["error"] = e.GetType().Name;
         }
         Console.WriteLine(JsonSerializer.Serialize(row));
         Console.Out.Flush();
