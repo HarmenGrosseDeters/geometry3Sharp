@@ -133,6 +133,28 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
         }
 
+        // narrow holes with corners on straight stretches of the rim: the first way of the refinement gives flat triangles there; another one is taken if it has none, or else the coarse fill (found by the review)
+        [Theory]
+        [InlineData(5, 1, 3, 5, 0.1, 0.5, true)] [InlineData(5, 3, 3, 5, 0.05, 0.15, false)] [InlineData(5, 1, 2, 5, 0.05, 0.25, false)] [InlineData(6, 1, 3, 1, 0.05, 0.25, true)]
+        public void ANarrowHole_GetsNoFlatTriangles(int corners, int nx, int ny, double sx, double sy, double factor, bool reached)
+        {
+            var g = new GridBox3Generator { Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)), EdgeVertices = corners, NoSharedVertices = false };
+            g.Generate();
+            DMesh3 m = g.MakeDMesh();
+            double c = 1.0 / (corners - 1);
+            foreach (int t in m.TriangleIndices().ToArray()) {
+                Vector3d p = m.GetTriCentroid(t);
+                if (p.z > 0.999 && p.x > c && p.x < (1 + nx) * c && p.y > c && p.y < (1 + ny) * c) m.RemoveTriangle(t, true, false);
+            }
+            foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); m.SetVertex(v, new Vector3d(sx * p.x, sy * p.y, p.z)); }
+            Assert.Equal(2 * (nx + ny), Hole(m).VertexCount);
+            SmoothedHoleFill f = Fill(m, factor);
+            Assert.True(f.Apply());
+            Assert.Equal(reached, f.FillEdgeLength <= 1.2 * f.TargetEdgeLength);     // (no way without flat triangles: the coarse fill stays)
+            Assert.Equal(0, f.FlatTriangleCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+        }
+
         // a caller who wants no remeshing gets none
         [Fact]
         public void WithoutRemeshing_NothingIsRefined()
@@ -221,6 +243,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal(mode == "surroundings", f.SurroundingsRemeshed);
             Assert.Equal(InnerEdges(m, f.FillTriangles), f.FillEdgeLength, 1e-12);
             Assert.InRange(f.FillEdgeLength, 0.5 * f.TargetEdgeLength, 1.5 * f.TargetEdgeLength);
+        }
+
+        // the remeshed surroundings can reach another opening: its rim is not inside the fill, although no other triangle is on its other side
+        [Fact]
+        public void TheRimOfAnotherOpening_DoesNotCount()
+        {
+            DMesh3 plain = Holed();
+            var rim = new HashSet<int>(Hole(plain).Vertices);
+            var near = new HashSet<int>(rim.SelectMany(v => plain.VtxVerticesItr(v)));
+            int reached = 0;
+            foreach (int beside in plain.TriangleIndices().Where(t => plain.GetTriangle(t).array.All(v => near.Contains(v) && !rim.Contains(v)) || plain.GetTriangle(t).array.Count(near.Contains) == 2 && !plain.GetTriangle(t).array.Any(rim.Contains)).Take(12)) {
+                DMesh3 m = Holed();
+                SmoothedHoleFill f = Fill(m, 1);
+                m.RemoveTriangle(beside, true, false);
+                f.KeepSurroundings = f.FallBackToConstrained = false;
+                if (!f.Apply()) continue;
+                if (f.FillTriangles.Any(m.IsBoundaryTriangle)) reached++;
+                Assert.Equal(InnerEdges(m, f.FillTriangles), f.FillEdgeLength, 1e-12);
+            }
+            Assert.True(reached > 0);
         }
 
         // a caller who sets up the remeshing keeps the attempt with the length they asked for
