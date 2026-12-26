@@ -162,5 +162,126 @@ namespace geometry3Sharp.Tests
             }
             Assert.Equal(bits[0], bits[1]);
         }
+
+        static DMesh3 Cube(double at)
+        {
+            return new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(at * Vector3d.One, (at + 1) * Vector3d.One)) }.Generate().MakeDMesh();
+        }
+
+        // the octree gives the cells and node values that a new one gives after the same build
+        static void AssertAsNew(WindingNumberOctree octree, Vector3d origin, double cell, int depth)
+        {
+            var fresh = new WindingNumberOctree(octree.Meshes, octree.Spatials.Select((t, i) => new DMeshAABBTree3(octree.Meshes[i], true) { FWNBeta = t.FWNBeta }).ToArray(), octree.CombineF);
+            fresh.BuildOnGrid(origin, cell, depth);
+            Assert.Equal(fresh.SurfaceCells, octree.SurfaceCells);
+            for (int i = 0; i < 1 << (3 * depth); ++i) {
+                var node = new Vector3i(i & ((1 << depth) - 1), (i >> depth) & ((1 << depth) - 1), i >> (2 * depth));
+                Assert.Equal(fresh.NodeValue(node), octree.NodeValue(node));
+            }
+        }
+
+        [Fact]
+        public void ABuildThatFailed_LeavesNoValuesOfAnotherGrid()
+        {
+            DMesh3 cube = Cube(0);
+            var tree = new DMeshAABBTree3(cube, true);
+            var octree = new WindingNumberOctree(cube, tree);
+            Vector3d inside = 0.25 * Vector3d.One, around = -0.5 * Vector3d.One;
+            octree.BuildOnGrid(inside, 0.06, 4);
+            Assert.True(octree.NodeValue(Vector3i.Zero) > 0.9 && octree.SurfaceCells.Count > 0);
+            cube.AppendVertex(Vector3d.Zero);       // (the tree is out of date)
+            Assert.ThrowsAny<Exception>(() => octree.BuildOnGrid(around, 0.13, 4));
+            Assert.Empty(octree.SurfaceCells);
+            Assert.ThrowsAny<Exception>(() => octree.NodeValue(Vector3i.Zero));
+            tree.Build();
+            octree.BuildOnGrid(around, 0.13, 4);
+            AssertAsNew(octree, around, 0.13, 4);
+            // the same grid again, and then Build on its own grid
+            cube.AppendVertex(Vector3d.Zero);
+            Assert.ThrowsAny<Exception>(() => octree.BuildOnGrid(around, 0.13, 4));
+            tree.Build();
+            octree.TargetLeafCellSize = 0.13;
+            octree.Build();
+            AssertAsNew(octree, octree.Origin, octree.LeafCellSize, octree.MaxDepth);
+        }
+
+        [Fact]
+        public void TheSameGrid_AfterAChangeOfTheMeshesOrOfCombineF_HasNewValues()
+        {
+            DMesh3 a = Cube(0), b = Cube(0.5);
+            var trees = new[] { new DMeshAABBTree3(a, true), new DMeshAABBTree3(b, true) };
+            var octree = new WindingNumberOctree(new[] { a, b }, trees, w => Math.Max(w[0], w[1]));
+            Vector3d origin = -0.27 * Vector3d.One;
+            octree.BuildOnGrid(origin, 0.13, 4);
+            AssertAsNew(octree, origin, 0.13, 4);
+            int evaluated = octree.WindingEvaluations;
+            octree.BuildOnGrid(origin, 0.13, 4);
+            Assert.Equal(evaluated, octree.WindingEvaluations);         // (nothing changed: the values are kept)
+            octree.CombineF = w => Math.Min(w[0], w[1]);
+            octree.BuildOnGrid(origin, 0.13, 4);
+            AssertAsNew(octree, origin, 0.13, 4);
+            MeshTransforms.Translate(b, 0.2 * Vector3d.One);
+            trees[1].Build();
+            octree.BuildOnGrid(origin, 0.13, 4);
+            AssertAsNew(octree, origin, 0.13, 4);
+            // another mesh in its place, with the same number of changes
+            octree.Meshes[0] = Cube(-0.6);
+            Assert.Equal(a.ShapeTimestamp, octree.Meshes[0].ShapeTimestamp);
+            octree.Spatials[0] = new DMeshAABBTree3(octree.Meshes[0], true);
+            octree.BuildOnGrid(origin, 0.13, 4);
+            AssertAsNew(octree, origin, 0.13, 4);
+        }
+
+        [Fact]
+        public void BuildOnItsOwnGrid_AfterTheSameGridTwice_HasNewValues()
+        {
+            DMesh3 cube = Cube(0);
+            var octree = new WindingNumberOctree(cube, new DMeshAABBTree3(cube, true)) { TargetLeafCellSize = 0.13 };
+            Vector3d inside = 0.25 * Vector3d.One;
+            octree.BuildOnGrid(inside, 0.06, 4);
+            octree.BuildOnGrid(inside, 0.06, 4);
+            octree.Build();
+            AssertAsNew(octree, octree.Origin, octree.LeafCellSize, octree.MaxDepth);
+        }
+
+        [Fact]
+        public void TheSameGrid_AfterAChangeOfTheAccuracyOfAnOpenMesh_HasNewValues()
+        {
+            DMesh3 open = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 8 }.Generate().MakeDMesh();
+            for (int tid = 0; tid < 100; ++tid)
+                open.RemoveTriangle(tid);
+            var tree = new DMeshAABBTree3(open, true) { FWNBeta = 0.5 };
+            var octree = new WindingNumberOctree(open, tree);
+            Vector3d origin = -1.5 * Vector3d.One;
+            octree.BuildOnGrid(origin, 0.2, 4);
+            double before = octree.NodeValue(new Vector3i(3, 3, 3));
+            tree.FWNBeta = 8;
+            octree.BuildOnGrid(origin, 0.2, 4);
+            Assert.NotEqual(before, octree.NodeValue(new Vector3i(3, 3, 3)));
+            AssertAsNew(octree, origin, 0.2, 4);
+            // a build that throws on the way leaves no cells of the one before
+            octree.RegionF = (min, max) => throw new InvalidOperationException();
+            Assert.ThrowsAny<Exception>(() => octree.BuildOnGrid(origin, 0.2, 4));
+            Assert.Empty(octree.SurfaceCells);
+        }
+
+        [Fact]
+        public void TheSameGrid_AfterAChangeOfTheAccuracyOfOneOfTwoTrees_HasNewValues()
+        {
+            DMesh3 open = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 8 }.Generate().MakeDMesh();
+            for (int tid = 0; tid < 100; ++tid)
+                open.RemoveTriangle(tid);
+            foreach (int changed in new[] { 0, 1 }) {
+                var meshes = changed == 0 ? new[] { open, Cube(5) } : new[] { Cube(5), open };
+                var octree = new WindingNumberOctree(meshes, meshes.Select(m => new DMeshAABBTree3(m, true) { FWNBeta = 0.5 }).ToArray(), w => Math.Max(w[0], w[1]));
+                Vector3d origin = -1.5 * Vector3d.One;
+                octree.BuildOnGrid(origin, 0.2, 4);
+                double before = octree.NodeValue(new Vector3i(3, 3, 3));
+                octree.Spatials[changed].FWNBeta = 8;
+                octree.BuildOnGrid(origin, 0.2, 4);
+                Assert.NotEqual(before, octree.NodeValue(new Vector3i(3, 3, 3)));
+                AssertAsNew(octree, origin, 0.2, 4);
+            }
+        }
     }
 }

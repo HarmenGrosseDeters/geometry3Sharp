@@ -162,7 +162,8 @@ namespace gs
         /// <summary>
         /// the azimuth interval [lo, hi] of the wedge with link vertices hub + qa and hub + qb (qa, qb: the computed differences
         /// to the hub) in the basis (e1, e2), widened by its error bound (the class comment): lo in [-pi - MaxBound, pi], hi below
-        /// lo + 2 pi; false if the wedge is WIDE (an azimuth not determined, or the arc nearly pi)
+        /// lo + 2 pi, except that a wedge whose two ends have the same azimuth at the cut, read as -pi for one and as pi for the other, gets the whole
+        /// circle (more candidates, none missed); false if the wedge is WIDE (an azimuth not determined, or the arc nearly pi)
         /// </summary>
         internal static bool WedgeInterval(Vector3d qa, Vector3d qb, Vector3d e1, Vector3d e2, out double lo, out double hi)
         {

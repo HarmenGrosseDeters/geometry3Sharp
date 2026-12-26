@@ -203,7 +203,8 @@ namespace gs
         /// <summary>
         /// Build on a given leaf grid: 2^depth leaf cells of size leafCellSize along each axis from origin
         /// (eg a finer grid aligned with the grid of another octree, restricted with RegionF). Building again on
-        /// the same grid (eg with a larger region) keeps the node values computed so far.
+        /// the same grid (eg with a larger region) keeps the node values computed so far, unless a mesh, CombineF or
+        /// a setting that they depend on changed in between.
         /// </summary>
         public void BuildOnGrid(Vector3d origin, double leafCellSize, int depth)
         {
@@ -225,13 +226,40 @@ namespace gs
         bool keepCache = false;
         // set by any thread of refine that saw CancelF return true (only ever set to true there, so the writes do not race in effect)
         volatile bool cancelled = false;
-        double cacheIso, cacheMargin, cacheFwnBeta;
+        double cacheIso, cacheMargin;
+        Vector2d[] cacheAccuracy;
         bool cacheExact;
         volatile bool cacheFiltered;        // the cache can hold values of a tree with a TriangleFilterF (set by any thread, also after build)
-        int cacheOpenMinTris, cacheOpenMaxEdges, cacheFwnOrder;
+        int cacheOpenMinTris, cacheOpenMaxEdges;
+        Func<double[], double> cacheCombineF;
+        DMesh3[] cacheMeshes;               // the meshes of the cached values, and their state then
+        int[] cacheStamps;
+
+        // of the fast winding number of a tree
+        static Vector2d accuracy(DMeshAABBTree3 tree) { return new Vector2d(tree.FWNBeta, tree.FWNApproxOrder); }
+
+        // the cached values are those of the meshes and the CombineF of today
+        bool same_sources()
+        {
+            if (cacheMeshes == null || cacheMeshes.Length != Meshes.Length || CombineF != cacheCombineF)
+                return false;
+            for (int i = 0; i < Meshes.Length; ++i)
+                if (Meshes[i] != cacheMeshes[i] || Meshes[i].ShapeTimestamp != cacheStamps[i]) return false;
+            return true;
+        }
 
         void build()
         {
+            // (the code below throws for a tree that is out of date: values of another grid must not outlive that, the next build would take them for its own)
+            bool keep = keepCache && same_sources();
+            keepCache = false;
+            if (keep == false) {
+                cache = new ConcurrentDictionary<long, float>(EdgeKeyComparer.Instance);
+                notCopyable = new ConcurrentDictionary<long, byte>(EdgeKeyComparer.Instance);
+                openNodes = null;
+                propagate = openPropagate = false;
+            }
+            SurfaceCells = new List<Vector3i>();
             bool prop = PropagateValues;
             for (int i = 0; i < Meshes.Length; ++i) {
                 prop = prop && Spatials[i].TriangleFilterF == null;     // (the triangles that pass need not be closed)
@@ -263,11 +291,11 @@ namespace gs
             // the cached values were computed with the same rules (rounded or not, exact or fast, closed or open propagation)
             // (a filter is a function: whether it lets the same triangles pass as last time is not known)
             bool filtered = has_filter();
-            keepCache = keepCache && !filtered && !cacheFiltered && prop == propagate && openProp == openPropagate
+            keep = keep && !filtered && !cacheFiltered && prop == propagate && openProp == openPropagate
                 && WindingIso == cacheIso && PropagateMargin == cacheMargin && UseExactWinding == cacheExact
                 && OpenPropagateMinTriangles == cacheOpenMinTris && OpenPropagateMaxOpenEdges == cacheOpenMaxEdges
-                && (!openProp || (Spatial.FWNBeta == cacheFwnBeta && Spatial.FWNApproxOrder == cacheFwnOrder));
-            if (keepCache == false) {
+                && (UseExactWinding || Spatials.Select(accuracy).SequenceEqual(cacheAccuracy));
+            if (keep == false) {
                 cache = openProp ? null : new ConcurrentDictionary<long, float>(EdgeKeyComparer.Instance);
                 notCopyable = openProp ? null : new ConcurrentDictionary<long, byte>(EdgeKeyComparer.Instance);
                 openNodes = openProp ? new ConcurrentDictionary<long, OpenNode>(EdgeKeyComparer.Instance) : null;
@@ -275,7 +303,6 @@ namespace gs
                 anyNotCopyable = false;
                 evaluations = 0;
             }
-            keepCache = false;
             propagate = prop;
             openPropagate = openProp;
             openEdges = openProp ? newOpenEdges : null;
@@ -285,14 +312,16 @@ namespace gs
             openAbsMax = openProp ? abs_max(newOpenBounds) : 0.0;
             openInsideSentinel = openProp ? sentinel_value(WindingIso, true) : 0f;
             openOutsideSentinel = openProp ? sentinel_value(WindingIso, false) : 0f;
+            cacheMeshes = (DMesh3[])Meshes.Clone();
+            cacheStamps = Meshes.Select(m => m.ShapeTimestamp).ToArray();
+            cacheCombineF = CombineF;
             cacheIso = WindingIso;
             cacheMargin = PropagateMargin;
             cacheExact = UseExactWinding;
             cacheFiltered = filtered;
             cacheOpenMinTris = OpenPropagateMinTriangles;
             cacheOpenMaxEdges = OpenPropagateMaxOpenEdges;
-            cacheFwnBeta = Spatial.FWNBeta;
-            cacheFwnOrder = Spatial.FWNApproxOrder;
+            cacheAccuracy = Spatials.Select(accuracy).ToArray();
 
             cancelled = false;
             ConcurrentBag<Vector3i> cells = new ConcurrentBag<Vector3i>();
