@@ -76,7 +76,7 @@ jobs:
       - name: The path of the repair app on large models, with a profile (measurement only)
         shell: bash
         env:
-          IDS: "93842 226639 226669 790253 372058 252683 1074637 1368052 55280"
+          IDS: "93842 226639 226669 790253 372058 252683 1074637 1368052 55280 376253"
           PROFILE: "none"
         run: |
           free -g; nproc; lscpu | grep "Model name"
