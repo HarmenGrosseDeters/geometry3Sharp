@@ -322,6 +322,23 @@ namespace g3cli.Tests
             Assert.Contains("tetmesh", Run("help").result["commands"].AsArray().Select(c => S(c["name"])));
         }
 
+        // a plate with a narrow slot through it, and a bar that crosses the plate: the wrap fills the slot (#2964)
+        [Fact]
+        public void ShapeOfAnInputWhoseFacesCross_IsReported()
+        {
+            DMesh3 box(double x0, double y0, double z0, double x1, double y1, double z1) { var g = new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(x0, y0, z0, x1, y1, z1)) }; g.Generate(); return g.MakeDMesh(); }
+            var plate = new ExactMeshBoolean(box(0, 0, 0, 40, 40, 10), box(10, 10, -1, 11, 11, 11), ExactMeshBoolean.Operations.Difference); Assert.True(plate.Compute());
+            DMesh3 both = plate.Result; MeshEditor.Append(both, box(25, 25, -5, 32, 32, 15)); string file = m.Path_("crossing.obj");
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteFile(file, new System.Collections.Generic.List<WriteMesh> { new WriteMesh(both) }, WriteOptions.Defaults).code);
+            foreach (string[] more in new[] { new string[0], new[] { "--max-volume-error", "0" } }) {
+                var (exit, r) = Run(new[] { "tetmesh", file, m.Path_("crossing.msh"), "--compact" }.Concat(more).ToArray());
+                Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.Equal("not_comparable", S(r["fidelity"]["topology"]));
+                Assert.Equal("different", S(r["fidelity"]["solid_topology"])); Assert.Equal("0 through holes instead of 1", S(r["fidelity"]["shape_note"]));
+                Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("0 through holes instead of 1"));
+                Assert.True(r["fidelity"]["whole_surface_distance"].GetValue<double>() > 0);
+            }
+        }
+
         [Fact]
         public void VolumeError_IsAWarning_AndALimitRepairsOrFails()
         {
