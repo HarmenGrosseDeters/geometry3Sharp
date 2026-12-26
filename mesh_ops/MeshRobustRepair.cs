@@ -109,7 +109,7 @@ namespace gs
     /// Clean parts (PassThroughCleanParts, on by default): a closed component that is clean on its own and whose box meets no other component's box is passed through
     /// untouched, and only the other components go through the stages (design note, option B, stage 0); see PassThroughCleanParts. An input that is clean as a
     /// whole (NotCleanReason empty; any number of parts, their boxes may meet, eg a cavity) is returned as it is (ResultPath PassThrough), unless ConfigureRepair
-    /// is set (a configured tolerance asks for a change of a clean mesh).
+    /// is set (a configured tolerance asks for a change of a clean mesh; clean parts beside a broken one still pass through).
     ///
     /// Supported input range (docs/internal/QA.md 2.5a): every nonzero coordinate has a magnitude in [2^-200, 2^400], no subnormal coordinates, and the extent of the input is
     /// at least 2^-40 of the largest magnitude. Parts that lie far apart
@@ -1165,7 +1165,8 @@ namespace gs
         /// the other components go through the repair stages (at most 64 components; the result is the union). Where the repair result of the others
         /// reaches the box of a passed part, or the union is not clean by NotCleanReason (a part far away makes its degenerate area too large), the input is repaired as a whole
         /// (then, if that fails, the union is returned with ScaleDisparity). An input that is clean as a whole is returned as it is (the needle cleanup of the
-        /// repair would move its corners, #1337), unless ConfigureRepair is set. Off: the whole input goes through the stages, as before.
+        /// repair would move its corners, #1337), unless ConfigureRepair is set: then all parts go through the stages. Clean parts beside a broken one pass through
+        /// with ConfigureRepair too. Off: the whole input goes through the stages, as before.
         /// </summary>
         public bool PassThroughCleanParts = true;
         /// <summary> triangles of the clean parts the last Apply() passed through untouched (PassThroughCleanParts; 0 if none) </summary>
@@ -1867,6 +1868,9 @@ namespace gs
             }
             bool split = PassThroughCleanParts && passThroughOff == false && RepairF == null && Mesh.TriangleCount > 0
                 && MeshRobustRepairPassThrough.Split(Mesh, MaxFarParts, CheckSelfIntersections, out passed, out rest, out passedBoxes);
+            // (every part is clean, one with a hollow too, whose two boxes meet, but ConfigureRepair asks for a change: as for one part)
+            if (split && ConfigureRepair != null && (rest.TriangleCount == 0 || not_clean_reason(rest, CheckSelfIntersections) == ""))
+                split = false;
             end_phase("pre_pass_through");
             if (split)
                 return apply_passing_through(passed, rest, passedBoxes);
