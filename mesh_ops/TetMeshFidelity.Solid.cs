@@ -16,12 +16,12 @@ namespace gs
             public override string ToString() { return Parts + " parts, " + ThroughHoles + " through holes, " + Hollows + " hollow spaces"; }
         }
         /// <summary>
-        /// do the tets have the parts, through holes and hollow spaces of the input's solid (where the winding number is not 0). The same as Topology for an input whose faces do not cross; where they do, or where
+        /// do the tets have the parts, through holes and hollow spaces of the input's solid (where the winding number is not 0). The same as Topology for an input of one shell whose faces do not cross; where they do, for several shells, or where
         /// Topology is NotComparable for another reason, both are counted on the solid that an exact boolean gives (InputShape, ResultShape). NotComparable: not checked, or it could not be (ShapeNote says why).
         /// Not counted: pieces and hollow spaces smaller than 1 % of the input's diagonal, pieces thinner than 0.01 % of it, hollow spaces thinner than 0.2 %. Parts that touch (closer than 0.01 %) may be joined
         /// </summary>
         public TopologyResult SolidTopology { get; private set; }
-        /// <summary> the counts behind SolidTopology for the solid of the input and for the tets; null if nothing was counted (the input's faces do not cross, or it could not be checked) </summary>
+        /// <summary> the counts behind SolidTopology for the solid of the input and for the tets; null if nothing was counted (one shell whose faces do not cross, or it could not be checked) </summary>
         public ShapeCounts? InputShape { get; private set; }
         public ShapeCounts? ResultShape { get; private set; }
         /// <summary> why SolidTopology is NotComparable, or what differs; null for Same </summary>
@@ -171,7 +171,8 @@ namespace gs
             DMesh3 boundary = result.ToSurfaceMesh();
             if (input.TriangleCount == 0 || boundary.TriangleCount == 0) return unknown("there is nothing to compare");
             // (Topology can be Same by chance where faces cross: the numbers of shells and holes are then those of no solid)
-            if (Topology != TopologyResult.NotComparable && !crosses(input)) { SolidTopology = Topology; if (Topology == TopologyResult.Different) ShapeNote = "other parts or through holes than the input"; return true; }
+            // (nor does it tell several shells apart: a lost body beside a hollow space, or that space filled, can give the same sums)
+            if (Topology != TopologyResult.NotComparable && one_shell(input) && !crosses(input)) { SolidTopology = Topology; if (Topology == TopologyResult.Different) ShapeNote = "other parts or through holes than the input"; return true; }
             if (boundary.TriangleCount != result.BoundaryTriangles.Count || !boundary.IsClosed()) return unknown("the boundary of the tets is not a manifold");
             if (cancel != null && cancel()) return false;
             if (!shared.Solid(input, cancel, out DMesh3 solid, out string why_not)) return false;
@@ -179,32 +180,39 @@ namespace gs
             double size = input.GetBounds().DiagonalLength;
             Shells want = count_shells(solid, size), got = count_shells(boundary, size);
             InputShape = want.Counted(); ResultShape = got.Counted();
-            // where the solid touches itself, both readings are right: parts that touch are one or several, and a hollow space that touches the outside is one or none
-            int joinable = touching_parts(solid, ThinPart * size), apart = 0, opened = 0; bool touches = joinable > 0 || touches_itself(solid);
-            if (touches) { Shells raw = count_shells(input, size); apart = Math.Max(0, raw.Parts - want.Parts); opened = Math.Max(0, raw.Hollows - want.Hollows); }
+            // where the solid touches itself, both readings are right: parts that touch are one or several
+            int joinable = touching_parts(solid, ThinPart * size); bool touches = joinable > 0 || touches_itself(solid);
             var differs = new List<string>();
-            if (got.Parts < want.Parts - joinable || got.Parts > want.Parts + want.ThinParts + apart) differs.Add(got.Parts + " parts instead of " + want.Parts);
-            if (!hollowsFilled && (got.Hollows < want.Hollows || got.Hollows > want.Hollows + want.ThinHollows + opened)) differs.Add(got.Hollows + " hollow spaces instead of " + want.Hollows);
+            if (got.Parts < want.Parts - joinable || got.Parts > want.Parts + want.ThinParts) differs.Add(got.Parts + " parts instead of " + want.Parts);
+            if (!hollowsFilled && (got.Hollows < want.Hollows || got.Hollows > want.Hollows + want.ThinHollows)) differs.Add(got.Hollows + " hollow spaces instead of " + want.Hollows);
             bool holes = got.Holes == want.Holes || hollowsFilled && got.Holes == want.Holes - want.HollowHoles; string other = got.Holes + " through holes instead of " + want.Holes;
-            if (!holes && !touches) {
-                // faces that nearly coincide leave slits of no width between crossing bodies, and each is a hole of the exact solid (#2964, 112530: 43 holes, 27 to 31 if its surface moves by 0.01 %)
-                if (differs.Count == 0) {
-                    if (!holes_if_moved(input, size, want.Holes, cancel, out int least, out int most)) return false;
-                    if (got.Holes >= least && got.Holes <= most)
-                        return unknown("the input has " + least + " to " + most + " through holes if its surface moves by 0.01 % of the diagonal, the tets have " + got.Holes);
-                }
-                differs.Add(other);
+            if (!holes && !touches) differs.Add(other);
+            if (differs.Count > 0) {
+                // faces that nearly coincide leave slits of no width between crossing bodies, and each is a hole of the exact solid (#2964, 112530: 43 holes, 27 to 31 if its surface moves by 0.01 %).
+                // In the same way bodies that lie on each other are one part or several, and a hollow space that only such a slit opens is one or none
+                Shells least = want, most = want;
+                if (!counts_if_moved(input, size, cancel, ref least, ref most)) return false;
+                // (where the solid touches itself, contacts can open a hollow space of the input, whatever way the surface moves)
+                int opened = touches ? Math.Max(0, count_shells(input, size).Hollows - want.Hollows) : 0;
+                if (got.Holes >= least.Holes && got.Holes <= most.Holes && got.Parts >= least.Parts - joinable && got.Parts <= most.Parts + most.ThinParts
+                    && (hollowsFilled || got.Hollows >= least.Hollows && got.Hollows <= most.Hollows + most.ThinHollows + opened))
+                    return unknown(differs.Count == 1 && !holes && !touches ? "the input has " + range(least.Holes, most.Holes) + " through holes if its surface moves by 0.01 % of the diagonal, the tets have " + got.Holes
+                        : "the input has " + range(least.Parts, most.Parts) + " parts, " + range(least.Holes, most.Holes) + " through holes and " + range(least.Hollows, most.Hollows)
+                        + " hollow spaces if its surface moves by 0.01 % of the diagonal, the tets have " + ResultShape);
+                SolidTopology = TopologyResult.Different; ShapeNote = string.Join(", ", differs); return true;
             }
-            if (differs.Count > 0) { SolidTopology = TopologyResult.Different; ShapeNote = string.Join(", ", differs); return true; }
             // (each further place where parts touch is a hole or none)
             if (!holes) return unknown("parts of the input touch each other or themselves, which can explain " + other);
             SolidTopology = TopologyResult.Same; return true;
         }
 
-        // the least and the most through holes of the solid if every vertex of the input moves along its normal, outward or inward, by 0.001 or 0.01 % of the diagonal. false: cancelled
-        static bool holes_if_moved(DMesh3 input, double size, int as_given, Func<bool> cancel, out int least, out int most)
+        static string range(int least, int most) { return least == most ? least.ToString() : least + " to " + most; }
+        static bool one_shell(DMesh3 m) { var parts = new MeshConnectedComponents(m); parts.FindConnectedT(); return parts.Count == 1; }
+
+        // the least and the most parts, hollow spaces and through holes of the solid if every vertex of the input moves along its normal, outward or inward, by 0.001 or 0.01 % of the diagonal. false: cancelled
+        static bool counts_if_moved(DMesh3 input, double size, Func<bool> cancel, ref Shells least, ref Shells most)
         {
-            least = most = as_given; DMesh3 closed = welded(input);
+            DMesh3 closed = welded(input);
             foreach (double by in new[] { 0.1 * ThinPart, -0.1 * ThinPart, ThinPart, -ThinPart }) {
                 var moved = new DMesh3(closed, true); Vector3d a = Vector3d.Zero, b = a, c = a;
                 foreach (int v in closed.VertexIndices()) {
@@ -214,7 +222,10 @@ namespace gs
                 }
                 if (!SolidOf(moved, cancel, out DMesh3 solid, out _)) return false;
                 if (solid == null) continue;
-                int holes = count_shells(solid, size).Holes; least = Math.Min(least, holes); most = Math.Max(most, holes);
+                Shells its = count_shells(solid, size);
+                least.Parts = Math.Min(least.Parts, its.Parts); least.Hollows = Math.Min(least.Hollows, its.Hollows); least.Holes = Math.Min(least.Holes, its.Holes);
+                most.Parts = Math.Max(most.Parts, its.Parts); most.Hollows = Math.Max(most.Hollows, its.Hollows); most.Holes = Math.Max(most.Holes, its.Holes);
+                most.ThinParts = Math.Max(most.ThinParts, its.ThinParts); most.ThinHollows = Math.Max(most.ThinHollows, its.ThinHollows);
             }
             return true;
         }

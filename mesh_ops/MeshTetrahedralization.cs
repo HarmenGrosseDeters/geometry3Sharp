@@ -354,8 +354,8 @@ namespace gs
         /// </summary>
         public bool RequireSameTopology = true;
         /// <summary>
-        /// where faces of the input cross, RequireSameTopology compares nothing. true (default): Fidelity.SolidTopology says for the result whether its parts, through holes and hollow spaces are those of the
-        /// input's solid, and ShapeNote what differs or why it could not be checked. It costs an exact boolean of such an input. The tets and the status are the same with and without it. Not used if no limit is set
+        /// where faces of the input cross, RequireSameTopology compares nothing, and for several shells its sums can hide a lost body. true (default): Fidelity.SolidTopology says for the result whether its parts, through holes and hollow spaces are those of the
+        /// input's solid, and ShapeNote what differs or why it could not be checked. It costs an exact boolean of such an input, crossing or of several shells. The tets and the status are the same with and without it. Not used if no limit is set
         /// </summary>
         public bool CheckCrossingInput = true;
         /// <summary>
