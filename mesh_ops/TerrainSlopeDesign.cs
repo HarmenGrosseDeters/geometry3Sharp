@@ -493,6 +493,26 @@ namespace gs
         // the design in the frame of its inputs (Compute; LocalFrame runs it on the translated inputs)
         bool compute_here()
         {
+            // (with a RequiredCatchLineAccuracy each round's catch lines set the Tolerance of the next one, so a round that the third mixed
+            // run builds can lead to another end: that run is made only if the rounds without it are refused)
+            thirdRunLeftOut = false;
+            leaveOutThirdRun = double.IsNaN(RequiredCatchLineAccuracy) == false;
+            try {
+                bool built = compute_rounds();
+                if (built || thirdRunLeftOut == false || Status == Statuses.NoDaylight || Status == Statuses.Cancelled) return built;
+            } finally { leaveOutThirdRun = false; }
+            bool surfaceKept = Status == Statuses.CompositeFailed;
+            bool again = compute_rounds();
+            if (again || surfaceKept == false || Status == Statuses.NoDaylight || Status == Statuses.CompositeFailed || Status == Statuses.Cancelled) return again;
+            // (refused with the third run too: the slope surface and the catch lines that the rounds without it kept)
+            leaveOutThirdRun = true;
+            try { return compute_rounds(); } finally { leaveOutThirdRun = false; }
+        }
+
+        bool leaveOutThirdRun, thirdRunLeftOut;     // (see mixed_failed)
+
+        bool compute_rounds()
+        {
             Status = Statuses.InvalidInput; Message = "";
             SlopeSurface = null; SlopeRegion = null; Composite = null; IsComplete = false; CatchLines = new List<CatchLine>();
             Replacement = null; ReplacedTerrainTriangles = new List<int>(); CompositeTerrainVertices = null; TerrainCompositeVertices = null;
@@ -549,6 +569,7 @@ namespace gs
                         break;
                     }
                     previous = CatchLines; previousTolerance = Tolerance;
+                    Message = "";     // (a failed composite of this round is not one of the next)
                     Tolerance = next; UsedTolerance = next;
                     IllConditionedCatchLine = new List<Index2i>(); TangentialContact = new List<Index2i>();
                 }
@@ -733,6 +754,11 @@ namespace gs
             public List<int> FanA = new List<int>(), FanB = new List<int>();
             public List<double> AngA = new List<double>(), AngB = new List<double>();
             public double Slb;             // lower bound of the gradient along any direction away from the piece
+            public Vector3d RunA, RunB;    // the ends of the straight stretch of the toe with this piece (else A and B), see straight_runs
+            public double DropA, DropB;    // the apexes A1, B1 below A, B: inside a stretch, so that none is above its strip planes
+            public double RunDrop;         // the largest of them in the stretch
+            public bool RunLowered;        // no side of another slope is next to the stretch, see make_strips
+            public int SlopeSide;          // 1: the slope is on the left of the toe, -1: on the right
             public AxisAlignedBox2d Reach;
             // ramps (TERRAIN_RAMPS.md): 0 a toe piece, 1 a ramp's road part, 2 its wall part (the next piece after its road)
             public int Kind;
@@ -832,22 +858,22 @@ namespace gs
         TerrainSlopeDesign run_of(Directions dir)
         {
             return new TerrainSlopeDesign() {
-                runOfAuto = true,
+                runOfAuto = true, wideToeBand = wideToeBand,
                 Toes = Toes, Terrain = Terrain, Direction = dir, HeightLimit = HeightLimit, Tolerance = Tolerance,
                 SlopeMargin = SlopeMargin, MaxFanDirections = MaxFanDirections, TerrainVerticalUncertainty = TerrainVerticalUncertainty,
                 CatchLineWarningThreshold = CatchLineWarningThreshold, CancelF = CancelF,
                 // (each run checks its own clipped region; the mixed composite is built and checked here)
                 BuildComposite = BuildComposite, CompositeKind = CompositeKinds.Replacement,
                 InsertionOrder = InsertionOrder, InsertionSeed = InsertionSeed, CheckCanonical = CheckCanonical,
-                CompactDuringInsert = CompactDuringInsert, PartSectors = PartSectors, NoPrefilters = NoPrefilters, AfterSimplify = AfterSimplify,
+                CompactDuringInsert = CompactDuringInsert, PartSectors = PartSectors, NoPrefilters = NoPrefilters, NoStraightRuns = NoStraightRuns, AfterSimplify = AfterSimplify,
                 CapEstimateRounds = CapEstimateRounds, RebuildForEachLowering = RebuildForEachLowering, EnableModeMapCache = EnableModeMapCache,
                 EnableKernelOriginShift = EnableKernelOriginShift && LocalFrame == false && UsedOrigin == Vector2d.Zero,
-                ForceToeBand = ForceToeBand, DisableToeBand = DisableToeBand
+                ForceToeBand = ForceToeBand, DisableToeBand = DisableToeBand, inputOrigin = UsedOrigin + inputOrigin
             };
         }
 
-        // (#3818: the mixed composite failed: both runs again with the toe band; if that fails too, the first failure and
-        // its results stay)
+        // (#3818: the mixed composite failed: both runs again with the toe band, then with a band wider than the lowering, #3870;
+        // if that fails too, the first failure and its results stay)
         Statuses mixed_failed(Statuses st, string message)
         {
             if (ForceToeBand || DisableToeBand) return fail(st, message);
@@ -855,12 +881,15 @@ namespace gs
             var results = keep_results();
             var kept = new Diagnostics(this);
             var runs = new[] { AutoCut, AutoFill };
-            ForceToeBand = true;
-            ProblemTriangles = new List<int>(); Message = "";
-            Statuses again;
-            try { again = compute_auto(); }
-            finally { ForceToeBand = false; }
-            if (again == Statuses.Success || again == Statuses.NoDaylight) return again;
+            for (int wide = 0; wide < 2; ++wide) {
+                if (wide == 1 && leaveOutThirdRun) { thirdRunLeftOut = true; break; }
+                ForceToeBand = true; wideToeBand = wide == 1;
+                ProblemTriangles = new List<int>(); Message = "";
+                Statuses again;
+                try { again = compute_auto(); }
+                finally { ForceToeBand = false; wideToeBand = false; }
+                if (again == Statuses.Success || again == Statuses.NoDaylight) return again;
+            }
             results();
             kept.Restore(this);
             ProblemTriangles = problems; AutoCut = runs[0]; AutoFill = runs[1];
@@ -974,7 +1003,7 @@ namespace gs
                 Partner = new SlopeComposite(f.lastOverlay, Pieces.Count, f.UsedMinFeatureSize, CancelF) { GroupOffset = nc },
                 SegmentOfGroup = Pieces.Select(p => ((long)p.Toe << 20) + p.Segment).ToArray(),
                 PartnerSnapRadius = 1e-4 * toeBox.DiagonalLength,
-                JoinHeight = 4 * (c.UsedToeLowering + f.UsedToeLowering)
+                JoinHeight = 4 * (c.UsedToeLowering + f.UsedToeLowering), EndsApart = wideToeBand
             };
             // (a slope triangle of the mixed composite against its run's piece, fill mirrored)
             Action<int, Vector3d, Vector3d, Vector3d, bool[]> check_mixed = (g, a, b, cc, ok) => {
@@ -1123,6 +1152,7 @@ namespace gs
             if (ToeGeometry.Validate(toePts, Toes.Select(x => x.Closed).ToList(), out why, out where) == false)
                 return problem(where.a, where.b, why);
 
+            straight_runs(pieces, toePts);
             if (localLimit == false)
                 return attempts(pieces, toePts, H, fill);
             // A local height limit (TERRAIN_1C_PLAN.md): the slope is built up to the highest terrain near the toe and
@@ -1359,7 +1389,37 @@ namespace gs
         // from the zip one on. Only after such a failure: a design that passes, also after raising the margin, gives the result it
         // always gave. The counters of the run (Attempts, Realizations, PredicateCalls, ...) add up over the reruns: they count
         // the work done; the problem lists (ProblemTriangles, AttemptProblemAltitudes) hold the last run's; a refused rerun leaves the plain run's diagnostics)
+        // (where a toe has points inside a straight stretch, a refused design runs once more with the other choice in make_strips: lowered
+        // strips where they were not, and not lowered where they were. A refusal keeps the first run's results and diagnostics)
         Statuses attempts(List<InPiece> pieces, List<List<Vector3d>> toePts, double H, bool fill)
+        {
+            if (pieces.Any(pc => pc.RunDrop > 0) == false) return attempts_of_strips(pieces, toePts, H, fill);
+            Statuses st;
+            try {
+                st = attempts_of_strips(pieces, toePts, H, fill);
+            } catch (InvalidOperationException e) {      // (eg SlopeMap.NonManifoldRealization, a refusal as well)
+                st = fail(Statuses.Failed, e.Message);
+            }
+            if (st != Statuses.SlopeViolation && st != Statuses.Failed && st != Statuses.CompositeFailed) return st;
+            var kept = new Diagnostics(this);
+            var results = keep_results();
+            otherStripDrop = true;
+            try {
+                FanTolerance = 0;
+                Message = ""; ProblemTriangles = new List<int>(); AttemptProblemAltitudes = new List<List<double>>();
+                Statuses again = attempts_of_strips(pieces, toePts, H, fill);
+                if (again == Statuses.Success || again == Statuses.NoDaylight) return again;
+            } catch (InvalidOperationException) {
+                // (refused again)
+            } finally { otherStripDrop = false; }
+            results();
+            kept.Restore(this);
+            return fail(st, kept.Message);
+        }
+
+        bool otherStripDrop;
+
+        Statuses attempts_of_strips(List<InPiece> pieces, List<List<Vector3d>> toePts, double H, bool fill)
         {
             flipScale = 1; UsedFlipScale = 1; lastRefusedBound = 0;
             useToeBand = ForceToeBand; regionViolation = false; UsedToeBand = 0;
@@ -1397,7 +1457,9 @@ namespace gs
         // (#3818: where the terrain is within the lowering λ of the cut or the fill surface, the cut and the fill region
         // are narrower than the rounding, and with Direction Auto they overlap (S_fill > S_cut by 2λ along the toe): the exact
         // check refuses the slivers, or the composite cannot be built (Direction Auto: mixed_failed). Only after a refusal the attempts run again with
-        // the terrain within ToeBand of the slope counted as no work. Every design that passed before: unchanged)
+        // the terrain within ToeBand of the slope counted as no work, and if that is refused too with a band wider than λ: at map coordinates with
+        // LocalFrame λ is above ToeBand (the measured rounding, the offsets of points on a straight stretch), so that ground at the toe's height
+        // still lies outside the band. Every design that passed before: unchanged)
         Statuses rerun_with_toe_band(Statuses st, List<InPiece> pieces, List<List<Vector3d>> toePts, double H, bool fill)
         {
             if (useToeBand || toe_band_may_help(st) == false) return st;
@@ -1405,10 +1467,15 @@ namespace gs
             var results = keep_results();
             double refused = lastRefusedBound;
             useToeBand = true;
-            FanTolerance = 0;
-            Message = ""; ProblemTriangles = new List<int>(); AttemptProblemAltitudes = new List<List<double>>();
-            Statuses again = attempts_modes(pieces, toePts, H, fill);
-            if (again == Statuses.Success || again == Statuses.NoDaylight) return again;
+            try {
+                for (int wide = 0; wide < 2; ++wide) {
+                    wideToeBand = wide == 1;
+                    FanTolerance = 0;
+                    Message = ""; ProblemTriangles = new List<int>(); AttemptProblemAltitudes = new List<List<double>>();
+                    Statuses again = attempts_modes(pieces, toePts, H, fill);
+                    if (again == Statuses.Success || again == Statuses.NoDaylight) return again;
+                }
+            } finally { wideToeBand = false; }
             // (the failure, its results and its diagnostics are those of the run without the band)
             useToeBand = false;
             UsedToeBand = 0;
@@ -1498,6 +1565,10 @@ namespace gs
         bool useToeBand, regionViolation;
         // (the runs of Direction Auto, again with the band after the mixed composite failed)
         internal bool ForceToeBand;
+        // (#3870, a mixed run whose first rerun failed too) the band is at least twice the lowering λ: where the ground crosses the toe's
+        // height the cut's region then starts beyond the crossing and the fill's ends before it. With a smaller one both reach across it
+        // by (λ - band) / the ground's slope, and terrain points at the crossing lie in both (SlopeComposite.EndsApart)
+        bool wideToeBand;
         /// <summary> tests: the toe band of the last build (0: none) </summary>
         internal double UsedToeBand;
         /// <summary> tests: no rerun with the toe band (the behaviour before #3818) </summary>
@@ -1780,8 +1851,8 @@ namespace gs
                 return fail(Statuses.InvalidInput, "the slopes are too gentle for the height: the reach is not finite");
             // the bound of the toe lowering for triangles with altitudes of at least MinFeatureSize (plan, departure 1);
             // it is reserved in the tolerance budget, but the toe is lowered only by what the output needs (measured)
-            double lambdaBound = 2 * ez * (1 + 4 * 1.1 * D0 / minFeature);
-            double lambda = (lambdaReq >= 0) ? lambdaReq : 4 * ez;     // (the rounding of one vertex; raised by measurement)
+            double lambdaBound = 2 * ez * (1 + 4 * 1.1 * D0 / minFeature) + straightDrop;
+            double lambda = (lambdaReq >= 0) ? lambdaReq : 4 * ez + straightDrop;     // (the rounding of one vertex; raised by measurement)
             if (lambda > lambdaBound) lambda = lambdaBound;
             br.Lambda = lambda; br.LambdaBound = lambdaBound;
             UsedSlopeMargin = delta; UsedMinFeatureSize = minFeature; UsedToeLowering = lambda;
@@ -1929,7 +2000,7 @@ namespace gs
                     if (pc.Kind != 0) continue;
                     // (a new build: no planes of an earlier attempt, whose kernel is gone)
                     pc.Strip.Clear(); pc.FanA.Clear(); pc.FanB.Clear(); pc.AngA.Clear(); pc.AngB.Clear();
-                    pc.A1 = pc.A; pc.B1 = pc.B;
+                    pc.A1 = new Vector3d(pc.A.x, pc.A.y, pc.A.z - pc.DropA); pc.B1 = new Vector3d(pc.B.x, pc.B.y, pc.B.z - pc.DropB);
                     pc.Sb = pc.S * (1 - delta);
                     Statuses ps = make_strips(kernel, pc, stripsAt);
                     if (ps != Statuses.Success)
@@ -1955,7 +2026,9 @@ namespace gs
                 // the domain, a planar map of convex faces
                 var box2 = toeBox;
                 box2.Expand(1.05 * dMax + 1e-6 * toeBox.MaxDim);
-                var map = new SlopeMap(kernel);
+                var map = new SlopeMap(kernel) { StraightPoints = straightPoints, StraightEnds = straightEnds };
+                // (where the planes at such a point meet the strip: within its drop over the slope of the flattest of them against the strip)
+                foreach (var p in straightPoints) p.Radius = Math.Min(1e-4 * Tolerance, 16 * p.Drop / (sMin * CoreMath.Sin(0.5 * theta)));
                 string why;
                 Index2i where;
                 if (map.BuildDomain(toePts, Toes.Select(t => t.Closed).ToList(), Toes.Select(t => t.Side).ToList(), box2, out why, out where, Tolerance) == false) {
@@ -2158,6 +2231,8 @@ namespace gs
         internal bool PartSectors = true;
         /// <summary> tests: SlopeMap.NoPrefilters (the reference labels) </summary>
         internal bool NoPrefilters;
+        /// <summary> tests: every segment of a toe keeps its own planes (for designs whose needles the repairs are tested on) </summary>
+        internal bool NoStraightRuns;
         /// <summary> tests: called with each build's map after Simplify, and after each piece's insertion </summary>
         internal Action<SlopeMap> AfterSimplify, AfterInsert;
         /// <summary> tests: insert every piece again after Simplify (timed, ReinsertSeconds / ReinsertSplits), then Simplify again </summary>
@@ -2364,6 +2439,7 @@ namespace gs
                         }
                 kinds[e] = kind;
             }
+            if (wideToeBand) UsedToeBand = MathUtil.MaxExact(UsedToeBand, 2 * UsedToeLowering);
             var overlay = new SlopeTerrainOverlay(mesh, Terrain, fill, kinds, CancelF, UsedToeBand);
             reachedCap = false;
             bool overlayOk = overlay.Compute();
@@ -2727,7 +2803,7 @@ namespace gs
             double minFeature = 2 * (8 * exy + 4 * eeval / sMin) / delta;
             double ez = 2 * sMax * exy + eeval;
             if (MathUtil.IsFinite(D0) == false || MathUtil.IsFinite(maxXY + 4 * D0) == false) return -1;
-            double lambdaBound = 2 * ez * (1 + 4 * 1.1 * D0 / minFeature);
+            double lambdaBound = 2 * ez * (1 + 4 * 1.1 * D0 / minFeature) + straightDrop;
             double flipExtra = FlipExtra(exy, sMax, flipScale > 1 ? flipScale * FlipScaleTestFactor : 1);
             double mergeShare = WithFlipExtra(MergeShare(exy, sMax), flipExtra);
             double snapShare = Terrain != null ? t / 4 : 0;
@@ -2808,6 +2884,8 @@ namespace gs
         internal int SkippedTerrainCopies;
         /// <summary> diagnostics: composite builds of this Compute, rebuilds included (after a successful Build) </summary>
         internal int CompositeBuilds;
+        /// <summary> diagnostics: the toe points of the last run inside straight stretches (straight_runs) </summary>
+        internal int StraightPointCount { get { return straightPoints.Count; } }
         /// <summary> diagnostics of the last realization: the targeted merges of the band (TERRAIN.md 5.4) </summary>
         internal int BandMerges;
         /// <summary> diagnostics: per failed build (attempt), the XY altitudes of its failing triangles </summary>
@@ -2827,6 +2905,106 @@ namespace gs
         }
 
 
+        // Straight stretches of the toes: consecutive segments with one slope whose points lie on the line between the stretch's
+        // ends up to the rounding of the coordinates (a point on a straight segment, turned, lies beside it by an ulp). Their
+        // pieces share the strip planes of the whole stretch: planes of their own are nearly coplanar, pass through one point
+        // and cross along arbitrary lines (as for the cones, make_fans). Sets straightPoints: the points inside the stretches.
+        void straight_runs(List<InPiece> pieces, List<List<Vector3d>> toePts)
+        {
+            straightPoints = new List<SlopeMap.StraightPoint>();
+            straightEnds = new Dictionary<Index2i, Vector2d>();
+            straightDrop = 0;
+            // (the rounding is that of the input's coordinates, also in a local frame)
+            Vector2d o = UsedOrigin + inputOrigin;
+            foreach (var pc in pieces) { pc.RunA = pc.A; pc.RunB = pc.B; }
+            if (NoStraightRuns) return;
+            var indexOf = new Dictionary<InPiece, int>();
+            for (int k = 0; k < pieces.Count; ++k) indexOf[pieces[k]] = k;
+            foreach (var toe in pieces.Where(p => p.Kind == 0).GroupBy(p => p.Toe)) {
+                List<InPiece> l = toe.OrderBy(p => p.Segment).ToList();
+                SlopeToe st = Toes[toe.Key];
+                int side = st.Closed ? ((st.Side == SlopeToe.Sides.Inside) == SlopeMap.polygon_ccw(toePts[toe.Key]) ? 1 : -1) : st.Side == SlopeToe.Sides.Left ? 1 : -1;
+                double m = 0, local = 0;
+                foreach (var pc in l) {
+                    foreach (Vector3d p in new[] { pc.A, pc.B }) {
+                        local = Math.Max(local, Math.Max(Math.Abs(p.z), Math.Max(Math.Abs(p.x), Math.Abs(p.y))));
+                        m = Math.Max(m, Math.Max(Math.Abs(p.z), Math.Max(Math.Abs(p.x) + Math.Abs(o.x), Math.Abs(p.y) + Math.Abs(o.y))));
+                    }
+                }
+                double eps = 8 * ulp(m);
+                Func<int, int, bool> joins = (i, j) => l[i].B == l[j].A && l[i].Spec.Kind == l[j].Spec.Kind && l[i].Spec.Value == l[j].Spec.Value;
+                int n = l.Count, first = 0;
+                // (a closed toe starts at a corner)
+                if (n > 1 && joins(n - 1, 0))
+                    while (first < n && joins((first + n - 1) % n, first) && on_chord(l, (first + n - 1) % n, 2, eps)) ++first;
+                if (first == n) continue;
+                for (int i = 0; i < n; ) {
+                    int c = 1;
+                    while (i + c < n && joins((first + i + c - 1) % n, (first + i + c) % n) && on_chord(l, first + i, c + 1, eps)) ++c;
+                    var stretch = new HashSet<int>(Enumerable.Range(0, c).Select(k => indexOf[l[(first + i + k) % n]]));
+                    for (int k = 0; k < c && c > 1; ++k) {
+                        InPiece pc = l[(first + i + k) % n];
+                        pc.RunA = l[(first + i) % n].A; pc.RunB = l[(first + i + c - 1) % n].B;
+                        if (k == 0) continue;
+                        // (the planes at the point: not lower than this; the toe lowering takes it, so that they stay below the toe)
+                        Vector2d d = pc.RunB.xy - pc.RunA.xy, r = pc.A.xy - pc.RunA.xy;
+                        double len = d.Length, off = Math.Abs(r.DotPerp(d)) / len, dz = Math.Abs(pc.A.z - (pc.RunA.z + r.Dot(d) / (len * len) * (pc.RunB.z - pc.RunA.z)));
+                        // (0 for a point exactly on the line only; else at least the rounding of these numbers, so that a lowered height is lower)
+                        double drop = on_line(pc.RunA, pc.RunB, pc.A) ? 0 : 1.01 * (pc.S * off + dz) + 4 * (1 + pc.S) * ulp(local);
+                        pc.DropA = l[(first + i + k - 1) % n].DropB = drop;
+                        straightDrop = Math.Max(straightDrop, pc.DropA);
+                        straightPoints.Add(new SlopeMap.StraightPoint() { Toe = pc.Toe, Point = pc.Segment, Pieces = stretch });
+                    }
+                    double most = 0;
+                    for (int k = 1; k < c; ++k) most = Math.Max(most, l[(first + i + k) % n].DropA);
+                    for (int k = 1; k < c; ++k) straightPoints[straightPoints.Count - k].Drop = most;
+                    // (the end lines of an open toe are across the whole stretch: a short last segment has the direction of its points' rounding)
+                    if (st.Closed == false && c > 1 && i == 0) straightEnds[new Index2i(toe.Key, 0)] = l[0].RunB.xy - l[0].RunA.xy;
+                    if (st.Closed == false && c > 1 && i + c == n) straightEnds[new Index2i(toe.Key, toePts[toe.Key].Count - 1)] = l[n - 1].RunB.xy - l[n - 1].RunA.xy;
+                    SlopeSpec own = l[(first + i) % n].Spec, before = l[(first + i + n - 1) % n].Spec, after = l[(first + i + c) % n].Spec;
+                    bool lowered = (st.Closed == false && i == 0 || before.Kind == own.Kind && before.Value == own.Value)
+                                && (st.Closed == false && i + c == n || after.Kind == own.Kind && after.Value == own.Value);
+                    for (int k = 0; k < c; ++k) {
+                        InPiece pc = l[(first + i + k) % n];
+                        pc.RunDrop = most; pc.SlopeSide = side; pc.RunLowered = lowered;
+                    }
+                    i += c;
+                }
+            }
+        }
+
+        List<SlopeMap.StraightPoint> straightPoints = new List<SlopeMap.StraightPoint>();
+        Dictionary<Index2i, Vector2d> straightEnds = new Dictionary<Index2i, Vector2d>();     // (toe, end point): the stretch at the end of an open toe
+        double straightDrop;
+        Vector2d inputOrigin;     // (of a direction's own run in an Auto design: the local frame's origin)
+
+        // p is exactly on the line through a and b
+        static bool on_line(Vector3d a, Vector3d b, Vector3d p)
+        {
+            if (ExactPredicates.Orient2d(a.xy, b.xy, p.xy) != 0) return false;
+            Func<double, double, ExactDyadic> minus = (x, y) => ExactDyadic.Of(x) - ExactDyadic.Of(y);
+            return (minus(p.z, a.z) * minus(b.x, a.x) - minus(b.z, a.z) * minus(p.x, a.x)).Sign == 0
+                && (minus(p.z, a.z) * minus(b.y, a.y) - minus(b.z, a.z) * minus(p.y, a.y)).Sign == 0;
+        }
+
+        // the points between count consecutive pieces lie on the segment between their ends, in order, up to eps
+        static bool on_chord(List<InPiece> l, int from, int count, double eps)
+        {
+            int n = l.Count;
+            Vector3d a = l[from % n].A, b = l[(from + count - 1) % n].B;
+            Vector2d d = b.xy - a.xy;
+            double len = d.Length, at = 0;
+            if (!(len > 0)) return false;
+            for (int k = 1; k < count; ++k) {
+                Vector3d p = l[(from + k) % n].A;
+                double t = (p.xy - a.xy).Dot(d) / (len * len);
+                if (!(t > at && t < 1) || Math.Abs((p.xy - a.xy).DotPerp(d)) > eps * len || Math.Abs(p.z - (a.z + t * (b.z - a.z))) > eps)
+                    return false;
+                at = t;
+            }
+            return true;
+        }
+
         sealed class StripRef
         {
             public InPiece Piece;
@@ -2838,7 +3016,7 @@ namespace gs
         // slope (they pass through both end points). Also ToeSteeperThanSlope.
         Statuses make_strips(ExactSlopeKernel kernel, InPiece pc, Dictionary<Vector3d, List<StripRef>> stripsAt)
         {
-            Vector3d A = pc.A1, B = pc.B1;
+            Vector3d A = pc.RunA, B = pc.RunB;
             double dx = B.x - A.x, dy = B.y - A.y, L = Math.Sqrt(dx * dx + dy * dy);
             var sb = SlopeSpec.Rise(pc.Sb);
             // toe steeper than the built slope: dz^2 >= sb^2 (dx^2 + dy^2), exactly on the lowered points
@@ -2853,13 +3031,19 @@ namespace gs
             double gn = Math.Sqrt(Math.Max(0, pc.Sb * pc.Sb - g * g));
             foreach (double sign in new[] { 1.0, -1.0 }) {
                 double rise = gn * L;
+                A = pc.RunA; B = pc.RunB;
+                // (a stretch's points lie beside its line: the strip of the design side can be lowered so far that the two planes do not
+                // cross on the slope side of the toe, where a facing toe's surface can reach this one's line. At a corner that strip is
+                // part of the slope surface beside a neighbour of another slope, and the step there is steep: by default it is not
+                // lowered there, and the other way round after a refusal, see attempts)
+                if (pc.RunDrop > 0 && sign != pc.SlopeSide && pc.RunLowered != otherStripDrop) { A.z -= 4 * pc.RunDrop; B.z -= 4 * pc.RunDrop; }
                 for (int tries = 0; ; ++tries) {
                     Vector3d Q = new Vector3d(B.x + sign * n.x * L, B.y + sign * n.y * L, B.z + rise);
                     if (Slope.IsNotSteeper(A, B, Q, sb)) {
                         pc.Strip.Add(kernel.AddPlane(A, B, Q));
                         Vector2d G = g * u + sign * gn * n;
                         var sr = new StripRef() { Piece = pc, P = A, Q = B, R = Q, Angle = CoreMath.Atan2(G.y, G.x) };
-                        foreach (Vector3d apex in new[] { A, B }) {
+                        foreach (Vector3d apex in new[] { pc.A1, pc.B1 }) {
                             List<StripRef> l;
                             if (stripsAt.TryGetValue(apex, out l) == false) { l = new List<StripRef>(); stripsAt[apex] = l; }
                             l.Add(sr);
@@ -2890,18 +3074,23 @@ namespace gs
             double phiU = CoreMath.Atan2(dy, dx);
             double betaB = SlopeAngle(g / pc.Sb);
             var sb = SlopeSpec.Rise(pc.Sb);
-            fans(kernel, pc, B, A, phiU, betaB, theta, nTheta, rFan, sb, stripsAt[B], pc.FanB, pc.AngB);
-            fans(kernel, pc, A, B, phiU + Math.PI, Math.PI - betaB, theta, nTheta, rFan, sb, stripsAt[A], pc.FanA, pc.AngA);
+            fans(kernel, pc, B, A, phiU, betaB, theta, nTheta, rFan, sb, stripsAt[B], pc.FanB, pc.AngB, pc.DropB > 0 ? pc.SlopeSide : 0, pc.RunDrop);
+            fans(kernel, pc, A, B, phiU + Math.PI, Math.PI - betaB, theta, nTheta, rFan, sb, stripsAt[A], pc.FanA, pc.AngA, pc.DropA > 0 ? -pc.SlopeSide : 0, pc.RunDrop);
             pc.Slb *= CoreMath.Cos(2 * theta) * (1 - 1e-6);
         }
 
         static void fans(ExactSlopeKernel kernel, InPiece pc, Vector3d apex, Vector3d other, double center, double half,
-                         double theta, int nTheta, double R, SlopeSpec sb, List<StripRef> strips, List<int> planes, List<double> angles)
+                         double theta, int nTheta, double R, SlopeSpec sb, List<StripRef> strips, List<int> planes, List<double> angles, int from, double drop)
         {
             // (saturating: a NaN half angle, from coordinates near the double range, gives the same steps on every runtime, #804)
             int m0 = MathUtil.FloorToIntSaturating(Math.Ceiling((center - half) / theta)), m1 = MathUtil.FloorToIntSaturating((center + half) / theta);
             var used = new HashSet<StripRef>();
-            for (int m = m0; m <= m1; ++m) {
+            // (inside a straight stretch, from != 0: the plane next to the strip of the slope side, the first from the end 'from', separates
+            // the segments there; the others start lower, so that they meet the strip beyond it, not in a tangle around the point)
+            Vector3d top = apex;
+            for (int i = 0; i <= m1 - m0; ++i) {
+                int m = from > 0 ? m1 - i : m0 + i;
+                if (from != 0 && planes.Count > 0) apex.z = top.z - 4 * drop;
                 // (the angle of grid step m, the same double for every piece)
                 int mm = ((m % nTheta) + nTheta) % nTheta;
                 double a = mm * (2 * Math.PI / nTheta);

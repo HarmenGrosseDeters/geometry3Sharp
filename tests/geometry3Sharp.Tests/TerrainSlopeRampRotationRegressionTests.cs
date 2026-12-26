@@ -18,14 +18,20 @@ namespace geometry3Sharp.Tests
     public class TerrainSlopeRampRotationRegressionTests
     {
         // AroundCorner mapped by 'rotation' (degrees about z through the origin) and then by 's' (the toe points, the path, the
-        // height limit, the width, the tolerance; no LocalFrame)
-        internal static TerrainSlopeDesign Make(double degrees, Similarity s = null)
+        // height limit, the width, the tolerance; no LocalFrame). The toe has a point on a straight side (the ramp's start). One plane for that whole
+        // side, as the library has it now, makes these designs easy (TerrainSlopeStraightPointsTests.RampAroundACorner...), so the straight side is
+        // left in two parts here: these tests are about the repairs of the slivers which the two nearly equal planes make
+        internal static TerrainSlopeDesign Make(double degrees, Similarity s = null, bool straightSideInParts = true)
         {
             // (the rotation with correctly rounded sine and cosine: Math.Sin / Math.Cos differ by an ulp between platforms, #1660)
-            return MakeFrom(PortableMath.AxisAngleMatrixD(Vector3d.AxisZ, degrees), s);
+            return MakeFrom(PortableMath.AxisAngleMatrixD(Vector3d.AxisZ, degrees), s, straightSideInParts);
         }
 
-        internal static TerrainSlopeDesign MakeFrom(Matrix3d rotation, Similarity s = null)
+        // (by reflection: this class compiles against the base library, which has no such field and always leaves the parts)
+        static readonly System.Reflection.FieldInfo StraightRunsOff =
+            typeof(TerrainSlopeDesign).GetField("NoStraightRuns", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+        internal static TerrainSlopeDesign MakeFrom(Matrix3d rotation, Similarity s = null, bool straightSideInParts = true)
         {
             var rot = new Similarity("rot", 1, rotation, Vector3d.Zero);
             s = s ?? Similarity.Identity;
@@ -37,6 +43,7 @@ namespace geometry3Sharp.Tests
             }
             d.HeightLimit = s.Apply(new Vector3d(0, 0, d.HeightLimit)).z;
             d.Tolerance = s.ApplyLength(d.Tolerance);
+            if (straightSideInParts) StraightRunsOff?.SetValue(d, true);
             return d;
         }
 

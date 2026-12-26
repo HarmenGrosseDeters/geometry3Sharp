@@ -1081,8 +1081,8 @@ documentation says so.
   (about half of all directions). A limit that passes the end of a toe within 4e-9 of the size (twice `MinFeatureSize` at the default
   margin; at least 8 ulps of the coordinates), along that end's own limit, goes through that end (`SlopeMap.limits_through_ends`):
   a chain of segments, then the ray. Both limits are then the same edges. A corner of the chain is a bend by the rounding only, so
-  `Simplify` sends no ray from it (`straightCorners`). Ends farther apart than that are left as given: a strip of 1e-7 to 1e-5 m
-  at UTM coordinates without `LocalFrame` can still be refused (`SlopeViolation`), as before.
+  `Simplify` sends no ray from it (`straightCorners`). A face can then have a corner that is reflex by a rounding, and `triangulate`
+  takes no triangle that is clockwise there. Ends farther apart than that are left as given: a strip of 1e-7 to 1e-5 m at UTM coordinates without `LocalFrame` can still be refused (`SlopeViolation`), as before.
   Two cases with three or more toes are refused that were built before, both only with ends 1e-8 to 1e-7 m off one line: ends joined in a row,
   A with B and B with C, where A and C are farther apart than the limit; and three toes' sides at one step, where the
   joint collapse moves a side without a neighbour there (a bowtie in the composite).
@@ -1090,6 +1090,25 @@ documentation says so.
   counts as the toe, where the slope region starts.
 - **Slopes that touch in one point.** The end line of one toe can pass the end of another that runs at an angle: the two
   parts of the domain then share only that point, at different heights. Like at a step each gets its own vertex there (`find_sectors`).
+- **Points on a straight stretch of a toe.** A point between the ends of a straight segment lies, turned or moved, beside the line
+  by a rounding. The strip planes of the two segments are then almost one plane, pass through one point and cross along an
+  arbitrary line: a needle of the length of the slope (1 turned design of 200 with such points was refused, 1 of 10 with segments of 4 mm).
+  Consecutive segments of one slope whose points lie within 8 ulps of the input's coordinates of the line between the first and the last
+  (`straight_runs`; with `LocalFrame` the ulps of the coordinates before the move) share the strip planes of the whole stretch.
+  Every piece keeps its own cones, so each segment keeps its part of the surface and its group. With d the largest distance of the
+  planes from the points (slope times offset plus height; 0 if the points are exactly on the line, and then nothing is lowered):
+  - the apex at such a point is d lower, all cone planes but the one next to the slope side's strip and the strip on the design side 4 d,
+    so no two of them cross on the slope side near the point except the one line that separates the segments;
+  - at a corner the design side's strip is part of the slope surface where the neighbouring side has another slope, and 4 d lower there it
+    is a steep step in small triangles. So it is lowered only where no side of another slope is next to the stretch. A facing toe's surface can need
+    it lowered all the same: a refused design runs once more the other way round (`attempts`, `otherStripDrop`);
+  - the toe lowering starts d deeper and its bound is d larger;
+  - what is left of the tangle (within 16 d / (s sin(θ/2)), at most 1e-4 of Tolerance, only corners of the stretch's own planes and of planes
+    that the point lies on, eg of a facing toe whose slope starts on this toe's line, and on no other barrier) is taken as the point itself (`merge_at_straight_points`);
+  - an end limit runs across the whole stretch (`StraightEnds`): the rounding of a last segment of millimetres turns its own normal by 1e-7.
+  Points farther off the line are bends, as before.
+  `NoStraightRuns` (internal) leaves every segment its own planes: the tests of the sliver repairs (strict and zip realization, flip share, mode map
+  cache) need the needles that a ramp around a corner had from its start point.
 
 **Ground at the toe height (the toe band, #3818).** The slope is realized λ below the toe (fill: above). Where the
 terrain is within λ of the toe's height, that leaves a region about λ·(horizontal per vertical) wide, narrower than
@@ -1103,6 +1122,20 @@ part can end up to ToeBand off the terrain there, which the snap certificate's b
 height slack count. The band scales with 2^k (ulps only). Designs that passed before are unchanged bit for bit, except with
 RequiredCatchLineAccuracy, where a first round that succeeds now changes the rounds after it (the result meets the
 accuracy as before).
+λ can be above ToeBand: with LocalFrame at map coordinates MinFeatureSize is that of the local coordinates (3e-10), while the measured rounding of
+short edges and the offsets of points on a straight stretch raise λ to 1e-8 to 1e-6. Ground at the toe's height then lies outside the band and
+the region keeps its strip. So where the run with ToeBand is refused too, it is made once more with a band of at least 2 λ, counted in the same
+bounds. It changes no design that one of the two runs before builds.
+
+**Ground that crosses the toe height at terrain points (#3870).** With Direction Auto the cut's region reaches λ over the crossing, as far as the
+ground needs to fall by λ, and the fill's as far to the other side. A terrain vertex or edge at exactly the toe's height lies between their two
+ends on the toe, in both regions. ToeBand can be smaller than λ, so the rerun with it does not always part them, and the two ends were joined
+(`snap_partner`) across the terrain points, which turned one region's outline back. A mixed run whose first rerun fails too is made a third time with
+a band of at least 2 λ, so both regions end short of the crossing, and their ends stay apart (`SlopeComposite.EndsApart`). Synthetic slopes and ground stored in coarse steps have such points often: of 60 smooth grounds in steps of 0.1 m, 12 were
+refused. The third run changes no design that passed one of the first two. With `RequiredCatchLineAccuracy` a round's catch lines set the next round's
+Tolerance, so a round that the third run builds could end elsewhere, in a few cases refused: the rounds run without it first, and with it only if they are refused.
+If those are refused too and the first ones ended without a composite but with the slope surface (`CompositeFailed`), the rounds run without it once more, so that the surface stays.
+
 What the region joins to the toe is decided on the terrain as given (#3870): a part that only a hair-thin strip
 beyond the slope joins to the toe, eg a wall behind a floor at the toe's height, is cut, as without the band.
 

@@ -31,6 +31,8 @@ namespace gs
         public string Thrown;
         /// <summary> for tests: called at the start of every Build(); true makes it throw an InvalidOperationException (as an unexpected inconsistency would) </summary>
         [ThreadStatic] internal static Func<bool> ThrowOnBuildForTests;
+        /// <summary> for tests: the same for the composite of the cut and the fill of Direction Auto only </summary>
+        [ThreadStatic] internal static Func<bool> ThrowOnMixedBuildForTests;
         /// <summary> for tests: called at the start of every triangulate(); true makes it throw an InvalidOperationException before the pieces are emitted (an exception that is not the double emission) </summary>
         [ThreadStatic] internal static Func<bool> ThrowInTriangulateForTests;
 
@@ -190,6 +192,7 @@ namespace gs
             Thrown = null;
             try {
                 if (ThrowOnBuildForTests != null && ThrowOnBuildForTests()) throw new InvalidOperationException("SlopeComposite: thrown on request of a test");
+                if (Partner != null && ThrowOnMixedBuildForTests != null && ThrowOnMixedBuildForTests()) throw new InvalidOperationException("SlopeComposite: thrown on request of a test");
                 return build();
             } catch (InvalidOperationException e) {
                 Problem = e.Message;
@@ -344,6 +347,13 @@ namespace gs
         // (of the partner: its catch points moved onto this one's in this build, and those that keep their position)
         readonly HashSet<long> partnerSnapped = new HashSet<long>(EdgeKeyComparer.Instance), partnerNoSnap = new HashSet<long>(EdgeKeyComparer.Instance);
 
+        /// <summary>
+        /// a mixed run whose two regions end short of each other at a toe crossing (a toe band wider than the lowering, #3870): their catch
+        /// points there are not joined. Terrain points can lie between them, at the toe's height, and one of the catch points would move
+        /// past those: its region's boundary would turn back over them
+        /// </summary>
+        public bool EndsApart;
+
         // the partner's catch points on the boundary of its slope surface (the toe, a lateral limit) take the XY of the
         // nearest of this one's there, within minFeature: at a toe crossing both catch lines end at the point where the
         // terrain meets the toe, realized λ below it (cut) and λ above (fill), a few ulps apart in XY; their regions would
@@ -363,7 +373,7 @@ namespace gs
             keys.Sort();
             Partner.partnerSnapped.Clear();
             foreach (long k in keys) {
-                if (Partner.partnerNoSnap.Contains(k)) continue;
+                if (EndsApart || Partner.partnerNoSnap.Contains(k)) continue;
                 if (SlopeTerrainOverlay.ekind(k) != 0 || Partner.A.IsBoundaryEdge(SlopeTerrainOverlay.eedge(k)) == false) continue;
                 Vector3d p = Partner.catchAt[k], best = p;
                 long seg = segment(Partner, k);
