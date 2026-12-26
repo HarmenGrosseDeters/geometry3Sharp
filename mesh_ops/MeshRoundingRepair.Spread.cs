@@ -62,7 +62,7 @@ namespace g3
             Vector3d p = new Vector3d(near(a.X, a.W), near(a.Y, a.W), near(a.Z, a.W));
             spreadExact[id] = e = (p, new Vector3d(rest(a.X, a.W, p.x), rest(a.Y, a.W, p.y), rest(a.Z, a.W, p.z)));
             return true;
-            double near(System.Numerics.BigInteger n, System.Numerics.BigInteger w) { if (n.IsZero) return 0; int k = (int)Math.Max(0, 64 - (bitsOf(n) - bitsOf(w))); return Math.ScaleB((double)((n << k) / w), -k); }
+            double near(System.Numerics.BigInteger n, System.Numerics.BigInteger w) { if (n.IsZero) return 0; int k = (int)Math.Max(0, 64 - (bitsOf(n) - bitsOf(w))); return ExactPoint3.ScaleB((double)((n << k) / w), -k); }
             double rest(System.Numerics.BigInteger n, System.Numerics.BigInteger w, double d)
             {
                 // n / w - d, with d = m 2^e
@@ -76,7 +76,7 @@ namespace g3
                 if (num.IsZero) return 0;
                 // (60 bits of the quotient)
                 int shift = (int)Math.Max(0, 64 - (bitsOf(num) - bitsOf(den)));
-                return Math.ScaleB((double)((num << shift) / den), -shift);
+                return ExactPoint3.ScaleB((double)((num << shift) / den), -shift);
             }
             long bitsOf(System.Numerics.BigInteger x) { return (long)Math.Ceiling(System.Numerics.BigInteger.Log(System.Numerics.BigInteger.Abs(x), 2)); }
         }
