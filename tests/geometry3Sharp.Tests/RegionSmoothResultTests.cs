@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using g3;
 using gs;
 using Xunit;
@@ -216,6 +217,24 @@ namespace geometry3Sharp.Tests
                     else Assert.True(s.Apply(plain.GetVertex(v)).Distance(m.GetVertex(v)) <= s.Scale * (1e-7 + 64 * s.Resolution(12)), $"{s.Name}: vertex {v}");
                 }
             }
+        }
+
+        // above 10,000 vertices the conjugate gradients run out of steps on a region held at its border: the direct solve comes first, with the same result
+        [Fact]
+        public void TheDirectSolveFirst_GivesTheSameResultAsAfterTheGradients()
+        {
+            var results = new List<Vector3d[]>();
+            foreach (bool direct in new[] { false, true }) {
+                DMesh3 m = Plate(110);
+                var s = new LaplacianMeshSmoother(m) { DirectFirst = direct };
+                foreach (int v in m.VertexIndices())
+                    if (m.IsBoundaryVertex(v)) s.SetConstraint(v, m.GetVertex(v) + 0.1 * Math.Sin(v) * Vector3d.AxisZ, 10, false);
+                var result = new Vector3d[m.MaxVertexID];
+                Assert.True(s.Solve(result));
+                results.Add(result);
+            }
+            Assert.True(results[0].Length > 10000);
+            Assert.Equal(results[0], results[1]);
         }
     }
 }

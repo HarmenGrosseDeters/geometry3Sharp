@@ -90,6 +90,54 @@ namespace geometry3Sharp.Tests
             Assert.Equal(N0 - 2, f.FillTriangles.Length);
         }
 
+        // above the 500 vertices of LiepaHoleFill the flat triangulation takes its place (no way to fill the hole without remeshing the surroundings before)
+        [Theory]
+        [InlineData(2, true)] [InlineData(8, false)]
+        public void ALongLoop_WhoseFillSwells_GetsTheFlatTriangulation(double steep, bool lid)
+        {
+            const int N = 520;
+            DMesh3 m = Horn(steep, lid, N);
+            EdgeLoop l = Assert.Single(new MeshBoundaryLoops(m));
+            Assert.True(l.Vertices.Length > SmoothedHoleFill.LongLoopVertices);
+            var f = new SmoothedHoleFill(m, l) { TargetEdgeLength = 0.1 };
+            Assert.True(f.Apply());
+            Assert.Equal(2, f.AttemptCount);
+            Assert.Equal(N - 2, f.FillTriangles.Length);
+            Assert.Empty(f.FillVertices);
+            Assert.False(f.SurroundingsRemeshed);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+        }
+
+        // the fill does not swell as much, but is declined. A large one is not made again with the other lengths (a small one is, AFillOfFewTriangles_IsStillTried),
+        // and where it cuts the mesh already before the second remeshing (the lid), that is not done either
+        [Theory]
+        [InlineData(0.2, 18000, 20000)] [InlineData(0.5, 5000, 12000)] [InlineData(1, 5000, 12000)]
+        public void ALargeFillThatIsDeclined_IsNotTriedWithOtherLengths(double steep, int least, int most)
+        {
+            DMesh3 m = Horn(steep, true);
+            SmoothedHoleFill f = Fill(m);
+            f.TargetEdgeLength = 0.03;
+            f.ConstrainToHoleInterior = true;
+            Assert.True(f.Apply());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            Assert.Equal(2, f.AttemptCount);        // (7 before)
+            Assert.Equal(N0 - 2, f.FillTriangles.Length);
+            Assert.InRange(f.MostTriangles, Math.Max(least, SmoothedHoleFill.LargeFill), most);     // (18,248, 38,098 and 73,762 without the early end)
+        }
+
+        // the refined fill starts from the triangulation of LiepaHoleFill only: a long loop keeps its remeshed fill
+        [Fact]
+        public void ALongLoop_KeepsItsRemeshedFill_AlsoWithRefineAndFair()
+        {
+            DMesh3 m = Horn(0.01, false, 520);
+            var f = new SmoothedHoleFill(m, Assert.Single(new MeshBoundaryLoops(m))) { TargetEdgeLength = 0.1, ConstrainToHoleInterior = true, RefineAndFair = true };
+            Assert.True(f.Apply());
+            Assert.Equal(1, f.AttemptCount);
+            Assert.False(f.RefinedAndFaired);
+            Assert.True(f.FillVertices.Length > 0);
+            Assert.True(m.IsClosed());
+        }
+
         // the fill that also remeshes the surroundings ends as early; without another way to fill the hole the mesh is put back
         [Theory]
         [InlineData(true)] [InlineData(false)]
@@ -191,9 +239,9 @@ namespace geometry3Sharp.Tests
             Assert.True(f.MostTriangles > 10000, $"{f.MostTriangles}");
         }
 
-        // a small one is remeshed and checked as before (no time to save); the second case passes 10,000 triangles with the third length only
+        // a small one is remeshed and checked as before (no time to save); the second case passes 5,000 triangles with the third length only
         [Theory]
-        [InlineData(1, N0, 7)] [InlineData(2, 44, 4)]
+        [InlineData(0.5, 40, 7)] [InlineData(1, 40, 4)]
         public void AFillOfFewTriangles_IsStillTried(double steep, int n, int attempts)
         {
             DMesh3 m = Horn(steep, true, n);
