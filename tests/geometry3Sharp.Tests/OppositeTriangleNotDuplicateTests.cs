@@ -278,14 +278,14 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Builder_DegenerateTriangleOnExistingEdge_StillReturnsExisting()
+        public void Builder_DegenerateTriangleOnExistingEdge_IsInvalid()
         {
-            // a degenerate (a,b,a) has no orientation: unchanged, FindTriangle's triangle is returned
+            // a degenerate (a,b,a) is no triangle of the mesh: InvalidID, as where the edge does not exist
             var builder = new DMesh3Builder();
             builder.AppendNewMesh(false, false, false, false);
             int a = builder.AppendVertex(0, 0, 0), b = builder.AppendVertex(1, 0, 0), c = builder.AppendVertex(0, 1, 0);
             int t0 = builder.AppendTriangle(a, b, c);
-            Assert.Equal(t0, builder.AppendTriangle(b, a, b));
+            Assert.Equal(DMesh3.InvalidID, builder.AppendTriangle(b, a, b));
             Assert.Equal(1, builder.Meshes[0].TriangleCount);
             Assert.Equal(3, builder.Meshes[0].VertexCount);
         }

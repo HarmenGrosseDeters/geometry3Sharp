@@ -12,15 +12,16 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void WhenNoAttemptIsFree_TheFirstAttemptsResultIsReturned()
         {
-            // seed 300245 at the UTM frame needs three attempts: with two, the second does not resolve (NotResolved on that grid) and the first attempt's
-            // Success with SelfIntersectionFree false is the result, not the failure of the last
-            DMesh3 input = MeshOffsetFrameVerdictTests.FuzzerInput(300245, out double d);
-            var o = new MeshOffset(Invariance.Transformed(input, Similarity.Utm), d) { RetryAtSuggestedCell = false, RelativeCellSize = 0.5, UseParallel = false, MaxAttempts = 2 };
+            // block 1509 needs three attempts: with two, the first attempt's result with SelfIntersectionFree false is returned
+            MeshOffset Run(int attempts) => new MeshOffset(MeshOffsetMissingSurfaceTests.FarBlockWithPlate(1509), -0.25) { CellSize = 0.125, RefineMissingSurface = false, UseParallel = false, MaxAttempts = attempts };
+            MeshOffset o = Run(2), one = Run(1);
+            Assert.True(one.Compute() && !one.SelfIntersectionFree);
             Assert.True(o.Compute());
             Assert.Equal(MeshOffset.Status.Success, o.ResultStatus);
             Assert.NotNull(o.Result);
             Assert.False(o.SelfIntersectionFree);
             Assert.Equal(2, o.Attempts);
+            Assert.True(o.Result.IsSameMesh(one.Result, true));
             Assert.True(o.Result.IsClosed());
             Assert.True(o.BandDeviation < double.PositiveInfinity);
         }
@@ -42,7 +43,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(300236, "rotated, scale 1e-3, utm")]      // (300399 in that frame and 300245 in utm: the Slow MeshOffsetFrameVerdictTests.Seed300399_FarFrame_VerdictAndRepeat and Seed300245_FarFrame_VerdictAndRepeat)
+        [InlineData(300236, "rotated, scale 1e-3, utm")]      // (300399 and 300521 in utm: the Slow MeshOffsetFrameVerdictTests.Seed300399_FarFrame_VerdictAndRepeat and Seed300521_FarFrame_VerdictAndRepeat)
         public void FarFrame_RepeatsTheContouring_OriginDoesNot(int seed, string frame)
         {
             Similarity s = Similarity.ByName(frame);

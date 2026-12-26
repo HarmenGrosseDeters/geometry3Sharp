@@ -381,13 +381,14 @@ namespace g3
 
         // [TODO] cannot back-out this operation right now
         /// <summary>
-        /// Remove the triangles. Returns false if any id is not a triangle (including InvalidID) or a removal
-        /// failed (the others are still removed).
+        /// Remove the triangles. Returns false if any id is not a triangle (including InvalidID, and the second copy of a repeated id) or a removal
+        /// failed (the others are still removed). The ids are read before the first removal, so an iterator of
+        /// the mesh (eg VtxTrianglesItr) can be passed.
         /// </summary>
         public bool RemoveTriangles(IEnumerable<int> triangles, bool bRemoveIsolatedVerts)
         {
             bool bAllOK = true;
-            foreach ( int tid in triangles ) {
+            foreach ( int tid in (triangles as ICollection<int>) ?? new List<int>(triangles) ) {
                 if (! Mesh.IsTriangle(tid) ) {
                     bAllOK = false;
                     continue;
@@ -991,8 +992,13 @@ namespace g3
         }
         public void AppendBox(Frame3f frame, Vector3f size, Colorf color)
         {
+            append_box(new Box3d(frame, size), color);
+        }
+        // (the box in double: a float center is off by up to 0.25 at map coordinates)
+        void append_box(Box3d box, Colorf color)
+        {
             TrivialBox3Generator boxgen = new TrivialBox3Generator() {
-                Box = new Box3d(frame, size),
+                Box = box,
                 NoSharedVertices = false
             };
             boxgen.Generate();
@@ -1004,35 +1010,32 @@ namespace g3
         }
         public void AppendLine(Segment3d seg, float size)
         {
-            Frame3f f = new Frame3f(seg.Center);
-            f.AlignAxis(2, (Vector3f)seg.Direction);
-            AppendBox(f, new Vector3f(size, size, seg.Extent));
+            AppendLine(seg, size, Colorf.White);
         }
         public void AppendLine(Segment3d seg, float size, Colorf color)
         {
-            Frame3f f = new Frame3f(seg.Center);
-            f.AlignAxis(2, (Vector3f)seg.Direction);
-            AppendBox(f, new Vector3f(size, size, seg.Extent), color);
+            Quaterniond q = Quaterniond.FromTo(Vector3d.AxisZ, seg.Direction);
+            append_box(new Box3d(seg.Center, q * Vector3d.AxisX, q * Vector3d.AxisY, q * Vector3d.AxisZ, new Vector3d(size, size, seg.Extent)), color);
         }
         public static void AppendBox(DMesh3 mesh, Vector3d pos, float size)
         {
             MeshEditor editor = new MeshEditor(mesh);
-            editor.AppendBox(new Frame3f(pos), size);
+            editor.append_box(new Box3d(pos, size * Vector3d.One), Colorf.White);
         }
         public static void AppendBox(DMesh3 mesh, Vector3d pos, float size, Colorf color)
         {
             MeshEditor editor = new MeshEditor(mesh);
-            editor.AppendBox(new Frame3f(pos), size*Vector3f.One, color);
+            editor.append_box(new Box3d(pos, size * Vector3d.One), color);
         }
         public static void AppendBox(DMesh3 mesh, Vector3d pos, Vector3d normal, float size)
         {
             MeshEditor editor = new MeshEditor(mesh);
-            editor.AppendBox(new Frame3f(pos, normal), size);
+            editor.append_box(new Box3d(new Frame3f(Vector3f.Zero, normal), size * Vector3d.One) { Center = pos }, Colorf.White);
         }
         public static void AppendBox(DMesh3 mesh, Vector3d pos, Vector3d normal, float size, Colorf color)
         {
             MeshEditor editor = new MeshEditor(mesh);
-            editor.AppendBox(new Frame3f(pos, normal), size*Vector3f.One, color);
+            editor.append_box(new Box3d(new Frame3f(Vector3f.Zero, normal), size * Vector3d.One) { Center = pos }, color);
         }
         public static void AppendBox(DMesh3 mesh, Frame3f frame, Vector3f size, Colorf color)
         {
@@ -1042,10 +1045,8 @@ namespace g3
 
         public static void AppendLine(DMesh3 mesh, Segment3d seg, float size)
         {
-            Frame3f f = new Frame3f(seg.Center);
-            f.AlignAxis(2, (Vector3f)seg.Direction);
             MeshEditor editor = new MeshEditor(mesh);
-            editor.AppendBox(f, new Vector3f(size, size, seg.Extent));
+            editor.AppendLine(seg, size);
         }
 
 
@@ -1053,12 +1054,16 @@ namespace g3
 
         public void AppendPathSolid(IEnumerable<Vector3d> vertices, double radius, Colorf color)
         {
+            // (around the first vertex: the frames of the tube are in float)
+            var path = new List<Vector3d>(vertices);
+            Vector3d origin = path.Count > 0 ? path[0] : Vector3d.Zero;
             TubeGenerator tubegen = new TubeGenerator() {
-                Vertices = new List<Vector3d>(vertices),
+                Vertices = path.ConvertAll(v => v - origin),
                 Polygon = Polygon2d.MakeCircle(radius, 6),
                 NoSharedVertices = false
             };
             DMesh3 mesh = tubegen.Generate().MakeDMesh();
+            MeshTransforms.Translate(mesh, origin);
             if (Mesh.HasVertexColors)
                 mesh.EnableVertexColors(color);
             AppendMesh(mesh, Mesh.AllocateTriangleGroup());

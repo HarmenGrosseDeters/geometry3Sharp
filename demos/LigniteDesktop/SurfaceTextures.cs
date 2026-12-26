@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -239,45 +238,27 @@ namespace LigniteDesktop
 
     public static class SurfaceMaterialStore
     {
-        /// <summary> slot = layer index in the shader (MatLayerForDepth in the terrain shader): the ambientCG search keywords tried in order </summary>
-        public static readonly (string name, string[] keywords)[] Slots = {
-            ("sand",   new[] { "sand" }),
-            ("gravel", new[] { "gravel" }),
-            ("soil",   new[] { "dirt", "ground" }),
-            ("clay",   new[] { "clay", "rock" }),
-            ("coal",   new[] { "coal", "charcoal", "asphalt" }),
+        /// <summary>
+        /// slot = layer index in the shader (MatLayerForDepth in the terrain shader): one fixed, looked-at ambientCG asset each. Do not search by keyword: the most
+        /// popular hit for "dirt" was Sign031B, a yellow and black hazard sign, which drew stripes over all grass, soil and spoil.
+        /// </summary>
+        public static readonly (string name, string asset)[] Slots = {
+            ("sand",   "Ground054"),
+            ("gravel", "Ground111"),
+            ("soil",   "Ground048"),   // tagged Brown, Dirt, Soil
+            ("clay",   "Clay005"),
+            ("coal",   "Asphalt033"),
         };
 
+        /// <summary> the 1K JPG zip of an asset </summary>
+        public static string DownloadUrl(string asset) => $"https://ambientcg.com/get?file={asset}_1K-JPG.zip";
+
+        static string SourceNote(string asset) => $"ambientCG {asset} ({Licence}), https://ambientcg.com/a/{asset}";
+
         public const string Licence = "CC0 1.0";
-        const string ApiBase = "https://ambientcg.com/api/v2/full_json?type=Material&sort=Popular&limit=8&include=downloadData&q=";
 
         public static string DefaultCacheDir =>
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "G3Lignite", "materials");
-
-        /// <summary> first asset of an ambientCG API answer with a 1K JPG zip: its id and download link (null if none) </summary>
-        public static (string id, string url)? PickDownload(string json)
-        {
-            try {
-                using var doc = JsonDocument.Parse(json);
-                if (!doc.RootElement.TryGetProperty("foundAssets", out var assets) || assets.ValueKind != JsonValueKind.Array) return null;
-                foreach (var a in assets.EnumerateArray()) {
-                    if (!a.TryGetProperty("assetId", out var idEl) || idEl.ValueKind != JsonValueKind.String) continue;
-                    string id = idEl.GetString();
-                    if (!Regex.IsMatch(id, "^[A-Za-z0-9]+$")) continue;
-                    if (!a.TryGetProperty("downloadFolders", out var f1) || !f1.TryGetProperty("default", out var f2)
-                        || !f2.TryGetProperty("downloadFiletypeCategories", out var f3) || !f3.TryGetProperty("zip", out var f4)
-                        || !f4.TryGetProperty("downloads", out var dls) || dls.ValueKind != JsonValueKind.Array) continue;
-                    foreach (var d in dls.EnumerateArray()) {
-                        if (d.TryGetProperty("attribute", out var at) && at.GetString() == "1K-JPG"
-                            && d.TryGetProperty("downloadLink", out var lk) && lk.ValueKind == JsonValueKind.String) {
-                            string url = lk.GetString();
-                            if (url.StartsWith("https://ambientcg.com/", StringComparison.Ordinal)) return (id, url);
-                        }
-                    }
-                }
-            } catch (Exception) { }
-            return null;
-        }
 
         /// <summary> the colour map (name contains "Color") of a material zip; null if there is none </summary>
         public static byte[] ExtractColor(byte[] zip)
@@ -296,42 +277,42 @@ namespace LigniteDesktop
             return null;
         }
 
-        /// <summary> loads each slot from the cache, else searches ambientCG, downloads and caches the colour map with a source note. Missing slots stay null. </summary>
+        /// <summary>
+        /// loads each slot from the cache if it holds that slot's asset, else downloads and caches its colour map with a source note. A cached file of another asset is
+        /// never used. Missing slots stay null (the ground keeps its plain colour).
+        /// </summary>
         public static async Task<SurfaceMaterialSet> LoadAsync(string cacheDir, Func<string, Task<byte[]>> download, Action<string> progress = null)
         {
             Directory.CreateDirectory(cacheDir);
             var set = new SurfaceMaterialSet { Names = new string[Slots.Length], Jpeg = new byte[Slots.Length][], Sources = new string[Slots.Length] };
             for (int i = 0; i < Slots.Length; ++i) {
-                set.Names[i] = Slots[i].name;
+                (string name, string asset) = Slots[i];
+                set.Names[i] = name;
                 set.Sources[i] = "";
-                string jpgPath = Path.Combine(cacheDir, Slots[i].name + "_color.jpg");
-                string srcPath = Path.Combine(cacheDir, Slots[i].name + "_source.txt");
+                string jpgPath = Path.Combine(cacheDir, name + "_color.jpg");
+                string srcPath = Path.Combine(cacheDir, name + "_source.txt");
+                string src = SourceNote(asset);
                 if (File.Exists(jpgPath) && File.Exists(srcPath)) {
                     try {
-                        set.Jpeg[i] = await File.ReadAllBytesAsync(jpgPath);
-                        set.Sources[i] = (await File.ReadAllTextAsync(srcPath)).Trim();
-                        continue;
+                        if ((await File.ReadAllTextAsync(srcPath)).Trim() == src) {
+                            set.Jpeg[i] = await File.ReadAllBytesAsync(jpgPath);
+                            set.Sources[i] = src;
+                            continue;
+                        }
                     } catch (Exception) { set.Jpeg[i] = null; }
                 }
-                foreach (string kw in Slots[i].keywords) {
-                    try {
-                        progress?.Invoke($"Looking up a CC0 {Slots[i].name} material ...");
-                        byte[] api = await download(ApiBase + Uri.EscapeDataString(kw));
-                        if (api == null) break;   // offline
-                        var pick = PickDownload(System.Text.Encoding.UTF8.GetString(api));
-                        if (pick == null) continue;
-                        byte[] zip = await download(pick.Value.url);
-                        byte[] color = zip == null ? null : ExtractColor(zip);
-                        if (color == null) continue;
-                        string src = $"ambientCG {pick.Value.id} ({Licence}), https://ambientcg.com/a/{pick.Value.id}";
-                        string tmp = jpgPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                        await File.WriteAllBytesAsync(tmp, color);
-                        File.Move(tmp, jpgPath, true);                 // the source note goes last: a jpg without it is not trusted
-                        await File.WriteAllTextAsync(srcPath, src);
-                        set.Jpeg[i] = color; set.Sources[i] = src;
-                        break;
-                    } catch (Exception) { }
-                }
+                try {
+                    progress?.Invoke($"Downloading the CC0 {name} material ...");
+                    byte[] zip = await download(DownloadUrl(asset));
+                    byte[] color = zip == null ? null : ExtractColor(zip);
+                    if (color == null) continue;
+                    string tmp = jpgPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    await File.WriteAllBytesAsync(tmp, color);
+                    File.Delete(srcPath);                          // an old note must not vouch for the new jpg
+                    File.Move(tmp, jpgPath, true);                 // the source note goes last: a jpg without it is not trusted
+                    await File.WriteAllTextAsync(srcPath, src);
+                    set.Jpeg[i] = color; set.Sources[i] = src;
+                } catch (Exception) { }
             }
             return set;
         }

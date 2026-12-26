@@ -43,7 +43,7 @@ namespace gs
         /// <summary> iso-surface extraction method; default DualContouring </summary>
         public Methods Method = Methods.DualContouring;
 
-        /// <summary> grid cell size. If zero, uses bounding box diagonal / GridResolution; NaN or infinite: Compute fails </summary>
+        /// <summary> grid cell size. If zero or negative, uses bounding box diagonal / GridResolution; NaN or infinite: Compute fails </summary>
         public double CellSize = 0;
         /// <summary> number of cells along the bounding box diagonal, used if CellSize is zero </summary>
         public int GridResolution = 128;
@@ -81,9 +81,10 @@ namespace gs
 
         /// <summary>
         /// ResultReason of a Compute() that is false because the input is a closed mesh with a volume (its enclosed volume is above 1e-9 of the volume of its bounding box)
-        /// but the result is empty: the input is thinner than CellSize (a foil, a thin wall) and was lost. Use a smaller CellSize / a larger GridResolution
+        /// but the result is empty. Either the input is thinner than CellSize (a foil, a thin wall) and was lost: use a smaller CellSize / a larger GridResolution. Or its parts cancel each other
+        /// (a body stored a second time, inside out): no cell size helps, remove the copy or turn it
         /// </summary>
-        public const string EmptyResult = "result empty: input thinner than the cell size";
+        public const string EmptyResult = "result empty: input thinner than the cell size, or its parts cancel each other";
 
         /// <summary> ResultReason when the result self-intersects at the cell size and at half of it: a wall thinner than about a cell; Result is null </summary>
         public const string SelfIntersectingResult = "result self-intersects: walls thinner than the cell size";
@@ -160,7 +161,8 @@ namespace gs
         /// If true (default), a contour that is not known to be free of self-intersections (the plain grid path, an adaptive contour that
         /// its own check did not clear) is checked exactly; a self-intersecting one (walls thinner than about a cell) is computed again at half
         /// the cell (8 times the nodes, within the grid limits) once, and if that one self-intersects too, or does not fit, Compute() returns
-        /// false with ResultReason SelfIntersectingResult and no Result. False: the contour is not checked (the earlier behaviour, bit for bit).
+        /// false with ResultReason SelfIntersectingResult and no Result. If the grid was padded in front of an opening and the one at
+        /// half the cell would have more than 64 million nodes (several GB), there is no second run. False: the contour is not checked (the earlier behaviour, bit for bit).
         /// Not with StopIfSelfIntersecting, whose caller handles the intersections.
         /// </summary>
         public bool RetryOnSelfIntersections = true;
@@ -172,6 +174,12 @@ namespace gs
         [ThreadStatic] internal static Func<DMesh3, int, bool> SelfIntersectionVerdictForTests;
         /// <summary> (tests) a grid node limit of the plain path in place of DualContouring.MaxGridNodes (a static that other tests share); 0: none </summary>
         [ThreadStatic] internal static long GridNodeLimitForTests;
+        // above this many nodes a padded grid is not computed a second time at half the cell (about 33 bytes per node, over 2 GB)
+        const long MaxPaddedRetryNodes = 64000000;
+        /// <summary> (tests) in place of MaxPaddedRetryNodes; 0: none </summary>
+        [ThreadStatic] internal static long PaddedRetryNodeLimitForTests;
+        // the nodes of the grid of the last compute_grid if it was padded, else 0
+        long paddedNodes;
 
         /// <summary> return true to cancel; Compute() then returns false and Result is null (also when the cancel is first seen after the post-processing; FinishPostProcess() leaves Result null then). It is polled until it returns true once, and that is remembered for the Compute(); null counts as never cancelled </summary>
         public Func<bool> CancelF = () => { return false; };
@@ -360,13 +368,24 @@ namespace gs
                 sum += (a - c).Dot((b - c).Cross(d - c));
             }
             double boxVolume = bounds.Width * bounds.Height * bounds.Depth;
-            return Math.Abs(sum) / 6 > 1e-9 * boxVolume;
+            if (Math.Abs(sum) / 6 > 1e-9 * boxVolume)
+                return true;
+            // (parts that face different ways cancel each other)
+            var parts = new MeshConnectedComponents(mesh);
+            parts.FindConnectedT();
+            if (parts.Count < 2)
+                return false;
+            sum = 0;
+            foreach (MeshConnectedComponents.Component part in parts)
+                sum += Math.Abs(MeshMeasurements.VolumeArea(mesh, part.Indices, vid => mesh.GetVertex(vid) - c).x);
+            return sum > 1e-9 * boxVolume;
         }
 
         bool compute_unit()
         {
             cancelSeen = false;
             gridFillIntersections = 0;
+            paddedNodes = 0;
             RawContour = null;
             StoppedOnSelfIntersections = false;
             Result = null;      // set only on success, below
@@ -384,7 +403,7 @@ namespace gs
             TopologyCertified = ContourTopologyCertified = false;
             CertificateBlocksTried = CertificateBlocksCertified = CertificateBlockCells = 0;
             CertificateBlocksGrown = CertificateGrownCells = CertificateClustersTakenIn = CertificateBlocksTakenIn = 0; CertificateBlockLeft = new int[5];
-            TopologyCertificateStatus = ComputeTopologyCertificate ? ContouringCertificateStatus.NotSupported : ContouringCertificateStatus.NotComputed;
+            TopologyCertificateStatus = ComputeTopologyCertificate && !(Adaptive && Method == Methods.DualContouring) ? ContouringCertificateStatus.NotSupported : ContouringCertificateStatus.NotComputed;
             UncertifiedCells = new List<ContouringUncertifiedCell>();
             ComponentsFlippedByNesting = 0;
             ResultReason = "";
@@ -395,7 +414,7 @@ namespace gs
             // bounds of the triangles: CachedBounds includes unused vertices, which can lie far away
             AxisAlignedBox3d bounds = MeshRepairMetrics.TriangleBounds(Mesh);
             double cellSize = retryCell > 0 ? retryCell : (CellSize > 0) ? CellSize : bounds.DiagonalLength / GridResolution;
-            if (!(cellSize > 0) || Mesh.TriangleCount == 0)
+            if (!(cellSize > 0) || MathUtil.IsFinite(cellSize) == false || Mesh.TriangleCount == 0)
                 return false;
             if (Adaptive && Method == Methods.DualContouring) {
                 if (WindingNumberOctree.RequiredDepth(bounds, cellSize) > WindingNumberOctree.MaxSupportedDepth)
@@ -482,7 +501,9 @@ namespace gs
                 bool intersects = processed != null && (SelfIntersectionVerdictForTests != null ? SelfIntersectionVerdictForTests(processed, retryDepth) : MeshRepairMetrics.HasSelfIntersections(processed));
                 end_phase("selfint");
                 if (intersects) {
-                    if (retryDepth > 0) {
+                    // (8 times the nodes: a padded grid can be too large for it; not found to help there either)
+                    long retryLimit = PaddedRetryNodeLimitForTests > 0 ? PaddedRetryNodeLimitForTests : MaxPaddedRetryNodes;
+                    if (retryDepth > 0 || 8 * paddedNodes > retryLimit) {
                         ResultReason = SelfIntersectingResult;
                         return false;
                     }
@@ -562,6 +583,18 @@ namespace gs
         internal bool KeepRawContour;
         internal DMesh3 RawContour;
 
+
+        static bool border_is_inside(DenseGrid3f grid, float iso)
+        {
+            for (int k = 0; k < grid.nk; ++k)
+                for (int j = 0; j < grid.nj; ++j)
+                    for (int i = 0; i < grid.ni; i += (j == 0 || k == 0 || j == grid.nj - 1 || k == grid.nk - 1) ? 1 : grid.ni - 1)
+                        if (grid[i, j, k] >= iso)
+                            return true;
+            return false;
+        }
+
+
         // winding number on a full grid (narrow band + propagation), then dual contouring or marching cubes
         DMesh3 compute_grid(double cellSize)
         {
@@ -574,21 +607,64 @@ namespace gs
             MeshEditor.RemoveUnusedVertices(shifted);       // (the grid spans all vertices)
             Vector3d center = shifted.CachedBounds.Center;
             MeshTransforms.Translate(shifted, -center);
-            shifted.AppendVertex(shifted.CachedBounds.Min - cellSize * new Vector3d(0.1371, 0.2713, 0.3891));
-            WindingContouring wc = new WindingContouring(new DMesh3[] { shifted }, null, FastWindingBeta, UseExactWinding) {
-                Iso = WindingIso, MaxEdgeHits = MaxEdgeHits, CancelF = Cancelled
-            };
+            Vector3d low = shifted.CachedBounds.Min - cellSize * new Vector3d(0.1371, 0.2713, 0.3891);
+            Vector3d high = shifted.CachedBounds.Max;
+            shifted.AppendVertex(low);
+            WindingContouring contouring_of(DMesh3 mesh) =>
+                new WindingContouring(new DMesh3[] { mesh }, null, FastWindingBeta, UseExactWinding) {
+                    Iso = WindingIso, MaxEdgeHits = MaxEdgeHits, CancelF = Cancelled
+                };
+            WindingContouring wc = contouring_of(shifted);
 
-            MeshWindingNumberGrid mwn = new MeshWindingNumberGrid(wc.Meshes[0], wc.Spatials[0], cellSize);
-            mwn.WindingIsoValue = (float)WindingIso;
-            mwn.UseFastWindingNumber = !UseExactWinding;
-            if (UseExactWinding && wc.Spatials[0].GetExactWindingCache().BoundaryCount == 0)
-                mwn.ComputeMode = MeshWindingNumberGrid.ComputeModes.FullGrid;
-            mwn.CancelF = Cancelled;
-            mwn.Compute();
-            WindingEvaluations = mwn.WindingEvaluations;
-            if (Cancelled())
-                return null;
+            // The grid ends two cells outside the mesh. In front of a large opening the iso surface of an open mesh
+            // bulges further out and was cut off there: where a node on the border of the grid is still inside, pad the
+            // grid (by unreferenced vertices, whole cells below the first one so the nodes stay where they are) and redo.
+            // A bulge reaches about the size of the opening: at most twice the longest side of the mesh is added on each
+            // side. How far it reaches is first looked up on a grid of 4 times the cell. No padding for a closed mesh, which
+            // has no opening (only rough winding numbers at a tiny iso value reach its grid border), nor for an iso value of 0
+            // or less, where the outside is inside.
+            double cap = WindingIso > 0 && !Mesh.IsClosed() ? Math.Max(8, Math.Ceiling(2 * (high - low).MaxAbs / cellSize)) : 0;
+            MeshWindingNumberGrid mwn;
+            int evaluations = 0, nextPadding = 0;
+            for (int padding = 0; ; padding = nextPadding) {
+                mwn = new MeshWindingNumberGrid(wc.Meshes[0], wc.Spatials[0], cellSize);
+                mwn.WindingIsoValue = (float)WindingIso;
+                mwn.UseFastWindingNumber = !UseExactWinding;
+                if (UseExactWinding && wc.Spatials[0].GetExactWindingCache().BoundaryCount == 0)
+                    mwn.ComputeMode = MeshWindingNumberGrid.ComputeModes.FullGrid;
+                mwn.CancelF = Cancelled;
+                mwn.Compute();
+                evaluations += mwn.WindingEvaluations;
+                WindingEvaluations = evaluations;
+                if (Cancelled())
+                    return null;
+                paddedNodes = padding == 0 ? 0 : (long)mwn.Grid.ni * mwn.Grid.nj * mwn.Grid.nk;
+                if (cap == 0 || !border_is_inside(mwn.Grid, (float)WindingIso))
+                    break;
+                int next = (padding == 0) ? 8 : 2 * padding;
+                if (padding == 0) {      // how far the bulge reaches, on a grid of 4 times the cell
+                    for (; 2 * next <= cap; next *= 2) {
+                        var probe = new DMesh3(shifted);
+                        probe.AppendVertex(low - next * cellSize * Vector3d.One);
+                        probe.AppendVertex(high + next * cellSize * Vector3d.One);
+                        var cg = new MeshWindingNumberGrid(probe, contouring_of(probe).Spatials[0], 4 * cellSize) { WindingIsoValue = (float)WindingIso, UseFastWindingNumber = !UseExactWinding, BufferCells = 0, CancelF = Cancelled };
+                        cg.Compute();
+                        evaluations += cg.WindingEvaluations;
+                        if (Cancelled())
+                            return null;
+                        if (!border_is_inside(cg.Grid, (float)WindingIso))
+                            break;
+                    }
+                }
+                Vector3d n = (high - low) / cellSize + (2 * next + 16) * Vector3d.One;
+                if (next > cap || !(n.x * n.y * n.z <= (GridNodeLimitForTests > 0 ? GridNodeLimitForTests : DualContouring.MaxGridNodes)))
+                    break;      // the contour is closed at the border, as before
+                nextPadding = next;
+                var padded = new DMesh3(shifted);
+                padded.AppendVertex(low - next * cellSize * Vector3d.One);
+                padded.AppendVertex(high + next * cellSize * Vector3d.One);
+                wc = contouring_of(padded);
+            }
             end_phase("winding");
 
             DenseGridTrilinearImplicit iso = new DenseGridTrilinearImplicit(mwn.Grid, mwn.GridOriginD, mwn.CellSize);

@@ -83,7 +83,8 @@ namespace g3
 
 		public virtual void AppendVertices(IEnumerable<Vector2d> v) 
 		{
-			vertices.AddRange(v);
+			// (read first: v may run over this polyline itself, which cannot grow while it is read)
+			vertices.AddRange(v as ICollection<Vector2d> ?? new List<Vector2d>(v));
 			Timestamp++;
 		}
 
@@ -132,6 +133,8 @@ namespace g3
 
         public double DistanceSquared(Vector2d point)
         {
+            if (vertices.Count == 1)
+                return vertices[0].DistanceSquared(point);
             double fNearestSqr = Double.MaxValue;
             for ( int i = 0; i < vertices.Count-1; ++i ) {
                 Segment2d seg = new Segment2d(vertices[i], vertices[i + 1]);
@@ -197,15 +200,17 @@ namespace g3
             int vi = 0;
             double next_len = vertices[vi].Distance(vertices[vi + 1]);
             double accum_len = 0;
-            while (vi < NV-2 && (accum_len+next_len) < dist) {
+            // (an edge that is used up, or has no length, goes as a whole: else it stayed as an edge of no length, and
+            // the next trim divided by it)
+            while (vi < NV-2 && (next_len == 0 || (accum_len+next_len) <= dist)) {
                 accum_len += next_len;
                 vi++;
                 next_len = vertices[vi].Distance(vertices[vi + 1]);
             }
-            if (vi == NV-2 && (accum_len+next_len) <= dist )
+            if (vi == NV-2 && (accum_len+next_len) <= dist)
                 return false;
             double t = (dist - accum_len) / next_len;
-            Vector2d pt = Segment(vi).PointBetween(t);
+            Vector2d pt = t == 0 ? vertices[vi] : Segment(vi).PointBetween(t);
             if (vi > 0)
                 vertices.RemoveRange(0, vi);
             vertices[0] = pt;
@@ -222,7 +227,7 @@ namespace g3
             int vi = NV-1;
             double next_len = vertices[vi].Distance(vertices[vi-1]);
             double accum_len = 0;
-            while (vi > 1 && (accum_len + next_len) < dist) {
+            while (vi > 1 && (next_len == 0 || (accum_len + next_len) <= dist)) {
                 accum_len += next_len;
                 vi--;
                 next_len = vertices[vi].Distance(vertices[vi-1]);
@@ -230,7 +235,7 @@ namespace g3
             if (vi == 1 && (accum_len + next_len) <= dist)
                 return false;
             double t = (dist - accum_len) / next_len;
-            Vector2d pt = Segment(vi-1).PointBetween(1-t);
+            Vector2d pt = t == 0 ? vertices[vi] : Segment(vi-1).PointBetween(1-t);
             if (vi < NV-1)
                 vertices.RemoveRange(vi, (NV-1)-vi);
             vertices[vi] = pt;
@@ -307,6 +312,11 @@ namespace g3
 
 
 
+		/// <summary>
+		/// Removes vertices closer than clusterTol to the one kept before, then those that Douglas-Peucker finds within
+		/// lineDeviationTol of the line. With bSimplifyStraightLines = false the points of a straight stretch (on the
+		/// segment between the points before and after) are kept, the second step removes only the others
+		/// </summary>
 		public virtual void Simplify(double clusterTol = 0.0001,
 							  double lineDeviationTol = 0.01,
 							  bool bSimplifyStraightLines = true)
@@ -340,8 +350,11 @@ namespace g3
 					mk[i] = true;
 			}
 
+			if (bSimplifyStraightLines == false)
+				PolySimplification2.keep_straight_points(vt, k, mk, false);
+
 			// copy marked vertices back to this polygon
-			vertices = new List<Vector2d>();
+			vertices.Clear();      // in place: the Vertices view stays valid
 			for (i = 0; i < k; ++i) {
 				if (mk[i])
 					vertices.Add(vt[i]);

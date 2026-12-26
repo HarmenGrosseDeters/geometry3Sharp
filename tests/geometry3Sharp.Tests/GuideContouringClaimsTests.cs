@@ -155,8 +155,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void MeshOffset_AttemptsAreAtMostFour()
         {
-            DMesh3 input = MeshOffsetFrameVerdictTests.FuzzerInput(300245, out double d);
-            var o = new MeshOffset(Invariance.Transformed(input, Similarity.Utm), d) { RetryAtSuggestedCell = false, RelativeCellSize = 0.5, UseParallel = false };
+            var o = new MeshOffset(MeshOffsetMissingSurfaceTests.FarBlockWithPlate(1509), -0.25) { CellSize = 0.125, RefineMissingSurface = false, UseParallel = false };
             Assert.Equal(4, o.MaxAttempts);
             o.Compute();
             Assert.Equal(3, o.Attempts);

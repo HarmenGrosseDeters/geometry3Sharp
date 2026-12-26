@@ -36,6 +36,7 @@ namespace gs
         public DMesh3 Mesh;
 
         // after initial coarse hole fill, (optionally) offset fill patch in this direction/distance
+        // (no effect on a hole of three vertices, which gets its one triangle: remeshing and moving so small a fill takes volume from the solid around it)
         public Vector3d OffsetDirection = Vector3d.Zero;
         public double OffsetDistance = 0.0;
 
@@ -51,7 +52,10 @@ namespace gs
         // bool argument is true before smooth, false after
         public Action<Remesher, bool> ConfigureRemesherF = null;
 
-        // the laplacian smooth is what gives us the smooth fill
+        /// <summary>
+        /// Smooth the fill, so that it continues the surface around the hole (default). Set it to false for a hole in a flat face or a missing flat lid: the
+        /// smoothing can bend the fill out of the plane of the rim (#3930)
+        /// </summary>
         public bool EnableLaplacianSmooth = true;
 
         // higher iterations == smoother result, but more expensive
@@ -80,7 +84,7 @@ namespace gs
         /// the enclosed volume between the first fill of the hole and the final fill (the triangles of the remeshed region and 6 rings around it)
         /// is measured; when it is below -VolumeGuard times the cube of the diameter of the hole's bounding box, the fill is undone and the hole is
         /// filled with ConstrainToHoleInterior = true (<see cref="VolumeGuardRetried"/>). If that fill is not possible (it declines some holes) the
-        /// unconstrained fill is kept as it was, so the guard never makes a fill fail. Not used with an offset, with ConstrainToHoleInterior, or for holes of three vertices.
+        /// unconstrained fill is kept as it was, so the guard never makes a fill fail. Not used with an offset, with ConstrainToHoleInterior, or for holes of three vertices (one triangle, which moves nothing around it).
         /// </summary>
         public double VolumeGuard = 0.03;
 
@@ -108,6 +112,12 @@ namespace gs
 
         /// <summary> output: the fill of the last Apply() is the refined and faired one (see <see cref="RefineAndFair"/>) </summary>
         public bool RefinedAndFaired { get; private set; }
+
+        /// <summary>
+        /// output: the fill of the last successful Apply() went without its Laplacian smoothing (<see cref="EnableLaplacianSmooth"/>), at least once, because the solve
+        /// failed (see <see cref="LaplacianMeshSmoother.TryRegionSmooth"/>). The fill passed the same checks as any other, but it can be less smooth. false after a failed Apply()
+        /// </summary>
+        public bool SmoothingFailed { get; private set; }
 
         /// <summary> output: the volume guard replaced the unconstrained fill by the constrained one </summary>
         public bool VolumeGuardRetried { get; private set; }
@@ -163,6 +173,7 @@ namespace gs
             SurroundingsRemeshed = false;
             FlatTriangleCount = 0;
             RefinedAndFaired = false;
+            SmoothingFailed = false;
             EdgeLoop useLoop = null;
 
             if (FillLoop == null) {
@@ -228,6 +239,7 @@ namespace gs
             for (int next = 0; next < order.Count; ++next) {
                 int attempt = order[next];
                 ++AttemptCount;
+                SmoothingFailed = false;
                 FillTriangles = new int[0];
                 FillVertices = new int[0];
                 bool fromLiepa = attempt >= lengths.Count;
@@ -251,8 +263,8 @@ namespace gs
                     return false;
                 }
                 if (fill_result < 0) {
-                    // a 3-vertex loop: the one triangle, which no attempt can change; judged as the others are (constrained mode only: #2657)
-                    if (ConstrainToHoleInterior && OffsetDistance <= 0 && (fill_cuts_mesh(FillTriangles) || (judge_degenerate && HoleFillDegenerate.Spoils(Mesh, FillTriangles)))) {
+                    // a 3-vertex loop: the one triangle, which no attempt can change; judged as the others are, in either mode (it stays inside the hole in both)
+                    if (fill_cuts_mesh(FillTriangles) || (judge_degenerate && HoleFillDegenerate.Spoils(Mesh, FillTriangles))) {
                         foreach (int tid in FillTriangles)
                             if (Mesh.IsTriangle(tid))
                                 Mesh.RemoveTriangle(tid, true, false);
@@ -289,6 +301,7 @@ namespace gs
                     }
                     if (guarded && RefineAndFair && FillVertices.Length > 0)
                         RefinedAndFaired = refine_and_fair(useLoop, savedNormals);
+                    if (RefinedAndFaired) SmoothingFailed = false;     // (another surface)
                     FlatTriangleCount = CountSlivers(Mesh, FillTriangles);
                     return true;
                 }
@@ -313,6 +326,7 @@ namespace gs
                         Mesh.SetVertexNormal(kv.Key, kv.Value);
             }
             FillTriangles = new int[0];
+            SmoothingFailed = false;
             FillVertices = new int[0];
             return false;
         }
@@ -328,6 +342,7 @@ namespace gs
             AttemptCount += c.AttemptCount;
             FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
             FlatTriangleCount = c.FlatTriangleCount;
+            SmoothingFailed = c.SmoothingFailed;
             RefinedAndFaired = c.RefinedAndFaired;
         }
 
@@ -358,6 +373,7 @@ namespace gs
             if (ok) {
                 FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
                 RefinedAndFaired = c.RefinedAndFaired;
+                SmoothingFailed = c.SmoothingFailed;
                 return true;
             }
             // (a declined constrained fill leaves the mesh and its normals as it found them)
@@ -815,7 +831,7 @@ namespace gs
         }
 
 
-        // 1: filled, 0: the initial fill failed, -1: filled, the hole had three vertices or fewer
+        // 1: filled, 0: the initial fill failed, -1: filled with the one triangle of a hole of three vertices
         int fill_once(EdgeLoop useLoop, double targetEdgeLength, bool fromLiepa = false)
         {
             for (int i = 0; i < useLoop.Vertices.Length; ++i)
@@ -835,7 +851,7 @@ namespace gs
                 first = filler.NewTriangles;
             }
 
-            if (useLoop.Vertices.Length <= 3 ) {
+            if (useLoop.Vertices.Length <= 3) {
                 FillTriangles = first;
                 FillVertices = new int[0];
                 return -1;
@@ -1142,7 +1158,7 @@ namespace gs
         void smooth_and_remesh_preserve(MeshFaceSelection tris, bool bFinal, double targetEdgeLength)
         {
             if (EnableLaplacianSmooth) {
-                LaplacianMeshSmoother.RegionSmooth(Mesh, tris, 2, 2, true);
+                if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, true) == false) SmoothingFailed = true;
             }
 
             if (RemeshAfterSmooth) {
@@ -1169,7 +1185,7 @@ namespace gs
         void smooth_and_remesh(MeshFaceSelection tris, double targetEdgeLength)
         {
             if (EnableLaplacianSmooth) {
-                LaplacianMeshSmoother.RegionSmooth(Mesh, tris, 2, 2, false);
+                if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, false) == false) SmoothingFailed = true;
             }
 
             if (RemeshAfterSmooth) {

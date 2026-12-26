@@ -827,7 +827,7 @@ namespace geometry3Sharp.Tests
 
         // a round that ends at its own limit but leaves fewer defects is followed by the next one, with a budget of its own (#2764); the limits are not the repair's
         [Theory]
-        [InlineData(122, 2, 2)]
+        [InlineData(390, 2, 2)]
         [InlineData(3667, 3, 2)]
         public void ARoundThatEndsAtItsLimit_IsFollowedByTheNext(int seed, int rounds, int left)
         {

@@ -146,8 +146,8 @@ public sealed class MeshViewport : Border
         MeshGeometry3D solidGeo = BuildTriangles(mesh, null, 0, _displayOrigin, 0.0, out _);
         var frontMat = new DiffuseMaterial(new SolidColorBrush(baseColor));
         frontMat.Freeze();
-        // Back material highlights exposed backfaces in muted dark amber.
-        var backMat = new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(150, 92, 54)));
+        // Back sides seen through an opening are normal: a neutral dark grey, far from every defect colour (orange means inside-out).
+        var backMat = new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(84, 90, 100)));
         backMat.Freeze();
         var model = new GeometryModel3D(solidGeo, frontMat) { BackMaterial = backMat };
         model.Freeze();

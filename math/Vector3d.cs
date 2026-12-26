@@ -157,12 +157,17 @@ namespace g3
             return v1.Cross(ref v2);
         }
 
+        /// <summary>
+        /// Unit vector in the direction of the cross product. Zero if its length is at most 2.2e-16 or at most
+        /// 4.4e-16 times the product of the two lengths, whichever is smaller. (Longer parallel vectors can give the direction of the rounding.)
+        /// </summary>
         public Vector3d UnitCross(ref Vector3d v2) {
             Vector3d n = new Vector3d(
                 y * v2.z - z * v2.y,
                 z * v2.x - x * v2.z,
                 x * v2.y - y * v2.x);
-            n.Normalize();
+            // (relative for short vectors, so that edges of 1e-8 have a normal; without the two lengths where the result is the same)
+            n.Normalize(n.LengthSquared > 1e-30 ? 0 : MathUtil.Epsilon * Math.Min(1.0, 2 * Length * v2.Length));
             return n;
         }
         public Vector3d UnitCross(Vector3d v2) {
@@ -304,13 +309,11 @@ namespace g3
         }
         public int CompareTo(Vector3d other)
         {
-            if (x != other.x)
-                return x < other.x ? -1 : 1;
-            else if (y != other.y)
-                return y < other.y ? -1 : 1;
-            else if (z != other.z)
-                return z < other.z ? -1 : 1;
-            return 0;
+            // as float.CompareTo per component, so that NaN has a place in the order
+            int order = x.CompareTo(other.x);
+            if (order == 0) order = y.CompareTo(other.y);
+            if (order == 0) order = z.CompareTo(other.z);
+            return Math.Sign(order);
         }
         public bool Equals(Vector3d other)
         {
@@ -450,11 +453,21 @@ namespace g3
         /// zero, it is possible that the inputs are linearly dependent (within
         /// numerical round-off errors).  On input, numInputs must be 1 or 2 and
         /// v0 through v(numInputs-1) must be initialized.  On output, the
-        /// vectors v0 through v2 form an orthonormal set.
+        /// vectors v1 and v2 and the direction of v0 form an orthonormal set (v0 itself is passed by value).
+        /// A v0 of any length other than 0 will do.  Where it is very short or long,
+        /// the returned length is that of a v0 scaled to about 1.
         /// </summary>
         public static double ComputeOrthogonalComplement(int numInputs, Vector3d v0, ref Vector3d v1, ref Vector3d v2 /*, bool robust = false*/)
         {
             if (numInputs == 1) {
+                // (v2 below is as long as v0 squared, and Normalize() takes anything below 2.2e-16 for 0. Scaling by a power of two changes no
+                // bit of the directions)
+                double size = v0.MaxAbs;
+                if ((size > 0 && size < 1.0 / 1024) || (size > 1024 && size <= double.MaxValue)) {
+                    if (size < 1e-290) { v0 *= 18014398509481984.0; v0 *= 18014398509481984.0; size = v0.MaxAbs; }     // (2^54 twice: out of the subnormal range)
+                    if (size > 1e300) { v0 *= 0.25; size *= 0.25; }       // (the inverse of 2^1023 is subnormal)
+                    v0 *= BitConverter.Int64BitsToDouble((2046L - ((BitConverter.DoubleToInt64Bits(size) >> 52) & 0x7FF)) << 52);
+                }
                 if (Math.Abs(v0[0]) > Math.Abs(v0[1])) {
                     v1 = new Vector3d( -v0[2], 0.0, +v0[0] );
                 }
