@@ -275,6 +275,26 @@ namespace geometry3Sharp.Tests
             Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(m)), MeshRobustRepair.NotCleanReason(m));
         }
 
+        // the settings that keep an offset, as the comment of OffsetDistance says (#4191)
+        [Theory]
+        [InlineData(0.2, false)]
+        [InlineData(0.5, false)]
+        [InlineData(0.2, true)]
+        [InlineData(0.5, true)]
+        public void WithoutSmoothing_TheOffsetIsKept(double distance, bool inside)
+        {
+            EdgeLoop hole;
+            DMesh3 m = Part(2, false, out hole);
+            SmoothedHoleFill f = Fill(m, hole, "offset");
+            f.OffsetDistance = distance;
+            f.ConstrainToHoleInterior = inside;
+            f.EnableLaplacianSmooth = false;
+            f.SmoothAlpha = 0;
+            Assert.True(f.Apply());
+            double height = f.FillVertices.Max(v => m.GetVertex(v).z) - 1;
+            Assert.InRange(height, 0.8 * distance, 1.2 * distance);
+        }
+
         // the edge lengths of the further attempts come from the loop's vertices: its edges can have new ids
         [Fact]
         public void EdgeIdsOfAnotherFillBefore_DoNotMatter()
