@@ -536,7 +536,7 @@ namespace gs
             return filled && trial.trialCuts;
         }
         const double TrialEdges = 4, TrialGrowth = 2, FarSwollen = 5;
-        internal double FarSwollenTriangles = 100000;   // (a field for the tests)
+        internal double FarSwollenTriangles = BlownUpTriangles;   // (a field for the tests)
         internal double TrialTriangles = 2000;      // (a field for the tests)
         bool isTrial, trialCuts;
         internal int TrialSize { get; private set; }     // triangles of the trial fill (for the tests)
