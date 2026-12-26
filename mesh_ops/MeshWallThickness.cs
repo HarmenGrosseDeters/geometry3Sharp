@@ -28,8 +28,10 @@ namespace gs
     ///     flat facets of a tessellated curved surface fold into any ball tangent to one of them, but only
     ///     close to p, while an opposite wall or a crease is seen at a large angle. Independent of the
     ///     vertex density (large triangles are fine). Creases that fold by less than SeparationAngle count
-    ///     as smooth. The thickness in the sense of a gauge ("does a ball of diameter t fit"), never larger
-    ///     than Ray. A ball tangent at a polyhedral vertex is not defined at creases (it cuts both faces),
+    ///     as smooth. The angle is judged from the current ball, so a feature that the first ball (the inward ray's) sees as a whole within SeparationAngle
+    ///     of p is taken for such a fold too: a rib or groove lower than some 0.07 of the whole thickness keeps the thickness of the solid below, and so does
+    ///     a boss or pin whose sides end within that angle (2 x 2 on a plate of 10: 3 and 5 high it has 13 and 15, from 7 high on it has 2).
+    ///     The thickness in the sense of a gauge ("does a ball of diameter t fit"), never larger than Ray. A ball tangent at a polyhedral vertex is not defined at creases (it cuts both faces),
     ///     so vertex values are the area weighted mean of the values of the vertex's triangles.
     /// The rays use the watertight ray-triangle test of Woop, Benthin and Wald, "Watertight ray/triangle
     /// intersection" (JCGT 2013): a ray through a shared edge or vertex hits at least one of the triangles,
@@ -301,6 +303,9 @@ namespace gs
             if (scale == 1 && FarFromOrigin(Mesh) == false)
                 return null;
             lock (toleranceLock) {
+                Spatial = null;         // (first: a Spatial that is not ownSpatial is taken for the caller's)
+                ownSpatial = null;      // (a tree of an earlier state of the mesh, near the origin)
+                ownSpatialSource = null;
                 if (localCopy == null || localSource != Mesh || localStamp != Mesh.ShapeTimestamp) {
                     localOffset = Mesh.CachedBounds.Center;
                     localScale = scale;
@@ -359,12 +364,21 @@ namespace gs
                     double v = a.Dot(b.Cross(d));
                     vol += flip[tid] ? -v : v;
                 }
-                if (vol < 0) {
+                // (far apart parts have terms far larger than their volume: a sign within the rounding of the sum turns nothing)
+                if (vol < 0 && WindingContouring.InsideOutAsAWhole(any ? turned(mesh, flip) : mesh)) {
                     foreach (int tid in mesh.TriangleIndices()) flip[tid] = !flip[tid];
                     any = true;
                 }
             }
             return any ? flip : null;
+        }
+
+        static DMesh3 turned(DMesh3 mesh, bool[] flip)
+        {
+            var copy = new DMesh3(mesh, false, MeshComponents.None);
+            foreach (int tid in mesh.TriangleIndices())
+                if (flip[tid]) copy.ReverseTriOrientation(tid);
+            return copy;
         }
 
         int flippedStamp = -1;
@@ -537,7 +551,8 @@ namespace gs
             if (double.IsNaN(t))
                 return double.NaN;  // no valid opposite wall (open or inconsistently oriented part)
             double r = 0.5 * t;
-            double tol = 1e-12 * maxDist + coordRounding;
+            // (a MaxDistance above the size of the mesh limits nothing, so it does not loosen this either)
+            double tol = 1e-12 * Math.Min(maxDist, Mesh.CachedBounds.DiagonalLength) + coordRounding;
             double cosSep = Math.Cos(MathUtil.Clamp(SeparationAngle, 0, 180) * MathUtil.Deg2Rad);
             for (int iter = 0; iter < MaxBallIterations; ++iter) {
                 Vector3d c = p - r * n;
@@ -554,11 +569,18 @@ namespace gs
                         Vector3d closest, bary;
                         double dsqr = DistPoint3Triangle3.DistanceSqr(ref c, ref tri, out closest, out bary);
                         if (!(dsqr < bestSqr)) return;
+                        Vector3d tn = tri_normal(ti);
+                        if (tn == Vector3d.Zero) return;        // degenerate: no wall
                         Vector3d w = closest - c;
                         double wl = w.Length;
                         // p lies in direction +n from c
-                        if (wl > 0 && n.Dot(w) > cosSep * wl)
-                            return;         // seen close to p: the folded neighborhood, not a wall
+                        if (wl > 0 && n.Dot(w) > (cosSep + 1e-12) * wl) {      // (at 90 degrees the walls of a rib are on the cone up to rounding: they count)
+                            // seen close to p: the folded neighborhood, not a wall. But a large triangle that folds by more than that (the side of a rib,
+                            // seen from the ball below its top) can reach out of that cone and still into the ball
+                            if (n.Dot(tn) > cosSep) return;
+                            dsqr = nearest_outside_cone(tri, c, n, cosSep, bestSqr, out closest);
+                            if (!(dsqr < bestSqr)) return;
+                        }
                         bestSqr = dsqr; q = closest; found = true;
                     }
                 });
@@ -574,6 +596,61 @@ namespace gs
                 r = rnew;
             }
             return 2 * r;
+        }
+
+        // the point of tri nearest to c among those that c sees at an angle of at least acos(cosSep) to n, if it is nearer than sqrt(limitSqr): its squared distance
+        // (limitSqr if there is none). Called if the nearest point of all, q, is not such a point. From any other point of tri outside the cone the way to q comes nearer
+        // until it meets the cone, so the point wanted is on the cone. There (in the plane of tri a conic) the distance from c is n . w / cosSep and has its extremes on
+        // the axis of the conic, the line through the foot of c along the projection of n: the point is one of those, or where an edge leaves the cone
+        static double nearest_outside_cone(Triangle3d tri, Vector3d c, Vector3d n, double cosSep, double limitSqr, out Vector3d nearest)
+        {
+            double best = limitSqr;
+            Vector3d bestPoint = c;
+            for (int j = 0; j < 3; ++j) {
+                Vector3d a = tri[j] - c, e = tri[(j + 1) % 3] - tri[j];
+                cone_crossings(a, e, n, cosSep, (t) => {
+                    Vector3d w = a + t * e;
+                    if (t > 0 && t < 1 && w.LengthSquared < best) {
+                        best = w.LengthSquared;
+                        bestPoint = c + w;
+                    }
+                });
+            }
+            Vector3d normal = MeshAnalysisNormals.Unit((tri.V1 - tri.V0).Cross(tri.V2 - tri.V0)), foot = (tri.V0 - c).Dot(normal) * normal, axis = n - n.Dot(normal) * normal;
+            // (parallel to the surface at p the conic is a circle around the ray from p: each of its points is as near, and the ray would have met a triangle that holds all of it)
+            if (axis.Length > 1e-9)
+                cone_crossings(foot, axis, n, cosSep, (t) => {
+                    Vector3d w = foot + t * axis;
+                    if (!(w.LengthSquared < best))
+                        return;
+                    for (int j = 0; j < 3; ++j)
+                        if (!((tri[(j + 1) % 3] - tri[j]).Cross(c + w - tri[j]).Dot(normal) >= 0))
+                            return;
+                    best = w.LengthSquared;
+                    bestPoint = c + w;
+                });
+            nearest = bestPoint;
+            return best;
+        }
+
+        // the parameters t where a + t e is on the cone with n . w = cosSep |w|
+        static void cone_crossings(Vector3d a, Vector3d e, Vector3d n, double cosSep, Action<double> found)
+        {
+            double an = a.Dot(n), en = e.Dot(n), k = cosSep * cosSep;
+            if (Math.Abs(cosSep) < 1e-12) {         // (at 90 degrees the cone is a plane, and the two solutions are one)
+                if (en != 0)
+                    found(-an / en);
+                return;
+            }
+            double qa = en * en - k * e.LengthSquared, qb = an * en - k * a.Dot(e), qc = an * an - k * a.LengthSquared;
+            double disc = qb * qb - qa * qc;
+            if (!(disc >= 0))
+                return;
+            // (without cancellation, and for qa = 0)
+            double s = qb >= 0 ? -(qb + Math.Sqrt(disc)) : -qb + Math.Sqrt(disc);
+            foreach (double t in new[] { s / qa, qc / s })
+                if (MathUtil.IsFinite(t) && (an + t * en) * cosSep >= 0)        // (not the other half of the double cone)
+                    found(t);
         }
 
         static double box_distance_sqr(AxisAlignedBox3f box, Vector3d p, double pad)
