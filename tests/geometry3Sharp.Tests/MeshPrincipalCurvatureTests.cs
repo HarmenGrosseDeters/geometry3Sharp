@@ -170,6 +170,27 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ThinTrianglesBackToBack_HaveNoNormal()
+        {
+            // needles stored a second time in reverse from another corner on, the short edge at any place: the rest of the sum is rounding that grows with 1 / height
+            var random = new Random(3930);
+            Func<double, Vector3d> any = size => size * new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
+            var m = new DMesh3();
+            for (int i = 0; i < 2000; ++i) {
+                Vector3d at = any(10);
+                int[] v = { m.AppendVertex(at), m.AppendVertex(at + any(Math.Pow(10, -9 * random.NextDouble()))), m.AppendVertex(at + any(1)) };
+                int first = i % 3, turn = random.Next(3);
+                m.AppendTriangle(v[first], v[(first + 1) % 3], v[(first + 2) % 3]);
+                m.AppendTriangle(v[turn], v[(turn + 2) % 3], v[(turn + 1) % 3]);
+            }
+            MeshPrincipalCurvature c = MeshPrincipalCurvature.Compute(m);
+            foreach (int v in m.VertexIndices()) {
+                Assert.Equal(Vector3d.Zero, c.Normal[v]);
+                Assert.False(c.Valid[v]);
+            }
+        }
+
+        [Fact]
         public void DegenerateAndIsolatedVertices_AreNotValid()
         {
             var m = new DMesh3();
