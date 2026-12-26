@@ -250,7 +250,8 @@ namespace g3
                 Interval1d extents = new Interval1d(-Extent, Extent);
                 if (extents.Overlaps(new Interval1d(tmin, tmax)))
                     return true;
-                return false;
+                // each segment is extended by the threshold, as for lines at an angle
+                return Math.Max(tmin - Extent, -Extent - tmax) <= 2 * intervalThresh;
             }
 
             // lines are parallel but not collinear
