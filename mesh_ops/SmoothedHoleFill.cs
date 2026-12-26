@@ -282,7 +282,7 @@ namespace gs
                 // the fill inside the hole has no triangle below the degenerate area of NotCleanReason (#3789)
                 bool degenerate = guarded && judge_degenerate && sound && HoleFillDegenerate.Spoils(Mesh, FillTriangles);
                 bool slivers = sound && declineSlivers && HasSliver(Mesh, FillTriangles);
-                ZzA((guarded ? "g" : "u") + attempt + (blownUp ? "blown" : !sound ? "bad" : degenerate ? "degen" : slivers ? "sliver" : "OK") + ":" + FillTriangles.Length + zzCross); zzCross = "";
+                ZzA((guarded ? "g" : "u") + attempt + (blownUp ? "blown" : !sound ? "bad" : degenerate ? "degen" : slivers ? "sliver" : "OK") + ":" + FillTriangles.Length);
                 if (attempt == bareAttempt && judge_degenerate && ConstrainToHoleInterior && HoleFillDegenerate.Spoils(Mesh, FillTriangles))
                     order.Insert(next + 1, cleanAttempt);       // (also where it is declined: the clean one may pass)
                 else if (blownUp || (degenerate && !slivers) || (guarded && !sound && FillTriangles.Length >= LargeFill)) {
@@ -290,7 +290,7 @@ namespace gs
                     // lengths change little about it, and on a narrow hole their remeshing can make hundreds of thousands of
                     // triangles. (Where an attempt is declined anyway, the order stays, so other fills are what they were.)
                     // The same after a fill that the smoothing blew up: that comes from the triangles around the hole, not from the length
-                    // And after a large fill that is not sound: another length helped after 3 of 191 of those on 178 real models, and took most of the time
+                    // And after a large fill that is not sound: another length helped after 3 of 251 of those on 173 real models, and took most of the time
                     int bare = order.IndexOf(bareAttempt, next + 1);
                     if (bare > next + 1) { order.RemoveAt(bare); order.Insert(next + 1, bareAttempt); }
                 }
@@ -809,7 +809,6 @@ namespace gs
         // off the surface, and the fan crosses itself or the mesh (#2749). The triangulation of LiepaHoleFill has the smallest largest dihedral angle and avoids the mesh.
         // It is tried when no attempt from the fan is sound; when no remeshed fill is sound at all, that triangulation itself is the last attempt
         internal bool startFromLiepa = true;
-        static string zzCross = "";
         public static System.Text.StringBuilder ZzLog = new System.Text.StringBuilder(); static System.Diagnostics.Stopwatch zzAll = System.Diagnostics.Stopwatch.StartNew();
         static void ZzA(string s) { ZzLog.Append(s + ":" + zzAll.ElapsedMilliseconds + ","); zzAll.Restart(); }
         internal const int LargeFill = 5000;        // triangles
@@ -1205,6 +1204,9 @@ namespace gs
         // BlownUpTriangles triangles, and grew more than BlownUpArea times and cuts the mesh as it is, or grew more than BlownUpAreaAnyway times.
         bool blows_up(MeshFaceSelection tris, double areaBefore, double targetEdgeLength)
         {
+            // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 159 on real models), which can make five times the triangles
+            if (tris.Count >= LargeFill && fill_cuts_mesh(tris.ToArray()))
+                return true;
             double area = area_of(tris);
             if (!(area > BlownUpArea * areaBefore && area > BlownUpTriangles * triangle_area(targetEdgeLength)))
                 return false;
@@ -1249,9 +1251,6 @@ namespace gs
                 return true;
             double before = area_of(tris);
             if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, preserveSurroundings) == false) SmoothingFailed = true;
-            zzAll.Stop();
-            if (tris.Count >= LargeFill) { var zt = System.Diagnostics.Stopwatch.StartNew(); bool cut = fill_cuts_mesh(tris.ToArray()); zzCross = "/" + tris.Count + (cut ? "X" : "n") + (area_of(tris) / before).ToString("F1") + "/" + zt.ElapsedMilliseconds + "/" + LaplacianMeshSmoother.ZzCg; }
-            LaplacianMeshSmoother.ZzCg = ""; zzAll.Start();
             if (RemeshAfterSmooth && ends_early && blows_up(tris, before, targetEdgeLength)) {
                 blownUp = true;
                 FillTriangles = tris.ToArray();
