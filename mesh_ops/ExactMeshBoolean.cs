@@ -609,7 +609,7 @@ namespace g3
         /// SafeRounding's cure for a result that everything else leaves unclean, mostly one with open edges (MeshRoundingRepair.MovePointsAtOpenEdges, #3913): crossings, degenerate
         /// triangles and crossed contacts are removed by moving points, also those at open edges, which the repair otherwise keeps, within RoundingMaxDisplacement. It switches
         /// RoundingConflictSearch on. A result that is clean without it and with that search is the same with it, bit for bit; one that stays unclean can have fewer defects. With
-        /// RoundingRetryOrders it runs before the retries. false (the default): no point at an open edge moves
+        /// RoundingRetryOrders it runs before the retries, so a result that a retry would clean can become another clean one. false (the default): no point at an open edge moves
         /// </summary>
         public bool RoundingLeftoverCure = false;
         /// <summary> the work limit of RoundingLeftoverCure (MeshRoundingRepair.OpenEdgeMaxPairTests), on top of RoundingMaxPairTests: most of the time of a cure that fails </summary>

@@ -22,6 +22,8 @@ namespace g3
         // more defects than this are not tried: a tangle (of the known cures none started with more than 97). The proposals per defect, in rounds over all of them
         internal int OpenEdgeMaxDefects = 1000;
         static readonly int[] OpenEdgeRounds = { 512, 8192 };
+        // a proposal of the sample and a step of the walk cost one test per so many triangles that they move, also when they are refused before any pair test
+        const int OpenEdgeTrianglesPerTest = 2;
 
         // whether the crossed contact edges are defects to remove as well, or only not to be made
         bool sampleCrossedContacts;

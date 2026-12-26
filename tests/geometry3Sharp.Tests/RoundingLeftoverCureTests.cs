@@ -328,37 +328,52 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(off.Result, none.Result));
             Assert.Equal(off.Rounding.NotCleanReason, none.Rounding.NotCleanReason);
             // too little: it stops there, and says that the result is not clean
-            ExactMeshBoolean some = Union("walk", true, op => op.RoundingLeftoverCureMaxPairTests = 3000);
+            ExactMeshBoolean some = Union("walk", true, op => op.RoundingLeftoverCureMaxPairTests = 10000);
             Assert.False(some.RoundingClean);
-            Assert.InRange(some.Rounding.OpenEdgePairTests, 3000, 3100);
+            Assert.InRange(some.Rounding.OpenEdgePairTests, 10000, 10100);
             Assert.InRange(some.Rounding.RemainingDegenerate, 1, off.Rounding.RemainingDegenerate - 1);
             Assert.True(some.Rounding.MaxDrift <= some.Rounding.MaxLength);
         }
 
         /// <summary>
-        /// less work than the default is enough: the sample may not cross a contact edge that is not (1634, else the cure gets lost in repairing that), and the walk sees the
+        /// less work than the default is enough: the sample may not cross a contact edge that is not (1404, else the cure needs 2.1 instead of 1.5 million tests), and the walk sees the
         /// crossings between the triangles it moved (else it makes states that are not better)
         /// </summary>
         [Fact]
         public void LittleWork_IsEnough()
         {
-            ExactMeshBoolean solids = Odd("near", 1634, true, most: 200000), sheets = Union("walk2", true, op => op.RoundingLeftoverCureMaxPairTests = 200000);
+            ExactMeshBoolean solids = Odd("hollow", 1404, true, most: 1800000), sheets = Union("walk2", true, op => op.RoundingLeftoverCureMaxPairTests = 400000);
             AssertClean(solids);
             AssertClean(sheets);
             Assert.True(sheets.Rounding.PointWalkRepairs > 0);
             // (contact edges of open parts may cross in the exact result too: they hold no move back)
-            AssertClean(Union("open contact", true, op => op.RoundingLeftoverCureMaxPairTests = 200000));
+            AssertClean(Union("open contact", true, op => op.RoundingLeftoverCureMaxPairTests = 1000000));
+        }
+
+        /// <summary> most proposals are refused before any pair test: they count too, or a cure that fails would take far longer than its limit says </summary>
+        [Fact]
+        public void RefusedProposals_CostWork()
+        {
+            ExactMeshBoolean off = Union("walk", false), on = Union("walk", true);
+            long proposals = on.Rounding.JointSampleProposals - off.Rounding.JointSampleProposals;
+            Assert.True(proposals > 1000, proposals + " proposals");
+            // (one test each, and one more for every two triangles moved: a point has several)
+            Assert.True(on.Rounding.OpenEdgePairTests > 3 * proposals, on.Rounding.OpenEdgePairTests + " tests for " + proposals + " proposals");
+            // the steps of a walk as well: 2,902 of them here, with 6 triangles each on average (820,815 tests without that)
+            on = Odd("near", 905, true, most: 1000000);
+            AssertClean(on);
+            Assert.InRange(on.Rounding.OpenEdgePairTests, 830000, 850000);
         }
 
         /// <summary> a walk that does not remove all defects of a group still makes the state with the fewest </summary>
         [Fact]
         public void APartOfTheDefects_IsRemovedToo()
         {
-            ExactMeshBoolean off = Odd("near", 905, false), on = Odd("near", 905, true, most: 200000);
+            ExactMeshBoolean off = Odd("near", 905, false), on = Odd("near", 905, true, most: 750000);
             Assert.False(on.RoundingClean);
             Assert.Equal(1, on.Rounding.PointWalkRepairs);
-            Assert.Equal(2, on.Rounding.RemainingDegenerate);
-            Assert.True(off.Rounding.RemainingDegenerate > 2);
+            Assert.Equal(1, on.Rounding.RemainingDegenerate);
+            Assert.Equal(3, off.Rounding.RemainingDegenerate);
             Assert.Equal(0, Crossing(on.Result));
             Assert.True(on.Rounding.MaxDrift <= on.Rounding.MaxLength);
             AssertOnlyPointsMoved(off, on);
