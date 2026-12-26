@@ -234,8 +234,8 @@ namespace gs
         SolidBooleanInputRepair robustCopy(int i, DMesh3 input, Stopwatch clock, out DMesh3 repaired)
         {
             repaired = null;
-            // (a wrap of the file as given has added thickness and is no solid to calculate with)
-            var robust = new MeshRobustRepair(new DMesh3(input)) { MarkLostSurface = Environment.GetEnvironmentVariable("G3NOLOSS") == null, WrapInput = MeshRobustRepair.InputWraps.None };
+            // (a wrap of the file as given has added thickness and is no solid to calculate with; the marks only report: ResolveLostParts would exchange a marked result)
+            var robust = new MeshRobustRepair(new DMesh3(input)) { MarkLostSurface = Environment.GetEnvironmentVariable("G3NOLOSS") == null, ResolveLostParts = false, WrapInput = MeshRobustRepair.InputWraps.None };
             robust.CancelF = () => Cancellation.IsCancellationRequested;
             RobustRepairSetupForTests?.Invoke(robust);
             // Apply() false: the mesh in robust.Mesh is not a repair of the input (a thin shell around a solid, a part lost, ambiguous nesting, a
