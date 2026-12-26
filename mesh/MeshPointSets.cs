@@ -55,17 +55,19 @@ namespace g3
         public MeshBoundaryEdgeMidpoints(DMesh3 mesh)
         {
             Mesh = mesh;
-            // [RMS] we could count boundary edges really fast by iterating by +4's in
-            //  the mesh edge buffer... (also have to check that edge is valid though!)
-            num_boundary_edges = 0;
-            foreach (int eid in mesh.BoundaryEdgeIndices())
-                num_boundary_edges++;
         }
 
-        int num_boundary_edges;
         public DMesh3 Mesh;
 
-        public int VertexCount { get { return num_boundary_edges; } }
+        /// <summary> the number of boundary edges of the mesh as it is now (counted at each call, over all edges) </summary>
+        public int VertexCount {
+            get {
+                int count = 0;
+                foreach (int eid in Mesh.BoundaryEdgeIndices())
+                    count++;
+                return count;
+            }
+        }
         public int MaxVertexID { get { return Mesh.MaxEdgeID; } }
 
         public bool HasVertexNormals { get { return false; } }

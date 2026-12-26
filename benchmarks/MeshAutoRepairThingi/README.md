@@ -156,7 +156,7 @@ Zero models dropped (`0` timeouts, `0` crashes, `0` `not_judged`, `0` `open_unre
 ```bash
 dotnet build benchmarks/MeshAutoRepairThingi/MeshAutoRepairThingi.csproj -c Release -v minimal
 mkdir -p benchmarks/MeshAutoRepairThingi/bin/Release
-g++ -O3 -std=c++17 -Wall -Wextra -Werror \
+g++ -O3 -std=c++17 -pthread -Wall -Wextra -Werror \
   -o benchmarks/MeshAutoRepairThingi/bin/Release/judge_autorepair \
   benchmarks/MeshAutoRepairThingi/judge_autorepair.cpp
 python3 -W default -m unittest benchmarks/MeshAutoRepairThingi/test_run_autorepair.py -v
@@ -166,3 +166,34 @@ python3 benchmarks/MeshAutoRepairThingi/run_autorepair.py fetch --data-dir /tmp/
 python3 benchmarks/MeshAutoRepairThingi/run_autorepair.py run --data-dir /tmp/g3ar_data --split main --out /tmp/g3ar_data/rows_main.jsonl
 python3 benchmarks/MeshAutoRepairThingi/run_autorepair.py report --rows /tmp/g3ar_data/rows_main.jsonl
 ```
+
+## Random slices of all files: `random_rates.py` (release check, #4098)
+
+The runs above use broken models only, chosen by defect. `random_rates.py` takes a slice of the random lists of PrintPrep (every Thingi10K file equally likely, or web models
+of Objaverse, CC BY and CC0), so its shares are rates. Every file goes through `MeshRobustRepair` with its defaults (mode `robust`) and through the three settings above.
+
+- The verdict on `MeshAutoRepair` is the one above.
+- `robust` is judged more strictly for crossings (none may be left, whatever the input had) and differently for the shape: walls inside a union of bodies go on purpose, so only
+  surface that is seen from outside has to stay. The judge takes 4,000 random points of the input and 64 directions (`vis_*` fields); no winding number and no direction of a face
+  is used. At most 0.1 % of the seen surface may be farther than 1 % of the diagonal from the result. Surface seen from both sides, such as an open sheet, is counted apart
+  (`vis_two_sided`, verdict `lost_open_surface`).
+- `marks` is `ResultLosses`. A wrong result with `None` there is a silent one.
+- Files that could not be fetched, read or judged and time-outs count under "all files". A run with a missing file or shard gives no rate (`--planned`, `--shards`; exit code 3).
+- Inside: where more than 5 % of the edges join faces of contradicting directions, the inside of the file is unknown and only its surface is compared. A room that was filled there
+  still counts as right; the summary names these files, so that somebody looks at them.
+- Three verdicts are not decided by the judge. They never count as right, the summary lists their ids, and somebody looks at each. `look_lid`: surface far from an open input, where its
+  winding number is between 0.15 and 0.85 (`add_far`, `add_free`), so it can be a lid over a rim of loose pieces, or something else beside it. `look_sheets`: more than half
+  of the seen surface is seen from both sides, so the file bounds no solid to compare with; no surface is lost and the result says `ThickenedSurface`.
+- `look_hollow`: a hollow that nobody sees from outside was filled. For up to 500 samples that are seen from no side, the judge looks 1 % of the diagonal to both sides; at more than
+  0.1 % of all samples the input is empty there and the result solid, 0.5 % deep or more (`hollow_filled`). A wall inside a union has solid on both sides. It needs consistent directions of the faces.
+- Not seen: a filled space behind an opening (an attic), hollows thinner than 1 % of the diagonal, and small bodies closer than 1 % of the diagonal to something that stays.
+
+```bash
+S=benchmarks/MeshAutoRepairThingi/random_rates.py      # driver and judge built as above
+python3 $S plan cases.jsonl --source web --first 1600 --count 300
+python3 $S run cases.jsonl rows.jsonl --data /tmp/models       # each file is fetched, used and deleted
+python3 $S summary rows.jsonl
+python3 -m unittest benchmarks/MeshAutoRepairThingi/test_random_rates.py
+```
+
+On GitHub: `.github/workflows/release-rates.yml` (manual), `what` = `repair`.
