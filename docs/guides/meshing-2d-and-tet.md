@@ -122,6 +122,18 @@ if (!free.Ok)
 
 ---
 
+## 2D Gradients, Soft Visibility, Light Shafts & Curved Relief
+
+- **Namespace & classes:** `gs.PolygonGradient2d`, `g3.SoftVisibility2d`, `g3.DirectionalLightShafts2d`, `gs.PolygonReliefGenerator`
+- **Example:** [SoftLightingAndReliefExample.cs](../examples/SoftLightingAndReliefExample.cs)
+- **Polygon gradients (`PolygonGradient2d`):** Triangulates a polygon (with holes) via `ConstrainedDelaunayMesh2`, or `QualityMesh2` when `TargetEdgeLength > 0`. Computes exact boundary distance (`SegmentQuadtree2d` above 32 edges), `StraightSkeleton2d`-normalized depth (`0..1`, falling back to max vertex distance if the skeleton fails), and unit inward normals. `ToShadedMesh2d` writes `(depth, nx*0.5+0.5, ny*0.5+0.5)` colors and `float` UVs.
+- **Soft area-light visibility (`SoftVisibility2d`):** Extends `Visibility2d` for a circular light of radius `lightRadius` (clamped per corner to `min(lightRadius, 0.99 * d)` and adjacent walls) by emitting wall-clipped outer half-penumbra wedges via exact triangular expansion. Intensity interpolates linearly by angle from `1.0` (lit edge) to `0.0` (shadow edge), with `0.5` at the corner. Every vertex stays inside `ConstrainedMesh2`.
+- **Directional light shafts (`DirectionalLightShafts2d`):** Sweeps critical coordinates perpendicular to `LightDirection` to emit exact convex god-ray polygons clipped to `Bounds` against segment and polygon occluders, using exact lower-envelope splitting for crossing occluders (failing cleanly if the slab cap is hit). `ToShaftMesh2d` emits UVs `(across, along)` and linear atmospheric fade colors from the cached frame.
+- **Curved 2.5D relief (`PolygonReliefGenerator`):** Slices `StraightSkeleton2d` faces along constant-time isolines using canonical shared edge splits and exact ear clipping (`Linear`, `QuarterCircle`, `SmoothStep`, `SteepRock`, or non-negative `CustomProfileF`; `ProfileSteps` in `[1, 1024]`). Groups: `0` flat top, `1` bevel rim, `2` optional back cap (`z = 0`). Emits smooth normals, `float` UVs, and height-based AO; `IncludeBackCap = true` enforces `NotCleanReason == ""`.
+- **Determinism & limits:** All four classes are deterministic, `2^k` scale-invariant, and avoid direct platform transcendental calls (`PolygonGradient2d` with `TargetEdgeLength > 0` inherits `QualityMesh2`). Input polygons are not mutated. Invalid, degenerate, overflowing, non-finite, or cancelled runs report explicit refusal statuses or return `false`.
+
+---
+
 ## Loop Nesting & 2D Convex Hull (Core Library)
 
 - **Solid regions from arbitrary loops (`g3.PlanarComplex.FindSolidRegions`):** Groups outer rings and nested holes purely by containment regardless of input winding. Note that default simplification tolerance is `0.1` (absolute); set it smaller or `0` for closely spaced loops. A hole that crosses or touches another hole, or lies in it, is left out and listed in `DroppedHoles`. With `TrustOrientations`, a hole that crosses or touches its outer loop, or lies inside two, becomes a polygon of its own and is listed in `HolesAsSolids`; without it that is not listed. Check both lists before using the result.
