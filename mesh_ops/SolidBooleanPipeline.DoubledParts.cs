@@ -192,6 +192,9 @@ namespace gs
             route = new List<SolidBooleanRouteStep>();
             Report = new SolidBooleanReport { Route = route };
             resetRemediationContext();
+            // (wrong options and coordinates that are not finite are refused first, as in every other run)
+            if (!validateOptions(total) || !allInputsFinite(total))
+                return false;
             return fail(PipelineStatus.DoubledInput, doubledError(found), total);
         }
 
@@ -200,8 +203,10 @@ namespace gs
             return new SolidBooleanDoubledInput { Index = i, Parts = parts.Parts, OpenParts = parts.Open, NestedParts = parts.Nested, UnclearSides = parts.Unclear, Triangles = parts.Drop.Count, Volume = parts.Volume, ReadOneSide = oneSide };
         }
 
+        // (an entry without such a part, Parts 0, only says that the sides of a part are unclear: it is not refused)
         static string doubledError(List<SolidBooleanDoubledInput> found)
         {
+            found = found.FindAll(d => d.Parts > 0);
             return "input " + found[0].Index + " has " + doubledText(found[0]) + (found.Count > 1 ? " (and " + (found.Count - 1) + " more input(s))" : "")
                 + ": the winding number of both sides is 0, so the boolean would take the part as empty (DoubledPartsMode)";
         }
