@@ -155,8 +155,11 @@ namespace gs
             bool[] used = null;
             try {
                 if (!run.HitLimit) {
-                    if (!FixHullSides(run, MaxError, BorderDepth * MeanSpacing(cloud, hull), new List<int>(), out bool changed)) return Fail(run.FailStatus, run.FailMessage);
-                    if (changed) used = run.VerticesInDomain();
+                    HullBorder border = FindHullBorder(run, MaxError, Width(cloud, hull), 0);
+                    if (border != null) {
+                        if (!FixHullBorder(run, border)) return Fail(run.FailStatus, run.FailMessage);
+                        used = run.VerticesInDomain();
+                    }
                 }
             } catch (InvalidOperationException ex) {
                 return Fail(TerrainScatteredTINStatus.TriangulationFailed, ex.Message);
@@ -184,8 +187,8 @@ namespace gs
             public int FirstInput(int u) => Raw[GroupStart[RankOf(u)]].InputIndex;
         }
 
-        // The mean distance of the points (the side of a square with the area that the hull has per point), or the width of the hull if that is less.
-        static double MeanSpacing(Cloud cloud, int[] hull)
+        // the width of the hull: of a long strip its true one, of a square half of it
+        static double Width(Cloud cloud, int[] hull)
         {
             double area = 0, around = 0, x0 = cloud.X[hull[0]], y0 = cloud.Y[hull[0]];
             for (int i = 0; i < hull.Length; ++i) {
@@ -194,7 +197,7 @@ namespace gs
                 area += 0.5 * ((cloud.X[p] - x0) * (cloud.Y[q] - y0) - (cloud.Y[p] - y0) * (cloud.X[q] - x0));
                 around += Math.Sqrt(dx * dx + dy * dy);
             }
-            return Math.Min(Math.Sqrt(Math.Max(0, area) / cloud.Count), 2 * area / around);
+            return 2 * Math.Max(0, area) / around;
         }
 
         bool LoadPoints(Func<bool> cancel, bool keepGroups, out Cloud cloud)
