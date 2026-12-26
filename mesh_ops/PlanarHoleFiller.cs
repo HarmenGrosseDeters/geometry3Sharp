@@ -519,6 +519,13 @@ namespace g3
                 if (fillV.Distance(sourceV) > tol)
                     return false;
             }
+            // (where a loop touches itself, two of its vertices can be one vertex of the fill: the map holds one of them only, the other would stay open)
+            var target = new Dictionary<int, int>(NV);
+            for (int k = 0; k < NV; ++k) {
+                if (target.TryGetValue(fillLoopV[k], out int other) && other != targetLoopV[k])
+                    return false;
+                target[fillLoopV[k]] = targetLoopV[k];
+            }
             for (int k = 0; k < NV; ++k)
                 mergeMapV[fillLoopV[k]] = targetLoopV[k];
             return true;
