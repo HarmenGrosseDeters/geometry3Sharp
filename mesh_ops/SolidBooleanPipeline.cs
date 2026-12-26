@@ -722,8 +722,9 @@ namespace gs
             /// Thicken open inputs into closed mitered solids of thickness 2 * halfThickness using <see cref="MeshMiteredOffset"/>
             /// (<see cref="MeshMiteredOffset.OffsetModes.DoubleSided"/>, Cao et al. SIGGRAPH 2026) instead of hole-filling or alpha wrapping.
             /// Designed for intentionally open CAD / sheet-metal shells in Union, Intersection, or Difference where planar faces and
-            /// sharp creases should stay crisp with low triangle count. Closed inputs and inputs with explicit role
-            /// <see cref="ExactMeshBoolean.InputRole.Sheet"/> are left untouched.
+            /// sharp creases should stay crisp with low triangle count. Closed inputs, closed parts of an open input and inputs with explicit role
+            /// <see cref="ExactMeshBoolean.InputRole.Sheet"/> are left untouched; one that is closed once its flipped triangles agree counts as closed (Orientation decides about it).
+            /// Where the thickened surface encloses a hollow space, the input may be meant as a solid: RepairVolumeNotConfirmed.
             /// Note: <see cref="MinThickness"/> evaluates unthickened inputs before repair (open sheets have thickness 0), and
             /// <see cref="VerificationModes.NoInventedSurface"/> compares against the original unthickened inputs (so offset faces count as invented surface).
             /// </summary>

@@ -531,7 +531,8 @@ For workflows that feed boolean outputs into downstream solid tools, check resul
    - `Rounding.NotCleanReason` says why `RoundingClean` is false. `MeshRobustRepair.NotCleanReason(Result)` sees the mesh alone and can be empty for a kept plate.
 6. **Do not repair an open boolean result and validate volume against the open mesh:** An open mesh has no exact interior volume (its signed volume depends on the coordinate origin). Close inputs before the boolean rather than wrapping an open boolean result.
 7. **Unreferenced or unwelded vertices do not affect the geometry:** Closed triangle soups give the same boolean solid as welded meshes.
-8. **Check the result itself with `MeshRobustRepair.NotCleanReason(result)`:** this is the check you have today, and it is cheap, about 0.1-0.6 times the boolean (`NotCleanReasons` / `FindDefects` list every failed check). See "What `NotCleanReason(result)` covers" below for what it says and what it does not.
+8. **Move far from the origin last, and check again:** Compute near the origin. A result is clean at its own coordinates; moving it rounds every vertex again. At 5,000,000 m doubles are about 1e-9 apart, so shorter edges or gaps can turn into triangles that cross or have no area. After the move run `MeshRobustRepair.NotCleanReason(mesh)` again.
+9. **Check the result itself with `MeshRobustRepair.NotCleanReason(result)`:** this is the check you have today, and it is cheap, about 0.1-0.6 times the boolean (`NotCleanReasons` / `FindDefects` list every failed check). See "What `NotCleanReason(result)` covers" below for what it says and what it does not.
 
 ### What `NotCleanReason(result)` covers
 
@@ -675,7 +676,7 @@ It flags self-overlapping or inside-out inputs, **not wrong results**: the resul
 
 - **Stated roles are used as stated.** An entry in `InputRoles` (`Solid` or `Sheet`) switches the route off for that input: `Solid` gives the behaviour without the route (refused or repaired as an open input), `Sheet` gives the sheet role with its own refusal (`BooleanFailed`, `SheetReason`) and no fallback.
 - **A sheet that ends short of the surface:** with `SheetExtension` on, a refused rim (`RimInsideWorkpiece`) is continued up to the surface and cut again, after the grid retry and before the fallback; see [the extension in the pipeline](#a-short-sheet-in-the-pipeline-sheetextension).
-- **Several open tools** are all tried as sheets; one refusal sends the run to the fallback for all of them.
+- **Several open tools** are all tried as sheets; one refusal sends the run to the fallback for all of them. That also holds where the refused sheet is a stated one: if the fallback then ends with `OpenInput`, `Error` names the open tool first and the refused sheet, by its input number, at its end.
 - **The orientation of the sheet is taken as given.** The part of the first input behind the sheet is removed. An open tool whose normals point inward (a bucket turned inside out) therefore removes the other part than its repaired, reoriented copy would, with `Success`. The `SheetRole` step shows it: after a cut its `Change` ends with the share of the first input's volume that the Difference removed ("removed 81.25 %" where 18.75 % was meant). State the role `Solid` for a tool that is a solid with a hole and may be oriented either way.
 - **Why the orientation is followed (owner decision 2026-11-23, prior-art check):** every system found that gives "solid minus open surface" a side takes it from the surface's orientation or from an explicit side switch, and none reorients the cutter by a rule: SolidWorks Cut With Surface (a flip flag), Onshape Split (keep one side, an opposite-direction arrow), NX Trim Body (reverse the trim direction), MCUT (fragments above or below by the cut mesh's winding order), and the plane trims of CGAL (`clip` keeps the negative side) and Manifold (`TrimByPlane` keeps the side the normal points to). The others refuse an open tool or split without a side (CGAL `split`, OpenCASCADE Splitter); see [the study][o2], section 3.
 - **Only a refusal of the sheet falls back.** Any other failure of the boolean with the sheet (`BudgetExceeded`, a strict rounding refusal) is the result of the run.
@@ -913,7 +914,7 @@ Both `ExactMeshBoolean` and `SolidBooleanPipeline` keep triangle groups and face
 
 ## Exact Multi-Material Partition (`ExactMeshPartition`)
 
-- **Namespace & class:** `g3.ExactMeshPartition` (with `g3.PartitionMaterialRule`, `g3.PartitionStatus`, `g3.MaterialVolumeInterval`, `g3.SharedThreeWitness`)
+- **Namespace & class:** `g3.ExactMeshPartition` (with `g3.PartitionMaterialRule`, `g3.PartitionStatus`, `g3.MaterialVolumeInterval`, `g3.MaterialInterface`, `g3.SharedThreeWitness`)
 - **Input / mutability:** Read-only `IReadOnlyList<DMesh3>` of closed solid meshes; outputs a conformal shared-vertex non-manifold complex (`Complex` as `NTMesh3`), per-triangle `InterfaceMaterials` (`(BackMaterial, FrontMaterial)` with `BackMaterial > FrontMaterial >= 0`), certified outward-rounded exact unrounded per-material volume intervals (`ExactMaterialVolumes`), and closed 2-manifold per-material `DMesh3` extractions via `ExtractMaterial(int materialId)`.
 - **Example:** [ExactMeshPartitionExample.cs](../examples/ExactMeshPartitionExample.cs)
 - **Design & proof note:** [EXACT_MESH_PARTITION.md](../internal/design/EXACT_MESH_PARTITION.md), [EXACT_PARTITION_COUPLED_ROUNDING.md](../internal/design/EXACT_PARTITION_COUPLED_ROUNDING.md)
@@ -944,6 +945,8 @@ Both `ExactMeshBoolean` and `SolidBooleanPipeline` keep triangle groups and face
   - Status values: `NotComputed` (initial), `Success`, `InvalidInput` (null/empty `Inputs`, null mesh, non-finite vertex, invalid `Rule` / `MaxPieces` / `RoundingMaxDisplacement`, missing or invalid `MaterialOf` / `MaterialOf(zeros) != 0` / negative return), `OpenInput` (any input mesh is not closed), `InconsistentOrientation` (`OrientationModes.Refuse` flipped triangles or `ByNesting` negative-volume non-embedded component), `SelfIntersectingInconsistent` (`ByNesting` self-intersecting inconsistent shells), `BudgetExceeded` (`MaxPieces > 0` exceeded), `RoundingNotClean` (`StrictRounding = true` with remaining rounding defects, inverted shells, or out-of-range coordinates; `Complex = null`, `SharedThreeWitnesses` populated), `Cancelled` (`Cancellation` requested).
 - **Conformal extraction (`ExtractMaterial(int materialId)`):** Copies bit-identical coordinates from `Complex`, reversing triangles where `FrontMaterial == materialId`, and deterministically splits any same-material non-manifold self-contact edges (via exact `Orient3d` radial pairing and midpoint splitting when both ends reconnect) and pinch vertices so every extracted material is closed and 2-manifold.
   - Two cells of one material that touch at a vertex or an edge (a pinch), and a cavity that touches its encloser at a vertex or along an edge, stay touching: the extracted mesh has vertices of equal position there, which `NotCleanReason` reports as "self-intersections" although every component alone is clean. Both are valid output when the exact partition has them (#2205); a caller that needs a manifold mesh separates the contact, for example with the self-contact separation of `SolidBooleanPipeline`. A pinch that the rounding made is never returned with `RoundingClean` (above).
+- **Walls between materials:** `Interfaces()` lists every pair of materials with a common wall once, with its area and number of triangles; `Other == 0` is the outside. The areas are those of the rounded `Complex`. `NeighborsOf(id)` gives the materials next to one (contact only along an edge or at a corner does not count), and for 0 those next to the outside.
+  - `ExtractInterface(a, b)` gives the wall as a mesh with normals from `a` to `b`, with the triangles of `Complex`. It is open where the wall ends at a third material. Where the wall touches itself along an edge it is separated, if necessary by splitting its triangles at the middle of that edge.
 
 ---
 
@@ -992,6 +995,8 @@ Both `ExactMeshBoolean` and `SolidBooleanPipeline` keep triangle groups and face
 - **Further reading:** [EXACT_IMPRINT.md](../internal/design/EXACT_IMPRINT.md)
 
 Key outputs: `Result`, `SourceTriangle` (maps output triangles back to input target triangles), and `CurveEdges` (with optional `LabelCurves` numbering each curve).
+
+A degenerate triangle of the target that is in `Result` as it was is not counted against the rounding: `RoundingClean` stays true and `StrictRounding` accepts the result, with `Counts["rounding_given_degenerate"]` such triangles (`Rounding.IsClean` still counts them). Where the cut leaves a crack at such a triangle (`HasCracks`), nothing is excused. Without a cutter, or with a target that has no triangles, nothing is rounded: `RoundingClean` is false, and `ResultExactVertices` and `Counts["target_self_intersections"]` are filled as asked.
 
 ---
 

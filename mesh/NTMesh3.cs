@@ -968,6 +968,8 @@ namespace g3
             //   commented out code is robust to incorrect ordering, but slower.
             int vO = Math.Max(vA, vB);
             int vI = Math.Min(vA, vB);
+            if (vI == vO)
+                return InvalidID;       // (else an edge from a smaller vertex to vO would be found)
             foreach (int eid in vertex_edges.ValueItr(vI)) {
                 if (edges[2 * eid + 1] == vO)
                     //if (edge_has_v(eid, vO))

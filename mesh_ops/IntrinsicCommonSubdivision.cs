@@ -67,15 +67,20 @@ namespace gs
 
         /// <summary>
         /// the subdivision as a triangle mesh (each face fanned from its first corner); the triangle group
-        /// is the intrinsic triangle index
+        /// is the intrinsic triangle index. Vertex ids are the ids into Points. DMesh3 allows two triangles per edge: where
+        /// more faces meet at two points (the sides of a flat two-sided triangle), the further ones get copies of their
+        /// vertices, with ids after those of Points, so that no face is lost.
         /// </summary>
         public DMesh3 ToMesh()
         {
             var m = new DMesh3(MeshComponents.FaceGroups);
             foreach (Vector3d p in Points) m.AppendVertex(p);
             foreach (Face f in Faces)
-                for (int k = 1; k + 1 < f.Corners.Length; ++k)
-                    m.AppendTriangle(new Index3i(f.Corners[0], f.Corners[k], f.Corners[k + 1]), f.IntrinsicTriangle);
+                for (int k = 1; k + 1 < f.Corners.Length; ++k) {
+                    var t = new Index3i(f.Corners[0], f.Corners[k], f.Corners[k + 1]);
+                    if (m.AppendTriangle(t, f.IntrinsicTriangle) == DMesh3.NonManifoldID)
+                        m.AppendTriangle(new Index3i(m.AppendVertex(Points[t.a]), m.AppendVertex(Points[t.b]), m.AppendVertex(Points[t.c])), f.IntrinsicTriangle);
+                }
             return m;
         }
     }

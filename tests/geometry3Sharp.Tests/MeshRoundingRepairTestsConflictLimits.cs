@@ -336,7 +336,7 @@ namespace geometry3Sharp.Tests
             // with the reason
             var byDefault = new SortedDictionary<string, int>(StringComparer.Ordinal) {
                 { "ExactMeshBoolean.cs", 3 },               // the batch entry points: direct calls
-                { "ExactMeshBoolean.Input.cs", 2 },         // the orientation check (an arrangement only) and Resolve, a direct call
+                { "ExactMeshBoolean.Input.cs", 3 },         // the orientation check and OrientedByNesting (nest_input, an arrangement only) and Resolve, a direct call
                 { "LazyExactMesh.cs", 5 },                  // direct calls
                 { "ExactMeshPartition.cs", 1 },             // no mesh output
                 { "ExactMeshSweptVolume.Builder.cs", 2 },   // an unclean union is the failure of the call
