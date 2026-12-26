@@ -31,6 +31,9 @@ namespace gs
     /// MaxTriangleID may be larger; FillTriangles and FillVertices are empty. A seam counts as a fold above 170 degrees, or above the
     /// sharpest dihedral of the input at the seam plus 3 degrees (a thin wedge with the hole along its edge). The check scans the
     /// whole mesh once per attempt, of which there are up to nine (about 60 ms each on 265k triangles, 9 ms even for a tiny fill: noticeable only when many holes are filled).
+    /// Where TargetEdgeLength is clearly shorter than the boundary's edges (less than 1 / 1.2 of their mean) a fill of that length is rarely sound. It is tried only
+    /// where it is small (about 1,000 triangles); then the fill is made with the lengths above and remeshed to TargetEdgeLength in place, on its own surface. If that is not
+    /// sound, the coarse fill stays; FillEdgeLength tells the length reached. (Not with a ConfigureRemesherF, without RemeshAfterSmooth, or in the mode that remeshes the surroundings.)
     /// </summary>
     public class SmoothedHoleFill
     {
@@ -125,6 +128,12 @@ namespace gs
         /// </summary>
         public bool SmoothingFailed { get; private set; }
 
+        /// <summary>
+        /// output: the mean length of the edges inside the fill of the last Apply(), without those of the rim. Well above <see cref="TargetEdgeLength"/>: no fill
+        /// with edges that short passed the checks, and a coarser one was made. NaN after a failed Apply(), and for a fill without such edges (one triangle)
+        /// </summary>
+        public double FillEdgeLength { get; private set; } = double.NaN;
+
         /// <summary> output: the volume guard replaced the unconstrained fill by the constrained one </summary>
         public bool VolumeGuardRetried { get; private set; }
 
@@ -176,6 +185,14 @@ namespace gs
         /// <returns>false if the mesh has no boundary loop, the initial fill (or offset extrusion) failed, or no attempt gave a fill without a fold or intersection (the mesh is then unchanged, in either mode, #1830: the unconstrained fill keeps the input triangles and vertices it works on and restores them; a <see cref="ConfigureRemesherF"/> that changes the mesh beyond the region it is given is not covered); true otherwise</returns>
         public bool Apply()
         {
+            FillEdgeLength = double.NaN;
+            bool ok = apply();
+            if (ok) FillEdgeLength = mean_inner_edge(FillTriangles);
+            return ok;
+        }
+
+        bool apply()
+        {
             SurroundingsRemeshed = false;
             FlatTriangleCount = 0;
             RefinedAndFaired = false;
@@ -226,9 +243,13 @@ namespace gs
             // keep the triangles and vertices around the hole for a failed Apply: only the region the remeshing reaches, not the mesh
             RegionSnapshot snapshot = guarded ? null : new RegionSnapshot(Mesh);
             activeSnapshot = snapshot;
-            List<double> lengths = new List<double> { TargetEdgeLength };
+            List<double> lengths = new List<double>();
+            double boundary = guarded ? mean_boundary_edge(useLoop) : 0;
+            // (edges far shorter than those of the rim: a coarse fill, then refined; before it the asked length itself where that costs little: it gave a sound
+            // fill on 38 % of 1,141 real holes at half of the rim's length, nearly all small, and follows a curved surface better than a refined coarse one)
+            refine = guarded && RemeshAfterSmooth && ConfigureRemesherF == null && TargetEdgeLength > 0 && ClearlyCoarser * TargetEdgeLength < boundary && boundary < double.MaxValue;
+            if (!refine || triangles_in_a_circle(boundary * useLoop.Edges.Length) < SmallFill) lengths.Add(TargetEdgeLength);
             if (guarded) {
-                double boundary = mean_boundary_edge(useLoop);
                 foreach (double k in RetryBoundaryFactors) {
                     double retry = k * boundary;
                     if (retry > 0 && lengths.TrueForAll(l => Math.Abs(l - retry) > 0.01 * retry))
@@ -295,7 +316,7 @@ namespace gs
                 else if (!sound && (!blownUp || largeAndCuts) && FillTriangles.Length >= LargeFill) {
                     // a large fill that is not sound, but did not blow up: the clearly coarser lengths next, which cost little and can still give a smooth fill
                     // (where TargetEdgeLength is far below the edges of the rim), then the bare triangulation. Shorter edges helped after 3 of 251 of those on 173 real models, and took most of the time
-                    double coarser = 1.2 * lengths[attempt % lengths.Count];
+                    double coarser = ClearlyCoarser * lengths[attempt % lengths.Count];
                     List<int> rest = order.GetRange(next + 1, order.Count - next - 1);
                     order.RemoveRange(next + 1, rest.Count);
                     order.AddRange(rest.OrderBy(k => k >= bareAttempt ? 1 : lengths[k % lengths.Count] > coarser ? 0 : 2));     // (stable)
@@ -326,6 +347,7 @@ namespace gs
                     if (guarded && RefineAndFair && FillVertices.Length > 0)
                         RefinedAndFaired = refine_and_fair(useLoop, savedNormals);
                     if (RefinedAndFaired) SmoothingFailed = false;     // (another surface)
+                    else if (refine) refine_to_length(useLoop);
                     FlatTriangleCount = CountSlivers(Mesh, FillTriangles);
                     return true;
                 }
@@ -430,6 +452,78 @@ namespace gs
                 foreach (int v in FillVertices) Mesh.SetVertexNormal(v, (Vector3f)MeshNormals.QuickCompute(Mesh, v));
             }
             return true;
+        }
+
+        // Remeshing the hole to edges far shorter than those of the rim rarely gives a sound fill (6 % of 1,918 holes of real models at a quarter of the rim's length):
+        // the triangles tangle beside the long edges of the rim, which are fixed, or the smoothing runs into the mesh. So a fill with edges about as long as
+        // those of the rim is made first, and remeshed here in place, on its own surface. Where that is not sound the coarse fill is put back, the
+        // same triangles and positions under the same ids (#4081)
+        void refine_to_length(EdgeLoop useLoop)
+        {
+            if (!(mean_inner_edge(FillTriangles) > ClearlyCoarser * TargetEdgeLength))
+                return;
+            int[] coarse = FillTriangles, coarseVertices = FillVertices;
+            var surface = new DMesh3(new DSubmesh3(Mesh, coarse).SubMesh);
+            var target = new MeshProjectionTarget(surface, new DMeshAABBTree3(surface, true));
+            // (KeepNarrowGaps stays closest to the coarse fill, but keeps more long edges; the last one, without safeguards, splits also the few triangles of a small hole)
+            for (int way = 0; way < 3; ++way) {
+                RegionSnapshot before = new RegionSnapshot(Mesh);
+                before.Ensure(coarse, 0);
+                var remesh = new RegionRemesher(Mesh, coarse) { SeparateSweeps = way < 2, KeepNarrowGaps = way == 0, EnableSmoothing = SmoothAlpha > 0, SmoothSpeedT = 0.5 };
+                if (way == 2) remesh.MinTriangleQuality = 0;
+                remesh.SetTargetEdgeLength(TargetEdgeLength);
+                remesh.SetProjectionTarget(target);
+                bool ok = true;
+                for (int k = 0; k < RefinePasses && ok; ++k) {
+                    remesh.BasicRemeshPass();
+                    ok = !runs_away(remesh.Mesh, TargetEdgeLength);
+                }
+                if (!ok) continue;      // (the mesh is as it was)
+                bool placed = remesh.BackPropropagate();
+                FillTriangles = remesh.CurrentBaseTriangles;
+                MostTriangles = Math.Max(MostTriangles, FillTriangles.Length);
+                if (placed && !DeclineRefinedForTests && mean_inner_edge(FillTriangles) <= ClearlyCoarser * TargetEdgeLength && mend_and_check(FillTriangles) && !HasSliver(Mesh, FillTriangles) && !HoleFillDegenerate.Spoils(Mesh, FillTriangles)) {
+                    MeshVertexSelection inner = new MeshVertexSelection(Mesh);
+                    MeshFaceSelection tris = new MeshFaceSelection(Mesh);
+                    tris.Select(FillTriangles);
+                    inner.SelectInteriorVertices(tris);
+                    FillVertices = inner.ToArray();
+                    return;
+                }
+                if (!before.Restore(useLoop, FillTriangles)) RestoreIncomplete = true;
+                FillTriangles = coarse; FillVertices = coarseVertices;
+            }
+        }
+
+        // a coarse fill is made and refined to TargetEdgeLength
+        bool refine;
+
+        // about as many triangles of TargetEdgeLength as fit in a circle with this circumference
+        double triangles_in_a_circle(double around) => around * around / (4 * Math.PI) / triangle_area(TargetEdgeLength);
+
+        internal double SmallFill = 1000;       // triangles (a field for the tests)
+        const double ClearlyCoarser = 1.2;
+        const int RefinePasses = 15;
+        internal bool DeclineRefinedForTests;
+
+        // the mean length of the edges between two triangles of the fill, NaN if there are none
+        double mean_inner_edge(int[] tris)
+        {
+            var fill = new HashSet<int>(tris);
+            double sum = 0;
+            int count = 0;
+            foreach (int tid in tris) {
+                if (!Mesh.IsTriangle(tid)) continue;
+                Index3i edges = Mesh.GetTriEdges(tid);
+                for (int j = 0; j < 3; ++j) {
+                    Index2i et = Mesh.GetEdgeT(edges[j]);
+                    if (et.a != tid || !fill.Contains(et.b)) continue;      // (each edge once)
+                    Index2i ev = Mesh.GetEdgeV(edges[j]);
+                    sum += Mesh.GetVertex(ev.a).Distance(Mesh.GetVertex(ev.b));
+                    count++;
+                }
+            }
+            return count > 0 ? sum / count : double.NaN;
         }
 
         // set for the constrained fill of the guard and of the fallback: an attempt with a sliver is retried with shorter edges, or declined, like a fold. (The guard
@@ -1113,7 +1207,7 @@ namespace gs
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
                 ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true, mendSlivers = mendSlivers, AllowDegenerate = AllowDegenerate,
-                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair
+                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, SmallFill = SmallFill
             };
         }
 
@@ -1304,7 +1398,8 @@ namespace gs
         {
             double area = area_of(tris);
             // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 334 on real models), which can make five times the triangles
-            if (!(area > BlownUpArea * areaBefore && area > BlownUpTriangles * triangle_area(targetEdgeLength)))
+            // (a coarse fill that is refined afterwards gets the triangles of the asked length)
+            if (!(area > BlownUpArea * areaBefore && area > BlownUpTriangles * triangle_area(refine ? Math.Min(targetEdgeLength, TargetEdgeLength) : targetEdgeLength)))
                 return largeAndCuts = tris.Count >= LargeFill && fill_cuts_mesh(tris.ToArray());
             return area > BlownUpAreaAnyway * areaBefore || fill_cuts_mesh(tris.ToArray());
         }
