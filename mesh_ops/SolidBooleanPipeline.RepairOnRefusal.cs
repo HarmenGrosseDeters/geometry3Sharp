@@ -148,6 +148,8 @@ namespace gs
                 why.Add("copies of the solid fill a hollow space of input " + string.Join(", ", Report.InputsWithFilledHollows));
             if (Report.LeftOutVolumeShare > RepairOnRefusalMaxResultError)
                 why.Add(Report.LeftOutParts.Count + " part(s) of the inputs are left out that could enclose up to " + (100 * Report.LeftOutVolumeShare).ToString("G2", CultureInfo.InvariantCulture) + " % of the solid");
+            else if (InputRepair == InputRepairModes.ThickenOpenSheet && Report.LeftOutParts.Count > 0)
+                why.Add("it lacks " + Report.LeftOutParts.Count + " open sheet(s) that ThickenOpenSheet asks to thicken");
             return why.Count > 0 ? string.Join(", ", why) : "it cannot be compared with them well enough";
         }
 

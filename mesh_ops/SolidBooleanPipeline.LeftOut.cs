@@ -543,6 +543,8 @@ namespace gs
                 Report.LeftOutParts.Add(new SolidBooleanLeftOutPart { Index = i, FirstTriangle = p.FirstTriangle, Triangles = p.Triangles, Area = p.Area, AreaShare = p.AreaShare, Bounds = p.Bounds });
             if (repair != null)
                 repair.AddedSurfaceShare = d.AddedShare;
+            // (ThickenOpenSheet asks for a solid from each open sheet: a repair on a refusal that leaves one out does not give that)
+            Report.RepairVolumeNotConfirmed |= InputRepair == InputRepairModes.ThickenOpenSheet && repair != null && repair.Method == "MeshRobustRepair" && d.Parts.Count > 0;
             if (d.LeftOut.Count == 0 && d.Openings.Count == 0)
                 return;
             AxisAlignedBox3d? region = regionOf(given, i);

@@ -586,5 +586,31 @@ namespace geometry3Sharp.Tests
             }
             return a;
         }
+
+        // a caller who asks for thick sheets does not get a solid without them as a sound result: a fin stored twice on a body, which ThickenOpenSheet refuses
+        [Theory]
+        [InlineData(SolidBooleanPipeline.InputRepairModes.Refuse, false)]
+        [InlineData(SolidBooleanPipeline.InputRepairModes.ThickenOpenSheet, true)]
+        public void ASheetThatShouldBeThickened_IsNotLeftOutUnsaid(SolidBooleanPipeline.InputRepairModes repair, bool refused)
+        {
+            DMesh3 m = Box(0, 0, 0, 2, 2, 2);
+            for (int k = 0; k < 2; ++k) {
+                int a = m.AppendVertex(new Vector3d(0, 2, 2)), b = m.AppendVertex(new Vector3d(2, 2, 2)), c = m.AppendVertex(new Vector3d(2, 2, 3)), d = m.AppendVertex(new Vector3d(0, 2, 3));
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+            foreach (bool strict in new[] { true, false }) {
+                var p = new SolidBooleanPipeline(m, Box(10, 0, 0, 11, 1, 1), Ops.Union) { InputRepair = repair, RepairOnRefusalRefuseNotConfirmed = strict };
+                Assert.Equal(!(refused && strict), p.Compute());
+                if (refused && strict) {
+                    Assert.True(p.Report.RepairResultRefused);
+                    Assert.Contains("lacks 1 open sheet(s) that ThickenOpenSheet asks to thicken", string.Join(" ", p.Report.Route.Select(x => x.Change)));
+                    continue;
+                }
+                Assert.Equal(9, Invariance.Volume(p.Result), 9);
+                Assert.Equal(4, Assert.Single(p.Report.LeftOutParts).Triangles);
+                Assert.Equal(refused, p.Report.RepairVolumeNotConfirmed);
+            }
+        }
     }
 }
