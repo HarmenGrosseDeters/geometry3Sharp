@@ -1221,7 +1221,12 @@ An opening (rule 2) adds points without a real ray, so it costs R. It does not m
 - its path is traced back to the next vertex u (as `TracePath` does). If every piece lies on its face, its length is an upper bound of the way from u, so d(v) <= dist[u] + xiV[u] + length. A trace that fails changes nothing;
 - each edge v-u is a path: d(v) <= dist[u] + xiV[u] + len, and d(v) >= d(u) - len >= dist[u] - cov[u] - len.
 
-**The source (#3930).** The named source must have a path of length at most dist[v] + xiV[v]. Before this step the window that gave the value has one, but only for its own, larger bound. So where a path from another source lowers the bound, v takes that source: the source of u for the two cases above, and the source of the candidate with the smallest upper bound (A.16). Then the distance of the named source is at most the reported distance plus the stated error.
+**The source (#3930).** The named source must have a path of length at most dist[v] + xiV[v]. It is kept through the run in two steps:
+
+- Each candidate value + `Xi` for a vertex v bounds the way over its origin o from any source whose distance to o is at most the dist[o] + xiV[o] that the window or edge was emitted with.
+- `upper[o]` is the smallest such sum of all candidates of o, so it is never above the one of an emission, and it only falls. So its source (`upperRoot`) is right for every window of o, whenever it is used. The source of o's present value is not: o can get a lower value with a larger xi from another source while older windows still wait.
+
+`LimitByPaths` then lowers xiV[v] below the bound of the window that gave the value. So where a path from another source lowers the bound, v takes that source: the source of u for the two cases above, and the source of the candidate with the smallest upper bound (A.16). Then the distance of the named source is at most the reported distance plus the stated error.
 
 Before, a vertex next to a nearly touching part could name a source the whole model away. On 7,860 generated runs built for this case 402 had such a vertex; with the change none has. Distances, bounds and traced paths keep their bits.
 
