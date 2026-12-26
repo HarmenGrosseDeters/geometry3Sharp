@@ -871,6 +871,7 @@ namespace g3
             for (int f = 0; f < FaceCount; ++f) {
                 int a = offsets[f];
                 q.AppendQuad(indices[a], indices[a + 1], indices[a + 2], indices[a + 3], groups[f]);
+                q.FaceGroups[f] = groups[f];        // (AppendQuad turns -1 into 0)
             }
             quads = q;
             return true;
