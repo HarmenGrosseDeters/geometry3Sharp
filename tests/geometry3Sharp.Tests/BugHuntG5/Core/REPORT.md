@@ -20,13 +20,15 @@
 
 | Topic | Total (Pass 1) | Right | Marked | Refused | Timed out | Adversarial Candidates | Blind-Doubter Confirmed | Status |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
-| 1. Exact booleans | 134 | 122 | 6 | 6 | 0 | 2 | pending | Adversarial done; blind doubter running |
-| 2. MeshRobustRepair -> boolean -> plane cut | 21 | 19 | 2 | 0 | 0 | 3 | pending | Adversarial done; blind doubter running |
-| 3. Plane cuts with caps -> boolean halves | 75 | 62 | 4 | 9 | 0 | 5 (all 1 cause) | 0 (5 disproved) | Adversarial + blind doubting done |
-| 4. MeshOffset out/in -> boolean with original | 52 | 37 | 1 | 14 | 0 | 2 | pending | Adversarial done; blind doubter running |
-| 5. Convex decomposition, winding numbers, Minkowski | 75 | 61 | 0 | 12 | 2 | pending | pending | Adversarial hunter running |
+| 1. Exact booleans | 134 | 122 | 6 | 6 | 0 | 2 | 1 (1 disproved: marked `SolidNotClean`) | Confirmed red test staged |
+| 2. MeshRobustRepair -> boolean -> plane cut | 21 | 19 | 2 | 0 | 0 | 3 | 3 (3 distinct causes) | Confirmed red tests staged |
+| 3. Plane cuts with caps -> boolean halves | 75 | 62 | 4 | 9 | 0 | 5 (all 1 cause) | 0 (5 disproved) | Ordinary-scale follow-up check running |
+| 4. MeshOffset out/in -> boolean with original | 52 | 37 | 1 | 14 | 0 | 2 | 1 Confirmed (ordinary `S=128` repro) + 1 OpenContract | Confirmed & OpenContract tests staged |
+| 5. Convex decomposition, winding numbers, Minkowski | 75 | 61 | 0 | 12 | 2 | 4 | 3 distinct causes (4 red tests; T2+T3 merged same cause) | Confirmed red tests staged |
 
-Note on Topic 3 blind doubting: all 5 adversarial candidates (far-from-origin `1e8`, feature `1.78e-7..3e-7`, 6–20 ULPs) shared a single documented cause (`MeshPlaneCut` `zeroTol = 16 * eps * maxAbs`) and were disproved under issue `#3930` (Rule 1 `coord <= 1e7`/`size >= 1e-6`, Rule 2 `change_per_ulp <= 20x < 100x`, and Rule 3 explicit doc disclaimers in `MeshPlaneCut.cs`, `SolidPlaneCut.cs`, and `remeshing-and-deformation.md`). None were committed.
+Current verified red tests on `bughunt-g5-core`: **9 Confirmed** (representing **8 distinct root causes** across Topics 1, 2, 4, 5) + **1 OpenContract** (`MeshOffset` `thin_open` `1/32`-cell lateral cutoff). All 10/10 verified RED under C# 7.3 against clean `origin/master`.
+
+Note on Topic 3 blind doubting (Round 1): all 5 adversarial candidates (far-from-origin `1e8`, feature `1.78e-7..3e-7`, 6–20 ULPs) shared a single documented cause (`MeshPlaneCut` `zeroTol = 16 * eps * maxAbs`) and were disproved under issue `#3930` (Rule 1 `coord <= 1e7`/`size >= 1e-6`, Rule 2 `change_per_ulp <= 20x < 100x`, and Rule 3 explicit doc disclaimers in `MeshPlaneCut.cs`, `SolidPlaneCut.cs`, and `remeshing-and-deformation.md`). None were committed. A focused ordinary-scale (`coord <= 1e7, size >= 1e-6, angle >= 1e-6 rad`) Topic 3 check is running before final build and reporting.
 
 Note on Pass 1 triage: all raw Pass 1 checker flags were individually investigated before moving to the deep adversarial pass:
 - Crossing flags on `SolidBooleanPipeline`, `SolidPlaneCut` Step-2 union, and `MeshConvexDecomposition` were checker `eps/sin(theta)` / sliver-normal false positives (subsequently fixed in `IndependentChecker.cs` and re-verified `20/20` on `validate20`) or pre-existing input fold in `MakeNeedleTrianglesBox` (fixed in `CoreMeshGenerator.cs`).
