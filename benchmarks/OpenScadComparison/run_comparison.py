@@ -1363,12 +1363,15 @@ def main():
                         print(f"SHAREDCGAL {mid} vol_rel={cg.get('volume_rel_diff')} hausdorff={cg.get('hausdorff_upper')}", flush=True)
 
             if os.environ.get("G3_DIGITS") == "1" and ok_m:
+                judge = os.environ.pop("G3_JUDGE", None)
                 obj = work / "g3d.obj"
                 again = [str(obj) if a == str(g3_mesh) else a for a in eval_cmd]
                 run_dotnet(again, args.timeout + 15, sanitize_roots)
                 for label, path, digits in (("g3_full", obj, 0), ("g3_at_6_digits", obj, 6), ("manifold", ref_m, 0)):
                     words = mesh_stats(path, digits).split(" [")[0] if has_nonempty_file(path) else "unavailable"
                     print(f"DIGITS {mid} {label} {words}", flush=True)
+                if judge:
+                    os.environ["G3_JUDGE"] = judge
 
             if os.environ.get("G3_JUDGE") == "1":
                 for label, ref in (("manifold", ref_m), ("cgal", ref_c)):
