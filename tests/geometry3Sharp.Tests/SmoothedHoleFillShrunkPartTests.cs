@@ -104,10 +104,11 @@ namespace geometry3Sharp.Tests
             if (filled) Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
         }
 
-        // a part that has another opening has no volume to compare: only the cube of the diameter counts
+        // a part that has another opening: that is taken as closed by a fan. The same losses as those of the closed tube, but with 5 rows
+        // the remeshing reaches the lower rim and leaves 0.76 of a volume of 6
         [Theory]
-        [InlineData(12, 6, 0.5, 0.2, true)] [InlineData(12, 4, 0.5, 0.2, true)] [InlineData(6, 40, 2, 0.4, false)]
-        public void WithAnotherOpening_OnlyTheHoleIsTheMeasure(int n, int rows, double step, double edge, bool filled)
+        [InlineData(12, 8, 0.5, 0.2, true)] [InlineData(12, 6, 0.5, 0.2, true)] [InlineData(12, 5, 0.5, 0.2, false)] [InlineData(12, 4, 0.5, 0.2, false)] [InlineData(6, 40, 2, 0.4, false)]
+        public void WithAnotherOpening_ThatOneCountsAsClosed(int n, int rows, double step, double edge, bool filled)
         {
             DMesh3 m = Tube(n, rows, step, true), before = new DMesh3(m);
             Assert.Equal(filled, FillTop(m, edge).Apply());
@@ -116,12 +117,49 @@ namespace geometry3Sharp.Tests
 
         // the same verdicts where the triangles face the other way, as those of a hollow do
         [Theory]
-        [InlineData(5, true)] [InlineData(4, false)]
-        public void TurnedInsideOut(int rows, bool filled)
+        [InlineData(12, 5, 0.5, 0.2, false, true)] [InlineData(12, 4, 0.5, 0.2, false, false)] [InlineData(6, 40, 2, 0.4, false, false)]
+        [InlineData(12, 6, 0.5, 0.2, true, true)] [InlineData(12, 4, 0.5, 0.2, true, false)] [InlineData(6, 40, 2, 0.4, true, false)]
+        public void TurnedInsideOut(int n, int rows, double step, double edge, bool bottomOpen, bool filled)
         {
-            DMesh3 m = Tube(12, rows, 0.5, false);
+            DMesh3 m = Tube(n, rows, step, bottomOpen);
             m.ReverseOrientation();
-            Assert.Equal(filled, FillTop(m, 0.2).Apply());
+            Assert.Equal(filled, FillTop(m, edge).Apply());
+        }
+
+        // a second body that shares one corner with the box does not count as a piece of it, be it larger, or open
+        [Theory]
+        [InlineData(1, false)] [InlineData(1, true)] [InlineData(5, false)] [InlineData(5, true)]
+        public void ABodyAtOneCorner_DoesNotCount(double size, bool open)
+        {
+            DMesh3 m = Part(0.2, "lid");
+            Vector3d p = m.GetVertex(0);        // (a corner at the bottom)
+            int a = m.AppendVertex(p + new Vector3d(-size, 0, -size)), b = m.AppendVertex(p + new Vector3d(0, -size, -size)), c = m.AppendVertex(p + new Vector3d(-size, -size, -size));
+            m.AppendTriangle(0, b, a); m.AppendTriangle(0, c, b); m.AppendTriangle(0, a, c);
+            if (!open) m.AppendTriangle(a, b, c);
+            var before = new DMesh3(m);
+            SmoothedHoleFill f = FillTop(m, 0.9);
+            Assert.False(f.Apply());
+            Assert.InRange(f.VolumeChange, -0.25, 0);      // (so the part decides)
+            SameMesh(before, m);
+        }
+
+        // a wide open sheet with a small hole has no volume to lose, also where the hole is on top of a low hill, which the smoothing wears down
+        [Fact]
+        public void AnOpenSheet_IsNoPartToLose()
+        {
+            const int n = 12;
+            var m = new DMesh3();
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= n; ++j) m.AppendVertex(new Vector3d(i, j, 0.3 * Math.Exp(-0.5 * ((i - 6.5) * (i - 6.5) + (j - 6) * (j - 6)))));
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j) {
+                    if (i == 6 && (j == 6 || j == 5)) continue;
+                    int v = i * (n + 1) + j;
+                    m.AppendTriangle(v, v + n + 1, v + n + 2); m.AppendTriangle(v, v + n + 2, v + 1);
+                }
+            var f = new SmoothedHoleFill(m, new MeshBoundaryLoops(m).OrderBy(l => l.Vertices.Length).First()) { TargetEdgeLength = 1, DeclineConstrainedForTests = true };
+            Assert.True(f.Apply());
+            Assert.True(f.SurroundingsRemeshed);
         }
 
         // boxes with a hole over several of their triangles and a small body in it: a refusal has the loss as its reason, and a fill that stays has none. (Often
