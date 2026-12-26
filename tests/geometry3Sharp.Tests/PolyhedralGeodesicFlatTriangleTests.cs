@@ -144,6 +144,64 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // two triangles without area on one line that share only a piece of it: beyond that piece the same place in space is two points of the surface, each on the triangle its own one is glued to
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void APointOfATriangleWithoutArea_IsOnTheSurfaceItIsGluedTo(bool turned)
+        {
+            var v = new[] { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(2, 0, 0), new Vector3d(3, 0, 0), new Vector3d(1.5, 1, 0), new Vector3d(1.5, 0, 5) };
+            DMesh3 m = turned ? Of(v, 1, 2, 5, 0, 3, 4, 0, 1, 3, 0, 2, 1) : Of(v, 0, 2, 1, 0, 1, 3, 0, 3, 4, 1, 2, 5); int border = turned ? 3 : 0, inner = turned ? 2 : 1;
+            var g = new PolyhedralGeodesicDistance(m); Assert.Equal(Ok, g.Compute(new[] { 4 }));
+            foreach (double x in new[] { 1.25, 1.5, 1.75 }) {
+                var end = new Vector3d(x, 0, 0);
+                AssertPath(m, g.TracePath(border, new Vector3d(0, x - 1, 2 - x)), 4, end, Math.Sqrt(1.25) + x - 1, 1e-14, 3, $"border {x}");       // (over the corner at 1)
+                AssertPath(m, g.TracePath(inner, new Vector3d(0, 1.5 - x / 2, x / 2 - 0.5)), 4, end, (end - v[4]).Length, 1e-14, 3, $"inner {x}");
+            }
+        }
+
+        // random triangles without area on one line, glued to each other, and triangles with an area on their free edges: a point of the first is the point of the triangle with an area that it is glued to
+        [Fact]
+        public void PointsOfManyTrianglesOnOneLine_AreThoseOfTheirNeighbours()
+        {
+            int asked = 0;
+            for (int seed = 0; seed < 400; ++seed) {
+                var r = new Random(seed); var m = new DMesh3(); var at = new List<double>(); int Add(double x) { at.Add(x); return m.AppendVertex(new Vector3d(x, 2 * x, -x)); }
+                var free = new List<Index2i>(); void Flat(Index2i e) { double x; do x = r.Next(-4, 13); while (x == at[e.a] || x == at[e.b]); int w = Add(x); m.AppendTriangle(e.a, e.b, w); free.Add(new Index2i(w, e.b)); free.Add(new Index2i(e.a, w)); }
+                var first = new Index2i(Add(0), Add(8)); Flat(first); free.Add(new Index2i(first.b, first.a));
+                for (int k = r.Next(7); k > 0; --k) { int i = r.Next(free.Count); Index2i e = free[i]; free.RemoveAt(i); Flat(e); }
+                int flats = m.TriangleCount; foreach (Index2i e in free) { double x = (at[e.a] + at[e.b]) / 2; m.AppendTriangle(e.a, e.b, m.AppendVertex(new Vector3d(x + r.NextDouble() - 0.5, 2 * x + 8 * r.NextDouble() - 4, 8 * r.NextDouble() - 4 - x))); }
+                var g = new PolyhedralGeodesicDistance(m); if (g.Compute(new[] { r.Next(m.VertexCount) }) != Ok) continue;
+                for (int t = 0; t < flats; ++t) {
+                    double a = r.NextDouble(), b = (1 - a) * r.NextDouble(); Index3i v = m.GetTriangle(t); double x = a * at[v.a] + b * at[v.b] + (1 - a - b) * at[v.c]; int now = t, edge = -1; Index2i ev = default;
+                    while (now < flats) {       // (no border: every way ends at a triangle with an area)
+                        Index3i te = m.GetTriEdges(now); int next = -1; for (int k = 0; k < 3 && next < 0; ++k) { ev = m.GetEdgeV(te[k]); if (te[k] != edge && (at[ev.a] - x) * (at[ev.b] - x) <= 0) next = te[k]; }
+                        edge = next; Index2i et = m.GetEdgeT(edge); now = et.a == now ? et.b : et.a;
+                    }
+                    double f = (x - at[ev.a]) / (at[ev.b] - at[ev.a]); Index3i u = m.GetTriangle(now); Vector3d w = Vector3d.Zero; for (int k = 0; k < 3; ++k) w[k] = u[k] == ev.a ? 1 - f : u[k] == ev.b ? f : 0;
+                    ++asked; Assert.Equal(g.TracePath(now, w).Distance, g.TracePath(t, new Vector3d(a, b, 1 - a - b)).Distance, 9);
+                }
+            }
+            Assert.True(asked > 800, $"{asked}");
+        }
+
+        [Fact]
+        public void APointAtTheSource_StartsAtIt()
+        {
+            Vector3d[] v = { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0.5, 0, 0), new Vector3d(0.3, 1, 0), new Vector3d(0.4, -1, 0) }; DMesh3 m = Of(v, 0, 1, 3, 0, 2, 1, 0, 4, 2, 2, 4, 1);
+            var g = new PolyhedralGeodesicDistance(m); Assert.Equal(Ok, g.Compute(new[] { 2 }));
+            foreach ((int t, var w) in new[] { (1, new Vector3d(0.5, 0, 0.5)), (0, new Vector3d(0.5, 0.5, 0)) }) { PolyhedralGeodesicPath p = g.TracePath(t, w); AssertPath(m, p, 2, v[2], 0, 1e-15, 2, "at the source"); Assert.Equal(2, p.Points.Count); }
+        }
+
+        [Theory]
+        [InlineData(double.NaN)]
+        [InlineData(double.PositiveInfinity)]
+        public void ACoordinateThatIsNoNumber_IsRefusedAsBefore(double bad)
+        {
+            Vector3d[] v = { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0.5, 0, 0), new Vector3d(0.3, bad, 0), new Vector3d(0.4, -1, 0) };
+            AssertRefused(Of(v, 0, 1, 3, 0, 2, 1, 0, 4, 2, 2, 4, 1)); if (double.IsNaN(bad)) AssertRefused(Of(v, 0, 1, 3, 0, 4, 1));
+        }
+
         // a flat sheet in each of the planes through two axes: every triangle looks like a line along one axis
         [Theory]
         [InlineData(0)]

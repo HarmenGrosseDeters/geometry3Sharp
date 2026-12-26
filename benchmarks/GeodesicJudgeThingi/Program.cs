@@ -51,7 +51,7 @@ static class Program
         Groups("runs judged", runs.Where(r => r.Answered).Select(r => r.JudgedVertices == 0 ? "not at all" : r.JudgedVertices == r.Vertices ? "completely" : "in part"));
         Console.WriteLine($"distances: {runs.Sum(r => r.Vertices)} in answered runs, judged {runs.Sum(r => r.JudgedVertices)}, largest error over the stated one {runs.Select(r => r.WorstOfBound).DefaultIfEmpty(0).Max():F3}, largest error {runs.Select(r => r.WorstError).DefaultIfEmpty(0).Max():E1} of the extent, largest stated error {runs.Where(r => r.Answered).Select(r => r.Bound).DefaultIfEmpty(0).Max():E1}");
         Console.WriteLine($"named sources judged {runs.Sum(r => r.JudgedSources)}");
-        Console.WriteLine($"paths: Ok {runs.Sum(r => r.PathsOk)} (judged {runs.Sum(r => r.PathsJudged)}, longer than the distance by more than the stated error and 1e-9 of the extent {runs.Sum(r => r.PathsLong)}, largest excess {runs.Select(r => r.WorstPath).DefaultIfEmpty(0).Max():E1}), TraceFailed {runs.Sum(r => r.PathsFailed)}, not computed (proven distances) {runs.Sum(r => r.PathsNotComputed)}");
+        Console.WriteLine($"paths: Ok {runs.Sum(r => r.PathsOk)} (judged {runs.Sum(r => r.PathsJudged)}, longer than the distance by more than the stated error and 1e-9 of the extent {runs.Sum(r => r.PathsLong)}, largest excess {runs.Select(r => r.WorstPath).DefaultIfEmpty(0).Max():E1}), distances of points beyond the stated error, within the limit of TracePath {runs.Sum(r => r.PointsBeyond)}, points in triangles without area {runs.Sum(r => r.PointsWithoutArea)}, TraceFailed {runs.Sum(r => r.PathsFailed)}, not computed (proven distances) {runs.Sum(r => r.PathsNotComputed)}");
         foreach (var g in models.SelectMany(m => m.Wrong.Select(w => (m.Name, w))).Take(60)) Console.WriteLine($"WRONG {g.Name}: {g.w}");
         double[] times = models.Where(m => m.LoadError == null).Select(m => m.Seconds).OrderBy(t => t).ToArray();
         if (times.Length > 0) Console.WriteLine($"library, one source, machine otherwise free: median {times[times.Length / 2]:F3} s, 90 % {times[times.Length * 9 / 10]:F3} s, largest {times[^1]:F2} s, sum {times.Sum():F1} s");
@@ -62,7 +62,7 @@ static class Program
 class Run
 {
     public string Status; public bool Answered; public double Bound, WorstOfBound, WorstError, WorstPath;
-    public int Vertices, JudgedVertices, JudgedSources, PathsOk, PathsJudged, PathsLong, PathsFailed, PathsNotComputed;
+    public int Vertices, JudgedVertices, JudgedSources, PathsOk, PathsJudged, PathsLong, PointsBeyond, PointsWithoutArea, PathsFailed, PathsNotComputed;
 }
 
 class Model
@@ -155,7 +155,7 @@ class Model
 static class Checker
 {
     const double PathLimit = 1e-6;               // of the extent: the documented limit of TracePath next to narrow triangles
-    const int VertexPaths = 40, PointPaths = 20;
+    const int VertexPaths = 40, PointPaths = 20, PointPathsNearCorners = 10, PointPathsOnEdges = 10, PointPathsWithoutArea = 20;
     const string Library = "geodesicjudge";
     [DllImport(Library)] static extern long geodesic_judge(int nv, double[] xyz, int nt, int[] tri, int ns, int[] sources, int np, int[] pointTriangle, double[] bary, long maxWindows, double[] hi, double[] lo, int[] state, out double extent);
     [DllImport(Library)] static extern int geodesic_path(double[] xyz, int nt, int[] tri, int m, int[] kind, int[] a, int[] b, double[] t, double[] bary, double[] position, int[] faces, out double hi, out double lo, out double off);
@@ -190,15 +190,25 @@ static class Checker
         int[] Corners(DMesh3 m) => m.TriangleIndices().SelectMany(t => { Index3i i = m.GetTriangle(t); return new[] { i.a, i.b, i.c }; }).ToArray();
         int[] ids = mesh.TriangleIndices().ToArray(), tri = Corners(mesh), fileTri = file == null ? tri : Corners(file);      // (the meshes as read have no gaps in their ids)
         int nt = tri.Length / 3, nv = mesh.MaxVertexID;
-        int[] targets = Enumerable.Range(0, PointPaths).Select(_ => r.Next(nt)).Distinct().ToArray();
-        double[] bary = targets.SelectMany(_ => { double u = 0.001 + 0.998 * r.NextDouble(), w = 0.001 + 0.998 * r.NextDouble(); if (u + w > 0.999) { u = (1 - u) / 2; w = (1 - w) / 2; } return new[] { u, w, 1 - u - w }; }).ToArray();
+        (int[] targets, double[] bary) = Points(mesh, ids, r);
         Truth truth = Judge(xyz, tri, sources, targets, bary, maxWindows);
         if (truth.Windows < 0) { run.Vertices = used.Length; return; }
         int[] reached = used.Where(v => truth.State[v] != 2).ToArray();       // (on the parts with a source)
         run.Vertices = reached.Length;
-        double extent = truth.Extent, bound = g.MaxErrorBound, rounding = 1e-15 * largest;      // (rounding: of the position of a point given by barycentric coordinates)
+        double extent = truth.Extent, bound = g.MaxErrorBound, rounding = (file == null ? 1e-15 : 4e-14) * largest;      // (rounding: of the position of a point given by barycentric coordinates, and of taking them over to the triangle of the file, which can be a sliver)
         run.Bound = bound / extent;
         if (!(bound >= 0 && bound <= 1.0001e-4 * extent)) wrong($"MaxErrorBound {bound / extent:E1} of the extent");
+
+        // The points split triangles for the judge, and next to a needle about 1e-20 high that costs it accuracy: what lies beyond the stated error is judged again, a vertex without the points, a point as the only one
+        Truth plain = null;
+        double Off(double d, int v)
+        {
+            double off = truth.Excess(d, v);
+            if (Math.Abs(off) <= bound || targets.Length == 0) return off;
+            if (v < nv) return (plain ??= Judge(xyz, tri, sources, new int[0], new double[0], maxWindows)).State[v] == 0 ? plain.Excess(d, v) : off;
+            int q = v - nv; Truth one = Judge(xyz, tri, sources, new[] { targets[q] }, bary.Skip(3 * q).Take(3).ToArray(), maxWindows);
+            return one.State[nv] == 0 && Math.Abs(one.Excess(d, nv)) < Math.Abs(off) ? one.Excess(d, nv) : off;
+        }
 
         int missing = 0;
         foreach (int v in used) {
@@ -207,7 +217,7 @@ static class Checker
             if (truth.State[v] == 1) continue;
             ++run.JudgedVertices;
             if (double.IsNaN(d)) { ++missing; continue; }
-            double error = Math.Abs(truth.Excess(d, v));
+            double error = Math.Abs(Off(d, v));
             run.WorstError = Math.Max(run.WorstError, error / extent);
             if (bound > 0) run.WorstOfBound = Math.Max(run.WorstOfBound, error / bound);
             if (!(error <= bound)) wrong($"distance off by {error / extent:E2} of the extent, stated {bound / extent:E2}");
@@ -230,11 +240,15 @@ static class Checker
             if (vertex && double.IsNaN(g.Distance[v])) continue;
             var at = vertex ? Vector3d.Zero : new Vector3d(bary[3 * q], bary[3 * q + 1], bary[3 * q + 2]);
             int target = vertex ? -1 : ids[targets[q]];
-            if (file != null && !vertex) at = FlatTriangles.InRoot(mesh, file, ref target, root, at);
+            if (file != null && !vertex) at = FlatTriangles.InRoot(mesh, file, ref target, root, at);       // (rounded, so it can also be a corner)
             PolyhedralGeodesicPath path = vertex ? g.TracePath(v) : g.TracePath(target, at);
             if (path.Status == PolyhedralGeodesicPathStatus.Unreached && truth.State[v] == 2) continue;
             if (path.Status == PolyhedralGeodesicPathStatus.NotComputed) { ++run.PathsNotComputed; continue; }
-            if (path.Status == PolyhedralGeodesicPathStatus.TraceFailed) { ++run.PathsFailed; continue; }
+            if (path.Status == PolyhedralGeodesicPathStatus.TraceFailed) {
+                ++run.PathsFailed;
+                if (g.Proven && !vertex && truth.State[v] == 0 && Off(path.Distance, v) > bound + rounding) wrong("a point without a path, with a distance that is not a lower limit");
+                continue;
+            }
             if (path.Status != PolyhedralGeodesicPathStatus.Ok) { wrong("path " + path.Status); continue; }
             ++run.PathsOk;
             spoil?.Path(path);
@@ -247,8 +261,52 @@ static class Checker
             if (longer < -rounding / extent - 1e-20) wrong($"JUDGE: a path on the surface is shorter than the judge's distance by {-longer:E2} of the extent");
             if (longer > room + 1e-9) ++run.PathsLong;
             if (!(longer <= room + PathLimit)) wrong($"path longer than the distance by {longer:E2} of the extent, stated {bound / extent:E2}");
-            if (!(Math.Abs(truth.Excess(path.Distance, v)) <= bound + rounding)) wrong($"path with a distance off by {Math.Abs(truth.Excess(path.Distance, v)) / extent:E2} of the extent, stated {bound / extent:E2}");
+            double beyond = Off(path.Distance, v);
+            if (!vertex && Math.Abs(beyond) > bound + rounding + 1e-12 * extent) ++run.PointsBeyond;       // (allowed up to the limit of TracePath, but counted; never too short where the run is proven)
+            if (!(beyond >= -bound - rounding - (vertex || g.Proven ? 0 : PathLimit * extent) && beyond <= bound + rounding + (vertex ? 0 : PathLimit * extent))) wrong($"path to a {(vertex ? "vertex" : "point")} with a distance off by {beyond / extent:E2} of the extent, stated {bound / extent:E2}");
         }
+        if (file != null) CheckPointsWithoutArea(file, xyz, fileTri, sources, g, extent, largest, r, run, wrong, spoil);
+    }
+
+    // a point of a triangle without area is the point of the triangle with an area that it is glued to: the same distance as there, and a path that ends in its own triangle
+    static void CheckPointsWithoutArea(DMesh3 file, double[] xyz, int[] fileTri, int[] sources, PolyhedralGeodesicDistance g, double extent, double largest, Random r, Run run, Action<string> wrong, Spoil spoil)
+    {
+        int[] flat = file.TriangleIndices().Where(t => FlatTriangles.OnOneLine(file, t)).ToArray();
+        for (int i = 0; i < Math.Min(PointPathsWithoutArea, flat.Length); ++i) {
+            int t = flat[r.Next(flat.Length)]; double u = r.NextDouble(), w = (1 - u) * r.NextDouble(); var at = new Vector3d(u, w, 1 - u - w);
+            int glued = FlatTriangles.GluedTo(file, t, at, out Vector3d there); if (glued < 0) { wrong("no triangle with an area beside one without"); continue; }
+            PolyhedralGeodesicPath path = g.TracePath(t, at), other = g.TracePath(glued, there); spoil?.Path(path);
+            if (path.Status == PolyhedralGeodesicPathStatus.TraceFailed || other.Status == PolyhedralGeodesicPathStatus.TraceFailed) { ++run.PathsFailed; continue; }
+            if (path.Status != other.Status) { wrong($"point without area: {path.Status}, beside it {other.Status}"); continue; }
+            if (path.Status != PolyhedralGeodesicPathStatus.Ok) continue;
+            ++run.PointsWithoutArea;
+            string fault = PathFault(file, xyz, fileTri, sources, path, -1, t, at, extent, largest, out _, out _);
+            if (fault != null) wrong("path " + fault + " (it ends in a triangle without area)");
+            if (!(Math.Abs(path.Distance - other.Distance) <= g.MaxErrorBound + 1e-9 * extent + 1e-15 * largest)) wrong($"point without area: {Math.Abs(path.Distance - other.Distance) / extent:E2} of the extent from the same point beside it");
+        }
+    }
+
+    // points well inside triangles, next to a corner or an edge (down to 1e-15 of the triangle), and on edges: at most one inside each triangle and one on each edge
+    static (int[], double[]) Points(DMesh3 mesh, int[] ids, Random r)
+    {
+        int nt = ids.Length;
+        var targets = new List<int>(); var bary = new List<double>(); var takenEdges = new HashSet<int>();
+        foreach (int t in Enumerable.Range(0, PointPaths + PointPathsNearCorners).Select(_ => r.Next(nt)).Distinct()) {
+            double u = 0.001 + 0.998 * r.NextDouble(), w = 0.001 + 0.998 * r.NextDouble();
+            if (u + w > 0.999) { u = (1 - u) / 2; w = (1 - w) / 2; }
+            if (targets.Count >= PointPaths) { u = Math.Pow(10, -1 - 14 * r.NextDouble()); if (r.Next(2) == 0) w = Math.Pow(10, -1 - 14 * r.NextDouble()); else w *= 1 - u; }
+            Add(t, u, w);
+        }
+        for (int i = 0; i < PointPathsOnEdges; ++i) {
+            int t = r.Next(nt), k = r.Next(3); double u = r.Next(3) == 0 ? Math.Pow(10, -1 - 14 * r.NextDouble()) : 0.001 + 0.998 * r.NextDouble();
+            if (takenEdges.Add(mesh.GetTriEdges(ids[t])[(k + 1) % 3])) Add(t, 0, u, k);       // (the corner k has the weight 0: the edge between the two others)
+        }
+        void Add(int t, double u, double w, int turn = -1)
+        {
+            if (turn < 0) turn = r.Next(3);
+            var p = new double[3]; p[turn] = u; p[(turn + 1) % 3] = w; p[(turn + 2) % 3] = 1 - u - w; targets.Add(t); bary.AddRange(p);
+        }
+        return (targets.ToArray(), bary.ToArray());
     }
 
     // what is wrong with the path itself: its ends, a segment outside the triangle named for it, or the stated positions and length
@@ -265,6 +323,7 @@ static class Checker
             else { kind[i] = 2; a[i] = p.Face; if (i != m - 1 || p.Face != triangle) return "with a point inside a triangle on the way"; }
         }
         if (kind[0] != 0 || a[0] != path.Source || !sources.Contains(a[0])) return "that does not start at its source";
+        int corner = vertex >= 0 ? -1 : at.x == 1 ? 0 : at.y == 1 ? 1 : at.z == 1 ? 2 : -1; if (corner >= 0) vertex = tri[3 * triangle + corner];
         if (vertex >= 0 ? kind[m - 1] != 0 || a[m - 1] != vertex : kind[m - 1] != 2) return "that does not end at its target";
         int rc = geodesic_path(xyz, tri.Length / 3, tri, m, kind, a, b, t, new[] { at.x, at.y, at.z }, position, path.Faces.ToArray(), out hi, out lo, out double off);
         if (rc != 0 && rc != 4) return "with a segment outside the triangle named for it";
@@ -290,7 +349,8 @@ class FlatTriangles
             again = false;
             foreach (int t in flat) {
                 if (!m.IsTriangle(t) || root[t] >= 0) continue;
-                Index3i v = m.GetTriangle(t), e = m.GetTriEdges(t); int k = Longest(m, v), across = e[k]; Index2i sides = m.GetEdgeT(across); int o = sides.a == t ? sides.b : sides.a;
+                Index3i v = m.GetTriangle(t), e = m.GetTriEdges(t); if (m.GetVertex(v.a) == m.GetVertex(v.b) || m.GetVertex(v.b) == m.GetVertex(v.c) || m.GetVertex(v.c) == m.GetVertex(v.a)) return res;     // (two corners at one place: no longest edge, the flips need not end)
+                int k = Longest(m, v), across = e[k]; Index2i sides = m.GetEdgeT(across); int o = sides.a == t ? sides.b : sides.a;
                 if (o >= 0 && root[o] < 0 && m.GetTriEdges(o)[Longest(m, m.GetTriangle(o))] != across) continue;       // (its neighbour first)
                 if (o < 0 ? m.RemoveTriangle(t, false) != MeshResult.Ok : m.FlipEdge(across, out _) != MeshResult.Ok) continue;
                 if (o >= 0) root[t] = root[o];
@@ -312,9 +372,31 @@ class FlatTriangles
         return new Vector3d(Math.Max(1 - (y + z) / sum, 0), y / sum, z / sum);
     }
 
+    // across the edges that contain the point, from triangle to triangle up to one with an area. there: the point in it
+    public static int GluedTo(DMesh3 file, int start, Vector3d at, out Vector3d there)
+    {
+        Index3i s = file.GetTriangle(start); Vector3d a = file.GetVertex(s.a), ab = file.GetVertex(s.b) - a, ac = file.GetVertex(s.c) - a, d = ab.Length > ac.Length ? ab : ac;
+        double Along(int v) => (file.GetVertex(v) - a).Dot(d) / d.LengthSquared;
+        double x = at.y * Along(s.b) + at.z * Along(s.c); there = Vector3d.Zero;
+        foreach (int side in new[] { 0, 1 }) {
+            int t = start, from = -1;
+            for (int steps = 0; steps < file.TriangleCount && t >= 0; ++steps) {
+                Index3i v = file.GetTriangle(t), e = file.GetTriEdges(t);
+                if (!OnOneLine(file, t)) {
+                    int k = Enumerable.Range(0, 3).First(j => e[j] == from); double p = Along(v[k]), q = Along(v[(k + 1) % 3]), f = Math.Clamp((x - p) / (q - p), 0, 1);
+                    there[k] = 1 - f; there[(k + 1) % 3] = f; return t;
+                }
+                int[] on = Enumerable.Range(0, 3).Where(j => (Along(v[j]) - x) * (Along(v[(j + 1) % 3]) - x) <= 0 && e[j] != from).Select(j => e[j]).ToArray();
+                if (on.Length == 0) break;
+                from = from < 0 ? on[Math.Min(side, on.Length - 1)] : on[0]; Index2i sides = file.GetEdgeT(from); t = sides.a == t ? sides.b : sides.a;
+            }
+        }
+        return -1;
+    }
+
     static int Longest(DMesh3 m, Index3i v) => Enumerable.Range(0, 3).OrderByDescending(k => m.GetVertex(v[k]).DistanceSquared(m.GetVertex(v[(k + 1) % 3]))).First();
 
-    static bool OnOneLine(DMesh3 m, int t)
+    public static bool OnOneLine(DMesh3 m, int t)
     {
         Index3i v = m.GetTriangle(t); Vector3d a = m.GetVertex(v.a), b = m.GetVertex(v.b), c = m.GetVertex(v.c); double size = (b - a).Length * (c - a).Length;
         if ((b - a).Cross(c - a).Length > 1e-12 * size) return false;

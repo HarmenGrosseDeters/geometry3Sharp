@@ -14,16 +14,20 @@ On a runner: `real-data-run.yml` with `kind=bench`, `target=GeodesicJudgeThingi`
 
 **Per model:** corners at the same place become one vertex. Triangles with a repeated corner and a third triangle at an edge are left out and counted. Triangles without area are
 kept: the library gets them, and the judge gets the same surface without them, made by a few lines of its own in `Program.cs`. If that fails, they are left out and counted too. Then three runs with
-default settings and random sources (1, 1 and 3 of them), each with paths to 40 vertices and 20 points in triangles. The first run is timed before, with the machine otherwise free.
+default settings and random sources (1, 1 and 3 of them), each with paths to 40 vertices, 20 points well inside triangles, 10 next to a corner or an edge and 10 on edges (the last two since
+PR 4211; the results below are without them). The first run is timed before, with the machine otherwise free.
 
 **Wrong is:**
 
 - a distance off by more than `MaxErrorBound`, a missing one, or one on a part without a source
+- a point of a triangle without area (up to 20 a run) with another distance than the same point of the triangle it is glued to; the program finds that one by a walk of its own
 - a named source that is farther than `Distance` + `MaxErrorBound`
 - a path that leaves the triangles it names, has a wrong `Length`, or is longer than the distance by more than `MaxErrorBound` + 1e-6 of the extent (the documented limit)
+- a `Distance` of a path that is off by more than that (at a vertex: more than `MaxErrorBound`), or too short after a proven run; distances of points beyond the stated error alone are counted
 - an exception
 
-Every status except `Ok` and `PartiallyReached` is a refusal and is counted, as is `TraceFailed`. The judge stops at `windows`; what lies nearer than the place where it stopped is still judged, and
+Every status except `Ok` and `PartiallyReached` is a refusal and is counted, as is `TraceFailed`. The judge does not take meshes with a triangle lower than 1e-27 of the
+extent: its numbers can't tell there whether two borders touch. It stops at `windows`; what lies nearer than the place where it stopped is still judged, and
 the output says how much that is.
 
 **Known results first:** 40 folded sheets with a closed formula check library and judge, then 40 pairs of sheets that touch at one vertex (a path may run through it) and a sheet with triangles without area. Then planted faults have to be reported (distance too long, too short or missing, wrong

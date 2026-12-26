@@ -17,7 +17,7 @@ namespace g3
         Unreached,
         /// <summary> the unfolding of the path did not end at a source (the walk left the mesh at a boundary, or ran out of its step budget), or ended at one with a path
         /// whose length is not the distance. <b>Points is not a path</b>: it holds the points the walk found, in target-to-source order; only Distance and Source are
-        /// meaningful. Rare on ordinary meshes; next to triangles narrower than about 1e-5 of the extent a few percent of the targets end here (hardly any where the run is Proven) </summary>
+        /// meaningful (for a point in a triangle after a Proven run only Distance: Source is -1). Rare on ordinary meshes; next to triangles narrower than about 1e-5 of the extent a few percent of the targets end here (hardly any where the run is Proven) </summary>
         TraceFailed
     }
 
@@ -89,6 +89,9 @@ namespace g3
         /// (in the order of <c>DMesh3.GetTriangle</c>). The distance of the point is the smallest of: a corner's distance plus the straight segment to the point, and
         /// sigma + the distance to the unfolded origin image over every window of the triangle's three edges that the segment to the image crosses.
         /// A point that is a corner (one coordinate 1, the others 0) gives exactly the result of the vertex query. See <see cref="TracePath(int)"/>.
+        /// <para><see cref="MaxErrorBound"/> is stated for the vertices. Next to needle triangles the distance of a point can be off by more, by up to about 1e-6 of the extent.</para>
+        /// <para>After a <see cref="Proven"/> run Distance is the length of the path, rounded up, so never below the true distance. It is accepted where it is within 1e-6 of the extent of the
+        /// smallest value that the proven intervals on the triangle's edges give the point; the true distance is not below that value by more than the run's error. If no such path is found, the result is TraceFailed and Distance is that value.</para>
         /// </summary>
         public PolyhedralGeodesicPath TracePath(int triangle, Vector3d barycentric)
         {
@@ -168,15 +171,16 @@ namespace g3
             return true;
         }
 
-        // p: the point, from frameOrigin. Its distance is the length of the path, rounded up, as at a vertex
+        // p: the point, from frameOrigin. Its distance is the length of the path, rounded up, as at a vertex. Where no path of about the least value was found, it is that value, which has the proven lower bound
         PolyhedralGeodesicPath ProvenPath(PolyhedralGeodesicPath res, int triangle, Vector3d p)
         {
             var way = new List<PolyhedralGeodesicCheck.Step>(); Vector3d q = Down(p); bool rounded = false;
             bool ok = proof.PathFrom(triangle, q.x, q.y, q.z, way, out double length, out double least);
-            if (!(length <= maxDistU && length < double.PositiveInfinity)) { res.Status = PolyhedralGeodesicPathStatus.Unreached; return res; }
-            res.Distance = UpOutward(length, ref rounded); if (way.Count > 0) res.Source = way[way.Count - 1].Vertex;
+            ok = ok && length - least <= ProvenTolerance * extent; double d = ok ? length : least;
+            if (!(d <= maxDistU && d < double.PositiveInfinity)) { res.Status = PolyhedralGeodesicPathStatus.Unreached; return res; }
+            res.Distance = UpOutward(d, ref rounded); if (ok) res.Source = way[way.Count - 1].Vertex;
             var pts = new List<SurfacePathPoint> { new SurfacePathPoint { Position = p + frameOrigin, Vertex = -1, Edge = -1, T = 0, Face = triangle } }; var fcs = new List<int>();
-            return Finish(res, pts, fcs, ok && length - least <= ProvenTolerance * extent && AddSteps(way, pts, fcs));
+            return Finish(res, pts, fcs, ok && AddSteps(way, pts, fcs));
         }
 
         PolyhedralGeodesicPath Finish(PolyhedralGeodesicPath res, List<SurfacePathPoint> pts, List<int> fcs, bool ok)

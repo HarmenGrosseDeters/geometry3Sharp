@@ -272,6 +272,32 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void NextToANeedle_TheProvenDistancesAreUsed()
+        {
+            // two vertices 3e-12 apart on an uneven terrain: the first run on the band is refused, the second attempt proves its distances and, since #3930, has the paths the measurement needs
+            const int n = 81;
+            DMesh3 Terrain(double least)
+            {
+                DMesh3 m = Flat(); var r = new Random(226); double height = 0.3 * r.NextDouble(); r.Next();
+                foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); if (Math.Abs(p.x - 40.5) > 4 || Math.Abs(p.y - 40.5) > 4) continue; p.z = height * r.NextDouble(); m.SetVertex(v, p); }
+                r.Next(); r.Next(); r.Next(); int a = 41 * n + 40, b = a + 1; double apart = Math.Max(least, Math.Pow(10, -6 - 9 * r.NextDouble()));
+                m.SetVertex(b, m.GetVertex(a) + apart * (m.GetVertex(b) - m.GetVertex(a)));
+                return m;
+            }
+            var source = new Vector3d(40.45, 40.4, 0);
+            var sl = new TerrainSafetyLines(Terrain(0), new[] { new List<Vector3d> { source } }, 8.0) { Mode = TerrainSafetyLines.Modes.AlongSurface, MeasureAlongSurface = true };
+            Assert.True(sl.Compute()); Assert.True(sl.AlongSurfaceMeasured);
+            // the same line on the terrain with the two vertices 1e-4 apart, which the first run answers; the source as a vertex
+            DMesh3 open = Terrain(1e-4); int near = MeshQueries.FindNearestTriangle_LinearSearch(open, source); Assert.Equal(MeshResult.Ok, open.PokeTriangle(near, MeshQueries.TriangleDistance(open, near, source).TriangleBaryCoords, out DMesh3.PokeTriangleInfo poked));
+            var g = new PolyhedralGeodesicDistance(open) { SecondAttempt = false }; Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { poked.new_vid })); var tree = new DMeshAABBTree3(open, true); double least = double.MaxValue;
+            foreach (Vector3d p in sl.Lines.SelectMany(l => l)) {
+                int t = tree.FindNearestTriangle(p); PolyhedralGeodesicPath path = g.TracePath(t, MeshQueries.TriangleDistance(open, t, p).TriangleBaryCoords); Assert.Equal(PolyhedralGeodesicPathStatus.Ok, path.Status);
+                least = Math.Min(least, path.Distance);
+            }
+            Assert.InRange(sl.MinLineGeodesic, least - 3e-4, least + 3e-4);
+        }
+
+        [Fact]
         public void ASourceOffTheTerrain_IsIgnoredByTheMeasurement()
         {
             // review of #1913: a source 5 m above the terrain was projected onto it, and gave false points below

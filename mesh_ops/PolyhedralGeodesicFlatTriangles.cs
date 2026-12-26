@@ -15,16 +15,14 @@ namespace g3
         readonly int exp;
         readonly bool[] flat;                       // of Source: without area
         readonly int[] root;                        // the triangle of Source with an area that a triangle of Mesh is a part of
-        readonly int[] group;                       // union-find: triangles without area that were flipped with each other
-        readonly Dictionary<int, List<int>> beside = new Dictionary<int, List<int>>();      // per group: the triangles with an area it was flipped into, or lies on where it was left out
         readonly Dictionary<int, List<int>> parts = new Dictionary<int, List<int>>();       // per split triangle of Source: its parts in Mesh
 
         FlatTriangleSplit(DMesh3 source)
         {
             Source = source; Mesh = new DMesh3(source, false, false, false, false);
             exp = gs.IntrinsicTriangulation.EdgeExponent(source);
-            int n = source.MaxTriangleID; flat = new bool[n]; root = new int[n]; group = new int[n];
-            for (int t = 0; t < n; ++t) root[t] = group[t] = t;
+            int n = source.MaxTriangleID; flat = new bool[n]; root = new int[n];
+            for (int t = 0; t < n; ++t) root[t] = t;
         }
 
         /// <summary> null where a triangle without area stays: with two corners at one place, folded onto another one, or where the new edge exists already </summary>
@@ -47,20 +45,17 @@ namespace g3
         bool Remove(int t)
         {
             for (; ; ) {
-                if (!Longest(t, out int e, out int m)) return false;
+                if (!Longest(Mesh, t, out int e, out _)) return false;
                 Index2i et = Mesh.GetEdgeT(e); int o = et.a == t ? et.b : et.a;
                 if (o < 0) return LeaveOut(t, e);
                 if (root[o] < 0) {
                     // both on one line: flipped only where the edge is the longest of both, so the new edges are shorter, and this ends
-                    if (!Longest(o, out int f, out _)) return false;
+                    if (!Longest(Mesh, o, out int f, out _)) return false;
                     if (f != e) { t = o; continue; }
-                    beside.TryGetValue(Find(o), out List<int> with); int a = Find(t), b = Find(o);
-                    if (Mesh.FlipEdge(e, out _) != MeshResult.Ok) return false;
-                    if (a != b) { group[b] = a; if (with != null) foreach (int r in with) Beside(a, r); }
-                    return true;
+                    return Mesh.FlipEdge(e, out _) == MeshResult.Ok;
                 }
                 if (Mesh.FlipEdge(e, out _) != MeshResult.Ok) return false;
-                root[t] = root[o]; Beside(Find(t), root[o]);
+                root[t] = root[o];
                 return true;
             }
         }
@@ -68,35 +63,22 @@ namespace g3
         // t has its longest edge e on a border: its two other edges become the border
         bool LeaveOut(int t, int e)
         {
-            Index3i te = Mesh.GetTriEdges(t); var next = new List<int>();
-            for (int k = 0; k < 3; ++k) {
-                if (te[k] == e) continue;
-                Index2i et = Mesh.GetEdgeT(te[k]); int o = et.a == t ? et.b : et.a;
-                if (o < 0) return false;            // (nothing would be left of that edge)
-                next.Add(o);
-            }
-            foreach (int o in next) {
-                int a = Find(t), b = Find(o);
-                if (root[o] >= 0) Beside(a, root[o]);
-                else if (a != b) { beside.TryGetValue(b, out List<int> with); group[b] = a; if (with != null) foreach (int r in with) Beside(a, r); }
-            }
+            Index3i te = Mesh.GetTriEdges(t);
+            for (int k = 0; k < 3; ++k) if (te[k] != e && Mesh.IsBoundaryEdge(te[k])) return false;      // (nothing would be left of that edge)
             return Mesh.RemoveTriangle(t, false) == MeshResult.Ok;
         }
 
-        int Find(int t) { while (group[t] != t) t = group[t] = group[group[t]]; return t; }
-        void Beside(int g, int r) { if (!beside.TryGetValue(g, out List<int> with)) beside[g] = with = new List<int>(); if (!with.Contains(r)) with.Add(r); }
-
         Vector3d At(int v) { Vector3d p = Source.GetVertex(v); return new Vector3d(ExactPoint3.ScaleB(p.x, -exp), ExactPoint3.ScaleB(p.y, -exp), ExactPoint3.ScaleB(p.z, -exp)); }
 
-        bool OnOneLine(int t) { Index3i v = Source.GetTriangle(t); return OnOneLine(At(v.a), At(v.b), At(v.c)); }
+        bool OnOneLine(int t) { Index3i v = Source.GetTriangle(t); Vector3d a = At(v.a), b = At(v.b), c = At(v.c); return a.IsFinite && b.IsFinite && c.IsFinite && OnOneLine(a, b, c); }
         static bool OnOneLine(in Vector3d a, in Vector3d b, in Vector3d c) =>
             ExactPredicates.Orient2d(new Vector2d(a.x, a.y), new Vector2d(b.x, b.y), new Vector2d(c.x, c.y)) == 0 && ExactPredicates.Orient2d(new Vector2d(a.y, a.z), new Vector2d(b.y, b.z), new Vector2d(c.y, c.z)) == 0 &&
             ExactPredicates.Orient2d(new Vector2d(a.z, a.x), new Vector2d(b.z, b.x), new Vector2d(c.z, c.x)) == 0;
 
-        // the longest edge of a triangle of Mesh whose corners are on one line, and the corner between its ends; false if two corners are at one place
-        bool Longest(int t, out int edge, out int middle)
+        // the longest edge of a triangle of mesh (Source or Mesh) whose corners are on one line, and the corner between its ends; false if two corners are at one place
+        bool Longest(DMesh3 mesh, int t, out int edge, out int middle)
         {
-            Index3i v = Mesh.GetTriangle(t), te = Mesh.GetTriEdges(t); edge = middle = -1;
+            Index3i v = mesh.GetTriangle(t), te = mesh.GetTriEdges(t); edge = middle = -1;
             for (int k = 0; k < 3; ++k) {
                 Vector3d a = At(v[k]), b = At(v[(k + 1) % 3]), m = At(v[(k + 2) % 3]);
                 if (a == b || b == m || m == a) return false;
@@ -115,15 +97,38 @@ namespace g3
             if (!flat[t] && !parts.ContainsKey(t)) return t;
             Index3i tv = Source.GetTriangle(t); Vector3d p = barycentric.x * At(tv.a) + barycentric.y * At(tv.b) + barycentric.z * At(tv.c);
             int best = -1; double least = double.PositiveInfinity;
-            foreach (int r in flat[t] ? beside[Find(t)] : new List<int> { t }) {
-                if (!parts.TryGetValue(r, out List<int> of)) of = new List<int> { r };
-                foreach (int s in of) {
-                    Index3i v = Mesh.GetTriangle(s);
-                    var d = new DistPoint3Triangle3(p, new Triangle3d(At(v.a), At(v.b), At(v.c))); double q = d.GetSquared();
-                    if (q < least) { least = q; best = s; inPart = d.TriangleBaryCoords; }
-                }
+            int r = flat[t] ? WithArea(t, p) : t;
+            if (!parts.TryGetValue(r, out List<int> of)) of = new List<int> { r };
+            foreach (int s in of) {
+                Index3i v = Mesh.GetTriangle(s);
+                var d = new DistPoint3Triangle3(p, new Triangle3d(At(v.a), At(v.b), At(v.c))); double q = d.GetSquared();
+                if (q < least) { least = q; best = s; inPart = d.TriangleBaryCoords; }
             }
             return best;
+        }
+
+        // the triangle with an area that is glued to the triangle t without area at the point p of it: at p such a triangle is one point of the surface, on its longest edge and on one of the two others. Across
+        // them from triangle to triangle, first one way, then the other. (Not any triangle that contains p: two parts of the surface can lie on one line and share only a piece of it)
+        int WithArea(int t, in Vector3d p)
+        {
+            Edges(t, p, out int longest, out int shorter);
+            foreach (int first in new[] { longest, shorter }) {
+                int at = t, over = first;
+                for (int steps = Source.TriangleCount; steps >= 0; --steps) {
+                    Index2i et = Source.GetEdgeT(over); at = et.a == at ? et.b : et.a;
+                    if (at < 0) break;
+                    if (!flat[at]) return at;
+                    Edges(at, p, out int e, out int f); over = over == e ? f : e;
+                }
+            }
+            throw new InvalidOperationException("PolyhedralGeodesicDistance: a triangle without area without a neighbour");      // (such a mesh is refused)
+        }
+        // the two edges of a triangle of Source without area that contain its point p
+        void Edges(int t, in Vector3d p, out int longest, out int shorter)
+        {
+            Longest(Source, t, out longest, out int m); Index2i ev = Source.GetEdgeV(longest); Vector3d a = At(ev.a), b = At(ev.b), c = At(m), d = b - a;
+            int k = Math.Abs(d.x) >= Math.Abs(d.y) && Math.Abs(d.x) >= Math.Abs(d.z) ? 0 : Math.Abs(d.y) >= Math.Abs(d.z) ? 1 : 2;
+            shorter = Source.FindEdge((p[k] < c[k]) == (a[k] < c[k]) ? ev.a : ev.b, m);
         }
 
         /// <summary> a path on Mesh as one on Source: without the points where it only goes from one part of a triangle to another, there it is straight </summary>
@@ -185,11 +190,12 @@ namespace g3
         PolyhedralGeodesicPath PathOnSplit(int triangle, Vector3d barycentric)
         {
             var w = new Vector3d(Math.Max(barycentric.x, 0), Math.Max(barycentric.y, 0), Math.Max(barycentric.z, 0)); w /= w.x + w.y + w.z;
-            PolyhedralGeodesicPath res = onSplit.TracePath(split.Locate(triangle, w, out Vector3d inPart), inPart);
+            int at = split.Locate(triangle, w, out Vector3d inPart); PolyhedralGeodesicPath res = onSplit.TracePath(at, inPart);
             int last = res.Points.Count - 1;
             if (res.Status == PolyhedralGeodesicPathStatus.Ok) {
                 Index3i tri = Mesh.GetTriangle(triangle); Vector3d a = Mesh.GetVertex(tri.a);
-                res.Points[last] = new SurfacePathPoint { Position = a + w.y * (Mesh.GetVertex(tri.b) - a) + w.z * (Mesh.GetVertex(tri.c) - a), Vertex = -1, Edge = -1, T = 0, Face = triangle };
+                var end = new SurfacePathPoint { Position = a + w.y * (Mesh.GetVertex(tri.b) - a) + w.z * (Mesh.GetVertex(tri.c) - a), Vertex = -1, Edge = -1, T = 0, Face = triangle };
+                if (last > 0) res.Points[last] = end; else { res.Points.Add(end); res.Faces.Add(at); }      // (the point is a source: the path still starts at it)
             }
             return FromSplit(res);
         }

@@ -162,7 +162,7 @@ namespace g3
             // the paths, near vertices first: most later ones end at a vertex that has one
             var order = new List<int>();
             for (int v = 0; v < nv; ++v) if (frame.InPart[v] && Lower[v] < double.PositiveInfinity) order.Add(v);
-            value = new double[nv]; rank = new int[nv];
+            value = new double[nv]; rank = new int[nv]; full = new bool[nv];
             for (int v = 0; v < nv; ++v) { value[v] = Lower[v]; rank[v] = int.MaxValue; }
             order.Sort((p, q) => { int c = value[p].CompareTo(value[q]); return c != 0 ? c : p.CompareTo(q); });
             foreach (int s in sources) { Upper[s] = 0; Source[s] = s; value[s] = 0; rank[s] = 0; }
@@ -333,6 +333,7 @@ namespace g3
         const double Close = 1e-13;     // of the extent: values this close together are equal for Walk
         // f at the vertices, and the order in which they got their paths: each ends at a vertex that had one before
         double[] value; int[] rank;
+        bool[] full;                    // per vertex: its path was found by the walk that looks at every interval (Walk, all)
 
         // the triangles a path has crossed: marks in an array for the many paths of Run, a set for a single one
         struct Crossed
@@ -346,10 +347,12 @@ namespace g3
         void Trace(int v, ref long work)
         {
             Position(v, -1, 0, out ExactInterval px, out ExactInterval py, out ExactInterval pz);
-            int end = Walk(FromVertex(v), px, py, pz, Upper[v], new Crossed { Marks = tracer, Mark = ++round }, null, ref work, out double sum);
-            if (end < 0) return;
-            sum = ExactInterval.Up(sum + Upper[end]);
-            if (sum < Upper[v]) { Upper[v] = sum; Source[v] = Source[end]; }
+            for (int all = 0; all < 2 && !(Upper[v] <= value[v] + Close * extent); ++all) {
+                int end = Walk(FromVertex(v), px, py, pz, Upper[v], new Crossed { Marks = tracer, Mark = ++round }, all == 1, null, ref work, out double sum);
+                if (end < 0) continue;
+                sum = ExactInterval.Up(sum + Upper[end]);
+                if (sum < Upper[v]) { Upper[v] = sum; Source[v] = Source[end]; full[v] = all == 1; }
+            }
         }
         Step FromVertex(int v) => new Step { Vertex = v, Edge = -1, Triangle = -1, Index = -1, F = value[v] };
 
@@ -359,22 +362,31 @@ namespace g3
             while (rank[v] > 0) {
                 if (rank[v] == int.MaxValue) return false;
                 Position(v, -1, 0, out ExactInterval px, out ExactInterval py, out ExactInterval pz); long work = 0;
-                v = Walk(FromVertex(v), px, py, pz, double.PositiveInfinity, new Crossed { Set = new HashSet<int>() }, steps, ref work, out _);
+                v = Walk(FromVertex(v), px, py, pz, double.PositiveInfinity, new Crossed { Set = new HashSet<int>() }, full[v], steps, ref work, out _);
                 if (v < 0) return false;
             }
             return true;
         }
 
-        /// <summary> the same from the point (x, y, z) of the triangle t. length: of the whole path, not below it; least: the candidate's value at the point, rounded </summary>
+        /// <summary> the same from the point (x, y, z) of the triangle t. length: of the whole path, not below it; least: the smallest value the candidate gives
+        /// the point over the edges of t, rounded: the distance is not below least - Slack (A.20), so a length close to it is right, whichever way the walk went </summary>
         internal bool PathFrom(int t, double x, double y, double z, List<Step> steps, out double length, out double least)
         {
             ExactInterval px = Of(x), py = Of(y), pz = Of(z); long work = 0; int start = steps.Count;
             length = least = double.PositiveInfinity; Index3i tv = frame.Mesh.GetTriangle(t);
             if (!frame.InPart[tv.a]) return false;
             var inside = new Step { Vertex = -1, Edge = -1, Triangle = t, Index = -1, F = double.PositiveInfinity };
-            int end = Walk(inside, px, py, pz, double.PositiveInfinity, new Crossed { Set = new HashSet<int>() }, steps, ref work, out double sum);
-            if (steps.Count > start) least = steps[start].Value;
-            if (end >= 0) length = ExactInterval.Up(sum + Upper[end]);
+            var lowest = new Step { Value = double.PositiveInfinity, F = double.PositiveInfinity, Vertex = -1, Edge = -1 }; Index3i te = frame.Mesh.GetTriEdges(t);
+            for (int k = 0; k < 3; ++k) Scan(te[k], t, x, y, z, double.NaN, true, ref lowest, ref work);
+            least = lowest.Value; int end = -1;
+            // Between needles several edges of t give the least value within rounding, and the way over some of them leads nowhere: then each is tried as the first one
+            for (int k = 0; k < 8 && !(length <= least + Close * extent); ++k) {
+                var way = new List<Step>();
+                int to = Walk(inside, px, py, pz, double.PositiveInfinity, new Crossed { Set = new HashSet<int>() }, k % 2 == 1, way, ref work, out double sum, k < 2 ? -1 : te[k / 2 - 1]);
+                double whole = to < 0 ? double.PositiveInfinity : ExactInterval.Up(sum + Upper[to]);
+                if (!(whole < length)) continue;
+                length = whole; end = to; steps.RemoveRange(start, steps.Count - start); steps.AddRange(way);
+            }
             for (int k = 0; k < 3; ++k) {               // straight to a corner, also along an edge of t, where that is shorter
                 Position(tv[k], -1, 0, out ExactInterval qx, out ExactInterval qy, out ExactInterval qz);
                 double way = ExactInterval.Up(Upper[tv[k]] + Apart(px, py, pz, qx, qy, qz));
@@ -390,7 +402,9 @@ namespace g3
 
         // The way from a point (a vertex v, or a point in a triangle) to another vertex that got its path before v, by the smallest f(y) + |p - y| over the edges around the current point p
         // (within the tolerance, the smallest f(y)). Returns that vertex, -1 if there is none or the way is not shorter than most; sum is not below its length.
-        int Walk(Step p, ExactInterval px, ExactInterval py, ExactInterval pz, double most, Crossed crossed, List<Step> steps, ref long work, out double sum)
+        // all: also over intervals whose paths come out of the triangle (Scan). Without them the walk doesn't turn back next to an edge; but From can be wrong between needles, where an
+        // interval and its mirror image differ by less than rounding, and then the only way on is left out. start: the edge a way from inside a triangle has to begin with, -1 for any
+        int Walk(Step p, ExactInterval px, ExactInterval py, ExactInterval pz, double most, Crossed crossed, bool all, List<Step> steps, ref long work, out double sum, int start = -1)
         {
             double tolerance = Close * extent; sum = 0; int v = p.Vertex, before = v >= 0 ? rank[v] : int.MaxValue;
             for (int left = 2 * frame.Mesh.TriangleCount + 16; left > 0; --left) {
@@ -405,13 +419,13 @@ namespace g3
                         foreach (int t in frame.Mesh.VtxTrianglesItr(p.Vertex)) {
                             if (crossed.Has(t)) continue;
                             Index3i te = frame.Mesh.GetTriEdges(t);
-                            for (int k = 0; k < 3; ++k) if (frame.EdgeA[te[k]] != p.Vertex && frame.EdgeB[te[k]] != p.Vertex) Scan(te[k], t, cx, cy, cz, limit, ref best, ref work);
+                            for (int k = 0; k < 3; ++k) if (frame.EdgeA[te[k]] != p.Vertex && frame.EdgeB[te[k]] != p.Vertex) Scan(te[k], t, cx, cy, cz, limit, all, ref best, ref work);
                         }
                     } else if (p.Edge >= 0) {
                         for (int k = 0; k < 2; ++k) {
                             int t = frame.Triangle[2 * p.Edge + k];
                             if (t < 0 || crossed.Has(t)) continue;
-                            for (int end = 0; end < 2; ++end) Scan(frame.Side[4 * p.Edge + 2 * k + end], t, cx, cy, cz, limit, ref best, ref work);
+                            for (int end = 0; end < 2; ++end) Scan(frame.Side[4 * p.Edge + 2 * k + end], t, cx, cy, cz, limit, all, ref best, ref work);
                         }
                         for (int end = 0; end < 2; ++end) {
                             int u = end == 0 ? frame.EdgeA[p.Edge] : frame.EdgeB[p.Edge];
@@ -419,7 +433,7 @@ namespace g3
                         }
                     } else {
                         Index3i te = frame.Mesh.GetTriEdges(p.Triangle);
-                        for (int k = 0; k < 3; ++k) Scan(te[k], p.Triangle, cx, cy, cz, limit, ref best, ref work);
+                        for (int k = 0; k < 3; ++k) if (start < 0 || te[k] == start) Scan(te[k], p.Triangle, cx, cy, cz, limit, all, ref best, ref work);
                     }
                 }
                 if (best.Vertex < 0 && best.Edge < 0) return -1;
@@ -451,14 +465,14 @@ namespace g3
             hx = Math.Sqrt(kx * kx + ky * ky + kz * kz);
         }
 
-        void Scan(int e, int t, double cx, double cy, double cz, double limit, ref Step best, ref long work)
+        void Scan(int e, int t, double cx, double cy, double cz, double limit, bool all, ref Step best, ref long work)
         {
             Place(e, cx, cy, cz, out double ax, out double hx);
             work += Offset[e + 1] - Offset[e];
             for (int i = Offset[e]; i < Offset[e + 1]; ++i) {
                 Step next = StepTo(e, i, t, ax, hx);
                 // paths that come out of t lead back to p, and close to e they look as short as the way on; at a vertex it does not matter where they came from
-                if (next.Vertex < 0 && From[i] < 2 && frame.Triangle[2 * e + From[i]] == t) continue;
+                if (!all && next.Vertex < 0 && From[i] < 2 && frame.Triangle[2 * e + From[i]] == t) continue;
                 Offer(next, limit, ref best);
             }
         }
