@@ -1,6 +1,6 @@
 # Open topics
 
-The open issues of geometry3Sharp by area, one line each, as of 2026-12-25 (Berlin). The issue holds the state and the
+The open issues of geometry3Sharp by area, one line each, as of 2026-12-26 (Berlin). The issue holds the state and the
 numbers. A session that opens or closes an issue updates its line here. The earlier board, with its history per topic, is
 [at 4d423f74](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/4d423f74f/docs/internal/OPEN_TOPICS.md).
 The plan for the current week is in [plans/](plans/week-2026-12-28.md).
@@ -41,21 +41,24 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 
 ## Terrain
 
+- #4045 Terrain slope: with several toes, an open toe's end line cuts off the slopes of the other toes (Success, ...
 - #3989 TerrainPolygonStatistics: area, height range and volume per plan polygon over one or two height fields ...
-- #3981 Surface with several heights per plan point: one hit per sheet (triangle, barycentrics, height)
-- #3923 PathSection: vertical-curtain section along a 2D polyline across multiple meshes
 - #3908 TerrainSlopeDesign (LocalFrame = false): CatchLines diverges from SlopeRegion border by up to 5 mm at UTM ...
 - #3907 Terrain slope: rounding refusals (U toes at UTM without LocalFrame; toe slit with Direction Auto)
-- #3896 Terrain slope: Success with a bowtie vertex in the composite at UTM coordinates without LocalFrame
 - #3891 Terrain slope: with two open toes, one toe's slope reaches past its end limit, and surface and composite can ...
 - #3870 TerrainSlopeDesign: uncut wall at a toe start, and two Auto refusals left after #3859
 - #3852 Later: route search with a slope limit on a height grid (from the lignite demo)
 - #3844 Scattered-point terrain TIN: breaklines, outline and holes (design)
-- #3423 Real-data success rates (G lane): file writers & 3MF import, collision, terrain slopes & basins
 - #2971 Terrain routing: no grade-limited geodesic (surface-shortest path violates 6-10 degree limits by 8-54 degrees)
+- #4110 TerrainSlopeDesign refuses a toe along terrain vertices when both are turned (CompositeFailed, not simple after ...
+- #4108 TerrainScatteredTIN: border edges of a turned grid can be metres off the points, with MaxErrorMet true
+- #4103 TerrainPolygonStatistics: many thin slanted holes are several times slower than expected
 
 ## Meshing, remeshing and reduction
 
+- #4024 ConstrainedDelaunayMesh2: quadratic time on a sheared comb (64,000 corners: 67 s)
+- #4081 SmoothedHoleFill: 71 s on a rim of 374 short edges, six remeshed fills are thrown away for a few triangles at ...
+- #4071 MarchingCubes evaluates the field four times per grid point (MarchingCubesPro: once)
 - #3297 Tet meshing: follow the input with far fewer tets (successor of #2736)
 - #3308 QuadRemesher: the second try of the default check takes up to 58 s on one input (20 s rule)
 - #2964 MeshTetrahedralization: thin slab (seam) gets 15 % volume drift and 9 m boundary deviation at default alpha, ...
@@ -63,9 +66,12 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #2229 Remesh 2.0: clean safe remeshing and reduction against meshoptimizer and PMP (step 0: baseline, reference ...
 - #3190 VolumetricMeshUntangler: >20 s on 165k-170k boundary-locked hex meshes (50881, 636816)
 - #3092 [Parked] Hex meshing Stage 0 (Option B octree-dual): pre-registered design, canaries, and HexMe + Thingi10K ...
+- #4153 Reducer moves thin-walled coarse models far: the quadric position cuts off a corner that midpoint placement keeps
+- #4141 ConstrainedDelaunayMesh2: a star of segments crossed by other constraints grows with n^2
 
 ## Other modules
 
+- #4050 Checks for crossing triangles are quadratic for many long thin turned triangles
 - #3426 PointCloudSurface refuses thin walls and scan-like clouds (AmbiguousOrientation)
 - #3366 Plane cut: a closed, right solid or an honest failure (class map, registration, results)
 - #3739 SolidFracture: rough break faces
@@ -76,9 +82,12 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #3128 ExactMeshSweptVolume (PR 2): 6-DOF rotation real-data & canary pre-registration
 - #3084 Approximate convex decomposition (MeshConvexDecomposition): design and pre-registered Thingi10K vs CoACD ...
 - #2782 Research track 3 (pre-registration): robust medial axis / skeleton pruning by carried volume and flow
+- #4136 MeshSheetExtension: a sheet curved towards its rim is treated as flat (grazing exits accepted)
+- #4104 Laplacian smoothing and deforming: solve directly first (up to 6 times faster), keep the factor
 
 ## Tests, bug hunt and checks
 
+- #4018 Duplicate code: twins that miss each other's fixes (9 cases)
 - #3555 Silent-error search: modules without a real-data rate
 - #3968 Quick test selection skips the RobustRepair test classes for a change in MeshRobustRepair
 - #3954 Bug hunt (curve, spatial, intersection, EdgeLoop): files 1-12 done (78 red tests), files 13-17 unread
@@ -92,6 +101,9 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #3138 OpenSCAD comparison (Manifold & CGAL): pre-registered 50-model benchmark and .csg evaluator
 - #1786 Stabilisation phase: dogfood scenarios, pipeline fuzzer, contract audit
 - #929 [local] net48 vs net10 runtime comparison: booleans and alpha wrap, then re-measure the net10-only and ...
+- #4106 Nightly: Nightly_LongChainsOfTheDay: (IoRoundTrip): status: stl: # triangles read, # written
+- #4101 The daily net48 run failed or did not finish
+- #4098 Release rates: repair and file formats on random real files (registration and results)
 
 ## Demos
 
@@ -109,4 +121,5 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 Walk on stars; hexahedra until a user has a tolerance; quads (paused); medial axis; the fragment puzzle; 90 % on web models
 and rules for single groups of files; closing small rims (#3770); ChooseReadingFirst (#3806); clean-up around changes
 (#3957); booleans twice as fast; a new thin-part method for MiteredOffset (#1806); exact cut halves from one partition (not
-now); a local frame as default for slope design; a list of known failures in CI; a mark for skins beside a solid (#3494).
+now); a local frame as default for slope design; a list of known failures in CI; a mark for skins beside a solid (#3494). Parked items that have no issue are only in the
+old board linked above.

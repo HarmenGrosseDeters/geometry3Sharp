@@ -25,7 +25,7 @@ namespace gs
     /// towards the cones, as on a cube sphere) and a rotation of up to some 10 degrees, most of that disappears.
     ///
     /// The method: for every triangle without a singularity of the field, w is the sum over its three edges of the edge vector in the
-    /// averaged, aligned cross frame of the edge, in units of the target edge length (a vector of lattice units that is zero where the
+    /// averaged, aligned cross frame of the edge (each axis the mean over the two ends), in units of the target edge length (a vector of lattice units that is zero where the
     /// frames close up; its sum over a loop is the Burgers vector of the loop). With a log spacing sigma_i and a rotation phi_i per
     /// vertex, the edge contributes exp(-sigma_e) Rot(phi_e) a_e (sigma_e and phi_e the means of the two end points). Damped Gauss-Newton
     /// on the sum of |w|^2, every step a sparse Cholesky solve of (J^T J + Damping I) d = -J^T w (Levenberg: the fixed point is the
@@ -151,11 +151,12 @@ namespace gs
                     Vector3d q0, q1, u0, u1;
                     PositionField.CompatOrient(qa, na, Q[i], N[i], out q0, out q1);
                     PositionField.CompatOrient(qa, na, Q[j], N[j], out u0, out u1);
-                    Vector3d qe = q1 + u1; double ql = qe.Length;
-                    if (!(ql > 1e-9)) { ok = false; break; }
-                    qe /= ql;
+                    // both axes of the frame are the averages of the two ends: the frame of the edge doesn't depend on the corner the triangle starts with
+                    Vector3d qe = q1 + u1, te = N[i].Cross(q1) + N[j].Cross(u1); double ql = qe.Length, tl = te.Length;
+                    if (!(ql > 1e-9) || !(tl > 1e-9)) { ok = false; break; }
+                    qe /= ql; te /= tl;
                     Vector3d ev = (V[j] - V[i]) / s;
-                    a[e] = new Vector2d(ev.Dot(qe), ev.Dot(na.Cross(qe)));
+                    a[e] = new Vector2d(ev.Dot(qe), ev.Dot(te));
                     if (double.IsNaN(a[e].x) || double.IsNaN(a[e].y) || double.IsInfinity(a[e].x) || double.IsInfinity(a[e].y)) ok = false;
                 }
                 if (!ok) continue;

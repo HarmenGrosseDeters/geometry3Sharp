@@ -205,6 +205,20 @@ static class PartitionRealData
         return m;
     }
 
+    // the box turned, with a corner on one edge of every triangle, as near to it as doubles are, and a needle between
+    static DMesh3 Needles(DMesh3 box)
+    {
+        MeshTransforms.Rotate(box, Vector3d.Zero, new Quaterniond(Vector3d.One.Normalized, 40));
+        foreach (int t in box.TriangleIndices().ToArray()) {
+            Index3i tri = box.GetTriangle(t);
+            int a = tri[t % 3], b = tri[(t + 1) % 3], c = tri[(t + 2) % 3], p = box.AppendVertex(Vector3d.Lerp(box.GetVertex(a), box.GetVertex(b), 0.3 + 0.02 * t));
+            box.RemoveTriangle(t, false);
+            foreach (Index3i part in new[] { new Index3i(a, p, c), new Index3i(p, b, c), new Index3i(a, b, p) })
+                if (box.AppendTriangle(part) < 0) throw new InvalidOperationException("no needle");
+        }
+        return box;
+    }
+
     // ---- the partition and its judge ----
 
     static int CustomRule(int[] w) => w.Count(x => x > 0);      // how many solids are there
@@ -508,6 +522,11 @@ static class PartitionRealData
         for (int k = 0; k < 2; ++k) { Vector3d at = new Vector3d(1.5, 1.5, 1.5); crossed.AppendTriangle(crossed.AppendVertex(at), crossed.AppendVertex(at), crossed.AppendVertex(at)); }
         var many = new Judge(new[] { Copy(crossed) });
         Check("a crossing beside 40 triangles without area is seen", many.Closed && many.InputCrossings > 0 && many.MaxWinding == 2 && many.LinesLost < many.Lines / 100);
+        // triangles thinner than the rounding, as real files have them: a line through one still meets the surface there
+        var thin = new List<DMesh3> { Needles(Box(new Vector3d(-0.7, -0.5, -0.6), new Vector3d(0.6, 0.8, 0.5))), Needles(Box(new Vector3d(0.1, -0.3, -0.2), new Vector3d(1.3, 1.1, 0.9))) };
+        var needles = Partition(thin, PartitionMaterialRule.ExactOccupancyMask);
+        string off = needles.Compute() && needles.RoundingClean ? new Judge(thin.Select(Copy)).Check(Copy(needles)) : needles.Status.ToString();
+        Check("inputs with needles: right " + off, off == "");
         var again = new Judge(known.Select(Copy));
         Check("the same lines every time", again.Lines == judge.Lines && again.PairsBetween == judge.PairsBetween && again.PairsBetween > 0);
         DMesh3 open = Cube(0, 1), turned = Cube(0, 1);
