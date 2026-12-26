@@ -58,9 +58,11 @@ namespace gs
             var differs = new List<string>();
             if (got.Parts < want.Parts - joinable || got.Parts > want.Parts + want.ThinParts + apart) differs.Add(got.Parts + " parts instead of " + want.Parts);
             if (!hollowsFilled && (got.Hollows < want.Hollows || got.Hollows > want.Hollows + want.ThinHollows + opened)) differs.Add(got.Hollows + " hollow spaces instead of " + want.Hollows);
-            if (!touches && got.Holes != want.Holes && !(hollowsFilled && want.HollowHoles != 0 && got.Holes == want.Holes - want.HollowHoles)) differs.Add(got.Holes + " through holes instead of " + want.Holes);
+            bool holes = got.Holes == want.Holes || hollowsFilled && got.Holes == want.Holes - want.HollowHoles; string other = got.Holes + " through holes instead of " + want.Holes;
+            if (!holes && !touches) differs.Add(other);
             if (differs.Count > 0) { SolidTopology = TopologyResult.Different; ShapeNote = string.Join(", ", differs); return true; }
-            if (touches) return unknown("parts of the input touch each other or themselves: its through holes were not compared");
+            // (each further place where parts touch is a hole or none)
+            if (!holes) return unknown("parts of the input touch each other or themselves, which can explain " + other);
             SolidTopology = TopologyResult.Same; return true;
         }
 

@@ -107,7 +107,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(TetMeshFidelity.TopologyResult.Same, f.SolidTopology); AssertShape(f.InputShape, 2, 1, 0);
 
             TetMeshFidelity g = Tets(Together(Box(0, 0, 0, 20, 20, 20), Box(20, 20, 0, 40, 40, 20))).Fidelity;
-            Assert.Equal(TetMeshFidelity.TopologyResult.NotComparable, g.SolidTopology); Assert.Contains("touch each other", g.ShapeNote); Assert.Equal(1, g.ResultShape.Value.Parts); Assert.Equal(2, g.InputShape.Value.Parts);
+            Assert.Equal(TetMeshFidelity.TopologyResult.Same, g.SolidTopology); Assert.Equal(1, g.ResultShape.Value.Parts); Assert.Equal(2, g.InputShape.Value.Parts);
         }
 
         // a body that stands on another one: no common vertex, and the exact solid keeps two shells. Joined is right; across a gap it is not
@@ -120,8 +120,47 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Together(Box(0, 0, 0, 40, 40, 10), Box(5, 5, -5, 12, 12, 5), Box(20, 20, 10 + gap, 30, 30, 20));
             TetMeshFidelity f = Tets(input, t => t.RequireSameTopology = false).Fidelity;
             Assert.Equal(1, f.ResultShape.Value.Parts); Assert.Equal(2, f.InputShape.Value.Parts);
-            Assert.Equal(differs ? TetMeshFidelity.TopologyResult.Different : TetMeshFidelity.TopologyResult.NotComparable, f.SolidTopology);
-            Assert.Contains(differs ? "1 parts instead of 2" : "touch each other", f.ShapeNote);
+            Assert.Equal(differs ? TetMeshFidelity.TopologyResult.Different : TetMeshFidelity.TopologyResult.Same, f.SolidTopology);
+            Assert.Equal(differs ? "1 parts instead of 2" : null, f.ShapeNote);
+        }
+
+        // where parts touch, another number of holes can come from the contact: it is said, but it is no proof of a wrong result
+        [Fact]
+        public void OtherHoles_WherePartsTouch_CouldNotBeChecked()
+        {
+            // two bodies in contact and a filled hole
+            TetMeshFidelity f = Tets(Together(Plate(0.8), Bar, Box(2, 25, 10.001, 12, 35, 20))).Fidelity;
+            Assert.Equal(TetMeshFidelity.TopologyResult.NotComparable, f.SolidTopology); Assert.Contains("can explain 0 through holes instead of 1", f.ShapeNote); AssertShape(f.InputShape, 2, 1, 0);
+            // one body whose arms touch along an edge: a ring if they are joined there
+            f = Tets(Together(Box(0, 0, -10, 40, 40, 0), Box(2, 2, -5, 10, 10, 10), Box(30, 30, -5, 38, 38, 10), Box(0, 0, 5, 20, 20, 20), Box(20, 20, 5, 40, 40, 20))).Fidelity;
+            Assert.Equal(1, f.InputShape.Value.Parts); Assert.Equal(TetMeshFidelity.TopologyResult.NotComparable, f.SolidTopology); Assert.Contains("can explain 1 through holes instead of 0", f.ShapeNote);
+        }
+
+        // what is smaller or thinner than the limits may be there or not, what is larger counts
+        [Theory]
+        [InlineData(0.3, 0.3, false, false)]       // (the diagonal is 60: 1 % is 0.6)
+        [InlineData(1, 1, false, true)]
+        [InlineData(10, 0.004, false, false)]      // (a sheet thinner than 0.01 %)
+        [InlineData(10, 0.02, false, true)]
+        [InlineData(10, 0.05, true, false)]        // (a hollow space thinner than 0.2 %)
+        [InlineData(10, 0.3, true, true)]
+        public void SmallAndThinBodies_AreNotMissed(double width, double thickness, bool hollow, bool differs)
+        {
+            DMesh3 input = Together(Box(0, 0, 0, 40, 40, 20), Box(5, 5, -5, 12, 12, 25)); TetMesh3 tets = Tets(input).Result;
+            DMesh3 more = hollow ? Box(20, 20, 10, 20 + width, 20 + width, 10 + thickness) : Box(20, 20, 23, 20 + width, 20 + width, 23 + thickness);
+            if (hollow) more.ReverseOrientation();
+            DMesh3 all = Together(input, more); var f = TetMeshFidelity.Measure(tets, all); f.Judge(tets, all); f.CompareSolid(tets, all);
+            Assert.Equal(differs ? TetMeshFidelity.TopologyResult.Different : TetMeshFidelity.TopologyResult.Same, f.SolidTopology);
+        }
+
+        // a file without shared vertices is closed once equal positions are one
+        [Fact]
+        public void TriangleSoup_IsReadAsClosed()
+        {
+            DMesh3 input = Together(Plate(8), Bar), soup = new DMesh3();
+            foreach (int t in input.TriangleIndices()) { Index3i v = input.GetTriangle(t); soup.AppendTriangle(soup.AppendVertex(input.GetVertex(v.a)), soup.AppendVertex(input.GetVertex(v.b)), soup.AppendVertex(input.GetVertex(v.c))); }
+            TetMeshFidelity f = Tets(soup).Fidelity;
+            Assert.Equal(TetMeshFidelity.TopologyResult.Same, f.SolidTopology); AssertShape(f.InputShape, 1, 1, 0);
         }
 
         [Fact]
