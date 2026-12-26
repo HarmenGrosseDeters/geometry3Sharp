@@ -62,6 +62,32 @@ namespace gs
             return o;
         }
 
+        readonly Dictionary<string, MeshRoundingRepair> rounded = new Dictionary<string, MeshRoundingRepair>();
+        /// <summary> roundings of a separated result asked for, and those that were there </summary>
+        internal int RoundingsAsked { get; private set; }
+        internal int RoundingHits { get; private set; }
+
+        /// <summary>
+        /// rounding applied to its mesh: run now, or a kept one of the same mesh copied into it (others hold that mesh too, eg the rounding before). separated: the vertices that its CleanUntouchedVertexF says no for
+        /// (null if it has none). The other settings are those of MeshRobustRepair
+        /// </summary>
+        internal MeshRoundingRepair Round(MeshRoundingRepair rounding, List<int> separated)
+        {
+            string key = Key(rounding.Mesh, null, rounding, separated);
+            ++RoundingsAsked;
+            if (rounded.TryGetValue(key, out MeshRoundingRepair done)) {
+                ++RoundingHits;
+                if (done.Mesh != null)
+                    rounding.Mesh.Copy(done.Mesh);
+                return done.WithMesh(rounding.Mesh);
+            }
+            int stamp = rounding.Mesh.Timestamp;
+            rounding.Apply();
+            // (a mesh that was not changed is that of the question)
+            rounded[key] = rounding.WithMesh(rounding.Mesh.Timestamp == stamp ? null : new DMesh3(rounding.Mesh));
+            return rounding;
+        }
+
         // the closed walls and bodies of the hollow spaces (MeshRobustRepairHollows), by the wall as the file has it; null: it cannot be closed
         readonly Dictionary<string, DMesh3> closed = new Dictionary<string, DMesh3>();
         internal int WallsAsked { get; private set; }
@@ -120,7 +146,7 @@ namespace gs
         }
 
         /// <summary> the settings that MeshRobustRepair sets, and the mesh </summary>
-        internal static string Key(DMesh3 mesh, ExactMeshBoolean r = null)
+        internal static string Key(DMesh3 mesh, ExactMeshBoolean r = null, MeshRoundingRepair rounding = null, List<int> separated = null)
         {
             using (IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256)) {
                 var buffer = new long[1 << 12];
@@ -141,6 +167,12 @@ namespace gs
                     flag(r.SafeRounding); flag(r.StrictRounding); flag(r.RoundingConflictSearch); flag(r.RoundingLeftoverCure); flag(r.AllowOpenMeshes); flag(r.PrecomputedSelfPairs != null);
                     number(r.RoundingMaxDisplacement); number(r.RoundingUlpFactor); number(r.RoundingAbsoluteTolerance);
                     add(r.MaxPieces); add(r.RoundingMaxPairTests); add(r.RoundingLeftoverCureMaxPairTests); number(r.RoundingPairTestsDefectScale); number(r.RoundingPairTestsMaxGrowth);
+                }
+                if (rounding != null) {
+                    number(rounding.MaxDisplacement); number(rounding.UlpFactor); number(rounding.AbsoluteTolerance);
+                    add(rounding.MaxPairTests); number(rounding.PairTestsDefectScale); number(rounding.PairTestsMaxGrowth);
+                    add(separated == null ? -1 : separated.Count);
+                    foreach (int v in separated ?? new List<int>()) add(v);
                 }
                 add(mesh.MaxVertexID); add(mesh.MaxTriangleID); add(mesh.MaxEdgeID);
                 foreach (int v in mesh.VertexIndices()) {

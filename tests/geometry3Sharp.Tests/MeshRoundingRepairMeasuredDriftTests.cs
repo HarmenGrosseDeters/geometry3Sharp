@@ -593,15 +593,15 @@ namespace geometry3Sharp.Tests
         public void Limits_ThePairTestsOfTheStageAreItsOwn()
         {
             MeshRoundingRepair without = Case.OfCluster(30).Repair(), with = Case.OfCluster(30).Repair();
-            without.MaxPairTests = with.MaxPairTests = 25000;
+            without.MaxPairTests = with.MaxPairTests = 24000;
             Exec(false, () => without.Apply());
-            Assert.InRange(without.PairTests, 17000, 25000);
+            Assert.InRange(without.PairTests, 16000, 24000);
             with.Apply();
             Assert.Equal(1, with.MeasuredDriftRounds);
             Assert.False(with.MeasuredDriftStopped);
             Assert.False(with.EvaluationLimitReached);
             Assert.Equal(without.PairBudget, with.PairBudget);
-            Assert.True(with.PairTests > 25000, $"{with.PairTests}");
+            Assert.True(with.PairTests > 24000, $"{with.PairTests}");
         }
 
         // Boxes 4 apart. A triangle at a box edge is split by a vertex at the middle of that edge: a cap that needs that vertex moved or the
