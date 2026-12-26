@@ -4,6 +4,8 @@ using System.Numerics;
 using g3;
 using Xunit;
 
+#pragma warning disable CS0618 // QueryTuple2d is obsolete; its answers stay pinned until it is removed
+
 namespace geometry3Sharp.Tests
 {
     // MathUtil.BarycentricCoords and AspectRatio of thin triangles, point-in-triangle queries of triangles without area (#3930, wave R11)
@@ -164,6 +166,42 @@ namespace geometry3Sharp.Tests
             var test = new Vector2d(double.NaN, 0.2);
             Assert.Equal(1, new Query2d(points).ToTriangle(ref test, 0, 1, 2));
             Assert.Equal(1, new QueryTuple2d(points[0], points[1], points[2]).ToTriangle(test, 0, 1, 2));
+        }
+
+        // the hint of the warning is true: Query2d answers the same, the exact predicates the opposite sign (small integers: no rounding in either)
+        [Fact]
+        public void QueryTuple2d_IsAnObsoleteWarning_AndItsReplacementsAgree()
+        {
+            var obsolete = (ObsoleteAttribute)Attribute.GetCustomAttribute(typeof(QueryTuple2d), typeof(ObsoleteAttribute));
+            Assert.NotNull(obsolete);
+            Assert.False(obsolete.IsError);
+            Assert.Contains("Query2d", obsolete.Message);
+            Assert.Contains("ExactPredicates", obsolete.Message);
+            var random = new Random(6);
+            var seen = new HashSet<(string, int)>();
+            for (int i = 0; i < 5000; ++i) {
+                bool whole = i % 2 == 0;
+                double next() => whole ? random.Next(-4, 5) : random.NextDouble();
+                var v = new List<Vector2d> { new Vector2d(next(), next()), new Vector2d(next(), next()), new Vector2d(next(), next()) };
+                if ((v[1] - v[0]).DotPerp(v[2] - v[0]) < 0)
+                    v.Reverse();
+                var test = new Vector2d(next(), next());
+                var tuple = new QueryTuple2d(v[0], v[1], v[2]);
+                var list = new Query2d(v);
+                int line = tuple.ToLine(test, 0, 1), back = tuple.ToLine(test, 1, 0), circle = tuple.ToCircumcircle(test, 0, 1, 2);
+                Assert.Equal(list.ToLine(ref test, 0, 1), line);
+                Assert.Equal(list.ToLine(ref test, 1, 0), back);
+                Assert.Equal(list.ToTriangle(ref test, 0, 1, 2), tuple.ToTriangle(test, 0, 1, 2));
+                Assert.Equal(list.ToCircumcircle(ref test, 0, 1, 2), circle);
+                Assert.Equal(list.ToLine(2, 0, 1), tuple.ToLine(2, 0, 1));
+                if (whole) {
+                    Assert.Equal(-Math.Sign(ExactPredicates.Orient2d(v[0], v[1], test)), line);
+                    if ((v[1] - v[0]).DotPerp(v[2] - v[0]) > 0)
+                        Assert.Equal(-Math.Sign(ExactPredicates.InCircle(v[0], v[1], v[2], test)), circle);
+                    seen.Add(("line", line)); seen.Add(("circle", circle));
+                }
+            }
+            Assert.Equal(6, seen.Count);
         }
 
         // MinimalHoleFill flips edges by comparing two of these ratios, which are often equal: other rounding gives other triangles there

@@ -2,8 +2,10 @@
 
 namespace g3
 {
-    // variant of Wm5::Query2, for special case of 3 points. This is used in
-    // IntrTriangle3Triangle3, to avoid allocating arrays
+    /// <summary>
+    /// Variant of Wm5::Query2 for three points, without an array. A copy of <see cref="Query2d"/> that nothing in the library uses.
+    /// </summary>
+    [Obsolete("QueryTuple2d is an unused copy of Query2d for three points. Use Query2d for the same answers, or ExactPredicates.Orient2d and InCircle for exact signs (theirs are the opposite: positive is left of the line, inside the circle).")]
     public class QueryTuple2d
     {
         Vector2dTuple3 mVertices;
