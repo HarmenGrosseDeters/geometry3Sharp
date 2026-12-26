@@ -41,6 +41,8 @@ namespace g3cli
             if (name == "help" || name == "--help" || name == "-h") {
                 if (rest.Count == 0)
                     return Help();
+                if (rest[0] == "mcp")
+                    return McpHelp();
                 Command c = Commands.Find(rest[0]);
                 return c != null ? CommandHelp(c)
                     : Commands.Error("help", ResultCodes.UnknownCommand, $"unknown command '{rest[0]}'");
@@ -48,6 +50,8 @@ namespace g3cli
             if (name == "version" || name == "--version")
                 return Commands.Ok("version", new JsonObject() { ["version"] = Commands.Version });
             if (name == "mcp") {
+                if (rest.Contains("--help") || rest.Contains("-h"))
+                    return McpHelp();
                 int timeoutMs = 0;
                 bool sawTimeout = false;
                 for (int i = 0; i < rest.Count; ++i) {
@@ -104,6 +108,17 @@ namespace g3cli
                     new System.Collections.Generic.KeyValuePair<string, JsonNode>(c, ResultCodes.ExitCode(c)))),
                 ["read_formats"] = new JsonArray(MeshFiles.ReadFormats.Select(f => (JsonNode)f).ToArray()),
                 ["write_formats"] = new JsonArray(MeshFiles.WriteFormats.Select(f => (JsonNode)f).ToArray()),
+            });
+        }
+
+        static JsonObject McpHelp()
+        {
+            var timeout = new Param("timeout_ms", ParamType.Integer, "default per-tool-call timeout in milliseconds (0 = no default timeout)") { Default = 0 };
+            return Commands.Ok("help", new JsonObject() {
+                ["name"] = "mcp",
+                ["description"] = "Run as MCP server (JSON-RPC over stdio) with the commands above as tools.",
+                ["usage"] = "g3cli mcp [--timeout-ms <ms>]",
+                ["arguments"] = new JsonObject() { [timeout.Name] = timeout.Schema() },
             });
         }
 

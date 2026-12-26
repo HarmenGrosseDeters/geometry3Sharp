@@ -11,6 +11,7 @@ namespace g3cli
     public static class MeshFiles
     {
         public static readonly string[] ReadFormats = { "stl", "obj", "off", "ply", "3mf", "gltf", "glb", "g3mesh" };
+        public static readonly string[] PointCloudReadFormats = { "stl", "obj", "off", "ply", "3mf", "gltf", "glb", "g3mesh", "xyz" };
         public static readonly string[] WriteFormats = { "stl", "obj", "off", "ply", "3mf", "gltf", "glb", "g3mesh" };
 
         static string Extension(string path)
@@ -31,12 +32,13 @@ namespace g3cli
         /// Reads all meshes of the file into one mesh. Fails with read_error, unknown_format or (no
         /// triangles) empty_mesh. Reader warnings are added to warnings.
         /// </summary>
-        public static DMesh3 Read(string path, List<string> warnings, bool allowEmpty = false)
+        public static DMesh3 Read(string path, List<string> warnings, bool allowEmpty = false, bool allowPointCloudFormats = false)
         {
             string ext = Extension(path);
-            if (ReadFormats.Contains(ext) == false)
+            string[] supported = allowPointCloudFormats ? PointCloudReadFormats : ReadFormats;
+            if (supported.Contains(ext) == false)
                 throw new CommandException(ResultCodes.UnknownFormat,
-                    $"cannot read '{path}': supported input formats are {string.Join(", ", ReadFormats)}");
+                    $"cannot read '{path}': supported input formats are {string.Join(", ", supported)}");
             if (File.Exists(path) == false)
                 throw new CommandException(ResultCodes.ReadError, $"file not found: {path}");
 
@@ -53,7 +55,14 @@ namespace g3cli
             if (builder.Meshes.Count == 1) {
                 mesh = builder.Meshes[0];
             } else {
-                mesh = new DMesh3();
+                MeshComponents comps = MeshComponents.None;
+                foreach (DMesh3 m in builder.Meshes) {
+                    if (m.HasVertexNormals) comps |= MeshComponents.VertexNormals;
+                    if (m.HasVertexColors) comps |= MeshComponents.VertexColors;
+                    if (m.HasVertexUVs) comps |= MeshComponents.VertexUVs;
+                    if (m.HasTriangleGroups) comps |= MeshComponents.FaceGroups;
+                }
+                mesh = new DMesh3(comps);
                 var editor = new MeshEditor(mesh);
                 foreach (DMesh3 m in builder.Meshes)
                     editor.AppendMesh(m);
@@ -63,25 +72,46 @@ namespace g3cli
             return mesh;
         }
 
-        /// <summary> formats that store per-vertex UVs </summary>
+        /// <summary> formats that store per-vertex UVs, normals and colors </summary>
         public static readonly string[] UVFormats = { "obj", "ply", "gltf", "glb", "g3mesh" };
+        /// <summary> formats that store triangle groups </summary>
+        public static readonly string[] GroupFormats = { "obj", "g3mesh" };
 
         public static bool StoresUVs(string path) => UVFormats.Contains(Extension(path));
 
+        /// <summary> Warns when mesh carries per-vertex attributes or triangle groups that the output format does not store. </summary>
+        public static void WarnDroppedAttributes(string path, DMesh3 mesh, List<string> warnings)
+        {
+            if (warnings == null || mesh == null)
+                return;
+            string ext = Extension(path);
+            bool storesVertexAttribs = UVFormats.Contains(ext);
+            bool storesGroups = GroupFormats.Contains(ext);
+            var dropped = new List<string>();
+            if (mesh.HasVertexNormals && !storesVertexAttribs) dropped.Add("vertex normals");
+            if (mesh.HasVertexColors && !storesVertexAttribs) dropped.Add("vertex colors");
+            if (mesh.HasVertexUVs && !storesVertexAttribs) dropped.Add("vertex UVs");
+            if (mesh.HasTriangleGroups && !storesGroups) dropped.Add("triangle groups");
+            if (dropped.Count > 0)
+                warnings.Add($"output format '{ext}' does not store {string.Join(", ", dropped)}; they were omitted");
+        }
+
         /// <summary>
-        /// Writes the mesh (compacted), with its vertex UVs if uvs and its triangle groups if groups (OBJ: 'g' lines);
+        /// Writes the mesh (compacted), with its requested vertex attributes and triangle groups (OBJ: 'g' lines);
         /// fails with unknown_format or write_error. Binary STL stores float32: after the write the float32 rounding of the
         /// vertices is checked (<see cref="CheckFloat32Stl"/>); a loss is added to warnings, a destroyed result fails with
         /// operation_failed (the file stays on disk).
         /// </summary>
-        public static void Write(string path, DMesh3 mesh, bool binary = true, bool uvs = false, bool groups = false, List<string> warnings = null)
+        public static void Write(string path, DMesh3 mesh, bool binary = true, bool uvs = false, bool groups = false, List<string> warnings = null, bool normals = false, bool colors = false)
         {
             CheckWritable(path);
             DMesh3 compact = mesh.IsCompact ? mesh : new DMesh3(mesh, true);
             WriteOptions options = WriteOptions.Defaults;
             options.bWriteBinary = binary;
-            options.bPerVertexUVs = uvs;
-            options.bWriteGroups = groups && mesh.HasTriangleGroups;
+            options.bPerVertexNormals = normals && compact.HasVertexNormals;
+            options.bPerVertexColors = colors && compact.HasVertexColors;
+            options.bPerVertexUVs = uvs && compact.HasVertexUVs;
+            options.bWriteGroups = groups && compact.HasTriangleGroups;
             IOWriteResult result;
             try {
                 string dir = Path.GetDirectoryName(Path.GetFullPath(path));

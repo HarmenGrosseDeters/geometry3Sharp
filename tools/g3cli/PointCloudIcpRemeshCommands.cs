@@ -25,7 +25,7 @@ namespace g3cli
             };
             c.Params.Add(new Param("source", ParamType.String, "source mesh or point cloud file") { Required = true, Positional = true });
             c.Params.Add(new Param("target", ParamType.String, "target mesh file") { Required = true, Positional = true });
-            c.Params.Add(new Param("output", ParamType.String, "optional output path for the aligned source mesh"));
+            c.Params.Add(new Param("output", ParamType.String, "optional output path for the aligned source mesh") { Positional = true });
             c.Params.Add(new Param("max_iterations", ParamType.Integer, "maximum ICP iterations") { Default = 25 });
             c.Params.Add(new Param("max_distance", ParamType.Number, "optional outlier correspondence cutoff distance"));
             c.Params.Add(Binary());
@@ -39,7 +39,7 @@ namespace g3cli
                     throw new CommandException(ResultCodes.InvalidArguments, "'max_distance' must be a finite number > 0");
 
                 var warnings = new List<string>();
-                DMesh3 src = MeshFiles.Read(args.String("source"), warnings, allowEmpty: true);
+                DMesh3 src = MeshFiles.Read(args.String("source"), warnings, allowEmpty: true, allowPointCloudFormats: true);
                 if (src.VertexCount == 0) throw new CommandException(ResultCodes.EmptyMesh, "source has no vertices");
                 DMesh3 target = MeshFiles.Read(args.String("target"), warnings);
 
@@ -95,7 +95,7 @@ namespace g3cli
                         "'orient_normals=false' is not supported by gs.PointCloudSurface (which always orients normals outward)");
                 MeshFiles.CheckWritable(args.String("output"));
                 var warnings = new List<string>();
-                DMesh3 input = MeshFiles.Read(args.String("input"), warnings, allowEmpty: true);
+                DMesh3 input = MeshFiles.Read(args.String("input"), warnings, allowEmpty: true, allowPointCloudFormats: true);
                 if (input.VertexCount == 0)
                     throw new CommandException(ResultCodes.EmptyMesh, "input has no vertices");
 
