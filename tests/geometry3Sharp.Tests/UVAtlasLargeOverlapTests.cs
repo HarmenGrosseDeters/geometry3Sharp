@@ -84,5 +84,47 @@ namespace geometry3Sharp.Tests
             Assert.True(all.Compute(), all.Error);
             Assert.Equal(0, all.SlimSkipped);
         }
+
+        [Fact]
+        public void LargeOverlappingChart_IsSplitByDistance_WithFewerCharts()
+        {
+            DMesh3 coil = Coil();
+            var byNormals = new UVAtlasGenerator(coil) { Method = UVAtlasGenerator.Methods.Charts, DistanceSplitFloor = int.MaxValue };
+            Assert.True(byNormals.Compute(), byNormals.Error);
+            UVAtlasGenerator g = ByDistance(coil);
+            Assert.True(g.DistanceSplits > 0, "no split by distance");
+            Assert.True(g.ChartCount < byNormals.ChartCount, g.ChartCount + " against " + byNormals.ChartCount);
+            Vector2d[] uv = g.UV;
+            int splits = g.DistanceSplits;
+            Assert.True(g.Compute(), g.Error);
+            Assert.Equal(splits, g.DistanceSplits);
+            Assert.Equal(uv, g.UV);
+            Assert.Equal(uv, ByDistance(coil).UV);
+            foreach (var s in Similarity.All().Where(s => s.IsExact))
+                Assert.Equal(uv, ByDistance(Invariance.Transformed(coil, s)).UV);
+        }
+
+        static UVAtlasGenerator ByDistance(DMesh3 m)
+        {
+            var g = new UVAtlasGenerator(m) { Method = UVAtlasGenerator.Methods.Charts, DistanceSplitFloor = 50, DistanceSplitShare = 10 };
+            Assert.True(g.Compute(), g.Status + " " + g.Error);
+            Assert.True(UVOverlap.Compute(g.AtlasMesh, g.UV).IsInjective, "overlaps");
+            Assert.Equal(m.TriangleCount, g.AtlasMesh.TriangleCount);
+            return g;
+        }
+
+        [Fact]
+        public void DistanceSplit_OnlyForLargeChartsWithUnevenSplitsAndAFreeChartBudget()
+        {
+            var g = new UVAtlasGenerator(Coil());
+            Assert.Equal(5000, g.DistanceSplitFloor);
+            Assert.Equal(500, g.DistanceSplitShare);
+            Assert.True(g.splitByDistanceInstead(5001, 10, 255, 1024));
+            Assert.False(g.splitByDistanceInstead(5000, 1, 1, 1024));
+            Assert.False(g.splitByDistanceInstead(5500, 11, 1, 1024));      // one in 500 is even enough
+            Assert.False(g.splitByDistanceInstead(5001, 10, 256, 1024));    // a quarter of the budget used
+            Assert.False(g.splitByDistanceInstead(5001, 10, 1, 255));       // a small budget
+            Assert.True(g.splitByDistanceInstead(5001, 10, 1, 256));
+        }
     }
 }

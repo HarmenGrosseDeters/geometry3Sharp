@@ -223,7 +223,7 @@ namespace g3
         bool compute(int localFrom)
         {
             Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null;
-            ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = FloatRoundingDefects = 0; SlimSkipped = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
+            ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = FloatRoundingDefects = 0; SlimSkipped = DistanceSplits = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
             Charts = new List<ChartInfo>(); ConeAttempts = new List<ConeAttempt>();
             Overlap = null; Distortion = null; StoredOverlap = null;
             AtlasToInputVertex = AtlasToInputTriangle = TriangleChart = null;
@@ -322,6 +322,12 @@ namespace g3
         internal int SlimRetryFloor = 20000;
         /// <summary> larger ones too, until SLIM has failed this many times on their line of splits </summary>
         internal int SlimRetryTries = 3;
+        /// <summary> for tests: splits of overlapping charts by distance instead of by normals </summary>
+        internal int DistanceSplits;
+        /// <summary> only charts of more triangles than this are split by distance (tests lower it) </summary>
+        internal int DistanceSplitFloor = 5000;
+        /// <summary> and whose split by normals would leave under one triangle in this many on one side (tests lower it) </summary>
+        internal int DistanceSplitShare = 500;
         /// <summary> for tests: runs on the second thread before its segmentation </summary>
         internal Action AheadStarted;
 
@@ -449,6 +455,14 @@ namespace g3
                     continue;
                 var a = new List<int>(); var b = new List<int>();
                 for (int i = 0; i < region.Count; ++i) (split[i] == 0 ? a : b).Add(region[i]);
+                // the normals of a chart that only overlaps itself can differ on a few triangles only, and each split
+                // then takes those few off a large chart: cut it into two parts far apart instead (#4205)
+                Chart parent = leaves[next.Index].Chart;
+                if (parent != null && !parent.Injective && overlapsOnly(parent)
+                    && splitByDistanceInstead(region.Count, Math.Min(a.Count, b.Count), leaves.Count, budget)) {
+                    splitByDistance(region, out a, out b);
+                    ++DistanceSplits;
+                }
                 Chart[] halves = flattenAll(new List<List<int>> { a, b }, leaves[next.Index].Chart);
                 add(a, halves[0], next.Path + "0", next.Index);
                 add(b, halves[1], next.Path + "1", leaves.Count);
@@ -466,6 +480,45 @@ namespace g3
                 result.Add(c);
             }
             return result;
+        }
+
+        /// <summary> whether a large overlapping chart, whose split by normals left only `smaller` triangles (under one in
+        /// 500) on one side, is split by distance: only while most of the chart budget is free, else halves that still
+        /// overlap use up the limit </summary>
+        internal bool splitByDistanceInstead(int triangles, int smaller, int charts, int budget)
+        {
+            return triangles > DistanceSplitFloor && (long)DistanceSplitShare * smaller < triangles && budget >= 256 && 4L * charts < budget;
+        }
+
+        // two connected parts of a connected region: every triangle goes to the nearer (in steps over edges) of two
+        // triangles far apart
+        void splitByDistance(List<int> region, out List<int> a, out List<int> b)
+        {
+            var side = new Dictionary<int, int>(region.Count);
+            var queue = new Queue<int>();
+            Func<int, int, int> grow = (first, second) => {
+                foreach (int t in region) side[t] = -1;
+                queue.Clear();
+                side[first] = 0; queue.Enqueue(first);
+                if (second >= 0) { side[second] = 1; queue.Enqueue(second); }
+                int last = first;
+                while (queue.Count > 0) {
+                    last = queue.Dequeue();
+                    Index3i neighbours = work.GetTriNeighbourTris(last);
+                    for (int j = 0; j < 3; ++j) {
+                        int s;
+                        if (side.TryGetValue(neighbours[j], out s) && s < 0) {
+                            side[neighbours[j]] = side[last];
+                            queue.Enqueue(neighbours[j]);
+                        }
+                    }
+                }
+                return last;
+            };
+            int from = grow(region[0], -1);
+            grow(from, grow(from, -1));
+            a = new List<int>(); b = new List<int>();
+            foreach (int t in region) (side[t] == 0 ? a : b).Add(t);
         }
 
         static int compareInTree(string x, string y)
