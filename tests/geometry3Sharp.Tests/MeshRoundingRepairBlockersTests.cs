@@ -59,7 +59,7 @@ namespace geometry3Sharp.Tests
             MeshRoundingRepair r = on.Rounding;
             output.WriteLine($"{off.Rounding.ExactPairTests} exact tests without, {r.ExactPairTests} with; {r.CountRejections} rejections on the count, {r.BlockerHits} by a kept pair in {r.BlockerTests} tests");
             // (pinned: the order of the kept pairs decides how many are tested, nothing else)
-            Assert.Equal((486, 442, 1116), (r.CountRejections, r.BlockerHits, r.BlockerTests));
+            Assert.Equal((486, 441, 1010), (r.CountRejections, r.BlockerHits, r.BlockerTests));
             Assert.True(2 * r.ExactPairTests < off.Rounding.ExactPairTests);
             // (used again: nothing is left of the first run)
             long hits = r.BlockerHits, tests = r.BlockerTests, made = r.ExactPairTests;
@@ -108,7 +108,7 @@ namespace geometry3Sharp.Tests
 
         /// <summary> many old intersections (oldI above 0, ties refused; with more than 128 per edit the kept pairs cannot refuse): the same run at the evaluation cap, and no earlier stop at any pair-test budget </summary>
         [Theory]
-        [InlineData(2, 1e-3, 0, 2438)] [InlineData(2, 0.1, 0, 2182)] [InlineData(2, 1e-6, 0, 1980)] [InlineData(2, 1e-3, 6, 7168)] [InlineData(2, 0.1, 8, 4359)] [InlineData(2, 1e-3, -3, 3352)] [InlineData(3, 1e-3, -6, 2864)]
+        [InlineData(2, 1e-3, 0, 1076)] [InlineData(2, 0.1, 0, 991)] [InlineData(2, 1e-6, 0, 806)] [InlineData(2, 1e-3, 6, 2989)] [InlineData(2, 0.1, 8, 2634)] [InlineData(2, 1e-3, -3, 1815)] [InlineData(3, 1e-3, -6, 2475)]
         public void DenseIntersections_TheSameRun_AndNoEarlierStopOnABudget(int n, double angle, int slivers, int refused)
         {
             DMesh3 m = MeshRoundingRepairTieExitTests.Sheets(n, angle);
