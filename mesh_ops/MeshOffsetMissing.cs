@@ -68,6 +68,8 @@ namespace gs
         const int ExpectedGrowth = 3, ForecastSample = 16, LeastSample = 64;
         internal bool ForeseeWork = true;                       // (tests) false: always search
         internal int RoundsForeseen { get; private set; }       // rounds given up without a search
+        // the finer cells of one round: about 2 KB of memory for each in the contour, against 430 bytes for a stored node of the first grid
+        long MaxFineCells { get { return MaxStoredNodes / 4; } }
         bool over_work_limit(long cells) { return MaxMissingRefineCells > 0 && (missingRefineCells + cells > MaxMissingRefineCells || (missingWork != null && missingWork.Left <= 0)); }
         static bool at_limit(string reason) { return reason == "node limit" || reason == "work limit"; }
         bool RepairsMissing { get { return CheckMissingSurface && RefineMissingSurface; } }
@@ -673,7 +675,7 @@ namespace gs
                 if (UseParallel) gParallel.ForEach(Interval1i.Range(n), one);
                 else for (int i = 0; i < n; ++i) one(i);
                 // (time: the evaluations; memory: about 2 KB for each cell of the contour, against 430 bytes for a stored node of the first grid)
-                if (evaluations > 8.0 * MaxStoredNodes || fineCells.Count > (round.Limit > 0 ? round.Limit : MaxStoredNodes / 4)) { RefineRejectReason = "node limit"; return null; }
+                if (evaluations > 8.0 * MaxStoredNodes || fineCells.Count > (round.Limit > 0 ? round.Limit : MaxFineCells)) { RefineRejectReason = "node limit"; return null; }
                 if (over_work_limit(perRound + fineCells.Count - knownFine)) { RefineRejectReason = "work limit"; return null; }
                 for (int i = 0; i < n; ++i) {
                     if (found[i] == null) continue;
