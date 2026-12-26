@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using g3;
 
 namespace gs
@@ -51,14 +52,19 @@ namespace gs
             foreach (DMesh3 part in parts ?? new List<DMesh3>())
                 partTrees.Add(tree(part, box.Center));
             var rays = directions();
-            bool wrapCloses = crossings && wrap.IsClosed();
+            bool wrapCloses = crossings && wrap.IsClosed() && MeshRepairMetrics.InconsistentlyOrientedEdges(wrap) == 0;
+            // (closer to a crossing than this the winding number decides on which side a place lies: the parameter of a hit is off by up to 2^-23 of the distance to the triangle and itself)
+            double close = CloseToCrossing * (box.DiagonalLength + wrap.CachedBounds.DiagonalLength);
             int n = grid;
+            // The crossings of a line with the wrap tell most places that it holds. The others are asked first, their winding number decides. Most wraps leave nothing out: then one place
+            // with solid is enough, and the places that the wrap holds are asked only where something is missing.
             // (summed per slab of lines in parallel, the slabs in order: deterministic)
-            // the solid of slab i in the wrap (inWrap) or outside of it. Most wraps leave nothing out, so the places outside are asked first and the others only where they matter
-            // (any: 1 at the first place found)
-            Func<int, bool, bool, double> slab = (i, inWrap, any) => {
-                double sum = 0;
-                int axis = i / n, u = (axis + 1) % 3, v = (axis + 2) % 3;
+            var missing = new double[3 * n];
+            var kept = new double[3 * n];
+            var keptHere = new List<double>[3 * n];     // the weights of the kept places among those asked first (0: not kept), in their order
+            int solidFound = 0;
+            Action<int, int> slab = (i, step) => {      // step 0: the places that the crossings don't put into the wrap. 1: is there solid at the others. 2: kept, over all places
+                int axis = i / n, u = (axis + 1) % 3, v = (axis + 2) % 3, next = 0;
                 Vector3d size = box.Max - box.Min, direction = Vector3d.Zero, start = box.Min;
                 direction[axis] = 1;
                 double piece = size[axis] / Pieces;
@@ -66,7 +72,11 @@ namespace gs
                 var hits = new List<int>();
                 var cuts = new List<double>();
                 var through = new List<Crossing>();
+                if (step == 0)
+                    keptHere[i] = new List<double>();
                 for (int k = 0; k < n; ++k) {
+                    if (step == 1 && Volatile.Read(ref solidFound) != 0)
+                        return;
                     Vector3d origin = start;
                     // (each line elsewhere in its cell: in step, all of them can pass bars that run along the axes)
                     double inU = LineU + k * Golden, inV = LineV + (i % n) * Golden;
@@ -91,13 +101,17 @@ namespace gs
                         if (!(length > 0))
                             continue;
                         double middle = 0.5 * (cuts[c] + cuts[c - 1]);
-                        Vector3d q = origin;
-                        q[axis] += middle;
                         while (passed < through.Count && through[passed].At <= middle)
                             ++passed;
-                        bool inside = known && passed % 2 == 1;
-                        if (inside && inWrap == false)
+                        bool inside = known && passed % 2 == 1 && middle - through[passed - 1].At > close && through[passed].At - middle > close;
+                        if (step == 2 && inside == false)
+                            kept[i] += keptHere[i][next++];
+                        if ((step == 0) == inside || step == 2 && inside == false)
                             continue;
+                        Vector3d q = origin;
+                        q[axis] += middle;
+                        if (step == 0)
+                            keptHere[i].Add(0);
                         double w = Math.Abs(givenTree.FastWindingFor(q, 0.5, winding, NestedWinding));
                         // (an open sheet beside a body takes from its winding number, and the rays that meet it are odd: the body's own surface closes the place in all the same. Not in a room whose inner walls are a part of their own: there the whole is empty)
                         DMeshAABBTree3 body = null;
@@ -108,42 +122,45 @@ namespace gs
                             continue;
                         if (body == null && referenceTree != givenTree && !(Math.Abs(referenceTree.FastWindingFor(q, winding)) > winding))
                             continue;
-                        // (in a slit as thin as the rounding of the coordinates the crossings say outside and the winding numbers inside: then of the input and of the wrap alike)
-                        if (inside == false && (wrapTree.FastWindingFor(q, 0.5) > 0.5) != inWrap)
-                            continue;
-                        if (inWrap == false && !(body != null || w >= NestedWinding || crossed_oddly(givenTree, q, rays)))
-                            continue;
-                        if (any)
-                            return 1;
-                        sum += 1 / (size[axis] / length + size[u] / piece_length(givenTree, q, u, box) + size[v] / piece_length(givenTree, q, v, box));
+                        double weight = 1 / (size[axis] / length + size[u] / piece_length(givenTree, q, u, box) + size[v] / piece_length(givenTree, q, v, box));
+                        if (step == 2)
+                            kept[i] += weight;
+                        else if (step == 1) {
+                            if (weight > 0) {
+                                Volatile.Write(ref solidFound, 1);
+                                return;
+                            }
+                        } else if (wrapTree.FastWindingFor(q, 0.5) > 0.5)
+                            keptHere[i][keptHere[i].Count - 1] = weight;
+                        else if (body != null || w >= NestedWinding || crossed_oddly(givenTree, q, rays))
+                            missing[i] += weight;
                     }
                 }
-                return sum;
             };
-            Func<bool, double[]> all = (inWrap) => {
-                var sums = new double[3 * n];
+            Action<int> all = (step) => {
                 if (parallel)
-                    gParallel.ForEach(Interval1i.Range(3 * n), i => { sums[i] = slab(i, inWrap, false); });
+                    gParallel.ForEach(Interval1i.Range(3 * n), i => slab(i, step));
                 else
                     for (int i = 0; i < 3 * n; ++i)
-                        sums[i] = slab(i, inWrap, false);
-                return sums;
+                        slab(i, step);
             };
-            double[] missing = all(false);
+            all(0);
             double solid = 0, lost = 0;
             foreach (double m in missing)
                 lost += m;
             if (lost > 0) {
-                double[] kept = all(true);
+                all(2);
                 for (int i = 0; i < 3 * n; ++i)
                     solid += kept[i] + missing[i];
                 return lost / solid;
             }
-            // (nothing is left out: 0 if there is any solid)
-            for (int i = 0; i < 3 * n; ++i)
-                if (slab((i + n / 2) % (3 * n), true, true) > 0)
-                    return 0;
-            return double.NaN;
+            for (int i = 0; i < 3 * n && solidFound == 0; ++i)
+                foreach (double weight in keptHere[i])
+                    if (weight > 0)
+                        solidFound = 1;
+            if (solidFound == 0)
+                all(1);
+            return solidFound != 0 ? 0 : double.NaN;
         }
 
         struct Crossing
@@ -151,15 +168,23 @@ namespace gs
             public double At;
             public bool In;
         }
+        // (8 times the error of the parameter of a hit)
+        const double CloseToCrossing = 1.0 / (1 << 20);
+        // (a hit with a smaller barycentric coordinate counts as a hit on an edge: the line can have missed the triangle on the other side)
+        const double OnEdge = 1.0 / (1 << 20);
 
-        // where the ray enters and leaves the closed surface of the tree, in order; false if that is not in and out in turn (a hit on an edge or a corner): then nothing is known
+        // where the ray enters and leaves the closed surface of the tree, in order; false if it meets an edge or a corner, or does not go in and out in turn: then nothing is known
         static bool cross(DMeshAABBTree3 tree, Ray3d ray, List<int> hits, List<Crossing> crossings)
         {
             hits.Clear();
             crossings.Clear();
             tree.FindAllHitTriangles(ray, hits);
-            foreach (int t in hits)
-                crossings.Add(new Crossing { At = MeshQueries.TriangleIntersection(tree.Mesh, t, ray).RayParameter, In = tree.Mesh.GetTriNormal(t).Dot(ray.Direction) < 0 });
+            foreach (int t in hits) {
+                IntrRay3Triangle3 hit = MeshQueries.TriangleIntersection(tree.Mesh, t, ray);
+                if (!(hit.TriangleBaryCoords.MinAbs > OnEdge))
+                    return false;
+                crossings.Add(new Crossing { At = hit.RayParameter, In = tree.Mesh.GetTriNormal(t).Dot(ray.Direction) < 0 });
+            }
             crossings.Sort((a, b) => a.At.CompareTo(b.At));
             for (int c = 0; c < crossings.Count; ++c)
                 if (crossings[c].In != (c % 2 == 0))
