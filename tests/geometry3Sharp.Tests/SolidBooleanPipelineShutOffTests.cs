@@ -66,7 +66,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(1, false)] [InlineData(4, false)] [InlineData(2, true)]
+        [InlineData(1, false)] [InlineData(4, false)] [InlineData(2, true)] [InlineData(80, false)]
         public void ATunnelWithALidAtEachEnd_IsNotLostUnsaid(int n, bool bothSides)
         {
             DMesh3 m = Minus(Box(0, 0, 0, 4, 4, 3), Box(-1, 1, 1, 5, 3, 2));
