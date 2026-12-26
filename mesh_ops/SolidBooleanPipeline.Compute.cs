@@ -9,6 +9,21 @@ namespace gs
 {
     public partial class SolidBooleanPipeline
     {
+        // Non-finite coordinates provably fail in ExactMeshBoolean.prepare_input regardless of SafeRounding/operation:
+        // refuse upfront with exact input and vertex witness.
+        bool allInputsFinite(Stopwatch total)
+        {
+            for (int i = 0; i < Inputs.Count; ++i) {
+                int badVid = FindFirstNonFiniteVertex(Inputs[i]);
+                if (badVid >= 0) {
+                    nonFiniteInputIndex = i;
+                    nonFiniteVertexId = badVid;
+                    return fail(PipelineStatus.InvalidInput, "input " + i + " has a non-finite coordinate at vertex " + badVid, total);
+                }
+            }
+            return true;
+        }
+
         // sheetRoute: open tools of a Difference without a stated role are sheets (autoSheet)
         bool computeOnce(Stopwatch total, bool sheetRoute)
         {
@@ -55,16 +70,8 @@ namespace gs
             if (!validateOptions(total))
                 return false;
 
-            // Non-finite coordinates provably fail in ExactMeshBoolean.prepare_input regardless of SafeRounding/operation:
-            // refuse upfront with exact input and vertex witness.
-            for (int i = 0; i < Inputs.Count; ++i) {
-                int badVid = FindFirstNonFiniteVertex(Inputs[i]);
-                if (badVid >= 0) {
-                    nonFiniteInputIndex = i;
-                    nonFiniteVertexId = badVid;
-                    return fail(PipelineStatus.InvalidInput, "input " + i + " has a non-finite coordinate at vertex " + badVid, total);
-                }
-            }
+            if (!allInputsFinite(total))
+                return false;
 
             // 1. the snap to InputGrid (on copies), then the cheap check per input
             var clock = Stopwatch.StartNew();
@@ -229,7 +236,9 @@ namespace gs
                     clock.Restart();
                     for (int k = 0; k < active.Count; ++k) {
                         int i = active[k];
-                        if (Report.InputClosed[i] || isSheet(i))
+                        // (nor one that is closed once its flipped triangles agree, which InputClosed counts as open: the boolean's own verdict,
+                        // as above. Orientation decides about it, no repair does. A sheet stored twice is open, though turning one copy closes it)
+                        if (Report.InputClosed[i] || isSheet(i) || (op.ExactWinding != null && op.ExactWinding[k] && MeshMiteredOffset.ClosesByFoldingASheet(given[i]) == false))
                             continue;
                         DMesh3 repaired;
                         SolidBooleanInputRepair r = repair(i, given[i], out repaired);
@@ -243,6 +252,8 @@ namespace gs
                         Report.RepairedInputs.Add(r);
                         step("InputRepair", i, "input " + i + " is not closed and the boolean refuses it as open (InputRepair = " + InputRepair + ")",
                             "closed by " + r.Method + " on a copy, " + r.TrianglesBefore + " -> " + r.TrianglesAfter + " triangles" + innerShellsText(r)
+                            + (hollowsMade > 0 ? "; the thickened surface encloses " + hollowsMade + " hollow space(s): the input may be meant as a solid" : "")
+                            + (sheetsTwice > 0 ? "; " + sheetsTwice + " part(s) have a sheet stored twice the same way round" : "")
                             + (r.UnclearHollowSpaces > 0 ? "; " + r.UnclearHollowSpaces + " component(s) filled that may be hollow spaces" : "")
                             + (lastClosedInput == i && lossyCopy != null ? "; " + lossyCopy + ", so the result is compared with the inputs as given" : ""));
                         // (a MeshAutoRepair copy that self-intersects where the input did not: the repair crosses the input, eg the fill of the
@@ -300,6 +311,11 @@ namespace gs
                     if (LosesASolidOf(refusalGiven ?? used, op.Rounding, out bool dust)) {
                         BooleanStatus = ExactMeshBoolean.BooleanStatus.RoundingNotClean;
                         return fail(PipelineStatus.BooleanFailed, BooleanStatus + ": a removed piece is a whole component of an input", total);
+                    }
+                    if (dust && RepairOnRefusalRefuseNotConfirmed) {
+                        dustRefused = true;
+                        BooleanStatus = ExactMeshBoolean.BooleanStatus.RoundingNotClean;
+                        return fail(PipelineStatus.BooleanFailed, BooleanStatus + ": a removed piece is a tiny whole component of an input (RepairOnRefusalRefuseNotConfirmed)", total);
                     }
                     Report.RepairVolumeNotConfirmed |= dust;
                 }

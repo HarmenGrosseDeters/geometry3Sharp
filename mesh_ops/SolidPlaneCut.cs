@@ -66,13 +66,13 @@ namespace gs
         public Vector3d PlaneNormal;
         /// <summary> also compute Removed (default true). If one half fails, both are null. false: crossing shells on the removed side alone are not noticed, and corners of Kept at the plane can differ by a rounding </summary>
         public bool ComputeRemoved = true;
-        /// <summary> if Mesh has no triangle groups, give them to the halves: 1 (CutGroupID) on the cut faces, 0 elsewhere (default false: the halves have none either). No effect on a mesh with groups </summary>
-        public bool TagCutFaces = false;
         /// <summary>
         /// solid parts that Mesh stores with both sides of every triangle (files made for renderers have them, #3729) cancel to nothing in the winding number. true (default): the cut uses a copy
         /// with the side that faces out of each such part, as SolidBooleanPipeline.DoubledPartsMode does. false: Mesh as given
         /// </summary>
         public bool ReadOneSide = true;
+        /// <summary> if Mesh has no triangle groups, give them to the halves: 1 (CutGroupID) on the cut faces, 0 elsewhere (default false: the halves have none either). No effect on a mesh with groups </summary>
+        public bool TagCutFaces = false;
 
         // Outputs
         /// <summary> the half on the side the normal points away from (compact, may be empty), or null </summary>
