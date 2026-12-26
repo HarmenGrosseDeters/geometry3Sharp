@@ -513,7 +513,7 @@ namespace gs
 
         // A large smooth fill that will be declined shows that early: made with edges TrialEdges times as long, on a copy of the mesh, it swells and cuts the mesh
         // too. That takes a small part of the time: one triangle for 16, and only up to the smoothing. True if such a fill has
-        // the triangles of a large one, has grown by a twentieth and cuts the mesh (#4081)
+        // the triangles of a large one, has at least twice the area of the flat one and cuts the mesh (#4081)
         bool coarse_fill_cuts(EdgeLoop useLoop, double length)
         {
             if (!(RemeshBeforeSmooth && RemeshAfterSmooth && EnableLaplacianSmooth && ends_early && SmoothSolveIterations > 0 && length > 0)) return false;
@@ -527,7 +527,7 @@ namespace gs
             };
             return trial.fill_once(loop, TrialEdges * length) == 1 && trial.trialCuts;
         }
-        const double TrialEdges = 4, TrialGrowth = 1.05;
+        const double TrialEdges = 4, TrialGrowth = 2;
         internal double TrialTriangles = 2000;      // (a field for the tests)
         bool isTrial, trialCuts;
 
