@@ -109,7 +109,7 @@ namespace gs
     /// Clean parts (PassThroughCleanParts, on by default): a closed component that is clean on its own and whose box meets no other component's box is passed through
     /// untouched, and only the other components go through the stages (design note, option B, stage 0); see PassThroughCleanParts. An input that is clean as a
     /// whole (NotCleanReason empty; any number of parts, their boxes may meet, eg a cavity) is returned as it is (ResultPath PassThrough), unless ConfigureRepair
-    /// is set (a configured tolerance asks for a change of a clean mesh).
+    /// is set (a configured tolerance asks for a change of a clean mesh; clean parts beside a broken one still pass through).
     ///
     /// Supported input range (docs/internal/QA.md 2.5a): every nonzero coordinate has a magnitude in [2^-200, 2^400], no subnormal coordinates, and the extent of the input is
     /// at least 2^-40 of the largest magnitude. Parts that lie far apart
@@ -1165,7 +1165,8 @@ namespace gs
         /// the other components go through the repair stages (at most 64 components; the result is the union). Where the repair result of the others
         /// reaches the box of a passed part, or the union is not clean by NotCleanReason (a part far away makes its degenerate area too large), the input is repaired as a whole
         /// (then, if that fails, the union is returned with ScaleDisparity). An input that is clean as a whole is returned as it is (the needle cleanup of the
-        /// repair would move its corners, #1337), unless ConfigureRepair is set. Off: the whole input goes through the stages, as before.
+        /// repair would move its corners, #1337), unless ConfigureRepair is set: then all parts go through the stages. Clean parts beside a broken one pass through
+        /// with ConfigureRepair too. Off: the whole input goes through the stages, as before.
         /// </summary>
         public bool PassThroughCleanParts = true;
         /// <summary> triangles of the clean parts the last Apply() passed through untouched (PassThroughCleanParts; 0 if none) </summary>
@@ -1212,13 +1213,16 @@ namespace gs
                 return apply_readings();
             if (DisableApplyCacheOnThisThread)
                 return apply_readings_with_lost_parts();
-            resolves = new MeshRobustRepairResolves();
+            resolves = new MeshRobustRepairResolves() { KeepsPutBack = KeepExactOnLoss };
             try {
                 return apply_readings_with_lost_parts();
             } finally {
                 ResolvesAsked = resolves.Asked;
                 ResolvesKept = resolves.Hits;
                 AsGivenRepeats = resolves.RepeatedResults;
+                WallsAsked = resolves.WallsAsked;
+                WallsKept = resolves.WallHits;
+                PutBackKept = resolves.PutBackHits;
                 resolves = null;
                 replacedResult = null;
             }
@@ -1350,6 +1354,11 @@ namespace gs
         /// <summary> (tests, benchmarks) exact resolves the last Apply() asked for, and how many of them it had already computed </summary>
         internal int ResolvesAsked { get; private set; }
         internal int ResolvesKept { get; private set; }
+        /// <summary> output, for the tests: walls and bodies of hollow spaces to be closed in the last Apply(), and those that had been closed before </summary>
+        internal int WallsAsked { get; private set; }
+        internal int WallsKept { get; private set; }
+        /// <summary> output, for the tests: results that had their walls put back before (KeepExactOnLoss) </summary>
+        internal int PutBackKept { get; private set; }
         /// <summary> (tests, benchmarks) refused results that accept_as_given() did not judge again, as it had judged the same mesh before </summary>
         internal int AsGivenRepeats { get; private set; }
         // would the full reading give another mesh anywhere in the running plain one? (one object for all the instances of an Apply(); null: not asked)
@@ -1564,7 +1573,7 @@ namespace gs
             MeshRobustRepairHollows.Counts? hollowCounts = null;
             // (#3248) the walls of the hollow spaces that the result fills are put back, before the check for lost parts, which asks for pieces of them too
             if (ok && hollowReading != null && NoHollowsPutBack == false) {
-                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before, RepairsAWall);
+                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before, RepairsAWall, resolves);
                 if (withWalls == null)
                     hollowCounts = before;      // (the same result: not asked again)
                 HollowSpacesPutBack = withWalls != null;
@@ -1856,6 +1865,9 @@ namespace gs
             }
             bool split = PassThroughCleanParts && passThroughOff == false && RepairF == null && Mesh.TriangleCount > 0
                 && MeshRobustRepairPassThrough.Split(Mesh, MaxFarParts, CheckSelfIntersections, out passed, out rest, out passedBoxes);
+            // (every part is clean, one with a hollow too, whose two boxes meet, but ConfigureRepair asks for a change: as for one part)
+            if (split && ConfigureRepair != null && (rest.TriangleCount == 0 || not_clean_reason(rest, CheckSelfIntersections) == ""))
+                split = false;
             end_phase("pre_pass_through");
             if (split)
                 return apply_passing_through(passed, rest, passedBoxes);
@@ -3814,8 +3826,8 @@ namespace gs
         // input's, inside of the solid too, inner + InnerShare
         AsGivenCandidate best_refused(DMesh3 input, DMesh3 fallback, Func<Vector3d, bool> nested, double inner, double mostNew, double tolOff)
         {
-            double tol = lost_area_tolerance(input, 0), layer = near_layer(input), bestLoss = double.PositiveInfinity, lossOfFallback = double.NaN;
-            AsGivenCandidate best = null;
+            double tol = lost_area_tolerance(input, 0), layer = near_layer(input), lossOfFallback = double.NaN;
+            var close = new List<KeyValuePair<double, AsGivenCandidate>>();
             List<MeshRobustRepairLostParts.Part> parts = null;
             var judged = new List<DMesh3>();
             foreach (AsGivenCandidate c in asGivenCandidates) {
@@ -3828,8 +3840,6 @@ namespace gs
                 if (far_surface(c.Result, input, tolOff) > mostNew || far_surface(input, c.Result, tolOff) > inner + InnerShare)
                     continue;
                 double loss = MeshRobustRepairLoss.Share(input, c.Result, tol, CancelF, true, nested, layer);
-                if (loss >= bestLoss)
-                    continue;
                 // (the fallback's only where it is needed: its mesh is the largest one)
                 if (loss > MeshRobustRepairLoss.MaxShare) {
                     if (double.IsNaN(lossOfFallback))
@@ -3837,6 +3847,12 @@ namespace gs
                     if (loss > 0.5 * lossOfFallback)
                         continue;
                 }
+                close.Add(new KeyValuePair<double, AsGivenCandidate>(loss, c));
+            }
+            // (then those that take long, from the best one on, until one passes them all; OrderBy keeps the order of equal ones)
+            foreach (AsGivenCandidate c in close.OrderBy(k => k.Key).Select(k => k.Value)) {
+                if (CancelF())
+                    return null;
                 if (MeshRobustRepairLoss.FillsEmpty(input, c.Result, fallback, tolOff) || MeshRobustRepairLoss.EmptiesAPart(input, c.Result, fallback))
                     continue;
                 if (c.From != null && RejectTopologyChange && topology_changed(c.From, c.Result))
@@ -3846,10 +3862,9 @@ namespace gs
                 if (MeshRobustRepairLostParts.FirstLost(parts, c.Result) != null || (lostPartInput != null && lost_part(lostPartInput, c.Result))
                     || fills_more_hollows(input, c.Result, fallback) || digs_a_hollow(input, c.Result, fallback))
                     continue;
-                best = c;
-                bestLoss = loss;
+                return CancelF() ? null : c;
             }
-            return CancelF() ? null : best;
+            return null;
         }
         void put_refused(AsGivenCandidate c)
         {
@@ -3872,7 +3887,7 @@ namespace gs
             DMesh3 reading = (coreInputWasGiven ? givenWelded : null) ?? input;
             if (MeshRobustRepairHollows.HasInnerShell(reading) == false)
                 return false;
-            Func<DMesh3, DMesh3> withWalls = m => (NoHollowsPutBack ? null : MeshRobustRepairHollows.WithWalls(reading, input, m, CheckSelfIntersections, CancelF)) ?? m;
+            Func<DMesh3, DMesh3> withWalls = m => (NoHollowsPutBack ? null : MeshRobustRepairHollows.WithWalls(reading, input, m, CheckSelfIntersections, CancelF, resolves)) ?? m;
             DMesh3 walled = withWalls(result);
             MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, input, walled);
             // (not by the number: one filled in exchange for another, smaller one is a loss)

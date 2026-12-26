@@ -123,7 +123,7 @@ namespace gs
         /// (MeshRobustRepair.AddedSurfaceTolerance). NaN if not measured (the run has no result). What it can be worth is in SolidBooleanReport.ClosedOpeningVolumeShare
         /// </summary>
         public double AddedSurfaceShare = double.NaN;
-        /// <summary> with RepairOnRefusal: the copy was taken from RepairOnRefusalCache, no repair ran </summary>
+        /// <summary> with RepairOnRefusal: the copy was kept by an earlier run (RepairOnRefusalCache, RepairOnRefusalRemember), no repair ran </summary>
         public bool Reused;
         // what the copy lacks and adds, and the copy where that is still to be found (InputRepair)
         internal SolidBooleanPipeline.CopyDifference Difference;
@@ -387,12 +387,17 @@ namespace gs
         public List<SolidBooleanDoubledInput> DoubledInputs = new List<SolidBooleanDoubledInput>();
         /// <summary> with RepairOnRefusal: the inputs with closed parts that were inside out and were turned on a copy, or that may be meant that way (UnclearParts) (empty if none) </summary>
         public List<SolidBooleanTurnedInput> TurnedInputs = new List<SolidBooleanTurnedInput>();
+        /// <summary>
+        /// the closed inputs with a hollow space that the result takes for solid only because the surface around it is stored more often than its own walls, eg a box stored twice with its hollow stored once (empty if none).
+        /// A full box and a hollow one in one file have the same triangles, so the file does not say which is meant. Sets RepairVolumeNotConfirmed; the result itself is not changed. ExactMeshBoolean alone does not look for it
+        /// </summary>
+        public List<int> InputsWithFilledHollows = new List<int>();
         /// <summary> the inputs that were repaired, with the method (empty if none) </summary>
         public List<SolidBooleanInputRepair> RepairedInputs = new List<SolidBooleanInputRepair>();
         /// <summary>
         /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError, SolidBooleanPipeline.RepairOnRefusalMaxResultError) or lost a part of them (RepairLostParts),
         /// or an input was open so wide that nobody can know the missing part (RepairOnRefusalMarkOpenShare), or the step
-        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or a side of a part stored with both sides is a guess (SolidBooleanDoubledInput.UnclearSides, also without RepairOnRefusal), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or RepairOnRefusal did so for an input with a negative winding number (SolidBooleanInputRepair.UnclearShellsFilled) or thickened a surface that encloses one (ThickenOpenSheet), or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
+        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or a side of a part stored with both sides is a guess (SolidBooleanDoubledInput.UnclearSides, also without RepairOnRefusal), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or RepairOnRefusal did so for an input with a negative winding number (SolidBooleanInputRepair.UnclearShellsFilled) or thickened a surface that encloses one (ThickenOpenSheet), or copies of the surface around a hollow space fill it (InputsWithFilledHollows, also without a repair), or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
         /// </summary>
         public bool RepairVolumeNotConfirmed;
         /// <summary>
@@ -695,7 +700,7 @@ namespace gs
             /// used as the tool of a Difference) it is about never where the missing face was: the closed copy can enclose
             /// almost nothing, and the cut would remove almost nothing (#1211). Where that fill crosses the input (an open sheet whose
             /// surface crosses the fill of its boundary loop, eg a non-planar or wavy sheet), the closed copy self-intersects: the
-            /// pipeline checks every MeshAutoRepair copy exactly for self-intersections (its own ExactMeshArrangement) and fails
+            /// pipeline checks every MeshAutoRepair copy exactly for self-intersections and fails
             /// with Status OpenInput if the copy has some and the input as given has none (an input that self-intersects already
             /// is used as before; the check runs only for repaired inputs). That also refuses a flat sheet, whose fill lies on it
             /// (coincident faces count). A sheet whose fill neither crosses nor touches it (eg a U-shaped sheet, whose fill closes
@@ -1166,7 +1171,8 @@ namespace gs
         /// <summary>
         /// Per-triangle provenance of Result, indexed by Result triangle id (compacted), or null unless
         /// <see cref="TrackFaceProvenance"/> is true, Compute() succeeded, and no reduction ran.
-        /// Triangles from inputs repaired by InputRepair carry <see cref="TriangleProvenance.None"/>.
+        /// Triangles from inputs repaired by InputRepair carry <see cref="TriangleProvenance.None"/>, and so do those of the strip
+        /// that <see cref="SheetExtension"/> adds. <see cref="TriangleProvenance.Reversed"/> is about the triangle as the caller passed it.
         /// </summary>
         public TriangleProvenance[] ResultProvenance { get; private set; }
         // (tests) runs before the reduction
