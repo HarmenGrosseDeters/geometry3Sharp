@@ -495,6 +495,20 @@ namespace gs
 
         // a coarse fill is made and refined to TargetEdgeLength
         bool refine, bareTried;
+        // measurement only: a fill of a coarser edge length, made and thrown away: what does it tell about the fill of the asked length?
+        bool zzTrial; double zzGrowth; int zzN; bool zzCuts;
+        public static string ZzTry(DMesh3 mesh, EdgeLoop loop, double length)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var f = new SmoothedHoleFill(mesh, loop) { ConstrainToHoleInterior = true, TargetEdgeLength = length, zzTrial = true };
+            f.FillTriangles = new int[0]; f.FillVertices = new int[0];
+            f.fill_once(loop, length);
+            long ms = sw.ElapsedMilliseconds;
+            bool sound = FillIsSound(mesh, f.FillTriangles);
+            string r = $"{f.zzGrowth:F2} {f.zzN} {(f.zzCuts ? 1 : 0)} {f.FillTriangles.Length} {(sound ? 1 : 0)} {ms}ms {sw.ElapsedMilliseconds}ms";
+            f.undo_fill();
+            return r;
+        }
         [ThreadStatic] public static int ZzMode;       // measurement only: 2 PR 4157, 1 PR 4194, 0 with the area rule
         [ThreadStatic] public static double ZzArea; public static double ZzSwell = 3;
 
@@ -1391,6 +1405,7 @@ namespace gs
         bool blows_up(MeshFaceSelection tris, double areaBefore, double targetEdgeLength)
         {
             double area = area_of(tris);
+            if (zzTrial) { zzGrowth = area / areaBefore; zzN = tris.Count; zzCuts = fill_cuts_mesh(tris.ToArray()); return false; }
             ZzArea = Math.Max(ZzArea, area / areaBefore);
             if (ZzMode == 0 && refine && !bareTried && area > ZzSwell * areaBefore) return true;
             // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 334 on real models), which can make five times the triangles
