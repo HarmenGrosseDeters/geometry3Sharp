@@ -230,16 +230,13 @@ namespace g3
                     Index3i a = Tris[pair.a], b = Tris[pair.b];
                     seeds.Add((new[] { a.a, a.b, a.c, b.a, b.b, b.c }, false));
                 }
-                // (the vertex where the material touches itself, a cut may help there; else -1)
-                var contacts = new List<int>();
-                foreach (var seed in seeds) contacts.Add(-1);
-                foreach (var place in Places) {
-                    seeds.Add(place);
-                    contacts.Add(place.Shell ? -1 : place.Vertices[0]);
-                }
+                // (from here on: a material may touch itself at the first vertex, and a cut there is tried first. At the seeds above a cut
+                // first can leave the crossing: SolidFractureTests.SeedsOnACircle_ThroughTheTipOfACavity_AreMovedWhereNeeded)
+                int places = seeds.Count;
+                foreach (var place in Places) seeds.Add(place);
                 for (int i = 0; i < seeds.Count; ++i) {
                     if (is_over(spots)) return;
-                    if (contacts[i] < 0 || !spots.TryCut(contacts[i])) spots.TryDraw(seeds[i].Vertices, seeds[i].Shell);
+                    if (i < places || !spots.TryCut(seeds[i].Vertices[0])) spots.TryDraw(seeds[i].Vertices, seeds[i].Shell);
                 }
             }
 
