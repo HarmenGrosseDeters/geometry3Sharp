@@ -12,7 +12,7 @@ namespace g3
     {
         /// <summary>
         /// precompute constant coefficients of triangle winding number approximation
-        /// p: 'center' of expansion for triangles (area-weighted centroid avg)
+        /// p: 'center' of expansion for triangles (area-weighted centroid avg; plain average if no triangle has an area)
         /// r: max distance from p to triangles
         /// order1: first-order vector coeff
         /// order2: second-order matrix coeff
@@ -30,8 +30,9 @@ namespace g3
 
             // compute area-weighted centroid of triangles, we use this as the expansion point
             Vector3d P0 = Vector3d.Zero, P1 = Vector3d.Zero, P2 = Vector3d.Zero;
-            double sum_area = 0;
+            double sum_area = 0; int count = 0;
             foreach (int tid in triangles) {
+                ++count;
                 if (triCache != null) {
                     double area = triCache.Areas[tid];
                     sum_area += area;
@@ -43,7 +44,19 @@ namespace g3
                     p += area * ((P0 + P1 + P2) / 3.0);
                 }
             }
-            p /= sum_area;
+            if (sum_area == 0 && triCache != null) {
+                // the cache holds area 0 for every triangle with edges below about 1e-8: look at the triangles themselves
+                ComputeCoeffs(mesh, triangles, ref p, ref r, ref order1, ref order2, null);
+                return;
+            }
+            if (sum_area == 0 && count > 0) {       // 0/0: all coefficients are 0, and only the radius needs a center
+                p = Vector3d.Zero;
+                foreach (int tid in triangles) {
+                    mesh.GetTriVertices(tid, ref P0, ref P1, ref P2);
+                    p += (P0 + P1 + P2) / (3.0 * count);
+                }
+            } else if (count > 0)
+                p /= sum_area;
 
             // compute first and second-order coefficients of FWN taylor expansion, as well as
             // 'radius' value r, which is max dist from any tri vertex to p  
@@ -53,7 +66,8 @@ namespace g3
 
                 if (triCache == null) {
                     c = (1.0 / 3.0) * (P0 + P1 + P2);
-                    n = MathUtil.FastNormalArea(ref P0, ref P1, ref P2, out a);
+                    n = (P1 - P0).Cross(P2 - P0);       // MathUtil.FastNormalArea, but also for tiny triangles
+                    a = 0.5 * n.Normalize(0);
                 } else {
                     triCache.GetTriInfo(tid, ref n, ref a, ref c);
                 }
@@ -169,7 +183,7 @@ namespace g3
         /// <summary>
         /// precompute constant coefficients of point winding number approximation
         /// pointAreas must be provided, and pointSet must have vertex normals!
-        /// p: 'center' of expansion for points (area-weighted point avg)
+        /// p: 'center' of expansion for points (area-weighted point avg; plain average if no point has an area)
         /// r: max distance from p to points
         /// order1: first-order vector coeff
         /// order2: second-order matrix coeff
@@ -188,12 +202,18 @@ namespace g3
             r = 0;
 
             // compute area-weighted centroid of points, we use this as the expansion point
-            double sum_area = 0;
+            double sum_area = 0; int count = 0;
             foreach (int vid in points) {
+                ++count;
                 sum_area += pointAreas[vid];
                 p += pointAreas[vid] * pointSet.GetVertex(vid);
             }
-            p /= sum_area;
+            if (sum_area == 0 && count > 0) {       // 0/0: all coefficients are 0, and only the radius needs a center
+                p = Vector3d.Zero;
+                foreach (int vid in points)
+                    p += pointSet.GetVertex(vid) / count;
+            } else if (count > 0)
+                p /= sum_area;
 
             // compute first and second-order coefficients of FWN taylor expansion, as well as
             // 'radius' value r, which is max dist from any tri vertex to p  
