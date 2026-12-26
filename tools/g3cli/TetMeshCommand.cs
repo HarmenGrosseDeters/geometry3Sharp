@@ -66,7 +66,7 @@ namespace g3cli
             c.Run = args => {
                 string output = args.String("output");
                 TetMeshWriter.Format format = TetFormat(args.String("format"), output);
-                var tm = new MeshTetrahedralization((DMesh3)null);
+                var tm = new MeshTetrahedralization((DMesh3)null) { MeasureDistance = true };
                 if (args.Has("relative_alpha")) tm.RelativeAlpha = AtMost(Positive(args, "relative_alpha"), 1000, "relative_alpha");
                 if (args.Has("relative_offset")) tm.RelativeOffset = AtMost(Positive(args, "relative_offset"), 100000, "relative_offset");
                 if (args.Has("min_dihedral")) {
@@ -233,16 +233,22 @@ namespace g3cli
                     ["max_boundary_vertex_to_input"] = Val(fid.MaxBoundaryVertexToInput),
                     ["max_input_vertex_to_boundary"] = Val(fid.MaxInputVertexToBoundary),
                 };
-                if (double.IsNaN(fid.VolumeError) && !tm.FillEnclosedCavities) fid.Judge(t, input);       // (--max-volume-error 0)
+                if (double.IsNaN(fid.VolumeError) && !tm.FillEnclosedCavities) { fid.Judge(t, input); fid.CompareSolid(t, input); fid.MeasureWholeDistance(t, input); }       // (--max-volume-error 0)
                 if (fid.VolumeError > 0.05)
                     warnings.Add(FormattableString.Invariant($"the tets do not follow the input: the volume is off by {100 * fid.VolumeError:0.#} % (a finer wrap: --relative-alpha and --relative-offset)"));
-                if (fid.SurfaceDistance > 0.02 * diagonal)
-                    warnings.Add(FormattableString.Invariant($"the tets do not follow the input everywhere: the surfaces are up to {100 * fid.SurfaceDistance / diagonal:0.#} % of the diagonal apart, eg a filled pocket"));
+                double apart = double.IsNaN(fid.WholeSurfaceDistance) ? fid.SurfaceDistance : fid.WholeSurfaceDistance;
+                if (apart > 0.02 * diagonal)
+                    warnings.Add(FormattableString.Invariant($"the tets do not follow the input everywhere: the surfaces are up to {100 * apart / diagonal:0.#} % of the diagonal apart, eg a filled pocket"));
                 if (fid.Topology == TetMeshFidelity.TopologyResult.Different)
                     warnings.Add("a through hole of the input is filled, separate parts are joined or a narrow gap is bridged in places");
+                else if (fid.SolidTopology == TetMeshFidelity.TopologyResult.Different)
+                    warnings.Add("the tets do not have the shape of the input, whose faces cross: " + fid.ShapeNote);
                 o["fidelity"]["volume_error"] = Val(fid.VolumeError);
                 o["fidelity"]["surface_distance"] = Val(fid.SurfaceDistance);
+                o["fidelity"]["whole_surface_distance"] = Val(fid.WholeSurfaceDistance);
                 o["fidelity"]["topology"] = ToSnake(fid.Topology.ToString());
+                o["fidelity"]["solid_topology"] = ToSnake(fid.SolidTopology.ToString());
+                o["fidelity"]["shape_note"] = fid.ShapeNote;
                 o["input_mesh"] = MeshReport.Metrics(input, false);
                 o["boundary_mesh"] = MeshReport.Metrics(boundary, args.Bool("self_intersections"));
                 o["warnings"] = Warnings(warnings);

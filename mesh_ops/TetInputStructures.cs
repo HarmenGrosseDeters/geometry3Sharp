@@ -11,6 +11,7 @@ namespace gs
     internal sealed class TetInputStructures
     {
         DMesh3 mesh; int stamp; DMeshAABBTree3 tree; AlphaWrapOracle oracle;
+        bool solidKnown; DMesh3 solid; string noSolid;
         TetMesh3 distancesTo; List<(double distance, int v)> distances;
         internal bool Keep = true;                  // (tests: false = new structures each time)
         internal int Built;                         // (tests: trees, oracles and lists of distances)
@@ -18,7 +19,7 @@ namespace gs
         void use(DMesh3 m)
         {
             if (Keep && ReferenceEquals(m, mesh) && m.Timestamp == stamp) return;
-            mesh = m; stamp = m.Timestamp; tree = null; oracle = null; distancesTo = null; distances = null;
+            mesh = m; stamp = m.Timestamp; tree = null; oracle = null; distancesTo = null; distances = null; solidKnown = false; solid = null; noSolid = null;
         }
 
         /// <summary> the box tree of m (with its winding number table, once that was asked for) </summary>
@@ -43,6 +44,17 @@ namespace gs
             use(m);
             if (!ReferenceEquals(result, distancesTo)) { distances = TetMeshFidelity.VertexDistances(m, boundary); distancesTo = result; ++Built; }
             return distances;
+        }
+
+        /// <summary> the solid of m (TetMeshFidelity.SolidOf), null with the reason if there is none; false: cancelled </summary>
+        public bool Solid(DMesh3 m, Func<bool> cancel, out DMesh3 result, out string why)
+        {
+            use(m);
+            if (!solidKnown) {
+                if (!TetMeshFidelity.SolidOf(m, cancel, out solid, out noSolid)) { result = null; why = null; return false; }
+                solidKnown = true; ++Built;
+            }
+            result = solid; why = noSolid; return true;
         }
     }
 }

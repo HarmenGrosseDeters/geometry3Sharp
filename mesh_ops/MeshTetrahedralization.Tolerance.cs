@@ -85,7 +85,7 @@ namespace gs
         bool ComputeWithinTolerance()
         {
             ResetNotStarted(); Error = null; Fidelity = null;
-            bool cancelled() { Status = TetStatus.Cancelled; return false; }
+            bool cancelled() { Status = TetStatus.Cancelled; Result = null; Targets = null; return false; }
             bool refuse(string why) { SurfaceToleranceRefusal = why; return false; }
             if (Mesh == null || Mesh.TriangleCount == 0) return refuse("the input has no triangles");
             if (Mesh.TriangleCount > SurfaceToleranceMaxTriangles) return refuse("the input has " + Mesh.TriangleCount + " triangles, more than SurfaceToleranceMaxTriangles = " + SurfaceToleranceMaxTriangles);
