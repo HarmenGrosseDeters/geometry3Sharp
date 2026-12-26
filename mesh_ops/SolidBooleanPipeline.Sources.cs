@@ -24,6 +24,9 @@ namespace gs
         /// </summary>
         public SourceMap Sources { get; private set; }
 
+        // for tests: how often the last map searched an input for a triangle that neither its id nor its corners named
+        internal int SourceSearchesForTests;
+
         // Inputs as the caller passed them, while Compute() runs with TrackSources
         List<DMesh3> callerInputs;
 
@@ -137,6 +140,7 @@ namespace gs
                 }
                 builder.Add(tid, kind, list);
             }
+            SourceSearchesForTests = match.Searches;
             return builder.Build(match.Tolerance);
         }
 
@@ -160,6 +164,7 @@ namespace gs
             public readonly DMesh3[] Inputs;
             // every On triangle of the boolean's mesh lies on the matched input triangles within this distance
             public readonly double Tolerance;
+            public int Searches;
             readonly List<DMesh3> used;
             readonly List<int> active;
             readonly SourceMap map;
@@ -167,6 +172,10 @@ namespace gs
             readonly Dictionary<TriangleProvenance, TriangleProvenance> matched = new Dictionary<TriangleProvenance, TriangleProvenance>();
             readonly TriangleBoxTree[] trees;
             readonly int[][] treeTriangles;
+            // per input, the triangles by their corner positions: first[key] is the lowest id, next[id] the next one or -1
+            readonly Dictionary<Vector3d, int>[] points;
+            readonly Dictionary<Index3i, int>[] first;
+            readonly int[][] next;
 
             public SourceMatch(List<DMesh3> inputs, List<DMesh3> used, List<int> active, SourceMap map, double grid)
             {
@@ -176,6 +185,9 @@ namespace gs
                 this.map = map;
                 trees = new TriangleBoxTree[Inputs.Length];
                 treeTriangles = new int[Inputs.Length][];
+                points = new Dictionary<Vector3d, int>[Inputs.Length];
+                first = new Dictionary<Index3i, int>[Inputs.Length];
+                next = new int[Inputs.Length][];
                 double size = 0;
                 foreach (DMesh3 m in Inputs)
                     foreach (int v in m.VertexIndices()) {
@@ -234,10 +246,16 @@ namespace gs
                     TriangleProvenance best;
                     double distance;
                     if (!ExactMeshBoolean.best_source(Inputs, candidates, c, bound, out best, out distance)) {
+                        // (a repair renumbers the triangles it keeps: the ones with exactly these corners, before any search)
                         candidates.Clear();
-                        near(input, c, candidates);
-                        if (!ExactMeshBoolean.best_source(Inputs, candidates, c, bound, out best, out distance))
-                            best = TriangleProvenance.None;
+                        sameCorners(input, c, candidates);
+                        if (!ExactMeshBoolean.best_source(Inputs, candidates, c, bound, out best, out distance)) {
+                            candidates.Clear();
+                            ++Searches;
+                            near(input, c, candidates);
+                            if (!ExactMeshBoolean.best_source(Inputs, candidates, c, bound, out best, out distance))
+                                best = TriangleProvenance.None;
+                        }
                     }
                     if (best.IsValid) {
                         Vector3d a = Vector3d.Zero, b = Vector3d.Zero, d = Vector3d.Zero;
@@ -248,6 +266,45 @@ namespace gs
                 }
                 matched[key] = found;
                 return found;
+            }
+
+            // the triangles of an input with these corner positions, in any order
+            void sameCorners(int input, Vector3d[] c, List<TriangleProvenance> candidates)
+            {
+                DMesh3 m = Inputs[input];
+                if (first[input] == null) {
+                    var at = points[input] = new Dictionary<Vector3d, int>(m.VertexCount);
+                    var head = first[input] = new Dictionary<Index3i, int>(m.TriangleCount);
+                    next[input] = new int[m.MaxTriangleID];
+                    Vector3d a = Vector3d.Zero, b = Vector3d.Zero, d = Vector3d.Zero;
+                    for (int t = m.MaxTriangleID - 1; t >= 0; --t) {
+                        if (m.IsTriangle(t) == false)
+                            continue;
+                        m.GetTriVertices(t, ref a, ref b, ref d);
+                        Index3i key = sortedIds(pointId(at, a), pointId(at, b), pointId(at, d));
+                        int after;
+                        next[input][t] = head.TryGetValue(key, out after) ? after : -1;
+                        head[key] = t;
+                    }
+                }
+                int i, j, k, tid;
+                if (points[input].TryGetValue(c[0], out i) && points[input].TryGetValue(c[1], out j) && points[input].TryGetValue(c[2], out k)
+                    && first[input].TryGetValue(sortedIds(i, j, k), out tid))
+                    for (; tid >= 0; tid = next[input][tid])
+                        candidates.Add(new TriangleProvenance { MeshIndex = input, SourceTriangle = tid });
+            }
+
+            static int pointId(Dictionary<Vector3d, int> at, Vector3d p)
+            {
+                int id;
+                if (at.TryGetValue(p, out id) == false)
+                    at[p] = id = at.Count;
+                return id;
+            }
+
+            static Index3i sortedIds(int a, int b, int c)
+            {
+                return new Index3i(Math.Min(a, Math.Min(b, c)), Math.Max(Math.Min(a, b), Math.Min(Math.Max(a, b), c)), Math.Max(a, Math.Max(b, c)));
             }
 
             // the triangles of an input near the corners

@@ -334,27 +334,56 @@ namespace geometry3Sharp.Tests
             AssertOrientations(p, inputs);
         }
 
-        [Fact]
-        public void RepairThatRenumbersTriangles_NamesTheCallersIds()
+        // moved: the repair also moves every vertex by less than the map's tolerance, so no corner position is kept.
+        // spare: the input has one face twice, the other way round, under a lower id
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        public void RepairThatRenumbersTriangles_NamesTheCallersIds(bool moved, bool spare)
         {
             DMesh3 whole = Box(0, 0, 0, 2, 2, 2), open = new DMesh3(whole);
             open.RemoveTriangle(3);
+            if (spare) {
+                var twice = new DMesh3();
+                Index3i f = open.GetTriangle(0);
+                int a = twice.AppendVertex(open.GetVertex(f.a)), b = twice.AppendVertex(open.GetVertex(f.b)), c = twice.AppendVertex(open.GetVertex(f.c));
+                twice.AppendTriangle(a, c, b);
+                int first = twice.MaxVertexID;
+                foreach (int v in open.VertexIndices())
+                    twice.AppendVertex(open.GetVertex(v));
+                foreach (int t in open.TriangleIndices()) {
+                    Index3i g = open.GetTriangle(t);
+                    twice.AppendTriangle(first + g.a, first + g.b, first + g.c);
+                }
+                open = twice;
+            }
+            Vector3d step = moved ? new Vector3d(Math.Pow(2, -50), Math.Pow(2, -50), Math.Pow(2, -50)) : Vector3d.Zero;
             var renumbered = new DMesh3();
             foreach (int v in whole.VertexIndices())
-                renumbered.AppendVertex(whole.GetVertex(v));
+                renumbered.AppendVertex(whole.GetVertex(v) + step);
             foreach (int t in whole.TriangleIndices().Reverse())
                 renumbered.AppendTriangle(whole.GetTriangle(t));
             DMesh3[] inputs = { open, Box(1, 1, 1, 3, 3, 3) };
+            // (moved: a merged triangle may list a neighbour that it covers only within the tolerance)
             SolidBooleanPipeline p = Check(inputs, x => {
                 x.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust;
                 x.SkipAutoRepairForTests = true;
                 x.RobustRepairSetupForTests = r => { r.PassThroughCleanParts = false; r.MinVolumeIoU = 0; r.RepairF = m => new DMesh3(renumbered); };
-            });
+            }, slivers: moved);
             Assert.Single(p.Report.RepairedInputs);
             // the removed triangle's side is the fill; everything else is on a triangle the caller passed
             int unknown = Count(p, SourceKind.Unknown);
             Assert.InRange(unknown, 1, p.Result.TriangleCount / 4);
             Assert.Equal(p.Result.TriangleCount - unknown, Count(p, SourceKind.On));
+            // the triangles that face the same way, also where another one holds the same place
+            Assert.All(p.Result.TriangleIndices().SelectMany(t => Enumerable.Range(0, p.Sources.SourceCount(t)).Select(i => p.Sources.Source(t, i))),
+                s => Assert.False(s.Reversed));
+            // a kept triangle is found by its corners, without a search, unless the repair moved them
+            if (moved)
+                Assert.InRange(p.SourceSearchesForTests, 1, int.MaxValue);
+            else
+                Assert.InRange(p.SourceSearchesForTests, 0, unknown);
         }
 
         [Fact]
