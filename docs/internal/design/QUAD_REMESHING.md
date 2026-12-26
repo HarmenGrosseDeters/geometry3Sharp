@@ -570,6 +570,10 @@ the dislocation count:
 | sphere cap (open) | 96 | 16 | 79.6 | 89 | 1.00 |
 | open patch | 32 | 0 | 2.1 | 41 | boundary: 37 of 42 near it |
 
+**The frame of an edge (#3930, 2026-12-25).** Both axes of the edge's frame are averaged over its two ends. Before, the second axis came from the normal of the corner that the triangle is stored with first, so `C` depended on that order and was not 0 on a cylinder
+(2.09 to 2.95 for 12 columns, now 0). On the test shapes at s = 0.2 `C` goes from 34.5 to 34.4 (sphere) and from 41.0 to 38.0 (torus). With `PureQuads` and `ScaleAndRotation` the first attempt now succeeds in 180 of 180 runs (four shapes, 45 sizes), before in 171.
+The tables of this section are from before the change; `SizeAdaptation = Off` doesn't use the curl.
+
 **Why a uniform spacing cannot do better.** A coframe of unit spacing (two closed 1-forms of unit length, orthogonal) has a vanishing connection form, so it exists only where the Gauss curvature is 0
 (d theta_1 = -omega ^ theta_2, d theta_2 = omega ^ theta_1; both zero means omega = 0, and d omega = K dA). On a curved surface the curvature has to be moved to the cones of the field, and the smoothest field that does it has a curl whose mass
 is about the transport cost of the curvature to the cones (earth mover distance, in units of s). The position field cannot rotate or rescale its lattice, so it pays that mass with dislocations, one per lattice unit. The mass, and so the count,

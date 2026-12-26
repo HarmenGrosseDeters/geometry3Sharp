@@ -38,11 +38,15 @@ namespace g3 {
 
 
 
+		/// <summary>
+		/// N samples of the curve with equal steps of its parameter. An open curve gets its two ends, a closed one does not repeat its
+		/// first point. One sample is the start.
+		/// </summary>
 		public static VectorArray2d SampleT(IParametricCurve2d curve, int N)
 		{
             double fLenT = curve.ParamLength;
 			VectorArray2d vec = new VectorArray2d(N);
-            double divide = (curve.IsClosed) ? (double)N : (double)(N - 1);
+            double divide = (curve.IsClosed) ? (double)N : (double)Math.Max(N - 1, 1);
 			for ( int i = 0; i < N; ++i ) {
 				double t = (double)i / divide;
 				vec[i] = curve.SampleT(t * fLenT);
@@ -51,11 +55,14 @@ namespace g3 {
 		}
 
 
+		/// <summary>
+		/// N samples of the curve from parameter t0 to t1, both included, with equal steps. One sample is that at t0.
+		/// </summary>
 		public static VectorArray2d SampleTRange(IParametricCurve2d curve, int N, double t0, double t1)
 		{
 			VectorArray2d vec = new VectorArray2d(N);
 			for ( int i = 0; i < N; ++i ) {
-				double alpha = (double)i / (double)(N-1);
+				double alpha = (double)i / (double)Math.Max(N-1, 1);
                 double t = (1 - alpha) * t0 + alpha * t1;
 				vec[i] = curve.SampleT(t);
 			}
@@ -99,10 +106,7 @@ namespace g3 {
 
 			double fLen = curve.ArcLength;
             if ( ! (fLen > 0) ) {       // a point: arc length does not say where on the curve a sample is
-                VectorArray2d degen = new VectorArray2d(2);
-                degen[0] = curve.SampleT(0);
-                degen[1] = curve.SampleT(curve.ParamLength);
-                return degen;
+                return SampleT(curve, curve.IsClosed ? nMin : 2);
             }
 			int nSteps = Math.Max( MathUtil.ToIntSaturating(fLen / fSpacing)+1, nMin );
 
@@ -130,6 +134,8 @@ namespace g3 {
 		//      by subdividing the T-interval. This is not precise arc-length sampling but
 		//      is closer than uniform-T along the curve. And it means we don't have to
 		//      do an arc-length evaluation for each point, which is very expensive!!
+		// Only the time interval of the curve is sampled. IsClosed is what the caller has set: for a part of a closed curve
+		// it has to be false, or the last point is left out.
 		public static VectorArray2d SampleNURBSHybrid(NURBSCurve2 curve, double fSpacing)
 		{
 			return SampleNURBSHybrid(curve, fSpacing, MinSamples(curve));
@@ -137,7 +143,7 @@ namespace g3 {
 
 		static VectorArray2d SampleNURBSHybrid(NURBSCurve2 curve, double fSpacing, int nMin)
 		{
-			List<double> intervals = curve.GetParamIntervals();
+			List<double> intervals = GetParamIntervals(curve);
 			int N = intervals.Count-1;
 			int nMinSpan = (N == 1) ? nMin : 2;		// two spans have four samples
 
@@ -160,7 +166,7 @@ namespace g3 {
 				for ( int j = 0; j < nSteps; ++j ) {
 					double a = (double)j * div;
 					double t = (1-a)*t0 + (a)*t1;
-					vec[j] = curve.SampleT(t);
+					vec[j] = curve.GetPosition(t);
 				}
 				spans[i] = vec;
 				nTotal += nSteps;
@@ -174,6 +180,38 @@ namespace g3 {
 			}
 
 			return final;
+		}
+
+
+
+		// the unique knots inside the time interval of the curve (see SetTimeInterval), and its two ends. Outside of [0,1] a periodic
+		// curve repeats its knots, and an open curve has nothing to sample. A knot that differs from the one before or from an end
+		// only by rounding is left out (0.6 and 3 * 0.2)
+		static List<double> GetParamIntervals(NURBSCurve2 curve)
+		{
+			double t0 = curve.GetMinTime(), t1 = curve.GetMaxTime();
+			List<double> knots = curve.GetParamIntervals();
+			double first = 0, last = 0;
+			if ( curve.IsPeriodic ) {
+				first = Math.Floor(t0);
+				last = Math.Floor(t1);
+				if ( first + 1 == first || last + 1 == last )
+					throw new ArgumentException("CurveSampler2: the time interval of the curve is too far from 0");
+			} else {
+				t0 = MathUtil.Clamp(t0, 0.0, 1.0);
+				t1 = MathUtil.Clamp(t1, 0.0, 1.0);
+			}
+			double tol = 4 * MathUtil.Epsilon * Math.Max(1, Math.Max(Math.Abs(t0), Math.Abs(t1)));
+			List<double> intervals = new List<double>() { t0 };
+			for ( double turn = first; turn <= last; ++turn ) {
+				foreach ( double knot in knots ) {
+					double t = turn + knot;
+					if ( t > intervals[intervals.Count-1] + tol && t < t1 - tol )
+						intervals.Add(t);
+				}
+			}
+			intervals.Add(t1);
+			return intervals;
 		}
 
 

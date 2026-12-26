@@ -35,6 +35,11 @@ namespace g3
             order_pieces(tris, source, flipped);
             steps.LapMicroseconds("assembly.order");
             List<int> triGroups = null;
+            // (TrackSources: the pieces as they are before the simplification, which copies its list and leaves these)
+            List<Index3i> pieces = tris;
+            List<int> pieceSource = source;
+            List<bool> pieceFlipped = flipped;
+            ExactPlanarSimplify merged = null;
             SimplifyParallelComponents = 0;
             SimplifyKernelFallbacks = 0;
             SimplifyRemoveDegreeSum = 0;
@@ -61,6 +66,7 @@ namespace g3
                         triGroupKeys[ti] = output_group_of(prepared, it.Mesh, it.Tid);
                     }
                     var simplify = new ExactPlanarSimplify(arr, tris, source, flipped);
+                    merged = simplify;
                     simplify.SetGroupKeys(triGroupKeys);
                     simplify.KernelEars = SimplifyKernelEars;
                     simplify.MinDegreeOrder = SimplifyMinDegreeOrder;
@@ -73,6 +79,7 @@ namespace g3
                     SimplifyDelaunayScans = simplify.DelaunayScans;
                 } else {
                     var simplify = new ExactPlanarSimplify(arr, tris, source, flipped);
+                    merged = simplify;
                     simplify.KernelEars = SimplifyKernelEars;
                     simplify.MinDegreeOrder = SimplifyMinDegreeOrder;
                     simplify.Run(inputPoints);
@@ -91,6 +98,13 @@ namespace g3
                     var it = arr.Triangles[source[t]];
                     triGroups.Add(output_group_of(prepared, it.Mesh, it.Tid));
                 }
+            }
+
+            SourceCover cover = null;
+            if (TrackSources) {
+                // (without merging: each triangle is its piece, with the source and flipped of the list it is in)
+                cover = merged != null ? source_cover(merged, pieces, pieceSource, pieceFlipped, tris) : source_cover(null, tris, source, flipped, tris);
+                steps.LapMicroseconds("assembly.sources");
             }
 
             // corner slots (3 per triangle) joined across the edges where the triangles are neighbours (a forest whose roots
@@ -192,6 +206,8 @@ namespace g3
             }
 
             steps.LapMicroseconds("assembly.split");
+            // (TrackSources, where the triangles are appended one by one: per triangle id its triangle of tris)
+            List<int> pieceOfTid = null;
             if (built) {
                 if (TrackFaceProvenance) {
                     var prov = new TriangleProvenance[result.MaxTriangleID];
@@ -209,6 +225,8 @@ namespace g3
                         result.SetTriangleGroup(t, triGroups[t]);
                 }
             } else {
+                if (TrackSources)
+                    pieceOfTid = new List<int>(tris.Count);
                 List<TriangleProvenance> provList = TrackFaceProvenance ? new List<TriangleProvenance>(tris.Count) : null;
                 var poly = new List<int>();
                 for (int t = 0; t < tris.Count; ++t) {
@@ -236,6 +254,10 @@ namespace g3
                                 while (provList.Count <= tid) provList.Add(TriangleProvenance.None);
                                 provList[tid] = tp;
                             }
+                            if (pieceOfTid != null) {
+                                while (pieceOfTid.Count <= tid) pieceOfTid.Add(-1);
+                                pieceOfTid[tid] = t;
+                            }
                         }
                         continue;
                     }
@@ -249,6 +271,10 @@ namespace g3
                                 while (provList.Count <= tid) provList.Add(TriangleProvenance.None);
                                 provList[tid] = tp;
                             }
+                            if (pieceOfTid != null) {
+                                while (pieceOfTid.Count <= tid) pieceOfTid.Add(-1);
+                                pieceOfTid[tid] = t;
+                            }
                         }
                     }
                 }
@@ -261,6 +287,8 @@ namespace g3
             }
 
             steps.LapMicroseconds("assembly.triangles");
+            if (cover != null)
+                Sources = build_sources(prepared, result, cover, pieceOfTid);
             // with an open input, the per-piece classification (front_generalized_winding) can keep pieces whose fans
             // around a vertex meet only at the vertex (the kept region's boundary, {w = 1/2}, does not run along mesh
             // edges): each such vertex gets one copy per fan, so that the result is a valid mesh without bowties
@@ -1186,10 +1214,32 @@ namespace g3
             if (m == 0)
                 return 0.0;
             int e = ilogb_pos(m);
-            double dsq = point_triangle_dist_sq(scale_vec_pow2(p, -e), scale_vec_pow2(a, -e), scale_vec_pow2(b, -e), scale_vec_pow2(c, -e));
+            p = scale_vec_pow2(p, -e);
+            a = scale_vec_pow2(a, -e);
+            b = scale_vec_pow2(b, -e);
+            c = scale_vec_pow2(c, -e);
+            double dsq;
+            if (is_thin(a, b, c)) {
+                // (Ericson's formulas lose digits beside a thin triangle, about eps / sin^2 of its angles; the library's query does not)
+                var triangle = new Triangle3d(a, b, c);
+                dsq = DistPoint3Triangle3.DistanceSqr(ref p, ref triangle, out _, out _);
+            } else
+                dsq = point_triangle_dist_sq(p, a, b, c);
             if (double.IsNaN(dsq))
                 return double.PositiveInfinity;
             return dsq <= 0 ? 0.0 : ldexp_exact(Math.Sqrt(dsq), e);
+        }
+
+        // whether the height on the longest edge is at most about a thirtieth of it (the library's query switches at the same bound)
+        static bool is_thin(Vector3d a, Vector3d b, Vector3d c)
+        {
+            Vector3d ab = b - a, ac = c - a;
+            double longest = ab.LengthSquared, other = ac.LengthSquared, third = (c - b).LengthSquared;
+            if (other > longest)
+                longest = other;
+            if (third > longest)
+                longest = third;
+            return ab.Cross(ac).LengthSquared <= 1e-3 * longest * longest;
         }
 
         internal static double min_vertex_dist_sq(Vector3d p, Vector3d a, Vector3d b, Vector3d c)

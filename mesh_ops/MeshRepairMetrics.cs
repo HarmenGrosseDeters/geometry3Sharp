@@ -128,6 +128,25 @@ namespace gs
             return self_intersection_pairs(after, 1, isNew, cancel).Count > 0;
         }
 
+        /// <summary>
+        /// SelfIntersectionsAtMost(mesh, limit) with the vertices at one position taken as one vertex, so that the triangles of an unwelded
+        /// mesh touch at their common edges and corners without counting: ExactMeshArrangement.SelfIntersectingPairs of the mesh (finite
+        /// coordinates), without its intersection points. -1 if cancelled
+        /// </summary>
+        internal static int SelfIntersectionsByPosition(DMesh3 mesh, int limit = int.MaxValue, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken))
+        {
+            // (a pair that meets beyond its common positions meets beyond its common vertices too, so the positions are needed for those only)
+            var at = new Lazy<int[]>(() => byPosition(mesh));
+            Func<int, int, bool> meets = (ta, tb) => {
+                Index3i ia = mesh.GetTriangle(ta), ib = mesh.GetTriangle(tb);
+                Triangle3d A = triangle(mesh, ta), B = triangle(mesh, tb);
+                return Remesher.pair_intersects(ia, ref A, ib, ref B)
+                    && Remesher.pair_intersects(mapped(ia, at.Value), ref A, mapped(ib, at.Value), ref B);
+            };
+            int count = self_intersection_pairs(mesh, limit >= int.MaxValue - 1 ? int.MaxValue : Math.Max(limit, 0) + 1, meets, cancel).Count;
+            return cancel.IsCancellationRequested ? -1 : count;
+        }
+
         // for each vertex the lowest ID of the vertices at its position (+0.0 makes -0.0 and 0.0 one key)
         static int[] byPosition(DMesh3 mesh)
         {
@@ -698,16 +717,25 @@ namespace gs
                 Index2i et = mesh.GetEdgeT(eid);
                 if (et.b == DMesh3.InvalidID)
                     continue;
-                Index2i ev = mesh.GetEdgeV(eid);
-                Index3i ta = mesh.GetTriangle(et.a), tb = mesh.GetTriangle(et.b);
-                if ((IndexUtil.find_tri_ordered_edge(ev.a, ev.b, ref ta) != DMesh3.InvalidID)
-                    == (IndexUtil.find_tri_ordered_edge(ev.a, ev.b, ref tb) != DMesh3.InvalidID))
+                if (run_the_same_way(mesh, eid, et))
                     n++;
             }
             return n;
         }
 
-        /// <summary> interior edges whose triangles fold over by more than maxAngle degrees (non-degenerate triangles) </summary>
+        // do both triangles et of the edge run through it in the same direction?
+        static bool run_the_same_way(DMesh3 mesh, int eid, Index2i et)
+        {
+            Index2i ev = mesh.GetEdgeV(eid);
+            Index3i ta = mesh.GetTriangle(et.a), tb = mesh.GetTriangle(et.b);
+            return (IndexUtil.find_tri_ordered_edge(ev.a, ev.b, ref ta) != DMesh3.InvalidID)
+                == (IndexUtil.find_tri_ordered_edge(ev.a, ev.b, ref tb) != DMesh3.InvalidID);
+        }
+
+        /// <summary>
+        /// interior edges whose triangles fold over by more than maxAngle degrees (non-degenerate triangles). The orientation does not matter: a flat pair with one
+        /// triangle turned over is no fold (InconsistentlyOrientedEdges counts it)
+        /// </summary>
         public static List<int> FoldedEdges(DMesh3 mesh, double maxAngle = 175)
         {
             double cos = Math.Cos(maxAngle * MathUtil.Deg2Rad);
@@ -717,7 +745,8 @@ namespace gs
                 if (et.b < 0) continue;
                 Triangle3d A = triangle(mesh, et.a), B = triangle(mesh, et.b);
                 if (ExactTriangleIntersection.IsDegenerate(ref A) || ExactTriangleIntersection.IsDegenerate(ref B)) continue;
-                if (mesh.GetTriNormal(et.a).Dot(mesh.GetTriNormal(et.b)) < cos)
+                double dot = mesh.GetTriNormal(et.a).Dot(mesh.GetTriNormal(et.b));
+                if ((run_the_same_way(mesh, eid, et) ? -dot : dot) < cos)
                     result.Add(eid);
             }
             return result;

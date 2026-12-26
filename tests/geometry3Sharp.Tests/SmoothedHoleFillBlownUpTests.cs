@@ -1,0 +1,362 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    // #4081: the smoothing can swell a fill to many times its area. The remeshing then makes tens of thousands to millions of triangles, and the
+    // check declines the fill; that was repeated with every edge length
+    public class SmoothedHoleFillBlownUpTests
+    {
+        const int N0 = 64;
+
+        // a horn, closed at the bottom and open at the top, whose wall rises 'steep' over 0.02 in each ring: the smoothed fill rises far above the
+        // hole. With a lid (a box of its own above the hole) the fill runs into it. gentle: so many rings at the hole rise 0.05 only
+        static DMesh3 Horn(double steep, bool lid, int N = N0, int gentle = 0)
+        {
+            int rings = 4 + gentle;
+            double Depth(int k) => 0.05 * Math.Min(k, gentle) + steep * Math.Max(0, k - gentle);
+            var m = new DMesh3();
+            for (int k = 0; k < rings; ++k)
+                for (int i = 0; i < N; ++i) {
+                    double t = 2 * Math.PI * i / N, r = 1 + 0.02 * k;
+                    m.AppendVertex(new Vector3d(r * Math.Cos(t), r * Math.Sin(t), -Depth(k)));
+                }
+            for (int k = 0; k + 1 < rings; ++k)
+                for (int i = 0; i < N; ++i) {
+                    int j = (i + 1) % N;
+                    m.AppendTriangle(k * N + i, (k + 1) * N + i, (k + 1) * N + j);
+                    m.AppendTriangle(k * N + i, (k + 1) * N + j, k * N + j);
+                }
+            int bottom = m.AppendVertex(new Vector3d(0, 0, -Depth(rings - 1)));
+            for (int i = 0; i < N; ++i)
+                m.AppendTriangle(bottom, (rings - 1) * N + (i + 1) % N, (rings - 1) * N + i);
+            if (lid) {
+                var g = new GridBox3Generator { Box = new Box3d(new Vector3d(0.2, 0.1, 1.5), new Vector3d(3, 3, 0.1)), EdgeVertices = 3, NoSharedVertices = false };
+                g.Generate();
+                new MeshEditor(m).AppendMesh(g.MakeDMesh());
+            }
+            return m;
+        }
+
+        static SmoothedHoleFill Fill(DMesh3 m)
+        {
+            EdgeLoop l = Assert.Single(new MeshBoundaryLoops(m));
+            return new SmoothedHoleFill(m, l) { TargetEdgeLength = l.Vertices.Select((v, i) => m.GetVertex(v).Distance(m.GetVertex(l.Vertices[(i + 1) % l.Vertices.Length]))).Average() };
+        }
+
+        static IEnumerable<string> Triples(DMesh3 m, IEnumerable<int> tris) => tris.Select(t => m.GetTriangle(t)).Select(t => string.Join(" ", new[] { t.a, t.b, t.c }.OrderBy(x => x))).OrderBy(x => x);
+
+        [Fact]
+        public void AFillThatRunsFarThroughTheMesh_IsDeclinedOnce_AndTheBareTriangulationTaken()
+        {
+            DMesh3 m = Horn(2, true), bare = Horn(2, true);
+            SmoothedHoleFill f = Fill(m);
+            Assert.True(f.Apply());
+            Assert.Equal(2, f.AttemptCount);        // (7 before, with 180,000 triangles made for nothing)
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            Assert.Empty(f.FillVertices);
+            Assert.False(f.SurroundingsRemeshed);
+            var liepa = new LiepaHoleFill(bare, new MeshBoundaryLoops(bare)[0]);
+            Assert.True(liepa.Apply(), liepa.FailureReason);
+            Assert.Equal(Triples(bare, bare.TriangleIndices()), Triples(m, m.TriangleIndices()));
+        }
+
+        // a fill that swells as much but is in nobody's way is what the caller asked for: it stays
+        [Fact]
+        public void AFillThatRisesFar_ButMeetsNothing_Stays()
+        {
+            DMesh3 m = Horn(2, false);
+            SmoothedHoleFill f = Fill(m);
+            Assert.True(f.Apply());
+            Assert.Equal(1, f.AttemptCount);
+            Assert.True(f.FillTriangles.Length > 10000);
+            Assert.True(m.IsClosed());
+            Assert.True(f.FillTriangles.Max(t => m.GetTriCentroid(t).z) > 3);
+            Assert.True(f.FillTriangles.Sum(t => m.GetTriArea(t)) > 15 * Math.PI);        // (15 times the area of the hole)
+        }
+
+        // (22 s to 60 s before, all seven attempts)
+        [Fact]
+        public void AFillThatRisesFartherStill_IsDeclinedOnce_AlsoIfItMeetsNothing()
+        {
+            DMesh3 m = Horn(8, false);
+            SmoothedHoleFill f = Fill(m);
+            Assert.True(f.Apply());
+            Assert.Equal(2, f.AttemptCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            Assert.Equal(N0 - 2, f.FillTriangles.Length);
+        }
+
+        // above the 500 vertices of LiepaHoleFill the flat triangulation takes its place (no way to fill the hole without remeshing the surroundings before)
+        [Theory]
+        [InlineData(2, true)] [InlineData(8, false)]
+        public void ALongLoop_WhoseFillSwells_GetsTheFlatTriangulation(double steep, bool lid)
+        {
+            const int N = 520;
+            DMesh3 m = Horn(steep, lid, N);
+            EdgeLoop l = Assert.Single(new MeshBoundaryLoops(m));
+            Assert.True(l.Vertices.Length > SmoothedHoleFill.LongLoopVertices);
+            var f = new SmoothedHoleFill(m, l) { TargetEdgeLength = 0.1 };
+            Assert.True(f.Apply());
+            Assert.Equal(2, f.AttemptCount);
+            Assert.Equal(N - 2, f.FillTriangles.Length);
+            Assert.Empty(f.FillVertices);
+            Assert.False(f.SurroundingsRemeshed);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+        }
+
+        // the fill does not swell as much, but is declined. After a large one only the clearly coarser lengths come before the bare triangulation (after a
+        // small one all do, AFillOfFewTriangles_IsStillTried), and where it cuts the mesh already before the second remeshing (the lid), that is not done
+        [Theory]
+        [InlineData(0.2, 0.03, 18000, 20000, 2, 3048)] [InlineData(0.5, 0.03, 5000, 12000, 5, N0 - 2)] [InlineData(1, 0.03, 5000, 14000, 4, N0 - 2)]
+        [InlineData(1, 0.088, 8000, 10000, 2, N0 - 2)]      // (the edges of the rim, 0.098, are not clearly longer)
+        [InlineData(2, 0.0245, 13000, 14000, 2, N0 - 2)]    // (this one blew up: no other length)
+        public void AfterALargeFillThatIsDeclined_ComeTheCoarserLengths_ThenTheBareTriangulation(double steep, double length, int least, int most, int attempts, int triangles)
+        {
+            DMesh3 m = Horn(steep, true);
+            SmoothedHoleFill f = Fill(m);
+            f.TargetEdgeLength = length;
+            f.ConstrainToHoleInterior = true;
+            Assert.True(f.Apply());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            Assert.Equal(attempts, f.AttemptCount);        // (up to 7 before)
+            Assert.Equal(triangles, f.FillTriangles.Length);
+            Assert.InRange(f.MostTriangles, Math.Max(least, SmoothedHoleFill.LargeFill), most);     // (18,248, 38,098 and 73,762 without the early end)
+        }
+
+        // edges far shorter than those of the rim: the large fill is declined, and a coarser one is as smooth and far closer to the surface that was
+        // there than the bare triangulation (0.09 of the hole's diameter)
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void AFineLength_OnACurvedSurface_GetsACoarserSmoothFill(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            const double R = 0.35;
+            DMesh3 full = new Sphere3Generator_NormalizedCube { EdgeVertices = 30, Radius = 1 }.Generate().MakeDMesh();
+            foreach (int v in full.VertexIndices()) {
+                Vector3d p = full.GetVertex(v);
+                full.SetVertex(v, p * (1 + 0.02 * Math.Sin(8 * p.x + 1) * Math.Cos(8 * p.y + 2) * Math.Sin(8 * p.z - 1)));
+            }
+            Vector3d c = new Vector3d(0.95, 0.17, -0.17).Normalized;
+            var a = new DMesh3(full);
+            foreach (int t in full.TriangleIndices())
+                if (full.GetTriCentroid(t).Distance(c) < R) a.RemoveTriangle(t, true, false);
+            DMesh3 m = Invariance.Transformed(a, s);
+            SmoothedHoleFill f = Fill(m);
+            f.TargetEdgeLength *= 0.25;
+            Assert.True(f.Apply());
+            Assert.True(f.AttemptCount > 1);
+            Assert.InRange(f.FillTriangles.Length, 200, 2000);
+            Assert.False(f.SurroundingsRemeshed);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            var tree = new DMeshAABBTree3(m, true);
+            double far = full.VertexIndices().Select(v => full.GetVertex(v)).Where(p => p.Distance(c) < R)
+                .Max(p => Math.Sqrt(MeshQueries.TriangleDistance(m, tree.FindNearestTriangle(s.Apply(p)), s.Apply(p)).DistanceSquared));
+            Assert.True(far < 0.03 * 2 * R * s.Scale, $"{far / (2 * R * s.Scale)}");
+            if (s.IsExact) {
+                SmoothedHoleFill fa = Fill(a);
+                fa.TargetEdgeLength *= 0.25;
+                Assert.True(fa.Apply());
+                Assert.Equal(a.TriangleIndices().Select(t => a.GetTriangle(t)), m.TriangleIndices().Select(t => m.GetTriangle(t)));
+                foreach (int v in a.VertexIndices()) Assert.Equal(s.Apply(a.GetVertex(v)), m.GetVertex(v));
+            }
+        }
+
+        // the refined fill starts from the triangulation of LiepaHoleFill only: a long loop keeps its remeshed fill
+        [Fact]
+        public void ALongLoop_KeepsItsRemeshedFill_AlsoWithRefineAndFair()
+        {
+            DMesh3 m = Horn(0.01, false, 520);
+            var f = new SmoothedHoleFill(m, Assert.Single(new MeshBoundaryLoops(m))) { TargetEdgeLength = 0.1, ConstrainToHoleInterior = true, RefineAndFair = true };
+            Assert.True(f.Apply());
+            Assert.Equal(1, f.AttemptCount);
+            Assert.False(f.RefinedAndFaired);
+            Assert.True(f.FillVertices.Length > 0);
+            Assert.True(m.IsClosed());
+        }
+
+        // the fill that also remeshes the surroundings ends as early; without another way to fill the hole the mesh is put back
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void WithTheSurroundings_ItIsDeclinedToo(bool fallBack)
+        {
+            DMesh3 m = Horn(2, true, N0, 2), before = Horn(2, true, N0, 2);
+            SmoothedHoleFill f = Fill(m);
+            f.KeepSurroundings = false;
+            f.FallBackToConstrained = fallBack;
+            Assert.Equal(fallBack, f.Apply());
+            Assert.Equal(fallBack, f.ConstrainedFallbackUsed);
+            Assert.False(f.RestoreIncomplete);
+            Assert.Equal(fallBack ? 2 : 1, f.AttemptCount);
+            Assert.True(f.MostTriangles < 10000, $"{f.MostTriangles}");
+            if (fallBack) { Assert.Equal("", MeshRobustRepair.NotCleanReason(m)); return; }
+            AssertSameMesh(before, m);
+        }
+
+        static void AssertSameMesh(DMesh3 before, DMesh3 m)
+        {
+            Assert.Equal(Triples(before, before.TriangleIndices()), Triples(m, m.TriangleIndices()));
+            foreach (int v in before.VertexIndices()) Assert.Equal(before.GetVertex(v), m.GetVertex(v));
+        }
+
+        // a prism of n sides, H high, with a hole of four edges in one side, 'size' high from the top; the bottom and the top are fans
+        static DMesh3 Prism(int n, double R, double H, double size)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < 2 * n; ++i) {
+                double a = 2 * Math.PI * (i % n) / n;
+                m.AppendVertex(new Vector3d(R * Math.Cos(a), R * Math.Sin(a), i < n ? 0 : H));
+            }
+            int bottom = m.AppendVertex(Vector3d.Zero), top = m.AppendVertex(new Vector3d(0, 0, H));
+            int u0 = m.AppendVertex(m.GetVertex(n) - size * Vector3d.AxisZ), u1 = m.AppendVertex(m.GetVertex(n + 1) - size * Vector3d.AxisZ);
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n, ti = n + i, tj = n + j;
+                m.AppendTriangle(top, ti, tj);
+                m.AppendTriangle(bottom, j, i);
+                if (i == 0) { m.AppendTriangle(0, 1, u1); m.AppendTriangle(0, u1, u0); }
+                else if (i == 1) { m.AppendTriangle(1, j, tj); m.AppendTriangle(1, tj, u1); m.AppendTriangle(u1, tj, n + 1); }
+                else if (j == 0) { m.AppendTriangle(i, 0, u0); m.AppendTriangle(i, u0, ti); m.AppendTriangle(ti, u0, n); }
+                else { m.AppendTriangle(i, j, tj); m.AppendTriangle(i, tj, ti); }
+            }
+            return m;
+        }
+
+        // the remeshing of the surroundings pulls a long thin prism together to needles and splits those on and on: 70,000 triangles for an area
+        // of 4,800, whose fill is declined
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void ARemeshingThatRunsAway_IsStopped(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 m = Invariance.Transformed(Prism(29, 0.5, 40, 0.1), s), before = new DMesh3(m);
+            var f = new SmoothedHoleFill(m, new MeshBoundaryLoops(m)[0]) { TargetEdgeLength = 0.28 * s.Scale, KeepSurroundings = false, FallBackToConstrained = false };
+            Assert.False(f.Apply());
+            Assert.False(f.RestoreIncomplete);
+            Assert.True(f.MostTriangles < 1000, $"{f.MostTriangles}");      // (5,000 left of them before)
+            AssertSameMesh(before, m);
+        }
+
+        // where the fill inside the hole is declined and the surroundings would need far more triangles than the hole, they are not remeshed;
+        // a hole that is a good part of the surroundings, and a caller who asks for them, get their fill tried as before
+        [Theory]
+        [InlineData(0.05, 5000, true, true)] [InlineData(0.05, 6500, true, false)]
+        [InlineData(0.05, 5000, false, false)] [InlineData(0.4, 100, true, false)]
+        public void SurroundingsOfFarMoreTriangles_AreNotRemeshed(double size, double limit, bool keep, bool declined)
+        {
+            // (a cube with a hole over the whole width of a side strip: area 6)
+            DMesh3 m = Prism(4, Math.Sqrt(0.5), 1, size), before = new DMesh3(m);
+            var f = new SmoothedHoleFill(m, new MeshBoundaryLoops(m)[0]) {
+                TargetEdgeLength = 0.05, KeepSurroundings = keep, FallBackToConstrained = false, DeclineConstrainedForTests = keep, SurroundingsTriangles = limit };
+            bool ok = f.Apply();
+            Assert.Equal(declined, f.MostTriangles < 100);
+            if (declined) { Assert.False(ok); Assert.False(f.RestoreIncomplete); AssertSameMesh(before, m); }
+        }
+
+        // (14 million triangles, out of memory or hours before)
+        [Fact]
+        public void ATinyHole_EndsAtOnce()
+        {
+            DMesh3 m = Prism(4, Math.Sqrt(0.5), 1, 1e-3), before = new DMesh3(m);
+            var f = new SmoothedHoleFill(m, new MeshBoundaryLoops(m)[0]) { TargetEdgeLength = 1e-3, DeclineConstrainedForTests = true };
+            Assert.False(f.Apply());
+            Assert.Equal("", f.RestoreIncomplete ? "not put back" : "");
+            AssertSameMesh(before, m);
+        }
+
+        // more than one round of smoothing: none follows on a fill that blew up
+        [Fact]
+        public void MoreRounds_EndToo()
+        {
+            DMesh3 m = Horn(2, true);
+            SmoothedHoleFill f = Fill(m);
+            f.SmoothSolveIterations = 3;
+            Assert.True(f.Apply());
+            Assert.Equal(2, f.AttemptCount);
+            Assert.True(f.MostTriangles < 10000, $"{f.MostTriangles}");
+        }
+
+        // many triangles alone are no reason to stop: the area needs them
+        [Fact]
+        public void ManyTriangles_ThatTheAreaNeeds_AreMade()
+        {
+            DMesh3 m = Prism(4, Math.Sqrt(0.5), 1, 0.05);
+            var f = new SmoothedHoleFill(m, new MeshBoundaryLoops(m)[0]) { TargetEdgeLength = 0.02, KeepSurroundings = false, FallBackToConstrained = false };
+            f.Apply();
+            Assert.True(f.MostTriangles > 1000, $"{f.MostTriangles}");      // (more than 10,000 in the first remeshing; the smoothing then shrinks the part)
+        }
+
+        // a fill with an offset is meant to leave the surface
+        [Fact]
+        public void WithAnOffset_NothingEndsEarly()
+        {
+            DMesh3 m = Horn(8, false);
+            SmoothedHoleFill f = Fill(m);
+            f.ConstrainToHoleInterior = true;
+            f.OffsetDistance = 0.1;
+            f.OffsetDirection = Vector3d.AxisZ;
+            f.Apply();
+            Assert.True(f.MostTriangles > 10000, $"{f.MostTriangles}");
+        }
+
+        // a caller who sets up the remeshing, eg with shorter edges, gets what they ask for
+        [Fact]
+        public void WithOwnRemesherSettings_NothingEndsEarly()
+        {
+            DMesh3 m = Horn(2, true, N0, 2);
+            SmoothedHoleFill f = Fill(m);
+            f.KeepSurroundings = false;
+            f.FallBackToConstrained = false;
+            f.ConfigureRemesherF = (r, first) => { };
+            f.Apply();
+            Assert.True(f.MostTriangles > 10000, $"{f.MostTriangles}");
+        }
+
+        // a small one is remeshed and checked as before (no time to save); the second case passes 5,000 triangles with the third length only
+        [Theory]
+        [InlineData(0.5, 40, 7)] [InlineData(1, 40, 6)]
+        public void AFillOfFewTriangles_IsStillTried(double steep, int n, int attempts)
+        {
+            DMesh3 m = Horn(steep, true, n);
+            SmoothedHoleFill f = Fill(m);
+            Assert.True(f.Apply());
+            Assert.Equal(attempts, f.AttemptCount);
+        }
+
+        [Fact]
+        public void TheSameInstance_Twice()
+        {
+            DMesh3 m = Horn(2, true);
+            SmoothedHoleFill f = Fill(m);
+            Assert.True(f.Apply());
+            List<string> first = Triples(m, f.FillTriangles).ToList();
+            foreach (int t in f.FillTriangles) m.RemoveTriangle(t, false, false);
+            f.FillLoop = new MeshBoundaryLoops(m)[0];
+            Assert.True(f.Apply());
+            Assert.Equal(2, f.AttemptCount);
+            Assert.Equal(first, Triples(m, f.FillTriangles));
+        }
+
+        public static IEnumerable<object[]> Frames() => Similarity.Names();
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void EveryFrame(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 a = Horn(2, true), b = Invariance.Transformed(a, s);
+            SmoothedHoleFill fa = Fill(a), fb = Fill(b);
+            Assert.True(fa.Apply());
+            Assert.True(fb.Apply());
+            Assert.Equal(2, fb.AttemptCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(b));
+            if (s.IsExact) {
+                Assert.Equal(a.TriangleIndices().Select(t => a.GetTriangle(t)), b.TriangleIndices().Select(t => b.GetTriangle(t)));
+                foreach (int v in a.VertexIndices()) Assert.Equal(s.Apply(a.GetVertex(v)), b.GetVertex(v));
+            }
+        }
+    }
+}

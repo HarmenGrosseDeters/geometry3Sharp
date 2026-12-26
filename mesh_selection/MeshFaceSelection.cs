@@ -235,15 +235,16 @@ namespace g3
 
 
         /// <summary>
-        /// find set of tris just outside border of selection
+        /// find set of tris just outside border of selection (each once, also where it touches several selected ones)
         /// </summary>
         public List<int> FindNeighbourTris()
         {
             List<int> result = new List<int>();
+            HashSet<int> found = new HashSet<int>();
             foreach (int tid in Selected) {
                 Index3i nbr_tris = Mesh.GetTriNeighbourTris(tid);
                 for (int j = 0; j < 3; ++j) {
-                    if (nbr_tris[j] != DMesh3.InvalidID && IsSelected(nbr_tris[j]) == false)
+                    if (nbr_tris[j] != DMesh3.InvalidID && IsSelected(nbr_tris[j]) == false && found.Add(nbr_tris[j]))
                         result.Add(nbr_tris[j]);
                 }
             }
@@ -574,7 +575,44 @@ namespace g3
                         border_edges++;
                 }
             }
-            return border_edges > 2;
+            return border_edges > 2 || has_second_fan(vid);
+        }
+        // a fan that closes around vid has no border edge, so the count above does not see it: compare the fan of one selected
+        // triangle with all selected triangles at vid
+        private bool has_second_fan(int vid)
+        {
+            int count = 0, tStart = DMesh3.InvalidID;
+            foreach (int tid in Mesh.VtxTrianglesItr(vid)) {
+                if (IsSelected(tid)) {
+                    count++;
+                    tStart = tid;
+                }
+            }
+            if (count < 2)
+                return false;
+            Index3i te = Mesh.GetTriEdges(tStart);
+            int fan = 1;
+            for (int j = 0; j < 3; ++j) {
+                if (Mesh.edge_has_v(te[j], vid) == false)
+                    continue;
+                int tid = tStart, eid = te[j];
+                while (true) {
+                    tid = Mesh.edge_other_t(eid, tid);
+                    if (tid == tStart)
+                        return fan < count;     // closed, so the other direction would count the same triangles again
+                    if (tid == DMesh3.InvalidID || IsSelected(tid) == false)
+                        break;
+                    fan++;
+                    Index3i next = Mesh.GetTriEdges(tid);
+                    for (int k = 0; k < 3; ++k) {
+                        if (next[k] != eid && Mesh.edge_has_v(next[k], vid)) {
+                            eid = next[k];
+                            break;
+                        }
+                    }
+                }
+            }
+            return fan < count;
         }
 
 

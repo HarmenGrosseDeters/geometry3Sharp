@@ -2690,7 +2690,7 @@ namespace geometry3Sharp.Tests
     public static class MineTestTerrain
     {
         /// <summary> Packs a height function over <paramref name="tiles"/> x <paramref name="tiles"/> km into a store. </summary>
-        public static DgmTileStore FromFunction(int tiles, Func<double, double, double> z)
+        internal static DgmTileStore FromFunction(int tiles, Func<double, double, double> z)
         {
             int n = tiles * tiles;
             var raw = new float[n][];

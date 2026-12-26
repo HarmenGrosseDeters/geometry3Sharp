@@ -73,7 +73,8 @@ if (robust.Apply()) {
 
 ### Progressive Fallback Ladder
 
-1. **Clean pass-through (`PassThroughCleanParts`, default `true`):** Clean isolated closed components (up to 64, non-touching boxes) pass through untouched (`PassedThroughTriangles`). An input that is clean as a whole (including cavities) returns immediately (`ResultPath = PassThrough`, leaving `RepairVolumeIoU` and `PhaseMilliseconds` empty) unless `ConfigureRepair` is set (e.g., to enforce a custom `MinEdgeLengthTol`). Where all that is left beside the clean parts is loose triangles that enclose nothing, the clean parts are the result, and `LooseTrianglesLeftOut` counts the triangles.
+1. **Clean pass-through (`PassThroughCleanParts`, default `true`):** Clean isolated closed components (up to 64, non-touching boxes) pass through untouched (`PassedThroughTriangles`). An input that is clean as a whole (including cavities) returns immediately (`ResultPath = PassThrough`, leaving `RepairVolumeIoU` and `PhaseMilliseconds` empty) unless `ConfigureRepair` is set (e.g., to enforce a custom `MinEdgeLengthTol`): then every part is repaired. Clean parts beside a broken one pass through either way. Where all that is left beside the clean parts is loose triangles that enclose nothing, the clean parts are the result, and `LooseTrianglesLeftOut` counts the triangles.
+   - With such a tolerance set, look at `ResultPath`: only `Repair` has applied it.
 2. **Topology-preserving repair:** Runs `MeshAutoRepair` + `MeshPostRepairCleanup`. Accepted if clean and within `MinVolumeIoU`.
 3. **Exact self-intersection resolve (`UsedExactResolve`):** Runs `ExactMeshBoolean.Resolve` with `SafeRounding` (`RoundingMaxDisplacement`, `RoundingUlpFactor`, `RoundingAbsoluteTolerance`, `RoundingMaxPairTests`, `StrictRounding`). Separates touching vertices if needed (`SeparateFraction`).
 4. **Winding-number solidification (`UsedSolidify`):** Rebuilds the solid via `MeshWindingNumberSolidify` when exact resolve cannot produce a clean result or loses volume (`UsedInput` reverts to the input, using its oriented welded copy for soups/flipped meshes). Post-processing reduces the contour via localized self-intersection replay (unchecked Pass 1, then replaying from the contour with `PreventSelfIntersections` only around Pass-1 SI neighborhoods, falling back to a full checked pass if needed).
@@ -317,13 +318,22 @@ Bulk use: the check of `MinimalHoleFill` scans the mesh once per hole, `O(M)` pe
 
 `SmoothedHoleFill` (it adds vertices) stays the closest to a removed curved surface: median deviation 0.39 % of the diagonal against 0.68 % for `LiepaHoleFill` and 0.66 % for `MinimalHoleFill`. Choose `LiepaHoleFill` when the loop vertices must stay the only vertices.
 
+For a hole in a flat face, or a missing flat lid, set `SmoothedHoleFill.EnableLaplacianSmooth = false`: the fill then stays in the plane of the rim and still gets triangles of `TargetEdgeLength`. The smoothing can bend a fill out of a flat face. On 929 holes cut into flat faces of 118 real models, 199 fills were more than 5 % of the hole's diameter off, and 2 without smoothing.
+
+- The setting is for holes that you know to be flat. Where the rim is flat but the missing part was not (a cut-off cap or dome), the smooth fill came closer more often: without smoothing 46 of 227 such fills got worse and 19 better.
+- `MinimalHoleFill` is the choice for a flat hole that needs no new vertices.
+
 `SmoothedHoleFill.KeepSurroundings` (on by default) keeps every triangle and vertex around the hole.
 
 - Where no sound fill inside the hole is possible (without folds, intersections and triangles of area 0), two rings of triangles around the hole are remeshed. `SurroundingsRemeshed` is then true, and corners and edges next to the hole can be cut off.
 - With `ConstrainToHoleInterior` such a hole is refused.
+- Where no fill inside the hole is possible (eg the hole touches another body) and the one that remeshes the surroundings loses more than a quarter of the part's volume (or of the cube of the hole's diameter, and `VolumeGuard`), `Apply()` is false and the mesh is as before; `VolumeChange` tells the loss.
 - `KeepSurroundings = false` always remeshes the surroundings, limited by `VolumeGuard`. On 17 holes of 10 real models this moved the old surface by up to 13 % of the hole's diameter, and the fill was farther from the removed surface on all 17. Neither way was smoother in general (the old one on 8 of 17).
 - With `OffsetDistance` the surroundings are always remeshed.
 - `SmoothingFailed` is true if the fill was made without its smoothing, because the solve failed (a vertex near the hole that is not finite, for example). `AutoHoleFill` passes it on.
+- A hole of three vertices gets its one triangle, also with `OffsetDistance`. In every mode, `Apply()` returns false and leaves the hole open where that triangle cuts the mesh or has no area.
+- Where the slopes around the hole would make the smooth surface swell far beyond the hole (more than 10 times its area and into the mesh, or more than 50 times, and more than 10,000 triangles), the fill is the bare `LiepaHoleFill` triangulation where that one is sound.
+- After a smooth fill of 5,000 triangles or more that is not sound, only clearly longer edges are tried (as with a `TargetEdgeLength` far below the edges of the rim), then the bare triangulation; after a smaller one all other edge lengths. Above 500 vertices the bare triangulation is one in the plane of the loop, for a loop that is flat to 1 % of its extent.
 
 `SmoothedHoleFill.RefineAndFair` (opt-in, for a fill inside the hole) replaces a remeshed inner fill by the `LiepaHoleFill` triangulation, refined to the edge length of the loop and faired to continue the mesh tangentially. If that is not possible, or the inner fill has no new vertices, the fill is the same as without it, bit for bit (the next hole filled in the same mesh can then differ, because free ids are reused in another order); `RefinedAndFaired` tells which one was made. `TargetEdgeLength` does not act on it.
 

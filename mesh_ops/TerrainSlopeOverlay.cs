@@ -204,6 +204,44 @@ namespace gs
         public readonly List<int> NearTerrain = new List<int>();
         public AxisAlignedBox2d NearBox = AxisAlignedBox2d.Empty;
 
+        /// <summary> #4045: two boundary edges of A on one line segment (the slope steps there), each with the other </summary>
+        internal readonly Dictionary<int, int> StepTwin = new Dictionary<int, int>();
+        readonly Dictionary<int, List<int>> stepFaces = new Dictionary<int, List<int>>();
+
+        void find_steps()
+        {
+            StepTwin.Clear(); stepFaces.Clear();
+            var at = new Dictionary<Segment2dKey, int>();
+            foreach (int e in A.BoundaryEdgeIndices()) {
+                Index2i ev = A.GetEdgeV(e);
+                Vector2d p = A.GetVertex(ev.a).xy, q = A.GetVertex(ev.b).xy;
+                if (p.x > q.x || (p.x == q.x && p.y > q.y)) { Vector2d s = p; p = q; q = s; }
+                var k = new Segment2dKey() { P = p, Q = q };
+                int o;
+                if (at.TryGetValue(k, out o)) { StepTwin[e] = o; StepTwin[o] = e; } else at[k] = e;
+            }
+        }
+        struct Segment2dKey : IEquatable<Segment2dKey>
+        {
+            public Vector2d P, Q;
+            public bool Equals(Segment2dKey o) { return P == o.P && Q == o.Q; }
+            public override int GetHashCode() { return P.GetHashCode() * 31 + Q.GetHashCode(); }
+        }
+
+        /// <summary> the overlay face in terrain triangle tb at boundary edge e of A (null if none) </summary>
+        internal Face StepNeighbour(int e, int tb)
+        {
+            Index2i ef;
+            return EdgeFaces.TryGetValue(ekey(0, e, tb), out ef) ? Faces[ef.a] : null;
+        }
+
+        bool negative_on(Face f, int e)
+        {
+            foreach (OEdge oe in f.Edges)
+                if (ekind(oe.Key) == 0 && eedge(oe.Key) == e) return Sign[oe.P] < 0 || Sign[oe.Q] < 0;
+            return false;
+        }
+
         public bool Compute()
         {
             // (a second call starts from scratch)
@@ -255,6 +293,7 @@ namespace gs
                 if (overlaps > 0) { Problem = $"{overlaps} pairs of terrain triangles overlap in XY"; NotHeightField = true; return false; }
             }
             PhaseSeconds["index"] = sw.Elapsed.TotalSeconds; sw.Restart();
+            find_steps();
             var hits = new List<int>();
             var uf = new List<int>();
             Func<int, int> find = null;
@@ -303,6 +342,13 @@ namespace gs
 
                     var f = new Face() { TA = ta, TB = tb };
                     int fi = Faces.Count;
+                    if (StepTwin.Count > 0)
+                        foreach (int e in ae)
+                            if (StepTwin.ContainsKey(e)) {
+                                List<int> l;
+                                if (stepFaces.TryGetValue(e, out l) == false) stepFaces[e] = l = new List<int>();
+                                l.Add(fi);
+                            }
                     Faces.Add(f); uf.Add(fi);
                     if (joined != null) joined.Add(fi);
                     FaceOf[fkey(ta, tb)] = fi;
@@ -398,6 +444,21 @@ namespace gs
                         } else EdgeFaces[oe.Key] = new Index2i(fi, -1);
                     }
                     if (changes != 0 && changes != 2) { Problem = $"overlay face ({ta}, {tb}) has {changes} sign changes"; return false; }
+                }
+            }
+
+            foreach (var st in StepTwin) {
+                if (st.Key > st.Value) continue;
+                List<int> l;
+                if (stepFaces.TryGetValue(st.Key, out l) == false) continue;
+                foreach (int fi in l) {
+                    Face g = StepNeighbour(st.Value, Faces[fi].TB);
+                    if (g == null) continue;
+                    if (negative_on(Faces[fi], st.Key) == false || negative_on(g, st.Value) == false) continue;
+                    int fg = FaceOf[fkey(g.TA, g.TB)];
+                    int r0 = find(fi), r1 = find(fg);
+                    if (r0 != r1) uf[Math.Max(r0, r1)] = Math.Min(r0, r1);
+                    if (joined != null) joined.Union(fi, fg);
                 }
             }
 
@@ -809,9 +870,26 @@ namespace gs
             if (ExactPredicates.Orient2d(b0, b1, a0) == 0) { at = a0; ta = 0; tb = clamp01((a0 - b0).Dot(db) / db.LengthSquared); return; }
             if (ExactPredicates.Orient2d(b0, b1, a1) == 0) { at = a1; ta = 1; tb = clamp01((a1 - b0).Dot(db) / db.LengthSquared); return; }
             double den = da.x * db.y - da.y * db.x;
+            // (#4110: two edges on one line up to rounding, eg a toe along a terrain edge in a turned frame, cross anywhere: rounded,
+            // ta and tb were two places metres apart, each with the height of its own edge. Then their exact values, rounded once)
+            if (!(Math.Abs(den) > NearParallel * (Math.Abs(da.x * db.y) + Math.Abs(da.y * db.x)))) {
+                exact_crossing(a0, a1, b0, b1, out ta, out tb);
+                return;
+            }
             ta = (d0.x * db.y - d0.y * db.x) / den;
             tb = (d0.x * da.y - d0.y * da.x) / den;
             ta = clamp01(ta); tb = clamp01(tb);
+        }
+
+        const double NearParallel = 1.0 / (1 << 20);
+
+        static void exact_crossing(Vector2d a0, Vector2d a1, Vector2d b0, Vector2d b1, out double ta, out double tb)
+        {
+            ExactDyadic ax = ExactDyadic.Of(a0.x), ay = ExactDyadic.Of(a0.y), bx = ExactDyadic.Of(b0.x), by = ExactDyadic.Of(b0.y);
+            ExactDyadic dax = ExactDyadic.Of(a1.x) - ax, day = ExactDyadic.Of(a1.y) - ay, dbx = ExactDyadic.Of(b1.x) - bx, dby = ExactDyadic.Of(b1.y) - by;
+            ExactDyadic dx = bx - ax, dy = by - ay, den = dax * dby - day * dbx;
+            ta = clamp01(ExactDyadic.Quotient(dx * dby - dy * dbx, den));
+            tb = clamp01(ExactDyadic.Quotient(dx * day - dy * dax, den));
         }
 
         static double clamp01(double t) { return (t >= 0) ? (t <= 1 ? t : 1) : 0; }

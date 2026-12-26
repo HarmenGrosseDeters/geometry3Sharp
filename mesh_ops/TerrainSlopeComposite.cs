@@ -37,6 +37,8 @@ namespace gs
         readonly Dictionary<int, List<int>> facesOfA = new Dictionary<int, List<int>>(), facesOfB = new Dictionary<int, List<int>>();
         // (shared with the partner of a mixed run, which writes into the same meshes)
         Dictionary<Vector3d, int> regionVerts = new Dictionary<Vector3d, int>(), compVerts = new Dictionary<Vector3d, int>();
+        // the height of the terrain at the crossings on it, one for each place
+        readonly Dictionary<Vector2d, double> terrainZ = new Dictionary<Vector2d, double>();
         readonly Dictionary<long, Vector2d> nudged = new Dictionary<long, Vector2d>(EdgeKeyComparer.Instance);
 
         readonly double minFeature;
@@ -176,13 +178,13 @@ namespace gs
         public bool Build()
         {
             // (a second call starts from scratch)
-            facesOfA.Clear(); facesOfB.Clear(); noSnap.Clear(); catchOwn.Clear(); nudged.Clear();
+            facesOfA.Clear(); facesOfB.Clear(); noSnap.Clear(); catchOwn.Clear(); nudged.Clear(); terrainZ.Clear(); notJoined.Clear();
             alongEdge = false;
             RegionFailed = false; Builds = 0; RegionFailures = 0;
             if (Partner != null) {
                 Partner.partnerNoSnap.Clear();
                 if (Partner.B != B) throw new ArgumentException("SlopeComposite: the partner overlays another terrain");
-                Partner.facesOfA.Clear(); Partner.facesOfB.Clear(); Partner.noSnap.Clear(); Partner.catchOwn.Clear(); Partner.nudged.Clear();
+                Partner.facesOfA.Clear(); Partner.facesOfB.Clear(); Partner.noSnap.Clear(); Partner.catchOwn.Clear(); Partner.nudged.Clear(); Partner.terrainZ.Clear();
                 Partner.alongEdge = false;
             }
             Thrown = null;
@@ -205,7 +207,10 @@ namespace gs
                 }
             while (true) {
                 ++Builds;
-                if (build_once() && no_overlaps()) return true;
+                if (build_once() && no_overlaps()) {
+                    if (steeper_by_join()) continue;
+                    return true;
+                }
                 // a snapped or merged catch point can cross another part of the boundary where the features are below
                 // MinFeatureSize: those points keep their own positions, and the composite is built again
                 Func<int> held = () => noSnap.Count + (Partner != null ? Partner.noSnap.Count + Partner.partnerNoSnap.Count : 0);
@@ -215,11 +220,13 @@ namespace gs
                 if (Partner != null)
                     foreach (long k in Partner.movedInFailure) (Partner.partnerSnapped.Contains(k) ? Partner.partnerNoSnap : Partner.noSnap).Add(k);
                 if (held() != before) continue;
-                // (#3817: nothing left to hold: once more, from scratch, with the nudge along axis-parallel terrain edges)
-                if (alongEdge) return false;
+                // (nothing left to hold: once more, from scratch, with the nudge along axis-parallel terrain edges (#3817), and
+                // if that fails too with the crossings at a terrain vertex joined (#4110))
+                if (atVertex) return false;
                 foreach (SlopeComposite c in Partner != null ? new[] { this, Partner } : new[] { this }) {
+                    if (c.alongEdge) c.atVertex = true;
                     c.alongEdge = true;
-                    c.noSnap.Clear(); c.partnerNoSnap.Clear(); c.nudged.Clear(); c.catchOwn.Clear();
+                    c.noSnap.Clear(); c.partnerNoSnap.Clear(); c.nudged.Clear(); c.terrainZ.Clear(); c.catchOwn.Clear();
                 }
             }
         }
@@ -394,6 +401,65 @@ namespace gs
                     l.Add(g);
                 }
             }
+            // where a catch point of both is at one XY (moved there, or both at a corner of the toe) the composite has one
+            // vertex: at the terrain's height if a terrain vertex is there, else at the cut's
+            var cutAt = new Dictionary<Vector2d, Vector3d>();
+            foreach (var q in mineAt) if (cutAt.ContainsKey(q.Value.xy) == false) cutAt[q.Value.xy] = q.Value;
+            foreach (long k in keys) {
+                Vector3d one;
+                if (cutAt.TryGetValue(Partner.catchAt[k].xy, out one) == false || notJoined.Contains(one.xy)) continue;
+                if (joinAt.ContainsKey(one.xy) == false) joinAt[one.xy] = one;
+                // (the terrain vertices of its terrain triangle, or of its terrain edge)
+                Index3i bv;
+                if (SlopeTerrainOverlay.ekind(k) == 0) bv = B.GetTriangle(SlopeTerrainOverlay.etri(k));
+                else { Index2i be = B.GetEdgeV(SlopeTerrainOverlay.eedge(k)); bv = new Index3i(be.a, be.b, be.b); }
+                foreach (int v in new[] { bv.a, bv.b, bv.c }) {
+                    Vector3d q = B.GetVertex(v);
+                    if (q.xy == one.xy && Math.Abs(q.z - one.z) <= JoinHeight) joinAt[one.xy] = new Vector3d(q.x + 0.0, q.y + 0.0, q.z + 0.0);
+                }
+            }
+        }
+
+        /// <summary>
+        /// a mixed run: at a toe crossing the cut and the fill have one XY, but each its own height, λ below the toe and λ
+        /// above it. In Region both stay, as the exact check needs them; in Composite those within JoinHeight of each other
+        /// are one vertex, or the terrain between the two catch lines, which has one height there, would leave a slit along
+        /// one of them (#3907). The composite's surface changes there by up to MaxJoin, which the certificate adds
+        /// </summary>
+        public double JoinHeight;
+        // (the joined vertex at the XY of each toe crossing, and the largest change of a height by it, rounded up)
+        Dictionary<Vector2d, Vector3d> joinAt = new Dictionary<Vector2d, Vector3d>();
+        double maxJoin;
+        internal double MaxJoin { get { return Partner == null ? maxJoin : Math.Max(maxJoin, Partner.maxJoin); } }
+        /// <summary>
+        /// a mixed run: whether a slope triangle (group, corners) with a joined vertex is still not steeper than its slope.
+        /// Where one is (a needle, narrower than JoinHeight needs), that crossing keeps two vertices
+        /// </summary>
+        public Func<int, Vector3d, Vector3d, Vector3d, bool> JoinCheck;
+        readonly HashSet<Vector2d> notJoined = new HashSet<Vector2d>();
+        List<int> joinedSlopes = new List<int>();
+
+        bool steeper_by_join()
+        {
+            int before = notJoined.Count;
+            foreach (int t in joinedSlopes) {
+                Index3i tv = Composite.GetTriangle(t);
+                Vector3d a = Composite.GetVertex(tv.a), b = Composite.GetVertex(tv.b), c = Composite.GetVertex(tv.c);
+                if (JoinCheck == null || JoinCheck(Composite.GetTriangleGroup(t), a, b, c)) continue;
+                foreach (Vector3d p in new[] { a, b, c })
+                    if (joinAt.ContainsKey(p.xy)) notJoined.Add(p.xy);
+            }
+            return notJoined.Count != before;
+        }
+
+        Vector3d joined(Vector3d p)
+        {
+            Vector3d q;
+            if (joinAt.Count == 0 || joinAt.TryGetValue(p.xy, out q) == false || p.z == q.z) return p;
+            double d = Math.Abs(p.z - q.z);
+            if (!(d <= JoinHeight)) return p;
+            maxJoin = Math.Max(maxJoin, ExactInterval.Up(d));
+            return q;
         }
 
         // per terrain triangle without a region face next to a replaced one: the points of the replaced one's part
@@ -564,7 +630,12 @@ namespace gs
                 c.catchAt.Clear();
                 c.snap_catch_points();
             }
-            if (Partner != null) snap_partner();
+            joinAt.Clear(); joinedSlopes.Clear(); maxJoin = 0;
+            if (Partner != null) {
+                Partner.maxJoin = 0;
+                Partner.joinAt = joinAt; Partner.JoinHeight = JoinHeight; Partner.joinedSlopes = joinedSlopes;
+                snap_partner();
+            }
             regionVerts.Clear(); compVerts.Clear();
             RegionParent.Clear();
             Region = new DMesh3(false, false, false, true);
@@ -1071,7 +1142,7 @@ namespace gs
                     if (c.catchOwn.TryGetValue(kv.Key, out own) == false || (own.x == kv.Value.x && own.y == kv.Value.y)) continue;
                     int cv;
                     // (a moved point the composite does not have: nothing to bound it by)
-                    if (compVerts.TryGetValue(kv.Value, out cv) == false) { SnapWorstCatchOwn = own; SnapWorstCatchAt = kv.Value; return double.PositiveInfinity; }
+                    if (compVerts.TryGetValue(joined(kv.Value), out cv) == false) { SnapWorstCatchOwn = own; SnapWorstCatchAt = kv.Value; return double.PositiveInfinity; }
                     double d = own.xy.Distance(kv.Value.xy), d0;
                     if (moved.TryGetValue(cv, out d0) == false || d > d0) { moved[cv] = d; movedFrom[cv] = own; }
                 }
@@ -1185,6 +1256,40 @@ namespace gs
             return m;
         }
 
+        /// <summary>
+        /// the overlay's catch lines at the places this composite gave their points (its snap, merge and nudge, and in a mixed
+        /// run the partner snap), so that they are the edges the slope part and the terrain part share. Points that fall
+        /// together are one; the segment between them goes, and the one next to it takes the larger of their proven bounds.
+        /// A line that falls together as a whole stays as the overlay has it: the region has nothing there, and the proven
+        /// bound needs a segment nearby. New lines: the overlay's stay (a mixed run places them again)
+        /// </summary>
+        internal List<CatchLine> PlacedCatchLines()
+        {
+            var lines = new List<CatchLine>();
+            for (int li = 0; li < O.CatchLines.Count; ++li) {
+                CatchLine own = O.CatchLines[li];
+                List<long> keys = O.CatchKeys[li];
+                var l = new CatchLine() { Closed = own.Closed, StartReason = own.StartReason, EndReason = own.EndReason };
+                // (the bound of dropped segments that the next one kept takes)
+                double dropped = 0;
+                for (int i = 0; i < own.Gradient.Count; ++i) {
+                    Vector3d p = joined(catchAt[keys[i]]), q = joined(catchAt[keys[(i + 1) % keys.Count]]);
+                    if (p.xy == q.xy) {
+                        if (l.ProvenBand.Count > 0) l.ProvenBand[l.ProvenBand.Count - 1] = MathUtil.MaxExact(l.ProvenBand[l.ProvenBand.Count - 1], own.ProvenBand[i]);
+                        else dropped = MathUtil.MaxExact(dropped, own.ProvenBand[i]);
+                        continue;
+                    }
+                    l.Points.Add(p);
+                    l.Gradient.Add(own.Gradient[i]); l.Tangential.Add(own.Tangential[i]);
+                    l.ProvenBand.Add(MathUtil.MaxExact(own.ProvenBand[i], dropped));
+                    dropped = 0;
+                }
+                if (own.Closed == false) l.Points.Add(joined(catchAt[keys[keys.Count - 1]]));
+                lines.Add(l.Gradient.Count >= (own.Closed ? 3 : 1) ? l : own);
+            }
+            return lines;
+        }
+
         /// <summary> added to the slope surface's group ids (the second overlay of a mixed run: its pieces after the first's) </summary>
         public int GroupOffset;
         /// <summary> build the whole terrain with the region replaced (else only the replacement: Replaced are not in it) </summary>
@@ -1268,11 +1373,13 @@ namespace gs
         void emit(bool slope, int group, Vector3d a, Vector3d b, Vector3d c, int parent = -1)
         {
             if (ExactPredicates.Orient2d(a.xy, b.xy, c.xy) < 0) { Vector3d x = b; b = c; c = x; }
-            int ca = vertex(Composite, compVerts, a), cb = vertex(Composite, compVerts, b), cc = vertex(Composite, compVerts, c);
+            Vector3d ja = joined(a), jb = joined(b), jc = joined(c);
+            int ca = vertex(Composite, compVerts, ja), cb = vertex(Composite, compVerts, jb), cc = vertex(Composite, compVerts, jc);
             int tid = Composite.AppendTriangle(ca, cb, cc, group);
             if (tid < 0)
                 throw new InvalidOperationException("SlopeComposite: non-manifold composite");
             constructed.Add(tid);
+            if (slope && (ja != a || jb != b || jc != c)) joinedSlopes.Add(tid);
             if (slope) {
                 int ra = vertex(Region, regionVerts, a), rb = vertex(Region, regionVerts, b), rc = vertex(Region, regionVerts, c);
                 int rt = Region.AppendTriangle(ra, rb, rc, group);
@@ -1362,12 +1469,48 @@ namespace gs
                     bool onBoundary = slope ? O.EdgeFaces[oe.Key].b == -1 : O.BoundaryKind(SlopeTerrainOverlay.eedge(oe.Key)) != 0;
                     if (onBoundary == false) continue;
                     int sp = O.Sign[oe.P], sq = O.Sign[oe.Q];
+                    if (slope == false && step_part(oe, f, tri, (a, b) => constraints.Add(new Index2i(idx(a), idx(b))))) continue;
                     if (sp < 0 && sq < 0) constraints.Add(new Index2i(idx(V(oe.P)), idx(V(oe.Q))));
                     else if (sp < 0) constraints.Add(new Index2i(idx(V(oe.P)), idx(C(oe.Key))));
                     else if (sq < 0) constraints.Add(new Index2i(idx(C(oe.Key)), idx(V(oe.Q))));
                 }
             }
             return inp;
+        }
+
+        bool same_step(Node a, Node b)
+        {
+            if (a.Catch || b.Catch || SlopeTerrainOverlay.vkind(a.Key) != 2 || SlopeTerrainOverlay.vkind(b.Key) != 2) return false;
+            int o;
+            return SlopeTerrainOverlay.vsecond(a.Key) == SlopeTerrainOverlay.vsecond(b.Key)
+                && O.StepTwin.TryGetValue(SlopeTerrainOverlay.vfirst(a.Key), out o) && o == SlopeTerrainOverlay.vfirst(b.Key);
+        }
+
+        // the edge oe of the slope is one side of a step whose other side is in the region too: the terrain ends only where one of the two
+        // slopes is below it. Added once, from the side with the lower edge id; false if it is no such edge
+        bool step_part(SlopeTerrainOverlay.OEdge oe, SlopeTerrainOverlay.Face f, int tb, Action<Node, Node> add)
+        {
+            int e = SlopeTerrainOverlay.eedge(oe.Key), o;
+            if (O.StepTwin.TryGetValue(e, out o) == false) return false;
+            var g = O.StepNeighbour(o, tb);
+            if (g == null || g.Region == false) return false;
+            SlopeTerrainOverlay.OEdge ox = default(SlopeTerrainOverlay.OEdge);
+            foreach (var x in g.Edges) if (SlopeTerrainOverlay.ekind(x.Key) == 0 && SlopeTerrainOverlay.eedge(x.Key) == o) ox = x;
+            int sp = O.Sign[oe.P], sq = O.Sign[oe.Q], tq = O.Sign[ox.P], tp = O.Sign[ox.Q];       // (the other side runs from Q to P)
+            if ((sp > 0 && sq > 0) || (tp > 0 && tq > 0)) return false;
+            if (e > o) return true;
+            Node P = V(oe.P), Q = V(oe.Q), P2 = V(ox.Q), Q2 = V(ox.P), c = C(oe.Key), c2 = C(ox.Key);
+            bool all = sp < 0 && sq < 0, all2 = tp < 0 && tq < 0;
+            if (all && all2) return true;
+            if (all) { if (tp < 0) add(c2, Q); else add(P, c2); return true; }
+            if (all2) { if (sp < 0) add(c, Q2); else add(P2, c); return true; }
+            if ((sp < 0) == (tp < 0)) { add(c, c2); return true; }
+            // (from both ends: apart, or over each other)
+            Vector2d a = O.VertexXY(oe.P), d = O.VertexXY(oe.Q) - a;
+            double s1 = (catchAt[oe.Key].xy - a).Dot(d), s2 = (catchAt[ox.Key].xy - a).Dot(d);
+            if (sp < 0) { if (s1 <= s2) { add(P, c); add(c2, Q2); } else { add(P, c2); add(c, Q2); } }
+            else { if (s2 <= s1) { add(P2, c2); add(c, Q); } else { add(P2, c); add(c2, Q); } }
+            return true;
         }
 
         // the moved catch points of a failed partial triangle keep their own positions in the next build
@@ -1574,7 +1717,11 @@ namespace gs
             });
             var raw = new List<KeyValuePair<Node, bool>>();
             if (runs.Count == 0 || runs[0][0].Key.Key != c0) raw.Add(new KeyValuePair<Node, bool>(V(c0), false));
-            foreach (var run in runs) raw.AddRange(run);
+            foreach (var run in runs) {
+                // (the slope steps here, and both sides are in the region: no end of it)
+                if (raw.Count >= 2 && raw[raw.Count - 2].Value && run[0].Value && same_step(raw[raw.Count - 1].Key, run[0].Key)) raw.RemoveAt(raw.Count - 1);
+                raw.AddRange(run);
+            }
             if (raw[raw.Count - 1].Key.Key != c1 || raw[raw.Count - 1].Key.Catch) raw.Add(new KeyValuePair<Node, bool>(V(c1), false));
             // (the flag of the last node is the gap after it, so false at the end)
             for (int i = 0; i < raw.Count; ++i) {
@@ -1610,9 +1757,22 @@ namespace gs
                 zs = kind == 2 ? edge_z(SlopeTerrainOverlay.vfirst(k), xy) : tri_z(O.Container(k), xy);
             }
             if (kind == 2 && slope == false && O.BoundaryKind(SlopeTerrainOverlay.vfirst(k)) != 0) {
-                xy = nudge(k, xy);
                 Vector3d end;
+                if (atVertex && at_terrain_vertex(k, xy, out end)) return end;
+                xy = nudge(k, xy);
                 if (escaped(k, xy, out end)) return end;
+            }
+            // (#4110: at an end of its terrain edge it is that terrain vertex, and the crossings that are moved to one place there have one
+            // height: interpolated along each edge the heights differ by ulps, and the surface has a crack between two vertices)
+            if (kind == 2 && slope == false) {
+                Index2i ev = B.GetEdgeV(SlopeTerrainOverlay.vsecond(k));
+                foreach (int ve in new[] { ev.a, ev.b }) {
+                    Vector3d v = B.GetVertex(ve);
+                    if (v.x == xy.x && v.y == xy.y) return new Vector3d(v.x + 0.0, v.y + 0.0, v.z + 0.0);
+                }
+                double z;
+                if (terrainZ.TryGetValue(xy, out z)) zt = z;
+                else terrainZ[xy] = zt;
             }
             return new Vector3d(xy.x, xy.y, slope ? zs : zt);
         }
@@ -1714,6 +1874,35 @@ namespace gs
             return r;
         }
 
+        // (#4110) set for a build that failed with alongEdge too: the crossings of a boundary edge of the slope with the terrain edges at
+        // a terrain vertex that it passes within rounding are one node
+        bool atVertex;
+
+        // the crossing k, at x, lies within a few ulps of the coordinates' scale of an end of its terrain edge: it is that terrain
+        // vertex, moved off the slope side by ulps if it is on it. All terrain edges at the vertex cross the slope's edge there,
+        // closer together than the nudge moves them, so each on its own they can change their order along the edge and the region's
+        // boundary crosses itself; as one node they cannot. (Ulps of the scale: the same in every 2^k scaling)
+        bool at_terrain_vertex(long k, Vector2d x, out Vector3d end)
+        {
+            int ea = SlopeTerrainOverlay.vfirst(k);
+            Index2i ev = B.GetEdgeV(SlopeTerrainOverlay.vsecond(k));
+            Vector2d e0, e1;
+            slope_on_left(ea, out e0, out e1);
+            foreach (int ve in new[] { ev.a, ev.b }) {
+                Vector3d v = B.GetVertex(ve);
+                double near = AtVertexUlps * UlpOfScale(Math.Max(Math.Max(Math.Max(Math.Abs(e0.x), Math.Abs(e0.y)), Math.Max(Math.Abs(e1.x), Math.Abs(e1.y))),
+                                                                 Math.Max(Math.Abs(v.x), Math.Abs(v.y))));
+                if (Math.Abs(x.x - v.x) > near || Math.Abs(x.y - v.y) > near) continue;
+                Vector2d at = onto_slope_side(ea, v.xy, -1);
+                // (as the cut triangles take a terrain vertex: -0 as +0)
+                end = new Vector3d(at.x + 0.0, at.y + 0.0, v.z + 0.0);
+                return true;
+            }
+            end = Vector3d.Zero;
+            return false;
+        }
+        const int AtVertexUlps = 16;
+
         // (#3817) set for a build that failed otherwise: a nudged node stays on its terrain edge where that edge is
         // parallel to an axis
         bool alongEdge;
@@ -1762,6 +1951,12 @@ namespace gs
             for (int it = 0; it < 64 && ExactPredicates.Orient2d(e0, e1, r) * side < 0; ++it) {
                 if (nrm.x != 0) r.x = Step(r.x, nrm.x > 0, u);
                 if (nrm.y != 0) r.y = Step(r.y, nrm.y > 0, u);
+            }
+            // (#4110: near the origin the ulps of the coordinates are far smaller than the rounding of a crossing, which is that of the
+            // edge's scale; LocalFrame puts the origin on the middle of a straight toe. Then on in ulps of the scale)
+            for (int it = 0; it < 64 && ExactPredicates.Orient2d(e0, e1, r) * side < 0; ++it) {
+                if (nrm.x != 0) r.x += nrm.x > 0 ? u : -u;
+                if (nrm.y != 0) r.y += nrm.y > 0 ? u : -u;
             }
             return r;
         }

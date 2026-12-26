@@ -25,7 +25,8 @@ namespace gs
     /// SimplifyInsertion = true, then we collapse these extra edges, so you (should)
     /// get back an edge loop with the same number of vertices. However, on a non-planar
     /// mesh this means the edges will no longer lie on the input surface: vertices of the
-    /// mesh on a side of the polygon go away, which straightens a curved surface there.
+    /// mesh on a side of the polygon go away, which straightens a curved surface there. Vertices stay where
+    /// the border of the mesh or of a triangle group has a corner on a side of the polygon or crosses it.
     /// 
     /// If RemovePolygonInterior = true, the faces inside the polygon are deleted
     /// 
