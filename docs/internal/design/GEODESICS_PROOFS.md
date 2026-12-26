@@ -1233,6 +1233,15 @@ An opening (rule 2) adds points without a real ray, so it costs R. It does not m
 - its path is traced back to the next vertex u (as `TracePath` does). If every piece lies on its face, its length is an upper bound of the way from u, so d(v) <= dist[u] + xiV[u] + length. A trace that fails changes nothing;
 - each edge v-u is a path: d(v) <= dist[u] + xiV[u] + len, and d(v) >= d(u) - len >= dist[u] - cov[u] - len.
 
+**The source (#3930).** The named source must have a path of length at most dist[v] + xiV[v]. It is kept through the run in two steps:
+
+- Each candidate value + `Xi` for a vertex v bounds the way over its origin o from any source whose distance to o is at most the dist[o] + xiV[o] that the window or edge was emitted with.
+- `upper[o]` is the smallest such sum of all candidates of o, so it is never above the one of an emission, and it only falls. So its source (`upperRoot`) is right for every window of o, whenever it is used. The source of o's present value is not: o can get a lower value with a larger xi from another source while older windows still wait.
+
+`LimitByPaths` then lowers xiV[v] below the bound of the window that gave the value. So where a path from another source lowers the bound, v takes that source: the source of u for the two cases above, and the source of the candidate with the smallest upper bound (A.16). Then the distance of the named source is at most the reported distance plus the stated error.
+
+Before, a vertex next to a nearly touching part could name a source the whole model away. On 7,860 generated runs built for this case 402 had such a vertex; with the change none has. Distances, bounds and traced paths keep their bits.
+
 Every bound used is valid when it is used, whether it has been lowered or not, so the order matters only for how tight the result is. Lengths are rounded up (cEps and a factor 1 + 8 Eps per piece). The refusal of a run with a bound above 1e-4 of the extent (A.7) is judged after this step.
 
 **A large bound that is left.** Where the largest bound is still above 1e-4 of the extent, the run is refused (`DegenerateTriangles`), on every mesh and not only on those with a height below 1024 cEps (owner's decision, 2026-12-23). So `Ok` always states an error of at most 1e-4 of the extent. The second attempt (A.13) then answers it by default, without paths. Example: two needles bound a slit, the first run could state 1.57 with an error of 1.69, the distance is 3.256; this is now the answer. In 20,000 hard runs 14 are refused with the second attempt off and none with it, on 91 real models 2 of 510 and none.

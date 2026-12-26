@@ -46,7 +46,7 @@ namespace g3
     public sealed class PolyhedralGeodesicPath
     {
         public PolyhedralGeodesicPathStatus Status { get; internal set; }
-        /// <summary> the source the path starts at (the lowest id among sources at an exact tie), -1 unless the path was found or TraceFailed </summary>
+        /// <summary> the source the path starts at (any of several that are equally near), -1 unless the path was found or TraceFailed </summary>
         public int Source { get; internal set; } = -1;
         /// <summary> the distance of the target from the sources: Distance[v] of the run for a vertex, for a point in a triangle the smallest length of a straight segment
         /// from the point to a window of the triangle's edges or to a corner plus the corner's distance; NaN if there is no distance </summary>
@@ -140,11 +140,11 @@ namespace g3
             var pts = new List<SurfacePathPoint> { target }; var fcs = new List<int>();
             int steps = 0; bool ok; int via;
             if (bestE < 0) {
-                res.Source = root[bestCorner];
+                res.Source = near[bestCorner];
                 pts.Add(VertexPoint(bestCorner)); fcs.Add(triangle);
                 ok = Walk(bestCorner, pts, fcs, ref steps);
             } else {
-                res.Source = root[bestOrigin];
+                res.Source = near[bestOrigin];
                 via = TraceLeg(bestE, bestSide, bestSx, bestSy, bestOrigin, bestPx, bestPy, triangle, pts, fcs, ref steps);
                 ok = via >= 0 && Walk(via, pts, fcs, ref steps);
             }
@@ -345,7 +345,8 @@ namespace g3
         // The error of a distance that is too short is at most the length of any path on the surface less the distance (GEODESICS_PROOFS.md A.15, #3492). Next to a needle a window's Xi holds
         // the detour of its whole opened interval, although the vertex it reaches is hit by a real ray. So where xiV is large, the path to the vertex is traced back to the next
         // vertex, whose own bound is known (ascending distances), and its length bounds the true distance. A trace that fails changes nothing. An edge bounds both errors: the true
-        // distances of its ends differ by at most its length
+        // distances of its ends differ by at most its length.
+        // The path that bounds the error decides the source too: the value itself can come from a window whose own error is far larger than the bound stated here, and so from a source far away (#3930)
         void LimitByPaths(bool finished = true)     // (finished false, at a stop: only the bound for too short, which holds at any time; cov holds only for vertices that no later window lowers)
         {
             List<int> large = null;
@@ -355,28 +356,31 @@ namespace g3
             large.Sort((a, b) => dist[a] != dist[b] ? dist[a].CompareTo(dist[b]) : a.CompareTo(b));
             var pts = new List<SurfacePathPoint>(); var fcs = new List<int>();
             foreach (int v in large) {
-                double most = xiV[v] > PathLimit * extent ? PathToNextVertex(v, pts, fcs) : double.PositiveInfinity, least = 0;
-                if (AbsorbCopies) most = Math.Min(most, upper[v] * (1 + 4 * Eps));        // (another window's bound can be smaller than that of the one whose value stayed)
+                double least = 0, most = double.PositiveInfinity; int source = -1;
+                void Bound(double length, int from) { if (length < most) { most = length; source = from; } }
+                if (xiV[v] > PathLimit * extent) { double length = PathToNextVertex(v, pts, fcs, out int next); if (next >= 0) Bound(length, near[next]); }
+                if (AbsorbCopies) Bound(upper[v] * (1 + 4 * Eps), upperRoot[v]);        // (another window's bound can be smaller than that of the one whose value stayed)
                 foreach (int e in Mesh.VtxEdgesItr(v)) {        // (an edge is a path too: next to a needle the neighbour is close)
                     Index2i ev = Mesh.GetEdgeV(e); int u = ev.a == v ? ev.b : ev.a;
                     if (!(dist[u] <= maxDistU && dist[u] < double.PositiveInfinity)) continue;
-                    most = Math.Min(most, AddLength(dist[u] + xiV[u], elen[e])); least = Math.Max(least, dist[u] - AddLength(cov[u], elen[e]));
+                    Bound(AddLength(dist[u] + xiV[u], elen[e]), near[u]); least = Math.Max(least, dist[u] - AddLength(cov[u], elen[e]));
                 }
+                if (most < dist[v] + xiV[v]) near[v] = source;
                 xiV[v] = Math.Min(xiV[v], Math.Max(0, most - dist[v]) + cEps); if (finished) cov[v] = Math.Min(cov[v], Math.Max(0, dist[v] - least) + cEps);
             }
         }
         internal const double PathLimit = 1e-8;
 
         // an upper bound of the true distance of v: the length of the traced path to the next vertex on it plus that vertex's bound; infinite where the trace is not a path
-        double PathToNextVertex(int v, List<SurfacePathPoint> pts, List<int> fcs)
+        double PathToNextVertex(int v, List<SurfacePathPoint> pts, List<int> fcs, out int next)
         {
-            VRec rec = vrec[v]; if (rec.Kind != 3) return double.PositiveInfinity;      // (an edge: its neighbour gives the bound)
+            next = -1; VRec rec = vrec[v]; if (rec.Kind != 3) return double.PositiveInfinity;      // (an edge: its neighbour gives the bound)
             pts.Clear(); fcs.Clear(); pts.Add(VertexPoint(v));
             Index2i ev = Mesh.GetEdgeV(rec.E); double L = elen[rec.E], px = 0, py = 0; int cf = -1, steps = 0;
             if (v == ev.b) px = L; else if (v != ev.a) { Place(ev.a, ev.b, v, L, out px, out py); cf = rec.Side >= 0 ? FaceOfSide(rec.Side) : -1; }
             int u = TraceLeg(rec.E, rec.Side, rec.X, rec.Y, rec.Org, px, py, cf, pts, fcs, ref steps);
             if (u < 0 || u == v || !(dist[u] <= maxDistU) || pts.Count != fcs.Count + 1) return double.PositiveInfinity;
-            double sum = dist[u] + xiV[u]; Vector3d p = InFrameOf(pts[0]);
+            next = u; double sum = dist[u] + xiV[u]; Vector3d p = InFrameOf(pts[0]);
             for (int i = 0; i < fcs.Count; ++i) {
                 if (!OnFace(pts[i], fcs[i]) || !OnFace(pts[i + 1], fcs[i])) return double.PositiveInfinity;
                 Vector3d q = InFrameOf(pts[i + 1]);
