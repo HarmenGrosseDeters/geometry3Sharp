@@ -535,6 +535,7 @@ namespace g3cli
         {
             // (MeshRobustRepair appends text to a reason: the code is set where the constant's text is part of it)
             if (string.IsNullOrEmpty(reason)) return null;
+            if (reason.Contains(MeshRobustRepair.NewSurfaceNeeded)) return "new_surface_needed";     // (first: the reason of the stage before it follows in the text)
             if (reason.Contains(MeshRobustRepair.ScaleNotFinite)) return "scale_not_finite";
             if (reason.Contains(MeshRobustRepair.ScaleDisparity)) return "scale_disparity";
             if (reason.Contains(MeshRobustRepair.OutsideRange)) return "outside_range";

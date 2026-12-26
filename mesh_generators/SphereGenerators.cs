@@ -32,7 +32,23 @@ namespace g3
 
         public override MeshGenerator Generate()
         {
-            base.Generate();
+            // The sphere does not depend on the size of the box, only on where each vertex lies in it. A box without
+            // extent along some axis (eg one given by its center only) cannot tell that: use a cube instead.
+            Box3d input = Box;
+            double size = Math.Max(Math.Abs(Box.Center.x), Math.Max(Math.Abs(Box.Center.y), Math.Abs(Box.Center.z)));
+            if (size + Box.Extent.x == size || size + Box.Extent.y == size || size + Box.Extent.z == size)
+                Box.Extent = Math.Max(1.0, size) * Vector3d.One;
+            try {
+                base.Generate();
+                map_to_sphere();
+            } finally {
+                Box = input;
+            }
+            return this;
+        }
+
+        void map_to_sphere()
+        {
             for ( int i = 0; i < vertices.Count; ++i ) {
                 Vector3d v = vertices[i] - Box.Center;
                 if (NormalizeType == NormalizationTypes.CubeMapping) {
@@ -49,8 +65,6 @@ namespace g3
                 vertices[i] = Box.Center + Radius*v;
                 normals[i] = (Vector3f)v;
             }
-
-            return this;
         }
 
     }

@@ -33,7 +33,7 @@ points, segments, rings, holes, regions
 
 **Snap rounding** (opt-in) moves every input point to the centre of a pixel of the chosen width and routes each segment through the pixels it touches (Hobby 1999), then repairs edges that pass too close to a vertex (Belussi et al. 2016). Afterwards vertices and edges keep at least half a pixel apart.
 
-**Constraints.** Each segment is found or forced into the triangulation by walking along it and flipping edges (Lawson; Sloan 1993). Where segments cross, the crossing is computed exactly, rounded to the nearest double, and both pieces run through it. A vertex closer to a segment than the automatic tolerance, 2^-41 of the larger of the largest coordinate and the extent, becomes a vertex of it. Input points that close are merged.
+**Constraints.** Each segment is found or forced into the triangulation by walking along it and flipping edges (Lawson; Sloan 1993). Segments go in in input order; if they cross far more edges than ordinary inputs do (long parallel sides, eg a sheared comb), the remaining ones go in in a fixed random order, which keeps the time near n log n instead of n^2 if the segments do not cross (Shewchuk and Brown 2015). A segment that crosses many others stays expensive in any order. Where segments cross, the crossing is computed exactly, rounded to the nearest double, and both pieces run through it. A vertex closer to a segment than the automatic tolerance, 2^-41 of the larger of the largest coordinate and the extent, becomes a vertex of it. Input points that close are merged.
 
 **Domain.** A point is inside if the innermost ring around it is an outer ring; without outer rings, if it is in the convex hull and in no hole. So an island in a lake is meshed. Hole seeds and region labels are applied to the triangles.
 
@@ -63,7 +63,8 @@ By default a segment's protected area is a narrow lens up to an angle bound of 2
 
 - Coordinates beyond 1e70 are rejected. Wide ratios of scale (around 2^41 in aspect) can give `Empty`.
 - Where the input has a very small angle, the triangles in that corner keep it.
-- Refining near a locked segment (never split) can leave bad triangles whose circumcentre lies behind it.
+- Refining near a locked segment (never split) can leave bad triangles whose circumcentre lies behind it. Off the grid a
+  refinement point within rounding of a locked segment counts as on it: a vertex there would leave a triangle without area.
 - On strongly graded domains this mesher makes more triangles than the best known reference.
 
 ## Measured

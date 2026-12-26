@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Globalization;
 
 namespace g3
 {
@@ -125,7 +126,7 @@ namespace g3
 
         public override string ToString()
         {
-            return string.Format("{0} {1}", x, y);
+            return string.Format(CultureInfo.InvariantCulture, "{0} {1}", x, y);
         }
     }
 
@@ -260,7 +261,7 @@ namespace g3
 
         public override string ToString()
         {
-            return string.Format("{0} {1}", x, y);
+            return string.Format(CultureInfo.InvariantCulture, "{0} {1}", x, y);
         }
     }
 

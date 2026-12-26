@@ -223,23 +223,31 @@ namespace g3
             if (NestingSelfIntersectingPairsOfInput != null)
                 NestingSelfIntersectingPairsOfInput[m] = nest.Tested ? nest.SelfIntersectingPairs : -1;
             if (nest.Inconsistent > 0) {
-                error = "input mesh " + m + " is closed modulo 2 but not embedded (" + nest.SelfIntersectingPairs + " pairs of its triangles meet beyond a common edge or vertex: " +
+                error = "input mesh " + input_number(m) + " is closed modulo 2 but not embedded (" + nest.SelfIntersectingPairs + " pairs of its triangles meet beyond a common edge or vertex: " +
                     "self-intersections or coincident faces), and " + nest.Inconsistent + " of its triangles disagree with the orientation of the rest of their component: " +
                     "the orientation cannot be derived by nesting there (fix the intersections or the orientation)";
                 return BooleanStatus.SelfIntersectingInconsistent;
             }
             if (nest.NegativeVolume > 0) {
-                error = "input mesh " + m + " is closed modulo 2 but not embedded (" + nest.SelfIntersectingPairs + " pairs of its triangles meet beyond a common edge or vertex), and " +
+                error = "input mesh " + input_number(m) + " is closed modulo 2 but not embedded (" + nest.SelfIntersectingPairs + " pairs of its triangles meet beyond a common edge or vertex), and " +
                     nest.NegativeVolume + " of its components enclose a negative volume as given: inside-out solids, or the walls of cavities; which of the two is not decided " +
                     "by nesting in a mesh that is not embedded (fix the intersections, or orient the components)";
                 return BooleanStatus.InconsistentOrientation;
             }
             if (nest.Unorientable > 0) {
-                error = "input mesh " + m + " is closed modulo 2 and embedded, but " + nest.Unorientable + " of its components cannot be oriented consistently";
+                error = "input mesh " + input_number(m) + " is closed modulo 2 and embedded, but " + nest.Unorientable + " of its components cannot be oriented consistently";
                 return BooleanStatus.InconsistentOrientation;
             }
             prepared = p;
             return BooleanStatus.Success;
+        }
+
+        // the mesh oriented by nesting on its own, as Orientation = ByNesting uses it for an input (a copy where a triangle is turned); the mesh as given where that refuses it or is cancelled
+        internal static DMesh3 OrientedByNesting(DMesh3 mesh, System.Threading.CancellationToken cancellation)
+        {
+            var one = new ExactMeshBoolean(new List<DMesh3> { mesh }, Operations.Union) { Cancellation = cancellation };
+            var p = new PreparedInput();
+            return one.nest_input(mesh, 0, ref p, out _) == BooleanStatus.Success && p.Input != null ? p.Input : mesh;
         }
 
         // The orientation of the components of one input by nesting (nest_input): its own one-mesh arrangement tells whether it is
@@ -356,8 +364,8 @@ namespace g3
         }
 
         // InsideOutCells: per component of each closed input, the winding number of the input in front of one of its triangles
-        // with an area; the component is inside-out where that is odd and negative (see InsideOutCells). Before the box trees of
-        // the arrangement are released.
+        // with an area; the component is inside-out where that is negative, odd or even (see InsideOutCells; a solid stored twice
+        // inside out has -2 there, #4035). Before the box trees of the arrangement are released.
         // The triangle is chosen by its geometry (#1464): the one with the smallest corner by ComparePoints, of those the one
         // whose next corners are smallest. In front of the triangles of a component that intersects itself the winding number
         // need not be the same, and the first triangle by id, as before, made the count, and with it the status of
@@ -401,7 +409,7 @@ namespace g3
                         if (shared >= 0)
                             patchChi[shared] = chi;
                     }
-                    if (chi < 0 && (chi & 1) != 0) {
+                    if (chi < 0) {
                         count++;
                         InsideOutCellsOfInput[m]++;
                     }
@@ -665,7 +673,7 @@ namespace g3
             var open = new List<string>();
             for (int m = 0; m < ExactWinding.Length; ++m)
                 if (ExactWinding[m] == false && (sheetRole == null || sheetRole[m] == false))
-                    open.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0}", new object[] { m }));
+                    open.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0}", new object[] { input_number(m) }));
             return (open.Count == 1 ? "input mesh " : "input meshes ") + string.Join(", ", open) + (open.Count == 1 ? " is" : " are") +
                 " not closed (every edge used equally often in both directions). An open cutting surface used as the tool of a Difference: give it the role Sheet (Roles). " +
                 "A mesh that is meant as a solid: repair it, or set AllowOpenMeshes for the generalized winding number rule (the solid is where it is above 1/2; see OpenInputsWithoutEffect)";
@@ -685,6 +693,7 @@ namespace g3
         {
             Result = null;
             ResultProvenance = null;
+            Sources = null;
             TracedSurfaceCarried = TracedSurfaceReplayed = 0;
             TracedSurfaceCarriedPerMesh = null;
             safeSurfaceEdges = null;
