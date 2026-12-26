@@ -180,7 +180,9 @@ namespace gs
                 for (int bi = 0; bi < bl.Points.Count; ++bi) {
                     Vector2d w = bl.Points[bi];
                     double bz = bl.Z != null ? bl.Z[bi] : double.NaN;
-                    Vector2d p = new Vector2d((w.x - g.X0) / g.CellSize, (w.y - g.Y0) / g.CellSize);
+                    // (a point on a grid line stays on it, as in ErrorOfTin: else an end at the border is outside the data, and
+                    // a node gets a second vertex one ulp away, #3930)
+                    Vector2d p = new Vector2d(snap_index(w.x, g.X0, g.CellSize), snap_index(w.y, g.Y0, g.CellSize));
                     bool inside = InCell(p, nx, ny, Ok);
                     bool joined = false;
                     if (inside && !(prev >= 0 && p == prevP)) {
@@ -622,10 +624,13 @@ namespace gs
 
         static double ToIndex(double v, double origin, double cell, int count)
         {
+            return Math.Min(Math.Max(snap_index(v, origin, cell), 0), count - 1);
+        }
+
+        static double snap_index(double v, double origin, double cell)
+        {
             double x = (v - origin) / cell, line = Math.Round(x);
-            if (Math.Abs(x - line) <= 8.9e-16 * (Math.Abs(v) + Math.Abs(origin)) / cell)
-                x = line;
-            return Math.Min(Math.Max(x, 0), count - 1);
+            return Math.Abs(x - line) <= 8.9e-16 * (Math.Abs(v) + Math.Abs(origin)) / cell ? line : x;
         }
 
         /// <summary> is there a cell with data at the point (index coordinates; on a grid line or at a node: on one of its sides) </summary>

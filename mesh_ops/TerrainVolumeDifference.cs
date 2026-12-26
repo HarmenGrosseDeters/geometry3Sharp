@@ -132,8 +132,11 @@ namespace gs
                 if (BeforeOverlaps > 0 || AfterOverlaps > 0)
                     return false;
             }
-            AxisAlignedBox3d bounds = Before.CachedBounds;
-            bounds.Contain(After.CachedBounds);
+            // of the triangles only, as the range check: a stray vertex must not set the origin or the zero tolerance (#3930)
+            AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
+            foreach (DMesh3 mesh in new[] { Before, After })
+                foreach (int tid in mesh.TriangleIndices())
+                    bounds.Contain(mesh.GetTriBounds(tid));
             Vector3d origin = bounds.Center;
             double zeroTol = 1e-10 * Math.Max(1, bounds.MaxDim);
 
