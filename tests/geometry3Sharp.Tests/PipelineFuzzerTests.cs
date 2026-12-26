@@ -745,6 +745,17 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Curvature_OfABodyThatItsFrameRoundsFlat_IsNoFailure()
+        {
+            // #4215, seed 1603550 of the long chains: a tetrahedron of 8e-7 left by the last boolean has two corners at one place in this frame
+            var chain = PipelineChain.Parse("profile 6 96 | Remesh 439525 | NearDegenerateExactBoolean 416288 | SolidBoolean 329401 | Curvature 192052");
+            var opts = new PipelineOptions { ForcedFrame = "rotated, scale 1e-3, utm", ForcedStep = "Curvature" };
+            PipelineFailure f = PipelineFuzzer.Run(chain, opts);
+            Assert.True(f == null, f?.ToString());
+            Assert.Contains("Curvature", opts.StepNamesRun);
+        }
+
+        [Fact]
         public void ThirdSteps_MiteredOffset_IsBitExactAtPowerOfTwoScale()
         {
             // Explicit 2^k bit-exact invariance check for MiteredOffset in the PR tier

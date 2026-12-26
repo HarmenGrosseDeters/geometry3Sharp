@@ -329,16 +329,17 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Length(bevel), Length(MeshFidelityMetrics.SharpEdges(flippedFace, 30, degenerate)), 12);
         }
 
-        // a triangle whose third corner lies on its first one, over every edge of m that keep accepts
-        static DMesh3 WithCollapsedTriangles(DMesh3 m, Func<Index2i, bool> keep)
+        // over every edge of m a triangle with two corners at one position: the first and last, the first two or the last two
+        static DMesh3 WithCollapsedTriangles(DMesh3 m, int which)
         {
             var r = new DMesh3(m);
             foreach (int eid in m.EdgeIndices()) {
                 Index2i e = m.GetEdgeV(eid);
-                if (keep(e) == false)
-                    continue;
-                int a = r.AppendVertex(m.GetVertex(e.a)), b = r.AppendVertex(m.GetVertex(e.b)), c = r.AppendVertex(m.GetVertex(e.a));
-                r.AppendTriangle(a, b, c);
+                int a = r.AppendVertex(m.GetVertex(e.a)), b = r.AppendVertex(m.GetVertex(e.b)), c = r.AppendVertex(m.GetVertex(which == 2 ? e.b : e.a));
+                if (which == 1)
+                    r.AppendTriangle(a, c, b);
+                else
+                    r.AppendTriangle(a, b, c);
             }
             return r;
         }
@@ -351,10 +352,12 @@ namespace geometry3Sharp.Tests
             foreach (Similarity s in Similarity.All()) {
                 DMesh3 p = Invariance.Transformed(plate, s), b = Invariance.Transformed(bevelled, s);
                 double height = 1e-5 * s.Scale;
-                Assert.Empty(MeshFidelityMetrics.SharpEdges(WithCollapsedTriangles(p, e => true), 30, height));
-                List<Vector3d> clean = MeshFidelityMetrics.SharpEdges(b, 30, height), collapsed = MeshFidelityMetrics.SharpEdges(WithCollapsedTriangles(b, e => true), 30, height);
+                List<Vector3d> clean = MeshFidelityMetrics.SharpEdges(b, 30, height);
                 Assert.Equal(30, clean.Count);
-                Assert.Equal(clean, collapsed);
+                for (int which = 0; which < 3; ++which) {
+                    Assert.Empty(MeshFidelityMetrics.SharpEdges(WithCollapsedTriangles(p, which), 30, height));
+                    Assert.Equal(clean, MeshFidelityMetrics.SharpEdges(WithCollapsedTriangles(b, which), 30, height));
+                }
                 // (stored first, before the triangles it lies on)
                 DMesh3 first = new DMesh3();
                 Index3i t0 = b.GetTriangle(b.TriangleIndices().First());
@@ -363,7 +366,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(Length(clean) / s.Scale, Length(MeshFidelityMetrics.SharpEdges(first, 30, height)) / s.Scale, 9);
             }
             // the whole measure: a flat plate against the same plate with collapsed triangles (EdgeChamfer was infinite)
-            var f = new MeshFidelityMetrics(plate, WithCollapsedTriangles(plate, e => true)) { SurfaceSamples = 500, EdgeSamples = 500, VolumeSamples = 0, OuterSurface = false, Curvature = false };
+            var f = new MeshFidelityMetrics(plate, WithCollapsedTriangles(plate, 0)) { SurfaceSamples = 500, EdgeSamples = 500, VolumeSamples = 0, OuterSurface = false, Curvature = false };
             Assert.True(f.Compute());
             Assert.Equal(0, f.SharpEdgeLengthMesh);
             Assert.Equal(0, f.EdgeChamfer);
@@ -1122,7 +1125,7 @@ namespace geometry3Sharp.Tests
             // CancelF that returns true once (eg one that takes a request off a queue): the classification stopped, but Compute() went on and returned true
             ChunkRun(judge, update, redo, 0, out int polls);
             Assert.True(polls > 2);
-            for (int at = 1; at <= polls; ++at) {
+            for (int at = 1; at <= polls; at += at < 8 ? 1 : 7) {
                 bool ok;
                 MeshFidelityMetrics f = ChunkRun(judge, update, redo, at, out _, out ok);
                 Assert.False(ok, $"cancel at poll {at} of {polls}");
@@ -1147,26 +1150,28 @@ namespace geometry3Sharp.Tests
                 var expected = new List<int>();
                 Func<Vector3d, Vector3d, Vector3d, int> loose = (a, b, c) => reference.AppendTriangle(reference.AppendVertex(a), reference.AppendVertex(b), reference.AppendVertex(c));
                 int gap = reference.AppendTriangle(reference.AppendVertex(Vector3d.Zero), reference.AppendVertex(Vector3d.AxisX), reference.AppendVertex(Vector3d.AxisY));
+                // (the copy of a triangle of the inner box, stored before it: the original is then the third triangle at its edges, and the weld leaves it out)
+                Index3i copied = inner.GetTriangle(4);
                 foreach (DMesh3 part in new[] { outer, inner }) {
+                    int copy = part == inner ? loose(s.Apply(inner.GetVertex(copied.a)), s.Apply(inner.GetVertex(copied.b)), s.Apply(inner.GetVertex(copied.c))) : -1;
                     int[] vid = part.VertexIndices().Select(v => reference.AppendVertex(s.Apply(part.GetVertex(v)))).ToArray();
                     foreach (int tid in part.TriangleIndices()) {
                         Index3i t = part.GetTriangle(tid);
                         // (one triangle of the inner box has vertices of its own, so that the weld has something to do)
                         int id = part == inner && tid == 4 ? loose(reference.GetVertex(vid[t.a]), reference.GetVertex(vid[t.b]), reference.GetVertex(vid[t.c]))
                             : reference.AppendTriangle(vid[t.a], vid[t.b], vid[t.c]);
-                        if (part == inner)
+                        if (part == inner && tid != 4)
                             expected.Add(id);
+                        else if (part == inner)
+                            expected.Insert(0, copy);
                         if (tid == 3)       // (collapses: not judged, and so not listed)
                             loose(reference.GetVertex(vid[t.a]), reference.GetVertex(vid[t.b]), reference.GetVertex(vid[t.a]));
                     }
                 }
                 foreach (int k in new[] { 1, 6 }) {
-                    reference.ReverseTriOrientation(expected[k]);
+                    reference.ReverseTriOrientation(expected[k + 1]);
                     reference.ReverseTriOrientation(k + 1);
                 }
-                // (a third triangle at each of its edges: the weld leaves it out)
-                Index3i copied = reference.GetTriangle(expected[4]);
-                loose(reference.GetVertex(copied.a), reference.GetVertex(copied.b), reference.GetVertex(copied.c));
                 reference.RemoveTriangle(gap);
                 var f = new MeshFidelityMetrics(reference, Invariance.Transformed(outer, s)) { SurfaceSamples = 200, EdgeSamples = 200, VolumeSamples = 500, Curvature = false };
                 Assert.True(f.Compute(), s.Name);

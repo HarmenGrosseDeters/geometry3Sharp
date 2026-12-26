@@ -113,11 +113,38 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Fact]
+        public void NormalsOfRandomFansAndTheirReverses_Cancel()
+        {
+            // fans of 1 to 4 triangles of every shape (thin and obtuse ones too, with the long edge at any place) and the same triangles reversed,
+            // stored from another corner on: what is left of the sum is rounding, at most the bound that counts as cancelled
+            var random = new Random(3930);
+            Func<double, Vector3d> any = size => size * new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
+            for (int i = 0; i < 20000; ++i) {
+                Vector3d at = any(random.Next(2) == 0 ? 0 : 1e3), sum = Vector3d.Zero;
+                double error = 0;
+                for (int k = random.Next(1, 5); k > 0; --k) {
+                    double height = Math.Pow(10, -8 * random.NextDouble());
+                    Vector3d along = any(1);
+                    var p = new[] { at, at + along, at + 2 * random.NextDouble() * along + any(height) };
+                    int turn = random.Next(3);
+                    foreach (int[] t in new[] { new[] { 0, 1, 2 }, new[] { turn, (turn + 2) % 3, (turn + 1) % 3 } }) {
+                        Vector3d cross = (p[t[1]] - p[t[0]]).Cross(p[t[2]] - p[t[0]]);
+                        double longest = Math.Max(p[0].DistanceSquared(p[1]), Math.Max(p[1].DistanceSquared(p[2]), p[2].DistanceSquared(p[0])));
+                        double angle = Math.Atan2((p[1] - p[0]).Cross(p[2] - p[0]).Length, (p[1] - p[0]).Dot(p[2] - p[0]));
+                        sum += angle * cross.Normalized;
+                        error += angle * MeshAnalysisNormals.UnitNormalError(longest, cross.Length);
+                    }
+                }
+                Assert.Equal(Vector3d.Zero, MeshAnalysisNormals.CancelledUnit(sum, error));
+            }
+        }
+
         [Theory]
         [InlineData(1e-3)]
         [InlineData(1e-6)]
         [InlineData(1e-9)]
-        [InlineData(1e-13)]     // (about ten times what the rounding of the normals can leave)
+        [InlineData(3e-14)]     // (above the bound, but not by much)
         public void NormalsOfAThinLens_DoNotCancel(double height)
         {
             // the two sides of a lens this thin leave a sum of about its height, above the rounding: a direction as before

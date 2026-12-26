@@ -26,6 +26,9 @@ namespace gs
     /// K1 - K2 says how well defined it is. Boundary vertices use their incident triangles only. Per vertex id
     /// (MaxVertexID entries); a vertex that has no valid triangle (degenerate, normals that differ by more than
     /// 120 degrees, a fold, or a corner whose angle weighted normals cancel, eg two triangles back to back) gets zeros and Valid = false.
+    /// Normals cancel if what is left of their sum is within the rounding of the computation. Two sides of a flat sheet that are triangulated
+    /// differently and far from the origin leave more than that (their coordinates are rounded), and the tip of a needle more than some
+    /// 1e7 times as long as wide leaves less.
     ///
     /// Scale: K1, K2 scale with 1 / s; scaling by a power of two gives the scaled values bit for bit, a rotation or
     /// translation the same values up to rounding. Parallel and deterministic (same bits as serial), O(n).
@@ -66,11 +69,11 @@ namespace gs
                 Vector3d p0 = mesh.GetVertex(t.a), p1 = mesh.GetVertex(t.b), p2 = mesh.GetVertex(t.c);
                 Vector3d n = (p1 - p0).Cross(p2 - p0);
                 double nl = n.Length;
-                if (!(nl > 0) || double.IsInfinity(nl)) return;
-                n /= nl;
+                // (a triangle without area is not used below either: its normal is noise, with an angle of pi at the middle corner of a T-junction)
                 double longest = Math.Max(p0.DistanceSquared(p1), Math.Max(p1.DistanceSquared(p2), p2.DistanceSquared(p0)));
-                // (a triangle without area is not used below; its normal is noise, whose error would hide the normals of the others)
-                double unitError = nl > 1e-12 * longest ? MeshAnalysisNormals.UnitNormalError(longest, nl) : 0;
+                if (!(nl > 1e-12 * longest) || double.IsInfinity(nl)) return;
+                n /= nl;
+                double unitError = MeshAnalysisNormals.UnitNormalError(longest, nl);
                 for (int k = 0; k < 3; ++k) {
                     Vector3d a = mesh.GetVertex(t[(k + 1) % 3]) - mesh.GetVertex(t[k]);
                     Vector3d b = mesh.GetVertex(t[(k + 2) % 3]) - mesh.GetVertex(t[k]);
