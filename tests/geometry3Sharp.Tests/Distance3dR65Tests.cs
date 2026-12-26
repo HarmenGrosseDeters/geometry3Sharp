@@ -290,11 +290,11 @@ namespace geometry3Sharp.Tests
                     }
                 }
             } else {
-                if (a01 > 0) s1 = -segment.Extent;
-                else s1 = segment.Extent;
+                // (not as on master: the first point along the ray, RayAlongSegmentTests)
+                s1 = (a01 > 0) ? segment.Extent : -segment.Extent;
                 s0 = -(a01 * s1 + b0);
                 if (s0 > 0) sqrDist = -s0 * s0 + s1 * (s1 + (2) * b1) + c;
-                else { s0 = 0; sqrDist = s1 * (s1 + (2) * b1) + c; }
+                else { s0 = 0; s1 = Math.Max(-segment.Extent, Math.Min(segment.Extent, -b1)); sqrDist = s1 * (s1 + (2) * b1) + c; }
             }
             Vector3d p0 = ray.Origin + s0 * ray.Direction;
             Vector3d p1 = segment.Center + s1 * segment.Direction;
@@ -306,6 +306,12 @@ namespace geometry3Sharp.Tests
             (double sqrDist, double s0, double s1, Vector3d p0, Vector3d p1) expected,
             double sqrDist, double s0, double s1, Vector3d p0, Vector3d p1, string label)
         {
+            if (Math.Max(expected.s0 * expected.s0, expected.s1 * expected.s1) > CancelFactor * expected.sqrDist) {
+                // the squared parameters cancel too (#3916): the distance is that of the points, the same up to master's rounding
+                Assert.True(Math.Abs(sqrDist - expected.sqrDist) < 1e-9 * expected.sqrDist && p0.Distance(expected.p0) < 1e-11 && p1.Distance(expected.p1) < 1e-11, $"{label}: {sqrDist:R}, master {expected.sqrDist:R}");
+                Assert.True(Math.Abs(sqrDist - (p0 - p1).LengthSquared) < 1e-12 * sqrDist, $"{label}: {sqrDist:R} is not the distance of the points");
+                return;
+            }
             Assert.True(Bits(expected.sqrDist) == Bits(sqrDist), $"{label}: sqrDist {sqrDist:R} != master {expected.sqrDist:R}");
             Assert.True(Bits(expected.s0) == Bits(s0), $"{label}: s0 {s0:R} != master {expected.s0:R}");
             Assert.True(Bits(expected.s1) == Bits(s1), $"{label}: s1 {s1:R} != master {expected.s1:R}");

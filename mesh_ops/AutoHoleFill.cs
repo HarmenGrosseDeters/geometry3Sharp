@@ -50,6 +50,9 @@ namespace gs
         /// <summary> the filler that made the fill of the last Apply(): "minimal", "liepa" or "smoothed" ("" after a false one) </summary>
         public string UsedFill = "";
 
+        /// <summary> the fill of the last Apply() is a smoothed one whose smoothing failed (see <see cref="SmoothedHoleFill.SmoothingFailed"/>): sound, but it can be less smooth </summary>
+        public bool SmoothingFailed { get; private set; }
+
 
         /// <summary> fillLoop must be a boundary loop of mesh, oriented as from MeshBoundaryLoops </summary>
         public AutoHoleFill(DMesh3 mesh, EdgeLoop fillLoop)
@@ -76,6 +79,7 @@ namespace gs
         {
             UseFillType type = classify_hole();
             UsedFill = "";
+            SmoothingFailed = false;
 
             bool bResult = false;
 
@@ -161,7 +165,9 @@ namespace gs
             fill.SmoothAlpha = 1.0f;
             fill.ConstrainToHoleInterior = true;
             //fill.SmoothSolveIterations = 3;   // do this if we have a complicated hole - should be able to tell by normal histogram...
-            return fill.Apply();
+            bool ok = fill.Apply();
+            SmoothingFailed = fill.SmoothingFailed;
+            return ok;
         }
 
 

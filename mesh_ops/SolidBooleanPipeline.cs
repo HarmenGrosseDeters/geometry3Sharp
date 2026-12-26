@@ -105,7 +105,8 @@ namespace gs
         /// <summary>
         /// with MeshRobustRepair: the shells inside the solid of the input that run the same way as it (MeshRobustRepair.UnclearShellsFilled), eg the wall of a hollow space with the wrong
         /// orientation. The input does not say which it is; they are taken for solid (nonzero rule), so a cut does not open them. For an input that needs no repair see
-        /// SolidBooleanReport.InputsWithWindingOutsideZeroOne. Not a fault by itself
+        /// SolidBooleanReport.InputsWithWindingOutsideZeroOne. Not a fault by itself; where the input as given has negative and positive winding
+        /// numbers, it sets Report.RepairVolumeNotConfirmed
         /// </summary>
         public int UnclearShellsFilled;
         /// <summary> with MeshRobustRepair: the repair had filled a hollow space and its wall was put back (MeshRobustRepair.HollowSpacesPutBack) </summary>
@@ -386,12 +387,17 @@ namespace gs
         public List<SolidBooleanDoubledInput> DoubledInputs = new List<SolidBooleanDoubledInput>();
         /// <summary> with RepairOnRefusal: the inputs with closed parts that were inside out and were turned on a copy, or that may be meant that way (UnclearParts) (empty if none) </summary>
         public List<SolidBooleanTurnedInput> TurnedInputs = new List<SolidBooleanTurnedInput>();
+        /// <summary>
+        /// the closed inputs with a hollow space that the result takes for solid only because the surface around it is stored more often than its own walls, eg a box stored twice with its hollow stored once (empty if none).
+        /// A full box and a hollow one in one file have the same triangles, so the file does not say which is meant. Sets RepairVolumeNotConfirmed; the result itself is not changed. ExactMeshBoolean alone does not look for it
+        /// </summary>
+        public List<int> InputsWithFilledHollows = new List<int>();
         /// <summary> the inputs that were repaired, with the method (empty if none) </summary>
         public List<SolidBooleanInputRepair> RepairedInputs = new List<SolidBooleanInputRepair>();
         /// <summary>
         /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError, SolidBooleanPipeline.RepairOnRefusalMaxResultError) or lost a part of them (RepairLostParts),
         /// or an input was open so wide that nobody can know the missing part (RepairOnRefusalMarkOpenShare), or the step
-        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or a side of a part stored with both sides is a guess (SolidBooleanDoubledInput.UnclearSides, also without RepairOnRefusal), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
+        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or a side of a part stored with both sides is a guess (SolidBooleanDoubledInput.UnclearSides, also without RepairOnRefusal), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or RepairOnRefusal did so for an input with negative and positive winding numbers (SolidBooleanInputRepair.UnclearShellsFilled), or copies of the surface around a hollow space fill it (InputsWithFilledHollows, also without a repair), or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
         /// </summary>
         public bool RepairVolumeNotConfirmed;
         /// <summary>
@@ -762,7 +768,7 @@ namespace gs
             /// </summary>
             InconsistentOrientation = 7,
             /// <summary>
-            /// a closed input is inside-out (the winding number in front of a component of it is odd and negative: its solid is
+            /// a closed input is inside-out (the winding number in front of a component of it is negative: its solid is
             /// empty or reversed) and AllowInsideOutInputs is false (Report.InsideOutCells counts the components); Result is null
             /// </summary>
             InsideOutInput = 8,
@@ -830,7 +836,7 @@ namespace gs
         /// at a vertex (exact winding number; a cavity, every vertex inside, stays, a thin one too) is
         /// dropped from a copy of the input before the boolean and listed in Report.DroppedInsideOutComponents: two nearly
         /// coincident sheets of the wrong orientation, a residue that the rounding cannot resolve; the run is not refused for it.
-        /// Never all of an input: an input that is nothing but such components is used as it is. The bound does not depend on the
+        /// The same for a residue that is stored several times, or as loose triangles (joined by the positions of its corners). Never all of an input: an input that is nothing but such components is used as it is. The bound does not depend on the
         /// other inputs or on the other components of the input (until #1567 it was relative to the largest component of all closed
         /// inputs, so a real 10 x 10 x 0.01 plate of one input could be dropped next to a large other input): a flipped part that is
         /// not a sheet-like residue by its own size is refused (InsideOutInput) whatever the inputs around it. Check

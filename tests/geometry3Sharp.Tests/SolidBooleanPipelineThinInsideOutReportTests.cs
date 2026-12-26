@@ -108,11 +108,11 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void APartOfTheLensThatIsOpenByItsEdges_IsNotDropped()
+        public void ALensOfPartsThatAreOpenByTheirEdges_IsDroppedAsOne()
         {
             // the box and the lens, with two of the fan's triangles on their own copies of the vertices: the input is closed by
             // position (winding-closed), the lens is two components that are open by their edges. Removing one would open the
-            // input: nothing is dropped
+            // input, so both go, or none
             DMesh3 m = T.Box(0, 0, 0, 1, 1, 1);
             double x0 = T.Outside, x1 = x0 + 0.5, y0 = 0.25, y1 = 0.75, z = 0.5;
             Vector3d pa = new Vector3d(x0, y0, z), pb = new Vector3d(x1, y0, z), pc = new Vector3d(x1, y1, z), pd = new Vector3d(x0, y1, z);
@@ -125,10 +125,9 @@ namespace geometry3Sharp.Tests
             Assert.True(ExactMeshBoolean.IsWindingClosed(m));
             Assert.False(m.IsClosed());
             var p = new SolidBooleanPipeline(new List<DMesh3> { m, T.Other() }, I) { RepairOnRefusal = false };
-            // (as before the change: the boolean decides; here the lens's open parts make an inside-out cell)
-            Assert.False(p.Compute());
-            Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, p.Status);
-            Assert.Empty(p.Report.DroppedInsideOutComponents);
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal(6, Assert.Single(p.Report.DroppedInsideOutComponents).Triangles);
+            Assert.Equal(0.5, Invariance.Volume(p.Result), 14);
         }
 
         [Theory]

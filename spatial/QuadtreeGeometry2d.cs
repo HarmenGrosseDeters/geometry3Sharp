@@ -358,7 +358,7 @@ namespace g3
             double normalized = e >= 0 ? Ratio(n, d << e) : Ratio(n << -e, d);
             return Math.Sqrt(normalized) * Math.Pow(2, half);
         }
-        static double Ratio(BigInteger n, BigInteger d)
+        internal static double Ratio(BigInteger n, BigInteger d)
         {
             if (n.IsZero) return 0;
             bool negative = n.Sign != d.Sign;

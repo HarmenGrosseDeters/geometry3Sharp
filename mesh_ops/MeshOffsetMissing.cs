@@ -666,7 +666,7 @@ namespace gs
             DMesh3 joined = null;
             bool free2 = local != null && local.CoarseFree;
             if (redo && local != null) {
-                var from = new LocalBase { Coarse = previous.Mesh, CoarseBad = previous.Bad, CoarseDev = previous.Dev, CoarseFree = previous.Free, Previous = previous, Cells = local.Cells, Contour = local.Contour, Reversed = local.Reversed };
+                var from = new LocalBase { Coarse = previous.Mesh, CoarseBad = previous.Bad, CoarseDev = previous.Dev, CoarseFree = previous.Free, Previous = previous, Cells = local.Cells, Contour = local.Contour };
                 for (int attempt = 0; attempt < 2 && joined == null && (attempt == 0 || from.Misfit.Count > 0); ++attempt) {
                     foreach (Vector3i c in from.Misfit) if (c.x >= 0 && c.y >= 0 && c.z >= 0) newCells.Add(c);
                     RefineRejectReason = ""; bad.Clear(); dev2 = 0; unc2 = 0;
@@ -696,7 +696,7 @@ namespace gs
             dc.SetRefinement(F, cells, fineCells, fine);
             dc.Generate();
             DMesh3 second = dc.Mesh;
-            if (CancelF()) return null;
+            if (CancelF() || second == null) return null;
             collapse_flat(second, 0);
             string reject = refined_reject_reason(dc, first, second, SelfIntersectionFree);
             if (reject != "") { RefineRejectReason = reject; return null; }
