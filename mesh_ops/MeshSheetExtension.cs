@@ -44,6 +44,17 @@ namespace gs
         public bool DepthAboveLimit;
         /// <summary> an exit angle of the run is not above the tilt plus the margin (<see cref="MeshSheetExtension.DeltaMin"/>, <see cref="MeshSheetExtension.AngleMargin"/>) </summary>
         public bool GrazingExit;
+        /// <summary>
+        /// the largest tilt that the sheet's curvature behind the rim gives over a sampled depth, radians: a quadratic fitted to the sheet's vertices within two
+        /// depth limits of a rim vertex, of which only what exceeds twice the fit's standard error counts, and never more than the turning seen there (0 for a flat
+        /// sheet and where there is too little to tell; a lower value on coarse noisy sheets). The refusals and <see cref="U"/> do not use it
+        /// </summary>
+        public double CurvedDelta;
+        /// <summary>
+        /// a warning, not a refusal: at some rim point the curvature tilts the continuation further than the grazing check takes into account
+        /// (<see cref="CurvedDelta"/>), and by so much that the exit angle is not above it plus <see cref="MeshSheetExtension.AngleMargin"/>
+        /// </summary>
+        public bool CurvedExitMayGraze;
         /// <summary> the area of the strip inside the workpiece (after Compute() only, NaN otherwise) </summary>
         public double StripAreaInside = double.NaN;
         /// <summary> the smallest exit angle alpha and the largest tilt delta of the run, radians (NaN / 0 if no ray) </summary>
@@ -354,6 +365,7 @@ namespace gs
             public bool Inside, OnSurface, HasDir;
             public Vector3d Dir;
             public double G, Alpha, Delta, Kappa;
+            public double Curvature = -1, Turn;      // CurvatureBehind, on demand
             public Vector3d P;
             public int Pid = -1;
         }
@@ -582,6 +594,135 @@ namespace gs
                     }
                 }
                 return k;
+            }
+
+            // the sheet's curvature behind the rim vertex, towards the rim, and the largest turning seen there (#4136). A quadratic in (x into the sheet, y along the rim)
+            // is fitted to the heights over the rim triangles' plane of all vertices within two depth limits, reached without crossing an edge that bends by more
+            // than 45 degrees. Only the part of its second derivative above two standard errors counts, so that noise is not read as curvature
+            void CurvatureBehind(VData vd)
+            {
+                vd.Curvature = 0;
+                double window = 2 * maxDepthAbs, side = window / 4;                             // (along the rim a quarter is enough to average noise, and a fraction of the work)
+                var n = Vector3d.Zero;
+                var front = new List<int>();
+                var seen = new HashSet<int>();
+                foreach (int e in S.VtxEdgesItr(vd.V)) {
+                    if (!S.IsBoundaryEdge(e))
+                        continue;
+                    n += TriNormal(S, S.GetEdgeT(e).a);
+                    Index2i ev = S.GetEdgeV(e);
+                    side = Math.Max(side, 2 * S.GetVertex(ev.a).Distance(S.GetVertex(ev.b)));      // (long triangles along the rim are not cut off)
+                }
+                n = n.Normalized;
+                Vector3d into = -(vd.Dir - n * vd.Dir.Dot(n)).Normalized, along = n.Cross(into);
+                if (n == Vector3d.Zero || into == Vector3d.Zero)
+                    return;
+                foreach (int t in S.VtxTrianglesItr(vd.V)) {
+                    front.Add(t);
+                    seen.Add(t);
+                }
+                var vertices = new List<int> { vd.V };
+                var taken = new HashSet<int> { vd.V };
+                double reach = 0;
+                // at least three rings, so that a coarse sheet has three rows to fit
+                for (int ring = 0; front.Count > 0 && (ring < 3 || reach < window); ++ring) {
+                    var next = new List<int>();
+                    foreach (int t in front) {
+                        Index3i tv = S.GetTriangle(t);
+                        Vector3d normal = TriNormal(S, t);
+                        vd.Turn = Math.Max(vd.Turn, Math.Acos(Math.Max(-1, Math.Min(1, n.Dot(normal)))));
+                        for (int k = 0; k < 3; ++k) {
+                            Vector3d q = S.GetVertex(tv[k]) - vd.Pos;
+                            if (ring >= 3 && (q.Dot(into) > window || Math.Abs(q.Dot(along)) > side))
+                                continue;
+                            if (taken.Add(tv[k])) {
+                                vertices.Add(tv[k]);
+                                reach = Math.Max(reach, q.Dot(into));
+                            }
+                        }
+                        Index3i nb = S.GetTriNeighbourTris(t);
+                        for (int k = 0; k < 3; ++k) {
+                            if (nb[k] < 0 || seen.Contains(nb[k]) || normal.Dot(TriNormal(S, nb[k])) < 0.7071067811865476)
+                                continue;
+                            Vector3d c = S.GetTriCentroid(nb[k]) - vd.Pos;
+                            if (ring >= 2 && (c.Dot(into) > window || Math.Abs(c.Dot(along)) > side))
+                                continue;
+                            seen.Add(nb[k]);
+                            next.Add(nb[k]);
+                        }
+                    }
+                    front = next;
+                }
+                if (!(reach > 0) || vertices.Count <= 6)
+                    return;
+
+                // least squares z = c0 + c1 x + c2 y + c3 x^2 + c4 x y + c5 y^2, in units of the reach; column 7 gives the variance factor of c3
+                var rows = new List<double[]>(vertices.Count);
+                var depths = new List<double>(vertices.Count);
+                var a = new double[6, 8];
+                foreach (int v in vertices) {
+                    Vector3d q = S.GetVertex(v) - vd.Pos;
+                    double x = q.Dot(into) / reach, y = q.Dot(along) / reach;
+                    var row = new[] { 1, x, y, x * x, x * y, y * y, q.Dot(n) / reach };
+                    rows.Add(row);
+                    depths.Add(x);
+                    for (int i = 0; i < 6; ++i) {
+                        for (int j = 0; j < 6; ++j)
+                            a[i, j] += row[i] * row[j];
+                        a[i, 6] += row[i] * row[6];
+                    }
+                }
+                // fewer than three distances from the rim give no curvature
+                depths.Sort();
+                int levels = 1;
+                double last = depths[0];
+                foreach (double x in depths)
+                    if (x - last > 0.05) {
+                        levels++;
+                        last = x;
+                    }
+                if (levels < 3)
+                    return;
+                a[3, 7] = 1;
+                for (int i = 1; i < 6; ++i)
+                    a[i, i] += 1e-9 * vertices.Count;          // (all vertices on one line along the rim leave y^2 open)
+                for (int c = 0; c < 6; ++c) {
+                    int p = c;
+                    for (int r = c + 1; r < 6; ++r)
+                        if (Math.Abs(a[r, c]) > Math.Abs(a[p, c])) p = r;
+                    if (!(Math.Abs(a[p, c]) > 0))
+                        return;
+                    for (int j = 0; j < 8; ++j) {
+                        double tmp = a[c, j]; a[c, j] = a[p, j]; a[p, j] = tmp;
+                    }
+                    for (int r = 0; r < 6; ++r) {
+                        if (r == c) continue;
+                        double f = a[r, c] / a[c, c];
+                        for (int j = c; j < 8; ++j)
+                            a[r, j] -= f * a[c, j];
+                    }
+                }
+                var fit = new double[6];
+                for (int i = 0; i < 6; ++i)
+                    fit[i] = a[i, 6] / a[i, i];
+                double rss = 0;
+                foreach (double[] row in rows) {
+                    double error = row[6];
+                    for (int i = 0; i < 6; ++i)
+                        error -= fit[i] * row[i];
+                    rss += error * error;
+                }
+                double se = Math.Sqrt(rss / (vertices.Count - 6) * Math.Max(0, a[3, 7] / a[3, 3]));
+                double slope = 1 + fit[1] * fit[1];
+                vd.Curvature = Math.Max(0, Math.Abs(2 * fit[3]) - 4 * se) / (slope * Math.Sqrt(slope)) / reach;
+            }
+
+            // the tilt the curvature behind the two ends of a rim edge gives over the depth g
+            double CurvedTilt(VData va, VData vb, double g)
+            {
+                if (va.Curvature < 0) CurvatureBehind(va);
+                if (vb.Curvature < 0) CurvatureBehind(vb);
+                return Math.Max(Math.Min(va.Curvature * g, va.Turn), Math.Min(vb.Curvature * g, vb.Turn));
             }
 
             Vector3d OutwardNormal(int e, out bool ok)
@@ -1582,6 +1723,9 @@ namespace gs
                             if (nearest > e.Deepest) { e.Deepest = nearest; e.DeepestAt = nearestAt; }
                             gInt[e.Run] += g * w;
                             run.U += UnitU(g, alpha, delta) * w;
+                            double curved = CurvedTilt(va, vb, g);
+                            run.CurvedDelta = Math.Max(run.CurvedDelta, curved);
+                            if (curved > delta && alpha <= curved + O.AngleMargin) run.CurvedExitMayGraze = true;
                             if (!diagnosis) continue;
                             if (nearest > maxDepthAbs) run.DepthAboveLimit = true;
                             if (alpha <= delta + O.AngleMargin) run.GrazingExit = true;

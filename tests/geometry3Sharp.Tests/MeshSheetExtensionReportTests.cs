@@ -222,6 +222,105 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", op.Report.Runs[0].Witness);
         }
 
+        // ---------------------------------------------------------------- the warning of a sheet curved towards its rim (#4136)
+
+        static double[] Steps(double from, double to, int n) => Enumerable.Range(0, n + 1).Select(i => from + (to - from) * i / n).ToArray();
+
+        // a cylinder patch of radius 5 around the y axis, rows of 0.1 rad, its top rim (phi = 0) running in +x there
+        static DMesh3 Cylinder(int rows, bool otherDiagonal = false, int along = 28) => Grid(Steps(-1, 0, rows), Steps(-2.25, 11.75, along),
+            (phi, y) => new Vector3d(5 * Math.Sin(phi), y, 5 * Math.Cos(phi)), otherDiagonal);
+
+        [Theory]
+        [InlineData(10, false, 28)]
+        [InlineData(10, true, 28)]
+        [InlineData(200, false, 28)]        // fine rows: the triangles next to the rim hardly turn
+        [InlineData(200, false, 4)]         // triangles long along the rim
+        public void CurvedDelta_OfASheetCurvedTowardsItsRim_IsTheDepthOverTheRadius(int rows, bool otherDiagonal, int along)
+        {
+            double expected = 0.6 / Math.Cos(0.05) / 5;
+            double exact = double.NaN;
+            foreach (Similarity s in Similarity.All()) {
+                MeshSheetExtension op = Op(Cylinder(rows, otherDiagonal, along), Box(-3, 0, 0, 0.6, 10, 10), s);
+                Assert.True(op.Diagnose(), op.Error);
+                double curved = op.Report.Runs[0].CurvedDelta;
+                Assert.InRange(curved, 0.85 * expected, 1.2 * expected);
+                if (s == Similarity.Identity) exact = curved;
+                else if (s.IsExact) Assert.Equal(exact, curved);
+                Assert.True(op.Diagnose(), op.Error);
+                Assert.Equal(curved, op.Report.Runs[0].CurvedDelta);
+            }
+        }
+
+        // the ray rises by 0.05 rad and the exit face by 0.19: the exit angle 0.14 is above delta_min + margin = 0.1, below the turning 0.12 + margin of the cylinder
+        [Fact]
+        public void AGrazingExit_OfACurvedSheet_IsWarnedAbout_NotRefused()
+        {
+            double k = 1 / Math.Tan(0.19);
+            var wedge = new DMesh3();
+            Prism(wedge, 0, 10, -6, 4.8, 0.45 - 0.2 * k, 4.8, 0.45 + 0.2 * k, 5.2, -6, 5.2);
+            MeshSheetExtension curved = Op(Cylinder(10), wedge);
+            Assert.True(curved.Compute(), curved.Error);
+            SheetExtensionRun run = Assert.Single(curved.Report.Runs);
+            Assert.True(run.CurvedExitMayGraze);
+            Assert.False(run.GrazingExit);
+
+            // no warning where the check already tilts further than the curvature does
+            curved.DeltaMin = 0.3;
+            Assert.True(curved.Diagnose(), curved.Error);
+            run = Assert.Single(curved.Report.Runs);
+            Assert.True(run.GrazingExit);
+            Assert.False(run.CurvedExitMayGraze);
+
+            DMesh3 flat = Grid(new double[] { -5, -2.5, 0 }, Steps(-2.25, 11.75, 28), (x, y) => new Vector3d(x, y, 5 + Math.Tan(0.05) * x));
+            MeshSheetExtension op = Op(flat, wedge);
+            Assert.True(op.Compute(), op.Error);
+            run = Assert.Single(op.Report.Runs);
+            Assert.False(run.CurvedExitMayGraze);
+            Assert.InRange(run.CurvedDelta, 0, 1e-9);
+        }
+
+        // vertices moved by a tenth of the edge length off a flat sheet: noise, not curvature
+        [Theory]
+        [InlineData(12)]
+        [InlineData(48)]
+        public void TheNoiseOfAFlatSheet_IsNotReadAsCurvature(int n)
+        {
+            var random = new Random(3);
+            double h = 12.0 / n;
+            DMesh3 sheet = Grid(Steps(-2, 10, n), Steps(-2, 12, n), (x, y) => new Vector3d(x, y, 5 + 0.1 * h * (2 * random.NextDouble() - 1)));
+            MeshSheetExtension op = Op(sheet, Box(0, 0, 0, 10.3, 10, 10));
+            Assert.True(op.Diagnose(), op.Error);
+            Assert.All(op.Report.Runs, r => Assert.InRange(r.CurvedDelta, 0, op.DeltaMin));
+            Assert.All(op.Report.Runs, r => Assert.False(r.CurvedExitMayGraze));
+        }
+
+        // one bend of 40 degrees behind the rim and nothing else: the warning takes no more than the sheet turns
+        [Theory]
+        [InlineData(0.1)]
+        [InlineData(0.3)]
+        [InlineData(0.6)]
+        public void ASingleBend_CountsNoMoreThanItsAngle(double behind)
+        {
+            double bend = 40 * Math.PI / 180;
+            double[] x = Steps(-4, 9.4 - behind, 16).Concat(Steps(9.4 - behind, 9.4, 8).Skip(1)).ToArray();
+            DMesh3 sheet = Grid(x, Steps(-2, 12, 28), (u, y) => new Vector3d(u, y, 5 + Math.Max(0, u - (9.4 - behind)) * Math.Tan(bend)));
+            MeshSheetExtension op = Op(sheet, Box(0, 0, -20, 10, 10, 20));
+            op.MaxExtension = 0.61 / sheet.GetBounds().DiagonalLength;          // the rim is about as deep as the limit: the fit over two limits overshoots
+            Assert.True(op.Diagnose(), op.Error);
+            Assert.All(op.Report.Runs, r => Assert.InRange(r.CurvedDelta, 0, bend + 1e-9));
+        }
+
+        // a wall and then a short flange that ends inside: the 90 degree fold is no turning of the flange
+        [Fact]
+        public void AFold_IsNotCurvature()
+        {
+            var profile = new[] { new Vector3d(-0.2, 0, 4.4), new Vector3d(0, 0, 4.7), new Vector3d(0.2, 0, 5), new Vector3d(0.5, 0, 5) };
+            DMesh3 sheet = Grid(new double[] { 0, 1, 2, 3 }, Steps(-2, 12, 28), (i, y) => new Vector3d(profile[(int)i].x, y, profile[(int)i].z));
+            MeshSheetExtension op = Op(sheet, Box(-3, 0, 4.5, 0.6, 10, 5.5));
+            Assert.True(op.Diagnose(), op.Error);
+            Assert.All(op.Report.Runs, r => Assert.InRange(r.CurvedDelta, 0, 1e-9));
+        }
+
         // a rim that ends inside the cube and reaches past it on both sides: between the two corners the interpolated directions lean along the rim, the sheet itself
         // has 0.97 to go, 4.6 % of its diagonal
         [Fact]
