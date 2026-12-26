@@ -187,7 +187,7 @@ namespace geometry3Sharp.Tests
         // prisms around the z axis on two levels (z 0 to 1 and 1 to 2), 8 sectors of the square [-1, 1]^2: which block a sector belongs to (0: none). The walls before the sectors
         // unsplit are not split where the levels meet: a triangle (0,0,0), (0,0,1), (0,0,2) lies on the axis, with the walls of both levels beside it. thin moves its middle
         // corner off the axis
-        static DMesh3 Sectors(string low, string high, string unsplit, Func<Vector3d, Vector3d> place, int order, double thin)
+        static DMesh3 Sectors(string low, string high, string unsplit, Func<Vector3d, Vector3d> place, int order, double thin, int closing = 1)
         {
             Vector3d rim(int i, double z) => new[] { new Vector3d(1, 0, z), new Vector3d(1, 1, z), new Vector3d(0, 1, z), new Vector3d(-1, 1, z), new Vector3d(-1, 0, z), new Vector3d(-1, -1, z), new Vector3d(0, -1, z), new Vector3d(1, -1, z) }[i & 7];
             Vector3d axis(int z) => new Vector3d(z == 1 ? -thin : 0, 0, z);
@@ -214,7 +214,8 @@ namespace geometry3Sharp.Tests
                 walls.Add(new[] { axis(0), rim(i, 1), rim(i, 0) });
                 walls.Add(new[] { axis(2), rim(i, 2), rim(i, 1) });
             }
-            walls.Add(new[] { axis(0), axis(1), axis(2) });
+            for (int k = 0; k < closing; ++k)
+                walls.Add(new[] { axis(0), axis(1), axis(2) });
             var random = new Random(order);
             var m = new DMesh3();
             foreach (Vector3d[] t in walls.OrderBy(_ => random.Next()).ToList()) {
@@ -249,6 +250,27 @@ namespace geometry3Sharp.Tests
                         Assert.True(o.Compute(), $"thin {thin}, turned {turned}, order {order}: {o.Status}");
                         Assert.InRange(Invariance.Volume(o.Result) - 1, volume - 1e-4, volume + 1e-4);
                     }
+        }
+
+        [Theory]
+        // two walls that are not split, and two that end behind the triangle: it belongs to none of the four, and lies between them
+        [InlineData("30012222", "30002222", "01", 5.5)]
+        // the same with walls behind it on one level only
+        [InlineData("11223333", "11222222", "04", 8)]
+        public void ATriangleOnTheLine_BesideSeveralWallsOnEachSide_ClosesTheirEdges(string low, string high, string unsplit, double volume)
+        {
+            // stored once with both sides, or once for each of the two walls: as many copies stay as the walls that stay need
+            var turn = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 40);
+            foreach (int closing in new[] { 1, 2 })
+                foreach (double thin in new[] { 0, 1e-12 })
+                    foreach (bool turned in new[] { false, true })
+                        for (int order = 0; order < 12; ++order) {
+                            DMesh3 m = Sectors(low, high, unsplit, p => turned ? turn * p : p, order, thin, closing), box = new TrivialBox3Generator { Box = new Box3d(-20 * Vector3d.One, 0.5 * Vector3d.One) }.Generate().MakeDMesh();
+                            var o = new SolidBooleanPipeline(m, box, ExactMeshBoolean.Operations.Union);
+                            Assert.True(o.Compute(), $"copies {closing}, thin {thin}, turned {turned}, order {order}: {o.Status}");
+                            Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result));
+                            Assert.InRange(Invariance.Volume(o.Result) - 1, volume - 1e-6, volume + 1e-6);
+                        }
         }
 
         [Fact]
