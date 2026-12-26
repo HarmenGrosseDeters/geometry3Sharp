@@ -393,7 +393,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ClosedPathWhoseLastPointRepeatsTheFirst_GivesTheSameRings()
         {
-            var points = new List<Vector3d> { Vector3d.Zero, new Vector3d(10, 0, 0), new Vector3d(10, 4, 3), new Vector3d(0, 0, 10) };
+            var points = new List<Vector3d> { Vector3d.Zero, new Vector3d(10, 0, 0), new Vector3d(10, 4, 3), new Vector3d(5, 9, 1), new Vector3d(0, 0, 10) };
             var withCopy = new List<Vector3d>(points) { points[0] };
             Func<List<Vector3d>, TubeGenerator> make = path => {
                 var g = new TubeGenerator { Vertices = path, Polygon = Square(1), ClosedLoop = true, NoSharedVertices = false };
