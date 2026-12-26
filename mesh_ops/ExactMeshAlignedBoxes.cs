@@ -45,27 +45,29 @@ namespace g3
         // tests and the benchmark BooleanComparison: how often TryBuild gave boxes on this thread
         [ThreadStatic] internal static long Activations;
 
-        /// <summary> the boxes of the triangles in a frame aligned to them, or null where the given boxes should be used </summary>
+        /// <summary> the boxes of the triangles in a frame aligned to them, or null where the given boxes should be used (frame: that of the world axes then) </summary>
         [MethodImpl(JitHints.Optimize)]
-        internal static List<AxisAlignedBox3d> TryBuild(IList<AxisAlignedBox3d> boxes, OutlierBoxPartition.GetTriangleDelegate getTri)
+        internal static List<AxisAlignedBox3d> TryBuild(IList<AxisAlignedBox3d> boxes, OutlierBoxPartition.GetTriangleDelegate getTri, out Matrix3d frame)
         {
+            frame = Matrix3d.Identity;
             int count = boxes.Count;
             bool force = ForceOnThisThread;
             if (DisableOnThisThread || count < 2 || (force == false && count < MinTriangles))
                 return null;
-            Matrix3d frame;
-            if (choose_frame(boxes, getTri, force, out frame) == false)
+            Matrix3d chosen;
+            if (choose_frame(boxes, getTri, force, out chosen) == false)
                 return null;
             var result = new List<AxisAlignedBox3d>(count);
             for (int i = 0; i < count; ++i) {
                 Vector3d v0, v1, v2;
                 getTri(i, out v0, out v1, out v2);
                 AxisAlignedBox3d b;
-                if (Box(ref frame, v0, v1, v2, out b) == false)
+                if (Box(ref chosen, v0, v1, v2, out b) == false)
                     return null;
                 result.Add(b);
             }
             Activations++;
+            frame = chosen;
             return result;
         }
 
@@ -96,6 +98,54 @@ namespace g3
             double m = Gamma * s + Tiny;
             lo = Math.Min(p0, Math.Min(p1, p2)) - m;
             hi = Math.Max(p0, Math.Max(p1, p2)) + m;
+        }
+
+        /// <summary> a box around L(p) (infinite where a value is not finite) </summary>
+        internal static AxisAlignedBox3d Corner(ref Matrix3d frame, Vector3d p)
+        {
+            AxisAlignedBox3d box;
+            if (Box(ref frame, p, p, p, out box))
+                return box;
+            return new AxisAlignedBox3d(double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity,
+                double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity);
+        }
+
+        // TriangleSeparatingAxes.Compute for a triangle with its corners somewhere in the boxes a, b, c: the axes of the boxes' centers (any axis is valid), and
+        // on each the interval of all three boxes with the margin of that class, so that BoxApart is right for every such triangle
+        internal static void AxesOf(ref AxisAlignedBox3d a, ref AxisAlignedBox3d b, ref AxisAlignedBox3d c, double[] data)
+        {
+            TriangleSeparatingAxes.Compute(a.Center, b.Center, c.Center, data, 0);
+            for (int k = 0; k < 4; ++k) {
+                var axis = new Vector3d(data[3 * k], data[3 * k + 1], data[3 * k + 2]);
+                double lo, hi, lo1, hi1, lo2, hi2;
+                box_interval(ref axis, ref a, out lo, out hi);
+                box_interval(ref axis, ref b, out lo1, out hi1);
+                box_interval(ref axis, ref c, out lo2, out hi2);
+                // (NaN if an end is NaN: then nothing is apart along this axis)
+                data[12 + 2 * k] = Math.Min(lo, Math.Min(lo1, lo2));
+                data[13 + 2 * k] = Math.Max(hi, Math.Max(hi1, hi2));
+            }
+        }
+
+        // the smallest and the largest projection of a box are those of two opposite corners
+        static void box_interval(ref Vector3d axis, ref AxisAlignedBox3d b, out double lo, out double hi)
+        {
+            var first = new Vector3d(axis.x >= 0 ? b.Min.x : b.Max.x, axis.y >= 0 ? b.Min.y : b.Max.y, axis.z >= 0 ? b.Min.z : b.Max.z);
+            var last = new Vector3d(axis.x >= 0 ? b.Max.x : b.Min.x, axis.y >= 0 ? b.Max.y : b.Min.y, axis.z >= 0 ? b.Max.z : b.Min.z);
+            TriangleSeparatingAxes.Interval(axis.x, axis.y, axis.z, first, last, last, out lo, out hi);
+        }
+
+        /// <summary>
+        /// For a triangle that is thin and lies slanted in the frame: its axes there, for QueryAgainstAxes on a tree of boxes of this frame (its box
+        /// alone meets nearly all of them). False: a query with the box does as well. Only speed depends on that choice
+        /// </summary>
+        internal static bool ThinAxes(ref Matrix3d frame, ref AxisAlignedBox3d box, Vector3d v0, Vector3d v1, Vector3d v2, double[] axes)
+        {
+            AxisAlignedBox3d a = Corner(ref frame, v0), b = Corner(ref frame, v1), c = Corner(ref frame, v2);
+            if (OutlierBoxPartition.IsSlantedThin(ref box, a.Center, b.Center, c.Center) == false)
+                return false;
+            AxesOf(ref a, ref b, ref c, axes);
+            return true;
         }
 
         // Only speed depends on the choice. It is made on samples, serial: the same on every run and thread count. The world boxes stay

@@ -115,7 +115,7 @@ namespace g3
                     continue;
                 }
                 // (#2230 step 2) long thin triangles tilted against the axes: boxes in a frame aligned to them, the same pairs
-                List<AxisAlignedBox3d> alignedBoxes = ExactMeshAlignedBoxes.TryBuild(joinBoxes, getTri);
+                List<AxisAlignedBox3d> alignedBoxes = ExactMeshAlignedBoxes.TryBuild(joinBoxes, getTri, out _);
                 if (alignedBoxes != null)
                     tree = new TriangleBoxTree(alignedBoxes);
                 else if (culledHere > 0)
@@ -421,11 +421,12 @@ namespace g3
             }
             // (#2230 step 2) a tilted fan or wall of long thin triangles: every box below in a frame aligned to them, the same
             // pairs. Not with the partition, whose trees and axes are those of the world boxes
+            Matrix3d frame = Matrix3d.Identity;
             if (partN == null) {
                 List<AxisAlignedBox3d> aligned = ExactMeshAlignedBoxes.TryBuild(joinBoxes, (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
                     InputTriangle t = Triangles[tris[map == null ? idx : map[idx]]];
                     v0 = t.V0; v1 = t.V1; v2 = t.V2;
-                });
+                }, out frame);
                 if (aligned != null)
                     joinBoxes = aligned;
                 if (withoutHub.Count > 0) {
@@ -683,15 +684,21 @@ namespace g3
                             break;
                         }
                         TriangleBoxTree targetTree = it.Kind == 1 ? treeN : treeG[it.B];
+                        var axes = new double[TriangleSeparatingAxes.Stride];
+                        Matrix3d f = frame;
                         for (int pos = it.From; pos < it.To; ++pos) {
                             if (Cancellation.IsCancellationRequested) break;
                             int li0 = mine[pos];
                             int ti0 = tris[map == null ? li0 : map[li0]];
                             hits.Clear();
-                            // (#2230) when OutlierBoxPartition is null (or for hub-to-hub Kind 2), skip QueryAgainstAxes
-                            // (matching MeshRoundingRepair): world-axis AABB internal nodes rarely prune dense rotated
-                            // strips, so per-node BoxApart is a net wall-time loss despite slightly fewer leaf hits.
-                            targetTree.Query(joinBoxes[li0], hits);
+                            // (#4050) a thin triangle of a fan runs across the face, so no frame makes its box flat, and the box alone
+                            // meets all walls up to its far end: its own axes leave out those it does not come near
+                            AxisAlignedBox3d box = joinBoxes[li0];
+                            InputTriangle T0 = Triangles[ti0];
+                            if (ExactMeshAlignedBoxes.ThinAxes(ref f, ref box, T0.V0, T0.V1, T0.V2, axes))
+                                targetTree.QueryAgainstAxes(box, axes, 0, hits);
+                            else
+                                targetTree.Query(box, hits);
                             boxPairCount[k] += hits.Count;
                             for (int h = 0; h < hits.Count; ++h) {
                                 int lj0 = it.Kind == 1 ? withoutHub[hits[h]] : members[it.B][hits[h]];

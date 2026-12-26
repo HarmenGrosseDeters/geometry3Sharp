@@ -652,7 +652,7 @@ namespace g3
             SelfJoinHubs = 0; SelfJoinBoxPairs = 0;
             SelfJoinStarsAllPairs = 0;
             ProxySelfJoinHubMeshes = 0;
-            ProxyNeededHits = 0;
+            ProxyNeededHits = 0; ProxyLeavesPutOff = 0;
             reset_stage5_diagnostics();
             touchedPoints = null;
             planeRep = null;
@@ -1363,7 +1363,7 @@ namespace g3
             SelfJoinHubs = 0; SelfJoinBoxPairs = 0;
             SelfJoinStarsAllPairs = 0;
             ProxySelfJoinHubMeshes = 0;
-            ProxyNeededHits = 0;
+            ProxyNeededHits = 0; ProxyLeavesPutOff = 0;
             activeCoplanar = null;
             reset_stage5_diagnostics();
             // boxes of the exact input coordinates

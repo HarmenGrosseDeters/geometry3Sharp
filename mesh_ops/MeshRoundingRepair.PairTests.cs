@@ -199,7 +199,7 @@ namespace g3
                     return intersecting_pairs_all_partitioned(tris, triBoxes, part, getTri, skip);
                 // (#2230 step 2) as in the search with hubs, MeshRepairMetrics and ExactMeshArrangement.self_pairs: long thin
                 // triangles tilted against the axes get boxes in a frame aligned to them, the same pairs
-                aligned = aligned_boxes(tris, triBoxes);
+                aligned = aligned_boxes(tris, triBoxes, out _);
             }
             TriangleBoxTree searchTree = aligned != null ? new TriangleBoxTree(new List<AxisAlignedBox3d>(aligned)) : tree;
             // The separating axes of every triangle of the tree, once (TriangleSeparatingAxes: a pair that is apart
@@ -285,12 +285,12 @@ namespace g3
         }
 
         // the boxes of the triangles in a frame aligned to them (ExactMeshAlignedBoxes), or null where the given ones do
-        AxisAlignedBox3d[] aligned_boxes(int[] tris, AxisAlignedBox3d[] triBoxes)
+        AxisAlignedBox3d[] aligned_boxes(int[] tris, AxisAlignedBox3d[] triBoxes, out Matrix3d frame)
         {
             List<AxisAlignedBox3d> aligned = ExactMeshAlignedBoxes.TryBuild(triBoxes, (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
                 Triangle3d t = triangle(Mesh.GetTriangle(tris[idx]));
                 v0 = t.V0; v1 = t.V1; v2 = t.V2;
-            });
+            }, out frame);
             return aligned == null ? null : aligned.ToArray();
         }
 
@@ -534,6 +534,7 @@ namespace g3
             public readonly List<int> OutHits = new List<int>();
             public readonly int[] SeenStamp;
             public int Stamp;
+            public readonly double[] Axes = new double[TriangleSeparatingAxes.Stride];
             public SkipQueryScratch(int stampLen) { if (stampLen > 0) SeenStamp = new int[stampLen]; }
         }
 
@@ -600,6 +601,38 @@ namespace g3
             if (intersects(ia, ref A, ib, ref B)) {
                 if (local == null) local = new List<Index2i>();
                 local.Add(new Index2i(ta, tb));
+            }
+        }
+
+        // the triangles in the tree (of[i] for its box i) near triangle ki of a hub's group, in sc.NormHits. (#4050) A thin triangle of a fan runs
+        // across the face, so no frame makes its box flat, and the box alone meets all walls up to its far end: its own axes leave out
+        // those it does not come near (the check tests these too)
+        [MethodImpl(JitHints.Optimize)]
+        void query_group_triangle(TriangleBoxTree tree, List<int> of, int[] tris, int ki, AxisAlignedBox3d[] triBoxes, ref Matrix3d frame, bool useAxes, SkipQueryScratch sc)
+        {
+            sc.NormHits.Clear();
+            AxisAlignedBox3d box = triBoxes[ki];
+            bool thin = false;
+            if (useAxes) {
+                Triangle3d T = triangle(Mesh.GetTriangle(tris[ki]));
+                thin = ExactMeshAlignedBoxes.ThinAxes(ref frame, ref box, T.V0, T.V1, T.V2, sc.Axes);
+            }
+            if (thin && check == false) {
+                tree.QueryAgainstAxes(box, sc.Axes, 0, sc.NormHits);
+                return;
+            }
+            tree.Query(box, sc.NormHits);
+            if (thin == false)
+                return;
+            foreach (int hit in sc.NormHits) {
+                AxisAlignedBox3d bb = triBoxes[of[hit]];
+                if (TriangleSeparatingAxes.BoxApart(sc.Axes, 0, bb.Min.x, bb.Min.y, bb.Min.z, bb.Max.x, bb.Max.y, bb.Max.z) == false)
+                    continue;
+                int ta = tris[ki], tb = tris[of[hit]];
+                Index3i ia = Mesh.GetTriangle(ta), ib = Mesh.GetTriangle(tb);
+                Triangle3d A = triangle(ia), B = triangle(ib);
+                if (ta < tb ? intersects(ia, ref A, ib, ref B) : intersects(ib, ref B, ia, ref A))
+                    throw new InvalidOperationException("MeshRoundingRepair: box apart along a separating axis intersects");
             }
         }
 
@@ -712,9 +745,10 @@ namespace g3
             }
             // (#2230 step 2) as in ExactMeshArrangement.self_pairs_hubs: without the partition, every box in a frame aligned to the
             // triangles, the same pairs
+            Matrix3d frame = Matrix3d.Identity;
             if (partN == null) {
                 if (useTighterBv)
-                    triBoxes = aligned_boxes(tris, triBoxes) ?? triBoxes;
+                    triBoxes = aligned_boxes(tris, triBoxes, out frame) ?? triBoxes;
                 if (withoutHub.Count > 0) {
                     var nb = new List<AxisAlignedBox3d>(withoutHub.Count);
                     for (int wi = 0; wi < withoutHub.Count; ++wi)
@@ -1054,8 +1088,7 @@ namespace g3
                         } else {
                             for (int pos = it.From; pos < it.To; ++pos) {
                                 int ki = mine[pos];
-                                sc.NormHits.Clear();
-                                treeN.Query(triBoxes[ki], sc.NormHits);
+                                query_group_triangle(treeN, withoutHub, tris, ki, triBoxes, ref frame, triAxes != null, sc);
                                 for (int h = 0; h < sc.NormHits.Count; ++h)
                                     test_hub_pair(tris, ki, withoutHub[sc.NormHits[h]], triAxes, ref local, ref apartHere);
                             }
@@ -1088,8 +1121,7 @@ namespace g3
                         for (int pos = it.From; pos < it.To; ++pos) {
                             int ki = mine[pos];
                             Index3i ia = Mesh.GetTriangle(tris[ki]);
-                            sc.NormHits.Clear();
-                            targetTree.Query(triBoxes[ki], sc.NormHits);
+                            query_group_triangle(targetTree, targetMembers, tris, ki, triBoxes, ref frame, triAxes != null, sc);
                             for (int h = 0; h < sc.NormHits.Count; ++h) {
                                 int kj = targetMembers[sc.NormHits[h]];
                                 if (exactTargetOnly && isExact[kj] == false) continue;

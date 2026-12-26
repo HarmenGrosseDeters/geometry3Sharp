@@ -107,6 +107,9 @@ namespace g3
             public int PlaneMeshTriCount;
             public List<int> Triangles;
             public AxisAlignedBox3d Box;
+            // (#4050) the boxes that the queries for the needed leaves of the same mesh found so far, and the leaves put off (needed_leaves_put_off)
+            public long NeededHits;
+            public List<int> PutOff;
         }
 
         struct PlanePlaneTask
@@ -264,12 +267,14 @@ namespace g3
 
         // (#2492) where the triangle W can meet the plane of the triangle R (not coplanar with W): 0 nowhere (its corners all
         // strictly on one side), 1 only in the hull of its corners in the plane (the others strictly on one side), with box the box
-        // of those corners; 2 elsewhere too (W crosses the plane: box is not set). Exact (Orient3d on the input points)
+        // of those corners and hull these corners (one of them repeated for the others); 2 elsewhere too (W crosses the plane: box and hull
+        // are not set). Exact (Orient3d on the input points)
         [MethodImpl(JitHints.Optimize)]
-        int plane_contact_box(InputTriangle W, InputTriangle R, out AxisAlignedBox3d box)
+        int plane_contact_box(InputTriangle W, InputTriangle R, out AxisAlignedBox3d box, out Triangle3d hull)
         {
             Vector3d r0 = input_vertex(R, 0), r1 = input_vertex(R, 1), r2 = input_vertex(R, 2);
             box = AxisAlignedBox3d.Empty;
+            hull = default(Triangle3d);
             int side = 0;
             bool any = false;
             for (int k = 0; k < 3; ++k) {
@@ -278,15 +283,73 @@ namespace g3
                 if (o == 0) {
                     if (any == false) {
                         box = new AxisAlignedBox3d(w);
+                        hull = new Triangle3d(w, w, w);
                         any = true;
-                    } else
+                    } else {
                         box.Contain(w);
+                        hull[k] = w;
+                    }
                 } else if (side == 0)
                     side = o;
                 else if (o != side)
                     return 2;
             }
             return any ? 1 : 0;
+        }
+
+        // (#4050) after this many boxes found per triangle of the proxy, the queries for its other leaves are put off
+        internal const int PutOffFrom = 8;
+        // tests: another number for this thread (0: PutOffFrom; -1: every query is put off; int.MaxValue: practically none)
+        [ThreadStatic] internal static int PutOffFromOnThisThread;
+        // diagnostic for tests: the leaves put off in the last Compute()
+        internal int ProxyLeavesPutOff;
+
+        // (#4050) any_in_proxy_needed for the leaves of the same mesh that were put off, the other way round: every triangle T of the proxy asks a
+        // tree of the leaves. A leaf's box overlaps the boxes of all the thin triangles of a fan that run past it, so with n leaves along the fan's
+        // rim the queries by the leaves find n^2 / 2 boxes; a thin triangle that asks with its own axes finds the leaves near it only.
+        // The answer is the same: needed[W] is set where some T of the proxy has touch_only(T, W) false. touch_only is exact, so such a T
+        // meets W, in a point of the part of W that plane_contact_box gives (all of W where it crosses the plane); the tree holds the boxes of these parts, in
+        // one frame for them and the triangles T, and a query leaves out only what is proved to have no point in common with T
+        [MethodImpl(JitHints.Optimize)]
+        void needed_leaves_put_off(ProxyComponent pc, bool[] needed)
+        {
+            List<int> tris = pc.Triangles;
+            int nt = tris.Count, count = nt + pc.PutOff.Count;
+            var parts = new Triangle3d[count];
+            var boxes = new List<AxisAlignedBox3d>(count);
+            for (int i = 0; i < count; ++i) {
+                InputTriangle T = Triangles[i < nt ? tris[i] : pc.PutOff[i - nt]];
+                AxisAlignedBox3d box;
+                if (i < nt || plane_contact_box(T, Triangles[tris[0]], out box, out parts[i]) != 1)
+                    parts[i] = new Triangle3d(T.V0, T.V1, T.V2);
+                box = new AxisAlignedBox3d(parts[i].V0);
+                box.Contain(parts[i].V1); box.Contain(parts[i].V2);
+                boxes.Add(box);
+            }
+            Matrix3d frame;
+            boxes = ExactMeshAlignedBoxes.TryBuild(boxes, (int i, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
+                v0 = parts[i].V0; v1 = parts[i].V1; v2 = parts[i].V2;
+            }, out frame) ?? boxes;
+            var leaves = new List<AxisAlignedBox3d>(count - nt);
+            for (int i = nt; i < count; ++i)
+                leaves.Add(boxes[i]);
+            var tree = new TriangleBoxTree(leaves);
+            var axes = new double[TriangleSeparatingAxes.Stride];
+            var hits = new List<int>();
+            for (int i = 0; i < nt; ++i) {
+                AxisAlignedBox3d box = boxes[i];
+                hits.Clear();
+                if (ExactMeshAlignedBoxes.ThinAxes(ref frame, ref box, parts[i].V0, parts[i].V1, parts[i].V2, axes))
+                    tree.QueryAgainstAxes(box, axes, 0, hits);
+                else
+                    tree.Query(box, hits);
+                ProxyNeededHits += hits.Count;
+                foreach (int k in hits) {
+                    int wi = pc.PutOff[k];
+                    if (needed[wi] == false && touch_only(Triangles[tris[i]], Triangles[wi]) == false)
+                        needed[wi] = true;
+                }
+            }
         }
 
         bool any_in_proxy_needed(int ma, int proxyId, int wi, in AxisAlignedBox3d boxW, bool sameMesh,
