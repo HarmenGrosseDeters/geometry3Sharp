@@ -7,15 +7,15 @@ namespace g3
     /// <summary> How GuardedRemesh.Run ended. </summary>
     public enum GuardedRemeshStatus
     {
-        /// <summary> the run without the guard left no self-intersection: its result is kept (no extra cost but one check) </summary>
+        /// <summary> the run without the guard left no self-intersection and no closed part moved into or out of another one (or the input intersects itself, and only the latter): its result is kept (no extra cost but the check) </summary>
         Unguarded,
-        /// <summary> the run without the guard left a self-intersection that the input did not have: the input was remeshed again with PreventSelfIntersections, that result is kept </summary>
+        /// <summary> the run without the guard left a self-intersection that the input did not have, or moved a closed part into or out of another one: the input was remeshed again with PreventSelfIntersections, that result is kept </summary>
         GuardedRerun,
-        /// <summary> the run without the guard left a self-intersection, but the result has more triangles than MaxRerunTriangles: the unguarded result is kept (it has self-intersections) </summary>
+        /// <summary> the run without the guard left a self-intersection, or moved a part, but the result has more triangles than MaxRerunTriangles: the unguarded result is kept, with that fault </summary>
         TooLargeForRerun,
         /// <summary> the input already had self-intersections: a guard cannot remove them, so the unguarded result is kept </summary>
         InputIntersecting,
-        /// <summary> the unguarded result has a crossing, the guarded rerun used more than maxRerunWork exact pair tests (Remesher.GuardWork) and was stopped, and the region reruns found no result without crossings: the unguarded result is kept (it has self-intersections) </summary>
+        /// <summary> the unguarded result has a crossing, the guarded rerun used more than maxRerunWork exact pair tests (Remesher.GuardWork) and was stopped, and the region reruns found no result without crossings (they do not run for a moved part alone): the unguarded result is kept, with its crossings or its moved part </summary>
         RerunBudgetExceeded,
         /// <summary> the guarded rerun exceeded the budget, a rerun with the guard only near the crossings of the unguarded result gave a result without self-intersections: that result is kept </summary>
         GuardedRegionRerun
@@ -51,7 +51,8 @@ namespace g3
     /// <summary>
     /// Remeshing with the self-intersection guard only where it is needed ("option C"): run the remesher without
     /// PreventSelfIntersections, test the result exactly (MeshRepairMetrics.SelfIntersections, about 6 % of the time of the run
-    /// on Thingi10K), and only if it has a crossing that the input did not have, remesh the input again with the guard.
+    /// on Thingi10K), and only if it has a crossing that the input did not have, or a closed part
+    /// moved into or out of another one (which leaves no crossing), remesh the input again with the guard.
     /// The first result is free of crossings on 57 % of the Thingi10K models (default recipe, creases 30 degrees, projection) and on 99 % of the ABC models.
     /// The guard on everywhere costs about 5 to 8 times the time of the run without it, and less than one operation in a thousand needs it. The rerun
     /// therefore tests the whole mesh after each pass and repeats a pass that made crossings with the guard near them (Remesher.CheckedPasses): no pass
@@ -215,10 +216,12 @@ namespace g3
             int maxRerunTriangles, long maxRerunWork, out long rerunWork, ref Remesher kept)
         {
             rerunWork = 0;
-            if (!MeshRepairMetrics.HasSelfIntersections(mesh))
+            bool crossing = MeshRepairMetrics.HasSelfIntersections(mesh);
+            if (!crossing && !parts_changed_places(original, mesh))
                 return GuardedRemeshStatus.Unguarded;
             if (MeshRepairMetrics.HasSelfIntersections(original))
-                return GuardedRemeshStatus.InputIntersecting;
+                // (with crossings in the input, which part lies inside which is not defined)
+                return crossing ? GuardedRemeshStatus.InputIntersecting : GuardedRemeshStatus.Unguarded;
             if (maxRerunTriangles > 0 && mesh.TriangleCount > maxRerunTriangles)
                 return GuardedRemeshStatus.TooLargeForRerun;
             DMesh3 again = new DMesh3(original);
@@ -238,6 +241,14 @@ namespace g3
             mesh.Copy(again);
             kept = r2;
             return GuardedRemeshStatus.GuardedRerun;
+        }
+
+        // a closed part passed completely through another one, which leaves no crossing: as many closed parts as before, but not as many of them
+        // inside each other. (A part that is gone is RemeshLoss's to report.)
+        static bool parts_changed_places(DMesh3 original, DMesh3 mesh)
+        {
+            ShellNesting after = ShellNesting.Of(mesh), before = ShellNesting.Of(original);
+            return after.PartCount == before.PartCount && !after.SameCountsAs(before);
         }
 
         // next may replace the result "replaced" only if it has no defect outside allowed (every defect, not only the first: on an

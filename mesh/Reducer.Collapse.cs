@@ -608,6 +608,9 @@ skip_to_end:
             Action<int> project = (vID) => {
                 if (vertex_is_constrained(vID) || is_flat_vertex(vID))
                     return;
+                // (as at a collapse: with PreserveBoundaryShape a boundary vertex stays where it is)
+                if (PreserveBoundaryShape && HaveBoundary && IsBoundaryV(vID))
+                    return;
                 Vector3d curpos = mesh.GetVertex(vID);
                 Vector3d projected = target.Project(curpos, vID);
                 mesh.SetVertex(vID, projected);
