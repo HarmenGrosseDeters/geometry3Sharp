@@ -127,6 +127,39 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(soup));
         }
 
+        // 2 to 8 triangles missing around a corner of a thin plate. A flip that turns two triangles with an area into one without, or the other way round, goes by the ratios (+infinity is the worst), not by
+        // the length of the edge: that rule is for flips with a flat triangle before and after. With it for either of the two these fills keep flat triangles
+        [Theory]
+        [InlineData(10)]
+        [InlineData(86)]
+        [InlineData(87)]
+        [InlineData(119)]
+        [InlineData(182)]
+        [InlineData(207)]
+        [InlineData(220)]
+        public void SeveralTrianglesOfAThinPlate_AreFilled(int seed)
+        {
+            var random = new Random(seed);
+            double height = new[] { 0.001, 0.005, 0.02, 0.05 }[random.Next(4)];
+            DMesh3 m = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.5, height / 2)), EdgeVertices = random.Next(3, 6), NoSharedVertices = false }.Generate().MakeDMesh();
+            int count = random.Next(2, 9), v = random.Next(m.VertexCount);
+            var around = new HashSet<int>(m.VtxTrianglesItr(v));
+            foreach (int w in m.VtxVerticesItr(v))
+                foreach (int t in m.VtxTrianglesItr(w))
+                    around.Add(t);
+            foreach (int t in around.OrderBy(t => t).OrderBy(_ => random.Next()).Take(count).ToArray())
+                m.RemoveTriangle(t);
+            var soup = new DMesh3(false, false, false, false);
+            foreach (Index3i t in m.Triangles())
+                soup.AppendTriangle(soup.AppendVertex(m.GetVertex(t.a)), soup.AppendVertex(m.GetVertex(t.b)), soup.AppendVertex(m.GetVertex(t.c)));
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 r = Invariance.Transformed(soup, s);
+                Assert.True(new MeshAutoRepair(r).Apply(), s.Name);
+                Assert.True("" == MeshRobustRepair.NotCleanReason(r), s.Name + " " + MeshRobustRepair.NotCleanReason(r));
+                Assert.Equal(1, Invariance.Volume(r) / Math.Pow(s.Scale, 3) / height, 3);
+            }
+        }
+
         // the unit box with a slit in its upper side, 1e-9 high and 0.6 long, both rims with 2 to 7 corners between its ends
         static DMesh3 WithASlit(int seed)
         {
