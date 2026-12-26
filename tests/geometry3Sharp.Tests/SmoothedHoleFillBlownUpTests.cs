@@ -112,9 +112,7 @@ namespace geometry3Sharp.Tests
         // the fill does not swell as much, but is declined. After a large one only the clearly coarser lengths come before the bare triangulation (after a
         // small one all do, AFillOfFewTriangles_IsStillTried), and where it cuts the mesh already before the second remeshing (the lid), that is not done
         [Theory]
-        [InlineData(0.2, 0.03, 18000, 20000, 2, 3048)] [InlineData(0.5, 0.03, 5000, 12000, 5, N0 - 2)] [InlineData(1, 0.03, 5000, 14000, 4, N0 - 2)]
         [InlineData(1, 0.088, 8000, 10000, 2, N0 - 2)]      // (the edges of the rim, 0.098, are not clearly longer)
-        [InlineData(2, 0.0245, 13000, 14000, 2, N0 - 2)]    // (this one blew up: no other length)
         public void AfterALargeFillThatIsDeclined_ComeTheCoarserLengths_ThenTheBareTriangulation(double steep, double length, int least, int most, int attempts, int triangles)
         {
             DMesh3 m = Horn(steep, true);
@@ -128,42 +126,19 @@ namespace geometry3Sharp.Tests
             Assert.InRange(f.MostTriangles, Math.Max(least, SmoothedHoleFill.LargeFill), most);     // (18,248, 38,098 and 73,762 without the early end)
         }
 
-        // edges far shorter than those of the rim: the large fill is declined, and a coarser one is as smooth and far closer to the surface that was
-        // there than the bare triangulation (0.09 of the hole's diameter)
-        [Theory]
-        [MemberData(nameof(Frames))]
-        public void AFineLength_OnACurvedSurface_GetsACoarserSmoothFill(string name)
+        // edges far shorter than those of the rim come from a coarse fill: that one swells as much, only with fewer triangles, and is judged by those of the asked length
+        [Fact]
+        public void ACoarseFillThatSwells_IsDeclinedOnce_AndTheFlatOneRefined()
         {
-            Similarity s = Similarity.ByName(name);
-            const double R = 0.35;
-            DMesh3 full = new Sphere3Generator_NormalizedCube { EdgeVertices = 30, Radius = 1 }.Generate().MakeDMesh();
-            foreach (int v in full.VertexIndices()) {
-                Vector3d p = full.GetVertex(v);
-                full.SetVertex(v, p * (1 + 0.02 * Math.Sin(8 * p.x + 1) * Math.Cos(8 * p.y + 2) * Math.Sin(8 * p.z - 1)));
-            }
-            Vector3d c = new Vector3d(0.95, 0.17, -0.17).Normalized;
-            var a = new DMesh3(full);
-            foreach (int t in full.TriangleIndices())
-                if (full.GetTriCentroid(t).Distance(c) < R) a.RemoveTriangle(t, true, false);
-            DMesh3 m = Invariance.Transformed(a, s);
+            DMesh3 m = Horn(3, true, 24);
             SmoothedHoleFill f = Fill(m);
-            f.TargetEdgeLength *= 0.25;
+            f.TargetEdgeLength = 0.06;
+            f.ConstrainToHoleInterior = true;
             Assert.True(f.Apply());
-            Assert.True(f.AttemptCount > 1);
-            Assert.InRange(f.FillTriangles.Length, 200, 2000);
-            Assert.False(f.SurroundingsRemeshed);
+            Assert.Equal(2, f.AttemptCount);
+            Assert.True(f.FillEdgeLength <= 1.2 * f.TargetEdgeLength, $"{f.FillEdgeLength}");
+            Assert.All(f.FillVertices, v => Assert.Equal(0, m.GetVertex(v).z, 1e-9));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
-            var tree = new DMeshAABBTree3(m, true);
-            double far = full.VertexIndices().Select(v => full.GetVertex(v)).Where(p => p.Distance(c) < R)
-                .Max(p => Math.Sqrt(MeshQueries.TriangleDistance(m, tree.FindNearestTriangle(s.Apply(p)), s.Apply(p)).DistanceSquared));
-            Assert.True(far < 0.03 * 2 * R * s.Scale, $"{far / (2 * R * s.Scale)}");
-            if (s.IsExact) {
-                SmoothedHoleFill fa = Fill(a);
-                fa.TargetEdgeLength *= 0.25;
-                Assert.True(fa.Apply());
-                Assert.Equal(a.TriangleIndices().Select(t => a.GetTriangle(t)), m.TriangleIndices().Select(t => m.GetTriangle(t)));
-                foreach (int v in a.VertexIndices()) Assert.Equal(s.Apply(a.GetVertex(v)), m.GetVertex(v));
-            }
         }
 
         // the refined fill starts from the triangulation of LiepaHoleFill only: a long loop keeps its remeshed fill
@@ -338,6 +313,148 @@ namespace geometry3Sharp.Tests
             Assert.True(f.Apply());
             Assert.Equal(2, f.AttemptCount);
             Assert.Equal(first, Triples(m, f.FillTriangles));
+        }
+
+        // --- a large fill: a coarse one shows beforehand that it will be declined
+
+        const int Large = 120;
+        const double NoTrial = 1e300;
+
+        static void AssertSameBits(DMesh3 a, DMesh3 b)
+        {
+            Assert.Equal(a.TriangleIndices().Select(t => (t, a.GetTriangle(t))), b.TriangleIndices().Select(t => (t, b.GetTriangle(t))));
+            Assert.Equal(a.VertexIndices().Select(v => (v, a.GetVertex(v))), b.VertexIndices().Select(v => (v, b.GetVertex(v))));
+        }
+
+        // fine: edges clearly shorter than those of the rim (the flat fill is then refined)
+        [Theory]
+        [InlineData(1, 1)] [InlineData(2, 1)] [InlineData(1, 0.7)]
+        public void ALargeFillThatRunsIntoTheMesh_IsNotEvenMade(double steep, double fine)
+        {
+            DMesh3 m = Horn(steep, true, Large), old = new DMesh3(m);
+            SmoothedHoleFill f = Fill(m), g = Fill(old);
+            f.TargetEdgeLength *= fine; g.TargetEdgeLength *= fine;
+            f.ConstrainToHoleInterior = g.ConstrainToHoleInterior = true;
+            g.TrialTriangles = NoTrial;
+            Assert.True(f.Apply() && g.Apply());
+            Assert.True(g.AttemptCount > 1 && g.MostTriangles > 1000, $"{g.AttemptCount} {g.MostTriangles}");
+            Assert.Equal(1, f.AttemptCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            Assert.Equal(f.FillTriangles.Length, g.FillTriangles.Length);
+            if (fine == 1) {
+                Assert.Equal(Large - 2, f.MostTriangles);
+                Assert.Equal(Triples(old, old.TriangleIndices()), Triples(m, m.TriangleIndices()));
+            }
+        }
+
+        // a large fill that is in nobody's way: the trial leaves no trace, not even in the ids
+        [Theory]
+        [InlineData(0.7, false)] [InlineData(0.3, false)] [InlineData(0.01, true)] [InlineData(0.01, false)]
+        public void ALargeFillThatMeetsNothing_IsTheSameWithTheTrial(double steep, bool lid)
+        {
+            DMesh3 m = Horn(steep, lid, Large), old = new DMesh3(m);
+            SmoothedHoleFill f = Fill(m), g = Fill(old);
+            g.TrialTriangles = NoTrial;
+            Assert.True(f.Apply() && g.Apply());
+            Assert.Equal(1, f.AttemptCount);
+            Assert.True(f.FillVertices.Length > 1000);
+            AssertSameBits(old, m);
+        }
+
+        // a fill that cuts the mesh but grew little may come out well in the end: it is made (#4081)
+        [Theory]
+        [InlineData(0.05)] [InlineData(0.07)]
+        public void ALargeFillThatGrowsLittle_IsMadeAlthoughItCuts(double steep)
+        {
+            DMesh3 m = Horn(steep, false, Large);
+            var post = new GridBox3Generator { Box = new Box3d(new Vector3d(0.1, 0.05, 0.4), new Vector3d(0.1, 0.1, 0.35)), EdgeVertices = 2, NoSharedVertices = false };
+            post.Generate();
+            new MeshEditor(m).AppendMesh(post.MakeDMesh());
+            DMesh3 old = new DMesh3(m);
+            SmoothedHoleFill f = Fill(m), g = Fill(old);
+            g.TrialTriangles = NoTrial;
+            Assert.Equal(g.Apply(), f.Apply());
+            Assert.True(g.AttemptCount > 1, "the first fill is sound");
+            Assert.Equal(g.AttemptCount, f.AttemptCount);
+            AssertSameBits(old, m);
+        }
+
+        [Fact]
+        public void TheTrial_IsSmall_AndTakesTheSettings()
+        {
+            int size(Action<SmoothedHoleFill> set, out int made)
+            {
+                SmoothedHoleFill f = Fill(Horn(0.01, true, Large));
+                f.ConstrainToHoleInterior = true;
+                set(f);
+                f.Apply();
+                made = f.FillTriangles.Length;
+                return f.TrialSize;
+            }
+            int usual = size(f => { }, out int fine);
+            Assert.True(usual > 100 && 5 * usual < fine, $"{usual} {fine}");
+            Assert.NotEqual(usual, size(f => f.SmoothAlpha = 0.1, out _));
+            Assert.NotEqual(usual, size(f => f.InitialRemeshPasses = 2, out _));
+            Assert.Equal(0, size(f => f.TrialTriangles = NoTrial, out _));
+        }
+
+        // the bare triangulation is not possible either (a needle stands through the hole): the others are still tried, and the answer is the same
+        [Fact]
+        public void WhereTheFlatFillIsNotSoundEither_TheOthersFollow()
+        {
+            DMesh3 m = Horn(1, true, Large);
+            var needle = new GridBox3Generator { Box = new Box3d(new Vector3d(0.1, 0.05, 0), new Vector3d(0.05, 0.05, 0.3)), EdgeVertices = 2, NoSharedVertices = false };
+            needle.Generate();
+            new MeshEditor(m).AppendMesh(needle.MakeDMesh());
+            DMesh3 old = new DMesh3(m), before = new DMesh3(m);
+            SmoothedHoleFill f = Fill(m), g = Fill(old);
+            f.ConstrainToHoleInterior = g.ConstrainToHoleInterior = true;
+            g.TrialTriangles = NoTrial;
+            Assert.Equal(g.Apply(), f.Apply());
+            Assert.Equal(g.AttemptCount, f.AttemptCount);
+            Assert.True(f.AttemptCount > 1);
+            Assert.Equal(Triples(old, old.TriangleIndices()), Triples(m, m.TriangleIndices()));
+        }
+
+        // where the caller changes what the trial stands on, there is none
+        [Theory]
+        [InlineData("no smoothing")] [InlineData("own remesher")] [InlineData("no remeshing before")] [InlineData("no remeshing after")] [InlineData("surroundings remeshed")]
+        [InlineData("no triangulation")] [InlineData("no steps")]
+        public void WithoutTheSmoothing_OrWithOwnSettings_ThereIsNoTrial(string what)
+        {
+            DMesh3 m = Horn(1, true, Large), old = new DMesh3(m);
+            SmoothedHoleFill f = Fill(m), g = Fill(old);
+            foreach (SmoothedHoleFill x in new[] { f, g })
+                switch (what) {
+                    case "no smoothing": x.EnableLaplacianSmooth = false; break;
+                    case "own remesher": x.ConfigureRemesherF = (r, first) => { }; break;
+                    case "no remeshing before": x.RemeshBeforeSmooth = false; break;
+                    case "no remeshing after": x.RemeshAfterSmooth = false; break;
+                    case "surroundings remeshed": x.KeepSurroundings = x.FallBackToConstrained = false; x.VolumeGuard = 0; break;
+                    case "no triangulation": x.startFromLiepa = false; break;
+                    case "no steps": x.SmoothSolveIterations = 0; break;
+                }
+            g.TrialTriangles = NoTrial;
+            Assert.Equal(g.Apply(), f.Apply());
+            Assert.Equal(g.AttemptCount, f.AttemptCount);
+            AssertSameBits(old, m);
+        }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void TheTrial_InEveryFrame(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 a = Horn(1, true, Large), b = Invariance.Transformed(a, s);
+            SmoothedHoleFill fa = Fill(a), fb = Fill(b);
+            Assert.True(fa.Apply() && fb.Apply());
+            Assert.Equal(1, fa.AttemptCount);
+            Assert.Equal(1, fb.AttemptCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(b));
+            if (s.IsExact) {
+                Assert.Equal(a.TriangleIndices().Select(t => a.GetTriangle(t)), b.TriangleIndices().Select(t => b.GetTriangle(t)));
+                foreach (int v in a.VertexIndices()) Assert.Equal(s.Apply(a.GetVertex(v)), b.GetVertex(v));
+            }
         }
 
         public static IEnumerable<object[]> Frames() => Similarity.Names();
