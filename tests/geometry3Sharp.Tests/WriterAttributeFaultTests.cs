@@ -169,6 +169,29 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Fact]
+        public void ObjForeignMaterialKeepsTheDefinitionOfItsNamesake()
+        {
+            string mtl = Path.GetTempFileName();
+            try {
+                WriteMesh Mesh(GenericMaterial material) => new WriteMesh(Triangle(false)) {
+                    Materials = new List<GenericMaterial> { material }, TriToMaterialMap = new ConstantIndexMap(0)
+                };
+                WriteOptions options = WriteOptions.Defaults;
+                options.bWriteMaterials = true;
+                options.MaterialFilePath = mtl;
+                var text = new StringWriter();
+                IOWriteResult result = new OBJWriter { OpenStreamF = (p) => File.Create(p), CloseStreamF = (s) => s.Dispose() }
+                    .Write(text, new List<WriteMesh> { Mesh(new OBJMaterial { name = "steel" }), Mesh(new OtherMaterial { name = "steel" }) }, options);
+
+                Assert.Equal(IOCode.Ok, result.code);
+                Assert.DoesNotContain("default material", result.message);
+                Assert.DoesNotContain("usemtl default", text.ToString());
+            } finally {
+                File.Delete(mtl);
+            }
+        }
+
         static DMesh3 Triangle(bool attributes)
         {
             var mesh = new DMesh3(attributes, attributes, attributes, false);

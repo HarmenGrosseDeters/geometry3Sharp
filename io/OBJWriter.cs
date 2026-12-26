@@ -83,11 +83,16 @@ namespace g3
 				// a material that is not an OBJMaterial has no .mtl definition: its faces get the default material
 				List<GenericMaterial> others = vMaterials.FindAll((m) => m != null && m is OBJMaterial == false);
 				vMaterials.RemoveAll(others.Contains);
+				// (one with the name of an OBJMaterial in the list keeps that one's definition, as before)
+				List<GenericMaterial> namesakes = others.FindAll((m) => vMaterials.Exists((o) => o != null && o.name == m.name));
+				others.RemoveAll(namesakes.Contains);
 				int nUsed = others.FindAll((m) => is_used(vMeshes, m)).Count;
 				if (nUsed > 0 || needs_default_material(vMeshes))
 					vMaterials.Add(state.DefaultMaterial);
 				IOWriteResult ok = write_materials(vMaterials, options, state.MaterialNames);
 				if ( ok.code == IOCode.Ok ) {
+					foreach (GenericMaterial namesake in namesakes)
+						state.MaterialNames[namesake] = namesake.name ?? "";
 					foreach (GenericMaterial other in others)
 						state.MaterialNames[other] = nUsed > 0 ? state.MaterialNames[state.DefaultMaterial] : "";
 					if (nUsed > 0)
