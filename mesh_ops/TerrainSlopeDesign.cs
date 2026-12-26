@@ -736,6 +736,7 @@ namespace gs
             public Vector3d RunA, RunB;    // the ends of the straight stretch of the toe with this piece (else A and B), see straight_runs
             public double DropA, DropB;    // the apexes A1, B1 below A, B: inside a stretch, so that none is above its strip planes
             public double RunDrop;         // the largest of them in the stretch
+            public bool RunLowered;        // no side of another slope is next to the stretch, see make_strips
             public int SlopeSide;          // 1: the slope is on the left of the toe, -1: on the right
             public AxisAlignedBox2d Reach;
             // ramps (TERRAIN_RAMPS.md): 0 a toe piece, 1 a ramp's road part, 2 its wall part (the next piece after its road)
@@ -1364,7 +1365,38 @@ namespace gs
         // from the zip one on. Only after such a failure: a design that passes, also after raising the margin, gives the result it
         // always gave. The counters of the run (Attempts, Realizations, PredicateCalls, ...) add up over the reruns: they count
         // the work done; the problem lists (ProblemTriangles, AttemptProblemAltitudes) hold the last run's; a refused rerun leaves the plain run's diagnostics)
+        // (where a toe has points inside a straight stretch, a refused design runs once more with the other choice in make_strips: lowered
+        // strips where they were not, and not lowered where they were. A refusal keeps the first run's results and diagnostics)
         Statuses attempts(List<InPiece> pieces, List<List<Vector3d>> toePts, double H, bool fill)
+        {
+            otherStripDrop = false;
+            if (pieces.Any(pc => pc.RunDrop > 0) == false) return attempts_of_strips(pieces, toePts, H, fill);
+            Statuses st;
+            try {
+                st = attempts_of_strips(pieces, toePts, H, fill);
+            } catch (InvalidOperationException e) {      // (eg SlopeMap.NonManifoldRealization, a refusal as well)
+                st = fail(Statuses.Failed, e.Message);
+            }
+            if (st != Statuses.SlopeViolation && st != Statuses.Failed && st != Statuses.CompositeFailed) return st;
+            var kept = new Diagnostics(this);
+            var results = keep_results();
+            otherStripDrop = true;
+            try {
+                FanTolerance = 0;
+                Message = ""; ProblemTriangles = new List<int>(); AttemptProblemAltitudes = new List<List<double>>();
+                Statuses again = attempts_of_strips(pieces, toePts, H, fill);
+                if (again == Statuses.Success || again == Statuses.NoDaylight) return again;
+            } catch (InvalidOperationException) {
+                // (refused again)
+            } finally { otherStripDrop = false; }
+            results();
+            kept.Restore(this);
+            return fail(st, kept.Message);
+        }
+
+        bool otherStripDrop;
+
+        Statuses attempts_of_strips(List<InPiece> pieces, List<List<Vector3d>> toePts, double H, bool fill)
         {
             flipScale = 1; UsedFlipScale = 1; lastRefusedBound = 0;
             useToeBand = ForceToeBand; regionViolation = false; UsedToeBand = 0;
@@ -2894,7 +2926,13 @@ namespace gs
                     // (the end lines of an open toe are across the whole stretch: a short last segment has the direction of its points' rounding)
                     if (st.Closed == false && c > 1 && i == 0) straightEnds[new Index2i(toe.Key, 0)] = l[0].RunB.xy - l[0].RunA.xy;
                     if (st.Closed == false && c > 1 && i + c == n) straightEnds[new Index2i(toe.Key, toePts[toe.Key].Count - 1)] = l[n - 1].RunB.xy - l[n - 1].RunA.xy;
-                    for (int k = 0; k < c; ++k) { l[(first + i + k) % n].RunDrop = most; l[(first + i + k) % n].SlopeSide = side; }
+                    SlopeSpec own = l[(first + i) % n].Spec, before = l[(first + i + n - 1) % n].Spec, after = l[(first + i + c) % n].Spec;
+                    bool lowered = (st.Closed == false && i == 0 || before.Kind == own.Kind && before.Value == own.Value)
+                                && (st.Closed == false && i + c == n || after.Kind == own.Kind && after.Value == own.Value);
+                    for (int k = 0; k < c; ++k) {
+                        InPiece pc = l[(first + i + k) % n];
+                        pc.RunDrop = most; pc.SlopeSide = side; pc.RunLowered = lowered;
+                    }
                     i += c;
                 }
             }
@@ -2959,9 +2997,11 @@ namespace gs
             foreach (double sign in new[] { 1.0, -1.0 }) {
                 double rise = gn * L;
                 A = pc.RunA; B = pc.RunB;
-                // (a stretch's points lie beside its line: the strip of the design side is lowered so far that the two planes do not
-                // cross on the slope side of the toe)
-                if (pc.RunDrop > 0 && sign != pc.SlopeSide) { A.z -= 4 * pc.RunDrop; B.z -= 4 * pc.RunDrop; }
+                // (a stretch's points lie beside its line: the strip of the design side can be lowered so far that the two planes do not
+                // cross on the slope side of the toe, where a facing toe's surface can reach this one's line. At a corner that strip is
+                // part of the slope surface beside a neighbour of another slope, and the step there is steep: by default it is not
+                // lowered there, and the other way round after a refusal, see attempts)
+                if (pc.RunDrop > 0 && sign != pc.SlopeSide && pc.RunLowered != otherStripDrop) { A.z -= 4 * pc.RunDrop; B.z -= 4 * pc.RunDrop; }
                 for (int tries = 0; ; ++tries) {
                     Vector3d Q = new Vector3d(B.x + sign * n.x * L, B.y + sign * n.y * L, B.z + rise);
                     if (Slope.IsNotSteeper(A, B, Q, sb)) {

@@ -245,6 +245,118 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(expected, volume(degrees, last), 2e-4 * expected);
         }
 
+        // toes with an own slope for each side (vertical to horizontal) and points at the given places on the sides
+        static TerrainSlopeDesign Sides(Func<Vector3d, Vector3d> place, bool local, bool withPoints, double length, params (SlopeToe.Sides Side, Vector3d[] Corners, double[] Slopes, (int Side, double At)[] Points)[] toes)
+        {
+            var d = Ground(place, TerrainSlopeDesign.Directions.Cut, local, length);
+            foreach (var t in toes) {
+                var points = new List<Vector3d>(); var slopes = new List<SlopeSpec>();
+                bool closed = t.Side == SlopeToe.Sides.Outside;
+                for (int i = 0; i < t.Slopes.Length; ++i) {
+                    Vector3d a = t.Corners[i], b = t.Corners[(i + 1) % t.Corners.Length];
+                    points.Add(place(a)); slopes.Add(SlopeSpec.Rise(t.Slopes[i]));
+                    foreach (var extra in t.Points.Where(e => withPoints && e.Side == i)) { points.Add(place(a + extra.At * (b - a))); slopes.Add(SlopeSpec.Rise(t.Slopes[i])); }
+                }
+                if (closed == false) points.Add(place(t.Corners[t.Corners.Length - 1]));
+                SlopeSpec[] all = slopes.ToArray();
+                d.Toes.Add(new SlopeToe { Points = points, Closed = closed, Side = t.Side, CutStart = all, CutEnd = all, FillStart = all, FillEnd = all });
+            }
+            return d;
+        }
+
+        static readonly (int, double)[] None = new (int, double)[0];
+
+        static TerrainSlopeDesign FacingToes(Func<Vector3d, Vector3d> place, bool local, bool withPoint)
+        {
+            return Sides(place, local, withPoint, 1,
+                (SlopeToe.Sides.Left, new[] { new Vector3d(0, 0, 0), new Vector3d(4, 0, 0) }, new[] { 1.0 }, new[] { (0, 0.5) }),
+                (SlopeToe.Sides.Right, new[] { new Vector3d(0.5, 1.2, 0), new Vector3d(3.5, 1.2, 0) }, new[] { 1.0 }, None));
+        }
+
+        static TerrainSlopeDesign FacingPads(Func<Vector3d, Vector3d> place, bool local, bool withPoint, double besides, double length = 1)
+        {
+            return Sides(place, local, withPoint, length,
+                (SlopeToe.Sides.Outside, new[] { new Vector3d(0, 0, 0), new Vector3d(4, 0, 0), new Vector3d(4.1, -1, 0), new Vector3d(-0.1, -1.1, 0) }, new[] { 1, besides, 1, besides }, new[] { (0, 0.5) }),
+                (SlopeToe.Sides.Outside, new[] { new Vector3d(0.5, 0.8, 0), new Vector3d(3.5, 0.8, 0), new Vector3d(3.4, 1.9, 0), new Vector3d(0.6, 1.8, 0) }, new[] { 1.0, 1, 1, 1 }, None));
+        }
+
+        // the slope of the other toe starts on the line of this one: around the point its plane lies on that line too, and the whole tangle
+        // there is taken as the point
+        [Theory]
+        [InlineData(300, true, new[] { 39, 48, 54, 63, 66 })]
+        [InlineData(300, false, new[] { 12, 18, 24, 36 })]
+        [InlineData(5712000, true, new[] { 15, 39, 60, 102 })]
+        [InlineData(5712000, false, new[] { 6, 9, 12, 27 })]
+        public void OnePoint_FacingToes(double origin, bool local, int[] degrees)
+        {
+            foreach (int k in degrees) {
+                string what = $"{k}.65 degrees at {origin}, local {local}";
+                double expected = Built(FacingToes(Turned(k + 0.65, origin), local, false), what);
+                var d = FacingToes(Turned(k + 0.65, origin), local, true);
+                Assert.Equal(expected, Built(d, what + ", with the point"), 1e-5 * expected);
+                Assert.Equal(1, d.StraightPointCount);
+                Assert.Equal(1, d.Attempts);
+            }
+        }
+
+        // at a corner the plane on the design side of one side is part of the slope beside a steeper neighbour: it is not lowered there
+        [Theory]
+        [InlineData(300, false, new[] { 3, 12, 15, 21 })]
+        [InlineData(300, true, new[] { 27, 33, 36, 45 })]
+        [InlineData(5712000, false, new[] { 24, 27, 30, 45 })]
+        public void OnePoint_SidesOfDifferentSlopes(double origin, bool local, int[] degrees)
+        {
+            foreach (int k in degrees) {
+                Func<bool, TerrainSlopeDesign> make = withPoint => Sides(Turned(k + 0.65, origin), local, withPoint, 1,
+                    (SlopeToe.Sides.Outside, new[] { new Vector3d(1.48, 0.08, 0.0007637), new Vector3d(0.14, 1.34, -0.1041), new Vector3d(-2.22, -2.25, -0.05) }, new[] { 1 / 1.5, 2, 1 }, new[] { (2, 0.9482) }));
+                string what = $"{k}.65 degrees at {origin}, local {local}";
+                double expected = Built(make(false), what);
+                var d = make(true);
+                Assert.Equal(expected, Built(d, what + ", with the point"), 1e-4 * expected);
+                Assert.Equal(1, d.StraightPointCount);
+                Assert.Equal(1, d.Attempts);
+            }
+        }
+
+        // two closed toes face each other. With one slope all round the plane on the design side is lowered, and one attempt does; beside a side
+        // of another slope it is not at first, and only the second run, where it is, builds these
+        [Theory]
+        [InlineData(300, true, 1, new[] { 12, 24, 30, 36 })]
+        [InlineData(300, false, 1, new[] { 12, 18, 24, 27 })]
+        [InlineData(5712000, false, 1, new[] { 6, 12, 18, 27 })]
+        [InlineData(300, true, 2, new[] { 12, 90, 192, 270 })]
+        [InlineData(300, false, 2, new[] { 12, 18, 99, 192 })]
+        [InlineData(5712000, false, 2, new[] { 6, 9, 12, 183 })]
+        public void OnePoint_FacingClosedToes(double origin, bool local, double besides, int[] degrees)
+        {
+            foreach (int k in degrees) {
+                string what = $"{k}.65 degrees at {origin}, local {local}";
+                double expected = Built(FacingPads(Turned(k + 0.65, origin), local, false, besides), what);
+                var d = FacingPads(Turned(k + 0.65, origin), local, true, besides);
+                Assert.Equal(expected, Built(d, what + ", with the point"), 1e-4 * expected);
+                Assert.True(besides == 1 ? d.Attempts == 1 : d.Attempts > 1, what + ": " + d.Attempts);
+                var first = d.Composite;
+                Assert.Equal(d.Volume, Built(d, what + ", again"));     // (the second run leaves nothing behind)
+                Assert.Equal("", Invariance.Difference(first, d.Composite));
+            }
+        }
+
+        [Fact]
+        public void OnePoint_FacingClosedToes_Pow2Scales_BitForBit()
+        {
+            Func<Vector3d, Vector3d> own = Turned(12.65, 300);
+            var r = FacingPads(own, true, true, 2);
+            double expected = Built(r, "own scale");
+            Assert.True(r.Attempts > 1);
+            foreach (string name in new[] { "scale 2^-10", "scale 2^10" }) {
+                Similarity s = Similarity.ByName(name);
+                var d = FacingPads(p => s.Apply(own(p)), true, true, 2, s.Scale);
+                Assert.Equal(expected * s.Scale * s.Scale * s.Scale, Built(d, name));
+                Assert.Equal(r.Attempts, d.Attempts);
+                Assert.Equal("", Invariance.Difference(r.Composite, Invariance.MappedBack(d.Composite, s)));
+            }
+        }
+
         [Fact]
         public void Reuse_GivesTheSame()
         {

@@ -1097,11 +1097,14 @@ documentation says so.
   (`straight_runs`; with `LocalFrame` the ulps of the coordinates before the move) share the strip planes of the whole stretch.
   Every piece keeps its own cones, so each segment keeps its part of the surface and its group. With d the largest distance of the
   planes from the points (slope times offset plus height; 0 if the points are exactly on the line, and then nothing is lowered):
-  - the apex at such a point is d lower, the strip on the design side and all cone planes but the one next to the slope side's strip 4 d,
+  - the apex at such a point is d lower, all cone planes but the one next to the slope side's strip and the strip on the design side 4 d,
     so no two of them cross on the slope side near the point except the one line that separates the segments;
+  - at a corner the design side's strip is part of the slope surface where the neighbouring side has another slope, and 4 d lower there it
+    is a steep step in small triangles. So it is lowered only where no side of another slope is next to the stretch. A facing toe's surface can need
+    it lowered all the same: a refused design runs once more the other way round (`attempts`, `otherStripDrop`);
   - the toe lowering starts d deeper and its bound is d larger;
-  - what is left of the tangle (within 16 d / (s sin(θ/2)), at most 1e-4 of Tolerance, only corners of the stretch's own planes and on no
-    other barrier) is taken as the point itself (`merge_at_straight_points`);
+  - what is left of the tangle (within 16 d / (s sin(θ/2)), at most 1e-4 of Tolerance, only corners of the stretch's own planes and of planes
+    that the point lies on, eg of a facing toe whose slope starts on this toe's line, and on no other barrier) is taken as the point itself (`merge_at_straight_points`);
   - an end limit runs across the whole stretch (`StraightEnds`): the rounding of a last segment of millimetres turns its own normal by 1e-7.
   Points farther off the line are bends, as before.
   `NoStraightRuns` (internal) leaves every segment its own planes: the tests of the sliver repairs (strict and zip realization, flip share, mode map

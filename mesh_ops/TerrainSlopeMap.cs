@@ -1757,8 +1757,9 @@ namespace gs
             foreach (Vector2d p in repOf.Keys.ToList()) { Vector2d q; if (repOf.TryGetValue(repOf[p], out q)) repOf[p] = q; }
         }
 
-        // the positions around the points inside straight stretches go to them (StraightPoint): only corners of the stretch's own planes, on no
-        // other barrier than the two segments at the point
+        // the positions around the points inside straight stretches go to them (StraightPoint): only corners of the stretch's own planes and of
+        // planes that the point itself lies on (a facing toe's surface can start on this toe's line), on no other barrier than the two
+        // segments at the point
         void merge_at_straight_points(Dictionary<Vector2d, List<int>> labelsAt, Dictionary<Vector2d, List<int>> barriersAt, Dictionary<Vector2d, Vector2d> repOf)
         {
             var at = new List<KeyValuePair<Vector2d, StraightPoint>>();
@@ -1769,13 +1770,14 @@ namespace gs
             if (at.Count == 0) return;
             at = at.OrderBy(kv => kv.Key.x).ThenBy(kv => kv.Key.y).ToList();
             double most = at.Max(kv => kv.Value.Radius);
+            var own = at.Select(kv => new HashSet<int>(labelsAt[kv.Key])).ToList();     // (before the merges add to them)
             List<double> xs = at.Select(kv => kv.Key.x).ToList();
             foreach (Vector2d p in labelsAt.Keys.OrderBy(p => p.x).ThenBy(p => p.y).ToList()) {
                 int i = xs.BinarySearch(p.x - most);
                 for (i = i < 0 ? ~i : i; i < at.Count && xs[i] <= p.x + most; ++i) {
                     Vector2d q = at[i].Key;
                     StraightPoint s = at[i].Value;
-                    if (p == q || p.Distance(q) > s.Radius || labelsAt[p].All(l => s.Pieces.Contains(owner[l])) == false) continue;
+                    if (p == q || p.Distance(q) > s.Radius || labelsAt[p].All(l => s.Pieces.Contains(owner[l]) || own[i].Contains(l)) == false) continue;
                     List<int> bp, bq;
                     if (barriersAt.TryGetValue(p, out bp) && (barriersAt.TryGetValue(q, out bq) == false || bp.All(b => bq.Contains(b)) == false)) continue;
                     repOf[p] = q;
