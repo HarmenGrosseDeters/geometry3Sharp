@@ -365,9 +365,15 @@ namespace gs
         public bool RequireSameSolid = false;
         /// <summary>
         /// true: Fidelity.WholeSurfaceDistance says how far the surfaces of the result and the input are apart, between their vertices too. Only reported: MaxRelativeDistance limits the distance at the
-        /// vertices. The tets and the status are the same with and without it. Not used if no limit is set. Default false: it took 5 to 10 % of the default's time on 100 real models (#2964)
+        /// vertices, MaxWholeDistance this one. The tets and the status are the same with and without it. Not used if no limit is set. Default false: it took 5 to 10 % of the default's time on 100 real models (#2964).
+        /// A value up to 2 % of the diagonal (or MaxWholeDistance) can count faces inside the input or in slits of no width, which makes it too large but not above that
         /// </summary>
         public bool MeasureDistance = false;
+        /// <summary>
+        /// the largest distance between the whole surfaces of a Success over the input's bounding box diagonal (0.02 = 2 %), between their vertices too (TetMeshFidelity.WholeSurfaceDistance); 0, a negative value, NaN or
+        /// infinity = no limit (the default). It sees a groove or a gap that the wrap fills although no vertex is far away. Finer tries and status as for MaxVolumeError
+        /// </summary>
+        public double MaxWholeDistance = 0;
         /// <summary>
         /// the finer tries if the result misses MaxVolumeError, MaxRelativeDistance or RequireSameTopology, 0 to 3 (default 3): RelativeAlpha times 2.5 and RelativeOffset times 4, then times 5 and 25/3 (from the
         /// defaults 100 / 2400 and 200 / 5000), about 6 and 23 times the tets. The third is for thin
@@ -597,7 +603,7 @@ namespace gs
         bool ReportOnResult()
         {
             if (!LimitsOnTheInput || Fidelity == null || Result == null) return true;
-            if ((!CheckCrossingInput || RequireSameSolid || CompareSolid()) && (!MeasureDistance || MeasureWholeDistance())) return true;
+            if ((!CheckCrossingInput || RequireSameSolid || CompareSolid()) && (!MeasureDistance || LimitOn(MaxWholeDistance) || MeasureWholeDistance())) return true;
             if (KeepInputSurface || Counts.ContainsKey("surface_tolerance")) { Result = null; Targets = null; }
             Status = TetStatus.Cancelled; return false;
         }
@@ -607,10 +613,11 @@ namespace gs
             return Fidelity.CompareSolid(Result, solid, FillEnclosedCavities && !KeepInputSurface, ReferenceEquals(solid, Mesh) ? shared : new TetInputStructures(), cancel_or_null());
         }
 
+        const double DistanceInQuestion = 0.02;        // (of the diagonal: from here on the surfaces are too far apart, by the judge of #2964 and in g3cli)
         bool MeasureWholeDistance()
         {
             DMesh3 solid = SolidToFollow(); bool given = ReferenceEquals(solid, Mesh); if (!given) Fidelity.InputCrosses = null;
-            return Fidelity.MeasureWholeDistance(Result, solid, FillEnclosedCavities && !KeepInputSurface, given ? shared : new TetInputStructures(), cancel_or_null());
+            return Fidelity.MeasureWholeDistance(Result, solid, FillEnclosedCavities && !KeepInputSurface, given ? shared : new TetInputStructures(), cancel_or_null(), LimitOn(MaxWholeDistance) ? MaxWholeDistance : DistanceInQuestion);
         }
 
         bool ComputeWithFallback()
@@ -722,7 +729,7 @@ namespace gs
         {
             DMesh3 solid = SolidToFollow();
             if (ReferenceEquals(solid, Mesh)) Fidelity.Judge(Result, Mesh, shared); else Fidelity.JudgeAgainst(Result, solid);
-            if (RequireSameSolid && !CompareSolid()) return false;
+            if (RequireSameSolid && !CompareSolid() || LimitOn(MaxWholeDistance) && !MeasureWholeDistance()) return false;
             // samples scatter (0.4 % at 5 %) and are wrong near triangles that are turned over, so they alone do not refuse a result: a closed input is measured exactly first.
             // Near the limit more samples come first, as an exact boolean can take longer than the tets; it decides on a closed input that is still in doubt
             bool over() { return !(Fidelity.VolumeError <= MaxVolumeError); }
@@ -742,7 +749,7 @@ namespace gs
             }
             return true;
         }
-        bool LimitsOnTheInput { get { return LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || RequireSameTopology || RequireSameSolid; } }
+        bool LimitsOnTheInput { get { return LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || LimitOn(MaxWholeDistance) || RequireSameTopology || RequireSameSolid; } }
         static bool LimitOn(double limit) { return limit > 0 && !double.IsInfinity(limit); }
 
         // what the result misses of the limits, in words
@@ -753,6 +760,8 @@ namespace gs
             if (LimitOn(MaxVolumeError) && !(f.VolumeError <= MaxVolumeError)) misses.Add((double.IsNaN(f.VolumeError) ? "the volume error cannot be measured" : "the volume is off by " + percent(f.VolumeError)) + " (MaxVolumeError = " + percent(MaxVolumeError) + ")");
             if (LimitOn(MaxRelativeDistance) && !(f.SurfaceDistance <= MaxRelativeDistance * diagonal))
                 misses.Add("the surfaces are up to " + percent(f.SurfaceDistance / diagonal) + " of the diagonal apart (MaxRelativeDistance = " + percent(MaxRelativeDistance) + ")");
+            if (LimitOn(MaxWholeDistance) && !(f.WholeSurfaceDistance <= MaxWholeDistance * diagonal))
+                misses.Add((double.IsNaN(f.WholeSurfaceDistance) ? "the distance of the surfaces cannot be measured" : "the surfaces are up to " + percent(f.WholeSurfaceDistance / diagonal) + " of the diagonal apart") + " (MaxWholeDistance = " + percent(MaxWholeDistance) + ")");
             if (RequireSameTopology && f.Topology == TetMeshFidelity.TopologyResult.Different) misses.Add("a hole of the input is filled, parts are joined or a narrow gap is bridged in places (RequireSameTopology)");
             else if (RequireSameSolid && f.SolidTopology == TetMeshFidelity.TopologyResult.Different) misses.Add("the tets have " + f.ShapeNote + " (RequireSameSolid)");
             return misses;

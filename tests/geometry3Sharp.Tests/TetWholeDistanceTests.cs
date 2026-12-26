@@ -97,6 +97,39 @@ namespace geometry3Sharp.Tests
             finally { gParallel.SerialOnThisThread = before; gParallel.SerialOrderOnThisThread = 0; }
         }
 
+        // only whether the distance is above a limit: the same answer for limits on both sides of it, the distance itself above the limit, and an upper bound below
+        [Fact]
+        public void WithALimit_TheAnswerIsThatOfTheDistance()
+        {
+            DMesh3 open = Box(0, 0, 0, 10, 10, 10); open.RemoveTriangle(open.TriangleIndices().First(t => open.GetTriCentroid(t).z > 9.9)); DMesh3 slit = Together(Box(0, 0, 0, 4.99975, 10, 10), Box(5.00025, 0, 0, 10, 10, 10), Box(3, 3, 3, 7, 7, 7));
+            foreach (var (input, expected) in new[] { (Grooved(), 2.0), (Together(open, Box(4, 4, -2, 6, 6, 3)), 2), (Together(open, Ball(5, 5, 5, 1), Box(4, 4, -2, 6, 6, 3)), 2), (Together(slit, Box(20, 0, 0, 22, 2, 2)), 12), (slit, 0), (Box(0, 0, 0, 10, 10, 10), 0) }) {
+                double size = input.GetBounds().DiagonalLength;
+                foreach (double limit in new[] { 0.01, 0.5, 1.9, 1.99, 2.01, 2.1, 4, 6, 11.9, 12.1 }) {
+                    var f = TetMeshFidelity.Measure(Cube, input); f.Judge(Cube, input); Assert.True(f.MeasureWholeDistance(Cube, input, false, new TetInputStructures(), null, limit / size)); double d = f.WholeSurfaceDistance;
+                    if (expected > limit) AssertDistance(expected, f, input); else Assert.InRange(d, expected * (1 - 1e-12), limit * (1 + 1e-12));
+                    // (which faces count is not asked below the limit: the walls of the slit, up to 3 from the tets, are in it then)
+                    if (ReferenceEquals(input, slit)) Assert.InRange(d, Math.Min(limit, 3) * (1 - 1e-12), Math.Min(limit, 3.01) * (1 + 1e-12));
+                }
+            }
+        }
+
+        [Theory, InlineData(0), InlineData(0.002)]
+        public void MaxWholeDistance_RefusesWhatIsFarther(double tolerance)
+        {
+            // the floor of the groove lies between vertices: at the vertices the tets are near enough
+            DMesh3 input = Grooved(); double size = input.GetBounds().DiagonalLength; MeshTetrahedralization make(double limit, int retries) => new MeshTetrahedralization(input) { SurfaceTolerance = tolerance, MaxWholeDistance = limit, FidelityRetries = retries };
+            Assert.Equal(0, new MeshTetrahedralization(input).MaxWholeDistance); MeshTetrahedralization t = make(0, 0); Assert.True(t.Compute()); Assert.True(double.IsNaN(t.Fidelity.WholeSurfaceDistance));
+            // a limit nothing meets: the distance is in the message, and the tets are there to be looked at
+            t = make(1e-6, 1); Assert.False(t.Compute()); Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, t.Status); Assert.Contains("MaxWholeDistance", t.Error); Assert.NotNull(t.Result); Assert.True(t.Fidelity.WholeSurfaceDistance > 1e-6 * size);
+            if (tolerance > 0) { t = make(0.01, 0); Assert.True(t.Compute(), t.Error); Assert.InRange(t.Fidelity.WholeSurfaceDistance, 0, 0.01 * size); return; }
+            // the first wrap fills the groove too far, a finer one does not
+            t = make(0.02, 0); Assert.False(t.Compute()); Assert.InRange(t.Fidelity.WholeSurfaceDistance / size, 0.03, 0.05); Assert.True(t.Fidelity.SurfaceDistance < 0.01 * size);
+            t = make(0.02, 3); Assert.True(t.Compute(), t.Error); Assert.Equal(MeshTetrahedralization.TetStatus.Success, t.Status); Assert.InRange(t.Fidelity.WholeSurfaceDistance / size, 0.001, 0.02); Assert.True(t.Counts["fidelity_retries"] > 0);
+            // twice on one instance, and the only limit
+            var first = t.Result; Assert.True(t.Compute()); Assert.Equal(first.Vertices, t.Result.Vertices);
+            t = make(0.02, 3); t.MaxVolumeError = 0; t.RequireSameTopology = false; Assert.True(t.Compute()); Assert.InRange(t.Fidelity.WholeSurfaceDistance / size, 0.001, 0.02);
+        }
+
         static DMesh3 Ball(double x, double y, double z, double radius)
         {
             var g = new Sphere3Generator_NormalizedCube { Radius = radius, EdgeVertices = 11, NoSharedVertices = false }; DMesh3 m = g.Generate().MakeDMesh(); MeshTransforms.Translate(m, x, y, z);
@@ -194,10 +227,10 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        [Theory, InlineData(false, false), InlineData(true, false), InlineData(false, true)]
-        public void ACancelWhileMeasuring_EndsCompute(bool tolerance, bool keep)
+        [Theory, InlineData(false, false), InlineData(true, false), InlineData(false, true), InlineData(false, false, 0.02), InlineData(true, false, 0.02)]
+        public void ACancelWhileMeasuring_EndsCompute(bool tolerance, bool keep, double limit = 0)
         {
-            int asked = 0; var t = new MeshTetrahedralization(Grooved()) { SurfaceTolerance = tolerance ? 0.002 : 0, KeepInputSurface = keep, MeasureDistance = true };
+            int asked = 0; var t = new MeshTetrahedralization(Grooved()) { SurfaceTolerance = tolerance ? 0.002 : 0, KeepInputSurface = keep, MeasureDistance = limit == 0, MaxWholeDistance = limit };
             t.CancelF = () => new System.Diagnostics.StackTrace().ToString().Contains("MeasureWholeDistance") && ++asked > 0;
             Assert.False(t.Compute()); Assert.True(asked > 0); Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, t.Status); Assert.Equal(tolerance || keep, t.Result == null);
         }
