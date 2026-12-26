@@ -5030,7 +5030,6 @@ namespace gs
                             rounding.Apply();
                         else
                             rounding = resolves.Round(rounding, cleanUntouched == null ? null : separated);
-                        res = rounding.Mesh;
                         if (rounding.UsedLocalNonExactScan)
                             ApplyCacheSeparatedLocalScans++;
                         SeparatedRounding = rounding;

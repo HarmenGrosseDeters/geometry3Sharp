@@ -443,9 +443,9 @@ namespace g3
             // (the triangle that said so the last time: one is enough. Parts stored twice have all their corners on the rest)
             if (AskPartsAnewOnThisThread == false && liesOn.TryGetValue(p, out int on) && Mesh.IsTriangle(on) && (afterEdit == false || removedNow.Contains(on) == false)) {
                 Index3i tv = Mesh.GetTriangle(on);
-                if (componentOf[tv.a] != c && AddCrossing(p, Mesh.GetVertex(tv.a), Mesh.GetVertex(tv.b), Mesh.GetVertex(tv.c), ref winding) == false)
+                int notCounted = 0;
+                if (componentOf[tv.a] != c && AddCrossing(p, Mesh.GetVertex(tv.a), Mesh.GetVertex(tv.b), Mesh.GetVertex(tv.c), ref notCounted) == false)
                     return false;
-                winding = 0;
             }
             var above = new AxisAlignedBox3d(p);
             above.Max.z = double.MaxValue;

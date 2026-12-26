@@ -68,7 +68,7 @@ namespace gs
         internal int RoundingHits { get; private set; }
 
         /// <summary>
-        /// rounding applied: a kept one with a mesh of its own, which the caller may change, or run now on its mesh. separated: the vertices that its CleanUntouchedVertexF says no for
+        /// rounding applied to its mesh: run now, or a kept one of the same mesh copied into it (others hold that mesh too, eg the rounding before). separated: the vertices that its CleanUntouchedVertexF says no for
         /// (null if it has none). The other settings are those of MeshRobustRepair
         /// </summary>
         internal MeshRoundingRepair Round(MeshRoundingRepair rounding, List<int> separated)
@@ -77,7 +77,9 @@ namespace gs
             ++RoundingsAsked;
             if (rounded.TryGetValue(key, out MeshRoundingRepair done)) {
                 ++RoundingHits;
-                return done.WithMesh(done.Mesh == null ? rounding.Mesh : new DMesh3(done.Mesh));
+                if (done.Mesh != null)
+                    rounding.Mesh.Copy(done.Mesh);
+                return done.WithMesh(rounding.Mesh);
             }
             int stamp = rounding.Mesh.Timestamp;
             rounding.Apply();

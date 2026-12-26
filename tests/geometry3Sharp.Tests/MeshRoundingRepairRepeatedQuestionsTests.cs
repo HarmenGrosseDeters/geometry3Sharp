@@ -64,7 +64,7 @@ namespace geometry3Sharp.Tests
                 refused += now.PartJumpsRefused;
             }
             string all = $"rays {rays} of {raysAnew}, corners {judged} of {judgedAnew}, refused {refused}";
-            Assert.True(judged < judgedAnew && 2 * rays < raysAnew && refused > 0, all);
+            Assert.True(3 * judged < 2 * judgedAnew && 2 * rays < raysAnew && refused > 0, all);
         }
 
         // two boxes that touch at a corner, their vertices there a rounding apart, crossed by the corner of a third one
