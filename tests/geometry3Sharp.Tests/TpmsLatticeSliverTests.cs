@@ -81,5 +81,60 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(parallel.Mesh, again.Mesh));
         }
 
+
+        // A LinearGrade whose derived Jacobian bound is far above the real phase gradient (a wide transverse extent; a box at the coarse end
+        // of the grade): the floor of the sliver guard put every node of the box within Snap of the level and the solid box came back as Ok
+        // (realized 0.92 and 0.95 instead of 0.30).
+        [Theory]
+        [InlineData(1.0, 4.0, 1e5, 1.0, 0.0, 4.0, 1.0)]
+        [InlineData(0.01, 20.0, 5.0, 2.0, 14.0, 18.0, 1.4)]
+        public void LinearGrade_LooseJacobianBound_StillGivesTheLattice(double period0, double z1, double extent, double half, double boxZ0, double boxZ1, double cellSize)
+        {
+            var t = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.SkeletalLow, VolumeFraction = 0.3, CellSize = cellSize, Divisions = 16,
+                Grade = TpmsLattice.LinearGrade(2, 0, period0, z1, 2, extent),
+                Box = new AxisAlignedBox3d(new Vector3d(-half, -half, boxZ0), new Vector3d(half, half, boxZ1)),
+                VerifySelfIntersections = false
+            };
+            t.Compute();
+            Assert.True(t.Status == TpmsStatus.Ok, t.Status + ": " + t.Message);
+            // the exact fraction of {f <= c} in the box is 0.30 (midpoint rule with an own phase integral, by the hunt of #3930)
+            Assert.InRange(t.RealizedVolumeFraction, 0.2, 0.4);
+        }
+
+        // A derived bound more than 64 times the estimate a PhaseMap would use is not taken to normalise the field: such a Grade gives the
+        // mesh of the PhaseMap with its map. A bound closer to the sampled gradient, every Enclosure and a TwoLevelSheet keep the derived bound.
+        [Theory]
+        [InlineData(100.0, false, false, false)]
+        [InlineData(1000.0, false, false, true)]
+        [InlineData(1e5, false, false, true)]
+        [InlineData(1000.0, true, false, false)]
+        [InlineData(1000.0, false, true, false)]
+        public void LinearGrade_FarLooseBound_IsNormalisedAsItsPhaseMap(double extent, bool enclosure, bool twoLevel, bool asPhaseMap)
+        {
+            TpmsPhaseGrade grade = TpmsLattice.LinearGrade(2, 0, 1, 4, 2, extent);
+            Func<TpmsLattice> make = () => new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = twoLevel ? TpmsStyle.Sheet : TpmsStyle.SkeletalLow, TwoLevelSheet = twoLevel, VolumeFraction = 0.3,
+                CellSize = 1, Divisions = 16,
+                Box = new AxisAlignedBox3d(new Vector3d(-1, -1, 0), new Vector3d(1, 1, 4)), VerifySelfIntersections = false
+            };
+            var graded = make();
+            graded.Grade = grade;
+            graded.Enclosure = enclosure;
+            graded.Compute();
+            var mapped = make();
+            mapped.PhaseMap = grade.Map;
+            mapped.Compute();
+            Assert.Equal(TpmsStatus.Ok, mapped.Status);
+            if (!asPhaseMap) {
+                Assert.True(graded.LipschitzBoundUsed > 2 * mapped.LipschitzBoundUsed, graded.LipschitzBoundUsed + " " + mapped.LipschitzBoundUsed);
+                return;
+            }
+            Assert.Equal(TpmsStatus.Ok, graded.Status);
+            Assert.Equal(mapped.LipschitzBoundUsed, graded.LipschitzBoundUsed);
+            Assert.Equal(mapped.Mesh.VertexCount, graded.Mesh.VertexCount);
+            foreach (int vid in mapped.Mesh.VertexIndices())
+                Assert.Equal(mapped.Mesh.GetVertex(vid), graded.Mesh.GetVertex(vid));
+        }
     }
 }

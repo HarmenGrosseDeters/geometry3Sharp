@@ -71,6 +71,59 @@ namespace geometry3Sharp.Tests
                 }
         }
 
+        // groups: 0 none (marked by TagCutFaces), 1 the same on both sides, 2 different ones
+        [Theory]
+        [InlineData(false, 0)] [InlineData(false, 1)] [InlineData(false, 2)]
+        [InlineData(true, 0)] [InlineData(true, 1)] [InlineData(true, 2)]
+        public void ADoubledSolid_HasMarkedCutFacesThatFitTogether(bool exact, int groups)
+        {
+            DMesh3 box = Box(10, 0, 0, 12, 1, 4), back = new DMesh3(box);
+            back.ReverseOrientation();
+            var file = new DMesh3();
+            foreach (DMesh3 side in new[] { box, back }) {
+                if (groups > 0)
+                    side.EnableTriangleGroups(side == back && groups == 2 ? 7 : 3);
+                if (groups > 0 && !file.HasTriangleGroups)
+                    file.EnableTriangleGroups();
+                new MeshEditor(file).AppendMesh(side, out int[] _);
+                if (groups > 0)
+                    foreach (int tid in file.TriangleIndices().Skip(file.TriangleCount - side.TriangleCount).ToArray())
+                        file.SetTriangleGroup(tid, side.GetTriangleGroup(0));
+            }
+            Vector3d on = new Vector3d(11, 0.5, 1.3), n = new Vector3d(0.1, 0.2, 1).Normalized;
+            var cut = new SolidPlaneCut(file, on, n) { SkipFastPath = exact, TagCutFaces = groups == 0 };
+            for (int run = 0; run < 2; ++run) {
+                Assert.True(cut.Compute(), cut.Status + ": " + cut.Error);
+                Assert.Equal(1, cut.DoubledInput.Parts);
+                Assert.Equal((exact, !exact), (cut.IsExact, cut.CutFacesMatch));
+                Assert.True(cut.CutGroupID > 0 && (groups == 0 || cut.CutGroupID != 3));
+                var faces = new System.Collections.Generic.List<string>[2];
+                for (int k = 0; k < 2; ++k) {
+                    DMesh3 half = k == 0 ? cut.Kept : cut.Removed;
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(half));
+                    faces[k] = new System.Collections.Generic.List<string>();
+                    double area = 0;
+                    foreach (int tid in half.TriangleIndices()) {
+                        bool inPlane = Math.Abs(half.GetTriNormal(tid).Dot(n)) > 1 - 1e-9 && Math.Abs((half.GetTriCentroid(tid) - on).Dot(n)) < 1e-9;
+                        Assert.Equal(inPlane, half.GetTriangleGroup(tid) == cut.CutGroupID);
+                        if (!inPlane)
+                            continue;
+                        area += half.GetTriArea(tid);
+                        // (reversed in the other half, and from its smallest corner)
+                        Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                        half.GetTriVertices(tid, ref a, ref b, ref c);
+                        var corners = (k == 0 ? new[] { a, b, c } : new[] { c, b, a }).Select(v => FormattableString.Invariant($"{v.x:R} {v.y:R} {v.z:R}")).ToArray();
+                        int first = Array.IndexOf(corners, corners.OrderBy(x => x, StringComparer.Ordinal).First());
+                        faces[k].Add(corners[first] + "|" + corners[(first + 1) % 3] + "|" + corners[(first + 2) % 3]);
+                    }
+                    Assert.Equal(2 / n.z, area, 9);
+                    faces[k].Sort(StringComparer.Ordinal);
+                }
+                if (!exact)
+                    Assert.Equal(faces[0], faces[1]);
+            }
+        }
+
         [Fact]
         public void WithoutADoubledPart_TheSwitchChangesNothing()
         {
