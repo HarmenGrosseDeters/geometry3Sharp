@@ -241,6 +241,27 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Report_SaysWhatTheRepairLost()
+        {
+            var report = new SolidBooleanReport();
+            var hollow = new SolidBooleanInputRepair { Index = 0, Method = "MeshRobustRepair", RepairLosses = MeshRobustRepair.Losses.EnclosedSpace | MeshRobustRepair.Losses.OpenSurface, LostSurfaceShare = 0.04, LostOpenSurfaceShare = 0.03, WrapMissingVolumeShare = 0.66 };
+            report.RepairedInputs.Add(hollow);
+            report.RepairedInputs.Add(new SolidBooleanInputRepair { Index = 1, Method = "MeshAutoRepair" });
+            JsonArray r = Commands.SerializeSolidBooleanReport(report)["repaired_inputs"].AsArray();
+            Assert.Equal("open_surface,enclosed_space", string.Join(",", r[0]["result_losses"].AsArray().Select(x => (string)x)));
+            Assert.Equal(0.04, (double)r[0]["lost_surface_share"], 1e-12);
+            Assert.Equal(0.03, (double)r[0]["lost_open_surface_share"], 1e-12);
+            Assert.Equal(0.66, (double)r[0]["wrap_missing_volume_share"], 1e-12);
+            Assert.Null(r[0]["thickened_surface_share"]);
+            Assert.Empty(r[1]["result_losses"].AsArray());
+            string text = Commands.LossWarning(Commands.LossesOf(hollow));
+            Assert.Contains("66 %", text);
+            Assert.Contains("open surface", text);
+            Assert.Equal("", Commands.LossWarning(Commands.LossesOf(report.RepairedInputs[1])));
+            Assert.Contains("a closed body", Commands.LossWarning(Commands.LossesOf(new SolidBooleanInputRepair { RepairLosses = MeshRobustRepair.Losses.Body })));
+        }
+
+        [Fact]
         public void Mcp_WorkflowB_OutwardCavityWall_BlockedByStrictAgent_ThenFixedByOrientByNesting()
         {
             // Outer box [0, 4]^3 + outward inner cavity [1, 3]^3 (winding number 2 inside cavity)

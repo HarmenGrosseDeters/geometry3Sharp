@@ -464,16 +464,29 @@ namespace g3cli
         /// <summary> result_losses (the flags of MeshRobustRepair.ResultLosses as snake_case names, empty: none known) and the lost shares of the input's area (null: not measured) </summary>
         internal static void AddLosses(JsonObject o, MeshRobustRepair repair)
         {
+            AddLosses(o, LossesOf(repair));
+            o["input_wrap_reason"] = repair.InputWrapReason == "" ? null : repair.InputWrapReason;
+        }
+
+        /// <summary> what a repair lost, from MeshRobustRepair or from a repaired input of SolidBooleanPipeline (Bodies: -1 if the number is not known) </summary>
+        internal readonly record struct RepairLosses(MeshRobustRepair.Losses Flags, double Surface, double OpenSurface, double Thickened, double MissingVolume, int Bodies);
+
+        static RepairLosses LossesOf(MeshRobustRepair r) => new(r.ResultLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.BodiesLost);
+
+        internal static RepairLosses LossesOf(SolidBooleanInputRepair r) => new(r.RepairLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare,
+            r.RepairLosses.HasFlag(MeshRobustRepair.Losses.Body) ? -1 : 0);
+
+        internal static void AddLosses(JsonObject o, RepairLosses repair)
+        {
             var losses = new JsonArray();
             foreach (MeshRobustRepair.Losses flag in Enum.GetValues<MeshRobustRepair.Losses>()) {
-                if (flag != MeshRobustRepair.Losses.None && repair.ResultLosses.HasFlag(flag))
+                if (flag != MeshRobustRepair.Losses.None && repair.Flags.HasFlag(flag))
                     losses.Add(JsonNamingPolicy.SnakeCaseLower.ConvertName(flag.ToString()));
             }
             o["result_losses"] = losses;
-            o["lost_surface_share"] = MeshReport.Num(repair.LostSurfaceShare);
-            o["lost_open_surface_share"] = MeshReport.Num(repair.LostOpenSurfaceShare);
-            o["thickened_surface_share"] = MeshReport.Num(repair.ThickenedSurfaceShare);
-            o["input_wrap_reason"] = repair.InputWrapReason == "" ? null : repair.InputWrapReason;
+            o["lost_surface_share"] = MeshReport.Num(repair.Surface);
+            o["lost_open_surface_share"] = MeshReport.Num(repair.OpenSurface);
+            o["thickened_surface_share"] = MeshReport.Num(repair.Thickened);
         }
 
         /// <summary> the warning for a result that is a wrap of the file as given (MeshRobustRepair.WrapInput) </summary>
@@ -483,27 +496,29 @@ namespace g3cli
         }
 
         /// <summary> the warning for a result that lost surface of the input or made plates of it, "" if none is known </summary>
-        internal static string LossWarning(MeshRobustRepair repair)
+        internal static string LossWarning(MeshRobustRepair repair) => LossWarning(LossesOf(repair));
+
+        internal static string LossWarning(RepairLosses repair)
         {
             string lost = LostWarning(repair);
-            if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace))
+            if (repair.Flags.HasFlag(MeshRobustRepair.Losses.EnclosedSpace))
                 lost += (lost == "" ? "" : "; ") + "space that the input's surface encloses is empty in the result: " +
-                    (100 * repair.WrapMissingVolumeShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) +
+                    (100 * repair.MissingVolume).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) +
                     " % of what reads as its solid. Either the alpha wrap went in through openings and the solid is gone, or the space was air (eg a lampshade, a room under a roof) and the result is right: look at it";
-            if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.ThickenedSurface) == false || double.IsNaN(repair.ThickenedSurfaceShare))
+            if (repair.Flags.HasFlag(MeshRobustRepair.Losses.ThickenedSurface) == false || double.IsNaN(repair.Thickened))
                 return lost;
             return (lost == "" ? "" : lost + "; ") + "the repair made thin plates of surface without thickness (eg a flat sheet): " +
-                (100 * repair.ThickenedSurfaceShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of the input's area";
+                (100 * repair.Thickened).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of the input's area";
         }
 
-        static string LostWarning(MeshRobustRepair repair)
+        static string LostWarning(RepairLosses repair)
         {
-            bool wall = repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OuterSurface), open = repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OpenSurface);
-            string bodies = repair.BodiesLost == 0 ? "" : "the repair lost " + repair.BodiesLost + (repair.BodiesLost == 1 ? " closed body" : " closed bodies") + " of the input";
+            bool wall = repair.Flags.HasFlag(MeshRobustRepair.Losses.OuterSurface), open = repair.Flags.HasFlag(MeshRobustRepair.Losses.OpenSurface);
+            string bodies = repair.Bodies == 0 ? "" : repair.Bodies < 0 ? "the repair lost a closed body of the input, or several" : "the repair lost " + repair.Bodies + (repair.Bodies == 1 ? " closed body" : " closed bodies") + " of the input";
             if (!wall && !open)
                 return bodies;
             return (bodies == "" ? "" : bodies + "; ") + "the repair lost " + (wall && open ? "surface of a solid (eg a thin wall) and open surface" : wall ? "surface of a solid (eg a thin wall)" : "open surface (eg a sheet)") +
-                " of the input: " + (100 * repair.LostSurfaceShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of its area";
+                " of the input: " + (100 * repair.Surface).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of its area";
         }
 
         const int MaxLostPartsListed = 20;

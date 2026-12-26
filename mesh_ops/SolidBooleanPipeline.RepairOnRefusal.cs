@@ -633,7 +633,7 @@ namespace gs
             bool reused = e != null;
             if (!reused) {
                 e = new SolidBooleanRepairCache.Entry(given[i], RepairOnRefusalNewSurface);
-                var robust = new MeshRobustRepair(new DMesh3(given[i])) { MeasureResultVolumeIoU = true, MarkLostSurface = false, WrapInput = MeshRobustRepair.InputWraps.None, NewSurfaceFallback = RepairOnRefusalNewSurface, CancelF = () => Cancellation.IsCancellationRequested };
+                var robust = new MeshRobustRepair(new DMesh3(given[i])) { MeasureResultVolumeIoU = true, WrapInput = MeshRobustRepair.InputWraps.None, NewSurfaceFallback = RepairOnRefusalNewSurface, CancelF = () => Cancellation.IsCancellationRequested };
                 RobustRepairSetupForTests?.Invoke(robust);
                 bool ok = robust.Apply();
                 if (Cancellation.IsCancellationRequested)
@@ -648,6 +648,7 @@ namespace gs
                     e.VolumeIoU = robust.ResultVolumeIoU;
                     e.UnclearShellsFilled = robust.UnclearShellsFilled;
                     e.HollowSpacesPutBack = robust.HollowSpacesPutBack;
+                    e.Losses = new SolidBooleanInputRepair.LossesOfRepair(robust);
                     e.Difference = CopyDifference.Find(given[i], robust.Mesh, e.Path == MeshRobustRepair.ResultPaths.Solidify || e.Path == MeshRobustRepair.ResultPaths.AlphaWrap, () => Cancellation.IsCancellationRequested);
                     if (e.Difference == null)
                         return false;       // (cancelled)
@@ -666,6 +667,7 @@ namespace gs
             if (e.Path == MeshRobustRepair.ResultPaths.PassThrough && e.Repaired.TriangleCount == given[i].TriangleCount)
                 return true;
             var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, UnclearShellsFilled = e.UnclearShellsFilled, HollowSpacesPutBack = e.HollowSpacesPutBack, OpenPartsLost = e.OpenPartsLost, OpenPartsLostAreaShare = e.OpenPartsLostAreaShare, ClosedSurface = surface, OpenShare = OpenShare(given[i]), Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
+            r.SetLosses(e.Losses);
             r.Difference = e.Difference;
             r.Copy = e.Repaired;
             MeasureInput(given[i], out r.VolumeBefore, out r.AreaBefore);

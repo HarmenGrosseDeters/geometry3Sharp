@@ -123,6 +123,36 @@ namespace gs
         /// (MeshRobustRepair.AddedSurfaceTolerance). NaN if not measured (the run has no result). What it can be worth is in SolidBooleanReport.ClosedOpeningVolumeShare
         /// </summary>
         public double AddedSurfaceShare = double.NaN;
+        /// <summary>
+        /// with MeshRobustRepair: what the repaired copy is known to have lost of the input or changed (MeshRobustRepair.ResultLosses), eg surface of a thin wall, a sheet that became a plate, or a wrap that
+        /// left out space that the input encloses. A hint about the copy, not about the result: the operation may not need what is gone. Changes neither the result nor Report.RepairVolumeNotConfirmed.
+        /// None: nothing known, always for the other methods
+        /// </summary>
+        public MeshRobustRepair.Losses RepairLosses = MeshRobustRepair.Losses.None;
+        /// <summary> the shares behind RepairLosses: the fields of these names of MeshRobustRepair, NaN if not measured </summary>
+        public double LostSurfaceShare = double.NaN, LostOpenSurfaceShare = double.NaN, ThickenedSurfaceShare = double.NaN, WrapMissingVolumeShare = double.NaN;
+        internal void SetLosses(LossesOfRepair x)
+        {
+            RepairLosses = x.Losses;
+            LostSurfaceShare = x.LostSurface;
+            LostOpenSurfaceShare = x.LostOpenSurface;
+            ThickenedSurfaceShare = x.ThickenedSurface;
+            WrapMissingVolumeShare = x.WrapMissingVolume;
+        }
+        // the marks of a finished repair, also kept with its copy (SolidBooleanRepairCache)
+        internal readonly struct LossesOfRepair
+        {
+            public readonly MeshRobustRepair.Losses Losses;
+            public readonly double LostSurface, LostOpenSurface, ThickenedSurface, WrapMissingVolume;
+            public LossesOfRepair(MeshRobustRepair repair)
+            {
+                Losses = repair.ResultLosses;
+                LostSurface = repair.LostSurfaceShare;
+                LostOpenSurface = repair.LostOpenSurfaceShare;
+                ThickenedSurface = repair.ThickenedSurfaceShare;
+                WrapMissingVolume = repair.WrapMissingVolumeShare;
+            }
+        }
         /// <summary> with RepairOnRefusal: the copy was kept by an earlier run (RepairOnRefusalCache, RepairOnRefusalRemember), no repair ran </summary>
         public bool Reused;
         // what the copy lacks and adds, and the copy where that is still to be found (InputRepair)

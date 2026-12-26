@@ -136,6 +136,8 @@ namespace geometry3Sharp.Tests
                 case "VolumeBefore": case "VolumeAfter": case "AreaBefore": case "AreaAfter": case "VolumeIoU": case "OpenShare": return double.NaN.Equals(value);
                 case "UnclearHollowSpaces": case "UnclearShellsFilled": case "OpenPartsLost": return 0.Equals(value);
                 case "OpenPartsLostAreaShare": return 0.0.Equals(value);
+                case "RepairLosses": return MeshRobustRepair.Losses.None.Equals(value);
+                case "LostSurfaceShare": case "LostOpenSurfaceShare": case "ThickenedSurfaceShare": case "WrapMissingVolumeShare": return true;      // (measured in every repair by MeshRobustRepair)
                 case "ClosedSurface": case "HollowSpacesPutBack": case "Reused": return false.Equals(value);
                 case "AddedSurfaceShare": return true;      // (measured in every run with a repair)
                 default: return false;
