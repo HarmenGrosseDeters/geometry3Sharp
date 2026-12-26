@@ -561,6 +561,39 @@ namespace g3
             return found;
         }
 
+        /// <summary>
+        /// how many of the degenerate triangles left (RemainingDegenerate) are triangles of the given mesh as they were: the same three corners, bit for bit, in
+        /// any order, each triangle of the given mesh counted once. For an operation that cuts one mesh (ExactMeshImprint): what it was handed is no defect of its rounding
+        /// </summary>
+        internal int DegenerateLeftAsGiven(DMesh3 given)
+        {
+            if (RemainingDegenerate == 0 || degenerateLeft == null)
+                return 0;
+            var left = new Dictionary<(Vector3d, Vector3d, Vector3d), int>();
+            foreach (int t in degenerateLeft) {
+                var k = corners_key(Mesh, t);
+                left.TryGetValue(k, out int n);
+                left[k] = n + 1;
+            }
+            int found = 0;
+            foreach (int t in given.TriangleIndices()) {
+                var k = corners_key(given, t);
+                if (left.TryGetValue(k, out int n) && n > 0) {
+                    ++found;
+                    left[k] = n - 1;
+                }
+            }
+            return found;
+        }
+
+        /// <summary> true where IsClean is false only because of degenerate triangles of the given mesh that are left as they were (found of them) </summary>
+        internal bool CleanExceptAsGiven(DMesh3 given, out int found)
+        {
+            found = DegenerateLeftAsGiven(given);
+            // (OnlyResiduesBlock would also take a removed component without thickness, which IsClean does not)
+            return RemovedResolvable == 0 && OnlyResiduesBlock(0, found, out _);
+        }
+
         // the corners of a triangle in the order of their coordinates (-0 counts as 0)
         internal static (Vector3d, Vector3d, Vector3d) corners_key(DMesh3 mesh, int t)
         {
