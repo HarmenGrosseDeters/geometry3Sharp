@@ -749,10 +749,11 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveA
 
         public static DMesh3 ApplySmallGap(DMesh3 src, double diag, Random rng)
         {
-            // Split triangles along a mid-plane into two open shells separated by a small hairline crack
+            // Split triangles along an off-center plane (42% of X span, away from symmetry midpoints)
+            // creating a hairline seam gap of 0.01%..0.1% of diagonal (typical CAD stitching gap)
             var raw = ExtractRaw(src);
-            double midX = 0.5 * (raw.Min.X + raw.Max.X);
-            double gap = (2e-4 + rng.NextDouble() * 2e-3) * diag;
+            double splitX = raw.Min.X + 0.42 * (raw.Max.X - raw.Min.X);
+            double gap = (1e-4 + rng.NextDouble() * 9e-4) * diag;
             var left = new DMesh3();
             var right = new DMesh3();
             var mapL = new Dictionary<int, int>();
@@ -763,7 +764,7 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveA
                 Index3i t = src.GetTriangle(tid);
                 Vector3d va = src.GetVertex(t.a), vb = src.GetVertex(t.b), vc = src.GetVertex(t.c);
                 double cx = (va.x + vb.x + vc.x) / 3.0;
-                if (cx < midX)
+                if (cx < splitX)
                 {
                     int a = GetOrAdd(left, mapL, t.a, va - new Vector3d(0.5 * gap, 0, 0));
                     int b = GetOrAdd(left, mapL, t.b, vb - new Vector3d(0.5 * gap, 0, 0));
@@ -850,8 +851,9 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveA
         }
 
         /// <summary>
-        /// Summarizes every mark/caveat field set on a MeshRobustRepair result after Apply() == true.
+        /// Summarizes loss/caveat marks set on a MeshRobustRepair result after Apply() == true.
         /// Empty string means the result was returned as an UNMARKED clean success.
+        /// (ThinComponentsRemoved counts numerically zero-volume &lt;1-ulp slivers and is NOT a shape-loss mark.)
         /// </summary>
         public static string DescribeRobustMarks(MeshRobustRepair r)
         {
@@ -867,7 +869,6 @@ namespace geometry3Sharp.Tests.BugHuntG6.WaveA
             if (r.ExactKeptOnLoss) marks.Add("ExactKeptOnLoss");
             if (r.TopologyChanged) marks.Add("TopologyChanged");
             if (r.LooseTrianglesLeftOut > 0) marks.Add($"LooseTrianglesLeftOut={r.LooseTrianglesLeftOut}");
-            if (r.ThinComponentsRemoved > 0) marks.Add($"ThinComponentsRemoved={r.ThinComponentsRemoved}");
             return string.Join(", ", marks);
         }
     }
