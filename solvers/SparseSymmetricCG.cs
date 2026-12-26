@@ -22,6 +22,10 @@ namespace g3
         public int MaxIterations = 1024;
         public int Iterations;
 
+        // SolvePreconditioned() stops where it needs more steps than this rule allows, and returns false with StoppedByEstimate (null: no rule)
+        internal CGStepEstimate StepEstimate;
+        internal bool StoppedByEstimate;
+
         // internal
         double[] R, P, AP, Z;
 
@@ -135,6 +139,7 @@ namespace g3
         public bool SolvePreconditioned()
         {
             Iterations = 0;
+            StoppedByEstimate = false;
             int n = B.Length;
 
             R = new double[n];
@@ -188,6 +193,10 @@ namespace g3
                     return true;
                 if (iter >= MaxIterations)
                     return false;
+                if (StepEstimate != null && StepEstimate.TooManyLeft(iter, RdotR, norm, Z, X)) {
+                    StoppedByEstimate = true;
+                    return false;
+                }
 
                 MultiplyF(P, AP);
                 double alpha_k = RdotZ_k / BufferUtil.Dot(P, AP);
@@ -255,6 +264,10 @@ namespace g3
 
         public int MaxIterations = 1024;
         public int Iterations;
+
+        // one rule per right-hand side, as in SparseSymmetricCG (null: no rule); one that needs too many steps stops them all
+        internal CGStepEstimate[] StepEstimates;
+        internal bool StoppedByEstimate;
 
         // internal
         double[][] R, P, W, AP, Z;
@@ -411,6 +424,7 @@ namespace g3
         public bool SolvePreconditioned()
         {
             Iterations = 0;
+            StoppedByEstimate = false;
             if (B == null || MultiplyF == null || PreconditionMultiplyF == null)
                 throw new Exception("SparseSymmetricCGMultipleRHS.SolvePreconditioned(): Must set B and MultiplyF and PreconditionMultiplyF!");
             int NRHS = B.Length;
@@ -494,6 +508,12 @@ namespace g3
                     return true;
                 if (iter >= MaxIterations)
                     return false;
+                for (int j = 0; j < NRHS && StepEstimates != null; ++j) {
+                    if (converged[j] == false && StepEstimates[j] != null && StepEstimates[j].TooManyLeft(iter, RdotR[j], norm[j], Z[j], X[j])) {
+                        StoppedByEstimate = true;
+                        return false;
+                    }
+                }
 
                 MultiplyF(P, AP);
 

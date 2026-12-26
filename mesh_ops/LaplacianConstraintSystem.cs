@@ -113,6 +113,7 @@ namespace g3
                 L.Set(i, i, -sum);
             }
 
+            min_rows_for_estimate = MinMeshVertices;
             initialize(L, positions, origins, vertexOfRow, rowOfVertex, normalEquations, keepShape);
         }
 
@@ -142,6 +143,7 @@ namespace g3
                 L.Set(i, i, -sum);
             }
 
+            min_rows_for_estimate = MinCurveVertices;
             initialize(L, positions, origins, rows, rows, normalEquations, true);
         }
 
@@ -181,6 +183,7 @@ namespace g3
             Preconditioner = new DiagonalMatrix(N);
             B = BufferUtil.AllocNxM(3, N);
 
+            factor = null;
             need_solve_update = true;
             update_for_solve();
         }
@@ -217,9 +220,48 @@ namespace g3
         }
 
 
+        // The direct solve takes over where CG needs more steps than that solve costs: 200 to 300 on meshes from 1,000 to 100,000 vertices, about 100
+        // on curves (#4104). The number of steps left is an estimate, so with a margin. On smaller systems it saves nothing (hole fills).
+        const int MaxStepsLeft = 400, MinMeshVertices = 1000, MinCurveVertices = 100;
+        int min_rows_for_estimate;
+
+        CGStepEstimate step_estimate()
+        {
+            int max_left = MaxStepsLeftForTests ?? ((N < min_rows_for_estimate) ? 0 : MaxStepsLeft);
+            return (max_left > 0) ? new CGStepEstimate(max_left) : null;
+        }
+        // (tests: another limit; 0: CG to its end)
+        [ThreadStatic] internal static int? MaxStepsLeftForTests;
+
+        // the factor for the present matrix and weights, kept for further solves (eg a dragged handle)
+        const long MaxKeptFactorValues = 1L << 25;      // (256 MB)
+        readonly object factorizing = new object();
+        LaplacianDirectSolve factor;
+
+        internal int Factorizations = 0;        // (tests: how many factors were made)
+
+        bool solve_directly(double[][] b, double[][] x)
+        {
+            lock (factorizing) {
+                if (factor == null || factor.HasWeights(WeightsM.D) == false) {
+                    factor = null;
+                    LaplacianDirectSolve direct = LaplacianDirectSolve.Factorize(PackedM, WeightsM.D);
+                    if (direct == null)
+                        return false;
+                    ++Factorizations;
+                    if (direct.FactorValues > MaxKeptFactorValues)
+                        return direct.Solve(b, x);
+                    factor = direct;
+                }
+                return factor.Solve(b, x);
+            }
+        }
+
+
         /// <summary>
         /// One CG solve per coordinate, in parallel; a coordinate that is off in solveAxis keeps its start values. false: not converged,
         /// result (by vertex id) is not written. initializeFirst is called if there was no Initialize() yet.
+        /// A coordinate for which CG needs too many steps is solved directly.
         /// </summary>
         public bool SolveMultipleCG(Action initializeFirst, Vector3d[] result, bool[] solveAxis)
         {
@@ -230,28 +272,43 @@ namespace g3
                 PackedM.Multiply_Parallel(x, b);
                 BufferUtil.MultiplyAdd(b, WeightsM.D, x);
             };
-            var solvers = new List<SparseSymmetricCG>();
+            var left = new List<int>();
             for (int k = 0; k < 3; ++k)
                 if (solveAxis[k])
-                    solvers.Add(new SparseSymmetricCG() { B = B[k], X = X[k], MultiplyF = multiply,
-                                                          PreconditionMultiplyF = Preconditioner.Multiply, UseXAsInitialGuess = true });
+                    left.Add(k);
 
-            // (not Solve(): with large constraint weights its test accepts wrong positions of the free vertices)
-            bool[] ok = new bool[solvers.Count];
-            gParallel.ForEach(Interval1i.Range(solvers.Count), (j) => { ok[j] = solvers[j].SolvePreconditioned(); });
+            // (again without the estimate where the direct solve refuses: CG may still get there)
+            foreach (bool estimate in new[] { true, false }) {
+                SparseSymmetricCG[] solvers = left.ConvertAll((k) => {
+                    return new SparseSymmetricCG() { B = B[k], X = X[k], MultiplyF = multiply,
+                                                     PreconditionMultiplyF = Preconditioner.Multiply, UseXAsInitialGuess = true,
+                                                     StepEstimate = estimate ? step_estimate() : null };
+                }).ToArray();
 
-            // (a direct solve where the steps were not enough)
-            var left = new List<SparseSymmetricCG>();
-            for (int j = 0; j < ok.Length; ++j) {
-                if (ok[j])
-                    continue;
-                if (solvers[j].Iterations < solvers[j].MaxIterations)
+                // (not Solve(): with large constraint weights its test accepts wrong positions of the free vertices)
+                bool[] ok = new bool[solvers.Length];
+                gParallel.ForEach(Interval1i.Range(solvers.Length), (j) => { ok[j] = solvers[j].SolvePreconditioned(); });
+
+                var open = new List<int>();
+                bool stopped = false;
+                for (int j = 0; j < ok.Length; ++j) {
+                    if (ok[j])
+                        continue;
+                    if (solvers[j].Iterations < solvers[j].MaxIterations && solvers[j].StoppedByEstimate == false)
+                        return false;       // (not finite)
+                    open.Add(left[j]);
+                    stopped = stopped || solvers[j].StoppedByEstimate;
+                }
+                if (open.Count == 0)
+                    break;
+                foreach (int k in open)
+                    Array.Copy(P[k], X[k], N);
+                if (estimate && solve_directly(open.ConvertAll((k) => { return B[k]; }).ToArray(), open.ConvertAll((k) => { return X[k]; }).ToArray()))
+                    break;
+                if (stopped == false)
                     return false;
-                left.Add(solvers[j]);
+                left = open;
             }
-            if (left.Count > 0 && LaplacianDirectSolve.Solve(PackedM, WeightsM.D, left.ConvertAll((s) => { return s.B; }).ToArray(),
-                                                             left.ConvertAll((s) => { return s.X; }).ToArray()) == false)
-                return false;
 
             write_result(X, result);
             return true;
@@ -264,23 +321,34 @@ namespace g3
             prepare(initializeFirst);
             double[][] X = BufferUtil.InitNxM(3, N, P);
 
-            var solver = new SparseSymmetricCGMultipleRHS() {
-                B = B, X = X, UseXAsInitialGuess = true,
-                MultiplyF = (xt, bt) => {
-                    PackedM.Multiply_Parallel_3(xt, bt);
-                    gParallel.ForEach(Interval1i.Range(3), (k) => { BufferUtil.MultiplyAdd(bt[k], WeightsM.D, xt[k]); });
-                },
-                PreconditionMultiplyF = (xt, bt) => {
-                    gParallel.ForEach(Interval1i.Range(3), (k) => { Preconditioner.Multiply(xt[k], bt[k]); });
-                }
-            };
-            bool ok = solver.SolvePreconditioned();
-            // (a direct solve where the steps were not enough)
-            if (ok == false && solver.Iterations >= solver.MaxIterations)
-                ok = LaplacianDirectSolve.Solve(PackedM, WeightsM.D, B, X);
-            if (ok)
-                write_result(X, result);
-            return ok;
+            foreach (bool estimate in new[] { true, false }) {
+                var solver = new SparseSymmetricCGMultipleRHS() {
+                    B = B, X = X, UseXAsInitialGuess = true,
+                    MultiplyF = (xt, bt) => {
+                        PackedM.Multiply_Parallel_3(xt, bt);
+                        gParallel.ForEach(Interval1i.Range(3), (k) => { BufferUtil.MultiplyAdd(bt[k], WeightsM.D, xt[k]); });
+                    },
+                    PreconditionMultiplyF = (xt, bt) => {
+                        gParallel.ForEach(Interval1i.Range(3), (k) => { Preconditioner.Multiply(xt[k], bt[k]); });
+                    }
+                };
+                if (estimate)
+                    solver.StepEstimates = new[] { step_estimate(), step_estimate(), step_estimate() };
+                if (solver.SolvePreconditioned())
+                    break;
+                if (solver.Iterations < solver.MaxIterations && solver.StoppedByEstimate == false)
+                    return false;       // (not finite)
+                for (int k = 0; k < 3; ++k)
+                    Array.Copy(P[k], X[k], N);
+                if (estimate && solve_directly(B, X))
+                    break;
+                // (again without the estimate: CG may still get there)
+                if (solver.StoppedByEstimate == false)
+                    return false;
+            }
+
+            write_result(X, result);
+            return true;
         }
 
 

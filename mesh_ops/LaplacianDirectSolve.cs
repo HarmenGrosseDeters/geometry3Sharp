@@ -5,10 +5,11 @@ namespace g3
     /// <summary>
     /// Direct solve of the systems (A + W) x = b of <see cref="LaplacianMeshSmoother"/>, <see cref="LaplacianMeshDeformer"/> and
     /// <see cref="LaplacianCurveDeformer"/> (A = L^T L or L, W = the diagonal of the constraint weights), for the ones on which
-    /// conjugate gradients do not converge. The condition number of L^T L grows with the fourth power of the number of vertices across the
+    /// conjugate gradients do not converge or need many steps. The condition number of L^T L grows with the fourth power of the number of vertices across the
     /// mesh, so CG needs about as many steps as there are vertices; the sparse Cholesky factor of a surface has O(n log n) entries.
+    /// An instance holds the factor of one matrix with its weights, for any number of right-hand sides.
     /// </summary>
-    internal static class LaplacianDirectSolve
+    internal class LaplacianDirectSolve
     {
         // (1 GB; about a million vertices)
         const long MaxFactorValues = 1L << 27;
@@ -17,20 +18,29 @@ namespace g3
         // for double (eg a curve of 100,000 points held at three of them), and its rounded entries alone move the result by as much
         const double MaxRelativeError = 1e-4;
 
-        /// <summary>
-        /// Solve for each right-hand side B[k] into X[k]. A vertex without edges and without a weight keeps its value in X[k]. False (X is
-        /// then not changed) if a connected part has no weight, the matrix is not positive definite, or the result does not pass the stop test of
-        /// SparseSymmetricCG.SolvePreconditioned() with its true residual.
-        /// </summary>
-        public static bool Solve(PackedSparseMatrix A, double[] weights, double[][] B, double[][] X)
+        readonly PackedSparseMatrix A;
+        readonly double[] weights, diagonal;
+        readonly SparseCholesky chol;
+
+        LaplacianDirectSolve(PackedSparseMatrix A, double[] weights, double[] diagonal, SparseCholesky chol)
+        {
+            this.A = A;
+            this.weights = weights;
+            this.diagonal = diagonal;
+            this.chol = chol;
+        }
+
+        /// <summary> number of values of the factor </summary>
+        public long FactorValues { get { return chol.FactorValueCount; } }
+
+
+        /// <summary> null if a connected part has no weight, the matrix is not positive definite, or its factor is too large </summary>
+        public static LaplacianDirectSolve Factorize(PackedSparseMatrix A, double[] weights)
         {
             int n = weights.Length;
-            for (int k = 0; k < B.Length; ++k)
-                if (MathUtil.IsFinite(BufferUtil.Dot(B[k], B[k])) == false || MathUtil.IsFinite(BufferUtil.Dot(X[k], X[k])) == false)
-                    return false;
             if (every_part_has_a_weight(A, weights) == false)
-                return false;
-
+                return null;
+            weights = (double[])weights.Clone();
             var chol = new SparseCholesky(n) { MaxFactorValues = MaxFactorValues };
             double[] diagonal = new double[n];
             for (int i = 0; i < n; ++i) {
@@ -44,9 +54,49 @@ namespace g3
                 diagonal[i] = d;
                 chol.Add(i, i, (d == 0) ? 1 : d);
             }
-            if (chol.Factorize() == false)
-                return false;
+            return chol.Factorize() ? new LaplacianDirectSolve(A, weights, diagonal, chol) : null;
+        }
 
+
+        /// <summary> the factor belongs to these weights </summary>
+        public bool HasWeights(double[] w)
+        {
+            for (int i = 0; i < weights.Length; ++i)
+                if (weights[i] != w[i])
+                    return false;
+            return true;
+        }
+
+
+        /// <summary> <see cref="Factorize"/> and <see cref="Solve(double[][], double[][])"/> </summary>
+        public static bool Solve(PackedSparseMatrix A, double[] weights, double[][] B, double[][] X)
+        {
+            if (all_finite(B, X) == false)
+                return false;
+            LaplacianDirectSolve direct = Factorize(A, weights);
+            return direct != null && direct.Solve(B, X);
+        }
+
+
+        static bool all_finite(double[][] B, double[][] X)
+        {
+            for (int k = 0; k < B.Length; ++k)
+                if (MathUtil.IsFinite(BufferUtil.Dot(B[k], B[k])) == false || MathUtil.IsFinite(BufferUtil.Dot(X[k], X[k])) == false)
+                    return false;
+            return true;
+        }
+
+
+        /// <summary>
+        /// Solve for each right-hand side B[k] into X[k]. A vertex without edges and without a weight keeps its value in X[k]. False (X is
+        /// then not changed) if the input is not finite, the matrix is too close to a singular one, or the result does not pass the stop test of
+        /// SparseSymmetricCG.SolvePreconditioned() with its true residual.
+        /// </summary>
+        public bool Solve(double[][] B, double[][] X)
+        {
+            if (all_finite(B, X) == false)
+                return false;
+            int n = weights.Length;
             double[][] solution = new double[B.Length][];
             double[] r = new double[n], dx = new double[n];
             for (int k = 0; k < B.Length; ++k) {
