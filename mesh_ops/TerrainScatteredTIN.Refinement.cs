@@ -566,7 +566,7 @@ namespace gs
             {
                 DelaunayKernel2 k = Kernel;
                 places.Clear();
-                if (seen.Length < k.TriangleSlots) { seen = new int[k.TriangleSlots]; seenStamp = 0; }
+                if (seen.Length < k.TriangleSlots) seen = new int[k.TriangleSlots];
                 seenStamp++;
                 int start = k.LocatePointFrom(a.x, a.y, hint, out _), end = k.LocatePointFrom(b.x, b.y, hint, out _);
                 bool outside = k.IsGhost(start) || k.IsGhost(end);

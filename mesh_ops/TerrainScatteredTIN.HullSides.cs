@@ -19,6 +19,10 @@ namespace gs
         {
             public List<Index2i> Sides;
             public List<int>[] Chains;
+            /// <summary> that of the plan of the rings, 0 without rings </summary>
+            public double Tolerance;
+            /// <summary> per side the points behind it by at most twice the tolerance </summary>
+            public List<int>[] OnSide;
             /// <summary> the scan points on or right behind the hull that are within the given tolerance of a breakline piece (kernel vertices A-B) </summary>
             public readonly Dictionary<int, LinePoint> NearLines = new Dictionary<int, LinePoint>();
         }
@@ -28,16 +32,22 @@ namespace gs
         /// grid that is not parallel to the axes is straight only up to the rounding of its coordinates, so the hull passes most of its points by, and
         /// between hull and row stands a wall as thin as that rounding. Such a side is replaced by a chain through these points: afterwards no edge
         /// of the border is more than maxError off a point that is less than <see cref="BorderDepth"/> behind it. Null if no side is like this.
+        /// With a <paramref name="tolerance"/> (that of the plan of the rings) a breakline with a vertex that close to a side or an end that close to a corner
+        /// also changes the border: the plan bends it there.
         /// </summary>
         static HullBorder FindHullBorder(Refinement run, double maxError, double width, double tolerance)
         {
-            var border = new HullBorder { Sides = run.HullSides() };
+            var border = new HullBorder { Sides = run.HullSides(), Tolerance = tolerance };
             border.Chains = new List<int>[border.Sides.Count];
+            border.OnSide = new List<int>[border.Sides.Count];
             bool changed = false;
             for (int i = 0; i < border.Chains.Length; ++i) {
-                border.Chains[i] = run.HullChain(border.Sides, i, maxError, width / 50, tolerance, border.NearLines);
+                border.Chains[i] = run.HullChain(border, i, maxError, width / 50);
                 changed |= border.Chains[i] != null;
             }
+            if (tolerance > 0) run.ListCornersAtLines(border);
+            foreach (Index2i side in border.Sides)
+                changed |= border.NearLines.ContainsKey(run.State.KToU[side.a]);
             return changed ? border : null;
         }
 
@@ -66,87 +76,188 @@ namespace gs
         {
             public int MaxVertices => maxVertices;
 
-            /// <summary> the sides of the hull as kernel vertices, the surface to the left </summary>
+            /// <summary> how many of the <see cref="HullSides"/> go to the right (or straight up); the others go back to the left </summary>
+            int sidesToTheRight;
+
+            /// <summary> the sides of the hull as kernel vertices in order, the surface to the left, from the leftmost (then lowest) corner </summary>
             public List<Index2i> HullSides()
             {
-                var sides = new List<Index2i>();
-                for (int e = 0; e < 3 * Kernel.TriangleSlots; ++e)
-                    if (!Kernel.IsGhost(e / 3) && Kernel.IsGhost(Kernel.H[e] / 3)) sides.Add(new Index2i(Kernel.V[e], Kernel.V[NextEdge(e)]));
+                var next = new Dictionary<int, int>();
+                int first = -1;
+                for (int e = 0; e < 3 * Kernel.TriangleSlots; ++e) {
+                    if (Kernel.IsGhost(e / 3) || !Kernel.IsGhost(Kernel.H[e] / 3)) continue;
+                    int v = Kernel.V[e];
+                    next.Add(v, Kernel.V[NextEdge(e)]);
+                    if (first < 0 || ComparePlan(Kernel.Pts[v], Kernel.Pts[first]) < 0) first = v;
+                }
+                var sides = new List<Index2i>(next.Count);
+                sidesToTheRight = 0;
+                for (int v = first, n = 0; n < next.Count; ++n) {
+                    int w = next[v];
+                    sides.Add(new Index2i(v, w));
+                    if (Kernel.Pts[w].x >= Kernel.Pts[v].x && sidesToTheRight == n) sidesToTheRight++;
+                    v = w;
+                }
                 return sides;
+            }
+
+            /// <summary> Lists in nearSides the sides (not i) at most reach away from side i. </summary>
+            void FindNearSides(List<Index2i> sides, int i, double reach)
+            {
+                nearSides.Clear();
+                Vector2d a = Kernel.Pts[sides[i].a], b = Kernel.Pts[sides[i].b];
+                double left = Math.Min(a.x, b.x) - reach, right = Math.Max(a.x, b.x) + reach;
+                // one half of the sides goes to the right, the other to the left: in each of them those between left and right are in one row
+                int First(int lo, int hi, Func<int, bool> reached)
+                {
+                    while (lo < hi) { int mid = (lo + hi) / 2; if (reached(mid)) hi = mid; else lo = mid + 1; }
+                    return lo;
+                }
+                double End(int j) => Kernel.Pts[sides[j].b].x;
+                double Start(int j) => Kernel.Pts[sides[j].a].x;
+                void Test(int j)
+                {
+                    if (j == i) return;
+                    Vector2d c = Kernel.Pts[sides[j].a], d = Kernel.Pts[sides[j].b];
+                    double apart = Math.Min(Math.Min(ToSegment(a, b, c), ToSegment(a, b, d)), Math.Min(ToSegment(c, d, a), ToSegment(c, d, b)));
+                    if (apart <= reach) nearSides.Add(sides[j]);
+                }
+                for (int j = First(0, sidesToTheRight, k => End(k) >= left); j < sidesToTheRight && Start(j) <= right; ++j) Test(j);
+                for (int j = First(sidesToTheRight, sides.Count, k => End(k) <= right); j < sides.Count && Start(j) >= left; ++j) Test(j);
             }
 
             /// <summary>
             /// The pieces of this border in order, with their heights, for the plan of the rings. Its mesher knows no two things closer than its tolerance,
-            /// so a point that close to a breakline is left out: the line is the border there.
+            /// so a point that close to a breakline is left out: the line is the border there. A line that ends at a corner takes its place (that end is one of the points in front then).
             /// </summary>
             public List<LinePlan.Segment> SidesOf(HullBorder border)
             {
-                var pieces = new List<LinePlan.Segment>();
-                Dictionary<int, int> side = Enumerable.Range(0, border.Sides.Count).ToDictionary(i => border.Sides[i].a);
-                var corners = new List<int>();
-                for (int n = 0, i = 0; n < border.Sides.Count; ++n) {
-                    corners.Add(State.KToU[border.Sides[i].a]);
-                    if (border.Chains[i] != null) corners.AddRange(border.Chains[i]);
-                    i = side[border.Sides[i].b];
+                List<Index2i> sides = border.Sides;
+                var line = new List<(int U, int Side)>();
+                var changed = new bool[sides.Count];
+                for (int i = 0; i < sides.Count; ++i) {
+                    int u = State.KToU[sides[i].a];
+                    changed[i] = border.NearLines.ContainsKey(u);
+                    if (!changed[i]) line.Add((u, i));
+                    if (border.Chains[i] == null) continue;
+                    foreach (int v in border.Chains[i])
+                        if (!border.NearLines.ContainsKey(v)) line.Add((v, i));
                 }
-                corners.RemoveAll(border.NearLines.ContainsKey);
-                for (int i = 0; i < corners.Count; ++i) {
-                    int u = corners[i], w = corners[i + 1 < corners.Count ? i + 1 : 0];
-                    pieces.Add(new LinePlan.Segment { P = new Vector2d(ux[u], uy[u]), Q = new Vector2d(ux[w], uy[w]), ZP = uz[u], ZQ = uz[w] });
+                var pieces = new List<LinePlan.Segment>();
+                for (int i = 0; i < line.Count; ++i) {
+                    (int U, int Side) next = line[i + 1 < line.Count ? i + 1 : 0];
+                    var piece = new List<int> { line[i].U, next.U };
+                    // the sides from here to there, if a corner between them was left out
+                    bool other = changed[line[i].Side];
+                    var onSides = new List<int>(border.OnSide[line[i].Side]);
+                    for (int side = line[i].Side; side != next.Side;) {
+                        side = side + 1 < sides.Count ? side + 1 : 0;
+                        other |= changed[side];
+                        onSides.AddRange(border.OnSide[side]);
+                    }
+                    if (other) AddPointsInFront(piece, onSides, border.NearLines);
+                    for (int k = 0; k + 1 < piece.Count; ++k) {
+                        int u = piece[k], w = piece[k + 1];
+                        pieces.Add(new LinePlan.Segment { P = new Vector2d(ux[u], uy[u]), Q = new Vector2d(ux[w], uy[w]), ZP = uz[u], ZQ = uz[w] });
+                    }
                 }
                 return pieces;
+            }
+
+            /// <summary> Lists the corners of the hull that are within the tolerance of a vertex of a line, which is a neighbour of them then. </summary>
+            public void ListCornersAtLines(HullBorder border)
+            {
+                foreach (Index2i side in border.Sides) {
+                    int u = State.KToU[side.a];
+                    if (u >= Cloud.Count) continue;
+                    double nearest = border.Tolerance;
+                    int first = Kernel.FindEdge(side.a, side.b), e = first;
+                    do {
+                        int v = Kernel.V[NextEdge(e)];
+                        if (v != Kernel.Infinite && State.KToU[v] >= Cloud.Count && Kernel.Pts[v].Distance(Kernel.Pts[side.a]) is double d && d <= nearest) {
+                            nearest = d;
+                            border.NearLines[u] = new LinePoint { U = u, A = v, B = v, Beside = true };
+                        }
+                        e = Kernel.H[NextEdge(NextEdge(e))];
+                    } while (e != first);
+                }
+            }
+
+            // Without a corner that is beside a line the border can be behind the end of the line and the points on the side: the one farthest in front of
+            // it goes between, until none is.
+            void AddPointsInFront(List<int> piece, List<int> onSide, Dictionary<int, LinePoint> nearLines)
+            {
+                for (int i = 0; i + 1 < piece.Count;) {
+                    var p = new Vector2d(ux[piece[i]], uy[piece[i]]);
+                    var q = new Vector2d(ux[piece[i + 1]], uy[piece[i + 1]]);
+                    double most = double.PositiveInfinity;
+                    int first = -1;
+                    foreach (int u in onSide) {
+                        var c = new Vector2d(ux[u], uy[u]);
+                        double along = (c - p).Dot(q - p);
+                        if (nearLines.ContainsKey(u) || along <= 0 || along >= (q - p).LengthSquared || ExactPredicates.Orient2d(p, q, c) >= 0) continue;
+                        double inside = Area(p, q, c);
+                        if (first < 0 || inside < most) { first = u; most = inside; }
+                    }
+                    if (first < 0) ++i;
+                    else piece.Insert(i + 1, first);
+                }
             }
 
             /// <summary> a point behind a hull side a-b: at T (0 to 1) along it and Off inside of it </summary>
             struct Behind { public int U; public bool Vertex; public Vector2d P; public double Z, T, Off, Depth; }
             readonly List<Behind> behind = new List<Behind>();
             readonly List<Index2i> linesBehind = new List<Index2i>();
+            int[] listed = Array.Empty<int>();
 
             /// <summary>
             /// The points (cloud indices) that the border at hull side i goes through between its ends, or null if it can stay straight.
             /// No depth is more than <paramref name="most"/> (a very narrow cloud would be eaten from both sides).
             /// </summary>
-            public List<int> HullChain(List<Index2i> sides, int i, double maxError, double most, double tolerance, Dictionary<int, LinePoint> nearLines)
+            public List<int> HullChain(HullBorder border, int i, double maxError, double most)
             {
+                List<Index2i> sides = border.Sides;
+                double tolerance = border.Tolerance;
                 Index2i side = sides[i];
                 int e = Kernel.FindEdge(side.a, side.b);
+                border.OnSide[i] = new List<int>();
                 if (IsFixed(e, LineEdge)) return null;   // a breakline is the border there
                 Vector2d a = Kernel.Pts[side.a], b = Kernel.Pts[side.b];
                 double za = uz[State.KToU[side.a]], zb = uz[State.KToU[side.b]], unit = Unit(a, b);
                 most = Math.Max(most, 8 * unit);
                 double Depth(int u) => u < Cloud.Count ? Math.Max(8 * unit, Math.Min(most, BorderDepth * NeighbourDistance(u))) : -1;
 
-                // a strip at least as deep as the depth of each point in it
-                double strip = 4 * Math.Max(8 * unit, Math.Max(Depth(State.KToU[side.a]), Depth(State.KToU[side.b]))), deepest = 0;
-                for (; ; strip = 2 * deepest) {
-                    PointsBehind(e, strip, unit, Depth);
-                    deepest = behind.Count == 0 ? 0 : behind.Max(q => q.Depth);
-                    if (deepest <= strip) break;
-                }
-                if (tolerance > 0) {
-                    ListNearLines(State.KToU[side.a], a, tolerance, nearLines);
-                    ListNearLines(State.KToU[side.b], b, tolerance, nearLines);
-                    foreach (Behind q in behind) ListNearLines(q.U, q.P, tolerance, nearLines);
-                }
-                bool wall = false;
-                foreach (Behind q in behind) wall |= q.Off <= q.Depth && Exceeds(q.Z - (za + q.T * (zb - za)), maxError, za, zb, q.Z);
-                if (!wall) return null;
-
-                // the chain can go deeper step by step; the strip that is searched must reach a depth behind it
-                for (; ; strip *= 4) {
-                    PointsBehind(e, strip, unit, Depth);
-                    // the sides that can be nearer to a point in the strip than this one
-                    nearSides.Clear();
-                    double reach = 2 * strip + 16 * unit;
-                    for (int j = 0; j < sides.Count; ++j) {
-                        if (j == i) continue;
-                        Vector2d c = Kernel.Pts[sides[j].a], d = Kernel.Pts[sides[j].b];
-                        double apart = Math.Min(Math.Min(ToSegment(a, b, c), ToSegment(a, b, d)), Math.Min(ToSegment(c, d, a), ToSegment(c, d, b)));
-                        if (apart <= reach) nearSides.Add(sides[j]);
+                // Which points matter depends on their own depth, so first look as far as a point can matter at all. The strips searched after that are as
+                // deep as the points there need it.
+                for (double reach = Math.Max(2 * most, 2 * tolerance); ; ) {
+                    PointsBehind(e, reach, unit, Depth);
+                    double depth = behind.Count == 0 ? 0 : behind.Max(q => q.Depth), strip = Math.Min(reach, Math.Max(2 * tolerance, 4 * depth));
+                    behind.RemoveAll(q => q.Off > strip);
+                    if (tolerance > 0) {
+                        ListNearLines(State.KToU[side.a], a, tolerance, border.NearLines);
+                        ListNearLines(State.KToU[side.b], b, tolerance, border.NearLines);
+                        foreach (Behind q in behind) ListNearLines(q.U, q.P, tolerance, border.NearLines);
+                        border.OnSide[i] = behind.Where(q => q.Off <= 2 * tolerance).Select(q => q.U).ToList();
                     }
-                    deepest = 0;
-                    List<int> chain = Chain(a, b, za, zb, maxError, unit, ref deepest);
-                    if (chain == null || deepest + behind.Max(q => q.Depth) <= strip) return chain;
+                    bool wall = false;
+                    foreach (Behind q in behind) {
+                        wall |= q.Off <= q.Depth && Exceeds(q.Z - (za + q.T * (zb - za)), maxError, za, zb, q.Z);
+                        // a line vertex that close to the side bends it in the plan of the rings, so the points beside that vertex have to hold the border in place
+                        wall |= q.U >= Cloud.Count && q.Off <= tolerance;
+                    }
+                    if (!wall) return null;
+
+                    // the chain can go deeper step by step; the strip that is searched must reach a depth behind it
+                    double deepest;
+                    for (; ; strip = Math.Min(reach, 4 * strip)) {
+                        PointsBehind(e, strip, unit, Depth);
+                        FindNearSides(sides, i, 2 * strip + 16 * unit);
+                        deepest = 0;
+                        List<int> chain = Chain(a, b, za, zb, maxError, unit, ref deepest);
+                        if (deepest + most > reach) break;
+                        if (chain == null || deepest + depth <= strip) return chain;
+                    }
+                    reach = 2 * (deepest + most);
                 }
             }
 
@@ -223,6 +334,8 @@ namespace gs
                     }
                     if (worst < 0) worst = vertex;
                     if (worst < 0) { if (r.a > 0) keep.Add(r.a); continue; }
+                    // (of points at the same place along the side, as in rounded files, the outermost: the chain has all of them behind it)
+                    while (worst - 1 > r.a && Along(line[worst - 1].P) == Along(line[worst].P)) --worst;
                     deepest = Math.Max(deepest, line[worst].Off);
                     ranges.Push(new Index2i(worst, r.b));
                     ranges.Push(new Index2i(r.a, worst));
@@ -289,14 +402,15 @@ namespace gs
                 linesBehind.Clear();
                 Vector2d a = Kernel.Pts[Kernel.V[side]], b = Kernel.Pts[Kernel.V[NextEdge(side)]], along = b - a;
                 double length = along.Length, length2 = along.LengthSquared;
-                if (seen.Length < Kernel.TriangleSlots) { seen = new int[Kernel.TriangleSlots]; seenStamp = 0; }
+                if (seen.Length < Kernel.TriangleSlots) seen = new int[Kernel.TriangleSlots];
+                if (listed.Length < State.KToU.Length) listed = new int[State.KToU.Length];
                 seenStamp++;
                 void Add(int u, Vector2d p, bool vertex)
                 {
                     double off = Area(a, b, p) / length, t = (p - a).Dot(along) / length2;
                     if (off <= limit && t > 0 && t < 1) behind.Add(new Behind { U = u, Vertex = vertex, P = p, Z = uz[u], T = t, Off = off, Depth = depth(u) });
                 }
-                var listed = new HashSet<int> { Kernel.V[side], Kernel.V[NextEdge(side)] };
+                listed[Kernel.V[side]] = listed[Kernel.V[NextEdge(side)]] = seenStamp;
                 sweep.Push(side / 3);
                 while (sweep.Count > 0) {
                     int t = sweep.Pop();
@@ -305,7 +419,7 @@ namespace gs
                     for (int p = State.Slots[t].Head; p >= 0; p = State.Next[p]) Add(p, new Vector2d(ux[p], uy[p]), false);
                     for (int e = 3 * t; e < 3 * t + 3; ++e) {
                         int v = Kernel.V[e], w = Kernel.V[NextEdge(e)];
-                        if (listed.Add(v)) Add(State.KToU[v], Kernel.Pts[v], true);
+                        if (listed[v] != seenStamp) { listed[v] = seenStamp; Add(State.KToU[v], Kernel.Pts[v], true); }
                         Vector2d pv = Kernel.Pts[v], pw = Kernel.Pts[w];
                         // the part of the edge beside the side, and its nearest end
                         double tv = (pv - a).Dot(along) / length2, tw = (pw - a).Dot(along) / length2, ov = Area(a, b, pv) / length, ow = Area(a, b, pw) / length;

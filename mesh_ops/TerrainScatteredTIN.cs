@@ -66,16 +66,16 @@ namespace gs
     /// point (up to ~2n triangles). Set <see cref="MaxVertices"/> to bound output size on unfiltered data, or filter ground returns
     /// first. Setting <see cref="MaxError"/> below the noise floor makes the result both larger and worse against the true surface.</para>
     /// <para>Deterministic and exact under power-of-two scalings of (x, y, z, MaxError). Output is a height field (all triangles
-    /// counter-clockwise from above, no XY overlap) covering the exact convex hull of the finite input points.</para>
+    /// counter-clockwise from above, no XY overlap) covering all finite input points: their convex hull,
+    /// less a strip without points where a straight side of the hull would run past points right behind it at another height.</para>
     /// </remarks>
     public partial class TerrainScatteredTIN
     {
         public IReadOnlyList<Vector3d> Points;
 
         /// <summary> Maximum allowed vertical distance |z_TIN(x, y) - z_rep| from every unique input point (0 = exact height interpolation of all unique points; coplanar/collinear points with zero error are omitted). On noisy unfiltered scans, set <see cref="MaxVertices"/> or filter ground returns first.
-        /// It bounds the height at the points, not along the border: an edge on the convex hull can run straight past points that lie less than their
-        /// rounding behind it (the outer row of a grid that is not parallel to the axes) and be many times MaxError off them, although
-        /// <see cref="MaxErrorMet"/> is true (#4108). </summary>
+        /// The border keeps it too: no border edge is more than MaxError off a point behind it by less than 2 % of the spacing of the points around that
+        /// one (the outer row of a grid that is not parallel to the axes, #4108). </summary>
         public double MaxError = 0.1;
 
         /// <summary> Optional cap on total output vertices (stops early with <see cref="TerrainScatteredTINStatus.VertexLimitReached"/> if error remains above MaxError; strict convex-hull corners are always kept to preserve coverage). No cap by default. </summary>

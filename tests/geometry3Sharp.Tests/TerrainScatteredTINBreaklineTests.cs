@@ -289,7 +289,7 @@ namespace geometry3Sharp.Tests
             Assert.False(tin.MaxErrorMet);
             Assert.False(tin.RawMaxErrorMet);
             Assert.False(tin.LinesAgree);
-            Assert.Contains("2 point(s) lie exactly on a breakline", tin.Message);
+            Assert.Contains("2 point(s) lie on a breakline", tin.Message);
             Assert.Single(tin.BreaklineEdges);
             Assert.Contains(tin.Result.Vertices(), v => v == c.Points[on + 1]);
             Assert.NotEmpty(tin.StepTriangles);

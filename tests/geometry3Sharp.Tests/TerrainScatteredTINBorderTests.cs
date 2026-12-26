@@ -209,6 +209,7 @@ namespace geometry3Sharp.Tests
         [InlineData(1)]
         [InlineData(2)]
         [InlineData(3)]
+        [InlineData(4)]
         public void SpacingThatVariesAHundredTimes_IsTakenAtEachPoint(int kind)
         {
             for (int seed = 0; seed < 12; ++seed) {
@@ -235,6 +236,14 @@ namespace geometry3Sharp.Tests
                             double v = j == 0 && i > 0 && i < 20 ? Math.Pow(10, -2.5 + 2 * random.NextDouble()) : j;
                             Add(i, v, Hills(i, v));
                         }
+                } else if (kind == 4) {   // 1 cm at the corners of a side, 1 m along it: its points matter by their own spacing, not by that of the corners
+                    for (int i = 0; i <= 20; ++i)
+                        for (int j = 0; j <= 12; ++j) {
+                            double v = j == 0 && i > 0 && i < 20 ? 0.002 + 0.012 * random.NextDouble() : j;
+                            Add(i, v, Hills(i, v));
+                        }
+                    for (int i = 0; i <= 12; ++i)
+                        for (int j = 0; j <= 12; ++j) { Add(0.01 * i, 0.01 * j, Hills(0.01 * i, 0.01 * j)); Add(20 - 0.01 * i, 0.01 * j, Hills(20 - 0.01 * i, 0.01 * j)); }
                 } else {   // random points far apart at the sides, 1 mm to 1 m behind them, close together inside: thin triangles that are real
                     for (int i = 0; i < 300; ++i) Add(1 + 28 * random.NextDouble(), 1 + 28 * random.NextDouble(), 20 * random.NextDouble());
                     foreach ((double u, double v) in new[] { (0.0, 0.0), (30.0, 0.0), (30.0, 30.0), (0.0, 30.0) }) Add(u, v, 0);
@@ -266,7 +275,7 @@ namespace geometry3Sharp.Tests
         {
             foreach (Stored stored in new[] { Stored.Doubles, Stored.Millimetres })
                 foreach (double y0 in new[] { 0, 5700000.0 })
-                    for (int seed = 0; seed < 8; ++seed) {
+                    for (int seed = 0; seed < 60; ++seed) {
                         var random = new Random(seed);
                         double angle = 6.283 * random.NextDouble(), c = Math.Cos(angle), s = Math.Sin(angle);
                         double R(double v) => stored == Stored.Millimetres ? Math.Round(v / 1e-3) * 1e-3 : v;
@@ -287,6 +296,202 @@ namespace geometry3Sharp.Tests
                         double worst = WorstAtBorder(tin.Result, points, 0.0199, (a, b) => ToRing(hole, 0.5 * (a + b)) < 1e-5 || (lineEdges.Count > 0 && Math.Abs((0.5 * (a + b) - P(0, 0)).Dot(new Vector2d(-s, c))) < 0.03));
                         Assert.True(worst <= 0.1 + 1e-6, name + ": " + worst);
                     }
+        }
+
+        /// <summary>
+        /// Rounded files have points that are at exactly the same place along a side, one behind the other. The border goes through the outer one, also where the
+        /// inner one is farther off the straight side.
+        /// </summary>
+        [Fact]
+        public void TwoPointsAtOnePlaceAlongASide_TheOuterOneIsOnTheBorder()
+        {
+            for (int seed = 0; seed < 20; ++seed) {
+                var random = new Random(seed);
+                var points = new List<Vector3d> { new Vector3d(0, 0, 0), new Vector3d(20, 5, 0), new Vector3d(15, 25, 0), new Vector3d(-5, 20, 0) };
+                for (int x = 1; x < 20; ++x) {
+                    double behind = 0.001 + 0.002 * random.NextDouble(), z = 3 + 10 * random.NextDouble();
+                    points.Add(new Vector3d(x, 0.25 * x + behind, z));
+                    points.Add(new Vector3d(x, 0.25 * x + behind + 0.003, z + 0.5));
+                    for (int j = 2; j < 18; ++j) points.Add(new Vector3d(x - 0.25 * j, 0.25 * x + j, 20 * random.NextDouble()));
+                }
+                var tin = new TerrainScatteredTIN(points) { MaxError = 0.2 };
+                Assert.True(tin.Compute(), tin.Message);
+                Assert.True(tin.MaxErrorMet);
+                double worst = WorstAtBorder(tin.Result, points, 0.002);
+                Assert.True(worst <= 0.2 + 1e-6, seed + ": " + worst);
+                AssertCovers(tin, points);
+            }
+        }
+
+        /// <summary>
+        /// A breakline that ends on the side of a turned grid between two of its points ends a rounding behind or in front of it. The border goes through that
+        /// end, and the points along the flat side (long border edges) are still all in the domain.
+        /// </summary>
+        [Fact]
+        public void ABreaklineThatEndsOnASide_BendsNoPointOut()
+        {
+            for (int seed = 0; seed < 60; ++seed) {
+                var random = new Random(seed);
+                double angle = 6.283 * random.NextDouble(), c = Math.Cos(angle), s = Math.Sin(angle), x0 = 570000, y0 = 5700000;
+                Vector2d P(double u, double v) => new Vector2d(x0 + c * u - s * v, y0 + s * u + c * v);
+                List<Vector3d> points = Grid(13, 10, angle, x0, y0, Stored.Doubles, 0);
+                double end = 6.2 + 5 * random.NextDouble();
+                Vector2d[] hole = { P(3.1, -1), P(4.9, -1), P(4.9, 1.5), P(3.1, 1.5) };
+                var line = new[] { P(end, 0), P(end - 1, 4.3) }.Select(p => new Vector3d(p.x, p.y, points[0].z));
+                var tin = new TerrainScatteredTIN(points) { MaxError = 0.5, Holes = new[] { hole }, Breaklines = new[] { new TerrainBreakline(line, TerrainBreaklineHeights.FromInput) } };
+                Assert.True(tin.Compute(), seed + ": " + tin.Status + " " + tin.Message);
+                Assert.True(tin.MaxErrorMet);
+                Assert.True(points.Count(p => InRing(hole, p.xy)) == tin.PointsOutsideDomain, seed + ": " + tin.PointsOutsideDomain);
+            }
+        }
+
+        /// <summary> A row that rises to one peak and falls again needs one corner of the border, not one per point; and a flat side needs none, also at MaxError 0. </summary>
+        [Fact]
+        public void TheBorder_HasNoMoreCornersThanItNeeds()
+        {
+            List<Vector3d> points = Grid(41, 6, 0, 0, 0, Stored.Doubles);
+            for (int i = 0; i < 41; ++i)
+                for (int j = 0; j < 6; ++j) points[6 * i + j] = new Vector3d(i, j == 0 && i % 40 != 0 ? 0.005 : j, 10 - 0.5 * Math.Abs(i - 20));
+            var tin = new TerrainScatteredTIN(points) { MaxError = 0.1 };
+            Assert.True(tin.Compute(), tin.Message);
+            Assert.True(WorstAtBorder(tin.Result, points, 0.0199) <= 0.1 + 1e-6);
+            Assert.True(tin.Result.BoundaryEdgeIndices().Count() <= 6, "edges: " + tin.Result.BoundaryEdgeIndices().Count());
+
+            // (1.0 / 49 * 49 is not 1 in doubles)
+            var plane = Grid(50, 3, 0, 0, 0, Stored.Doubles).Select(p => new Vector3d(p.x, p.y, p.x)).ToList();
+            tin = new TerrainScatteredTIN(plane) { MaxError = 0 };
+            Assert.True(tin.Compute(), tin.Message);
+            Assert.Equal(2, tin.Result.TriangleCount);
+        }
+
+        /// <summary> A vertex of a breakline millimetres behind the side at another height is a wall like that of a point. </summary>
+        [Fact]
+        public void ALineVertexRightBehindTheSide_IsOnTheBorder()
+        {
+            foreach (double behind in new[] { 0.002, 0.01, 0.015 }) {
+                List<Vector3d> points = Grid(12, 10, 0, 0, 0, Stored.Doubles, 0);
+                var line = new TerrainBreakline(new[] { new Vector3d(5.5, behind, 4), new Vector3d(5.5, 3.5, 4) }, TerrainBreaklineHeights.FromInput);
+                var tin = new TerrainScatteredTIN(points) { MaxError = 0.1, Breaklines = new[] { line } };
+                Assert.True(tin.Compute(), tin.Message);
+                Assert.True(tin.MaxErrorMet);
+                double worst = WorstAtBorder(tin.Result, new List<Vector3d>(points) { new Vector3d(5.5, behind, 4) }, 0.0199);
+                Assert.True(worst <= 0.1 + 1e-6, behind + ": " + worst);
+                AssertCovers(tin, points);
+            }
+        }
+
+        /// <summary>
+        /// A line along the outer row runs units beside most of its points, corners of the hull included. With a hole across that side such a point can be left just
+        /// outside the line: it is judged by the line's height then, and listed if that is over the bound, for its duplicates too.
+        /// </summary>
+        [Fact]
+        public void PointsUnitsBesideALineAlongTheBorder_AreJudgedByTheLine()
+        {
+            int beside = 0;
+            for (int seed = 0; seed < 40; ++seed) {
+                var random = new Random(seed);
+                double angle = 6.283 * random.NextDouble(), c = Math.Cos(angle), s = Math.Sin(angle), x0 = 570000, y0 = 5700000;
+                Vector2d P(double u, double v) => new Vector2d(x0 + c * u - s * v, y0 + s * u + c * v);
+                List<Vector3d> points = Grid(13, 10, angle, x0, y0, Stored.Doubles, 0);
+                int high = 10 * random.Next(6, 12), twice = 10 * random.Next(1, 3);
+                points[high] += new Vector3d(0, 0, 3);
+                Vector2d[] hole = { P(3.1, -1), P(4.9, -1), P(4.9, 1.5), P(3.1, 1.5) };
+                // the ends are a unit or two beside the corners of the grid
+                Vector2d from = P(0, 0) + 1e-9 * new Vector2d(random.Next(-2, 3), random.Next(-2, 3)), to = P(12, 0) + 1e-9 * new Vector2d(random.Next(-2, 3), random.Next(-2, 3));
+                var line = new[] { from, to }.Select(p => new Vector3d(p.x, p.y, 0));
+                TerrainScatteredTIN Make(List<Vector3d> cloud) => new TerrainScatteredTIN(cloud) {
+                    MaxError = 0.1, Holes = new[] { hole }, Breaklines = new[] { new TerrainBreakline(line, TerrainBreaklineHeights.FromInput) }
+                };
+                TerrainScatteredTIN tin = Make(points);
+                Assert.True(tin.Compute(), seed + ": " + tin.Status + " " + tin.Message);
+                Assert.True(points.Count(p => InRing(hole, p.xy)) == tin.PointsOutsideDomain, seed + ": " + tin.PointsOutsideDomain);
+                bool isVertex = tin.Result.Vertices().Any(v => v.xy == points[high].xy);
+                Assert.True(isVertex || tin.Conflicts.Contains(high), seed + ": the high point is neither on the surface nor listed");
+                Assert.Equal(tin.Conflicts.Count == 0, tin.MaxErrorMet);
+                if (!isVertex) beside++;
+
+                // twins above and below the line whose middle is right
+                points[high] -= new Vector3d(0, 0, 3);
+                points.Add(points[twice] + new Vector3d(0, 0, 0.3));
+                points[twice] -= new Vector3d(0, 0, 0.3);
+                tin = Make(points);
+                Assert.True(tin.Compute(), tin.Message);
+                Assert.True(tin.MaxErrorMet && !tin.RawMaxErrorMet, seed + ": " + tin.MaxErrorMet + " " + tin.RawMaxErrorMet);
+                Assert.True(points.Count(p => InRing(hole, p.xy)) == tin.PointsOutsideDomain, seed + ", flat: " + tin.PointsOutsideDomain);
+                Assert.True(Math.Abs(PlanArea(tin.Result) - (12 * 9 - 1.8 * 1.5)) < 1e-4, seed + ", area: " + PlanArea(tin.Result));
+            }
+            Assert.True(beside > 5, "too few points beside the line: " + beside);
+        }
+
+        /// <summary>
+        /// A corner of the hull nanometres in front of the middle of a line along that side. The line is the border there, and the other side still goes through its
+        /// row: that corner must not make the run fall back to the straight hull.
+        /// </summary>
+        [Fact]
+        public void ACornerUnitsBesideTheMiddleOfALine_LeavesTheOtherSidesRight()
+        {
+            for (int seed = 0; seed < 10; ++seed) {
+                var random = new Random(seed);
+                double x0 = 570000, y0 = 5700000;
+                List<Vector3d> points = Grid(13, 10, 0, x0, y0, Stored.Doubles, 8);
+                points[60] = new Vector3d(points[60].x, y0 - 1e-6, points[60].z);
+                for (int i = 1; i < 12; ++i) points[10 * i + 9] = new Vector3d(points[10 * i + 9].x, y0 + 9 - 0.01 * random.NextDouble(), 20 * random.NextDouble());
+                var line = new[] { points[0], points[120] };
+                Vector2d[] hole = { new Vector2d(x0 + 2.1, y0 - 1), new Vector2d(x0 + 3.9, y0 - 1), new Vector2d(x0 + 3.9, y0 + 1.5), new Vector2d(x0 + 2.1, y0 + 1.5) };
+                var tin = new TerrainScatteredTIN(points) { MaxError = 0.1, Holes = new[] { hole }, Breaklines = new[] { new TerrainBreakline(line, TerrainBreaklineHeights.FromInput) } };
+                Assert.True(tin.Compute(), tin.Message);
+                double worst = WorstAtBorder(tin.Result, points, 0.0199, (a, b) => Math.Max(a.y, b.y) < y0 + 8);
+                Assert.True(worst <= 0.1 + 1e-6, seed + ": " + worst);
+                Assert.True(points.Count(p => InRing(hole, p.xy)) == tin.PointsOutsideDomain, seed + ": " + tin.PointsOutsideDomain);
+            }
+        }
+
+        /// <summary> A side that recedes step by step, each point less than its depth behind the border through the others: the search has to follow it down. </summary>
+        [Fact]
+        public void ABorderThatRecedesStepByStep_IsFollowed()
+        {
+            var random = new Random(3);
+            var behind = new double[1025];
+            for (int step = 512; step > 0; step /= 2)
+                for (int i = step; i < 1024; i += 2 * step) behind[i] = 0.5 * (behind[i - step] + behind[i + step]) + 0.019;
+            List<Vector3d> points = Grid(1025, 9, 0, 0, 0, Stored.Doubles);
+            for (int i = 0; i < 1025; ++i) points[9 * i] = new Vector3d(i, behind[i], 20 * random.NextDouble());
+            var tin = new TerrainScatteredTIN(points) { MaxError = 0.1 };
+            Assert.True(tin.Compute(), tin.Message);
+            double worst = WorstByOwnSpacing(tin.Result, points);
+            Assert.True(worst <= 0.1 + 1e-6, worst.ToString());
+            AssertCovers(tin, points);
+        }
+
+        /// <summary> Lines that nearly meet in one point give pieces of micrometres. Bending the border must not move them, whatever else it does. </summary>
+        [Fact]
+        public void NearlyConcurrentLinesAtTheSide_StayWhereTheyAre()
+        {
+            for (int seed = 0; seed < 150; ++seed) {
+                var random = new Random(seed);
+                double angle = 6.283 * random.NextDouble(), c = Math.Cos(angle), s = Math.Sin(angle), x0 = 570000, y0 = 5700000;
+                Vector2d P(double u, double v) => new Vector2d(x0 + c * u - s * v, y0 + s * u + c * v);
+                List<Vector3d> points = Grid(13, 10, angle, x0, y0, Stored.Doubles, 5);
+                double size = Math.Pow(10, -5 - random.NextDouble()), u0 = 6 + 3 * random.NextDouble(), v0 = 0.3 + 3 * random.NextDouble();
+                var lines = new List<TerrainBreakline>();
+                for (int i = 0; i < 5; ++i) {
+                    double a = 0.3 + 0.55 * i, du = Math.Cos(a), dv = Math.Sin(a), ju = size * random.NextDouble(), jv = size * random.NextDouble();
+                    lines.Add(new TerrainBreakline(new[] { P(u0 + ju - 0.25 * du, v0 + jv - 0.25 * dv), P(u0 + ju + 2 * du, v0 + jv + 2 * dv) }.Select(p => new Vector3d(p.x, p.y, 1)), TerrainBreaklineHeights.FromInput));
+                }
+                Vector2d[] hole = { P(1.1, -1), P(2.9, -1), P(2.9, 1.5), P(1.1, 1.5) };
+                var tin = new TerrainScatteredTIN(points) { MaxError = 0.1, Holes = new[] { hole }, Breaklines = lines, CheckLineHeights = false };
+                Assert.True(tin.Compute(), seed + ": " + tin.Status + " " + tin.Message);
+                Assert.True(tin.MaxErrorMet, seed.ToString());
+                Assert.True(points.Count(p => InRing(hole, p.xy)) == tin.PointsOutsideDomain, seed + ": " + tin.PointsOutsideDomain);
+                double length = tin.BreaklineEdges.Sum(e => tin.Result.GetVertex(e.a).xy.Distance(tin.Result.GetVertex(e.b).xy));
+                Assert.True(Math.Abs(length - 5 * 2.25) < 1e-4, seed + ": " + length);
+                foreach (Index2i e in tin.BreaklineEdges)
+                    foreach (int v in new[] { e.a, e.b }) {
+                        Vector2d p = tin.Result.GetVertex(v).xy;
+                        double off = lines.Min(l => Math.Sqrt(new Segment2d(l.Points[0], l.Points[1]).DistanceSquared(p)));
+                        Assert.True(off < 3e-6, seed + ": " + off);
+                    }
+            }
         }
 
         static double ToRing(Vector2d[] ring, Vector2d p) => Enumerable.Range(0, ring.Length).Min(i => Math.Sqrt(new Segment2d(ring[i], ring[(i + 1) % ring.Length]).DistanceSquared(p)));

@@ -44,10 +44,9 @@ namespace gs
         public IReadOnlyList<TerrainBreakline> Breaklines;
 
         /// <summary>
-        /// Closed ring in plan; no triangle is built outside it. A ring that crosses itself is read by the even-odd rule. Null: the convex hull.
-        /// The border gets vertices where it needs them to stay within <see cref="MaxError"/> of the surface that the points and lines give
-        /// without rings (as far as <see cref="MaxVertices"/> let that one be refined). Along the convex hull that surface can itself be far off
-        /// the points right behind it, see <see cref="MaxError"/>.
+        /// Closed ring in plan; no triangle is built outside it. A ring that crosses itself is read by the even-odd rule. Null: the border of
+        /// the points as without rings. The border gets vertices where it needs them to stay within <see cref="MaxError"/> of the surface that
+        /// the points and lines give without rings (as far as <see cref="MaxVertices"/> let that one be refined).
         /// </summary>
         public IReadOnlyList<Vector2d> Outline;
 
@@ -69,7 +68,7 @@ namespace gs
         public IReadOnlyList<TerrainLineContradiction> ContradictingPlaces { get; private set; } = Array.Empty<TerrainLineContradiction>();
         /// <summary>
         /// Input points (indices, ascending; of points at one position the first) in the domain that lie exactly on a breakline or at a
-        /// vertex of one and are more than <see cref="MaxError"/> off it. The line is kept, so these are the only points that can be over
+        /// vertex of one, or beside one on the border by less than a rounding (2^-41 of the coordinates), and are more than <see cref="MaxError"/> off it. The line is kept, so these are the only points that can be over
         /// the bound; <see cref="MaxErrorMet"/> is false if there are any.
         /// </summary>
         public IReadOnlyList<int> Conflicts { get; private set; } = Array.Empty<int>();
@@ -311,7 +310,20 @@ namespace gs
                 for (int i = 0; i < lineCount; ++i)
                     LineVertices[i] = tin.Breaklines[i].Points.Select(p => mesh.InputToVertex[index[NoNegativeZero(p)]]).ToArray();
                 SetHeights(tin);
-                return tin.HasRings ? FindBorder(order.Select(i => ringOf[i]).ToArray(), tin.Outline != null) : null;
+                if (!tin.HasRings) return null;
+                Vector2d[] places = V.ToArray();
+                Dictionary<Vector2d, Vector2d> next = Enumerable.Range(0, hull.Count).ToDictionary(i => hull[i], i => hull[i + 1 < hull.Count ? i + 1 : 0]);
+                for (int k = 0; k < mesh.Subsegments.Count; ++k)
+                    foreach (int side in mesh.SubsegmentSources[k]) {
+                        if (side < segments.Count || ringOf[order[side - segments.Count]] != 0) continue;
+                        Mesh2Segment hullSide = input.Segments[side];
+                        Vector2d a = input.Points[hullSide.A], b = input.Points[hullSide.B];
+                        if (next[a] != b) (a, b) = (b, a);
+                        foreach (int v in new[] { mesh.Subsegments[k].A, mesh.Subsegments[k].B })
+                            if (double.IsNaN(Z[v]) && !index.ContainsKey(places[v])) places[v] = InFront(a, b, places[v]);
+                    }
+                V = places;
+                return FindBorder(order.Select(i => ringOf[i]).ToArray(), tin.Outline != null);
             }
 
             // Four corners outside, so that lines on one straight line have a triangulation too. Returns the largest coordinate or extent.
@@ -325,6 +337,15 @@ namespace gs
                                                new Vector2d(maxX + margin, maxY + margin), new Vector2d(minX - margin, maxY + margin) })
                     input.Points.Add(p);
                 return Math.Max(largest, extent);
+            }
+
+            // The crossing p of a ring with side a-b of the border of the points is rounded. Points can lie on that side or a rounding behind it, so a crossing
+            // that came out behind it goes to the front of it, by a few units. (The mesher keeps everything else much farther away.)
+            static Vector2d InFront(Vector2d a, Vector2d b, Vector2d p)
+            {
+                Vector2d d = b - a, r = p;
+                for (int n = 1; ExactPredicates.Orient2d(a, b, r) > 0 && n <= 16; n *= 2) r = p + n * Unit(a, b) / d.Length * new Vector2d(d.y, -d.x);
+                return r;
             }
 
             struct Claim
@@ -502,14 +523,9 @@ namespace gs
                             Segment side = sides[s - LinePieces.Count];
                             Vector2d d = side.Q - side.P;
                             foreach (int v in new[] { a, b }) {
-                                // The crossing of a ring with a side is rounded. Points can lie on that side or a rounding behind it, so a crossing that came out
-                                // behind it goes 4 units to the front. (The mesher keeps everything else much farther away.)
-                                if (!given.Contains(places[v]) && !plan.HullHeight.ContainsKey(v) && ExactPredicates.Orient2d(side.P, side.Q, places[v]) > 0)
-                                    places[v] += 4 * Unit(side.P, side.Q) / d.Length * new Vector2d(d.y, -d.x);
+                                if (!given.Contains(places[v]) && !plan.HullHeight.ContainsKey(v)) places[v] = InFront(side.P, side.Q, places[v]);
                                 double t = Math.Max(0, Math.Min(1, (plan.V[v] - side.P).Dot(d) / d.LengthSquared));
-                                if (plan.V[v] == side.P) plan.HullHeight[v] = side.ZP;
-                                else if (plan.V[v] == side.Q) plan.HullHeight[v] = side.ZQ;
-                                else if (!plan.HullHeight.ContainsKey(v)) plan.HullHeight[v] = side.ZP + t * (side.ZQ - side.ZP);
+                                if (!plan.HullHeight.ContainsKey(v)) plan.HullHeight[v] = side.ZP + t * (side.ZQ - side.ZP);
                             }
                         }
                     }
@@ -967,7 +983,7 @@ namespace gs
             }
             lineRun.Conflicts.Sort();
             if (lineRun.Conflicts.Count > 0)
-                lineRun.Note = lineRun.Conflicts.Count + " point(s) lie exactly on a breakline and are more than MaxError off it (Conflicts, at most " + MaxConflict + ").";
+                lineRun.Note = lineRun.Conflicts.Count + " point(s) lie on a breakline and are more than MaxError off it (Conflicts, at most " + MaxConflict + ").";
         }
 
         // ---------------------------------------------------------------- do the lines agree with the points?
