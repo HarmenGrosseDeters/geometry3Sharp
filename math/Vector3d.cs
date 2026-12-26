@@ -157,12 +157,17 @@ namespace g3
             return v1.Cross(ref v2);
         }
 
+        /// <summary>
+        /// Unit vector in the direction of the cross product. Zero if its length is at most 2.2e-16 or at most
+        /// 4.4e-16 times the product of the two lengths, whichever is smaller. (Longer parallel vectors can give the direction of the rounding.)
+        /// </summary>
         public Vector3d UnitCross(ref Vector3d v2) {
             Vector3d n = new Vector3d(
                 y * v2.z - z * v2.y,
                 z * v2.x - x * v2.z,
                 x * v2.y - y * v2.x);
-            n.Normalize();
+            // (relative for short vectors, so that edges of 1e-8 have a normal; without the two lengths where the result is the same)
+            n.Normalize(n.LengthSquared > 1e-30 ? 0 : MathUtil.Epsilon * Math.Min(1.0, 2 * Length * v2.Length));
             return n;
         }
         public Vector3d UnitCross(Vector3d v2) {

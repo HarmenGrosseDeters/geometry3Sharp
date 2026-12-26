@@ -254,9 +254,10 @@ namespace g3
             //   eg like drift if we do repeated SetFromTo()
             Vector3f from = vFrom.Normalized, to = vTo.Normalized;
             Vector3f sum = from + to;
-            // close to opposite, the sum is mostly the rounding of from and to, so its direction is no bisector. There the
+            // close to opposite (within 6 degrees), the rounding of from and to is a large part of their sum, so its direction is no exact
+            // bisector: the error of the rotation is about 1 / |sum| roundings. There the
             // axis is from x sum (perpendicular to from), and w = |sum| / 2 is the cosine of half the rotation angle.
-            if (from.Dot(to) < 0 && sum.LengthSquared < 1e-4f) {
+            if (from.Dot(to) < 0 && sum.LengthSquared < 0.01f) {
                 Vector3f axis = from.Cross(sum).Normalized;
                 if (axis != Vector3f.Zero) {
                     w = (float)0.5 * sum.Length;
