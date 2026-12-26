@@ -45,7 +45,7 @@ namespace g3
                 }
             }
             if (sum_area == 0 && triCache != null) {
-                // the cache holds area 0 for every triangle with edges below about 1e-8: look at the triangles themselves
+                // a cache made with MeshTriInfoCache(mesh) holds area 0 for every triangle with edges below about 1e-8: look at the triangles
                 ComputeCoeffs(mesh, triangles, ref p, ref r, ref order1, ref order2, null);
                 return;
             }

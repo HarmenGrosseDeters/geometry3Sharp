@@ -43,6 +43,7 @@ namespace geometry3Sharp.Tests
                 foreach (int i in new[] { 1, 2, 5, 100, -1, int.MinValue, int.MaxValue })
                     Assert.False(dense.Contains(i), $"{i}");
             }
+            Assert.True(new IndexMap(new[] { 5, 6 }).Contains(1));      // the last one
             Assert.False(new IndexMap(new[] { 5, 6 }, 1).Contains(1));
             Assert.False(new IndexMap(0, 0).Contains(0));       // of an empty mesh
             Assert.False(new IndexMap(false, 0).Contains(0));
@@ -120,6 +121,10 @@ namespace geometry3Sharp.Tests
                     Assert.True(order1 == Vector3d.Zero && order2.InnerProduct(ref order2) == 0, $"{sim}");
                     Assert.Equal(0, FastTriWinding.EvaluateOrder1Approx(ref p, ref order1, ref at));
                     Assert.Equal(0, FastTriWinding.EvaluateOrder2Approx(ref p, ref order1, ref order2, ref at));
+                    Vector3d average = Vector3d.Zero;
+                    foreach (int t in mesh.TriangleIndices())
+                        average += mesh.GetTriCentroid(t) / 3;
+                    Assert.True(p.Distance(average) <= 1e-14 * (average.Length + r), $"{sim}: {p} {average}");
                     // the ball holds the triangles
                     Assert.True(mesh.Vertices().All((v) => v.Distance(p) <= r) && mesh.CachedBounds.Contains(p) && r <= mesh.CachedBounds.DiagonalLength, $"{sim}: {p} {r}");
                 }
@@ -145,17 +150,17 @@ namespace geometry3Sharp.Tests
         public void WindingCoefficients_OfATinyMesh_AreThoseOfTheLargeOne()
         {
             var sphere = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 6 }.Generate().MakeDMesh();
-            int[] half = sphere.TriangleIndices().Where((t) => sphere.GetTriCentroid(t).z > 0).ToArray();
             double scale = Math.Pow(2, -40);
             var tiny = new DMesh3(sphere);
             MeshTransforms.Scale(tiny, scale);
             Vector3d q = new Vector3d(1, 2, 5), qTiny = scale * q;
-            foreach (bool cached in new[] { false, true }) {
+            foreach (var (cached, count) in new[] { (false, 80), (true, 80), (false, 1), (true, 1) }) {
+                int[] half = sphere.TriangleIndices().Where((t) => sphere.GetTriCentroid(t).z > 0).Take(count).ToArray();
                 Vector3d p = Vector3d.Zero, o1 = p, pt = p, o1t = p; Matrix3d o2 = Matrix3d.Zero, o2t = o2; double r = 0, rt = 0;
                 FastTriWinding.ComputeCoeffs(sphere, half, ref p, ref r, ref o1, ref o2, cached ? new MeshTriInfoCache(sphere) : null);
                 FastTriWinding.ComputeCoeffs(tiny, half, ref pt, ref rt, ref o1t, ref o2t, cached ? new MeshTriInfoCache(tiny) : null);
                 double large = FastTriWinding.EvaluateOrder2Approx(ref p, ref o1, ref o2, ref q), small = FastTriWinding.EvaluateOrder2Approx(ref pt, ref o1t, ref o2t, ref qTiny);
-                Assert.True(Math.Abs(large) > 0.001 && Math.Abs(small - large) < 1e-15 && Math.Abs(rt / scale - r) < 1e-15, $"{cached}: {small} {large}");
+                Assert.True(Math.Abs(large) > 1e-5 && Math.Abs(small - large) < 1e-15 && Math.Abs(rt / scale - r) < 1e-15, $"{cached}: {small} {large}");
                 if (cached == false)
                     Assert.True(small == large && scale * p == pt);
             }
