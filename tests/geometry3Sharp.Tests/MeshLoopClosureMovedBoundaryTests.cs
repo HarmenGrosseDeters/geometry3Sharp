@@ -102,16 +102,19 @@ namespace geometry3Sharp.Tests
             Assert.All(end, v => Assert.Equal(before.GetVertex(v), m.GetVertex(v)));
         }
 
-        // the sides of a narrow opening cross where the remesh moves edges of this length: the straight wall, and Close says so
+        // the sides of a narrow opening cross where the remesh moves edges of this length: straight rows of that length
         [Fact]
-        public void NarrowOpening_StraightWall_IsReported()
+        public void NarrowOpening_BuiltInRows()
         {
-            DMesh3 m = Tube(100, 0.2, Similarity.Identity), straight = new DMesh3(m);
+            DMesh3 m = Tube(100, 0.2, Similarity.Identity), straight = new DMesh3(m), before = new DMesh3(m);
             MeshLoopClosure close = Closure(m, 10, 1, Similarity.Identity);
             Assert.True(close.Close());
-            Assert.Equal(MeshLoopClosure.UnusedLength.RemeshRejected, close.TargetEdgeLenUnused);
+            Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
             Assert.True(Closure(straight, 10, 1, Similarity.Identity).CloseStraight());
-            Assert.Equal("", Invariance.Difference(straight, m));
+            Assert.Equal(MeshMeasurements.VolumeArea(straight, straight.TriangleIndices(), straight.GetVertex).y, MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).y, 6);
+            Assert.All(before.VertexIndices(), v => Assert.Equal(before.GetVertex(v), m.GetVertex(v)));
+            Assert.InRange(m.EdgeIndices().Where(e => m.GetEdgePoint(e, 0).y < -1e-6 || m.GetEdgePoint(e, 1).y < -1e-6)
+                .Max(e => m.GetEdgePoint(e, 0).Distance(m.GetEdgePoint(e, 1))), 1, 3);
         }
 
         // a wall vertex that only lies where the corner of another part is may move: the remesh is accepted as before

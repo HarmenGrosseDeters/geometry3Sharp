@@ -136,12 +136,16 @@ namespace g3
             EdgeLoop fill_loop = loops.Loops[iloop];
 
             // rows and inner cap points at the wanted distance, without the remesh
-            if (remesh_is_slow(target_edge_len, out double opening_area)) {
-                DMesh3 split = new DMesh3(Mesh);
+            bool slow = remesh_is_slow(target_edge_len, out double opening_area);
+            DMesh3 split = new DMesh3(Mesh);
+            Func<bool> close_in_rows = () => {
                 int count = fill_loop.Vertices.Length;
                 double spacing = 2 * target_edge_len;
-                if (2 * rows * count <= MaxWallTriangles && cap_spacing(opening_area, count, spacing) == spacing
-                    && CloseStraight((int)rows, spacing, fill_loop) && built_as_asked)
+                return 2 * rows * count <= MaxWallTriangles && cap_spacing(opening_area, count, spacing) == spacing
+                    && CloseStraight((int)rows, spacing, fill_loop) && built_as_asked;
+            };
+            if (slow) {
+                if (close_in_rows())
                     return;
                 Mesh.Copy(before);
                 if (CloseStraight()) {
@@ -226,9 +230,13 @@ namespace g3
             FaceGroupUtil.SetGroupToGroup(Mesh, extrude_group, (ExtrudeGroup == -1) ? 0 : ExtrudeGroup);
 
             // where another part of the mesh is in the way, or the outline of the cap crosses itself, the new part is not
-            // clean. Then take the straight closure if it is clean, else keep this result, which Close refuses
+            // clean. Then take the straight closure, in rows or else in one, if it is clean, else keep this result, which
+            // Close refuses
             if (!IsAcceptable(before)) {
                 DMesh3 remeshed = new DMesh3(Mesh);
+                Mesh.Copy(split);
+                if (!slow && close_in_rows())
+                    return;
                 Mesh.Copy(before);
                 if (!CloseStraight()) {
                     Mesh.Copy(remeshed);
@@ -633,7 +641,7 @@ namespace g3
         }
 
         // a triangular grid inside the outline (the points given so far), away from it by half the spacing
-        static void add_inner_points(IList<Vector2d> points, double spacing)
+        internal static void add_inner_points(IList<Vector2d> points, double spacing)
         {
             var outline = new Polygon2d(points);
             AxisAlignedBox2d box = outline.Bounds;

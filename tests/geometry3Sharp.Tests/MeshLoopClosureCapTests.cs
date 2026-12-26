@@ -321,6 +321,31 @@ namespace geometry3Sharp.Tests
             Assert.True(cap.Select(t => Quality(m, t)).OrderBy(x => x).ElementAt(cap.Count / 3) > 0.99);
         }
 
+        // corners exactly on a row of the grid
+        [Theory]
+        [InlineData(4)]
+        [InlineData(7)]
+        public void InnerPoints_CornersOnARow_AllInside(int rowsPerUnit)
+        {
+            double spacing = 2 / Math.Sqrt(3) / rowsPerUnit;
+            double low = rowsPerUnit * (spacing * Math.Sqrt(3) / 2), high = 3 * rowsPerUnit * (spacing * Math.Sqrt(3) / 2);     // about 1 and 3
+            var points = new List<Vector2d> { new Vector2d(0, 0), new Vector2d(5, 0) };
+            foreach (int x in new[] { 4, 2, 0 }) {      // three teeth
+                points.Add(new Vector2d(x + 1, high));
+                points.Add(new Vector2d(x, high));
+                if (x > 0) {
+                    points.Add(new Vector2d(x, low));
+                    points.Add(new Vector2d(x - 1, low));
+                }
+            }
+            var outline = new Polygon2d(points);
+            int corners = points.Count;
+            MeshLoopClosure.add_inner_points(points, spacing);
+            Assert.InRange(points.Count - corners, 5 * rowsPerUnit * rowsPerUnit / 2, 11 * rowsPerUnit * rowsPerUnit);
+            Assert.All(points.Skip(corners), p => Assert.True(outline.Contains(p) && outline.DistanceSquared(p) > spacing * spacing / 4 * 0.999));
+            Assert.Contains(points.Skip(corners), p => p.y == low && p.x > 2 && p.x < 3);
+        }
+
         // more inner points than the cap can get: the straight closure, and Close says so
         [Fact]
         public void CapWithTooManyTriangles_IsReported()
