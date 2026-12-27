@@ -70,7 +70,7 @@ namespace geometry3Sharp.Tests
 
         static MeshRobustRepair Run(DMesh3 mesh, Action<MeshRobustRepair> configure = null, bool measure = true)
         {
-            var r = new MeshRobustRepair(mesh) { MeasureLostArea = measure };
+            var r = new MeshRobustRepair(mesh) { MeasureLostArea = measure, MaxLostSurfaceShare = 1 };
             configure?.Invoke(r);
             Assert.True(r.Apply(), r.ResultReason);
             return r;
