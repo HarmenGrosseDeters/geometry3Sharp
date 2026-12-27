@@ -1022,6 +1022,33 @@ namespace gs
         internal const double MaxCutShare = 0.03;
 
         /// <summary>
+        /// Is the wall of the space that result has otherwise than the reading (solid for empty or empty for solid, where the reading decides) given with mixed directions: at least a tenth of the
+        /// points' nearest triangles of the reading run as in asGiven, and at least a tenth the other way? The input as given then says nothing about that space: its winding number is the sum of
+        /// walls that contradict each other, and that it is above 1/2 there is chance. A part that the reading has turned as a whole is not mixed
+        /// </summary>
+        internal static bool DiffersAtAMixedWall(SolidReference reading, SolidReference asGiven, SolidReference result, int seed = 1)
+        {
+            DMeshAABBTree3 tree = reading.Tree, given = asGiven.Tree;
+            if (tree == null || given == null || reading.Mesh.TriangleCount == 0 || asGiven.Mesh.TriangleCount == 0)
+                return false;
+            AxisAlignedBox3d box = TriangleBounds(reading.Mesh);
+            var rnd = new Random(seed);
+            int as_given = 0, turned = 0;
+            for (int tries = 0; tries < 8192 && as_given + turned < 256; ++tries) {
+                var p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+                double w = Math.Abs(tree.FastWindingNumber(p));
+                if ((w > DecidedOutside && w < DecidedInside) || result.Inside(p) == (w >= DecidedInside))
+                    continue;
+                int t = tree.FindNearestTriangle(p);
+                int g = given.FindNearestTriangle(reading.Mesh.GetTriCentroid(t));
+                double along = reading.Mesh.GetTriNormal(t).Dot(asGiven.Mesh.GetTriNormal(g));
+                if (along > 0.9) ++as_given;
+                else if (along < -0.9) ++turned;
+            }
+            return as_given + turned >= 32 && 10 * Math.Min(as_given, turned) >= as_given + turned;
+        }
+
+        /// <summary>
         /// Does result lack most of a connected part of the reading, an open one included, or fill most of a cavity whose wall is such a part? The space that only this part makes solid (winding number
         /// of the reading at least 3/4, without the part at most 1/4: between them the winding number of an open mesh does not decide) is sampled in the part's box until 64 of at most 2048 points lie in it; the
         /// part is lost if fewer than half of them lie in the result. For the wall of a cavity it is the space that

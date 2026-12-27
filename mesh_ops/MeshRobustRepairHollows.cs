@@ -19,7 +19,7 @@ namespace gs
         internal const int MaxShells = 1000;
         const int Points = 32, MinPoints = 8, Tries = 2048;
 
-        /// <summary> false if no component of mesh lies in the box of another: Count is then 0 and 0. Cheap (components and boxes) </summary>
+        /// <summary> false if no component of mesh lies in the box of another, and no closed one in a shell cut into open pieces: Count is then 0 and 0. Cheap (components and boxes; a tree only for the pieces) </summary>
         public static bool HasInnerShell(DMesh3 mesh)
         {
             return mesh.TriangleCount > 0 && inner_shells(mesh, out _, out _).Count > 0;
@@ -35,7 +35,13 @@ namespace gs
                 foreach (int t in comps[i].Indices)
                     boxes[i].Contain(mesh.GetTriBounds(t));
             }
-            return inside_another(boxes);
+            List<int> found = inside_another(boxes);
+            // (and those in a shell that is cut into open pieces, none of which has them in its box)
+            List<int> inPieces = MeshPostRepairCleanup.enclosed_by_open_together(mesh, comps.Components.Select(c => c.Indices).ToList(), boxes);
+            if (inPieces.Count == 0)
+                return found;
+            found.AddRange(inPieces.Except(found));
+            return largest_first(found, boxes);
         }
 
         /// <summary> filled: hollow spaces of the input that result fills, by its reading (welded and oriented) or as it is given (given; the reading can turn the wall of
@@ -972,6 +978,12 @@ namespace gs
                     found.Add(order[i]);
                 active.Add(order[i]);
             }
+            return largest_first(found, boxes);
+        }
+
+        // sorted, at most MaxShells
+        static List<int> largest_first(List<int> found, AxisAlignedBox3d[] boxes)
+        {
             found.Sort((a, b) => {
                 int c = MeshRobustRepairLostParts.diagonal(boxes[b]).CompareTo(MeshRobustRepairLostParts.diagonal(boxes[a]));
                 return c != 0 ? c : a.CompareTo(b);

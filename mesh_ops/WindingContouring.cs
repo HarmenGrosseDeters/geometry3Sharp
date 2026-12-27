@@ -209,8 +209,31 @@ namespace gs
         /// All of it is computed in a frame of the mesh scaled by a power of two (exact) so that its largest coordinate is in [1, 2): the bound is 3 orders of
         /// magnitude above u times the volume's scale and does not overflow for coordinates near 1e103 (their cubes reach 1e308), nor underflow for tiny ones, and
         /// the decision is the same for a mesh and its 2^k scaled copy.
+        ///
+        /// A closed part that the open parts enclose together, running outward around it, does not count (#3930): the wall of a hollow runs inward, and where the shell around it is cut into
+        /// pieces that enclose little by themselves (none, for the six loose faces of a box), its volume alone would turn the whole mesh inside out.
         /// </summary>
-        internal static bool InsideOutAsAWhole(DMesh3 mesh) { return CappedVolume(mesh, out double bound) < -bound; }
+        internal static bool InsideOutAsAWhole(DMesh3 mesh)
+        {
+            if (!(CappedVolume(mesh, out double bound) < -bound))
+                return false;
+            var comps = new MeshConnectedComponents(mesh);
+            comps.FindConnectedT();
+            if (comps.Count < 3)            // (two pieces and the part in them)
+                return true;
+            var parts = comps.Components.Select(c => c.Indices).ToList();
+            List<int> enclosed = MeshPostRepairCleanup.enclosed_by_open_together(mesh, parts, parts.Select(part => {
+                var box = AxisAlignedBox3d.Empty;
+                foreach (int t in part) box.Contain(mesh.GetTriBounds(t));
+                return box;
+            }).ToArray(), true);
+            if (enclosed.Count == 0)
+                return true;
+            var others = new HashSet<int>(mesh.TriangleIndices());
+            foreach (int k in enclosed)
+                others.ExceptWith(parts[k]);
+            return CappedVolume(new DSubmesh3(mesh, others).SubMesh, out bound) < -bound;
+        }
 
         // the volume and the bound of InsideOutAsAWhole, in its frame (both 0 if there is none)
         internal static double CappedVolume(DMesh3 mesh, out double bound)
