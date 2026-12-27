@@ -134,7 +134,7 @@ namespace geometry3Sharp.Tests
                 bar.SetVertex(v, new Vector3d(4 * bar.GetVertex(v).x, bar.GetVertex(v).y, bar.GetVertex(v).z));
             foreach (int v in end.VertexIndices()) {
                 Vector3d p = end.GetVertex(v);
-                end.SetVertex(v, new Vector3d(p.x > 5 ? 10 : wall, Math.Clamp(p.y, wall, 10 - wall), Math.Clamp(p.z, wall, 10 - wall)));
+                end.SetVertex(v, new Vector3d(p.x > 5 ? 10 : wall, MathUtil.Clamp(p.y, wall, 10 - wall), MathUtil.Clamp(p.z, wall, 10 - wall)));
             }
             MeshAutoRepair repair = Repaired(Join(bar, end, Box(3, 6, true, 20)));
             Assert.Equal(2, repair.KeptHollowSpaces);
