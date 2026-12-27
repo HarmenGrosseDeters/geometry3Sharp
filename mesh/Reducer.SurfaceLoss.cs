@@ -1,138 +1,217 @@
 using System;
-using System.Collections.Generic;
 
 namespace g3
 {
 	public partial class Reducer
 	{
-        public static int TrialLoss = 0;           // 0 off, 1 max, 2 sum
-        public static bool TrialAdded = false;     // also the new surface's distance to the old
-        public static double TrialWeight = 1;
-        public static bool TrialPositions = true;
-        public static int TrialNorm = 0;
-        public static int TrialMemory = 0;   // 1 scalar per vertex, 2 the original vertices with their share of area
-        double[] vertLoss; List<(Vector3d p, double w)>[] vertPts; double lastLoss;
-        public static long TrialEvals = 0, TrialRequeued = 0, TrialMoved = 0;
+        // The quadric adds up squared distances of the new point to the planes of the old triangles. How far the old surface is from the new one it does not
+        // see: cutting a wall of thickness t shorter by L costs t L^2 (only the narrow faces at its end notice it), but leaves about L L^2 of surface behind.
+        // So the edge at the head of the queue gets a second look: the integral of the squared distance of the triangles around it to the triangles
+        // that replace them. If that is more than the quadric error, it is the cost, and the edge goes back into the queue if another one is cheaper then.
+        // Where the surface around the edge is not folded, the new triangles lie over the old ones and the quadric says it all: nothing is measured there.
 
-        readonly List<Vector3d> lossOld = new List<Vector3d>(), lossNew = new List<Vector3d>();
+        public static int TrialLoss = 0;
+        public static double TrialWeight = 10, TrialCone = 0.5;
+        public static bool TrialPositions = true, TrialCache = true;
 
-        static double nearest(List<Vector3d> tris, Vector3d p)
+        /// <summary> no second look around more triangles than this (the work grows with the square of their number) </summary>
+        const int SurfaceLossMaxTriangles = 256;
+
+        // per vertex: the loss of the collapses that led to it (the quadrics are added up as well), and the number of collapses when its triangles last changed
+        double[] vertLoss;
+        int[] vertChanged;
+        // per edge: cost and loss of its last second look, valid while the triangles of its ends are the same
+        double[] edgeCost, edgeLoss;
+        int[] edgeLooked;
+        int lossCollapses;
+
+        // the triangles that replace those around the edge, as (new point, u, v), relative to the new point in the frame of the quadrics
+        struct LossTriangle { public Vector3d u, v, n; public double uu, uv, vv; }
+        LossTriangle[] lossTris = new LossTriangle[16];
+        int lossCount;
+
+        void begin_surface_loss()
         {
-            double best = double.MaxValue;
-            for (int i = 0; i < tris.Count; i += 3) {
-                Triangle3d t = new Triangle3d(tris[i], tris[i + 1], tris[i + 2]);
-                Vector3d c, b;
-                double d = DistPoint3Triangle3.DistanceSqr(ref p, ref t, out c, out b);
-                if (d < best) best = d;
-                if (best == 0) break;
-            }
-            return best;
-        }
-        // integral of the squared distance of the first surface to the second (a rule exact to degree 3)
-        static double integral(List<Vector3d> from, List<Vector3d> to)
-        {
-            double sum = 0, worst = 0, total = 0;
-            for (int i = 0; i < from.Count; i += 3) {
-                Vector3d a = from[i], b = from[i + 1], c = from[i + 2];
-                double area = 0.5 * (b - a).Cross(c - a).Length;
-                if (!(area > 0)) continue;
-                double na = nearest(to, a), nb = nearest(to, b), nc = nearest(to, c);
-                worst = Math.Max(worst, Math.Max(na, Math.Max(nb, nc))); total += area;
-                if (TrialNorm == 1) continue;
-                double s = 3 * (na + nb + nc)
-                    + 8 * (nearest(to, 0.5 * (a + b)) + nearest(to, 0.5 * (b + c)) + nearest(to, 0.5 * (c + a)))
-                    + 27 * nearest(to, (a + b + c) * (1.0 / 3));
-                sum += (TrialNorm == 2 ? 1 : area) * s / 60;
-            }
-            if (TrialNorm == 1) return worst * total / 6;
-            return sum;
+            vertLoss = null;
+            if (TrialLoss == 0 || pairTwin != null || (ReduceMode != TargetModes.TriangleCount && ReduceMode != TargetModes.VertexCount))
+                return;
+            vertLoss = new double[mesh.MaxVertexID];
+            vertChanged = new int[mesh.MaxVertexID];
+            edgeCost = new double[mesh.MaxEdgeID];
+            edgeLoss = new double[mesh.MaxEdgeID];
+            edgeLooked = new int[mesh.MaxEdgeID];
+            lossCollapses = 0;
         }
 
-        void loss_begin(int a, int b)
+        void add_surface_loss(int eid, int kept)
         {
-            lossOld.Clear();
-            foreach (int t in mesh.VtxTrianglesFast(a)) loss_add(lossOld, t, -1, -1, Vector3d.Zero);
-            foreach (int t in mesh.VtxTrianglesFast(b)) {
-                Index3i tv = mesh.GetTriangle(t);
-                if (tv.a != a && tv.b != a && tv.c != a) loss_add(lossOld, t, -1, -1, Vector3d.Zero);
-            }
-        }
-        void loss_add(List<Vector3d> list, int t, int a, int b, Vector3d p)
-        {
-            Index3i tv = mesh.GetTriangle(t);
-            for (int k = 0; k < 3; ++k)
-                list.Add(((tv[k] == a || tv[k] == b ? p : mesh.GetVertex(tv[k])) - quadricOrigin) * quadricScale);
-        }
-        double surface_loss(int a, int b, Vector3d p)
-        {
-            
-            lossNew.Clear();
-            foreach (int t in mesh.VtxTrianglesFast(a)) {
-                Index3i tv = mesh.GetTriangle(t);
-                if (tv.a != b && tv.b != b && tv.c != b) loss_add(lossNew, t, a, b, p);
-            }
-            foreach (int t in mesh.VtxTrianglesFast(b)) {
-                Index3i tv = mesh.GetTriangle(t);
-                if (tv.a != a && tv.b != a && tv.c != a) loss_add(lossNew, t, a, b, p);
-            }
-            if (lossNew.Count == 0) return 0;
-            double r = integral(lossOld, lossNew);
-            if (TrialMemory == 2) {
-                double o = 0;
-                foreach (var x in vertPts[a]) o += x.w * nearest(lossNew, x.p);
-                foreach (var x in vertPts[b]) o += x.w * nearest(lossNew, x.p);
-                r = Math.Max(r, o / 2);     // (a vertex' share of area against the third of each triangle: about the same integral / 6 * 3)
-            }
-            if (TrialAdded) r += integral(lossNew, lossOld);
-            r *= TrialWeight;
-            if (TrialMemory == 1) r += vertLoss[a] + vertLoss[b];
-            return r;
+            vertLoss[kept] = edgeLoss[eid];
+            vertChanged[kept] = ++lossCollapses;
+            foreach (int v in mesh.VtxVerticesFast(kept))
+                vertChanged[v] = lossCollapses;
         }
 
-        void loss_init()
-        {
-            if (TrialMemory == 1) vertLoss = new double[mesh.MaxVertexID];
-            if (TrialMemory == 2) {
-                vertPts = new List<(Vector3d, double)>[mesh.MaxVertexID];
-                foreach (int v in mesh.VertexIndices()) {
-                    double area = 0; foreach (int t in mesh.VtxTrianglesFast(v)) area += mesh.GetTriArea(t) * quadricScale * quadricScale / 3;
-                    vertPts[v] = new List<(Vector3d, double)> { ((mesh.GetVertex(v) - quadricOrigin) * quadricScale, area) };
-                }
-            }
-        }
-        void loss_collapsed(int eid, int keep, int a, int b)
-        {
-            if (TrialMemory == 1) vertLoss[keep] = lastLoss;
-            if (TrialMemory == 2) { int gone = keep == a ? b : a; vertPts[keep].AddRange(vertPts[gone]); vertPts[gone] = null; }
-        }
-
-        double combined(double q, double loss) => TrialLoss == 2 ? q + loss : Math.Max(q, loss);
-
-        // the cost of the edge with the surface that its collapse leaves behind; may choose another position
-        double true_cost(int eid)
+        /// <summary> the cost of a collapse with the surface that it leaves behind; may move the queued position to an end or the middle of the edge </summary>
+        double cost_with_surface_loss(int eid)
         {
             Index2i ev = mesh.GetEdgeV(eid);
+            if (TrialCache && edgeLooked[eid] > Math.Max(vertChanged[ev.a], vertChanged[ev.b]))
+                return edgeCost[eid];
+            edgeLooked[eid] = lossCollapses + 1;
+
             QuadricError q = EdgeQuadrics[eid].q;
-            Vector3d p = EdgeQuadrics[eid].collapse_pt;
-            double e = Math.Max(0, evaluate(ref q, p));
-            loss_begin(ev.a, ev.b);
-            double loss = surface_loss(ev.a, ev.b, p);
-            double best = combined(e, loss); lastLoss = loss;
-            bool fixedPos = HaveBoundary && PreserveBoundaryShape && (IsBoundaryV(ev.a) || IsBoundaryV(ev.b));
-            if (TrialPositions && loss > e && !fixedPos) {
-                Vector3d pa = mesh.GetVertex(ev.a), pb = mesh.GetVertex(ev.b), bestP = p;
+            double err = evaluate(ref q, EdgeQuadrics[eid].collapse_pt);
+            double before = vertLoss[ev.a] + vertLoss[ev.b];
+            edgeLoss[eid] = before;
+            edgeCost[eid] = Math.Max(err, before);
+            if (star_is_folded(ev.a, ev.b) == false)
+                return edgeCost[eid];
+
+            double loss = before + surface_loss(ev.a, ev.b, EdgeQuadrics[eid].collapse_pt);
+            double best = Math.Max(err, loss);
+            // (an end on the border keeps its place)
+            if (TrialPositions && loss > err && !(HaveBoundary && PreserveBoundaryShape && (IsBoundaryV(ev.a) || IsBoundaryV(ev.b)))) {
+                Vector3d pa = mesh.GetVertex(ev.a), pb = mesh.GetVertex(ev.b);
                 for (int k = 0; k < 3; ++k) {
-                    Vector3d c = k == 0 ? pa : k == 1 ? pb : 0.5 * (pa + pb);
-                    double ec = Math.Max(0, evaluate(ref q, c));
-                    if (ec >= best) continue;
-                    double l = surface_loss(ev.a, ev.b, c), v = combined(ec, l);
-                    if (v < best) { best = v; bestP = c; lastLoss = l; }
+                    Vector3d p = project(k == 0 ? pa : k == 1 ? pb : pa * 0.5 + pb * 0.5);
+                    double e = evaluate(ref q, p);
+                    if (!(e < best))
+                        continue;
+                    double l = before + surface_loss(ev.a, ev.b, p);
+                    if (Math.Max(e, l) < best) {
+                        best = Math.Max(e, l);
+                        loss = l;
+                        EdgeQuadrics[eid].collapse_pt = p;
+                    }
                 }
-                if (bestP != p) { EdgeQuadrics[eid].collapse_pt = bestP; TrialMoved++; }
             }
-            if (TrialLog) Console.WriteLine($"T{mesh.TriangleCount} e{eid} {ev.a}-{ev.b} len {mesh.GetVertex(ev.a).Distance(mesh.GetVertex(ev.b)):g3} q {e:g3} loss {loss:g3} best {best:g3} p {EdgeQuadrics[eid].collapse_pt} next {(EdgeQueue.Count>0?EdgeQueue.FirstPriority/PriorityScale:0):g3} a {mesh.GetVertex(ev.a)} b {mesh.GetVertex(ev.b)}");
+            edgeLoss[eid] = loss;
+            return edgeCost[eid] = best;
+        }
+
+        // do the normals of the triangles around the edge differ from their mean by more than 60 degrees?
+        bool star_is_folded(int a, int b)
+        {
+            Vector3d sum = Vector3d.Zero;
+            int count = 0;
+            for (int side = 0; side < 2; ++side) {
+                foreach (int t in mesh.VtxTrianglesFast(side == 0 ? a : b)) {
+                    if (side == 1 && has_vertex(t, a)) continue;
+                    if (++count > SurfaceLossMaxTriangles)
+                        return false;
+                    sum += frame_cross(t);
+                }
+            }
+            double limit = TrialCone * TrialCone * sum.LengthSquared;
+            for (int side = 0; side < 2; ++side) {
+                foreach (int t in mesh.VtxTrianglesFast(side == 0 ? a : b)) {
+                    if (side == 1 && has_vertex(t, a)) continue;
+                    Vector3d n = frame_cross(t);
+                    double d = n.Dot(sum);
+                    if (n.LengthSquared > 0 && !(d > 0 && d * d >= limit * n.LengthSquared))
+                        return true;
+                }
+            }
+            return false;
+        }
+        bool has_vertex(int t, int v)
+        {
+            Index3i tv = mesh.GetTriangle(t);
+            return tv.a == v || tv.b == v || tv.c == v;
+        }
+        Vector3d frame_cross(int t)
+        {
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            mesh.GetTriVertices(t, ref a, ref b, ref c);
+            return ((b - a) * quadricScale).Cross((c - a) * quadricScale);
+        }
+
+        // The integral of the squared distance of the triangles around edge (a, b) to those that replace them if both ends move to p, times
+        // the weight. The rule is exact to degree 3 (corners 3/60, middles of the edges 8/60, centroid 27/60 of the area); a point on an outer edge lies on both.
+        double surface_loss(int a, int b, Vector3d p)
+        {
+            lossCount = 0;
+            for (int side = 0; side < 2; ++side) {
+                int v = side == 0 ? a : b, other = side == 0 ? b : a;
+                foreach (int t in mesh.VtxTrianglesFast(v)) {
+                    Index3i tv = mesh.GetTriangle(t);
+                    if (tv.a == other || tv.b == other || tv.c == other)
+                        continue;
+                    int k = tv.a == v ? 0 : (tv.b == v ? 1 : 2);
+                    if (lossCount == lossTris.Length)
+                        Array.Resize(ref lossTris, 2 * lossCount);
+                    lossTris[lossCount++] = loss_triangle((mesh.GetVertex(tv[(k + 1) % 3]) - p) * quadricScale, (mesh.GetVertex(tv[(k + 2) % 3]) - p) * quadricScale);
+                }
+            }
+            if (lossCount == 0)
+                return 0;
+            double sum = 0;
+            for (int side = 0; side < 2; ++side) {
+                int v = side == 0 ? a : b;
+                Vector3d pv = (mesh.GetVertex(v) - p) * quadricScale;
+                double around = 0;
+                foreach (int t in mesh.VtxTrianglesFast(v)) {
+                    double area = frame_cross(t).Length;
+                    around += area;
+                    if (side == 1 && has_vertex(t, a))
+                        continue;
+                    Vector3d c = (mesh.GetTriCentroid(t) - p) * quadricScale;
+                    sum += 27 * area * distance_to_new(c);
+                }
+                sum += 3 * around * distance_to_new(pv);
+                foreach (int e in mesh.VtxEdgesFast(v)) {
+                    Index2i en = mesh.GetEdgeV(e), et = mesh.GetEdgeT(e);
+                    int u = en.a == v ? en.b : en.a;
+                    if (side == 1 && u == a)
+                        continue;
+                    double area = frame_cross(et.a).Length + (et.b == DMesh3.InvalidID ? 0 : frame_cross(et.b).Length);
+                    sum += 8 * area * distance_to_new(0.5 * (pv + (mesh.GetVertex(u) - p) * quadricScale));
+                }
+            }
+            return TrialWeight * sum / 120;       // (the lengths of the cross products are twice the areas)
+        }
+
+        static LossTriangle loss_triangle(Vector3d u, Vector3d v)
+        {
+            LossTriangle t;
+            t.u = u; t.v = v;
+            t.uu = u.Dot(u); t.uv = u.Dot(v); t.vv = v.Dot(v);
+            t.n = u.Cross(v);
+            double l = t.n.LengthSquared;
+            t.n *= l > 0 ? 1 / Math.Sqrt(l) : 0;
+            return t;
+        }
+
+        // squared distance of x to the new triangles (Ericson, Real-Time Collision Detection, 5.1.5, with the corner of all of them at the origin)
+        double distance_to_new(Vector3d x)
+        {
+            double xx = x.Dot(x), best = xx;
+            for (int i = 0; i < lossCount && best > 0; ++i) {
+                ref LossTriangle t = ref lossTris[i];
+                double h = x.Dot(t.n);
+                if (h * h >= best)
+                    continue;
+                double d1 = t.u.Dot(x), d2 = t.v.Dot(x), d;
+                if (d1 <= 0 && d2 <= 0)
+                    continue;                   // (nearest to the origin)
+                double d3 = d1 - t.uu, d4 = d2 - t.uv, d5 = d1 - t.uv, d6 = d2 - t.vv;
+                double vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
+                if (d3 >= 0 && d4 <= d3)
+                    d = (x - t.u).LengthSquared;
+                else if (d6 >= 0 && d5 <= d6)
+                    d = (x - t.v).LengthSquared;
+                else if (vc <= 0 && d1 >= 0 && d3 <= 0)
+                    d = (x - (d1 / (d1 - d3)) * t.u).LengthSquared;
+                else if (vb <= 0 && d2 >= 0 && d6 <= 0)
+                    d = (x - (d2 / (d2 - d6)) * t.v).LengthSquared;
+                else if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0)
+                    d = (x - t.u - ((d4 - d3) / ((d4 - d3) + (d5 - d6))) * (t.v - t.u)).LengthSquared;
+                else
+                    d = h * h;
+                if (d < best)                   // (a triangle without an area can give NaN: it does not count)
+                    best = d;
+            }
             return best;
         }
-        public static bool TrialLog = false;
 	}
 }
