@@ -111,15 +111,33 @@ static partial class Program
                 }
     }
 
+    // (the scene of the PR: a box from 0 to 10 without two of its triangles, an inward ball beside the hole; the surface that closes the hole runs through the ball)
     static DMesh3 HollowCanary()
     {
-        DMesh3 box(double a, double b) => new TrivialBox3Generator { Box = new Box3d(new Vector3d((a + b) / 2, (a + b) / 2, (a + b) / 2), Vector3d.One * ((b - a) / 2)), NoSharedVertices = false }.Generate().MakeDMesh();
-        DMesh3 m = box(0, 10), wall = new DMesh3(new Sphere3Generator_NormalizedCube { Radius = 2, EdgeVertices = 4 }.Generate().MakeDMesh(), true, false, false, false);     // (a hollow ball beside the open side of a box)
-        MeshTransforms.Translate(wall, new Vector3d(2.6, 5, 2.6));
-        if (SignedVolume(m) < 0) m.ReverseOrientation();
-        if (SignedVolume(wall) > 0) wall.ReverseOrientation();
-        foreach (int t in m.TriangleIndices().ToArray()) if (m.GetTriCentroid(t)[int.Parse(Environment.GetEnvironmentVariable("AX") ?? "2")] < 1) m.RemoveTriangle(t);
-        MeshEditor.Append(m, wall);
+        DMesh3 m = new DMesh3(new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(Vector3d.Zero, 10 * Vector3d.One)) }.Generate().MakeDMesh(), false, MeshComponents.None);
+        m.RemoveTriangle(0); m.RemoveTriangle(5);
+        var ball = new DMesh3(new Sphere3Generator_NormalizedCube { Radius = 2, EdgeVertices = 4 }.Generate().MakeDMesh(), true, false, false, false);
+        if (SignedVolume(ball) > 0) ball.ReverseOrientation();
+        MeshTransforms.Translate(ball, new Vector3d(2.6, 5, 2.6));
+        MeshEditor.Append(m, ball);
+        return m;
+    }
+
+    // a prism that is inside out, turned, with a thin triangle on one edge (InsideOutThinTriangleTests)
+    static DMesh3 PrismCanary(double degrees, bool inverted)
+    {
+        Matrix3d turn = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, degrees);
+        var m = new DMesh3();
+        for (int z = 0; z <= 2; ++z) { m.AppendVertex(turn * new Vector3d(0, 0, z + 2)); m.AppendVertex(turn * new Vector3d(1, inverted ? 1 : 0, z + 2)); m.AppendVertex(turn * new Vector3d(1, inverted ? 0 : 1, z + 2)); }
+        int id(int c, int z) => 3 * z + c;
+        m.AppendTriangle(id(0, 0), id(2, 0), id(1, 0)); m.AppendTriangle(id(0, 2), id(1, 2), id(2, 2));
+        for (int z = 0; z < 2; ++z) {
+            m.AppendTriangle(id(0, z), id(1, z), id(1, z + 1)); m.AppendTriangle(id(0, z), id(1, z + 1), id(0, z + 1));
+            m.AppendTriangle(id(1, z), id(2, z), id(2, z + 1)); m.AppendTriangle(id(1, z), id(2, z + 1), id(1, z + 1));
+            m.AppendTriangle(id(0, 2), id(2, z + 1), id(2, z));
+            if (z > 0) m.AppendTriangle(id(0, 0), id(0, z), id(0, z + 1));
+        }
+        m.AppendTriangle(id(0, 2), id(2, 0), id(0, 0));
         return m;
     }
 }

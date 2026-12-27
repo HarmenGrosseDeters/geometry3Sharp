@@ -145,8 +145,8 @@ def run(cases, d, out, timeout, budget, tool, deadline_s=0):
     p = subprocess.run(["dotnet", tool, "canary-hollow", "holefill", "60"], capture_output=True, text=True, timeout=120)
     canary = json.loads(p.stdout.splitlines()[-1])
     print("canary|", json.dumps(canary), flush=True)
-    # (a box with one open side and a hollow ball beside it: filled with the old limit, kept with the new one)
-    if canary["other"] != 1 or not canary["old"]["vol"] - canary["new"]["vol"] > 0.004:
+    # (a hollow ball that the surface over the hole crosses: a success with 4297 alone, refused with the line of 4331; 180 turned prisms the right way and 180 inside out)
+    if not canary["old"]["ok"] or canary["new"]["ok"] or canary["prisms"][2:] != [0, 180] or canary["prisms"][0] < 5 or canary["prisms"][1] > 175:
         sys.exit("canary wrong")
     for c in load_cases(cases):
         if c["case"] in done:

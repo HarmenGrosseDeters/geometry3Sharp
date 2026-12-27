@@ -532,7 +532,7 @@ namespace g3
         // A height below a tenth of the longest edge: a triangle without area that closes a T-junction gets a width by rounding where the solid is turned, a thousandth of its length and more where its
         // coordinates come from a file, and its front can then be on either side, so it says nothing about the solid. A wide bound costs nothing: where all are thin, all are asked. In doubles: this
         // only chooses the triangle that is asked, the answer is exact. The smallest corner comes first, so that the order of the corners doesn't matter
-        const double ThinTriangleHeight = 0.1;
+        internal static double ThinTriangleHeight = 0.1;
         bool thin_triangle(int ti)
         {
             Index3i c = arr.Triangles[ti].Corners;
