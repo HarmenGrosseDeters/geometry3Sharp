@@ -238,7 +238,7 @@ namespace gs
             ConstrainedFallbackUsed = false;
             VolumeChange = 0;
             // the fill that leaves the surroundings alone first; it leaves the mesh as it found it where it is declined
-            insideDeclined = struck = false;
+            insideDeclined = insideStruck = struck = false;
             if (KeepSurroundings && !ConstrainToHoleInterior && !(OffsetDistance > 0) && useLoop.Vertices.Length > 3) {
                 SmoothedHoleFill inside = constrained_copy(useLoop);
                 if (!DeclineConstrainedForTests && inside.Apply()) {
@@ -246,8 +246,9 @@ namespace gs
                     return true;
                 }
                 AttemptCount = inside.AttemptCount;
+                MostTriangles = inside.MostTriangles;
                 insideDeclined = true;
-                struck = inside.struck;
+                insideStruck = inside.struck;
                 // no triangulation of the loop without a degenerate triangle (#3789): remeshing the surroundings is no way to fill
                 // such a hole, and with an edge length far below the triangles around it can take millions of triangles
                 if (inside.noCleanTriangulation)
@@ -411,6 +412,7 @@ namespace gs
 
         void take_outputs(SmoothedHoleFill c)
         {
+            MostTriangles = Math.Max(MostTriangles, c.MostTriangles);
             AttemptCount += c.AttemptCount;
             FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
             FlatTriangleCount = c.FlatTriangleCount;
@@ -532,22 +534,32 @@ namespace gs
             if (!(RemeshBeforeSmooth && RemeshAfterSmooth && EnableLaplacianSmooth && ends_early && SmoothSolveIterations > 0 && length > 0)) return false;
             double around = mean_boundary_edge(useLoop) * useLoop.Edges.Length;
             if (!(around * around / (4 * Math.PI) >= TrialTriangles * triangle_area(length))) return false;
+            return trial_strikes(useLoop, length, null);
+        }
+
+        // the trial inside the hole, or, where the mesh has a first fill already, with the surroundings and without that fill
+        bool trial_strikes(EdgeLoop useLoop, double length, int[] first)
+        {
             var copy = new DMesh3(Mesh, false, MeshComponents.None);
+            if (first != null)
+                foreach (int tid in first) copy.RemoveTriangle(tid, true, false);
             EdgeLoop loop = EdgeLoop.FromVertices(copy, useLoop.Vertices);
             var trial = new SmoothedHoleFill(copy, loop) {
                 TargetEdgeLength = TrialEdges * length, SmoothAlpha = SmoothAlpha, InitialRemeshPasses = InitialRemeshPasses,
-                ConstrainToHoleInterior = true, isTrial = true, FarSwollenTriangles = FarSwollenTriangles
+                ConstrainToHoleInterior = first == null, isTrial = true, FarSwollenTriangles = FarSwollenTriangles
             };
             bool filled = trial.fill_once(loop, TrialEdges * length) == 1;
-            TrialSize = trial.TrialSize;
+            if (first == null) TrialSize = trial.TrialSize; else SurroundingsTrialSize = trial.TrialSize;
             return filled && trial.trialCuts;
         }
         const double TrialEdges = 4, TrialGrowth = 2, FarSwollen = 5;
         internal double FarSwollenTriangles = BlownUpTriangles;   // (a field for the tests)
         internal double TrialTriangles = 2000;      // (a field for the tests)
+        internal double StruckTriangles = 100000;   // (a field for the tests)
         bool isTrial, trialCuts;
-        bool struck;                                // the trial of this Apply(), or of its fill inside the hole, cut the mesh or swelled far
-        internal int TrialSize { get; private set; }     // triangles of the trial fill (for the tests)
+        bool struck, insideStruck;                  // the trial of this Apply(), of its fill inside the hole, cut the mesh or swelled far
+        internal int TrialSize { get; private set; }                // triangles of the trial fill (for the tests)
+        internal int SurroundingsTrialSize { get; private set; }    // and of the one with the surroundings
 
         // a coarse fill is made and refined to TargetEdgeLength
         bool refine;
@@ -1094,7 +1106,7 @@ namespace gs
                 if (activeSnapshot != null) activeSnapshot.Ensure(tris, SnapshotRings);
             }
 
-            if (ConstrainToHoleInterior == false && insideDeclined && needs_too_many(first, tris, targetEdgeLength)) {
+            if (ConstrainToHoleInterior == false && insideDeclined && needs_too_many(useLoop, first, tris, targetEdgeLength)) {
                 blownUp = true;
                 FillTriangles = tris.ToArray();
                 return 1;
@@ -1111,7 +1123,7 @@ namespace gs
                     ConfigureRemesherF(remesh, true);
                 for (int k = 0; k < InitialRemeshPasses; ++k) {
                     remesh.BasicRemeshPass();
-                    if (!isTrial && ends_early && runs_away(remesh.Mesh, targetEdgeLength, ConstrainToHoleInterior ? OvershootTriangles : BlownUpTriangles, ConstrainToHoleInterior ? OvershootArea : BlownUpArea)) {
+                    if (ends_early && runs_away(remesh.Mesh, targetEdgeLength, ConstrainToHoleInterior ? OvershootTriangles : BlownUpTriangles, ConstrainToHoleInterior ? OvershootArea : BlownUpArea)) {
                         blownUp = true;
                         FillTriangles = tris.ToArray();         // (the mesh has the triangles from before the remeshing)
                         return 1;
@@ -1292,7 +1304,7 @@ namespace gs
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
                 ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true, mendSlivers = mendSlivers, AllowDegenerate = AllowDegenerate,
-                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, SmallFill = SmallFill, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles
+                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, SmallFill = SmallFill, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles, StruckTriangles = StruckTriangles
             };
         }
 
@@ -1488,9 +1500,9 @@ namespace gs
                     || (area >= TrialGrowth * areaBefore && fill_cuts_mesh(tris.ToArray()));
                 return true;
             }
-            // the coarse trial struck, the flat triangulation was no way out, and this fill swells as far: its remeshing took up to 2.4 million triangles
-            // for nothing (every sound fill after such a trial had less than 7,000 triangles)
-            if (struck && area >= FarSwollen * areaBefore && area > FarSwollenTriangles * triangle_area(refine ? Math.Min(targetEdgeLength, TargetEdgeLength) : targetEdgeLength))
+            // the coarse trial struck, the flat triangulation was no way out, and this very large fill swells as far: its remeshing took up to 2.4 million
+            // triangles for nothing. (Smaller ones are made: a balloon of 52,000 triangles in an open horn was sound.)
+            if (struck && area >= FarSwollen * areaBefore && area > StruckTriangles * triangle_area(refine ? Math.Min(targetEdgeLength, TargetEdgeLength) : targetEdgeLength))
                 return true;
             // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 334 on real models), which can make five times the triangles
             // (a coarse fill that is refined afterwards gets the triangles of the asked length)
@@ -1500,24 +1512,24 @@ namespace gs
         }
 
         const double OvershootArea = 5;
-        internal double OvershootTriangles = 50000;         // (fields for the tests)
-        internal double StruckSurroundings = 50000;
-        internal double SurroundingsTriangles = 200000;
+        internal double OvershootTriangles = 50000;         // (a field for the tests)
+        internal double SurroundingsTriangles = 200000, StruckSurroundings = 50000;     // (fields for the tests)
         const double SurroundingsShare = 100;
 
         // The last way of KeepSurroundings remeshes two rings of triangles around the hole to the edge length of the hole. Next to a tiny hole
         // between large triangles that can be billions of triangles (#4081). True if it needs more than SurroundingsTriangles, more than
-        // SurroundingsShare times those of the hole itself. Also for more than StruckSurroundings where the coarse trial fill cut the mesh or swelled far: the
-        // surroundings give the fill no better slopes then (up to 800,000 triangles made, never sound)
-        bool needs_too_many(int[] first, MeshFaceSelection tris, double targetEdgeLength)
+        // SurroundingsShare times those of the hole itself. Also for more than StruckSurroundings where the trial inside the hole struck, and the same trial with
+        // the surroundings strikes too (804,000 triangles were made for one such fill)
+        bool needs_too_many(EdgeLoop useLoop, int[] first, MeshFaceSelection tris, double targetEdgeLength)
         {
             if (!(RemeshBeforeSmooth || RemeshAfterSmooth) || !ends_early)
                 return false;
             double area = area_of(tris), hole = 0;
             foreach (int tid in first)
                 if (Mesh.IsTriangle(tid)) hole += Mesh.GetTriArea(tid);
-            return (struck && area > StruckSurroundings * triangle_area(targetEdgeLength))
-                || (area > SurroundingsTriangles * triangle_area(targetEdgeLength) && area > SurroundingsShare * hole);
+            if (area > SurroundingsTriangles * triangle_area(targetEdgeLength) && area > SurroundingsShare * hole)
+                return true;
+            return insideStruck && area > StruckSurroundings * triangle_area(targetEdgeLength) && trial_strikes(useLoop, targetEdgeLength, first);
         }
 
         // The remeshing of the hole with its surroundings can fall into needles that it splits on and on, eg around a small hole in a long thin
