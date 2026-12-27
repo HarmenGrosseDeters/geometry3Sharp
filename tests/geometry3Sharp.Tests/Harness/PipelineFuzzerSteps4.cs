@@ -14,7 +14,7 @@ namespace geometry3Sharp.Tests
     //   - FarOffsetStep: parks the solid at the UTM far offset (632117.25, 5712043.5, 113.75) for subsequent steps.
 
     /// <summary>
-    /// Scale-relative volume plausibility checks for Booleans on clean, positively oriented closed solids A and B:
+    /// Scale-relative volume plausibility checks for Booleans on clean, positively oriented closed solids A and B (vol of an operand: CoveredVolume):
     ///   - Union:        max(vol A, vol B) - tol <= vol(A u B) <= vol A + vol B + tol (never EmptyExact on positive solids)
     ///   - Intersection: -tol <= vol(A n B) <= min(vol A, vol B) + tol (for A == B, equals vol A within tol; never EmptyExact when isSelf or mustIntersect)
     ///   - Difference:   max(0, vol A - vol B) - tol <= vol(A \ B) <= vol A + tol (empty only when vol A <= vol B + emptyTol; for A == B, must be empty)
@@ -49,6 +49,30 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
+        /// The volume that a clean mesh covers (winding number not 0), each part of space once: a body inside another body adds nothing, and Invariance.Volume counts it twice. For a mesh of
+        /// solids and hollow spaces the two are the same. The components must not touch or cross each other (NotCleanReason ""); the winding number around each is asked at one of its corners
+        /// </summary>
+        public static double CoveredVolume(DMesh3 m)
+        {
+            DMesh3[] parts = MeshConnectedComponents.Separate(m);
+            if (parts.Length < 2)
+                return Invariance.Volume(m);
+            DMeshAABBTree3[] trees = parts.Select(p => new DMeshAABBTree3(p, true)).ToArray();
+            double sum = 0;
+            for (int k = 0; k < parts.Length; ++k) {
+                double volume = Invariance.Volume(parts[k]);
+                Vector3d at = parts[k].GetVertex(parts[k].VertexIndices().First());
+                int outside = 0;
+                for (int j = 0; j < parts.Length; ++j)
+                    if (j != k && parts[j].CachedBounds.Contains(at))
+                        outside += (int)Math.Round(trees[j].WindingNumber(at));
+                int inside = outside + Math.Sign(volume);
+                sum += Math.Abs(volume) * ((inside != 0 ? 1 : 0) - (outside != 0 ? 1 : 0));
+            }
+            return sum;
+        }
+
+        /// <summary>
         /// null when plausible, otherwise an error message describing the violated inequality.
         /// Set allowRoundingCollapse to false when the caller reports EmptyExact (the exact result itself is claimed empty, not collapsed by SafeRounding).
         /// Pass gridCell when SolidBooleanPipeline used a Grid retry so snap displacement (~gridCell * areas) is included in the bound.
@@ -58,7 +82,7 @@ namespace geometry3Sharp.Tests
             DMesh3 a, DMesh3 b, ExactMeshBoolean.Operations op, DMesh3 result,
             bool isSelf = false, bool allowRoundingCollapse = true, double gridCell = 0, bool mustIntersect = false)
         {
-            double volA = Invariance.Volume(a), volB = Invariance.Volume(b);
+            double volA = CoveredVolume(a), volB = CoveredVolume(b);
             if (!(volA > 0) || !(volB > 0) || double.IsInfinity(volA) || double.IsInfinity(volB))
                 return null;
             double tol = Tolerance(a, b, volA, volB, gridCell);
