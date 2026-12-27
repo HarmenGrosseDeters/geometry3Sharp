@@ -21,11 +21,14 @@ namespace TetEnvelopeMesher
         /// <summary> number of cases judged wrongly </summary>
         public static int Run()
         {
-            int bad = 0;
+            int bad = 0, other = 0;
             void test(bool right, string name, DMesh3 input, Solid result, string mustSay = "")
             {
                 string line = Judge.Line(Tets(result), input, out bool solved); bool ok = solved == right && line.Contains(mustSay); if (!ok) bad++;
                 Console.WriteLine($"{(ok ? "ok   " : "WRONG")} {(right ? "right " : "fault ")} {name}: {line}");
+                // the second check finds what is deeper than 0.5 % of the diagonal; two right results have one cell (2.4 %) more or less by a reading of touching parts
+                if (result == Nothing) return;
+                SideCheck.Report side = SideCheck.Run(Tets(result), input, 1000); if (side.Passes != right) side = SideCheck.Run(Tets(result), input, 10000); bool agrees = side.Passes == right; if (!agrees) other++; Console.WriteLine($"      second check {(agrees ? "agrees" : "DISAGREES")}: {side.Line()}");
             }
             Solid hole = Box(10, 10, 0, 14, 14, N), thinHole = Box(10, 10, 0, 11, 11, N), pocket = Box(10, 10, 4, 14, 14, N), slit = Box(2, 11, 4, 22, 12, N), room = Box(8, 8, 8, 16, 16, 16), rib = Box(4, 4, N, 5, 20, N + 1);
             Solid spike = Box(11, 11, N, 13, 13, N + 20), far = Box(30, 0, 0, 40, 10, 10), farRoom = Box(33, 3, 3, 37, 7, 7), otherHole = Box(26, 26, 12, 30, 30, 36), otherThinHole = Box(26, 26, 12, 27, 27, 36), otherRoom = Box(26, 26, 26, 32, 32, 32);
@@ -83,6 +86,12 @@ namespace TetEnvelopeMesher
             Solid first = Box(0, 0, 0, 20, 20, 20), second = Box(20, 20, 0, 40, 40, 20), pair = Or(first, second);
             test(true, "two boxes that touch along an edge, joined there", Joined(Surface(first), Surface(second)), Or(pair, Box(20, 19, 0, 21, 20, 20)), "parts 1 of 2");
             Solid apart = Or(first, Box(21, 20, 0, 41, 40, 20)); test(false, "two boxes that do not touch, joined by such a bridge", Surface(apart), Or(apart, Box(20, 19, 8, 22, 21, 9)));
+            // how fine a fault the second check sees: a slit of 1.2 and of 0.73 % of the diagonal filled
+            foreach (double w in new[] { 0.5, 0.3 }) { DMesh3 narrow = Surface(Less(Cube, slit)); foreach (int v in narrow.VertexIndices().ToArray()) { Vector3d p = narrow.GetVertex(v); if (p.y >= 12) narrow.SetVertex(v, new Vector3d(p.x, p.y - 1 + w, p.z)); }
+                var filled = new DMesh3(Surface(Cube)); foreach (int v in filled.VertexIndices().ToArray()) { Vector3d p = filled.GetVertex(v); if (p.y >= 12) filled.SetVertex(v, new Vector3d(p.x, p.y - 1 + w, p.z)); }
+                TetMesh3 t = Tets(Cube); for (int v = 0; v < t.Vertices.Count; ++v) if (t.Vertices[v].y >= 12) t.Vertices[v] = new Vector3d(t.Vertices[v].x, t.Vertices[v].y - 1 + w, t.Vertices[v].z);
+                Console.WriteLine($"slit {w / filled.GetBounds().DiagonalLength:P2} filled, second check: {SideCheck.Run(t, narrow, 1000).Line()}"); }
+            Console.WriteLine($"second check disagrees in {other} cases");
             // known limit, said in the README: what sticks out by less than 2 % of the diagonal
             Console.WriteLine($"limit      rib of 2.4 % of the diagonal lost: {Judge.Line(Tets(Cube), Surface(Or(Cube, rib)), out _)}");
             Console.WriteLine(bad == 0 ? "all cases judged right" : $"{bad} cases judged WRONG"); return bad;

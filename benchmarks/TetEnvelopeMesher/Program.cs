@@ -18,7 +18,7 @@ namespace TetEnvelopeMesher
         {
             bool verbose = args.Contains("-v"); var names = args.Where(a => a[0] != '-').Skip(1).ToList();
             string tol = args.FirstOrDefault(a => a.StartsWith("-t=")); double tolerance = tol == null ? 1e-3 : double.Parse(tol.Substring(3), System.Globalization.CultureInfo.InvariantCulture);
-            if (args.Length == 0) { Console.WriteLine("insertion | mesh <stl files or cube, plate, hollow, antenna, inward, one-inward, turned, open, fin> [-v] | judge <arm> <...> | judge-faults"); return 2; }
+            if (args.Length == 0) { Console.WriteLine("insertion | mesh <stl files or cube, plate, hollow, antenna, inward, one-inward, turned, open, fin> [-v] | judge <arm> <...> | sides <arm> <...> | judge-faults"); return 2; }
             if (args[0] == "crossing") { foreach (string name in names) CrossingCheck.Run(Path.GetFileNameWithoutExtension(name), StandardMeshReader.ReadMesh(name)); return 0; }
             if (args[0] == "judge-faults") return JudgeFaults.Run() == 0 ? 0 : 1;
             if (args[0] == "judge") {       // judge <arm> <files or shapes>
@@ -30,6 +30,16 @@ namespace TetEnvelopeMesher
                     Console.WriteLine($"{id} | {arm} | {s:F1} s | computed, {(r == null ? 0 : r.Tets.Count)} tets");       // (kept if the judge is cut off)
                     Console.WriteLine($"{id} | {arm} | {s:F1} s | {Judge.Line(r, mesh, out _)} | {note}");
                     if (r != null && r.Tets.Count > 0 && args.Contains("-i")) Console.WriteLine($"{id} | {arm} | independent: {IndependentChecker.Check(surf, ToTets(r)).Line()}");
+                }
+                return 0;
+            }
+            if (args[0] == "sides") {       // sides <arm> <files or shapes>: a result against the input by SideCheck, and by the check of the library for inputs that cross themselves
+                foreach (string name in names.Skip(1)) {
+                    string id = Path.GetFileNameWithoutExtension(name); DMesh3 mesh = Shapes.Get(name) != null ? ToDMesh(Shapes.Get(name)) : StandardMeshReader.ReadMesh(name);
+                    TetMesh3 r = Judge.Run(names[0], mesh, out string note); if (r == null || r.Tets.Count == 0) { Console.WriteLine($"{id} | {names[0]} | no tets | {note.Substring(0, Math.Min(150, note.Length))}"); continue; }
+                    Console.WriteLine($"{id} | {names[0]} | judge | bits {Hash(r)} | {Judge.Line(r, mesh, out _)}"); Console.WriteLine($"{id} | {names[0]} | counts | {SideCheck.Counts(r, mesh)}");
+                    if (mesh.IsClosed()) { var fid = TetMeshFidelity.Measure(r, mesh, new TetInputStructures()); fid.CompareSolid(r, mesh, false, new TetInputStructures(), null); Console.WriteLine($"{id} | {names[0]} | solid | {fid.SolidTopology} | {fid.ShapeNote} | input {fid.InputShape} | tets {fid.ResultShape}"); }
+                    var sw = Stopwatch.StartNew(); Console.WriteLine($"{id} | {names[0]} | sides | {SideCheck.Run(r, mesh).Line()} | {sw.Elapsed.TotalSeconds:F0} s");
                 }
                 return 0;
             }

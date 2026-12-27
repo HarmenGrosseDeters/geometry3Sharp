@@ -20,7 +20,7 @@ FRESH="$(dirname "$0")/fresh100b.txt"
 THIRD="$(dirname "$0")/fresh100c.txt"
 # all: every model of the runs near and third, envelope-grow alone (to compare the bits of a changed prototype with those runs)
 # near: late rounds only near the bad tets (after registration 8092244466), with and without, sizes growing at once, on the 29 known models and those of the second run
-case "$MODE" in near) IDS="$KNOWN $CURED $(tr '\n' ' ' < "$FRESH")";; new) IDS="$(tr '\n' ' ' < "$FRESH")";; all) IDS="$KNOWN $CURED $(cat "$FRESH" <(echo) "$THIRD" | tr '\n' ' ')";; third) IDS="$(tr '\n' ' ' < "$THIRD")";; cures) IDS="$KNOWN $CURED";; xpilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; xfull) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
+case "$MODE" in near) IDS="$KNOWN $CURED $(tr '\n' ' ' < "$FRESH")";; new) IDS="$(tr '\n' ' ' < "$FRESH")";; all) IDS="$KNOWN $CURED $(cat "$FRESH" <(echo) "$THIRD" | tr '\n' ' ')";; third|sides) IDS="$(tr '\n' ' ' < "$THIRD")";; cures) IDS="$KNOWN $CURED";; xpilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; xfull) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
 [ "$SHARD" = 0 ] && IDS="$IDS 218730"
 k=0
 for id in $IDS; do
@@ -31,6 +31,11 @@ for id in $IDS; do
   if [ "${MODE:0:1}" = x ]; then
     timeout 1500 dotnet "$DLL" crossing "$f" 2> "$DIR/err" | tee -a "$OUT"; rc=${PIPESTATUS[0]}
     [ "$rc" -eq 0 ] || echo "$id | EXIT $rc $(head -c 300 "$DIR/err" | head -n 1 | sed "s#$DIR##g")" | tee -a "$OUT"
+    rm -f "$f"; continue
+  fi
+  # sides: the second check (SideCheck.cs) on the results of both methods for the 100 models of the run third
+  if [ "$MODE" = sides ]; then
+    for arm in envelope-grow finished; do timeout 2400 dotnet "$DLL" sides $arm "$f" 2> "$DIR/err" | tee -a "$OUT"; rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] || echo "$id | $arm | EXIT $rc" | tee -a "$OUT"; done
     rm -f "$f"; continue
   fi
   ARMS="envelope finished tolerance default"; [ "$MODE" = cures ] && ARMS="envelope envelope-grow"; [ "$MODE" = new ] && ARMS="envelope finished envelope-grow"; [ "$MODE" = third ] && ARMS="envelope-grow finished"; [ "$MODE" = all ] && ARMS="envelope-grow"; [ "$MODE" = near ] && ARMS="envelope-grow envelope-both"
