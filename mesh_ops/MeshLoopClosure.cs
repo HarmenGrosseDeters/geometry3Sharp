@@ -76,7 +76,8 @@ namespace g3
 
         /// <summary>
         /// Extrudes the loop to FlatClosePlane and closes it. Returns false, with the mesh unchanged, when the only
-        /// result found changes other boundaries, misses the plane, or has degenerate or crossing triangles.
+        /// result found changes other boundaries, misses the plane, or has degenerate or crossing triangles, and when the
+        /// loop is empty or, without a TargetEdgeLen, all edges of the mesh have the length 0.
         /// </summary>
         public virtual bool Close()
         {
@@ -97,11 +98,12 @@ namespace g3
         const double NarrowOpening = 0.1;   // mean width in edge lengths
         const int FineOutline = 1000;
         internal int MaxRemeshTriangles = 50000;   // about 10 s; a test sets less
+        const double MaxVolumeError = 0.01;    // of the space between the opening and the plane
         const double MinCapShare = 0.999;   // of the area of the opening, seen along the normal of the plane
         const double MaxCapPoints = 100000, MaxCapTests = 1e8;     // inner cap points; and times outline points
 
         /// <summary>
-        /// As Close, but keeps a result that Close refuses
+        /// As Close, but keeps a result that Close refuses, and says nothing where there is nothing to close
         /// </summary>
         public void Close_Flat()
         {
@@ -115,6 +117,11 @@ namespace g3
             double minlen, maxlen, avglen;
             MeshQueries.EdgeLengthStats(Mesh, out minlen, out maxlen, out avglen, 1000);
             double target_edge_len = (TargetEdgeLen <= 0) ? avglen : TargetEdgeLen;
+            // an empty loop, or a mesh whose edges have no length to take over (all of it is a point; the wall would get MaxWallTriangles): there is nothing to close
+            if (InitialBorderLoop.Edges.Length == 0 || target_edge_len == 0) {
+                refused_input = new DMesh3(Mesh);
+                return;
+            }
 
             // the remesh below halves the edges of the wall over and over: time and the triangle count in between grow
             // much faster than its length (minutes for a distant plane)
@@ -143,14 +150,14 @@ namespace g3
             // rows and inner cap points at the wanted distance, without the remesh
             bool slow = remesh_is_slow(target_edge_len, out double opening_area);
             DMesh3 split = new DMesh3(Mesh);
-            Func<bool> close_in_rows = () => {
+            Func<bool, bool> close_in_rows = beyond => {
                 int count = fill_loop.Vertices.Length;
                 double spacing = 2 * target_edge_len;
                 return 2 * rows * count <= MaxWallTriangles && cap_spacing(opening_area, count, spacing) == spacing
-                    && CloseStraight((int)rows, spacing, fill_loop) && built_as_asked;
+                    && CloseStraight((int)rows, spacing, fill_loop, beyond) && built_as_asked;
             };
             if (slow) {
-                if (close_in_rows())
+                if (close_in_rows(false))
                     return;
                 Mesh.Copy(before);
                 if (CloseStraight()) {
@@ -235,17 +242,18 @@ namespace g3
             FaceGroupUtil.SetGroupToGroup(Mesh, extrude_group, (ExtrudeGroup == -1) ? 0 : ExtrudeGroup);
 
             // where another part of the mesh is in the way, or the outline of the cap crosses itself, the new part is not
-            // clean. Then take the straight closure, in rows or else in one, if it is clean, else keep this result, which
-            // Close refuses
-            if (!IsAcceptable(before)) {
+            // clean, and a coarse wall can be drawn in. Then take the straight closure, in rows or else in one, if it is clean, else
+            // keep this result, which Close refuses if it is not clean
+            bool clean = IsAcceptable(before);
+            if (!clean || !keeps_volume(before)) {
                 DMesh3 remeshed = new DMesh3(Mesh);
                 Mesh.Copy(split);
-                if (!slow && close_in_rows())
+                if (!slow && close_in_rows(true))
                     return;
                 Mesh.Copy(before);
-                if (!CloseStraight()) {
+                if (!CloseStraight(beyond: true)) {
                     Mesh.Copy(remeshed);
-                    refused_input = before;
+                    refused_input = clean ? null : before;
                 } else
                     note_unused(UnusedLength.RemeshRejected);
             }
@@ -388,6 +396,34 @@ namespace g3
             return cap >= MinCapShare * Math.Abs(opening.Dot(n)) && !any_crossing(changed, eps);
         }
 
+        // the remesh moves the vertices of the wall, and can draw a wall of few triangles in: the space between the opening and the plane should keep the size it has with
+        // straight walls
+        bool keeps_volume(DMesh3 before)
+        {
+            Vector3d o = before.GetVertex(InitialBorderLoop.Vertices[0]);
+            Func<Vector3d, Vector3d, Vector3d, double> tet = (a, b, c) => (a - o).Dot((b - o).Cross(c - o)) / 6;
+            // of the triangles of one mesh that the other does not have
+            Func<DMesh3, DMesh3, double> only = (mesh, other) => {
+                double sum = 0;
+                foreach (int tid in mesh.TriangleIndices()) {
+                    Index3i t = mesh.GetTriangle(tid);
+                    Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
+                    if (!other.IsTriangle(tid) || other.GetTriangle(tid) != t || other.GetVertex(t.a) != a || other.GetVertex(t.b) != b || other.GetVertex(t.c) != c)
+                        sum += tet(a, b, c);
+                }
+                return sum;
+            };
+            double built = only(Mesh, before) - only(before, Mesh);
+            double straight = 0;
+            Vector3d top = project_to_plane(o);
+            foreach (int eid in InitialBorderLoop.Edges) {
+                Index2i e = before.GetOrientedBoundaryEdgeV(eid);
+                Vector3d a = before.GetVertex(e.a), b = before.GetVertex(e.b), ta = project_to_plane(a), tb = project_to_plane(b);
+                straight += tet(b, a, ta) + tet(b, ta, tb) + tet(tb, ta, top);
+            }
+            return Math.Abs(built - straight) <= MaxVolumeError * Math.Abs(straight);
+        }
+
         // from the size of the loop: far-away parts of the mesh, unused vertices or a distant plane must not make the
         // new triangles count as degenerate
         double tolerance(DMesh3 mesh)
@@ -408,8 +444,7 @@ namespace g3
 
 
 
-        // true when one of the triangles is degenerate or crosses another triangle of the mesh. Triangles that share a
-        // vertex touch at it, so it is moved a little into each of them
+        // true when one of the triangles is degenerate or crosses another triangle of the mesh: meets it anywhere else than in the vertices and the edge they share (exact)
         bool any_crossing(List<int> triangles, double eps)
         {
             if (triangles.Count == 0)
@@ -452,25 +487,10 @@ namespace g3
 
         bool cross(int ta, int tb)
         {
-            Index3i a = Mesh.GetTriangle(ta), b = Mesh.GetTriangle(tb);
-            return new IntrTriangle3Triangle3(apart(a, b), apart(b, a)).Test();     // an exact test
-        }
-
-        // the triangle t, with the vertices it shares with o pulled a little towards its centre
-        Triangle3d apart(Index3i t, Index3i o)
-        {
-            Vector3d centre = Vector3d.Zero;
-            for (int j = 0; j < 3; ++j)
-                centre += (Mesh.GetVertex(t[j]) - Mesh.GetVertex(t.a)) / 3;
-            centre += Mesh.GetVertex(t.a);
-            Triangle3d result = new Triangle3d();
-            for (int j = 0; j < 3; ++j) {
-                Vector3d v = Mesh.GetVertex(t[j]);
-                if (t[j] == o.a || t[j] == o.b || t[j] == o.c)
-                    v += (centre - v) * 1e-4;
-                result[j] = v;
-            }
-            return result;
+            Triangle3d a = new Triangle3d(), b = new Triangle3d();
+            Mesh.GetTriVertices(ta, ref a.V0, ref a.V1, ref a.V2);
+            Mesh.GetTriVertices(tb, ref b.V0, ref b.V1, ref b.V2);
+            return ExactTriangleIntersection.IntersectsBeyondShared(Mesh.GetTriangle(ta), ref a, Mesh.GetTriangle(tb), ref b);
         }
 
 
@@ -478,7 +498,7 @@ namespace g3
         // extrude the loop straight to the plane and cap it with a constrained triangulation of the outline there. Returns
         // false, with the mesh unchanged, unless the plane is beyond the whole mesh, the outline does not cross itself and
         // no wall crosses or folds onto the mesh
-        internal bool CloseStraight(int rows = 1, double capSpacing = 0, EdgeLoop border = null)
+        internal bool CloseStraight(int rows = 1, double capSpacing = 0, EdgeLoop border = null, bool beyond = false)
         {
             border = border ?? InitialBorderLoop;
             int[] loop = border.Vertices;
@@ -488,7 +508,8 @@ namespace g3
 
             double side = (Mesh.GetVertex(loop[0]) - origin).Dot(n) > 0 ? 1 : -1;     // NaN is refused below
             double eps = tolerance(Mesh);
-            foreach (int vid in Mesh.VertexIndices()) {
+            // (beyond: only the loop has to be on one side. The check for crossings covers the rest of the mesh)
+            foreach (int vid in beyond ? loop : Mesh.VertexIndices()) {
                 if (Mesh.GetVtxEdgeCount(vid) > 0 && !(side * (Mesh.GetVertex(vid) - origin).Dot(n) > eps))
                     return false;
             }
