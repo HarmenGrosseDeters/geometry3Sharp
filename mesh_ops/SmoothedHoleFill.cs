@@ -108,7 +108,8 @@ namespace gs
 
         /// <summary>
         /// true if the last Apply() made the constrained fill because the unconstrained one failed, or because a triangle it added or moved is flat or intersects the
-        /// mesh, or its remeshed region vanished (where the constrained fill is not possible either, the unconstrained one is kept as it was in these cases)
+        /// mesh, or its remeshed region vanished (where the constrained fill is not possible either, the unconstrained one is kept as it was in these cases,
+        /// but not if the mesh crosses itself because of it: then the hole is put back, Apply() is false and <see cref="FillCrossedMesh"/> true)
         /// </summary>
         public bool ConstrainedFallbackUsed { get; private set; }
 
@@ -147,6 +148,12 @@ namespace gs
 
         /// <summary> output: the volume guard replaced the unconstrained fill by the constrained one </summary>
         public bool VolumeGuardRetried { get; private set; }
+
+        /// <summary>
+        /// The reason of a false from the last Apply(): the only possible fill pulled the mesh around the hole through itself, so the hole was put back as it was (#4376).
+        /// Crossings that the mesh had around the hole before the fill are no such reason.
+        /// </summary>
+        public bool FillCrossedMesh { get; private set; }
 
         /// <summary> output: the measured change of volume of the last unconstrained fill in units of the cube of the diameter of the hole (0 when not measured) </summary>
         public double VolumeChange { get; private set; }
@@ -219,6 +226,7 @@ namespace gs
             MostTriangles = 0;
             RestoreIncomplete = false;
             VolumeGuardRetried = false;
+            FillCrossedMesh = false;
             ConstrainedFallbackUsed = false;
             VolumeChange = 0;
             EdgeLoop useLoop = null;
@@ -374,6 +382,8 @@ namespace gs
                             VolumeGuardRetried = guard_refill(useLoop, snapshot);
                         else if (FallBackToConstrained && snapshot.Covers(FillTriangles) && !whole_fill_is_sound(snapshot))
                             ConstrainedFallbackUsed = guard_refill(useLoop, snapshot);
+                        // no other fill was possible, and what this one moved around the hole cuts the mesh now: none is right
+                        if (!VolumeGuardRetried && !ConstrainedFallbackUsed && moved_mesh_crosses(useLoop, snapshot)) { FillCrossedMesh = true; break; }
                         SurroundingsRemeshed = !VolumeGuardRetried && !ConstrainedFallbackUsed;
                     }
                     if (guarded && RefineAndFair && FillVertices.Length > 0)
@@ -390,8 +400,8 @@ namespace gs
             }
             if (snapshot != null)
                 RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles);
-            // no unconstrained attempt passed the checks (#3208): the constrained fill, which stays inside the hole, may still fill it
-            if (FallBackToConstrained && !insideDeclined && snapshot != null && !RestoreIncomplete && useLoop.Vertices.Length > 3) {
+            // no unconstrained attempt passed the checks (#3208): the constrained fill, which stays inside the hole, may still fill it (with FillCrossedMesh it was tried)
+            if (FallBackToConstrained && !insideDeclined && !FillCrossedMesh && snapshot != null && !RestoreIncomplete && useLoop.Vertices.Length > 3) {
                 SmoothedHoleFill c = constrained_copy(useLoop);
                 if (c.Apply()) {
                     take_outputs(c);
@@ -437,6 +447,20 @@ namespace gs
             if (CountSlivers(Mesh, changed.ToArray()) > 0) return false;
             HashSet<int> judged = new HashSet<int>(FillTriangles);
             return changed.TrueForAll(judged.Contains) || !FillIntersectsMesh(Mesh, changed);
+        }
+
+        // true if a triangle that the fill added or moved intersects the mesh, and the triangles that were there before did not. FillIsSound looks at FillTriangles only:
+        // around the sharp edge of a thin wedge that region can vanish, while the edge beside it is pulled through the other side
+        bool moved_mesh_crosses(EdgeLoop useLoop, RegionSnapshot snapshot)
+        {
+            if (!snapshot.Covers(FillTriangles)) return false;
+            List<int> changed = snapshot.Changed();
+            HashSet<int> judged = new HashSet<int>(FillTriangles);
+            if (changed.TrueForAll(judged.Contains) || !FillIntersectsMesh(Mesh, changed)) return false;
+            RegionSnapshot filled = snapshot.OfTheFill(FillTriangles);
+            bool before = snapshot.Restore(useLoop, FillTriangles) && FillIntersectsMesh(Mesh, snapshot.Recorded());
+            if (!filled.Restore(useLoop, null)) RestoreIncomplete = true;
+            return !before;
         }
 
         // The unconstrained fill lost volume: undo it and try the constrained fill. If that one is declined, the unconstrained fill is put back from a record of it,
@@ -967,6 +991,9 @@ namespace gs
                 sorted.Sort();
                 return sorted;
             }
+
+            /// <summary> the triangles of the input that were recorded </summary>
+            public IEnumerable<int> Recorded() => triangles.Keys;
 
             /// <summary> true if Restore() would find everything the fill changed recorded (nothing is changed) </summary>
             public bool Covers(int[] fillTriangles)
