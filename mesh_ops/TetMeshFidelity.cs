@@ -14,7 +14,7 @@ namespace gs
     /// Measure says how much it is for one result. Where the drift is the offset shell, as on that slab, a larger RelativeOffset makes it
     /// smaller (2400 instead of 600: about 10 %); RelativeAlpha and MaxSurfaceDeviation act on bridged concavities, not on the offset.
     /// </summary>
-    public sealed class TetMeshFidelity
+    public sealed partial class TetMeshFidelity
     {
         /// <summary>
         /// (volume of the tets - volume enclosed by the input) / volume enclosed by the input. The latter is the signed volume (the sum
@@ -186,7 +186,7 @@ namespace gs
         // ExactMeshBoolean.Resolve with a cancel function; false: cancelled. part is null if the boolean fails
         internal static bool ResolveCancellable(DMesh3 mesh, Func<bool> cancel, out DMesh3 part)
         {
-            var op = new ExactMeshBoolean(mesh, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true };
+            var op = new ExactMeshBoolean(mesh, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true };
             bool finished = ComputeCancellable(op, cancel, out bool done);
             part = done ? op.Result : null;
             return finished;

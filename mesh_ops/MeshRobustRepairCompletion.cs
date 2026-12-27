@@ -63,8 +63,9 @@ namespace gs
                 // (a cancel leaves the marks unmeasured: no success without them)
                 if (CancelF())
                     return false;
-                if ((ResultLosses & (Losses.OpenSurface | Losses.ThickenedSurface)) == 0 && has_part_without_thickness(Mesh) == false)
-                    return true;
+                // (a single small sheet that is gone is named, not refused)
+                if ((lossesOfAll & Losses.OpenSurface) == 0 && (ResultLosses & Losses.ThickenedSurface) == 0 && has_part_without_thickness(Mesh) == false)
+                    return lost_too_much(given) == false;
                 ResultReason = OpenSurfaceLost;
                 return false;
             } finally {
@@ -121,8 +122,14 @@ namespace gs
             // (a wrap of the file as given has the mark already)
             if (ok && markLostSurface && (ResultLosses & Losses.ThickenedSurface) == 0 && (ResultPath == ResultPaths.Solidify || ResultPath == ResultPaths.AlphaWrap) && CancelF() == false)
                 mark_thickened_surface(given);
+            // (a wrap of the file as given is a solid around its surfaces: its closed spaces are no solid of the file)
+            if (ok && markLostSurface && InputWrapReason == "" && ResultPath != ResultPaths.PassThrough && CancelF() == false)
+                mark_divided_space(given);
             if (ok && markLostSurface && UsedAlphaWrap && CancelF() == false)
                 mark_enclosed_space(given);
+            lossesOfAll = ResultLosses;
+            if (ok && markLostSurface && double.IsNaN(LostSurfaceShare) == false && CancelF() == false)
+                mark_lost_pieces(given);
             // (both measures ask the tree of the input)
             DMeshAABBTree3 givenTree = MeasureAddedSurface && measureFilled && double.IsNaN(filledShare) && ResultPath != ResultPaths.None && DisableApplyCacheOnThisThread == false
                 && given.TriangleCount > 0 && CancelF() == false ? new DMeshAABBTree3(given, true) : null;
@@ -133,6 +140,9 @@ namespace gs
             if (measureFilled && ResultPath != ResultPaths.None && CancelF() == false) {
                 FilledSpaceShare = double.IsNaN(filledShare) ? filled_space_share(given, Mesh, grid_cell(), givenTree) : filledShare;
             }
+            // (with RefuseOpenSurfaces its reasons come first)
+            if (ok && RefuseOpenSurfaces == false && lost_too_much(given))
+                ok = false;
             resultTree = null;
             check_read_copy();
             return ok;
@@ -247,11 +257,11 @@ namespace gs
         }
 
         // one exact resolve; its rounding can leave crossings again. null if there are too many of them, if it fails, or for a cancel
-        DMesh3 resolved(DMesh3 m)
+        internal DMesh3 resolved(DMesh3 m)
         {
             if (CancelF() || (ExactResolveMaxPairs > 0 && MeshRepairMetrics.SelfIntersectionPairsAtMost(m, ExactResolveMaxPairs).Count > ExactResolveMaxPairs))
                 return null;
-            var resolve = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+            var resolve = new ExactMeshBoolean(m, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                 SafeRounding = SafeRounding, RoundingMaxDisplacement = RoundingMaxDisplacement, RoundingUlpFactor = RoundingUlpFactor,
                 RoundingAbsoluteTolerance = RoundingAbsoluteTolerance, StrictRounding = StrictRounding,
                 RoundingMaxPairTests = RoundingMaxPairTests, RoundingPairTestsDefectScale = RoundingPairTestsDefectScale,
@@ -260,7 +270,7 @@ namespace gs
             if (resolve.Compute() == false || resolve.Result.TriangleCount == 0)
                 return null;
             // (sheets that only touch have vertices at the same place after the resolve: moved apart, as after the exact resolve of the input)
-            SeparateTouchingVertices(resolve.Result, SeparateFraction);
+            SeparateTouchingVertices(resolve.Result, SeparateFraction, null, remember_contact);
             return resolve.Result;
         }
 
@@ -288,7 +298,7 @@ namespace gs
                 tree = tree ?? new DMeshAABBTree3(Mesh, true);
                 if (Array.Exists(part.Samples, p => Math.Abs(tree.FastWindingNumber(p)) > 0.5))
                     continue;
-                MeshEditor.Append(whole = whole ?? new DMesh3(Mesh), solid);
+                MeshEditor.AppendKeepingNormals(whole = whole ?? new DMesh3(Mesh), solid);
                 ++count;
             }
             if (whole != null)

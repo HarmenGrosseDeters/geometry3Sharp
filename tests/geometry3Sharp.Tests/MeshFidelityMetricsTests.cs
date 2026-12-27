@@ -329,6 +329,70 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Length(bevel), Length(MeshFidelityMetrics.SharpEdges(flippedFace, 30, degenerate)), 12);
         }
 
+        // over every edge of m a triangle with two corners at one position: the first and last, the first two or the last two
+        static DMesh3 WithCollapsedTriangles(DMesh3 m, int which)
+        {
+            var r = new DMesh3(m);
+            foreach (int eid in m.EdgeIndices()) {
+                Index2i e = m.GetEdgeV(eid);
+                int a = r.AppendVertex(m.GetVertex(e.a)), b = r.AppendVertex(m.GetVertex(e.b)), c = r.AppendVertex(m.GetVertex(which == 2 ? e.b : e.a));
+                if (which == 1)
+                    r.AppendTriangle(a, c, b);
+                else
+                    r.AppendTriangle(a, b, c);
+            }
+            return r;
+        }
+
+        [Fact]
+        public void SharpEdges_ACollapsedTriangleChangesNothing()
+        {
+            // it covers nothing, but has its one edge twice: each edge with such a triangle counted as shared by more than two triangles, and so as sharp
+            DMesh3 plate = Plate(0, 1, 0, 4), bevelled = BevelledCube(0.1);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 p = Invariance.Transformed(plate, s), b = Invariance.Transformed(bevelled, s);
+                double height = 1e-5 * s.Scale;
+                List<Vector3d> clean = MeshFidelityMetrics.SharpEdges(b, 30, height);
+                Assert.Equal(30, clean.Count);
+                for (int which = 0; which < 3; ++which) {
+                    Assert.Empty(MeshFidelityMetrics.SharpEdges(WithCollapsedTriangles(p, which), 30, height));
+                    Assert.Equal(clean, MeshFidelityMetrics.SharpEdges(WithCollapsedTriangles(b, which), 30, height));
+                }
+                // (stored first, before the triangles it lies on)
+                DMesh3 first = new DMesh3();
+                Index3i t0 = b.GetTriangle(b.TriangleIndices().First());
+                first.AppendTriangle(first.AppendVertex(b.GetVertex(t0.a)), first.AppendVertex(b.GetVertex(t0.b)), first.AppendVertex(b.GetVertex(t0.b)));
+                MeshEditor.Append(first, b);
+                Assert.Equal(Length(clean) / s.Scale, Length(MeshFidelityMetrics.SharpEdges(first, 30, height)) / s.Scale, 9);
+            }
+            // the whole measure: a flat plate against the same plate with collapsed triangles (EdgeChamfer was infinite)
+            var f = new MeshFidelityMetrics(plate, WithCollapsedTriangles(plate, 0)) { SurfaceSamples = 500, EdgeSamples = 500, VolumeSamples = 0, OuterSurface = false, Curvature = false };
+            Assert.True(f.Compute());
+            Assert.Equal(0, f.SharpEdgeLengthMesh);
+            Assert.Equal(0, f.EdgeChamfer);
+        }
+
+        [Fact]
+        public void SharpEdges_NormalsOfAnEdgeWithASliver()
+        {
+            // three faces at the edge from 0 to z, one of them a sliver: the edge is sharp; the normal is that of the first face alone if the
+            // sliver is the second one, zero if it is the first, the unit sum of the first two if it is the last
+            var corners = new[] { new Vector3d(0, -1, 0), new Vector3d(1e-8, 0, 0.5), new Vector3d(1, 0, 0) };
+            Func<int[], Vector3d> normal = order => {
+                var m = new DMesh3();
+                foreach (int k in order)
+                    m.AppendTriangle(m.AppendVertex(Vector3d.Zero), m.AppendVertex(Vector3d.AxisZ), m.AppendVertex(corners[k]));
+                var normals = new List<Vector3d>();
+                Assert.Equal(2, MeshFidelityMetrics.SharpEdges(m, 30, 1e-5, normals).Count);
+                return Assert.Single(normals);
+            };
+            Assert.Equal(Vector3d.AxisX, normal(new[] { 0, 1, 2 }));
+            Assert.Equal(Vector3d.Zero, normal(new[] { 1, 0, 2 }));
+            Vector3d both = normal(new[] { 0, 2, 1 });
+            Assert.Equal(1, both.Length, 12);
+            Assert.True(both.Distance(Vector3d.AxisX) > 0.5);
+        }
+
         [Fact]
         public void SharpEdges_NotAtSlivers()
         {
@@ -957,23 +1021,26 @@ namespace geometry3Sharp.Tests
         public void OuterFaces_CancelInTheRedoPassStopsBeforeTheRedoJudging()
         {
             // #2818: the poll before a redo pass (inside the pass loop) is told apart from the poll after the judging by the faces judged again:
-            // a cancel (true once, false after, so Compute() goes on) at the first poll with 2 rounds done judges none of round 2's redo faces,
-            // one at the second poll (after the judging) has judged them
+            // without a cancel, the first poll with 2 rounds done is before round 2's redo faces are judged, the second one after it. A cancel at
+            // either (true once, false after) is the last poll: nothing is judged or asked after it, and Compute() fails (it went on and returned true)
             DMesh3 reference = StackedLayers(out DMesh3 box);
-            Func<int, MeshFidelityMetrics> run = (cancelAtPoll) => {
-                int polls = 0;
+            Func<int, List<long>> run = (cancelAtPoll) => {
+                var judged = new List<long>();      // faces judged again until each poll with 2 or more rounds done
                 MeshFidelityMetrics f = null;
                 f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 2000, Curvature = false,
-                    CancelF = () => f.OuterFaceRounds == 2 && ++polls == cancelAtPoll };
-                Assert.True(f.Compute());       // the cancel was a single true: the stages after it go on
-                return f;
+                    CancelF = () => {
+                        if (f.OuterFaceRounds >= 2)
+                            judged.Add(f.OuterFaceRedoFaces);
+                        return f.OuterFaceRounds == 2 && judged.Count == cancelAtPoll;
+                    } };
+                Assert.Equal(cancelAtPoll == 0, f.Compute());
+                Assert.Equal(cancelAtPoll == 0, f.OuterFacesConverged);
+                return judged;
             };
-            MeshFidelityMetrics inLoop = run(1), afterJudging = run(2);
-            Assert.False(inLoop.OuterFacesConverged);
-            Assert.False(afterJudging.OuterFacesConverged);
-            Assert.Equal(2, inLoop.OuterFaceRounds);
-            Assert.Equal(2, afterJudging.OuterFaceRounds);
-            Assert.True(afterJudging.OuterFaceRedoFaces > inLoop.OuterFaceRedoFaces, $"{afterJudging.OuterFaceRedoFaces} vs {inLoop.OuterFaceRedoFaces} faces judged again");
+            List<long> whole = run(0);
+            Assert.True(whole.Count > 2 && whole[1] > whole[0], $"{whole[1]} vs {whole[0]} faces judged again");
+            Assert.Equal(whole.Take(1), run(1));
+            Assert.Equal(whole.Take(2), run(2));
         }
 
         [Fact]
@@ -1033,15 +1100,84 @@ namespace geometry3Sharp.Tests
         // the polls inside the outer-face classification of StackedLayers (132 faces) with the given chunk sizes; a single true at poll cancelAt
         static MeshFidelityMetrics ChunkRun(int judge, int update, int redo, int cancelAt, out int polls)
         {
+            return ChunkRun(judge, update, redo, cancelAt, out polls, out _);
+        }
+
+        static MeshFidelityMetrics ChunkRun(int judge, int update, int redo, int cancelAt, out int polls, out bool ok)
+        {
             DMesh3 reference = StackedLayers(out DMesh3 box);
             int n = 0;
             MeshFidelityMetrics f = null;
             f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 100, Curvature = false,
                 JudgeChunk = judge, UpdateChunk = update, RedoChunk = redo,
                 CancelF = () => f.OuterFaceRounds >= 1 && f.OuterFaceRemovedIds == null && ++n == cancelAt };
-            f.Compute();
+            ok = f.Compute();
             polls = n;
             return f;
+        }
+
+        [Theory]
+        [InlineData(16, int.MaxValue, int.MaxValue)]        // first round
+        [InlineData(int.MaxValue, 16, int.MaxValue)]        // incremental update
+        [InlineData(int.MaxValue, int.MaxValue, 16)]        // judging again
+        public void OuterFaces_ASingleCancel_FailsTheComputation(int judge, int update, int redo)
+        {
+            // CancelF that returns true once (eg one that takes a request off a queue): the classification stopped, but Compute() went on and returned true
+            ChunkRun(judge, update, redo, 0, out int polls);
+            Assert.True(polls > 2);
+            for (int at = 1; at <= polls; at += at < 8 ? 1 : 7) {
+                bool ok;
+                MeshFidelityMetrics f = ChunkRun(judge, update, redo, at, out _, out ok);
+                Assert.False(ok, $"cancel at poll {at} of {polls}");
+                Assert.True(double.IsNaN(f.Size));
+                Assert.Null(f.Precision);
+                Assert.Null(f.OuterFaceRemovedIds);
+                // the next run on the same instance does not remember the cancel
+                f.CancelF = () => false;
+                Assert.True(f.Compute());
+                Assert.True(f.OuterFacesConverged);
+            }
+        }
+
+        [Fact]
+        public void OuterFaceRemovedIds_AreThoseOfTheReference_AlsoIfItIsWelded()
+        {
+            // a box inside a box, two triangles of each reversed, with unused ids, a triangle that the weld collapses and a copy of a triangle:
+            // the reference is judged as a welded copy, whose ids the output had
+            DMesh3 inner = Box(new Vector3d(2, 2, 2), new Vector3d(8, 8, 8)), outer = Box(Vector3d.Zero, new Vector3d(10, 10, 10));
+            foreach (Similarity s in Similarity.All()) {
+                var reference = new DMesh3();
+                var expected = new List<int>();
+                Func<Vector3d, Vector3d, Vector3d, int> loose = (a, b, c) => reference.AppendTriangle(reference.AppendVertex(a), reference.AppendVertex(b), reference.AppendVertex(c));
+                int gap = reference.AppendTriangle(reference.AppendVertex(Vector3d.Zero), reference.AppendVertex(Vector3d.AxisX), reference.AppendVertex(Vector3d.AxisY));
+                // (the copy of a triangle of the inner box, stored before it: the original is then the third triangle at its edges, and the weld leaves it out)
+                Index3i copied = inner.GetTriangle(4);
+                foreach (DMesh3 part in new[] { outer, inner }) {
+                    int copy = part == inner ? loose(s.Apply(inner.GetVertex(copied.a)), s.Apply(inner.GetVertex(copied.b)), s.Apply(inner.GetVertex(copied.c))) : -1;
+                    int[] vid = part.VertexIndices().Select(v => reference.AppendVertex(s.Apply(part.GetVertex(v)))).ToArray();
+                    foreach (int tid in part.TriangleIndices()) {
+                        Index3i t = part.GetTriangle(tid);
+                        // (one triangle of the inner box has vertices of its own, so that the weld has something to do)
+                        int id = part == inner && tid == 4 ? loose(reference.GetVertex(vid[t.a]), reference.GetVertex(vid[t.b]), reference.GetVertex(vid[t.c]))
+                            : reference.AppendTriangle(vid[t.a], vid[t.b], vid[t.c]);
+                        if (part == inner && tid != 4)
+                            expected.Add(id);
+                        else if (part == inner)
+                            expected.Insert(0, copy);
+                        if (tid == 3)       // (collapses: not judged, and so not listed)
+                            loose(reference.GetVertex(vid[t.a]), reference.GetVertex(vid[t.b]), reference.GetVertex(vid[t.a]));
+                    }
+                }
+                foreach (int k in new[] { 1, 6 }) {
+                    reference.ReverseTriOrientation(expected[k + 1]);
+                    reference.ReverseTriOrientation(k + 1);
+                }
+                reference.RemoveTriangle(gap);
+                var f = new MeshFidelityMetrics(reference, Invariance.Transformed(outer, s)) { SurfaceSamples = 200, EdgeSamples = 200, VolumeSamples = 500, Curvature = false };
+                Assert.True(f.Compute(), s.Name);
+                Assert.True(f.OuterFacesConverged, s.Name);
+                Assert.Equal(expected, f.OuterFaceRemovedIds);
+            }
         }
 
         [Theory]

@@ -140,6 +140,12 @@ namespace gs
                         otherSide = runs_the_other_way(reading, shells[k].Triangles, givenTree) ? 1 : 0;
                     return otherSide == 1;
                 };
+                int around = -1;
+                Func<bool> inwardAround = () => {
+                    if (around < 0)
+                        around = lies_in_an_inward_body(reading, shells[k].Triangles, givenTree) ? 1 : 0;
+                    return around == 1;
+                };
                 Action<Vector3d> look = (p) => {
                     double w = own.FastWindingNumber(p);
                     if (Math.Abs(w) < 0.75)
@@ -152,9 +158,11 @@ namespace gs
                         return;
                     }
                     // (what the file as given has solid is no hollow space: the weld can keep only one of two sides)
+                    // (nor is a shell that runs outward there: it is a body, and the reading has turned the open pieces around it inside out. Unless the body around it is inside out
+                    // in the file too: then it is a hollow space whose wall is stored twice)
                     // (a file that says solid twice where the reading says empty has a body in a body, or a wall that runs the wrong way, which the weld has turned: it does not say which)
                     bool twiceAsGiven = Math.Abs(all) <= 0.25 && Math.Abs(asGiven) >= 1.5;
-                    if (twiceAsGiven == false && (emptyAsGiven || (Math.Abs(all) <= 0.25 && (asGiven < 0.5 || twoSides() == false)))) {
+                    if (twiceAsGiven == false && (emptyAsGiven || (Math.Abs(all) <= 0.25 && (asGiven < 0.5 || ((w < 0 || inwardAround()) && twoSides() == false))))) {
                         ++hollow;
                         if (4 * outside <= Points && solid(p)) ++hollowFilled;
                         if (w > 0) ++hollowOutward;
@@ -298,6 +306,18 @@ namespace gs
                     other += area;
             }
             return 2 * other > all;
+        }
+
+        // does the file as given have an inside-out body just outside of these triangles of the reading, a shell that runs outward? At more than half of up to 16 of them
+        static bool lies_in_an_inward_body(DMesh3 reading, int[] triangles, DMeshAABBTree3 givenTree)
+        {
+            int n = Math.Min(16, triangles.Length), inward = 0;
+            for (int i = 0; i < n; ++i) {
+                int t = triangles[(int)((long)i * triangles.Length / n)];
+                if (givenTree.FastWindingNumber(reading.GetTriCentroid(t) + 1e-3 * Math.Sqrt(reading.GetTriArea(t)) * reading.GetTriNormal(t)) < -0.5)
+                    ++inward;
+            }
+            return 2 * inward > n;
         }
 
         // is shell k in the space of another shell? If k runs outward it is then a body in that space, also where a body around both with large holes does not reach with its winding number
@@ -587,7 +607,7 @@ namespace gs
                 own = null;
                 int[] triangles = Comps[i].Indices;
                 var once = new List<int>();
-                var one = new DMesh3();
+                var one = DMesh3.WithoutNormals();
                 var ids = new Dictionary<Vector3d, int>();
                 Func<int, int> at = (vid) => {
                     Vector3d p = Mesh.GetVertex(vid);
@@ -763,7 +783,7 @@ namespace gs
             // its holes are closed is a guess, and the result is asked again whether the space is empty)
             // (it puts back the walls in the wall, but the repairs of those put back none: with its loose pieces a wall can be the whole input again, and each repair would
             // start the next one without an end, #3248)
-            var repair = new MeshRobustRepair(part) { AlphaWrapFallback = false, SolidifyResolution = 48, MinVolumeIoU = 0.9, CancelF = cancelF, RepairsAWall = true, ResolveLostParts = false, NoHollowsPutBack = ofAWall };
+            var repair = new MeshRobustRepair(part) { AlphaWrapFallback = false, SolidifyResolution = 48, MinVolumeIoU = 0.9, CancelF = cancelF, RepairsAWall = true, ResolveLostParts = false, NoHollowsPutBack = ofAWall, MaxLostSurfaceShare = 1 };
             return part.TriangleCount > 0 && repair.Apply() ? repair.Mesh : null;
         }
 
@@ -777,7 +797,7 @@ namespace gs
             foreach (var comp in comps.Components)
                 if (comp.Indices[0] != triangles[0])
                     pieces.Add(comp.Indices);
-            var soup = new DMesh3();
+            var soup = DMesh3.WithoutNormals();
             var edges = new HashSet<(Vector3d, Vector3d)>();
             var seen = new HashSet<(Vector3d, Vector3d, Vector3d)>();
             Action<int[]> add = (tris) => {
@@ -840,12 +860,12 @@ namespace gs
                 return null;
             // (a wall that is not in the solid of outer is an inside-out part, or crosses it: not clean)
             inner.ReverseOrientation();
-            MeshEditor.Append(outer, inner);
+            MeshEditor.AppendKeepingNormals(outer, inner);
             foreach (DMesh3 body in bodies)
-                MeshEditor.Append(outer, body);
+                MeshEditor.AppendKeepingNormals(outer, body);
             foreach (DMesh3 hollow in hollows) {
                 hollow.ReverseOrientation();
-                MeshEditor.Append(outer, hollow);
+                MeshEditor.AppendKeepingNormals(outer, hollow);
             }
             var whole = new DMesh3(outer, true);
             return MeshRobustRepair.NotCleanReason(whole, checkSelfIntersections) == "" ? whole : null;
@@ -913,9 +933,9 @@ namespace gs
 
         static DMesh3 joined(List<DMesh3> parts)
         {
-            var m = new DMesh3();
+            var m = DMesh3.WithoutNormals();
             foreach (DMesh3 part in parts)
-                MeshEditor.Append(m, part);
+                MeshEditor.AppendKeepingNormals(m, part);
             return m;
         }
 

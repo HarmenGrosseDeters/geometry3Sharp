@@ -142,6 +142,9 @@ namespace gs
                 why.Add("it lost " + Report.RepairLostParts + " part(s) of the inputs");
             if (Report.RepairResultError > 0)
                 why.Add("about " + (100 * Report.RepairResultError).ToString("G2", CultureInfo.InvariantCulture) + " % of the solid is on the wrong side");
+            if (Report.DividedSpaceVolumeShare > RepairOnRefusalMaxResultError)
+                why.Add("an input has walls around a space on all sides without saying whether it is solid, and the repair filled a part of it (at least "
+                    + (100 * Report.DividedSpaceVolumeShare).ToString("G2", CultureInfo.InvariantCulture) + " % of the solid is wrong)");
             foreach (SolidBooleanInputRepair r in repairs)
                 if (r.OpenPartsLost > 0)
                     why.Add("the copy of input " + r.Index + " lacks loose sheets");
@@ -633,7 +636,7 @@ namespace gs
             bool reused = e != null;
             if (!reused) {
                 e = new SolidBooleanRepairCache.Entry(given[i], RepairOnRefusalNewSurface);
-                var robust = new MeshRobustRepair(new DMesh3(given[i])) { MeasureResultVolumeIoU = true, MarkLostSurface = Environment.GetEnvironmentVariable("G3NOLOSS") == null, ResolveLostParts = false, WrapInput = MeshRobustRepair.InputWraps.None, NewSurfaceFallback = RepairOnRefusalNewSurface, CancelF = () => Cancellation.IsCancellationRequested };
+                var robust = new MeshRobustRepair(new DMesh3(given[i])) { MeasureResultVolumeIoU = true, MarkLostSurface = Environment.GetEnvironmentVariable("G3NOLOSS") == null, ResolveLostParts = false, MaxLostSurfaceShare = 1, WrapInput = MeshRobustRepair.InputWraps.None, NewSurfaceFallback = RepairOnRefusalNewSurface, CancelF = () => Cancellation.IsCancellationRequested };
                 RobustRepairSetupForTests?.Invoke(robust);
                 bool ok = robust.Apply();
                 if (Cancellation.IsCancellationRequested)
@@ -642,6 +645,7 @@ namespace gs
                 if ((!ok && !sheetsLost) || robust.Mesh.TriangleCount == 0)
                     e.Refused = robust.ResultReason != "" ? robust.ResultReason : "no triangles left";
                 else {
+                    robust.CloseContacts();       // (what touched in the solid touches in the copy: the gap of the repair is for meshes that have to be clean)
                     e.Repaired = robust.Mesh;
                     e.RepairedTimestamp = robust.Mesh.Timestamp;
                     e.Path = robust.ResultPath;

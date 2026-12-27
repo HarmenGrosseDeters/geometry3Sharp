@@ -97,8 +97,8 @@ namespace g3cli
                 if (distanceMode && (args.Has("closed") && args.Bool("closed")))
                     throw new CommandException(ResultCodes.InvalidArguments, "'closed' is an option of the path mode");
                 if (pathMode && (args.Has("targets") || args.Has("intrinsic_delaunay") || args.Has("time_factor") || args.Has("intrinsic_refine") || args.Has("refine_min_angle")
-                    || args.Has("refine_max_insertions") || args.Has("split_obtuse_boundary_edges") || args.Has("trace_from")))
-                    throw new CommandException(ResultCodes.InvalidArguments, "'targets', 'intrinsic_delaunay', 'time_factor', 'intrinsic_refine', 'refine_min_angle', 'refine_max_insertions', 'split_obtuse_boundary_edges' and 'trace_from' are options of the distance mode");
+                    || args.Has("refine_max_insertions") || args.Has("split_obtuse_boundary_edges") || args.Has("trace_from") || args.WasProvided("method")))
+                    throw new CommandException(ResultCodes.InvalidArguments, "'targets', 'intrinsic_delaunay', 'time_factor', 'intrinsic_refine', 'refine_min_angle', 'refine_max_insertions', 'split_obtuse_boundary_edges', 'trace_from' and 'method' are options of the distance mode");
                 if (distanceMode && (args.Has("angle_tolerance") || args.Has("max_iterations")))
                     throw new CommandException(ResultCodes.InvalidArguments, "'angle_tolerance' and 'max_iterations' are options of the path mode");
                 string method = args.String("method");

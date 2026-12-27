@@ -111,7 +111,7 @@ MeshFix (Attene, GPL) is used as a black box only, for the comparison of `benchm
 |---|---|
 | Triangulation of a boundary loop by dynamic programming over the sub-polygons V[i..j], O(n^3) | G. Barequet, M. Sharir, *Filling Gaps in the Boundary of a Polyhedron*, Computer Aided Geometric Design 12(2), 1995 |
 | Weight: the largest dihedral angle (inside the fill and against the mesh across the loop edges) first, then the area | P. Liepa, *Filling Holes in Meshes*, Eurographics Symposium on Geometry Processing 2003, section 3. Its refinement and fairing steps are not part of `LiepaHoleFill` (see `SmoothedHoleFill.RefineAndFair` below) |
-| Tie break by the worst triangle shape, the relative thinness skip, the exact soundness check reused from `SmoothedHoleFill` | own choices, see the class comment |
+| Tie break by the worst triangle shape, the relative thinness skip, the exact soundness check reused from `SmoothedHoleFill`, the rounds with a rising limit on the angle | own choices, see the class comment |
 | Flat loops of more than 500 vertices in `SmoothedHoleFill`: constrained Delaunay triangulation in the plane of the loop (`PlanarLoopTriangulation`) | D. T. Lee, A. K. Lin 1986 (definition, as listed for the 2D mesher below); made by `ExactTriangulation2` (Sloan 1993). The swap of edges the mesh has already and of flat triangles is an own choice |
 | `SmoothedHoleFill.RefineAndFair`: refining the triangulation to the density around the hole and fairing it afterwards | The idea is Liepa's (2003; its abstract and the survey T. Ju, *Fixing Geometric Errors on Polygonal Models*, JCST 24(1), 2009 were read, not its sections on these steps). The fairing is the biharmonic solve of `BiharmonicHoleFill`; the split rule and the way back to the triangulation are own choices |
 
@@ -359,7 +359,7 @@ Written from the format descriptions and the textbook method; no code from any o
 | Topic | Source |
 |---|---|
 | Face triangulation (`DPolyMesh.TriangulateFace`): ear clipping in the plane of the Newell normal; the existence of an ear in every simple polygon | G. H. Meisters, *Polygons have ears*, American Mathematical Monthly 82(6), 648-651, 1975; the Newell normal of a polygon (sum of cross products of its edge vectors) as in the standard computer graphics texts. The scan order, tie rules and fallbacks are our own and stated in the class remarks. Faces with more than 256 corners: `ConstrainedDelaunayMesh2` and its sources |
-| PLY with polygon faces (`list uchar int vertex_indices`, an extra `face_group` property) | G. Turk, *The PLY Polygon File Format*, Stanford University, 1994; P. Bourke, [PLY format notes](http://paulbourke.net/dataformats/ply/) |
+| PLY with polygon faces (`list uchar int vertex_indices`, an extra `face_group` property; `MaterialComplexIO`: triangles with `material_back` and `material_front`) | G. Turk, *The PLY Polygon File Format*, Stanford University, 1994; P. Bourke, [PLY format notes](http://paulbourke.net/dataformats/ply/) |
 | OBJ polygon faces (`f` with 3 or more vertices, `v/vt/vn` forms, negative indices, `g` groups) | Wavefront OBJ format as described in P. Bourke, [OBJ notes](http://paulbourke.net/dataformats/obj/) |
 
 ## 2D meshing (`DelaunayMesh2`, `TriangulationMesh2`, `ConstrainedDelaunayMesh2`)
@@ -698,3 +698,14 @@ Implemented from published papers only; **no external code read or ported**. Reu
 |---|---|
 | Centre lines from level curves of the surface distance from each end | F. Lazarus, A. Verroust, *Level set diagrams of polyhedral objects*, Solid Modeling 1999 (idea; no code) |
 | Body segment lengths as shares of the height | R. Drillis, R. Contini, *Body segment parameters*, 1966 |
+
+## 3D parametric splines and twist-free rail sweeps (`NURBSCurve3`, `CatmullRomCurve3`, `RailSweepGenerator`)
+
+Clean-room implementations from published textbooks and papers only; **no external or GPL code read or ported**.
+
+| Part | Source |
+|---|---|
+| Rational B-spline / NURBS span lookup (A2.1), basis derivatives (A2.3), rational derivatives (Eq. 4.8 / A4.2), Boehm knot insertion (A5.1), and exact rational circular arcs (Section 7.5) | L. Piegl, W. Tiller, *The NURBS Book*, 2nd ed., Springer, 1997 |
+| Double-reflection Rotation Minimizing Frames (RMF) and closed-loop twist distribution | W. Wang, B. Jüttler, D. Zheng, Y. Liu, *Computation of Rotation Minimizing Frames*, ACM Trans. Graph. 27(1), 2008 |
+| Centripetal Catmull-Rom knot parameterization (cusp- and loop-free) | C. Yuksel, S. Schaefer, J. Keyser, *Parameterization and Applications of Catmull-Rom Curves*, Computer-Aided Design 43(7), 2011 |
+| Pyramidal evaluation of non-uniform Catmull-Rom splines (local relative delta formulation is own work) | P. J. Barry, R. N. Goldman, *A Recursive Evaluation Algorithm for a Class of Catmull-Rom Splines*, ACM SIGGRAPH 1988 |

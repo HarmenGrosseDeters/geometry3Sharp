@@ -180,6 +180,32 @@ namespace geometry3Sharp.Tests
             AssertNotLostUnsaid(m, 6.0 / 27);
         }
 
+        // the repair marks that it lost the lid. Alone it would then exchange its result (ResolveLostParts); the boolean only hands the mark on, on both ways to a repair
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void AThinInsideOutLid_TheMarkOfTheRepairChangesNothing(bool onRefusal)
+        {
+            DMesh3 m = Minus(Box(0, 0, 0, 4, 4, 2), Box(1, 1, .5, 3, 3, 3));
+            Lid(m, .5, .5, 3.5, 3.5, 2.001, 2, false, false, false, 1e-3);
+            Lid(m, .5, .5, 3.5, 3.5, 2.001, 2, false, true, true, 1e-3);
+            if (!onRefusal)
+                m.RemoveTriangle(0);        // (InputRepair repairs open inputs only)
+            SolidBooleanPipeline first = null;
+            foreach (bool mark in new[] { false, true }) {
+                var p = new SolidBooleanPipeline(new DMesh3(m), Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union) { RepairOnRefusal = onRefusal, RepairOnRefusalRefuseNotConfirmed = false, RobustRepairSetupForTests = r => r.MarkLostSurface = mark };
+                if (!onRefusal) {
+                    p.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust;
+                    p.SkipAutoRepairForTests = true;
+                }
+                Assert.True(p.Compute(), p.Error);
+                SolidBooleanInputRepair x = Assert.Single(p.Report.RepairedInputs);
+                Assert.Equal(mark, x.RepairLosses.HasFlag(MeshRobustRepair.Losses.OuterSurface));
+                first = first ?? p;
+                Assert.Equal((first.Report.RepairedInputs[0].TrianglesAfter, first.Report.RepairedInputs[0].VolumeAfter, first.Report.RepairVolumeNotConfirmed), (x.TrianglesAfter, x.VolumeAfter, p.Report.RepairVolumeNotConfirmed));
+                Assert.Equal("", Invariance.Difference(first.Result, p.Result));
+            }
+        }
+
         // the same sheet beside the block, or on it where there is no pit, or some way above it, shuts nothing off: no mark
         [Theory]
         [InlineData(6, 2.5)] [InlineData(.5, 2.001)] [InlineData(.5, 2.5)] [InlineData(1, 2.3)]
@@ -302,6 +328,73 @@ namespace geometry3Sharp.Tests
                     m.AppendTriangle(a + t.a, a + (turned ? t.c : t.b), a + (turned ? t.b : t.c));
             }
             AssertNotLostUnsaid(m, 6.0 / 27);
+        }
+
+        // a slot in each wall of the tunnel lets one way out from many points of the lids, and rarely two: the space counts nearly as without the slots
+        [Fact]
+        public void AWayThroughASlot_DoesNotOpenTheTunnel()
+        {
+            double lost(bool slots) {
+                DMesh3 m = Minus(Box(.9, .9, 0, 3.1, 3.1, 1.5), Box(1, 1, -1, 3, 3, 3));
+                if (slots)
+                    foreach (DMesh3 slot in new[] { Box(.5, 1.6, .5, 3.5, 1.9, 1), Box(1.6, .5, .5, 1.9, 3.5, 1) })
+                        m = Minus(m, slot);
+                double solid = Invariance.Volume(m) + 1;
+                for (int k = 0; k < 2; ++k) {
+                    Lid(m, .95, .95, 3.05, 3.05, 1.501, 1, false, false);
+                    Lid(m, .95, .95, 3.05, 3.05, -.001, 1, false, true);
+                }
+                var p = new SolidBooleanPipeline(m, Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority };
+                Assert.True(p.Compute(), p.Error);
+                Assert.Empty(p.Report.RepairedInputs);
+                return p.Report.LeftOutVolumeShare * solid;
+            }
+            Assert.InRange(lost(true) / lost(false), 0.95, 1.05);
+        }
+
+        // many lost lids are shared among the threads, a few are asked one after the other: each counts the same, in every run and frame
+        [Fact]
+        public void ManyLids_CountLikeOneEach_InEveryFrame_AndRun()
+        {
+            DMesh3 blocks(int n) {
+                var m = new DMesh3();
+                for (int i = 0; i < n; ++i) {
+                    DMesh3 tunnel = Minus(Box(0, 0, 0, 8, 8, 1.5), Box(1, 1, -1, 3, 3, 3));
+                    for (int k = 0; k < 2; ++k) {
+                        Lid(tunnel, .9, .9, 3.1, 3.1, 1.501, 1, false, i % 2 == 1);
+                        Lid(tunnel, .9, .9, 3.1, 3.1, -.001, 1, false, i % 2 == 0);
+                    }
+                    MeshTransforms.Translate(tunnel, new Vector3d(12 * (i % 3), 12 * (i / 3), 0));
+                    MeshEditor.Append(m, tunnel);
+                }
+                return m;
+            }
+            (double share, int parts) lost(DMesh3 m, Similarity frame = null) {
+                DMesh3 far = Box(-20, 0, 0, -19, 1, 1);
+                if (frame != null) {
+                    m = Invariance.Transformed(m, frame);
+                    far = Invariance.Transformed(far, frame);
+                }
+                var p = new SolidBooleanPipeline(m, far, ExactMeshBoolean.Operations.Union) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority };
+                Assert.True(p.Compute(), p.Error);
+                Assert.Empty(p.Report.RepairedInputs);
+                return (p.Report.LeftOutVolumeShare, p.Report.LeftOutParts.Count);
+            }
+            var few = lost(blocks(3));
+            var many = lost(blocks(9));
+            Assert.Equal(6, few.parts);
+            Assert.Equal(18, many.parts);
+            Assert.InRange(few.share, 1.8 * 6 / 91, 2.1 * 6 / 91);      // (each lid counts its tunnel)
+            Assert.InRange(many.share, 1.8 * 6 / 91, 2.1 * 6 / 91);
+            Assert.Equal(many, lost(blocks(9)));
+            foreach (Similarity frame in Similarity.All()) {
+                var here = lost(blocks(9), frame);
+                Assert.Equal(18, here.parts);
+                if (frame == Similarity.Pow2Small || frame == Similarity.Pow2Large)
+                    Assert.Equal(many, here);
+                else
+                    Assert.InRange(here.share, 0.8 * many.share, 1.25 * many.share);
+            }
         }
 
         // the size of the space is the same in every frame (bit for bit when scaled by a power of two) and in every run, with the loops one after the other as well

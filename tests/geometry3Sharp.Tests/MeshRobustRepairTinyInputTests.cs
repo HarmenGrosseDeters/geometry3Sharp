@@ -101,7 +101,8 @@ namespace geometry3Sharp.Tests
             DMesh3 m = TinyRepairInputs.Mesh(av, t);
             new MeshEditor(m).AppendMesh(TinyRepairInputs.Mesh(bv, t));
             Assert.Equal(20, m.TriangleCount);
-            var r = new MeshRobustRepair(m);
+            // (a coarser wrap in place of the filled space: the default one takes 8 s until it is refused, #4322)
+            var r = new MeshRobustRepair(m) { SurfaceWrapAlpha = 0.01, SurfaceWrapOffset = 0.003 };
             bool ok = r.Apply();
             // (since #1548 the fallbacks start from the welded, oriented copy, whose solidify is clean, so the wrap is no longer needed. The copy keeps every
             // triangle now: before, the solidify had 1646 triangles and 0.09 of the cube's volume, 78 % of the outer surface was lost. What this case
@@ -109,6 +110,8 @@ namespace geometry3Sharp.Tests
             Assert.True(ok, "Apply() " + r.ResultReason);
             Assert.Equal("", r.ResultReason);
             Assert.True(r.UsedAlphaWrap || r.UsedSolidify, "the case is about the fallbacks");
+            // (the wrap of the filled space goes in through the open sides: a quick try shows it, the fine one took 24 of 29 s, #4322)
+            Assert.True(r.PhaseMilliseconds.ContainsKey("surface.try") && !r.PhaseMilliseconds.ContainsKey("surface.wrap"));
             Assert.True(r.Mesh.IsClosed());
             Assert.True(TinyRepairInputs.AllFinite(r.Mesh));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(TinyRepairInputs.Normalized(r.Mesh)));

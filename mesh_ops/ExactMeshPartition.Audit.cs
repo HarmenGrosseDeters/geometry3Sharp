@@ -100,8 +100,8 @@ namespace g3
             return is_area_degenerate_tri(a, b, c, compDiag);
         }
 
-        static void audit_global(
-            Vector3d[] pos, Index3i[] tris, int[] sheets, List<Index2i> sheetKeys, int[] vComp, double[] compDiag,
+        internal static void audit_global(
+            Vector3d[] pos, Index3i[] tris, int[] sheets, List<Index2i> sheetKeys, int[] vComp, double[] compDiag, CrossingMemory memory,
             out List<int> degenTris, out List<Index2i> crossingPairs, out List<SharedThreeHit> sharedThreeHits)
         {
             int nT = tris.Length;
@@ -151,8 +151,11 @@ namespace g3
             // O(F log F) TriangleBoxTree exact crossing audit.
             TriangleBoxTree tree = build_tri_tree(pos, tris);
             var cands = new List<int>(32);
+            CrossingMemory.State[] states = memory?.StatesOf(pos, tris, triples, isExactDegen, tree, cands);
+            int tested = 0;
             for (int i = 0; i < nT; ++i) {
-                if (isExactDegen[i]) continue;
+                if (isExactDegen[i] || (states != null && states[i] == CrossingMemory.State.Known)) continue;
+                ++tested;
                 Index3i ti = tris[i];
                 var triA = new Triangle3d(pos[ti.a], pos[ti.b], pos[ti.c]);
                 var box = new AxisAlignedBox3d(triA.V0);
@@ -162,7 +165,7 @@ namespace g3
                 tree.Query(box, cands);
                 for (int k = 0; k < cands.Count; ++k) {
                     int j = cands[k];
-                    if (j <= i || isExactDegen[j]) continue;
+                    if (j <= i || isExactDegen[j] || (states != null && CrossingMemory.IsKnownApart(states[i], states[j]))) continue;
                     Index3i tj = tris[j];
                     // Skip shared=3 pairs (already recorded in sharedThreeHits).
                     if (shares_all_three(ti, tj)) continue;
@@ -171,6 +174,101 @@ namespace g3
                         crossingPairs.Add(new Index2i(i, j));
                 }
             }
+            memory?.Keep(pos, tris, triples, crossingPairs, tested);
+        }
+
+        /// <summary>
+        /// What the last audit_global found, so that the next one tests only the pairs with a triangle that has changed. Whether two triangles cross depends on
+        /// their corners alone: two that both were there in the last audit, with the same corners at the same places, have the same answer.
+        /// </summary>
+        internal sealed class CrossingMemory
+        {
+            Vector3d[] pos;
+            TriTripleEntry[] triples;
+            bool[] crosses;
+
+            /// <summary> the number of triangles whose pairs the last audit tested </summary>
+            internal int Tested;
+
+            /// <summary> what the last audit says about a triangle; Known: nothing that a pair with it needs a test for </summary>
+            public enum State : byte { Known = 0, NearChange = 1, Crossed = 2, Changed = 4 }
+
+            /// <summary> whether two triangles do not cross because both were there in the last audit and one of them crossed none </summary>
+            public static bool IsKnownApart(State a, State b)
+            {
+                return ((a | b) & State.Changed) == 0 && (a & b & State.Crossed) == 0;
+            }
+
+            /// <summary>
+            /// The states of the triangles: all pairs of which one is Known are apart, also with the changed ones. null: test all (no audit before, or much has changed)
+            /// </summary>
+            public State[] StatesOf(Vector3d[] pos, Index3i[] tris, TriTripleEntry[] triples, bool[] isExactDegen, TriangleBoxTree tree, List<int> near)
+            {
+                if (this.triples == null) return null;
+                var states = new State[tris.Length];
+                var changed = new List<int>();
+                // both lists are in the order of the sorted corners
+                int first = 0;
+                for (int i = 0; i < triples.Length; ++i) {
+                    while (first < this.triples.Length && compare_corners(this.triples[first], triples[i]) < 0) first++;
+                    int t = triples[i].TriIdx;
+                    bool known = false;
+                    for (int k = first; k < this.triples.Length && compare_corners(this.triples[k], triples[i]) == 0; ++k) {
+                        known = true;
+                        if (crosses[this.triples[k].TriIdx]) states[t] |= State.Crossed;
+                    }
+                    if (!known || !is_at_same_place(tris[t].a, pos) || !is_at_same_place(tris[t].b, pos) || !is_at_same_place(tris[t].c, pos)) {
+                        states[t] = State.Changed;
+                        changed.Add(t);
+                    }
+                }
+                if (changed.Count > tris.Length / 4) return null;
+                foreach (int t in changed) {
+                    if (isExactDegen[t]) continue;
+                    var box = new AxisAlignedBox3d(pos[tris[t].a]);
+                    box.Contain(pos[tris[t].b]);
+                    box.Contain(pos[tris[t].c]);
+                    near.Clear();
+                    tree.Query(box, near);
+                    foreach (int n in near) states[n] |= State.NearChange;
+                }
+                return states;
+            }
+
+            bool is_at_same_place(int v, Vector3d[] now)
+            {
+                return v < pos.Length && pos[v] == now[v];
+            }
+
+            static int compare_corners(TriTripleEntry a, TriTripleEntry b)
+            {
+                int c = a.A.CompareTo(b.A);
+                if (c == 0) c = a.B.CompareTo(b.B);
+                return c != 0 ? c : a.C.CompareTo(b.C);
+            }
+
+            public void Keep(Vector3d[] pos, Index3i[] tris, TriTripleEntry[] triples, List<Index2i> crossingPairs, int tested)
+            {
+                // (the callers change their arrays in place)
+                this.pos = (Vector3d[])pos.Clone();
+                this.triples = triples;
+                Tested = tested;
+                crosses = new bool[tris.Length];
+                foreach (Index2i pair in crossingPairs) crosses[pair.a] = crosses[pair.b] = true;
+            }
+        }
+
+        // the vertices of a small shell as a place for SpotCollapse (a closed one has at most two triangles per vertex, up to its holes)
+        static void add_shell_place(List<(int[] Vertices, bool Shell)> places, List<Index3i> shell)
+        {
+            if (places == null || shell.Count > 2 * MaxSpotVertices) return;
+            var vertices = new List<int>();
+            foreach (Index3i t in shell) {
+                add_sorted_unique(vertices, t.a);
+                add_sorted_unique(vertices, t.b);
+                add_sorted_unique(vertices, t.c);
+            }
+            places.Add((vertices.ToArray(), true));
         }
 
         // Exact post-rounding orientation audit (B1): for every positive material m, splits its rounded boundary into
@@ -183,7 +281,8 @@ namespace g3
         internal static void audit_rounded_orientations(
             Vector3d[] pos, Index3i[] tris, int[] sheets, List<Index2i> sheetKeys, ExactComplexFans exactFans,
             out List<int> invertedMaterials, out List<AxisAlignedBox3d> invertedShellBoxes,
-            out List<int> touchingCandidateMaterials, out List<AxisAlignedBox3d> touchingCandidateBoxes, out List<AxisAlignedBox3d> pinchBoxes)
+            out List<int> touchingCandidateMaterials, out List<AxisAlignedBox3d> touchingCandidateBoxes, out List<AxisAlignedBox3d> pinchBoxes,
+            List<(int[] Vertices, bool Shell)> places = null)
         {
             pinchBoxes = new List<AxisAlignedBox3d>();
             invertedMaterials = new List<int>();
@@ -262,13 +361,16 @@ namespace g3
                     if (shellSigns[0] <= 0) {
                         matHasDefect = true;
                         invertedShellBoxes.Add(shellBoxes[0]);
+                        add_shell_place(places, shellList[0]);
                     }
                 } else {
                     List<(int Shell, List<int> Enclosers)> cavities = null;
+                    var walls = new ShellWalls[nShells];
                     for (int s = 0; s < nShells; ++s) {
                         if (shellSigns[s] == 0) {
                             matHasDefect = true;
                             invertedShellBoxes.Add(shellBoxes[s]);
+                            add_shell_place(places, shellList[s]);
                             continue;
                         }
                         int depth = 0;
@@ -276,7 +378,7 @@ namespace g3
                         for (int o = 0; o < nShells; ++o) {
                             if (o == s) continue;
                             if (!boxes_intersect(shellBoxes[o], shellBoxes[s])) continue;
-                            if (shell_is_inside_other_exact(pos, shellList[s], shellList[o], shellBoxes[o])) {
+                            if (shell_is_inside_other_exact(pos, shellList[s], walls[o] ?? (walls[o] = new ShellWalls(pos, shellList[o])), shellBoxes[o])) {
                                 depth++;
                                 (enclosers ?? (enclosers = new List<int>())).Add(o);
                             }
@@ -285,6 +387,7 @@ namespace g3
                         if (expectedPositive ? (shellSigns[s] < 0) : (shellSigns[s] > 0)) {
                             matHasDefect = true;
                             invertedShellBoxes.Add(shellBoxes[s]);
+                            add_shell_place(places, shellList[s]);
                         } else if (!expectedPositive) {
                             (cavities ?? (cavities = new List<(int, List<int>)>())).Add((s, enclosers));
                         }
@@ -323,22 +426,24 @@ namespace g3
                 // contact (two rounded fans from one exact fan, or a rounded fan from none): a defect like the voids of #2203. The materials
                 // on the other side of its triangles there are thin-cell absorption candidates.
                 if (exactFans != null) {
-                    List<Index2i> fans = vertex_fans(matTris, cornerParent);
-                    if (fans != null) {
-                        foreach (Index2i vf in fans) {
-                            if (exactFans.IsExactPinch(m, vf.a, fan_neighbours(matTris, cornerParent, vf.a)))
+                    List<int> contacts = vertex_fans(matTris, cornerParent);
+                    if (contacts != null) {
+                        Dictionary<int, List<int>> corners = corners_at(matTris, contacts);
+                        Dictionary<int, int> into = exactFans.MergedInto();
+                        foreach (int vtx in contacts) {
+                            if (exactFans.IsExactPinch(m, vtx, fan_neighbours(matTris, cornerParent, vtx, corners[vtx]), into))
                                 continue;
                             matHasDefect = true;
                             var box = AxisAlignedBox3d.Empty;
-                            for (int i = 0; i < nT; ++i) {
-                                Index3i t = matTris[i];
-                                if (t.a != vf.a && t.b != vf.a && t.c != vf.a) continue;
+                            foreach (int corner in corners[vtx]) {
+                                Index3i t = matTris[corner / 3];
                                 box.Contain(pos[t.a]); box.Contain(pos[t.b]); box.Contain(pos[t.c]);
-                                int other = matOtherAll[mi][i];
+                                int other = matOtherAll[mi][corner / 3];
                                 if (other >= 0)
                                     add_sorted_unique(invertedMaterials, other);
                             }
                             pinchBoxes.Add(box);
+                            places?.Add((new[] { vtx }, false));
                         }
                     }
                 }

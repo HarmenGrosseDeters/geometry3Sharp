@@ -107,3 +107,48 @@ $$\|p(v) - p_0(u)\|_2 \le D_2(u) := \max\bigl(\texttt{RoundingMaxDisplacement} \
 ## 5. Measured In-Process Escalation Benchmark & Blind Verification
 
 Full in-process before/after measurements (`EnableCoupledEscalation = false` vs `true`) on both the 276-scene dev corpus and the 200-scene unseen blind corpus (`C3` seeds `6000+`, `C4` seeds `9100+`)—reporting strict `NotCleanReason(checkSelfIntersections: true) == ""`, `PinchSafeNC`, `RoundingClean`, and wall-clock timings—are recorded in [benchmarks/PartitionCoupledEscalationBenchmark/README.md](../../../benchmarks/PartitionCoupledEscalationBenchmark/README.md).
+
+## 6. The last step: flat layers and tiny places (#3982)
+
+`ExactMeshPartition.TinySpots.cs` runs after the escalation, for results that are still not clean. Two causes were left on real scenes and on turned boxes with faces in one plane:
+
+- **Flat layers.** Two inputs with a common plane that a rotation parts in the last digit leave layers without a thickness that `double` can hold. The rounding makes them flat and cuts them off from their material at single vertices (a pinch that the exact complex does not have). Their two sides have different triangles, so nothing cancels.
+- **Tiny places.** All corners of the defect triangles lie within the displacement bound, where several walls meet. No single edge there can collapse (the link condition of one wall fails).
+
+**Steps.** Each round starts from the defect lists of the audits, and ends with an audit of the whole complex; at most 8 rounds. A round without a step ends them.
+
+1. `fill_flat_pieces`: a closed piece of a material between two parallel planes, and at most 4 ulp thick on average at the exact places of its vertices (`is_thin`, twice the volume over the area; the ulp of the component's largest coordinate; the places are rounded to doubles, so the limit is good to about 1.5 ulp), goes to the neighbour with the largest wall to it. That wall goes, the others change their material. No vertex moves.
+2. `TryCut`: a flat fan that hangs on its material elsewhere is cut off with a cap over its ring, and goes to a neighbour in the same way.
+3. `TryDraw`: all vertices in a ball go to one of them. The ball grows from the size of the defect to the displacement bound. Of triangles with the same three corners only the wall between the outer two materials stays (`net_wall`).
+
+**Why the result is right.**
+
+- *Closed.* Steps 1 and 2 give a closed region from one material to another, so the boundary of each changes by a closed surface. Step 3 maps every boundary by a map of the vertices, and a mapped cycle is a cycle; `net_wall` only cancels opposite triangles.
+- *Close.* In step 3 the new place is within the displacement bound of the exact place of every vertex merged into it (`within_orig_bounds`). In steps 1 and 2 the way from the exact wall to its new place is at most the way that the rounding moved the vertex plus the thickness of the piece, and `is_flat` keeps this sum within the bound. Several such pieces on top of each other move a wall further each time without moving a vertex, so `Shift` keeps for each vertex how far its walls went, `is_flat` adds it, and step 3 adds it for the vertices it moves.
+- *No cell is lost.* A cell or a hollow of the exact complex never goes as a whole; that stays with `AbsorbThinCells`, its limit of 4 ulp and its list `AbsorbedCells`. The check that counts is `KeepsCells`, on the final result: every cell of the exact complex, a hollow included, needs a cell of its own in the result, with at least half of the area of its outer shell in triangles that can come from it (all of their vertices, or vertices merged into them, lie on it; a vertex that the exact complex has only on other materials rules the triangle out, one that the rounding made says nothing). The pairs are found by augmenting paths. If two cells were joined or one is gone, there are too few for all, whichever step did it. A cell cut in two could hide a join from that count, so no shell of the result may have a quarter of the walls of two cells either, in triangles that can come from one cell only, and a shell is not taken for a cell if it has a quarter of the walls of another one, or triangles that can only come from one other and none that can only come from this one. Where every triangle can come from several cells, the volumes decide: the shell may have as much more than the cell as the walls can gain within the displacement bound (at most twice the bound times both areas). What a cell holds counts for neither; which shell lies in which cell is decided at the exact points, for a corner can be closer to a wall than its rounding. An intact cell always fits. A cell that is lost was thinner than that, so a part with more volume is not taken for it, but one that is about as thin still is. So a cell may lose less than a quarter of its walls to another one.
+  - A shell counts as a cell if its volume is positive, by its exact sign on both sides. A shell around something else inside a cell has a negative one; what it holds is a cell itself, and two such shells may become one where two solids come to touch.
+  - The rules inside the steps only keep the search from ways that this check would refuse: step 1 takes pieces with a contact where the piece and another one come from one fan of the exact complex (`PartedFans`) and leaves the largest piece of each cell, steps 2 and 3 ask `loses_shell`. Alone they are not enough: a triangle with all corners on two cells says nothing about either, a merged vertex can join fans of two cells, and the wall that a piece takes away can be the last one of its neighbour.
+  - It is no promise for the shape of a thin layer: one thinner than the displacement bound can lose a part, as in the rounding before this step.
+- *Clean.* The result is taken only if all audits pass (degenerate, crossing and double triangles, orientation of the shells, pinches, nesting of the materials, area floor of the sheets), and only in place of a result that was not clean. Everything else stays bit for bit.
+
+**Cost.** A failed ball is not tried again until a step changes something, and all rounds together compare at most 4 million pairs of triangles plus 1,000 for each triangle. The search for flat pieces and the audits go once over the triangles of each material, however many contacts it has, and at a contact once over the corners of the fans there, however many cells touch (800 cells at one vertex: 0.6 s, with the pairs of fans one by one more than 100 s). The token is read for each contact and before each defect. The scenes that came out clean needed up to 224,000 pairs (321 triangles).
+
+The weight of a defect in the comparison of a step is 4, that of a pinch 1: a cut can leave pinches that the next round removes.
+
+**Order.** The step must run last. Before the escalation it changed results that the escalation makes clean without it (4 clean scenes became marked, 38 other ones changed).
+
+## 7. What the repeated checks keep (#3982)
+
+`audit_global` runs again after each repair pass, about ten times in a hard scene, though few triangles change in between.
+
+**Crossings (`CrossingMemory`).** Whether two triangles cross depends on their three corners and the places of these alone, and the test is exact. So a pair keeps its answer while neither triangle changes. The memory holds the places, the sorted corners and the triangles that crossed another one. A triangle is unchanged if the last audit had one with the same three corners, each at the same place; nobody reports changes to it, so no repair step can forget one. The next audit tests the pairs with a changed triangle, and those of two triangles that both crossed another one. All other pairs are still apart. Degenerate triangles, double faces, orientation, nesting and volumes are checked in full each time.
+
+**Walls ahead of a point (`ShellWalls`).** The questions whether a shell lies in another one, or a material in another one, send a ray along x. A triangle whose box lies beside the point, or before it, is not hit; this holds at the exact points too, since rounding keeps the order of coordinates. After 100 questions to the same shell a box tree finds the others.
+
+**Known crossings first (`PairOrder`).** Policy R2 and the coupled phase end the count for a place as soon as it is no better than the best one, so they test the pairs that crossed at earlier places first, the frequent ones in front. The count and the choice of the place do not depend on the order.
+
+**Crossings that no move ends (`PairOrder.Fixed`).** Policy R2 tries about 2,000 places for a corner that it cannot cure. Only two sides of a triangle move with its corner. If the third side already meets a triangle with which it shares no corner, the two cross at every place where the moved triangle is not degenerate, so this is tested once. In the coupled phase two corners can move; a triangle with both has no side that stays.
+
+**Sheets that come again (`SheetRepairs`).** After thin cells were absorbed, all is rounded again, though most sheets are as they were. `MeshRoundingRepair` is deterministic and gets nothing but the sheet, its fixed corners and its two bounds, so a sheet with the same input takes the result of the last rounding.
+
+**What did not pay.** Determinants with the corner in one row change linearly with it, so signs at the 8 ends of a box hold in all of it. That ended 10 % of the remaining tests and saved no time: the other crossings are contacts without a strict sign, or end within the box (not told apart). Skipping a corner near which nothing has changed since a failed search never applied in two slow scenes: each pass there also collapses edges, which ends what was kept.

@@ -38,8 +38,9 @@ now be refused or differ.
 
 - `Remesher.SeparateSweeps` is on (off in `RemesherPro`, `RegionRemesher` and `EdgeLoopRemesher`): all splits run first,
   then all collapses, then all flips.
-- The default tet mesher reports `Success` only if the volume is within 5 % of the input (`MaxVolumeError`) and the parts
-  and holes match (`RequireSameTopology`). It tries finer settings first.
+- The default tet mesher reports `Success` only if the volume is within 5 % of the input (`MaxVolumeError`), the parts
+  and holes match (`RequireSameTopology`, `RequireSameSolid`) and the surfaces are at most 2 % of the diagonal apart
+  (`MaxWholeDistance`). It tries finer settings first.
 - `QuadRemesher` checks its result. For a closed input it refuses a result with folded faces (`ResultCheck`) and runs an
   unclean one up to twice more at 0.85 and 0.75 of the edge length, so a result can have up to 1.8 times the faces
   (`RetryNotClean`). An open input is only reported.
@@ -48,7 +49,7 @@ now be refused or differ.
   (`SecondAttempt`).
 - `MeshAlphaWrap` does not enter a space through a gap narrower than the ball
   (`GuardNarrowPassages`).
-- `MeshRobustRepair` notes lost surface in `ResultLosses` (`MarkLostSurface`); mesh and status are not changed by it.
+- `MeshRobustRepair` notes lost surface in `ResultLosses` (`MarkLostSurface`). A result that lacks more than 10 % of the surface is refused, with the mesh and the reason (`MaxLostSurfaceShare`).
 - `Remesher.KeepNarrowGaps` is on (off in `RemesherPro`, `RegionRemesher` and `EdgeLoopRemesher`).
 - `MeshRobustRepair` repairs a result that lost an inside-out part once more (`ResolveLostParts`).
 - `SmoothedHoleFill` fills inside the hole and leaves the surrounding triangles alone where it can (`KeepSurroundings`).
@@ -72,21 +73,14 @@ Cases where the library reports success and the result can be wrong:
   bodies are put back where possible; `BodiesLost` counts only those that are more than half missing.
 - `MeshAutoRepair` on its own can drop almost the whole surface of a cracked file and return `true`, when the cracks are just
   wider than the welding distance. `SolidBooleanPipeline` with `InputRepair` checks for this.
-- `TerrainSlopeDesign` with several toes: the end line of an open toe can cut off the slopes of the other toes, so the
-  volume is too small ([#4045](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4045)).
 - `TerrainSlopeDesign`: a wall that a toe reaches only at its start can stay uncut. `TerrainLeftAtToe` names such places
   only within `Tolerance` of the toe ([#3870](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3870)).
-- `TerrainScatteredTIN` on a turned grid: a border edge can be metres off the terrain while `MaxErrorMet` is true
-  ([#4108](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4108)).
-- `TerrainSlopeDesign` without `LocalFrame`, at map coordinates: catch lines can lie up to 5 mm off the slope surface
-  ([#3908](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3908)).
-- `TerrainSlopeDesign` with two open toes: the slope of one can reach past its end ([#3891](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3891)).
 - `MeshOffset` can leave out surface or gaps thinner than about a grid cell with status `Success`. `SurfaceComplete` and
   `BandCertified` are then false, except for parts thinner than about 0.02 cells and at most a cell away
   ([#2623](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2623)).
 - `PointCloudNormals`: two thin slabs with a narrow gap, or a wall sampled much more sparsely on one side, can give
   confident normals that point the wrong way. This is a limit of the method (see the point cloud guide).
-- `MeshRobustRepair` can remove thin walls of web and game models and still report success. `ResultLosses` and
+- `MeshRobustRepair` can remove thin walls of web and game models (up to 10 % of the surface) and still report success. `ResultLosses` and
   `LostSurfaceShare` say so.
 - `ExactMeshBoolean` expects closed, outward-oriented solids. An inside-out input returns `Success` with a wrong solid. Use
   `SolidBooleanPipeline`, which refuses it.
@@ -98,6 +92,7 @@ Other limits:
 
 - `TerrainSlopeDesign` without `LocalFrame`, at map coordinates, can refuse a design because of a pinched vertex
   ([#3896](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3896)); `LocalFrame` can avoid it.
+- `SmoothedHoleFill.OffsetDistance` has almost no effect with the default settings, as in 1.0.324 ([#4191](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4191)).
 - Exact booleans: some results with parts that touch along an edge still cross themselves there. They are reported as not
   clean ([#3379](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3379)).
 - Nearly coplanar terrain sheets can, rarely, give results that are reported as not clean (the case that was open is closed,
