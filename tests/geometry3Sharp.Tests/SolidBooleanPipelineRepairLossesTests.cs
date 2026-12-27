@@ -117,6 +117,20 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        /// <summary> each share is handed on under its own name. On real inputs some of them are equal, so the repair gets four different ones here </summary>
+        [Fact]
+        public void EachShare_IsTheOneOfItsName()
+        {
+            var repair = new MeshRobustRepair(MeshRobustRepairWrapMissingVolumeTests.Box(Vector3d.Zero, 1, 1));
+            string[] names = { "LostSurfaceShare", "LostOpenSurfaceShare", "ThickenedSurfaceShare", "WrapMissingVolumeShare" };
+            for (int i = 0; i < names.Length; ++i)
+                typeof(MeshRobustRepair).GetProperty(names[i]).SetValue(repair, 0.1 * (i + 1));
+            var x = new SolidBooleanInputRepair();
+            x.SetLosses(new SolidBooleanInputRepair.LossesOfRepair(repair));
+            for (int i = 0; i < names.Length; ++i)
+                Assert.Equal(0.1 * (i + 1), typeof(SolidBooleanInputRepair).GetField(names[i]).GetValue(x));
+        }
+
         [Fact]
         public void ARepairWithoutLoss_NamesNone()
         {
