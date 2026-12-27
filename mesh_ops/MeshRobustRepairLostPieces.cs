@@ -15,7 +15,7 @@ namespace gs
         /// </summary>
         public double LostPieceLength { get; private set; } = double.NaN;
         /// <summary>
-        /// MarkLostSurface: as LostPieceLength, for surface that lies inside the result's solid, eg the wall of a bore that a lid closed. From LostPieceMarkLength on, ResultLosses has NarrowSpace
+        /// MarkLostSurface: as LostPieceLength, for surface of a solid that lies inside the result's solid, eg the wall of a bore that a lid closed. From LostPieceMarkLength on, ResultLosses has NarrowSpace
         /// </summary>
         public double FilledPieceLength { get; private set; } = double.NaN;
 
@@ -113,8 +113,8 @@ namespace gs
                     deep[i] = made.FindNearestTriangle(points[i], out _, Deep * diagonal) == DMesh3.InvalidID;
                     if (Math.Abs(made.FastWindingNumber(points[i])) <= MeshRobustRepairLostArea.SolidWinding)
                         lost[i] = 1;
-                    // (a sheet in the middle of a plate that was made of it is there: ThickenedSurfaceShare)
-                    else if (solid[i] || MeshRobustRepairThickened.in_plate(made, points[i], normals[i], diagonal, out _, out _) == false)
+                    // (a sheet that bounds no solid lies in the middle of a plate that was made of it: ThickenedSurfaceShare)
+                    else if (solid[i])
                         lost[i] = 2;
                 }
             });

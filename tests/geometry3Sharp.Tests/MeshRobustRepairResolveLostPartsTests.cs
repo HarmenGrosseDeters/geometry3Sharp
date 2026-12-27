@@ -195,8 +195,9 @@ namespace geometry3Sharp.Tests
         {
             int polls = 0, all = 0;
             MeshRobustRepair off = Repair(ClosedEight(1.5), false), whole = Repair(ClosedEight(1.5), true);
-            off.CancelF = () => { System.Threading.Interlocked.Increment(ref polls); return false; };
-            whole.CancelF = () => { System.Threading.Interlocked.Increment(ref all); return false; };
+            // (from the end of the first mark until the second result has taken the place of the first)
+            off.CancelF = () => { if (off.PhaseMilliseconds.ContainsKey("lost_surface") == false) System.Threading.Interlocked.Increment(ref polls); return false; };
+            whole.CancelF = () => { if (whole.ResolvedOpenInput == false) System.Threading.Interlocked.Increment(ref all); return false; };
             Assert.True(off.Apply() && whole.Apply());
             Assert.True(all > polls + 5, polls + " " + all);
             for (int at = polls; at < all; ++at) {
