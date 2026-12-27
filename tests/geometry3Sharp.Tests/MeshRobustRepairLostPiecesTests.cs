@@ -92,6 +92,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Open, r.ResultLosses);
         }
 
+        [Fact]
+        public void APieceInAClosedHollow_IsNotSeen_AndNotGone()
+        {
+            DMesh3 wall = Box(0.2, 0.2, 0.2, 0.8, 0.8, 0.8);
+            wall.ReverseOrientation();
+            DMesh3 hollow = Join(Cube(), wall), given = Join(hollow, Box(0.3, 0.5, 0.5, 0.6, 0.52, 0.52));
+            MeshRobustRepairLostPieces.Piece gone, filled;
+            Assert.True(MeshRobustRepairLostPieces.Longest(given, hollow, () => false, out gone, out filled));
+            Assert.Equal(0.0, gone.Length);
+            // (seen through a hole in both walls)
+            DMesh3 open = new DMesh3(given);
+            foreach (int t in System.Linq.Enumerable.ToArray(open.TriangleIndices()))
+                if (open.GetTriCentroid(t).z > 0.75)
+                    open.RemoveTriangle(t);
+            Assert.True(MeshRobustRepairLostPieces.Longest(open, hollow, () => false, out gone, out filled));
+            Assert.InRange(gone.Length, 0.28 / Diagonal(given), 0.32 / Diagonal(given));
+        }
+
         // the part of a sheet that is stuck into a solid was never seen, also where a cell of the grid of samples has some outside and some inside
         [Fact]
         public void TheFootOfAFin_InsideTheSolid_IsNotFilled()
