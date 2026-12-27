@@ -42,6 +42,9 @@ namespace g3
             var before = new DMesh3(mesh);
             MeshConstraints constraintsBefore = constraints?.Copy();
             var partsBefore = (int[])PartOfVertex?.Clone();
+            var heldBefore = (bool[])heldVertices?.Clone();
+            int heldCountBefore = InvertingPartsHeld;
+            Vector2d heldLengthsBefore = heldLengths;
             ComponentSigns signsBefore = signsCached;
             bool signsValid = signsTimestamp == mesh.Timestamp, heldValid = heldTimestamp == mesh.Timestamp;
             var volumeBefore = (volumeRatio, volumeFirst, volumeLast, volumeMeasured);
@@ -74,10 +77,20 @@ namespace g3
                     PreventSelfIntersections = attempt > 0;
                     triangleGrid = null;
                     BasicRemeshPass();
+                    if (Cancelled()) {
+                        restore();
+                        // a cancelled pass also leaves the held parts as before it. A repeated attempt does not: what an attempt released or held stays so
+                        heldVertices = heldBefore;
+                        InvertingPartsHeld = heldCountBefore;
+                        heldLengths = heldLengthsBefore;
+                        nestingCached = nesting;
+                        nestingTimestamp = mesh.Timestamp;
+                        ModifiedEdgesLastPass = 0;
+                        OnPassRolledBack();
+                        return true;
+                    }
                     if (everywhere)
                         PassesFullyGuarded++;
-                    if (Cancelled())
-                        return true;
                     // the pass turned a part inside out and was undone: free of crossings, but no pass. The next one would start from the same mesh and mostly
                     // do the same, so the guard, which keeps the walls apart, has to help
                     if (everywhere == false && InvertingPassesRejected > inverting) {
@@ -119,6 +132,8 @@ namespace g3
                 triangleGrid = null;
                 inCheckedPass = false;
                 checkedRemovedVertices = null;
+                cancel_inversion_guard();
+                beforeSmoothing = null;
             }
         }
 
