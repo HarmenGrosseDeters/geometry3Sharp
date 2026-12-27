@@ -430,6 +430,11 @@ namespace gs
         /// </summary>
         public double LeftOutVolumeShare;
         /// <summary>
+        /// for a result made from repaired copies: how much of it is wrong at least because a repair divided a space that an input closes on all sides without saying whether it is solid
+        /// (MeshRobustRepair.Losses.DividedSpace), relative to the volume of the result. Above SolidBooleanPipeline.RepairOnRefusalMaxResultError the result is marked (RepairVolumeNotConfirmed)
+        /// </summary>
+        public double DividedSpaceVolumeShare;
+        /// <summary>
         /// for a result made from repaired copies: how much the shape of the closed openings can matter. Nobody knows whether the missing surface was flat or curved; a half ball over a round opening of area A and width d has the volume
         /// A d / 3, and this is the sum of that over the pieces of added surface, relative to the volume of the result (PositiveInfinity where the result is empty). The added area is in SolidBooleanInputRepair.AddedSurfaceShare
         /// </summary>
