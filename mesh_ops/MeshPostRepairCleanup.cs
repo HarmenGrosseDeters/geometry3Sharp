@@ -861,8 +861,16 @@ namespace gs
                         foreach (int j in nestedIn)
                             around += signs[j];
                     // (no shell encloses it by itself, but several bodies of the other orientation do together, eg a hollow across the joint of two that touch)
-                    if (nestedIn == null && across_joints(boxes, overlaps[i], pts_i ?? (pts_i = pointsOf(i)), treeOf))
+                    if (nestedIn == null && across_joints(boxes, overlaps[i], pts_i ?? (pts_i = pointsOf(i)), treeOf, j => mutual(i, j)))
                         around = -signs[i];
+                    // (the same for what lies in such a hollow, eg a body standing in it: the bodies around the hollow are around it too, but not
+                    // the hollows that a body around it has inside)
+                    else if (nestedIn != null) {
+                        int j = nestedIn.FindIndex(k => across_joints(boxes, overlaps[k].FindAll(l => l != i && boxes[l].Intersects(boxes[i]) && nestedIn.Contains(l) == false),
+                            pts_i ?? (pts_i = pointsOf(i)), treeOf, l => mutual(i, l) || (signs[k] != signs[i] && mutual(k, l))));
+                        if (j >= 0)
+                            around -= signs[nestedIn[j]];
+                    }
                     bool flag = inverted[i] ? around != 1 : (signs[i] > 0 && around == -1);
                     // (#3513) an inward shell around this one can be the wall of a hollow in a nearly closed open body, which no closed component shows: then it is no inverted
                     // body, and each such open body counts as one more outward shell around. (Asked at those walls and at an inward shell itself; not at an outward one: a body near the
@@ -1509,8 +1517,9 @@ namespace gs
             return found ?? new List<int>();
         }
 
-        // do the components near together enclose the points, all but a hundredth by area, two of them at least? By the sum of their winding numbers: where two touch each has about a half
-        static bool across_joints(List<AxisAlignedBox3d> boxes, List<int> near, List<(double area, Vector3d p)> pts, Func<int, DMeshAABBTree3> treeOf)
+        // do the components near together enclose the points, all but a hundredth by area, two of them at least? By the sum of their winding numbers: where two touch each has about a half.
+        // One that lies in the shell of the points (inThis) is not around it, eg the inner wall of a thin hollow body that is inside out
+        static bool across_joints(List<AxisAlignedBox3d> boxes, List<int> near, List<(double area, Vector3d p)> pts, Func<int, DMeshAABBTree3> treeOf, Predicate<int> inThis)
         {
             const double Outside = 0.01;
             if (near.Count < 2 || pts.Count == 0)
@@ -1524,10 +1533,13 @@ namespace gs
             }
             if (outside > Outside * total)
                 return false;
+            List<int> around = near.FindAll(j => inThis(j) == false);
+            if (around.Count < 2)
+                return false;
             outside = 0;
             foreach (var (area, p) in pts) {
                 double sum = 0;
-                foreach (int j in near)
+                foreach (int j in around)
                     if (boxes[j].Contains(p))
                         sum += treeOf(j).FastWindingNumber(p);
                 if (Math.Abs(sum) <= 0.5 && (outside += area) > Outside * total)

@@ -781,6 +781,12 @@ def canary(fix=None):
     r1, v1 = r["paths"].get("repair", {}), verdicts(r, "repair")
     print("canary across", r1.get("repair_A"), r1.get("losses_A"), v1, [r1.get(o, {}).get("wrong") for o in OPS])
     if v1 != ["right"] * 3: bad.append("hollow across two bodies not kept")
+    # (run branch only) the same with a body standing in the hollow: it was turned and lost
+    write_off(os.path.join(d, "across_core.off"), *join(box((-1, -1, -1), (0, 1, 1)), box((0, -1, -1), (1, 1, 1)), (hv, [f[::-1] for f in hf]), box((-0.35, -0.4, -0.4), (0.45, 0.4, 0.4))))
+    r = case(os.path.join(d, "across_core.off"), os.path.join(d, "clean.off"), "random", q, t, 120, fix)
+    r1, v1 = r["paths"].get("repair", {}), verdicts(r, "repair")
+    print("canary across_core", r1.get("repair_A"), r1.get("losses_A"), v1, [r1.get(o, {}).get("wrong") for o in OPS])
+    if v1 != ["right"] * 3: bad.append("body in a hollow across two bodies not kept")
     # a touch is no crossing: two cubes with a common edge are right on every path of ours and marked as touching; two overlapping shells handed on as they are cross
     edge = box((1, 1, 0), (2, 2, 1)); write_off(os.path.join(d, "edge.off"), *join(clean, edge))
     for f in ("edge", "two"):
