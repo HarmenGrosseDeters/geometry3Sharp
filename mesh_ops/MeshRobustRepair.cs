@@ -1640,9 +1640,13 @@ namespace gs
                 end_phase("bodies");
             }
             MeshRobustRepairHollows.Counts? hollowCounts = null;
+            // (a wrap has solid around every wall, and a grid result that filled an open space of the file has it around a body that stands in that space, too: there the result does not say
+            // what a wall under a hole is. The steps after this one take the wrap for such a grid result)
+            bool solidEverywhere = UsedAlphaWrap || (ok && hollowReading != null && UsedSolidify && Solidify != null
+                && MeshRobustRepairFilledOpenings.Share(hollowGiven, Mesh, CancelF, Solidify.UsedCellSize * Solidify.RefineFactor) > FilledSpaceLimit);
             // (#3248) the walls of the hollow spaces that the result fills are put back, before the check for lost parts, which asks for pieces of them too
             if (ok && hollowReading != null && NoHollowsPutBack == false) {
-                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before, RepairsAWall, resolves, UsedAlphaWrap);
+                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before, RepairsAWall, resolves, solidEverywhere);
                 if (withWalls == null)
                     hollowCounts = before;      // (the same result: not asked again)
                 HollowSpacesPutBack = withWalls != null;
@@ -1685,7 +1689,7 @@ namespace gs
             }
             // (what could not be put back is refused, owner 2026-12-22)
             if (hollowReading != null && ResultPath != ResultPaths.None && Mesh.TriangleCount > 0) {
-                MeshRobustRepairHollows.Counts counts = hollowCounts ?? MeshRobustRepairHollows.Count(hollowReading, hollowGiven, Mesh, wrap: UsedAlphaWrap);
+                MeshRobustRepairHollows.Counts counts = hollowCounts ?? MeshRobustRepairHollows.Count(hollowReading, hollowGiven, Mesh, wrap: solidEverywhere);
                 HollowsAskedTwice = NoHollowsPutBack == false && hollowCounts == null;
                 thinWalls.RemoveAll(counts.HasThin);
                 HollowSpacesFilled = counts.Filled;

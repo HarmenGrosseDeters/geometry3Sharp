@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using g3;
 using gs;
@@ -101,6 +102,27 @@ namespace geometry3Sharp.Tests
             Assert.False(r.HollowSpacesPutBack);
             Assert.Equal(0, r.HollowSpacesFilled);
             Assert.True(Solid(r.Mesh, 4, 3, 3.8), "the body is there");
+        }
+
+        /// <summary>
+        /// a body stored inside out in the corner of three sheets: the grid fills the corner, with the body in its solid. That says no more than a wrap does: were the body taken for a hollow space there, the
+        /// result would be refused or the body come back hollow, and no wrap would take its place
+        /// </summary>
+        [Fact]
+        public void ABodyInsideOutInTheCornerOfThreeSheets_IsNoHollowSpaceThatTheGridFills()
+        {
+            const double at = 4, half = 1.5;
+            DMesh3 corner = Box(0, 0, 0, 10, 10, 10), figure = Box(at - half, at - half, at - half, at + half, at + half, at + half);
+            foreach (int t in corner.TriangleIndices().ToArray())
+                if (corner.GetTriCentroid(t).x > 9.9 || corner.GetTriCentroid(t).y > 9.9 || corner.GetTriCentroid(t).z > 9.9)
+                    corner.RemoveTriangle(t);
+            figure.ReverseOrientation();
+            var r = new MeshRobustRepair(Join(new DMesh3(corner, true), figure)) { SurfaceWrapAlpha = 0.015, SurfaceWrapOffset = 0.004, SolidifyResolution = 48, SimplifyAlphaWrap = false };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
+            Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, r.InputWrapReason);
+            Assert.True(Solid(r.Mesh, at, at, at), "the body is there");
+            Assert.False(Solid(r.Mesh, 8, 8, 2), "the corner is open");
         }
 
         [Fact]
