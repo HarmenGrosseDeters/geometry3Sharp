@@ -1448,3 +1448,53 @@ at p of every fan, as from a source. Each value is the length of a path and each
 - *Upper bound:* a path from triangle to triangle by points on edges, and at a vertex to any triangle there.
 
 **Tested** against closed formulas (`PolyhedralGeodesicTouchingTests`: chains of folded sheets, a way out through one point and back through another, cones tip to tip, boxes at a corner), with the second attempt alone too.
+
+## A.20 A pause for the second attempt, and its paths (#3930)
+
+**Why runs were slow.** Around a tongue of length L and circumference c, a path with k more laps is longer by about (k c)^2 / 2L. For c = 1e-6 L and a stated error of 1e-8 L that is less than the error for more than a hundred laps, for c = 1e-7 L for more than a thousand, so its keep test cannot
+drop their windows. They pile up on the same edges, and each new window is compared with all others on its edge: more than 5,000 comparisons per window on a real model, where 10 to 33 are usual. The second attempt (A.13) divides each
+edge into intervals without overlap, in 106 bits, so a lap that is longer loses its interval at once.
+
+**The pause.** When a run has made 2,000,000 comparisons and more than 50 per window, it pauses, and the second attempt gets two units of work for each comparison so far. With a proof the run ends there, `Proven`. Without one it goes on where it
+was: the second attempt only reads the first run's vertex classes and writes nothing it uses, so the result has the same bits as without the pause. The next pause comes after eight times as many comparisons. The answer of a pause is accepted by the
+test of A.13 alone, so nothing new has to be proven. Runs that reach neither limit are unchanged.
+
+**The paths.** The upper bound of A.13 is the length of a path from the vertex to one that got its path earlier. `TracePath` walks it again: the vertices keep the order in which they got their paths, and the walk from v ends at the first vertex with an
+earlier place. The order falls strictly, so the chain ends at a source. The walk is the same function with the same input as in the check, so it finds the same points, and the sum of the lengths is the number the check rounded up.
+
+*A point p in a triangle t.* The walk starts at p instead of a vertex. A straight segment to a corner plus that corner's path is a path too and is taken where it is shorter. `Distance` is the length rounded up, so never below the true distance.
+From below: a shortest path to p enters t for the last time at a point y of its edges (a corner, if t has a source), so d(p) = d(y) + |p - y|. By A.13 d(y) >= f(y) - slack for every y. With m the smallest f(y) + |p - y| over **all**
+intervals on the three edges of t, d(p) >= m - slack. A path not longer than m + 1e-6 of the extent is therefore right within that limit and the slack, whichever way the walk went. A longer one is reported as `TraceFailed`, and `Distance` is then m.
+
+**Paths that came back.** The walk goes to the point y of the surrounding edges with the smallest f(y) + |p - y|. An interval on an edge of triangle t whose paths come out of t has values that are reached through t, that is past p. Close to that edge such a
+value plus |p - y| is as small as the right one, within the walk's tolerance of 1e-13, and the walk crossed the edge, came back and lost up to 4e-7 of the extent. Those intervals are left out, except at a vertex, where the way its value came does not matter.
+
+**Where that rule is wrong.** Between needles lower than rounding an interval and its mirror image have the same values, and the one that is kept can name the wrong side. Then the rule leaves out the only way on. In the review of this section the walk took a
+detour there (0.447 instead of 0.331), and the limit above did not notice, because m was taken without the left-out intervals too. Now m is taken over all of them. Where a walk does not come within 1e-13 of the least value, it is repeated over all
+intervals, from a point also with each edge of t as the first one: up to 8 walks for a point and 2 for a vertex, whose path keeps the kind of walk it came from.
+
+**Tested** (`PolyhedralGeodesicPauseTests`): tongues with known distances and paths to vertices and points in triangles; folded sheets of needles down to 1e-20 of the extent with a closed formula, points inside triangles, on edges and next to corners;
+the reviewer's mesh; a pause at the first window of every run; pauses without a proof; the smallest scales; frames of `Similarity.All()`.
+
+## A.21 Triangles without area (#3930)
+
+**What such a triangle is.** Its corners a, b, m are on one line, m strictly between a and b. As a piece of the surface it is a segment: its edge ab lies on its edges am and mb, point on point. All it says is that whatever is glued to ab is glued to
+am and mb. No path gets longer or shorter by it. An unfolding needs a triangle with a height, so the run refused such a mesh.
+
+**Taking it out.** Let (b, a, d) be the neighbour at ab. The flip of ab replaces both triangles by (a, m, d) and (m, b, d), which is the neighbour cut from m to d. The union of points, the gluing and the metric are the same, so are all distances and
+all shortest paths. At a border ab has no neighbour, and leaving the triangle out makes am and mb the border. If am and mb both have no neighbour, only a segment would be left, and the mesh stays refused.
+
+*Two such triangles at one edge.* Where the neighbour has no area either, all four corners are on one line. The edge is flipped only where it is the longest of both triangles; else the neighbour goes first. So the two new triangles lie inside the
+segment ab. Each step takes a triangle without area away, or replaces the longest edges of two of them by shorter ones out of finitely many segments between vertices, so it ends.
+
+**What is decided exactly.** That three corners are on one line: the exact orientation test in the three planes of two axes, on coordinates scaled by a power of two. All others are never touched, also not a needle whose height is below rounding. Such a
+needle, a triangle with two corners at one place, and a flip whose new edge exists already leave a triangle whose area is not surely positive. The run on the copy tests every triangle again and refuses, so a wrong flip could cost an answer, not make a
+wrong one as long as the surface is the same.
+
+**Result.** The run works on a copy of the mesh with the same vertex ids. Distances, sources and `MaxErrorBound` are those of the copy. The cut from m to d is no edge of the given mesh. A path that crosses it stays in the triangle (b, a, d), so that
+point is left out, and the path is straight there. A point on am is named as a point on ab where the path's triangle has only ab. `Length` is added up again from the points. A point p in a triangle without area is one point of the
+surface: it lies on ab and on one of am and mb. So the triangles without area that are glued to each other at p form a chain, and the point is looked up in the triangle with an area at an end of that chain, found by walking over these edges in the
+given mesh. Its place in space alone does not decide: two such triangles can lie on one line and share only a piece of it, and beyond that piece the same place is two points of the surface. Meshes on which every triangle has an area take the same way as before, bit for bit.
+
+**Tested** (`PolyhedralGeodesicFlatTriangleTests`): folded sheets with up to six more vertices on a column edge on both of its sides, against the straight line on the unrolled sheet, for every vertex and a point in every triangle; borders; the three planes; refused
+cases; frames of `Similarity.All()`.

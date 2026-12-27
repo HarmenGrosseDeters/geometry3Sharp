@@ -766,12 +766,12 @@ namespace g3
         /// </summary>
         public int DisconnectAllBowties(int nMaxIters = 10)
         {
-            List<int> bowties = new List<int>(MeshIterators.BowtieVertices(Mesh));
+            List<int> bowties = MeshIterators.bowtie_vertices(Mesh);
             int iter = 0;
             while (bowties.Count > 0 && iter++ < nMaxIters) {
                 foreach (int vid in bowties) 
                     DisconnectBowtie(vid);
-                bowties = new List<int>(MeshIterators.BowtieVertices(Mesh));
+                bowties = MeshIterators.bowtie_vertices(Mesh);
             }
 			return bowties.Count;
         }

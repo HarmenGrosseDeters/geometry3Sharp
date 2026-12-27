@@ -580,10 +580,11 @@ namespace gs
 
 
         // A row starts outside the bounds of the mesh. There the winding number of a closed mesh is 0, but that of an
-        // open mesh need not be below the iso value (in front of a large opening), so it is evaluated.
+        // open mesh need not be below the iso value (in front of a large opening), so it is evaluated. So is that of a
+        // closed mesh with some triangles that run the other way.
         void fill_spans(Vector3d origin, float dx, int ni, int nj, int nk, DenseGrid3f winding)
         {
-            bool closed = Mesh.IsClosed();
+            bool closed = Mesh.IsClosed() && ExactMeshBoolean.IsWindingClosed(Mesh);
             gParallel.ForEach(gIndices.Grid3IndicesYZ(nj, nk), (idx) => {
                 if (CancelF())
                     return;

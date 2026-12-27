@@ -82,21 +82,27 @@ public static class LeftoverPieces
         var normals = new Vector3d[result.MaxTriangleID];
         foreach (int tid in result.TriangleIndices())
             normals[tid] = result.GetTriNormal(tid);
-        Vector3d normal = Vector3d.Zero;
-        // Only triangles that face the other way: the neighbours of a narrow triangle are no opposite side.
-        var tree = new DMeshAABBTree3(result, true) { TriangleFilterF = tid => normals[tid].Dot(normal) < -0.99 };
+        // Only triangles that face the other way: the neighbours of a narrow triangle are no opposite side. (The rays are cast on all cores, so each thread has its own normal to compare with.)
+        using var normal = new ThreadLocal<Vector3d>();
+        var tree = new DMeshAABBTree3(result, true) { TriangleFilterF = tid => normals[tid].Dot(normal.Value) < -0.99 };
+        var isFlat = new bool[normals.Length];
+        Parallel.For(0, normals.Length, tid =>
+        {
+            Vector3d n = normals[tid];
+            if (!result.IsTriangle(tid) || n.LengthSquared < 0.5)
+                return;     // no area, so no direction
+            normal.Value = n;
+            // Rounding may put the opposite side a little in front: the ray starts there.
+            var ray = new Ray3d(result.GetTriCentroid(tid) + near * n, -n, true);
+            isFlat[tid] = tree.FindNearestHitTriangle(ray, 2 * near) != DMesh3.InvalidID;
+        });
         int flat = 0;
         double flatArea = 0, area = 0;
         foreach (int tid in result.TriangleIndices())
         {
-            normal = normals[tid];
             double triArea = result.GetTriArea(tid);
             area += triArea;
-            if (normal.LengthSquared < 0.5)
-                continue;   // no area, so no direction
-            // Rounding may put the opposite side a little in front: the ray starts there.
-            var ray = new Ray3d(result.GetTriCentroid(tid) + near * normal, -normal, true);
-            if (tree.FindNearestHitTriangle(ray, 2 * near) != DMesh3.InvalidID)
+            if (isFlat[tid])
             {
                 flat++;
                 flatArea += triArea;
