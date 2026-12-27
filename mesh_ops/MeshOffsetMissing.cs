@@ -777,8 +777,8 @@ namespace gs
         {
             nearby = null;
             if (ForeseeWork && previous != null && region != null && ReferenceEquals(region, previous.Cells) && F == 2 * previous.F
-                && over_work_limit(Math.Max(first.TriangleCount, trianglesOfOneSize) / TrianglesPerCell + ExpectedGrowth * (long)previous.FineCells.Count)
-                && over_work_limit(Math.Max(first.TriangleCount, trianglesOfOneSize) / TrianglesPerCell + 3 * sampled_fine_cells(previous.Cells, tree, fine_node_value(tree, nodeValue, origin, h, d, F), origin, h, Math.Abs(d), F) / 4)) {
+                && over_work_limit(first.TriangleCount / TrianglesPerCell + ExpectedGrowth * (long)previous.FineCells.Count)
+                && over_work_limit(first.TriangleCount / TrianglesPerCell + 3 * sampled_fine_cells(previous.Cells, tree, fine_node_value(tree, nodeValue, origin, h, d, F), origin, h, Math.Abs(d), F) / 4)) {
                 RefineRejectReason = "work limit"; ++RoundsForeseen;
                 return null;
             }
@@ -808,7 +808,7 @@ namespace gs
             long evaluations = 0;
             if (redo) fineCells.AddRange(previous.FineCells);
             int knownFine = redo ? fineCells.Count : 0;
-            long perRound = Math.Max(first.TriangleCount, trianglesOfOneSize) / TrianglesPerCell;
+            long perRound = first.TriangleCount / TrianglesPerCell;
             for (int from = round.FineCells != null ? cells.Count : known; from < cells.Count; ) {
                 if (CancelF()) return null;
                 int start = from, n = Math.Min(cells.Count - from, 4096);
