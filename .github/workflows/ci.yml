@@ -320,7 +320,7 @@ jobs:
           -- artifacts/geometry3Sharp.Clipper2.1.0.0-ci.${{ github.run_number }}.nupkg
       - name: Test the Godot adapter package (addons/geometry3Sharp.Godot)
         if: matrix.shard == 'a' && needs.scope.outputs.library == 'true' && (github.event_name != 'pull_request' || needs.scope.outputs.godot == 'true')
-        run: dotnet test tests/geometry3Sharp.Godot.Tests -c Release --logger "trx;LogFileName=godot.trx" --results-directory test-results
+        run: dotnet test tests/geometry3Sharp.Godot.Tests -c Release --logger "trx;LogFileName=godot.trx" --results-directory test-results -- RunConfiguration.TreatNoTestsAsError=true
       - name: Build the Godot adapter package (PR without a Godot change)
         if: matrix.shard == 'a' && github.event_name == 'pull_request' && needs.scope.outputs.godot != 'true'
         run: dotnet build addons/geometry3Sharp.Godot/geometry3Sharp.Godot.csproj -c Release

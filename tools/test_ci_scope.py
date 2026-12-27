@@ -577,6 +577,7 @@ class AuditCuts(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request' && needs.scope.outputs.clipper2 != 'true'", build)
         godot_build = self.step("Build the Godot adapter package")
         self.assertIn("github.event_name == 'pull_request' && needs.scope.outputs.godot != 'true'", godot_build)
+        self.assertIn("RunConfiguration.TreatNoTestsAsError=true", self.step("Test the Godot adapter package (addons"))
         # kept unchanged: the golden-row reason check, the CI-script tests, the error bound audit (no path gate)
         for step in ("A changed golden row of the 2D mesher states a reason", "Test the CI scripts", "Error bound audit"):
             self.assertNotIn("needs.scope.outputs", self.step(step), step)
