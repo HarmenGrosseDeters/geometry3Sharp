@@ -163,8 +163,8 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair r = Run(Join(Cube(), sheet), Join(Cube(), Box(0.09, 0.49, 1.085, 0.31, 0.53, 1.115)));
             Assert.Equal(0.0, r.FilledPieceLength);
             Assert.Equal(0.0, r.LostPieceLength);
-            // (a block around it is no plate)
-            r = Run(Join(Cube(), sheet), Join(Cube(), Box(0.09, 0.4, 1.05, 0.31, 0.62, 1.15)));
+            // (the wall of a thin solid in a block is one)
+            r = Run(Join(Cube(), Bar(0.2)), Join(Cube(), Box(0.05, 0.4, 1.05, 0.35, 0.62, 1.2)));
             Assert.True(r.FilledPieceLength > 0.1);
             Assert.Equal(Narrow, r.ResultLosses);
         }

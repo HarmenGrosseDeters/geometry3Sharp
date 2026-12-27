@@ -135,7 +135,7 @@ namespace gs
         }
 
         // along the normal, from outside: the result is entered and left again within MaxThickness on both sides of the point, and passes it no farther than Beside
-        internal static bool in_plate(DMeshAABBTree3 made, Vector3d p, Vector3d n, double diagonal, out double front, out double back)
+        static bool in_plate(DMeshAABBTree3 made, Vector3d p, Vector3d n, double diagonal, out double front, out double back)
         {
             front = back = 0;
             double far = MaxThickness * diagonal, beside = Beside * diagonal;
