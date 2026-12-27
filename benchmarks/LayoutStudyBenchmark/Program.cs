@@ -725,10 +725,11 @@ static class Program
             throw new InvalidOperationException($"EdgeCheck mismatch! oldA={ecA}, oldB={ecB}, blocks={ecBlk}, single={ecSng}");
         Console.WriteLine($"# Edge-case parity check (DVector + TriangleFilterF + ties + degenerates + empty + modified): OK ({ecA})");
 
-        var models = LoadSelection(dataDir);
+        var allModels = LoadSelection(dataDir);
+        var models = allModels;
         if (!string.IsNullOrEmpty(modelFilter)) {
             var wanted = new HashSet<string>(modelFilter.Split(','));
-            models = models.Where(m => wanted.Contains(m.id)).ToList();
+            models = allModels.Where(m => wanted.Contains(m.id)).ToList();
         }
         string[] features = featureArg == "all"
             ? new[] { "meshbuild", "repair", "boolean", "offset", "remesh", "reduce" }
@@ -739,6 +740,18 @@ static class Program
             if (feat == "meshbuild") {
                 RunMeshBuildInterleaved(models, arms, defaultRounds);
                 continue;
+            }
+
+            // Explicit fast JIT warmup + bit-identity verification on the smallest model
+            {
+                var (wId, wPath) = allModels[0];
+                foreach (var w in arms) { w.ClearCache(); w.Prepare(feat, wPath); }
+                TimedRun wA = oldA.RunTimedOnce(feat, wPath);
+                TimedRun wBlk = blocks.RunTimedOnce(feat, wPath);
+                TimedRun wSng = single.RunTimedOnce(feat, wPath);
+                TimedRun wB = oldB.RunTimedOnce(feat, wPath);
+                if (wA.Digest != wB.Digest || wA.Digest != wBlk.Digest || wA.Digest != wSng.Digest)
+                    throw new InvalidOperationException($"Warmup bit-identity mismatch on {feat}/{wId}: oldA={wA.Digest} oldB={wB.Digest} blk={wBlk.Digest} sng={wSng.Digest}");
             }
 
             Console.WriteLine($"## Part B.3 Whole-Run Interleaved Benchmark: {feat} ({models.Count} models, Baseline vs Blocks T[][] vs Single T[] + OLD-vs-OLD control)");
@@ -760,19 +773,6 @@ static class Program
                 string refDigest = null;
                 string refStatus = null;
                 double firstMs = 0;
-
-                if (mi == 0) {
-                    // Explicit JIT warmup + bit-identity verification on the first (smallest) model
-                    TimedRun wA = oldA.RunTimedOnce(feat, path);
-                    TimedRun wBlk = blocks.RunTimedOnce(feat, path);
-                    TimedRun wSng = single.RunTimedOnce(feat, path);
-                    TimedRun wB = oldB.RunTimedOnce(feat, path);
-                    if (wA.Digest != wB.Digest || wA.Digest != wBlk.Digest || wA.Digest != wSng.Digest)
-                        throw new InvalidOperationException($"Bit-identity mismatch on {feat}/{id}: oldA={wA.Digest} oldB={wB.Digest} blk={wBlk.Digest} sng={wSng.Digest}");
-                    refDigest = wA.Digest;
-                    refStatus = wA.Status;
-                    firstMs = wA.Ms;
-                }
 
                 // Run round 0 first so we can adapt round count for very slow models (> 3 s/iter -> 3 rounds)
                 var tList = new List<double>[] { new List<double>(), new List<double>(), new List<double>(), new List<double>() };
