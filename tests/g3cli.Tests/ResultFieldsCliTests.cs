@@ -228,6 +228,32 @@ namespace g3cli.Tests
             Assert.StartsWith("the repair lost surface of a solid (eg a thin wall) of the input: 25", Commands.LossWarning(repair));
         }
 
+        // one bar above a box that is gone, and a gap between two boxes that is filled: small shares of the area, long pieces
+        [Fact]
+        public void LossWarning_NamesASingleLongPiece()
+        {
+            static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1)
+            {
+                return new TrivialBox3Generator() { Box = new Box3d(new Vector3d(x0 + x1, y0 + y1, z0 + z1) / 2, new Vector3d(x1 - x0, y1 - y0, z1 - z0) / 2) }.Generate().MakeDMesh();
+            }
+            static DMesh3 Two(DMesh3 a, DMesh3 b) { new MeshEditor(a).AppendMesh(b); return a; }
+            foreach (bool filled in new[] { false, true }) {
+                DMesh3 result = filled ? Box(0, 0, 0, 2, 1, 1) : Box(0, 0, 0, 1, 1, 1);
+                var repair = new MeshRobustRepair(filled ? Two(Box(0, 0, 0, 1, 1, 1), Box(1.1, 0, 0, 2, 1, 1)) : Two(Box(0, 0, 0, 1, 1, 1), Box(0.1, 0.5, 1.1, 0.3, 0.52, 1.12))) {
+                    RepairF = x => new DMesh3(result), PassThroughCleanParts = false, ExactResolve = false, AlphaWrapFallback = false, CheckLostComponents = false, MinVolumeIoU = 0
+                };
+                Assert.True(repair.Apply(), repair.ResultReason);
+                var o = new JsonObject();
+                Commands.AddLosses(o, repair);
+                Assert.Equal(new[] { filled ? "narrow_space" : "outer_surface" }, o["result_losses"].AsArray().Select(S));
+                Assert.Equal(filled, D(o["filled_piece_length"]) > 0.3);
+                Assert.Equal(filled == false, D(o["lost_piece_length"]) > 0.1);
+                string text = Commands.LossWarning(repair);
+                Assert.StartsWith(filled ? "the repair filled space of the input (eg a bore or a narrow gap), the longest piece " : "the repair lost surface of a solid (eg a thin wall) of the input: 0.3 % of its area, the longest piece 11", text);
+                Assert.EndsWith(" % of its diagonal", text);
+            }
+        }
+
         [Fact]
         public void LossWarning_NamesASheetThatBecameAPlate()
         {
