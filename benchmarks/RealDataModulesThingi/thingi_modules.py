@@ -34,6 +34,9 @@ def seeded(ids, seed):
 def plan(out, modules, count, max_tris, shard, shards, ids=None):
     tris = {k: n for k, n in tp.read_clean()}
     pool = seeded(list(tris), SEED)
+    if ids:      # (measure branch only: the self-crossing models too)
+        with open(os.path.join(ROOT, "benchmarks", "BooleanComparison", "thingi-pairs", "selfint_models.csv")) as f:
+            tris.update({l.split(",")[0]: int(l.split(",")[1]) for l in f if l[0].isdigit()})
     if ids:      # (a list of models: all of them, in the order given, whatever count says)
         unknown = [k for k in ids if k not in tris]
         if unknown:

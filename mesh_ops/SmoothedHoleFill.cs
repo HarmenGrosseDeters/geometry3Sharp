@@ -339,9 +339,9 @@ namespace gs
                     FlatTriangleCount = CountSlivers(Mesh, FillTriangles);
                     return true;
                 }
-                MostTriangles = Math.Max(MostTriangles, FillTriangles.Length);
+                MostTriangles = Math.Max(MostTriangles, FillTriangles.Length); ZP("result");
                 bool is_sound() => (guarded && mendSlivers) ? mend_and_check(FillTriangles) : FillIsSound(Mesh, FillTriangles);
-                bool sound = !blownUp && !torn && is_sound();
+                ZP($"attempt {attempt} n {FillTriangles.Length} blown {blownUp} torn {torn}"); bool sound = !blownUp && !torn && is_sound(); ZP("sound " + sound);
                 // (a fill inside the hole that is not sound for a fold gives way to the next one instead, which is often closer to a flat hole)
                 if (!sound && snapshot != null && !blownUp && !torn && unfold_declined_fill()) sound = is_sound();
                 // the fill inside the hole has no triangle below the degenerate area of NotCleanReason (#3789)
@@ -400,7 +400,7 @@ namespace gs
                 RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles);
             // no unconstrained attempt passed the checks (#3208): the constrained fill, which stays inside the hole, may still fill it
             if (FallBackToConstrained && !insideDeclined && snapshot != null && !RestoreIncomplete && useLoop.Vertices.Length > 3) {
-                SmoothedHoleFill c = constrained_copy(useLoop);
+                SmoothedHoleFill c = constrained_copy(useLoop); ZP("INNER");
                 if (c.Apply()) {
                     take_outputs(c);
                     ConstrainedFallbackUsed = true;
@@ -450,7 +450,7 @@ namespace gs
 
         // true if a triangle that the fill added or moved intersects the mesh, and the triangles that were there before did not. FillIsSound looks at FillTriangles only:
         // around the sharp edge of a thin wedge that region can vanish, while the edge beside it is pulled through the other side
-        public static string ZzCross = ""; public static double ZzMs;
+        public static readonly System.Diagnostics.Stopwatch ZzW = System.Diagnostics.Stopwatch.StartNew(); public static void ZP(string q) { if (Environment.GetEnvironmentVariable("K0") != null) Console.Error.WriteLine($"{ZzW.ElapsedMilliseconds} {q}"); } public static string ZzCross = ""; public static double ZzMs;
         bool zz_cross(EdgeLoop useLoop, RegionSnapshot snapshot)
         {
             if (ZzOld) return false;
@@ -478,7 +478,7 @@ namespace gs
         {
             RegionSnapshot filled = snapshot.OfTheFill(FillTriangles);
             if (!snapshot.Restore(useLoop, FillTriangles)) { RestoreIncomplete = true; }
-            SmoothedHoleFill c = constrained_copy(useLoop);
+            SmoothedHoleFill c = constrained_copy(useLoop); ZP("INNER");
             bool ok = !DeclineConstrainedForTests && c.Apply();
             AttemptCount += c.AttemptCount;
             if (ok) {
@@ -558,7 +558,7 @@ namespace gs
                 for (int step = steps ? FirstStep : 1; step >= 1; step /= 2) {
                     remesh.SetTargetEdgeLength(step * TargetEdgeLength);
                     for (int pass = 0; pass < (steps ? StepPasses : RefinePasses) && ok; ++pass) {
-                        remesh.BasicRemeshPass();
+                        remesh.BasicRemeshPass(); ZP("pass@561 " + remesh.Mesh.TriangleCount + " len " + remesh.MaxEdgeLength);
                         RemeshWork += remesh.Mesh.TriangleCount;
                         ok = !runs_away(remesh.Mesh, TargetEdgeLength, needles ? OvershootTriangles : BlownUpTriangles, needles ? OvershootArea : BlownUpArea);
                     }
@@ -566,7 +566,7 @@ namespace gs
                 if (!ok) continue;      // (the mesh is as it was)
                 bool placed = remesh.BackPropropagate();
                 FillTriangles = remesh.CurrentBaseTriangles;
-                MostTriangles = Math.Max(MostTriangles, FillTriangles.Length);
+                MostTriangles = Math.Max(MostTriangles, FillTriangles.Length); ZP("result");
                 bool fine = false;
                 bool is_good()
                 {
@@ -1350,7 +1350,7 @@ namespace gs
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh, true);
                 for (int k = 0; k < InitialRemeshPasses; ++k) {
-                    remesh.BasicRemeshPass();
+                    remesh.BasicRemeshPass(); ZP($"pass@1353 trial {isTrial} in {ConstrainToHoleInterior} te {targetEdgeLength:G4} keep {KeepSurroundings} area/need {area_of(tris)/triangle_area(targetEdgeLength):F0} n " + remesh.Mesh.TriangleCount + " len " + remesh.MaxEdgeLength);
                     // (not the trial inside the hole, which has to get to its end to tell anything: without it the fill itself made 8 million triangles)
                     if (!(isTrial && ConstrainToHoleInterior) && ends_early && runs_away(remesh.Mesh, targetEdgeLength, ConstrainToHoleInterior ? OvershootTriangles : BlownUpTriangles, ConstrainToHoleInterior ? OvershootArea : BlownUpArea)) {
                         blownUp = true;
@@ -1877,7 +1877,7 @@ namespace gs
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh2, false);
                 for (int k = 0; k < 10; ++k)
-                    remesh2.BasicRemeshPass();
+                    remesh2.BasicRemeshPass(); ZP("pass@1880 " + remesh2.Mesh.TriangleCount + " len " + remesh2.MaxEdgeLength);
                 torn |= !put_back(remesh2);
 
                 FillTriangles = remesh2.CurrentBaseTriangles;
@@ -1907,7 +1907,7 @@ namespace gs
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh2, false);
                 for (int k = 0; k < 10; ++k)
-                    remesh2.BasicRemeshPass();
+                    remesh2.BasicRemeshPass(); ZP("pass@1910 " + remesh2.Mesh.TriangleCount + " len " + remesh2.MaxEdgeLength);
                 torn |= !put_back(remesh2);
 
                 FillTriangles = remesh2.CurrentBaseTriangles;
