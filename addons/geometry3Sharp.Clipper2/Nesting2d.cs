@@ -129,7 +129,10 @@ namespace g3.Clipper2
         /// <summary>Parts placed on this sheet in placement order.</summary>
         public List<NestingPlacement> Placements { get; }
 
-        /// <summary>Sum of net polygon areas of all parts placed on this sheet.</summary>
+        /// <summary>
+        /// Sum of net polygon areas of all parts placed on this sheet.
+        /// May overflow to <see cref="double.PositiveInfinity"/> when coordinates exceed ~1e154.
+        /// </summary>
         public double UsedArea { get; }
 
         /// <summary>Fraction <c>UsedArea / (SheetWidth * SheetHeight)</c> in <c>[0, 1]</c>.</summary>
@@ -173,16 +176,20 @@ namespace g3.Clipper2
     /// Deterministic 2D irregular polygon bin-packer onto rectangular sheets / build plates using
     /// <see cref="Clipper2Polygons"/> for clearance offsetting and exact overlap verification.
     /// <para>
-    /// Parts are sorted deterministically by descending net polygon area (tie-broken by bounding-box area, then
-    /// original index) and placed via bottom-left-fill over discrete rotations using bounding-box corners and
-    /// concave/hole vertex-alignment candidates (a discrete subset of Minkowski no-fit-polygon vertices),
-    /// enabling concave interlocking and nesting small parts inside holes of larger parts.
+    /// Parts are centered at their local bounding-box minimum, cleaned via <see cref="Clipper2Polygons.Union"/>
+    /// (parts that vanish or split into multiple disjoint regions are rejected with <see cref="Nesting2dStatus.InvalidInput"/>),
+    /// snapped onto the sheet's shared <see cref="ClipperFrame"/> grid, sorted deterministically by descending net polygon area
+    /// (tie-broken by bounding-box area, then original index), and placed via bottom-left-fill over discrete rotations
+    /// using bounding-box corners and concave/hole vertex-alignment candidates (a discrete subset of Minkowski NFP vertices).
     /// </para>
     /// <para>
-    /// Guarantees: zero pairwise overlap (including <see cref="Nesting2dOptions.PartSpacing"/> clearance on the
-    /// sheet's shared <see cref="ClipperFrame"/>), every placed outer and hole vertex inside
-    /// <c>[Margin, SheetWidth - Margin] × [Margin, SheetHeight - Margin]</c>, and bit-identical scaled output
-    /// under power-of-two scaling. Uses pure algebraic range-reduced trigonometry (zero platform libm calls).
+    /// Guarantees: zero pairwise overlap between returned grid-snapped <see cref="NestingPlacement.PlacedPolygon"/> geometries
+    /// (including <see cref="Nesting2dOptions.PartSpacing"/> clearance; sub-grid positive spacing with
+    /// <c>PartSpacing / 2 &lt; gridStep</c> is conservatively rounded up to one grid unit per part), every placed outer and hole vertex
+    /// inside <c>[Margin, SheetWidth - Margin] × [Margin, SheetHeight - Margin]</c>, and bit-identical scaled output
+    /// under power-of-two scaling. <see cref="Nesting2d"/>'s own rotation trigonometry (<c>CosSinDegrees</c>) uses pure
+    /// IEEE-754 arithmetic (no direct platform libm calls), while vendored <c>ClipperOffset</c> (used when
+    /// <c>PartSpacing &gt; 0</c>) uses <see cref="Math"/> transcendentals/<c>Pow</c>.
     /// </para>
     /// </summary>
     public sealed class Nesting2d
@@ -337,7 +344,10 @@ namespace g3.Clipper2
             if (options.Cancel != null && options.Cancel.Cancelled())
                 return Fail(Nesting2dStatus.Cancelled, "Cancelled before nesting.");
 
-            // Compute power-of-two scale exponent from sheet dimensions, margin, spacing, and all input vertices.
+            // Center each input part at its own bounding-box minimum before computing global maxAbs/exp so small parts
+            // placed far from the origin (e.g. near 1e308) do not inflate the global frame exponent.
+            var localParts = new List<GeneralPolygon2d>(parts.Count);
+            var partOrigins = new Vector2d[parts.Count];
             double maxAbs = Math.Max(
                 Math.Max(options.SheetWidth, options.SheetHeight),
                 Math.Max(options.Margin, options.PartSpacing));
@@ -346,15 +356,28 @@ namespace g3.Clipper2
                 Nesting2dPart part = parts[i];
                 if (part == null || part.Polygon == null || part.Polygon.Outer == null || part.Polygon.Outer.VertexCount < 3)
                     return Fail(Nesting2dStatus.InvalidInput, "Part at index " + i + " must have a non-null outer ring with at least 3 vertices.");
-                if (!AccumulateBounds(part.Polygon.Outer, ref maxAbs))
+
+                AxisAlignedBox2d rawBounds = AxisAlignedBox2d.Empty;
+                if (!AccumulateFiniteBounds(part.Polygon.Outer, ref rawBounds))
                     return Fail(Nesting2dStatus.InvalidInput, "Part at index " + i + " contains a non-finite outer vertex.");
                 for (int h = 0; h < part.Polygon.Holes.Count; ++h) {
                     Polygon2d hole = part.Polygon.Holes[h];
                     if (hole == null || hole.VertexCount < 3)
                         return Fail(Nesting2dStatus.InvalidInput, "Part at index " + i + " has a null or degenerate hole.");
-                    if (!AccumulateBounds(hole, ref maxAbs))
+                    if (!AccumulateFiniteBounds(hole, ref rawBounds))
                         return Fail(Nesting2dStatus.InvalidInput, "Part at index " + i + " contains a non-finite hole vertex.");
                 }
+
+                Vector2d origin = rawBounds.Min;
+                partOrigins[i] = origin;
+                GeneralPolygon2d localPoly = TranslatePolygon(part.Polygon, new Vector2d(-origin.x, -origin.y));
+                if (!AccumulateBounds(localPoly.Outer, ref maxAbs))
+                    return Fail(Nesting2dStatus.InvalidInput, "Part at index " + i + " extent overflows finite range.");
+                for (int h = 0; h < localPoly.Holes.Count; ++h) {
+                    if (!AccumulateBounds(localPoly.Holes[h], ref maxAbs))
+                        return Fail(Nesting2dStatus.InvalidInput, "Part at index " + i + " hole extent overflows finite range.");
+                }
+                localParts.Add(localPoly);
             }
 
             int exp = maxAbs == 0.0 ? 0 : FloorLog2(maxAbs);
@@ -378,12 +401,15 @@ namespace g3.Clipper2
                 };
             }
 
-            // Build one shared integer grid covering the entire sheet plus clearance margin so all offsets and
-            // pairwise intersection tests run on identical snapped coordinates.
+            // Build one shared integer grid covering the entire sheet plus clearance margin so all offsets,
+            // returned PlacedPolygons, and pairwise intersection tests share identical snapped coordinates.
             var sheetBounds = new AxisAlignedBox2d(new Vector2d(0.0, 0.0), new Vector2d(sheetW, sheetH));
             double frameMargin = Math.Max(spacing * 4.0, Math.Max(sheetW, sheetH) * 0.5);
             if (!ClipperFrame.ForBounds(sheetBounds, frameMargin, options.PrecisionBits, out ClipperFrame sharedFrame))
                 return Fail(Nesting2dStatus.InvalidInput, "Failed to construct ClipperFrame for the normalized sheet.");
+
+            double gridStep = sharedFrame.Resolution;
+            double offsetDelta = spacing > 0.0 ? Math.Max(0.5 * spacing, gridStep) : 0.0;
 
             var clipOpts = new Clipper2Options {
                 Frame = sharedFrame,
@@ -401,34 +427,58 @@ namespace g3.Clipper2
                     return Fail(Nesting2dStatus.Cancelled, "Cancelled while preparing parts.");
 
                 Nesting2dPart part = parts[i];
-                GeneralPolygon2d scaledOrig = ScalePolygon(part.Polygon, -exp);
-                EnsureCanonicalOrientation(scaledOrig);
+                GeneralPolygon2d scaledLocal = ScalePolygon(localParts[i], -exp);
+                EnsureCanonicalOrientation(scaledLocal);
 
-                // Clean/validate part geometry and compute exact area in a local frame (handles huge parts too).
+                // Clean/validate part geometry and use cleaned.Polygons[0] directly (reject empty or multi-region splits).
                 var partClipOpts = new Clipper2Options {
                     PrecisionBits = options.PrecisionBits,
                     FillRule = FillRule.NonZero
                 };
-                Clipper2Result cleaned = Clipper2Polygons.Union(new[] { scaledOrig }, null, partClipOpts);
+                Clipper2Result cleaned = Clipper2Polygons.Union(new[] { scaledLocal }, null, partClipOpts);
                 if (!cleaned.Ok)
                     return Fail(Nesting2dStatus.InvalidInput, "Part at index " + i + " failed Clipper2 validation: " + cleaned.Error);
+                if (cleaned.Polygons.Count != 1)
+                    return Fail(Nesting2dStatus.InvalidInput,
+                        "Part at index " + i + " must represent a single non-empty region after normalization (got " + cleaned.Polygons.Count + ").");
+
+                GeneralPolygon2d cleanPoly = cleaned.Polygons[0];
                 double areaS = cleaned.Area;
                 if (!(areaS > 0.0) || !ClipperFrame.IsFinite(areaS))
                     return Fail(Nesting2dStatus.InvalidInput, "Part at index " + i + " has zero or non-positive area.");
 
-                AxisAlignedBox2d origBounds = scaledOrig.Bounds;
+                AxisAlignedBox2d origBounds = cleanPoly.Bounds;
                 double bboxAreaS = Math.Max(0.0, origBounds.Width) * Math.Max(0.0, origBounds.Height);
                 double[] angles = part.AllowRotation ? allAngles : new[] { 0.0 };
                 var orients = new List<OrientationData>(angles.Length);
 
                 for (int ai = 0; ai < angles.Length; ++ai) {
+                    if (options.Cancel != null && options.Cancel.Cancelled())
+                        return Fail(Nesting2dStatus.Cancelled, "Cancelled while preparing part orientations.");
+
                     double ang = angles[ai];
                     CosSinDegrees(ang, out double c, out double s);
-                    GeneralPolygon2d rotated = RotatePolygon(scaledOrig, c, s);
+                    GeneralPolygon2d rotated = RotatePolygon(cleanPoly, c, s);
                     AxisAlignedBox2d rotBounds = rotated.Bounds;
                     Vector2d shift = new Vector2d(-rotBounds.Min.x, -rotBounds.Min.y);
-                    GeneralPolygon2d basePoly = TranslatePolygon(rotated, shift);
-                    AxisAlignedBox2d baseBounds = basePoly.Bounds;
+                    GeneralPolygon2d rawBasePoly = TranslatePolygon(rotated, shift);
+
+                    // Snap the oriented part directly onto sharedFrame so returned PlacedPolygons match verified geometry bit-for-bit.
+                    Clipper2Result baseClean = Clipper2Polygons.Union(new[] { rawBasePoly }, null, clipOpts);
+                    if (!baseClean.Ok)
+                        return Fail(Nesting2dStatus.InvalidInput, "Failed to normalize part at index " + i + " on sheet grid: " + baseClean.Error);
+                    if (baseClean.Polygons.Count != 1)
+                        return Fail(Nesting2dStatus.InvalidInput,
+                            "Part at index " + i + " collapsed or split into " + baseClean.Polygons.Count + " regions on the PrecisionBits=" + options.PrecisionBits + " grid.");
+
+                    GeneralPolygon2d snappedBase = baseClean.Polygons[0];
+                    AxisAlignedBox2d snapBounds = snappedBase.Bounds;
+                    Vector2d snapShift = new Vector2d(-snapBounds.Min.x, -snapBounds.Min.y);
+                    if (snapShift.x != 0.0 || snapShift.y != 0.0) {
+                        snappedBase = TranslatePolygon(snappedBase, snapShift);
+                        shift += snapShift;
+                    }
+                    AxisAlignedBox2d baseBounds = snappedBase.Bounds;
                     double w = baseBounds.Max.x - baseBounds.Min.x;
                     double h = baseBounds.Max.y - baseBounds.Min.y;
 
@@ -438,22 +488,24 @@ namespace g3.Clipper2
 
                     List<GeneralPolygon2d> clearancePolys;
                     AxisAlignedBox2d clearanceBounds;
-                    if (spacing > 0.0) {
-                        Clipper2Result off = Clipper2Polygons.Offset(new[] { basePoly }, 0.5 * spacing, clipOpts);
+                    if (offsetDelta > 0.0) {
+                        Clipper2Result off = Clipper2Polygons.Offset(new[] { snappedBase }, offsetDelta, clipOpts);
                         if (!off.Ok || off.Polygons.Count == 0)
                             return Fail(Nesting2dStatus.InvalidInput, "Failed to offset part at index " + i + " for PartSpacing: " + off.Error);
                         clearancePolys = off.Polygons;
                         clearanceBounds = ComputeBounds(clearancePolys);
                     } else {
-                        Clipper2Result baseClean = Clipper2Polygons.Union(new[] { basePoly }, null, clipOpts);
-                        if (!baseClean.Ok || baseClean.Polygons.Count == 0)
-                            return Fail(Nesting2dStatus.InvalidInput, "Failed to normalize part at index " + i + " on sheet grid: " + baseClean.Error);
-                        clearancePolys = baseClean.Polygons;
-                        clearanceBounds = ComputeBounds(clearancePolys);
+                        clearancePolys = new List<GeneralPolygon2d> { snappedBase };
+                        clearanceBounds = baseBounds;
                     }
 
+                    // Adjust shift relative to original uncentered part coordinates for NestingPlacement.Translation.
+                    Vector2d origOriginS = new Vector2d(ScaleByPow2(partOrigins[i].x, -exp), ScaleByPow2(partOrigins[i].y, -exp));
+                    Vector2d rotOrigOffset = new Vector2d(c * origOriginS.x - s * origOriginS.y, s * origOriginS.x + c * origOriginS.y);
+                    Vector2d totalShiftAfterRotate = shift - rotOrigOffset;
+
                     List<Vector2d> keyVerts = ExtractKeyVertices(clearancePolys, MaxKeyVerticesPerPoly);
-                    orients.Add(new OrientationData(ang, ai, basePoly, clearancePolys, baseBounds, clearanceBounds, keyVerts, shift));
+                    orients.Add(new OrientationData(ang, ai, snappedBase, clearancePolys, baseBounds, clearanceBounds, keyVerts, totalShiftAfterRotate));
                 }
 
                 prepared.Add(new PreparedPart(i, areaS, bboxAreaS, orients));
@@ -488,7 +540,7 @@ namespace g3.Clipper2
                 bool placed = false;
                 for (int si = 0; si < sheets.Count; ++si) {
                     if (TryPlaceOnSheet(sheets[si], part, usableMinX, usableMinY, usableMaxX, usableMaxY,
-                        clipOpts, options, candidates, overlaps, ref attempts, ref budgetHit, out bool cancelled)) {
+                        sharedFrame, clipOpts, options, candidates, overlaps, ref attempts, ref budgetHit, out bool cancelled)) {
                         placed = true;
                         break;
                     }
@@ -501,7 +553,7 @@ namespace g3.Clipper2
                 if (!placed && !budgetHit && sheets.Count < options.MaxSheets) {
                     var newSheet = new SheetState(sheets.Count);
                     if (TryPlaceOnSheet(newSheet, part, usableMinX, usableMinY, usableMaxX, usableMaxY,
-                        clipOpts, options, candidates, overlaps, ref attempts, ref budgetHit, out bool cancelled)) {
+                        sharedFrame, clipOpts, options, candidates, overlaps, ref attempts, ref budgetHit, out bool cancelled)) {
                         sheets.Add(newSheet);
                         placed = true;
                     } else if (cancelled) {
@@ -511,6 +563,12 @@ namespace g3.Clipper2
 
                 if (!placed)
                     unplaced.Add(part.OriginalIndex);
+
+                if (budgetHit) {
+                    for (int k = pi + 1; k < prepared.Count; ++k)
+                        unplaced.Add(prepared[k].OriginalIndex);
+                    break;
+                }
             }
 
             unplaced.Sort();
@@ -566,6 +624,7 @@ namespace g3.Clipper2
             double usableMinY,
             double usableMaxX,
             double usableMaxY,
+            ClipperFrame sharedFrame,
             Clipper2Options clipOpts,
             Nesting2dOptions options,
             List<Vector2d> candidates,
@@ -579,6 +638,7 @@ namespace g3.Clipper2
             Vector2d bestPos = Vector2d.Zero;
             double bestMaxY = double.PositiveInfinity;
             double bestMaxX = double.PositiveInfinity;
+            double gridScale = sharedFrame.Scale;
 
             for (int oi = 0; oi < part.Orientations.Count; ++oi) {
                 OrientationData od = part.Orientations[oi];
@@ -587,7 +647,7 @@ namespace g3.Clipper2
                 if (maxPosX < usableMinX || maxPosY < usableMinY)
                     continue;
 
-                GenerateCandidates(sheet, od, usableMinX, usableMinY, maxPosX, maxPosY, options.MaxCandidatesPerOrientation, candidates);
+                GenerateCandidates(sheet, od, usableMinX, usableMinY, maxPosX, maxPosY, gridScale, options.MaxCandidatesPerOrientation, candidates);
 
                 for (int ci = 0; ci < candidates.Count; ++ci) {
                     if (options.Cancel != null && options.Cancel.Cancelled()) {
@@ -630,7 +690,7 @@ namespace g3.Clipper2
                     } else {
                         List<GeneralPolygon2d> candClearPolys = TranslatePolygons(od.ClearancePolys, pos);
                         Clipper2Result inter = Clipper2Polygons.Intersection(candClearPolys, overlaps, clipOpts);
-                        fits = inter.Ok && IsAreaZero(inter.Polygons);
+                        fits = inter.Ok && inter.Polygons.Count == 0;
                     }
 
                     if (!fits)
@@ -683,11 +743,16 @@ namespace g3.Clipper2
             double minY,
             double maxX,
             double maxY,
+            double gridScale,
             int maxCandidates,
             List<Vector2d> candidates)
         {
             candidates.Clear();
-            candidates.Add(new Vector2d(minX, minY));
+            double snapMinX = Math.Ceiling(minX * gridScale) / gridScale;
+            double snapMinY = Math.Ceiling(minY * gridScale) / gridScale;
+            AddIfInRange(candidates, snapMinX, snapMinY, minX, minY, maxX, maxY, gridScale);
+            if (snapMinX != minX || snapMinY != minY)
+                AddIfInRange(candidates, minX, minY, minX, minY, maxX, maxY, gridScale);
 
             if (sheet.Items.Count > 0) {
                 double offMinX = od.ClearanceBounds.Min.x;
@@ -698,11 +763,11 @@ namespace g3.Clipper2
                     double rightX = p.ClearanceBoundsS.Max.x - offMinX;
                     double topY = p.ClearanceBoundsS.Max.y - offMinY;
 
-                    AddIfInRange(candidates, rightX, minY, minX, minY, maxX, maxY);
-                    AddIfInRange(candidates, minX, topY, minX, minY, maxX, maxY);
-                    AddIfInRange(candidates, rightX, p.BaseBoundsS.Min.y, minX, minY, maxX, maxY);
-                    AddIfInRange(candidates, p.BaseBoundsS.Min.x, topY, minX, minY, maxX, maxY);
-                    AddIfInRange(candidates, rightX, topY, minX, minY, maxX, maxY);
+                    AddIfInRange(candidates, rightX, snapMinY, minX, minY, maxX, maxY, gridScale);
+                    AddIfInRange(candidates, snapMinX, topY, minX, minY, maxX, maxY, gridScale);
+                    AddIfInRange(candidates, rightX, p.BaseBoundsS.Min.y, minX, minY, maxX, maxY, gridScale);
+                    AddIfInRange(candidates, p.BaseBoundsS.Min.x, topY, minX, minY, maxX, maxY, gridScale);
+                    AddIfInRange(candidates, rightX, topY, minX, minY, maxX, maxY, gridScale);
 
                     // Discrete Minkowski NFP vertex-alignment candidates (including concave notches and hole corners).
                     List<Vector2d> pv = p.ClearanceKeyVertsS;
@@ -711,11 +776,11 @@ namespace g3.Clipper2
                         Vector2d vp = pv[a];
                         for (int b = 0; b < qv.Count; ++b) {
                             Vector2d vq = qv[b];
-                            AddIfInRange(candidates, vp.x - vq.x, vp.y - vq.y, minX, minY, maxX, maxY);
+                            AddIfInRange(candidates, vp.x - vq.x, vp.y - vq.y, minX, minY, maxX, maxY, gridScale);
                         }
                         // Also allow sliding vertically/horizontally to the usable plate edge.
-                        AddIfInRange(candidates, vp.x - offMinX, minY, minX, minY, maxX, maxY);
-                        AddIfInRange(candidates, minX, vp.y - offMinY, minX, minY, maxX, maxY);
+                        AddIfInRange(candidates, vp.x - offMinX, snapMinY, minX, minY, maxX, maxY, gridScale);
+                        AddIfInRange(candidates, snapMinX, vp.y - offMinY, minX, minY, maxX, maxY, gridScale);
                     }
                 }
             }
@@ -738,10 +803,12 @@ namespace g3.Clipper2
                 candidates.RemoveRange(write, candidates.Count - write);
         }
 
-        private static void AddIfInRange(List<Vector2d> list, double x, double y, double minX, double minY, double maxX, double maxY)
+        private static void AddIfInRange(List<Vector2d> list, double x, double y, double minX, double minY, double maxX, double maxY, double gridScale)
         {
-            if (x >= minX && x <= maxX && y >= minY && y <= maxY)
-                list.Add(new Vector2d(x, y));
+            double sx = Math.Round(x * gridScale) / gridScale;
+            double sy = Math.Round(y * gridScale) / gridScale;
+            if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY)
+                list.Add(new Vector2d(sx, sy));
         }
 
         private static bool FitsInsideUsableRect(
@@ -778,15 +845,6 @@ namespace g3.Clipper2
         {
             return a.Min.x < b.Max.x && a.Max.x > b.Min.x &&
                    a.Min.y < b.Max.y && a.Max.y > b.Min.y;
-        }
-
-        private static bool IsAreaZero(List<GeneralPolygon2d> polys)
-        {
-            for (int i = 0; i < polys.Count; ++i) {
-                if (Math.Abs(polys[i].Area) > 0.0)
-                    return false;
-            }
-            return true;
         }
 
         private static List<Vector2d> ExtractKeyVertices(List<GeneralPolygon2d> polys, int cap)
@@ -828,7 +886,7 @@ namespace g3.Clipper2
             return angles.Count > 0 ? angles.ToArray() : new[] { 0.0 };
         }
 
-        // Pure IEEE-754 trigonometric evaluation (zero platform libm calls) for cross-runtime determinism.
+        // Pure IEEE-754 trigonometric evaluation (zero direct platform libm calls) for cross-runtime determinism.
         private static void CosSinDegrees(double degrees, out double cos, out double sin)
         {
             double d = degrees % 360.0;
@@ -853,7 +911,7 @@ namespace g3.Clipper2
             double x = reducedDeg * (Math.PI / 180.0);
             double x2 = x * x;
 
-            // Degree-20 Taylor for cos(x) and degree-19 Taylor for sin(x); remainder < 1.3e-22 on |x| <= pi/4.
+            // Degree-20 Taylor for cos(x) and degree-21 Taylor for sin(x); remainder < 1.3e-22 on |x| <= pi/4.
             double cVal = 1.0;
             double sVal = x;
             double termC = 1.0;
@@ -871,6 +929,17 @@ namespace g3.Clipper2
                 case 2: cos = -cVal; sin = -sVal; break;
                 default: cos = sVal; sin = -cVal; break;
             }
+        }
+
+        private static bool AccumulateFiniteBounds(Polygon2d ring, ref AxisAlignedBox2d bounds)
+        {
+            for (int i = 0; i < ring.VertexCount; ++i) {
+                Vector2d v = ring[i];
+                if (!ClipperFrame.IsFinite(v.x) || !ClipperFrame.IsFinite(v.y))
+                    return false;
+                bounds.Contain(v);
+            }
+            return true;
         }
 
         private static bool AccumulateBounds(Polygon2d ring, ref double maxAbs)

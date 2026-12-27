@@ -288,6 +288,7 @@ namespace geometry3Sharp.Clipper2.Tests
             Assert.Equal(Nesting2dStatus.PartialPlacement, budgetRes.Status);
             Assert.NotEmpty(budgetRes.UnplacedPartIndices);
             Assert.Contains("MaxPlacementAttempts", budgetRes.Error);
+            Assert.Equal(1, budgetRes.PlacementAttempts); // Early break stops immediately after budget exhaustion.
 
             // Mid-loop cancellation
             int polls = 0;
@@ -297,6 +298,144 @@ namespace geometry3Sharp.Clipper2.Tests
                 Cancel = new ProgressCancel(() => ++polls >= 3)
             };
             Assert.Equal(Nesting2dStatus.Cancelled, new Nesting2d().Pack(parts, cancelOpts).Status);
+        }
+
+        [Fact]
+        public void Nesting2d_Defaults_PrecisionBits8_SubGridSpacing_AndProtrudingHoles()
+        {
+            // Pin shipped defaults.
+            var defaults = new Nesting2dOptions();
+            Assert.Equal(100.0, defaults.SheetWidth);
+            Assert.Equal(100.0, defaults.SheetHeight);
+            Assert.Equal(0.0, defaults.Margin);
+            Assert.Equal(0.0, defaults.PartSpacing);
+            Assert.Equal(90.0, defaults.RotationStepDegrees);
+            Assert.Equal(100, defaults.MaxSheets);
+            Assert.Equal(ClipperFrame.DefaultPrecisionBits, defaults.PrecisionBits);
+            Assert.Equal(JoinType.Miter, defaults.OffsetJoinType);
+            Assert.Equal(256, defaults.MaxCandidatesPerOrientation);
+            Assert.Equal(100000, defaults.MaxPlacementAttempts);
+
+            // B2 regression: PrecisionBits = 8, PartSpacing = 0 with non-grid-aligned Rect(0,0,10.2,10)
+            // Returned PlacedPolygons must match snapped verified geometry and have zero overlap.
+            var b2Parts = new List<GeneralPolygon2d> { Rect(0, 0, 10.2, 10), Rect(0, 0, 10.2, 10) };
+            var b2Opts = new Nesting2dOptions { SheetWidth = 100, SheetHeight = 100, PrecisionBits = 8, PartSpacing = 0 };
+            Nesting2dResult b2Res = new Nesting2d().Pack(b2Parts, b2Opts);
+            Assert.Equal(Nesting2dStatus.Success, b2Res.Status);
+            Assert.Single(b2Res.Sheets);
+            VerifyHardInvariants(b2Parts, b2Opts, b2Res);
+            Clipper2Result b2Inter = Clipper2Polygons.Intersection(
+                new[] { b2Res.Placements[0].PlacedPolygon },
+                new[] { b2Res.Placements[1].PlacedPolygon });
+            Assert.True(b2Inter.Ok);
+            Assert.Empty(b2Inter.Polygons);
+
+            // B2 regression: sub-grid positive PartSpacing must be conservatively expanded (>= 1 grid unit per part), never skipped.
+            var subParts = new List<GeneralPolygon2d> { Rect(0, 0, 10, 10), Rect(0, 0, 10, 10) };
+            var subOpts = new Nesting2dOptions { SheetWidth = 100, SheetHeight = 100, PartSpacing = 1e-12, RotationStepDegrees = 0 };
+            Nesting2dResult subRes = new Nesting2d().Pack(subParts, subOpts);
+            Assert.Equal(Nesting2dStatus.Success, subRes.Status);
+            Assert.Single(subRes.Sheets);
+            double gapX = subRes.Placements[1].Bounds.Min.x - subRes.Placements[0].Bounds.Max.x;
+            double gapY = subRes.Placements[1].Bounds.Min.y - subRes.Placements[0].Bounds.Max.y;
+            Assert.True(Math.Max(gapX, gapY) >= 1e-12, $"Expected strict positive spacing gap >= 1e-12, got gapX={gapX}, gapY={gapY}");
+            VerifyHardInvariants(subParts, subOpts, subRes);
+
+            // B4 regression: protruding hole [5,20]x[2,8] on [0,10]^2 is cleaned to a single C-shape (area 70, 0 holes, maxX = 10).
+            var prot = Rect(0, 0, 10, 10);
+            prot.AddHole(new Polygon2d(new[] {
+                new Vector2d(5, 2), new Vector2d(5, 8), new Vector2d(20, 8), new Vector2d(20, 2)
+            }), bCheckContainment: false, bCheckOrientation: false);
+            var protOpts = new Nesting2dOptions { SheetWidth = 12, SheetHeight = 12, RotationStepDegrees = 0 };
+            Nesting2dResult protRes = new Nesting2d().Pack(new[] { prot }, protOpts);
+            Assert.Equal(Nesting2dStatus.Success, protRes.Status);
+            Assert.Empty(protRes.Placements[0].PlacedPolygon.Holes);
+            Assert.Equal(70.0, protRes.Placements[0].PlacedPolygon.Area, 9);
+            Assert.True(protRes.Placements[0].Bounds.Max.x <= 12.0);
+            VerifyHardInvariants(new[] { prot }, protOpts, protRes);
+
+            // B4 regression: hole splitting a part into 2 disjoint regions is cleanly rejected as InvalidInput.
+            var split = Rect(0, 0, 10, 10);
+            split.AddHole(new Polygon2d(new[] {
+                new Vector2d(4, -1), new Vector2d(4, 11), new Vector2d(6, 11), new Vector2d(6, -1)
+            }), bCheckContainment: false, bCheckOrientation: false);
+            Assert.Equal(Nesting2dStatus.InvalidInput, new Nesting2d().Pack(new[] { split }, protOpts).Status);
+        }
+
+        [Fact]
+        public void Nesting2d_FarOrigin_ExtremePow2Scales_JoinTypes_AndWorkSeries()
+        {
+            // NB12: small 10x10 part placed far from origin (1e12, where previously exp inflated by ~36 bits) still packs cleanly.
+            var farPart = Rect(1e12, 1e12, 1e12 + 10.0, 1e12 + 10.0);
+            var farOpts = new Nesting2dOptions { SheetWidth = 20, SheetHeight = 20, RotationStepDegrees = 0 };
+            Nesting2dResult farRes = new Nesting2d().Pack(new[] { farPart }, farOpts);
+            Assert.Equal(Nesting2dStatus.Success, farRes.Status);
+            Assert.Equal(100.0, farRes.Placements[0].PlacedPolygon.Area, 6);
+            VerifyHardInvariants(new[] { farPart }, farOpts, farRes);
+
+            // Extreme power-of-two scales (2^-540 and 2^540).
+            double sTiny = BitConverter.Int64BitsToDouble((long)(-540 + 1023) << 52);
+            double sHuge = BitConverter.Int64BitsToDouble((long)(540 + 1023) << 52);
+            var baseParts = new List<GeneralPolygon2d> { LShape(16, 6), Rect(0, 0, 10, 8) };
+            var baseOpts = new Nesting2dOptions { SheetWidth = 64, SheetHeight = 48, Margin = 2, PartSpacing = 2 };
+            Nesting2dResult refRes = new Nesting2d().Pack(baseParts, baseOpts);
+            Assert.Equal(Nesting2dStatus.Success, refRes.Status);
+
+            foreach (double sc in new[] { sTiny, sHuge }) {
+                var sp = new List<GeneralPolygon2d> { ScalePoly(baseParts[0], sc), ScalePoly(baseParts[1], sc) };
+                var so = new Nesting2dOptions {
+                    SheetWidth = baseOpts.SheetWidth * sc,
+                    SheetHeight = baseOpts.SheetHeight * sc,
+                    Margin = baseOpts.Margin * sc,
+                    PartSpacing = baseOpts.PartSpacing * sc
+                };
+                Nesting2dResult sr = new Nesting2d().Pack(sp, so);
+                Assert.Equal(Nesting2dStatus.Success, sr.Status);
+                Assert.Equal(refRes.PlacementAttempts, sr.PlacementAttempts);
+                Assert.Equal(refRes.Placements[0].RotationDegrees, sr.Placements[0].RotationDegrees);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(refRes.Placements[0].Translation.x * sc),
+                             BitConverter.DoubleToInt64Bits(sr.Placements[0].Translation.x));
+                if (sc == sHuge)
+                    Assert.True(double.IsPositiveInfinity(sr.Sheets[0].UsedArea));
+            }
+
+            // OffsetJoinType variants: Round, Square, Bevel
+            foreach (JoinType jt in new[] { JoinType.Round, JoinType.Square, JoinType.Bevel }) {
+                var jOpts = new Nesting2dOptions {
+                    SheetWidth = 64, SheetHeight = 48, Margin = 1, PartSpacing = 2,
+                    OffsetJoinType = jt, RotationStepDegrees = 90
+                };
+                Nesting2dResult jr = new Nesting2d().Pack(baseParts, jOpts);
+                Assert.Equal(Nesting2dStatus.Success, jr.Status);
+                VerifyHardInvariants(baseParts, jOpts, jr);
+            }
+
+            // Deterministic invalid input checks (null/zero-area/non-finite/null hole)
+            Assert.Equal(Nesting2dStatus.InvalidInput, new Nesting2d().Pack((IReadOnlyList<GeneralPolygon2d>)null, baseOpts).Status);
+            var zeroArea = Rect(0, 0, 10, 0);
+            Assert.Equal(Nesting2dStatus.InvalidInput, new Nesting2d().Pack(new[] { zeroArea }, baseOpts).Status);
+            var nanPoly = new GeneralPolygon2d(new Polygon2d(new[] { new Vector2d(double.NaN, 0), new Vector2d(1, 0), new Vector2d(0, 1) }));
+            Assert.Equal(Nesting2dStatus.InvalidInput, new Nesting2d().Pack(new[] { nanPoly }, baseOpts).Status);
+
+            // 3-size deterministic work-count series (exact pinned count & bounded growth under MaxCandidatesPerOrientation)
+            int[] sizes = { 4, 8, 12 };
+            int[] workCounts = new int[sizes.Length];
+            for (int si = 0; si < sizes.Length; ++si) {
+                var batch = new List<GeneralPolygon2d>();
+                for (int k = 0; k < sizes[si]; ++k)
+                    batch.Add(Rect(0, 0, 8, 8));
+                var wOpts = new Nesting2dOptions { SheetWidth = 40, SheetHeight = 40, RotationStepDegrees = 0, MaxCandidatesPerOrientation = 32 };
+                Nesting2dResult wr = new Nesting2d().Pack(batch, wOpts);
+                Assert.Equal(Nesting2dStatus.Success, wr.Status);
+                workCounts[si] = wr.PlacementAttempts;
+                VerifyHardInvariants(batch, wOpts, wr);
+            }
+            Assert.True(workCounts[0] > 0);
+            Assert.True(workCounts[0] <= workCounts[1] && workCounts[1] <= workCounts[2]);
+            // Exact repeat matches pinned work count bit-for-bit.
+            var repeat = new List<GeneralPolygon2d>();
+            for (int k = 0; k < 8; ++k) repeat.Add(Rect(0, 0, 8, 8));
+            Assert.Equal(workCounts[1], new Nesting2d().Pack(repeat, new Nesting2dOptions { SheetWidth = 40, SheetHeight = 40, RotationStepDegrees = 0, MaxCandidatesPerOrientation = 32 }).PlacementAttempts);
         }
     }
 }

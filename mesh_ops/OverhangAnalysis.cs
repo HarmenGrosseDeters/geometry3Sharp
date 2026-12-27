@@ -208,7 +208,7 @@ namespace g3
             CosineThreshold = cosThreshold;
 
             int maxVid = Mesh.MaxVertexID;
-            bool[] usedV = new bool[maxVid];
+            bool[] finiteV = new bool[maxVid];
             double maxAbs = 0.0;
             bool hasTris = false;
 
@@ -217,12 +217,12 @@ namespace g3
                 Index3i tv = Mesh.GetTriangle(tid);
                 for (int k = 0; k < 3; ++k) {
                     int vid = tv[k];
-                    if (usedV[vid])
+                    if (finiteV[vid])
                         continue;
                     Vector3d p = Mesh.GetVertex(vid);
                     if (!p.IsFinite)
                         return Fail(OverhangAnalysisStatus.InvalidInput, "Mesh contains a non-finite vertex at ID " + vid + ".");
-                    usedV[vid] = true;
+                    finiteV[vid] = true;
                     double m = Math.Max(Math.Abs(p.x), Math.Max(Math.Abs(p.y), Math.Abs(p.z)));
                     if (m > maxAbs)
                         maxAbs = m;
@@ -238,19 +238,64 @@ namespace g3
 
             int exp = maxAbs == 0.0 ? 0 : MathUtil.FloorLog2(maxAbs);
             Vector3d[] scaledPts = new Vector3d[maxVid];
-            double[] heightS = new double[maxVid];
-            Vector3d minS = new Vector3d(double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity);
-            Vector3d maxS = new Vector3d(double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity);
-
             for (int vid = 0; vid < maxVid; ++vid) {
-                if (!usedV[vid])
+                if (!finiteV[vid])
                     continue;
                 Vector3d p = Mesh.GetVertex(vid);
-                Vector3d ps = new Vector3d(
+                scaledPts[vid] = new Vector3d(
                     MeshSlicer.ScaleByPow2(p.x, -exp),
                     MeshSlicer.ScaleByPow2(p.y, -exp),
                     MeshSlicer.ScaleByPow2(p.z, -exp));
-                scaledPts[vid] = ps;
+            }
+
+            // Compute triangle normals/areas first and mark usedV strictly from non-degenerate triangles.
+            int maxTid = Mesh.MaxTriangleID;
+            bool[] nonDegTri = new bool[maxTid];
+            bool[] usedV = new bool[maxVid];
+            double[] triAreaS = new double[maxTid];
+            double[] triDownDot = new double[maxTid];
+            Vector3d downDir = -buildDir;
+            double totalAreaS = 0.0;
+            bool hasNonDeg = false;
+
+            int checkCounter = 0;
+            foreach (int tid in Mesh.TriangleIndices()) {
+                if ((++checkCounter & 4095) == 0 && Cancel != null && Cancel.Cancelled())
+                    return Fail(OverhangAnalysisStatus.Cancelled, "Cancelled during overhang triangle classification.");
+
+                Index3i tv = Mesh.GetTriangle(tid);
+                Vector3d a = scaledPts[tv.a];
+                Vector3d b = scaledPts[tv.b];
+                Vector3d c = scaledPts[tv.c];
+                Vector3d cross = (b - a).Cross(c - a);
+                if (!MeshSlicer.TrySafeNormalize(cross, out Vector3d n))
+                    continue;
+
+                nonDegTri[tid] = true;
+                hasNonDeg = true;
+                usedV[tv.a] = true;
+                usedV[tv.b] = true;
+                usedV[tv.c] = true;
+
+                double areaS = 0.5 * cross.Length;
+                triAreaS[tid] = areaS;
+                totalAreaS += areaS;
+                triDownDot[tid] = MathUtil.Clamp(n.Dot(downDir), -1.0, 1.0);
+            }
+
+            if (!hasNonDeg) {
+                UsedBuildPlateHeight = double.IsNaN(BuildPlateHeight) ? 0.0 : BuildPlateHeight;
+                UsedBuildPlateTolerance = BuildPlateTolerance >= 0.0 ? BuildPlateTolerance : 0.0;
+                Status = OverhangAnalysisStatus.Success;
+                return Status;
+            }
+
+            Vector3d minS = new Vector3d(double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity);
+            Vector3d maxS = new Vector3d(double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity);
+            for (int vid = 0; vid < maxVid; ++vid) {
+                if (!usedV[vid])
+                    continue;
+                Vector3d ps = scaledPts[vid];
                 if (ps.x < minS.x) minS.x = ps.x;
                 if (ps.y < minS.y) minS.y = ps.y;
                 if (ps.z < minS.z) minS.z = ps.z;
@@ -265,6 +310,7 @@ namespace g3
                 : new Vector3d(0.5 * minS.x + 0.5 * maxS.x, 0.5 * minS.y + 0.5 * maxS.y, 0.5 * minS.z + 0.5 * maxS.z);
             double originH = isExactAxis ? 0.0 : centerS.Dot(buildDir);
 
+            double[] heightS = new double[maxVid];
             double hMinRel = double.PositiveInfinity;
             double hMaxRel = double.NegativeInfinity;
             double maxRelCoord = 0.0;
@@ -302,49 +348,35 @@ namespace g3
             UsedBuildPlateHeight = MeshSlicer.ScaleByPow2(originH == 0.0 ? plateHRel : plateHRel + originH, exp);
             UsedBuildPlateTolerance = MeshSlicer.ScaleByPow2(plateTolRel, exp);
 
-            Vector3d downDir = -buildDir;
-            int maxTid = Mesh.MaxTriangleID;
             bool[] isOverhang = new bool[maxTid];
-            double[] triAreaS = new double[maxTid];
-            double[] triDownDot = new double[maxTid];
             var overhangIds = new List<int>();
-            double totalAreaS = 0.0;
             double overhangAreaS = 0.0;
 
-            int checkCounter = 0;
-            foreach (int tid in Mesh.TriangleIndices()) {
-                if ((++checkCounter & 4095) == 0 && Cancel != null && Cancel.Cancelled())
-                    return Fail(OverhangAnalysisStatus.Cancelled, "Cancelled during overhang triangle classification.");
-
-                Index3i tv = Mesh.GetTriangle(tid);
-                Vector3d a = scaledPts[tv.a];
-                Vector3d b = scaledPts[tv.b];
-                Vector3d c = scaledPts[tv.c];
-                Vector3d cross = (b - a).Cross(c - a);
-                if (!MeshSlicer.TrySafeNormalize(cross, out Vector3d n))
-                    continue;
-
-                double areaS = 0.5 * cross.Length;
-                triAreaS[tid] = areaS;
-                totalAreaS += areaS;
-
-                double downDot = n.Dot(downDir);
-                triDownDot[tid] = downDot;
-                if (downDot <= cosThreshold)
-                    continue;
-
-                if (ExcludeBuildPlate) {
-                    bool onPlate =
-                        Math.Abs(heightS[tv.a] - plateHRel) <= plateTolRel &&
-                        Math.Abs(heightS[tv.b] - plateHRel) <= plateTolRel &&
-                        Math.Abs(heightS[tv.c] - plateHRel) <= plateTolRel;
-                    if (onPlate)
+            if (MaxOverhangDegrees < 90.0) {
+                checkCounter = 0;
+                foreach (int tid in Mesh.TriangleIndices()) {
+                    if (!nonDegTri[tid])
                         continue;
-                }
+                    if ((++checkCounter & 4095) == 0 && Cancel != null && Cancel.Cancelled())
+                        return Fail(OverhangAnalysisStatus.Cancelled, "Cancelled during overhang triangle classification.");
 
-                isOverhang[tid] = true;
-                overhangIds.Add(tid);
-                overhangAreaS += areaS;
+                    if (triDownDot[tid] <= cosThreshold)
+                        continue;
+
+                    if (ExcludeBuildPlate) {
+                        Index3i tv = Mesh.GetTriangle(tid);
+                        bool onPlate =
+                            Math.Abs(heightS[tv.a] - plateHRel) <= plateTolRel &&
+                            Math.Abs(heightS[tv.b] - plateHRel) <= plateTolRel &&
+                            Math.Abs(heightS[tv.c] - plateHRel) <= plateTolRel;
+                        if (onPlate)
+                            continue;
+                    }
+
+                    isOverhang[tid] = true;
+                    overhangIds.Add(tid);
+                    overhangAreaS += triAreaS[tid];
+                }
             }
 
             overhangIds.Sort();
@@ -411,91 +443,145 @@ namespace g3
             for (int i = 0; i < islandsWithAreaS.Count; ++i)
                 islands.Add(islandsWithAreaS[i].island);
 
-            // Detect unsupported local-minimum vertices and flat plateaus strictly above BuildPlateHeight + BuildPlateTolerance.
-            double flatTolRel = 16.0 * MathUtil.Epsilon * Math.Max(maxRelCoord, heightSpan);
-            bool[] vVisited = new bool[maxVid];
+            // Detect unsupported local-minimum vertices and flat plateaus using symmetric undirected DSU components.
+            // On exact coordinate axes, use flatTolRel = 0 so thin plates far from the origin never merge top and bottom.
+            double flatTolRel = isExactAxis ? 0.0 : (16.0 * MathUtil.Epsilon * Math.Max(maxRelCoord, heightSpan));
+            int[] parent = new int[maxVid];
+            for (int i = 0; i < maxVid; ++i)
+                parent[i] = i;
+
+            int Find(int x)
+            {
+                while (parent[x] != x) {
+                    parent[x] = parent[parent[x]];
+                    x = parent[x];
+                }
+                return x;
+            }
+
+            void Union(int a, int b)
+            {
+                int ra = Find(a);
+                int rb = Find(b);
+                if (ra == rb)
+                    return;
+                if (ra < rb) parent[rb] = ra;
+                else parent[ra] = rb;
+            }
+
+            // Pass 1: union undirected edges of non-degenerate triangles whose endpoints lie within flatTolRel.
+            checkCounter = 0;
+            foreach (int tid in Mesh.TriangleIndices()) {
+                if (!nonDegTri[tid])
+                    continue;
+                if ((++checkCounter & 4095) == 0 && Cancel != null && Cancel.Cancelled())
+                    return Fail(OverhangAnalysisStatus.Cancelled, "Cancelled during local-minimum detection.");
+
+                Index3i tv = Mesh.GetTriangle(tid);
+                int a = tv.a, b = tv.b, c = tv.c;
+                if (Math.Abs(heightS[a] - heightS[b]) <= flatTolRel) Union(a, b);
+                if (Math.Abs(heightS[b] - heightS[c]) <= flatTolRel) Union(b, c);
+                if (Math.Abs(heightS[c] - heightS[a]) <= flatTolRel) Union(c, a);
+            }
+
+            // Pass 2: compute support and minimum vertex height per connected flat component (order-independent).
+            bool[] compSupported = new bool[maxVid];
+            double[] compMinH = new double[maxVid];
+            for (int vid = 0; vid < maxVid; ++vid) {
+                if (!usedV[vid])
+                    continue;
+                compMinH[vid] = double.PositiveInfinity;
+            }
+            for (int vid = 0; vid < maxVid; ++vid) {
+                if (!usedV[vid])
+                    continue;
+                int r = Find(vid);
+                double h = heightS[vid];
+                if (h < compMinH[r])
+                    compMinH[r] = h;
+                if (h <= plateHRel + plateTolRel)
+                    compSupported[r] = true;
+            }
+
+            double plateLimit = plateHRel + plateTolRel;
+            foreach (int tid in Mesh.TriangleIndices()) {
+                if (!nonDegTri[tid])
+                    continue;
+                Index3i tv = Mesh.GetTriangle(tid);
+                CheckSupportEdge(tv.a, tv.b);
+                CheckSupportEdge(tv.b, tv.c);
+                CheckSupportEdge(tv.c, tv.a);
+            }
+
+            void CheckSupportEdge(int u, int v)
+            {
+                int ru = Find(u);
+                int rv = Find(v);
+                if (ru == rv)
+                    return;
+                double hu = heightS[u];
+                double hv = heightS[v];
+                if (hv <= plateLimit || hv < hu - flatTolRel)
+                    compSupported[ru] = true;
+                if (hu <= plateLimit || hu < hv - flatTolRel)
+                    compSupported[rv] = true;
+            }
+
+            var rootToMinIdx = new Dictionary<int, int>();
+            var plateauLists = new List<List<int>>();
             int[] vComponent = new int[maxVid];
             for (int i = 0; i < maxVid; ++i)
                 vComponent[i] = -1;
 
-            var minima = new List<UnsupportedMinimum>();
             var minVids = new List<int>();
-            var vQueue = new Queue<int>();
-            var plateau = new List<int>();
-
-            for (int seed = 0; seed < maxVid; ++seed) {
-                if (!usedV[seed] || vVisited[seed])
+            for (int vid = 0; vid < maxVid; ++vid) {
+                if (!usedV[vid])
                     continue;
-                if ((seed & 4095) == 0 && Cancel != null && Cancel.Cancelled())
-                    return Fail(OverhangAnalysisStatus.Cancelled, "Cancelled during local-minimum detection.");
-
-                double seedH = heightS[seed];
-                if (seedH <= plateHRel + plateTolRel) {
-                    vVisited[seed] = true;
+                int r = Find(vid);
+                if (compSupported[r])
                     continue;
+                if (!rootToMinIdx.TryGetValue(r, out int idx)) {
+                    idx = plateauLists.Count;
+                    rootToMinIdx[r] = idx;
+                    plateauLists.Add(new List<int>());
                 }
-
-                plateau.Clear();
-                vQueue.Enqueue(seed);
-                vVisited[seed] = true;
-                bool supported = false;
-
-                while (vQueue.Count > 0) {
-                    int cur = vQueue.Dequeue();
-                    plateau.Add(cur);
-                    if (heightS[cur] <= plateHRel + plateTolRel)
-                        supported = true;
-
-                    foreach (int nb in Mesh.VtxVerticesItr(cur)) {
-                        if (!usedV[nb])
-                            continue;
-                        double dh = heightS[nb] - seedH;
-                        if (dh < -flatTolRel) {
-                            supported = true;
-                        } else if (dh <= flatTolRel && !vVisited[nb]) {
-                            vVisited[nb] = true;
-                            vQueue.Enqueue(nb);
-                        }
-                    }
-                }
-
-                if (supported)
-                    continue;
-
-                plateau.Sort();
-                int compIdx = minima.Count;
-                Vector3d sumPosS = Vector3d.Zero;
-                for (int i = 0; i < plateau.Count; ++i) {
-                    int vid = plateau[i];
-                    vComponent[vid] = compIdx;
-                    sumPosS += scaledPts[vid];
-                    minVids.Add(vid);
-                }
-
-                Vector3d avgPosS = sumPosS / plateau.Count;
-                Vector3d avgPos = new Vector3d(
-                    MeshSlicer.ScaleByPow2(avgPosS.x, exp),
-                    MeshSlicer.ScaleByPow2(avgPosS.y, exp),
-                    MeshSlicer.ScaleByPow2(avgPosS.z, exp));
-                double worldH = MeshSlicer.ScaleByPow2(originH == 0.0 ? seedH : seedH + originH, exp);
-                minima.Add(new UnsupportedMinimum(plateau.ToArray(), worldH, avgPos, 0.0));
+                plateauLists[idx].Add(vid);
+                vComponent[vid] = idx;
+                minVids.Add(vid);
             }
 
-            // Accumulate flat plateau triangle areas for unsupported minima containing full triangles.
-            if (minima.Count > 0) {
-                double[] plateauAreaS = new double[minima.Count];
+            var minima = new List<UnsupportedMinimum>(plateauLists.Count);
+            if (plateauLists.Count > 0) {
+                double[] plateauAreaS = new double[plateauLists.Count];
                 foreach (int tid in Mesh.TriangleIndices()) {
+                    if (!nonDegTri[tid])
+                        continue;
                     Index3i tv = Mesh.GetTriangle(tid);
                     int c0 = vComponent[tv.a];
                     if (c0 >= 0 && vComponent[tv.b] == c0 && vComponent[tv.c] == c0)
                         plateauAreaS[c0] += triAreaS[tid];
                 }
-                for (int i = 0; i < minima.Count; ++i) {
-                    if (plateauAreaS[i] > 0.0) {
-                        UnsupportedMinimum m = minima[i];
-                        minima[i] = new UnsupportedMinimum(m.VertexIds, m.Height, m.Position, MeshSlicer.ScaleAreaByPow2(plateauAreaS[i], exp));
-                    }
+
+                for (int i = 0; i < plateauLists.Count; ++i) {
+                    List<int> plateau = plateauLists[i];
+                    plateau.Sort();
+                    int r = Find(plateau[0]);
+                    Vector3d sumPosS = Vector3d.Zero;
+                    for (int k = 0; k < plateau.Count; ++k)
+                        sumPosS += scaledPts[plateau[k]];
+                    Vector3d avgPosS = sumPosS / plateau.Count;
+                    Vector3d avgPos = new Vector3d(
+                        MeshSlicer.ScaleByPow2(avgPosS.x, exp),
+                        MeshSlicer.ScaleByPow2(avgPosS.y, exp),
+                        MeshSlicer.ScaleByPow2(avgPosS.z, exp));
+                    double worldH = MeshSlicer.ScaleByPow2(originH == 0.0 ? compMinH[r] : compMinH[r] + originH, exp);
+                    minima.Add(new UnsupportedMinimum(
+                        plateau.ToArray(),
+                        worldH,
+                        avgPos,
+                        MeshSlicer.ScaleAreaByPow2(plateauAreaS[i], exp)));
                 }
+
                 minima.Sort((a, b) => {
                     int c = a.Height.CompareTo(b.Height);
                     return c != 0 ? c : a.VertexIds[0].CompareTo(b.VertexIds[0]);

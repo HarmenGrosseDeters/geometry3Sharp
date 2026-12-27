@@ -41,9 +41,9 @@ if (!free.Ok)
 
 `Nesting2d` deterministically packs irregular `GeneralPolygon2d` parts (including concave outlines and holes) onto rectangular sheets (`Nesting2dOptions`: `SheetWidth`, `SheetHeight`, `Margin`, `PartSpacing`, `RotationStepDegrees`, `MaxSheets`, `MaxCandidatesPerOrientation`, `MaxPlacementAttempts`, `Cancel`).
 
-- Parts sort by descending net polygon area (then bounding-box area, then original index) and pack using bottom-left-fill over bounding-box corners and concave/hole vertex-alignment candidates.
-- All clearance offsets (`PartSpacing / 2`) and overlap checks execute on a shared `ClipperFrame` per sheet, guaranteeing zero pairwise overlap and every placed outer and hole vertex inside `[Margin, SheetWidth - Margin] × [Margin, SheetHeight - Margin]`.
-- Unplaceable or oversized parts are reported in `UnplacedPartIndices` (`Nesting2dStatus.PartialPlacement`). Power-of-two scaling produces bit-identical scaled placements, and trigonometry uses pure IEEE-754 arithmetic (zero platform `libm` calls).
+- Input parts are centered at their local bounding-box minimum, cleaned via `Clipper2Polygons.Union` (empty or multi-region splits fail with `InvalidInput`), snapped onto the sheet's shared `ClipperFrame` grid, sorted by descending net area (then bounding-box area, then original index), and packed via bottom-left-fill over vertex-alignment candidates.
+- All clearance offsets (`PartSpacing / 2`; sub-grid positive spacing is conservatively rounded up to one grid unit per part) and overlap checks execute on the shared `ClipperFrame` per sheet, guaranteeing zero pairwise overlap for returned `PlacedPolygon`s and every placed vertex inside `[Margin, SheetWidth - Margin] × [Margin, SheetHeight - Margin]`.
+- Unplaceable or oversized parts are reported in `UnplacedPartIndices` (`Nesting2dStatus.PartialPlacement`). Power-of-two scaling produces bit-identical scaled placements. `Nesting2d`'s own rotation trigonometry (`CosSinDegrees`) is libm-free; vendored `ClipperOffset` (used when `PartSpacing > 0`) calls `System.Math` transcendentals/`Pow`.
 
 ## Further Reading
 

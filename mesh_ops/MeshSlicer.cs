@@ -32,8 +32,9 @@ namespace g3
         public List<GeneralPolygon2d> Polygons { get; }
 
         /// <summary>
-        /// Net signed cross-section area (outer minus hole areas), computed in the normalized frame and scaled back.
-        /// Can be <see cref="double.PositiveInfinity"/> or <see cref="double.NegativeInfinity"/> when world coordinates exceed ~1e154.
+        /// Net area of the emitted <see cref="Polygons"/> (even-depth outer areas minus odd-depth hole areas),
+        /// computed in the normalized frame and scaled back.
+        /// Can be <see cref="double.PositiveInfinity"/> when world coordinates exceed ~1e154.
         /// </summary>
         public double Area { get; }
 
@@ -69,8 +70,9 @@ namespace g3
     /// nested via exact <see cref="ExactPredicates.Orient2d"/> winding tests.
     /// </para>
     /// <para>
-    /// Complexity is <c>O(N log N + N log L + K)</c> across <c>N</c> triangles, <c>L</c> planes, and <c>K</c>
-    /// triangle-plane crossings. Parallel execution over plane chunks produces output bit-identical to serial.
+    /// Complexity is <c>O(N log N + N log L + K + sum(R_l^2 * V_l))</c> across <c>N</c> triangles, <c>L</c> planes,
+    /// <c>K</c> triangle-plane crossings, and per-slice ring count <c>R_l</c> / ring vertices <c>V_l</c> (nesting step).
+    /// Parallel execution over plane chunks produces output bit-identical to serial.
     /// </para>
     /// <para>
     /// Limits: unwelded triangle soups treat coincident edges with distinct mesh edge IDs as open chains
@@ -197,7 +199,6 @@ namespace g3
             public readonly List<Vector2d> RingWorld = new List<Vector2d>();
             public readonly List<Vector2d> RingScaled = new List<Vector2d>();
             public readonly List<RingInfo> Rings = new List<RingInfo>();
-            public readonly List<GeneralPolygon2d> OutputPolys = new List<GeneralPolygon2d>();
             public readonly List<PolyLine2d> OpenChains = new List<PolyLine2d>();
         }
 
@@ -215,8 +216,8 @@ namespace g3
                 return Fail(MeshSlicerStatus.InvalidInput, "Mesh must not be null.");
             if (!SliceDirection.IsFinite || !TryBuildOrthonormalBasis(SliceDirection, out Vector3d uAxis, out Vector3d vAxis, out Vector3d nAxis, out int exactAxisKind))
                 return Fail(MeshSlicerStatus.InvalidInput, "SliceDirection must be finite and non-zero.");
-            if (MaxSlices < 0)
-                return Fail(MeshSlicerStatus.InvalidInput, "MaxSlices must not be negative.");
+            if (MaxSlices < 0 || MaxSlices >= int.MaxValue)
+                return Fail(MeshSlicerStatus.InvalidInput, "MaxSlices must be in [0, int.MaxValue - 1].");
             if (MaxSegmentsPerSlice < 0)
                 return Fail(MeshSlicerStatus.InvalidInput, "MaxSegmentsPerSlice must not be negative.");
 
@@ -548,6 +549,7 @@ namespace g3
         {
             Status = status;
             Error = message;
+            PlaneFrame = Frame3d.Identity;
             Layers = new List<SliceLayer2d>();
             OpenSliceCount = 0;
             TotalSegmentCount = 0;
@@ -775,7 +777,7 @@ namespace g3
                         }
                     }
                     rings[i] = ri;
-                    netAreaS += ri.SignedAreaS;
+                    netAreaS += (ri.Depth & 1) == 0 ? ri.AbsAreaS : -ri.AbsAreaS;
                 }
 
                 // Emit even-depth rings as outer GeneralPolygon2d entries and odd-depth rings as their holes.
@@ -986,15 +988,15 @@ namespace g3
         {
             int n = inner.VertexCount;
             for (int i = 0; i < n; ++i) {
-                Vector2d mid = 0.5 * (inner[i] + inner[(i + 1) % n]);
-                int cls = PointInPolygonExact(outer, mid);
+                int cls = PointInPolygonExact(outer, inner[i]);
                 if (cls > 0)
                     return true;
                 if (cls < 0)
                     return false;
             }
             for (int i = 0; i < n; ++i) {
-                int cls = PointInPolygonExact(outer, inner[i]);
+                Vector2d mid = 0.5 * (inner[i] + inner[(i + 1) % n]);
+                int cls = PointInPolygonExact(outer, mid);
                 if (cls > 0)
                     return true;
                 if (cls < 0)

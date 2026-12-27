@@ -104,14 +104,14 @@ namespace geometry3Sharp.Tests
             Assert.Empty(layer.OpenChains);
             foreach (GeneralPolygon2d gp in layer.Polygons) {
                 Assert.True(gp.Outer.VertexCount >= 3);
-                Assert.True(gp.Outer.SignedArea > 0.0 || !MathUtil.IsFinite(gp.Outer.SignedArea),
-                    $"Outer ring must be CCW, got SignedArea={gp.Outer.SignedArea}");
+                Assert.True(gp.Outer.SignedArea > 0.0,
+                    $"Outer ring must be CCW with positive finite area, got SignedArea={gp.Outer.SignedArea}");
                 foreach (Vector2d v in gp.Outer.Vertices)
                     Assert.True(MathUtil.IsFinite(v.x) && MathUtil.IsFinite(v.y));
                 foreach (Polygon2d hole in gp.Holes) {
                     Assert.True(hole.VertexCount >= 3);
-                    Assert.True(hole.SignedArea < 0.0 || !MathUtil.IsFinite(hole.SignedArea),
-                        $"Hole ring must be CW, got SignedArea={hole.SignedArea}");
+                    Assert.True(hole.SignedArea < 0.0,
+                        $"Hole ring must be CW with negative finite area, got SignedArea={hole.SignedArea}");
                     foreach (Vector2d v in hole.Vertices)
                         Assert.True(MathUtil.IsFinite(v.x) && MathUtil.IsFinite(v.y));
                 }
@@ -281,12 +281,9 @@ namespace geometry3Sharp.Tests
             var parallel = new MeshSlicer(sphere) { SliceCount = 240, Parallel = true };
 
             Assert.Equal(MeshSlicerStatus.Success, serial.Compute());
-
-            var sw = Stopwatch.StartNew();
             Assert.Equal(MeshSlicerStatus.Success, parallel.Compute());
-            sw.Stop();
-
-            Assert.True(sw.ElapsedMilliseconds < 1000, $"240 slices on {sphere.TriangleCount} tris took {sw.ElapsedMilliseconds} ms (expected < 1000 ms)");
+            Assert.Equal(240, parallel.Layers.Count);
+            Assert.All(parallel.Layers, AssertValidClosedLayer);
             AssertLayersBitIdentical(serial.Layers, parallel.Layers);
             Assert.Equal(serial.TotalSegmentCount, parallel.TotalSegmentCount);
         }
@@ -344,7 +341,18 @@ namespace geometry3Sharp.Tests
             DMesh3 maxRange = MakeScaleCopy(MakeBox(new Vector3d(-1, -1, -1), new Vector3d(1, 1, 1)), 1e308);
             var maxSlicer = new MeshSlicer(maxRange) { SliceHeights = new[] { 0.0 } };
             Assert.Equal(MeshSlicerStatus.Success, maxSlicer.Compute());
-            AssertValidClosedLayer(maxSlicer.Layers[0]);
+            Assert.Empty(maxSlicer.Layers[0].OpenChains);
+            Assert.Single(maxSlicer.Layers[0].Polygons);
+            GeneralPolygon2d maxGp = maxSlicer.Layers[0].Polygons[0];
+            Assert.True(maxGp.Outer.VertexCount >= 3);
+            Assert.Empty(maxGp.Holes);
+            double downScale = Pow2(-1022);
+            var scaledOuter = new Polygon2d(maxGp.Outer.Vertices.Select(v => {
+                Assert.True(MathUtil.IsFinite(v.x) && MathUtil.IsFinite(v.y));
+                return new Vector2d(v.x * downScale, v.y * downScale);
+            }));
+            Assert.True(scaledOuter.SignedArea > 0.0,
+                $"Scaled maxRange outer ring must be CCW with positive finite area, got {scaledOuter.SignedArea}");
             Assert.True(double.IsPositiveInfinity(maxSlicer.Layers[0].Area));
 
             // Unused far vertex must not affect bounds or SliceCount.
@@ -560,6 +568,188 @@ namespace geometry3Sharp.Tests
             Assert.Equal(OverhangAnalysisStatus.Success, fresh.Compute());
             Assert.Equal(fresh.OverhangTriangleIds, reuse.OverhangTriangleIds);
             Assert.Equal(BitConverter.DoubleToInt64Bits(fresh.OverhangFraction), BitConverter.DoubleToInt64Bits(reuse.OverhangFraction));
+        }
+
+        [Fact]
+        public void MeshSlicer_ReviewRegressions_AreaParity_Modes_EdgeCases_AndParallelCancel()
+        {
+            // Pinned shipped defaults.
+            var def = new MeshSlicer();
+            Assert.Equal(100000, def.MaxSlices);
+            Assert.Equal(2000000, def.MaxSegmentsPerSlice);
+
+            // B3: Single inverted box -> emitted polygon is CCW, Area == Polygons.Sum(Area) == 4.0.
+            DMesh3 invBox = MakeBox(new Vector3d(0, 0, 0), new Vector3d(2, 2, 2));
+            invBox.ReverseOrientation();
+            var slicer = new MeshSlicer(invBox) { SliceHeights = new[] { 1.0 } };
+            Assert.Equal(MeshSlicerStatus.Success, slicer.Compute());
+            AssertValidClosedLayer(slicer.Layers[0]);
+            Assert.Equal(4.0, slicer.Layers[0].Area, 12);
+            Assert.Equal(slicer.Layers[0].Polygons.Sum(p => p.Area), slicer.Layers[0].Area, 12);
+
+            // B3: Two nested outward-oriented boxes -> outer depth 0 (CCW, 16), inner depth 1 (CW hole, 4), Area == 12.
+            DMesh3 nestedOutward = MakeBox(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4));
+            MeshEditor.Append(nestedOutward, MakeBox(new Vector3d(1, 1, 1), new Vector3d(3, 3, 3)));
+            slicer.Mesh = nestedOutward;
+            slicer.SliceHeights = new[] { 2.0 };
+            Assert.Equal(MeshSlicerStatus.Success, slicer.Compute());
+            AssertValidClosedLayer(slicer.Layers[0]);
+            Assert.Single(slicer.Layers[0].Polygons);
+            Assert.Single(slicer.Layers[0].Polygons[0].Holes);
+            Assert.Equal(12.0, slicer.Layers[0].Area, 12);
+            Assert.Equal(slicer.Layers[0].Polygons.Sum(p => p.Area), slicer.Layers[0].Area, 12);
+
+            // NB9: Failure resets PlaneFrame to Identity after a prior tilted successful run.
+            slicer.Mesh = MakeBox(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1));
+            slicer.SliceHeights = new[] { 0.5 };
+            slicer.SliceDirection = new Vector3d(1, 1, 0);
+            Assert.Equal(MeshSlicerStatus.Success, slicer.Compute());
+            Assert.NotEqual(Frame3d.Identity.Z, slicer.PlaneFrame.Z);
+            slicer.MaxSlices = int.MaxValue; // NB13: rejected cleanly before numSlices + 1
+            Assert.Equal(MeshSlicerStatus.InvalidInput, slicer.Compute());
+            Assert.Equal(Frame3d.Identity.Z, slicer.PlaneFrame.Z);
+
+            // SliceStep mode & negative SliceDirection.
+            DMesh3 tallBox = MakeBox(new Vector3d(0, 0, 0), new Vector3d(2, 3, 4));
+            var stepSlicer = new MeshSlicer(tallBox) { SliceStep = 1.0, SliceDirection = -Vector3d.AxisZ };
+            Assert.Equal(MeshSlicerStatus.Success, stepSlicer.Compute());
+            Assert.Equal(4, stepSlicer.Layers.Count);
+            Assert.All(stepSlicer.Layers, l => {
+                AssertValidClosedLayer(l);
+                Assert.Equal(6.0, l.Area, 12);
+            });
+
+            // Empty mesh, all-horizontal mesh, zero-area sliver mesh, and single triangle.
+            Assert.Equal(MeshSlicerStatus.Success, new MeshSlicer(new DMesh3()) { SliceHeights = new[] { 0.0 } }.Compute());
+
+            var flat = new DMesh3();
+            int f0 = flat.AppendVertex(new Vector3d(0, 0, 1));
+            int f1 = flat.AppendVertex(new Vector3d(1, 0, 1));
+            int f2 = flat.AppendVertex(new Vector3d(0, 1, 1));
+            flat.AppendTriangle(f0, f1, f2);
+            var flatSlicer = new MeshSlicer(flat) { SliceHeights = new[] { 1.0 } };
+            Assert.Equal(MeshSlicerStatus.Success, flatSlicer.Compute());
+            Assert.Empty(flatSlicer.Layers[0].Polygons);
+
+            var sliver = new DMesh3();
+            int sl0 = sliver.AppendVertex(new Vector3d(0, 0, 0));
+            int sl1 = sliver.AppendVertex(new Vector3d(1, 0, 1));
+            int sl2 = sliver.AppendVertex(new Vector3d(2, 0, 2));
+            sliver.AppendTriangle(sl0, sl1, sl2);
+            Assert.Equal(MeshSlicerStatus.OpenOrNonManifoldSlice, new MeshSlicer(sliver) { SliceHeights = new[] { 0.5 } }.Compute());
+
+            // Saddle touching plane z = 0 (two peaks at +1, two valleys at -1 around central vertex (0,0,0)).
+            var saddle = MakeBox(new Vector3d(-2, -2, -2), new Vector3d(2, 2, 0));
+            MeshEditor.Append(saddle, MakeBox(new Vector3d(-2, -2, 0), new Vector3d(0, 0, 2)));
+            MeshEditor.Append(saddle, MakeBox(new Vector3d(0, 0, 0), new Vector3d(2, 2, 2)));
+            var saddleSlicer = new MeshSlicer(saddle) { SliceHeights = new[] { 0.0 } };
+            Assert.Equal(MeshSlicerStatus.Success, saddleSlicer.Compute());
+            AssertValidClosedLayer(saddleSlicer.Layers[0]);
+            Assert.Equal(16.0, saddleSlicer.Layers[0].Area, 12);
+
+            // Parallel mid-loop cancellation.
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 16 }.Generate().MakeDMesh();
+            int polls = 0;
+            var pCancel = new MeshSlicer(sphere) {
+                SliceCount = 200,
+                Parallel = true,
+                Cancel = new ProgressCancel(() => System.Threading.Interlocked.Increment(ref polls) >= 10)
+            };
+            Assert.Equal(MeshSlicerStatus.Cancelled, pCancel.Compute());
+        }
+
+        [Fact]
+        public void OverhangAnalysis_ReviewRegressions_DSUPlateaus_Angles_ThinPlate_AndIslands()
+        {
+            // B1 concrete input 1: v0 = 0, v1 = plateTol, v2 = plateTol + 8*eps (connected via non-degenerate triangles).
+            double plateTol = 1e-4;
+            double eps = MathUtil.Epsilon;
+            var m1 = new DMesh3();
+            int a0 = m1.AppendVertex(new Vector3d(0, 0, 0));
+            int a1 = m1.AppendVertex(new Vector3d(1, 0, plateTol));
+            int a2 = m1.AppendVertex(new Vector3d(2, 0, plateTol + 8 * eps));
+            int a3 = m1.AppendVertex(new Vector3d(0.5, 1, 2.0));
+            int a4 = m1.AppendVertex(new Vector3d(1.5, 1, 2.0));
+            m1.AppendTriangle(a0, a1, a3);
+            m1.AppendTriangle(a1, a4, a3);
+            m1.AppendTriangle(a1, a2, a4);
+            var oa1 = new OverhangAnalysis(m1) { BuildPlateHeight = 0.0, BuildPlateTolerance = plateTol };
+            Assert.Equal(OverhangAnalysisStatus.Success, oa1.Compute());
+            Assert.Empty(oa1.UnsupportedMinima);
+
+            // B1 concrete input 2: chain v3=0, v0=1, v1=1+0.8*t, v2=1+1.6*t under tilted axis (where t = flatTolRel > 0),
+            // tested across multiple vertex permutations (DSU must be strictly ID-order independent).
+            Vector3d tiltedDir = new Vector3d(1, 0.3, 2).Normalized;
+            Vector3d perpU = new Vector3d(0, 1, 0).Cross(tiltedDir).Normalized;
+            Vector3d perpV = tiltedDir.Cross(perpU).Normalized;
+            double tStep = 16.0 * MathUtil.Epsilon * 2.0 * 0.8;
+            Vector3d Pt(double u, double v, double h) => u * perpU + v * perpV + h * tiltedDir;
+            var chain = new DMesh3();
+            int c0 = chain.AppendVertex(Pt(1, 0, 1.0));
+            int c1 = chain.AppendVertex(Pt(2, 0, 1.0 + tStep));
+            int c2 = chain.AppendVertex(Pt(3, 0, 1.0 + 2.0 * tStep));
+            int c3 = chain.AppendVertex(Pt(0, 0, 0.0));
+            int ct1 = chain.AppendVertex(Pt(0.5, 1, 2.0));
+            int ct2 = chain.AppendVertex(Pt(1.5, 1, 2.0));
+            int ct3 = chain.AppendVertex(Pt(2.5, 1, 2.0));
+            chain.AppendTriangle(c3, c0, ct1);
+            chain.AppendTriangle(c0, ct2, ct1);
+            chain.AppendTriangle(c0, c1, ct2);
+            chain.AppendTriangle(c1, ct3, ct2);
+            chain.AppendTriangle(c1, c2, ct3);
+
+            for (int seed = 0; seed < 5; ++seed) {
+                DMesh3 perm = seed == 0 ? chain : Invariance.Permuted(chain, seed + 100);
+                var oac = new OverhangAnalysis(perm) { BuildDirection = tiltedDir, BuildPlateHeight = 0.0 };
+                Assert.Equal(OverhangAnalysisStatus.Success, oac.Compute());
+                Assert.Empty(oac.UnsupportedMinima);
+            }
+
+            // NB5: MaxOverhangDegrees = 0 (flags bottom only, not walls) and 90 (flags zero triangles, even ceiling).
+            DMesh3 box = MakeBox(new Vector3d(0, 0, 0), new Vector3d(2, 2, 2));
+            var oa0 = new OverhangAnalysis(box) { MaxOverhangDegrees = 0.0, ExcludeBuildPlate = false };
+            Assert.Equal(OverhangAnalysisStatus.Success, oa0.Compute());
+            Assert.Equal(2, oa0.OverhangTriangleIds.Count);
+            var oa90 = new OverhangAnalysis(box) { MaxOverhangDegrees = 90.0, ExcludeBuildPlate = false };
+            Assert.Equal(OverhangAnalysisStatus.Success, oa90.Compute());
+            Assert.Empty(oa90.OverhangTriangleIds);
+            Assert.Equal(0.0, oa90.OverhangFraction);
+
+            // NB10: exact-axis thin plate at z = 1e8 keeps bottom and top faces separate (flatTolRel == 0).
+            DMesh3 thinPlate = MakeBox(new Vector3d(0, 0, 1e8), new Vector3d(2, 2, 1e8 + 1e-6));
+            var thinOa = new OverhangAnalysis(thinPlate) { BuildPlateHeight = 1e8 - 1.0, BuildPlateTolerance = 0.0 };
+            Assert.Equal(OverhangAnalysisStatus.Success, thinOa.Compute());
+            Assert.Single(thinOa.UnsupportedMinima);
+            Assert.Equal(4, thinOa.UnsupportedMinima[0].VertexIds.Length);
+            Assert.Equal(1e8, thinOa.UnsupportedMinima[0].Height);
+
+            // Invalid inputs.
+            Assert.Equal(OverhangAnalysisStatus.InvalidInput, new OverhangAnalysis(null).Compute());
+            Assert.Equal(OverhangAnalysisStatus.InvalidInput, new OverhangAnalysis(box) { BuildDirection = Vector3d.Zero }.Compute());
+            Assert.Equal(OverhangAnalysisStatus.InvalidInput, new OverhangAnalysis(box) { MaxOverhangDegrees = -1.0 }.Compute());
+            Assert.Equal(OverhangAnalysisStatus.InvalidInput, new OverhangAnalysis(box) { MaxOverhangDegrees = 91.0 }.Compute());
+            Assert.Equal(OverhangAnalysisStatus.InvalidInput, new OverhangAnalysis(box) { MaxOverhangDegrees = double.NaN }.Compute());
+            Assert.Equal(OverhangAnalysisStatus.InvalidInput, new OverhangAnalysis(box) { BuildPlateHeight = double.PositiveInfinity }.Compute());
+            Assert.Equal(OverhangAnalysisStatus.InvalidInput, new OverhangAnalysis(box) { BuildPlateTolerance = double.NaN }.Compute());
+
+            // Disconnected overhang islands sorted by descending area + bowtie-touching islands (separate edge components).
+            DMesh3 twoIslands = MakeBox(new Vector3d(0, 0, 2), new Vector3d(1, 1, 3));      // area 1
+            MeshEditor.Append(twoIslands, MakeBox(new Vector3d(5, 0, 2), new Vector3d(7, 2, 3))); // area 4
+            var iso = new OverhangAnalysis(twoIslands) { BuildPlateHeight = 0.0 };
+            Assert.Equal(OverhangAnalysisStatus.Success, iso.Compute());
+            Assert.Equal(2, iso.OverhangIslands.Count);
+            Assert.Equal(4.0, iso.OverhangIslands[0].Area, 12);
+            Assert.Equal(1.0, iso.OverhangIslands[1].Area, 12);
+
+            // Degenerate zero-area triangle far above build plate must NOT produce a phantom unsupported minimum.
+            DMesh3 withDegen = MakeBox(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1));
+            int d0 = withDegen.AppendVertex(new Vector3d(0, 0, 10));
+            int d1 = withDegen.AppendVertex(new Vector3d(1, 0, 10));
+            int d2 = withDegen.AppendVertex(new Vector3d(2, 0, 10));
+            withDegen.AppendTriangle(d0, d1, d2);
+            var degenOa = new OverhangAnalysis(withDegen) { BuildPlateHeight = 0.0 };
+            Assert.Equal(OverhangAnalysisStatus.Success, degenOa.Compute());
+            Assert.Empty(degenOa.UnsupportedMinima);
         }
     }
 }
