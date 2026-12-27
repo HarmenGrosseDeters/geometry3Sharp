@@ -246,7 +246,7 @@ namespace geometry3Sharp.Tests
             // the triangle on the axis has two neighbours at the wall's end: the one that covers the edge shows where the wall goes, the other one only touches it
             var turn = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 40);
             // (1e-5 off the axis is a wall of its own: it lies on the one before sector 4 if that is not split either, and has no place in the order)
-            foreach (double thin in unsplit == "0" ? new[] { 0, 1e-12, 1e-8, 1e-5 } : new[] { 0, 1e-12, 1e-8 })
+            foreach (double thin in unsplit == "0" ? new[] { 0, 1e-12, 1e-8, 1.5e-7, 1e-5 } : new[] { 0, 1e-12, 1e-8, 1.5e-7 })
                 foreach (bool turned in new[] { false, true })
                     for (int order = 0; order < 12; ++order) {
                         DMesh3 m = Sectors(new[] { low, high }, new[] { unsplit }, p => turned ? turn * p : p, order, thin), box = new TrivialBox3Generator { Box = new Box3d(-20 * Vector3d.One, 0.5 * Vector3d.One) }.Generate().MakeDMesh();
@@ -392,20 +392,23 @@ namespace geometry3Sharp.Tests
             Assert.Null(DoubledParts.Find(sheet, 0.45));
         }
 
-        [Fact]
-        public void TouchingCubesStoredOnce_WithATJunction_StayAsTheyAre()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]         // (only that triangle is there with both sides then, three times)
+        public void TouchingCubesStoredOnce_WithATJunction_StayAsTheyAre(bool edgeOnly)
         {
             // nothing is stored with both sides here but the wall between them and the triangle that closes the T-junction. Turned, that triangle has the area of the rounding
             DMesh3 far = new TrivialBox3Generator { Box = new Box3d(-20 * Vector3d.One, 0.5 * Vector3d.One) }.Generate().MakeDMesh();
+            int read = 0;
             foreach (int split in new[] { 1, 2, 4, 3, 5, 6, 7 })            // (1: the walls between them, 2 and 4: the other wall of a cube at that edge)
-                foreach (double angle in new double[] { 0, 10, 30, 50, 70 })
+                foreach (double angle in new double[] { 0, 10, 30, 40, 50, 70 })
                     foreach (double h in new[] { 0.5, 0.3 }) {
                         var turn = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, angle);
                         Vector3d s = new Vector3d(1, 0, 0), e = new Vector3d(1, 0, 1), mid = new Vector3d(1, 0, h);
                         var m = new DMesh3();
                         for (int cube = 0; cube < 2; ++cube)
                             for (int k = 0; k < 6; ++k) {
-                                Vector3d p = new Vector3d(cube, 0, 0), u = Vector3d.Zero, v = Vector3d.Zero;
+                                Vector3d p = new Vector3d(cube, edgeOnly ? -cube : 0, 0), u = Vector3d.Zero, v = Vector3d.Zero;
                                 int axis = k / 2, side = k % 2, wall = axis == 0 && cube + side == 1 ? 1 : 2 << cube;
                                 p[axis] += side;
                                 u[(axis + 1) % 3] = v[(axis + 2) % 3] = 1;
@@ -422,16 +425,27 @@ namespace geometry3Sharp.Tests
                                 }
                             }
                         var o = new SolidBooleanPipeline(m, far, ExactMeshBoolean.Operations.Union);
-                        Assert.True(o.Compute(), $"split {split}, angle {angle}, h {h}: {o.Status}");
+                        bool ok = o.Compute();
+                        // (at an edge only, the rounding can turn the space between the wall and that triangle inside out. That is refused unless RepairOnRefusal is set)
+                        if (edgeOnly && o.Status == SolidBooleanPipeline.PipelineStatus.InsideOutInput)
+                            continue;
+                        ++read;
+                        Assert.True(ok, $"split {split}, angle {angle}, h {h}: {o.Status}");
                         Assert.InRange(Invariance.Volume(o.Result) - 1, 2 - 1e-9, 2 + 1e-9);
+                        Assert.False(o.Report.RepairVolumeNotConfirmed, $"split {split}, angle {angle}, h {h}");
                     }
+            Assert.InRange(read, edgeOnly ? 50 : 84, 84);
         }
 
         [Theory]
         [InlineData(1, 9e-8)]
         [InlineData(1, 1e-8)]
         [InlineData(1, 2e7)]
-        public void ThinLayersAndLongRods_KeepTheirWalls(double width, double height)
+        // the walls at y = 0 are split at 1/16 of their lower edge: the triangle from there to the far corner has that point between the others, 1/16 of the height off the line. So only the height
+        // tells it from the triangle that closes the edge
+        [InlineData(1, 3e-6, true)]
+        [InlineData(1, 1e-5, true)]
+        public void ThinLayersAndLongRods_KeepTheirWalls(double width, double height, bool split = false)
         {
             // the walls of the layers are as low, as a share of their length, as a triangle that closes a T-junction with corners in single precision
             var turn = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 40);
@@ -449,7 +463,9 @@ namespace geometry3Sharp.Tests
                             v[(axis + 2) % 3] = size[(axis + 2) % 3];
                             if (k % 2 == 0 && i > 0 && axis == (height < width ? 2 : 0))
                                 continue;           // (the wall to the one before is there already)
-                            foreach (Vector3d[] t in new[] { new[] { p, p + u, p + u + v }, new[] { p, p + u + v, p + v } })
+                            var point = new Vector3d(width / 16, 0, p.z);
+                            foreach (Vector3d[] t in split && k == 2 ? new[] { new[] { p, p + u, p + u + v }, new[] { p, p + u + v, point }, new[] { point, p + u + v, p + v }, new[] { p, point, p + v } }
+                                : new[] { new[] { p, p + u, p + u + v }, new[] { p, p + u + v, p + v } })
                                 foreach (int first in new[] { 0, 2 })
                                     m.AppendTriangle(m.AppendVertex(turned ? turn * t[first] : t[first]), m.AppendVertex(turned ? turn * t[1] : t[1]), m.AppendVertex(turned ? turn * t[2 - first] : t[2 - first]));
                         }

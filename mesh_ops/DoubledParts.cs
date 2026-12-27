@@ -772,6 +772,8 @@ namespace gs
                     }
                     foreach (int i in body[k].Triangles) {
                         Index3i t = groups[i].Corners;
+                        if (IsLine(t, points))
+                            continue;           // (no wall. Turned, it has the area of the rounding, and could be the only one with both sides)
                         double area = (points[t.b] - points[t.a]).Cross(points[t.c] - points[t.a]).Length / 2;
                         bool both = groups[i].Both;
                         // (behind: on the side that the face of the patch looks away from)
