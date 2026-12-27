@@ -150,7 +150,7 @@ namespace gs
         public static int ekind(long k) { return (int)((ulong)k >> 62); }
         public static int eedge(long k) { return (int)((k >> 31) & 0x7FFFFFFF); }
         public static int etri(long k) { return (int)(k & 0x7FFFFFFF); }
-        static long fkey(int ta, int tb) { return ((long)ta << 32) | (uint)tb; }
+        internal static long fkey(int ta, int tb) { return ((long)ta << 32) | (uint)tb; }
 
         // ---------------------------------------------------------------- predicates with SoS
 
