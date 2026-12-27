@@ -165,7 +165,7 @@ namespace gs
         internal bool MeasureVolumesExactly(TetMesh3 result, DMesh3 solid, Func<bool> cancel = null)
         {
             VolumeError = ExcessVolume = MissingVolume = SampledInputVolume = double.NaN; VolumeBySamples = false;
-            DMesh3 boundary = result.ToSurfaceMesh(); double input = 0, covered = 0;
+            DMesh3 boundary = result.ToSurfaceMesh(); double input = 0, covered = 0, unit = unit_for(solid.GetBounds().DiagonalLength);
             if (boundary.TriangleCount != result.BoundaryTriangles.Count) return true;       // (an edge used more than twice)
             for (int side = 0; side < 2; ++side) {
                 var turned = new DMesh3(solid, true); if (side == 1) turned.ReverseOrientation();
@@ -175,10 +175,10 @@ namespace gs
                 var both = new ExactMeshBoolean(boundary, part, ExactMeshBoolean.Operations.Intersection) { ReadOneSide = false };
                 if (!ComputeCancellable(both, cancel, out bool done)) return false;
                 if (!done) return true;       // (OpenInput too: an open input has no volume of its own)
-                input += SignedVolume(part); covered += SignedVolume(both.Result);
+                input += SignedVolume(part, unit); covered += SignedVolume(both.Result, unit);
             }
             if (!(input > 0) || !(covered > 0)) return true;
-            double extra = Math.Max(0, SignedVolume(boundary) - covered), missing = Math.Max(0, input - covered);
+            double extra = Math.Max(0, SignedVolume(boundary, unit) - covered), missing = Math.Max(0, input - covered);
             VolumeError = (extra + missing) / input; ExcessVolume = extra / covered; MissingVolume = missing / input;
             return true;
         }
@@ -311,11 +311,15 @@ namespace gs
             foreach (double v in six) sum += Math.Abs(v);
             return sum / 6;
         }
+        // products of three and four lengths leave the range of double for very large and very small inputs: a volume error of 5 % read 0 at 2^340. Measured in units of this power of 2 then, else in those of the input
+        static double unit_for(double diagonal) { return diagonal > 1.6069380442589903e60 && diagonal <= double.MaxValue || diagonal > 1e-300 && diagonal < 6.2230152778611417e-61 ? ExactPoint3.ScaleB(1, -(int)Math.Floor(Math.Log(diagonal, 2))) : 1; }     // (2^200, 2^-200)
+
         /// <summary> the signed volume a closed mesh encloses, relative to one of its vertices (coordinates far from the origin cancel) </summary>
-        internal static double SignedVolume(DMesh3 m)
+        /// <param name="unit"> the lengths are multiplied by it (see unit_for) </param>
+        internal static double SignedVolume(DMesh3 m, double unit = 1)
         {
             double six = 0; Vector3d o = Vector3d.Zero, p = o, q = o, r = o; bool first = true;
-            foreach (int t in m.TriangleIndices()) { m.GetTriVertices(t, ref p, ref q, ref r); if (first) { o = p; first = false; } six += (p - o).Dot((q - o).Cross(r - o)); }
+            foreach (int t in m.TriangleIndices()) { m.GetTriVertices(t, ref p, ref q, ref r); if (first) { o = p; first = false; } Vector3d a = p - o, b = q - o, c = r - o; if (unit != 1) { a *= unit; b *= unit; c *= unit; } six += a.Dot(b.Cross(c)); }
             return six / 6;
         }
 

@@ -35,7 +35,7 @@ check        the same limits on volume, parts, holes and distance as the default
 
 **6. Check.** Every triangle of the finished border is certified within `eps` once more, also those that no step of the improvement made. The tets are then judged by the code of the default mesher: exact volumes, parts, through holes and hollow spaces (on the exact solid where faces cross), and the distance of the whole surfaces both ways. Added to that are the angles: none below 1 degree and at most 1 % of the tets below 5.
 
-The comparison of parts and hollow spaces leaves out what is smaller than 1 % of the diagonal, parts thinner than 0.01 % and hollow spaces thinner than 0.2 %. A body or a bubble of about the tolerance can therefore disappear, and a slot narrower than the tolerance can close except for a bubble a few tolerances long. Neither is a failure; `Counts` has the numbers for the input and the result (`small_parts_input`, `small_parts`, `small_hollows_input`, `small_hollows`).
+The comparison of parts and hollow spaces leaves out what is smaller than 1 % of the diagonal, parts thinner than 0.01 % and hollow spaces thinner than 0.2 %. A body or a bubble of about the tolerance can therefore disappear, and a slot narrower than the tolerance can close except for a bubble a few tolerances long. Neither is a failure; `Counts` has the numbers for the input and the result (`small_parts_input`, `small_parts`, `small_hollows_input`, `small_hollows`). `RequireSameTopology` of the default mesher counts shells without a smallest size; here it goes by this comparison wherever that finds the same solid.
 
 ## What is guaranteed and what is not
 

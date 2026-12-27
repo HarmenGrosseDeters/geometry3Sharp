@@ -215,7 +215,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(TetStatus.InputNotFollowed, t.Status); Assert.Contains("not shown to be within the tolerance", t.Error); Assert.DoesNotContain("; ", t.Error); Assert.NotNull(t.Result); Assert.Equal(1, t.Counts["tries"]);
         }
 
-        // the measures of the angles and of small parts multiply up to eight lengths: at 2^150 a wedge of 2 degrees had a smallest angle of 90 (above about 2^335 the volume is no double any more: refused)
+        // the measures of the angles and of small parts multiply up to eight lengths: at 2^150 a wedge of 2 degrees had a smallest angle of 90
         [Theory, InlineData(150), InlineData(300), InlineData(-130), InlineData(-300), InlineData(-360)]
         public void VeryLargeAndVerySmallInputs_AreJudgedAsAtSizeOne(int exponent)
         {
@@ -227,6 +227,27 @@ namespace geometry3Sharp.Tests
             foreach (string k in new[] { "small_parts_input", "small_parts", "small_hollows_input", "small_hollows" }) Assert.Equal(1, a.Counts[k]);
             Assert.Equal(TetMeshFidelity.TopologyResult.Same, b.Fidelity.SolidTopology); Assert.Equal(a.Fidelity.InputShape.ToString(), b.Fidelity.InputShape.ToString());
             Assert.Equal(a.Quality.MinDihedral.Worst, b.Quality.MinDihedral.Worst); Assert.Equal(a.Quality.MaxDihedral.Worst, b.Quality.MaxDihedral.Worst); Assert.Equal(a.Quality.RadiusEdge.Worst, b.Quality.RadiusEdge.Worst); Assert.Equal(0, b.Quality.Degenerate);
+        }
+
+        // a volume of 2^1024 and more is no double: an error of 5.4 % read 0 at 2^340
+        [Theory, InlineData(341), InlineData(-355)]
+        public void AMissedVolume_IsSeenAtEverySize(int exponent)
+        {
+            DMesh3 input = Ball(1), scaled = new DMesh3(input); double s = ExactPoint3.ScaleB(1, exponent); foreach (int v in scaled.VertexIndices()) scaled.SetVertex(v, s * input.GetVertex(v));
+            Action<MeshEnvelopeTetrahedralization> coarse = x => { x.Tolerance = 2e-2; x.MaxVolumeError = 0.01; x.RetryFiner = false; }; MeshEnvelopeTetrahedralization a = Tets(input, coarse), b = Tets(scaled, coarse);
+            Assert.Equal(TetStatus.InputNotFollowed, a.Status); Assert.Equal((a.Status, a.Error), (b.Status, b.Error)); Assert.InRange(a.Fidelity.VolumeError, 0.01, 0.2); Assert.Equal(a.Fidelity.VolumeError, b.Fidelity.VolumeError);
+        }
+
+        // (a hollow space of a sixth of the tolerance behind a wall as thick as the tolerance)
+        [Fact]
+        public void ALostSmallHollowSpace_IsNoFailure_AndIsCounted()
+        {
+            DMesh3 bubble(double x, double y, double z) => Turned(Box(x, y, z, x + 0.003, y + 0.003, z + 0.003)); long[] counts(MeshEnvelopeTetrahedralization t) => new[] { "small_parts_input", "small_parts", "small_hollows_input", "small_hollows" }.Select(k => t.Counts[k]).ToArray();
+            DMesh3 box = Box(0, 0, 0, 10, 10, 10); MeshEnvelopeTetrahedralization one = Tets(And(box, bubble(9.98, 2.3, 5.3))), two = Tets(And(box, bubble(9.98, 2.3, 5.3), Turned(Box(5, 5, 5, 5.09, 5.09, 5.09)))), none = Tets(box);
+            Assert.Equal((TetStatus.Success, null), (one.Status, one.Error)); Assert.Equal(new long[] { 0, 0, 1, 0 }, counts(one)); Assert.Equal((TetStatus.Success, null), (two.Status, two.Error)); Assert.Equal(new long[] { 0, 0, 2, 1 }, counts(two)); Assert.Equal(new long[4], counts(none));
+            Assert.Equal(TetMeshFidelity.TopologyResult.Different, two.Fidelity.Topology); Assert.Equal(TetMeshFidelity.TopologyResult.Same, two.Fidelity.SolidTopology);
+            // without the comparison that knows the limit, the other one decides
+            two.RequireSameSolid = false; two.RetryFiner = false; Assert.False(two.Compute()); Assert.Equal(TetStatus.InputNotFollowed, two.Status); Assert.Contains("RequireSameTopology", two.Error); Assert.DoesNotContain("small_parts", two.Counts.Keys);
         }
 
         // in a wall thinner than twice the tolerance every point is near the input, so its rim could move in and no limit would see it

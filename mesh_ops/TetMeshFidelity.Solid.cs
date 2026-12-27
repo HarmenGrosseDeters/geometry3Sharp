@@ -265,9 +265,7 @@ namespace gs
         // (margin > 1: thin already if that much thicker than the limit)
         internal static Shells count_shells(DMesh3 m, double diagonal, double margin = 1)
         {
-            var parts = new MeshConnectedComponents(m); parts.FindConnectedT(); var n = new Shells(); double unit = 1;
-            // (the products of up to four lengths leave the range of double for very large and very small inputs: measured in units of a power of 2 then)
-            if (diagonal > 1.6069380442589903e60 || diagonal > 1e-300 && diagonal < 6.2230152778611417e-61) { unit = ExactPoint3.ScaleB(1, -(int)Math.Floor(Math.Log(diagonal, 2))); diagonal *= unit; }
+            var parts = new MeshConnectedComponents(m); parts.FindConnectedT(); var n = new Shells(); double unit = unit_for(diagonal); diagonal *= unit;
             foreach (MeshConnectedComponents.Component c in parts) {
                 (double volume, double area, double size) = measure_shell(m, c.Indices, unit);
                 bool thin = size < (margin > 1 ? SmallShell + margin * ThinPart : SmallShell) * diagonal || 2 * Math.Abs(volume) < margin * (volume > 0 ? ThinPart : ThinHollow) * diagonal * area;

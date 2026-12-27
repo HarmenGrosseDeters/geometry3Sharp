@@ -17,7 +17,7 @@ namespace gs
     ///
     /// Guarantee of a Success: a valid tet mesh (TetMeshQuality.NotValidReason), its border nowhere farther than UsedTolerance from the input, no dihedral angle below 1 degree and at most 1 % of the tets below 5,
     /// and the limits below, which are those of MeshTetrahedralization. Two things no limit covers. Parts and hollow spaces smaller than 1 % of the diagonal (hollow spaces also if thinner than 0.2 %) are followed as
-    /// far as the tolerance allows, but one that is lost or added is no failure: Counts has their numbers. And where parts of the input touch, or its exact solid cannot be computed, parts and holes may have no certain
+    /// far as the tolerance allows, but one that is lost or added is no failure: Counts has their numbers (one right at the limit can count as small in the input only, or in the result only: compare the sums with Fidelity.InputShape and ResultShape). And where parts of the input touch, or its exact solid cannot be computed, parts and holes may have no certain
     /// number; that counts as a success, too: Fidelity.SolidTopology is then NotComparable and Fidelity.ShapeNote says why. The way from the input to the border has no guarantee by the tolerance, it is measured (MaxWholeDistance).
     ///
     /// The same tets on every run and with any number of threads; relative parameters only, so an input scaled by 2^k gives the scaled tets bit for bit. The numbers of triangles and vertices of the input matter:
@@ -47,7 +47,7 @@ namespace gs
 
         /// <summary> as in MeshTetrahedralization: the largest volume error of a Success as a fraction of the input's volume; 0 or less, NaN or infinity = no limit </summary>
         public double MaxVolumeError = 0.05;
-        /// <summary> as in MeshTetrahedralization: a Success has the through holes and the separate parts of the input </summary>
+        /// <summary> as in MeshTetrahedralization: a Success has the through holes and the separate parts of the input. Unlike there, parts and hollow spaces smaller than 1 % of the diagonal may be missing or added (see above) if RequireSameSolid is on </summary>
         public bool RequireSameTopology = true;
         /// <summary> as in MeshTetrahedralization: the same where faces of the input cross, compared with the exact solid of the input </summary>
         public bool RequireSameSolid = true;
