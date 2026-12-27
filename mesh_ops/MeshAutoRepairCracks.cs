@@ -37,14 +37,8 @@ namespace gs
             for (int i = 0; i < edges.Count; ++i) {
                 if (Cancelled())
                     return 0;
-                hits.Clear();
-                tree.Query(boxes[i], hits);
-                foreach (int k in hits) {
-                    if (k == i || edges[i].Direction.Dot(edges[k].Direction) >= 0)
-                        continue;
-                    add_corner(edges[i], edges[k].A, edges[k].B, tol, ref corners[i]);
-                    add_corner(edges[i], edges[k].B, edges[k].A, tol, ref corners[i]);
-                }
+                add_corners(edges, tree, hits, i, edges[i].A, edges[i].B, tol, corners);
+                add_corners(edges, tree, hits, i, edges[i].B, edges[i].A, tol, corners);
             }
             int splits = 0;
             for (int i = 0; i < edges.Count; ++i) {
@@ -73,6 +67,18 @@ namespace gs
         {
             compute_tolerances();
             return split_cracks_alike();
+        }
+
+        // w is an end of edge i, x its other end: a corner of every edge that it lies on. (The tree is asked for the point, not for the box of the edge: that of a long
+        // slanted edge meets nearly all others)
+        static void add_corners(List<CrackSide> edges, TriangleBoxTree tree, List<int> hits, int i, Vector3d w, Vector3d x, double tol, List<KeyValuePair<double, Vector3d>>[] corners)
+        {
+            hits.Clear();
+            tree.Query(new AxisAlignedBox3d(w), hits);
+            foreach (int k in hits) {
+                if (k != i && edges[i].Direction.Dot(edges[k].Direction) < 0)
+                    add_corner(edges[k], w, x, tol, ref corners[k]);
+            }
         }
 
         // w is an end of another boundary edge, x its other end: w is a corner of the crack if it lies inside e and the two edges run along each other from there
