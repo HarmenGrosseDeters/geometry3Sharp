@@ -103,6 +103,80 @@ namespace geometry3Sharp.Tests
                     Assert.InRange(w.TriangleThickness[tid] / s.Scale, 4.0 / 3 - 1e-5, 4.0 / 3 + 1e-5);
         }
 
+        // planes at the ends and between them, at most this far apart
+        static double[] Planes(double most, params double[] ends)
+        {
+            var at = new List<double> { ends[0] };
+            for (int i = 1; i < ends.Length; ++i) {
+                int n = (int)Math.Ceiling((ends[i] - ends[i - 1]) / most - 1e-9);
+                for (int k = 1; k <= n; ++k)
+                    at.Add(ends[i - 1] + (ends[i] - ends[i - 1]) * k / n);
+            }
+            return at.ToArray();
+        }
+
+        [Theory]
+        [InlineData(1, 3)]
+        [InlineData(1, 5)]
+        [InlineData(1.5, 4)]
+        [InlineData(1.5, 8)]
+        [InlineData(2, 5)]
+        [InlineData(4, 8)]
+        public void InscribedSphere_OnALowRib_DoesNotDependOnTheSizeOfItsTriangles(double height, double grid)
+        {
+            // the side of the rib is one row of triangles, which the first ball sees beside the point: of them only a part is a wall
+            DMesh3 mesh = Cells(Planes(grid, 0, 29, 31, 60), Planes(grid, 0, 60), Planes(grid, 0, 10, 10 + height), (x, y, z) => z < 10 || (x > 29 && x < 31));
+            var thickness = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere };
+            for (double y = 20.13; y < 40; y += 0.37)
+                Assert.Equal(2, thickness.ThicknessAt(new Vector3d(30, y, 10 + height), Vector3d.AxisZ), 9);
+        }
+
+        [Fact]
+        public void InscribedSphere_OnANoisyPlate_IsNotTheSizeOfTheNoise()
+        {
+            // a plate of 12 with triangles of 2 whose corners are off by up to 0.4. Beside many points a small triangle is folded by more than the separation angle: it is no wall. Where
+            // several of them make a dent, the value was low before large triangles counted too (156 of these points), and with all triangles counting 300 would be low
+            DMesh3 mesh = Cells(Planes(2, 0, 80), Planes(2, 0, 80), Planes(2, 0, 12), (x, y, z) => true);
+            var random = new Random(4);
+            foreach (int vid in mesh.VertexIndices().ToList())
+                mesh.SetVertex(vid, mesh.GetVertex(vid) + 0.4 * new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, 2 * random.NextDouble() - 1));
+            var thickness = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere };
+            int points = 0, low = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Vector3d p = mesh.GetTriCentroid(tid);
+                if (p.x < 20 || p.x > 60 || p.y < 20 || p.y > 60)
+                    continue;
+                points++;
+                if (thickness.ThicknessAt(p, mesh.GetTriNormal(tid)) < 0.7 * 12)
+                    low++;
+            }
+            Assert.Equal(1600, points);
+            Assert.InRange(low, 0, 170);
+        }
+
+        [Fact]
+        public void InscribedSphere_OnARidgeWithSlantedSides_IsTheTrueBall()
+        {
+            // sides of 45 degrees below a top 2 wide, 1 high, in pieces of 10: larger than the radius of the first ball (5.5)
+            DMesh3 mesh = Cells(Planes(100, 0, 27, 28, 30, 31, 60), Planes(10, 0, 60), new double[] { 0, 10, 11 }, (x, y, z) => z < 10 || (x > 27 && x < 31));
+            foreach (int vid in mesh.VertexIndices().ToList()) {
+                Vector3d v = mesh.GetVertex(vid);
+                if (v.z == 11 && (v.x == 27 || v.x == 31))
+                    mesh.SetVertex(vid, new Vector3d(v.x, v.y, 10.0));
+            }
+            // (the walls of the cells that are flat now have no area)
+            foreach (int tid in mesh.TriangleIndices().ToList())
+                if (mesh.GetTriArea(tid) == 0)
+                    mesh.RemoveTriangle(tid, false);
+            var thickness = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere };
+            for (double y = 20.13; y < 40; y += 1.37) {
+                var p = new Vector3d(29, y, 11);
+                double expected = TrueBall(mesh, p, Vector3d.AxisZ);
+                Assert.InRange(expected, 4.8, 4.9);         // 2 / tan(22.5 degrees)
+                Assert.InRange(thickness.ThicknessAt(p, Vector3d.AxisZ) / expected, 1 - 1e-6, 1 + 1e-6);
+            }
+        }
+
         [Fact]
         public void InscribedSphere_OnARib_ScalesBitForBit_AndRepeats()
         {

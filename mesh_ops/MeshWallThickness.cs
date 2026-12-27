@@ -28,7 +28,8 @@ namespace gs
     ///     flat facets of a tessellated curved surface fold into any ball tangent to one of them, but only
     ///     close to p, while an opposite wall or a crease is seen at a large angle. Independent of the
     ///     vertex density (large triangles are fine). Creases that fold by less than SeparationAngle count
-    ///     as smooth. The angle is judged from the current ball, so a feature that the first ball (the inward ray's) sees as a whole within SeparationAngle
+    ///     as smooth. A triangle that the ball sees within that angle in part counts with the rest of it if it is large: its longest edge at least the ball's radius, or half of that where
+    ///     it is folded by more than 60 degrees (small ones would make walls of the noise of a scan). The angle is judged from the current ball, so a feature that the first ball (the inward ray's) sees as a whole within SeparationAngle
     ///     of p is taken for such a fold too: a rib or groove lower than some 0.07 of the whole thickness keeps the thickness of the solid below, and so does
     ///     a boss or pin whose sides end within that angle (2 x 2 on a plate of 10: 3 and 5 high it has 13 and 15, from 7 high on it has 2).
     ///     The thickness in the sense of a gauge ("does a ball of diameter t fit"), never larger than Ray. A ball tangent at a polyhedral vertex is not defined at creases (it cuts both faces),
@@ -578,6 +579,10 @@ namespace gs
                             // seen close to p: the folded neighborhood, not a wall. But a large triangle that folds by more than that (the side of a rib,
                             // seen from the ball below its top) can reach out of that cone and still into the ball
                             if (n.Dot(tn) > cosSep) return;
+                            // (a small one reaches out by little, and the noise of a scan is made of such triangles: they count as before. The side of a low rib
+                            // is steep, so it counts from half that size on)
+                            double large = n.Dot(tn) < 0.5 ? 0.5 * r : r;
+                            if (tri.V0.DistanceSquared(tri.V1) < large * large && tri.V1.DistanceSquared(tri.V2) < large * large && tri.V2.DistanceSquared(tri.V0) < large * large) return;
                             dsqr = nearest_outside_cone(tri, c, n, cosSep, bestSqr, out closest);
                             if (!(dsqr < bestSqr)) return;
                         }
