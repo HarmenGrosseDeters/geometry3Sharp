@@ -52,13 +52,13 @@ namespace geometry3Sharp.Tests
         }
 
         static double Bound(DMesh3 terrain, DMesh3 cut, DMesh3 fill = null, int ownRun = -1, double move = 0.01,
-                            Vector3d? a = null, Vector3d? b = null, Vector3d? c = null)
+                            Vector3d? a = null, Vector3d? b = null, Vector3d? c = null, Func<int, int, int, bool> inRegion = null)
         {
             var slopes = new List<SlopeComposite.SurfaceIndex>();
             var dirs = new List<int>();
             if (cut != null) { slopes.Add(new SlopeComposite.SurfaceIndex(cut)); dirs.Add(+1); }
             if (fill != null) { slopes.Add(new SlopeComposite.SurfaceIndex(fill)); dirs.Add(-1); }
-            return SlopeComposite.TriangleBound(a ?? A, b ?? B, c ?? C, ownRun, new SlopeComposite.SurfaceIndex(terrain), slopes, dirs.ToArray(), move);
+            return SlopeComposite.TriangleBound(a ?? A, b ?? B, c ?? C, ownRun, new SlopeComposite.SurfaceIndex(terrain), slopes, dirs.ToArray(), move, null, inRegion);
         }
 
         // (no slope surface where t is)
@@ -184,6 +184,88 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, Bound(Plane((x, y) => -1), null, under, 0), 12);
             // (a fill triangle below the terrain: f = z - max(S_fill, T) = -1)
             Assert.Equal(1.0, Bound(Plane((x, y) => 1), null, under, 0), 12);
+        }
+
+        // two planes over the square, split along y = ys: z = f, the triangles 0 and 1 below that line, 2 and 3 above it
+        static DMesh3 SplitAtY(double ys, Func<double, double, double> f)
+        {
+            var m = new DMesh3();
+            Func<double, double, int> v = (x, y) => m.AppendVertex(new Vector3d(x, y, f(x, y)));
+            int a = v(-20, -20), b = v(40, -20), c = v(-20, ys), d = v(40, ys), e = v(-20, 40), g = v(40, 40);
+            m.AppendTriangle(a, b, c); m.AppendTriangle(b, d, c);
+            m.AppendTriangle(c, d, e); m.AppendTriangle(d, g, e);
+            return m;
+        }
+
+        // the cut slope lies 1 below t at x = 0 and falls with x, the terrain lies on t (a wall or hill that the slope does
+        // not reach stays). The slope counts only where its overlay face is in the region: nowhere 0, everywhere what the
+        // bound without a region says; on x <= 3 (the terrain's triangles 0 and 1) up to that line, 1.3. The mirrored fill
+        // slope gives the same
+        [Fact]
+        public void OnlyTheRegionCounts()
+        {
+            DMesh3 ground = Valley(3, 0, 0);
+            Func<double, double, double> h = (x, y) => -1 - 0.1 * x;
+            foreach (bool fill in new[] { false, true }) {
+                DMesh3 slope = Plane((x, y) => fill ? -h(x, y) : h(x, y));
+                DMesh3 cut = fill ? null : slope, up = fill ? slope : null;
+                Assert.Equal(2.0, Bound(ground, cut, up), 12);
+                Assert.Equal(0.0, Bound(ground, cut, up, inRegion: (r, ta, tb) => false), 12);
+                Assert.Equal(2.0, Bound(ground, cut, up, inRegion: (r, ta, tb) => true), 12);
+                Assert.Equal(1.3, Bound(ground, cut, up, inRegion: (r, ta, tb) => tb < 2), 12);
+                Assert.Equal(2.0, Bound(ground, cut, up, inRegion: (r, ta, tb) => tb >= 2), 12);
+            }
+        }
+
+        // the corners of a face in the region, each class where it alone holds the extreme: a slope vertex, a terrain vertex
+        // and a crossing of a slope edge with a terrain edge, all inside t; the terrain keeps its own bound (0 here)
+        [Fact]
+        public void CornersOfAFaceInTheRegion()
+        {
+            Func<int, int, int, bool> all = (r, ta, tb) => true;
+            // (a slope vertex 2 below t, the slope 1 below at t's corners or less)
+            Assert.Equal(2.0, Bound(Plane((x, y) => 0), Fan(new Vector2d(2, 2), -2, (x, y) => 0), inRegion: all), 12);
+            // (a terrain fan with its centre at (4, 4): only its triangle to the lower edge is in the region, whose top is there)
+            Assert.Equal(1.4, Bound(Fan(new Vector2d(4, 4), 0, (x, y) => 0), Plane((x, y) => -1 - 0.1 * y), inRegion: (r, ta, tb) => tb == 0), 12);
+            // (the slope highest above its edge y = 2, the region on x <= 3: at (3, 2) 1.3)
+            DMesh3 roof = SplitAtY(2, (x, y) => -1 - 0.1 * x + 0.2 * Math.Abs(y - 2));
+            Assert.Equal(1.3, Bound(Valley(3, 0, 0), roof, inRegion: (r, ta, tb) => tb < 2), 12);
+            // (a slope corner on t's edge, at (3, 0), and only the slope triangle to its left in the region: that corner is
+            // found from both of its edges, and the first points of the face lie on one line although it has an area)
+            Func<double, double, double> h = (x, y) => -1 - 0.1 * x;
+            Assert.Equal(1.3, Bound(Plane((x, y) => 0), Fan(new Vector2d(3, 0), h(3, 0), h), inRegion: (r, ta, tb) => ta == 3), 12);
+        }
+
+        // a face in the region counts only if t reaches into it: t overlaps the slope triangle and the terrain triangle of
+        // the face, and those overlap each other, but the three have no point, or only a line, in common
+        [Fact]
+        public void AFaceNextToTheTriangle_DoesNotCount()
+        {
+            DMesh3 ground = Valley(3, 0, 0), slope = SplitAtY(8, (x, y) => -1);
+            // (above y = 8 t ends at x = 2: nothing of it where x >= 3)
+            Assert.Equal(0.0, Bound(ground, slope, inRegion: (r, ta, tb) => ta >= 2 && tb >= 2), 12);
+            Assert.Equal(1.0, Bound(ground, slope, inRegion: (r, ta, tb) => ta >= 2 && tb < 2), 12);
+            // (above y = 7 it ends at the line x = 3 itself, in the point (3, 7))
+            Assert.Equal(0.0, Bound(ground, SplitAtY(7, (x, y) => -1), inRegion: (r, ta, tb) => ta >= 2 && tb >= 2), 12);
+            // (t's edge on y = 0 is the edge of the slope triangles below it: a line in common)
+            Assert.Equal(0.0, Bound(ground, SplitAtY(0, (x, y) => -1), inRegion: (r, ta, tb) => ta < 2), 12);
+            // (as for the terrain's own triangles: t's longest edge is on the terrain's edge x + y = 20, and the face with the
+            // terrain triangle beyond it has only that line in common with t, with the slope's edge y = 9 across it)
+            Vector3d a = new Vector3d(5, 15, 0), b = new Vector3d(4, 4, 0), c = new Vector3d(15, 5, 0);
+            Assert.Equal(0.0, Bound(Plane((x, y) => 0), SplitAtY(9, (x, y) => -1), null, -1, 0.01, a, b, c, (r, ta, tb) => tb == 1), 12);
+            Assert.Equal(1.0, Bound(Plane((x, y) => 0), SplitAtY(9, (x, y) => -1), null, -1, 0.01, a, b, c, (r, ta, tb) => tb == 0), 12);
+            // (a terrain triangle without area in XY has no face)
+            DMesh3 folded = Plane((x, y) => 0);
+            folded.AppendTriangle(folded.AppendVertex(new Vector3d(1, 1, 0)), folded.AppendVertex(new Vector3d(2, 2, 0)), folded.AppendVertex(new Vector3d(3, 3, 0)));
+            Assert.Equal(0.0, Bound(folded, slope, inRegion: (r, ta, tb) => tb == 2), 12);
+            Assert.Equal(1.0, Bound(folded, slope, inRegion: (r, ta, tb) => tb < 2), 12);
+        }
+
+        // the terrain counts everywhere, whatever the region
+        [Fact]
+        public void TheTerrainCountsBeyondTheRegion()
+        {
+            Assert.Equal(1.0, Bound(Plane((x, y) => -0.1 * x), Plane((x, y) => -5), inRegion: (r, ta, tb) => false), 12);
         }
     }
 }

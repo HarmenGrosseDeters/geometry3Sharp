@@ -1023,6 +1023,20 @@ documentation says so.
       sliver along each of the two toe segments, which no one capsule holds, while each triangle's part lies along one
       (#567, finding 2: Auto on a terrain tilting through the toe plane, 0.23 compared across the step where 0.0127 fit).
       A run whose every overlapping triangle is such a sliver is not compared on t at all, as before.
+    - **Terrain that stays.** The result is S̃ only in a run's region (the components of {D < 0} connected to its toe).
+      Beyond it the result is T, also where T rises above S̃ again: a wall at the toe's end, a hill beyond the catch
+      line. There the clamp above asks for work that the design does not do, and a terrain triangle that stays there,
+      next to a point moved by an ulp, was off by the height of the wall (#3870: Auto designs at a wall foot refused,
+      "changed the surface by up to 3").
+      - So a terrain triangle whose bound D does not fit is bounded again, with c̃ = S̃ only on the overlay faces in the
+        region and c̃ = T elsewhere.
+      - On t ∩ s ∩ b, for s and b the slope and terrain triangle of such a face, z − S̃ is linear and the set convex. Its
+        corners hold the extremes: the corners of each of the three in the other two, and the crossings of the edges of
+        two in the third. A set without area holds no point of the height field and is left out (exact).
+      - z − T counts at all candidates as before. In the face's part where D > 0, c̃ is T, and z − S̃ < z − T changes
+        nothing (fill mirrored).
+      - A bound that fits is kept as it is, so designs that were certified keep their numbers. The run's own triangles
+        keep the clamp above.
     - **Which triangles.** A point moved from p0 to p1 changes the composite only within the interiors of the
       triangles (u, p0, p1) that its edges to its neighbours u sweep. Every composite triangle whose interior overlaps
       one of them is bounded (exact). The conforming mesh covers each such convex area, so those triangles form one
@@ -1775,7 +1789,8 @@ Approved with this document. Phase 1 comes in three PRs, each usable and tested 
        - "not simple after rounding": Mixed's Auto 0.23 / 0.123 / 3.9, at a toe crossing where the two runs' catch
          points are about 1e-7 apart.
        These are honest failures; `LocalFrame` succeeds where tried.
-     - **The mixed certificate.** No known design fails it while both runs pass theirs, so its mutant survives.
+     - **The mixed certificate.** No known design fails it rightly while both runs pass theirs, so its mutant survives.
+       (Those at a wall foot failed it wrongly: "Terrain that stays" in 5.5.)
        `BoundHoldsSampled` asserts B + D ≤ `Tolerance` for every mixed Success.
      - **Direction Auto.** A run whose own (discarded) composite fails its certificate fails Auto, while a run whose
        composite is `CompositeFailed` is tolerated. This is conservative; the two could be treated alike.
