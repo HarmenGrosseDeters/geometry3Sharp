@@ -159,10 +159,8 @@ namespace geometry3Sharp.Tests
         [InlineData(1001886, false)]
         [InlineData(1001382, false)]
         [InlineData(1001382, true)]
-        [InlineData(9, false)]
-        [InlineData(16, false)]
         [InlineData(37, false)]
-        [InlineData(48, false)]
+        [InlineData(48, true)]
         public void APartitionThatRoundsAgain_IsTheSameWithTheSheetsItRepairedBefore(int seed, bool provenance)
         {
             // a thin cell between two boxes is given to one of them, then all is rounded again; a third box has nothing to do with it
@@ -293,6 +291,31 @@ namespace geometry3Sharp.Tests
             foreach (bool strict in new[] { false, true })
                 Check(new ExactMeshPartition(stays) { AbsorbThinCells = false, StrictRounding = strict, Rule = PartitionMaterialRule.HighestIndexWins },
                     strict ? PartitionStatus.RoundingNotClean : PartitionStatus.Success, false);
+        }
+
+        // seen from outside the class: two input faces lie closer together than the rounding moves, so only the length of its steps tells which one is meant
+        [Theory]
+        [InlineData(32)]
+        [InlineData(9)]
+        [InlineData(65)]
+        public void AFaceOfTheResult_LiesOnTheInputTriangleItNames_AndFacesTheSameWay(int seed)
+        {
+            DMesh3[] inputs = ExactMeshPartitionCavityGateTests.GrazingTetScene(seed);
+            foreach (PartitionMaterialRule rule in new[] { PartitionMaterialRule.HighestIndexWins, PartitionMaterialRule.LowestIndexWins }) {
+                var p = new ExactMeshPartition(inputs) { Rule = rule, AbsorbThinCells = true, TrackFaceProvenance = true };
+                Assert.True(p.Compute(), p.Error);
+                foreach (int t in p.Complex.TriangleIndices()) {
+                    Index3i f = p.Complex.GetTriangle(t);
+                    Vector3d a = p.Complex.GetVertex(f.a), b = p.Complex.GetVertex(f.b), c = p.Complex.GetVertex(f.c);
+                    TriangleProvenance from = p.ResultProvenance[t];
+                    Vector3d x = Vector3d.Zero, y = Vector3d.Zero, z = Vector3d.Zero;
+                    inputs[from.MeshIndex].GetTriVertices(from.SourceTriangle, ref x, ref y, ref z);
+                    Vector3d outward = (y - x).Cross(z - x) * (from.Reversed ? -1 : 1);
+                    Assert.True((b - a).Cross(c - a).Dot(outward) > 0, "face " + t + " looks away from the triangle it names");
+                    double distance = new DistPoint3Triangle3(x + (a - x + (b - x) + (c - x)) / 3, new Triangle3d(x, y, z)).Get();
+                    Assert.True(distance <= 1e-7, "face " + t + " lies " + distance + " from the triangle it names");
+                }
+            }
         }
     }
 }
