@@ -453,7 +453,10 @@ static partial class Program
         foreach (string line in File.ReadAllLines(sel).Skip(1)) {
             if (string.IsNullOrWhiteSpace(line)) continue;
             string[] parts = line.Split(',');
-            list.Add((parts[0], Path.Combine(dir, "meshes", parts[2]), int.Parse(parts[3], Inv)));
+            if (parts.Length >= 4)
+                list.Add((parts[0].Trim(), Path.Combine(dir, "meshes", parts[2].Trim()), int.Parse(parts[3].Trim(), Inv)));
+            else
+                list.Add((parts[0].Trim(), Path.Combine(dir, "meshes", parts[1].Trim()), 0));
         }
         return list;
     }
@@ -1239,6 +1242,8 @@ static partial class Program
             return RunBench(dataDir, qCount, rounds);
         if (mode == "lazy-short")
             return RunLazyShort(dataDir, rounds);
+        if (mode == "worst-case")
+            return RunWorstCase(dataDir, qCount, rounds);
         if (mode == "profile-step3")
             return RunProfileStep3(dataDir, qCount, rounds);
         if (mode == "bench-step3")
