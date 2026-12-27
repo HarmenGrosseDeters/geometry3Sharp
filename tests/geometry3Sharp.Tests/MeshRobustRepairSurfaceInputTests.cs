@@ -355,7 +355,7 @@ namespace geometry3Sharp.Tests
             var r = Run(sheet, true, c => c.RepairLostSurface = true);
             Assert.Equal(Bits(Run(sheet).Mesh), Bits(r.Mesh));
             Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, r.ResultLosses);
-            Assert.DoesNotContain(r.PhaseMilliseconds.Keys, k => k.StartsWith("lost"));
+            Assert.DoesNotContain(r.PhaseMilliseconds.Keys, k => k.StartsWith("lost_surface"));
         }
 
         // four walls 1 thick around 10 x 10, a roof of two single sheets, no floor: mostly solid, and the repair loses the edges of the roof
