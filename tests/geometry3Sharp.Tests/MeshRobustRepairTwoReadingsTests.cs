@@ -53,7 +53,7 @@ namespace geometry3Sharp.Tests
         // (keepRepeats: a closed box with copies that run the other way fits together without them, and is no case for a second reading. Kept, they are one)
         static MeshRobustRepair Repaired(DMesh3 input, bool plainOnly = false, bool keepRepeats = false)
         {
-            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, plainReadingOnly = plainOnly, KeepRepeatsForTests = keepRepeats };
+            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, plainReadingOnly = plainOnly, KeepRepeatsForTests = keepRepeats, MaxLostSurfaceShare = 1 };
             r.Apply();
             return r;
         }
@@ -128,7 +128,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the full reading can be the wrong one, with a region inside out that the input does not have. Random boxes that touch or cross, some inside out, with some triangles missing, turned or stored
-        // twice: the results lack nothing of the input, so they are not refused for that region
+        // twice: the results lack nothing of what the winding number calls solid, so they are not refused for that region. They are refused for the box that they lack (MaxLostSurfaceShare)
         [Theory]
         [InlineData(112)]
         [InlineData(312)]
@@ -148,7 +148,10 @@ namespace geometry3Sharp.Tests
             double share = rnd.NextDouble() * 0.3;
             var kind = all.TriangleIndices().ToDictionary(t => t, t => rnd.NextDouble() < share ? 1 : rnd.Next(12) == 0 ? 2 : 0);
             DMesh3 input = Soup(all, seed + 1, twice: t => kind[t] == 2, turned: t => kind[t] == 1);
-            var r = new MeshRobustRepair(new DMesh3(input)) { FullReading = true, SolidifyResolution = 32 };
+            var asked = new MeshRobustRepair(new DMesh3(input)) { FullReading = true, SolidifyResolution = 32 };
+            Assert.False(asked.Apply());
+            Assert.Equal(MeshRobustRepair.SurfaceLost, asked.ResultReason);
+            var r = new MeshRobustRepair(new DMesh3(input)) { FullReading = true, SolidifyResolution = 32, MaxLostSurfaceShare = 1 };
             Assert.True(r.Apply(), r.ResultReason);
             Assert.True(MeshRobustRepairPatches.LacksInsideOut(MeshRobustRepair.OrientedReference(input, true), r.Mesh, 0.01));
             Assert.InRange(MeshRobustRepairLoss.Solid(input, r.Mesh), 0, 0.01);

@@ -38,7 +38,8 @@ namespace gs
         /// <summary>
         /// drops the copies, all but one, if they are the only fault of the mesh, and returns how many (0: mesh is not touched). In closed surfaces as many triangles run
         /// along an edge one way as the other. So the copies are the only fault if that fails somewhere with them and nowhere without them. Then they are no face that solids share either, which
-        /// each of them needs. Of copies that face both ways (only where Drop drops them, see the class comment) the one stays that runs as the triangles around it do.
+        /// each of them needs. Of copies that face both ways (only where Drop drops them, see the class comment) the one stays that runs as the triangles around it do. All of
+        /// these stay if the file has a whole surface with both sides, eg a body or the wall of a hollow space: without the copies on the other surfaces it would only be half cleaned.
         /// A surface of which more than half is stored again stays: that can be a body stored twice, with a hole in one of the two, and the file may count it so
         /// </summary>
         public static int DropMistakes(DMesh3 mesh)
@@ -173,7 +174,7 @@ namespace gs
         }
 
         // the groups that face both ways: see the class comment
-        // asAround: the copy stays that runs as the triangles around the group do (the caller checks that it fits everywhere)
+        // asAround: the copy stays that runs as the triangles around the group do (the caller checks that it fits everywhere), and nothing is dropped where a closed surface has both sides all over
         static bool DropOpposite(DMesh3 mesh, List<Group> groups, bool asAround = false)
         {
             var edges = new Dictionary<Index2i, List<int>>();
@@ -187,6 +188,7 @@ namespace gs
             bool any = false;
             var seen = new bool[groups.Count];
             var patch = new List<int>();
+            var against = new List<int>();
             for (int s = 0; s < groups.Count; ++s) {
                 if (seen[s] || groups[s].Even < 0 || groups[s].Odd < 0)
                     continue;
@@ -207,11 +209,13 @@ namespace gs
                             }
                         }
                     }
+                if (asAround && surface && ends == false)
+                    return false;
                 if ((surface && ends) == false)
                     continue;
                 any = true;
                 if (asAround) {
-                    DropAgainst(groups, edges, patch);
+                    against.AddRange(patch);
                     continue;
                 }
                 foreach (int i in patch) {
@@ -222,17 +226,19 @@ namespace gs
                     groups[i] = g;
                 }
             }
+            if (asAround && any)
+                DropAgainst(groups, edges, against);
             return any;
         }
 
-        // drops of each group of the patch the copy that does not go on with the triangles around it, from the end of the patch inward
-        static void DropAgainst(List<Group> groups, Dictionary<Index2i, List<int>> edges, List<int> patch)
+        // drops of each group of the patches the copy that does not go on with the triangles around it, from the ends of the patches inward
+        static void DropAgainst(List<Group> groups, Dictionary<Index2i, List<int>> edges, List<int> patches)
         {
             // (the even triangle runs its edges 0 and 1 from the smaller id to the larger one, and edge 2 the other way)
             bool up(int j) { return j < 2; }
             var next = new Queue<int>();
-            var inPatch = new HashSet<int>(patch);
-            foreach (int i in patch)
+            var inPatch = new HashSet<int>(patches);
+            foreach (int i in patches)
                 for (int j = 0; j < 3; ++j)
                     foreach (int o in edges[Edge(groups[i].Corners, j)])
                         if (inPatch.Contains(o) == false)

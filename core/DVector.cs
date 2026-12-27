@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -335,8 +335,7 @@ namespace g3
 
         public byte[] GetBytes()
         {
-            Type type = typeof(T);
-            int n = System.Runtime.InteropServices.Marshal.SizeOf(type);
+            int n = System.Runtime.InteropServices.Marshal.SizeOf<T>();
             byte[] buffer = new byte[this.Length * n];
             int i = 0;
             // blocks after iCurBlock may still be allocated, but are not used

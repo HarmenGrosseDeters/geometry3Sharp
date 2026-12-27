@@ -261,6 +261,12 @@ namespace g3
         // #3219: the area floor of Policy R2's degeneracy test per component, set for its retry only (null: the component's diagonal);
         // the displacement bounds always use the component's own
         double[] r2FloorDiag;
+        // the crossings that the last audit_global of this Compute found (null after it)
+        internal CrossingMemory crossingMemory;
+        // the repairs of the sheets in its last rounding (null after it)
+        internal SheetRepairs sheetRepairs;
+        /// <summary> for tests: how many sheets of the last Compute took the repair from its rounding before </summary>
+        internal int SheetsTakenAgain { get; private set; }
         List<AxisAlignedBox3d> lastInvertedShellBoxes;
         // #2203: cavities that touch their encloser at a vertex of the complex (valid output, #2205), offered to thin-cell absorption only
         List<int> lastTouchingCandidateMaterials;
@@ -304,7 +310,7 @@ namespace g3
             public ExactInterval Dot(ExactInterval3 b) => X * b.X + Y * b.Y + Z * b.Z;
         }
 
-        struct TriTripleEntry : IComparable<TriTripleEntry>
+        internal struct TriTripleEntry : IComparable<TriTripleEntry>
         {
             public int A, B, C;
             public int TriIdx;
@@ -473,6 +479,7 @@ namespace g3
 
         bool fail(PartitionStatus status, string message)
         {
+            forget_roundings();
             Status = status;
             Error = message;
             RoundingClean = false;
@@ -490,11 +497,22 @@ namespace g3
             return fail(PartitionStatus.Cancelled, "operation was cancelled");
         }
 
+        // at every end of Compute: what the roundings of one Compute remember has no use after it
+        void forget_roundings()
+        {
+            if (sheetRepairs != null) SheetsTakenAgain = sheetRepairs.Reused;
+            crossingMemory = null;
+            sheetRepairs = null;
+        }
+
         void reset_state()
         {
             Status = PartitionStatus.NotComputed;
             Error = null;
             RoundingClean = false;
+            crossingMemory = new CrossingMemory();
+            sheetRepairs = new SheetRepairs();
+            SheetsTakenAgain = 0;
             MaterialIds = new int[0];
             AbsorbedCells = new int[0];
             SharedThreeWitnesses = new SharedThreeWitness[0];
@@ -526,6 +544,9 @@ namespace g3
 
         /// <summary> for tests: leave out the last step (TinySpots) </summary>
         internal bool WithoutTinySpotsForTest = false;
+
+        /// <summary> for tests: repair every sheet in every rounding </summary>
+        internal bool WithoutSheetReuseForTest = false;
 
         /// <summary> for tests: act as if the result of the last step (TinySpots) could not be built </summary>
         internal bool ForceTinySpotsBuildFailureForTest = false;
@@ -832,6 +853,7 @@ namespace g3
 
                 bool finish_clean(int sheetCount, bool roundingClean)
                 {
+                    forget_roundings();
                     AbsorbedCells = absorbedList.ToArray();
                     SharedThreeWitnesses = new SharedThreeWitness[0];
                     RoundingClean = roundingClean;
@@ -1038,6 +1060,7 @@ namespace g3
 
                 if (!build_complex_output(sheetKeys, finalPos, finalTris, finalSheets, finalProv))
                     return false;
+                forget_roundings();
                 RoundingClean = false;
                 AbsorbedCells = absorbedList.ToArray();
                 SharedThreeWitnesses = witnesses;
@@ -1053,6 +1076,7 @@ namespace g3
 
         bool succeed_empty()
         {
+            forget_roundings();
             var empty = new NTMesh3();
             empty.EnableTriangleGroups(0);
             Complex = empty;

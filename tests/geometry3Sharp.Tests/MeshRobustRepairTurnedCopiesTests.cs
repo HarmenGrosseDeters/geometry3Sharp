@@ -200,9 +200,35 @@ namespace geometry3Sharp.Tests
             if (what.StartsWith("both sides") == false) {
                 Copy(m, given, 0, true);
                 Copy(m, given, 1, false);
-                Assert.Equal(2, MeshRobustRepairRepeats.DropMistakes(m));
-                Assert.Equal(Surface(given), Surface(m));
+                // (beside a whole surface with both sides the one that faces the other way stays, too)
+                bool whole = what == "a filled hollow";
+                Assert.Equal(whole ? 0 : 2, MeshRobustRepairRepeats.DropMistakes(m));
+                if (whole == false)
+                    Assert.Equal(Surface(given), Surface(m));
             }
+        }
+
+        /// <summary> a hollow box of which one wall is stored with both sides all over and the other one has some copies: without those the file would be half cleaned, and read worse than as given </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AWholeWallWithBothSides_KeepsTheCopiesOnTheOtherOne(bool outer)
+        {
+            DMesh3 box = Box(-1, 1), wall = Turned(Box(-1, 1));
+            MeshTransforms.Scale(wall, 0.5);
+            DMesh3 whole = outer ? box : wall, some = outer ? wall : box, m = Joined(box, wall, Turned(whole));
+            var clean = new DMesh3(m);
+            for (int t = 0; t < some.TriangleCount; t += 3)
+                Copy(m, some, t, true);
+            DMesh3 given = new DMesh3(m);
+            Assert.Equal(0, MeshRobustRepairRepeats.DropMistakes(m));
+            Assert.Equal("", Invariance.Difference(given, m));
+            // copies of the same direction still go, as they do without any other
+            var same = new DMesh3(clean);
+            for (int t = 0; t < some.TriangleCount; t += 3)
+                Copy(same, some, t, false);
+            Assert.Equal(some.TriangleCount / 3 + (some.TriangleCount % 3 > 0 ? 1 : 0), MeshRobustRepairRepeats.DropMistakes(same));
+            Assert.Equal(Surface(clean), Surface(same));
         }
 
         /// <summary> with another fault the copies stay </summary>
