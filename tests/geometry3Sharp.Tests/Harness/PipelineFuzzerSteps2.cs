@@ -82,8 +82,8 @@ namespace geometry3Sharp.Tests
         public override string Name => "RobustRepair";
         public override FuzzStepResult Run(DMesh3 m, Random rng)
         {
-            // (no wrap in place of a filled space: the chains recorded in the tests start from the grid's result, and a wrap of an open patch has ten times the triangles)
-            var r = new MeshRobustRepair(new DMesh3(m)) { WrapInput = MeshRobustRepair.InputWraps.None };
+            // (no wrap in place of a filled space: the chains recorded in the tests start from the grid's result, and a wrap of an open patch has ten times the triangles. No limit on the lost surface: an open patch can lose more than a tenth, and the chain goes on with the result)
+            var r = new MeshRobustRepair(new DMesh3(m)) { WrapInput = MeshRobustRepair.InputWraps.None, MaxLostSurfaceShare = 1 };
             bool ok = r.Apply();
             if (!ok) return string.IsNullOrEmpty(r.ResultReason) ? FuzzStepResult.Fail("Apply() false without a ResultReason") : FuzzStepResult.Skip();
             if (!string.IsNullOrEmpty(r.ResultReason)) return FuzzStepResult.Fail("Apply() true with ResultReason: " + r.ResultReason);

@@ -209,7 +209,9 @@ public static class ModelLoader
             if (!applied || repair.Mesh == null || repair.Mesh.TriangleCount == 0)
             {
                 string reason = string.IsNullOrEmpty(repair.ResultReason) ? "repair could not produce a closed solid" : repair.ResultReason;
-                SplitStatus st = IsNonSolidReason(reason, wasClosed) ? SplitStatus.NotASolid : SplitStatus.RepairFailed;
+                // (an open input that lost much open surface is a sheet, as below)
+                bool sheet = !wasClosed && reason == MeshRobustRepair.SurfaceLost && repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OpenSurface);
+                SplitStatus st = sheet || IsNonSolidReason(reason, wasClosed) ? SplitStatus.NotASolid : SplitStatus.RepairFailed;
                 return Fail(st, $"Input is not a valid solid ({reason}).", "MeshRobustRepair.Apply", warnings, loadMs, swRepair.Elapsed.TotalMilliseconds, working);
             }
 

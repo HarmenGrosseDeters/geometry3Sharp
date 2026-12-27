@@ -167,7 +167,23 @@ namespace g3cli.Tests
             string input = m.Path_("fin.obj");
             Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, a, WriteOptions.Defaults).code);
 
-            var (exit, r) = Run("repair", input, m.Path_("fin_out.obj"), "--compact");
+            // a seventh of the surface is gone: refused, unless that is accepted
+            string output = m.Path_("fin_out.obj");
+            var (exit, r) = Run("repair", input, output, "--compact");
+            Assert.Equal(ResultCodes.ExitCode("operation_failed"), exit);
+            Assert.Equal("surface_lost", S(r["result_code"]));
+            Assert.Equal(MeshRobustRepair.SurfaceLost, S(r["result_reason"]));
+            Assert.Equal(new[] { "open_surface" }, r["result_losses"].AsArray().Select(S));
+            Assert.InRange(D(r["gone_surface_share"]), 0.12, 0.15);
+            Assert.Contains("--max-lost-surface-share", r.ToJsonString());
+            Assert.False(System.IO.File.Exists(output));
+            (_, r) = Run("qa", input, "--repair-mode", "robust", "--output", m.Path_("fin_qa_refused.obj"), "--compact");
+            Assert.False(B(r["repair_actions"]["succeeded"]));
+            Assert.Equal("surface_lost", S(r["repair_actions"]["result_code"]));
+            foreach (string wrong in new[] { "-0.1", "1.5" })
+                Assert.Equal(ResultCodes.ExitCode("invalid_arguments"), Run("repair", input, output, "--max-lost-surface-share", wrong, "--compact").Item1);
+
+            (exit, r) = Run("repair", input, output, "--max-lost-surface-share", "0.2", "--compact");
             Assert.Equal(0, exit);
             Assert.Equal(new[] { "open_surface" }, r["result_losses"].AsArray().Select(S));
             Assert.InRange(D(r["lost_surface_share"]), 0.13, 0.15);                  // 4 of 28.4
@@ -175,7 +191,12 @@ namespace g3cli.Tests
             Assert.Contains(r["warnings"].AsArray().Select(S), w => w == "the repair lost open surface (eg a sheet) of the input: " +
                 (100 * D(r["lost_surface_share"])).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of its area");
 
-            (_, r) = Run("qa", input, "--repair-mode", "robust", "--output", m.Path_("fin_qa.obj"), "--compact");
+            // (a loss below the limit)
+            string small = m.Path_("small_fin.obj");
+            foreach (int v in new[] { p, q, s, t })
+                a.SetVertex(v, new Vector3d(a.GetVertex(v).x, 0, 0.3 * a.GetVertex(v).z));
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(small, a, WriteOptions.Defaults).code);
+            (_, r) = Run("qa", small, "--repair-mode", "robust", "--output", m.Path_("fin_qa.obj"), "--compact");
             Assert.True(B(r["repair_actions"]["succeeded"]));
             Assert.Equal(new[] { "open_surface" }, r["repair_actions"]["result_losses"].AsArray().Select(S));
             Assert.Contains(r["warnings"].AsArray().Select(S), w => w.StartsWith("the repair lost open surface"));
@@ -197,7 +218,7 @@ namespace g3cli.Tests
             MeshTransforms.Translate(plate, 0, 0, 1.08);
             new MeshEditor(a).AppendMesh(plate);
             var repair = new MeshRobustRepair(a) {
-                RepairF = x => TestMeshes.CubeMesh(Vector3d.Zero), PassThroughCleanParts = false, ExactResolve = false, CheckLostComponents = false, MinVolumeIoU = 0
+                RepairF = x => TestMeshes.CubeMesh(Vector3d.Zero), PassThroughCleanParts = false, ExactResolve = false, CheckLostComponents = false, MinVolumeIoU = 0, MaxLostSurfaceShare = 1
             };
             Assert.True(repair.Apply(), repair.ResultReason);
             var o = new JsonObject();
@@ -222,6 +243,25 @@ namespace g3cli.Tests
             Assert.Equal(new[] { "thickened_surface" }, o["result_losses"].AsArray().Select(S));
             Assert.InRange(D(o["thickened_surface_share"]), 0.035, 0.042);        // (1 of 25)
             Assert.StartsWith("the repair made thin plates of surface without thickness (eg a flat sheet): ", Commands.LossWarning(repair));
+        }
+
+        [Fact]
+        public void LossWarning_NamesAnUnclearHollowSpace()
+        {
+            // two boxes that touch at x = 0, and a wall that runs inward across the joint: a hollow space, or a box stored inside out
+            var a = new DMesh3();
+            foreach (var (center, half, sign) in new[] { (-0.5, new Vector3d(0.5, 1, 1), 1), (0.5, new Vector3d(0.5, 1, 1), 1), (0.0, new Vector3d(0.7, 0.6, 0.6), -1) }) {
+                DMesh3 box = new GridBox3Generator() { Box = new Box3d(new Vector3d(center, 0, 0), half), EdgeVertices = 2, NoSharedVertices = false }.Generate().MakeDMesh();
+                if (MeshMeasurements.VolumeArea(box, box.TriangleIndices(), box.GetVertex).x * sign < 0)
+                    box.ReverseOrientation();
+                new MeshEditor(a).AppendMesh(box);
+            }
+            var repair = new MeshRobustRepair(a) { MarkLostSurface = false };
+            Assert.True(repair.Apply(), repair.ResultReason);
+            var o = new JsonObject();
+            Commands.AddLosses(o, repair);
+            Assert.Equal(new[] { "unclear_hollow_space" }, o["result_losses"].AsArray().Select(S));
+            Assert.Equal("a wall in several bodies together was read as a hollow space, it can also be a body stored inside out: 1", Commands.LossWarning(repair));
         }
 
         [Fact]
