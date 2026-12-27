@@ -201,13 +201,23 @@ namespace gs
             }
         }
 
+        // the faces of the triangles that have a face in the region: the others stay as they are, and nothing asks for their faces
+        void collect_faces()
+        {
+            var a = new HashSet<int>(); var b = new HashSet<int>();
+            foreach (SlopeTerrainOverlay.Face f in O.Faces)
+                if (f.Region) { a.Add(f.TA); b.Add(f.TB); }
+            for (int i = 0; i < O.Faces.Count; ++i) {
+                SlopeTerrainOverlay.Face f = O.Faces[i];
+                if (a.Contains(f.TA)) add(facesOfA, f.TA, i);
+                if (b.Contains(f.TB)) add(facesOfB, f.TB, i);
+            }
+        }
+
         bool build()
         {
             foreach (SlopeComposite c in Partner != null ? new[] { this, Partner } : new[] { this })
-                for (int i = 0; i < c.O.Faces.Count; ++i) {
-                    add(c.facesOfA, c.O.Faces[i].TA, i);
-                    add(c.facesOfB, c.O.Faces[i].TB, i);
-                }
+                c.collect_faces();
             while (true) {
                 ++Builds;
                 if (build_once() && no_overlaps()) {
@@ -272,16 +282,37 @@ namespace gs
             // terrain vertices with the same position, must not drop out of the check)
             near = new DMesh3(false, false, false, false);
             var box = AxisAlignedBox2d.Empty;
+            var boxes = new List<AxisAlignedBox2d>();
             foreach (Vector3d[] t in made) {
-                box.Contain(t[0].xy); box.Contain(t[1].xy); box.Contain(t[2].xy);
+                boxes.Add(box_of(t)); box.Contain(boxes[boxes.Count - 1]);
                 if (near.AppendTriangle(near.AppendVertex(t[0]), near.AppendVertex(t[1]), near.AppendVertex(t[2])) < 0)
                     throw new InvalidOperationException("SlopeComposite: overlap check");
             }
-            if (near.TriangleCount > 0)
-                foreach (Vector3d[] t in othersWithin(box))
+            if (near.TriangleCount == 0) return new List<Index2i>();
+            // (the made triangles can lie along a long catch line, with much terrain within their common box that none of them is near)
+            var tree = new LooseQuadtree2d(boxes, false);
+            foreach (Vector3d[] t in othersWithin(box)) {
+                var meets = new MeetsAny() { Box = box_of(t), Boxes = boxes };
+                if (tree.Traverse(ref meets))
                     if (near.AppendTriangle(near.AppendVertex(t[0]), near.AppendVertex(t[1]), near.AppendVertex(t[2])) < 0)
                         throw new InvalidOperationException("SlopeComposite: overlap check");
+            }
             return TerrainVolumeDifference.XYOverlapPairs(near);
+        }
+
+        static AxisAlignedBox2d box_of(Vector3d[] t)
+        {
+            var b = new AxisAlignedBox2d(t[0].xy); b.Contain(t[1].xy); b.Contain(t[2].xy);
+            return b;
+        }
+
+        // whether Box meets one of Boxes (inclusive)
+        struct MeetsAny : IQuadtreeVisitor2d
+        {
+            public AxisAlignedBox2d Box;
+            public List<AxisAlignedBox2d> Boxes;
+            public bool TestRegion(AxisAlignedBox2d b) { return b.Intersects(Box); }
+            public bool Visit(int id) { return Boxes[id].Intersects(Box); }
         }
 
         // the triangles of 'all' whose XY box meets 'box' (inclusive)
@@ -322,7 +353,7 @@ namespace gs
             foreach (int ta in A.TriangleIndices()) {
                 if (cancel != null && cancel()) throw new OperationCanceledException();
                 List<int> fl;
-                if (facesOfA.TryGetValue(ta, out fl) == false || fl.Exists(f => O.Faces[f].Region) == false) continue;
+                if (facesOfA.TryGetValue(ta, out fl) == false) continue;
                 if (slope_whole(ta, fl)) {
                     Index3i t = A.GetTriangle(ta);
                     emit(true, A.GetTriangleGroup(ta) + GroupOffset, A.GetVertex(t.a), A.GetVertex(t.b), A.GetVertex(t.c), ta);
@@ -678,14 +709,13 @@ namespace gs
             var mine = new HashSet<int>();
             var theirs = new HashSet<int>();
             foreach (SlopeComposite c in Partner != null ? new[] { this, Partner } : new[] { this })
-                foreach (var kv in c.facesOfB)
-                    if (kv.Value.Exists(f => c.O.Faces[f].Region)) {
-                        Index3i v = B.GetTriangle(kv.Key);
-                        foreach (int x in new[] { v.a, v.b, v.c })
-                            if (cut[x] == false) { cut[x] = true; cutVerts.Add(x); }
-                        replacedSet.Add(kv.Key);
-                        (c == this ? mine : theirs).Add(kv.Key);
-                    }
+                foreach (var kv in c.facesOfB) {
+                    Index3i v = B.GetTriangle(kv.Key);
+                    foreach (int x in new[] { v.a, v.b, v.c })
+                        if (cut[x] == false) { cut[x] = true; cutVerts.Add(x); }
+                    replacedSet.Add(kv.Key);
+                    (c == this ? mine : theirs).Add(kv.Key);
+                }
             // a terrain triangle without a region face that shares an edge with a replaced one, where the replaced one
             // has nodes inside that edge (the toe or a lateral limit along the edge, a catch point on it): it is split
             // at those nodes, so that both share the pieces of the edge (no T-junction); it is replaced too

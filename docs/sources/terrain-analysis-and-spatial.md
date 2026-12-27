@@ -431,15 +431,16 @@ Implemented from the published algorithm (no third-party code read or referenced
 
 ---
 
-## Clean-room uncompressed LAS point-cloud reader (`LasReader`)
+## Clean-room uncompressed LAS reader/writer (`LasReader`, `LasWriter`) and LAZ hook (`ILazDecompressor`)
 
-Implemented from the official ASPRS LAS specifications without reading or copying external LAS/LAZ library code (specifically, `laszip.net`, which is LGPL-2.1, was never read).
+Implemented from the official ASPRS LAS specifications without reading or copying external LAS/LAZ library code (specifically, `laszip.net`, `LAStools`/`LASlib`, and legacy LGPL-2.x `LASzip`, which are LGPL-2.1, were never read).
 
 | Part | Source |
 |---|---|
 | LAS 1.5 public header (393 bytes), VLRs, EVLRs, point data record formats 6–10, OGC WKT CRS (`LASF_Projection`, record ID 2112), superseded VLR (`LASF_Spec`, record ID 7) | American Society for Photogrammetry and Remote Sensing (ASPRS), *LAS Specification 1.5 - R00* (<https://lasformat.org/latest/02.00_definition.html>, <https://github.com/ASPRSorg/LAS/releases>) |
-| Legacy LAS 1.0–1.4 public headers (227/235/375 bytes) and point data record formats 0–5 (3-bit return numbers, 5-bit classes, 3-bit flags, RGB offsets) | ASPRS, *LAS Specification 1.4 - R16* (<https://github.com/ASPRSorg/LAS/releases>) |
-| LAZ detection (`Compressed` status: high bit `0x80` on the point data record format byte and/or `laszip encoded` VLR record ID 22204) | Public LASzip header convention (confirmed on real LAZ files and via `laspy`, BSD-2-Clause, used strictly as an outside validation tool and not committed) |
+| LAS 1.2 (227-byte header, formats 0–3) and LAS 1.0–1.4 public headers (227/235/375 bytes), formats 0–5 and 6–8, Global Encoding WKT bit 4, legacy vs. 64-bit counts (`LasReader`, `LasWriter`) | ASPRS, *LAS Specification 1.2*, *LAS Specification 1.4 - R15* (July 2019), and *R16* (<https://github.com/ASPRSorg/LAS/releases>) |
+| LAZ detection (`Compressed` status: high bit `0x80` on the point data record format byte and/or `laszip encoded` VLR/EVLR record ID 22204) | Public LASzip header convention (confirmed on real LAZ files and via `laspy`, BSD-2-Clause, used strictly as an outside validation tool and not committed) |
+| Stage 0 LAZ decompression license gate ([LAZ_DECOMPRESSION.md](../internal/design/LAZ_DECOMPRESSION.md)): approved permissive references (`laz-rs`, Apache-2.0; `LASzip` 3.x repo only, Apache-2.0 grant 2021-10-18) vs. prohibited LGPL-2.1 `LAStools`/`LASlib`/`laszip.net` | `github.com/laz-rs/laz-rs` (Apache-2.0), `github.com/LASzip/LASzip` (Apache-2.0), rapidlasso *LAZ Specification 1.4 - R1* (<https://downloads.rapidlasso.de/doc/LAZ_Specification_1.4_R1.pdf>) |
 
 ## Terrain contours and height profiles (`TerrainContours`, `TerrainProfile`)
 
