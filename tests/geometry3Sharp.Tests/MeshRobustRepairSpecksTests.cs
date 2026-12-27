@@ -1,0 +1,251 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// The grid step of MeshRobustRepair closes tiny bodies beside the rim of a hole, which stand for nothing in the input: they are dropped (#4098). Pieces of real thin parts, small separate parts
+    /// and small hollow spaces stay
+    /// </summary>
+    public class MeshRobustRepairSpecksTests
+    {
+        static DMesh3 Box(Vector3d center, Vector3d half, int n = 1, bool outward = true)
+        {
+            DMesh3 m = new GridBox3Generator() { Box = new Box3d(center, half), EdgeVertices = n + 1, NoSharedVertices = false }.Generate().MakeDMesh();
+            if (Invariance.Volume(m) > 0 != outward) m.ReverseOrientation();
+            return m;
+        }
+        static DMesh3 Joined(params DMesh3[] parts)
+        {
+            var m = new DMesh3();
+            foreach (DMesh3 p in parts) MeshEditor.Append(m, p);
+            return m;
+        }
+        static DMesh3 Torus(double tube, int around, int across)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < around; ++i)
+                for (int j = 0; j < across; ++j) {
+                    double u = 2 * Math.PI * i / around, v = 2 * Math.PI * j / across, r = 1 + tube * Math.Cos(v);
+                    m.AppendVertex(new Vector3d(r * Math.Cos(u), r * Math.Sin(u), tube * Math.Sin(v)));
+                }
+            Func<int, int, int> at = (i, j) => (i % around) * across + j % across;
+            for (int i = 0; i < around; ++i)
+                for (int j = 0; j < across; ++j) {
+                    m.AppendTriangle(at(i, j), at(i + 1, j), at(i + 1, j + 1));
+                    m.AppendTriangle(at(i, j), at(i + 1, j + 1), at(i, j + 1));
+                }
+            return m;
+        }
+        // without the connected patch of this share of the triangles around triangle start
+        static DMesh3 WithHole(DMesh3 mesh, int start, double share)
+        {
+            var m = new DMesh3(mesh);
+            var seen = new HashSet<int>() { start };
+            var next = new Queue<int>(seen);
+            var patch = new List<int>();
+            while (patch.Count < share * mesh.TriangleCount) {
+                int t = next.Dequeue();
+                patch.Add(t);
+                Index3i nbr = mesh.GetTriNeighbourTris(t);
+                for (int j = 0; j < 3; ++j)
+                    if (seen.Add(nbr[j])) next.Enqueue(nbr[j]);
+            }
+            foreach (int t in patch)
+                m.RemoveTriangle(t);
+            return new DMesh3(m, true);
+        }
+        static MeshRobustRepair Repaired(DMesh3 input, bool keep = false, int resolution = 48)
+        {
+            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = resolution, KeepSpecksForTests = keep };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
+            Assert.True(r.Mesh.IsClosed());
+            Assert.True(Invariance.AllFinite(r.Mesh));
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r.ResultPath);
+            return r;
+        }
+        static List<int[]> Bodies(DMesh3 m)
+        {
+            var c = new MeshConnectedComponents(m);
+            c.FindConnectedT();
+            return c.Components.Select(x => x.Indices).OrderBy(x => x.Length).ToList();
+        }
+        static HashSet<string> Triangles(DMesh3 m, IEnumerable<int> ids)
+        {
+            return new HashSet<string>(ids.Select(t => string.Join(" ", new[] { 0, 1, 2 }.Select(j => m.GetVertex(m.GetTriangle(t)[j])).Select(p => p.x.ToString("R") + "," + p.y.ToString("R") + "," + p.z.ToString("R")).OrderBy(s => s, StringComparer.Ordinal))));
+        }
+
+        public static IEnumerable<object[]> Tori() => new[] { new object[] { 0.2, 0 }, new object[] { 0.2, 7 }, new object[] { 0.3, 201 } };
+
+        /// <summary> a ring with a large hole: the bodies beside the rim are gone, and every other triangle is as before </summary>
+        [Theory, MemberData(nameof(Tori))]
+        public void SpecksBesideTheRimOfAHole_AreDropped_AndNothingElse(double tube, int start)
+        {
+            DMesh3 input = WithHole(Torus(tube, 20, 11), start, 0.35);
+            MeshRobustRepair r = Repaired(input), kept = Repaired(input, true);
+            List<int[]> before = Bodies(kept.Mesh);
+            Assert.InRange(before.Count, 6, 14);
+            Assert.Single(Bodies(r.Mesh));
+            Assert.Equal(before.Count - 1, r.SpecksDropped);
+            Assert.Equal(0, kept.SpecksDropped);
+            Assert.Equal(Triangles(kept.Mesh, before.Last()), Triangles(r.Mesh, r.Mesh.TriangleIndices()));
+            Assert.Equal(kept.ResultLosses, r.ResultLosses);
+            // without the checks of the result it is the plain grid result
+            var plain = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 48, MinVolumeIoU = 0 };
+            Assert.True(plain.Apply(), plain.ResultReason);
+            Assert.Equal(0, plain.SpecksDropped);
+        }
+
+        [Theory, MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void SpecksBesideTheRimOfAHole_AreDropped_InEveryFrame(string frame)
+        {
+            Similarity sim = Similarity.ByName(frame);
+            DMesh3 input = WithHole(Torus(0.2, 20, 11), 7, 0.35);
+            MeshRobustRepair r = Repaired(Invariance.Transformed(input, sim)), one = Repaired(input);
+            Assert.Single(Bodies(r.Mesh));
+            Assert.InRange(r.SpecksDropped, 1, 30);
+            if (sim == Similarity.Pow2Small || sim == Similarity.Pow2Large) {
+                Assert.Equal(one.SpecksDropped, r.SpecksDropped);
+                Assert.Equal("", Invariance.Difference(one.Mesh, Invariance.MappedBack(r.Mesh, sim)));
+            }
+        }
+
+        [Fact]
+        public void Reuse_AndOrderOfTheTriangles()
+        {
+            DMesh3 input = WithHole(Torus(0.2, 20, 11), 7, 0.35);
+            MeshRobustRepair r = Repaired(input);
+            DMesh3 first = r.Mesh;
+            Assert.True(r.SpecksDropped > 0);
+            r.Mesh = Box(Vector3d.Zero, Vector3d.One);
+            Assert.True(r.Apply());
+            Assert.Equal(0, r.SpecksDropped);
+            r.Mesh = new DMesh3(input);
+            Assert.True(r.Apply());
+            Assert.Equal("", Invariance.Difference(first, r.Mesh));
+            Assert.Single(Bodies(Repaired(Invariance.Permuted(input, 3)).Mesh));
+        }
+
+        /// <summary> a wire that is thinner than a cell comes back in pieces, beside a body with a hole: the pieces are real, the specks of the body are not </summary>
+        static bool Center(Vector3d p) => p.x * p.x + p.y * p.y < 0.45;
+        [Fact]
+        public void PiecesOfAThinWire_SmallParts_AndSmallHollows_Stay()
+        {
+            DMesh3 ring = WithHole(Torus(0.2, 20, 11), 7, 0.35);
+            // (all inside the ring, so that one grid takes them together. The wire is thick in two places and far thinner than a cell elsewhere)
+            DMesh3 wire = Box(Vector3d.Zero, new Vector3d(0.6, 0.03, 0.03), 12);
+            foreach (int v in wire.VertexIndices()) {
+                Vector3d p = wire.GetVertex(v);
+                double thick = Math.Abs(Math.Abs(p.x) - 0.3) < 0.11 ? 1 : 0.1;
+                wire.SetVertex(v, new Vector3d(p.x, thick * p.y, thick * p.z));
+            }
+            // (open at one end, or it would be put back as a whole)
+            wire.RemoveTriangle(wire.TriangleIndices().First(t => Math.Abs(wire.GetTriNormal(t).x) > 0.9));
+            DMesh3 small = Box(new Vector3d(0, 0.4, 0), new Vector3d(0.05, 0.05, 0.05), 2);
+            DMesh3 block = Box(new Vector3d(0, -0.45, 0), new Vector3d(0.15, 0.15, 0.15), 2), hollow = Box(new Vector3d(0, -0.45, 0), new Vector3d(0.07, 0.07, 0.07), 1, false);
+            DMesh3 input = Joined(ring, wire, small, block, hollow);
+            MeshRobustRepair r = Repaired(input), kept = Repaired(input, true);
+            Assert.True(r.SpecksDropped > 0);
+            Func<DMesh3, Func<Vector3d, bool>, List<int[]>> at = (m, where) => Bodies(m).Where(b => where(m.GetTriCentroid(b[0]))).ToList();
+            foreach (var (name, where, atLeast) in new (string, Func<Vector3d, bool>, int)[] { ("wire", p => Center(p) && Math.Abs(p.y) < 0.25, 2), ("small part", p => Center(p) && p.y > 0.25, 1), ("block and hollow", p => Center(p) && p.y < -0.25, 2) }) {
+                List<int[]> now = at(r.Mesh, where), then = at(kept.Mesh, where);
+                Assert.True(then.Count >= atLeast, name + " " + then.Count);
+                Assert.Equal(name + " " + then.Count, name + " " + now.Count);
+            }
+            Assert.Equal(6, Bodies(r.Mesh).Count);         // (the ring, two pieces of the wire, the small part, the block and its hollow)
+        }
+
+        const double Cell = 0.1;
+        // the walls x = 1 and y = 1, one sheet of single triangles, with the solid at smaller x and y
+        static DMesh3 Walls(bool soup = false)
+        {
+            DMesh3 m = Box(Vector3d.Zero, Vector3d.One, 2);
+            foreach (int t in m.TriangleIndices().Where(t => m.GetTriNormal(t).x + m.GetTriNormal(t).y < 0.5).ToList())
+                m.RemoveTriangle(t);
+            m = new DMesh3(m, true);
+            if (soup == false)
+                return m;
+            var s = new DMesh3();
+            foreach (int t in m.TriangleIndices()) {
+                Index3i tv = m.GetTriangle(t);
+                s.AppendTriangle(s.AppendVertex(m.GetVertex(tv.a)), s.AppendVertex(m.GetVertex(tv.b)), s.AppendVertex(m.GetVertex(tv.c)));
+            }
+            return s;
+        }
+        // is the body dropped from a result that has a large body, too?
+        static bool Dropped(DMesh3 body, DMesh3 input, double cell = Cell, Func<bool> cancelF = null)
+        {
+            DMesh3 large = Box(new Vector3d(-0.5, -0.5, 0), new Vector3d(1.4, 1.4, 1)), result = Joined(body, large);
+            int dropped = MeshRobustRepairSpecks.Drop(result, input, cell, cancelF ?? (() => false));
+            Assert.Equal(dropped, 2 - Bodies(result).Count);
+            Assert.Equal(large.TriangleCount, Bodies(result).Last().Length);
+            return dropped == 1;
+        }
+
+        [Fact]
+        public void WhichBodiesAreSpecks()
+        {
+            Func<double, double, double, DMesh3> speck = (x, y, z) => Box(new Vector3d(x, y, z), new Vector3d(0.03, 0.03, 0.03));
+            foreach (bool soup in new[] { false, true }) {
+                DMesh3 walls = Walls(soup);
+                // on one side of the sheet, also at its edge, a hollow one, and one with nothing near it
+                Assert.True(Dropped(speck(1.01, 0, 0.3), walls));
+                Assert.True(Dropped(speck(1, 1, 0.3), walls));
+                Assert.True(Dropped(Box(new Vector3d(1.01, 0, 0.3), new Vector3d(0.03, 0.03, 0.03), 1, false), walls));
+                Assert.True(Dropped(speck(3, 3, 3), walls));
+                // up to 16 cells across
+                Assert.True(Dropped(Box(new Vector3d(1, 0, 0), new Vector3d(0.03, 0.03, 0.79)), walls));
+                Assert.False(Dropped(Box(new Vector3d(1, 0, 0), new Vector3d(0.03, 0.03, 0.81)), walls));
+                // a thin plate has a second side
+                DMesh3 back = Box(new Vector3d(0.99, 0, 0), new Vector3d(0.01, 1, 1), 2);
+                Assert.False(Dropped(speck(1, 0, 0.3), Joined(walls, back)));
+                // a part of its own, closed, or a flake: kept if the body is about as large as it, also if the wall is near
+                DMesh3 flake = new DMesh3();
+                flake.AppendTriangle(flake.AppendVertex(new Vector3d(1.05, 0, 0.3)), flake.AppendVertex(new Vector3d(1.05, 0.1, 0.3)), flake.AppendVertex(new Vector3d(1.05, 0, 0.4)));
+                Assert.False(Dropped(speck(1.05, 0.03, 0.33), Joined(walls, flake)));
+                Assert.False(Dropped(speck(3, 3, 3), Joined(walls, speck(3, 3, 3))));
+                // a large sheet of its own is another wall
+                DMesh3 sheet = new DMesh3();
+                sheet.AppendTriangle(sheet.AppendVertex(new Vector3d(3, -1, -1)), sheet.AppendVertex(new Vector3d(3, 1, -1)), sheet.AppendVertex(new Vector3d(3, 0, 1)));
+                Assert.True(Dropped(speck(3, 0, 0), Joined(walls, sheet)));
+            }
+        }
+
+        [Fact]
+        public void NothingToAsk_AndACancel_DropNothing()
+        {
+            DMesh3 speck = Box(new Vector3d(1.01, 0, 0.3), new Vector3d(0.03, 0.03, 0.03)), walls = Walls();
+            Assert.False(Dropped(speck, walls, Cell, () => true));
+            foreach (double cell in new[] { 0, -1, double.NaN, double.PositiveInfinity })
+                Assert.False(Dropped(speck, walls, cell));
+            Assert.False(Dropped(speck, new DMesh3()));
+            Assert.Equal(0, MeshRobustRepairSpecks.Drop(new DMesh3(), walls, Cell, () => false));
+            // a single body is the result, however small, and of several the largest stays
+            Assert.Equal(0, MeshRobustRepairSpecks.Drop(speck, walls, Cell, () => false));
+            DMesh3 two = Joined(speck, Box(new Vector3d(1.01, 0.5, 0.3), new Vector3d(0.03, 0.03, 0.04)));
+            Assert.Equal(1, MeshRobustRepairSpecks.Drop(two, walls, Cell, () => false));
+            Assert.InRange(Invariance.Volume(two), 0.06 * 0.06 * 0.08 * 0.999, 0.06 * 0.06 * 0.08 * 1.001);
+        }
+
+        /// <summary> a cancel while the specks are searched is a cancel of the repair </summary>
+        [Fact]
+        public void ACancelInTheRepair_ReturnsFalse()
+        {
+            DMesh3 input = WithHole(Torus(0.2, 20, 11), 7, 0.35);
+            int specks = 0;
+            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 48 };
+            r.CancelF = () => {
+                if (new System.Diagnostics.StackTrace().GetFrames().Any(f => f.GetMethod()?.DeclaringType == typeof(MeshRobustRepairSpecks)))
+                    ++specks;
+                return specks > 0;
+            };
+            Assert.False(r.Apply());
+            Assert.True(specks > 0);
+        }
+    }
+}

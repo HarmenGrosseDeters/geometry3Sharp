@@ -216,6 +216,7 @@ namespace gs
             ResultPath = c.ResultPath;
             UsedInput = c.UsedInput;
             UsedSolidify = c.UsedSolidify;
+            SpecksDropped = c.SpecksDropped;
             SolidifyResolved = c.SolidifyResolved;
             LostPartsPutBack = c.LostPartsPutBack;
             UsedExactResolve = c.UsedExactResolve;
