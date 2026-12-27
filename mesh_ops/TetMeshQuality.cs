@@ -147,8 +147,7 @@ namespace gs
         {
             double m = Math.Max(a.MaxAbs, Math.Max(b.MaxAbs, Math.Max(c.MaxAbs, d.MaxAbs)));
             if (!(m <= double.MaxValue)) return;
-            if (m > 1e300) { scale(ref a, -8); scale(ref b, -8); scale(ref c, -8); scale(ref d, -8); }       // (so that the differences are finite)
-            double l = Math.Max((b - a).MaxAbs, Math.Max((c - a).MaxAbs, (d - a).MaxAbs)); if (!(l > 0)) return;
+            double l = Math.Max((b - a).MaxAbs, Math.Max((c - a).MaxAbs, (d - a).MaxAbs)); if (!(l > 0)) return;       // (infinite: the difference of two very large ones, the exponent is 1024 then)
             int e = -exponent_of(l); scale(ref a, e); scale(ref b, e); scale(ref c, e); scale(ref d, e);
         }
         static int exponent_of(double x) { int e = 0; while (x < 1e-300) { x *= 1.8446744073709552e19; e -= 64; } return e + (int)((BitConverter.DoubleToInt64Bits(x) >> 52) & 0x7FF) - 1023; }
