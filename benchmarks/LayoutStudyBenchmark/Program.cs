@@ -703,7 +703,7 @@ static class Program
 
     // ---- B.3: Interleaved DVector Prototypes (Baseline vs Blocks T[][] vs Single T[] + OLD-vs-OLD Control) ----
 
-    static int RunDVecBenchMode(string dataDir, string featureArg, int defaultRounds)
+    static int RunDVecBenchMode(string dataDir, string featureArg, int defaultRounds, string modelFilter = null)
     {
         string benchRoot = FindBenchRoot();
         string baseDll = WorkerDll(benchRoot, "BaselineWorker", "BaselineWorker.dll");
@@ -726,6 +726,10 @@ static class Program
         Console.WriteLine($"# Edge-case parity check (DVector + TriangleFilterF + ties + degenerates + empty + modified): OK ({ecA})");
 
         var models = LoadSelection(dataDir);
+        if (!string.IsNullOrEmpty(modelFilter)) {
+            var wanted = new HashSet<string>(modelFilter.Split(','));
+            models = models.Where(m => wanted.Contains(m.id)).ToList();
+        }
         string[] features = featureArg == "all"
             ? new[] { "meshbuild", "repair", "boolean", "offset", "remesh", "reduce" }
             : featureArg.Split(',');
@@ -924,7 +928,7 @@ static class Program
         );
     }
 
-    static int RunDVecRssMode(string dataDir, string featureArg)
+    static int RunDVecRssMode(string dataDir, string featureArg, string modelFilter = null)
     {
         string benchRoot = FindBenchRoot();
         string baseDll = WorkerDll(benchRoot, "BaselineWorker", "BaselineWorker.dll");
@@ -932,6 +936,10 @@ static class Program
         string singleDll = WorkerDll(benchRoot, "SingleWorker", "SingleWorker.dll");
 
         var models = LoadSelection(dataDir);
+        if (!string.IsNullOrEmpty(modelFilter)) {
+            var wanted = new HashSet<string>(modelFilter.Split(','));
+            models = models.Where(m => wanted.Contains(m.id)).ToList();
+        }
         string[] features = featureArg == "all"
             ? new[] { "meshbuild", "repair", "boolean", "offset", "remesh", "reduce" }
             : featureArg.Split(',');
@@ -983,7 +991,7 @@ static class Program
     static int Main(string[] args)
     {
         if (args.Length < 2) {
-            Console.Error.WriteLine("Usage: LayoutStudyBenchmark <profile|dvec-bench|dvec-rss> <thingi-dir> [feature|all] [minMsOrRounds]");
+            Console.Error.WriteLine("Usage: LayoutStudyBenchmark <profile|dvec-bench|dvec-rss> <thingi-dir> [feature|all] [minMsOrRounds] [modelFilter]");
             return 2;
         }
         string mode = args[0];
@@ -996,10 +1004,12 @@ static class Program
         }
         if (mode == "dvec-bench") {
             int rounds = args.Length > 3 ? int.Parse(args[3], Inv) : 5;
-            return RunDVecBenchMode(dataDir, feat, rounds);
+            string modelFilter = args.Length > 4 ? args[4] : null;
+            return RunDVecBenchMode(dataDir, feat, rounds, modelFilter);
         }
         if (mode == "dvec-rss") {
-            return RunDVecRssMode(dataDir, feat);
+            string modelFilter = args.Length > 3 ? args[3] : null;
+            return RunDVecRssMode(dataDir, feat, modelFilter);
         }
         Console.Error.WriteLine($"Unknown mode: {mode}");
         return 2;
