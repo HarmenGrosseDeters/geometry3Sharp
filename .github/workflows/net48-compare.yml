@@ -60,46 +60,53 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I guard/tools/dispatch_guard.py
 
-  # Run branch, never merge: times per test on Windows for the selection of batch thirteen (PR 4298), with it and without it (master before it), one after the other on the same machine
-  times:
+  # Run branch, never merge: the pipeline on four web pairs as a user calls it, before and with PR 4129 (and 4226), on Windows and Linux
+  pipeline:
     needs: guard
     if: github.repository == 'harmengrossedeters/geometry3Sharp'
-    runs-on: windows-latest   # GitHub-hosted only, never self-hosted
-    timeout-minutes: 200
+    runs-on: ${{ matrix.os }}   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        tfm: [net10.0, net48]
+        include:
+          - { os: windows-latest, tfms: 'net10.0,net48' }
+          - { os: ubuntu-latest, tfms: 'net10.0' }
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          path: tools-src
-          persist-credentials: false
+        with: { ref: '${{ github.sha }}', path: cured, persist-credentials: false }
       - uses: actions/checkout@v4
-        with:
-          ref: 6bd12134bb3656dca54d981190f0fe207ec82958
-          path: with
-          persist-credentials: false
+        with: { ref: 6bd12134bb3656dca54d981190f0fe207ec82958, path: batch, persist-credentials: false }
       - uses: actions/checkout@v4
-        with:
-          ref: 270c28cf8fcaa8b17e9ce4a576d55779aae7307c
-          path: without
-          persist-credentials: false
+        with: { ref: 270c28cf8fcaa8b17e9ce4a576d55779aae7307c, path: master, persist-credentials: false }
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Run both (every test with its time in the log)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build
         shell: bash
         run: |
-          set -o pipefail
-          F="$(cat tools-src/tools/$([ "${{ matrix.tfm }}" = net48 ] && echo net48_filter.txt || echo win_filter.txt))"
-          P=$([ "${{ matrix.tfm }}" = net48 ] && echo "-p:TestNet48=true" || echo "")
-          for arm in with without; do
-            (cd $arm; echo "arm $arm $(git rev-parse HEAD)"; dotnet build tests/geometry3Sharp.Tests -c Release -f ${{ matrix.tfm }} $P -v q -nologo | tail -3)
+          set -e
+          for d in cured batch master; do echo "$d $(git -C $d rev-parse HEAD)"; done; dotnet --version
+          for d in cured batch master; do
+            for f in $(echo "${{ matrix.tfms }}" | tr , ' '); do
+              dotnet build cured/benchmarks/PipeTimes -c Release -f $f "-p:Lib=../../../$d" -v q -nologo | tail -3
+              mkdir -p pt/$d; cp -r cured/benchmarks/PipeTimes/bin/Release/$f pt/$d/
+            done
           done
-          for arm in with without; do
-            echo "start $arm $(date -u +%T)"
-            (cd $arm; timeout 4200 dotnet test tests/geometry3Sharp.Tests -c Release -f ${{ matrix.tfm }} --no-build $P --blame-hang --blame-hang-timeout 10m --filter "$F" --logger "console;verbosity=normal" | grep --line-buffered -E "^ +(Passed|Failed) .*\[|aborted|^Total|^Test Run|Passed:|Failed:") || echo "arm $arm ended with an error or at the time limit"
-            echo "end $arm $(date -u +%T)"
-          done
+          dotnet build cured/benchmarks/EndToEndBoolean -c Release -v q -nologo | tail -3
+          python -m pip install -q numpy==2.5.3 manifold3d==4.0.0 libigl==2.6.3 trimesh==5.2.6 scipy==1.18.1
+      - name: Time (models from huggingface, outside the repository, never uploaded)
+        shell: bash
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          set -e
+          W="$PWD"; D="$RUNNER_TEMP/data"; mkdir -p "$D/meshes"
+          cd cured/benchmarks/EndToEndBoolean
+          python end_to_end.py plan "$D" "$D/cases.jsonl" --pairs 980 --source objaverse-all --max-tris 50000 --only 755,822,837,748
+          python end_to_end.py fetch "$D" "$D/cases.jsonl"
+          cd "$W"
+          python cured/benchmarks/PipeTimes/drive.py "$D" "$D/cases.jsonl" cured/benchmarks/EndToEndBoolean/bin/Release/net10.0/EndToEndBoolean.dll 3 "${{ matrix.tfms }}" master=pt/master master-on=pt/master batch=pt/batch cured=pt/cured

@@ -41,6 +41,7 @@ namespace gs
         internal const double AddedDistance = MeshRobustRepair.AddedSurfaceTolerance;
         const int Samples = 1024, LeastSamples = 16;    // (points on all of the new surface, and on each piece of it)
         const int Ways = 256;                           // (one of them may slip through a seam; a window that takes 2 % of the view leaves the space open)
+        const int WayStep = 99;                         // (odd, so every way is asked once: ways that follow each other look to different sides, and an opening is met early)
         const double Closed = 0.5;                      // (of the points on a piece, as many are closed off at least)
         const double AtEdge = 0.02;                     // (how near to a free edge the rim has to be, as a share of the size: a grid or a wrap ends some cells beside it)
         const double OpenRim = 0.5;                     // (with more than this share of its rim there it closes an opening)
@@ -155,14 +156,10 @@ namespace gs
             }
             if (at.Count == 0)
                 return 0;
+            // (the two rays along the direction first: where nothing is seen on one side of the piece the smaller part is 0, whatever the many ways say)
             var depths = new Vector2d[at.Count];
-            var closed = new bool[at.Count];
             each(at.Count, i => {
                 (Vector3d p, Vector3d n) = at[i];
-                for (int j = 0, open = 0; j < Ways; ++j)
-                    if (double.IsInfinity(Depth(file, p, WayOf(j))) && ++open > 1)
-                        return;
-                closed[i] = true;
                 double slope = n.Dot(along);
                 Vector3d way = slope < 0 ? -along : along;
                 double seen(Vector3d d)
@@ -180,15 +177,28 @@ namespace gs
                 }
                 depths[i] = new Vector2d(seen(way), seen(-way));
             });
+            Vector2d sum = Vector2d.Zero;
+            foreach (Vector2d d in depths)
+                sum += d;
+            if (!(Math.Min(sum.x, sum.y) > 0))
+                return 0;
+            var closed = new bool[at.Count];
+            each(at.Count, i => {
+                for (int j = 0, open = 0; j < Ways; ++j)
+                    if (file.HitsAnyTriangle(new Ray3d(at[i].p, WayOf(j * WayStep % Ways), true)) == false && ++open > 1)
+                        return;
+                closed[i] = true;
+            });
             // (deep in a space with one side open nearly every way ends at the file too, so the piece is asked as a whole)
             int inside = 0;
             foreach (bool c in closed)
                 inside += c ? 1 : 0;
             if (inside < Closed * at.Count)
                 return 0;
-            Vector2d sum = Vector2d.Zero;
-            foreach (Vector2d d in depths)
-                sum += d;
+            sum = Vector2d.Zero;
+            for (int i = 0; i < closed.Length; ++i)
+                if (closed[i])
+                    sum += depths[i];
             return Math.Min(sum.x, sum.y) * total / at.Count;
         }
 
