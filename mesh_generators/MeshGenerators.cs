@@ -134,7 +134,8 @@ namespace g3
         /// <summary> Create a new DMesh3 from the generated arrays. Generate() must have been called. </summary>
         public virtual DMesh3 MakeDMesh()
         {
-            DMesh3 m = new DMesh3();
+            // (without a normals array: MakeMesh enables it where the generator's normals are wanted, so that none are claimed otherwise, #4360)
+            DMesh3 m = DMesh3.WithoutNormals();
             MakeMesh(m);
             return m;
         }

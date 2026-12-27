@@ -138,7 +138,7 @@ namespace g3
         /// </summary>
         public void Generate()
         {
-            Mesh = new DMesh3();
+            Mesh = DMesh3.WithoutNormals();
 
             VertexHash = new Dictionary<Vector3d, int>();
 
