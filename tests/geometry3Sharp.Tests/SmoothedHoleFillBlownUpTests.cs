@@ -393,6 +393,79 @@ namespace geometry3Sharp.Tests
             AssertSameBits(old, m);
         }
 
+        // an open tray, 20 long and 1 wide, with 'fine' short edges around one corner of its rim
+        static DMesh3 Tray(int fine, double round)
+        {
+            const double L = 20;
+            var P = new List<Vector2d> { new Vector2d(L, 0), new Vector2d(L, 1), new Vector2d(0, 1) };
+            for (int i = 0; i <= fine; ++i) {
+                double t = Math.PI + 0.5 * Math.PI * i / fine;
+                P.Add(new Vector2d(round + round * Math.Cos(t), round + round * Math.Sin(t)));
+            }
+            var m = new DMesh3();
+            for (int k = 0; k < 2; ++k)
+                foreach (Vector2d q in P) m.AppendVertex(new Vector3d(q.x, q.y, -0.5 * k));
+            int N = P.Count, bottom = m.AppendVertex(new Vector3d(L / 2, 0.5, -0.5));
+            for (int i = 0; i < N; ++i) {
+                int j = (i + 1) % N;
+                m.AppendTriangle(i, N + i, N + j);
+                m.AppendTriangle(i, N + j, j);
+                m.AppendTriangle(bottom, N + j, N + i);
+            }
+            return m;
+        }
+
+        // edges of very different lengths around the hole: its remeshing makes far more triangles than it keeps, and the fill is declined in the end. The flat
+        // triangulation comes next, as after the whole remeshing (#4081)
+        [Theory]
+        [InlineData(400, 0.3, 0, true)] [InlineData(400, 0.3, 100000, false)] [InlineData(300, 0.1, 0, false)]
+        public void ARemeshingInsideTheHoleThatOvershootsFar_IsStopped(int fine, double round, double limit, bool stopped)
+        {
+            DMesh3 m = Tray(fine, round);
+            SmoothedHoleFill f = Fill(m);
+            f.ConstrainToHoleInterior = true;
+            f.TrialTriangles = NoTrial;
+            if (limit > 0) f.OvershootTriangles = limit;
+            Assert.True(f.Apply());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            int rim = fine + 4;
+            Assert.Equal(rim - 2, f.FillTriangles.Length);
+            if (stopped) Assert.InRange(f.MostTriangles, rim - 2, rim);
+            else Assert.True(f.MostTriangles > 15000, $"{f.MostTriangles}");
+        }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void ARemeshingInsideTheHoleThatOvershootsFar_IsStoppedInEveryFrame(string name)
+        {
+            DMesh3 m = Invariance.Transformed(Tray(200, 0.1), Similarity.ByName(name));
+            SmoothedHoleFill f = Fill(m);
+            f.OvershootTriangles = 4000;
+            f.TrialTriangles = NoTrial;
+            f.ConstrainToHoleInterior = true;
+            Assert.True(f.Apply());
+            Assert.Equal(2, f.AttemptCount);
+            Assert.InRange(f.MostTriangles, 202, 204);
+        }
+
+        // the trial shows that the fill swells into the mesh, and a small box in the opening leaves no flat one either. Then no other fill that swells as far is
+        // remeshed, no shorter edges are tried after a large fill, and the surroundings are left alone where they would need very many triangles (#4081)
+        [Theory]
+        [InlineData(false, 0, 5, 12000)] [InlineData(true, 5000, 6, 1000)] [InlineData(true, 0, 6, 28000)]
+        public void AfterTheTrialStruck_AndTheFlatFillWasDeclined_LittleIsTried(bool surroundings, double limit, int attempts, int most)
+        {
+            DMesh3 m = Horn(1.4, false, Large);
+            new MeshEditor(m).AppendMesh(new TrivialBox3Generator { Box = new Box3d(new Vector3d(0.3, 0.1, 0), 0.02 * Vector3d.One) }.Generate().MakeDMesh());
+            var before = new DMesh3(m);
+            SmoothedHoleFill f = Fill(m);
+            f.ConstrainToHoleInterior = !surroundings;
+            if (limit > 0) f.StruckSurroundings = limit;
+            Assert.False(f.Apply());
+            Assert.Equal(attempts, f.AttemptCount);
+            Assert.InRange(f.MostTriangles, most / 2, most);
+            AssertSameMesh(before, m);
+        }
+
         // a fill that cuts the mesh but grew little may come out well in the end: it is made (#4081)
         [Theory]
         [InlineData(0.05)] [InlineData(0.07)]
