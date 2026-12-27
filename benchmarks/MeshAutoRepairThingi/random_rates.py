@@ -37,6 +37,7 @@ PAIR = ("robust", "robust_old")
 CLEAN_BIN = os.path.join(ra.BENCH_DIR, "bin", "Release", "clean_reference")      # built here on first use: the input without repeated triangles, neighbours turned to agree
 STOP_S, REPEAT_S = 200.0, (100.0, 144.0)    # a paired repair is stopped later than its limit, and one that ends near the limit is made three times: the median decides, not the machine
 MODES = [*PAIR] + ra.MODES
+WHY_BIN = os.path.join(ra.BENCH_DIR, "bin", "Release", "why_wrong")
 JUDGE_TIMEOUT_S = 300.0
 MAX_LOST = 0.001            # share of the surface seen from outside that may be missing (farther than 1 % of the diagonal), as PrintPrep
 MAX_ADDED = 0.001           # share of the result's surface that may be new and close no opening
@@ -133,7 +134,7 @@ def repair_and_judge(in_g3ar, mode, td, paired=False, clean=None):
     if os.path.exists(out):
         os.remove(out)
     def repair(target):
-        return ra._run_subprocess_json(["dotnet", OLD_DLL if mode == "robust_old" else ra.DRIVER_DLL, "repair", in_g3ar, "robust" if mode in PAIR else mode, target], STOP_S if paired else REPAIR_TIMEOUT_S)
+        return ra._run_subprocess_json(["dotnet", OLD_DLL if mode == "robust_old" else ra.DRIVER_DLL, "repair", in_g3ar, "robust" if mode in PAIR else mode, target], STOP_S if paired else 400.0)      # (400 s: here a slow file gets its result too, so that it can be looked at)
     drv, wall, late, crashed, err = repair(out)
     times = []
     if paired and not crashed:
@@ -173,6 +174,17 @@ def repair_and_judge(in_g3ar, mode, td, paired=False, clean=None):
     if isinstance(j, dict):
         row.update({k: v for k, v in j.items() if not k.endswith("signed_volume") or mode in PAIR})
     return row
+
+
+def why_wrong(src, clean, out):
+    """the facts of why_wrong.cpp as text, against the file without copies and with neighbours turned to agree if there is one"""
+    if not os.path.exists(WHY_BIN):
+        subprocess.run(["g++", "-O3", "-std=c++17", "-pthread", "-o", WHY_BIN, os.path.join(ra.BENCH_DIR, "why_wrong.cpp")], check=True)
+    try:
+        r = subprocess.run([WHY_BIN, clean or src, out if os.path.exists(out) else "none"], capture_output=True, text=True, timeout=600)
+        return r.stdout if r.returncode == 0 else f"failed ({r.returncode})"
+    except subprocess.TimeoutExpired:
+        return "timeout"
 
 
 def build_old():
@@ -243,13 +255,15 @@ def run(cases, out, data, modes):
             measured = False
             damage, _, late, crashed, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "damage", src], JUDGE_TIMEOUT_S)
             damage = {k: v for k, v in damage.items() if k.startswith("dmg_")} if isinstance(damage, dict) and not late and not crashed else {"dmg_error": "timeout" if late else "crash"}
-            clean = clean_reference(src, os.path.join(td, "clean.g3ar")) if paired else None
+            clean = clean_reference(src, os.path.join(td, "clean.g3ar")) if paired or modes == ["robust"] else None
             if clean:
                 damage.update(clean_copies=clean["copies"], clean_turned=clean["turned"])
             # (the first of two repairs may find the machine colder)
             for m in modes if c["idx"] % 2 == 0 else reversed(modes):
                 row = repair_and_judge(src, m, td, paired, os.path.join(td, "clean.g3ar") if clean else None)
                 measured = measured or bool(row.get("vis_samples"))
+                if modes == ["robust"]:
+                    row["why"] = why_wrong(src, os.path.join(td, "clean.g3ar") if clean else None, os.path.join(td, "out_robust.g3ar"))
                 emit(w, {**head, "tris": load["tris"], **row, **damage})
             if not measured:        # (no result to judge: the file is measured against itself, so that it is not missing among the solids)
                 j, ms, late, crashed, _ = ra._run_subprocess_json([ra.JUDGE_BIN, src, src], JUDGE_TIMEOUT_S)
@@ -396,7 +410,7 @@ def main(argv=None):
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--source", choices=sorted(LISTS), required=True); p.add_argument("--first", type=int, default=0)
     p.add_argument("--count", type=int, default=5); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
-    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default=",".join(PAIR))
+    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default="robust")
     p = sp.add_parser("summary"); p.add_argument("rows", nargs="+"); p.add_argument("--planned", type=int, default=0)
     p.add_argument("--shards", type=int, default=0); p.add_argument("--without", default="", help="ids to leave out, separated by commas")
     a = ap.parse_args(argv)
