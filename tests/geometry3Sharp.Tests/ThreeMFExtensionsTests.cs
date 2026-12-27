@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Xml;
 using g3;
 using gs;
@@ -162,6 +163,15 @@ namespace geometry3Sharp.Tests
                 bytes = ms.ToArray();
             }
 
+            string writtenXml = ReadModelXml(bytes);
+            XmlDocument writtenDoc = new XmlDocument();
+            writtenDoc.LoadXml(writtenXml);
+            var seenIds = new HashSet<string>();
+            foreach (XmlNode resNode in writtenDoc.DocumentElement.GetElementsByTagName("resources")[0].ChildNodes) {
+                if (resNode is XmlElement re && re.HasAttribute("id"))
+                    Assert.True(seenIds.Add(re.GetAttribute("id")), "Duplicate resource id emitted: " + re.GetAttribute("id"));
+            }
+
             // Default read: vertex colors are NOT enabled unless opted in, while Extensions holds exact metadata.
             var reader = new ThreeMFReader { ConvertToMillimeters = false };
             var warnings = new List<string>();
@@ -261,7 +271,7 @@ namespace geometry3Sharp.Tests
             Assert.Contains("refrange", xml);
             Assert.Contains("ref index=", xml);
 
-            var reader = new ThreeMFReader { ConvertToMillimeters = false };
+            var reader = new ThreeMFReader { ConvertToMillimeters = false, ApplyTriangleSetsToGroups = true };
             var warnings = new List<string>();
             reader.warningEvent += (m, _) => warnings.Add(m);
             var builder = new DMesh3Builder();
@@ -527,6 +537,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
+        [InlineData("#F00")]
         [InlineData("#12345")]
         [InlineData("#1234567")]
         [InlineData("#GGGGGG")]
@@ -534,53 +545,76 @@ namespace geometry3Sharp.Tests
         [InlineData("#123456789")]
         [InlineData("")]
         [InlineData("#FF0000 ")]
-        public void Reader_RejectsInvalidHexColors(string badColor)
+        public void Reader_InvalidHexColors_WarnAndDropColor_KeepMesh(string badColor)
         {
             string modelBase = ModelXml(
                 "<basematerials id=\"1\"><base name=\"bad\" displaycolor=\"" + badColor + "\"/></basematerials>" +
                 "<object id=\"2\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>",
                 "<item objectid=\"2\"/>");
-            IOReadResult r1 = new ThreeMFReader().Read(new MemoryStream(MakePackage(modelBase)), ReadOptions.Defaults, new DMesh3Builder());
-            Assert.Equal(IOCode.FileParsingError, r1.code);
+            var w1 = new List<string>();
+            var rdr1 = new ThreeMFReader();
+            rdr1.warningEvent += (m, _) => w1.Add(m);
+            var b1 = new DMesh3Builder();
+            IOReadResult r1 = rdr1.Read(new MemoryStream(MakePackage(modelBase)), ReadOptions.Defaults, b1);
+            Assert.Equal(IOCode.Ok, r1.code);
+            Assert.Equal(4, Assert.Single(b1.Meshes).TriangleCount);
+            Assert.NotEmpty(w1);
+            Assert.Empty(rdr1.Extensions.PropertyGroups);
 
             string modelCol = ModelXml(
                 "<m:colorgroup id=\"1\"><m:color color=\"" + badColor + "\"/></m:colorgroup>" +
                 "<object id=\"2\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>",
                 "<item objectid=\"2\"/>");
-            IOReadResult r2 = new ThreeMFReader().Read(new MemoryStream(MakePackage(modelCol)), ReadOptions.Defaults, new DMesh3Builder());
-            Assert.Equal(IOCode.FileParsingError, r2.code);
+            var w2 = new List<string>();
+            var rdr2 = new ThreeMFReader();
+            rdr2.warningEvent += (m, _) => w2.Add(m);
+            var b2 = new DMesh3Builder();
+            IOReadResult r2 = rdr2.Read(new MemoryStream(MakePackage(modelCol)), ReadOptions.Defaults, b2);
+            Assert.Equal(IOCode.Ok, r2.code);
+            Assert.Equal(4, Assert.Single(b2.Meshes).TriangleCount);
+            Assert.NotEmpty(w2);
+            Assert.Empty(rdr2.Extensions.PropertyGroups);
         }
 
         [Theory]
-        // Out-of-range pid/pindex/p1/p2
-        [InlineData("<object id=\"1\" type=\"model\" pid=\"999\" pindex=\"0\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>", "<item objectid=\"1\"/>")]
-        [InlineData("<basematerials id=\"1\"><base name=\"a\" displaycolor=\"#FF0000\"/></basematerials><object id=\"2\" type=\"model\" pid=\"1\" pindex=\"1\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>", "<item objectid=\"2\"/>")]
-        [InlineData("<basematerials id=\"1\"><base name=\"a\" displaycolor=\"#FF0000\"/></basematerials><object id=\"2\" type=\"model\" pid=\"1\"><mesh>" + TetVertices + "<triangles><triangle v1=\"0\" v2=\"1\" v3=\"2\" p1=\"0\" p2=\"5\"/></triangles></mesh></object>", "<item objectid=\"2\"/>")]
-        [InlineData("<object id=\"1\" type=\"model\" pindex=\"0\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>", "<item objectid=\"1\"/>")]
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<triangles><triangle v1=\"0\" v2=\"1\" v3=\"2\" p2=\"0\"/></triangles></mesh></object>", "<item objectid=\"1\"/>")]
-        [InlineData("<basematerials id=\"1\"><base name=\"a\" displaycolor=\"#FF0000\"/></basematerials><m:colorgroup id=\"1\"><m:color color=\"#00FF00\"/></m:colorgroup>", "")]
+        // Out-of-range / invalid pid/pindex/p1/p2/p3 and duplicate resource ids
+        [InlineData("<object id=\"1\" type=\"model\" pid=\"999\" pindex=\"0\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>", "<item objectid=\"1\"/>", 4)]
+        [InlineData("<basematerials id=\"1\"><base name=\"a\" displaycolor=\"#FF0000\"/></basematerials><object id=\"2\" type=\"model\" pid=\"1\" pindex=\"1\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>", "<item objectid=\"2\"/>", 4)]
+        [InlineData("<basematerials id=\"1\"><base name=\"a\" displaycolor=\"#FF0000\"/></basematerials><object id=\"2\" type=\"model\" pid=\"1\"><mesh>" + TetVertices + "<triangles><triangle v1=\"0\" v2=\"1\" v3=\"2\" p1=\"0\" p2=\"5\"/></triangles></mesh></object>", "<item objectid=\"2\"/>", 1)]
+        [InlineData("<object id=\"1\" type=\"model\" pindex=\"0\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>", "<item objectid=\"1\"/>", 4)]
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<triangles><triangle v1=\"0\" v2=\"1\" v3=\"2\" p2=\"0\"/></triangles></mesh></object>", "<item objectid=\"1\"/>", 1)]
+        [InlineData("<basematerials id=\"1\"><base name=\"a\" displaycolor=\"#FF0000\"/></basematerials><m:colorgroup id=\"1\"><m:color color=\"#00FF00\"/></m:colorgroup>", "", 0)]
         // Out-of-range beam indices and invalid radii/caps
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"1\"><b:beams><b:beam v1=\"0\" v2=\"9\"/></b:beams></b:beamlattice></mesh></object>", "<item objectid=\"1\"/>")]
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"1\"><b:beams><b:beam v1=\"1\" v2=\"1\"/></b:beams></b:beamlattice></mesh></object>", "<item objectid=\"1\"/>")]
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"-1\"><b:beams><b:beam v1=\"0\" v2=\"1\"/></b:beams></b:beamlattice></mesh></object>", "<item objectid=\"1\"/>")]
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"NaN\"><b:beams><b:beam v1=\"0\" v2=\"1\"/></b:beams></b:beamlattice></mesh></object>", "<item objectid=\"1\"/>")]
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"Infinity\"><b:beams><b:beam v1=\"0\" v2=\"1\"/></b:beams></b:beamlattice></mesh></object>", "<item objectid=\"1\"/>")]
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"1\"><b:beams><b:beam v1=\"0\" v2=\"1\" r2=\"0\"/></b:beams></b:beamlattice></mesh></object>", "<item objectid=\"1\"/>")]
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"1\" cap=\"cone\"><b:beams><b:beam v1=\"0\" v2=\"1\"/></b:beams></b:beamlattice></mesh></object>", "<item objectid=\"1\"/>")]
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"1\" minlength=\"-0.1\"><b:beams/></b:beamlattice></mesh></object>", "<item objectid=\"1\"/>")]
-        // Refrange zip-bomb, reversed range, and out-of-range ref
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "<t:trianglesets><t:triangleset name=\"bomb\" identifier=\"b\"><t:refrange startindex=\"0\" endindex=\"1000000000\"/></t:triangleset></t:trianglesets></mesh></object>", "<item objectid=\"1\"/>")]
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "<t:trianglesets><t:triangleset name=\"rev\" identifier=\"r\"><t:refrange startindex=\"3\" endindex=\"1\"/></t:triangleset></t:trianglesets></mesh></object>", "<item objectid=\"1\"/>")]
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "<t:trianglesets><t:triangleset name=\"oob\" identifier=\"o\"><t:ref index=\"4\"/></t:triangleset></t:trianglesets></mesh></object>", "<item objectid=\"1\"/>")]
-        public void Reader_RejectsMalformedExtensionsAndZipBombs(string resources, string build)
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"1\"><b:beams><b:beam v1=\"0\" v2=\"9\"/></b:beams></b:beamlattice></mesh></object>", "<item objectid=\"1\"/>", 0)]
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"1\"><b:beams><b:beam v1=\"1\" v2=\"1\"/></b:beams></b:beamlattice></mesh></object>", "<item objectid=\"1\"/>", 0)]
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"-1\"><b:beams><b:beam v1=\"0\" v2=\"1\"/></b:beams></b:beamlattice></mesh></object>", "<item objectid=\"1\"/>", 0)]
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"NaN\"><b:beams><b:beam v1=\"0\" v2=\"1\"/></b:beams></b:beamlattice></mesh></object>", "<item objectid=\"1\"/>", 0)]
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"Infinity\"><b:beams><b:beam v1=\"0\" v2=\"1\"/></b:beams></b:beamlattice></mesh></object>", "<item objectid=\"1\"/>", 0)]
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"1\"><b:beams><b:beam v1=\"0\" v2=\"1\" r2=\"0\"/></b:beams></b:beamlattice></mesh></object>", "<item objectid=\"1\"/>", 0)]
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"1\" cap=\"cone\"><b:beams><b:beam v1=\"0\" v2=\"1\"/></b:beams></b:beamlattice></mesh></object>", "<item objectid=\"1\"/>", 0)]
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"1\" minlength=\"-0.1\"><b:beams/></b:beamlattice></mesh></object>", "<item objectid=\"1\"/>", 0)]
+        // Huge refrange, reversed range, and out-of-range ref
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "<t:trianglesets><t:triangleset name=\"bomb\" identifier=\"b\"><t:refrange startindex=\"0\" endindex=\"1000000000\"/></t:triangleset></t:trianglesets></mesh></object>", "<item objectid=\"1\"/>", 4)]
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "<t:trianglesets><t:triangleset name=\"rev\" identifier=\"r\"><t:refrange startindex=\"3\" endindex=\"1\"/></t:triangleset></t:trianglesets></mesh></object>", "<item objectid=\"1\"/>", 4)]
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "<t:trianglesets><t:triangleset name=\"oob\" identifier=\"o\"><t:ref index=\"4\"/></t:triangleset></t:trianglesets></mesh></object>", "<item objectid=\"1\"/>", 4)]
+        public void Reader_MalformedExtraData_WarnsAndReturnsOk_KeepingMesh(string resources, string build, int expectedTris)
         {
             byte[] package = MakePackage(ModelXml(resources, build));
-            IOReadResult r = new ThreeMFReader().Read(new MemoryStream(package), ReadOptions.Defaults, new DMesh3Builder());
-            Assert.Equal(IOCode.FileParsingError, r.code);
+            var warnings = new List<string>();
+            var reader = new ThreeMFReader();
+            reader.warningEvent += (m, _) => warnings.Add(m);
+            var builder = new DMesh3Builder();
+            IOReadResult r = reader.Read(new MemoryStream(package), ReadOptions.Defaults, builder);
+            Assert.Equal(IOCode.Ok, r.code);
+            Assert.NotEmpty(warnings);
+            if (build.Length > 0)
+                Assert.Equal(expectedTris, Assert.Single(builder.Meshes).TriangleCount);
+            else
+                Assert.Empty(builder.Meshes);
         }
 
         [Fact]
-        public void Reader_EnforcesMaxBeams_MaxVertices_MaxTriangles_MaxXmlBytes_Boundaries()
+        public void Reader_EnforcesMaxBeams_MaxVertices_MaxTriangles_MaxDecompressedBytes_MaxEntries_AndCancel()
         {
             string beamModel = ModelXml(
                 "<object id=\"1\" type=\"model\"><mesh>" + TetVertices +
@@ -600,16 +634,85 @@ namespace geometry3Sharp.Tests
             byte[] tetPkg = MakePackage(tetModel);
 
             Assert.Equal(IOCode.Ok, new ThreeMFReader { MaxVertices = 4 }.Read(new MemoryStream(tetPkg), ReadOptions.Defaults, new DMesh3Builder()).code);
-            Assert.Equal(IOCode.FileParsingError, new ThreeMFReader { MaxVertices = 3 }.Read(new MemoryStream(tetPkg), ReadOptions.Defaults, new DMesh3Builder()).code);
+            IOReadResult overVerts = new ThreeMFReader { MaxVertices = 3 }.Read(new MemoryStream(tetPkg), ReadOptions.Defaults, new DMesh3Builder());
+            Assert.Equal(IOCode.FileParsingError, overVerts.code);
+            Assert.Contains("MaxVertices", overVerts.message);
 
             Assert.Equal(IOCode.Ok, new ThreeMFReader { MaxTriangles = 4 }.Read(new MemoryStream(tetPkg), ReadOptions.Defaults, new DMesh3Builder()).code);
-            Assert.Equal(IOCode.FileParsingError, new ThreeMFReader { MaxTriangles = 3 }.Read(new MemoryStream(tetPkg), ReadOptions.Defaults, new DMesh3Builder()).code);
+            IOReadResult overTris = new ThreeMFReader { MaxTriangles = 3 }.Read(new MemoryStream(tetPkg), ReadOptions.Defaults, new DMesh3Builder());
+            Assert.Equal(IOCode.FileParsingError, overTris.code);
+            Assert.Contains("MaxTriangles", overTris.message);
 
-            long exactXmlBytes = Encoding.UTF8.GetByteCount(RelsXml) + Encoding.UTF8.GetByteCount(tetModel);
-            Assert.Equal(IOCode.Ok, new ThreeMFReader { MaxXmlBytes = exactXmlBytes }.Read(new MemoryStream(tetPkg), ReadOptions.Defaults, new DMesh3Builder()).code);
-            IOReadResult overXml = new ThreeMFReader { MaxXmlBytes = exactXmlBytes - 1 }.Read(new MemoryStream(tetPkg), ReadOptions.Defaults, new DMesh3Builder());
-            Assert.Equal(IOCode.FileParsingError, overXml.code);
-            Assert.Contains("MaxXmlBytes", overXml.message);
+            long exactBytes = Encoding.UTF8.GetByteCount(RelsXml) + Encoding.UTF8.GetByteCount(tetModel);
+            Assert.Equal(IOCode.Ok, new ThreeMFReader { MaxDecompressedBytes = exactBytes }.Read(new MemoryStream(tetPkg), ReadOptions.Defaults, new DMesh3Builder()).code);
+            IOReadResult overBytes = new ThreeMFReader { MaxDecompressedBytes = exactBytes - 1 }.Read(new MemoryStream(tetPkg), ReadOptions.Defaults, new DMesh3Builder());
+            Assert.Equal(IOCode.FileParsingError, overBytes.code);
+            Assert.Contains("MaxDecompressedBytes", overBytes.message);
+
+            // MakePackage writes 2 entries (_rels/.rels and 3D/3dmodel.model).
+            Assert.Equal(IOCode.Ok, new ThreeMFReader { MaxEntries = 2 }.Read(new MemoryStream(tetPkg), ReadOptions.Defaults, new DMesh3Builder()).code);
+            IOReadResult overEntries = new ThreeMFReader { MaxEntries = 1 }.Read(new MemoryStream(tetPkg), ReadOptions.Defaults, new DMesh3Builder());
+            Assert.Equal(IOCode.FileParsingError, overEntries.code);
+            Assert.Contains("MaxEntries", overEntries.message);
+
+            // Pre-cancelled token returns GenericReaderError cleanly without leaking exceptions.
+            using (var ctsPre = new CancellationTokenSource()) {
+                ctsPre.Cancel();
+                var rPre = new ThreeMFReader { Cancel = ctsPre.Token };
+                IOReadResult cancelPre = rPre.Read(new MemoryStream(tetPkg), ReadOptions.Defaults, new DMesh3Builder());
+                Assert.Equal(IOCode.GenericReaderError, cancelPre.code);
+                Assert.Contains("cancelled", cancelPre.message);
+                Assert.Empty(rPre.Extensions.Meshes);
+            }
+
+            // Mid-read cancellation during non-seekable stream copy returns GenericReaderError cleanly.
+            using (var ctsMid = new CancellationTokenSource()) {
+                var rMid = new ThreeMFReader { Cancel = ctsMid.Token };
+                using (var cancelStream = new CancelAfterReadsStream(tetPkg, 1, ctsMid)) {
+                    IOReadResult cancelMid = rMid.Read(cancelStream, ReadOptions.Defaults, new DMesh3Builder());
+                    Assert.Equal(IOCode.GenericReaderError, cancelMid.code);
+                    Assert.Contains("cancelled", cancelMid.message);
+                    Assert.Empty(rMid.Extensions.Meshes);
+                }
+            }
+        }
+
+        sealed class CancelAfterReadsStream : Stream
+        {
+            readonly byte[] data;
+            readonly int cancelAfterReads;
+            readonly CancellationTokenSource cts;
+            int pos;
+            int reads;
+
+            public CancelAfterReadsStream(byte[] data, int cancelAfterReads, CancellationTokenSource cts)
+            {
+                this.data = data;
+                this.cancelAfterReads = cancelAfterReads;
+                this.cts = cts;
+            }
+
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                if (pos >= data.Length)
+                    return 0;
+                int chunk = Math.Min(Math.Min(count, 16), data.Length - pos);
+                Buffer.BlockCopy(data, pos, buffer, offset, chunk);
+                pos += chunk;
+                if (++reads >= cancelAfterReads)
+                    cts.Cancel();
+                return chunk;
+            }
         }
 
         [Fact]
@@ -764,7 +867,7 @@ namespace geometry3Sharp.Tests
                     mutated[pos] ^= 0xFF;
                 }
 
-                var reader = new ThreeMFReader { MaxElements = 50000, MaxBeams = 1000, MaxXmlBytes = 1024 * 1024 };
+                var reader = new ThreeMFReader { MaxElements = 50000, MaxBeams = 1000, MaxDecompressedBytes = 1024 * 1024 };
                 var builder = new DMesh3Builder();
                 IOReadResult rr = reader.Read(new MemoryStream(mutated), ReadOptions.Defaults, builder);
                 Assert.True(rr.code == IOCode.Ok || rr.code == IOCode.FileParsingError);
@@ -776,10 +879,15 @@ namespace geometry3Sharp.Tests
         {
             var r = new ThreeMFReader();
             Assert.Equal(50000000L, r.MaxElements);
-            Assert.Equal(50000000L, r.MaxVertices);
-            Assert.Equal(50000000L, r.MaxTriangles);
-            Assert.Equal(1000000L, r.MaxBeams);
-            Assert.Equal(256L * 1024L * 1024L, r.MaxXmlBytes);
+            Assert.Equal(0L, r.MaxVertices);
+            Assert.Equal(0L, r.MaxTriangles);
+            Assert.Equal(0L, r.MaxBeams);
+            Assert.Equal(0L, r.MaxDecompressedBytes);
+            Assert.Equal(0, r.MaxEntries);
+            Assert.Equal(CancellationToken.None, r.Cancel);
+            Assert.False(r.ApplyTriangleSetsToGroups);
+            Assert.False(r.TransferColorsToVertices);
+            Assert.False(r.TessellateBeamLattices);
             Assert.Equal(3, BeamLattice3.MinRadialSegments);
             Assert.Equal(128, BeamLattice3.MaxRadialSegments);
             Assert.Equal(50000000L, BeamLattice3.MaxTessellatedTriangles);
@@ -908,7 +1016,7 @@ namespace geometry3Sharp.Tests
                 "<b:beamlattice radius=\"0.2\"><b:beams><b:beam v1=\"0\" v2=\"1\"/></b:beams></b:beamlattice>" +
                 "</mesh></object>",
                 "<item objectid=\"1\"/>");
-            var reader = new ThreeMFReader { ConvertToMillimeters = false, TessellateBeamLattices = true, BeamLatticeRadialSegments = 8 };
+            var reader = new ThreeMFReader { ConvertToMillimeters = false, ApplyTriangleSetsToGroups = true, TessellateBeamLattices = true, BeamLatticeRadialSegments = 8 };
             var builder = new DMesh3Builder();
             Assert.Equal(IOCode.Ok, reader.Read(new MemoryStream(MakePackage(model)), ReadOptions.Defaults, builder).code);
 
@@ -922,19 +1030,25 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "<t:trianglesets><t:triangleset name=\"a\" identifier=\"a\"><t:trianglesets/></t:triangleset></t:trianglesets></mesh></object>")]
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "<t:trianglesets><t:triangleset name=\"a\" identifier=\"a\"><t:triangleset name=\"b\" identifier=\"b\"/></t:triangleset></t:trianglesets></mesh></object>")]
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"1\"><b:beams><b:beamlattice radius=\"1\"/></b:beams></b:beamlattice></mesh></object>")]
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"1\"><b:beams/></b:beamlattice><b:beamlattice radius=\"1\"><b:beams/></b:beamlattice></mesh></object>")]
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"1\"><b:beams><b:beams/></b:beams></b:beamlattice></mesh></object>")]
-        [InlineData("<basematerials id=\"5\"><base name=\"a\" displaycolor=\"#FF0000\"/></basematerials><m:texture2dgroup id=\"5\" texid=\"1\"/>")]
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "<t:trianglesets><t:triangleset name=\"a\" identifier=\"a\"><t:refrange startindex=\"0\" endindex=\"2147483647\"/></t:triangleset></t:trianglesets></mesh></object>")]
-        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "<t:trianglesets><t:triangleset name=\"a\" identifier=\"a\"><t:refrange startindex=\"-1\" endindex=\"1\"/></t:triangleset></t:trianglesets></mesh></object>")]
-        public void Reader_RejectsNestedExtensions_DuplicateResourceIds_AndExtremeRefRange_B6_NB7(string resources)
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "<t:trianglesets><t:triangleset name=\"a\" identifier=\"a\"><t:trianglesets/></t:triangleset></t:trianglesets></mesh></object>", 4)]
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "<t:trianglesets><t:triangleset name=\"a\" identifier=\"a\"><t:triangleset name=\"b\" identifier=\"b\"/></t:triangleset></t:trianglesets></mesh></object>", 4)]
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"1\"><b:beams><b:beamlattice radius=\"1\"/></b:beams></b:beamlattice></mesh></object>", 0)]
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"1\"><b:beams/></b:beamlattice><b:beamlattice radius=\"1\"><b:beams/></b:beamlattice></mesh></object>", 0)]
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<b:beamlattice radius=\"1\"><b:beams><b:beams/></b:beams></b:beamlattice></mesh></object>", 0)]
+        [InlineData("<basematerials id=\"5\"><base name=\"a\" displaycolor=\"#FF0000\"/></basematerials><m:texture2dgroup id=\"5\" texid=\"1\"/><object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>", 4)]
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "<t:trianglesets><t:triangleset name=\"a\" identifier=\"a\"><t:refrange startindex=\"0\" endindex=\"2147483647\"/></t:triangleset></t:trianglesets></mesh></object>", 4)]
+        [InlineData("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "<t:trianglesets><t:triangleset name=\"a\" identifier=\"a\"><t:refrange startindex=\"-1\" endindex=\"1\"/></t:triangleset></t:trianglesets></mesh></object>", 4)]
+        public void Reader_NestedExtensions_DuplicateResourceIds_AndExtremeRefRange_WarnAndReturnOk(string resources, int expectedTris)
         {
             byte[] pkg = MakePackage(ModelXml(resources, "<item objectid=\"1\"/>"));
-            IOReadResult r = new ThreeMFReader().Read(new MemoryStream(pkg), ReadOptions.Defaults, new DMesh3Builder());
-            Assert.Equal(IOCode.FileParsingError, r.code);
+            var warnings = new List<string>();
+            var reader = new ThreeMFReader();
+            reader.warningEvent += (m, _) => warnings.Add(m);
+            var builder = new DMesh3Builder();
+            IOReadResult r = reader.Read(new MemoryStream(pkg), ReadOptions.Defaults, builder);
+            Assert.Equal(IOCode.Ok, r.code);
+            Assert.Equal(expectedTris, Assert.Single(builder.Meshes).TriangleCount);
+            Assert.NotEmpty(warnings);
         }
 
         [Fact]
@@ -954,7 +1068,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Reader_CumulativeMaxXmlBytes_AcrossParts_AndReuseAToPlainB()
+        public void Reader_CumulativeMaxDecompressedBytes_AcrossParts_AndReuseAToPlainB()
         {
             string other = ModelXml("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>", "");
             string root = ModelXml(
@@ -965,10 +1079,10 @@ namespace geometry3Sharp.Tests
             byte[] pkg = MakePackage(root, new KeyValuePair<string, string>("3D/other.model", other));
 
             long totalXml = Encoding.UTF8.GetByteCount(RelsXml) + Encoding.UTF8.GetByteCount(root) + Encoding.UTF8.GetByteCount(other);
-            Assert.Equal(IOCode.Ok, new ThreeMFReader { MaxXmlBytes = totalXml }.Read(new MemoryStream(pkg), ReadOptions.Defaults, new DMesh3Builder()).code);
-            IOReadResult over = new ThreeMFReader { MaxXmlBytes = totalXml - 1 }.Read(new MemoryStream(pkg), ReadOptions.Defaults, new DMesh3Builder());
+            Assert.Equal(IOCode.Ok, new ThreeMFReader { MaxDecompressedBytes = totalXml }.Read(new MemoryStream(pkg), ReadOptions.Defaults, new DMesh3Builder()).code);
+            IOReadResult over = new ThreeMFReader { MaxDecompressedBytes = totalXml - 1 }.Read(new MemoryStream(pkg), ReadOptions.Defaults, new DMesh3Builder());
             Assert.Equal(IOCode.FileParsingError, over.code);
-            Assert.Contains("MaxXmlBytes", over.message);
+            Assert.Contains("MaxDecompressedBytes", over.message);
 
             // Reuse A (extensions) -> B (plain): B succeeds with empty PropertyGroups and no stale data.
             var reader = new ThreeMFReader { ConvertToMillimeters = false };
@@ -1109,6 +1223,204 @@ namespace geometry3Sharp.Tests
             var me = new ThreeMFMeshExtensions();
             me.TriangleProperties.Add(new ThreeMFTriangleProperty(1, 0, -2, 0));
             Assert.False(me.TryGetTriangleCornerColors(0, data, out _, out _, out _));
+        }
+
+        [Fact]
+        public void Reader_FaultyExtraData_DedicatedCases_WarnDropOnlyDamagedItemAndKeepMesh()
+        {
+            var cases = new[] {
+                // 1. <base> without displaycolor
+                ModelXml("<basematerials id=\"1\"><base name=\"missing\"/></basematerials><object id=\"2\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>", "<item objectid=\"2\"/>"),
+                // 2. <base> with invalid displaycolor (#F00)
+                ModelXml("<basematerials id=\"1\"><base name=\"short\" displaycolor=\"#F00\"/></basematerials><object id=\"2\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>", "<item objectid=\"2\"/>"),
+                // 3. <m:color> without color attribute
+                ModelXml("<m:colorgroup id=\"1\"><m:color/></m:colorgroup><object id=\"2\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>", "<item objectid=\"2\"/>"),
+                // 4. <m:color> with invalid hex color
+                ModelXml("<m:colorgroup id=\"1\"><m:color color=\"#12ZZ56\"/></m:colorgroup><object id=\"2\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>", "<item objectid=\"2\"/>"),
+                // 5. pindex without pid on <object>
+                ModelXml("<object id=\"1\" type=\"model\" pindex=\"0\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>", "<item objectid=\"1\"/>"),
+                // 6. unknown pid on <object>
+                ModelXml("<object id=\"1\" type=\"model\" pid=\"77\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>", "<item objectid=\"1\"/>"),
+                // 7. pindex out of range on <object>
+                ModelXml("<basematerials id=\"1\"><base name=\"r\" displaycolor=\"#FF0000\"/></basematerials><object id=\"2\" type=\"model\" pid=\"1\" pindex=\"3\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>", "<item objectid=\"2\"/>"),
+                // 8. negative / unparseable pindex on <object>
+                ModelXml("<basematerials id=\"1\"><base name=\"r\" displaycolor=\"#FF0000\"/></basematerials><object id=\"2\" type=\"model\" pid=\"1\" pindex=\"-1\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>", "<item objectid=\"2\"/>"),
+                // 9. <triangle> p1 without pid
+                ModelXml("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<triangles><triangle v1=\"0\" v2=\"2\" v3=\"1\" p1=\"0\"/><triangle v1=\"0\" v2=\"1\" v3=\"3\"/><triangle v1=\"0\" v2=\"3\" v3=\"2\"/><triangle v1=\"1\" v2=\"2\" v3=\"3\"/></triangles></mesh></object>", "<item objectid=\"1\"/>"),
+                // 10. <triangle> pid without p1
+                ModelXml("<basematerials id=\"1\"><base name=\"r\" displaycolor=\"#FF0000\"/></basematerials><object id=\"2\" type=\"model\"><mesh>" + TetVertices + "<triangles><triangle v1=\"0\" v2=\"2\" v3=\"1\" pid=\"1\"/><triangle v1=\"0\" v2=\"1\" v3=\"3\"/><triangle v1=\"0\" v2=\"3\" v3=\"2\"/><triangle v1=\"1\" v2=\"2\" v3=\"3\"/></triangles></mesh></object>", "<item objectid=\"2\"/>"),
+                // 11. <triangle> p2/p3 without p1
+                ModelXml("<basematerials id=\"1\"><base name=\"r\" displaycolor=\"#FF0000\"/></basematerials><object id=\"2\" type=\"model\" pid=\"1\"><mesh>" + TetVertices + "<triangles><triangle v1=\"0\" v2=\"2\" v3=\"1\" p3=\"0\"/><triangle v1=\"0\" v2=\"1\" v3=\"3\"/><triangle v1=\"0\" v2=\"3\" v3=\"2\"/><triangle v1=\"1\" v2=\"2\" v3=\"3\"/></triangles></mesh></object>", "<item objectid=\"2\"/>"),
+                // 12. <triangle> unknown pid
+                ModelXml("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<triangles><triangle v1=\"0\" v2=\"2\" v3=\"1\" pid=\"404\" p1=\"0\"/><triangle v1=\"0\" v2=\"1\" v3=\"3\"/><triangle v1=\"0\" v2=\"3\" v3=\"2\"/><triangle v1=\"1\" v2=\"2\" v3=\"3\"/></triangles></mesh></object>", "<item objectid=\"1\"/>"),
+                // 13. <triangle> p1/p2/p3 out of range / unparseable
+                ModelXml("<basematerials id=\"1\"><base name=\"r\" displaycolor=\"#FF0000\"/></basematerials><object id=\"2\" type=\"model\" pid=\"1\"><mesh>" + TetVertices + "<triangles><triangle v1=\"0\" v2=\"2\" v3=\"1\" p1=\"abc\"/><triangle v1=\"0\" v2=\"1\" v3=\"3\"/><triangle v1=\"0\" v2=\"3\" v3=\"2\"/><triangle v1=\"1\" v2=\"2\" v3=\"3\"/></triangles></mesh></object>", "<item objectid=\"2\"/>"),
+                // 14. duplicate resource id (basematerials + basematerials)
+                ModelXml("<basematerials id=\"1\"><base name=\"first\" displaycolor=\"#FF0000\"/></basematerials><basematerials id=\"1\"><base name=\"second\" displaycolor=\"#00FF00\"/></basematerials><object id=\"2\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>", "<item objectid=\"2\"/>"),
+                // 15. <t:triangleset> naming missing triangle index
+                ModelXml("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "<t:trianglesets><t:triangleset name=\"s\" identifier=\"s\"><t:ref index=\"0\"/><t:ref index=\"9\"/></t:triangleset></t:trianglesets></mesh></object>", "<item objectid=\"1\"/>"),
+                // 16. <t:triangleset> with <t:refrange> endindex past end
+                ModelXml("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "<t:trianglesets><t:triangleset name=\"s\" identifier=\"s\"><t:refrange startindex=\"0\" endindex=\"1\"/><t:refrange startindex=\"2\" endindex=\"7\"/></t:triangleset></t:trianglesets></mesh></object>", "<item objectid=\"1\"/>"),
+                // 17. missing/invalid <basematerials id> and <m:colorgroup id>
+                ModelXml("<basematerials><base name=\"noid\" displaycolor=\"#FF0000\"/></basematerials><m:colorgroup id=\"bad\"><m:color color=\"#00FF00\"/></m:colorgroup><object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>", "<item objectid=\"1\"/>"),
+                // 18. invalid <t:ref> / <t:refrange> attrs and invalid <b:beamlattice> metadata on valid mesh
+                ModelXml("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "<t:trianglesets><t:triangleset name=\"s\" identifier=\"s\"><t:ref index=\"bad\"/><t:refrange startindex=\"x\" endindex=\"2\"/></t:triangleset></t:trianglesets><b:beamlattice radius=\"bad\"><b:beams/></b:beamlattice></mesh></object>", "<item objectid=\"1\"/>")
+            };
+
+            for (int i = 0; i < cases.Length; ++i) {
+                var warnings = new List<string>();
+                var reader = new ThreeMFReader();
+                reader.warningEvent += (m, _) => warnings.Add(m);
+                var builder = new DMesh3Builder();
+                IOReadResult rr = reader.Read(new MemoryStream(MakePackage(cases[i])), ReadOptions.Defaults, builder);
+                Assert.True(rr.code == IOCode.Ok, "Case " + (i + 1) + " failed: " + rr.message);
+                Assert.True(builder.Meshes.Count == 1 && builder.Meshes[0].TriangleCount == 4, "Case " + (i + 1) + " lost triangles");
+                Assert.True(warnings.Count >= 1, "Case " + (i + 1) + " produced no warning");
+            }
+
+            // Verify partial drop keeps valid sibling entries in their logical slots without shifting indices.
+            string partialModel = ModelXml(
+                "<basematerials id=\"1\">" +
+                "<base name=\"Red\" displaycolor=\"#FF0000\"/>" +
+                "<base name=\"Bad\" displaycolor=\"#F00\"/>" +
+                "<base name=\"Blue\" displaycolor=\"#0000FF\"/>" +
+                "</basematerials>" +
+                "<basematerials id=\"1\"><base name=\"Dup\" displaycolor=\"#00FF00\"/></basematerials>" +
+                "<object id=\"2\" type=\"model\" pid=\"1\" pindex=\"0\"><mesh>" + TetVertices +
+                "<triangles>" +
+                "<triangle v1=\"0\" v2=\"2\" v3=\"1\" p1=\"0\"/>" +
+                "<triangle v1=\"0\" v2=\"1\" v3=\"3\" p1=\"1\"/>" +
+                "<triangle v1=\"0\" v2=\"3\" v3=\"2\" p1=\"2\"/>" +
+                "<triangle v1=\"1\" v2=\"2\" v3=\"3\" p1=\"99\"/>" +
+                "</triangles>" +
+                "<t:trianglesets><t:triangleset name=\"keep\" identifier=\"k\"><t:ref index=\"0\"/><t:ref index=\"9\"/></t:triangleset></t:trianglesets>" +
+                "</mesh></object>",
+                "<item objectid=\"2\"/>");
+            var pw = new List<string>();
+            var pr = new ThreeMFReader();
+            pr.warningEvent += (m, _) => pw.Add(m);
+            var pb = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, pr.Read(new MemoryStream(MakePackage(partialModel)), ReadOptions.Defaults, pb).code);
+            Assert.Equal(4, Assert.Single(pb.Meshes).TriangleCount);
+            Assert.Equal(2, pr.Extensions.PropertyGroups[1].BaseMaterials.Count);
+            Assert.Equal("Red", pr.Extensions.PropertyGroups[1].BaseMaterials[0].Name);
+            Assert.Equal("Blue", pr.Extensions.PropertyGroups[1].BaseMaterials[1].Name);
+            Colorb c1, c2, c3;
+            Assert.True(pr.Extensions.Meshes[0].TryGetTriangleCornerColors(0, pr.Extensions, out c1, out c2, out c3));
+            Assert.Equal(new Colorb(255, 0, 0, 255), c1);
+            Assert.False(pr.Extensions.Meshes[0].TryGetTriangleCornerColors(1, pr.Extensions, out _, out _, out _));
+            Assert.True(pr.Extensions.Meshes[0].TryGetTriangleCornerColors(2, pr.Extensions, out c1, out c2, out c3));
+            Assert.Equal(new Colorb(0, 0, 255, 255), c1);
+            Assert.False(pr.Extensions.Meshes[0].TryGetTriangleCornerColors(3, pr.Extensions, out _, out _, out _));
+            Assert.Single(pr.Extensions.Meshes[0].TriangleSets);
+            Assert.Equal(new[] { 0 }, pr.Extensions.Meshes[0].TriangleSets[0].TriangleIndices);
+            Assert.NotEmpty(pw);
+        }
+
+        [Fact]
+        public void Reader_DefaultOptions_MatchPlainMesh_WithMaterialsColorsAndTriangleSets()
+        {
+            string plainModel = ModelXml(
+                "<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>",
+                "<item objectid=\"1\"/>");
+            string extModel = ModelXml(
+                "<basematerials id=\"1\"><base name=\"PLA\" displaycolor=\"#FF0000\"/></basematerials>" +
+                "<m:colorgroup id=\"2\"><m:color color=\"#00FF00\"/></m:colorgroup>" +
+                "<object id=\"1\" type=\"model\" pid=\"1\" pindex=\"0\"><mesh>" + TetVertices +
+                "<triangles>" +
+                "<triangle v1=\"0\" v2=\"2\" v3=\"1\"/>" +
+                "<triangle v1=\"0\" v2=\"1\" v3=\"3\" pid=\"2\" p1=\"0\"/>" +
+                "<triangle v1=\"0\" v2=\"3\" v3=\"2\"/>" +
+                "<triangle v1=\"1\" v2=\"2\" v3=\"3\"/>" +
+                "</triangles>" +
+                "<t:trianglesets><t:triangleset name=\"top\" identifier=\"top\"><t:refrange startindex=\"0\" endindex=\"1\"/></t:triangleset></t:trianglesets>" +
+                "</mesh></object>",
+                "<item objectid=\"1\"/>");
+
+            var bPlain = new DMesh3Builder();
+            var bDefault = new DMesh3Builder();
+            var rDefault = new ThreeMFReader();
+            Assert.Equal(IOCode.Ok, new ThreeMFReader().Read(new MemoryStream(MakePackage(plainModel)), ReadOptions.Defaults, bPlain).code);
+            Assert.Equal(IOCode.Ok, rDefault.Read(new MemoryStream(MakePackage(extModel)), ReadOptions.Defaults, bDefault).code);
+
+            DMesh3 plain = Assert.Single(bPlain.Meshes);
+            DMesh3 ext = Assert.Single(bDefault.Meshes);
+            Assert.False(ext.HasTriangleGroups);
+            Assert.False(ext.HasVertexColors);
+            Assert.Equal(plain.VertexCount, ext.VertexCount);
+            Assert.Equal(plain.TriangleCount, ext.TriangleCount);
+            foreach (int vid in plain.VertexIndices())
+                Assert.Equal(plain.GetVertex(vid), ext.GetVertex(vid));
+            foreach (int tid in plain.TriangleIndices())
+                Assert.Equal(plain.GetTriangle(tid), ext.GetTriangle(tid));
+            Assert.Equal(2, rDefault.Extensions.PropertyGroups.Count);
+            Assert.Single(rDefault.Extensions.Meshes[0].TriangleSets);
+            Assert.Equal(0, rDefault.Extensions.Meshes[0].TriangleSets[0].GroupId);
+
+            // Opt-in applies triangle sets as 1-based face groups.
+            var bOpt = new DMesh3Builder();
+            var rOpt = new ThreeMFReader { ApplyTriangleSetsToGroups = true };
+            Assert.Equal(IOCode.Ok, rOpt.Read(new MemoryStream(MakePackage(extModel)), ReadOptions.Defaults, bOpt).code);
+            DMesh3 grouped = Assert.Single(bOpt.Meshes);
+            Assert.True(grouped.HasTriangleGroups);
+            Assert.Equal(1, grouped.GetTriangleGroup(0));
+            Assert.Equal(1, grouped.GetTriangleGroup(1));
+            Assert.Equal(0, grouped.GetTriangleGroup(2));
+        }
+
+        [Fact]
+        public void Reader_DamagedGeometry_StillReturnsFileParsingError()
+        {
+            string badCoord = ModelXml("<object id=\"1\" type=\"model\"><mesh><vertices><vertex x=\"notnum\" y=\"0\" z=\"0\"/></vertices>" + TetTriangles + "</mesh></object>", "<item objectid=\"1\"/>");
+            string badTri = ModelXml("<object id=\"1\" type=\"model\"><mesh>" + TetVertices + "<triangles><triangle v1=\"0\" v2=\"abc\" v3=\"1\"/></triangles></mesh></object>", "<item objectid=\"1\"/>");
+            string badXml = "<model xmlns=\"" + ThreeMFExtensions.CoreNamespace + "\"><resources><unclosed></model>";
+            Assert.Equal(IOCode.FileParsingError, new ThreeMFReader().Read(new MemoryStream(MakePackage(badCoord)), ReadOptions.Defaults, new DMesh3Builder()).code);
+            Assert.Equal(IOCode.FileParsingError, new ThreeMFReader().Read(new MemoryStream(MakePackage(badTri)), ReadOptions.Defaults, new DMesh3Builder()).code);
+            Assert.Equal(IOCode.FileParsingError, new ThreeMFReader().Read(new MemoryStream(MakePackage(badXml)), ReadOptions.Defaults, new DMesh3Builder()).code);
+            Assert.Equal(IOCode.FileParsingError, new ThreeMFReader().Read(new MemoryStream(new byte[] { 1, 2, 3, 4 }), ReadOptions.Defaults, new DMesh3Builder()).code);
+        }
+
+        [Fact]
+        public void Writer_BeamLattice_DefaultMinLength_WritesStrictlyPositiveMinLength()
+        {
+            // Default MinLength == 0 on a normal beam writes 0.0001.
+            var normal = new BeamLattice3 { DefaultRadius = 0.5 };
+            normal.Nodes.Add(Vector3d.Zero);
+            normal.Nodes.Add(new Vector3d(5.0, 0.0, 0.0));
+            normal.Beams.Add(new BeamLatticeBeam(0, 1, 0.5, 0.5));
+            using (MemoryStream ms = new MemoryStream()) {
+                Assert.Equal(IOCode.Ok, new ThreeMFWriter().WriteBeamLattice(ms, normal, WriteOptions.Defaults).code);
+                string xml = ReadModelXml(ms.ToArray());
+                Assert.Contains("minlength=\"0.0001\"", xml);
+            }
+
+            // Tiny beam (length 1e-6) clamps minlength to 0.5 * shortestBeam = 5e-7 (<= 0.0001 and >= 1e-9).
+            var tiny = new BeamLattice3 { DefaultRadius = 1e-7 };
+            tiny.Nodes.Add(Vector3d.Zero);
+            tiny.Nodes.Add(new Vector3d(1e-6, 0.0, 0.0));
+            tiny.Beams.Add(new BeamLatticeBeam(0, 1, 1e-7, 1e-7));
+            using (MemoryStream ms = new MemoryStream()) {
+                Assert.Equal(IOCode.Ok, new ThreeMFWriter().WriteBeamLattice(ms, tiny, WriteOptions.Defaults).code);
+                string xml = ReadModelXml(ms.ToArray());
+                XmlDocument doc = new XmlDocument();
+                doc.LoadXml(xml);
+                XmlNamespaceManager nsm = new XmlNamespaceManager(doc.NameTable);
+                nsm.AddNamespace("b", ThreeMFExtensions.BeamLatticeNamespace);
+                XmlElement bl = (XmlElement)doc.SelectSingleNode("//b:beamlattice", nsm);
+                Assert.NotNull(bl);
+                double written = MeshIOUtil.ParseDouble(bl.GetAttribute("minlength"));
+                Assert.True(written > 0.0 && written <= 5e-7 + 1e-18);
+            }
+
+            // Explicit positive MinLength is preserved verbatim.
+            var explicitMin = new BeamLattice3 { MinLength = 0.025, DefaultRadius = 0.5 };
+            explicitMin.Nodes.Add(Vector3d.Zero);
+            explicitMin.Nodes.Add(new Vector3d(5.0, 0.0, 0.0));
+            explicitMin.Beams.Add(new BeamLatticeBeam(0, 1, 0.5, 0.5));
+            using (MemoryStream ms = new MemoryStream()) {
+                Assert.Equal(IOCode.Ok, new ThreeMFWriter().WriteBeamLattice(ms, explicitMin, WriteOptions.Defaults).code);
+                Assert.Contains("minlength=\"0.025\"", ReadModelXml(ms.ToArray()));
+            }
         }
     }
 }

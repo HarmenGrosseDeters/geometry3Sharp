@@ -69,7 +69,7 @@ namespace g3.Examples
                 package = ms.ToArray();
             }
 
-            var reader = new ThreeMFReader() { ConvertToMillimeters = false };
+            var reader = new ThreeMFReader() { ConvertToMillimeters = false, ApplyTriangleSetsToGroups = true };
             var builder = new DMesh3Builder();
             using (MemoryStream ms = new MemoryStream(package)) {
                 IOReadResult rr = reader.Read(ms, ReadOptions.Defaults, builder);

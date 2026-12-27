@@ -414,6 +414,15 @@ namespace g3
             xml.WriteEndElement();
 
             int nObjects = options.bCombineMeshes ? Math.Min(1, vMeshes.Count) : vMeshes.Count;
+            int[] objectIds = new int[nObjects];
+            int nextObjId = 1;
+            for (int oi = 0; oi < nObjects; ++oi) {
+                if (extensions != null && extensions.PropertyGroups.Count > 0) {
+                    while (extensions.PropertyGroups.ContainsKey(nextObjId))
+                        nextObjId++;
+                }
+                objectIds[oi] = nextObjId++;
+            }
             xml.WriteStartElement("resources", ns);
 
             if (extensions != null && extensions.PropertyGroups.Count > 0) {
@@ -446,7 +455,7 @@ namespace g3
             for (int oi = 0; oi < nObjects; ++oi) {
                 ThreeMFMeshWriteExtensions me = (extensions != null && extensions.MeshExtensions != null) ? extensions.MeshExtensions[oi] : null;
                 xml.WriteStartElement("object", ns);
-                xml.WriteAttributeString("id", (oi + 1).ToString(ci));
+                xml.WriteAttributeString("id", objectIds[oi].ToString(ci));
                 xml.WriteAttributeString("type", "model");
                 if (options.bCombineMeshes == false && string.IsNullOrEmpty(vMeshes[oi].Name) == false)
                     xml.WriteAttributeString("name", vMeshes[oi].Name);
@@ -566,7 +575,7 @@ namespace g3
             xml.WriteStartElement("build", ns);
             for (int oi = 0; oi < nObjects; ++oi) {
                 xml.WriteStartElement("item", ns);
-                xml.WriteAttributeString("objectid", (oi + 1).ToString(ci));
+                xml.WriteAttributeString("objectid", objectIds[oi].ToString(ci));
                 if (itemTransforms != null && oi < itemTransforms.Count && !itemTransforms[oi].IsIdentity)
                     xml.WriteAttributeString("transform", itemTransforms[oi].FormatThreeMF());
                 xml.WriteEndElement();
@@ -646,8 +655,23 @@ namespace g3
         static void write_beam_lattice(XmlWriter xml, BeamLattice3 lattice, int vertexOffset, CultureInfo ci)
         {
             string bns = ThreeMFExtensions.BeamLatticeNamespace;
+            double minLength = lattice.MinLength;
+            if (minLength <= 0.0) {
+                double shortestBeam = double.PositiveInfinity;
+                for (int i = 0; i < lattice.Beams.Count; ++i) {
+                    BeamLatticeBeam b = lattice.Beams[i];
+                    Vector3d p1 = lattice.Nodes[b.V1];
+                    Vector3d p2 = lattice.Nodes[b.V2];
+                    double len = (p2 - p1).Length;
+                    if (len > 0.0 && MathUtil.IsFinite(len) && len < shortestBeam)
+                        shortestBeam = len;
+                }
+                minLength = MathUtil.IsFinite(shortestBeam) ? Math.Min(0.0001, 0.5 * shortestBeam) : 0.0001;
+                if (minLength < 1e-9)
+                    minLength = 1e-9;
+            }
             xml.WriteStartElement("b", "beamlattice", bns);
-            xml.WriteAttributeString("minlength", MeshIOUtil.FormatDouble(lattice.MinLength));
+            xml.WriteAttributeString("minlength", MeshIOUtil.FormatDouble(minLength));
             xml.WriteAttributeString("radius", MeshIOUtil.FormatDouble(lattice.DefaultRadius));
             xml.WriteAttributeString("cap", ThreeMFExtensions.FormatCapMode(lattice.DefaultCapMode));
 

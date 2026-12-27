@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 
 namespace g3
 {
@@ -474,7 +475,7 @@ namespace g3
             buf[index + 1] = HexUpper[b & 0xF];
         }
 
-        // Accumulates decompressed XML bytes read across all parts of one 3MF package and fails closed past MaxXmlBytes.
+        // Accumulates decompressed bytes read across all ZIP entries of one 3MF package; MaxBytes <= 0 disables the cap.
         internal sealed class ByteCounter
         {
             public long ReadBytes;
@@ -487,9 +488,9 @@ namespace g3
 
             public void Add(int count)
             {
+                if (MaxBytes > 0 && count > MaxBytes - ReadBytes)
+                    throw new InvalidDataException("3MF decompressed content exceeds MaxDecompressedBytes (" + MaxBytes + ")");
                 ReadBytes += count;
-                if (ReadBytes > MaxBytes)
-                    throw new InvalidDataException("3MF XML content exceeds MaxXmlBytes (" + MaxBytes + ")");
             }
         }
 
@@ -497,22 +498,29 @@ namespace g3
         {
             readonly Stream inner;
             readonly ByteCounter counter;
+            readonly CancellationToken cancel;
 
-            public ByteLimitStream(Stream inner, ByteCounter counter)
+            public ByteLimitStream(Stream inner, ByteCounter counter, CancellationToken cancel = default(CancellationToken))
             {
                 this.inner = inner;
                 this.counter = counter;
+                this.cancel = cancel;
             }
 
             public override int Read(byte[] buffer, int offset, int count)
             {
+                if (cancel.IsCancellationRequested)
+                    throw new OperationCanceledException("3MF read cancelled", cancel);
                 if (count <= 0)
                     return 0;
-                long remaining = counter.MaxBytes - counter.ReadBytes;
-                if (remaining < 0)
-                    throw new InvalidDataException("3MF XML content exceeds MaxXmlBytes (" + counter.MaxBytes + ")");
-                // Read at most one byte past remaining so oversized entries fail immediately without buffering excess data.
-                int toRead = remaining < int.MaxValue ? (int)Math.Min(count, remaining + 1) : count;
+                int toRead = count;
+                if (counter.MaxBytes > 0) {
+                    long remaining = counter.MaxBytes - counter.ReadBytes;
+                    if (remaining < 0)
+                        throw new InvalidDataException("3MF decompressed content exceeds MaxDecompressedBytes (" + counter.MaxBytes + ")");
+                    // Read at most one byte past remaining so oversized entries fail immediately without buffering excess data.
+                    toRead = remaining < int.MaxValue ? (int)Math.Min(count, remaining + 1) : count;
+                }
                 int n = inner.Read(buffer, offset, toRead);
                 if (n > 0)
                     counter.Add(n);

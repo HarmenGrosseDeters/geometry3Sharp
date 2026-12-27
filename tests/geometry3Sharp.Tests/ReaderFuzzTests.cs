@@ -49,6 +49,7 @@ namespace geometry3Sharp.Tests
                 case "xyz": return new XYZFormatReader();
                 case "xyz-points": return new XYZFormatReader();       // positions only
                 case "3mf": return new ThreeMFFormatReader();
+                case "3mf-ext": return new ThreeMFFormatReader();   // basematerials, m:colorgroup, t:trianglesets, and b:beamlattice
                 case "glb": return new GLTFFormatReader();
                 case "gltf": return new GLTFFormatReader();       // the text container, buffers embedded as data URIs
                 case "g3mesh": return new BinaryG3FormatReader();
@@ -127,10 +128,47 @@ namespace geometry3Sharp.Tests
             return ms.ToArray();
         }
 
+        static byte[] WriteThreeMFExt()
+        {
+            DMesh3 mesh = MeshFormatTestUtil.AttributeSphere(new Vector3d(1, 2, 3));
+            mesh.EnableTriangleGroups();
+            var triProps = new List<ThreeMFTriangleProperty>(mesh.TriangleCount);
+            int k = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                mesh.SetTriangleGroup(tid, (k % 2) + 1);
+                triProps.Add((k % 2 == 0) ? new ThreeMFTriangleProperty(1, k % 2) : new ThreeMFTriangleProperty(2, 0, 1, 0));
+                k++;
+            }
+            var lattice = new BeamLattice3 { DefaultRadius = 0.2, DefaultCapMode = BeamLatticeCapMode.Sphere };
+            lattice.Nodes.Add(new Vector3d(5, 0, 0));
+            lattice.Nodes.Add(new Vector3d(7, 0, 0));
+            lattice.Beams.Add(new BeamLatticeBeam(0, 1, 0.2, 0.15, BeamLatticeCapMode.Hemisphere, BeamLatticeCapMode.Butt));
+            var ext = new ThreeMFWriteExtensions { WriteTriangleSetsFromGroups = true };
+            ext.PropertyGroups[1] = ThreeMFPropertyGroup.CreateBaseMaterials(1, new[] {
+                new ThreeMFBaseMaterial("A", new Colorb(255, 0, 0, 255)),
+                new ThreeMFBaseMaterial("B", new Colorb(0, 0, 255, 200))
+            });
+            ext.PropertyGroups[2] = ThreeMFPropertyGroup.CreateColorGroup(2, new[] {
+                new Colorb(0, 255, 0, 255),
+                new Colorb(255, 255, 0, 128)
+            });
+            ext.MeshExtensions = new List<ThreeMFMeshWriteExtensions> {
+                new ThreeMFMeshWriteExtensions { ObjectPropertyGroupId = 1, ObjectPropertyIndex = 0, TriangleProperties = triProps },
+                new ThreeMFMeshWriteExtensions { BeamLattice = lattice }
+            };
+            using (var ms = new MemoryStream()) {
+                var meshes = new List<WriteMesh> { new WriteMesh(mesh, "sphere"), new WriteMesh(null, "lattice") };
+                Assert.Equal(IOCode.Ok, new ThreeMFWriter().Write(ms, meshes, null, WriteOptions.Defaults, ext).code);
+                return ms.ToArray();
+            }
+        }
+
         static byte[] Write(string extension, bool binary)
         {
             if (extension == "font")
                 return WriteFont();
+            if (extension == "3mf-ext")
+                return WriteThreeMFExt();
             if (extension.EndsWith("obj-continued"))
                 return Encoding.UTF8.GetBytes(System.Text.RegularExpressions.Regex.Replace(
                     Encoding.UTF8.GetString(Write(extension.Replace("-continued", ""), binary)), @"(?m)^((?:v\w?|f) \S+) ", "$1 \\\n"));
@@ -169,6 +207,7 @@ namespace geometry3Sharp.Tests
             yield return new object[] { "stl", false };
             yield return new object[] { "stl", true };
             yield return new object[] { "3mf", true };
+            yield return new object[] { "3mf-ext", true };
             yield return new object[] { "glb", true };
             yield return new object[] { "gltf", false };
             yield return new object[] { "obj", false };

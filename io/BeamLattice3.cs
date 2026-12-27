@@ -215,7 +215,9 @@ namespace g3
         /// mixed <see cref="BeamLatticeCapMode.Sphere"/> + <see cref="BeamLatticeCapMode.Butt"/> or
         /// <see cref="BeamLatticeCapMode.Hemisphere"/> renders the rounded end as a hemisphere joined at the endpoint
         /// so the profile stays strictly monotonic along the beam axis.
-        /// Multiple beams emit separate closed manifold components (one per beam; no boolean union is performed).
+        /// Each beam is emitted as a separate closed, watertight manifold component (no boolean union is performed);
+        /// joined beams cross themselves at nodes/joints, so pass the mesh through <see cref="SolidBooleanPipeline"/>
+        /// before using a multi-beam lattice as a single solid.
         /// Throws <see cref="InvalidOperationException"/> if <see cref="Validate"/> fails, a radius underflows relative
         /// to the beam length, an emitted coordinate overflows to non-finite, or the triangle count exceeds
         /// <see cref="MaxTessellatedTriangles"/>; throws <see cref="OperationCanceledException"/> when

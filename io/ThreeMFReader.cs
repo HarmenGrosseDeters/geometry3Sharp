@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Threading;
 using System.Xml;
 using g3.CoreMathPort;
 
@@ -18,18 +19,21 @@ namespace g3
     /// parts (production extension "path" attribute) are followed. Vertices are converted to millimeters unless
     /// ConvertToMillimeters is false. Invalid triangles are skipped with a warning.
     /// Manufacturing extensions are parsed into <see cref="Extensions"/>: core <c>basematerials</c>,
-    /// <c>m:colorgroup</c>, <c>t:trianglesets</c> (mapped onto <see cref="DMesh3"/> triangle groups when
+    /// <c>m:colorgroup</c>, <c>t:trianglesets</c> (mapped onto <see cref="DMesh3"/> triangle groups only when
     /// <see cref="ApplyTriangleSetsToGroups"/> is true), and <c>b:beamlattice</c> (into <see cref="BeamLattice3"/>;
     /// optionally tessellated when <see cref="TessellateBeamLattices"/> is true). Per-vertex color transfer is opt-in
-    /// via <see cref="TransferColorsToVertices"/>. Other extensions (slices, textures, ...) are skipped with a warning
-    /// if listed in <c>requiredextensions</c>. ReadOptions.AllowNonFiniteCoordinates is honored.
+    /// via <see cref="TransferColorsToVertices"/>. Damaged extra data (colors, properties, duplicate resource ids,
+    /// invalid triangle-set refs/ranges, and beam-lattice metadata/beams) emits a warning and drops only the damaged
+    /// item while keeping the mesh. Other extensions (slices, textures, ...) are skipped with a warning if listed in
+    /// <c>requiredextensions</c>. ReadOptions.AllowNonFiniteCoordinates is honored.
     /// The namespace of the 3MF 0.93 drafts (<see cref="LegacyNamespace"/>) is read like the core namespace. A model part
     /// whose root is not a model of one of the two is an error; an unknown unit, an object without triangles or beams, a repeated
     /// object id and a required extension that may carry geometry give a warning.
-    /// Errors (not a zip package, missing model part, data that does not match its checksum, bad XML, colors, indices or numbers,
-    /// or input/result exceeding <see cref="MaxElements"/>, <see cref="MaxVertices"/>, <see cref="MaxTriangles"/>,
-    /// <see cref="MaxBeams"/>, or <see cref="MaxXmlBytes"/>) are returned as
-    /// <see cref="IOCode.FileParsingError"/>, exceptions are caught. A file without build items reads Ok with no meshes.
+    /// Errors (not a zip package, missing model part, data that does not match its checksum, bad XML, bad geometry indices
+    /// or numbers, or input/result exceeding <see cref="MaxElements"/>, <see cref="MaxVertices"/>, <see cref="MaxTriangles"/>,
+    /// <see cref="MaxBeams"/>, <see cref="MaxDecompressedBytes"/>, or <see cref="MaxEntries"/>) are returned as
+    /// <see cref="IOCode.FileParsingError"/>, cancellation via <see cref="Cancel"/> returns
+    /// <see cref="IOCode.GenericReaderError"/>, and exceptions are caught. A file without build items reads Ok with no meshes.
     /// The stream is left open.
     /// </summary>
     public class ThreeMFReader
@@ -76,17 +80,23 @@ namespace g3
         /// </remarks>
         public long MaxElements = 50000000;
 
-        /// <summary>Maximum number of vertices parsed or appended (default 50 million).</summary>
-        public long MaxVertices = 50000000;
+        /// <summary>Maximum number of vertices parsed or appended; <c>&lt;= 0</c> means no separate vertex cap beyond <see cref="MaxElements"/> (default 0).</summary>
+        public long MaxVertices = 0;
 
-        /// <summary>Maximum number of triangles parsed or appended, and maximum <c>t:refrange</c> span (default 50 million).</summary>
-        public long MaxTriangles = 50000000;
+        /// <summary>Maximum number of triangles parsed or appended; <c>&lt;= 0</c> means no separate triangle cap beyond <see cref="MaxElements"/> (default 0).</summary>
+        public long MaxTriangles = 0;
 
-        /// <summary>Maximum number of beam lattice beams parsed or appended (default 1 million).</summary>
-        public long MaxBeams = 1000000;
+        /// <summary>Maximum number of beam lattice beams parsed or appended; <c>&lt;= 0</c> means no separate beam cap beyond <see cref="MaxElements"/> (default 0).</summary>
+        public long MaxBeams = 0;
 
-        /// <summary>Maximum total decompressed XML bytes read across all parts of one package (default 256 MiB).</summary>
-        public long MaxXmlBytes = 256L * 1024L * 1024L;
+        /// <summary>Maximum total decompressed bytes across all ZIP entries read (<c>_rels/.rels</c>, <c>*.rels</c>, and <c>*.model</c>); <c>&lt;= 0</c> means unlimited (default 0).</summary>
+        public long MaxDecompressedBytes = 0;
+
+        /// <summary>Maximum number of ZIP archive entries allowed; <c>&lt;= 0</c> means unlimited (default 0).</summary>
+        public int MaxEntries = 0;
+
+        /// <summary>Optional cancellation token polled during ZIP reading, XML parsing, and build-item expansion.</summary>
+        public CancellationToken Cancel = CancellationToken.None;
 
         /// <summary>
         /// If true, resolved <c>basematerials</c>/<c>m:colorgroup</c> colors are averaged per vertex (in double precision)
@@ -96,10 +106,10 @@ namespace g3
         public bool TransferColorsToVertices = false;
 
         /// <summary>
-        /// If true (default), <c>t:trianglesets</c> are mapped onto <see cref="DMesh3"/> triangle groups
-        /// (1-based IDs matching <see cref="ThreeMFTriangleSet.GroupId"/>). Files without triangle sets are unaffected.
+        /// If true, <c>t:trianglesets</c> are mapped onto <see cref="DMesh3"/> triangle groups
+        /// (1-based IDs matching <see cref="ThreeMFTriangleSet.GroupId"/>). Default false preserves upstream mesh output.
         /// </summary>
-        public bool ApplyTriangleSetsToGroups = true;
+        public bool ApplyTriangleSetsToGroups = false;
 
         /// <summary>
         /// If true, <c>b:beamlattice</c> objects are also tessellated into the builder via
@@ -120,14 +130,16 @@ namespace g3
         public ThreeMFExtensionData Extensions { get; private set; } = new ThreeMFExtensionData();
 
         long nParsed, nAppended;
-        long nParsedVertices, nParsedTriangles, nParsedBeams, nTriSetRefs;
+        long nParsedVertices, nParsedTriangles, nParsedBeams, nTriSetRefs, nValidatedSetSpan;
         long nAppendedVertices, nAppendedTriangles, nAppendedBeams;
         ZipChecksums checksums;
-        ThreeMFExtensions.ByteCounter xmlBytes;
+        ThreeMFExtensions.ByteCounter decompressedBytes;
+        const int MaxDetailedWarningsPerPart = 25;
 
 
         struct RawTriangleProp
         {
+            public bool Dropped;
             public bool HasPid;
             public int Pid;
             public bool HasP1;
@@ -148,6 +160,7 @@ namespace g3
         {
             public string Name;
             public string Identifier;
+            public bool HadInvalidRange;
             public List<RawRefRange> Ranges = new List<RawRefRange>();
         }
 
@@ -180,6 +193,7 @@ namespace g3
         {
             public Dictionary<int, Object3MF> Objects = new Dictionary<int, Object3MF>();
             public SortedDictionary<int, ThreeMFPropertyGroup> PropertyGroups = new SortedDictionary<int, ThreeMFPropertyGroup>();
+            public Dictionary<int, List<int>> PropertyIndexMaps;
             public HashSet<int> UnsupportedPropertyGroupIds = new HashSet<int>();
             public Dictionary<int, int> ExposedPropertyGroupIds = new Dictionary<int, int>();
         }
@@ -222,7 +236,11 @@ namespace g3
             readOptions = options;
             try {
                 return read(stream, builder);
+            } catch (OperationCanceledException) {
+                return cancelled();
             } catch (Exception e) {
+                if (Cancel.IsCancellationRequested)
+                    return cancelled();
                 return new IOReadResult(IOCode.FileParsingError, "error reading 3MF: " + e.Message);
             }
         }
@@ -231,23 +249,41 @@ namespace g3
         ReadOptions readOptions;
 
         long nParsedProps;
-        const long MaxRelsBytes = 16L * 1024L * 1024L;
+
+        static IOReadResult cancelled()
+        {
+            return new IOReadResult(IOCode.GenericReaderError, "3MF read cancelled");
+        }
+
+        void throw_if_cancelled()
+        {
+            if (Cancel.IsCancellationRequested)
+                throw new OperationCanceledException("3MF read cancelled", Cancel);
+        }
 
         IOReadResult read(Stream stream, IMeshBuilder builder)
         {
             nParsed = nAppended = 0;
-            nParsedVertices = nParsedTriangles = nParsedBeams = nTriSetRefs = nParsedProps = 0;
+            nParsedVertices = nParsedTriangles = nParsedBeams = nTriSetRefs = nValidatedSetSpan = nParsedProps = 0;
             nAppendedVertices = nAppendedTriangles = nAppendedBeams = 0;
             Extensions = new ThreeMFExtensionData();
             ThreeMFExtensionData pendingExtensions = new ThreeMFExtensionData();
 
-            if (MaxElements < 0 || MaxVertices < 0 || MaxTriangles < 0 || MaxBeams < 0 || MaxXmlBytes < 0)
-                return new IOReadResult(IOCode.FileParsingError, "3MF reader limits must be non-negative");
-            xmlBytes = new ThreeMFExtensions.ByteCounter(MaxXmlBytes);
+            if (MaxElements < 0)
+                return new IOReadResult(IOCode.FileParsingError, "3MF reader limit MaxElements must be non-negative");
+            if (Cancel.IsCancellationRequested)
+                return cancelled();
+            decompressedBytes = new ThreeMFExtensions.ByteCounter(MaxDecompressedBytes);
 
             if (stream.CanSeek == false) {      // (ZipArchive would make the same copy, but the checksums need it too)
                 MemoryStream copy = new MemoryStream();
-                stream.CopyTo(copy);
+                byte[] buf = new byte[81920];
+                int nRead;
+                while ((nRead = stream.Read(buf, 0, buf.Length)) > 0) {
+                    if (Cancel.IsCancellationRequested)
+                        return cancelled();
+                    copy.Write(buf, 0, nRead);
+                }
                 copy.Position = 0;
                 stream = copy;
             }
@@ -262,8 +298,12 @@ namespace g3
             }
 
             using (zip) {
+                if (MaxEntries > 0 && zip.Entries.Count > MaxEntries)
+                    return cap_exceeded("MaxEntries", MaxEntries);
                 if (checksums.Known == false)
                     emit_warning("the checksums of the 3MF package are not readable: damaged data is not noticed");
+                if (Cancel.IsCancellationRequested)
+                    return cancelled();
                 string startPart = find_start_part(zip);
                 if (startPart == null)
                     return new IOReadResult(IOCode.FileParsingError, "3MF package has no 3D model part");
@@ -281,6 +321,8 @@ namespace g3
 
                 int nMeshes = 0;
                 foreach (Component3MF item in buildItems) {
+                    if (Cancel.IsCancellationRequested)
+                        return cancelled();
                     ModelPart3MF itemPart;
                     Object3MF obj = find_object(zip, parts, item.Path, item.ObjectID, pendingExtensions, out itemPart, out result);
                     if (obj == null)
@@ -344,7 +386,7 @@ namespace g3
 
         Stream open_checked_xml(ZipArchiveEntry entry)
         {
-            return new ThreeMFExtensions.ByteLimitStream(checksums.Open(entry), xmlBytes);
+            return new ThreeMFExtensions.ByteLimitStream(checksums.Open(entry), decompressedBytes, Cancel);
         }
 
 
@@ -352,28 +394,81 @@ namespace g3
         {
             ZipArchiveEntry rels = zip.GetEntry("_rels/.rels");
             if (rels != null) {
-                // OPC parts must not contain DTDs; cap DOM load of _rels/.rels at 16 MiB (and within MaxXmlBytes).
-                long relsLimit = Math.Min(MaxXmlBytes, MaxRelsBytes);
-                ThreeMFExtensions.ByteCounter relsCounter = new ThreeMFExtensions.ByteCounter(relsLimit);
-                XmlDocument doc = new XmlDocument() { XmlResolver = null };
+                // Stream _rels/.rels with DTDs prohibited so MaxDecompressedBytes (when > 0) and Cancel apply uniformly without a DOM cap.
                 XmlReaderSettings settings = new XmlReaderSettings() {
+                    IgnoreComments = true,
+                    IgnoreWhitespace = true,
                     DtdProcessing = DtdProcessing.Prohibit,
                     XmlResolver = null,
-                    MaxCharactersInDocument = relsLimit
+                    MaxCharactersInDocument = 0
                 };
-                using (Stream s = new ThreeMFExtensions.ByteLimitStream(open_checked_xml(rels), relsCounter))
-                using (XmlReader xml = XmlReader.Create(s, settings))
-                    doc.Load(xml);
-                foreach (XmlNode node in doc.GetElementsByTagName("Relationship", RelsNamespace)) {
-                    XmlElement elem = node as XmlElement;
-                    if (elem != null && elem.GetAttribute("Type") == StartPartType)
-                        return normalize_path(elem.GetAttribute("Target"));
+                string startTarget = null;
+                using (Stream s = open_checked_xml(rels))
+                using (XmlReader xml = XmlReader.Create(s, settings)) {
+                    while (xml.Read()) {
+                        throw_if_cancelled();
+                        if (startTarget == null
+                            && xml.NodeType == XmlNodeType.Element
+                            && xml.LocalName == "Relationship"
+                            && xml.NamespaceURI == RelsNamespace
+                            && xml.GetAttribute("Type") == StartPartType) {
+                            string target = xml.GetAttribute("Target");
+                            if (!string.IsNullOrEmpty(target))
+                                startTarget = normalize_path(target);
+                        }
+                    }
                 }
+                if (startTarget != null)
+                    return startTarget;
             }
             // fallback for packages without relationships
             if (zip.GetEntry("3D/3dmodel.model") != null)
                 return "3D/3dmodel.model";
             return null;
+        }
+
+
+        void emit_part_warning(ref int warned, ref int suppressed, string message)
+        {
+            if (warned < MaxDetailedWarningsPerPart) {
+                warned++;
+                emit_warning(message);
+            } else {
+                suppressed++;
+            }
+        }
+
+        static void record_valid_prop_entry(ModelPart3MF part, int pid, int validIdx)
+        {
+            if (part.PropertyIndexMaps == null)
+                return;
+            List<int> map;
+            if (part.PropertyIndexMaps.TryGetValue(pid, out map))
+                map.Add(validIdx);
+        }
+
+        static void record_invalid_prop_entry(ModelPart3MF part, int pid, int rawIdx)
+        {
+            if (part.PropertyIndexMaps == null)
+                part.PropertyIndexMaps = new Dictionary<int, List<int>>();
+            List<int> map;
+            if (!part.PropertyIndexMaps.TryGetValue(pid, out map)) {
+                map = new List<int>(rawIdx + 1);
+                for (int i = 0; i < rawIdx; ++i)
+                    map.Add(i);
+                part.PropertyIndexMaps[pid] = map;
+            }
+            map.Add(-1);
+        }
+
+        static int map_prop_index(ModelPart3MF part, int pid, int rawIdx, int grpCount)
+        {
+            if (rawIdx < 0)
+                return -1;
+            List<int> map;
+            if (part.PropertyIndexMaps != null && part.PropertyIndexMaps.TryGetValue(pid, out map))
+                return rawIdx < map.Count ? map[rawIdx] : -1;
+            return rawIdx < grpCount ? rawIdx : -1;
         }
 
 
@@ -387,17 +482,20 @@ namespace g3
 
             ModelPart3MF part = new ModelPart3MF();
             parts[path] = part;
+            int partWarned = 0;
+            int partSuppressed = 0;
 
             XmlReaderSettings settings = new XmlReaderSettings() {
                 IgnoreComments = true,
                 IgnoreWhitespace = true,
                 DtdProcessing = DtdProcessing.Prohibit,
-                MaxCharactersInDocument = MaxXmlBytes
+                MaxCharactersInDocument = 0
             };
             using (Stream s = open_checked_xml(entry))
             using (XmlReader xml = XmlReader.Create(s, settings)) {
                 Object3MF cur = null;
                 ThreeMFPropertyGroup curPropGroup = null;
+                int curPropGroupRawCount = 0;
                 RawTriangleSet curTriSet = null;
                 BeamLattice3 curBeamLattice = null;
                 int resourcesDepth = -1;
@@ -412,6 +510,7 @@ namespace g3
                 bool haveRoot = false;
 
                 while (xml.Read()) {
+                    throw_if_cancelled();
                     if (xml.NodeType == XmlNodeType.EndElement) {
                         int d = xml.Depth;
                         if (d == curBeamsDepth)
@@ -443,6 +542,7 @@ namespace g3
                         }
                         if (d == curPropGroupDepth) {
                             curPropGroup = null;
+                            curPropGroupRawCount = 0;
                             curPropGroupDepth = -1;
                         }
                         if (d == resourcesDepth)
@@ -480,14 +580,22 @@ namespace g3
 
                             case "basematerials":
                                 if (resourcesDepth >= 0 && xml.Depth == resourcesDepth + 1) {
-                                    int mid = parse_positive_int(xml, "id", "basematerials");
-                                    if (part.PropertyGroups.ContainsKey(mid) || part.UnsupportedPropertyGroupIds.Contains(mid))
-                                        return new IOReadResult(IOCode.FileParsingError, "3MF duplicate resource id " + mid + " in " + path);
-                                    ThreeMFPropertyGroup grp = new ThreeMFPropertyGroup(mid, ThreeMFPropertyGroupKind.BaseMaterials);
-                                    part.PropertyGroups[mid] = grp;
-                                    if (!xml.IsEmptyElement) {
-                                        curPropGroup = grp;
-                                        curPropGroupDepth = xml.Depth;
+                                    int mid;
+                                    string idAttr = xml.GetAttribute("id");
+                                    if (!try_parse_positive_int(idAttr, out mid)) {
+                                        emit_part_warning(ref partWarned, ref partSuppressed,
+                                            "3MF basematerials in " + path + " has missing or invalid id '" + (idAttr ?? string.Empty) + "'; skipping group");
+                                    } else if (part.PropertyGroups.ContainsKey(mid) || part.UnsupportedPropertyGroupIds.Contains(mid)) {
+                                        emit_part_warning(ref partWarned, ref partSuppressed,
+                                            "3MF duplicate resource id " + mid + " in " + path + "; keeping the first and skipping the duplicate");
+                                    } else {
+                                        ThreeMFPropertyGroup grp = new ThreeMFPropertyGroup(mid, ThreeMFPropertyGroupKind.BaseMaterials);
+                                        part.PropertyGroups[mid] = grp;
+                                        if (!xml.IsEmptyElement) {
+                                            curPropGroup = grp;
+                                            curPropGroupRawCount = 0;
+                                            curPropGroupDepth = xml.Depth;
+                                        }
                                     }
                                 }
                                 break;
@@ -496,12 +604,18 @@ namespace g3
                                 if (curPropGroup != null && curPropGroup.Kind == ThreeMFPropertyGroupKind.BaseMaterials) {
                                     if (++nParsedProps > MaxElements)
                                         return too_large();
+                                    int rawIdx = curPropGroupRawCount++;
                                     string colorText = xml.GetAttribute("displaycolor");
                                     Colorb c;
-                                    if (!ThreeMFExtensions.TryParseColor(colorText, out c))
-                                        return new IOReadResult(IOCode.FileParsingError, "3MF invalid basematerials displaycolor: '" + (colorText ?? string.Empty) + "'");
-                                    string matName = xml.GetAttribute("name") ?? string.Empty;
-                                    curPropGroup.BaseMaterials.Add(new ThreeMFBaseMaterial(matName, c));
+                                    if (!ThreeMFExtensions.TryParseColor(colorText, out c)) {
+                                        record_invalid_prop_entry(part, curPropGroup.Id, rawIdx);
+                                        emit_part_warning(ref partWarned, ref partSuppressed,
+                                            "3MF invalid or missing basematerials displaycolor '" + (colorText ?? string.Empty) + "' in group " + curPropGroup.Id + "; skipping entry");
+                                    } else {
+                                        string matName = xml.GetAttribute("name") ?? string.Empty;
+                                        record_valid_prop_entry(part, curPropGroup.Id, curPropGroup.BaseMaterials.Count);
+                                        curPropGroup.BaseMaterials.Add(new ThreeMFBaseMaterial(matName, c));
+                                    }
                                 }
                                 break;
 
@@ -511,16 +625,30 @@ namespace g3
                                     return new IOReadResult(IOCode.FileParsingError, "3MF object without valid id");
                                 cur = new Object3MF() { Name = xml.GetAttribute("name") };
                                 string objPid = xml.GetAttribute("pid");
-                                if (objPid != null)
-                                    cur.PropertyGroupId = parse_positive_int_value(objPid, "object/@pid");
+                                if (objPid != null) {
+                                    int parsedPid;
+                                    if (try_parse_positive_int(objPid, out parsedPid))
+                                        cur.PropertyGroupId = parsedPid;
+                                    else
+                                        emit_part_warning(ref partWarned, ref partSuppressed,
+                                            "3MF object " + id + " has invalid pid '" + objPid + "'; ignoring pid");
+                                }
                                 string objPIndex = xml.GetAttribute("pindex");
                                 if (objPIndex != null) {
-                                    if (!cur.PropertyGroupId.HasValue)
-                                        return new IOReadResult(IOCode.FileParsingError, "3MF object " + id + " specifies pindex without pid");
-                                    cur.PropertyIndex = parse_non_negative_int_value(objPIndex, "object/@pindex");
+                                    int parsedPIndex;
+                                    if (!cur.PropertyGroupId.HasValue) {
+                                        emit_part_warning(ref partWarned, ref partSuppressed,
+                                            "3MF object " + id + " specifies pindex without valid pid; ignoring pindex");
+                                    } else if (!try_parse_non_negative_int(objPIndex, out parsedPIndex)) {
+                                        emit_part_warning(ref partWarned, ref partSuppressed,
+                                            "3MF object " + id + " has invalid pindex '" + objPIndex + "'; ignoring pindex");
+                                    } else {
+                                        cur.PropertyIndex = parsedPIndex;
+                                    }
                                 }
                                 if (part.Objects.ContainsKey(id))
-                                    emit_warning("3MF object id " + id + " is used twice in " + path + ", the later object replaces the earlier");
+                                    emit_part_warning(ref partWarned, ref partSuppressed,
+                                        "3MF object id " + id + " is used twice in " + path + ", the later object replaces the earlier");
                                 part.Objects[id] = cur;
                                 if (!xml.IsEmptyElement)
                                     curObjectDepth = xml.Depth;
@@ -538,7 +666,7 @@ namespace g3
 
                             case "vertex":
                                 if (cur != null && cur.Mesh != null) {
-                                    if (++nParsedVertices > MaxVertices)
+                                    if (MaxVertices > 0 && ++nParsedVertices > MaxVertices)
                                         return cap_exceeded("MaxVertices", MaxVertices);
                                     if (add_parsed() == false)
                                         return too_large();
@@ -548,7 +676,7 @@ namespace g3
 
                             case "triangle":
                                 if (cur != null && cur.Mesh != null) {
-                                    if (++nParsedTriangles > MaxTriangles)
+                                    if (MaxTriangles > 0 && ++nParsedTriangles > MaxTriangles)
                                         return cap_exceeded("MaxTriangles", MaxTriangles);
                                     if (add_parsed() == false)
                                         return too_large();
@@ -560,32 +688,14 @@ namespace g3
                                     string p2Attr = xml.GetAttribute("p2");
                                     string p3Attr = xml.GetAttribute("p3");
                                     if (pidAttr != null || p1Attr != null || p2Attr != null || p3Attr != null) {
-                                        if (p1Attr == null && (p2Attr != null || p3Attr != null))
-                                            return new IOReadResult(IOCode.FileParsingError, "3MF triangle specifies p2/p3 without p1");
-                                        RawTriangleProp rp = new RawTriangleProp();
-                                        if (pidAttr != null) {
-                                            rp.HasPid = true;
-                                            rp.Pid = parse_positive_int_value(pidAttr, "triangle/@pid");
+                                        RawTriangleProp rp;
+                                        if (try_parse_triangle_prop(cur, triIndex, pidAttr, p1Attr, p2Attr, p3Attr, ref partWarned, ref partSuppressed, out rp)) {
+                                            if (cur.Mesh.TriangleProps == null)
+                                                cur.Mesh.TriangleProps = new List<RawTriangleProp>(triIndex + 1);
+                                            while (cur.Mesh.TriangleProps.Count < triIndex)
+                                                cur.Mesh.TriangleProps.Add(default(RawTriangleProp));
+                                            cur.Mesh.TriangleProps.Add(rp);
                                         }
-                                        if (p1Attr != null) {
-                                            if (!rp.HasPid && !cur.PropertyGroupId.HasValue)
-                                                return new IOReadResult(IOCode.FileParsingError, "3MF triangle specifies p1 without pid on triangle or object");
-                                            rp.HasP1 = true;
-                                            rp.P1 = parse_non_negative_int_value(p1Attr, "triangle/@p1");
-                                        }
-                                        if (p2Attr != null) {
-                                            rp.HasP2 = true;
-                                            rp.P2 = parse_non_negative_int_value(p2Attr, "triangle/@p2");
-                                        }
-                                        if (p3Attr != null) {
-                                            rp.HasP3 = true;
-                                            rp.P3 = parse_non_negative_int_value(p3Attr, "triangle/@p3");
-                                        }
-                                        if (cur.Mesh.TriangleProps == null)
-                                            cur.Mesh.TriangleProps = new List<RawTriangleProp>(triIndex + 1);
-                                        while (cur.Mesh.TriangleProps.Count < triIndex)
-                                            cur.Mesh.TriangleProps.Add(default(RawTriangleProp));
-                                        cur.Mesh.TriangleProps.Add(rp);
                                     }
                                 }
                                 break;
@@ -602,244 +712,437 @@ namespace g3
                         }
                     } else if (ns == ThreeMFExtensions.MaterialNamespace) {
                         if (local == "colorgroup" && resourcesDepth >= 0 && xml.Depth == resourcesDepth + 1) {
-                            int cid = parse_positive_int(xml, "id", "m:colorgroup");
-                            if (part.PropertyGroups.ContainsKey(cid) || part.UnsupportedPropertyGroupIds.Contains(cid))
-                                return new IOReadResult(IOCode.FileParsingError, "3MF duplicate resource id " + cid + " in " + path);
-                            ThreeMFPropertyGroup grp = new ThreeMFPropertyGroup(cid, ThreeMFPropertyGroupKind.ColorGroup);
-                            part.PropertyGroups[cid] = grp;
-                            if (!xml.IsEmptyElement) {
-                                curPropGroup = grp;
-                                curPropGroupDepth = xml.Depth;
+                            int cid;
+                            string idAttr = xml.GetAttribute("id");
+                            if (!try_parse_positive_int(idAttr, out cid)) {
+                                emit_part_warning(ref partWarned, ref partSuppressed,
+                                    "3MF m:colorgroup in " + path + " has missing or invalid id '" + (idAttr ?? string.Empty) + "'; skipping group");
+                            } else if (part.PropertyGroups.ContainsKey(cid) || part.UnsupportedPropertyGroupIds.Contains(cid)) {
+                                emit_part_warning(ref partWarned, ref partSuppressed,
+                                    "3MF duplicate resource id " + cid + " in " + path + "; keeping the first and skipping the duplicate");
+                            } else {
+                                ThreeMFPropertyGroup grp = new ThreeMFPropertyGroup(cid, ThreeMFPropertyGroupKind.ColorGroup);
+                                part.PropertyGroups[cid] = grp;
+                                if (!xml.IsEmptyElement) {
+                                    curPropGroup = grp;
+                                    curPropGroupRawCount = 0;
+                                    curPropGroupDepth = xml.Depth;
+                                }
                             }
                         } else if (local == "color" && curPropGroup != null && curPropGroup.Kind == ThreeMFPropertyGroupKind.ColorGroup) {
                             if (++nParsedProps > MaxElements)
                                 return too_large();
+                            int rawIdx = curPropGroupRawCount++;
                             string colorText = xml.GetAttribute("color");
                             Colorb c;
-                            if (!ThreeMFExtensions.TryParseColor(colorText, out c))
-                                return new IOReadResult(IOCode.FileParsingError, "3MF invalid m:color value: '" + (colorText ?? string.Empty) + "'");
-                            curPropGroup.Colors.Add(c);
+                            if (!ThreeMFExtensions.TryParseColor(colorText, out c)) {
+                                record_invalid_prop_entry(part, curPropGroup.Id, rawIdx);
+                                emit_part_warning(ref partWarned, ref partSuppressed,
+                                    "3MF invalid or missing m:color value '" + (colorText ?? string.Empty) + "' in group " + curPropGroup.Id + "; skipping entry");
+                            } else {
+                                record_valid_prop_entry(part, curPropGroup.Id, curPropGroup.Colors.Count);
+                                curPropGroup.Colors.Add(c);
+                            }
                         } else if (resourcesDepth >= 0 && xml.Depth == resourcesDepth + 1) {
-                            IOReadResult dupRes = record_unsupported_resource_id(xml, part, path);
-                            if (dupRes.code != IOCode.Ok)
-                                return dupRes;
+                            record_unsupported_resource_id(xml, part, path, ref partWarned, ref partSuppressed);
                         }
                     } else if (ns == ThreeMFExtensions.TriangleSetsNamespace) {
                         if (cur != null && cur.Mesh != null && curMeshDepth >= 0) {
                             if (local == "trianglesets") {
-                                if (xml.Depth != curMeshDepth + 1 || curTriSetsDepth >= 0)
-                                    return new IOReadResult(IOCode.FileParsingError, "3MF unexpected nested t:trianglesets element in " + path);
-                                if (cur.Mesh.TriangleSets == null)
-                                    cur.Mesh.TriangleSets = new List<RawTriangleSet>();
-                                if (!xml.IsEmptyElement)
-                                    curTriSetsDepth = xml.Depth;
+                                if (xml.Depth != curMeshDepth + 1 || curTriSetsDepth >= 0) {
+                                    emit_part_warning(ref partWarned, ref partSuppressed,
+                                        "3MF unexpected nested t:trianglesets element in " + path + "; ignoring");
+                                } else {
+                                    if (cur.Mesh.TriangleSets == null)
+                                        cur.Mesh.TriangleSets = new List<RawTriangleSet>();
+                                    if (!xml.IsEmptyElement)
+                                        curTriSetsDepth = xml.Depth;
+                                }
                             } else if (local == "triangleset") {
-                                if (curTriSetsDepth < 0 || xml.Depth != curTriSetsDepth + 1)
-                                    return new IOReadResult(IOCode.FileParsingError, "3MF unexpected nested or misplaced t:triangleset element in " + path);
-                                if (++nTriSetRefs > MaxElements)
-                                    return too_large();
-                                RawTriangleSet ts = new RawTriangleSet() {
-                                    Name = xml.GetAttribute("name") ?? string.Empty,
-                                    Identifier = xml.GetAttribute("identifier") ?? string.Empty
-                                };
-                                cur.Mesh.TriangleSets.Add(ts);
-                                if (!xml.IsEmptyElement) {
-                                    curTriSet = ts;
-                                    curTriSetDepth = xml.Depth;
+                                if (curTriSetsDepth < 0 || xml.Depth != curTriSetsDepth + 1) {
+                                    emit_part_warning(ref partWarned, ref partSuppressed,
+                                        "3MF unexpected nested or misplaced t:triangleset element in " + path + "; ignoring");
+                                } else {
+                                    if (++nTriSetRefs > MaxElements)
+                                        return too_large();
+                                    RawTriangleSet ts = new RawTriangleSet() {
+                                        Name = xml.GetAttribute("name") ?? string.Empty,
+                                        Identifier = xml.GetAttribute("identifier") ?? string.Empty
+                                    };
+                                    cur.Mesh.TriangleSets.Add(ts);
+                                    if (!xml.IsEmptyElement) {
+                                        curTriSet = ts;
+                                        curTriSetDepth = xml.Depth;
+                                    }
                                 }
                             } else if (local == "ref" && curTriSet != null && xml.Depth == curTriSetDepth + 1) {
-                                int idx = parse_non_negative_int_value(xml.GetAttribute("index"), "t:ref/@index");
-                                if (++nTriSetRefs > MaxElements)
-                                    return too_large();
-                                curTriSet.Ranges.Add(new RawRefRange() { Start = idx, End = idx });
+                                int idx;
+                                string idxAttr = xml.GetAttribute("index");
+                                if (!try_parse_non_negative_int(idxAttr, out idx)) {
+                                    curTriSet.HadInvalidRange = true;
+                                    emit_part_warning(ref partWarned, ref partSuppressed,
+                                        "3MF t:ref in triangle set '" + curTriSet.Name + "' has invalid index '" + (idxAttr ?? string.Empty) + "'; skipping ref");
+                                } else {
+                                    if (++nTriSetRefs > MaxElements)
+                                        return too_large();
+                                    curTriSet.Ranges.Add(new RawRefRange() { Start = idx, End = idx });
+                                }
                             } else if (local == "refrange" && curTriSet != null && xml.Depth == curTriSetDepth + 1) {
-                                int start = parse_non_negative_int_value(xml.GetAttribute("startindex"), "t:refrange/@startindex");
-                                int end = parse_non_negative_int_value(xml.GetAttribute("endindex"), "t:refrange/@endindex");
-                                if (end < start)
-                                    return new IOReadResult(IOCode.FileParsingError, "3MF t:refrange endindex (" + end + ") is less than startindex (" + start + ")");
-                                long span = (long)end - start + 1;
-                                if (span > MaxTriangles)
-                                    return cap_exceeded("MaxTriangles", MaxTriangles);
-                                if (span > MaxElements - nTriSetRefs)
-                                    return too_large();
-                                nTriSetRefs += span;
-                                curTriSet.Ranges.Add(new RawRefRange() { Start = start, End = end });
+                                int start, end;
+                                string startAttr = xml.GetAttribute("startindex");
+                                string endAttr = xml.GetAttribute("endindex");
+                                if (!try_parse_non_negative_int(startAttr, out start) || !try_parse_non_negative_int(endAttr, out end)) {
+                                    curTriSet.HadInvalidRange = true;
+                                    emit_part_warning(ref partWarned, ref partSuppressed,
+                                        "3MF t:refrange in triangle set '" + curTriSet.Name + "' has invalid bounds '" + (startAttr ?? string.Empty) + "'..'" + (endAttr ?? string.Empty) + "'; skipping range");
+                                } else if (end < start) {
+                                    curTriSet.HadInvalidRange = true;
+                                    emit_part_warning(ref partWarned, ref partSuppressed,
+                                        "3MF t:refrange endindex (" + end + ") is less than startindex (" + start + ") in triangle set '" + curTriSet.Name + "'; skipping range");
+                                } else {
+                                    if (++nTriSetRefs > MaxElements)
+                                        return too_large();
+                                    curTriSet.Ranges.Add(new RawRefRange() { Start = start, End = end });
+                                }
                             }
                         }
                     } else if (ns == ThreeMFExtensions.BeamLatticeNamespace) {
                         if (cur != null && cur.Mesh != null && curMeshDepth >= 0) {
                             if (local == "beamlattice") {
-                                if (xml.Depth != curMeshDepth + 1 || curBeamLatticeDepth >= 0)
-                                    return new IOReadResult(IOCode.FileParsingError, "3MF unexpected nested b:beamlattice element in " + path);
-                                if (cur.Mesh.BeamLattice != null)
-                                    return new IOReadResult(IOCode.FileParsingError, "3MF mesh contains duplicate b:beamlattice elements in " + path);
-                                double radius = parse_double(xml, "radius");
-                                if (!MathUtil.IsFinite(radius) || radius <= 0.0)
-                                    return new IOReadResult(IOCode.FileParsingError, "3MF b:beamlattice radius must be finite and positive");
-                                double minLength = 0.0;
-                                string minLenAttr = xml.GetAttribute("minlength");
-                                if (minLenAttr != null) {
-                                    minLength = MeshIOUtil.ParseDouble(minLenAttr);
-                                    if (!MathUtil.IsFinite(minLength) || minLength < 0.0)
-                                        return new IOReadResult(IOCode.FileParsingError, "3MF b:beamlattice minlength must be finite and non-negative");
-                                }
-                                BeamLatticeCapMode defaultCap = BeamLatticeCapMode.Sphere;
-                                string capAttr = xml.GetAttribute("cap");
-                                if (capAttr != null && !ThreeMFExtensions.TryParseCapMode(capAttr, out defaultCap))
-                                    return new IOReadResult(IOCode.FileParsingError, "3MF invalid b:beamlattice cap mode: '" + capAttr + "'");
-                                string clipAttr = xml.GetAttribute("clippingmode");
-                                if (!string.IsNullOrEmpty(clipAttr) && clipAttr != "none")
-                                    emit_warning("3MF beam lattice clippingmode '" + clipAttr + "' is not applied");
-                                string repAttr = xml.GetAttribute("representationmesh");
-                                if (!string.IsNullOrEmpty(repAttr))
-                                    emit_warning("3MF beam lattice representationmesh '" + repAttr + "' is not applied");
-                                string clipMeshAttr = xml.GetAttribute("clippingmesh");
-                                if (!string.IsNullOrEmpty(clipMeshAttr))
-                                    emit_warning("3MF beam lattice clippingmesh '" + clipMeshAttr + "' is not applied");
+                                if (xml.Depth != curMeshDepth + 1 || curBeamLatticeDepth >= 0) {
+                                    emit_part_warning(ref partWarned, ref partSuppressed,
+                                        "3MF unexpected nested b:beamlattice element in " + path + "; ignoring");
+                                } else if (cur.Mesh.BeamLattice != null) {
+                                    emit_part_warning(ref partWarned, ref partSuppressed,
+                                        "3MF mesh contains duplicate b:beamlattice elements in " + path + "; keeping the first");
+                                } else {
+                                    double radius;
+                                    string radiusAttr = xml.GetAttribute("radius");
+                                    if (!try_parse_double(radiusAttr, out radius) || !MathUtil.IsFinite(radius) || radius <= 0.0) {
+                                        emit_part_warning(ref partWarned, ref partSuppressed,
+                                            "3MF b:beamlattice has missing or invalid radius '" + (radiusAttr ?? string.Empty) + "' in " + path + "; skipping beam lattice");
+                                    } else {
+                                        double minLength = 0.0;
+                                        string minLenAttr = xml.GetAttribute("minlength");
+                                        if (minLenAttr != null) {
+                                            double parsedMinLen;
+                                            if (!try_parse_double(minLenAttr, out parsedMinLen) || !MathUtil.IsFinite(parsedMinLen) || parsedMinLen < 0.0) {
+                                                emit_part_warning(ref partWarned, ref partSuppressed,
+                                                    "3MF b:beamlattice minlength '" + minLenAttr + "' is invalid; defaulting to 0");
+                                            } else {
+                                                minLength = parsedMinLen;
+                                            }
+                                        }
+                                        BeamLatticeCapMode defaultCap = BeamLatticeCapMode.Sphere;
+                                        string capAttr = xml.GetAttribute("cap");
+                                        if (capAttr != null && !ThreeMFExtensions.TryParseCapMode(capAttr, out defaultCap)) {
+                                            defaultCap = BeamLatticeCapMode.Sphere;
+                                            emit_part_warning(ref partWarned, ref partSuppressed,
+                                                "3MF invalid b:beamlattice cap mode '" + capAttr + "'; defaulting to 'sphere'");
+                                        }
+                                        string clipAttr = xml.GetAttribute("clippingmode");
+                                        if (!string.IsNullOrEmpty(clipAttr) && clipAttr != "none")
+                                            emit_part_warning(ref partWarned, ref partSuppressed,
+                                                "3MF beam lattice clippingmode '" + clipAttr + "' is not applied");
+                                        string repAttr = xml.GetAttribute("representationmesh");
+                                        if (!string.IsNullOrEmpty(repAttr))
+                                            emit_part_warning(ref partWarned, ref partSuppressed,
+                                                "3MF beam lattice representationmesh '" + repAttr + "' is not applied");
+                                        string clipMeshAttr = xml.GetAttribute("clippingmesh");
+                                        if (!string.IsNullOrEmpty(clipMeshAttr))
+                                            emit_part_warning(ref partWarned, ref partSuppressed,
+                                                "3MF beam lattice clippingmesh '" + clipMeshAttr + "' is not applied");
 
-                                BeamLattice3 lattice = new BeamLattice3() {
-                                    MinLength = minLength,
-                                    DefaultRadius = radius,
-                                    DefaultCapMode = defaultCap
-                                };
-                                cur.Mesh.BeamLattice = lattice;
-                                if (!xml.IsEmptyElement) {
-                                    curBeamLattice = lattice;
-                                    curBeamLatticeDepth = xml.Depth;
+                                        BeamLattice3 lattice = new BeamLattice3() {
+                                            MinLength = minLength,
+                                            DefaultRadius = radius,
+                                            DefaultCapMode = defaultCap
+                                        };
+                                        cur.Mesh.BeamLattice = lattice;
+                                        if (!xml.IsEmptyElement) {
+                                            curBeamLattice = lattice;
+                                            curBeamLatticeDepth = xml.Depth;
+                                        }
+                                    }
                                 }
                             } else if (local == "beams") {
-                                if (curBeamLattice == null || xml.Depth != curBeamLatticeDepth + 1 || curBeamsDepth >= 0)
-                                    return new IOReadResult(IOCode.FileParsingError, "3MF unexpected nested or misplaced b:beams element in " + path);
-                                if (!xml.IsEmptyElement)
+                                if (curBeamLattice == null || xml.Depth != curBeamLatticeDepth + 1 || curBeamsDepth >= 0) {
+                                    emit_part_warning(ref partWarned, ref partSuppressed,
+                                        "3MF unexpected nested or misplaced b:beams element in " + path + "; ignoring");
+                                } else if (!xml.IsEmptyElement) {
                                     curBeamsDepth = xml.Depth;
+                                }
                             } else if (local == "beam" && curBeamLattice != null && curBeamsDepth >= 0 && xml.Depth == curBeamsDepth + 1) {
-                                if (++nParsedBeams > MaxBeams)
+                                if (MaxBeams > 0 && ++nParsedBeams > MaxBeams)
                                     return cap_exceeded("MaxBeams", MaxBeams);
                                 if (add_parsed() == false)
                                     return too_large();
-                                int v1 = parse_non_negative_int_value(xml.GetAttribute("v1"), "b:beam/@v1");
-                                int v2 = parse_non_negative_int_value(xml.GetAttribute("v2"), "b:beam/@v2");
-                                if (v1 == v2)
-                                    return new IOReadResult(IOCode.FileParsingError, "3MF b:beam references the same vertex index twice (" + v1 + ")");
-                                double r1 = curBeamLattice.DefaultRadius;
-                                string r1Attr = xml.GetAttribute("r1");
-                                if (r1Attr != null)
-                                    r1 = MeshIOUtil.ParseDouble(r1Attr);
-                                double r2 = r1;
-                                string r2Attr = xml.GetAttribute("r2");
-                                if (r2Attr != null)
-                                    r2 = MeshIOUtil.ParseDouble(r2Attr);
-                                if (!MathUtil.IsFinite(r1) || r1 <= 0.0 || !MathUtil.IsFinite(r2) || r2 <= 0.0)
-                                    return new IOReadResult(IOCode.FileParsingError, "3MF b:beam radii must be finite and strictly positive");
-                                BeamLatticeCapMode? cap1 = null;
-                                string cap1Attr = xml.GetAttribute("cap1");
-                                if (cap1Attr != null) {
-                                    BeamLatticeCapMode parsedCap;
-                                    if (!ThreeMFExtensions.TryParseCapMode(cap1Attr, out parsedCap))
-                                        return new IOReadResult(IOCode.FileParsingError, "3MF invalid b:beam cap1 mode: '" + cap1Attr + "'");
-                                    cap1 = parsedCap;
+                                int v1, v2;
+                                string v1Attr = xml.GetAttribute("v1");
+                                string v2Attr = xml.GetAttribute("v2");
+                                if (!try_parse_non_negative_int(v1Attr, out v1) || !try_parse_non_negative_int(v2Attr, out v2)) {
+                                    emit_part_warning(ref partWarned, ref partSuppressed,
+                                        "3MF b:beam has invalid vertex indices ('" + (v1Attr ?? string.Empty) + "', '" + (v2Attr ?? string.Empty) + "'); skipping beam");
+                                } else if (v1 == v2) {
+                                    emit_part_warning(ref partWarned, ref partSuppressed,
+                                        "3MF b:beam references the same vertex index twice (" + v1 + "); skipping beam");
+                                } else {
+                                    double r1 = curBeamLattice.DefaultRadius;
+                                    bool radiiOk = true;
+                                    string r1Attr = xml.GetAttribute("r1");
+                                    if (r1Attr != null && (!try_parse_double(r1Attr, out r1) || !MathUtil.IsFinite(r1) || r1 <= 0.0))
+                                        radiiOk = false;
+                                    double r2 = r1;
+                                    string r2Attr = xml.GetAttribute("r2");
+                                    if (radiiOk && r2Attr != null && (!try_parse_double(r2Attr, out r2) || !MathUtil.IsFinite(r2) || r2 <= 0.0))
+                                        radiiOk = false;
+                                    if (!radiiOk) {
+                                        emit_part_warning(ref partWarned, ref partSuppressed,
+                                            "3MF b:beam has invalid radius; skipping beam");
+                                    } else {
+                                        BeamLatticeCapMode? cap1 = null;
+                                        string cap1Attr = xml.GetAttribute("cap1");
+                                        if (cap1Attr != null) {
+                                            BeamLatticeCapMode parsedCap;
+                                            if (ThreeMFExtensions.TryParseCapMode(cap1Attr, out parsedCap))
+                                                cap1 = parsedCap;
+                                            else
+                                                emit_part_warning(ref partWarned, ref partSuppressed,
+                                                    "3MF invalid b:beam cap1 mode '" + cap1Attr + "'; using lattice default");
+                                        }
+                                        BeamLatticeCapMode? cap2 = null;
+                                        string cap2Attr = xml.GetAttribute("cap2");
+                                        if (cap2Attr != null) {
+                                            BeamLatticeCapMode parsedCap;
+                                            if (ThreeMFExtensions.TryParseCapMode(cap2Attr, out parsedCap))
+                                                cap2 = parsedCap;
+                                            else
+                                                emit_part_warning(ref partWarned, ref partSuppressed,
+                                                    "3MF invalid b:beam cap2 mode '" + cap2Attr + "'; using lattice default");
+                                        }
+                                        curBeamLattice.Beams.Add(new BeamLatticeBeam(v1, v2, r1, r2, cap1, cap2));
+                                    }
                                 }
-                                BeamLatticeCapMode? cap2 = null;
-                                string cap2Attr = xml.GetAttribute("cap2");
-                                if (cap2Attr != null) {
-                                    BeamLatticeCapMode parsedCap;
-                                    if (!ThreeMFExtensions.TryParseCapMode(cap2Attr, out parsedCap))
-                                        return new IOReadResult(IOCode.FileParsingError, "3MF invalid b:beam cap2 mode: '" + cap2Attr + "'");
-                                    cap2 = parsedCap;
-                                }
-                                curBeamLattice.Beams.Add(new BeamLatticeBeam(v1, v2, r1, r2, cap1, cap2));
                             } else if ((local == "beamsets" || local == "representationmesh") && curBeamLattice != null && xml.Depth == curBeamLatticeDepth + 1 && !warnedBeamExtras) {
                                 warnedBeamExtras = true;
-                                emit_warning("3MF beam lattice " + local + " elements are ignored");
+                                emit_part_warning(ref partWarned, ref partSuppressed,
+                                    "3MF beam lattice " + local + " elements are ignored");
                             }
                         }
                     } else if (resourcesDepth >= 0 && xml.Depth == resourcesDepth + 1) {
-                        IOReadResult dupRes = record_unsupported_resource_id(xml, part, path);
-                        if (dupRes.code != IOCode.Ok)
-                            return dupRes;
+                        record_unsupported_resource_id(xml, part, path, ref partWarned, ref partSuppressed);
                     }
                 }
             }
 
-            IOReadResult validation = validate_model_part(part, path);
+            IOReadResult validation = validate_model_part(part, path, ref partWarned, ref partSuppressed);
             if (validation.code != IOCode.Ok)
                 return validation;
+            if (partSuppressed > 0)
+                emit_warning("3MF part " + path + " had " + partSuppressed + " additional extension warnings (suppressed)");
             register_property_groups(part, pendingExtensions);
             return IOReadResult.Ok;
         }
 
 
-        static IOReadResult record_unsupported_resource_id(XmlReader xml, ModelPart3MF part, string path)
+        bool try_parse_triangle_prop(Object3MF obj, int triIndex, string pidAttr, string p1Attr, string p2Attr, string p3Attr,
+            ref int partWarned, ref int partSuppressed, out RawTriangleProp rp)
+        {
+            rp = default(RawTriangleProp);
+            if (p1Attr == null && (p2Attr != null || p3Attr != null)) {
+                emit_part_warning(ref partWarned, ref partSuppressed,
+                    "3MF triangle " + triIndex + " specifies p2/p3 without p1; ignoring triangle property");
+                rp.Dropped = true;
+                return true;
+            }
+            if (pidAttr != null) {
+                int parsedPid;
+                if (!try_parse_positive_int(pidAttr, out parsedPid)) {
+                    emit_part_warning(ref partWarned, ref partSuppressed,
+                        "3MF triangle " + triIndex + " has invalid pid '" + pidAttr + "'; ignoring triangle property");
+                    rp.Dropped = true;
+                    return true;
+                }
+                rp.HasPid = true;
+                rp.Pid = parsedPid;
+            }
+            if (p1Attr != null) {
+                if (!rp.HasPid && !obj.PropertyGroupId.HasValue) {
+                    emit_part_warning(ref partWarned, ref partSuppressed,
+                        "3MF triangle " + triIndex + " specifies p1 without pid on triangle or object; ignoring triangle property");
+                    rp.Dropped = true;
+                    return true;
+                }
+                int parsedP1;
+                if (!try_parse_non_negative_int(p1Attr, out parsedP1)) {
+                    emit_part_warning(ref partWarned, ref partSuppressed,
+                        "3MF triangle " + triIndex + " has invalid p1 '" + p1Attr + "'; ignoring triangle property");
+                    rp.Dropped = true;
+                    return true;
+                }
+                rp.HasP1 = true;
+                rp.P1 = parsedP1;
+            }
+            if (p2Attr != null) {
+                int parsedP2;
+                if (!try_parse_non_negative_int(p2Attr, out parsedP2)) {
+                    emit_part_warning(ref partWarned, ref partSuppressed,
+                        "3MF triangle " + triIndex + " has invalid p2 '" + p2Attr + "'; ignoring triangle property");
+                    rp = new RawTriangleProp() { Dropped = true };
+                    return true;
+                }
+                rp.HasP2 = true;
+                rp.P2 = parsedP2;
+            }
+            if (p3Attr != null) {
+                int parsedP3;
+                if (!try_parse_non_negative_int(p3Attr, out parsedP3)) {
+                    emit_part_warning(ref partWarned, ref partSuppressed,
+                        "3MF triangle " + triIndex + " has invalid p3 '" + p3Attr + "'; ignoring triangle property");
+                    rp = new RawTriangleProp() { Dropped = true };
+                    return true;
+                }
+                rp.HasP3 = true;
+                rp.P3 = parsedP3;
+            }
+            return true;
+        }
+
+
+        void record_unsupported_resource_id(XmlReader xml, ModelPart3MF part, string path, ref int partWarned, ref int partSuppressed)
         {
             string idAttr = xml.GetAttribute("id");
             int rid;
             if (idAttr != null && int.TryParse(idAttr, NumberStyles.Integer, CultureInfo.InvariantCulture, out rid) && rid > 0) {
-                if (part.PropertyGroups.ContainsKey(rid))
-                    return new IOReadResult(IOCode.FileParsingError, "3MF duplicate resource id " + rid + " in " + path);
+                if (part.PropertyGroups.ContainsKey(rid) || part.UnsupportedPropertyGroupIds.Contains(rid)) {
+                    emit_part_warning(ref partWarned, ref partSuppressed,
+                        "3MF duplicate resource id " + rid + " in " + path + "; keeping the first");
+                    return;
+                }
                 part.UnsupportedPropertyGroupIds.Add(rid);
             }
-            return IOReadResult.Ok;
         }
 
 
-        IOReadResult validate_model_part(ModelPart3MF part, string path)
+        IOReadResult validate_model_part(ModelPart3MF part, string path, ref int partWarned, ref int partSuppressed)
         {
             foreach (KeyValuePair<int, Object3MF> kv in part.Objects) {
+                throw_if_cancelled();
                 int objId = kv.Key;
                 Object3MF obj = kv.Value;
 
+                bool clearObjPid = false;
+                HashSet<int> warnedUnsupportedPids = null;
                 if (obj.PropertyGroupId.HasValue) {
                     int pid = obj.PropertyGroupId.Value;
                     ThreeMFPropertyGroup grp;
                     if (!part.PropertyGroups.TryGetValue(pid, out grp)) {
-                        if (!part.UnsupportedPropertyGroupIds.Contains(pid))
-                            return new IOReadResult(IOCode.FileParsingError, "3MF object " + objId + " in " + path + " references unknown property group id " + pid);
-                        emit_warning("3MF object " + objId + " references unsupported property group id " + pid + "; properties ignored");
-                    } else if (obj.PropertyIndex.HasValue && (obj.PropertyIndex.Value < 0 || obj.PropertyIndex.Value >= grp.Count)) {
-                        return new IOReadResult(IOCode.FileParsingError,
-                            string.Format("3MF object {0} pindex {1} is out of range for property group {2} (count {3})", objId, obj.PropertyIndex.Value, pid, grp.Count));
+                        if (part.UnsupportedPropertyGroupIds.Contains(pid)) {
+                            emit_part_warning(ref partWarned, ref partSuppressed,
+                                "3MF object " + objId + " references unsupported property group id " + pid + "; properties ignored");
+                            warnedUnsupportedPids = new HashSet<int>() { pid };
+                        } else {
+                            emit_part_warning(ref partWarned, ref partSuppressed,
+                                "3MF object " + objId + " in " + path + " references unknown property group id " + pid + "; properties ignored");
+                        }
+                        clearObjPid = true;
+                    } else if (obj.PropertyIndex.HasValue) {
+                        int mapped = map_prop_index(part, pid, obj.PropertyIndex.Value, grp.Count);
+                        if (mapped < 0) {
+                            emit_part_warning(ref partWarned, ref partSuppressed,
+                                string.Format("3MF object {0} pindex {1} is out of range or invalid for property group {2} (count {3}); ignoring pindex",
+                                    objId, obj.PropertyIndex.Value, pid, grp.Count));
+                            obj.PropertyIndex = null;
+                        } else {
+                            obj.PropertyIndex = mapped;
+                        }
                     }
                 }
 
                 Mesh3MF mesh = obj.Mesh;
-                if (mesh == null)
-                    continue;
-
-                if (mesh.TriangleProps != null) {
+                if (mesh != null && mesh.TriangleProps != null) {
+                    bool anyValidProp = false;
                     for (int ti = 0; ti < mesh.TriangleProps.Count; ++ti) {
+                        if ((ti & 4095) == 0)
+                            throw_if_cancelled();
                         RawTriangleProp rp = mesh.TriangleProps[ti];
-                        if (!rp.HasPid && !rp.HasP1)
+                        if (rp.Dropped || (!rp.HasPid && !rp.HasP1))
                             continue;
-                        if (rp.HasPid && !rp.HasP1 && (!obj.PropertyGroupId.HasValue || rp.Pid != obj.PropertyGroupId.Value || !obj.PropertyIndex.HasValue))
-                            return new IOReadResult(IOCode.FileParsingError, "3MF triangle " + ti + " in object " + objId + " specifies pid without p1");
-                        int pid = rp.HasPid ? rp.Pid : obj.PropertyGroupId.Value;
+                        if (rp.HasPid && !rp.HasP1 && (clearObjPid || !obj.PropertyGroupId.HasValue || rp.Pid != obj.PropertyGroupId.Value || !obj.PropertyIndex.HasValue)) {
+                            emit_part_warning(ref partWarned, ref partSuppressed,
+                                "3MF triangle " + ti + " in object " + objId + " specifies pid without p1; ignoring triangle property");
+                            mesh.TriangleProps[ti] = new RawTriangleProp() { Dropped = true };
+                            continue;
+                        }
+                        int pid = rp.HasPid ? rp.Pid : (obj.PropertyGroupId.HasValue ? obj.PropertyGroupId.Value : -1);
                         ThreeMFPropertyGroup grp;
-                        if (!part.PropertyGroups.TryGetValue(pid, out grp)) {
-                            if (!part.UnsupportedPropertyGroupIds.Contains(pid))
-                                return new IOReadResult(IOCode.FileParsingError, "3MF triangle " + ti + " in object " + objId + " references unknown property group id " + pid);
+                        if (pid < 1 || !part.PropertyGroups.TryGetValue(pid, out grp)) {
+                            if (pid >= 1 && part.UnsupportedPropertyGroupIds.Contains(pid)) {
+                                if (warnedUnsupportedPids == null || warnedUnsupportedPids.Add(pid)) {
+                                    emit_part_warning(ref partWarned, ref partSuppressed,
+                                        "3MF triangle " + ti + " in object " + objId + " references unsupported property group id " + pid + "; ignoring property");
+                                    if (warnedUnsupportedPids == null)
+                                        warnedUnsupportedPids = new HashSet<int>() { pid };
+                                }
+                            } else {
+                                emit_part_warning(ref partWarned, ref partSuppressed,
+                                    "3MF triangle " + ti + " in object " + objId + " references unknown property group id " + pid + "; ignoring triangle property");
+                            }
+                            mesh.TriangleProps[ti] = new RawTriangleProp() { Dropped = true };
                             continue;
                         }
                         if (rp.HasP1) {
-                            int p2 = rp.HasP2 ? rp.P2 : rp.P1;
-                            int p3 = rp.HasP3 ? rp.P3 : rp.P1;
-                            if (rp.P1 < 0 || rp.P1 >= grp.Count || p2 < 0 || p2 >= grp.Count || p3 < 0 || p3 >= grp.Count)
-                                return new IOReadResult(IOCode.FileParsingError,
-                                    string.Format("3MF triangle {0} property index out of range for group {1} (count {2})", ti, pid, grp.Count));
+                            int p1 = map_prop_index(part, pid, rp.P1, grp.Count);
+                            int p2 = rp.HasP2 ? map_prop_index(part, pid, rp.P2, grp.Count) : p1;
+                            int p3 = rp.HasP3 ? map_prop_index(part, pid, rp.P3, grp.Count) : p1;
+                            if (p1 < 0 || p2 < 0 || p3 < 0) {
+                                emit_part_warning(ref partWarned, ref partSuppressed,
+                                    string.Format("3MF triangle {0} property index is out of range or invalid for group {1} (count {2}); ignoring triangle property", ti, pid, grp.Count));
+                                mesh.TriangleProps[ti] = new RawTriangleProp() { Dropped = true };
+                                continue;
+                            }
+                            rp.P1 = p1;
+                            if (rp.HasP2)
+                                rp.P2 = p2;
+                            if (rp.HasP3)
+                                rp.P3 = p3;
+                            mesh.TriangleProps[ti] = rp;
                         }
+                        anyValidProp = true;
                     }
+                    if (!anyValidProp)
+                        mesh.TriangleProps = null;
                 }
+
+                if (clearObjPid) {
+                    obj.PropertyGroupId = null;
+                    obj.PropertyIndex = null;
+                }
+
+                if (mesh == null)
+                    continue;
 
                 if (mesh.TriangleSets != null) {
                     int triCount = mesh.Triangles.Count;
+                    int writeSet = 0;
                     for (int si = 0; si < mesh.TriangleSets.Count; ++si) {
+                        throw_if_cancelled();
                         RawTriangleSet ts = mesh.TriangleSets[si];
+                        int writeRange = 0;
                         for (int ri = 0; ri < ts.Ranges.Count; ++ri) {
                             RawRefRange r = ts.Ranges[ri];
-                            if (r.Start < 0 || r.End < r.Start || r.End >= triCount)
-                                return new IOReadResult(IOCode.FileParsingError,
-                                    string.Format("3MF triangle set '{0}' references triangle index range [{1}, {2}] outside mesh triangle count {3}",
+                            if (r.Start < 0 || r.End < r.Start || r.End >= triCount) {
+                                ts.HadInvalidRange = true;
+                                emit_part_warning(ref partWarned, ref partSuppressed,
+                                    string.Format("3MF triangle set '{0}' references triangle index range [{1}, {2}] outside mesh triangle count {3}; dropping range",
                                         ts.Name, r.Start, r.End, triCount));
+                                continue;
+                            }
+                            ts.Ranges[writeRange++] = r;
                         }
+                        if (writeRange < ts.Ranges.Count)
+                            ts.Ranges.RemoveRange(writeRange, ts.Ranges.Count - writeRange);
+
                         // Coalesce overlapping and adjacent ranges so expansion visits each index in a set at most once.
                         if (ts.Ranges.Count > 1) {
                             ts.Ranges.Sort((a, b) => a.Start != b.Start ? a.Start.CompareTo(b.Start) : a.End.CompareTo(b.End));
@@ -860,23 +1163,55 @@ namespace g3
                             if (write + 1 < ts.Ranges.Count)
                                 ts.Ranges.RemoveRange(write + 1, ts.Ranges.Count - (write + 1));
                         }
+
+                        for (int ri = 0; ri < ts.Ranges.Count; ++ri) {
+                            long span = (long)ts.Ranges[ri].End - ts.Ranges[ri].Start + 1;
+                            if (MaxTriangles > 0 && span > MaxTriangles)
+                                return cap_exceeded("MaxTriangles", MaxTriangles);
+                            if (span > MaxElements - nValidatedSetSpan)
+                                return too_large();
+                            nValidatedSetSpan += span;
+                        }
+
+                        // Drop a triangle set only when every ref/range in it was invalid; keep genuinely empty sets.
+                        if (ts.HadInvalidRange && ts.Ranges.Count == 0)
+                            continue;
+                        mesh.TriangleSets[writeSet++] = ts;
                     }
+                    if (writeSet == 0)
+                        mesh.TriangleSets = null;
+                    else if (writeSet < mesh.TriangleSets.Count)
+                        mesh.TriangleSets.RemoveRange(writeSet, mesh.TriangleSets.Count - writeSet);
                 }
 
                 if (mesh.BeamLattice != null) {
                     // Populate lattice nodes from mesh vertices so validation checks bounds and coordinates consistently.
                     BeamLattice3 lat = mesh.BeamLattice;
-                    lat.Nodes.Clear();
-                    lat.Nodes.AddRange(mesh.Vertices);
-                    for (int bi = 0; bi < lat.Beams.Count; ++bi) {
-                        BeamLatticeBeam b = lat.Beams[bi];
-                        if (b.V1 < 0 || b.V1 >= mesh.Vertices.Count || b.V2 < 0 || b.V2 >= mesh.Vertices.Count)
-                            return new IOReadResult(IOCode.FileParsingError,
-                                string.Format("3MF b:beam {0} references vertex index ({1}, {2}) outside mesh vertex count {3}", bi, b.V1, b.V2, mesh.Vertices.Count));
+                    if (!MathUtil.IsFinite(lat.DefaultRadius) || lat.DefaultRadius <= 0.0) {
+                        emit_part_warning(ref partWarned, ref partSuppressed,
+                            "3MF b:beamlattice default radius is invalid; skipping beam lattice");
+                        mesh.BeamLattice = null;
+                    } else {
+                        if (!MathUtil.IsFinite(lat.MinLength) || lat.MinLength < 0.0) {
+                            emit_part_warning(ref partWarned, ref partSuppressed,
+                                "3MF b:beamlattice minlength is invalid; defaulting to 0");
+                            lat.MinLength = 0.0;
+                        }
+                        lat.Nodes.Clear();
+                        lat.Nodes.AddRange(mesh.Vertices);
+                        int writeBeam = 0;
+                        for (int bi = 0; bi < lat.Beams.Count; ++bi) {
+                            BeamLatticeBeam b = lat.Beams[bi];
+                            if (b.V1 < 0 || b.V1 >= mesh.Vertices.Count || b.V2 < 0 || b.V2 >= mesh.Vertices.Count) {
+                                emit_part_warning(ref partWarned, ref partSuppressed,
+                                    string.Format("3MF b:beam {0} references vertex index ({1}, {2}) outside mesh vertex count {3}; skipping beam", bi, b.V1, b.V2, mesh.Vertices.Count));
+                                continue;
+                            }
+                            lat.Beams[writeBeam++] = b;
+                        }
+                        if (writeBeam < lat.Beams.Count)
+                            lat.Beams.RemoveRange(writeBeam, lat.Beams.Count - writeBeam);
                     }
-                    // Nodes may legitimately be non-finite if AllowNonFiniteCoordinates is true, so validate radii/caps/indices directly.
-                    if (!MathUtil.IsFinite(lat.MinLength) || lat.MinLength < 0.0 || !MathUtil.IsFinite(lat.DefaultRadius) || lat.DefaultRadius <= 0.0)
-                        return new IOReadResult(IOCode.FileParsingError, "3MF b:beamlattice parameters are invalid");
                 }
             }
             return IOReadResult.Ok;
@@ -886,6 +1221,8 @@ namespace g3
         static void register_property_groups(ModelPart3MF part, ThreeMFExtensionData pendingExtensions)
         {
             foreach (KeyValuePair<int, ThreeMFPropertyGroup> kv in part.PropertyGroups) {
+                if (kv.Value.Count == 0)
+                    continue;
                 int localId = kv.Key;
                 int exposedId = localId;
                 if (pendingExtensions.PropertyGroups.ContainsKey(exposedId)) {
@@ -984,12 +1321,13 @@ namespace g3
         IOReadResult inspect_item_features(ZipArchive zip, Dictionary<string, ModelPart3MF> parts, Object3MF obj,
             string path, ModelPart3MF part, ThreeMFExtensionData pendingExtensions, int depth, HashSet<Object3MF> visited, ref bool hasTriangleSets, ref bool hasProperties)
         {
+            throw_if_cancelled();
             if (depth > 64)
                 return new IOReadResult(IOCode.FileParsingError, "3MF components are nested too deeply (cyclic reference?)");
             if (!visited.Add(obj))
                 return IOReadResult.Ok;
 
-            if (obj.PropertyGroupId.HasValue && part.PropertyGroups.ContainsKey(obj.PropertyGroupId.Value))
+            if (obj.PropertyGroupId.HasValue && part.ExposedPropertyGroupIds.ContainsKey(obj.PropertyGroupId.Value))
                 hasProperties = true;
             if (obj.Mesh != null) {
                 if (obj.Mesh.TriangleSets != null && obj.Mesh.TriangleSets.Count > 0)
@@ -1017,6 +1355,8 @@ namespace g3
             RawTriangleProp rp = (mesh.TriangleProps != null && triIndex < mesh.TriangleProps.Count)
                 ? mesh.TriangleProps[triIndex]
                 : default(RawTriangleProp);
+            if (rp.Dropped)
+                return ThreeMFTriangleProperty.None;
             int localPid;
             if (rp.HasPid)
                 localPid = rp.Pid;
@@ -1025,7 +1365,7 @@ namespace g3
             else
                 return ThreeMFTriangleProperty.None;
 
-            if (!part.PropertyGroups.TryGetValue(localPid, out localGroup))
+            if (!part.PropertyGroups.TryGetValue(localPid, out localGroup) || localGroup.Count == 0)
                 return ThreeMFTriangleProperty.None;
 
             int p1, p2, p3;
@@ -1041,7 +1381,7 @@ namespace g3
 
             int exposedPid;
             if (!part.ExposedPropertyGroupIds.TryGetValue(localPid, out exposedPid))
-                exposedPid = localPid;
+                return ThreeMFTriangleProperty.None;
             return new ThreeMFTriangleProperty(exposedPid, p1, p2, p3);
         }
 
@@ -1121,6 +1461,8 @@ namespace g3
             };
             result.Nodes.Capacity = src.Nodes.Count;
             for (int i = 0; i < src.Nodes.Count; ++i) {
+                if ((i & 4095) == 0)
+                    throw_if_cancelled();
                 Vector3d p = scale * transform.Apply(src.Nodes[i]);
                 if (ReadOptions.RejectsPosition(readOptions, p.x, p.y, p.z))
                     return ReadOptions.NonFinitePosition(p.x, p.y, p.z);
@@ -1128,6 +1470,8 @@ namespace g3
             }
             result.Beams.Capacity = src.Beams.Count;
             for (int i = 0; i < src.Beams.Count; ++i) {
+                if ((i & 4095) == 0)
+                    throw_if_cancelled();
                 BeamLatticeBeam b = src.Beams[i];
                 double br1 = (totalScale == 1.0) ? b.R1 : b.R1 * totalScale;
                 double br2 = (totalScale == 1.0) ? b.R2 : b.R2 * totalScale;
@@ -1144,6 +1488,7 @@ namespace g3
             string path, ModelPart3MF part, Matrix4x3 transform, double scale, IMeshBuilder builder,
             ThreeMFExtensionData pendingExtensions, ThreeMFMeshExtensions meshExt, bool hasAnyProps, bool wantColors, bool wantGroups, ref int nextGroupId, int depth)
         {
+            throw_if_cancelled();
             if (depth > 64)
                 return new IOReadResult(IOCode.FileParsingError, "3MF components are nested too deeply (cyclic reference?)");
 
@@ -1163,11 +1508,11 @@ namespace g3
                     }
                 }
             }
-            if (vCount > MaxVertices - nAppendedVertices)
+            if (MaxVertices > 0 && vCount > MaxVertices - nAppendedVertices)
                 return cap_exceeded("MaxVertices", MaxVertices);
-            if (tCount > MaxTriangles - nAppendedTriangles)
+            if (MaxTriangles > 0 && tCount > MaxTriangles - nAppendedTriangles)
                 return cap_exceeded("MaxTriangles", MaxTriangles);
-            if (bCount > MaxBeams - nAppendedBeams)
+            if (MaxBeams > 0 && bCount > MaxBeams - nAppendedBeams)
                 return cap_exceeded("MaxBeams", MaxBeams);
             long baseCost = 1 + vCount + tCount + bCount;
             if (setElemCost > MaxElements - baseCost)
@@ -1197,6 +1542,8 @@ namespace g3
                         colSumB = new long[mesh.Vertices.Count];
                         colCount = new int[mesh.Vertices.Count];
                         for (int ti = 0; ti < mesh.Triangles.Count; ++ti) {
+                            if ((ti & 4095) == 0)
+                                throw_if_cancelled();
                             Index3i t = mesh.Triangles[ti];
                             if (t.a < 0 || t.b < 0 || t.c < 0 || t.a >= mesh.Vertices.Count || t.b >= mesh.Vertices.Count || t.c >= mesh.Vertices.Count || t.a == t.b || t.b == t.c || t.a == t.c)
                                 continue;
@@ -1215,6 +1562,8 @@ namespace g3
 
                     int[] map = new int[mesh.Vertices.Count];
                     for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                        if ((i & 4095) == 0)
+                            throw_if_cancelled();
                         Vector3d p = scale * transform.Apply(mesh.Vertices[i]);
                         if (ReadOptions.RejectsPosition(readOptions, p.x, p.y, p.z))
                             return ReadOptions.NonFinitePosition(p.x, p.y, p.z);
@@ -1262,6 +1611,8 @@ namespace g3
                     bool bFlip = transform.IsMirroring();
                     int nInvalid = 0;
                     for (int ti = 0; ti < mesh.Triangles.Count; ++ti) {
+                        if ((ti & 4095) == 0)
+                            throw_if_cancelled();
                         Index3i t = mesh.Triangles[ti];
                         if (t.a < 0 || t.b < 0 || t.c < 0 || t.a >= map.Length || t.b >= map.Length || t.c >= map.Length || t.a == t.b || t.b == t.c || t.a == t.c) {
                             nInvalid++;
@@ -1331,8 +1682,10 @@ namespace g3
                     pendingExtensions.BeamLattices.Add(transformed);
 
                     if (TessellateBeamLattices && transformed.Beams.Count > 0) {
-                        long remTri = Math.Min(BeamLattice3.MaxTessellatedTriangles, MaxTriangles - nAppendedTriangles);
-                        long remVert = MaxVertices - nAppendedVertices;
+                        long remTri = MaxTriangles > 0
+                            ? Math.Min(BeamLattice3.MaxTessellatedTriangles, MaxTriangles - nAppendedTriangles)
+                            : BeamLattice3.MaxTessellatedTriangles;
+                        long remVert = MaxVertices > 0 ? MaxVertices - nAppendedVertices : long.MaxValue;
                         long remElem = MaxElements - nAppended;
                         if (remTri <= 0)
                             return cap_exceeded("MaxTriangles", MaxTriangles);
@@ -1343,7 +1696,8 @@ namespace g3
 
                         DMesh3 latMesh;
                         string tessErr;
-                        if (!transformed.TryToDMesh3(BeamLatticeRadialSegments, remTri, remVert, remElem, null, out latMesh, out tessErr))
+                        ProgressCancel cancelBridge = Cancel.CanBeCanceled ? new ProgressCancel(() => Cancel.IsCancellationRequested) : null;
+                        if (!transformed.TryToDMesh3(BeamLatticeRadialSegments, remTri, remVert, remElem, cancelBridge, out latMesh, out tessErr))
                             return new IOReadResult(IOCode.FileParsingError, tessErr);
 
                         nAppendedVertices += latMesh.VertexCount;
@@ -1418,30 +1772,40 @@ namespace g3
             return MeshIOUtil.ParseDouble(value);
         }
 
+        static bool try_parse_double(string value, out double result)
+        {
+            result = 0.0;
+            if (string.IsNullOrEmpty(value))
+                return false;
+            try {
+                result = MeshIOUtil.ParseDouble(value);
+                return true;
+            } catch (FormatException) {
+                return false;
+            } catch (OverflowException) {
+                return false;
+            }
+        }
+
         static int parse_int(XmlReader xml, string name)
         {
             return int.Parse(xml.GetAttribute(name), NumberStyles.Integer, CultureInfo.InvariantCulture);
         }
 
-        static int parse_positive_int(XmlReader xml, string name, string element)
+        static bool try_parse_positive_int(string value, out int result)
         {
-            return parse_positive_int_value(xml.GetAttribute(name), element + "/@" + name);
+            if (value != null && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out result) && result >= 1)
+                return true;
+            result = 0;
+            return false;
         }
 
-        static int parse_positive_int_value(string value, string label)
+        static bool try_parse_non_negative_int(string value, out int result)
         {
-            int v;
-            if (value == null || !int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out v) || v < 1)
-                throw new FormatException("3MF: " + label + " must be a positive integer");
-            return v;
-        }
-
-        static int parse_non_negative_int_value(string value, string label)
-        {
-            int v;
-            if (value == null || !int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out v) || v < 0)
-                throw new FormatException("3MF: " + label + " must be a non-negative integer");
-            return v;
+            if (value != null && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out result) && result >= 0)
+                return true;
+            result = 0;
+            return false;
         }
 
 
