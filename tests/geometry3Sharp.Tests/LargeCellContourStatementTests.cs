@@ -52,7 +52,7 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        public enum Shape { PartBeside, SomethingBelow, Blade, InsideAnother, Roof }
+        public enum Shape { PartBeside, SomethingBelow, Blade, InsideAnother, Roof, PartAtACorner }
 
         // the input for outward offsets with its wall at z = 0 around the origin
         static DMesh3 Made(Shape shape, double ad, double cell, Func<double, double, double> between)
@@ -95,7 +95,25 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // an input aimed at one cell (its corners as they lie over the wall at z = 0), and where the middle of the cell has to be
+        static DMesh3 Aimed(double ad, double cell, Vector3d[] corners, Func<double, double, double> between, out Vector3d centre)
+        {
+            const double wide = 3;
+            // a flat roof, and a crumb whose offset reaches over the lowest of the upper corners, a little deeper than the cell states; higher up the crumb is out of reach
+            double g = between(0.06, 0.16), w = 0.25 * cell * g, delta = w + 0.02 * H, range = delta - 0.01 * H, f = between(0.6, 1);
+            Vector3d low = corners.OrderByDescending(c => c.z).Take(4).Last();
+            centre = new Vector3d(0, 0, ad - w - f * range - low.z);
+            Vector3d q = centre + low, away = new Vector3d(low.x, low.y, 0).Normalized;
+            double t = between(-0.6, 0.6);
+            Vector3d dir = (new Vector3d(away.x * Math.Cos(t) - away.y * Math.Sin(t), away.x * Math.Sin(t) + away.y * Math.Cos(t), between(-0.2, 0.8))).Normalized;
+            DMesh3 m = Prism(wide, new Vector2d(-wide, -1), new Vector2d(wide, -1), new Vector2d(wide, -wide * g), new Vector2d(0, 0), new Vector2d(-wide, -wide * g));
+            Vector3d at = q + (ad - delta - f * range - between(0, 0.1) * H) * dir;
+            MeshEditor.Append(m, Box(at - 0.001 * Vector3d.One, at + 0.001 * Vector3d.One));
+            return m;
+        }
+
         [Theory]
+        [InlineData(Shape.PartAtACorner, false)] [InlineData(Shape.PartAtACorner, true)]
         [InlineData(Shape.PartBeside, false)] [InlineData(Shape.SomethingBelow, false)] [InlineData(Shape.Blade, false)] [InlineData(Shape.InsideAnother, false)] [InlineData(Shape.Roof, false)]
         [InlineData(Shape.PartBeside, true)] [InlineData(Shape.SomethingBelow, true)] [InlineData(Shape.Blade, true)] [InlineData(Shape.InsideAnother, true)] [InlineData(Shape.Roof, true)]
         public void WhatACellStates_HoldsOverInputsMadeToMisleadIt(Shape shape, bool inwards)
@@ -104,14 +122,21 @@ namespace geometry3Sharp.Tests
             Func<double, double, double> between = (a, b) => a + (b - a) * random.NextDouble();
             int leaves = 0, empty = 0, refused = 0;
             for (int run = 0; run < 400; ++run) {
-                int k = 1 + run % 2;
+                bool aimed = shape == Shape.PartAtACorner;
+                int k = aimed ? 2 : 1 + run % 2;
                 double cell = H * (1 << k), ad = between(2, 5) * H, d = inwards ? -ad : ad, tau = Math.Min(0.5 * H, 0.25 * ad);
-                DMesh3 m = Made(shape, ad, cell, between);
+                Quaterniond turn = Quaterniond.AxisAngleD(new Vector3d(between(-1, 1), between(-1, 1), between(-1, 1)).Normalized, between(0, 180));
+                if (aimed) turn = Quaterniond.AxisAngleD(new Vector3d(between(-1, 1), between(-1, 1), 0).Normalized, between(5, 35));
+                Vector3d middle = Vector3d.Zero;
+                DMesh3 m;
+                if (aimed) {
+                    Quaterniond back = turn.Inverse();
+                    m = Aimed(ad, cell, Enumerable.Range(0, 8).Select(i => back * (cell * new Vector3d((i & 1) - 0.5, ((i >> 1) & 1) - 0.5, ((i >> 2) & 1) - 0.5))).ToArray(), between, out middle);
+                } else m = Made(shape, ad, cell, between);
                 if (inwards) {      // (what was outside becomes the solid, in a large box)
                     m.ReverseOrientation();
                     MeshEditor.Append(m, Box(-8 * Vector3d.One, 8 * Vector3d.One));
                 }
-                Quaterniond turn = Quaterniond.AxisAngleD(new Vector3d(between(-1, 1), between(-1, 1), between(-1, 1)).Normalized, between(0, 180));
                 MeshTransforms.Rotate(m, Vector3d.Zero, turn);
                 var judge = new Judge(m);
                 var tree = new LargeCellContour.SlabAABBTree(m, true);
@@ -121,6 +146,7 @@ namespace geometry3Sharp.Tests
                 double most = new LargeCellContour().SlabDeltas(H, 0.5 * H, tau, ref stop)[k], slack = 1e-11 * 20;
                 for (int c = 0; c < 12; ++c) {
                     Vector3d centre = turn * new Vector3d(between(-0.3, 0.3) * cell, between(-0.3, 0.3) * cell, ad + between(-0.8, 0.8) * cell);
+                    if (aimed) centre = turn * middle + 0.01 * c * cell * new Vector3d(between(-1, 1), between(-1, 1), between(-1, 1));
                     if (shape == Shape.InsideAnother) centre += turn * new Vector3d(between(-2.5, 2.5), 0, 0);
                     var box = new AxisAlignedBox3d(centre - 0.5 * cell * Vector3d.One, centre + 0.5 * cell * Vector3d.One);
                     for (int i = 0; i < 8; ++i) scratch.Corners[i] = box.Corner(i);
@@ -129,10 +155,10 @@ namespace geometry3Sharp.Tests
                     if (outcome == 0) { ++refused; continue; }
                     if (outcome == 2) ++leaves; else ++empty;
                     int side = 0;
-                    for (int i = 0; i < 40; ++i) {
-                        // (the corners, then points anywhere, often on the sides of the cell)
+                    for (int i = 0; i < 72; ++i) {
+                        // (the corners, then points anywhere, often on the sides of the cell, then near the corners)
                         Vector3d p = centre;
-                        for (int j = 0; j < 3; ++j) p[j] += i < 8 ? ((i >> j) & 1) * cell - 0.5 * cell : MathUtil.Clamp(between(-0.7, 0.7), -0.5, 0.5) * cell;
+                        for (int j = 0; j < 3; ++j) p[j] += i < 8 || i >= 40 ? (((i >> j) & 1) - 0.5) * (i < 8 ? 1 : between(0.3, 1)) * cell : MathUtil.Clamp(between(-0.7, 0.7), -0.5, 0.5) * cell;
                         double off = judge.Signed(p) - d;
                         if (outcome == 1) {
                             if (Math.Abs(off) < 1e-9) continue;
