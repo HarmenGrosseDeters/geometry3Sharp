@@ -102,10 +102,13 @@ namespace geometry3Sharp.Tests
                 Assert.False(whole.HasVertexNormals);
         }
 
-        [Fact]
-        public void ArapDeformerComputesNormalsOfABooleanResult()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ArapDeformerComputesNormalsOfABooleanResult(bool copy)
         {
-            DMesh3 mesh = Union();
+            DMesh3 mesh = copy ? new DSubmesh3(new DMesh3(Union(), true), Union().TriangleIndices().ToArray()).SubMesh : Union();
+            Assert.False(mesh.HasVertexNormals);
             var result = new ArapMeshDeformer(mesh).Compute(Handles(mesh));
             Assert.Equal(ArapMeshDeformer.Status.Success, result.Status);
             NoPlaceholders(result.Mesh);
@@ -118,6 +121,14 @@ namespace geometry3Sharp.Tests
             var result = new BiharmonicMeshDeformer(mesh).Compute(Handles(mesh));
             Assert.Equal(BiharmonicMeshDeformer.Status.Success, result.Status);
             NoPlaceholders(result.Mesh);
+        }
+
+        [Fact]
+        public void DeformerLeavesAMeshWithDiscardedNormalsWithout()
+        {
+            DMesh3 mesh = Union();
+            mesh.DiscardVertexNormals();
+            Assert.False(new ArapMeshDeformer(mesh).Compute(Handles(mesh)).Mesh.HasVertexNormals);
         }
 
         static Dictionary<int, Vector3d> Handles(DMesh3 mesh)

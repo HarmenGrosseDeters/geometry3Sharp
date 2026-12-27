@@ -971,7 +971,7 @@ namespace gs
         DMesh3 build_certificate_mesh_or_throw(double h, double radius)
         {
             DMesh3 T0 = Terrain;
-            var M = new DMesh3(false);
+            var M = DMesh3.WithoutNormals();
             var vmap = new Dictionary<int, int>();
             var emap = new Dictionary<int, int[]>();
             Func<int, int> vert = (v) => { int id; if (!vmap.TryGetValue(v, out id)) { id = M.AppendVertex(T0.GetVertex(v)); vmap[v] = id; } return id; };

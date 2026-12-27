@@ -15,7 +15,7 @@ namespace g3
         public static DMesh3 Mesh(IList<Polygon2d> rings, Func<Vector2d, bool> inside, float width, int nDivisions,
             out int[][] ringVertices, out bool[] cut)
         {
-            var mesh = new DMesh3(false);
+            var mesh = DMesh3.WithoutNormals();
             mesh.EnableVertexNormals(-Vector3f.AxisY);
             mesh.EnableVertexUVs(Vector2f.Zero);
             mesh.EnableTriangleGroups();

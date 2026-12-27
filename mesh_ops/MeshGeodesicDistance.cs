@@ -302,7 +302,7 @@ namespace gs
             var bowties = new HashSet<int>(MeshIterators.BowtieVertices(Mesh));
             if (bowties.Count == 0)
                 return Mesh;
-            var copy = new DMesh3(false);
+            var copy = DMesh3.WithoutNormals();
             var map = new Dictionary<int, int>();
             var orig = new List<int>();
             foreach (int vid in Mesh.VertexIndices()) {

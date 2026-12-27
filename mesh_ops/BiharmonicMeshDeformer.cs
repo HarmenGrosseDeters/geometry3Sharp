@@ -273,7 +273,7 @@ namespace g3
                 if (!HasArea(Mesh, original, lookup)) { result.Status = Status.DegenerateTriangle; return result; }
                 var allFixed = new DMesh3(Mesh);
                 foreach (var h in handles) allFixed.SetVertex(h.Key, h.Value);
-                MeshNormals.QuickCompute(allFixed);
+                if (allFixed.HasVertexNormals || allFixed.NormalsLeftOut) MeshNormals.QuickCompute(allFixed);
                 result.Mesh = allFixed; result.Status = Status.Success;
                 return result;
             }
@@ -609,7 +609,7 @@ namespace g3
                 if (!position.IsFinite) { result.Status = Status.NonFiniteResult; return result; }
                 output.SetVertex(ids[i], position);
             }
-            MeshNormals.QuickCompute(output);
+            if (output.HasVertexNormals || output.NormalsLeftOut) MeshNormals.QuickCompute(output);
             result.Mesh = output; result.Status = Status.Success; return result;
         }
     }

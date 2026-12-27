@@ -43,7 +43,7 @@ namespace gs
                 }
                 if (most == 1 || least == most || cancel())
                     return null;
-                var once = new DMesh3(false);
+                var once = DMesh3.WithoutNormals();
                 foreach (int t in first) {
                     Index3i v = mesh.GetTriangle(t);
                     once.AppendTriangle(once.AppendVertex(mesh.GetVertex(v.a)), once.AppendVertex(mesh.GetVertex(v.b)), once.AppendVertex(mesh.GetVertex(v.c)));

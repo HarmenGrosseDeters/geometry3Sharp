@@ -199,7 +199,7 @@ namespace gs
                 // vertices makes the cap loops inconsistent)
                 weld_close_vertices(poly, ConvexInsetWeldFactor * d);
             }
-            var dst = new DMesh3(false);
+            var dst = DMesh3.WithoutNormals();
             if (!poly.EmitScaled(dst, Vector3d.Zero, 1.0, 0.0))
                 return null;
             return dst;

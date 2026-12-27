@@ -748,7 +748,7 @@ namespace g3
             phase("vertices");
             if (CancelF()) return;
 
-            Mesh = new DMesh3(false);
+            Mesh = DMesh3.WithoutNormals();
             // (the ids are those of the patches in this order, so the cells can be filled in on several threads)
             int cellCount = cellList.Length, vertexCount = 0;
             int[] firstVertex = new int[cellCount];

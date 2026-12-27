@@ -30,7 +30,7 @@ namespace g3
             for (int v = 0; v < nv; ++v)
                 if (corners[v] > short.MaxValue - 1)
                     return null;
-            DMesh3 mesh = new DMesh3(bWantNormals);
+            DMesh3 mesh = bWantNormals ? new DMesh3() : WithoutNormals();
             // (vertices: the position, a normal of +Y if normals are wanted, an empty edge list, one count and one more for each corner; the vertex ids are
             // 0 .. nv - 1 as consecutive appends; the count of a vertex is a sum of ones, so the order of the additions does not matter)
             mesh.vertices.ResizeLikePushBack(3 * nv);

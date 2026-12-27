@@ -348,7 +348,7 @@ namespace gs
         // One that is stored twice counts once: a copy that is turned (a face to be seen from both sides) would cancel the winding number of the solid that it bounds
         internal static DMesh3 weld(DMesh3 given)
         {
-            var m = new DMesh3(false);
+            var m = DMesh3.WithoutNormals();
             var at = new Dictionary<Vector3d, int>();
             var known = new HashSet<Index3i>();
             Func<Vector3d, int> vertex = (p) => {

@@ -964,7 +964,10 @@ namespace g3
         {
             if (appendTo.VertexCount == 0) {
                 if (append.HasVertexNormals) appendTo.EnableVertexNormals(Vector3f.AxisY);
-                else appendTo.DiscardVertexNormals();
+                else {
+                    appendTo.DiscardVertexNormals();
+                    appendTo.NormalsLeftOut = append.NormalsLeftOut;
+                }
             } else if (append.HasVertexNormals && !appendTo.HasVertexNormals) {
                 MeshNormals.QuickCompute(appendTo);
             } else if (!append.HasVertexNormals && appendTo.HasVertexNormals) {

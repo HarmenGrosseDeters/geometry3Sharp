@@ -1614,7 +1614,7 @@ namespace g3
         static DMesh3 ExtractPossibleMesh(ExactMeshPartition part)
         {
             if (part.Status != PartitionStatus.Success || part.Complex == null || part.InterfaceMaterials == null)
-                return new DMesh3(false);
+                return DMesh3.WithoutNormals();
 
             NTMesh3 complex = part.Complex;
             var matTris = new List<Index3i>();

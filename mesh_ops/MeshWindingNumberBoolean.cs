@@ -291,7 +291,7 @@ namespace gs
                 else if (emptyA && Operation == Operations.Union)
                     inputs = new DMesh3[] { MeshB };
                 else {
-                    Result = new DMesh3(false);
+                    Result = DMesh3.WithoutNormals();
                     UsedCellSize = cellSize;
                     return true;
                 }

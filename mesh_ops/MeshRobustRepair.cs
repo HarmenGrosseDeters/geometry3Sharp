@@ -1150,7 +1150,7 @@ namespace gs
             if (ConfigureRepair == null)
                 return true;
             try {
-                var probe = new MeshAutoRepair(new DMesh3(false));
+                var probe = new MeshAutoRepair(DMesh3.WithoutNormals());
                 ConfigureRepair(probe);
                 return probe.ToleranceMode != MeshAutoRepair.ToleranceModes.Absolute;
             } catch (Exception) {
@@ -1975,7 +1975,7 @@ namespace gs
                     // (#3824) the repair stage removed all of the others, as it does in an input repaired as a whole: the clean parts are the result
                     looseTrianglesDropped = false;
                     LooseTrianglesLeftOut = restTriangles;
-                    Mesh = new DMesh3(false);
+                    Mesh = DMesh3.WithoutNormals();
                     ResultReason = FallbackReason = "";
                     ok = true;
                 }

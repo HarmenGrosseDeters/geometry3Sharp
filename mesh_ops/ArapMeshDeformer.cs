@@ -783,7 +783,7 @@ namespace g3
             if (prep.AllHandles) {
                 var fullyConstrained = new DMesh3(Mesh);
                 foreach (var h in handles) fullyConstrained.SetVertex(h.Key, h.Value);
-                MeshNormals.QuickCompute(fullyConstrained);
+                if (fullyConstrained.HasVertexNormals || fullyConstrained.NormalsLeftOut) MeshNormals.QuickCompute(fullyConstrained);
                 result.Mesh = fullyConstrained; result.Status = Status.Success;
                 return result;
             }
@@ -1284,7 +1284,7 @@ namespace g3
             }
             var copy = new DMesh3(Mesh);
             for (int i = 0; i < ids.Count; ++i) copy.SetVertex(ids[i], output[i]);
-            MeshNormals.QuickCompute(copy);
+            if (copy.HasVertexNormals || copy.NormalsLeftOut) MeshNormals.QuickCompute(copy);
             return copy;
         }
     }

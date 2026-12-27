@@ -750,7 +750,7 @@ namespace gs
             tris.Sort();
             var map = new Dictionary<int, int>();
             var back = new List<int>();
-            var local = new DMesh3(false);
+            var local = DMesh3.WithoutNormals();
             Func<int, int> v = (vid) => {
                 if (map.TryGetValue(vid, out int n) == false) {
                     map[vid] = n = local.AppendVertex(Mesh.GetVertex(vid));

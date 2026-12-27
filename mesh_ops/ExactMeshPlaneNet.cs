@@ -118,7 +118,7 @@ namespace g3
                 added.AddRange(r);
             }
             if (PlanesReplaced == 0) return cycle;
-            var result = new DMesh3(false);
+            var result = DMesh3.WithoutNormals();
             for (int i = 0; i < tris.Count; ++i)
                 if (gone[i] == false) append(result, tris[i]);
             foreach (var t in added) append(result, t.t);
