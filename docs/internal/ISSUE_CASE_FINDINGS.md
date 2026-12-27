@@ -255,8 +255,8 @@ Tests: `tests/geometry3Sharp.Tests/ParameterizationIssueCasesTests.cs`.
 - Test: `LongThinTriangleInPlaneX0_ValidChart` (case `_BffDiskTwoTriangles`).
 - Issue: https://github.com/jpcy/xatlas/issues/130 (a long thin triangle in the plane x = 0).
 - Input -> wrong result: two triangles (0,0,0), (0,1000,0), (0,500,±0.01) in the plane x = 0 sharing the long edge (a
-  quad of aspect 5e4, no interior vertex). `BoundaryFirstFlattening` with `BoundaryMode = Disk` returns `Success` with
-  one flipped triangle; the four UVs lie about 1.5e6 from the origin in a sliver of 0.8 x 4155, not on a circle. The
+  quad of aspect 5e4, no interior vertex). `BoundaryFirstFlattening` with `BoundaryMode = Disk` returns a map with
+  one flipped triangle (status `FlippedTriangles` since #3930, `Success` before); the four UVs lie about 1.5e6 from the origin in a sliver of 0.8 x 4155, not on a circle. The
   default mode (MinimalAreaDistortion), LSCM, ARAP, SLIM, Tutte and the atlas are fine, as is the single triangle.
 - Cause (probed on the same quad with z = ±0.01, 1, 50, 200, 400, both diagonals): two independent parts.
   (a) With the default `Extension = Conformal` the result is not cyclic at any z, also on the Delaunay (short)

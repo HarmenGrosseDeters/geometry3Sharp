@@ -74,6 +74,7 @@ if (report.Loss.SurfaceLost)
 ### Safeguards & Sizing Options
 
 - **Feature preservation:** `MeshConstraintUtil.PreserveBoundaryAndFeatures` locks boundary edges, sharp crease edges, and bowtie vertices. Call `MeshConstraintUtil.PinSharpVertices` afterward to pin sharp apices (such as cone tips) by angle deficit.
+- **Vertex attributes:** `Remesher` and `Reducer` interpolate normals, colors and UVs where they split an edge; collapses and moved vertices keep the old values. Recompute the normals afterwards, and transfer UVs and colors from the input.
 - **`MinTriangleQuality` (default `0.2` since #2664, `0` = off as in 1.0.324):** Rejects flips, collapses, smoothing, and projection moves that create degenerate or sliver triangles.
 - **Turns against the surrounding surface (with `PreventNormalFlips` or `MinTriangleQuality`):** A collapse or valence flip is also rejected if a new triangle ends more than 70 degrees from the normal of the triangles around the edge (weighted with the cosine to its own previous normal) and farther from it than before. The flip test alone compares a triangle with its own previous normal, so turns of thin, tilted triangles added up and left triangles facing into smooth surfaces (issue #1441). Triangles that do not turn (collapses along a crease) are never rejected by it. `PreventNormalFlips` also refuses a collapse that leaves a flat triangle and the smoothing and projection moves that turn a triangle inside out (issue #1578); see the summaries of `Remesher.PreventNormalFlips` and `Remesher.MinTriangleQuality` for what stays unguarded.
 - **Convergence and what the options do not guarantee (issue #1578):** `ModifiedEdgesLastPass` (edges split, collapsed or flipped in the last pass) divided by the edge count is the convergence signal; there is no other counter. A box of 12 triangles refined to 4 % of its diagonal modifies 32 to 42 % of its edges in passes 3 to 7 and 14 % at pass 13 (`RemesherConvergenceReportTests`). Before the guards of issue #1578, `PreventNormalFlips` held 1 to 11 triangles facing against the input surface and self-intersections in passes 3 to 7 (the same box at a 1 % target and 10 passes: 807 inverted triangles of 103946), from flat triangles that collapses left and from smoothing and projection moves; now it holds none at any pass (`RemesherPreventNormalFlipsTests`), also on a 1 % target. On a coarse curved input (a sphere of 96 triangles, a cylinder) a few triangles can still face against the input during the refinement, up to about 25 of some thousand in the cases measured (splits and the projection of their new vertices are not guarded). `MinTriangleQuality` (also in `ApplySafePreset()`) guards the edge operations and the smoothing and projection moves, not a floor under the result: splits and the projection of their new vertices are not guarded, so after the loop above 8 to 10 triangles of that box stay below 0.2 (11013 of 73274 below 0.1 after the 1 % box's 10 passes). Count them if a bound matters. The safe preset costs about 6 to 17 times the default on these boxes (the exact intersection tests of the new triangles with their neighbours, about 40 % of it in `TriangleHashGrid.Query` and its tests, linear in the triangle count), so a 30 pass 1 % target takes 25 s natively.
@@ -373,10 +374,26 @@ Three settings carry what the segments alone do not say:
 - **Too thin or too far:** `Failed` also for a solid with a mean thickness (twice the volume over the area) below 1e-8 of the diagonal, or below a thousand roundings of its coordinates. `InvalidInput` also for a `PlaneOrigin` so far away that its rounding leaves the plane open; give a point near the mesh.
 - **Refusals:** `Status` and `Error` say why: `InvalidInput`, `OpenInput`, `InconsistentOrientation` (also an inside-out component that is no hollow; a hollow that breaks through the surface may count as one), or `Failed`. Repair the mesh first with `MeshRobustRepair`.
 - **Solids stored with both sides of every triangle** cancel to nothing in the winding number. By default (`ReadOneSide`) the cut uses a copy with the side that faces out; `DoubledInput` names such parts and says with `UnclearSides` that the side was a guess. See [booleans-and-imprint.md](booleans-and-imprint.md).
-- **Many planes:** `SolidPlaneCut.CutEach(mesh, origins, normals)` cuts one mesh with each plane on its own (in parallel from as many planes as cores) and returns one object per plane with its `Status`. The results are those of single cuts, bit for bit. Single objects are also safe on several threads: one object per plane, the mesh shared and unchanged.
+- **Many planes:** `SolidPlaneCut.CutEach(mesh, origins, normals)` cuts one mesh with each plane on its own (in parallel from as many planes as cores) and returns one object per plane with its `Status` and the `HalfKind` of both halves. The results are those of single cuts, bit for bit. Single objects are also safe on several threads: one object per plane, the mesh shared and unchanged.
 - **Attributes:** With triangle groups the cut faces of both halves get `CutGroupID`; all other triangles keep their group. A mesh without groups gives halves without groups and `CutGroupID` = -1; set `TagCutFaces = true` to get group 1 on the cut faces and 0 elsewhere. `CutEach` has no such setting: call `EnableTriangleGroups()` on the mesh first. Vertex normals, colors and UVs are kept only while `IsExact` is `false`.
 - **2D cut-face polygons with holes (`g3.PlanarFacePolygons`):** **Experimental:** the class may change. Extracts 2D `GeneralPolygon2d` regions (CCW outer rings, CW holes, plus `PlaneFrame`) from planar triangle groups (`CutGroupID`) or explicit triangle lists (`PlanarFacePolygons.FindPlanarTriangles`).
 - **Example:** [SolidPlaneCutExample.cs](../examples/SolidPlaneCutExample.cs)
+
+```csharp
+using g3;
+using gs;
+
+var copy = new DMesh3(solid, bCompact: true);
+if (!copy.HasTriangleGroups)
+    copy.EnableTriangleGroups(0);                 // for CutEach; a single cut can set TagCutFaces instead
+
+var cut = new SolidPlaneCut(copy, origin, normal) { ComputeRemoved = true };
+if (cut.Compute() && cut.Status == SolidPlaneCut.CutStatus.Success) {
+    // cut.KeptKind / cut.RemovedKind are SolidPlaneCut.HalfKind (Empty, Solid, SolidWithContacts)
+    int cutGroup = cut.CutGroupID;
+}
+SolidPlaneCut[] batch = SolidPlaneCut.CutEach(copy, origins, normals);
+```
 
 ### Cutting a solid with several planes at once
 

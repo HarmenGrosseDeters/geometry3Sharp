@@ -35,3 +35,16 @@ The plan in #2220 asked for a proof that two sources through both ends of a subs
 ## 5. Where the tests look
 
 Every case of `ConstrainedDelaunayMesh2FilterTests` (hashes pinned on master) runs with the certificate, and `FiltersOff_And_HashGrid_GiveTheSameResult` compares it with `NoCoverCertificate` (scans always); `ForceCoverFallback` makes the rule fail so that the scans run after it; the counters `WorkCoverSkipped`, `WorkCoverFallbacks`, `WorkNearBuilt`, `WorkNearEntries` fail on master (the members do not exist) and pin that a subsegment with no source near both ends skips. The mutants of each part of the rule are in the PR.
+
+## 6. Many sources at one vertex: the direction index (#4141)
+
+Section 3 names the price: a vertex with `n` sources near it makes every check of a subsegment there `n` long, `n^2` for `n` lines from one point. A list with more than `CoverDirectionMin = 64` entries is therefore also kept ordered by the direction of its sources (once per vertex and output), and only the sources whose direction can pass both ends are looked at.
+
+**Which directions can pass.** Let s pass `SegDist2 <= tube^2` at both ends u and w of a subsegment of length L. Both ends are within `tube` of the line of s, so the angle a between that line and u-w has `sin a <= 2 tube / L`. `PseudoAngle` (the direction folded to the upper half plane, `dx / (|dx| + dy)`) is monotone in the angle with a slope between 1/2 and 1, so the keys of s and of u-w differ by at most a, modulo the identification of -1 and 1 (level lines). The window is `spread = 8 tube / L`, used only while `spread < 1/4`; then `a <= (pi / 2) (2 tube / L) < 0.4 spread`. The rest of the window covers rounding: coordinates are below 4 after scaling, so their rounding is about `1e-15`, more than 500 times below `tube >= 2^-40`. A longer window is split in two at the ends of the key range.
+
+So the sources outside the window fail the test at one end, and the skip rule of section 2 decides as before: the output and `WorkCoverFallbacks` are those of the full scan (`NoCoverDirectionsForTests`; pinned by `ManyLinesAtOnePoint_...`, both ends of the key range by `ALineAtTheOtherEndOfTheOrderedDirections_IsStillListed`). Short subsegments (`spread >= 1/4`) and short lists are scanned from end to end.
+
+## 7. The other quadratic part of #4141: crossings at such a vertex
+
+A crossed constraint was taken off its edge, the triangulation made Delaunay again, the crossing inserted and both halves recovered by walking. For `n` lines from one point the freed edge is not Delaunay with respect to `O(n)` vertices, so each of `n` crossings cost `O(n)` flips and crossed edges. `Cross` now splits the edge where it is, with both halves still constrained, when all of this holds: an end of the edge is a hub (`IsHub`), the crossing point is strictly inside the two triangles at the edge (`CanSplitEdgeAt`), both vertices across the edge are more than `1024 tol` from its line (`ClearOfTheLine`), and no vertex near the crossing takes its place (O11, as before). Otherwise the old way runs. Where the split runs, nothing lies within the tolerance of the edge; vertices of the output are numbered in another order, and triangles can differ where points are within rounding of a line or of a common circle.
+
