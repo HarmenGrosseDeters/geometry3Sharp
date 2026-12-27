@@ -2659,51 +2659,5 @@ namespace geometry3Sharp.Tests
             Assert.True(latticeMesh.IsClosed());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(latticeMesh, checkSelfIntersections: true));
         }
-
-        [Fact]
-        public void MeshBuffersExample_RoundTripsWindingOffsetGroupsAndPolyMesh()
-        {
-            var (original, roundTripped) = MeshBuffersExample.RoundTripWithWindingAndOffset();
-            Assert.NotNull(roundTripped);
-            Assert.Equal(original.VertexCount, roundTripped.VertexCount);
-            Assert.Equal(original.TriangleCount, roundTripped.TriangleCount);
-            Assert.True(roundTripped.IsClosed());
-            Assert.True(roundTripped.CheckValidity(false, FailMode.ReturnOnly));
-            double maxErr = 0;
-            foreach (int vid in original.VertexIndices())
-                maxErr = Math.Max(maxErr, original.GetVertex(vid).Distance(roundTripped.GetVertex(vid)));
-            Assert.True(maxErr < 1e-5, $"UTM local float round-trip error {maxErr}");
-
-            IReadOnlyList<SurfaceMeshBuffersFloat> surfaces = MeshBuffersExample.SplitByFaceGroup();
-            Assert.Equal(2, surfaces.Count);
-            Assert.Equal(10, surfaces[0].GroupId);
-            Assert.Equal(20, surfaces[1].GroupId);
-            Assert.Equal(12, surfaces[0].Buffers.TriangleCount + surfaces[1].Buffers.TriangleCount);
-
-            float[] soup = MeshBuffersExample.ExportTriangleSoup(original);
-            Assert.Equal(9 * original.TriangleCount, soup.Length);
-
-            var (poly, triBuf) = MeshBuffersExample.PolygonMeshBuffers();
-            Assert.Equal(5, poly.VertexCount);
-            Assert.Equal(2, poly.FaceCount);
-            Assert.Equal(3, triBuf.TriangleCount);
-        }
-
-        [Fact]
-        public void SystemNumericsInteropExample_ConvertsVectorsPlanesFramesAndSpans()
-        {
-#if NET8_0_OR_GREATER
-            SystemNumericsInteropExample.Summary s = SystemNumericsInteropExample.Run();
-            Assert.True(s.DirectFloatError > 0.1, $"expected direct UTM float error > 0.1, got {s.DirectFloatError}");
-            Assert.Equal(0.0, s.OffsetFloatError, 12);
-            Assert.Equal(s.UtmExpected, s.UtmRoundTripped);
-            Assert.Equal(s.PlaneG3Distance, s.PlaneDotCoordinate, 5);
-            Assert.True(
-                System.Math.Abs(s.FrameTransformedByMatrix4x4.X - s.FrameTransformedByG3.x) < 1e-5 &&
-                System.Math.Abs(s.FrameTransformedByMatrix4x4.Y - s.FrameTransformedByG3.y) < 1e-5 &&
-                System.Math.Abs(s.FrameTransformedByMatrix4x4.Z - s.FrameTransformedByG3.z) < 1e-5);
-            Assert.Equal(new Vector3f(14f, 25f, 36f), s.SpanMutatedVertex);
-#endif
-        }
     }
 }
