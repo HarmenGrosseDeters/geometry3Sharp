@@ -295,6 +295,33 @@ namespace geometry3Sharp.Tests
             Assert.False(f.FillTriangles.Length == growing.FillTriangles.Length && m.Vertices().SequenceEqual(other.Vertices()));
         }
 
+        // the third of the other ways leaves triangles below a quality of 0.003 here: it is asked for flat triangles, too
+        [Theory]
+        [InlineData(0)] [InlineData(0.4)]
+        public void ASmallFillWithFlatTrianglesInEachOtherWay_GetsGrowingEdges(double bend)
+        {
+            DMesh3 m = Cup(1, 1, 6, 0, bend);
+            SmoothedHoleFill f = FillCup(m, 0.5);
+            Assert.True(f.Apply());
+            Assert.True(Qualities(m, f).Min() > 0.01, $"{Qualities(m, f).Min()}");
+            Assert.True(f.FillEdgeLength <= 1.2 * f.TargetEdgeLength);
+        }
+
+        // about 1,700 triangles: the growing edges come first, although the other ways leave no flat triangle either
+        [Fact]
+        public void AFillAboveTheLimit_IsMadeWithGrowingEdges()
+        {
+            DMesh3[] m = { Cup(1, 0, 6, 0, 0.4), Cup(1, 0, 6, 0, 0.4), Cup(1, 0, 6, 0, 0.4) };
+            SmoothedHoleFill[] f = m.Select(x => FillCup(x, 0.3)).ToArray();
+            f[1].OthersFirst = 0;
+            f[2].OthersFirst = 4000;
+            foreach (SmoothedHoleFill x in f) Assert.True(x.Apply());
+            Assert.InRange(f[0].FillTriangles.Length, 1000, 2000);
+            Assert.True(Qualities(m[2], f[2]).Min() > 0.01);
+            Assert.Equal(m[1].Vertices(), m[0].Vertices());
+            Assert.NotEqual(m[2].Vertices(), m[0].Vertices());
+        }
+
         // in a slot beside a long edge good triangles have to be 4 to 6 times as long as asked: the asked length comes first
         [Theory]
         [InlineData(10)] [InlineData(20)]
