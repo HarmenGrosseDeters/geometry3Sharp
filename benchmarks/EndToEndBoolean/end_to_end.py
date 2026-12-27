@@ -49,7 +49,7 @@ def plan(d, out, pairs, shard, shards, max_tris, source="thingi10k", only=()):
     files, g, s = {}, {}, {}
     if source == "thingi10k": files = tp.file_list(d); g, s = metadata(d); ids = sorted(files, key=int)
     else: files = web_models(source, max_tris); ids = sorted(files)
-    rng = tp.SplitMix64(SEED); rows = []; skipped = 0; n = 0
+    rng = tp.SplitMix64(SEED); rows = []; skipped = 0; n = 0; seen = set()
     while n < pairs:
         pick = []
         while len(pick) < 2:
@@ -65,7 +65,8 @@ def plan(d, out, pairs, shard, shards, max_tris, source="thingi10k", only=()):
             rows.append({"pair": n, "a": pick[0], "b": pick[1], "q": q, "t": t, "faces": [int(g[k]["num_faces"]) if k in g else -1 for k in pick],
                          "classes": [classes(k, g, s) for k in pick]} if source == "thingi10k" else
                         {"pair": n, "a": pick[0], "b": pick[1], "q": q, "t": t, "faces": [-1, -1], "classes": [[], []], "source": source, "get": [files[k] for k in pick]})
-        n += 1
+            rows[-1]["again"] = [k for k in pick if k in seen]   # (run branch only: a file of an earlier pair is counted there)
+        seen.update(pick); n += 1
     open(out, "w").write("".join(json.dumps(r) + "\n" for r in rows))
     print(len(rows), "pairs of", len(ids), "files;", skipped, "draws skipped above", max_tris, "triangles, of", skipped + 2 * pairs)
 
@@ -440,11 +441,17 @@ def import_check(d, cases):
     def one(k, f):
         w = tempfile.mkdtemp(prefix="read"); r = {"id": k}
         try:
-            for arm, tool in (("new", TOOL), ("base", BASE)):
-                q = subprocess.run(["dotnet", tool, "repairone", f, os.path.join(w, arm + ".off")], capture_output=True, text=True, timeout=400); r[arm] = json.loads(q.stdout.strip().splitlines()[-1])
-                if "slow" in r[arm] or "none" in r[arm]: break
-            if r.get("new", {}).get("hash") != r.get("base", {}).get("hash") and "hash" in r.get("base", {}):
-                q = subprocess.run(["dotnet", TOOL, "compare", f, os.path.join(w, "new.off"), os.path.join(w, "base.off")], capture_output=True, text=True, timeout=400); r["points"] = json.loads(q.stdout.strip().splitlines()[-1])
+            def run(arm, tool, **env):
+                q = subprocess.run(["dotnet", tool, "repairone", f, os.path.join(w, arm + ".off")], capture_output=True, text=True, timeout=900, env={**os.environ, "REPAIR_S": "300", **env}); r[arm] = json.loads(q.stdout.strip().splitlines()[-1])
+                return "hash" in r[arm]
+            def points(x, y): return json.loads(subprocess.run(["dotnet", TOOL, "compare", f, os.path.join(w, x + ".off"), os.path.join(w, y + ".off")], capture_output=True, text=True, timeout=900).stdout.strip().splitlines()[-1])
+            # "all": 4297, 4301 and 4368. Where specks were dropped, "hollows" is the same library with them kept, so without 4368; else both are one
+            if run("all", TOOL) and run("base", BASE):
+                h = "all"
+                if r["all"]["specks"] > 0: h = "hollows"; run(h, TOOL, KEEP_SPECKS="1")
+                if "hash" in r[h]:
+                    if r[h]["hash"] != r["base"]["hash"]: r["points hollows"] = points(h, "base")
+                    if h != "all" and r[h]["hash"] != r["all"]["hash"]: r["points specks"] = points("all", h)
         except Exception as e: r["error"] = repr(e)[:200]
         shutil.rmtree(w, ignore_errors=True); return r
     # canary: a hollow space across two bodies and one in a shell cut in two (both differ), and a hollow box as it should be (the same)
@@ -469,18 +476,34 @@ def import_check(d, cases):
                         F += [t if s > 0 else t[::-1] for t in ([a, b, c], [a, c, e])]
         return V, F
     wall = ((-0.7, -0.6, -0.6), (0.7, 0.6, 0.6), True, None)
-    for name, G, want in (("across", join(((-1, -1, -1), (0, 1, 1), False, None), ((0, -1, -1), (1, 1, 1), False, None), wall), True),
-                          ("cut", faces(join(((-0.3, -0.3, -0.3), (0.3, 0.3, 0.3), True, None))), True), ("whole", join(((-1, -1, -1), (1, 1, 1), False, None), wall), False)):
+    A, B, q = 20, 11, 0.2; at = lambda i, j: (i % A) * B + j % B      # a ring with a hole (the grid step makes specks) and the whole ring (nothing to repair)
+    V = [((1 + q * math.cos(2 * math.pi * j / B)) * math.cos(2 * math.pi * i / A), (1 + q * math.cos(2 * math.pi * j / B)) * math.sin(2 * math.pi * i / A), q * math.sin(2 * math.pi * j / B)) for i in range(A) for j in range(B)]
+    F = [t for i in range(A) for j in range(B) for t in ([at(i, j), at(i + 1, j), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i, j + 1)])]
+    edge = {}
+    for k, t in enumerate(F):
+        for x in range(3): edge.setdefault(frozenset((t[x], t[(x + 1) % 3])), []).append(k)
+    out, gone = [0], {0}
+    for k in out:
+        if len(gone) > 0.35 * len(F): break
+        for x in range(3):
+            for y in edge[frozenset((F[k][x], F[k][(x + 1) % 3]))]:
+                if y not in gone: gone.add(y); out.append(y)
+    for name, G, hollow, speck in (("across", join(((-1, -1, -1), (0, 1, 1), False, None), ((0, -1, -1), (1, 1, 1), False, None), wall), True, False),
+                                   ("cut", faces(join(((-0.3, -0.3, -0.3), (0.3, 0.3, 0.3), True, None))), True, False), ("whole", join(((-1, -1, -1), (1, 1, 1), False, None), wall), False, False),
+                                   ("ring with a hole", (V, [t for k, t in enumerate(F) if k not in gone]), False, True), ("ring", (V, F), False, False)):
         write_off(os.path.join(c, "c.off"), *G); r = one(name, os.path.join(c, "c.off")); print("canary| " + json.dumps(r), flush=True)
-        if ("points" in r and r["points"]["differ"] > 0) != want or "error" in r: sys.exit("canary failed")
+        if "error" in r or (r.get("points hollows", {}).get("differ", 0) > 0) != hollow or (r["all"]["specks"] > 0) != speck: sys.exit("canary failed")
     if not d: return
     with tp.ThreadPoolExecutor(4) as ex:
-        for r in ex.map(lambda k: one(k, names[k]), sorted({r[x] for r in load(cases) for x in "ab"})):
-            a, b = r.get("new", {}), r.get("base", {}); n["files"] += 1; n["error"] += "error" in r; n["empty"] += "none" in a; n["slow"] += "slow" in a or "slow" in b
-            if "hash" in a and "hash" in b:
-                n["compared"] += 1; n["accepted new"] += a["ok"]; n["accepted base"] += b["ok"]; n["mesh differs"] += a["hash"] != b["hash"]; n["newly refused"] += b["ok"] and not a["ok"]; n["newly accepted"] += a["ok"] and not b["ok"]
-                n["marks differ"] += a["losses"] != b["losses"]; n["across"] += (a["across"] or 0) > 0; n["ms new"] += a["ms"]; n["ms base"] += b["ms"]
-            if a != b and any(a.get(x) != b.get(x) for x in ("hash", "ok", "losses", "reason", "slow")) or "error" in r or "slow" in a: print("differs| " + json.dumps(r), flush=True)
+        for r in ex.map(lambda k: one(k, names[k]), sorted({r[x] for r in load(cases) for x in "ab" if r[x] not in r.get("again", [])})):
+            x, b = r.get("all", {}), r.get("base", {}); h = r.get("hollows", x); n["files"] += 1; n["error"] += "error" in r; n["empty"] += "none" in x; n["slow"] += any("slow" in y for y in (x, b, h)); show = "error" in r or any("slow" in y for y in (x, b, h))
+            if "hash" in x and "hash" in b: n["ms all"] += x["ms"]; n["ms base"] += b["ms"]; n["accepted all"] += x["ok"]; n["accepted base"] += b["ok"]
+            for what, u, v in (("hollows", h, b), ("specks", x, h)):
+                if "hash" not in u or "hash" not in v: continue
+                n["compared " + what] += 1; n["mesh differs " + what] += u["hash"] != v["hash"]; n["newly refused " + what] += v["ok"] and not u["ok"]; n["newly accepted " + what] += u["ok"] and not v["ok"]
+                n["marks differ " + what] += u["losses"] != v["losses"]; n["lost more " + what] += (u["lost"] or 0) > (v["lost"] or 0) + 0.0005; show |= any(u[y] != v[y] for y in ("hash", "ok", "losses", "reason"))
+            n["across"] += (h.get("across") or 0) > 0; n["with specks"] += x.get("specks", 0) > 0; n["specks"] += x.get("specks", 0)
+            if show: print("differs| " + json.dumps(r), flush=True)
     print("census:", dict(n), round(time.time() - t0), "s")
 
 def box(lo, hi):

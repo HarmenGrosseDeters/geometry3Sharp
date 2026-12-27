@@ -138,12 +138,13 @@ static class Program
         DMesh3 m = Sized(file); if (m == null) { Console.WriteLine("{\"none\":1}"); return 0; }
         double limit = double.Parse(Environment.GetEnvironmentVariable("REPAIR_S") ?? "120");
         var w = Stopwatch.StartNew(); var r = new MeshRobustRepair(new DMesh3(m)) { MeasureResultVolumeIoU = true, CancelF = () => w.Elapsed.TotalSeconds > limit };
+        if (Environment.GetEnvironmentVariable("KEEP_SPECKS") == "1") typeof(MeshRobustRepair).GetField("KeepSpecksForTests", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(r, true);
         bool ok = r.Apply(); if (w.Elapsed.TotalSeconds > limit) { Console.WriteLine("{\"slow\":1}"); return 0; }
         // (the set of triangles by their corners' bits, in any order)
         ulong hash = 0; foreach (int t in r.Mesh.TriangleIndices()) { Vector3d A = Vector3d.Zero, B = A, C = A; r.Mesh.GetTriVertices(t, ref A, ref B, ref C); ulong h = Bits(A) * 3 + Bits(B) * 3 + Bits(C) * 3 + (ulong)BitConverter.DoubleToInt64Bits((B - A).Cross(C - A).Dot(new Vector3d(1, 2.5, 7.25))) ; hash += Mix(h); }
         WriteOff(r.Mesh, to);
         Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["ok"] = ok, ["reason"] = r.ResultReason, ["losses"] = r.ResultLosses.ToString(), ["lost"] = N(r.LostSurfaceShare, 5), ["iou"] = N(r.ResultVolumeIoU, 5), ["path"] = r.ResultPath.ToString(),
-            ["tris"] = r.Mesh.TriangleCount, ["hash"] = hash.ToString("x"), ["across"] = typeof(MeshRobustRepair).GetProperty("HollowSpacesAcrossBodies")?.GetValue(r), ["ms"] = w.ElapsedMilliseconds }));
+            ["tris"] = r.Mesh.TriangleCount, ["hash"] = hash.ToString("x"), ["across"] = typeof(MeshRobustRepair).GetProperty("HollowSpacesAcrossBodies")?.GetValue(r), ["specks"] = typeof(MeshRobustRepair).GetProperty("SpecksDropped")?.GetValue(r) ?? 0, ["ms"] = w.ElapsedMilliseconds }));
         return 0;
     }
     static ulong Mix(ulong x) { x ^= x >> 31; x *= 0x9E3779B97F4A7C15UL; x ^= x >> 29; x *= 0xBF58476D1CE4E5B9UL; return x ^ (x >> 32); }
