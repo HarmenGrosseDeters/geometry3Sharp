@@ -269,13 +269,52 @@ namespace g3
             }
             else
             {
-                for (int s = 0; s < subMeshes.Length; ++s)
+                if (indices.Length == 0)
                 {
-                    UnitySubMeshData sm = subMeshes[s];
-                    int end = checked(sm.IndexStart + sm.IndexCount);
-                    if (end > indices.Length)
-                        throw new ArgumentOutOfRangeException(nameof(subMeshes), $"Submesh {s} range [{sm.IndexStart}, {end}) exceeds Indices length {indices.Length}.");
+                    for (int s = 0; s < subMeshes.Length; ++s)
+                    {
+                        UnitySubMeshData sm = subMeshes[s];
+                        if (sm.IndexStart != 0 || sm.IndexCount != 0)
+                            throw new ArgumentOutOfRangeException(nameof(subMeshes), $"Submesh {s} range [{sm.IndexStart}, {sm.IndexStart + sm.IndexCount}) exceeds empty Indices.");
+                    }
                 }
+                else
+                {
+                    if (subMeshes.Length == 0)
+                        throw new ArgumentException("SubMeshes cannot be empty when Indices is non-empty.", nameof(subMeshes));
+
+                    for (int s = 0; s < subMeshes.Length; ++s)
+                    {
+                        UnitySubMeshData sm = subMeshes[s];
+                        int end = checked(sm.IndexStart + sm.IndexCount);
+                        if (end > indices.Length)
+                            throw new ArgumentOutOfRangeException(nameof(subMeshes), $"Submesh {s} range [{sm.IndexStart}, {end}) exceeds Indices length {indices.Length}.");
+                    }
+
+                    int[] order = new int[subMeshes.Length];
+                    for (int s = 0; s < subMeshes.Length; ++s)
+                        order[s] = s;
+                    Array.Sort(order, (a, b) =>
+                    {
+                        int cmp = subMeshes[a].IndexStart.CompareTo(subMeshes[b].IndexStart);
+                        return cmp != 0 ? cmp : subMeshes[a].IndexCount.CompareTo(subMeshes[b].IndexCount);
+                    });
+
+                    int expectedStart = 0;
+                    for (int i = 0; i < order.Length; ++i)
+                    {
+                        UnitySubMeshData sm = subMeshes[order[i]];
+                        if (sm.IndexStart < expectedStart)
+                            throw new ArgumentException($"Submesh {order[i]} overlaps an earlier submesh at index {sm.IndexStart} (expected >= {expectedStart}).", nameof(subMeshes));
+                        if (sm.IndexStart > expectedStart)
+                            throw new ArgumentException($"SubMeshes leave a gap before index {sm.IndexStart} (expected {expectedStart}).", nameof(subMeshes));
+                        expectedStart = checked(expectedStart + sm.IndexCount);
+                    }
+
+                    if (expectedStart != indices.Length)
+                        throw new ArgumentException($"SubMeshes cover {expectedStart} indices, expected complete partition of {indices.Length}.", nameof(subMeshes));
+                }
+
                 resolvedSubMeshes = subMeshes;
             }
 
@@ -356,6 +395,7 @@ namespace g3
             bool exportColors = options.IncludeColors && mesh.HasVertexColors;
 
             Vector3f[] vertices = new Vector3f[vertexCount];
+            Vector3d[]? shiftedDoubles = computeNormals ? new Vector3d[vertexCount] : null;
             Vector3f[]? normals = exportNormals ? new Vector3f[vertexCount] : null;
             Vector2f[]? uvs = exportUVs ? new Vector2f[vertexCount] : null;
             Colorf[]? colors = exportColors ? new Colorf[vertexCount] : null;
@@ -366,7 +406,16 @@ namespace g3
             {
                 mapV[vid] = dense;
                 Vector3d p = mesh.GetVertex(vid);
-                vertices[dense] = ConvertVertexToUnityFloat(p, options.OriginOffset, options.FlipHandedness, options.FlipAxis, options.RejectNonFinite, vid);
+                vertices[dense] = ConvertVertexToUnityFloat(
+                    p,
+                    options.OriginOffset,
+                    options.FlipHandedness,
+                    options.FlipAxis,
+                    options.RejectNonFinite,
+                    vid,
+                    out Vector3d shifted);
+                if (shiftedDoubles != null)
+                    shiftedDoubles[dense] = shifted;
 
                 if (exportNormals && hasStoredNormals)
                 {
@@ -397,16 +446,13 @@ namespace g3
 
             if (computeNormals)
             {
-                var mn = new MeshNormals(mesh);
-                mn.Compute();
-                foreach (int vid in mesh.VertexIndices())
-                {
-                    Vector3d n = mn.Normals[vid];
-                    if (options.RejectNonFinite && !IsFinite(n))
-                        throw new ArgumentException($"Computed non-finite normal at vertex {vid}: {n}.", nameof(mesh));
-                    Vector3f nf = new Vector3f((float)n.x, (float)n.y, (float)n.z);
-                    normals![mapV[vid]] = options.FlipHandedness ? UnityHandedness.ConvertNormal(nf, options.FlipAxis) : nf;
-                }
+                ComputeAreaWeightedNormals(
+                    mesh,
+                    mapV,
+                    shiftedDoubles!,
+                    normals!,
+                    options.FlipHandedness,
+                    options.FlipAxis);
             }
 
             int[] indices;
@@ -492,9 +538,10 @@ namespace g3
         }
 
         /// <summary>
-        /// Triangulates a <see cref="DPolyMesh"/> and converts it into dense <see cref="UnityMeshData"/> buffers.
+        /// Triangulates a <see cref="DPolyMesh"/> via <see cref="DPolyMesh.ToDMesh3"/> (with edge-avoiding ear clipping
+        /// so closed manifold polygon meshes remain manifold) and converts it into dense <see cref="UnityMeshData"/> buffers.
         /// Orders submeshes deterministically by ascending <see cref="UnitySubMeshData.FaceGroupId"/> when enabled
-        /// and computes area-weighted vertex normals if requested.
+        /// and computes scale-invariant area-weighted vertex normals if requested.
         /// </summary>
         public static UnityMeshData FromDPolyMesh(DPolyMesh polyMesh, UnityMeshExportOptions? options = null)
         {
@@ -512,152 +559,22 @@ namespace g3
                 return CreateEmpty();
             }
 
-            Vector3f[] vertices = new Vector3f[vertexCount];
-            bool needShiftedDoubles = options.IncludeNormals && options.ComputeNormalsIfMissing;
-            Vector3d[]? shiftedVerts = needShiftedDoubles ? new Vector3d[vertexCount] : null;
-
-            for (int vid = 0; vid < vertexCount; ++vid)
-            {
-                Vector3d p = polyMesh.GetVertex(vid);
-                if (options.RejectNonFinite && !IsFinite(p))
-                    throw new ArgumentException($"Non-finite vertex coordinate at vertex {vid}: {p}.", nameof(polyMesh));
-                Vector3d shifted = p - options.OriginOffset;
-                if (options.RejectNonFinite && !IsFinite(shifted))
-                    throw new OverflowException($"Vertex {vid} shifted by OriginOffset overflowed double range: {shifted}.");
-                if (shiftedVerts != null)
-                    shiftedVerts[vid] = shifted;
-
-                Vector3d flipped = options.FlipHandedness ? UnityHandedness.ConvertPosition(shifted, options.FlipAxis) : shifted;
-                float fx = (float)flipped.x;
-                float fy = (float)flipped.y;
-                float fz = (float)flipped.z;
-                if (options.RejectNonFinite && (!MathUtil.IsFinite(fx) || !MathUtil.IsFinite(fy) || !MathUtil.IsFinite(fz)))
-                    throw new OverflowException($"Vertex {vid} coordinate overflows single-precision float: {flipped}.");
-                vertices[vid] = new Vector3f(fx, fy, fz);
-            }
-
             int faceCount = polyMesh.FaceCount;
-            var rhTriangles = new List<Index3i>(faceCount);
-            var triGroups = new List<int>(faceCount);
-            var faceTris = new List<Index3i>(4);
-
             for (int f = 0; f < faceCount; ++f)
             {
                 if (!polyMesh.IsFaceValid(f))
                     throw new ArgumentException($"Face {f} in DPolyMesh is invalid (fewer than 3 vertices, out-of-range index, or repeated vertex).", nameof(polyMesh));
-
-                faceTris.Clear();
-                int added = polyMesh.TriangulateFace(f, faceTris);
-                if (added <= 0)
-                    throw new ArgumentException($"Face {f} in DPolyMesh produced no triangles.", nameof(polyMesh));
-
-                int gid = polyMesh.GetFaceGroup(f);
-                for (int k = 0; k < faceTris.Count; ++k)
-                {
-                    rhTriangles.Add(faceTris[k]);
-                    triGroups.Add(gid);
-                }
             }
 
-            int triCount = rhTriangles.Count;
-            int indexCount = checked(triCount * 3);
-
-            Vector3f[]? normals = null;
-            if (options.IncludeNormals && options.ComputeNormalsIfMissing)
+            var skipped = new List<int>();
+            DMesh3 triMesh = polyMesh.ToDMesh3(out _, skipped);
+            if (skipped.Count > 0)
             {
-                Vector3d[] accum = new Vector3d[vertexCount];
-                for (int t = 0; t < triCount; ++t)
-                {
-                    Index3i tri = rhTriangles[t];
-                    Vector3d a = shiftedVerts![tri.a];
-                    Vector3d b = shiftedVerts[tri.b];
-                    Vector3d c = shiftedVerts[tri.c];
-                    Vector3d areaN = 0.5 * (b - a).Cross(c - a);
-                    accum[tri.a] += areaN;
-                    accum[tri.b] += areaN;
-                    accum[tri.c] += areaN;
-                }
-
-                normals = new Vector3f[vertexCount];
-                for (int v = 0; v < vertexCount; ++v)
-                {
-                    Vector3d unit = UnitOrZero(accum[v]);
-                    Vector3f nf = new Vector3f((float)unit.x, (float)unit.y, (float)unit.z);
-                    normals[v] = options.FlipHandedness ? UnityHandedness.ConvertNormal(nf, options.FlipAxis) : nf;
-                }
+                throw new InvalidOperationException(
+                    $"DPolyMesh triangulation skipped {skipped.Count} face(s) (first face {skipped[0]}), e.g. due to non-manifold edges.");
             }
 
-            int[] indices;
-            UnitySubMeshData[] subMeshes;
-
-            if (triCount == 0)
-            {
-                indices = Array.Empty<int>();
-                subMeshes = Array.Empty<UnitySubMeshData>();
-            }
-            else if (!options.SplitSubMeshesByFaceGroup)
-            {
-                indices = new int[indexCount];
-                for (int t = 0; t < triCount; ++t)
-                {
-                    Index3i tri = rhTriangles[t];
-                    WriteTriangle(indices, t * 3, tri.a, tri.b, tri.c, options.FlipHandedness);
-                }
-                subMeshes = new[] { new UnitySubMeshData(0, indexCount, 0) };
-            }
-            else
-            {
-                var groupCounts = new Dictionary<int, int>();
-                for (int t = 0; t < triCount; ++t)
-                {
-                    int gid = triGroups[t];
-                    groupCounts.TryGetValue(gid, out int count);
-                    groupCounts[gid] = checked(count + 1);
-                }
-
-                if (groupCounts.Count == 1)
-                {
-                    int soleGroup = triGroups[0];
-                    indices = new int[indexCount];
-                    for (int t = 0; t < triCount; ++t)
-                    {
-                        Index3i tri = rhTriangles[t];
-                        WriteTriangle(indices, t * 3, tri.a, tri.b, tri.c, options.FlipHandedness);
-                    }
-                    subMeshes = new[] { new UnitySubMeshData(0, indexCount, soleGroup) };
-                }
-                else
-                {
-                    int[] sortedGroups = new int[groupCounts.Count];
-                    groupCounts.Keys.CopyTo(sortedGroups, 0);
-                    Array.Sort(sortedGroups);
-
-                    subMeshes = new UnitySubMeshData[sortedGroups.Length];
-                    var groupCursor = new Dictionary<int, int>(sortedGroups.Length);
-                    int offset = 0;
-                    for (int g = 0; g < sortedGroups.Length; ++g)
-                    {
-                        int gid = sortedGroups[g];
-                        int countIndices = checked(groupCounts[gid] * 3);
-                        subMeshes[g] = new UnitySubMeshData(offset, countIndices, gid);
-                        groupCursor[gid] = offset;
-                        offset = checked(offset + countIndices);
-                    }
-
-                    indices = new int[indexCount];
-                    for (int t = 0; t < triCount; ++t)
-                    {
-                        int gid = triGroups[t];
-                        int pos = groupCursor[gid];
-                        Index3i tri = rhTriangles[t];
-                        WriteTriangle(indices, pos, tri.a, tri.b, tri.c, options.FlipHandedness);
-                        groupCursor[gid] = pos + 3;
-                    }
-                }
-            }
-
-            UnityIndexFormat format = vertexCount > MaxUInt16VertexCount ? UnityIndexFormat.UInt32 : UnityIndexFormat.UInt16;
-            return new UnityMeshData(vertices, indices, normals, null, null, null, subMeshes, format, skipValidation: true);
+            return FromDMesh3(triMesh, options);
         }
 
         /// <summary>
@@ -786,12 +703,13 @@ namespace g3
             bool flipHandedness,
             UnityHandednessFlipAxis flipAxis,
             bool rejectNonFinite,
-            int vertexId)
+            int vertexId,
+            out Vector3d shifted)
         {
             if (rejectNonFinite && !IsFinite(position))
                 throw new ArgumentException($"Non-finite vertex position at vertex {vertexId}: {position}.");
 
-            Vector3d shifted = position - originOffset;
+            shifted = position - originOffset;
             if (rejectNonFinite && !IsFinite(shifted))
                 throw new OverflowException($"Vertex {vertexId} shifted by OriginOffset overflowed double range: {shifted}.");
 
@@ -819,6 +737,156 @@ namespace g3
                 indices[offset + 1] = b;
                 indices[offset + 2] = c;
             }
+        }
+
+        private static readonly double TwoTo54 = BitConverter.Int64BitsToDouble(1077L << 52);
+        private static readonly double TwoTo512 = BitConverter.Int64BitsToDouble(1535L << 52);
+        private static readonly double TwoToNeg512 = BitConverter.Int64BitsToDouble(511L << 52);
+
+        private static void ComputeAreaWeightedNormals(
+            DMesh3 mesh,
+            int[] mapV,
+            Vector3d[] shiftedVerts,
+            Vector3f[] outNormals,
+            bool flipHandedness,
+            UnityHandednessFlipAxis flipAxis)
+        {
+            int nv = shiftedVerts.Length;
+            int nt = mesh.TriangleCount;
+            if (nt == 0)
+                return;
+
+            var triNormals = new Vector3d[nt];
+            var triExps = new int[nt];
+            var triVerts = new int[checked(nt * 3)];
+            var maxExp = new int[nv];
+            for (int v = 0; v < nv; ++v)
+                maxExp[v] = int.MinValue;
+
+            int t = 0;
+            foreach (int tid in mesh.TriangleIndices())
+            {
+                Index3i tri = mesh.GetTriangle(tid);
+                int ia = mapV[tri.a];
+                int ib = mapV[tri.b];
+                int ic = mapV[tri.c];
+                triVerts[3 * t] = ia;
+                triVerts[3 * t + 1] = ib;
+                triVerts[3 * t + 2] = ic;
+
+                Vector3d u = shiftedVerts[ib] - shiftedVerts[ia];
+                Vector3d w = shiftedVerts[ic] - shiftedVerts[ia];
+                ComputeScaledCross(u, w, out Vector3d unitScaled, out int exp);
+                triNormals[t] = unitScaled;
+                triExps[t] = exp;
+
+                if (exp != int.MinValue)
+                {
+                    if (exp > maxExp[ia]) maxExp[ia] = exp;
+                    if (exp > maxExp[ib]) maxExp[ib] = exp;
+                    if (exp > maxExp[ic]) maxExp[ic] = exp;
+                }
+                t++;
+            }
+
+            var accum = new Vector3d[nv];
+            for (int i = 0; i < nt; ++i)
+            {
+                int exp = triExps[i];
+                if (exp == int.MinValue)
+                    continue;
+                Vector3d n = triNormals[i];
+                for (int corner = 0; corner < 3; ++corner)
+                {
+                    int v = triVerts[3 * i + corner];
+                    int shift = exp - maxExp[v];
+                    if (shift >= -1074)
+                    {
+                        accum[v] += new Vector3d(
+                            ScalePow2(n.x, shift),
+                            ScalePow2(n.y, shift),
+                            ScalePow2(n.z, shift));
+                    }
+                }
+            }
+
+            for (int v = 0; v < nv; ++v)
+            {
+                Vector3d unit = UnitOrZero(accum[v]);
+                var nf = new Vector3f((float)unit.x, (float)unit.y, (float)unit.z);
+                outNormals[v] = flipHandedness ? UnityHandedness.ConvertNormal(nf, flipAxis) : nf;
+            }
+        }
+
+        private static void ComputeScaledCross(Vector3d u, Vector3d w, out Vector3d unitScaled, out int exp)
+        {
+            if (!IsFinite(u) || !IsFinite(w))
+            {
+                unitScaled = Vector3d.Zero;
+                exp = int.MinValue;
+                return;
+            }
+
+            double mu = u.MaxAbs;
+            double mw = w.MaxAbs;
+            if (!(mu > 0.0) || !(mw > 0.0))
+            {
+                unitScaled = Vector3d.Zero;
+                exp = int.MinValue;
+                return;
+            }
+
+            int eu = FloorLog2(mu);
+            int ew = FloorLog2(mw);
+            var us = new Vector3d(ScalePow2(u.x, -eu), ScalePow2(u.y, -eu), ScalePow2(u.z, -eu));
+            var ws = new Vector3d(ScalePow2(w.x, -ew), ScalePow2(w.y, -ew), ScalePow2(w.z, -ew));
+            Vector3d cross = us.Cross(ws);
+            double mc = cross.MaxAbs;
+            if (!(mc > 0.0) || !IsFinite(cross))
+            {
+                unitScaled = Vector3d.Zero;
+                exp = int.MinValue;
+                return;
+            }
+
+            int ec = FloorLog2(mc);
+            unitScaled = new Vector3d(ScalePow2(cross.x, -ec), ScalePow2(cross.y, -ec), ScalePow2(cross.z, -ec));
+            exp = eu + ew + ec;
+        }
+
+        private static int FloorLog2(double x)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int be = (int)((bits >> 52) & 0x7FF);
+            if (be != 0)
+                return be - 1023;
+            x *= TwoTo54;
+            bits = BitConverter.DoubleToInt64Bits(x);
+            be = (int)((bits >> 52) & 0x7FF);
+            return be - 1023 - 54;
+        }
+
+        private static double ScalePow2(double x, int exp)
+        {
+            if (x == 0.0 || exp == 0)
+                return x;
+            if (exp < -2100)
+                return 0.0;
+            while (exp > 1023)
+            {
+                x *= TwoTo512;
+                exp -= 512;
+                if (double.IsInfinity(x))
+                    return x;
+            }
+            while (exp < -1022)
+            {
+                x *= TwoToNeg512;
+                exp += 512;
+                if (x == 0.0)
+                    return 0.0;
+            }
+            return x * BitConverter.Int64BitsToDouble((long)(1023 + exp) << 52);
         }
 
         private static Vector3d UnitOrZero(Vector3d v)

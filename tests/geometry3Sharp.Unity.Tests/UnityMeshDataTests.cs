@@ -74,6 +74,13 @@ namespace geometry3Sharp.Unity.Tests
             Assert.NotNull(unityData.UVs);
             Assert.NotNull(unityData.Colors);
 
+            // Verify FlipV = true directly on exported UnityMeshData.UVs (kills ignore-FlipV mutants)
+            foreach (int vid in original.VertexIndices())
+            {
+                Vector2f origUv = original.GetVertexUV(vid);
+                Assert.Equal(new Vector2f(origUv.x, 1.0f - origUv.y), unityData.UVs![vid]);
+            }
+
             // Submeshes must be strictly sorted ascending by FaceGroupId: -1, 0, 3, 10
             Assert.Equal(4, unityData.SubMeshCount);
             Assert.Equal(new[] { -1, 0, 3, 10 },
@@ -85,10 +92,9 @@ namespace geometry3Sharp.Unity.Tests
                     unityData.SubMeshes[3].FaceGroupId
                 });
 
-            // When FlipHandedness == true, flipped winding + reflected normals must point outward in LH space
-            // (in LH space, Unity front-face clockwise triangle (a, c, b) has (c - a) x (b - a) == M * n_RH)
             if (flipHandedness)
             {
+                // Flipped winding + reflected normals must point outward in LH space
                 for (int k = 0; k < unityData.Indices.Length; k += 3)
                 {
                     int i0 = unityData.Indices[k];
@@ -99,6 +105,26 @@ namespace geometry3Sharp.Unity.Tests
                     Vector3f p2 = unityData.Vertices[i2];
                     Vector3f lhOutward = (p1 - p0).Cross(p2 - p0);
                     Assert.True(lhOutward.Dot(unityData.Normals![i0]) > 0.0f);
+                }
+            }
+            else
+            {
+                // FlipHandedness == false must keep exact RH vertex coordinates, RH normals, and RH CCW winding
+                foreach (int vid in original.VertexIndices())
+                {
+                    Assert.Equal((Vector3f)original.GetVertex(vid), unityData.Vertices[vid]);
+                    Assert.Equal(original.GetVertexNormal(vid), unityData.Normals![vid]);
+                }
+                for (int k = 0; k < unityData.Indices.Length; k += 3)
+                {
+                    int i0 = unityData.Indices[k];
+                    int i1 = unityData.Indices[k + 1];
+                    int i2 = unityData.Indices[k + 2];
+                    Vector3f p0 = unityData.Vertices[i0];
+                    Vector3f p1 = unityData.Vertices[i1];
+                    Vector3f p2 = unityData.Vertices[i2];
+                    Vector3f rhOutward = (p1 - p0).Cross(p2 - p0);
+                    Assert.True(rhOutward.Dot(unityData.Normals![i0]) > 0.0f);
                 }
             }
 
@@ -130,7 +156,21 @@ namespace geometry3Sharp.Unity.Tests
                 Assert.True(original.GetVertexUV(vid).Distance(roundTrip.GetVertexUV(vid)) < 1e-6f);
                 Assert.True(original.GetVertexColor(vid).Distance(roundTrip.GetVertexColor(vid)) < 1e-6f);
             }
+
+            // Exact per-triangle group preservation (each original (a, b, c) -> group must match roundTrip)
+            var expectedTriGroups = new Dictionary<(int, int, int), int>();
+            foreach (int tid in original.TriangleIndices())
+                expectedTriGroups[ToTuple(original.GetTriangle(tid))] = original.GetTriangleGroup(tid);
+
+            foreach (int tid in roundTrip.TriangleIndices())
+            {
+                (int, int, int) key = ToTuple(roundTrip.GetTriangle(tid));
+                Assert.True(expectedTriGroups.TryGetValue(key, out int expectedGroup), $"Unexpected triangle {key}");
+                Assert.Equal(expectedGroup, roundTrip.GetTriangleGroup(tid));
+            }
         }
+
+        static (int, int, int) ToTuple(Index3i t) => (t.a, t.b, t.c);
 
         [Fact]
         public void FragmentedSparseDMesh3_CompactsIDs_And_SortsSubMeshesDeterministically()
@@ -175,10 +215,20 @@ namespace geometry3Sharp.Unity.Tests
         }
 
         [Fact]
-        public void SplitSubMeshesFalse_And_PreserveFaceGroupsFalse_AreRespected()
+        public void SingleNonZeroFaceGroup_And_DisabledOptions_AreRespected()
         {
-            DMesh3 box = CreateProceduralBox(2.0, withAttributes: true);
-            UnityMeshData singleSubMesh = UnityMeshData.FromDMesh3(box, new UnityMeshExportOptions
+            DMesh3 box = CreateProceduralBox(2.0, withAttributes: false);
+            box.DiscardTriangleGroups();
+            box.EnableTriangleGroups(42);
+            UnityMeshData sole = UnityMeshData.FromDMesh3(box);
+            Assert.Equal(1, sole.SubMeshCount);
+            Assert.Equal(42, sole.SubMeshes[0].FaceGroupId);
+            DMesh3 rtSole = sole.ToDMesh3();
+            foreach (int tid in rtSole.TriangleIndices())
+                Assert.Equal(42, rtSole.GetTriangleGroup(tid));
+
+            DMesh3 attrBox = CreateProceduralBox(2.0, withAttributes: true);
+            UnityMeshData singleSubMesh = UnityMeshData.FromDMesh3(attrBox, new UnityMeshExportOptions
             {
                 SplitSubMeshesByFaceGroup = false,
                 IncludeNormals = false,
@@ -251,6 +301,124 @@ namespace geometry3Sharp.Unity.Tests
                 Vector3d outward = (rt.GetVertex(vid) - center).Normalized;
                 Assert.True(((Vector3d)rt.GetVertexNormal(vid)).Dot(outward) > 0.9);
             }
+
+            // FlipHandedness = false + OriginOffset + single group on DPolyMesh
+            var offset = new Vector3d(100000000.0, 200000000.0, 50000000.0);
+            var shiftedPoly = new DPolyMesh();
+            for (int v = 0; v < poly.VertexCount; ++v)
+                shiftedPoly.AppendVertex(poly.GetVertex(v) + offset);
+            for (int f = 0; f < poly.FaceCount; ++f)
+                shiftedPoly.AppendFace(poly.GetFace(f), group: 7);
+
+            UnityMeshData rhData = UnityMeshData.FromDPolyMesh(shiftedPoly, new UnityMeshExportOptions
+            {
+                FlipHandedness = false,
+                OriginOffset = offset
+            });
+            Assert.Equal(1, rhData.SubMeshCount);
+            Assert.Equal(7, rhData.SubMeshes[0].FaceGroupId);
+            DMesh3 rtShifted = rhData.ToDMesh3(new UnityMeshImportOptions
+            {
+                FlipHandedness = false,
+                OriginOffset = offset
+            });
+            Assert.True(rtShifted.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(rtShifted.IsClosed());
+            Assert.True(Math.Abs(MeshMeasurements.VolumeArea(rtShifted, rtShifted.TriangleIndices(), rtShifted.GetVertex).x - 1.0) < 1e-6);
+        }
+
+        [Fact]
+        public void DPolyMesh_EdgeAvoidance_6Vertex7Face_ClosedManifold_Succeeds()
+        {
+            // Regression test for Finding 2: 6-vertex, 7-face closed manifold DPolyMesh (1 quad + 6 triangles, 11 edges).
+            // Quad (0, 3, 2, 1) has diagonal 0-2 which already exists as the shared edge of triangles (2,0,4) and (0,2,5).
+            // Naive EarClip without edge avoidance cuts diagonal 0-2 and creates a non-manifold edge with 4 faces!
+            var poly = new DPolyMesh();
+            poly.AppendVertex(-1, 0, 0);   // 0
+            poly.AppendVertex(0, -1, -1);  // 1
+            poly.AppendVertex(1, 0, 0);    // 2
+            poly.AppendVertex(0, 1, -1);   // 3
+            poly.AppendVertex(0, -1, 1);   // 4
+            poly.AppendVertex(0, 1, 1);    // 5
+
+            poly.AppendQuad(0, 3, 2, 1, group: 2);
+            poly.AppendTriangle(0, 1, 4, group: 1);
+            poly.AppendTriangle(1, 2, 4, group: 1);
+            poly.AppendTriangle(2, 0, 4, group: 1);
+            poly.AppendTriangle(3, 0, 5, group: 3);
+            poly.AppendTriangle(2, 3, 5, group: 3);
+            poly.AppendTriangle(0, 2, 5, group: 3);
+
+            UnityMeshData data = UnityMeshData.FromDPolyMesh(poly);
+            Assert.Equal(6, data.VertexCount);
+            Assert.Equal(8, data.TriangleCount);
+            Assert.Equal(3, data.SubMeshCount);
+
+            DMesh3 rt = data.ToDMesh3();
+            Assert.True(rt.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(rt.IsClosed());
+            Vector2d va = MeshMeasurements.VolumeArea(rt, rt.TriangleIndices(), rt.GetVertex);
+            Assert.True(va.x > 0.5, $"Expected positive closed volume, got {va.x}");
+        }
+
+        [Fact]
+        public void ExtremeScale_ComputedNormals_NeverUnderflowOrOverflow()
+        {
+            // Tiny scale 2^-540 (cross product without scaling would be 2^-1080 == 0 in double!)
+            double tiny = Math.Pow(2.0, -540);
+            var tinyTet = new DMesh3(bWantNormals: false);
+            int t0 = tinyTet.AppendVertex(new Vector3d(0, 0, 0));
+            int t1 = tinyTet.AppendVertex(new Vector3d(tiny, 0, 0));
+            int t2 = tinyTet.AppendVertex(new Vector3d(0, tiny, 0));
+            int t3 = tinyTet.AppendVertex(new Vector3d(0, 0, tiny));
+            tinyTet.AppendTriangle(t0, t2, t1);
+            tinyTet.AppendTriangle(t0, t1, t3);
+            tinyTet.AppendTriangle(t1, t2, t3);
+            tinyTet.AppendTriangle(t2, t0, t3);
+
+            UnityMeshData tinyData = UnityMeshData.FromDMesh3(tinyTet);
+            Assert.NotNull(tinyData.Normals);
+            for (int i = 0; i < tinyData.VertexCount; ++i)
+            {
+                Assert.True(tinyData.Normals![i].IsFinite);
+                Assert.True(Math.Abs(tinyData.Normals[i].Length - 1.0f) < 1e-5f, $"Expected unit normal at 2^-540, got {tinyData.Normals[i]}");
+            }
+
+            // Huge scale 2^540 (cross product without scaling would be 2^1080 == +Infinity in double!)
+            double huge = Math.Pow(2.0, 540);
+            var hugeTet = new DMesh3(bWantNormals: false);
+            int h0 = hugeTet.AppendVertex(new Vector3d(0, 0, 0));
+            int h1 = hugeTet.AppendVertex(new Vector3d(huge, 0, 0));
+            int h2 = hugeTet.AppendVertex(new Vector3d(0, huge, 0));
+            int h3 = hugeTet.AppendVertex(new Vector3d(0, 0, huge));
+            hugeTet.AppendTriangle(h0, h2, h1);
+            hugeTet.AppendTriangle(h0, h1, h3);
+            hugeTet.AppendTriangle(h1, h2, h3);
+            hugeTet.AppendTriangle(h2, h0, h3);
+
+            UnityMeshData hugeData = UnityMeshData.FromDMesh3(hugeTet, new UnityMeshExportOptions { RejectNonFinite = false });
+            Assert.NotNull(hugeData.Normals);
+            for (int i = 0; i < hugeData.VertexCount; ++i)
+            {
+                Assert.True(hugeData.Normals![i].IsFinite);
+                Assert.True(Math.Abs(hugeData.Normals[i].Length - 1.0f) < 1e-5f, $"Expected unit normal at 2^540, got {hugeData.Normals[i]}");
+            }
+
+            // Mixed scales meeting at vertex 0: 2^-520 (normal +Z) and 2^-400 (normal +Y)
+            double sSmall = Math.Pow(2.0, -520);
+            double sLarge = Math.Pow(2.0, -400);
+            var mixed = new DMesh3(bWantNormals: false);
+            int m0 = mixed.AppendVertex(new Vector3d(0, 0, 0));
+            int m1 = mixed.AppendVertex(new Vector3d(sSmall, 0, 0));
+            int m2 = mixed.AppendVertex(new Vector3d(0, sSmall, 0));
+            int m3 = mixed.AppendVertex(new Vector3d(0, 0, sLarge));
+            int m4 = mixed.AppendVertex(new Vector3d(sLarge, 0, 0));
+            mixed.AppendTriangle(m0, m1, m2); // +Z, scale 2^-1040
+            mixed.AppendTriangle(m0, m3, m4); // +Y, scale 2^-800
+            UnityMeshData mixedData = UnityMeshData.FromDMesh3(mixed);
+            Assert.True(mixedData.Normals![0].IsFinite);
+            Assert.True(Math.Abs(mixedData.Normals[0].Length - 1.0f) < 1e-5f);
+            Assert.True(mixedData.Normals[0].Distance(Vector3f.AxisY) < 1e-5f);
         }
 
         [Theory]
@@ -269,12 +437,57 @@ namespace geometry3Sharp.Unity.Tests
         }
 
         [Fact]
-        public void Constructor_Rejects_UInt16_Above_65535_Vertices()
+        public void Constructor_Validates_SubMeshes_Arrays_And_IndexFormat()
         {
-            var verts = new Vector3f[65536];
-            var indices = new[] { 0, 1, 2 };
+            var verts3 = new[] { Vector3f.Zero, Vector3f.AxisX, Vector3f.AxisY };
+            var indices6 = new[] { 0, 1, 2, 0, 2, 1 };
+
+            // Explicit UInt16 at exactly 65535 vertices succeeds; at 65536 throws
+            var verts65535 = new Vector3f[65535];
+            var ok65535 = new UnityMeshData(verts65535, new[] { 0, 1, 2 }, indexFormat: UnityIndexFormat.UInt16);
+            Assert.Equal(UnityIndexFormat.UInt16, ok65535.IndexFormat);
             Assert.Throws<ArgumentOutOfRangeException>(() =>
-                new UnityMeshData(verts, indices, indexFormat: UnityIndexFormat.UInt16));
+                new UnityMeshData(new Vector3f[65536], new[] { 0, 1, 2 }, indexFormat: UnityIndexFormat.UInt16));
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                new UnityMeshData(verts3, new[] { 0, 1, 2 }, indexFormat: (UnityIndexFormat)99));
+
+            // SubMesh partitioning checks (Finding 3)
+            Assert.Throws<ArgumentException>(() =>
+                new UnityMeshData(verts3, indices6, subMeshes: Array.Empty<UnitySubMeshData>()));
+            Assert.Throws<ArgumentException>(() =>
+                new UnityMeshData(verts3, indices6, subMeshes: new[] { new UnitySubMeshData(0, 3, 0) })); // incomplete
+            Assert.Throws<ArgumentException>(() =>
+                new UnityMeshData(verts3, new[] { 0, 1, 2, 0, 1, 2, 0, 1, 2 },
+                    subMeshes: new[] { new UnitySubMeshData(0, 3, 0), new UnitySubMeshData(6, 3, 1) })); // gap
+            Assert.Throws<ArgumentException>(() =>
+                new UnityMeshData(verts3, indices6,
+                    subMeshes: new[] { new UnitySubMeshData(0, 6, 0), new UnitySubMeshData(3, 3, 1) })); // overlap
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                new UnityMeshData(verts3, indices6,
+                    subMeshes: new[] { new UnitySubMeshData(3, 6, 0) })); // exceeds Indices length
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                new UnityMeshData(Array.Empty<Vector3f>(), Array.Empty<int>(),
+                    subMeshes: new[] { new UnitySubMeshData(0, 3, 0) })); // non-zero submesh on empty indices
+
+            // Out-of-order complete partition is accepted
+            var unordered = new UnityMeshData(verts3, indices6,
+                subMeshes: new[] { new UnitySubMeshData(3, 3, 1), new UnitySubMeshData(0, 3, 0) });
+            Assert.Equal(2, unordered.SubMeshCount);
+
+            // UnitySubMeshData constructor guards
+            Assert.Throws<ArgumentOutOfRangeException>(() => new UnitySubMeshData(-1, 3, 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new UnitySubMeshData(0, -3, 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new UnitySubMeshData(0, 4, 0));
+
+            // Null / mismatched attribute array lengths
+            Assert.Throws<ArgumentNullException>(() => new UnityMeshData(null!, Array.Empty<int>()));
+            Assert.Throws<ArgumentNullException>(() => new UnityMeshData(verts3, null!));
+            Assert.Throws<ArgumentException>(() => new UnityMeshData(verts3, new[] { 0, 1 }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new UnityMeshData(verts3, new[] { 0, 1, 99 }));
+            Assert.Throws<ArgumentException>(() => new UnityMeshData(verts3, new[] { 0, 1, 2 }, normals: Array.Empty<Vector3f>()));
+            Assert.Throws<ArgumentException>(() => new UnityMeshData(verts3, new[] { 0, 1, 2 }, tangents: Array.Empty<Vector4f>()));
+            Assert.Throws<ArgumentException>(() => new UnityMeshData(verts3, new[] { 0, 1, 2 }, uvs: Array.Empty<Vector2f>()));
+            Assert.Throws<ArgumentException>(() => new UnityMeshData(verts3, new[] { 0, 1, 2 }, colors: Array.Empty<Colorf>()));
         }
 
         [Fact]
@@ -328,7 +541,7 @@ namespace geometry3Sharp.Unity.Tests
         [Fact]
         public void Empty_Isolated_And_DegenerateCollinear_Inputs_BehaveCleanly()
         {
-            // Empty mesh
+            // Empty DMesh3 & DPolyMesh
             var empty = new DMesh3();
             UnityMeshData emptyData = UnityMeshData.FromDMesh3(empty);
             Assert.Equal(0, emptyData.VertexCount);
@@ -338,6 +551,11 @@ namespace geometry3Sharp.Unity.Tests
             DMesh3 emptyRt = emptyData.ToDMesh3();
             Assert.Equal(0, emptyRt.VertexCount);
             Assert.Equal(0, emptyRt.TriangleCount);
+
+            var emptyPoly = new DPolyMesh();
+            UnityMeshData emptyPolyData = UnityMeshData.FromDPolyMesh(emptyPoly);
+            Assert.Equal(0, emptyPolyData.VertexCount);
+            Assert.Equal(0, emptyPolyData.TriangleCount);
 
             // Isolated vertices (0 triangles)
             var isolated = new DMesh3(bWantNormals: false);
@@ -395,17 +613,31 @@ namespace geometry3Sharp.Unity.Tests
             nanColor.AppendVertex(new NewVertexInfo { v = Vector3d.Zero, bHaveC = true, c = new Vector3f(1, float.NegativeInfinity, 0) });
             Assert.Throws<ArgumentException>(() => UnityMeshData.FromDMesh3(nanColor));
 
-            // Non-finite DPolyMesh
+            // Non-finite DPolyMesh & faces without vertices & non-manifold DPolyMesh
             var nanPoly = new DPolyMesh();
             nanPoly.AppendVertex(0, double.NaN, 0);
             Assert.Throws<ArgumentException>(() => UnityMeshData.FromDPolyMesh(nanPoly));
 
-            // Invalid DPolyMesh face
+            var noVertsPoly = new DPolyMesh();
+            noVertsPoly.AppendTriangle(0, 1, 2);
+            Assert.Throws<ArgumentException>(() => UnityMeshData.FromDPolyMesh(noVertsPoly));
+
             var badPoly = new DPolyMesh();
             badPoly.AppendVertex(0, 0, 0);
             badPoly.AppendVertex(1, 0, 0);
             badPoly.AppendFace(new[] { 0, 1 });
             Assert.Throws<ArgumentException>(() => UnityMeshData.FromDPolyMesh(badPoly));
+
+            var nonManifoldPoly = new DPolyMesh();
+            nonManifoldPoly.AppendVertex(0, 0, 0);
+            nonManifoldPoly.AppendVertex(1, 0, 0);
+            nonManifoldPoly.AppendVertex(0, 1, 0);
+            nonManifoldPoly.AppendVertex(0, -1, 0);
+            nonManifoldPoly.AppendVertex(0, 0, 1);
+            nonManifoldPoly.AppendTriangle(0, 1, 2);
+            nonManifoldPoly.AppendTriangle(0, 1, 3);
+            nonManifoldPoly.AppendTriangle(0, 1, 4);
+            Assert.Throws<InvalidOperationException>(() => UnityMeshData.FromDPolyMesh(nonManifoldPoly));
 
             // Non-manifold edge in UnityMeshData -> ToDMesh3 MUST throw (AppendTriangle < 0 check)
             var nonManifoldVerts = new[]
@@ -430,11 +662,6 @@ namespace geometry3Sharp.Unity.Tests
                 new[] { Vector3f.Zero, Vector3f.AxisX, Vector3f.AxisY },
                 new[] { 0, 0, 1 });
             Assert.Throws<InvalidOperationException>(() => degenData.ToDMesh3());
-
-            // Constructor validation checks
-            Assert.Throws<ArgumentException>(() => new UnityMeshData(new[] { Vector3f.Zero }, new[] { 0, 0 }));
-            Assert.Throws<ArgumentOutOfRangeException>(() => new UnityMeshData(new[] { Vector3f.Zero }, new[] { 0, 0, 1 }));
-            Assert.Throws<ArgumentException>(() => new UnityMeshData(new[] { Vector3f.Zero }, new[] { 0, 0, 0 }, normals: Array.Empty<Vector3f>()));
         }
 
         [Fact]

@@ -7,16 +7,10 @@ namespace geometry3Sharp.Unity.Tests
 {
     public class UnityHandednessTests
     {
-        static readonly UnityHandednessFlipAxis[] Axes =
-        {
-            UnityHandednessFlipAxis.NegateZ,
-            UnityHandednessFlipAxis.NegateX
-        };
-
         [Theory]
         [InlineData(UnityHandednessFlipAxis.NegateZ)]
         [InlineData(UnityHandednessFlipAxis.NegateX)]
-        public void Position_Normal_And_Tangent_RoundTrip_And_PreserveBitangent(UnityHandednessFlipAxis axis)
+        public void Position_Normal_Tangent_UV_And_Winding_RoundTrip_And_PreserveBitangent(UnityHandednessFlipAxis axis)
         {
             var pf = new Vector3f(1.25f, -2.5f, 3.75f);
             var pd = new Vector3d(1.25, -2.5, 3.75);
@@ -43,19 +37,35 @@ namespace geometry3Sharp.Unity.Tests
             Assert.Equal(nf, UnityHandedness.ConvertNormal(UnityHandedness.ConvertNormal(nf, axis), axis));
             Assert.Equal(nd, UnityHandedness.ConvertNormal(UnityHandedness.ConvertNormal(nd, axis), axis));
 
-            // Tangent bitangent sign check: cross(n', t'.xyz) * t'.w == M * (cross(n, t.xyz) * t.w)
+            // Tangent bitangent sign check for both w = +1 and w = -1:
+            // cross(n', t'.xyz) * t'.w == M * (cross(n, t.xyz) * t.w)
             Vector3f tangentDir = new Vector3f(0.8f, -0.6f, 0.1f);
             tangentDir = (tangentDir - nf * nf.Dot(tangentDir)).Normalized;
-            var tangent = new Vector4f(tangentDir.x, tangentDir.y, tangentDir.z, 1.0f);
-            Vector4f convertedTangent = UnityHandedness.ConvertTangent(tangent, axis);
-            Assert.Equal(tangent, UnityHandedness.ConvertTangent(convertedTangent, axis));
+            foreach (float w in new[] { 1.0f, -1.0f })
+            {
+                var tangent = new Vector4f(tangentDir.x, tangentDir.y, tangentDir.z, w);
+                Vector4f convertedTangent = UnityHandedness.ConvertTangent(tangent, axis);
+                Assert.Equal(-w, convertedTangent.w);
+                Assert.Equal(tangent, UnityHandedness.ConvertTangent(convertedTangent, axis));
 
-            Vector3f rhBitangent = nf.Cross(tangentDir) * tangent.w;
-            Vector3f lhNormal = UnityHandedness.ConvertNormal(nf, axis);
-            Vector3f lhTangentDir = new Vector3f(convertedTangent.x, convertedTangent.y, convertedTangent.z);
-            Vector3f lhBitangent = lhNormal.Cross(lhTangentDir) * convertedTangent.w;
-            Vector3f expectedLhBitangent = UnityHandedness.ConvertNormal(rhBitangent, axis);
-            Assert.True(lhBitangent.Distance(expectedLhBitangent) < 1e-6f);
+                Vector3f rhBitangent = nf.Cross(tangentDir) * tangent.w;
+                Vector3f lhNormal = UnityHandedness.ConvertNormal(nf, axis);
+                Vector3f lhTangentDir = new Vector3f(convertedTangent.x, convertedTangent.y, convertedTangent.z);
+                Vector3f lhBitangent = lhNormal.Cross(lhTangentDir) * convertedTangent.w;
+                Vector3f expectedLhBitangent = UnityHandedness.ConvertNormal(rhBitangent, axis);
+                Assert.True(lhBitangent.Distance(expectedLhBitangent) < 1e-6f);
+            }
+
+            // FlipTriangleWinding and ConvertUV
+            var tri = new Index3i(3, 7, 11);
+            Index3i flippedTri = UnityHandedness.FlipTriangleWinding(tri);
+            Assert.Equal(new Index3i(3, 11, 7), flippedTri);
+            Assert.Equal(tri, UnityHandedness.FlipTriangleWinding(flippedTri));
+
+            var uv = new Vector2f(0.25f, 0.75f);
+            Assert.Equal(uv, UnityHandedness.ConvertUV(uv, flipV: false));
+            Assert.Equal(new Vector2f(0.25f, 0.25f), UnityHandedness.ConvertUV(uv, flipV: true));
+            Assert.Equal(uv, UnityHandedness.ConvertUV(UnityHandedness.ConvertUV(uv, flipV: true), flipV: true));
         }
 
         [Theory]
@@ -142,9 +152,17 @@ namespace geometry3Sharp.Unity.Tests
             Vector3d shiftedD = UnityHandedness.ConvertPosition(worldPos, offset, axis);
             Assert.Equal(UnityHandedness.ConvertPosition(localPos, axis), shiftedD);
 
-            // Frame3 consistency
+            // Frame3 consistency (double & float, with and without OriginOffset)
             var rot = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 35.0);
             var worldFrame = new Frame3d(worldPos, rot);
+
+            Frame3d f3dRt = UnityHandedness.ConvertFrame3(UnityHandedness.ConvertFrame3(worldFrame, axis), axis);
+            Assert.Equal(worldFrame.Origin, f3dRt.Origin);
+            Assert.True(worldFrame.Rotation.EpsilonEqual(f3dRt.Rotation, 0));
+
+            Frame3d f3dShifted = UnityHandedness.ConvertFrame3(worldFrame, offset, axis);
+            Assert.Equal(UnityHandedness.ConvertPosition(localPos, axis), f3dShifted.Origin);
+
             Frame3f unityFrame = UnityHandedness.ToUnityFrame3(worldFrame, offset, axis);
             Frame3d roundTripFrame = UnityHandedness.FromUnityFrame3(unityFrame, offset, axis);
             Assert.True(worldFrame.Origin.Distance(roundTripFrame.Origin) < 1e-6);
@@ -160,20 +178,38 @@ namespace geometry3Sharp.Unity.Tests
             Assert.Equal(f3f.Origin, f3fRt.Origin);
             Assert.Equal(f3f.Rotation, f3fRt.Rotation);
 
-            // Bounds consistency & empty preservation
+            // Bounds consistency (float & double, with and without OriginOffset, empty preservation)
+            var boxf = new AxisAlignedBox3f(-1, -2, -3, 4, 5, 6);
+            Assert.Equal(boxf, UnityHandedness.ConvertBounds(UnityHandedness.ConvertBounds(boxf, axis), axis));
+            Assert.Equal(AxisAlignedBox3f.Empty, UnityHandedness.ConvertBounds(AxisAlignedBox3f.Empty, axis));
+
             var worldBox = new AxisAlignedBox3d(offset + new Vector3d(-2, -3, -4), offset + new Vector3d(5, 6, 7));
+            Assert.Equal(worldBox, UnityHandedness.ConvertBounds(UnityHandedness.ConvertBounds(worldBox, axis), axis));
             AxisAlignedBox3f unityBox = UnityHandedness.ToUnityBounds(worldBox, offset, axis);
             Assert.True(unityBox.Min.x <= unityBox.Max.x && unityBox.Min.y <= unityBox.Max.y && unityBox.Min.z <= unityBox.Max.z);
             AxisAlignedBox3d roundTripBox = UnityHandedness.FromUnityBounds(unityBox, offset, axis);
             Assert.Equal(worldBox, roundTripBox);
 
+            Assert.Equal(AxisAlignedBox3d.Empty, UnityHandedness.ConvertBounds(AxisAlignedBox3d.Empty, axis));
             Assert.Equal(AxisAlignedBox3d.Empty, UnityHandedness.ConvertBounds(AxisAlignedBox3d.Empty, offset, axis));
             Assert.Equal(AxisAlignedBox3f.Empty, UnityHandedness.ToUnityBounds(AxisAlignedBox3d.Empty, offset, axis));
             Assert.Equal(AxisAlignedBox3d.Empty, UnityHandedness.FromUnityBounds(AxisAlignedBox3f.Empty, offset, axis));
 
-            // Ray consistency
+            // Ray consistency (float & double, with and without OriginOffset)
             var dir = new Vector3d(1, -2, 3).Normalized;
             var worldRay = new Ray3d(worldPos, dir);
+            Ray3d ray3dRt = UnityHandedness.ConvertRay(UnityHandedness.ConvertRay(worldRay, axis), axis);
+            Assert.Equal(worldRay.Origin, ray3dRt.Origin);
+            Assert.Equal(worldRay.Direction, ray3dRt.Direction);
+
+            Ray3d ray3dShifted = UnityHandedness.ConvertRay(worldRay, offset, axis);
+            Assert.Equal(UnityHandedness.ConvertPosition(localPos, axis), ray3dShifted.Origin);
+
+            var ray3f = new Ray3f(new Vector3f(1, 2, 3), new Vector3f(1, -2, 3).Normalized);
+            Ray3f ray3fRt = UnityHandedness.ConvertRay(UnityHandedness.ConvertRay(ray3f, axis), axis);
+            Assert.Equal(ray3f.Origin, ray3fRt.Origin);
+            Assert.Equal(ray3f.Direction, ray3fRt.Direction);
+
             Ray3f unityRay = UnityHandedness.ToUnityRay(worldRay, offset, axis);
             Ray3d roundTripRay = UnityHandedness.FromUnityRay(unityRay, offset, axis);
             Assert.Equal(worldRay.Origin, roundTripRay.Origin);
@@ -181,6 +217,23 @@ namespace geometry3Sharp.Unity.Tests
             Vector3d ptOnWorldRay = worldRay.PointAt(10.0);
             Vector3f ptOnUnityRay = unityRay.PointAt(10.0f);
             Assert.True(UnityHandedness.ToUnityPosition(ptOnWorldRay, offset, axis).Distance(ptOnUnityRay) < 1e-5f);
+        }
+
+        [Fact]
+        public void ConvertBounds_Rejects_NaN()
+        {
+            var nanBoxF = new AxisAlignedBox3f(float.NaN, 0, 0, 1, 1, 1);
+            var nanBoxD = new AxisAlignedBox3d(0, double.NaN, 0, 1, 1, 1);
+            var nanOffset = new Vector3d(double.NaN, 0, 0);
+
+            Assert.Throws<ArgumentException>(() => UnityHandedness.ConvertBounds(nanBoxF));
+            Assert.Throws<ArgumentException>(() => UnityHandedness.ConvertBounds(nanBoxD));
+            Assert.Throws<ArgumentException>(() => UnityHandedness.ConvertBounds(nanBoxD, Vector3d.Zero));
+            Assert.Throws<ArgumentException>(() => UnityHandedness.ConvertBounds(AxisAlignedBox3d.UnitPositive, nanOffset));
+            Assert.Throws<ArgumentException>(() => UnityHandedness.ToUnityBounds(nanBoxD, Vector3d.Zero));
+            Assert.Throws<ArgumentException>(() => UnityHandedness.ToUnityBounds(AxisAlignedBox3d.UnitPositive, nanOffset));
+            Assert.Throws<ArgumentException>(() => UnityHandedness.FromUnityBounds(nanBoxF, Vector3d.Zero));
+            Assert.Throws<ArgumentException>(() => UnityHandedness.FromUnityBounds(AxisAlignedBox3f.UnitPositive, nanOffset));
         }
 
         [Fact]

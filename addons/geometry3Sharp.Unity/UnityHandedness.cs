@@ -30,6 +30,8 @@ namespace g3
     /// reflections <c>M = M^-1 = M^T</c> with <c>det(M) = -1</c>. Every unshifted <c>Convert*</c> operation is an
     /// exact involution, and rotation conversion applies <c>M * R * M</c> conjugation so
     /// <c>ConvertPosition(q * v) == ConvertQuaternion(q) * ConvertPosition(v)</c>.
+    /// Arithmetic is unchecked (no clamping or float-range overflow checks); use <see cref="UnityMeshData"/> with
+    /// <see cref="UnityMeshExportOptions.RejectNonFinite"/> when strict range validation is required.
     /// </remarks>
     public static class UnityHandedness
     {
@@ -37,6 +39,18 @@ namespace g3
         {
             if (flipAxis != UnityHandednessFlipAxis.NegateZ && flipAxis != UnityHandednessFlipAxis.NegateX)
                 throw new ArgumentOutOfRangeException(nameof(flipAxis), flipAxis, "Unsupported handedness flip axis.");
+        }
+
+        private static bool HasNaN(AxisAlignedBox3f bounds)
+        {
+            return float.IsNaN(bounds.Min.x) || float.IsNaN(bounds.Min.y) || float.IsNaN(bounds.Min.z)
+                || float.IsNaN(bounds.Max.x) || float.IsNaN(bounds.Max.y) || float.IsNaN(bounds.Max.z);
+        }
+
+        private static bool HasNaN(AxisAlignedBox3d bounds)
+        {
+            return double.IsNaN(bounds.Min.x) || double.IsNaN(bounds.Min.y) || double.IsNaN(bounds.Min.z)
+                || double.IsNaN(bounds.Max.x) || double.IsNaN(bounds.Max.y) || double.IsNaN(bounds.Max.z);
         }
 
         /// <summary>
@@ -63,6 +77,7 @@ namespace g3
 
         /// <summary>
         /// Subtracts <paramref name="originOffset"/> in double precision and reflects across <paramref name="flipAxis"/>.
+        /// Unchecked: callers are responsible for finite inputs and overflow-free offsets.
         /// </summary>
         public static Vector3d ConvertPosition(
             Vector3d position,
@@ -75,6 +90,7 @@ namespace g3
         /// <summary>
         /// Converts a double-precision right-handed world position to a single-precision Unity local position
         /// by subtracting <paramref name="originOffset"/> in double precision before reflecting and narrowing to <see cref="float"/>.
+        /// Unchecked: values beyond <see cref="float.MaxValue"/> narrow to infinity without throwing.
         /// </summary>
         public static Vector3f ToUnityPosition(
             Vector3d worldPosition,
@@ -87,7 +103,7 @@ namespace g3
 
         /// <summary>
         /// Converts a single-precision Unity local position back to a double-precision right-handed world position
-        /// by reflecting first and adding <paramref name="originOffset"/> in double precision.
+        /// by reflecting first and adding <paramref name="originOffset"/> in double precision (unchecked).
         /// </summary>
         public static Vector3d FromUnityPosition(
             Vector3f unityPosition,
@@ -209,7 +225,7 @@ namespace g3
 
         /// <summary>
         /// Subtracts <paramref name="originOffset"/> from <paramref name="frame"/>'s origin in double precision
-        /// and converts both origin and rotation across <paramref name="flipAxis"/>.
+        /// and converts both origin and rotation across <paramref name="flipAxis"/> (unchecked).
         /// </summary>
         public static Frame3d ConvertFrame3(
             Frame3d frame,
@@ -222,7 +238,8 @@ namespace g3
         }
 
         /// <summary>
-        /// Converts a double-precision right-handed frame to a single-precision Unity frame relative to <paramref name="originOffset"/>.
+        /// Converts a double-precision right-handed frame to a single-precision Unity frame relative to <paramref name="originOffset"/>
+        /// (unchecked narrowing to <see cref="float"/>).
         /// </summary>
         public static Frame3f ToUnityFrame3(
             Frame3d worldFrame,
@@ -236,7 +253,8 @@ namespace g3
         }
 
         /// <summary>
-        /// Converts a single-precision Unity frame back to a double-precision right-handed world frame using <paramref name="originOffset"/>.
+        /// Converts a single-precision Unity frame back to a double-precision right-handed world frame using <paramref name="originOffset"/>
+        /// (unchecked).
         /// </summary>
         public static Frame3d FromUnityFrame3(
             Frame3f unityFrame,
@@ -250,11 +268,14 @@ namespace g3
         }
 
         /// <summary>
-        /// Converts a single-precision axis-aligned bounding box across <paramref name="flipAxis"/>, preserving empty boxes.
+        /// Converts a single-precision axis-aligned bounding box across <paramref name="flipAxis"/>, preserving empty boxes
+        /// and rejecting <c>NaN</c> coordinates.
         /// </summary>
         public static AxisAlignedBox3f ConvertBounds(AxisAlignedBox3f bounds, UnityHandednessFlipAxis flipAxis = UnityHandednessFlipAxis.NegateZ)
         {
             ValidateFlipAxis(flipAxis);
+            if (HasNaN(bounds))
+                throw new ArgumentException("Bounds contain NaN.", nameof(bounds));
             if (bounds.Min.x > bounds.Max.x || bounds.Min.y > bounds.Max.y || bounds.Min.z > bounds.Max.z)
                 return AxisAlignedBox3f.Empty;
 
@@ -264,11 +285,14 @@ namespace g3
         }
 
         /// <summary>
-        /// Converts a double-precision axis-aligned bounding box across <paramref name="flipAxis"/>, preserving empty boxes.
+        /// Converts a double-precision axis-aligned bounding box across <paramref name="flipAxis"/>, preserving empty boxes
+        /// and rejecting <c>NaN</c> coordinates.
         /// </summary>
         public static AxisAlignedBox3d ConvertBounds(AxisAlignedBox3d bounds, UnityHandednessFlipAxis flipAxis = UnityHandednessFlipAxis.NegateZ)
         {
             ValidateFlipAxis(flipAxis);
+            if (HasNaN(bounds))
+                throw new ArgumentException("Bounds contain NaN.", nameof(bounds));
             if (bounds.Min.x > bounds.Max.x || bounds.Min.y > bounds.Max.y || bounds.Min.z > bounds.Max.z)
                 return AxisAlignedBox3d.Empty;
 
@@ -278,7 +302,8 @@ namespace g3
         }
 
         /// <summary>
-        /// Subtracts <paramref name="originOffset"/> in double precision and converts <paramref name="bounds"/> across <paramref name="flipAxis"/>.
+        /// Subtracts <paramref name="originOffset"/> in double precision and converts <paramref name="bounds"/> across <paramref name="flipAxis"/>
+        /// (rejects <c>NaN</c>; arithmetic is otherwise unchecked).
         /// </summary>
         public static AxisAlignedBox3d ConvertBounds(
             AxisAlignedBox3d bounds,
@@ -286,6 +311,10 @@ namespace g3
             UnityHandednessFlipAxis flipAxis = UnityHandednessFlipAxis.NegateZ)
         {
             ValidateFlipAxis(flipAxis);
+            if (HasNaN(bounds))
+                throw new ArgumentException("Bounds contain NaN.", nameof(bounds));
+            if (double.IsNaN(originOffset.x) || double.IsNaN(originOffset.y) || double.IsNaN(originOffset.z))
+                throw new ArgumentException("OriginOffset contains NaN.", nameof(originOffset));
             if (bounds.Min.x > bounds.Max.x || bounds.Min.y > bounds.Max.y || bounds.Min.z > bounds.Max.z)
                 return AxisAlignedBox3d.Empty;
 
@@ -297,7 +326,8 @@ namespace g3
         }
 
         /// <summary>
-        /// Converts double-precision right-handed bounds to single-precision Unity bounds relative to <paramref name="originOffset"/>.
+        /// Converts double-precision right-handed bounds to single-precision Unity bounds relative to <paramref name="originOffset"/>
+        /// (rejects <c>NaN</c>; narrowing to <see cref="float"/> is otherwise unchecked).
         /// </summary>
         public static AxisAlignedBox3f ToUnityBounds(
             AxisAlignedBox3d worldBounds,
@@ -305,6 +335,10 @@ namespace g3
             UnityHandednessFlipAxis flipAxis = UnityHandednessFlipAxis.NegateZ)
         {
             ValidateFlipAxis(flipAxis);
+            if (HasNaN(worldBounds))
+                throw new ArgumentException("Bounds contain NaN.", nameof(worldBounds));
+            if (double.IsNaN(originOffset.x) || double.IsNaN(originOffset.y) || double.IsNaN(originOffset.z))
+                throw new ArgumentException("OriginOffset contains NaN.", nameof(originOffset));
             if (worldBounds.Min.x > worldBounds.Max.x || worldBounds.Min.y > worldBounds.Max.y || worldBounds.Min.z > worldBounds.Max.z)
                 return AxisAlignedBox3f.Empty;
 
@@ -315,7 +349,8 @@ namespace g3
         }
 
         /// <summary>
-        /// Converts single-precision Unity bounds back to double-precision right-handed world bounds using <paramref name="originOffset"/>.
+        /// Converts single-precision Unity bounds back to double-precision right-handed world bounds using <paramref name="originOffset"/>
+        /// (rejects <c>NaN</c>; arithmetic is otherwise unchecked).
         /// </summary>
         public static AxisAlignedBox3d FromUnityBounds(
             AxisAlignedBox3f unityBounds,
@@ -323,6 +358,10 @@ namespace g3
             UnityHandednessFlipAxis flipAxis = UnityHandednessFlipAxis.NegateZ)
         {
             ValidateFlipAxis(flipAxis);
+            if (HasNaN(unityBounds))
+                throw new ArgumentException("Bounds contain NaN.", nameof(unityBounds));
+            if (double.IsNaN(originOffset.x) || double.IsNaN(originOffset.y) || double.IsNaN(originOffset.z))
+                throw new ArgumentException("OriginOffset contains NaN.", nameof(originOffset));
             if (unityBounds.Min.x > unityBounds.Max.x || unityBounds.Min.y > unityBounds.Max.y || unityBounds.Min.z > unityBounds.Max.z)
                 return AxisAlignedBox3d.Empty;
 

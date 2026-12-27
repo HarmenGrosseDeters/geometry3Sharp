@@ -17,7 +17,7 @@
     <AssemblyName>geometry3Sharp.Unity</AssemblyName>
     <PackageId>geometry3Sharp.Unity</PackageId>
     <Title>geometry3Sharp.Unity</Title>
-    <Authors>geometry3Sharp.Robust contributors, Claude</Authors>
+    <Authors>geometry3Sharp.Robust contributors</Authors>
     <Description>Unity adapter for geometry3Sharp: right-handed to left-handed coordinate and rotation conversions, headless UnityMeshData bridge for DMesh3 and DPolyMesh, and UnityEngine.Mesh extensions.</Description>
     <PackageLicenseExpression>BSL-1.0</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>

@@ -1,9 +1,9 @@
 # geometry3Sharp.Unity
 
-Unity adapter for [geometry3Sharp](https://github.com/HarmenGrosseDeters/geometry3Sharp) (`g3`): right-handed to left-handed coordinate and rotation conversions, a headless `UnityMeshData` bridge for `DMesh3` and `DPolyMesh`, and `#if UNITY_5_3_OR_NEWER` extension methods for `UnityEngine.Mesh` and `Mesh.MeshData`.
+Unity adapter for [geometry3Sharp](https://github.com/HarmenGrosseDeters/geometry3Sharp) (`g3`): right-handed to left-handed coordinate and rotation conversions, a headless `UnityMeshData` bridge for `DMesh3` and `DPolyMesh`, and `#if UNITY_2021_3_OR_NEWER` extension methods for `UnityEngine.Mesh` and `Mesh.MeshData`.
 
 - **NuGet package:** `geometry3Sharp.Unity` (targets `net10.0` and `netstandard2.0`; depends only on `geometry3Sharp.Robust`, with zero proprietary Unity DLL references).
-- **Unity Package Manager (UPM):** `com.gradientspace.geometry3sharp.unity` (Unity `2021.3+`, with `geometry3Sharp.Unity.asmdef`).
+- **Unity Package Manager (UPM):** `com.gradientspace.geometry3sharp.unity` (Unity `2021.3+`, with `geometry3Sharp.Unity.asmdef` referencing the core `geometry3Sharp` assembly from the root `geometry3Sharp.asmdef` or precompiled `geometry3Sharp.dll`).
 
 ## Quick Start
 
@@ -21,14 +21,14 @@ UnityMeshData meshData = UnityMeshData.FromDMesh3(solid);
 DMesh3 roundTrip = meshData.ToDMesh3();
 ```
 
-### Inside Unity (`#if UNITY_5_3_OR_NEWER`)
+### Inside Unity (`#if UNITY_2021_3_OR_NEWER`)
 
 ```csharp
 using g3;
 using UnityEngine;
 
 Mesh unityMesh = solid.ToUnityMesh();
-// Or write into an existing Mesh / Mesh.MeshData without extra allocations:
+// Or copy into an existing Mesh or writable Mesh.MeshData buffer:
 UnityMeshData data = UnityMeshData.FromDMesh3(solid);
 data.ApplyTo(unityMesh);
 ```
@@ -44,7 +44,7 @@ data.ApplyTo(unityMesh);
 ## Mesh Data Guarantees
 
 - **Sparse-ID compaction:** `FromDMesh3` compacts sparse vertex IDs in a single pass.
-- **Deterministic submeshes:** when `SplitSubMeshesByFaceGroup` is true and the mesh has groups, submeshes are emitted in ascending `FaceGroupId` order and triangles stay in ascending triangle-ID order within each group.
+- **Deterministic submeshes:** when `SplitSubMeshesByFaceGroup` is true and the mesh has groups, submeshes are emitted in ascending `FaceGroupId` order and triangles stay in ascending triangle-ID order within each group. Note that Unity `Mesh` submeshes are indexed `0..subMeshCount-1`, so `ToUnityMeshData` maps submesh index `s` to `FaceGroupId = s`.
 - **Index format:** selects `UnityIndexFormat.UInt32` when `VertexCount > 65535`, otherwise `UInt16`.
 - **Fail-fast validation:** `RejectNonFinite` (default `true`) rejects `NaN`, `Infinity`, and double coordinates that overflow `float`. `ToDMesh3` checks `AppendTriangle < 0` and throws on non-manifold edges or degenerate triangles instead of dropping faces.
 

@@ -26,11 +26,20 @@ static class Program
                     check(entries.Contains(expected), "package contains " + expected);
 
                 ZipArchiveEntry manifest = zip.GetEntry("package.json");
-                string manifestText = manifest == null ? "" : new StreamReader(manifest.Open()).ReadToEnd();
+                string manifestText = "";
+                if (manifest != null)
+                {
+                    using (Stream ms = manifest.Open())
+                    using (var mr = new StreamReader(ms))
+                        manifestText = mr.ReadToEnd();
+                }
                 check(manifestText.Contains("com.gradientspace.geometry3sharp.unity"), "package.json has UPM package name");
 
                 ZipArchiveEntry nuspec = zip.Entries.First(e => e.FullName.EndsWith(".nuspec"));
-                string spec = new StreamReader(nuspec.Open()).ReadToEnd();
+                string spec;
+                using (Stream ns = nuspec.Open())
+                using (var nr = new StreamReader(ns))
+                    spec = nr.ReadToEnd();
                 check(spec.Contains("id=\"geometry3Sharp.Robust\""), "depends on geometry3Sharp.Robust");
                 check(!spec.Contains("id=\"UnityEngine"), "no proprietary UnityEngine package dependency");
                 check(spec.Contains("<license type=\"expression\">BSL-1.0</license>"), "license expression BSL-1.0");

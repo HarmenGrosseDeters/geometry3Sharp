@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-#if UNITY_5_3_OR_NEWER
+#if UNITY_2021_3_OR_NEWER
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -11,12 +11,14 @@ namespace g3
     /// <summary>
     /// Extension methods bridging <c>geometry3Sharp</c> types and <see cref="UnityMeshData"/> with
     /// <see cref="UnityEngine.Mesh"/>, <see cref="UnityEngine.Mesh.MeshData"/>, and Unity math primitives.
-    /// Compiled only inside Unity (<c>UNITY_5_3_OR_NEWER</c>).
+    /// Compiled only inside Unity (<c>UNITY_2021_3_OR_NEWER</c>).
     /// </summary>
     public static class UnityEngineExtensions
     {
         /// <summary>
         /// Writes this <see cref="UnityMeshData"/> into an existing <see cref="Mesh"/>, replacing its geometry and submeshes.
+        /// Note that Unity <see cref="Mesh"/> submeshes are indexed sequentially (<c>0..SubMeshCount-1</c>) rather than by
+        /// arbitrary <see cref="UnitySubMeshData.FaceGroupId"/>.
         /// </summary>
         public static void ApplyTo(this UnityMeshData data, Mesh mesh)
         {
@@ -83,22 +85,15 @@ namespace g3
             for (int s = 0; s < data.SubMeshes.Length; ++s)
             {
                 UnitySubMeshData sub = data.SubMeshes[s];
-#if UNITY_2019_3_OR_NEWER
                 mesh.SetTriangles(data.Indices, sub.IndexStart, sub.IndexCount, s, false);
-#else
-                int[] subTris = new int[sub.IndexCount];
-                Array.Copy(data.Indices, sub.IndexStart, subTris, 0, sub.IndexCount);
-                mesh.SetTriangles(subTris, s, false);
-#endif
             }
 
             if (nv > 0)
                 mesh.RecalculateBounds();
         }
 
-#if UNITY_2020_1_OR_NEWER
         /// <summary>
-        /// Writes this <see cref="UnityMeshData"/> into a Unity <see cref="Mesh.MeshData"/> buffer for zero-copy
+        /// Copies this <see cref="UnityMeshData"/> into a writable Unity <see cref="Mesh.MeshData"/> buffer for
         /// <see cref="Mesh.ApplyAndDisposeWritableMeshData(Mesh.MeshDataArray, Mesh, MeshUpdateFlags)"/> workflows.
         /// </summary>
         public static void ApplyTo(this UnityMeshData data, Mesh.MeshData meshData)
@@ -184,9 +179,9 @@ namespace g3
             meshData.SetIndexBufferParams(data.Indices.Length, fmt);
             if (fmt == IndexFormat.UInt32)
             {
-                var ibuf = meshData.GetIndexData<int>();
+                var ibuf = meshData.GetIndexData<uint>();
                 for (int i = 0; i < data.Indices.Length; ++i)
-                    ibuf[i] = data.Indices[i];
+                    ibuf[i] = (uint)data.Indices[i];
             }
             else
             {
@@ -201,11 +196,9 @@ namespace g3
                 UnitySubMeshData sub = data.SubMeshes[s];
                 meshData.SetSubMesh(
                     s,
-                    new SubMeshDescriptor(sub.IndexStart, sub.IndexCount, MeshTopology.Triangles),
-                    MeshUpdateFlags.DontRecalculateBounds);
+                    new SubMeshDescriptor(sub.IndexStart, sub.IndexCount, MeshTopology.Triangles));
             }
         }
-#endif
 
         /// <summary>
         /// Creates a new <see cref="Mesh"/> populated from this <see cref="UnityMeshData"/>.
@@ -238,6 +231,8 @@ namespace g3
 
         /// <summary>
         /// Extracts a <see cref="UnityMeshData"/> snapshot from a Unity <see cref="Mesh"/>.
+        /// Only <see cref="MeshTopology.Triangles"/> submeshes are supported; submesh index <c>s</c> (<c>0..subMeshCount-1</c>)
+        /// is stored as <see cref="UnitySubMeshData.FaceGroupId"/>.
         /// </summary>
         public static UnityMeshData ToUnityMeshData(this Mesh mesh)
         {
@@ -305,6 +300,9 @@ namespace g3
             var subMeshes = new UnitySubMeshData[subCount];
             for (int s = 0; s < subCount; ++s)
             {
+                MeshTopology topology = mesh.GetTopology(s);
+                if (topology != MeshTopology.Triangles)
+                    throw new NotSupportedException($"Submesh {s} has topology {topology}; only MeshTopology.Triangles is supported.");
                 int[] subTris = mesh.GetTriangles(s);
                 int start = allIndices.Count;
                 allIndices.AddRange(subTris);
@@ -363,12 +361,36 @@ namespace g3
         /// <summary>Converts Unity <see cref="Bounds"/> to <see cref="AxisAlignedBox3f"/>.</summary>
         public static AxisAlignedBox3f ToG3(this Bounds b) => new AxisAlignedBox3f(b.min.ToG3(), b.max.ToG3());
 
-        /// <summary>Converts an <see cref="AxisAlignedBox3f"/> to Unity <see cref="Bounds"/>.</summary>
+        /// <summary>
+        /// Converts an <see cref="AxisAlignedBox3f"/> to Unity <see cref="Bounds"/>.
+        /// Empty/inverted boxes map to <c>default(Bounds)</c>; <c>NaN</c> or non-finite center/size throws <see cref="ArgumentException"/>.
+        /// </summary>
         public static Bounds ToUnity(this AxisAlignedBox3f b)
         {
-            Vector3f c = b.Center;
-            Vector3f size = b.Diagonal;
-            return new Bounds(new Vector3(c.x, c.y, c.z), new Vector3(size.x, size.y, size.z));
+            if (b.Max.x < b.Min.x || b.Max.y < b.Min.y || b.Max.z < b.Min.z)
+                return default(Bounds);
+
+            double cx = 0.5 * ((double)b.Min.x + (double)b.Max.x);
+            double cy = 0.5 * ((double)b.Min.y + (double)b.Max.y);
+            double cz = 0.5 * ((double)b.Min.z + (double)b.Max.z);
+            double sx = (double)b.Max.x - (double)b.Min.x;
+            double sy = (double)b.Max.y - (double)b.Min.y;
+            double sz = (double)b.Max.z - (double)b.Min.z;
+
+            float fcx = (float)cx;
+            float fcy = (float)cy;
+            float fcz = (float)cz;
+            float fsx = (float)sx;
+            float fsy = (float)sy;
+            float fsz = (float)sz;
+
+            if (!MathUtil.IsFinite(fcx) || !MathUtil.IsFinite(fcy) || !MathUtil.IsFinite(fcz) ||
+                !MathUtil.IsFinite(fsx) || !MathUtil.IsFinite(fsy) || !MathUtil.IsFinite(fsz))
+            {
+                throw new ArgumentException("AxisAlignedBox3f bounds cannot be represented as finite UnityEngine.Bounds.", nameof(b));
+            }
+
+            return new Bounds(new Vector3(fcx, fcy, fcz), new Vector3(fsx, fsy, fsz));
         }
 
         /// <summary>Converts a Unity <see cref="Ray"/> to <see cref="Ray3f"/>.</summary>
