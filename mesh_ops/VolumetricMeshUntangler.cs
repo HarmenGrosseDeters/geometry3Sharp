@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using g3;
 using g3.CoreMathPort;
+using System.Diagnostics.CodeAnalysis;
 
 namespace gs
 {
@@ -65,6 +66,7 @@ namespace gs
     /// certification in restored world coordinates (plus Verdict's 9th principal-axes check for hexahedra).
     /// Input meshes and vertex arrays are never modified. Unused vertices are skipped during validation and copied verbatim into the output.
     /// </summary>
+    [Experimental("G3EXP007")]
     public class VolumetricMeshUntangler
     {
         readonly TetMesh3 _sourceTetMesh;

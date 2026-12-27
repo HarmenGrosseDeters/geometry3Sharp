@@ -49,6 +49,9 @@
     <DefineConstants Condition="'$(G3PredicateStats)' == 'true'">$(DefineConstants);G3_PREDICATE_STATS</DefineConstants>
     <!-- the package of this fork; assembly and namespaces stay those of upstream -->
     <PackageId>geometry3Sharp.Robust</PackageId>
+    <!-- ExactMeshBoolean (in the G3D0007 determinism scope, where #pragma warning disable G3* is forbidden),
+         SolidBooleanPipeline, and SolidPlaneCut wire SourceMap internally. External callers still get G3EXP003 errors. -->
+    <NoWarn>$(NoWarn);G3EXP003</NoWarn>
   </PropertyGroup>
 
   <PropertyGroup Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net10.0'))">

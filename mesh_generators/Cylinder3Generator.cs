@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 
 namespace g3
 {
@@ -9,6 +10,7 @@ namespace g3
     /// (<see cref="UseApothem"/>) so flat side walls lie at an exact perpendicular distance from the axis.
     /// Triangle groups are assigned as: 1 = side surface, 2 = base cap, 3 = top cap.
     /// </summary>
+    [Experimental("G3EXP001")]
     public class Cylinder3Generator : MeshGenerator
     {
         /// <summary>Radius at the base (or apothem when <see cref="UseApothem"/> is true). Must be finite and &gt;= 0.</summary>

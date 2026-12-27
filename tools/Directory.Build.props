@@ -1,0 +1,7 @@
+<Project>
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <PropertyGroup>
+    <!-- Repo-owned tests, demos, tools, benchmarks, and add-ons suppress experimental API diagnostics (G3EXP001-G3EXP008). -->
+    <NoWarn>$(NoWarn);G3EXP001;G3EXP002;G3EXP003;G3EXP004;G3EXP005;G3EXP006;G3EXP007;G3EXP008</NoWarn>
+  </PropertyGroup>
+</Project>

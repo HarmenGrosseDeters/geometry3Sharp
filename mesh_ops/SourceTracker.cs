@@ -1,11 +1,13 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 
 namespace g3
 {
     // Identity and Compose: chains of operations. (Outside SourceMap.cs, which is part of the exact code: the kernel uses
     // neither)
+    [Experimental("G3EXP003")]
     public sealed partial class SourceMap
     {
         /// <summary>
@@ -88,6 +90,7 @@ namespace g3
     /// compact copies. Construct it before the operation (it keeps a copy of the inputs, so they may be edited in place),
     /// then call <see cref="Trace"/> on the result. The operation itself is not touched.
     /// </summary>
+    [Experimental("G3EXP003")]
     public sealed class SourceTracker
     {
         readonly DMesh3[] inputs;

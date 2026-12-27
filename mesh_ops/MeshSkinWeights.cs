@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using gs;
+using System.Diagnostics.CodeAnalysis;
 
 namespace g3
 {
@@ -18,6 +19,7 @@ namespace g3
     /// The mesh is not modified. Experimental: where limbs touch, and on held objects and loose plates, a vertex can follow the wrong limb;
     /// the guide says what to do: docs/guides/remeshing-and-deformation.md.
     /// </summary>
+    [Experimental("G3EXP008")]
     public class MeshSkinWeights
     {
         public enum Status

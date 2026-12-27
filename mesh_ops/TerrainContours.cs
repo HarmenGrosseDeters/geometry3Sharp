@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using g3;
+using System.Diagnostics.CodeAnalysis;
 
 namespace gs
 {
@@ -67,6 +68,7 @@ namespace gs
     /// directly to the level.
     /// </para>
     /// </summary>
+    [Experimental("G3EXP005")]
     public sealed class TerrainContours
     {
         /// <summary>Default cap on the number of levels evaluated in a single <see cref="Compute"/> call.</summary>

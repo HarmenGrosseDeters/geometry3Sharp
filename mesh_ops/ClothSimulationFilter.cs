@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using g3;
+using System.Diagnostics.CodeAnalysis;
 
 namespace gs
 {
@@ -24,6 +25,7 @@ namespace gs
     /// 20 m wide with a 1 m cloth) let the cloth sag onto them: raise Rigidness. Low outliers (multipath points below the
     /// ground) hold the cloth up around them: remove them first. Non-finite points are not ground.
     /// </summary>
+    [Experimental("G3EXP005")]
     public class ClothSimulationFilter
     {
         public IList<Vector3d> Points;

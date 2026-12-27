@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using g3;
+using System.Diagnostics.CodeAnalysis;
 
 namespace gs
 {
@@ -10,6 +11,7 @@ namespace gs
     /// Summary quality statistics for a hexahedral mesh computed by <see cref="HexMeshQuality.Measure"/>.
     /// Scaled Jacobian follows Verdict (SAND2007-1751) over all 8 corner triples plus the 9th principal-axes triple.
     /// </summary>
+    [Experimental("G3EXP007")]
     public class HexQualityStatistics
     {
         /// <summary> Number of hexahedra evaluated. </summary>
@@ -34,6 +36,7 @@ namespace gs
     /// <see cref="ExactPredicates.Orient3d(Vector3d, Vector3d, Vector3d, Vector3d)"/> on the 8 corner tetrahedra, and a
     /// power-of-two scaled floating-point filter with an exact <see cref="BigInteger"/> fallback on the 9th principal-axes subtet.
     /// </summary>
+    [Experimental("G3EXP007")]
     public static class HexMeshQuality
     {
         /// <summary> Six outward-oriented quad faces per hex in VTK vertex order. </summary>

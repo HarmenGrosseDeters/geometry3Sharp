@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using g3;
+using System.Diagnostics.CodeAnalysis;
 
 namespace gs
 {
@@ -72,6 +73,7 @@ namespace gs
     /// with no guessed heights. Output is independent of triangle order and bit-identical under power-of-two scaling.
     /// </para>
     /// </summary>
+    [Experimental("G3EXP005")]
     public sealed class TerrainProfile
     {
         /// <summary>The terrain TIN (a height field along <see cref="UpAxis"/>).</summary>

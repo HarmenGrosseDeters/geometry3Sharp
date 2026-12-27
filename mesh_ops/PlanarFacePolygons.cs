@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 
 namespace g3
 {
@@ -30,6 +31,7 @@ namespace g3
     /// Handles multiple disconnected islands and nested islands inside holes (returned as separate regions).
     /// Coordinates are centered at <see cref="PlaneOrigin"/> before projection to preserve precision at UTM/map scales.
     /// </summary>
+    [Experimental("G3EXP004")]
     public class PlanarFacePolygons
     {
         /// <summary>Input mesh (not modified).</summary>

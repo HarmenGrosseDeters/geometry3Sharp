@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using g3;
+using System.Diagnostics.CodeAnalysis;
 
 namespace gs
 {
@@ -85,6 +86,7 @@ namespace gs
     /// Areas, heights and integrals of one height field, or of the difference of two (second minus first), inside plan polygons with holes.
     /// Experimental: the interface may change. docs/guides/terrain-and-pointclouds.md has the rules.
     /// </summary>
+    [Experimental("G3EXP005")]
     public sealed partial class TerrainPolygonStatistics
     {
         readonly bool two;
