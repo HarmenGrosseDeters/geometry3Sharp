@@ -250,6 +250,19 @@ namespace geometry3Sharp.Tests
             two.RequireSameSolid = false; two.RetryFiner = false; Assert.False(two.Compute()); Assert.Equal(TetStatus.InputNotFollowed, two.Status); Assert.Contains("RequireSameTopology", two.Error); Assert.DoesNotContain("small_parts", two.Counts.Keys);
         }
 
+        // two boxes nearer than 0.01 % of the diagonal may become one part, so one part fewer is right there: that must not hide a plate above the limit that is gone
+        [Fact]
+        public void ALostPart_IsRefused_BesideTwoThatNearlyTouch()
+        {
+            double e = 0.015 * 17.32 / Math.Sqrt(2.01);       // (1.5 % of the diagonal, a tenth as thick, within a tolerance of 1 %)
+            DMesh3 input = And(Box(0, 0, 0, 5, 10, 10), Box(5.00085, 0, 0, 10.00085, 10, 10), Box(1.026, 1.71, 10.1, 1.026 + e, 1.71 + e, 10.1 + 0.1 * e));
+            MeshEnvelopeTetrahedralization t = Tets(input, x => { x.Tolerance = 1e-2; x.RetryFiner = false; });
+            Assert.Equal(TetMeshFidelity.TopologyResult.Same, t.Fidelity.SolidTopology); Assert.Equal((3, 2), (t.Fidelity.InputShape.Value.Parts, t.Fidelity.ResultShape.Value.Parts));
+            Assert.Equal(TetStatus.InputNotFollowed, t.Status); Assert.Contains("RequireSameTopology", t.Error); Assert.Equal((0, 0), (t.Counts["small_parts_input"], t.Counts["small_parts"]));
+            // half the tolerance keeps it
+            t.RetryFiner = true; Assert.True(t.Compute(), t.Error); Assert.Equal(2, t.Counts["tries"]); Assert.Equal(3, t.Fidelity.ResultShape.Value.Parts);
+        }
+
         // in a wall thinner than twice the tolerance every point is near the input, so its rim could move in and no limit would see it
         [Fact]
         public void TheRimOfAVeryThinFin_StaysWhereItIs()
