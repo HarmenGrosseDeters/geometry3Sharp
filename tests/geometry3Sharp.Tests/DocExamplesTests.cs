@@ -1284,6 +1284,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void EnvelopeTetExample_FillsTheBallAndLeavesTheHollowEmpty()
+        {
+            TetMesh3 tets = EnvelopeTetExample.Run(out string why);
+            Assert.True(tets != null, why);
+            Assert.Null(TetMeshQuality.NotValidReason(tets));
+            // (a ball of radius 10 less one of radius 6: 3284; the meshes have a little less)
+            double volume = 0; foreach (Index4i t in tets.Tets) volume += System.Math.Abs((tets.Vertices[t.b] - tets.Vertices[t.a]).Dot((tets.Vertices[t.c] - tets.Vertices[t.a]).Cross(tets.Vertices[t.d] - tets.Vertices[t.a]))) / 6;
+            Assert.InRange(volume, 3000, 3300);
+            Assert.InRange(tets.Tets.Count, 1, 10000);
+        }
+
+        [Fact]
         public void VolumetricUntanglerExample_UntanglesTangledTetGrid()
         {
             VolumetricUntangleResult res = VolumetricUntanglerExample.Run();

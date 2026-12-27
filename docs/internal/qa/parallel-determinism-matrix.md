@@ -124,6 +124,7 @@ Columns: Switch (default) | Determinism test (parallel == serial, repeats) | Str
 | MeshRoundingRepair | none | RoundingCapFirstTests.Step_SerialAndParallelAndRepeatedRuns_GiveTheSameMesh; RoundingSetupScansTests; SafeRoundingZeroVolumeSheetTests | bit | covered |
 | MeshRobustRepair | none | DeterminismTests.RobustRepair_RepeatedRuns_SameTriangles; OrderAdversaryTests.RobustRepair_AnyLoopOrder_BitIdentical | bit | covered |
 | MeshAlphaWrap, PassageWrap, MeshTetrahedralization | `MaxThreads` (0) | AlphaWrapParallelTrialsTests; AlphaWrapTargetTests | to check | `reachedAt` CAS (H4) |
+| MeshEnvelopeTetrahedralization | `MaxThreads` (0) | MeshEnvelopeTetrahedralizationTests.TheSameTets_OnEveryRun_OnOneInstance_AndWithAnyNumberOfThreads | bit | covered |
 | SolidBooleanPipeline | none | SolidBooleanPipelineTests (via `SerialOnThisThread`) | to check | |
 
 ### Meshing2

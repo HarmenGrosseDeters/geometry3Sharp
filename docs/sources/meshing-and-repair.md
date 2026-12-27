@@ -447,6 +447,7 @@ details recalled from memory there are checked before the implementation cites t
 | Offset and inset of a solid as Minkowski sum / difference with a ball (definitions) | J. R. Rossignac, A. A. G. Requicha, *Offsetting operations in solid modelling*, Computer Aided Geometric Design 3(2), 1986 |
 | Topology and two-sided Hausdorff bound of a contoured distance field by per-cell tests on an adaptive grid (prior art of the certificate) | G. Varadhan, D. Manocha, *Accurate Minkowski sum approximation of polyhedral models*, Pacific Graphics 2004; Graphical Models 68(4), 2006, doi:10.1016/j.gmod.2005.11.003 |
 | Offset by dual contouring on a topology-adapted octree (prior art; manifold output) | D. Zint, N. Maruani, M. Rouxel-Labbé, P. Alliez, *Feature-Preserving Offset Mesh Generation from Topology-Adapted Octrees*, Computer Graphics Forum 42(5) (SGP 2023), doi:10.1111/cgf.14906 |
+| Cells of several sizes for `MeshOffset` (`LargeCellContour`, #3201): octree with neighbours at most one level apart, dual polygons across the sizes, larger cells where a slab around a plane is proven to hold the offset surface | own construction on the *Dual Contouring of Hermite Data* above (its octree polygons); the slab proof, the proof by two copies of a piece (`MeshOffset.CrossingProof`) and the fans at the size change are own work |
 | Corners at blades cut at a plane at least `Distance` from the vertex (`MeshMiteredOffset`, #2062, [design note](../internal/design/MITERED_BLADE_JOINS.md)): own derivation, after the square join and miter limit of 2D polygon offsets | documentation of Clipper2 (join types, miter limit), https://www.angusj.com/clipper2/ |
 | Compared for the same problem, not used | J. R. Rossignac, A. A. G. Requicha, *Offsetting operations in solid modelling*, CAGD 3(2), 1986; M. Campen, L. Kobbelt, *Polygonal Boundary Evaluation of Minkowski Sums and Swept Volumes*, CGF 29(5), 2010; F. Aurenhammer, G. Walzl, *Straight skeletons and mitered offsets of nonconvex polytopes*, DCG 56(3), 2016 |
 | Offsets by combinatorial insertion in a tetrahedral mesh (prior art; not followed) | D. Zint, Z. Chen, Y. Zhu, D. Zorin, T. Schneider, D. Panozzo, *Topological Offsets*, ACM TOG (SIGGRAPH 2025), arXiv:2407.07725 |
@@ -641,6 +642,14 @@ Own code, written after the reference below; papers only, no external code read 
 |---|---|
 | The surface may move within a small envelope, so that slivers at it can be cured | idea from Y. Hu, T. Schneider, B. Wang, D. Zorin, D. Panozzo, *Fast tetrahedral meshing in the wild*, ACM TOG 39(4), 2020; paper only, its code was run as a black box for comparison and not read |
 | Everything else | own parts of the library: exact union, `Reducer` and `RemeshQualityPass` within a tolerance, `KeepInputSurface`, `TriangleDeviationBounds` |
+
+## Tets inside a closed surface without a wrap (`MeshEnvelopeTetrahedralization`, #2964)
+
+| Part | Source |
+|---|---|
+| Envelope, triangles inserted one by one into a background mesh, improvement loop, inside by the winding number | Y. Hu, T. Schneider, B. Wang, D. Zorin, D. Panozzo, *Fast tetrahedral meshing in the wild*, ACM TOG 39(4), 2020 (arXiv 1908.03581); written from the paper, no code of the program (MPL-2.0) copied or ported |
+| AMIPS energy of a tet | X.-M. Fu, Y. Liu, B. Guo, *Computing locally injective mappings by advanced MIPS*, ACM TOG 34(4), 2015 (as given in the paper above; this one not read) |
+| Insertion by edge splits, certified border steps (`TriangleDeviationBounds`), guard of thin walls, labels at the surface, the final check | own; [ENVELOPE_TET_MESHING.md](../algorithms/ENVELOPE_TET_MESHING.md) |
 
 ## Exact CDT reference for tetrahedral meshing (`benchmarks/TetCdtReference`, #2736)
 
