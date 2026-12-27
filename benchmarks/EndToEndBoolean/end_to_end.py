@@ -428,7 +428,7 @@ def oriented(V, F, W, G, tol=1e-6):
 
 def import_check(d, cases):
     """(run branch only) the default repair of each file by the library of this branch and by that of its base on master: what differs"""
-    base = "5127d2c210e78b3b80d9c2980507ef6729d6f92c"; tree = os.path.join(tempfile.mkdtemp(prefix="base"), "g3"); root = os.path.dirname(os.path.dirname(HERE)); do = lambda *c: subprocess.run(c, check=True, stdout=subprocess.DEVNULL)
+    base = "b297d87d96d04406dc6b2d6e5396a84fa8f09921"; tree = os.path.join(tempfile.mkdtemp(prefix="base"), "g3"); root = os.path.dirname(os.path.dirname(HERE)); do = lambda *c: subprocess.run(c, check=True, stdout=subprocess.DEVNULL)
     BASE = os.environ.get("E2E_BASE")
     if BASE is None:
         do("git", "-C", root, "fetch", "-q", "--depth", "1", "origin", base); do("git", "-C", root, "worktree", "add", "-q", "--detach", tree, base)
