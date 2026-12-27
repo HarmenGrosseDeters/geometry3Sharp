@@ -303,5 +303,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(IOCode.Ok, result.code);
             Assert.DoesNotContain("\nvn ", text.ToString());
         }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void CombiningComputesTheNormalsAPartLacks(bool bareFirst)
+        {
+            DMesh3 with = Box(0, 0, 0, true), without = Box(3, 0, 0);
+            without.DiscardVertexNormals();
+            for (int vid = 0; vid < with.MaxVertexID; ++vid)
+                with.SetVertexNormal(vid, Vector3f.AxisX);
+            DMesh3 m = bareFirst ? MeshEditor.Combine(without, with) : MeshEditor.Combine(with, without);
+            DMesh3 expected = Box(3, 0, 0);
+            MeshNormals.QuickCompute(expected);
+            int n = with.VertexCount;
+            for (int vid = 0; vid < m.MaxVertexID; ++vid) {
+                bool bare = (vid < n) == bareFirst;
+                Assert.Equal(bare ? expected.GetVertexNormal(vid % n) : Vector3f.AxisX, m.GetVertexNormal(vid));
+            }
+            Assert.False(without.HasVertexNormals);
+        }
     }
 }

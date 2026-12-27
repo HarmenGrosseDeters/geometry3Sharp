@@ -938,17 +938,29 @@ namespace g3
             return true;
         }
         /// <summary> new mesh containing all the given meshes (not welded), the i-th as triangle group i.
-        /// Vertex colors and UVs are not kept. </summary>
+        /// Vertex colors and UVs are not kept. The result has vertex normals if any mesh has them; those of the other meshes
+        /// are then computed from their triangles. </summary>
         public static DMesh3 Combine(params IMesh[] appendMeshes )
         {
             DMesh3 m = new DMesh3(bWantTriGroups: true);
             MeshEditor editor = new MeshEditor(m);
+            var lacking = new List<Interval1i>();      // vertex ids of the meshes without normals
             foreach ( var mesh in appendMeshes ) {
+                int first = m.MaxVertexID;
                 editor.AppendMesh(mesh, m.AllocateTriangleGroup());
+                if (!mesh.HasVertexNormals && m.MaxVertexID > first)
+                    lacking.Add(new Interval1i(first, m.MaxVertexID - 1));
             }
-            // (none has normals: none are claimed, #4360)
-            if (Array.TrueForAll(appendMeshes, (part) => !part.HasVertexNormals))
+            // (none has normals: none are claimed, else none is the (0,1,0) a new vertex gets by default, #4360)
+            if (Array.TrueForAll(appendMeshes, (part) => !part.HasVertexNormals)) {
                 m.DiscardVertexNormals();
+            } else if (lacking.Count > 0) {
+                var computed = new MeshNormals(m);
+                computed.Compute();
+                foreach (Interval1i part in lacking)
+                    for (int vid = part.a; vid <= part.b; ++vid)
+                        m.SetVertexNormal(vid, (Vector3f)computed.Normals[vid]);
+            }
             return m;
         }
         /// <summary> append a copy of append to appendTo (not welded), as a new triangle group if appendTo has

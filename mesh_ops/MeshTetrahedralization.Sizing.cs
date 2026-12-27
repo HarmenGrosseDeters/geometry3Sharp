@@ -190,7 +190,7 @@ namespace gs
             return vol6 / 6.0;
         }
 
-        static int Pow2Exp(double v)
+        internal static int Pow2Exp(double v)
         {
             long bits = BitConverter.DoubleToInt64Bits(v);
             int biased = (int)((bits >> 52) & 0x7FFL);
