@@ -183,8 +183,9 @@ namespace gs
         bool LimitsOnTheInput { get { return LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || LimitOn(MaxWholeDistance) || RequireSameTopology || RequireSameSolid; } }
         static bool LimitOn(double limit) { return limit > 0 && !double.IsInfinity(limit); }
 
+        static bool same_counts(TetMeshFidelity f) { return f.SolidTopology == TetMeshFidelity.TopologyResult.Same && f.InputShape.HasValue && f.InputShape.Value.ToString() == f.ResultShape.ToString(); }
         // what the result misses of the limits, in words (whole: false: without RequireSameSolid and MaxWholeDistance; smallOnesCount: false: RequireSameTopology goes by the parts, holes and hollow spaces of SolidTopology
-        // where those are the same: Topology knows no smallest size, so it refused two bubbles of which one was lost, and accepted it if both were)
+        // where those are the same, one by one (SolidTopology is Same too with one part fewer for each two that nearly touch, whichever part is gone): Topology knows no smallest size, so it refused two bubbles of which one was lost, and accepted it if both were)
         List<string> Misses(TetMeshFidelity f, bool whole = true, bool smallOnesCount = true)
         {
             string percent(double x) { return (100 * x).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " %"; }
@@ -194,7 +195,7 @@ namespace gs
                 misses.Add("the surfaces are up to " + percent(f.SurfaceDistance / diagonal) + " of the diagonal apart (MaxRelativeDistance = " + percent(MaxRelativeDistance) + ")");
             if (whole && LimitOn(MaxWholeDistance) && !(f.WholeSurfaceDistance <= MaxWholeDistance * diagonal))
                 misses.Add((double.IsNaN(f.WholeSurfaceDistance) ? "the distance of the surfaces cannot be measured" : "the surfaces are up to " + percent(f.WholeSurfaceDistance / diagonal) + " of the diagonal apart") + " (MaxWholeDistance = " + percent(MaxWholeDistance) + ")");
-            if (RequireSameTopology && f.Topology == TetMeshFidelity.TopologyResult.Different && (smallOnesCount || f.SolidTopology != TetMeshFidelity.TopologyResult.Same)) misses.Add("a hole of the input is filled, parts are joined or a narrow gap is bridged in places (RequireSameTopology)");
+            if (RequireSameTopology && f.Topology == TetMeshFidelity.TopologyResult.Different && (smallOnesCount || !same_counts(f))) misses.Add("a hole of the input is filled, parts are joined or a narrow gap is bridged in places (RequireSameTopology)");
             else if (whole && RequireSameSolid && f.SolidTopology == TetMeshFidelity.TopologyResult.Different) misses.Add("the tets have " + f.ShapeNote + " (RequireSameSolid)");
             return misses;
         }
