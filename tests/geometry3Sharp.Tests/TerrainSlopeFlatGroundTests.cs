@@ -188,6 +188,16 @@ namespace geometry3Sharp.Tests
         [InlineData(149)]
         public void RoughGroundAroundTheToe(int seed) => Computes(Rough(seed));
 
+        // what the first rerun cures keeps its narrow band: the wider one of #3870 is not tried
+        [Fact]
+        public void RoughGround_CuredByTheFirstRerun()
+        {
+            int builds = 0;
+            SlopeComposite.ThrowOnMixedBuildForTests = () => { ++builds; return false; };
+            try { Computes(Rough(0)); } finally { SlopeComposite.ThrowOnMixedBuildForTests = null; }
+            Assert.Equal(2, builds);
+        }
+
         // a FanTolerance named by the refused first run does not stay on the result of the second one (the next round of
         // RequiredCatchLineAccuracy took it for its own and ended in an internal error)
         [Fact]
@@ -199,8 +209,9 @@ namespace geometry3Sharp.Tests
             Assert.True(d.Status == TerrainSlopeDesign.Statuses.CatchLineAccuracyNotReached, d.Status + " " + d.Message);
         }
 
-        // a plane that rises across the toe, 1:2: refused also with the toe band, and everything reported is that of the
-        // first run (the cut volume differed: 0.239362183 for 0.239362079, beside the first run's Volume)
+        // a plane that rises across the toe, 1:2, with its composite of cut and fill refused also by both reruns with a toe band (on request of
+        // the test: #3870 cured this design): everything reported is that of the first run (the cut volume differed: 0.239362183 for
+        // 0.239362079, beside the first run's Volume)
         [Fact]
         public void MixedStillRefused_ReportsTheFirstRun()
         {
@@ -221,7 +232,10 @@ namespace geometry3Sharp.Tests
                                                false, SlopeToe.Sides.Right, SlopeSpec.Ratio(2)) },
                     Terrain = terrain, Direction = TerrainSlopeDesign.Directions.Auto, Tolerance = 0.01, BuildComposite = true, DisableToeBand = without
                 };
-                Assert.False(d.Compute());
+                int builds = 0;
+                SlopeComposite.ThrowOnMixedBuildForTests = () => { ++builds; return true; };
+                try { Assert.False(d.Compute()); } finally { SlopeComposite.ThrowOnMixedBuildForTests = null; }
+                Assert.Equal(without ? 1 : 3, builds);
                 Assert.Equal(TerrainSlopeDesign.Statuses.CompositeFailed, d.Status);
                 return d;
             };
