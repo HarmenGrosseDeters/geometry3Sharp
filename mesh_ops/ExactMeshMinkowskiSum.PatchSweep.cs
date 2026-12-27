@@ -56,6 +56,8 @@ namespace g3
             public long Edits;
             public long RemovedComps;
             public long RemovedTris;
+            // (op removed a part that its coordinates resolve)
+            public bool LostPart;
             public double MaxDrift;
         }
 
@@ -241,6 +243,7 @@ namespace g3
             long certifiedInputsPassed = 0;
             long certifiedSelfJoinSkipped = 0;
             double maxDrift = 0.0;
+            lostInTree = LostInTreeForTests;
             bool hullsUnionCertified = false;
 
             DMesh3 hullsUnion;
@@ -294,7 +297,7 @@ namespace g3
                 certifiedInputsPassed++;
             ExactMeshBoolean rootOp = RunBooleanUnion(
                 g0, hullsUnion, captureExact: true, forceSafeRounding: false, maxPieces: rootPieceCap,
-                certifiedLeft: false, certifiedRight: hullsUnionCertified);
+                certifiedLeft: false, certifiedRight: hullsUnionCertified, root: true);
             unionCalls++;
             if (rootOp.Counts != null) {
                 if (rootOp.Counts.TryGetValue("pieces", out long rootPieces))
@@ -340,7 +343,19 @@ namespace g3
             ResultExactVertices = rootOp.ResultExactVertices;
 
             DMesh3 finalMesh = rootOp.Result;
-            bool clean = (!rootOp.SafeRounding || rootOp.RoundingClean) && IsRoundedMeshClean(finalMesh);
+            bool clean = !lostInTree && (!rootOp.SafeRounding || rootOp.RoundingClean) && IsRoundedMeshClean(finalMesh);
+            if (!clean && !lostInTree && SafeRounding && rootOp.Rounding != null && !Cancellation.IsCancellationRequested) {
+                MeshRoundingRepair repair = repair_contacts(finalMesh, rootOp.Rounding);
+                if (repair != null) {
+                    clean = true;
+                    finalMesh = repair.Mesh;
+                    cumulativeEdits += repair.Collapses + repair.Flips + repair.Moves + repair.Zips + repair.VertexRemovals;
+                    cumulativeRemovedComps += repair.RemovedComponents;
+                    cumulativeRemovedTris += repair.RemovedTriangles;
+                    maxDrift = Math.Max(maxDrift, rootOp.Rounding.MaxDrift + repair.MaxDrift);
+                }
+                Counts["contacts_separated"] = clean ? 1 : 0;
+            }
             RoundingClean = clean;
             MaxRoundingDrift = maxDrift;
             if (!clean && StrictRounding)
@@ -364,6 +379,24 @@ namespace g3
             PhaseMilliseconds["finalize"] = sw.ElapsedMilliseconds;
             Status = MinkowskiStatus.Success;
             return true;
+        }
+
+        // a union in between removed a part that its coordinates resolve (MeshRoundingRepair.RemovedResolvable): the sum can lack it, however clean the end is
+        bool lostInTree;
+        internal bool LostInTreeForTests;
+
+        // The union keeps places where the surface touches itself in a point (its two sides have a corner each at one position) and calls them clean; the sum does
+        // not. A second repair moves the corners apart, within what the first one left of the bound. null: the mesh is still not clean
+        MeshRoundingRepair repair_contacts(DMesh3 mesh, MeshRoundingRepair first)
+        {
+            double left = first.MaxLength > 0 ? 1 - first.MaxDrift / first.MaxLength : 1;
+            if (!(left > 0))
+                return null;
+            var repair = new MeshRoundingRepair(new DMesh3(mesh)) {
+                MaxDisplacement = left * RoundingMaxDisplacement, UlpFactor = first.UlpFactor, AbsoluteTolerance = first.AbsoluteTolerance, ConflictSearch = true
+            };
+            repair.Apply();
+            return repair.IsClean && IsRoundedMeshClean(repair.Mesh) ? repair : null;
         }
 
         DMesh3 ExecuteHierarchicalTreeUnion(
@@ -576,6 +609,7 @@ namespace g3
                 Edits = edits,
                 RemovedComps = removedComps,
                 RemovedTris = removedTris,
+                LostPart = op.Rounding != null && op.Rounding.RemovedResolvable > 0,
                 MaxDrift = drift
             };
         }
@@ -642,6 +676,7 @@ namespace g3
                 cumulativeEdits += r.Edits;
                 cumulativeRemovedComps += r.RemovedComps;
                 cumulativeRemovedTris += r.RemovedTris;
+                lostInTree |= r.LostPart;
                 if (r.MaxDrift > maxDrift)
                     maxDrift = r.MaxDrift;
                 nextLevel.Add(r.Mesh);
@@ -658,16 +693,18 @@ namespace g3
             bool forceSafeRounding,
             long maxPieces,
             bool certifiedLeft,
-            bool certifiedRight)
+            bool certifiedRight,
+            bool root = false)
         {
             var op = new ExactMeshBoolean(left, right, ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                 AllowOpenMeshes = false,
                 Orientation = ExactMeshBoolean.OrientationModes.Refuse,
                 SafeRounding = forceSafeRounding || SafeRounding,
-                StrictRounding = StrictRounding,
+                // (StrictRounding speaks of the sum: what a union in between leaves, the next one can cure, and the end is checked)
+                StrictRounding = false, RoundingUlpFactor = StrictRounding ? 0 : 256,
                 RoundingMaxDisplacement = RoundingMaxDisplacement,
                 // (an intermediate union that is not clean is continued from its exact vertices: a clean one would take another path)
-                RoundingConflictSearch = false,
+                RoundingConflictSearch = false, RoundingLeftoverCure = root,
                 MaxPieces = maxPieces,
                 EnableEarlyPieceBudgetCheck = maxPieces > 0,
                 Cancellation = Cancellation,

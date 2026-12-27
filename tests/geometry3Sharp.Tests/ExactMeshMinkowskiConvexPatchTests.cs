@@ -289,7 +289,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(44L, op.Counts["patch_count"]);
         }
 
-        // two bumpy balls over each other, turned; seed 307: the joined pieces leave a defect of the rounding, the single patches do not
+        // two bumpy balls over each other, turned; seed 307: the joined pieces left a defect of the rounding before the repair of the last union could cure it
         static void RoundingCase(int seed, out DMesh3 solid, out DMesh3 tool)
         {
             var rnd = new Random(seed);
@@ -306,7 +306,11 @@ namespace geometry3Sharp.Tests
         {
             RoundingCase(307, out DMesh3 solid, out DMesh3 tool);
             var tree = ExactMeshMinkowskiSum.UnionModes.Auto;
-            var op = Run(solid, tool, true, tree);
+            var cured = Run(solid, tool, true, tree);
+            Assert.DoesNotContain("single_patch_retry", cured.Counts.Keys);
+            // (what the test says was lost is a reason for the second try)
+            var op = new ExactMeshMinkowskiSum(solid, tool) { UnionMode = tree, LostInTreeForTests = true };
+            Assert.True(op.Compute(), op.Error);
             Assert.Equal(1L, op.Counts["single_patch_retry"]);
             var single = new ExactMeshMinkowskiSum(solid, tool) { JoinConvexPatches = false, TreeGroupSize = 8 };
             Assert.True(single.Compute(), single.Error);
@@ -324,7 +328,8 @@ namespace geometry3Sharp.Tests
             AssertSame(single, op, 1);
 
             foreach (Similarity s in Similarity.All().Where(x => x.IsExact)) {
-                var scaled = Run(Transformed(solid, s), Transformed(tool, s), true, tree);
+                var scaled = new ExactMeshMinkowskiSum(Transformed(solid, s), Transformed(tool, s)) { UnionMode = tree, LostInTreeForTests = true };
+                Assert.True(scaled.Compute(), scaled.Error);
                 Assert.Equal(1L, scaled.Counts["single_patch_retry"]);
                 AssertSame(single, scaled, s.Scale);
             }
