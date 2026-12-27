@@ -146,7 +146,8 @@ namespace gs
                         return;
                     // (each number once: on a large input they are nearly all of the time)
                     double all = tree.FastWindingNumber(p), rest = all - w, asGiven = givenTree == tree ? all : givenTree.FastWindingNumber(p);
-                    bool emptyAsGiven = Math.Abs(asGiven) <= 0.25;
+                    // (beside a hole in the wall of the solid its number falls towards one half. A closed shell that runs against it says for itself what it is, so there the nearer whole number decides)
+                    bool emptyAsGiven = Math.Abs(asGiven) <= (Math.Abs(w) > 0.99 ? 0.5 : 0.25);
                     if (Math.Abs(rest) < (emptyAsGiven ? 0.5 : 0.75)) {
                         ++outside;
                         return;
