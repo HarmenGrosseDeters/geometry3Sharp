@@ -361,5 +361,78 @@ namespace geometry3Sharp.Tests
             } finally { LargeCellContour.AreaFloorFactor = before; }
             Assert.True(found >= 3, found + " cases with needles");
         }
+
+        // --- a later contour, with small cells around some places, joined with the first (LargeCellContour.SmallerStage) ---
+
+        // the first contour of a block after the given vertices were moved, and the one with small cells around a point of its top
+        static Made Later(Func<Vector3d, Vector3d> move, out LargeCellContour.Stage later, out double[] known, out Vector3d at)
+        {
+            Made o = Make(Box(Vector3d.Zero, new Vector3d(2, 2, 0.6)), Ad);
+            foreach (int v in o.Mesh.VertexIndices().ToList()) o.Mesh.SetVertex(v, move(o.Mesh.GetVertex(v)));
+            o.Stage.Bad.Clear();
+            Assert.True(o.Maker.CertifyStage(o.Stage, o.Input, o.Tree, o.D, Tol, Tol, name => { }));
+            at = new Vector3d(1, 1, 0.6 + Ad);
+            Vector3d origin = o.Stage.Grid.Origin, c = (at - origin) / H;
+            o.Maker.KeepSmall(new List<Vector3i> { new Vector3i((int)c.x, (int)c.y, (int)c.z) }, 4);
+            later = o.Maker.SmallerStage(o.Stage, o.Input, o.Tree, o.D, H, Tol, origin, out known, new HashSet<Vector3i>(), name => { });
+            return o;
+        }
+
+        [Fact]
+        public void ALaterContour_IsJoinedWithTheFirst()
+        {
+            LargeCellContour.Stage later; double[] known; Vector3d at;
+            Made o = Later(p => p, out later, out known, out at);
+            Assert.NotNull(later);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(later.Mesh, checkSelfIntersections: true) ?? "");
+            Assert.True(later.Mesh.TriangleCount > o.Mesh.TriangleCount);
+            Assert.Contains(later.Mesh.TriangleIndices(), t => known[t] >= 0);
+            Assert.Contains(later.Mesh.TriangleIndices(), t => known[t] < 0);
+        }
+
+        // a triangle of the first contour without a certificate is measured again in the later one, also where it stays
+        [Fact]
+        public void ALaterContour_TakesOverOnlyCertifiedTriangles()
+        {
+            LargeCellContour.Stage later; double[] known; Vector3d at;
+            Func<Vector3d, bool> corner = p => p.x > 1.8 && p.y > 1.8 && p.z > 0.3;
+            Made o = Later(p => corner(p) ? p + 1.5 * H * Vector3d.One : p, out later, out known, out at);
+            Assert.NotNull(later);
+            Assert.True(o.Stage.Bad.Count > 0 && o.Stage.Bad.Count == o.Stage.Uncertified);
+            var bad = new HashSet<Vector3d>(o.Stage.Bad.Select(t => o.Mesh.GetTriCentroid(t)));
+            double[] whole = MeshOffset.known_deviations(o.Stage, later.Mesh, o.Stage.Grid.Origin, H, new HashSet<Vector3i>());
+            int stays = 0;
+            foreach (int t in later.Mesh.TriangleIndices()) {
+                if (!bad.Contains(later.Mesh.GetTriCentroid(t))) continue;
+                ++stays;
+                Assert.True(known[t] < 0 && whole[t] < 0, $"{known[t]} {whole[t]}");
+            }
+            Assert.Equal(bad.Count, stays);
+            Assert.Contains(later.Mesh.TriangleIndices(), t => known[t] >= 0 && whole[t] >= 0);
+        }
+
+        // the first contour moved around the seam, so the two do not fit there: more is made new, or there is no mesh, but never one that is open
+        [Theory]
+        [InlineData(0.05)] [InlineData(0.4)]
+        public void ALaterContour_ThatDoesNotFit_IsNeverLeftOpen(double cells)
+        {
+            LargeCellContour.Stage later; double[] known; Vector3d at;
+            Later(p => p.z > 0.6 && Math.Max(Math.Abs(p.x - 1), Math.Abs(p.y - 1)) < 0.75 ? p + cells * H * Vector3d.AxisZ : p, out later, out known, out at);
+            if (later != null) Assert.Equal("", MeshRobustRepair.NotCleanReason(later.Mesh, checkSelfIntersections: true) ?? "");
+        }
+
+        // a vertex of the first contour far beside the part that is made new, pulled below its other side, and those around it lifted: its triangles go down through the new part
+        [Fact]
+        public void ALaterContour_ThatCrossesTheFirst_IsNotTaken()
+        {
+            LargeCellContour.Stage later; double[] known; Vector3d at, pulled = Vector3d.Zero;
+            Later(p => {
+                if (p.z < 0.6 || p.Distance(new Vector3d(1.75, 1, 0.6 + Ad)) > 0.25) return p;
+                if (pulled == Vector3d.Zero && Math.Abs(p.x - 1.75) < 0.08 && Math.Abs(p.y - 1) < 0.08) { pulled = p; return new Vector3d(0.25, 1.013, p.z - 0.06); }
+                return p + 0.06 * Vector3d.AxisZ;
+            }, out later, out known, out at);
+            Assert.NotEqual(Vector3d.Zero, pulled);
+            Assert.Null(later);
+        }
     }
 }

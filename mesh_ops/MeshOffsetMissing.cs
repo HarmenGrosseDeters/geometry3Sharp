@@ -129,6 +129,13 @@ namespace gs
             public long Patches, ThinPatches;
             public int CappedBlocks;            // searched after MaxCoverPatches were used
             public List<ThinPatch> Thin = new List<ThinPatch>();        // points of parts thinner than MissingMinDepth that are not in this result
+            // the cover of other places of the same result
+            public void Add(Cover o)
+            {
+                Missing.AddRange(o.Missing); Open.AddRange(o.Open); Thin.AddRange(o.Thin);
+                Largest = Math.Max(Largest, o.Largest); Bound = Math.Max(Bound, o.Bound);
+                Patches += o.Patches; ThinPatches += o.ThinPatches; CappedBlocks += o.CappedBlocks;
+            }
             // the points that an earlier check found as well: the check after a round only looks around the refined cells, and only there it sees the thin end of a part that was missing as a whole before
             // (each is measured against the result in the end, see thin_missing)
             public void AddThin(Cover earlier)
@@ -850,6 +857,8 @@ namespace gs
                 }
             }
         }
+        internal int SeamsRejected;
+        const int MaxWiderParts = 4;
         int rejectedUnc; double rejectedDev;      // of the last round rejected as "bound not lower"
 
         // One contour with the cells around the missing points (and those of prior) at h / F; null: rejected. The region grows through every coarse face that the
@@ -927,6 +936,11 @@ namespace gs
             }
             round.Cells = cells; round.FineCells = fineCells; round.Fine = fine;
             if (round.OnlyCells) return null;
+            if (local != null && local.MakeSmall != null) {
+                bool changed;
+                if (!local.MakeSmall(cells, out changed)) { if (!CancelF()) { RefineRejectReason = "seam"; ++SeamsRejected; } return null; }
+                if (changed) { redo = false; known = knownFine = 0; }      // (the round before is on other cells)
+            }
             // no fine cell crossed at any missing point: still too coarse for the part, and the contour would be the one before
             bool any = round.Always || redo;
             var crossed = new HashSet<long>(EdgeKeyComparer.Instance);
@@ -952,7 +966,7 @@ namespace gs
             DMesh3 joined = null;
             bool free2 = local != null && local.CoarseFree;
             if (redo && local != null) {
-                var from = new LocalBase { Coarse = previous.Mesh, CoarseBad = previous.Bad, CoarseDev = previous.Dev, CoarseFree = previous.Free, Previous = previous, Cells = local.Cells, Contour = local.Contour };
+                var from = new LocalBase { Coarse = previous.Mesh, CoarseBad = previous.Bad, CoarseDev = previous.Dev, CoarseFree = previous.Free, Previous = previous, Cells = local.Cells, OnlyPart = local.OnlyPart, Contour = local.Contour };
                 for (int attempt = 0; attempt < 2 && joined == null && (attempt == 0 || from.Misfit.Count > 0); ++attempt) {
                     foreach (Vector3i c in from.Misfit) if (c.x >= 0 && c.y >= 0 && c.z >= 0) newCells.Add(c);
                     RefineRejectReason = ""; bad.Clear(); dev2 = 0; unc2 = 0;
@@ -966,7 +980,23 @@ namespace gs
                     missingRefineCells += knownFine;
                 }
             }
-            if (joined == null) joined = refine_local(local, origin, h, tree, input, first, cells, cells, fineCells, fine, d, tol, F, ref dev2, ref unc2, bad, out nearby, round);
+            if (joined == null) {
+                bool onlyPart = local != null && local.OnlyPart;      // (there is no contour of the whole: where the two parts split a quad along different diagonals, the part is taken wider)
+                List<Vector3i> replaced = cells;
+                for (int attempt = 0; joined == null && attempt < (onlyPart ? MaxWiderParts : 1); ++attempt) {
+                    if (attempt > 0) {
+                        if (local.Misfit.Count == 0) break;
+                        if (attempt == 1) replaced = new List<Vector3i>(cells);
+                        foreach (Vector3i c in local.Misfit) if (c.x >= 0 && c.y >= 0 && c.z >= 0) replaced.Add(c);
+                        RefineRejectReason = ""; bad.Clear(); dev2 = 0; unc2 = 0;
+                    }
+                    if (onlyPart) local.Misfit.Clear();
+                    bool changed;
+                    if (attempt > 0 && local.MakeSmall != null && (!local.MakeSmall(replaced, out changed) || CancelF())) break;
+                    joined = refine_local(local, origin, h, tree, input, first, replaced, cells, fineCells, fine, d, tol, F, ref dev2, ref unc2, bad, out nearby, round);
+                    if (CancelF() || at_limit(RefineRejectReason)) return null;
+                }
+            }
             if (CancelF() || RefineRejectReason != "") return null;
             if (joined != null) {
                 round.Mesh = joined; round.Free = free2; round.Nearby = nearby;
@@ -975,7 +1005,7 @@ namespace gs
                 dev = dev2; unc = unc2; region = cells; free = free2;
                 return joined;
             }
-            if (dc == null) { RefineRejectReason = "seam"; return null; }      // (the finest cells: only as a part)
+            if (dc == null) { RefineRejectReason = "seam"; ++SeamsRejected; return null; }      // (the finest cells: only as a part)
             long whole = first.TriangleCount / 2;      // (the contour of the whole grid)
             if (over_work_limit(whole)) { RefineRejectReason = "work limit"; return null; }
             missingRefineCells += whole;

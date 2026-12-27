@@ -50,6 +50,14 @@ It is the check of `MeshOffset` (`cover_offset`): each patch of the offset surfa
 
 The certificate and the check look at the finished mesh. A fault in the tree, in the fans or in the split rule can cost triangles, a certificate or completeness, but it cannot turn into a wrong statement. Wrong statements could come only from sections 2 (the band of a triangle) and 4. The tests compare both with the methods without shortcuts: a search over all triangles of the input, and `cover_offset` without `CrossingProof`.
 
+## 6. One fault does not cost the whole grid
+
+An attempt with larger cells takes 0.3 to 0.6 of the time of the ordinary grid. If it is thrown away the offset takes up to 1.6 times as long, and a limit on the work can't prevent that: whether a few triangles lack a certificate is known only after most of the attempt. So a fault in a few places is cured there. The cells around missing places, around triangles without a certificate and around a polygon that does not fit become small, and only that part is made again.
+
+Triangles that lack a certificate among small cells only, with no larger cell as near as a repair looks, are those of the ordinary grid as well. Such a result is kept, with its triangles counted as uncertified, because the ordinary grid would give no better one. With `RefineUncertified` or `ExtraCertifyDepth` the ordinary grid would, so it runs then. An offset inwards that leaves nothing of the solid is guessed from 20,000 points before the start and goes to the ordinary grid, which has to show it anyway.
+
+The ordinary grid still runs as well after a repair that stays incomplete, a join that fails, or a mesh that crosses itself. Nothing of the attempt but its time stays in the fields then. A cancel during the repair gives the result so far, as on the ordinary grid: that of the last round that was kept, or the first contour with its check. None of the 100 offsets of real models looked at from 2026-12-27 on needed it with these rules.
+
 ## Sources
 
 T. Ju, T. Udeshi, *Intersection-free contouring on an octree grid*, Pacific Graphics 2006 (known through the summary in [DC_INTERSECTION_FREE.md](DC_INTERSECTION_FREE.md)). The slab rule, the band of a triangle and the crossing proof are own constructions.
