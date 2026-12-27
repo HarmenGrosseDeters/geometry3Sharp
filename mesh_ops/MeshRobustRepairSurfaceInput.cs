@@ -150,6 +150,10 @@ namespace gs
             if (!(filledShare > FilledSpaceLimit))
                 return false;
             resultTree = null;          // (the wrap needs the memory)
+            DMesh3 reading = welded_reading(given, CancelF, false, out _) ?? given;
+            Func<DMesh3, double> emptied = m => MeshRobustRepairWrapVolume.MissingShare(given, OrientedReference(given) ?? given, m, winding: MeshRobustRepairWrapVolume.SureWinding, parts: large_parts(reading));
+            if (coarse_wrap_empties(given, emptied) || CancelF())
+                return false;
             MeshRobustRepair wrap = wrap_as_given(given);
             if (wrap == null)
                 return false;
@@ -157,9 +161,7 @@ namespace gs
             if (!(wrapShare <= FilledSpaceLimit) || CancelF())
                 return false;
             // (a wrap goes in through a crack and empties the body behind it. The space under an open roof is no lost solid: it is closed in on one side)
-            DMesh3 reading = welded_reading(given, CancelF, false, out _) ?? given;
-            double emptied = MeshRobustRepairWrapVolume.MissingShare(given, OrientedReference(given) ?? given, wrap.Mesh, winding: MeshRobustRepairWrapVolume.SureWinding, parts: large_parts(reading));
-            if (emptied > MaxSolidLostByWrap || CancelF())
+            if (emptied(wrap.Mesh) > MaxSolidLostByWrap || CancelF())
                 return false;
             // (what the wrap cannot reach is solid in it: the hollow space of another body, which the grid keeps. It lies in the solid, so no mark for lost surface sees it)
             if (MeshRobustRepairHollows.HasInnerShell(reading)) {
@@ -173,6 +175,32 @@ namespace gs
             take_input_wrap(wrap, given, InputWrapFilledSpace);
             filledShare = wrapShare;
             return true;
+        }
+        // does a wrap CoarseWrap times coarser empty the solid already? It has about CoarseWrap^2 times fewer triangles. Where its ball gets in, that of the fine wrap gets in too, and its walls are thicker, so the fine
+        // wrap would be refused for the same after most of the time of the whole repair (20 s for a box of 10 triangles without its lid, #4322). Twice the limit: the noise of the samples.
+        // Not with a budget, which can make the fine wrap the coarser one
+        internal const double CoarseWrap = 5;
+        internal bool NoCoarseWrap;         // (tests: only the fine wrap)
+        internal bool CoarseWrapEmptied { get; private set; }
+        bool coarse_wrap_empties(DMesh3 given, Func<DMesh3, double> emptied)
+        {
+            CoarseWrapEmptied = false;
+            if (NoCoarseWrap || WrapMaxEstimatedTriangles > 0)
+                return false;
+            phase_timer.Restart();
+            double diagonal = MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
+            if (wrap_resolves(given, diagonal) == false)
+                return false;
+            var wrap = new MeshAlphaWrap(given) { Alpha = CoarseWrap * SurfaceWrapAlpha * diagonal, Offset = CoarseWrap * SurfaceWrapOffset * diagonal, CancelF = CancelF, MaxThreads = WrapMaxThreads };
+            wrap.Compute();
+            CoarseWrapEmptied = CancelF() == false && wrap.Status == MeshAlphaWrap.WrapStatus.Success && wrap.Result != null && wrap.Result.TriangleCount > 0 && emptied(wrap.Result) > 2 * MaxSolidLostByWrap;
+            end_phase("surface.coarse");
+            return CoarseWrapEmptied;
+        }
+        // (small parts far apart: alpha and the thickness, shares of the whole scene, would bury them)
+        bool wrap_resolves(DMesh3 given, double diagonal)
+        {
+            return (SurfaceWrapAlpha + SurfaceWrapOffset) * diagonal <= WrapMaxResolutionShare * MeshRepairMetrics.LargestPartDiagonal(given);
         }
         // the connected parts of a mesh with at least 1 % of its area each (at most 100)
         static List<DMesh3> large_parts(DMesh3 m)
@@ -208,8 +236,7 @@ namespace gs
             // (the timer still runs from the last phase of this instance: the repair before may have run in copies, whose time is not the wrap's)
             phase_timer.Restart();
             double diagonal = MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
-            // (small parts far apart: alpha and the thickness, shares of the whole scene, would bury them)
-            if (!((SurfaceWrapAlpha + SurfaceWrapOffset) * diagonal <= WrapMaxResolutionShare * MeshRepairMetrics.LargestPartDiagonal(given)))
+            if (wrap_resolves(given, diagonal) == false)
                 return null;
             var wrap = new MeshAlphaWrap(given) { Alpha = SurfaceWrapAlpha * diagonal, Offset = SurfaceWrapOffset * diagonal, CancelF = CancelF, MaxThreads = WrapMaxThreads,
                 MaxEstimatedTriangles = WrapMaxEstimatedTriangles, MaxAlphaCoarsening = WrapMaxAlphaCoarsening, TwoPassBudget = WrapTwoPassBudget };
