@@ -909,6 +909,25 @@ class Quick(unittest.TestCase):
         self.pair(use="/// <see cref=\"Widget\"/> // a Widget\n")
         self.assertNotIn("GadgetCacheTests", self.quick("mesh_ops/Widget.cs")["classes"])
 
+    def test_each_file_is_searched_for_class_names_once(self):
+        # a batch of 69 files asked for the class names of each test file up to 100 times: 3 min 20 s of the 30 minutes of the job windows-net10 (2026-12-27)
+        class Counting:
+            asked = []
+
+            def finditer(self, text):
+                self.asked.append(text)
+                return regex.finditer(text)
+        regex = c._CLASS
+        for f in (c.declared_types, c.test_classes_of):
+            getattr(f, "cache_clear", lambda: None)()
+        c._CLASS = Counting()
+        try:
+            c.quick_tests(["mesh_ops/MeshRobustRepairHollows.cs", "mesh_ops/MeshAutoRepair.cs", "mesh_ops/MeshPostRepairCleanup.cs"], ROOT)
+        finally:
+            c._CLASS = regex
+        self.assertGreater(len(Counting.asked), 0)
+        self.assertEqual(len(Counting.asked), len(set(Counting.asked)))
+
     def test_indirect_users_are_followed_one_level(self):
         self.pair()
         self.write("mesh_ops/Third.cs", "namespace g3 { public class Third { Gadget g; } }\n")
