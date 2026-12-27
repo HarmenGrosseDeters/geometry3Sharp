@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
@@ -59,8 +59,51 @@ namespace g3
             EdgeQueue = new IndexPriorityQueue(MaxEID);
             double[] errors = new double[MaxEID];
 
-            // vertex quadrics can be computed in parallel
+            StageProgressReporter rep = activeProgress;
+            if (rep == null) {
+                // vertex quadrics can be computed in parallel
+                gParallel.BlockStartEndSmall(0, MaxEID-1, (start_eid, end_eid) => {
+                    for (int eid = start_eid; eid <= end_eid; eid++) {
+                        if (is_queued(eid)) {
+                            Index2i ev = mesh.GetEdgeV(eid);
+                            QuadricError Q = edge_quadric(ev.a, ev.b);
+                            Vector3d opt = OptimalPoint(eid, ref Q, ev.a, ev.b);
+                            errors[eid] = evaluate(ref Q, opt);
+                            EdgeQuadrics[eid] = new QEdge(eid, ref Q, ref opt);
+                        }
+                    }
+                });
+
+                PriorityScale = priority_scale_for(errors);
+                float[] edgeErrors = new float[MaxEID];
+                for (int i = 0; i < MaxEID; ++i)
+                    edgeErrors[i] = priority(errors[i]);
+
+                // sorted pq insert is faster, so sort edge errors array and index map
+                int[] indices = new int[MaxEID];
+                for (int i = 0; i < MaxEID; ++i)
+                    indices[i] = i;
+                Array.Sort(edgeErrors, indices);
+
+                // now do inserts
+                for ( int i = 0; i < edgeErrors.Length; ++i ) {
+                    int eid = indices[i];
+                    if (is_queued(eid)) {
+                        QEdge edge = EdgeQuadrics[eid];
+                        EdgeQueue.Insert(edge.eid, edgeErrors[i]);
+                    }
+                }
+                return;
+            }
+
+            rep.BeginStage("queue", MaxEID);
+            if (Cancelled())
+                return;
+
+            int done = 0;
             gParallel.BlockStartEndSmall(0, MaxEID-1, (start_eid, end_eid) => {
+                if (Cancelled())
+                    return;
                 for (int eid = start_eid; eid <= end_eid; eid++) {
                     if (is_queued(eid)) {
                         Index2i ev = mesh.GetEdgeV(eid);
@@ -70,27 +113,29 @@ namespace g3
                         EdgeQuadrics[eid] = new QEdge(eid, ref Q, ref opt);
                     }
                 }
+                rep.ReportParallelAdd("queue", ref done, end_eid - start_eid + 1, MaxEID);
             });
+            if (Cancelled())
+                return;
 
             PriorityScale = priority_scale_for(errors);
-            float[] edgeErrors = new float[MaxEID];
+            float[] edgeErrorsRep = new float[MaxEID];
             for (int i = 0; i < MaxEID; ++i)
-                edgeErrors[i] = priority(errors[i]);
+                edgeErrorsRep[i] = priority(errors[i]);
 
-            // sorted pq insert is faster, so sort edge errors array and index map
-            int[] indices = new int[MaxEID];
+            int[] indicesRep = new int[MaxEID];
             for (int i = 0; i < MaxEID; ++i)
-                indices[i] = i;
-            Array.Sort(edgeErrors, indices);
+                indicesRep[i] = i;
+            Array.Sort(edgeErrorsRep, indicesRep);
 
-            // now do inserts
-            for ( int i = 0; i < edgeErrors.Length; ++i ) {
-                int eid = indices[i];
+            for ( int i = 0; i < edgeErrorsRep.Length; ++i ) {
+                int eid = indicesRep[i];
                 if (is_queued(eid)) {
                     QEdge edge = EdgeQuadrics[eid];
-                    EdgeQueue.Insert(edge.eid, edgeErrors[i]);
+                    EdgeQueue.Insert(edge.eid, edgeErrorsRep[i]);
                 }
             }
+            rep.CompleteStage("queue", MaxEID);
 
             /* 
             // previous code that does unsorted insert. This is marginally slower, but

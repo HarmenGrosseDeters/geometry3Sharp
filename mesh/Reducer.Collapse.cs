@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
@@ -616,38 +616,101 @@ skip_to_end:
                 mesh.SetVertex(vID, projected);
             };
 
-            if (!PreventSelfIntersections) {
+            StageProgressReporter rep = activeProgress;
+            if (rep == null) {
+                if (!PreventSelfIntersections) {
+                    gParallel.ForEachSmall<int>(project_vertices(), project);
+                    return;
+                }
+                // the projection moves vertices without the check of a collapse: move all, then take back the moved vertices of every
+                // pair of triangles that intersects now and did not before, and of every move that carried the surface past a separate
+                // part (which leaves no intersection), until there is none of either
+                var before = new DMesh3(mesh);
                 gParallel.ForEachSmall<int>(project_vertices(), project);
+                bool moved(int v) {
+                    Vector3d old = before.GetVertex(v), now = mesh.GetVertex(v);
+                    return old.x != now.x || old.y != now.y || old.z != now.z;
+                }
+                PartSides sides = PreventPartJumps ? PartSides.Of(mesh) : null;
+                var back = new List<int>();
+                while (true) {
+                    back.Clear();
+                    foreach (Index2i pair in gs.MeshRepairMetrics.NewSelfIntersectionPairs(before, mesh)) {
+                        for (int side = 0; side < 2; ++side) {
+                            Index3i tri = mesh.GetTriangle(side == 0 ? pair.a : pair.b);
+                            for (int k = 0; k < 3; ++k)
+                                if (moved(tri[k]))
+                                    back.Add(tri[k]);
+                        }
+                    }
+                    if (back.Count == 0 && sides != null)
+                        find_parts_passed(sides, before, moved, back);
+                    if (back.Count == 0)
+                        break;
+                    foreach (int v in back)
+                        mesh.SetVertex(v, before.GetVertex(v));
+                }
                 return;
             }
-            // the projection moves vertices without the check of a collapse: move all, then take back the moved vertices of every
-            // pair of triangles that intersects now and did not before, and of every move that carried the surface past a separate
-            // part (which leaves no intersection), until there is none of either
-            var before = new DMesh3(mesh);
-            gParallel.ForEachSmall<int>(project_vertices(), project);
-            bool moved(int v) {
-                Vector3d old = before.GetVertex(v), now = mesh.GetVertex(v);
+
+            IEnumerable<int> verts = project_vertices();
+            int total = (verts is ICollection<int> col) ? col.Count : mesh.VertexCount;
+            rep.BeginStage("project", total);
+            if (Cancelled())
+                return;
+
+            int done = 0;
+            if (!PreventSelfIntersections) {
+                gParallel.ForEachSmall<int>(verts, (vID) => {
+                    if (Cancelled())
+                        return;
+                    project(vID);
+                    rep.ReportParallelStep("project", ref done, total);
+                });
+                if (!Cancelled())
+                    rep.CompleteStage("project", total);
+                return;
+            }
+
+            var beforeRep = new DMesh3(mesh);
+            gParallel.ForEachSmall<int>(verts, (vID) => {
+                if (Cancelled())
+                    return;
+                project(vID);
+                rep.ReportParallelStep("project", ref done, total);
+            });
+            if (Cancelled()) {
+                mesh.Copy(beforeRep);
+                return;
+            }
+            bool movedRep(int v) {
+                Vector3d old = beforeRep.GetVertex(v), now = mesh.GetVertex(v);
                 return old.x != now.x || old.y != now.y || old.z != now.z;
             }
-            PartSides sides = PreventPartJumps ? PartSides.Of(mesh) : null;
-            var back = new List<int>();
+            PartSides sidesRep = PreventPartJumps ? PartSides.Of(mesh) : null;
+            var backRep = new List<int>();
             while (true) {
-                back.Clear();
-                foreach (Index2i pair in gs.MeshRepairMetrics.NewSelfIntersectionPairs(before, mesh)) {
+                if (Cancelled()) {
+                    mesh.Copy(beforeRep);
+                    return;
+                }
+                backRep.Clear();
+                foreach (Index2i pair in gs.MeshRepairMetrics.NewSelfIntersectionPairs(beforeRep, mesh)) {
                     for (int side = 0; side < 2; ++side) {
                         Index3i tri = mesh.GetTriangle(side == 0 ? pair.a : pair.b);
                         for (int k = 0; k < 3; ++k)
-                            if (moved(tri[k]))
-                                back.Add(tri[k]);
+                            if (movedRep(tri[k]))
+                                backRep.Add(tri[k]);
                     }
                 }
-                if (back.Count == 0 && sides != null)
-                    find_parts_passed(sides, before, moved, back);
-                if (back.Count == 0)
+                if (backRep.Count == 0 && sidesRep != null)
+                    find_parts_passed(sidesRep, beforeRep, movedRep, backRep);
+                if (backRep.Count == 0)
                     break;
-                foreach (int v in back)
-                    mesh.SetVertex(v, before.GetVertex(v));
+                foreach (int v in backRep)
+                    mesh.SetVertex(v, beforeRep.GetVertex(v));
             }
+            rep.CompleteStage("project", total);
         }
 	}
 }

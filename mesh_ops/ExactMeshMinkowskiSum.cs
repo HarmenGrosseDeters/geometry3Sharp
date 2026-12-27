@@ -119,6 +119,11 @@ namespace g3
         /// <summary>Cancellation token checked between exact phases and inside hull/union loops.</summary>
         public CancellationToken Cancellation = default(CancellationToken);
 
+        /// <summary>Optional progress receiver notified per Minkowski sum stage.</summary>
+        public IProgress<OperationProgress> Progress;
+
+        internal StageProgressReporter activeProgress;
+
         /// <summary> the parts of MeshA that are stored with both sides, or null if there are none. With UnclearSides look at the result: a solid may be missing in it; with NestedParts a hollow space may be filled </summary>
         public gs.SolidBooleanDoubledInput DoubledInputA { get; private set; }
         /// <summary> the parts of MeshB that are stored with both sides, or null if there are none. With UnclearSides look at the result: a solid may be missing in it; with NestedParts a hollow space may be filled </summary>
@@ -247,9 +252,12 @@ namespace g3
             DoubledInputB = readB.Doubled;
             MeshA = readA.Mesh;
             MeshB = readB.Mesh;
+            StageProgressReporter prevProgress = activeProgress;
+            activeProgress = StageProgressReporter.Create(Progress);
             try {
                 return ComputeAsRead();
             } finally {
+                activeProgress = prevProgress;
                 MeshA = a;
                 MeshB = b;
             }
@@ -271,6 +279,13 @@ namespace g3
             if (!AllVerticesFinite(MeshA) || !AllVerticesFinite(MeshB))
                 return fail(MinkowskiStatus.InvalidInput, "input mesh contains non-finite vertex coordinates");
 
+            StageProgressReporter rep = activeProgress;
+            if (rep != null) {
+                rep.BeginStage("validate", 2);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled during input validation");
+            }
+
             if (TurnInsideOutParts) {
                 // (Compute puts the given meshes back)
                 MeshA = Turned(MeshA, out gs.SolidBooleanTurnedInput turnedA);
@@ -288,9 +303,18 @@ namespace g3
             if (opA.ErrorStatus != MinkowskiStatus.Success)
                 return fail(opA.ErrorStatus, opA.ErrorMessage);
 
+            if (rep != null) {
+                rep.ReportUnits("validate", 1, 2);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled during input validation");
+            }
+
             OperandData opB = PrepareOperand(grid.MeshB, "MeshB");
             if (opB.ErrorStatus != MinkowskiStatus.Success)
                 return fail(opB.ErrorStatus, opB.ErrorMessage);
+
+            if (rep != null)
+                rep.CompleteStage("validate", 2);
 
             PhaseMilliseconds["input_validate"] = sw.ElapsedMilliseconds;
             sw.Restart();
@@ -298,14 +322,24 @@ namespace g3
             if (Cancellation.IsCancellationRequested)
                 return fail(MinkowskiStatus.Cancelled, "cancelled after input validation");
 
+            if (rep != null) {
+                rep.BeginStage("convexity", 2);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled during convexity check");
+            }
+
             bool convexA, convexB;
             ConvexHull3.ExactGridHull hullA, hullB;
             try {
                 convexA = IsExactlyConvex(opA, out hullA);
+                if (rep != null)
+                    rep.ReportUnits("convexity", 1, 2);
                 if (Cancellation.IsCancellationRequested)
                     return fail(MinkowskiStatus.Cancelled, "cancelled during convexity check");
 
                 convexB = IsExactlyConvex(opB, out hullB);
+                if (rep != null)
+                    rep.CompleteStage("convexity", 2);
                 if (Cancellation.IsCancellationRequested)
                     return fail(MinkowskiStatus.Cancelled, "cancelled during convexity check");
             } catch (OperationCanceledException) {
@@ -349,6 +383,7 @@ namespace g3
 
         bool ComputeConvexConvex(ConvexHull3.ExactGridHull hullA, ConvexHull3.ExactGridHull hullB, CommonGrid grid, Stopwatch sw)
         {
+            StageProgressReporter rep = activeProgress;
             ExactInt3[] vertsA = hullA.LocalVertices;
             ExactInt3[] vertsB = hullB.LocalVertices;
             Counts["convex_hull_vertices_a"] = vertsA.Length;
@@ -359,12 +394,24 @@ namespace g3
                 return fail(MinkowskiStatus.BudgetExceeded,
                     "convex vertex sum count " + pairCount + " exceeds MaxConvexPointPairs " + MaxConvexPointPairs);
 
+            if (rep != null) {
+                rep.BeginStage("convex_hull", 2);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled during convex sum hull");
+            }
+
             var sums = new ExactInt3[(int)pairCount];
             int idx = 0;
             for (int i = 0; i < vertsA.Length; ++i) {
                 ExactInt3 a = vertsA[i];
                 for (int j = 0; j < vertsB.Length; ++j)
                     sums[idx++] = a + vertsB[j];
+            }
+
+            if (rep != null) {
+                rep.ReportUnits("convex_hull", 1, 2);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled during convex sum hull");
             }
 
             ConvexHull3.ExactGridHull sumHull;
@@ -375,6 +422,15 @@ namespace g3
             }
             if (sumHull == null || sumHull.Volume6.Sign <= 0)
                 return fail(MinkowskiStatus.InvalidInput, "degenerate convex Minkowski sum (zero volume)");
+
+            if (rep != null) {
+                rep.CompleteStage("convex_hull", 2);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled during convex sum hull");
+                rep.BeginStage("finalize", 1);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled during finalize");
+            }
 
             PhaseMilliseconds["hull"] = sw.ElapsedMilliseconds;
             sw.Restart();
@@ -446,6 +502,11 @@ namespace g3
             Counts["arrangement_pieces"] = 0;
             Counts["patch_count"] = 0;
             PhaseMilliseconds["finalize"] = sw.ElapsedMilliseconds;
+            if (rep != null) {
+                rep.CompleteStage("finalize", 1);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled during finalize");
+            }
             Status = MinkowskiStatus.Success;
             return true;
         }

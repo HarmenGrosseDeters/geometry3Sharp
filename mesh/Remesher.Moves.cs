@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections;
 using System.Diagnostics;
@@ -133,6 +133,13 @@ namespace g3 {
 
 
 
+        internal int progress_vertex_count(IEnumerable<int> verts)
+        {
+            if (verts is ICollection<int> col)
+                return col.Count;
+            return mesh.VertexCount;
+        }
+
 		protected virtual void FullSmoothPass_InPlace(bool bParallel) {
             Func<DMesh3, int, double, Vector3d> smoothFunc = smoothing_function();
 
@@ -143,12 +150,41 @@ namespace g3 {
                     mesh.SetVertex(vID, vSmoothed);
             };
 
-            if (bParallel) {
-                gParallel.ForEachSmall<int>(smooth_vertices(), smooth);
-            } else {
-                foreach ( int vID in smooth_vertices() )
-                    smooth(vID);
+            StageProgressReporter rep = activeProgress;
+            if (rep == null) {
+                if (bParallel) {
+                    gParallel.ForEachSmall<int>(smooth_vertices(), smooth);
+                } else {
+                    foreach ( int vID in smooth_vertices() )
+                        smooth(vID);
+                }
+                return;
             }
+
+            IEnumerable<int> verts = smooth_vertices();
+            int total = progress_vertex_count(verts);
+            rep.BeginStage("smooth", total);
+            if (Cancelled())
+                return;
+
+            int done = 0;
+            if (bParallel) {
+                gParallel.ForEachSmall<int>(verts, (vID) => {
+                    if (Cancelled())
+                        return;
+                    smooth(vID);
+                    rep.ReportParallelStep("smooth", ref done, total);
+                });
+            } else {
+                foreach (int vID in verts) {
+                    if (Cancelled())
+                        return;
+                    smooth(vID);
+                    rep.ReportUnits("smooth", ++done, total);
+                }
+            }
+            if (!Cancelled())
+                rep.CompleteStage("smooth", total);
 		}
 
 
@@ -169,15 +205,49 @@ namespace g3 {
                 }
             };
 
-            if (bParallel) {
-                gParallel.ForEachSmall<int>(smooth_vertices(), smooth);
-            } else {
-                foreach (int vID in smooth_vertices())
-                    smooth(vID);
+            StageProgressReporter rep = activeProgress;
+            if (rep == null) {
+                if (bParallel) {
+                    gParallel.ForEachSmall<int>(smooth_vertices(), smooth);
+                } else {
+                    foreach (int vID in smooth_vertices())
+                        smooth(vID);
+                }
+
+                remember_before_smoothing();
+                ApplyVertexBuffer(bParallel);
+                return;
             }
+
+            IEnumerable<int> verts = smooth_vertices();
+            int total = progress_vertex_count(verts);
+            rep.BeginStage("smooth", total);
+            if (Cancelled())
+                return;
+
+            int done = 0;
+            if (bParallel) {
+                gParallel.ForEachSmall<int>(verts, (vID) => {
+                    if (Cancelled())
+                        return;
+                    smooth(vID);
+                    rep.ReportParallelStep("smooth", ref done, total);
+                });
+            } else {
+                foreach (int vID in verts) {
+                    if (Cancelled())
+                        return;
+                    smooth(vID);
+                    rep.ReportUnits("smooth", ++done, total);
+                }
+            }
+
+            if (Cancelled())
+                return;
 
             remember_before_smoothing();
             ApplyVertexBuffer(bParallel);
+            rep.CompleteStage("smooth", total);
         }
 
 
@@ -407,6 +477,7 @@ namespace g3 {
         // We can do projection in parallel if we have .net 
         protected virtual void FullProjectionPass()
         {
+            StageProgressReporter rep = activeProgress;
             if (PreventNormalFlips || MinTriangleQuality > 0 || PreventSelfIntersections || MaxDeviation > 0) {
                 // each move is checked against the positions before the pass: buffered, so the result does not
                 // depend on the order (or thread timing) in which the vertices are projected
@@ -425,12 +496,40 @@ namespace g3 {
                     vModifiedV[vID] = true;
                     vBufferV[vID] = projected;
                 };
-                if (EnableParallelProjection)
-                    gParallel.ForEachSmall<int>(project_vertices(), projectBuffered);
-                else
-                    foreach (int vid in project_vertices())
+                if (rep == null) {
+                    if (EnableParallelProjection)
+                        gParallel.ForEachSmall<int>(project_vertices(), projectBuffered);
+                    else
+                        foreach (int vid in project_vertices())
+                            projectBuffered(vid);
+                    apply_projection_buffer(EnableParallelProjection);
+                    return;
+                }
+                IEnumerable<int> verts = project_vertices();
+                int total = progress_vertex_count(verts);
+                rep.BeginStage("project", total);
+                if (Cancelled())
+                    return;
+                int done = 0;
+                if (EnableParallelProjection) {
+                    gParallel.ForEachSmall<int>(verts, (vID) => {
+                        if (Cancelled())
+                            return;
+                        projectBuffered(vID);
+                        rep.ReportParallelStep("project", ref done, total);
+                    });
+                } else {
+                    foreach (int vid in verts) {
+                        if (Cancelled())
+                            return;
                         projectBuffered(vid);
+                        rep.ReportUnits("project", ++done, total);
+                    }
+                }
+                if (Cancelled())
+                    return;
                 apply_projection_buffer(EnableParallelProjection);
+                rep.CompleteStage("project", total);
                 return;
             }
             Action<int> project = (vID) => {
@@ -443,12 +542,39 @@ namespace g3 {
                 mesh.SetVertex(vID, projected);
             };
 
-            if (EnableParallelProjection) {
-                gParallel.ForEachSmall<int>(project_vertices(), project);
-            } else {
-                foreach (int vid in project_vertices())
-                    project(vid);
+            if (rep == null) {
+                if (EnableParallelProjection) {
+                    gParallel.ForEachSmall<int>(project_vertices(), project);
+                } else {
+                    foreach (int vid in project_vertices())
+                        project(vid);
+                }
+                return;
             }
+
+            IEnumerable<int> projVerts = project_vertices();
+            int projTotal = progress_vertex_count(projVerts);
+            rep.BeginStage("project", projTotal);
+            if (Cancelled())
+                return;
+            int projDone = 0;
+            if (EnableParallelProjection) {
+                gParallel.ForEachSmall<int>(projVerts, (vID) => {
+                    if (Cancelled())
+                        return;
+                    project(vID);
+                    rep.ReportParallelStep("project", ref projDone, projTotal);
+                });
+            } else {
+                foreach (int vid in projVerts) {
+                    if (Cancelled())
+                        return;
+                    project(vid);
+                    rep.ReportUnits("project", ++projDone, projTotal);
+                }
+            }
+            if (!Cancelled())
+                rep.CompleteStage("project", projTotal);
         }
     }
 }

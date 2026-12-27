@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -170,10 +170,16 @@ namespace g3
 
 
         /// <summary>
-        /// Set this to be able to cancel a running remesher/reducer; the pass stops early and the mesh stays
-        /// valid, but partially processed.
+        /// Set this to cancel a running remesher/reducer or receive per-stage progress via <see cref="ProgressCancel.Progress"/>;
+        /// on cancellation the pass stops early and the mesh stays valid, but partially processed.
         /// </summary>
         public ProgressCancel Progress = null;
+
+        internal StageProgressReporter CreateProgressReporter()
+        {
+            ProgressCancel p = Progress;
+            return (p != null) ? StageProgressReporter.Create(p.Progress) : null;
+        }
 
         /// <summary>
         /// if this returns true, abort computation. 
