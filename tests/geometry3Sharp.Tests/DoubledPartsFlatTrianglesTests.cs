@@ -285,11 +285,132 @@ namespace geometry3Sharp.Tests
                     foreach (bool turned in new[] { false, true })
                         for (int order = 0; order < 8; ++order) {
                             DMesh3 m = Sectors(levels.Split(' '), unsplit.Split(' '), p => turned ? turn * p : p, order, thin, oneForEach);
+                            List<int> drop = DoubledParts.Find(m, 0.45).Drop;
+                            Assert.Equal(drop.Count, drop.Distinct().Count());
                             var o = new SolidBooleanPipeline(m, far, ExactMeshBoolean.Operations.Union);
                             Assert.True(o.Compute(), $"one for each {oneForEach}, thin {thin}, turned {turned}, order {order}: {o.Status}");
                             Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result));
                             Assert.InRange(Invariance.Volume(o.Result) - 1, volume - 1e-6, volume + 1e-6);
                         }
+        }
+
+        [Theory]
+        // the floor of a block ends at the middle of the wall that is not split: it has an opening there
+        [InlineData("11001122", "11000000")]
+        [InlineData("22112211", "00110011")]
+        // two such floors that meet there
+        [InlineData("00221122", "11000000")]
+        [InlineData("00001122", "22000000")]
+        public void AFloorThatEndsAtTheMiddleOfAWall_IsNoSuccessWithoutTheBlock(string low, string high)
+        {
+            DMesh3 far = new TrivialBox3Generator { Box = new Box3d(-20 * Vector3d.One, 0.5 * Vector3d.One) }.Generate().MakeDMesh();
+            foreach (bool oneForEach in new[] { false, true })
+                for (int order = 0; order < 4; ++order) {
+                    var o = new SolidBooleanPipeline(Sectors(new[] { low, high }, new[] { "0" }, p => p, order, 0, oneForEach), far, ExactMeshBoolean.Operations.Union);
+                    if (o.Compute())
+                        Assert.InRange(Invariance.Volume(o.Result) - 1, 0.5 * (low + high).Count(c => c != '0') - 1e-6, 0.5 * (low + high).Count(c => c != '0') + 1e-6);
+                }
+        }
+
+        [Fact]
+        public void TouchingCubesStoredOnce_WithATJunction_StayAsTheyAre()
+        {
+            // nothing is stored with both sides here but the wall between them and the triangle that closes the T-junction. Turned, that triangle has the area of the rounding
+            DMesh3 far = new TrivialBox3Generator { Box = new Box3d(-20 * Vector3d.One, 0.5 * Vector3d.One) }.Generate().MakeDMesh();
+            foreach (int split in new[] { 1, 2, 4, 3, 5, 6, 7 })            // (1: the walls between them, 2 and 4: the other wall of a cube at that edge)
+                foreach (double angle in new double[] { 0, 10, 30, 50, 70 })
+                    foreach (double h in new[] { 0.5, 0.3 }) {
+                        var turn = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, angle);
+                        Vector3d s = new Vector3d(1, 0, 0), e = new Vector3d(1, 0, 1), mid = new Vector3d(1, 0, h);
+                        var m = new DMesh3();
+                        for (int cube = 0; cube < 2; ++cube)
+                            for (int k = 0; k < 6; ++k) {
+                                Vector3d p = new Vector3d(cube, 0, 0), u = Vector3d.Zero, v = Vector3d.Zero;
+                                int axis = k / 2, side = k % 2, wall = axis == 0 && cube + side == 1 ? 1 : 2 << cube;
+                                p[axis] += side;
+                                u[(axis + 1) % 3] = v[(axis + 2) % 3] = 1;
+                                Vector3d[] q = { p, p + u, p + u + v, p + v };
+                                Action<Vector3d, Vector3d, Vector3d> add = (a, b, c) => m.AppendTriangle(m.AppendVertex(turn * (side == 1 ? a : b)), m.AppendVertex(turn * (side == 1 ? b : a)), m.AppendVertex(turn * c));
+                                for (int i = 0; i < 4; ++i) {
+                                    Vector3d a = q[i], b = q[(i + 1) % 4], center = 0.5 * (q[0] + q[2]);
+                                    if ((split & wall) != 0 && ((Same(a, s) && Same(b, e)) || (Same(a, e) && Same(b, s)))) {
+                                        add(a, mid, center);
+                                        add(mid, b, center);
+                                        add(a, b, mid);
+                                    } else
+                                        add(a, b, center);
+                                }
+                            }
+                        var o = new SolidBooleanPipeline(m, far, ExactMeshBoolean.Operations.Union);
+                        Assert.True(o.Compute(), $"split {split}, angle {angle}, h {h}: {o.Status}");
+                        Assert.InRange(Invariance.Volume(o.Result) - 1, 2 - 1e-9, 2 + 1e-9);
+                    }
+        }
+
+        [Theory]
+        [InlineData(1, 9e-8)]
+        [InlineData(1, 1e-8)]
+        [InlineData(1, 2e7)]
+        public void ThinLayersAndLongRods_KeepTheirWalls(double width, double height)
+        {
+            // the walls of the layers are as low, as a share of their length, as a triangle that closes a T-junction with corners in single precision
+            var turn = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 40);
+            foreach (int layers in new[] { 2, 3, 4 })
+                foreach (bool turned in new[] { false, true }) {
+                    var m = new DMesh3();
+                    for (int i = 0; i < layers; ++i)
+                        for (int k = 0; k < 6; ++k) {
+                            // (layers above each other, rods beside each other)
+                            Vector3d p = height < width ? new Vector3d(0, 0, i * height) : new Vector3d(i * width, 0, 0), u = Vector3d.Zero, v = Vector3d.Zero;
+                            var size = new Vector3d(width, width, height);
+                            int axis = k / 2;
+                            p[axis] += (k % 2) * size[axis];
+                            u[(axis + 1) % 3] = size[(axis + 1) % 3];
+                            v[(axis + 2) % 3] = size[(axis + 2) % 3];
+                            if (k % 2 == 0 && i > 0 && axis == (height < width ? 2 : 0))
+                                continue;           // (the wall to the one before is there already)
+                            foreach (Vector3d[] t in new[] { new[] { p, p + u, p + u + v }, new[] { p, p + u + v, p + v } })
+                                foreach (int first in new[] { 0, 2 })
+                                    m.AppendTriangle(m.AppendVertex(turned ? turn * t[first] : t[first]), m.AppendVertex(turned ? turn * t[1] : t[1]), m.AppendVertex(turned ? turn * t[2 - first] : t[2 - first]));
+                        }
+                    DoubledParts found = DoubledParts.Find(m, 0.45);
+                    Assert.Equal(layers, found.Parts);
+                    Assert.Equal(0, found.Open);
+                    Assert.InRange(found.Volume / (layers * width * width * height), 1 - 1e-3, 1 + 1e-3);      // (the rods end at 2e7)
+                }
+        }
+
+        [Fact]
+        public void ManyPointsOnOneLine_AreReadInAWalkAlongIt()
+        {
+            // four walls at the z axis: two that go through, one that is split at all points and one at every second point. Triangles on the axis close them
+            const int n = 1024;
+            Vector3d at(double x, double y, int i) => new Vector3d(x, y, i / 1024.0);
+            Vector2d[] d = { new Vector2d(1, 0), new Vector2d(0, 1), new Vector2d(-1, 0), new Vector2d(0, -1) };
+            var m = new DMesh3();
+            Action<Vector3d, Vector3d, Vector3d> add = (a, b, c) => {
+                m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c));
+                m.AppendTriangle(m.AppendVertex(b), m.AppendVertex(a), m.AppendVertex(c));
+            };
+            for (int s = 0; s < 4; ++s) {
+                Vector2d p = d[s], q = d[(s + 1) % 4];
+                foreach (int z in new[] { 0, n })
+                    add(at(0, 0, z), at(p.x, p.y, z), at(q.x, q.y, z));
+                add(at(p.x, p.y, 0), at(q.x, q.y, 0), at(q.x, q.y, n));
+                add(at(p.x, p.y, 0), at(q.x, q.y, n), at(p.x, p.y, n));
+                add(at(0, 0, n), at(p.x, p.y, 0), at(p.x, p.y, n));
+                int step = s == 1 ? 1 : s == 2 ? 2 : n;
+                for (int i = 0; i < n; i += step) {
+                    add(at(0, 0, i), at(0, 0, i + step), at(p.x, p.y, 0));
+                    if (i > 0)
+                        add(at(0, 0, 0), at(0, 0, i), at(0, 0, i + step));
+                }
+            }
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            DoubledParts found = DoubledParts.Find(m, 0.45);
+            Assert.True(watch.Elapsed.TotalSeconds < 3, watch.Elapsed.ToString());         // (0.1 s; half a minute when each edge was walked along by itself)
+            Assert.Equal(4, found.Parts);
+            Assert.InRange(found.Volume, 2 - 1e-9, 2 + 1e-9);
         }
 
         [Fact]
