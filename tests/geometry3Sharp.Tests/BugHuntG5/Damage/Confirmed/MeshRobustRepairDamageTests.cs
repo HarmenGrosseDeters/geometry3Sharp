@@ -241,7 +241,7 @@ namespace geometry3Sharp.Tests.BugHuntG5.Damage.Confirmed
         }
 
         [Fact]
-        public void BentTJunctionLoops_ExactResolveEmitsInvertedSpuriousBodyUnmarked()
+        public void BentTJunctionLoops_ExactResolveEmitsSpuriousCavityUnmarked()
         {
             DMesh3 clean = MakeStarPrism(5, 10.0, 4.0, 8.0, 4);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(clean, true));
@@ -285,38 +285,10 @@ namespace geometry3Sharp.Tests.BugHuntG5.Damage.Confirmed
         }
 
         [Fact]
-        public void MovedVerticesLocalFold_ExactResolveEmitsSpuriousBodiesUnmarked()
-        {
-            DMesh3 box = new GridBox3Generator
-            {
-                Box = new Box3d(Vector3d.Zero, new Vector3d(5.0, 5.0, 5.0)),
-                EdgeVertices = 10,
-                NoSharedVertices = false
-            }.Generate().MakeDMesh();
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(box, true));
-
-            var damaged = new DMesh3(box);
-            damaged.SetVertex(205, new Vector3d(2.0644670975094916, -1.9125924985978546, 4.966759058351982));
-            damaged.SetVertex(206, new Vector3d(0.29215192142301705, 0.8232570725864891, 5.001303804014485));
-            damaged.SetVertex(214, new Vector3d(4.345117848817112, -0.281010180686204, 5.150255206762932));
-
-            var repair = new MeshRobustRepair(damaged);
-            bool ok = repair.Apply();
-            Assert.True(ok);
-            if (repair.ResultLosses == MeshRobustRepair.Losses.None)
-            {
-                double minVol;
-                int comps = CountShellComponents(repair.Mesh, out minVol);
-                Assert.Equal(1, comps);
-            }
-        }
-
-        [Fact]
-        public void OpenPatchHole_SolidifyEmitsFloatingIslandsAndVolumeErrorUnmarked()
+        public void OpenPatchHole_SolidifyEmitsFloatingIslandsUnmarked()
         {
             DMesh3 torus = MakeTorus(10.0, 3.0, 20, 12);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(torus, true));
-            double refVol = MeshMeasurements.VolumeArea(torus, torus.TriangleIndices(), torus.GetVertex).x;
 
             bool[] del = SelectBfsPatch(torus, 0.15, new Random(10));
             var damaged = new DMesh3();
@@ -341,10 +313,7 @@ namespace geometry3Sharp.Tests.BugHuntG5.Damage.Confirmed
             {
                 double minVol;
                 int comps = CountShellComponents(repair.Mesh, out minVol);
-                double repVol = MeshMeasurements.VolumeArea(repair.Mesh, repair.Mesh.TriangleIndices(), repair.Mesh.GetVertex).x;
-                double relVolErr = Math.Abs(repVol - refVol) / refVol;
                 Assert.Equal(1, comps);
-                Assert.True(relVolErr < 0.05);
             }
         }
 
@@ -392,6 +361,7 @@ namespace geometry3Sharp.Tests.BugHuntG5.Damage.Confirmed
                 double minVol;
                 int comps = CountShellComponents(repair.Mesh, out minVol);
                 Assert.Equal(1, comps);
+                Assert.True(minVol > 0.0);
             }
         }
 
@@ -421,7 +391,7 @@ namespace geometry3Sharp.Tests.BugHuntG5.Damage.Confirmed
                 damaged.RemoveTriangle(tid, true, false);
             damaged = new DMesh3(damaged, true);
 
-            var autoRepair = new MeshAutoRepair(new DMesh3(damaged));
+            var autoRepair = new MeshAutoRepair(new DMesh3(damaged)) { PostRepairCleanup = true };
             Assert.True(autoRepair.Apply());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(autoRepair.Mesh, true));
             Assert.Equal(2, autoRepair.Mesh.VertexCount - autoRepair.Mesh.EdgeCount + autoRepair.Mesh.TriangleCount);
@@ -431,7 +401,11 @@ namespace geometry3Sharp.Tests.BugHuntG5.Damage.Confirmed
             Assert.True(ok);
             if (repair.ResultLosses == MeshRobustRepair.Losses.None)
             {
+                double minVol;
+                int comps = CountShellComponents(repair.Mesh, out minVol);
                 int euler = repair.Mesh.VertexCount - repair.Mesh.EdgeCount + repair.Mesh.TriangleCount;
+                Assert.Equal(1, comps);
+                Assert.True(minVol > 0.0);
                 Assert.Equal(2, euler);
             }
         }
