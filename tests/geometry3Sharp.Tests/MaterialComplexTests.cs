@@ -21,7 +21,7 @@ namespace geometry3Sharp.Tests
             void Add(int a, int b, int c, int back, int front, int group) { mesh.AppendTriangle(a, b, c, group); pairs.Add(new Index2i(back, front)); }
             Add(0, 1, 3, 2, 0, 1); Add(1, 2, 3, 2, 0, 1); Add(2, 0, 3, 2, 0, 1);      // 2 lies above
             Add(1, 0, 4, 1, 0, 0); Add(2, 1, 4, 1, 0, 0); Add(0, 2, 4, 1, 0, 0);      // 1 below
-            Add(0, 2, 1, 2, 1, 2);
+            Add(0, 2, 1, 2, 1, 40);
             return new MaterialComplex(mesh, pairs.ToArray());
         }
 
@@ -93,6 +93,7 @@ namespace geometry3Sharp.Tests
             Assert.True(p.MaterialIds.Count() >= 6);
             Assert.Equal(p.MaterialIds, read.MaterialIds());
             Assert.Equal(p.Interfaces(), read.Interfaces());
+            Assert.Equal(0, p.ExtractMaterial(0).TriangleCount);
             foreach (int m in p.MaterialIds) {
                 DMesh3 expected = p.ExtractMaterial(m), actual = read.ExtractMaterial(m);
                 Assert.True(actual.IsClosed());
@@ -113,7 +114,7 @@ namespace geometry3Sharp.Tests
                 + "element vertex 5\nproperty double x\nproperty double y\nproperty double z\n"
                 + "element face 7\nproperty list uchar int vertex_indices\nproperty int material_back\nproperty int material_front\nproperty int face_group\nend_header\n"
                 + "0 0 0\n1 0 0\n0 1 0\n0 0 1\n0 0 -0.1\n"
-                + "3 0 1 3 2 0 1\n3 1 2 3 2 0 1\n3 2 0 3 2 0 1\n3 1 0 4 1 0 0\n3 2 1 4 1 0 0\n3 0 2 4 1 0 0\n3 0 2 1 2 1 2\n";
+                + "3 0 1 3 2 0 1\n3 1 2 3 2 0 1\n3 2 0 3 2 0 1\n3 1 0 4 1 0 0\n3 2 1 4 1 0 0\n3 0 2 4 1 0 0\n3 0 2 1 2 1 40\n";
             Assert.Equal(expected, Encoding.ASCII.GetString(Written(TwoTetrahedra(), false)));
         }
 
@@ -143,16 +144,23 @@ namespace geometry3Sharp.Tests
             double[] hard = { -0.0, double.Epsilon, double.MaxValue, -double.MaxValue, 0.1, 1.0 / 3, 5712043.000000001, 1e-300, 4503599627370497.5 };
             for (int i = 0; i < hard.Length; ++i) mesh.AppendVertex(new Vector3d(hard[i], hard[(i + 1) % hard.Length], i));
             var pairs = new List<Index2i>();
-            for (int i = 0; i + 2 < hard.Length; ++i) { mesh.AppendTriangle(i, i + 1, i + 2); pairs.Add(new Index2i(int.MaxValue - i, i)); }
+            for (int i = 0; i + 2 < hard.Length; ++i) { mesh.AppendTriangle(i, i + 1, i + 2); pairs.Add(new Index2i(int.MaxValue - (i + 6) % 7, i)); }
             mesh.RemoveTriangle(0, true);      // (takes corner 0 with it)
             mesh.RemoveTriangle(3, true);
+            Assert.Throws<ArgumentException>(() => new MaterialComplex(mesh, pairs.Take(6).ToArray()));      // (5 triangles, the last ID is 6)
             var complex = new MaterialComplex(mesh, pairs.ToArray());
+            Assert.Equal(new[] { 6, 5, 4, 2, 1 }, complex.Interfaces().Select(w => w.Other));
+            Assert.Equal(0, complex.ExtractMaterial(pairs[3].a).TriangleCount);
+            Assert.Equal(1, complex.ExtractMaterial(pairs[4].a).TriangleCount);
+            Assert.Equal(0, complex.ExtractInterface(pairs[3].a, 3).TriangleCount);
+            Assert.Equal(1, complex.ExtractInterface(pairs[4].a, 4).TriangleCount);
             MaterialComplex read = ReadBack(Written(complex, binary));
             Assert.Equal(Bits(mesh), Bits(read.Mesh));
             Assert.Equal(mesh.TriangleIndices().Select(t => pairs[t]), read.Materials);
             Assert.Equal(mesh.Triangles().Select(t => new Index3i(t.a - 1, t.b - 1, t.c - 1)), read.Mesh.Triangles());
             // (without groups in the file: the number of the pair in sorted order; the largest material was written first)
-            Assert.Equal(Enumerable.Range(0, read.Mesh.TriangleCount).Reverse(), read.Mesh.TriangleIndices().Select(read.Mesh.GetTriangleGroup));
+            Assert.Equal(int.MaxValue, read.Materials[0].a);
+            Assert.Equal(new[] { 4, 3, 2, 1, 0 }, read.Mesh.TriangleIndices().Select(read.Mesh.GetTriangleGroup));
         }
 
         [Theory]
@@ -225,9 +233,63 @@ namespace geometry3Sharp.Tests
         {
             Assert.Equal(IOCode.FormatNotSupportedError, Read(Ply(Corners, "3 0 1 2"), out MaterialComplex complex).code);
             Assert.Null(complex);
-            Assert.Equal(IOCode.FileParsingError, Read(Ply(Corners + "property int material_back\n", "3 0 1 2 1"), out _).code);
+            Assert.Contains("no property material_front", Read(Ply(Corners + "property int material_back\n", "3 0 1 2 1"), out _).message);
+            Assert.Contains("no property material_back", Read(Ply(Corners + "property list uchar int material_back\nproperty int material_front\n", "3 0 1 2 1 5 0"), out _).message);
+            Assert.Equal(IOCode.FormatNotSupportedError, Read(Encoding.ASCII.GetBytes("ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nelement face 0\n" + Corners + "end_header\n0 0 0\n"), out _).code);
             Assert.Equal(IOCode.GarbageDataError, Read(Encoding.ASCII.GetBytes("ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n"), out _).code);
             Assert.Equal(IOCode.FileParsingError, Read(Encoding.ASCII.GetBytes("solid x\n"), out _).code);
+        }
+
+        [Fact]
+        public void TwoFaceElements_AreReadAsOne()
+        {
+            string Element(int count, string properties) => "element face " + count + "\n" + Corners + properties;
+            byte[] File(string elements, string faces) => Encoding.ASCII.GetBytes("ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\n"
+                + elements + "end_header\n0 0 0\n1 0 0\n0 1 0\n0 0 1\n" + faces);
+            const string Group = "property int face_group\n";
+            MaterialComplex c = ReadBack(File(Element(1, Materials) + Element(2, Materials), "3 0 1 2 2 0\n3 0 1 3 1 0\n3 1 2 3 3 1\n"));
+            Assert.Equal(new[] { new Index2i(2, 0), new Index2i(1, 0), new Index2i(3, 1) }, c.Materials);
+            Assert.Equal(1, ReadBack(File(Element(1, Materials) + Element(0, Materials), "3 0 1 2 2 0\n")).Mesh.TriangleCount);
+            Assert.Equal(1, ReadBack(File(Element(0, Materials) + Element(1, Materials), "3 0 1 2 2 0\n")).Mesh.TriangleCount);
+            // groups count only where all faces have one
+            c = ReadBack(File(Element(1, Materials + Group) + Element(1, Materials), "3 0 1 2 2 0 9\n3 0 1 3 1 0\n"));
+            Assert.Equal(new[] { 1, 0 }, c.Mesh.TriangleIndices().Select(c.Mesh.GetTriangleGroup));
+            c = ReadBack(File(Element(1, Materials + Group) + Element(1, Materials + Group), "3 0 1 2 2 0 9\n3 0 1 3 1 0 8\n"));
+            Assert.Equal(new[] { 9, 8 }, c.Mesh.TriangleIndices().Select(c.Mesh.GetTriangleGroup));
+            Assert.Equal(IOCode.FormatNotSupportedError, Read(File(Element(1, Materials) + Element(1, ""), "3 0 1 2 2 0\n3 0 1 3\n"), out _).code);
+            Assert.Equal(IOCode.FormatNotSupportedError, Read(File(Element(1, "") + Element(1, Materials), "3 0 1 2\n3 0 1 3 1 0\n"), out _).code);
+        }
+
+        [Fact]
+        public void AFaceGroupThatIsNoNumber_DoesNotDropTheOthers()
+        {
+            MaterialComplex c = ReadBack(Ply(Corners + Materials + "property float face_group\n", "3 0 1 2 2 0 nan", "3 0 1 3 1 0 7"));
+            Assert.Equal(new[] { 0, 7 }, c.Mesh.TriangleIndices().Select(c.Mesh.GetTriangleGroup));
+            Assert.Contains("PLY face 0 has the materials NaN and 0", Read(Ply(Corners + Materials.Replace("int", "float"), "3 0 1 2 nan 0"), out _).message);
+        }
+
+        [Fact]
+        public void OptionsAndWarnings_AreUsed()
+        {
+            string dir = MeshFormatTestUtil.TempDir();
+            try {
+                byte[] file = Encoding.ASCII.GetBytes(Encoding.ASCII.GetString(Ply(Corners + Materials, "3 0 1 2 2 0")).Replace("1 0 0\n", "nan 0 0\n") + "5 6 7\n");
+                string path = Path.Combine(dir, "walls.ply");
+                File.WriteAllBytes(path, file);
+                var warnings = new List<string>();
+                ReadOptions allow = new ReadOptions() { AllowNonFiniteCoordinates = true };
+                Assert.Equal(IOCode.FileParsingError, Read(file, out _).code);
+                Assert.Equal(IOCode.FileParsingError, MaterialComplexIO.ReadFile(path, ReadOptions.Defaults, out _).code);
+                Assert.Equal(IOCode.Ok, MaterialComplexIO.ReadPLY(new BinaryReader(new MemoryStream(file)), allow, out MaterialComplex c, (text, o) => warnings.Add(text)).code);
+                Assert.True(double.IsNaN(c.Mesh.GetVertex(1).x));
+                Assert.Contains("after the declared elements", Assert.Single(warnings));
+                Assert.Equal(IOCode.Ok, MaterialComplexIO.ReadFile(path, allow, out c, (text, o) => warnings.Add(text)).code);
+                Assert.Equal(2, warnings.Count);
+                Assert.Equal(IOCode.Ok, MaterialComplexIO.WriteFile(path, TwoTetrahedra()).code);
+                Assert.Equal(Written(TwoTetrahedra(), true), File.ReadAllBytes(path));      // (binary unless asked for text)
+            } finally {
+                Directory.Delete(dir, true);
+            }
         }
 
         [Fact]
@@ -237,7 +299,7 @@ namespace geometry3Sharp.Tests
             var builder = new DPolyMeshBuilder();
             Assert.Equal(IOCode.Ok, plain.Read(new BinaryReader(new MemoryStream(Written(TwoTetrahedra(), true))), ReadOptions.Defaults, builder).code);
             Assert.Equal(7, builder.Mesh.FaceCount);
-            Assert.Equal(new[] { 1, 1, 1, 0, 0, 0, 2 }, builder.Mesh.FaceGroups);
+            Assert.Equal(new[] { 1, 1, 1, 0, 0, 0, 40 }, builder.Mesh.FaceGroups);
             Assert.Null(plain.FaceValues);
         }
 
@@ -295,6 +357,16 @@ namespace geometry3Sharp.Tests
                         Assert.True(read.ExtractInterface(id, other).CheckValidity(true, FailMode.ReturnOnly), "seed " + seed);
                 }
             }
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AFullDisk_IsAStatus(bool binary)
+        {
+            const string full = "/dev/full";       // (a device of Linux on which every write fails)
+            if (!File.Exists(full)) return;
+            Assert.Equal(IOCode.WriterError, MaterialComplexIO.WriteFile(full, TwoTetrahedra(), binary).code);
         }
 
         [Fact]

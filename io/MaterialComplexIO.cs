@@ -10,8 +10,8 @@ namespace g3
     /// Writes and reads a <see cref="MaterialComplex"/> as one PLY file: the triangles of all walls, each once, with the int face properties
     /// "material_back" and "material_front". The normal points from material_back to material_front, 0 is the outside, and material_back is the larger one.
     /// If the mesh has triangle groups they are the int face property "face_group". Other programs read the file as a plain PLY mesh.
-    /// Positions are written as double (as the shortest text that reads back the same in the ascii form), so a file that was written gives back the same mesh:
-    /// same positions, same order of corners and triangles, with unused IDs closed up.
+    /// Positions are written as double (as the shortest text that reads back the same in the ascii form), so a file that was written gives back the same walls:
+    /// same positions, materials and groups, same order of corners and triangles, with unused IDs closed up. Normals and colors of the vertices are not written.
     /// </summary>
     public static class MaterialComplexIO
     {
@@ -68,7 +68,7 @@ namespace g3
             return IOWriteResult.Ok;
         }
 
-        /// <summary>Writes a PLY file. FileAccessError if it cannot be created.</summary>
+        /// <summary>Writes a PLY file. FileAccessError if it cannot be created, WriterError if writing fails later (eg a full disk), which leaves an incomplete file.</summary>
         public static IOWriteResult WriteFile(string path, MaterialComplex complex, bool binary = true)
         {
             if (complex == null) throw new ArgumentNullException(nameof(complex));
@@ -79,20 +79,25 @@ namespace g3
             } catch (Exception e) {
                 return new IOWriteResult(IOCode.FileAccessError, e.Message);
             }
-            using (stream) {
-                if (binary) {
-                    using (var w = new BinaryWriter(stream)) return WritePLY(w, complex);
+            try {
+                using (stream) {
+                    if (binary) {
+                        using (var w = new BinaryWriter(stream)) return WritePLY(w, complex);
+                    }
+                    using (var w = new StreamWriter(stream, new UTF8Encoding(false))) return WritePLY(w, complex);
                 }
-                using (var w = new StreamWriter(stream, new UTF8Encoding(false))) return WritePLY(w, complex);
+            } catch (IOException e) {       // (also from the last bytes, written when the file is closed)
+                return new IOWriteResult(IOCode.WriterError, e.Message);
             }
         }
 
         /// <summary>
         /// Reads ascii or binary PLY with the face properties "material_back" and "material_front" (of any number type). complex is null if the result is not Ok:
-        /// a file without both properties, a face that is no triangle or uses a corner twice, a material that is negative or no whole number, or a triangle with
+        /// a file without one of the two properties, a face that is no triangle or uses a corner twice, a material that is negative or no whole number, or a triangle with
         /// the same material on both sides. A triangle whose material_front is the larger one is turned round, with its materials. Without "face_group" the group of
         /// a triangle is the number of its material pair in sorted order. Whether the walls around each material are complete is not checked:
-        /// see <see cref="DMesh3.IsClosed"/> of <see cref="MaterialComplex.ExtractMaterial"/>.
+        /// see <see cref="DMesh3.IsClosed"/> of <see cref="MaterialComplex.ExtractMaterial"/>. With <see cref="ReadOptions.AllowNonFiniteCoordinates"/> the
+        /// complex can have such corners; taking a material or a wall out of it can then throw an ArgumentException.
         /// </summary>
         public static IOReadResult ReadPLY(BinaryReader reader, ReadOptions options, out MaterialComplex complex, ParsingMessagesHandler warnings = null)
         {
@@ -106,8 +111,9 @@ namespace g3
             DPolyMesh faces = builder.Mesh;
             if (ply.FaceValues == null)
                 return new IOReadResult(IOCode.GarbageDataError, "the PLY file has no face element: it is a set of points");
-            if (faces.FaceCount > 0 && double.IsNaN(ply.FaceValues[0][0]) && double.IsNaN(ply.FaceValues[0][1]))
-                return new IOReadResult(IOCode.FormatNotSupportedError, "the faces of the PLY file have no properties " + Back + " and " + Front + ": it is a plain mesh");
+            for (int k = 0; k < 2; ++k)
+                if (!ply.FaceValuesFound[k])
+                    return new IOReadResult(IOCode.FormatNotSupportedError, "the faces of the PLY file have no property " + ply.FaceValueNames[k] + ", so it does not say which materials a wall is between");
 
             var tris = new Index3i[faces.FaceCount];
             var pairs = new Index2i[faces.FaceCount];
@@ -130,7 +136,7 @@ namespace g3
             var mesh = new NTMesh3(false, false, true);
             for (int v = 0; v < faces.VertexCount; ++v)
                 mesh.AppendVertex(faces.GetVertex(v));
-            SortedDictionary<(int, int), int> groups = faces.FaceCount > 0 && double.IsNaN(ply.FaceValues[0][2]) ? groups_of(pairs) : null;
+            SortedDictionary<(int, int), int> groups = ply.FaceValuesFound[2] ? null : groups_of(pairs);
             for (int f = 0; f < tris.Length; ++f) {
                 int t = mesh.AppendTriangle(tris[f], groups != null ? groups[(pairs[f].a, pairs[f].b)] : faces.FaceGroups[f]);
                 if (t != f)

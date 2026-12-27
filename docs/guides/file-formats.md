@@ -96,7 +96,7 @@ Neighbours share each wall once, with the same corners. `MaterialComplexIO` stor
 | `material_back`, `material_front` | The materials behind and in front of the triangle: its normal points from back to front. 0 is the outside. The writer puts the larger number behind |
 | `face_group` | The triangle group (optional) |
 
-- **Reading** gives the same mesh back bit for bit, or a status that is not `Ok` and says which face is wrong: more than three corners, a negative or fractional material, or the same material on both sides. The two material properties can have any number type and order. A plain PLY file without them fails with `FormatNotSupportedError`.
+- **Reading** gives the same mesh back bit for bit, or a status that is not `Ok` and says which face is wrong: more than three corners, a negative or fractional material, or the same material on both sides. The two material properties can have any number type and order. A PLY file without one of them fails with `FormatNotSupportedError`. Normals and colors of the vertices are not stored.
 - **Not checked:** whether the walls close each material. `ExtractMaterial(id).IsClosed()` says so.
 - **Other programs** read the file as a plain triangle mesh, and those that keep face properties also show the materials. As a mesh it is not manifold: where three materials meet, an edge has three triangles. `StandardMeshReader` opens such edges, so use `MaterialComplexIO` for it.
 - **Example:** `SaveAndLoad` in [ExactMeshPartitionExample.cs](../examples/ExactMeshPartitionExample.cs)

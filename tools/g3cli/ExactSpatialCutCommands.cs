@@ -193,7 +193,12 @@ namespace g3cli
                 if (wallsFile != null) {
                     if (Path.GetExtension(wallsFile).ToLowerInvariant() != ".ply")
                         throw new CommandException(ResultCodes.UnknownFormat, $"cannot write '{wallsFile}': the walls are written as .ply");
-                    MeshFiles.CheckOutputPath(wallsFile);
+                    // (in output_dir, which is made below, it must not replace the file of a material)
+                    bool inOutDir = outDir != null && string.Equals(Path.GetDirectoryName(Path.GetFullPath(wallsFile)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(outDir)), StringComparison.Ordinal);
+                    if (inOutDir && System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(wallsFile), "^mat_[0-9]+[.]" + outExt + "$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                        throw new CommandException(ResultCodes.InvalidArguments, $"'walls_output' '{wallsFile}' has the name of a material's file in 'output_dir'");
+                    if (!inOutDir)
+                        MeshFiles.CheckOutputPath(wallsFile);
                 }
 
                 var warnings = new List<string>();

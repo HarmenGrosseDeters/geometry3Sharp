@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using g3;
 using Xunit;
 
@@ -88,6 +89,36 @@ namespace geometry3Sharp.Tests
             CheckAllPairs(m);
         }
 
+        // NTMesh3 (#3982): a fan with two sheets, so that every inner edge has four triangles
+        static NTMesh3 NonManifoldFan(int n, int hubAt)
+        {
+            var m = new NTMesh3();
+            for (int i = 0; i <= n; ++i)
+                m.AppendVertex(i == hubAt ? Vector3d.Zero : new Vector3d(1, i, (double)i * i));
+            int[] rim = m.VertexIndices().Where(v => v != hubAt).ToArray();
+            for (int i = 0; i < 2 * n; ++i)
+                m.AppendTriangle(hubAt, rim[i % n], rim[(i + 1) % n]);
+            return m;
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(20)]
+        [InlineData(60)]
+        public void NTMesh3_FindEdge_IsRightForAllPairs(int hubAt)
+        {
+            NTMesh3 m = NonManifoldFan(60, hubAt);
+            Assert.Equal(120, m.EdgeCount);
+            var edges = new Dictionary<Index2i, int>();
+            foreach (int e in m.EdgeIndices()) {
+                Assert.Equal(m.GetEdgeV(e).a == hubAt || m.GetEdgeV(e).b == hubAt ? 4 : 2, m.EdgeTrianglesItr(e).Count());
+                edges.Add(m.GetEdgeV(e), e);
+            }
+            for (int a = 0; a <= 60; ++a)
+                for (int b = 0; b <= 60; ++b)
+                    Assert.Equal(edges.TryGetValue(new Index2i(Math.Min(a, b), Math.Max(a, b)), out int e) ? e : NTMesh3.InvalidID, m.FindEdge(a, b));
+        }
+
         // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
         // name of the outer one, so the name filters of the checks (`+FindEdgeHubTests.`) still select them
         public class WallClock
@@ -112,6 +143,18 @@ namespace geometry3Sharp.Tests
                     }
                     // (about 2000 ms each before, 10 ms after, 4 cores)
                     Assert.True(build < 400 && copy < 400, $"fan of 30000 triangles: built in {build:F0} ms, copied in {copy:F0} ms");
+                }
+
+                [Fact]
+                public void NTMesh3_HubWithSmallestId_BuildIsNotQuadratic()
+                {
+                    double build = double.MaxValue;
+                    for (int k = 0; k < 3; ++k) {
+                        var sw = Stopwatch.StartNew();
+                        Assert.Equal(30000, NonManifoldFan(15000, 0).EdgeCount);
+                        build = Math.Min(build, sw.Elapsed.TotalMilliseconds);
+                    }
+                    Assert.True(build < 200, $"fan of 30000 triangles: built in {build:F0} ms");
                 }
             }
         }

@@ -182,6 +182,19 @@ namespace g3cli.Tests
             }
             Assert.Equal("unknown_format", S(Run("partition", $"{a},{b}", "--walls-output", m.Path_("pw_walls.obj")).result["code"]));
             Assert.Equal("write_error", S(Run("partition", $"{a},{b}", "--walls-output", m.Path_("pw_none/walls.ply")).result["code"]));
+
+            // in the folder of the materials: made by the command, and no material's file is replaced
+            string dir = m.Path_("pw_out"), inDir = System.IO.Path.Combine(dir, "walls.ply");
+            Assert.Equal(0, Run("partition", $"{a},{b}", "--output-dir", dir, "--output-ext", "ply", "--walls-output", inDir).exit);
+            Assert.Equal(new[] { "mat_1.ply", "mat_2.ply", "walls.ply" }, Directory.GetFiles(dir).Select(f => System.IO.Path.GetFileName(f)).OrderBy(f => f, StringComparer.Ordinal));
+            Assert.Equal(IOCode.Ok, MaterialComplexIO.ReadFile(inDir, ReadOptions.Defaults, out _).code);
+            string taken = m.Path_("pw_out2");
+            Assert.Equal("invalid_arguments", S(Run("partition", $"{a},{b}", "--output-dir", taken, "--output-ext", "ply", "--walls-output", System.IO.Path.Combine(taken, "mat_1.ply")).result["code"]));
+            Assert.False(Directory.Exists(taken));
+            // a write that fails after the check of the path
+            string blocked = m.Path_("pw_blocked.ply");
+            Directory.CreateDirectory(blocked);
+            Assert.Equal("write_error", S(Run("partition", $"{a},{b}", "--walls-output", blocked).result["code"]));
         }
 
         [Fact]

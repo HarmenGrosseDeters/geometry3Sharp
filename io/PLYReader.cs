@@ -26,9 +26,11 @@ namespace g3
 
         Dictionary<string, int> warningCount = new Dictionary<string, int>();
 
-        // number properties of the faces that the caller wants too, and their values per face in the order of the names (NaN for one that the file lacks)
+        // Number properties of the faces that the caller wants too, and their values per face in the order of the names. FaceValuesFound says which names
+        // each face element of the file has (the value is NaN where one lacks it). Both are null for a file without a face element.
         internal string[] FaceValueNames;
         internal List<double[]> FaceValues;
+        internal bool[] FaceValuesFound;
 
 
         enum PlyFormat { Ascii, BinaryLittleEndian, BinaryBigEndian }
@@ -316,9 +318,13 @@ namespace g3
                     if (iIndices < 0)
                         return new IOReadResult(IOCode.FileParsingError, "PLY face element has no vertex_indices list");
                     int iGroup = elem.Properties.FindIndex((p) => p.IsList == false && p.Name == "face_group");
-                    int[] iValues = FaceValueNames == null ? new int[0] : Array.ConvertAll(FaceValueNames, (name) => elem.Find(name));
-                    if (iValues.Length > 0)
+                    int[] iValues = FaceValueNames == null ? new int[0] : Array.ConvertAll(FaceValueNames, (name) => elem.Properties.FindIndex((p) => p.IsList == false && p.Name == name));
+                    if (iValues.Length > 0 && FaceValues == null) {
                         FaceValues = new List<double[]>();
+                        FaceValuesFound = Array.ConvertAll(iValues, (i) => true);
+                    }
+                    for (int k = 0; k < iValues.Length; ++k)
+                        FaceValuesFound[k] &= iValues[k] >= 0;
                     for (int fi = 0; fi < elem.Count; ++fi) {
                         int group = 0;
                         double[] faceValues = iValues.Length > 0 ? new double[iValues.Length] : null;
