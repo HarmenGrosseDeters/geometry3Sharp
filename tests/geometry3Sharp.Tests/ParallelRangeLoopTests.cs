@@ -236,6 +236,11 @@ namespace geometry3Sharp.Tests
                     r.MinTriangleQuality = 0.05;
                     r.SetProjectionTarget(target);
                     r.ProjectionMode = Remesher.TargetProjectionMode.AfterRefinement;
+                    r.VertexControlF = (vid) => {
+                        if (!work.IsVertex(vid))
+                            throw new InvalidOperationException("Deleted vertex passed to VertexControlF: " + vid);
+                        return Remesher.VertexControl.AllowAll;
+                    };
                     for (int k = 0; k < 4; ++k)
                         r.BasicRemeshPass();
                     Assert.True(work.TriangleCount > 0);
@@ -277,6 +282,11 @@ namespace geometry3Sharp.Tests
                         r.EnableParallelProjection = true;
                         r.PreventNormalFlips = true;
                         r.SetProjectionTarget(target);
+                        r.VertexControlF = (vid) => {
+                            if (!work.IsVertex(vid))
+                                throw new InvalidOperationException("Deleted vertex passed to RemesherPro VertexControlF: " + vid);
+                            return Remesher.VertexControl.AllowAll;
+                        };
                         if (faceAligned) {
                             r.UseFaceAlignedProjection = true;
                             r.ProjectionMode = Remesher.TargetProjectionMode.AfterRefinement;
