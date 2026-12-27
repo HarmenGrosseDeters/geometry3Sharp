@@ -279,6 +279,22 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // where a small hole gets a fill without a flat triangle the other ways, that one is taken: with edges that grow towards the rim it would be another
+        [Theory]
+        [InlineData(0.6, 2, 4, 0.7, 0.4)] [InlineData(0.3, 0, 6, 0.5, 0.4)] [InlineData(0.3, 0, 3, 0.5, 0)]
+        public void ASmallFillWithoutFlatTriangles_IsMadeWithoutGrowingEdges(double height, int single, int n, double factor, double bend)
+        {
+            DMesh3 m = Cup(height, single, n, 0, bend), other = new DMesh3(m);
+            SmoothedHoleFill f = FillCup(m, factor), growing = FillCup(other, factor);
+            growing.OthersFirst = 0;
+            Assert.True(f.Apply() && growing.Apply());
+            Assert.True(f.FillTriangles.Length < f.OthersFirst);
+            Assert.True(Qualities(m, f).Min() > 0.05 && Qualities(other, growing).Min() > 0.05);
+            Assert.True(f.FillEdgeLength <= 1.2 * f.TargetEdgeLength);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            Assert.False(f.FillTriangles.Length == growing.FillTriangles.Length && m.Vertices().SequenceEqual(other.Vertices()));
+        }
+
         // in a slot beside a long edge good triangles have to be 4 to 6 times as long as asked: the asked length comes first
         [Theory]
         [InlineData(10)] [InlineData(20)]
