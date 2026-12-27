@@ -429,7 +429,8 @@ namespace g3
         MeshRoundingRepair repair_contacts(DMesh3 mesh, MeshRoundingRepair first)
         {
             double left = first.MaxLength > 0 ? 1 - first.MaxDrift / first.MaxLength : 1;
-            if (!(left > 0))
+            // (a part that the first one lost is not in the mesh any more: the second one cannot see it)
+            if (!(left > 0) || first.RemovedResolvable > 0)
                 return null;
             var repair = new MeshRoundingRepair(new DMesh3(mesh)) {
                 MaxDisplacement = left * RoundingMaxDisplacement, UlpFactor = first.UlpFactor, AbsoluteTolerance = first.AbsoluteTolerance, ConflictSearch = true

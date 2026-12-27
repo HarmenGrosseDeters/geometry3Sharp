@@ -88,6 +88,8 @@ namespace geometry3Sharp.Tests
             ExactMeshMinkowskiSum asGiven = Sum(tool, 0, true), turned = Sum(tool, degrees, strict);
             AssertClean(asGiven);
             AssertClean(turned);
+            if (tool == 0.22 && degrees == 250 && !strict)
+                Assert.InRange(turned.MaxRoundingDrift, 1e-6, 1e-3);        // (the drift of the cure counts: the repairs alone move 1e-8)
             Assert.Equal(1, turned.RoundedVolume / asGiven.RoundedVolume, 4);
             Assert.False(turned.Counts.ContainsKey("single_patch_retry"));
             Assert.Equal(tool == 0.25 || degrees == 10 || degrees == 250, turned.Counts.ContainsKey("leftover_cure"));
@@ -141,6 +143,23 @@ namespace geometry3Sharp.Tests
             op.JoinConvexPatches = true;
             AssertClean(op);
             Assert.Equal(1, op.Counts["single_patch_retry"]);
+        }
+
+        // a hollow that is a hair larger than the tool leaves a tiny hollow in the sum. Where the last union loses it, the mesh looks clean, but the sum lacks a part
+        [Theory]
+        [InlineData(false, ExactMeshMinkowskiSum.UnionModes.SingleArrangement)]
+        [InlineData(true, ExactMeshMinkowskiSum.UnionModes.SingleArrangement)]
+        [InlineData(false, ExactMeshMinkowskiSum.UnionModes.HierarchicalTree)]      // (lost in a union on the way)
+        [InlineData(true, ExactMeshMinkowskiSum.UnionModes.HierarchicalTree)]
+        public void ALostPart_IsNotClean(bool strict, ExactMeshMinkowskiSum.UnionModes mode)
+        {
+            DMesh3 solid = Octahedron(4), hollow = Tetrahedron(-0.5 * (1 + 1e-5));      // (mirrored, so it faces inward already)
+            MeshEditor.Append(solid, hollow);
+            var op = new ExactMeshMinkowskiSum(solid, Tetrahedron(0.5)) { StrictRounding = strict, UnionMode = mode };
+            Assert.Equal(!strict, op.Compute());
+            Assert.False(op.RoundingClean);
+            if (strict)
+                Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.RoundingNotClean, op.Status);
         }
 
         [Fact]
