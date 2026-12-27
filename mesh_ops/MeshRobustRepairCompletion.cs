@@ -124,6 +124,8 @@ namespace gs
             // (a wrap of the file as given is a solid around its surfaces: its closed spaces are no solid of the file)
             if (ok && markLostSurface && InputWrapReason == "" && ResultPath != ResultPaths.PassThrough && CancelF() == false)
                 mark_divided_space(given);
+            if (ok && markLostSurface && UsedAlphaWrap && CancelF() == false)
+                mark_enclosed_space(given);
             // (both measures ask the tree of the input)
             DMeshAABBTree3 givenTree = MeasureAddedSurface && measureFilled && double.IsNaN(filledShare) && ResultPath != ResultPaths.None && DisableApplyCacheOnThisThread == false
                 && given.TriangleCount > 0 && CancelF() == false ? new DMeshAABBTree3(given, true) : null;

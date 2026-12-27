@@ -507,6 +507,10 @@ namespace g3cli
             if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.DividedSpace))
                 lost += (lost == "" ? "" : "; ") + "the repair filled a part of a space that the file closes on all sides (eg a notch with its own walls and faces over it): at least " +
                     (100 * repair.DividedSpaceShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of the volume is wrong";
+            if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace))
+                lost += (lost == "" ? "" : "; ") + "space that the input's surface encloses is empty in the result: " +
+                    (100 * repair.WrapMissingVolumeShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) +
+                    " % of what reads as its solid. Mostly this space was air (eg in a lampshade, in a room under a roof) and the result is right; else the alpha wrap went in through openings and the solid is gone: look at it";
             if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.ThickenedSurface) == false || double.IsNaN(repair.ThickenedSurfaceShare))
                 return lost;
             return (lost == "" ? "" : lost + "; ") + "the repair made thin plates of surface without thickness (eg a flat sheet): " +
