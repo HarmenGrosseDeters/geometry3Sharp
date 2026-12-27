@@ -320,6 +320,62 @@ namespace geometry3Sharp.Tests
             Assert.Equal(TetMeshFidelity.TopologyResult.Same, Compared(CellTets(full, second), input, true).SolidTopology);
         }
 
+        // #4374: two bodies that touch or nearly do may be one part of the tets, so a third one can be lost at the right number of parts. Also a hollow space that is filled while another one opens
+        [Fact]
+        public void ALostBody_IsNotHiddenByTwoThatTouch() { foreach (Similarity s in Similarity.All()) lost_beside_two(s); }
+        static void lost_beside_two(Similarity s)
+        {
+            Cells left = Shape(At(0, 5), At(0, 10), At(0, 10)), both = Shape(At(0, 10), At(0, 10), At(0, 10)), plate = Shape(At(1.026, 1.206), At(1.71, 1.89), At(10.1, 10.118));
+            foreach (double gap in new[] { 0, 0.00085 }) {
+                Cells right = Shape(At(5 + gap, 10 + gap), At(0, 10), At(0, 10)); DMesh3 input = Invariance.Transformed(MeshOf(left, right, plate), s);
+                TetMesh3 moved(TetMesh3 m) { for (int i = 0; i < m.Vertices.Count; ++i) m.Vertices[i] = s.Apply(m.Vertices[i]); return m; }
+                foreach (TetMesh3 lost in new[] { SideBySide(left, right), CellTets(both) }) {
+                    TetMeshFidelity f = Compared(moved(lost), input); Assert.True(f.SolidTopology == TetMeshFidelity.TopologyResult.Different, s + ", " + gap + ": " + f.SolidTopology);
+                }
+                TetMeshFidelity joined = Compared(moved(SideBySide(both, plate)), input), apart = Compared(moved(SideBySide(left, right, plate)), input);
+                Assert.NotEqual(TetMeshFidelity.TopologyResult.Different, joined.SolidTopology); Assert.NotEqual(TetMeshFidelity.TopologyResult.Different, apart.SolidTopology);
+            }
+        }
+
+        // boxes on a grid that touch each other in many ways: the tets of all of them are never different, and without any one of them they always are
+        [Fact]
+        public void AnyLostBody_AmongSeveralThatTouch_IsMissed()
+        {
+            int lost = 0;
+            for (int seed = 0; seed < 40; ++seed) {
+                var r = new Random(seed); var used = new System.Collections.Generic.HashSet<(int, int, int)>(); var boxes = new System.Collections.Generic.List<Cells>();
+                while (boxes.Count < 4) {
+                    int x = r.Next(3), y = r.Next(3), z = r.Next(2); if (!used.Add((x, y, z))) continue;
+                    double w = r.Next(2) == 0 ? 10 : 2, h = r.Next(2) == 0 ? 10 : 0.5; boxes.Add(Shape(At(10 * x, 10 * x + w), At(10 * y, 10 * y + 10), At(10 * z, 10 * z + h)));       // (full cells touch, the others only on one side)
+                }
+                DMesh3 input = MeshOf(boxes.ToArray()); TetMeshFidelity f = Compared(SideBySide(boxes.ToArray()), input); Assert.True(f.SolidTopology != TetMeshFidelity.TopologyResult.Different, seed + ": " + f.ShapeNote);
+                for (int k = 0; k < boxes.Count; ++k, ++lost) {
+                    f = Compared(SideBySide(boxes.Where((b, i) => i != k).ToArray()), input); Assert.True(f.SolidTopology == TetMeshFidelity.TopologyResult.Different, seed + " without " + k + ": " + f.SolidTopology);
+                }
+            }
+            Assert.Equal(160, lost);
+        }
+
+        // the numbers are right, but a hollow space is filled and another one opened; a part is lost and another one split off
+        [Fact]
+        public void TheRightNumber_OfOtherParts_IsDifferent()
+        {
+            Cells here = Shape(At(0, 1, 9, 20), At(0, 1, 9, 10), At(0, 1, 9, 10)), there = Shape(At(0, 11, 19, 20), At(0, 1, 9, 10), At(0, 1, 9, 10));
+            TetMeshFidelity f = Compared(CellTets(here), MeshOf(there)); Assert.Equal(TetMeshFidelity.TopologyResult.Different, f.SolidTopology); Assert.Equal("1 hollow space of the input filled", f.ShapeNote);
+            f = Compared(CellTets(here), MeshOf(here)); Assert.Equal(TetMeshFidelity.TopologyResult.Same, f.SolidTopology);
+            f = Compared(CellTets(here), MeshOf(there), true); Assert.Equal(TetMeshFidelity.TopologyResult.Same, f.SolidTopology);
+            Cells bar = Shape(At(0, 20), At(0, 5), At(0, 5)), half = Shape(At(0, 9.99), At(0, 5), At(0, 5)), rest = Shape(At(10.01, 20), At(0, 5), At(0, 5)), box = Shape(At(0, 5), At(20, 25), At(0, 5));
+            f = Compared(SideBySide(half, rest), MeshOf(bar, box)); Assert.Equal(TetMeshFidelity.TopologyResult.Different, f.SolidTopology); Assert.Equal("1 part of the input missing", f.ShapeNote);
+        }
+
+        // a sheet of 0.05 % of the diagonal, moved by 0.1 % as a tolerance allows, lies nowhere in itself, and is there all the same
+        [Theory, InlineData(0.04, false), InlineData(0.2, true)]
+        public void AThinSheet_ThatMovedWithinTheTolerance_IsThere(double by, bool differs)
+        {
+            Cells box = Shape(At(0, 20), At(0, 20), At(0, 20)), sheet = Shape(At(0, 20), At(0, 20), At(25, 25.02)), moved = Shape(At(0, 20), At(0, 20), At(25 + by, 25.02 + by));
+            Assert.Equal(differs ? TetMeshFidelity.TopologyResult.Different : TetMeshFidelity.TopologyResult.Same, Compared(SideBySide(box, moved), MeshOf(box, sheet)).SolidTopology);
+        }
+
         // two cubes that lie on each other, overlap or are apart by less than twice 0.01 % of the diagonal (0.0049): one part or two
         [Theory, InlineData(0, false), InlineData(-1e-12, false), InlineData(1e-12, false), InlineData(-1e-3, false), InlineData(1e-3, false), InlineData(2.7e-3, false), InlineData(0.1, true), InlineData(-0.1, true)]
         public void BodiesThatLieOnEachOther_AreOnePartOrTwo(double gap, bool differs)
