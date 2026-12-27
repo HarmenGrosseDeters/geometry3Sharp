@@ -304,6 +304,28 @@ namespace geometry3Sharp.Tests
             AssertNotLostUnsaid(m, 6.0 / 27);
         }
 
+        // a slot in each wall of the tunnel lets one way out from many points of the lids, and rarely two: the space counts nearly as without the slots
+        [Fact]
+        public void AWayThroughASlot_DoesNotOpenTheTunnel()
+        {
+            double lost(bool slots) {
+                DMesh3 m = Minus(Box(.9, .9, 0, 3.1, 3.1, 1.5), Box(1, 1, -1, 3, 3, 3));
+                if (slots)
+                    foreach (DMesh3 slot in new[] { Box(.5, 1.6, .5, 3.5, 1.9, 1), Box(1.6, .5, .5, 1.9, 3.5, 1) })
+                        m = Minus(m, slot);
+                double solid = Invariance.Volume(m) + 1;
+                for (int k = 0; k < 2; ++k) {
+                    Lid(m, .95, .95, 3.05, 3.05, 1.501, 1, false, false);
+                    Lid(m, .95, .95, 3.05, 3.05, -.001, 1, false, true);
+                }
+                var p = new SolidBooleanPipeline(m, Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority };
+                Assert.True(p.Compute(), p.Error);
+                Assert.Empty(p.Report.RepairedInputs);
+                return p.Report.LeftOutVolumeShare * solid;
+            }
+            Assert.InRange(lost(true) / lost(false), 0.95, 1.05);
+        }
+
         // many lost lids are shared among the threads, a few are asked one after the other: each counts the same, in every run and frame
         [Fact]
         public void ManyLids_CountLikeOneEach_InEveryFrame_AndRun()

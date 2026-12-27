@@ -101,22 +101,23 @@ namespace gs
                     return 0;
                 // (no round angles: in a regular grid such ways run through edges)
                 Vector3d way(int j, double rise, double turn) => (rise * n + Math.Cos(Math.PI * j / 4 + turn) * x + Math.Sin(Math.PI * j / 4 + turn) * y).Normalized;
-                bool leadsOut(Vector3d w) => copy.FindNearestHitTriangle(new Ray3d(back, -w, true)) == DMesh3.InvalidID;
+                bool leadsOut(Vector3d w) => copy.HitsAnyTriangle(new Ray3d(back, -w, true)) == false;
+                bool ends(Vector3d p, Vector3d w) { var ray = new Ray3d(p, w, true); return copy.HitsAnyTriangle(ray) || pieces.HitsAnyTriangle(ray); }
                 // (it ends where it meets something that has the piece or the copy above it. Beside a sheet that hovers over a face
                 // it does not. The flat ways fall by a quarter of their length, and 6 of 9 are enough: a lid may stand off a narrow slot)
                 bool isShut(Vector3d w) {
                     if (depth > 2 * gap)      // (much deeper than its rim is high: no sheet over a face)
-                        return double.IsInfinity(DistanceTo(copy, pieces, new Ray3d(from, w, true))) == false;
+                        return ends(from, w);
                     double far = DistanceTo(copy, pieces, new Ray3d(from, w, true));
-                    return double.IsInfinity(far) == false && double.IsInfinity(DistanceTo(copy, pieces, new Ray3d(from + 0.98 * far * w, -n, true))) == false;
+                    return double.IsInfinity(far) == false && ends(from + 0.98 * far * w, -n);
                 }
                 int open = leadsOut(n) ? 1 : 0;
                 bool manyShut(double rise, int needed) {
-                    int ends = 1;
+                    int slip = 9 - needed;      // (so many of the 8 ways may lead out)
                     for (int j = 0; j < 8; ++j)
-                        if (isShut(way(j, rise, 0.37)))
-                            ++ends;
-                    return ends >= needed;
+                        if (isShut(way(j, rise, 0.37)) == false && --slip < 0)
+                            return false;
+                    return true;
                 }
                 if (manyShut(1.07, MostWays) == false || depth <= 2 * gap && manyShut(0.25, FlatWays) == false)      // (a single way can slip through an edge)
                     return 0;
