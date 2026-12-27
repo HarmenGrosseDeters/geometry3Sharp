@@ -351,7 +351,7 @@ namespace gs
             }
 
             // a large piece is settled at once: proven to be near the result, or no point of it is on the offset surface (one triangle is nearer to all of it than |d|, as in open).
-            // Its rectangle: x0 .. x1, y0 .. y1 along u and v from a, over a face with the normal n
+            // Its rectangle: x0 .. x1, y0 .. y1 along u and v from a, over a face with the normal n; its middle must be on the face
             public bool SettledFace(Vector3d a, Vector3d u, Vector3d v, Vector3d n, double x0, double x1, double y0, double y1, double error)
             {
                 Vector3d p = a + 0.5 * (x0 + x1) * u + 0.5 * (y0 + y1) * v;
@@ -682,12 +682,18 @@ namespace gs
                 }
                 return;
             }
+            // (the proof counts at the middle of the piece, which has to be a point of the triangle: beside the slanted sides of a row it need not be. That of whole rows is)
+            bool middleIsOn(double x0, double x1, double y0, double y1)
+            {
+                double x = 0.5 * (x0 + x1), w = 0.5 * (y0 + y1) / height;
+                return x >= w * foot && x <= lab - w * (lab - foot);
+            }
             void visitCols(double y0, double y1, double left, double right, double nCols, long q0, long q1)
             {
                 double x0 = left + (right - left) * q0 / nCols;
                 double x1 = left + (right - left) * q1 / nCols;
                 if (q1 - q0 > 1) {
-                    if (search.SettledFace(a, u, v, sn, x0, x1, y0, y1, err)) return;
+                    if (middleIsOn(x0, x1, y0, y1) && search.SettledFace(a, u, v, sn, x0, x1, y0, y1, err)) return;
                     long qm = (q0 + q1) >> 1;
                     visitCols(y0, y1, left, right, nCols, q0, qm);
                     visitCols(y0, y1, left, right, nCols, qm, q1);

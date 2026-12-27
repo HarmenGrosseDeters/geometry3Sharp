@@ -557,7 +557,7 @@ namespace gs
             }
         }
 
-        sealed class SlabScratch
+        internal sealed class SlabScratch
         {
             public readonly Vector3d[] Corners = new Vector3d[8];
             public readonly Vector3d[] BPadCorners = new Vector3d[8];
@@ -585,7 +585,7 @@ namespace gs
             public PendingCell(int i, int j, int l, sbyte ps) { I = i; J = j; L = l; ParentSide = ps; }
         }
 
-        double[] SlabDeltas(double h, double near, double tauSlab, ref int kStop)
+        internal double[] SlabDeltas(double h, double near, double tauSlab, ref int kStop)
         {
             // Dynamic kStop: guarantees every accepted SlabLeaf triangle passes unmodified CertifyBand(MaxBandSplitDepth)
             double splitDiv = Math.Pow(2.0, Math.Min(MaxBandSplitDepth, 30));
@@ -1267,7 +1267,7 @@ namespace gs
             maxInsideU = localMaxU;
         }
 
-        sealed class TriNormCache
+        internal sealed class TriNormCache
         {
             public readonly bool[] Ok;
             public readonly Vector3d[] Normal;
@@ -1279,7 +1279,7 @@ namespace gs
             }
         }
 
-        static TriNormCache BuildTriNormCache(DMesh3 mesh, double ad, double h)
+        internal static TriNormCache BuildTriNormCache(DMesh3 mesh, double ad, double h)
         {
             var c = new TriNormCache(mesh.MaxTriangleID);
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, v = Vector3d.Zero;
@@ -1299,7 +1299,7 @@ namespace gs
         // The slab rule for one cell (section 2), with the two triangle rule (section 1)
         // Returns: 0 = split it, 1 = empty, 2 = a leaf.
         // =========================================================================
-        static int TryAcceptSlabLeaf(
+        internal static int TryAcceptSlabLeaf(
             DMesh3 mesh, SlabAABBTree tree, TriNormCache triCache, AxisAlignedBox3d B,
             int k, int cellI, int cellJ, int cellL, int seedTid, sbyte cellSide,
             double d, double ad, double sideWant, bool wantInside, double h, double tauSlab, double maxDeltaB, double diag, double slack,
