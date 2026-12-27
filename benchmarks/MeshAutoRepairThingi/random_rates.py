@@ -169,6 +169,7 @@ def build_old():
     subprocess.run([*git, "fetch", "--depth", "1", "https://github.com/HarmenGrosseDeters/geometry3Sharp", OLD_SHA], check=True)
     subprocess.run([*git, "worktree", "add", "--force", "--detach", top, OLD_SHA], check=True)
     there = os.path.join(top, "benchmarks", "MeshAutoRepairThingi")
+    os.makedirs(there, exist_ok=True)       # (an older version may not have this benchmark)
     for name in ("Program.cs", "MeshAutoRepairThingi.csproj"):
         shutil.copy(os.path.join(ra.BENCH_DIR, name), there)
     subprocess.run(["dotnet", "build", there, "-c", "Release", "-p:RunAnalyzers=false", "-v", "q"], check=True, stdout=subprocess.DEVNULL)
@@ -206,7 +207,7 @@ def run(cases, out, data, modes):
         emit(w, {"id": CANARY, "source": "canary", **row, **prov})
         if not canary_ok(row):
             sys.exit("CANARY FAILED: the run is invalid")
-        paired = set(PAIR) <= set(modes)
+        paired = "robust_old" in modes      # (alone for a third version, whose rows are read beside those of the first run)
         if paired:
             old = repair_and_judge(src, "robust_old", td, True)
             print("old library", old.get("library"), old["verdict"], flush=True)
@@ -347,6 +348,8 @@ def pairs(paths):
     _, rows = load_rows(paths)
     for source in sorted({r["source"] for r in rows}):
         new, old = ({r["id"]: r for r in rows if r["source"] == source and r["mode"] == m} for m in PAIR)
+        if not new:
+            continue
         both, files = sorted(set(new) & set(old)), len({r["id"] for r in rows if r["source"] == source})
         ok = lambda r: r["plain"] == "right"
         won, lost = [i for i in both if ok(new[i]) and not ok(old[i])], [i for i in both if ok(old[i]) and not ok(new[i])]
