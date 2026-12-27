@@ -204,7 +204,8 @@ static class Program
             || name.Contains("libcoreclr!Allocate", StringComparison.Ordinal)
             || name.Contains("libcoreclr!Alloc", StringComparison.Ordinal)
             || name.Contains("libcoreclr!GC", StringComparison.Ordinal)
-            || name.Contains("System.GC.", StringComparison.Ordinal);
+            || name.Contains("System.GC.", StringComparison.Ordinal)
+            || name.Contains("PollGC", StringComparison.Ordinal);
     }
 
     static bool IsYieldIteratorFrame(string name)
@@ -386,7 +387,15 @@ static class Program
 
         // 5. Real calculation
         string chosen = ShortFrameName(leaf);
-        if (leaf.StartsWith("UNMANAGED", StringComparison.Ordinal) || leaf.StartsWith("?!", StringComparison.Ordinal)) {
+        if (chosen.Contains("Monitor.Enter", StringComparison.Ordinal)) {
+            for (int i = 1; i < Math.Min(6, frames.Count); ++i) {
+                string fn = ShortFrameName(frames[i]);
+                if (!fn.Contains("Monitor.", StringComparison.Ordinal) && !fn.StartsWith("UNMANAGED", StringComparison.Ordinal)) {
+                    chosen = "Monitor.Enter@" + fn;
+                    break;
+                }
+            }
+        } else if (leaf.StartsWith("UNMANAGED", StringComparison.Ordinal) || leaf.StartsWith("?!", StringComparison.Ordinal)) {
             for (int i = 1; i < Math.Min(6, frames.Count); ++i) {
                 if (frames[i].Contains("g3.", StringComparison.Ordinal) || frames[i].Contains("gs.", StringComparison.Ordinal)) {
                     chosen = ShortFrameName(frames[i]);
@@ -740,45 +749,63 @@ static class Program
             var dSngOk = new List<double>();
             var dCtrlOk = new List<double>();
 
-            foreach (var (id, path) in models) {
+            for (int mi = 0; mi < models.Count; ++mi) {
+                var (id, path) = models[mi];
                 foreach (var w in arms) { w.ClearCache(); w.Prepare(feat, path); }
 
-                // Warmup + bit-for-bit verification across all 4 ALCs
-                TimedRun wA = oldA.RunTimedOnce(feat, path);
-                TimedRun wBlk = blocks.RunTimedOnce(feat, path);
-                TimedRun wSng = single.RunTimedOnce(feat, path);
-                TimedRun wB = oldB.RunTimedOnce(feat, path);
-                if (wA.Digest != wB.Digest || wA.Digest != wBlk.Digest || wA.Digest != wSng.Digest)
-                    throw new InvalidOperationException($"Bit-identity mismatch on {feat}/{id}: oldA={wA.Digest} oldB={wB.Digest} blk={wBlk.Digest} sng={wSng.Digest}");
+                string refDigest = null;
+                string refStatus = null;
+                double firstMs = 0;
 
-                int rounds = wA.Ms > 4000 ? Math.Min(defaultRounds, 3) : defaultRounds;
-                double[][] times = { new double[rounds], new double[rounds], new double[rounds], new double[rounds] };
+                if (mi == 0) {
+                    // Explicit JIT warmup + bit-identity verification on the first (smallest) model
+                    TimedRun wA = oldA.RunTimedOnce(feat, path);
+                    TimedRun wBlk = blocks.RunTimedOnce(feat, path);
+                    TimedRun wSng = single.RunTimedOnce(feat, path);
+                    TimedRun wB = oldB.RunTimedOnce(feat, path);
+                    if (wA.Digest != wB.Digest || wA.Digest != wBlk.Digest || wA.Digest != wSng.Digest)
+                        throw new InvalidOperationException($"Bit-identity mismatch on {feat}/{id}: oldA={wA.Digest} oldB={wB.Digest} blk={wBlk.Digest} sng={wSng.Digest}");
+                    refDigest = wA.Digest;
+                    refStatus = wA.Status;
+                    firstMs = wA.Ms;
+                }
+
+                // Run round 0 first so we can adapt round count for very slow models (> 3 s/iter -> 3 rounds)
+                var tList = new List<double>[] { new List<double>(), new List<double>(), new List<double>(), new List<double>() };
                 long[] allocs = new long[4];
 
-                for (int r = 0; r < rounds; ++r) {
+                int targetRounds = defaultRounds;
+                for (int r = 0; r < targetRounds; ++r) {
                     for (int k = 0; k < 4; ++k) {
                         int ai = (r + k) % 4;
                         TimedRun tr = arms[ai].RunTimedOnce(feat, path);
-                        if (tr.Digest != wA.Digest)
-                            throw new InvalidOperationException($"Round {r} digest mismatch on {feat}/{id}/{arms[ai].Name}");
-                        times[ai][r] = tr.Ms;
+                        if (refDigest == null) {
+                            refDigest = tr.Digest;
+                            refStatus = tr.Status;
+                            firstMs = tr.Ms;
+                        } else if (tr.Digest != refDigest) {
+                            throw new InvalidOperationException($"Round {r} digest mismatch on {feat}/{id}/{arms[ai].Name}: {tr.Digest} != {refDigest}");
+                        }
+                        tList[ai].Add(tr.Ms);
                         allocs[ai] = tr.AllocBytes;
                     }
+                    if (r == 0 && firstMs > 3000)
+                        targetRounds = Math.Min(defaultRounds, 3);
                 }
 
-                double mOldA = Median(times[0]), mBlk = Median(times[1]), mSng = Median(times[2]), mOldB = Median(times[3]);
+                double mOldA = Median(tList[0].ToArray()), mBlk = Median(tList[1].ToArray()), mSng = Median(tList[2].ToArray()), mOldB = Median(tList[3].ToArray());
                 double pBlk = 100.0 * (mBlk - mOldA) / mOldA;
                 double pSng = 100.0 * (mSng - mOldA) / mOldA;
                 double pCtrl = 100.0 * (mOldB - mOldA) / mOldA;
 
                 dBlk.Add(pBlk); dSng.Add(pSng); dCtrl.Add(pCtrl);
-                if (feat == "offset" && wA.Status == "Success") {
+                if (feat == "offset" && refStatus == "Success") {
                     dBlkOk.Add(pBlk); dSngOk.Add(pSng); dCtrlOk.Add(pCtrl);
                 }
 
                 Console.WriteLine(string.Format(Inv,
                     "| {0} | {1} | {2} | {3:F1} | {4:F1} ({5:+0.0;-0.0}%) | {6:F1} ({7:+0.0;-0.0}%) | {8:+0.0;-0.0}% | {9:F1}/{10:F1}/{11:F1} | ok |",
-                    id, wA.Status, rounds, mOldA, mBlk, pBlk, mSng, pSng, pCtrl,
+                    id, refStatus, targetRounds, mOldA, mBlk, pBlk, mSng, pSng, pCtrl,
                     allocs[0] / (1024.0 * 1024.0), allocs[1] / (1024.0 * 1024.0), allocs[2] / (1024.0 * 1024.0)));
                 Console.Out.Flush();
             }
