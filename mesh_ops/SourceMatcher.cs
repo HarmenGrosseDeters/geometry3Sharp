@@ -65,8 +65,9 @@ namespace g3
                 int tried = candidates.Count;
                 for (int i = firstInput; i < firstInput + count; ++i)
                     sameCorners(i, c, candidates);
-                // (no triangle has exactly these corners: search for the ones that hold them)
-                if (candidates.Count == tried) {
+                // (no triangle has exactly these corners, or only ones turned the other way: search for the ones that hold them. A face
+                // that holds them the right way round can have other corners, eg a plate under a rib that stands flush on it)
+                if (all_turned(candidates, tried, c)) {
                     ++Searches;
                     for (int i = firstInput; i < firstInput + count; ++i)
                         near(i, c, candidates);
@@ -159,11 +160,19 @@ namespace g3
         }
 
         // whether the input triangle faces the other way than the corners
-        bool turned(TriangleProvenance p, Vector3d[] c)
+        internal bool turned(TriangleProvenance p, Vector3d[] c)
         {
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, d = Vector3d.Zero;
             Inputs[p.MeshIndex].GetTriVertices(p.SourceTriangle, ref a, ref b, ref d);
             return ExactMeshBoolean.scaled_cross(c[1] - c[0], c[2] - c[0]).Dot(ExactMeshBoolean.scaled_cross(b - a, d - a)) < 0;
+        }
+
+        bool all_turned(List<TriangleProvenance> candidates, int from, Vector3d[] c)
+        {
+            for (int i = from; i < candidates.Count; ++i)
+                if (!turned(candidates[i], c))
+                    return false;
+            return true;
         }
 
         // the triangles of an input with these corner positions, in any order

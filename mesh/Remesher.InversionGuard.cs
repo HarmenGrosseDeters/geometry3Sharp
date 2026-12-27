@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections;
 using System.Diagnostics;
@@ -115,6 +115,12 @@ namespace g3 {
             };
         }
 
+        /// <summary> Clear inversion-guard tracking when a pass ends early on cancellation without calling end_inversion_guard </summary>
+        private protected void cancel_inversion_guard()
+        {
+            guardRemovedVertices = null;
+        }
+
         /// <summary> RejectInvertingPasses: restore the snapshot if the pass turned a closed component inside out. Returns true if it did </summary>
         protected bool end_inversion_guard(object guard)
         {
@@ -152,7 +158,7 @@ namespace g3 {
         // a pass is repeated at most this often: each attempt visits the edges in another order (the ids of the new vertices differ), so another part can turn
         // inside out in it. The parts found so far stay held in the next pass
         const int MaxHoldAttempts = 5;
-        int holdAttempts;
+        private protected int holdAttempts;
         private protected bool repeatPass;      // the pass that end_inversion_guard undid has to be repeated, with more parts held
 
         // heldVertices is valid while the mesh is as the last guarded pass left it, and for the edge lengths of that pass
