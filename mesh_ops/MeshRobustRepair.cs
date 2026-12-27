@@ -2471,6 +2471,13 @@ namespace gs
         /// <summary> how many of HollowSpacesFilled are nowhere thicker than 1 / 100,000 of the body of the result around them (0.001 mm in a body of 100 mm): they do not refuse the result </summary>
         public int ThinHollowSpacesFilled { get; private set; }
         /// <summary>
+        /// the number of tiny bodies that the grid step (UsedSolidify) made beside the rim of an opening and that were dropped from its result: at most 16 cells across, on one side of a surface of the
+        /// input and no separate part of it. 0 if the grid step made no such body, and with MinVolumeIoU 0
+        /// </summary>
+        public int SpecksDropped { get; private set; }
+        /// <summary> (tests, benchmarks) the specks stay in the result </summary>
+        internal bool KeepSpecksForTests;
+        /// <summary>
         /// the number of shells inside the solid of the last Apply()'s input that run the same way as it and that the result fills: the wall of a hollow space with the
         /// wrong orientation, or a body inside another; the input does not say which, and the repair takes it for solid (#2609). Unlike ComponentsFlippedByNesting it
         /// also sees shells and bodies with holes, and looks at the result. Only reported

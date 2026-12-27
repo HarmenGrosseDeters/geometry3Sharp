@@ -402,6 +402,12 @@ namespace gs
                 solidifyCoarse = solidify_too_coarse(solidifyParts);
             }
             Mesh = Solidify.Result;
+            if (KeepSpecksForTests == false && MinVolumeIoU > 0) {
+                SpecksDropped = MeshRobustRepairSpecks.Drop(Mesh, solidifyFrom, Solidify.UsedCellSize, CancelF);
+                end_phase("solidify.specks");
+                if (CancelF())
+                    return false;
+            }
             UsedSolidify = true;
             ResultReason = SolidifyReason;
             // a part replaced by a blob or a speck, or an unclean solidify result (eg self-intersections when the wrap is off, failed, or

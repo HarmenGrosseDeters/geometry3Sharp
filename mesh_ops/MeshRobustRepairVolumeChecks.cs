@@ -267,6 +267,7 @@ namespace gs
             ResultReason = "";
             ExactKeptOnLoss = true;
             UsedSolidify = UsedAlphaWrap = UsedInput = false;
+            SpecksDropped = 0;
             WrapMissingVolumeShare = double.NaN;
             UsedExactResolve = c.From != null;
             if (c.From == null)

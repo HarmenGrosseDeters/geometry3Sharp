@@ -86,6 +86,7 @@ namespace gs
                 replacedStage = stageBefore;
             }
             UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = AcceptedAsGiven = ExactKeptOnLoss = filledOpenSpace = ResolvedOpenInput = false;
+            SpecksDropped = 0;
             double worstShare = double.NaN;       // (of the clusters alone: the attempt as a whole is replaced)
             foreach (MeshRobustRepair c in results) {
                 UsedExactResolve |= c.UsedExactResolve;
@@ -97,6 +98,7 @@ namespace gs
                 filledOpenSpace |= c.filledOpenSpace;
                 ResolvedOpenInput |= c.ResolvedOpenInput;
                 BodiesPutBack += c.BodiesPutBack;
+                SpecksDropped += c.SpecksDropped;
                 if (c.WrapMissingVolumeShare > worstShare || double.IsNaN(worstShare))
                     worstShare = c.WrapMissingVolumeShare;
             }
@@ -345,6 +347,7 @@ namespace gs
             WrapAlphaEscalation = 1;
             UsedSolidify = SolidifyResolved = stoppedBeforeNewSurface = false;
             LostPartsPutBack = 0;
+            SpecksDropped = 0;
             WrapMissingVolumeShare = double.NaN;
             ResultReason = "not repaired";
             UsedInput = false;
