@@ -56,6 +56,8 @@ static class Synth
                 });
                 D[arm] = d; M[arm] = ms; T[arm] = tc;
             }
+            if (Environment.GetEnvironmentVariable("WORST") == "1") foreach (var arm in arms.Skip(1)) foreach (int i in Enumerable.Range(0, parts.Count).OrderByDescending(i => D[arm][i] / D[arms[0]][i]).Take(12))
+                Console.WriteLine($"   {ratio} {arm} part {parts[i].i} kind {parts[i].i % 4} tris {parts[i].m.TriangleCount} to {T[arm][i]}: max {D[arms[0]][i]:0.0000} -> {D[arm][i]:0.0000} rms {M[arms[0]][i]:0.0000} -> {M[arm][i]:0.0000}");
             foreach (var arm in arms) {
                 var a = D[arms[0]]; var b = D[arm]; var o = b.OrderBy(x => x).ToArray();
                 double gm(double[] x, double[] y, Func<int, bool> f) { var l = Enumerable.Range(0, x.Length).Where(f).Select(i => Math.Log(y[i] / x[i])).ToArray(); return Math.Exp(l.Sum() / Math.Max(1, l.Length)); }

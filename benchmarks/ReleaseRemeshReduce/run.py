@@ -56,6 +56,7 @@ def main():
     a.add_argument("--kinds", default="closed", help="closed, or closed,open: the quota per source and shard is for each")
     a.add_argument("--screen-minutes", type=int, default=120)
     a.add_argument("--ids", help="placement comparison (#4153): a file of 'source id' lines, shard I takes every S-th")
+    a.add_argument("--fresh", type=int, default=0, help="fresh models per group for the test of #4153")
     args = a.parse_args()
     d = os.path.realpath(args.out)
     if not tm.outside_repository(d):
@@ -96,6 +97,65 @@ def main():
             for op in started:
                 emit({"id": k, "op": op, "source": source, "verdict": "timeout" if code == "timeout" else "crash", "exit": code})
             os.remove(path)
+        return
+    if args.fresh:
+        # fresh models (#4153): none of ids_place.txt. Group thin: Thingi10K models of the clean list with 28 to 3,000 triangles and a mean wall
+        # (twice the volume over the area) under 2 % of the diagonal; group any: every other model of the clean list; group web: unused web models that are clean and closed as read
+        global SEED
+        SEED = 20261228
+        files = tp.file_list(d)
+        tris = dict(tp.read_clean())
+        order_all = [k for k in order(tris) if tris[k] <= 60000 and k in files]
+        taken = set(words("ids_place.txt"))
+        with open(ss.WEB_LIST, newline="") as f:
+            used_web = words("used_web.txt") | words("used_first_run.txt") | taken
+            web = {r["uid"]: r["shard"] for r in csv.DictReader(f) if r["uid"] not in used_web and 28 <= int(r["faces"]) <= 60000}
+        any_ids = order_all[:args.fresh]
+        groups = [("thin", [k for k in order_all[args.fresh:] if 28 <= tris[k] <= 3000], lambda k: (f"{tp.BASE}/resolve/main/{files[k]}", os.path.splitext(files[k])[1], False)),
+                  ("any", any_ids, lambda k: (f"{tp.BASE}/resolve/main/{files[k]}", os.path.splitext(files[k])[1], False)),
+                  ("web", order(web), lambda k: (f"{ss.HF}/glbs/{web[k]}/{k}.glb", ".glb", True))]
+        quota = math.ceil(args.fresh / args.shards)
+        for group, pool, where in groups:
+            got = tried = 0
+            why = {}
+            for k in pool[args.shard::args.shards]:
+                if got >= quota:
+                    break
+                tried += 1
+                url, ext, weld = where(k)
+                path = os.path.join(d, "meshes", "model" + ext)
+                env = dict(os.environ, G3_WELD="1" if weld else "0", RR_MAX_TRIS="60000", RR_MIN_TRIS="28")
+                try:
+                    if os.path.exists(path):
+                        os.remove(path)
+                    ss.download(url, path, 200_000_000)
+                    s = subprocess.run(dll + ["screen", path], capture_output=True, text=True, timeout=600, env=env).stdout.split()
+                except Exception as e:
+                    s = ["no", type(e).__name__]
+                ok = s[:2] == ["clean", "closed"] and (group != "thin" or float(s[3]) < 0.02)
+                if not ok:
+                    key = "not thin" if s[:1] == ["clean"] and s[1] == "closed" else " ".join(s)[:40]
+                    why[key] = why.get(key, 0) + 1
+                    continue
+                got += 1
+                try:
+                    p = subprocess.run(dll + ["place", path, k], capture_output=True, text=True, timeout=args.timeout, env=env)
+                    text, code = p.stdout, p.returncode
+                except subprocess.TimeoutExpired as e:
+                    text, code = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or ""), "timeout"
+                started = []
+                for line in text.splitlines():
+                    if line.startswith("{"):
+                        r = json.loads(line)
+                        if "start" in r:
+                            started.append(r["op"])
+                        else:
+                            started.remove(r["op"])
+                            emit(dict(r, group=group, wall=float(s[3])))
+                for op in started:
+                    emit({"id": k, "op": op, "group": group, "verdict": "timeout" if code == "timeout" else "crash", "exit": code})
+                os.remove(path)
+            emit({"summary": group, "shard": args.shard, "tried": tried, "taken": got, "wanted": quota, "why_not": why})
         return
     kinds = args.kinds.split(",")
     sizes = {"RR_MIN_TRIS": str(args.min_tris), "RR_MAX_TRIS": str(args.max_tris)}

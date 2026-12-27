@@ -32,7 +32,7 @@ static class Program
             else if (m.TriangleCount > MaxTris) Console.WriteLine("no too-large");
             else {
                 var d = MeshRobustRepair.FindDefects(m);
-                if (d == MeshRobustRepair.Defects.None) Console.WriteLine("clean closed " + m.TriangleCount);
+                if (d == MeshRobustRepair.Defects.None) { double area = 0, vol = 0; foreach (var part in Parts(m)) { area += part.Item4; vol += part.Item3; } Console.WriteLine("clean closed " + m.TriangleCount + " " + (2 * Math.Abs(vol) / area / m.GetBounds().DiagonalLength)); }
                 else if (d == MeshRobustRepair.Defects.NotClosed) Console.WriteLine("clean open " + m.TriangleCount);
                 else Console.WriteLine("no " + MeshRobustRepair.DescribeDefects(d));
             }
@@ -47,7 +47,7 @@ static class Program
         if (args.Length == 3 && args[0] == "place") {
             DMesh3 m = Load(args[1]);
             if (m == null) { Console.WriteLine("{\"error\":\"load-failed\"}"); return 1; }
-            foreach (var (name, ratio) in new[] { ("r50", 0.5), ("r10", 0.1) })
+            foreach (var (name, ratio) in new[] { ("r50", 0.5), ("r25", 0.25), ("r10", 0.1) }.Where(x => (Environment.GetEnvironmentVariable("RATIOS") ?? "r50,r10").Contains(x.Item1)))
                 foreach (string arm in (Environment.GetEnvironmentVariable("ARMS")??"A,D,E,F,G,H,I").Split(',')) Place(m, args[2], name, ratio, arm);
             return 0;
         }

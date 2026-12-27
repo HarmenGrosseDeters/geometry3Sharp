@@ -68,7 +68,8 @@ jobs:
       - name: Canary, then the arms on every fifth model of ids_place.txt (#4153)
         env:
           PART: ${{ matrix.part }}
-          ARMS: A,M6,M10,M20,M10_c
+          ARMS: A,M3,M6,M10,M20
+          RATIOS: r50,r25,r10
         run: |
           echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
           dotnet build benchmarks/ReleaseRemeshReduce -c Release
