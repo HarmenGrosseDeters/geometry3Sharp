@@ -16,7 +16,9 @@ namespace gs
     /// input are fine, they become one solid (winding number not 0); hollow spaces stay empty. An open input is refused (InputNotSupported): close it first, eg with MeshRobustRepair.
     ///
     /// Guarantee of a Success: a valid tet mesh (TetMeshQuality.NotValidReason), its border nowhere farther than UsedTolerance from the input, no dihedral angle below 1 degree and at most 1 % of the tets below 5,
-    /// and the limits below, which are those of MeshTetrahedralization. The way from the input to the border has no guarantee by the tolerance, it is measured (MaxWholeDistance).
+    /// and the limits below, which are those of MeshTetrahedralization. Two things no limit covers. Parts and hollow spaces smaller than 1 % of the diagonal (hollow spaces also if thinner than 0.2 %) are followed as
+    /// far as the tolerance allows, but one that is lost or added is no failure: Counts has their numbers. And where parts of the input touch, or its exact solid cannot be computed, parts and holes may have no certain
+    /// number; that counts as a success, too: Fidelity.SolidTopology is then NotComparable and Fidelity.ShapeNote says why. The way from the input to the border has no guarantee by the tolerance, it is measured (MaxWholeDistance).
     ///
     /// The same tets on every run and with any number of threads; relative parameters only, so an input scaled by 2^k gives the scaled tets bit for bit. The numbers of triangles and vertices of the input matter:
     /// the same surface in another order gives other tets.
@@ -70,7 +72,8 @@ namespace gs
         /// <summary> the tolerance of Result as a fraction of the diagonal: Tolerance, or half of it after a second try </summary>
         public double UsedTolerance { get; private set; }
         /// <summary>
-        /// of the try that gave Result: surface_triangles (inserted), never_inserted, tets_inserted (after the insertion), improve_rounds, thin_places_lost, triangles_turned (of a closed shell with two orientations);
+        /// of the try that gave Result: surface_triangles (inserted), never_inserted, tets_inserted (after the insertion), improve_rounds, thin_places_lost, triangles_turned (of a closed shell with two orientations),
+        /// small_parts_input, small_parts, small_hollows_input, small_hollows (of the input and of Result: smaller than 1 % of the diagonal or thinner than 0.01 %, hollow spaces 0.2 %; missing if the shapes were not compared);
         /// tries, and work (of all tries, see MaxWork)
         /// </summary>
         public Dictionary<string, long> Counts { get; private set; } = new Dictionary<string, long>();
@@ -156,7 +159,7 @@ namespace gs
             // one meaning of "follows the input" for both classes
             var judge = new MeshTetrahedralization(solid) { MaxVolumeError = MaxVolumeError, RequireSameTopology = RequireSameTopology, RequireSameSolid = RequireSameSolid, MaxWholeDistance = MaxWholeDistance, CancelF = CancelF };
             if (!judge.JudgeOther(r, shared, out List<string> misses, out bool distance)) throw new EnvelopeStop(true, "cancelled");
-            t.Fidelity = judge.Fidelity;
+            t.Fidelity = judge.Fidelity; CountSmall(t.Fidelity, r);
             string flat = t.Quality.MinDihedral.Worst >= 1 && t.Quality.MinDihedral.Worst1Percent >= 5 ? null : "the tets are too flat: smallest dihedral angle " + degrees(t.Quality.MinDihedral.Worst) + ", 1 % below " + degrees(t.Quality.MinDihedral.Worst1Percent);
             if (lostThin > 0) misses.Add("the rim of a thin wall or gap is lost at " + lostThin + " places");
             if (notCertified > 0) misses.Add("the border is not shown to be within the tolerance at " + notCertified + " triangles");
@@ -166,6 +169,16 @@ namespace gs
             if (misses.Count > 0) { t.Status = MeshTetrahedralization.TetStatus.InputNotFollowed; t.Error = "the tets do not follow the input: " + string.Join("; ", misses) + (flat != null ? "; " + flat : ""); }
             else if (flat != null) { t.Status = MeshTetrahedralization.TetStatus.TetsTooFlat; t.Error = flat; }
             return t;
+        }
+        // what no limit on the shape asks for: parts and hollow spaces that the comparison leaves out as too small or too thin
+        void CountSmall(TetMeshFidelity f, TetMesh3 r)
+        {
+            TetMeshFidelity.Shells? want = f.InputShells, got = f.ResultShells;
+            if (want == null && f.SolidTopology != TetMeshFidelity.TopologyResult.NotComparable) {      // (one shell that crosses nothing: told apart without its counts)
+                double size = solid.GetBounds().DiagonalLength; want = TetMeshFidelity.count_shells(solid, size); got = TetMeshFidelity.count_shells(r.ToSurfaceMesh(), size);
+            }
+            if (want == null || got == null) return;
+            counts["small_parts_input"] = want.Value.ThinParts; counts["small_parts"] = got.Value.ThinParts; counts["small_hollows_input"] = want.Value.ThinHollows; counts["small_hollows"] = got.Value.ThinHollows;
         }
         static string degrees(double x) { return x.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " degrees"; }
     }

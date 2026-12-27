@@ -20,6 +20,8 @@ namespace g3
             public List<int>[] MergedVerts;
             // #2205: the fans of the exact complex the coupled rounding started from (null: no comparison, as for a test state)
             public ExactComplexFans ExactFans;
+            // the crossings of the vertex or pair whose move is searched
+            public readonly PairOrder Pairs = new PairOrder();
 
             public Index3i[] Tris;
             public int[] Sheets;

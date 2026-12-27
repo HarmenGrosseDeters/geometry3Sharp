@@ -100,7 +100,7 @@ namespace geometry3Sharp.Tests
                 Assert.False(double.IsNaN(on.MeasuredVolumeIoU));     // (of this attempt's result too)
             }
 
-            var off = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 48 };
+            var off = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 48, MaxLostSurfaceShare = 1 };
             Assert.False(off.ResolveOpenInputs);
             Assert.True(off.Apply());
             Assert.False(off.ResolvedOpenInput);
@@ -324,7 +324,7 @@ namespace geometry3Sharp.Tests
         {
             // (with the option as without it a fallback keeps both: here the repair of each part alone, so the flag is that of a part)
             foreach (bool on in new[] { false, true }) {
-                var r = new MeshRobustRepair(FigureEightAndSheet()) { ResolveOpenInputs = on, SolidifyResolution = 16, WrapRelativeAlpha = 10 };
+                var r = new MeshRobustRepair(FigureEightAndSheet()) { ResolveOpenInputs = on, SolidifyResolution = 16, WrapRelativeAlpha = 10, MaxLostSurfaceShare = 1 };
                 Assert.True(r.Apply(), on + " " + r.ResultReason);
                 AssertClean(r);
                 Assert.True(r.Mesh.CachedBounds.Min.x < 1 && r.Mesh.CachedBounds.Max.x > 9.5, on + " " + r.Mesh.CachedBounds);
