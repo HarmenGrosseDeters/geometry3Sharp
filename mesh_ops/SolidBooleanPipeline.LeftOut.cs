@@ -531,12 +531,21 @@ namespace gs
                     layers[g] = new List<Reach>();
                     around[g] = AxisAlignedBox3d.Empty;
                 }
+                var shuts = new double[patches.Count];
+                var behinds = boxes.ToArray();
+                void shutBy(int i) { shuts[i] = ShutOff(mesh, patches[i], patches.Count, cancelled ? null : file, copyTree, inCopy, pieces, patches.Count >= ManyPieces, ref behinds[i]); }
+                _ = copyTree?.Mesh.CachedBounds;      // (kept by the mesh from now on, before the threads ask for it)
+                if (patches.Count >= ManyPieces)
+                    gParallel.ForEach(Interval1i.Range(patches.Count), shutBy);
+                else
+                    for (int i = 0; i < patches.Count; ++i)
+                        shutBy(i);
                 for (int i = 0; i < patches.Count; ++i) {
                     around[group[i]].Contain(boxes[i]);
                     double farthest = 0;
                     bool foldedPatch = patches[i].Exists(t => twice.Contains(toGiven[t]));
-                    AxisAlignedBox3d behind = boxes[i];
-                    double shut = ShutOff(mesh, patches[i], patches.Count, cancelled ? null : file, copyTree, inCopy, pieces, ref behind);
+                    AxisAlignedBox3d behind = behinds[i];
+                    double shut = shuts[i];
                     if (kept != null && foldedPatch == false && shut == 0 && HasFreeRim(mesh, patches[i], kept) == false && FacesTheOpen(mesh, patches[i], copyTree) == false)
                         continue;
                     double area = 0;

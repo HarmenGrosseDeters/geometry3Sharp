@@ -205,6 +205,25 @@ namespace gs
                 return true;
             }
 
+            /// <summary> what is done with a triangle; returns the squared reach that is still asked (negative: no more) </summary>
+            public delegate double Visitor(ref Triangle3d tri);
+
+            /// <summary> visits all triangles that can be within the square root of reachSq of p, and maybe others. False: they are not known here (none was visited), ask the tree </summary>
+            public bool TryVisit(Vector3d p, double reachSq, Visitor visit)
+            {
+                if (off) return false;
+                Block b = block_at(p);
+                if (b == null || b.Count <= 0) return false;
+                if (!((Math.Sqrt(reachSq) + CertifiedTriangleBounds.LengthUpper(p, b.Centre)) * 1.00001 < b.Reach)) return false;
+                Entry[] tris = b.Tris;
+                for (int i = 0; i < b.Count && reachSq >= 0; ++i) {
+                    if (box_gap_sq(ref tris[i], ref p) * (1.0 - 1e-15) > reachSq) continue;
+                    var tri = new Triangle3d(tris[i].A, tris[i].B, tris[i].C);
+                    reachSq = visit(ref tri);
+                }
+                return true;
+            }
+
             // the search visits a triangle whose boxes are all nearer than it is. They are, by the padding of the boxes, unless rounding is larger
             bool visited(ref Entry e, Vector3d p, double distSqr, double mag)
             {

@@ -180,13 +180,13 @@ namespace geometry3Sharp.Tests
                 ring[i] = m.AppendVertex(mid + 1e-7 * (offsets[i].x * y + offsets[i].y * z));
             var verts = Enumerable.Range(0, m.MaxVertexID).Select(v => m.GetVertex(v)).ToArray();
             List<Index3i> tris = m.TriangleIndices().Select(t => m.GetTriangle(t)).ToList();
-            Assert.NotNull(MeshMiteredOffset.collapse_short_edges(verts, tris, 3e-7));
+            Assert.NotNull(MeshMiteredOffset.collapse_short_edges(verts, tris, 3e-7, out _));
             for (int i = 0; i < 3; ++i) {
                 int j = (i + 1) % 3;
                 tris.Add(new Index3i(a, ring[j], ring[i]));
                 tris.Add(new Index3i(b, ring[i], ring[j]));
             }
-            Assert.Null(MeshMiteredOffset.collapse_short_edges(verts, tris, 3e-7));
+            Assert.Null(MeshMiteredOffset.collapse_short_edges(verts, tris, 3e-7, out _));
             if (attached) return;
             foreach (Index3i f in tris.Skip(m.TriangleCount).ToList()) Assert.True(m.AppendTriangle(f) >= 0);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
@@ -207,7 +207,7 @@ namespace geometry3Sharp.Tests
                 tris.Add(new Index3i(i, j, j + 3));
                 tris.Add(new Index3i(i, j + 3, i + 3));
             }
-            Assert.Null(MeshMiteredOffset.collapse_short_edges(verts, tris, 1e-7));
+            Assert.Null(MeshMiteredOffset.collapse_short_edges(verts, tris, 1e-7, out _));
         }
 
         // a separate speck smaller than the collapse length: all its vertices would become one point that no kept triangle uses
@@ -225,7 +225,7 @@ namespace geometry3Sharp.Tests
                 tris.Add(new Index3i(k, k + 3, k + 2));
                 tris.Add(new Index3i(k + 1, k + 2, k + 3));
             }
-            Assert.Null(MeshMiteredOffset.collapse_short_edges(verts, tris, 1e-7));
+            Assert.Null(MeshMiteredOffset.collapse_short_edges(verts, tris, 1e-7, out _));
         }
 
         // the collapse length is the smaller of 1e-7 of the diagonal and 1e-3 d, and only SafeRounding has the run
@@ -282,9 +282,9 @@ namespace geometry3Sharp.Tests
             // 0 - 1 - 2 are a chain of short edges: 1 moves to 0, 2 stays (its short neighbour has moved)
             var verts = new[] { new Vector3d(0, 0, 0), new Vector3d(0.9, 0, 0), new Vector3d(1.8, 0, 0), new Vector3d(0, 5, 0) };
             var tris = new List<Index3i> { new Index3i(0, 1, 3), new Index3i(1, 2, 3) };
-            List<Index3i> collapsed = MeshMiteredOffset.collapse_short_edges(verts, tris, 1.0);
+            List<Index3i> collapsed = MeshMiteredOffset.collapse_short_edges(verts, tris, 1.0, out _);
             Assert.Equal(new[] { new Index3i(0, 2, 3) }, collapsed);
-            Assert.Null(MeshMiteredOffset.collapse_short_edges(verts, tris, 0.8));
+            Assert.Null(MeshMiteredOffset.collapse_short_edges(verts, tris, 0.8, out _));
         }
     }
 }

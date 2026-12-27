@@ -16,7 +16,10 @@ namespace g3
     /// Boundary modes: MinimalAreaDistortion (u = 0 on the boundary: lengths preserved, the conformal map
     /// with least area distortion), Disk (the boundary becomes a circle), TargetScaleFactors and TargetAngles
     /// (eg exterior angles of pi/2 at four corners give a rectangle). Only linear solves with two factorized
-    /// Laplacians, so it is fast. Flips are possible near very sharp target corners.
+    /// Laplacians, so it is fast. The map is not guaranteed free of flipped triangles (eg near very sharp
+    /// target corners, or where the scale factors vary a lot): with flipped, zero-area or nearly collapsed UV
+    /// triangles the status is FlippedTriangles and the
+    /// result keeps the map.
     /// </summary>
     public class BoundaryFirstFlattening
     {
@@ -241,7 +244,7 @@ namespace g3
                 BoundaryScaleFactors[pm.ToVertex[loop[k]]] = ub[k];
                 BoundaryAngles[pm.ToVertex[loop[k]]] = kt[k];
             }
-            return Result = pm.MakeResult(u, v);
+            return Result = ParameterizationResult.RejectFlipped(pm.MakeResult(u, v), "BFF");
         }
 
         // corner angles of a (nearly) degenerate triangle, summing to pi: the angles between its edges, and what

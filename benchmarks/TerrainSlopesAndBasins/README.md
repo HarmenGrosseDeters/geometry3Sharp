@@ -72,7 +72,7 @@ All `520` sanitized result rows (no geometry, no local paths) are published in:
 
 ## Results (`46f041ec` on `origin/master` `9ca7df4d`)
 
-**Not current.** Measured on 2026-12-25 before that day's changes to `TerrainSlopeDesign` (#3859, #3875, #3886, #3892) reached master. Do not quote the slope rates as today's; they are due to be measured again.
+**Not current.** Measured on 2026-12-25 with a library that lacks that day's changes to `TerrainSlopeDesign` (#3859, #3875, #3886, #3892). Do not quote these slope rates as today's; the current ones are under [Random USGS lidar ground](#random-usgs-lidar-ground-cloud-runners).
 
 Zero silent wrong answers across all `40` `pilot` runs, all `400` unseen `main` runs, and all `60` `LocalFrame = true` `stress` runs (`quantized_flat` + `synthetic`). On the `raw_utm` (`LocalFrame = false`) stress subset, the bidirectional catch-vs-region-border check (`1e-5 m`) catches `10/11` `Success` runs where `CatchLines` diverges from `SlopeRegion`'s border by `0.22 mm`–`5.06 mm` (filed as [#3908](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3908)); `0` timeouts, `0` crashes, `0` `not_judged`, `0` runs `> 20 s`.
 
@@ -166,6 +166,48 @@ Across all `520` runs, `42` are clean `refused` verdicts (`22` verified `NoDayli
 
 - **Library weakest point:** With `LocalFrame = true`, `TerrainSlopeDesign` has `0` silent wrong answers across `440` pilot+main and `60` flat stress runs, but refuses `auto_open` with `CompositeFailed` (`9/100` unseen, `6/15` flat stress, `#3817`) and `SlopeViolation` (`2/100` unseen, `2/15` flat stress, `#3818`); with `LocalFrame = false` at UTM coordinates (`raw_utm`), `CatchLines` diverges from `SlopeRegion`'s border by `0.22–5.06 mm` on `10/11` `Success` runs (`#3908`).
 - **Measurement weakest point:** Each tile was evaluated on an `80 x 80 m` (`12,800`-triangle) 1 m grid patch rather than a full `1000 x 1000 m` (`2M`-triangle) tile — keeping local runtime tractable (`~12 min` for `520` runs) but causing `5%` (`cut_pad`) and `10%` (`fill_pad`) verified `NoDaylight` exits on steep hillsides (`22–53 m` relief); `TerrainSlopeDesign` was also tested with constant slopes (`1:1.5`, `1:2.0`) without ramps or variable slopes.
+
+## Random USGS lidar ground (cloud runners)
+
+The NRW survey server refuses GitHub runners. `run_usgs.py` draws its tiles from the USGS 3D Elevation Program instead (public domain, open bucket of about
+2,300 point clouds) and runs the same driver, judge, scenarios and canaries on them. A draw is a data set, a random cell of at most 700 m and the ground around its middle; it is
+dropped if less than half of the 1 m squares have a ground point. Tile `i` depends on the seed, its group and `i` only; a download that fails ends the run.
+
+Random ground is mostly flat (median relief 2 to 5 m), so half of the tiles are a group of their own, `steep`: random among the ground with at least 15 m between
+the lowest and highest point of its middle 80 m. Steep patches are 240 m wide, because a slope up or down a hillside leaves 80 m of ground. The two rates are reported apart, with
+the relief; slopes that leave the patch (`NoDaylight`, confirmed by the judge) are counted apart. Every tile runs in three frames: `main` (map coordinates,
+`LocalFrame`), `stress` (heights in steps of 0.25 m) and `pilot` (map coordinates without `LocalFrame`). The log has the SHA-256 of the data set list and of all heights: equal values mean equal ground.
+
+Workflow `terrain-usgs-sample.yml` (manual; `ref` is the library commit, `tiles` 6 for a pilot). Locally, with `numpy`, `laspy` and `lazrs`:
+
+```bash
+python3 benchmarks/TerrainSlopesAndBasins/run_usgs.py fetch --data-dir /tmp/usgs --tiles 6
+python3 benchmarks/TerrainSlopesAndBasins/run_usgs.py run --data-dir /tmp/usgs --out /tmp/usgs/rows.jsonl
+```
+
+### Results of 2026-12-27 (library `e6bcd15c`)
+
+[Run 52080990671](https://github.com/HarmenGrosseDeters/geometry3Sharp/actions/runs/52080990671): harness `137feb17`, seed `2026122604`, 50 random and 50 steep tiles, canaries right.
+"Right of built" counts the three slope designs without those that leave the patch (`NoDaylight`, confirmed by the judge). The judge's verdicts as reported:
+
+| Group | Frame | Slopes right of built | Leave the patch | Basins right |
+|---|---|---:|---:|---:|
+| random | `LocalFrame` | 133 of 133 | 17 | 50 of 50 |
+| random | `LocalFrame`, heights in 0.25 m steps | 133 of 134 | 16 | 50 of 50 |
+| random | map coordinates, no `LocalFrame` | 126 of 133 | 17 | 50 of 50 |
+| steep | `LocalFrame` | 118 of 119 | 31 | 48 of 50 |
+| steep | `LocalFrame`, heights in 0.25 m steps | 118 of 119 | 31 | 50 of 50 |
+| steep | map coordinates, no `LocalFrame` | 117 of 120 | 30 | 48 of 50 |
+
+A separate blind check drew the 15 tiles with a reported case again and got the same 17 verdicts. It found no wrong slope:
+
+- One exact tie on a quantized tile (a hollow joined at depth exactly 0).
+- One quantized `fill_pad` where the judge's grid is too coarse for a 7 mm ridge.
+- Four basin rows where the judge's half level lies 1.4e-14 above the level the library was asked for, on a flat.
+- The rest are documented limits: two heights at a toe crossing, catch lines and composite volume without `LocalFrame` at map coordinates, and one refusal whose true answer is `NoDaylight`.
+
+Weak points: the other 85 tiles were not recomputed by the check. The judge accepts 0.25 m and 0.25 m³, and 14 of the 48 cut-and-fill designs of the random group move less than 0.25 m³,
+so "right" says little for those. Partial slopes of `NoDaylight` results were not judged. The two groups are never added into one rate.
 
 ## Usage & Reproduction
 

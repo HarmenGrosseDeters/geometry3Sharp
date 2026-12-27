@@ -27,7 +27,7 @@ Always reference **`geometry3Sharp_netstandard.csproj`**:
 
 ## Namespaces (`g3` vs. `gs`)
 
-Core types live in `g3`, while many higher-level mesh-processing operations live in `gs` (repair, alpha wrap, solidify, hole filling, wall thickness, deviation, Hausdorff and geodesic distances, intrinsic triangulations, offset, terrain). Include both in files that process meshes:
+Core types live in `g3`, while many higher-level mesh-processing operations live in `gs` (repair, alpha wrap, solidify, hole filling, wall thickness, deviation, Hausdorff and geodesic distances, intrinsic triangulations, offset, terrain; some, eg `PolyhedralGeodesicDistance`, `PlanarHoleFiller` and `ExactMeshBoolean`, are in `g3`). Include both in files that process meshes:
 
 ```csharp
 using g3;
@@ -117,9 +117,15 @@ tet.AppendTriangle(v0, v1, v3);
 tet.AppendTriangle(v1, v2, v3);
 tet.AppendTriangle(v2, v0, v3);
 
-// Procedural generator
+// Procedural generators
 DMesh3 box = new GridBox3Generator { EdgeVertices = 5 }.Generate().MakeDMesh();
+// CappedCylinderGenerator: float dimensions along +Y (y = 0 to Height); default NoSharedVertices = false gives a closed mesh
+DMesh3 cyl = new CappedCylinderGenerator {
+    BaseRadius = 1.5f, TopRadius = 1.5f, Height = 3.0f, Slices = 32, NoSharedVertices = false
+}.Generate().MakeDMesh();
 ```
+
+`CappedCylinderGenerator` uses `float` for `BaseRadius`, `TopRadius`, `Height`, `StartAngleDeg`, and `EndAngleDeg`, aligns the axis along `+Y` from `y = 0` to `y = Height`, and defaults `NoSharedVertices = false` (closed welded mesh; setting `NoSharedVertices = true` duplicates seam and cap rim vertices for UVs/sharp edges, leaving open boundaries).
 
 **Experimental:** `Cylinder3Generator` (the class may change) generates double-precision cylinders, frustums, and cones along an arbitrary `Origin` / `Axis` (or `Frame3d` via `SetFrame`), with optional `Centered`, `Capped`, and `UseApothem` (exact inscribed flat-wall distance) settings.
 
@@ -130,6 +136,18 @@ Compiled example: [MeshConstructionExample.cs](../examples/MeshConstructionExamp
 ## Unity Interop (`G3_USING_UNITY`)
 
 Because `geometry3Sharp_netstandard.csproj` targets `netstandard2.0`, it works in Unity projects. Defining `G3_USING_UNITY` in Unity's scripting defines enables implicit `float` conversions (and explicit `double` → `float` casts) between `g3` types (`Vector2f/d`, `Vector3f/d`, `Quaternionf/d`, `Ray3f`, `Colorf`, `AxisAlignedBox3f`) and their Unity equivalents.
+
+---
+
+## Flat Mesh Buffers (`DMesh3Buffers`, `DPolyMeshBuffers`)
+
+`DMesh3Buffers` and `DPolyMeshBuffers` bridge `DMesh3` and `DPolyMesh` directly to flat `double[]`/`float[]`/`int[]` buffers (and `Span<T>`/`ReadOnlySpan<T>` on `.NET 8+`) without file I/O or per-vertex calls:
+
+- **Import (`FromIndexedTriangles`, `FromPolygonBuffers`):** validates lengths, finiteness, and bounds, returning a typed `Status` instead of throwing. Options handle `FlipTriangleWinding` (Godot CW ↔ g3 CCW), `OriginOffset`, `NonManifoldPolicy` (`Refuse`, `SplitVertices`, `SkipTriangles`), and `SplitHighValenceVertices` (`> 32,766` triangles per vertex).
+- **Compact & surface export:** `ToCompactBuffersDouble/Float` pack positions, indices, attributes, and optional ID maps (`CopyCompactBuffers` writes into caller spans with zero allocation on compact meshes). `ToSurfaceBuffersByGroupDouble/Float` split by face group in ascending `GroupId` order for multi-material engine meshes.
+- **Triangle soup & polygon meshes:** `ToTriangleSoupDouble/Float` (and `CopyTriangleSoup`) emit `9 * TriangleCount` coordinates for physics colliders such as Godot `ConcavePolygonShape3D`. `DPolyMeshBuffers` round-trips CSR polygon buffers and triangulates via `ToTriangulatedBuffersDouble/Float`.
+
+Compiled example: [MeshBuffersExample.cs](../examples/MeshBuffersExample.cs).
 
 ---
 

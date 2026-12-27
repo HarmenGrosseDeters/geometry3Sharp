@@ -30,7 +30,7 @@ namespace g3.Examples
             disc = cut.Compute() ? cut.CutMesh : null;                // one disc per component
             if (disc == null)
                 return null;                                          // cut.Status, cut.Error say why
-            return new BoundaryFirstFlattening(disc).Compute();       // UVs by vertex id of disc
+            return new BoundaryFirstFlattening(disc).Compute();       // UVs by vertex id of disc; FlippedTriangles if the map folds
         }
 
         /// <summary> BFF with cones: curvature concentrated at automatically placed cones, cut through them. </summary>

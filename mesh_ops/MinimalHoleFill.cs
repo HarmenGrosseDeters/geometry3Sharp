@@ -1,4 +1,4 @@
-﻿// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
+// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
@@ -84,6 +84,8 @@ namespace gs
         public bool Apply()
         {
             FailureReason = "";
+            FillTriangles = new int[0];
+            FillVertices = new int[0];
             // the triangles around the loop before the fill: the back propagation can split an edge of the mesh (a fill diagonal that is
             // an edge outside already), which changes two of them; the check then judges those as part of the fill
             HashSet<(int, int, int)> aroundBefore = CheckFill ? triples_around_loop() : null;
@@ -359,8 +361,7 @@ namespace gs
 
                         double total_curv_cur = curvature_metric_cached(ev.a, ev.b, ov.a, ov.b);
 
-                        double a = aspect_metric(ei);
-                        if (a > 1)
+                        if (flip_improves_shape(ei) == false)
                             continue;
 
                         DMesh3.EdgeFlipInfo info;
@@ -553,17 +554,26 @@ namespace gs
 
 
 
-        double aspect_metric(int eid)
+        // Better triangles by their aspect ratio. Not where the hole touches itself: an edge between two corners of the rim at the same place stays, and is always taken, as its triangles
+        // vanish with it, while those of the flipped edge lie on each other, one facing each way. Where a triangle has no area before and after the flip,
+        // both ratios are infinite: there the clearly shorter edge is the better one, and else the edge stays
+        bool flip_improves_shape(int eid)
         {
+            Index2i ev = fillmesh.GetEdgeV(eid), ov = fillmesh.GetEdgeOpposingV(eid);
+            double length = fillmesh.GetVertex(ev.a).Distance(fillmesh.GetVertex(ev.b)), flipped = fillmesh.GetVertex(ov.a).Distance(fillmesh.GetVertex(ov.b));
+            if (length == 0 || flipped == 0)
+                return length > 0;
             Index3i ta, tb, ota, otb;
             MeshUtil.GetEdgeFlipTris(fillmesh, eid, out ta, out tb, out ota, out otb);
             double aspect_a = get_tri_aspect(fillmesh, ref ta);
             double aspect_b = get_tri_aspect(fillmesh, ref tb);
             double aspect_c = get_tri_aspect(fillmesh, ref ota);
             double aspect_d = get_tri_aspect(fillmesh, ref otb);
+            if (Math.Max(aspect_a, aspect_b) == double.PositiveInfinity && Math.Max(aspect_c, aspect_d) == double.PositiveInfinity)
+                return flipped < (1 - 1e-6) * length;
             double metric_ab = Math.Abs(aspect_a - 1.0) + Math.Abs(aspect_b - 1.0);
             double metric_cd = Math.Abs(aspect_c - 1.0) + Math.Abs(aspect_d - 1.0);
-            return metric_cd / metric_ab;
+            return metric_cd <= metric_ab;
         }
 
 
