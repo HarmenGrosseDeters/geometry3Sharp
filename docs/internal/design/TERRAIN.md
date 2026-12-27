@@ -1037,6 +1037,9 @@ documentation says so.
         nothing (fill mirrored).
       - A bound that fits is kept as it is, so designs that were certified keep their numbers. The run's own triangles
         keep the clamp above.
+    - **The terrain's outer edge.** A corner of t on that edge can lie beyond it by the rounding or a move. Such a candidate is no corner of
+      a cell of t (the crossings of t's edges with the terrain's edge are, class 4), so within m of a boundary edge it is left out. Farther out t
+      covers no terrain, and the design is not certified (D = +infinity).
     - **Which triangles.** A point moved from p0 to p1 changes the composite only within the interiors of the
       triangles (u, p0, p1) that its edges to its neighbours u sweep. Every composite triangle whose interior overlaps
       one of them is bounded (exact). The conforming mesh covers each such convex area, so those triangles form one

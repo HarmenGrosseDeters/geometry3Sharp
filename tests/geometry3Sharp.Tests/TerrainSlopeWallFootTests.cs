@@ -11,7 +11,8 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// TerrainSlopeDesign with Direction Auto and a toe that starts at the foot of a wall, a hair above or below the ground
     /// (#3870): the wall rises above the slope surface again beyond the catch line and stays, but the snap certificate
-    /// compared it with the slope there and refused the design ("changed the surface by up to 3").
+    /// compared it with the slope there and refused the design ("changed the surface by up to 3"). Also a second false alarm of
+    /// the certificate, at the terrain's outer edge.
     /// </summary>
     public class TerrainSlopeWallFootTests
     {
@@ -112,6 +113,37 @@ namespace geometry3Sharp.Tests
             // (map coordinates without LocalFrame: each height is rounded to 1e-9, each position likewise, on 100 m2)
             Built(d, name, s.Scale, name == "utm" ? 1e-4 : 1e-6);
             if (s.IsExact) Assert.Equal("", Invariance.Difference(r.Composite, Invariance.MappedBack(d.Composite, s)));
+        }
+
+        // rough ground of 10 m x 10 m near whose edge the slope runs out of the terrain: corners of the slope part lie on
+        // the turned edge, rounded across it, next to moved catch points. The certificate found no terrain there and
+        // refused the design ("changed the surface by up to Infinity")
+        [Theory]
+        [InlineData(399, TerrainSlopeDesign.Statuses.NoDaylight)]
+        [InlineData(1268, TerrainSlopeDesign.Statuses.NoDaylight)]
+        [InlineData(2297, TerrainSlopeDesign.Statuses.NoDaylight)]
+        [InlineData(4288, TerrainSlopeDesign.Statuses.Success)]
+        public void CornerRoundedAcrossTheTerrainsEdge(int seed, TerrainSlopeDesign.Statuses expected)
+        {
+            var r = new Random(seed);
+            Matrix3d turn = PortableMath.AxisAngleMatrixD(Vector3d.AxisZ, r.Next(360) + 0.65);
+            double origin = new[] { 0.0, 300, 500000 }[r.Next(3)];
+            Func<double, double, double, Vector3d> at = (x, y, z) => turn * new Vector3d(x, y, 0) + new Vector3d(origin, origin, 50 + z);
+            const int n = 10;
+            var t = new DMesh3();
+            for (int x = 0; x <= n; ++x)
+                for (int y = 0; y <= n; ++y) t.AppendVertex(at(x, y, (r.Next(5) + (r.Next(3) == 0 ? r.Next(50) : 0)) / 10.0));
+            for (int x = 0; x < n; ++x)
+                for (int y = 0; y < n; ++y) {
+                    int p = x * (n + 1) + y, q = p + n + 1;
+                    t.AppendTriangle(p, q, q + 1); t.AppendTriangle(p, q + 1, p + 1);
+                }
+            double h = 0.1 * r.Next(5);
+            var d = new TerrainSlopeDesign() { Terrain = t, Tolerance = 0.05, BuildComposite = true, LocalFrame = origin > 1000 };
+            d.Direction = TerrainSlopeDesign.Directions.Auto;
+            d.Toes.Add(SlopeToe.Constant(new List<Vector3d> { at(3, 2, h), at(7, 2, h) }, false, SlopeToe.Sides.Right, SlopeSpec.Ratio(0.5)));
+            d.Compute();
+            Assert.True(d.Status == expected, d.Status + " " + d.Message);
         }
     }
 }

@@ -157,6 +157,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(double.PositiveInfinity, Bound(Plane((x, y) => 0, -20, -20, 5, 40), Away()));
         }
 
+        // t reaches beyond the terrain's outer edge by no more than the move (0.01): the part beyond holds no terrain, and
+        // the crossings of t's edges with that edge are candidates: there the terrain is 1 below t. Farther out than the move:
+        // not certified
+        [Fact]
+        public void AcrossTheTerrainsEdge()
+        {
+            foreach (double beyond in new[] { 1e-12, 0.005, 0.0099 })
+                Assert.Equal(1.0, Bound(Plane((x, y) => -0.1 * x, -20, -20, 10, 40), Away(), null, -1, 0.01,
+                                        new Vector3d(0, 0, 0), new Vector3d(10 + beyond, 0, 0), new Vector3d(0, 10, 0)), 12);
+            Assert.Equal(double.PositiveInfinity, Bound(Plane((x, y) => -0.1 * x, -20, -20, 10, 40), Away(), null, -1, 0.01,
+                                                        new Vector3d(0, 0, 0), new Vector3d(10.011, 0, 0), new Vector3d(0, 10, 0)));
+            // (a sliver wholly beyond the edge, 5 above the terrain's height there, has nothing to be compared with)
+            Assert.Equal(0.0, Bound(Plane((x, y) => 0, -20, -20, 10, 40), Away(), null, -1, 0.01,
+                                    new Vector3d(10.001, 0, 5), new Vector3d(10.005, 0, 5), new Vector3d(10.001, 5, 5)));
+        }
+
         // the step's capsule is around the boundary edge, not its line: the cut slope at z = -1 on an L-shaped domain
         // whose edge on y = -0.1 runs from x = -20 to -5 only (below it, for x > -5, the domain goes on). The slope
         // triangle of that edge, (a, b, q), overlaps t, so the edge is tested: near t the overlap is within m (0.5) of

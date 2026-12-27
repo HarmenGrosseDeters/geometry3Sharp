@@ -979,6 +979,22 @@ namespace gs
             }
         }
 
+        // p lies within m of a boundary edge of the surface (exact)
+        static bool at_border(SurfaceIndex s, RPoint p, double m, List<int> buffer)
+        {
+            AxisAlignedBox2d box = p.Box;
+            box.Expand(ExactInterval.Up(m));
+            foreach (int t in s.In(box, buffer)) {
+                Index3i te = s.M.GetTriEdges(t);
+                foreach (int e in new[] { te.a, te.b, te.c }) {
+                    if (s.M.IsBoundaryEdge(e) == false) continue;
+                    Index2i ev = s.M.GetEdgeV(e);
+                    if (within_of_segment(s.M.GetVertex(ev.a).xy, s.M.GetVertex(ev.b).xy, m, p)) return true;
+                }
+            }
+            return false;
+        }
+
         // the points do not all lie on one line (exact)
         static bool span(List<RPoint> p)
         {
@@ -1097,9 +1113,9 @@ namespace gs
             // holds it if it holds them. Per triangle, not per run: at a corner of the toe the run's overlap is a sliver
             // along each of the two toe segments, which no one capsule holds, while each triangle's part lies along one)
             var stepOnly = new bool[slopes.Count];
+            double bm = Math.Max(Math.Max(Math.Abs(box.Min.x), Math.Abs(box.Max.x)), Math.Max(Math.Abs(box.Min.y), Math.Abs(box.Max.y)));
+            double step = ExactInterval.Up(maxMove + 8 * (ExactInterval.Up(bm) - bm));
             {
-                double bm = Math.Max(Math.Max(Math.Abs(box.Min.x), Math.Abs(box.Max.x)), Math.Max(Math.Abs(box.Min.y), Math.Abs(box.Max.y)));
-                double step = ExactInterval.Up(maxMove + 8 * (ExactInterval.Up(bm) - bm));
                 for (int r = 0; r < slopes.Count; ++r) {
                     if (r == ownRun || overlapping[r].Count == 0) continue;
                     DMesh3 a = slopes[r].M;
@@ -1141,7 +1157,12 @@ namespace gs
                 if (terrain.Containing(terrain.In(x.Box, buffer), x, out terr) == false) {
                     // (a point beyond the overlays' terrain triangles: the wider index, if there is one)
                     SurfaceIndex w = wider != null ? wider() : null;
-                    if (w == null || w.Containing(w.In(x.Box, buffer), x, out terr) == false) return double.PositiveInfinity;
+                    if (w == null || w.Containing(w.In(x.Box, buffer), x, out terr) == false) {
+                        // (a point that the rounding or the moves put across the terrain's outer edge: no corner of a cell
+                        // of t, the crossings of t's edges with that edge are; farther out t covers no terrain)
+                        if (at_border(w ?? terrain, x, step, buffer)) continue;
+                        return double.PositiveInfinity;
+                    }
                 }
                 ExactInterval zi;
                 bool zok = tp.At(x, out zi);
@@ -1181,6 +1202,8 @@ namespace gs
                             }
                         }
                     }
+            // (no candidate on the terrain: t is a sliver beyond its outer edge)
+            if (double.IsNegativeInfinity(up)) return 0;
             // (MinExact / MaxExact: the bound goes to SnapTriangleBounds (tests); the sign of a zero is the same on every runtime)
             return MathUtil.MaxExact(up, -low);
         }
