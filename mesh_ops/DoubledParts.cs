@@ -48,6 +48,24 @@ namespace gs
         {
             if (MeshRobustRepairRepeats.HasEqualKeys(mesh) == false)
                 return null;
+            // (always at a size of about 1, so that no step depends on the size: volumes are products of three lengths, infinite or 0 from about 2^340 or 2^-340 on, and Vector3d.Normalized takes an edge
+            // below 2^-52 for a point)
+            double scale = MeshRepairMetrics.unit_scale_for_mesh(mesh, true, 0, 0);
+            if (scale == 1)
+                return FindAtScale(mesh, maxOpenShare);
+            var copy = new DMesh3(mesh);
+            MeshRepairMetrics.ScaleVertices(copy, scale);
+            DoubledParts found = FindAtScale(copy, maxOpenShare);
+            if (found != null) {
+                // (one division after the other: the power of the scale itself can be out of range)
+                found.Volume = found.Volume / scale / scale / scale;
+                found.Area = found.Area / scale / scale;
+            }
+            return found;
+        }
+
+        static DoubledParts FindAtScale(DMesh3 mesh, double maxOpenShare)
+        {
             var ids = new Dictionary<Vector3d, int>();
             var points = new List<Vector3d>();
             var pos = new int[mesh.MaxVertexID];

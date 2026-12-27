@@ -1721,6 +1721,38 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void LasWriterExample_RoundTripsUtmCloudAndPreservesAttributes()
+        {
+            LasWriteResult writeResult;
+            bool streamStayedOpen;
+            bool deterministicBytes;
+            LasPointCloud roundTrip = LasWriterExample.RoundTripUtmCloud(out writeResult, out streamStayedOpen, out deterministicBytes);
+
+            Assert.True(writeResult.Ok);
+            Assert.Equal(LasWriteStatus.Success, writeResult.Status);
+            Assert.Equal(4L, writeResult.PointsWritten);
+            Assert.True(writeResult.BytesWritten > 375L);
+            Assert.True(streamStayedOpen);
+            Assert.True(deterministicBytes);
+            Assert.NotNull(roundTrip);
+            Assert.Equal(4, roundTrip.Count);
+            Assert.Equal(new Version(1, 4), roundTrip.Version);
+            Assert.Equal(8, roundTrip.PointFormat);
+            Assert.True(roundTrip.HasGpsTime);
+            Assert.True(roundTrip.HasRgb);
+            Assert.True(roundTrip.HasNir);
+            Assert.Equal(new byte[] { 2, 2, 6, 5 }, roundTrip.Classification);
+            Assert.Equal(new ushort[] { 1200, 1450, 3200, 900 }, roundTrip.Intensity);
+            Assert.Equal(new double[] { 123456.125, 123456.25, 123456.5, 123456.75 }, roundTrip.GpsTime);
+            Assert.Equal(new ushort[] { 15000, 16000, 8000, 42000 }, roundTrip.Nir);
+            Assert.Equal(new LasColor16(40000, 12000, 8000), roundTrip.Rgb[2]);
+            Assert.True(roundTrip.IsOverlap(2));
+            Assert.Contains("UTM zone 32N", roundTrip.CrsWkt);
+            Assert.Equal(roundTrip.Bounds.Min, roundTrip.HeaderBounds.Min);
+            Assert.Equal(roundTrip.Bounds.Max, roundTrip.HeaderBounds.Max);
+        }
+
+        [Fact]
         public void RemeshedUVTransferExample_UVsSurviveRemeshAndDecimation()
         {
             DMesh3 src = ScenarioInputs.HeightGridMesh(40, 2.0, (x, y) => 0.15 * Math.Sin(3 * x) * Math.Cos(2 * y));
@@ -2524,6 +2556,23 @@ namespace geometry3Sharp.Tests
             Assert.Equal(5, poly.VertexCount);
             Assert.Equal(2, poly.FaceCount);
             Assert.Equal(3, triBuf.TriangleCount);
+        }
+
+        [Fact]
+        public void SystemNumericsInteropExample_ConvertsVectorsPlanesFramesAndSpans()
+        {
+#if NET8_0_OR_GREATER
+            SystemNumericsInteropExample.Summary s = SystemNumericsInteropExample.Run();
+            Assert.True(s.DirectFloatError > 0.1, $"expected direct UTM float error > 0.1, got {s.DirectFloatError}");
+            Assert.Equal(0.0, s.OffsetFloatError, 12);
+            Assert.Equal(s.UtmExpected, s.UtmRoundTripped);
+            Assert.Equal(s.PlaneG3Distance, s.PlaneDotCoordinate, 5);
+            Assert.True(
+                System.Math.Abs(s.FrameTransformedByMatrix4x4.X - s.FrameTransformedByG3.x) < 1e-5 &&
+                System.Math.Abs(s.FrameTransformedByMatrix4x4.Y - s.FrameTransformedByG3.y) < 1e-5 &&
+                System.Math.Abs(s.FrameTransformedByMatrix4x4.Z - s.FrameTransformedByG3.z) < 1e-5);
+            Assert.Equal(new Vector3f(14f, 25f, 36f), s.SpanMutatedVertex);
+#endif
         }
     }
 }

@@ -9,6 +9,7 @@ This guide covers project setup, target frameworks, namespaces, core `DMesh3` co
 Always reference **`geometry3Sharp_netstandard.csproj`**:
 
 - **Targets:** `net10.0` and `netstandard2.0` (compatible with .NET Framework 4.6.1+ / 4.8 and Unity).
+- **NativeAOT & trimming:** `net10.0+` builds set `<IsAotCompatible>true</IsAotCompatible>`.
 - **Zero external dependencies:** the core package has no third-party runtime dependencies.
 - **API compatibility:** stays public-API-compatible with upstream `geometry3Sharp 1.0.324` (validated during `dotnet pack`).
 - **XML docs & symbols:** `dotnet pack` ships XML API documentation (`.xml`) and symbols (`.snupkg`).
@@ -57,7 +58,7 @@ Most non-trivial operations follow the same pattern:
 3. Call `Compute()`, `Apply()`, or `Cut()`.
 4. Check the `bool` return value and inspect `Status`, `Error`, or diagnostic fields before using the result.
 
-Most operations report failures via status enums and error strings rather than throwing exceptions on geometric failure cases.
+Most operations report failures via status enums and error strings rather than throwing exceptions on geometric failure cases. Operations that accept `ProgressCancel` support `CancellationToken` cancellation (`ProgressCancel.FromToken`). `ProgressCancel` also carries an optional `IProgress<OperationProgress>` reporting channel (`ProgressCancel.FromProgress`, `OperationProgress`); no library operation reports progress to it yet.
 
 ### 3. In-Place vs. New Output Mesh
 
@@ -131,6 +132,19 @@ DMesh3 cyl = new CappedCylinderGenerator {
 **Experimental:** `Cylinder3Generator` (the class may change) generates double-precision cylinders, frustums, and cones along an arbitrary `Origin` / `Axis` (or `Frame3d` via `SetFrame`), with optional `Centered`, `Capped`, and `UseApothem` (exact inscribed flat-wall distance) settings.
 
 Compiled example: [MeshConstructionExample.cs](../examples/MeshConstructionExample.cs).
+
+---
+
+## `System.Numerics` Interop (.NET 8+)
+
+The packaged `net10.0` target (and `net8.0+` when compiled from source) exposes `SystemNumericsInterop` in `g3`, providing extension methods between `g3` math types and `System.Numerics` SIMD types while keeping `netstandard2.0` free of external `System.Memory` / `System.Numerics.Vectors` NuGet dependencies:
+
+- **Vectors & quaternions:** `ToNumerics()`, `ToG3()`, and `ToG3Double()`. Double-precision vectors (`Vector2d`, `Vector3d`) also accept an `originOffset` (`ToNumerics(originOffset)`, `ToG3Double(originOffset)`) to subtract large world coordinates (such as UTM) in double precision before narrowing to `float`.
+- **Planes:** `Plane3f`/`Plane3d` (`Dot(Normal, P) - Constant = 0`) negate the offset when converting to/from `System.Numerics.Plane` (`Dot(Normal, P) + D = 0`, so `D = -Constant`).
+- **Matrices & frames:** `ToMatrix4x4()` transposes the 3x3 linear block of `Matrix3f`/`Matrix3d`/`Frame3f`/`Frame3d` into row-vector `Matrix4x4` layout (`M41..M43` holds `Origin`), so `Vector3.Transform(p.ToNumerics(), f.ToMatrix4x4())` equals `f.FromFrameP(p).ToNumerics()`. `ToFrame3f()` / `ToFrame3d()` require an affine matrix (finite entries, last column `(0, 0, 0, 1)` with `M44` within `1e-5` to accommodate `Matrix4x4.Invert` rounding), extract `Origin`, and Gram-Schmidt orthonormalize the upper-left 3x3 basis (`X -> Y -> Z`, throwing `ArgumentException` when any axis is zero or the normalized determinant is `<= 1e-6`).
+- **Zero-copy spans:** `AsNumericsSpan()`, `AsNumericsReadOnlySpan()`, `AsG3Span()`, and `AsG3ReadOnlySpan()` cast contiguous `Span`/`ReadOnlySpan` buffers of `Vector2f`, `Vector3f`, `Vector4f`, and `Quaternionf` in place via `MemoryMarshal.Cast`.
+
+Compiled example: [SystemNumericsInteropExample.cs](../examples/SystemNumericsInteropExample.cs).
 
 ---
 
