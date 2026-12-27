@@ -20,12 +20,13 @@ namespace gs
         public int MoreDepthForBigCells = 2;
         public int MaxCoarseLevel = 2;
         internal HashSet<long>[] SmallCells;        // per level
+        // (besides those that are)
         internal void KeepSmall(IEnumerable<Vector3i> cells, int rings)
         {
             var at = new HashSet<Vector3i>(cells);
-            SmallCells = new HashSet<long>[MaxCoarseLevel + 1];
+            if (SmallCells == null) SmallCells = new HashSet<long>[MaxCoarseLevel + 1];
             for (int k = 1; k <= MaxCoarseLevel; ++k) {
-                var set = SmallCells[k] = new HashSet<long>(EdgeKeyComparer.Instance);
+                var set = SmallCells[k] = SmallCells[k] ?? new HashSet<long>(EdgeKeyComparer.Instance);
                 foreach (Vector3i c in at) {
                     int x0 = Math.Max(0, c.x - rings) >> k, y0 = Math.Max(0, c.y - rings) >> k, z0 = Math.Max(0, c.z - rings) >> k;
                     for (int l = z0; l <= (c.z + rings) >> k; ++l) for (int j = y0; j <= (c.y + rings) >> k; ++j) for (int i = x0; i <= (c.x + rings) >> k; ++i) set.Add(OctreeKey.Pack3(i, j, l));

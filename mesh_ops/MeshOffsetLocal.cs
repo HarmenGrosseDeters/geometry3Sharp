@@ -22,6 +22,12 @@ namespace gs
             public List<Vector3i> Cells;
             public bool OnlyPart;            // the grid has larger cells elsewhere (LargerCells): as for Finest there is no contour of the whole to fall back to
             public Func<List<Vector3i>, DualContouring> Contour;
+            // LargerCells: false: the cells around the given ones can't be made small. changed: some were, and the contour here is a new one
+            public delegate bool SmallAround(List<Vector3i> cells, out bool changed);
+            public SmallAround MakeSmall;
+            // LargerCells: what became small is not checked yet, by the check of the places in Owed (of a mesh, but for those that the second argument says are done): the next round that is kept does it
+            public Func<DMesh3, Func<Vector3d, bool>, Cover> Owed;
+            public bool Unchecked, SinceResult;      // (SinceResult: cells became small after the result that the repair started from)
         }
 
         // rings of cells around the refined ones: triangles with a corner within Replace come from the new contour, the others from the coarse one; those that differ have a
@@ -46,6 +52,135 @@ namespace gs
             }
             return found >= 0;
         }
+        // the triangle that runs along its edge from a to b (-1: none)
+        static int along(DMesh3 mesh, int a, int b)
+        {
+            int e = mesh.FindEdge(a, b);
+            if (e == DMesh3.InvalidID) return -1;
+            Index2i t = mesh.GetEdgeT(e);
+            for (int k = 0; k < 2; ++k) {
+                if (t[k] == DMesh3.InvalidID) continue;
+                Index3i v = mesh.GetTriangle(t[k]);
+                if ((v.a == a && v.b == b) || (v.b == a && v.c == b) || (v.c == a && v.a == b)) return t[k];
+            }
+            return -1;
+        }
+
+        internal int SeamMatched { get; private set; }      // (tests) triangles beyond the replaced rings that were taken from the new contour, or left out of the old one
+        // (LargerCells) The old contour and the new one come from two methods, and where triangles were moved apart they split some quads along different diagonals. So the border between them follows the
+        // edges that both have: a triangle of the new one is added across an edge that the old one does not have, and one of the old is left out where the new one does not have its edge. Both only grow,
+        // so this ends. false: it would go farther than the new contour is right (misfit: the cells there). twin: the vertex of the old contour at the place of each new one, or -1
+        bool match_seam(DMesh3 coarse, DMesh3 fresh, bool[] drop, Func<Vector3d, int, bool> within, Vector3d origin, double h, List<Vector3i> misfit, out int[] twin, out bool[] keep, out bool[] take)
+        {
+            const int Right = LocalContoured - 1;
+            var near = new Dictionary<Vector3i, List<int>>();
+            foreach (int v in coarse.VertexIndices()) {
+                Vector3d p = coarse.GetVertex(v);
+                if (!within(p, LocalContoured)) continue;
+                Vector3i c = cell_at(p, origin, h);
+                List<int> l;
+                if (!near.TryGetValue(c, out l)) near[c] = l = new List<int>();
+                l.Add(v);
+            }
+            twin = new int[fresh.MaxVertexID];
+            var back = new Dictionary<int, int>();
+            for (int v = 0; v < twin.Length; ++v) {
+                twin[v] = -1;
+                int o;
+                if (fresh.IsVertex(v) && near_seam(near, coarse, fresh.GetVertex(v), origin, h, out o) && !back.ContainsKey(o)) { twin[v] = o; back[o] = v; }
+            }
+            keep = new bool[coarse.MaxTriangleID]; take = new bool[fresh.MaxTriangleID];
+            var todo = new Queue<Index2i>();      // (0: of the old contour, 1: of the new one; its ID)
+            foreach (int t in coarse.TriangleIndices()) {
+                Index3i v = coarse.GetTriangle(t);
+                keep[t] = !(drop[v.a] || drop[v.b] || drop[v.c]);
+                if (!keep[t]) continue;
+                Index3i nb = coarse.GetTriNeighbourTris(t);
+                for (int k = 0; k < 3; ++k) {
+                    Index3i o = nb[k] == DMesh3.InvalidID ? v : coarse.GetTriangle(nb[k]);
+                    if (drop[o.a] || drop[o.b] || drop[o.c]) { todo.Enqueue(new Index2i(0, t)); break; }
+                }
+            }
+            foreach (int t in fresh.TriangleIndices()) {
+                Index3i v = fresh.GetTriangle(t);
+                take[t] = within(fresh.GetVertex(v.a), LocalReplace) || within(fresh.GetVertex(v.b), LocalReplace) || within(fresh.GetVertex(v.c), LocalReplace);
+                if (take[t]) todo.Enqueue(new Index2i(1, t));
+            }
+            while (todo.Count > 0) {
+                Index2i at = todo.Dequeue();
+                bool old = at.a == 0;
+                if (!(old ? keep : take)[at.b]) continue;
+                Index3i v = (old ? coarse : fresh).GetTriangle(at.b);
+                for (int k = 0; k < 3; ++k) {
+                    int a = v[k], b = v[(k + 1) % 3], a2, b2, add = -1, leave = -1;
+                    if (old) {
+                        int next = along(coarse, b, a);
+                        if (next >= 0 && keep[next]) continue;
+                        if (back.TryGetValue(a, out a2) && back.TryGetValue(b, out b2)) add = along(fresh, b2, a2);
+                        if (add < 0) leave = at.b;
+                    } else {
+                        a2 = twin[a]; b2 = twin[b];
+                        int same = a2 < 0 || b2 < 0 ? -1 : along(coarse, a2, b2), next = a2 < 0 || b2 < 0 ? -1 : along(coarse, b2, a2);
+                        if (same >= 0 && keep[same]) leave = same;      // (the same place twice)
+                        if (next >= 0 && keep[next]) {
+                            int other = along(fresh, b, a);
+                            if (other >= 0 && take[other]) leave = next;
+                        } else {
+                            add = along(fresh, b, a);
+                            if (add < 0) return false;      // (the rim of the part)
+                        }
+                    }
+                    if (add >= 0 && !take[add]) {
+                        if (!seam_moves(fresh, add, Right, within, origin, h, misfit)) return false;
+                        take[add] = true; todo.Enqueue(new Index2i(1, add));
+                    }
+                    if (leave >= 0 && keep[leave]) {
+                        if (!seam_moves(coarse, leave, Right, within, origin, h, misfit)) return false;
+                        keep[leave] = false;
+                        Index3i nb = coarse.GetTriNeighbourTris(leave);
+                        for (int q = 0; q < 3; ++q) if (nb[q] != DMesh3.InvalidID && keep[nb[q]]) todo.Enqueue(new Index2i(0, nb[q]));
+                        if (leave == at.b && old) break;
+                    }
+                }
+            }
+            return true;
+        }
+        bool seam_moves(DMesh3 mesh, int t, int rings, Func<Vector3d, int, bool> within, Vector3d origin, double h, List<Vector3i> misfit)
+        {
+            Index3i v = mesh.GetTriangle(t);
+            ++SeamMatched;
+            if (within(mesh.GetVertex(v.a), rings) && within(mesh.GetVertex(v.b), rings) && within(mesh.GetVertex(v.c), rings)) return true;
+            for (int k = 0; k < 3; ++k) misfit.Add(cell_at(mesh.GetVertex(v[k]), origin, h));
+            return false;
+        }
+
+        // each of the two crosses nothing in itself, but near the seam they need not be the same
+        static bool crosses_at_seam(DMesh3 result, Func<Vector3d, int, bool> within, double h)
+        {
+            var zone = new DMesh3(MeshComponents.None);
+            var ids = new Dictionary<int, int>();
+            foreach (int t in result.TriangleIndices()) {
+                Index3i v = result.GetTriangle(t);
+                Vector3d a = result.GetVertex(v.a), b = result.GetVertex(v.b), c = result.GetVertex(v.c);
+                bool reaches = within(a, LocalContoured) || within(b, LocalContoured) || within(c, LocalContoured);
+                if (!reaches) {      // (a triangle of larger cells: with no corner there)
+                    AxisAlignedBox3d box = result.GetTriBounds(t);
+                    if (box.MaxDim <= h) continue;
+                    int nx = (int)Math.Ceiling(box.Width / h), ny = (int)Math.Ceiling(box.Height / h), nz = (int)Math.Ceiling(box.Depth / h);
+                    for (int l = 0; l <= nz && !reaches; ++l) for (int j = 0; j <= ny && !reaches; ++j) for (int i = 0; i <= nx && !reaches; ++i)
+                        reaches = within(new Vector3d(Math.Min(box.Max.x, box.Min.x + i * h), Math.Min(box.Max.y, box.Min.y + j * h), Math.Min(box.Max.z, box.Min.z + l * h)), LocalContoured);
+                    if (!reaches) continue;
+                } else if (within(a, LocalReplace - 2) && within(b, LocalReplace - 2) && within(c, LocalReplace - 2)) continue;      // (well inside the new contour)
+                var n = new Index3i();
+                for (int k = 0; k < 3; ++k) {
+                    int id;
+                    if (!ids.TryGetValue(v[k], out id)) ids[v[k]] = id = zone.AppendVertex(result.GetVertex(v[k]));
+                    n[k] = id;
+                }
+                zone.AppendTriangle(n);
+            }
+            return MeshRepairMetrics.HasSelfIntersections(zone);
+        }
         internal int ReusedRounds { get; private set; }        // of these, the ones that started from the round before
         internal int LocalTriangles { get; private set; }      // (tests) of the last contour of a part
 
@@ -58,7 +193,7 @@ namespace gs
         {
             nearby = null;
             if (!b.CoarseFree || (!b.Finest && (!LocalRefinement || tol > h))) return null;
-            int covered = (int)Math.Ceiling(covered_reach(h, h, tol) - 1e-9);      // (6 at the default tolerance)
+            int covered = (int)Math.Ceiling(covered_reach(h, h, tol) - 1e-9) + (largerPath ? LocalContoured - 1 - LocalReplace : 0);      // (6 at the default tolerance; match_seam replaces up to two rings more)
             // the rings, as the distance of a cell from the region
             var ring = new Dictionary<long, int>(EdgeKeyComparer.Instance);
             var front = new List<Vector3i>(cells);
@@ -105,13 +240,16 @@ namespace gs
             foreach (int v in coarse.VertexIndices()) drop[v] = within(coarse.GetVertex(v), LocalReplace);
             Func<Index3i, bool> dropped = (t) => drop[t.a] || drop[t.b] || drop[t.c];
             var result = new DMesh3();
+            int[] twin = null; bool[] keep = null, take = null;
+            if (largerPath && !match_seam(coarse, fresh, drop, within, origin, h, b.Misfit, out twin, out keep, out take)) return null;
             var map = new int[coarse.MaxVertexID];
             for (int v = 0; v < map.Length; ++v) map[v] = -1;
             var seam = new Dictionary<Vector3d, int>();
             var stayed = new List<int>();      // (the triangle of the coarse contour for each kept one, whose ID is its place here)
             foreach (int t in coarse.TriangleIndices()) {
                 Index3i v = coarse.GetTriangle(t);
-                if (dropped(v)) { for (int k = 0; k < 3; ++k) if (!drop[v[k]]) seam[coarse.GetVertex(v[k])] = v[k]; continue; }
+                if (keep != null) { if (!keep[t]) continue; }
+                else if (dropped(v)) { for (int k = 0; k < 3; ++k) if (!drop[v[k]]) seam[coarse.GetVertex(v[k])] = v[k]; continue; }
                 for (int k = 0; k < 3; ++k) if (map[v[k]] < 0) map[v[k]] = result.AppendVertex(coarse.GetVertex(v[k]));
                 if (result.AppendTriangle(map[v.a], map[v.b], map[v.c]) < 0) return null;
                 stayed.Add(t);
@@ -119,18 +257,9 @@ namespace gs
             // and those of the new one there
             var freshMap = new int[fresh.MaxVertexID];
             for (int v = 0; v < freshMap.Length; ++v) freshMap[v] = -1;
-            Dictionary<Vector3i, List<int>> seamNear = null;
-            if (largerPath) {
-                seamNear = new Dictionary<Vector3i, List<int>>();
-                foreach (var kv in seam) {
-                    Vector3i c = cell_at(kv.Key, origin, h);
-                    List<int> l;
-                    if (!seamNear.TryGetValue(c, out l)) seamNear[c] = l = new List<int>();
-                    l.Add(kv.Value);
-                }
-            }
             var use = new List<Index3i>();
-            foreach (Index3i v in fresh.Triangles())
+            if (take != null) { foreach (int t in fresh.TriangleIndices()) if (take[t]) use.Add(fresh.GetTriangle(t)); }
+            else foreach (Index3i v in fresh.Triangles())
                 if (within(fresh.GetVertex(v.a), LocalReplace) || within(fresh.GetVertex(v.b), LocalReplace) || within(fresh.GetVertex(v.c), LocalReplace)) use.Add(v);
             int joinedFrom = result.MaxTriangleID;
             foreach (Index3i v in use) {
@@ -140,21 +269,24 @@ namespace gs
                     if (id < 0) {
                         Vector3d p = fresh.GetVertex(v[k]);
                         int o;
-                        if (seam.TryGetValue(p, out o) && map[o] >= 0) id = map[o];
-                        else if (seamNear != null && near_seam(seamNear, coarse, p, origin, h, out o) && map[o] >= 0) id = map[o];
+                        if (twin != null) id = twin[v[k]] >= 0 && map[twin[v[k]]] >= 0 ? map[twin[v[k]]] : result.AppendVertex(p);
+                        else if (seam.TryGetValue(p, out o) && map[o] >= 0) id = map[o];
                         else id = result.AppendVertex(p);
                         freshMap[v[k]] = id;
                     }
                     at[k] = id;
                 }
-                if (result.AppendTriangle(at.a, at.b, at.c) < 0) return null;
+                if (result.AppendTriangle(at.a, at.b, at.c) < 0) {
+                    if (b.OnlyPart) for (int k = 0; k < 3; ++k) b.Misfit.Add(cell_at(result.GetVertex(at[k]), origin, h));
+                    return null;
+                }
             }
             if (!asWhole) collapse_flat(result, joinedFrom);      // (never the kept triangles: their deviation is not measured again)
             string reject = refined_reject_reason(dc, first, result, false);
             if (reject == "degenerate triangle") RefineRejectReason = reject;      // (the contour of the whole grid has the same triangle)
             if (reject != "") {
                 // (a quad at the seam is split along its other diagonal where triangles were moved apart: the cells there for a second try)
-                if (b.Previous != null)
+                if (b.Previous != null || b.OnlyPart)
                     foreach (int e in result.BoundaryEdgeIndices()) {
                         Index2i v = result.GetEdgeV(e);
                         b.Misfit.Add(cell_at(result.GetVertex(v.a), origin, h)); b.Misfit.Add(cell_at(result.GetVertex(v.b), origin, h));
@@ -171,6 +303,8 @@ namespace gs
                     if ((o.a == p && o.b == q) || (o.b == p && o.c == q) || (o.c == p && o.a == q)) return null;
                 }
             }
+
+            if (largerPath && crosses_at_seam(result, within, h)) return null;
 
             // the band: the kept triangles are those certified before, except the ones that were not
             var added = new DMesh3();

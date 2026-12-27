@@ -16,17 +16,17 @@ namespace gs
         public bool UsedLargerCells { get; private set; }
         internal string LargerReason = "";      // (tests) why not
         internal LargeCellContour LargerMaker;  // (tests) of the last run
-        internal int LargerJoined, LargerWholeAgain;      // (tests) contours with small cells around a missing place: only the part that changes, or the whole
+        internal int LargerJoined, LargerWholeAgain, LargerMadeSmall;      // (tests) contours with small cells around a missing place: only the part that changes, or the whole
         internal bool LargerWholeForTests;
         internal double MaxLargerShare = 0.7;   // of the cells of a grid of one size. Real models have 0.2 to 0.56 where larger cells pay, 0.8 where they don't
         bool largerPath;
-        const int SmallRings = 10;              // cells around a missing place that stay small: the refined ones grow by a few, and the join needs LocalContoured more
+        const int SmallRings = 10;              // cells around a missing place that become small: the join needs LocalContoured + 1, and the refined ones grow by a few
 
         // false: nothing is decided, the grid of one cell size is used
         bool attempt_larger(DMesh3 mesh, LargeCellContour.SlabAABBTree tree, double d, double h, Vector3d origin, double nxd, double nyd, double nzd, Vector3d refPt, bool recentred,
             double size, double sInv, Action<string> phase)
         {
-            LargerReason = ""; LargerJoined = LargerWholeAgain = 0;
+            LargerReason = ""; LargerJoined = LargerWholeAgain = LargerMadeSmall = 0;
             if (gridAttempt > 0) { LargerReason = "way back"; return false; }
             if (tree == null || !(Math.Max(nxd, Math.Max(nyd, nzd)) <= Math.Min(SparseMaxAxis, LargeCellContour.OctreeKey.MaxAxis))) { LargerReason = "grid"; return false; }
             int nx = (int)nxd, ny = (int)nyd, nz = (int)nzd;
@@ -51,45 +51,63 @@ namespace gs
             var later = new List<ThinPatch>();
             try {
                 if (check && RepairsMissing && !suppressRefine && !suppressMissing && cover.Bound > near) {
-                    maker.KeepSmall(cover.Missing.Concat(cover.Open).Select(y => cell_at(y, origin, h)), SmallRings);
-                    var before = stage;
-                    var changed = new HashSet<Vector3i>();
-                    double[] known;
-                    stage = maker.SmallerStage(before, mesh, tree, d, h, near, origin, out known, changed, phase);
-                    if (LargerWholeForTests) stage = null;
-                    if (CancelF()) return false;
-                    if (stage == null) {      // (the whole again)
-                        ++LargerWholeAgain;
-                        stage = maker.ContourStage(mesh, tree, d, h, origin, nx, ny, nz, tol, near, phase);
-                        if (stage == null) { LargerReason = "contour with small cells"; return false; }
-                        known = known_deviations(before, stage.Mesh, origin, h, changed);
-                    } else ++LargerJoined;
-                    // only the new triangles are measured, and only what the changed ones covered is checked again
-                    if (!maker.CertifyStage(stage, mesh, tree, d, tol, near, phase, known)) return false;
-                    foreach (Vector3d y in cover.Missing.Concat(cover.Open)) changed.Add(cell_at(y, origin, h));
+                    var around = new HashSet<Vector3i>();      // what the checks so far don't hold for
+                    double cap = ad + 2 * h;
+                    Func<Vector3i, double> value = values_on_demand(tree, d, cap, origin, h, nx, ny, nz);
+                    var contour = contour_on_grid(tree, d, cap, origin, h, nx, ny, nz);
+                    var local = new LocalBase { CoarseFree = true, OnlyPart = true, Unchecked = true, Contour = (part) => contour(h, value, 1, part) };
                     int reach = (int)Math.Ceiling((Math.Max(h, 1.5 * tol) + tol) / h - 1e-9) + 1;
-                    var around = new HashSet<Vector3i>();
-                    foreach (Vector3i c in changed)
+                    // the cells around these small, in a new contour of what this changes
+                    Func<List<Vector3i>, bool> smaller = (cells) => {
+                        maker.KeepSmall(cells, SmallRings);
+                        var before = stage;
+                        var changed = new HashSet<Vector3i>();
+                        double[] known;
+                        stage = maker.SmallerStage(before, mesh, tree, d, h, near, origin, out known, changed, phase);
+                        if (LargerWholeForTests) stage = null;
+                        if (CancelF()) return false;
+                        if (stage == null) {      // (the whole again)
+                            ++LargerWholeAgain;
+                            stage = maker.ContourStage(mesh, tree, d, h, origin, nx, ny, nz, tol, near, phase);
+                            if (stage == null) { LargerReason = "contour with small cells"; return false; }
+                            known = known_deviations(before, stage.Mesh, origin, h, changed);
+                        } else ++LargerJoined;
+                        if (!maker.CertifyStage(stage, mesh, tree, d, tol, near, phase, known)) return false;      // (only the new triangles are measured)
+                        foreach (Vector3i c in changed)
+                            for (int l = -reach; l <= reach; ++l) for (int j = -reach; j <= reach; ++j) for (int i = -reach; i <= reach; ++i) around.Add(new Vector3i(c.x + i, c.y + j, c.z + l));
+                        local.Coarse = stage.Mesh; local.CoarseBad = stage.Bad; local.CoarseDev = stage.PerTriangle; local.Cells = maker.SmallCrossed(stage);
+                        trianglesOfOneSize = stage.TrianglesOfOneSize();      // (the work limit counts as on a grid of one cell size)
+                        return true;
+                    };
+                    var places = cover.Missing.Concat(cover.Open).Select(y => cell_at(y, origin, h)).ToList();
+                    if (!smaller(places)) return false;
+                    foreach (Vector3i c in places)
                         for (int l = -reach; l <= reach; ++l) for (int j = -reach; j <= reach; ++j) for (int i = -reach; i <= reach; ++i) around.Add(new Vector3i(c.x + i, c.y + j, c.z + l));
                     // (most of what is missing is brought back by the first round, which checks it then: so what changed here is checked after that round, with it)
                     bool paid = false;
-                    Func<DMesh3, Func<Vector3d, bool>, Cover> owed = (now, done) => {
+                    local.Owed = (now, done) => {
                         paid = true;
                         Cover c = cover_offset(mesh, tree, now, d, h, near, UseParallel, CancelF, (y) => around.Contains(cell_at(y, origin, h)) && (done == null || !done(y)));
                         later.AddRange(c.Thin);
                         return c;
                     };
                     result = stage.Mesh; dev = stage.Deviation; unc = stage.Uncertified;
-                    double cap = ad + 2 * h;
-                    Func<Vector3i, double> value = values_on_demand(tree, d, cap, origin, h, nx, ny, nz);
-                    var contour = contour_on_grid(tree, d, cap, origin, h, nx, ny, nz);
-                    var local = new LocalBase { Coarse = result, CoarseBad = stage.Bad, CoarseDev = stage.PerTriangle, CoarseFree = true, OnlyPart = true, Cells = maker.SmallCrossed(stage),
-                        Contour = (part) => contour(h, value, 1, part) };
+                    SeamsRejected = 0;
+                    // (a round also goes to places that lacked nothing, eg those of triangles that are not certified)
+                    local.MakeSmall = (List<Vector3i> cells, out bool changed) => {
+                        List<Vector3i> large = maker.NearLarger(stage, cells, LocalContoured + 1);
+                        changed = large.Count > 0;
+                        if (!changed) return true;
+                        if (!local.Unchecked) around.Clear();
+                        ++LargerMadeSmall;
+                        if (!smaller(large)) return false;
+                        local.Unchecked = local.SinceResult = true;
+                        return true;
+                    };
                     List<Vector3i> region = null;
-                    trianglesOfOneSize = stage.TrianglesOfOneSize();      // (the work limit counts as on a grid of one cell size)
-                    repair_missing(null, local, value, origin, h, contour, tree, mesh, d, h, tol, near, ref result, ref cover, ref region, ref dev, ref unc, owed);
+                    repair_missing(null, local, value, origin, h, contour, tree, mesh, d, h, tol, near, ref result, ref cover, ref region, ref dev, ref unc, true);
                     if (!paid && CancelF()) return false;
-                    if (RefineRejectReason == "seam") { LargerReason = "join"; return false; }
+                    if (RefineRejectReason == "seam" || (SeamsRejected > 0 && cover.Bound > near)) { LargerReason = "join"; return false; }
                     if (CancelF()) RefineRejectReason = Cut;
                     phase("refinemissing");
                 }
@@ -150,6 +168,26 @@ namespace gs
 
     internal partial class LargeCellContour
     {
+        // of these cells, the ones with a larger cell within so many cells
+        internal List<Vector3i> NearLarger(Stage stage, List<Vector3i> cells, int rings)
+        {
+            AdaptiveOctree grid = stage.Grid;
+            var found = new List<Vector3i>();
+            foreach (Vector3i c in cells) {
+                bool near = false;
+                for (int k = 1; k <= grid.MaxLevel && !near; ++k) {
+                    if (grid.ByLevel[k].Count == 0) continue;
+                    for (int l = Math.Max(0, c.z - rings) >> k; l <= (c.z + rings) >> k && !near; ++l) for (int j = Math.Max(0, c.y - rings) >> k; j <= (c.y + rings) >> k && !near; ++j)
+                        for (int i = Math.Max(0, c.x - rings) >> k; i <= (c.x + rings) >> k && !near; ++i) {
+                            OctreeLeaf leaf;
+                            near = grid.ByLevel[k].TryGetValue(OctreeKey.Pack3(i, j, l), out leaf) && leaf.Kind != LeafKind.Empty;
+                        }
+                }
+                if (near) found.Add(c);
+            }
+            return found;
+        }
+
         // the small cells with a sign change among their corners
         internal List<Vector3i> SmallCrossed(Stage stage)
         {

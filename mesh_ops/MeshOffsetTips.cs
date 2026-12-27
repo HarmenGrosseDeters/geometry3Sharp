@@ -129,6 +129,7 @@ namespace gs
                     }
                     if (mesh == null) return;
                     Cover wide = cover_again(input, tree, mesh, d, h, near, nearby);
+                    if (grid.Unchecked) { wide.Add(grid.Owed(mesh, nearby)); grid.Unchecked = false; }
                     if (CancelF()) return;
                     coarse = mesh; region = region2; finest = wider; fine = wider.Fine; coarseFree = free1; ofCoarse = wide;
                     inRegion.UnionWith(region);
