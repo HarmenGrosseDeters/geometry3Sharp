@@ -189,7 +189,8 @@ static class Program
                         p.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust;
                         p.Orientation = ExactMeshBoolean.OrientationModes.ByNesting;
                     }
-                    bool strict = path == "pipeline_strict" || path == "pipeline_unconfirmed", exact = strict || path == "pipeline_exactmarked", onRefusal = exact || path == "pipeline_refusal";      // (strict: the exact repair only, no result that is not confirmed)
+                    typeof(MeshRobustRepair).GetField("KeepGap", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).SetValue(null, path == "pipeline_gap");      // (the default before the contacts were closed)
+                    bool strict = path == "pipeline_strict" || path == "pipeline_gap" || path == "pipeline_unconfirmed", exact = strict || path == "pipeline_exactmarked", onRefusal = exact || path == "pipeline_refusal";      // (strict: the exact repair only, no result that is not confirmed)
                     if (!strict) {      // (strict: the defaults of the library, nothing is set)
                         p.RepairOnRefusal = onRefusal;
                         p.RepairOnRefusalNewSurface = !exact;
@@ -201,6 +202,8 @@ static class Program
                     if (path == "pipeline_unconfirmed" && !ok && p.Report.UnconfirmedResult != null) { ok = true; result = p.Report.UnconfirmedResult; o["handed_over"] = true; }     // (what the refusal hands over, for the judge)
                     o["clean"] = p.Report.Clean || p.Report.OnlyContacts || p.Report.ResultKind == SolidBooleanResultKind.EmptyExact;
                     o["not_confirmed"] = p.Report.RepairVolumeNotConfirmed;
+                    o["contacts"] = p.Report.OnlyContacts; o["closed"] = typeof(MeshRobustRepair).GetField("Closed", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);
+                    if (result != null) o["vol"] = MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x;
                     o["left_out"] = new object[] { p.Report.LeftOutParts.Count, Math.Round(p.Report.LeftOutParts.Sum(x => x.AreaShare), 5), Finite(p.Report.LeftOutVolumeShare) };
                     o["openings"] = new object[] { p.Report.RepairedInputs.Select(r => Finite(r.AddedSurfaceShare)).ToArray(), Finite(p.Report.ClosedOpeningVolumeShare), p.Report.ClosedOpeningNotConfirmed };
                     if (!onRefusal) o["one_side"] = p.Report.DoubledInputs.Count(d => d.ReadOneSide);

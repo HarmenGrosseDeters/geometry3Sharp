@@ -14,16 +14,19 @@ namespace gs
         /// After Apply(): moves the vertices of Mesh that the repair moved apart, and that nothing moved since, back to the point where their sheets touch. The mesh is closed as before, but it touches
         /// itself there, so it is no longer clean in the sense of NotCleanReason: only for a copy that goes into an exact boolean. Returns the number of vertices.
         /// </summary>
+        internal static bool KeepGap;
+        internal static int Closed;
         internal int CloseContacts()
         {
             int count = 0;
+            if (KeepGap) return count;      // (run branch)
             if (movedApart.Count == 0)
                 return count;
             // (a power of two: exact)
             foreach (int vid in Mesh.VertexIndices())
                 if (movedApart.TryGetValue(LastFrameScale * Mesh.GetVertex(vid), out Vector3d at)) {
                     Mesh.SetVertex(vid, (1 / LastFrameScale) * at);
-                    ++count;
+                    ++count; ++Closed;
                 }
             return count;
         }
