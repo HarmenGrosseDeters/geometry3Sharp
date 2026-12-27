@@ -126,12 +126,13 @@ namespace geometry3Sharp.Tests
             var alone = new MeshRobustRepair(new DMesh3(a));
             Assert.False(alone.Apply());
             Assert.Equal(MeshRobustRepair.SurfaceLost, alone.ResultReason);
-            SolidBooleanPipeline p = Run(a, Tool(), Ops.Union, onRefusal), unmarked = Run(a, Tool(), Ops.Union, onRefusal, false, r => r.MarkLostSurface = false);
+            var used = new List<MeshRobustRepair>();
+            SolidBooleanPipeline p = Run(a, Tool(), Ops.Union, onRefusal, false, used.Add), unmarked = Run(a, Tool(), Ops.Union, onRefusal, false, r => r.MarkLostSurface = false);
             SolidBooleanInputRepair x = Assert.Single(p.Report.RepairedInputs);
             Assert.Equal("MeshRobustRepair", x.Method);
             Assert.Equal(Losses.OpenSurface, x.RepairLosses);
             Assert.InRange(x.LostOpenSurfaceShare, 0.28, 0.30);     // 9 of 31.5
-            Assert.InRange(x.LostPieceLength, 0.3, 1);
+            Assert.All(used, y => Assert.True(double.IsNaN(y.LostPieceLength) && double.IsNaN(y.FilledPieceLength)));      // (too slow here, and not handed on)
             Assert.Equal(Seen(unmarked), Seen(p));
             Assert.Equal("", Invariance.Difference(unmarked.Result, p.Result));
         }
@@ -141,7 +142,7 @@ namespace geometry3Sharp.Tests
         public void EachShare_IsTheOneOfItsName()
         {
             var repair = new MeshRobustRepair(MeshRobustRepairWrapMissingVolumeTests.Box(Vector3d.Zero, 1, 1));
-            string[] names = { "LostSurfaceShare", "LostOpenSurfaceShare", "ThickenedSurfaceShare", "WrapMissingVolumeShare", "DividedSpaceShare", "LostPieceLength", "FilledPieceLength" };
+            string[] names = { "LostSurfaceShare", "LostOpenSurfaceShare", "ThickenedSurfaceShare", "WrapMissingVolumeShare", "DividedSpaceShare" };
             for (int i = 0; i < names.Length; ++i)
                 typeof(MeshRobustRepair).GetProperty(names[i]).SetValue(repair, 0.1 * (i + 1));
             var x = new SolidBooleanInputRepair();

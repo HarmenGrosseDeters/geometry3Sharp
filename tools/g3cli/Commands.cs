@@ -489,6 +489,8 @@ namespace g3cli
         internal static void AddLosses(JsonObject o, MeshRobustRepair repair)
         {
             AddLosses(o, LossesOf(repair));
+            o["lost_piece_length"] = MeshReport.Num(repair.LostPieceLength);
+            o["filled_piece_length"] = MeshReport.Num(repair.FilledPieceLength);
             o["gone_surface_share"] = MeshReport.Num(repair.GoneSurfaceShare);
             o["input_wrap_reason"] = repair.InputWrapReason == "" ? null : repair.InputWrapReason;
         }
@@ -498,7 +500,7 @@ namespace g3cli
 
         static RepairLosses LossesOf(MeshRobustRepair r) => new(r.ResultLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, r.LostPieceLength, r.FilledPieceLength, r.BodiesLost);
 
-        internal static RepairLosses LossesOf(SolidBooleanInputRepair r) => new(r.RepairLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, r.LostPieceLength, r.FilledPieceLength,
+        internal static RepairLosses LossesOf(SolidBooleanInputRepair r) => new(r.RepairLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, double.NaN, double.NaN,
             r.RepairLosses.HasFlag(MeshRobustRepair.Losses.Body) ? -1 : 0);
 
         internal static void AddLosses(JsonObject o, RepairLosses repair)
@@ -511,8 +513,6 @@ namespace g3cli
             o["result_losses"] = losses;
             o["lost_surface_share"] = MeshReport.Num(repair.Surface);
             o["lost_open_surface_share"] = MeshReport.Num(repair.OpenSurface);
-            o["lost_piece_length"] = MeshReport.Num(repair.LostPiece);
-            o["filled_piece_length"] = MeshReport.Num(repair.FilledPiece);
             o["thickened_surface_share"] = MeshReport.Num(repair.Thickened);
             o["divided_space_share"] = MeshReport.Num(repair.Divided);
         }

@@ -235,7 +235,7 @@ namespace gs
         {
             repaired = null;
             // (a wrap of the file as given has added thickness and is no solid to calculate with; the marks only report: ResolveLostParts would exchange a marked result, MaxLostSurfaceShare refuse one)
-            var robust = new MeshRobustRepair(new DMesh3(input)) { ResolveLostParts = false, MaxLostSurfaceShare = 1, WrapInput = MeshRobustRepair.InputWraps.None };
+            var robust = new MeshRobustRepair(new DMesh3(input)) { ResolveLostParts = false, MaxLostSurfaceShare = 1, NoLostPieces = true, WrapInput = MeshRobustRepair.InputWraps.None };
             robust.CancelF = () => Cancellation.IsCancellationRequested;
             RobustRepairSetupForTests?.Invoke(robust);
             // Apply() false: the mesh in robust.Mesh is not a repair of the input (a thin shell around a solid, a part lost, ambiguous nesting, a
