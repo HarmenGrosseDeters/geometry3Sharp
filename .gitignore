@@ -42,6 +42,10 @@ obj
 # test meshes used by the unit tests
 !tests/geometry3Sharp.Tests/test_files/*.obj
 
+# Unity UPM package metadata
+!addons/geometry3Sharp.Unity/*.meta
+!addons/geometry3Sharp.Unity/**/*.meta
+
 # CI output
 artifacts/
 test-results/

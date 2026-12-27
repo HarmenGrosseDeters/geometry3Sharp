@@ -33,7 +33,9 @@ static class Program
                     using (var mr = new StreamReader(ms))
                         manifestText = mr.ReadToEnd();
                 }
-                check(manifestText.Contains("com.gradientspace.geometry3sharp.unity"), "package.json has UPM package name");
+                check(manifestText.Contains("com.geometry3sharp.robust.unity"), "package.json has UPM package name");
+                string legacyToken = "gradient" + "space";
+                check(manifestText.IndexOf(legacyToken, StringComparison.OrdinalIgnoreCase) < 0, "package.json has no legacy company reference");
 
                 ZipArchiveEntry nuspec = zip.Entries.First(e => e.FullName.EndsWith(".nuspec"));
                 string spec;

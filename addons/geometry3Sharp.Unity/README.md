@@ -3,7 +3,51 @@
 Unity adapter for [geometry3Sharp](https://github.com/HarmenGrosseDeters/geometry3Sharp) (`g3`): right-handed to left-handed coordinate and rotation conversions, a headless `UnityMeshData` bridge for `DMesh3` and `DPolyMesh`, and `#if UNITY_2021_3_OR_NEWER` extension methods for `UnityEngine.Mesh` and `Mesh.MeshData`.
 
 - **NuGet package:** `geometry3Sharp.Unity` (targets `net10.0` and `netstandard2.0`; depends only on `geometry3Sharp.Robust`, with zero proprietary Unity DLL references).
-- **Unity Package Manager (UPM):** `com.gradientspace.geometry3sharp.unity` (Unity `2021.3+`, with `geometry3Sharp.Unity.asmdef` referencing the core `geometry3Sharp` assembly from the root `geometry3Sharp.asmdef` or precompiled `geometry3Sharp.dll`).
+- **Unity Package Manager (UPM):** `com.geometry3sharp.robust.unity` (Unity `2021.3+`, with deterministic `.meta` files committed for every UPM asset and `geometry3Sharp.Unity.asmdef` referencing the core `geometry3Sharp` assembly).
+
+## Verification Status (No Unity Editor Available)
+
+No Unity Editor (`2021.3 LTS` or `Unity 6`) is available in this headless Linux environment.
+`UnityEngineExtensions.cs` is compiled with `UNITY_2021_3_OR_NEWER` defined and unit-tested against a minimal, test-only Unity 2021.3 LTS API stub in `tests/geometry3Sharp.Unity.Tests/`.
+
+Actual Unity Editor package import, assembly-definition resolution, `G3_USING_UNITY` integration, and visual rendering checks (orientation, handedness, normals, UVs, and `> 65,535`-vertex meshes) remain **untested** and await a maintainer with Unity installed.
+
+## Supplying `geometry3Sharp` in a Unity Project
+
+Because `geometry3Sharp.Unity.asmdef` declares `"references": ["geometry3Sharp"]`, supply the core library in one of two ways (neither path has been run inside a Unity Editor yet; `.csproj` is for `dotnet`/NuGet builds only):
+
+### Option A: Source Import (with `geometry3Sharp.asmdef`)
+
+Place the core library source folders (excluding `addons/`, `tests/`, `benchmarks/`, `demos/`, and `tools/` so Unity does not try to compile them) under `Assets/geometry3Sharp/` (or as a local UPM package) alongside the root `geometry3Sharp.asmdef`:
+
+```json
+{
+    "name": "geometry3Sharp",
+    "references": [],
+    "optionalUnityReferences": [],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": true
+}
+```
+
+Optionally add `G3_USING_UNITY` to Unity's Scripting Define Symbols to enable implicit float conversions between `g3` and `UnityEngine` value types.
+
+### Option B: Prebuilt `netstandard2.0` DLL
+
+Build the core library for `netstandard2.0`:
+
+```bash
+dotnet build geometry3Sharp_netstandard.csproj -c Release -f netstandard2.0
+```
+
+Copy `bin/Release/netstandard2.0/geometry3Sharp.dll` (and optionally `geometry3Sharp.xml`) into `Assets/Plugins/geometry3Sharp/` with **Auto Referenced** enabled in Unity's Plugin Inspector (the default).
+
+Because an `.asmdef` `"references"` entry resolves only other `.asmdef` assets (not loose DLLs), remove `"geometry3Sharp"` from `"references"` in your local copy of `geometry3Sharp.Unity.asmdef` when using a prebuilt DLL. If **Auto Referenced** is disabled on the plugin, also set `"overrideReferences": true` and `"precompiledReferences": ["geometry3Sharp.dll"]`.
+
+## Relationship to `DMesh3Buffers` (#4264)
+
+PR `#4264` (`DMesh3Buffers` / `DPolyMeshBuffers`) is still in review and has not merged to `master`. This package is not stacked on `#4264`; once `#4264` merges, `UnityMeshData` will rebase onto `DMesh3Buffers` and keep only Unity-specific handedness, winding, index format, and submesh logic.
 
 ## Quick Start
 

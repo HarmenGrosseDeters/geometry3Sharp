@@ -1,5 +1,5 @@
 {
-  "name": "com.gradientspace.geometry3sharp.unity",
+  "name": "com.geometry3sharp.robust.unity",
   "version": "2.0.0-beta.1",
   "displayName": "geometry3Sharp.Unity",
   "description": "Unity adapter for geometry3Sharp: right-handed to left-handed coordinate and rotation conversions, headless UnityMeshData bridge for DMesh3 and DPolyMesh, and UnityEngine.Mesh extensions.",
