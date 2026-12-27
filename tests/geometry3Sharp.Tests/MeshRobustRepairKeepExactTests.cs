@@ -39,7 +39,8 @@ namespace geometry3Sharp.Tests
         }
         static MeshRobustRepair Repair(DMesh3 input, bool keep = true)
         {
-            var r = new MeshRobustRepair(new DMesh3(input)) { KeepExactOnLoss = keep, SolidifyResolution = 48, WrapRelativeAlpha = 20 };
+            // (a coarser wrap in place of a filled space takes a tenth of the time)
+            var r = new MeshRobustRepair(new DMesh3(input)) { KeepExactOnLoss = keep, SolidifyResolution = 48, WrapRelativeAlpha = 20, SurfaceWrapAlpha = 0.01, SurfaceWrapOffset = 0.003 };
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
             return r;
