@@ -216,7 +216,7 @@ namespace gs
             RefinedAndFaired = false;
             SmoothingFailed = false;
             AttemptCount = 0;
-            MostTriangles = 0;
+            MostTriangles = PeakTriangles = 0;
             RestoreIncomplete = false;
             VolumeGuardRetried = false;
             ConstrainedFallbackUsed = false;
@@ -252,6 +252,7 @@ namespace gs
                 }
                 AttemptCount = inside.AttemptCount;
                 MostTriangles = inside.MostTriangles;
+                PeakTriangles = inside.PeakTriangles;
                 insideDeclined = true;
                 insideStruck = inside.struck;
                 // no triangulation of the loop without a degenerate triangle (#3789): remeshing the surroundings is no way to fill
@@ -420,6 +421,7 @@ namespace gs
         void take_outputs(SmoothedHoleFill c)
         {
             MostTriangles = Math.Max(MostTriangles, c.MostTriangles);
+            PeakTriangles = Math.Max(PeakTriangles, c.PeakTriangles);
             AttemptCount += c.AttemptCount;
             FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
             FlatTriangleCount = c.FlatTriangleCount;
@@ -509,20 +511,28 @@ namespace gs
             double area = 0;
             foreach (int tid in coarse) area += Mesh.GetTriArea(tid);
             bool small = area < OthersFirst * MathUtil.SqrtThree / 4 * TargetEdgeLength * TargetEdgeLength;
-            int[] ways = small ? new[] { 1, 2, 3, 0, 1, 2, 3, 0 } : new[] { 0, 1, 2, 3, 0 };
+            // Where the smoothing gave no sound coarse fill, that is the bare triangulation of the rim, with edges up to hundreds of times too long. Split down to
+            // the asked length at once, a large one stays a bundle of needles: 1.5 million triangles where 150,000 are enough. So there the first way is
+            // made in steps first, with longer edges before the asked ones
+            bool needles = coarseEdge > FirstStep * TargetEdgeLength && area > NeedleTriangles * triangle_area(TargetEdgeLength);
+            int[] ways = small ? new[] { 1, 2, 3, 0, 1, 2, 3, 0 } : needles ? new[] { InSteps, 0, 1, 2, 3, 0 } : new[] { 0, 1, 2, 3, 0 };
             bool finer = false;
             for (int k = 0; k + 1 < ways.Length || (k + 1 == ways.Length && finer); ++k) {
-                int way = ways[k];
+                bool steps = ways[k] == InSteps;
+                int way = steps ? 0 : ways[k];
                 RegionSnapshot before = new RegionSnapshot(Mesh);
                 before.Ensure(coarse, 0);
                 var remesh = new RegionRemesher(Mesh, coarse) { SeparateSweeps = way < 3, KeepNarrowGaps = way < 2, GradeFromFixedEdges = way == 0, EnableSmoothing = SmoothAlpha > 0, SmoothSpeedT = 0.5 };
                 if (way == 3) remesh.MinTriangleQuality = 0;
-                remesh.SetTargetEdgeLength(TargetEdgeLength);
                 remesh.SetProjectionTarget(target);
                 bool ok = true;
-                for (int pass = 0; pass < RefinePasses && ok; ++pass) {
-                    remesh.BasicRemeshPass();
-                    ok = !runs_away(remesh.Mesh, TargetEdgeLength, BlownUpTriangles, BlownUpArea);
+                for (int step = steps ? FirstStep : 1; step >= 1; step /= 2) {
+                    remesh.SetTargetEdgeLength(step * TargetEdgeLength);
+                    for (int pass = 0; pass < (steps ? StepPasses : RefinePasses) && ok; ++pass) {
+                        remesh.BasicRemeshPass();
+                        PeakTriangles = Math.Max(PeakTriangles, remesh.Mesh.TriangleCount);
+                        ok = !runs_away(remesh.Mesh, TargetEdgeLength, needles ? OvershootTriangles : BlownUpTriangles, needles ? OvershootArea : BlownUpArea);
+                    }
                 }
                 if (!ok) continue;      // (the mesh is as it was)
                 bool placed = remesh.BackPropropagate();
@@ -530,7 +540,7 @@ namespace gs
                 MostTriangles = Math.Max(MostTriangles, FillTriangles.Length);
                 double edge = mean_inner_edge(FillTriangles);
                 bool fine = edge <= ClearlyCoarser * TargetEdgeLength;
-                bool good = placed && !DeclineRefinedForTests && (fine || (way == 0 && edge < coarseEdge)) && mend_and_check(FillTriangles) && (without_tiny(FillTriangles) || flip_tiny(FillTriangles));
+                bool good = placed && !DeclineRefinedForTests && (fine || (way == 0 && !steps && edge < coarseEdge)) && mend_and_check(FillTriangles) && (without_tiny(FillTriangles) || flip_tiny(FillTriangles));
                 finer |= good && !fine;
                 if (small && k < 3) good = good && !has_flat(FillTriangles);
                 if (good && (fine || k + 1 == ways.Length)) {
@@ -606,6 +616,8 @@ namespace gs
         internal double OthersFirst = 1000;     // triangles (a field for the tests)
         const double ClearlyCoarser = 1.2;
         const int RefinePasses = 15;
+        const int InSteps = 4, FirstStep = 8, StepPasses = 5;   // (steps of 8, 4, 2 and 1 times the asked length)
+        internal double NeedleTriangles = BlownUpTriangles;     // (a field for the tests)
         const double FlatQuality = 0.01;
         internal bool DeclineRefinedForTests;
 
@@ -1187,8 +1199,12 @@ namespace gs
                 remesh.SmoothSpeedT = SmoothAlpha;
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh, true);
+                // (a large fill in steps, see refine_to_length: its first triangles are needles across the hole)
+                bool steps = ConstrainToHoleInterior && !isTrial && ends_early && InitialRemeshPasses >= 4 * StepPasses && area_of(tris) > NeedleTriangles * triangle_area(targetEdgeLength);
                 for (int k = 0; k < InitialRemeshPasses; ++k) {
+                    if (steps) remesh.SetTargetEdgeLength(Math.Max(1, FirstStep >> (k / StepPasses)) * targetEdgeLength);
                     remesh.BasicRemeshPass();
+                    PeakTriangles = Math.Max(PeakTriangles, remesh.Mesh.TriangleCount);
                     // (not the trial inside the hole, which has to get to its end to tell anything: without it the fill itself made 8 million triangles)
                     if (!(isTrial && ConstrainToHoleInterior) && ends_early && runs_away(remesh.Mesh, targetEdgeLength, ConstrainToHoleInterior ? OvershootTriangles : BlownUpTriangles, ConstrainToHoleInterior ? OvershootArea : BlownUpArea)) {
                         blownUp = true;
@@ -1554,6 +1570,7 @@ namespace gs
 
         // the most triangles that a fill checked by the last Apply() had (for tests of the cost)
         internal int MostTriangles;
+        internal int PeakTriangles;         // (and the most that one of its remeshings had on the way)
         // the smoothing of this attempt blew the fill up, or its remeshing ran away or would need far too many triangles: declined at once
         bool blownUp;
         // it was declined only because it has LargeFill triangles and cuts the mesh: a fill of fewer triangles can still be sound
