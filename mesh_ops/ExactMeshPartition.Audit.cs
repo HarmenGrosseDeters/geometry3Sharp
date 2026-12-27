@@ -184,7 +184,6 @@ namespace g3
         internal sealed class CrossingMemory
         {
             Vector3d[] pos;
-            Index3i[] tris;
             TriTripleEntry[] triples;
             bool[] crosses;
 
@@ -197,7 +196,7 @@ namespace g3
             /// </summary>
             public bool[] TrianglesToTest(Vector3d[] pos, Index3i[] tris, TriTripleEntry[] triples, bool[] isExactDegen, TriangleBoxTree tree, List<int> near)
             {
-                if (this.tris == null) return null;
+                if (this.triples == null) return null;
                 var test = new bool[tris.Length];
                 var changed = new List<int>();
                 // both lists are in the order of the sorted corners
@@ -205,25 +204,22 @@ namespace g3
                 for (int i = 0; i < triples.Length; ++i) {
                     while (first < this.triples.Length && compare_corners(this.triples[first], triples[i]) < 0) first++;
                     int t = triples[i].TriIdx;
-                    bool same = false;
+                    bool known = false;
                     for (int k = first; k < this.triples.Length && compare_corners(this.triples[k], triples[i]) == 0; ++k) {
-                        int old = this.triples[k].TriIdx;
-                        test[t] |= crosses[old];
-                        same |= this.tris[old].a == tris[t].a && this.tris[old].b == tris[t].b
-                            && is_at_same_place(tris[t].a, pos) && is_at_same_place(tris[t].b, pos) && is_at_same_place(tris[t].c, pos);
+                        known = true;
+                        test[t] |= crosses[this.triples[k].TriIdx];
                     }
-                    if (!same) changed.Add(t);
+                    if (!known || !is_at_same_place(tris[t].a, pos) || !is_at_same_place(tris[t].b, pos) || !is_at_same_place(tris[t].c, pos)) changed.Add(t);
                 }
                 if (changed.Count > tris.Length / 4) return null;
                 foreach (int t in changed) {
-                    test[t] = true;
                     if (isExactDegen[t]) continue;
                     var box = new AxisAlignedBox3d(pos[tris[t].a]);
                     box.Contain(pos[tris[t].b]);
                     box.Contain(pos[tris[t].c]);
                     near.Clear();
                     tree.Query(box, near);
-                    foreach (int n in near) test[n] = true;
+                    foreach (int n in near) test[n] = true;      // (t too)
                 }
                 return test;
             }
@@ -244,7 +240,6 @@ namespace g3
             {
                 // (the callers change their arrays in place)
                 this.pos = (Vector3d[])pos.Clone();
-                this.tris = (Index3i[])tris.Clone();
                 this.triples = triples;
                 Tested = tested;
                 crosses = new bool[tris.Length];

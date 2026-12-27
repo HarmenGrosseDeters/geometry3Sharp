@@ -86,6 +86,17 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ATriangleThatGetsAnotherCorner_IsNew_ThoughNoCornerMoves()
+        {
+            Vector3d[] pos = { new Vector3d(0, 0, 0), new Vector3d(4, 0, 0), new Vector3d(0, -4, 0), new Vector3d(0, 4, 0), new Vector3d(1, 1, -1), new Vector3d(1, 1, 1), new Vector3d(9, 9, 0) };
+            var through = new Index3i(4, 5, 6);
+            var memory = new ExactMeshPartition.CrossingMemory();
+            Assert.Empty(Audited.Of(pos, new[] { new Index3i(0, 1, 2), through }, memory).Crossing);
+            Assert.Single(Audited.Of(pos, new[] { new Index3i(0, 1, 3), through }, memory).Crossing);
+            Assert.Empty(Audited.Of(pos, new[] { new Index3i(0, 1, 2), through }, memory).Crossing);
+        }
+
+        [Fact]
         public void AnAuditThatRemembersTheLastOne_TestsOnlyWhatIsNearAChange()
         {
             Net(new Random(5), 40, 0, out Vector3d[] pos, out Index3i[] tris);
