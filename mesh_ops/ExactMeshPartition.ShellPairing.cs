@@ -436,7 +436,7 @@ namespace g3
 
             // shell_is_inside_other_exact at the exact points (pos: these rounded). At the rounded ones a corner that is closer to a wall than the rounding can
             // lie on the other side of it
-            bool shell_is_inside(List<Index3i> inner, List<Index3i> outer, Vector3d[] pos)
+            internal bool shell_is_inside(List<Index3i> inner, List<Index3i> outer, Vector3d[] pos)
             {
                 var outerVerts = new HashSet<int>();
                 foreach (Index3i t in outer)
@@ -459,9 +459,11 @@ namespace g3
                 return false;
             }
 
-            // the number of walls of a closed shell in the direction (1, 0, 0) from p, modulo 2; -1 if p lies in one. low, high: rounded heights (z) with that of p in between.
+            // the number of walls of a closed shell in the direction (1, 0, 0) from p, modulo 2; low, high: rounded heights (z) with that of p in between.
             // Where the ray meets an edge, all walls at it lie before p or all behind it, and there is an even number of them. So it does not matter on which side
-            // of the edge the ray goes past, if they all get the same answer
+            // of the edge the ray goes past, if they all get the same answer. p must not lie on the shell: it gives -1 for most points in a wall that is not
+            // parallel to the ray, but not for all, and none in a parallel one. (In the exact complex a corner of one shell is on another one only if it is
+            // a corner of that one too)
             int ray_parity(ExactPoint3 p, double low, double high, List<Index3i> shell, Vector3d[] pos)
             {
                 int parity = 0;

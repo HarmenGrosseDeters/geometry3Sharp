@@ -1091,8 +1091,15 @@ namespace geometry3Sharp.Tests
             const double g = 1e-6;
             double thin = Math.Pow(2, -digits);
             exact.Corners(1, 1, 1, 2, 2, 2); exact.Corners(1 + thin, 1 + thin, 1 + thin, 2 - thin, 2 - thin, 2 - thin);
-            for (int i = 0; i < 8; ++i) exact.Points[8 + i] = Moved(exact.Pos[i], (i & 1) == 0 ? 1 : -1, (i & 2) == 0 ? 1 : -1, (i & 4) == 0 ? 1 : -1, digits);
             exact.Corners(2.5, 0, 0, 3.5, 1, 1); exact.Corners(3.5 + g, 0, 0, 5, 1, 1);
+            // (the lost layer in turned boxes: along the axes a corner of the body that is rounded to one of the layer is taken for a point in it. The one that is
+            // kept is merged into the first box and would be on top of its walls if turned)
+            Vector3d Turn(Vector3d p) => kept ? p : new Vector3d(p.x + p.y, p.y - p.x + p.z, p.z + 2 * p.x);
+            for (int i = 0; i < exact.Pos.Count; ++i) exact.Pos[i] = Turn(exact.Pos[i]);
+            for (int i = 0; i < 8; ++i) {
+                Vector3d inwards = Turn(new Vector3d((i & 1) == 0 ? 1 : -1, (i & 2) == 0 ? 1 : -1, (i & 4) == 0 ? 1 : -1));
+                exact.Points[8 + i] = Moved(exact.Pos[i], (int)inwards.x, (int)inwards.y, (int)inwards.z, digits);
+            }
             c.Pos.AddRange(exact.Pos);
             exact.Box(0, 1, 0); exact.Box(8, 2, 1); exact.TwoBoxes(16, 24, 1);
             Assert.True(Keeps(exact, exact));
@@ -1240,8 +1247,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1 - 1.0 / 8, net[2], 12);
 
             // a hollow that touches a turned block with all of its corners, and one with a corner in a wall of it, that is no corner of the wall
-            ExactPoint3 Block(int x, int y, int z) => ExactPoint3.FromInteger(10 + x, 20 + y, 30 + 10 * z + 3 * x + y);
-            points = Enumerable.Range(0, 8).Select(i => Block(i & 1, i >> 1 & 1, i >> 2)).ToArray();
+            // (each corner with another denominator, as the points of an arrangement)
+            ExactPoint3 Block(int x, int y, int z, int w = 1) => ExactPoint3.CreateUnreduced((10 + x) * w, (20 + y) * w, (30 + 10 * z + 3 * x + y) * w, w);
+            points = Enumerable.Range(0, 8).Select(i => Block(i & 1, i >> 1 & 1, i >> 2, 1 + i)).ToArray();
             int[] touching = Turned(new[] { 0, 3, 5, 0, 6, 3, 0, 5, 6, 3, 6, 5 });
             for (int first = 0; first < 4; ++first)
                 for (int from = 0; from < 3; ++from)
@@ -1249,6 +1257,14 @@ namespace geometry3Sharp.Tests
             points = Enumerable.Range(0, 8).Select(i => Block(7 * (i & 1), 7 * (i >> 1 & 1), 7 * (i >> 2))).Concat(new[] { Block(0, 2, 3), Block(1, 2, 3), Block(1, 3, 3), Block(1, 2, 4) }).ToArray();
             net = NetVolumes(points, cube, Turned(new[] { 8, 10, 9, 8, 9, 11, 8, 11, 10, 9, 10, 11 }));
             Assert.Equal(3430 - 10.0 / 6, net[0], 9);
+
+            // a triangle less than the last digit below a box, or as far above its lower side
+            points = Enumerable.Range(0, 8).Select(i => ExactPoint3.FromInteger(4 + 3 * (i & 1), 4 + 2 * (i >> 1 & 1), 4 + (i >> 2))).ToArray();
+            foreach (int above in new[] { -1, 1 }) {
+                ExactPoint3[] with = points.Concat(new[] { new Vector3d(6, 5, 4), new Vector3d(5, 5, 4), new Vector3d(6, 4.5, 4) }.Select(p => Moved(p, 0, 0, above, 60))).ToArray();
+                var fans = new ExactMeshPartition.ExactComplexFans(with, new Index3i[0], new int[0], new List<Index2i>());
+                Assert.Equal(above > 0, fans.shell_is_inside(new List<Index3i> { new Index3i(8, 9, 10) }, box.Tris, with.Select(p => p.ToVector3d()).ToArray()));
+            }
         }
 
         [Fact]
