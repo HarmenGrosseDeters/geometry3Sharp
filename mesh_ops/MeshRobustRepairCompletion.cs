@@ -63,7 +63,8 @@ namespace gs
                 // (a cancel leaves the marks unmeasured: no success without them)
                 if (CancelF())
                     return false;
-                if ((ResultLosses & (Losses.OpenSurface | Losses.ThickenedSurface)) == 0 && has_part_without_thickness(Mesh) == false)
+                // (a single small sheet that is gone is named, not refused)
+                if ((lossesOfAll & Losses.OpenSurface) == 0 && (ResultLosses & Losses.ThickenedSurface) == 0 && has_part_without_thickness(Mesh) == false)
                     return true;
                 ResultReason = OpenSurfaceLost;
                 return false;
@@ -121,6 +122,9 @@ namespace gs
             // (a wrap of the file as given has the mark already)
             if (ok && markLostSurface && (ResultLosses & Losses.ThickenedSurface) == 0 && (ResultPath == ResultPaths.Solidify || ResultPath == ResultPaths.AlphaWrap) && CancelF() == false)
                 mark_thickened_surface(given);
+            lossesOfAll = ResultLosses;
+            if (ok && markLostSurface && double.IsNaN(LostSurfaceShare) == false && CancelF() == false)
+                mark_lost_pieces(given);
             // (both measures ask the tree of the input)
             DMeshAABBTree3 givenTree = MeasureAddedSurface && measureFilled && double.IsNaN(filledShare) && ResultPath != ResultPaths.None && DisableApplyCacheOnThisThread == false
                 && given.TriangleCount > 0 && CancelF() == false ? new DMeshAABBTree3(given, true) : null;

@@ -1725,6 +1725,8 @@ namespace gs
                 LostTriangleIds = new List<int>();
             ThickenedSurfaceShare = double.NaN;
             LostSurfaceShare = LostOpenSurfaceShare = AddedSurfaceShare = FilledSpaceShare = double.NaN;
+            LostPieceLength = FilledPieceLength = double.NaN;
+            lossesOfAll = Losses.None;
             LostSurfaceAttempt = LostSurfaceAttempts.None;
             SurfaceInputSolidShare = double.NaN;
             UsedSurfaceThickness = 0;
