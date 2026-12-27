@@ -105,7 +105,8 @@ For everyday workflows where you want non-mutating calls with upfront validation
 
 - **Never mutates inputs:** every method validates null, empty, and non-finite coordinates first and operates on defensive `DMesh3` copies.
 - **Explicit results:** methods return `GeometryResult<T>` (`IsSuccess`, `Status`, `Value`, `Error`, `Warnings`) instead of throwing on geometric failures.
-- **Safe defaults:** `SolidOps` booleans, `Repair`, `Simplify` (`PreventSelfIntersections = true`), `Remesh` (`GuardedRemesh`), `Offset`, and `PlaneCut` verify cleanliness and report contacts, fallbacks (`IsExact`, `!CutFacesMatch`, `CoarserCellUsed`, `MissingThinPoints`, `!BandCertified`), doubled-face ambiguity, or repair losses in `Warnings`.
+- **Booleans follow `SolidBooleanPipeline`:** `SolidOps` booleans do not pre-reject repairable inputs; the pipeline's own defaults govern (override via nullable `SolidBooleanFacadeOptions.RepairOnRefusal`). `RepairedInputs`, `TurnedInputs`, and `RepairVolumeNotConfirmed` surface as `Warnings` (`SuccessWithWarnings`), and refused runs with `Report.UnconfirmedResult` name it in `Error`.
+- **Nullable options & strict non-boolean solids:** forwarded facade options default to `null` so each wrapped class's own defaults apply (`SolidOps.Simplify` defaults `PreventSelfIntersections` to `true`). `Offset`, `PlaneCut`, `Simplify`, and `Remesh` refuse defective solid inputs (open, inconsistent, inside-out, self-intersecting) and point to `SolidOps.Repair`.
 - **General meshes:** `MeshOps` provides `Repair` (delegating to `MeshRobustRepair`, which closes open meshes into watertight solids), `Simplify`, scale-safe `ComputeNormals`, and read-only `Measure` returning `MeshSummary`.
 
 Compiled example: [SolidOpsFacadeExample.cs](../examples/SolidOpsFacadeExample.cs).
