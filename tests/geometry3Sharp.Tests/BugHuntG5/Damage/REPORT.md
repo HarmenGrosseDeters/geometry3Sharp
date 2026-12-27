@@ -3,7 +3,7 @@
 - **Branch:** `bughunt-g5-damage`
 - **Base `origin/master`:** `270c28cf8fcaa8b17e9ce4a576d55779aae7307c`
 - **Plan posted on:** GitHub issue `#4098`
-- **Status:** 09:48 Berlin checkpoint — **21/40 models (966/1,840 cases)** completed (`682` right, `86` unclear, `84` wrong_marked, `96` wrong_unmarked, `3` refused, `15` timeout). Running remaining 19 models on 2 cores.
+- **Status:** 10:13 Berlin checkpoint — **35/40 models (1,610/1,840 cases)** completed (`1,123` right, `138` unclear, `141` wrong_marked, `172` wrong_unmarked, `7` refused, `29` timeout). Running final 5 models (36–40) on 2 cores.
 
 ## 1. Independent Judge Gate (Zero Library Code)
 - **Known-good pairs:** `10 / 10` Right (`0` false alarms), plus `40 / 40` clean Thingi10K solids verified clean (`0` false alarms).
