@@ -787,6 +787,31 @@ namespace geometry3Sharp.Tests
             Assert.Equal(drawnIn, Math.Abs(VolumeShare(close.Mesh, distance, Similarity.Identity) - 1) > 0.01);
         }
 
+        // the plane at the level of the opening: there is no space to keep, and rounding is no change. Close refuses some of these, as before
+        [Fact]
+        public void PlaneAtTheLevelOfTheOpening_VolumeIsKept()
+        {
+            foreach (Similarity s in new[] { Similarity.Identity, Similarity.Pow2Large, Similarity.Pow2Small, Similarity.Rotated, Similarity.Utm })
+                foreach (int around in new[] { 4, 5, 7, 12 })
+                    foreach (double radius in new[] { 0.7, 2, 5 })
+                        foreach (double targetEdgeLen in new[] { 0, 0.5 })
+                            foreach (bool flat in new[] { false, true }) {
+                                DMesh3 m = Tube(Circle(around).Select(p => radius * p).ToArray(), 1, Similarity.Identity, 2);
+                                int middle = m.AppendVertex(new Vector3d(0, 3, 0));
+                                for (int i = 0; i < around; ++i)
+                                    m.AppendTriangle(middle, around + (i + 1) % around, around + i);
+                                foreach (int vid in m.VertexIndices())
+                                    m.SetVertex(vid, s.Apply(m.GetVertex(vid)));
+                                MeshLoopClosure close = Closure(m, false, 1, s);
+                                close.TargetEdgeLen = s.ApplyLength(targetEdgeLen);
+                                if (flat)
+                                    close.Close_Flat();
+                                else
+                                    close.Close();
+                                Assert.False(close.VolumeNotKept, $"{s.Name}, {around} corners, radius {radius}, length {targetEdgeLen}, Close_Flat {flat}");
+                            }
+        }
+
         [Fact]
         public void VolumeNotKept_AllSimilarities()
         {

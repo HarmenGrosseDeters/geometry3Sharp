@@ -32,7 +32,7 @@ namespace g3
         public UnusedLength TargetEdgeLenUnused { get; private set; }
 
         /// <summary>
-        /// Set by Close and Close_Flat: the space between the opening and the plane is more than 1 % larger or smaller than with
+        /// Set by Close and Close_Flat: the space between the opening and the plane is more than 1 % (and more than rounding) larger or smaller than with
         /// straight walls. Only where the straight wall is not clean, eg as another part of the mesh is in its way, and the
         /// remeshed one passes beside it. Close returns true for such a wall if it is clean; where Close returns false, this is
         /// about the wall it refused
@@ -249,8 +249,9 @@ namespace g3
             // where another part of the mesh is in the way, or the outline of the cap crosses itself, the new part is not
             // clean, and a coarse wall can be drawn in. Then take the straight closure, in rows or else in one, if it is clean, else
             // keep this result, which Close refuses if it is not clean
-            bool clean = IsAcceptable(before), same_volume = keeps_volume(before);
-            if (!clean || !same_volume) {
+            bool clean = IsAcceptable(before);
+            double change = volume_change(before, out double straight), allowed = MaxVolumeError * Math.Abs(straight);
+            if (!clean || !(change <= allowed)) {
                 DMesh3 remeshed = new DMesh3(Mesh);
                 Mesh.Copy(split);
                 if (!slow && close_in_rows(true))
@@ -259,7 +260,8 @@ namespace g3
                 if (!CloseStraight(beyond: true)) {
                     Mesh.Copy(remeshed);
                     refused_input = clean ? null : before;
-                    VolumeNotKept = !same_volume;
+                    // (with the plane at the level of the opening the straight volume is 0, and the change is rounding)
+                    VolumeNotKept = !(change <= Math.Max(allowed, tolerance(before) * opening_area));
                 } else
                     note_unused(UnusedLength.RemeshRejected);
             }
@@ -403,8 +405,8 @@ namespace g3
         }
 
         // the remesh moves the vertices of the wall, and can draw a wall of few triangles in: the space between the opening and the plane should keep the size it has with
-        // straight walls
-        bool keeps_volume(DMesh3 before)
+        // straight walls. Returns by how much it differs from that size
+        double volume_change(DMesh3 before, out double straight)
         {
             Vector3d o = before.GetVertex(InitialBorderLoop.Vertices[0]);
             Func<Vector3d, Vector3d, Vector3d, double> tet = (a, b, c) => (a - o).Dot((b - o).Cross(c - o)) / 6;
@@ -420,14 +422,14 @@ namespace g3
                 return sum;
             };
             double built = only(Mesh, before) - only(before, Mesh);
-            double straight = 0;
+            straight = 0;
             Vector3d top = project_to_plane(o);
             foreach (int eid in InitialBorderLoop.Edges) {
                 Index2i e = before.GetOrientedBoundaryEdgeV(eid);
                 Vector3d a = before.GetVertex(e.a), b = before.GetVertex(e.b), ta = project_to_plane(a), tb = project_to_plane(b);
                 straight += tet(b, a, ta) + tet(b, ta, tb) + tet(tb, ta, top);
             }
-            return Math.Abs(built - straight) <= MaxVolumeError * Math.Abs(straight);
+            return Math.Abs(built - straight);
         }
 
         // from the size of the loop: far-away parts of the mesh, unused vertices or a distant plane must not make the
