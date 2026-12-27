@@ -36,16 +36,19 @@ namespace gs
         }
 
         /// <summary>
-        /// drops the copies that face the same way, all but one, if they are the only fault of the mesh, and returns how many (0: mesh is not touched). In closed surfaces as many triangles run
+        /// drops the copies, all but one, if they are the only fault of the mesh, and returns how many (0: mesh is not touched). In closed surfaces as many triangles run
         /// along an edge one way as the other. So the copies are the only fault if that fails somewhere with them and nowhere without them. Then they are no face that solids share either, which
-        /// each of them needs. A surface of which more than half is stored again stays: that can be a body stored twice, with a hole in one of the two, and the file may count it so
+        /// each of them needs. Of copies that face both ways (only where Drop drops them, see the class comment) the one stays that runs as the triangles around it do.
+        /// A surface of which more than half is stored again stays: that can be a body stored twice, with a hole in one of the two, and the file may count it so
         /// </summary>
         public static int DropMistakes(DMesh3 mesh)
         {
             if (HasEqualKeys(mesh) == false)
                 return 0;
             int[] pos = Places(mesh);
-            List<Group> groups = Groups(mesh, pos, out bool repeated, out _);
+            List<Group> groups = Groups(mesh, pos, out bool repeated, out bool bothWays);
+            if (bothWays)
+                repeated |= DropOpposite(mesh, groups, asAround: true);
             if (repeated == false)
                 return 0;
             var dropped = new HashSet<int>();
@@ -170,7 +173,8 @@ namespace gs
         }
 
         // the groups that face both ways: see the class comment
-        static bool DropOpposite(DMesh3 mesh, List<Group> groups)
+        // asAround: the copy stays that runs as the triangles around the group do (the caller checks that it fits everywhere)
+        static bool DropOpposite(DMesh3 mesh, List<Group> groups, bool asAround = false)
         {
             var edges = new Dictionary<Index2i, List<int>>();
             for (int i = 0; i < groups.Count; ++i)
@@ -206,6 +210,10 @@ namespace gs
                 if ((surface && ends) == false)
                     continue;
                 any = true;
+                if (asAround) {
+                    DropAgainst(groups, edges, patch);
+                    continue;
+                }
                 foreach (int i in patch) {
                     Group g = groups[i];
                     int ne = Neighbours(mesh, g.Even), no = Neighbours(mesh, g.Odd);
@@ -215,6 +223,42 @@ namespace gs
                 }
             }
             return any;
+        }
+
+        // drops of each group of the patch the copy that does not go on with the triangles around it, from the end of the patch inward
+        static void DropAgainst(List<Group> groups, Dictionary<Index2i, List<int>> edges, List<int> patch)
+        {
+            // (the even triangle runs its edges 0 and 1 from the smaller id to the larger one, and edge 2 the other way)
+            bool up(int j) { return j < 2; }
+            var next = new Queue<int>();
+            var inPatch = new HashSet<int>(patch);
+            foreach (int i in patch)
+                for (int j = 0; j < 3; ++j)
+                    foreach (int o in edges[Edge(groups[i].Corners, j)])
+                        if (inPatch.Contains(o) == false)
+                            next.Enqueue(o);
+            while (next.Count > 0) {
+                int o = next.Dequeue();
+                for (int k = 0; k < 3; ++k) {
+                    Index2i e = Edge(groups[o].Corners, k);
+                    foreach (int i in edges[e]) {
+                        if (inPatch.Remove(i) == false)
+                            continue;
+                        Group g = groups[i];
+                        int j = 0;
+                        while (Edge(g.Corners, j).Equals(e) == false)
+                            ++j;
+                        bool oUp = up(k) == (groups[o].Even >= 0), keepEven = up(j) != oUp;
+                        (g.Drop ??= new List<int>()).Add(keepEven ? g.Odd : g.Even);
+                        if (keepEven)
+                            g.Odd = -1;
+                        else
+                            g.Even = -1;
+                        groups[i] = g;
+                        next.Enqueue(i);
+                    }
+                }
+            }
         }
 
         // are there two triangles with the same key (an order-free hash of the corner positions)? Almost every mesh has none and ends here
