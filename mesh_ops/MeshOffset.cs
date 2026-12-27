@@ -1910,7 +1910,7 @@ namespace gs
             foreach (int t in piece.OrderByDescending(t => mesh.GetTriArea(t)).ThenBy(t => t)) {
                 Vector3d n = mesh.GetTriNormal(t), c = mesh.GetTriCentroid(t);
                 if (!(n.LengthSquared > 0.5)) continue;
-                bool ahead = tree.IsInside(c + SideStep * n), behind = tree.IsInside(c - SideStep * n);
+                bool ahead = tree.IsInside(c + side_step(mesh, tree, t, c, n) * n), behind = tree.IsInside(c - side_step(mesh, tree, t, c, -n) * n);
                 if (ahead == behind) continue;
                 if (ahead) ++inward;
                 if (++votes == SideVotes) break;
@@ -1918,6 +1918,22 @@ namespace gs
             return 2 * inward > votes;
         }
 
+        // how far from triangle t to ask in direction n: SideStep, but not over the next surface, across a gap or a wall that is thinner
+        static double side_step(DMesh3 mesh, DMeshAABBTree3 tree, int t, Vector3d c, Vector3d n)
+        {
+            var ray = new Ray3d(c, n, true);
+            var hits = new List<int>();
+            tree.FindAllHitTriangles(ray, hits, 2 * SideStep);
+            double step = SideStep;
+            foreach (int hit in hits) {
+                if (hit == t) continue;
+                double half = 0.5 * MeshQueries.TriangleIntersection(mesh, hit, ray).RayParameter;
+                if (half > SideFloor && half < step) step = half;       // (nearer: another triangle in the same place, up to rounding)
+            }
+            return step;
+        }
+
+        const double SideFloor = 2e-15;
         const double SideStep = 1e-7;      // (in units of the scaled input, whose extent is in [1, 2))
 
         // more than half of the area of mesh runs the other way in wound (the same mesh with some triangles reversed)
