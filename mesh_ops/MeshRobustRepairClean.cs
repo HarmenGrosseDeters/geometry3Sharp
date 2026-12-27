@@ -108,11 +108,16 @@ namespace gs
                 else if (both > 0.5 * total && inner < 0.25 * total && outer < 0.25 * total)
                     flip[ci] = MeshMeasurements.VolumeArea(m, tris, m.GetVertex).x < 0;
             });
+            var turned = new HashSet<int>();        // vertices of turned parts: their normals turn with them
             for (int ci = 0; ci < closedComps.Count; ++ci) {
                 if (flip[ci] == false)
                     continue;
-                foreach (int tid in closedComps[ci])
+                foreach (int tid in closedComps[ci]) {
                     m.ReverseTriOrientation(tid);
+                    foreach (int v in m.GetTriangle(tid).array)
+                        if (m.HasVertexNormals && turned.Add(v))
+                            m.SetVertexNormal(v, -m.GetVertexNormal(v));
+                }
                 flipped++;
             }
             return m;
@@ -301,11 +306,17 @@ namespace gs
         /// </summary>
         public static int SeparateTouchingVertices(DMesh3 mesh, double fraction)
         {
-            return SeparateTouchingVertices(mesh, fraction, null);
+            return SeparateTouchingVertices(mesh, fraction, null, null);
         }
 
         /// <summary> as SeparateTouchingVertices(mesh, fraction), and adds the vertices moved to moved (if not null) </summary>
         public static int SeparateTouchingVertices(DMesh3 mesh, double fraction, List<int> moved)
+        {
+            return SeparateTouchingVertices(mesh, fraction, moved, null);
+        }
+
+        // (each move from -> to is told to onMove, if not null)
+        static int SeparateTouchingVertices(DMesh3 mesh, double fraction, List<int> moved, Action<Vector3d, Vector3d> onMove)
         {
             var at = new Dictionary<Vector3d, List<int>>();
             foreach (int vid in mesh.VertexIndices()) {
@@ -331,6 +342,7 @@ namespace gs
                 }
             }
             foreach (var m in moves) {
+                onMove?.Invoke(mesh.GetVertex(m.Key), m.Value);
                 mesh.SetVertex(m.Key, m.Value);
                 moved?.Add(m.Key);
             }

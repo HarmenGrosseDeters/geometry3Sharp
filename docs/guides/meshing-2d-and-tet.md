@@ -208,6 +208,7 @@ The default mesher fills an alpha wrap, a surface near the input. `KeepInputSurf
 | the fewest tets and the largest angles from a closed input, eg for a simulation that runs many times | `MeshEnvelopeTetrahedralization` |
 | the input's own triangles as the border, small parts | `KeepInputSurface` |
 
+- **How often it works:** on 212 closed Thingi10K models it had never seen it gave a right result for 97 % (95 % interval 94 to 99 %), `SurfaceTolerance` for 86 % and the default for 81 %. CAD exports, scans and web models are not measured yet. Numbers: [Measured](../algorithms/ENVELOPE_TET_MESHING.md#measured).
 - **Input:** closed. Parts may cross or touch and become one solid; hollow spaces stay empty; a closed shell with some faces wound the wrong way is turned. An open surface is refused with `InputNotSupported`: close it first, eg with `MeshRobustRepair`.
 - **`Success`:** the tets are valid (`TetMeshQuality.NotValidReason`), no dihedral angle is below 1° and at most 1 % of the tets are below 5°. The limits on volume, parts, holes and distance are those of `MeshTetrahedralization` with the same names and defaults (`MaxVolumeError`, `RequireSameTopology`, `RequireSameSolid`, `MaxWholeDistance`).
 - **The tolerance holds one way:** no point of the tets' border is farther than `UsedTolerance` from the input. The other way, from the input to the border, is only measured and limited by `MaxWholeDistance` (2 %); read `Fidelity.WholeSurfaceDistance`. Sharp edges can move by the tolerance.

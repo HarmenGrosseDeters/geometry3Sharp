@@ -60,25 +60,23 @@ The comparison of parts and hollow spaces leaves out what is smaller than 1 % of
 
 ## Measured
 
-Closed inputs among 100 random Thingi10K models that the method had not seen (80 of them), judged by a program of its own, not by the class. The rival is `SurfaceTolerance` = 0.001 with `FinishSurfaceTolerance`.
-
-| | this method | `SurfaceTolerance` |
-|---|---|---|
-| Solved, second check that shares nothing with the first | 75 of 80 | 67 of 80 |
-| 1st percentile of the dihedral angles, where the rival's own route works | 19.1 degrees | 10.1 degrees |
-| Tets, median, where the rival's own route works | 6,922 | 13,315 |
-| Time, median | 9.0 s | 14.6 s |
-
-The class of the library on 275 closed models that were known before (so this is no success rate for new ones), judged by the first of the two checks:
+The 212 closed inputs among 240 random Thingi10K models that no tet run had used before, drawn and with their bars registered before the run. **Right** means: the method says `Success`, and two checks agree. The first uses the library's exact volumes and counts of parts, the second (inside and outside at 120,000 places) shares nothing with the library. The default got the first one only. `SurfaceTolerance` is 0.001 with `FinishSurfaceTolerance`.
 
 | | the class | `SurfaceTolerance` | default |
 |---|---|---|---|
-| Solved | 270 | 248 | 215 |
-| Solved with a tet below 5 degrees | 6 | 62 | 1 |
-| Wrong and reported as `Success` | 0 | 4 | 1 |
-| Time, median and sum | 7.9 s, 5,587 s | 13.6 s, 5,710 s | 4.7 s, 2,489 s |
+| Right | 206 (97 %, 94 to 99) | 182 (86 %, 81 to 90) | 171 (81 %, 75 to 85) |
+| Says `Success`, a check disagrees | 0 | 13 | 0 |
+| Refused | 6 | 17 | 41 |
+| Time, median and sum | 10.0 s, 5,122 s | 16.3 s, 4,671 s | 5.3 s, 1,615 s |
+| 1st percentile of the angles, median, both right (181) | 19.6 degrees | 10.1 degrees | |
+| Tets, median, both right | 5,770 | 12,949 | |
 
-Sources: #2964, comments 8111997862, 8114044520 and 8114044762, measured on the prototype. Its nine extra successes all lie where the rival refuses its own route and falls back to the wrap. Where both routes work they solve the same share (59 and 60 of 61). So the gain is few and well shaped tets, not more solved models.
+- **More solved models:** 25 are right with the class only, 1 with `SurfaceTolerance` only. Eight of the 25 miss nothing but the angle rule (a tet below 1 degree), which `SurfaceTolerance` does not promise. By the methods' own word it is 13 against 2.
+- **The six refusals:** three with tets that are too flat, one volume, one hole or gap, one rim of a thin wall. They take 40 s to 9 minutes, longer than most successes.
+- **Small inputs** gain least: in the smallest third the two solve about the same share.
+- **What this does not say:** the models are mostly made for 3D printing. Nothing is measured for CAD exports, scans or web models yet.
+
+On 275 closed models known before, the class solved 270, `SurfaceTolerance` 248 and the default 215. Sources: #2964 (registration 8119734611, run 52130321715).
 
 ## Prior art
 

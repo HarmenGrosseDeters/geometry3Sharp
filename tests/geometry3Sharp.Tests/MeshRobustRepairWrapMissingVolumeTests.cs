@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using g3;
 using gs;
@@ -7,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// RefuseWrapMissingVolume (#3494): an alpha wrap that passed openings wider than alpha covers both sides of the surface, and the solid is gone. A closed body beside it hides
+    /// RefuseWrapMissingVolume and the mark Losses.EnclosedSpace (#3494): an alpha wrap that passed openings wider than alpha covers both sides of the surface, and the solid is gone. A closed body beside it hides
     /// that from the thin-shell check. Small scenes with a coarse alpha; the solidify is made to fail, so that the wrap runs.
     /// </summary>
     public class MeshRobustRepairWrapMissingVolumeTests
@@ -64,13 +65,15 @@ namespace geometry3Sharp.Tests
         static double Winding(DMesh3 m, Vector3d p) { return new DMeshAABBTree3(m, true).WindingNumber(p); }
 
         [Fact]
-        public void ASkinBesideASolid_IsRefused_AndSuccessWithoutTheOption()
+        public void ASkinBesideASolid_IsRefused_AndMarkedWithoutTheOption()
         {
             DMesh3 m = Scene(2);
             MeshRobustRepair off = Repair(m, false, Alpha);
             Assert.True(off.Apply());
             Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, off.ResultPath);
-            Assert.True(double.IsNaN(off.WrapMissingVolumeShare));
+            Assert.Equal("", off.ResultReason);
+            Assert.Equal(MeshRobustRepair.Losses.EnclosedSpace, off.ResultLosses & MeshRobustRepair.Losses.EnclosedSpace);
+            Assert.InRange(off.WrapMissingVolumeShare, 0.75, 0.9);
             Assert.InRange(Winding(off.Mesh, new Vector3d(0.2, 0.1, -0.1)), -0.01, 0.01);       // (the solid of the open box is gone)
 
             MeshRobustRepair on = Repair(m, true, Alpha);
@@ -98,7 +101,69 @@ namespace geometry3Sharp.Tests
             Assert.True(on.Apply());
             Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, on.ResultPath);
             Assert.Equal(0, on.WrapMissingVolumeShare);
+            Assert.Equal(0, off.WrapMissingVolumeShare);
+            Assert.Equal(MeshRobustRepair.Losses.None, (on.ResultLosses | off.ResultLosses) & MeshRobustRepair.Losses.EnclosedSpace);
             Assert.Equal(Coordinates(off.Mesh), Coordinates(on.Mesh));
+        }
+
+        /// <summary> the mark changes neither the mesh nor the success; it goes with MarkLostSurface; an instance used again starts without it; and it is the same in every frame </summary>
+        [Fact]
+        public void TheMarkForEnclosedSpace_OnlyDescribesTheResult()
+        {
+            DMesh3 m = Scene(2);
+            MeshRobustRepair marked = Repair(m, false, 32), unmarked = Repair(m, false, 32);
+            unmarked.MarkLostSurface = false;
+            Assert.True(unmarked.Apply());
+            Assert.Equal(MeshRobustRepair.Losses.None, unmarked.ResultLosses);
+            Assert.True(double.IsNaN(unmarked.WrapMissingVolumeShare));
+            double share = double.NaN;
+            for (int run = 0; run < 2; ++run) {
+                marked.Mesh = new DMesh3(m);
+                Assert.True(marked.Apply());
+                Assert.True(marked.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
+                Assert.Equal(Coordinates(unmarked.Mesh), Coordinates(marked.Mesh));
+                if (run == 1)
+                    Assert.Equal(share, marked.WrapMissingVolumeShare);
+                share = marked.WrapMissingVolumeShare;
+            }
+            marked.Mesh = Box(Vector3d.Zero, 0.5, 2);
+            Assert.True(marked.Apply());
+            Assert.Equal(MeshRobustRepair.Losses.None, marked.ResultLosses);
+            Assert.True(double.IsNaN(marked.WrapMissingVolumeShare));
+        }
+
+        [Theory]        // (split for the time: a wrap per frame)
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void TheMarkForEnclosedSpace_DoesNotDependOnTheFrame(int part)
+        {
+            DMesh3 m = Scene(2);
+            MeshRobustRepair first = Repair(m, false, 32);
+            Assert.True(first.Apply());
+            foreach (Similarity s in Similarity.All().Where((_, i) => i % 4 == part)) {
+                MeshRobustRepair r = Repair(Invariance.Transformed(m, s), false, 32);
+                Assert.True(r.Apply());
+                Assert.True(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
+                if (s.IsExact)
+                    Assert.Equal(first.WrapMissingVolumeShare, r.WrapMissingVolumeShare);
+                else
+                    Assert.InRange(r.WrapMissingVolumeShare, 0.7, 0.9);
+            }
+        }
+
+        /// <summary> cancelled during the marks, the result is complete: a success without the mark </summary>
+        [Fact]
+        public void CancelledAtTheLastCall_IsASuccessWithoutTheMark()
+        {
+            MeshRobustRepair r = Repair(Scene(2), false, Alpha);
+            bool measured = false;
+            r.CancelF = () => measured |= r.PhaseMilliseconds.ContainsKey("thickened_surface");
+            Assert.True(r.Apply());
+            Assert.True(measured);
+            Assert.True(double.IsNaN(r.WrapMissingVolumeShare));
+            Assert.False(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
         }
 
         /// <summary> the gaps between the plates are wider than alpha, but not wider than twice alpha: the second wrap keeps the solid </summary>
@@ -428,6 +493,151 @@ namespace geometry3Sharp.Tests
             r.Mesh = Box(Vector3d.Zero, 0.5, 4);        // (needs no wrap)
             Assert.True(r.Apply());
             Assert.True(double.IsNaN(r.WrapMissingVolumeShare));
+        }
+
+        /// <summary> a skin of 2 % of the solid: the number says so, the mark is for more than 5 % </summary>
+        [Fact]
+        public void ASmallSkin_IsMeasured_NotMarked()
+        {
+            DMesh3 m = OpenBox(4);
+            MeshEditor.Append(m, Box(new Vector3d(1.8, 0, 0), 1.5, 6));
+            MeshRobustRepair r = Repair(m, false, Alpha);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.InRange(r.WrapMissingVolumeShare, 0.01, 0.04);
+            Assert.False(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
+        }
+
+        /// <summary> a somewhat larger skin, just above the 5 %: the mark </summary>
+        [Fact]
+        public void ASkinJustAboveTheLimit_IsMarked()
+        {
+            DMesh3 m = OpenBox(4);
+            MeshEditor.Append(m, Box(new Vector3d(1.4, 0, 0), 1.1, 6));
+            MeshRobustRepair r = Repair(m, false, Alpha);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.InRange(r.WrapMissingVolumeShare, 0.051, 0.08);
+            Assert.True(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
+        }
+
+        /// <summary> a flat disc whose middle bulges up as a ball of radius 0.5 over a neck of radius 0.35, as a boulder in a scanned terrain, and a closed box beside it </summary>
+        static DMesh3 Boulder(double rim)
+        {
+            const int n = 40, rings = 16;
+            double neck = Math.Asin(0.7), height = 0.5 * Math.Cos(neck);
+            var profile = new List<Vector2d>();
+            for (double r = rim; r > 0.36; r -= 0.1)
+                profile.Add(new Vector2d(r, 0));
+            for (int i = 0; i < rings; ++i) {
+                double a = (Math.PI - neck) * (rings - i) / rings;
+                profile.Add(new Vector2d(0.5 * Math.Sin(a), height + 0.5 * Math.Cos(a)));
+            }
+            var m = new DMesh3();
+            foreach (Vector2d p in profile)
+                for (int j = 0; j < n; ++j)
+                    m.AppendVertex(new Vector3d(p.x * Math.Cos(2 * Math.PI * j / n), p.x * Math.Sin(2 * Math.PI * j / n), p.y));
+            int top = m.AppendVertex(new Vector3d(0, 0, height + 0.5));
+            for (int i = 0; i < profile.Count; ++i)
+                for (int j = 0; j < n; ++j) {
+                    int a = i * n + j, b = i * n + (j + 1) % n;
+                    m.AppendTriangle(a, b, i + 1 < profile.Count ? b + n : top);
+                    if (i + 1 < profile.Count)
+                        m.AppendTriangle(a, b + n, a + n);
+                }
+            MeshEditor.Append(m, Box(new Vector3d(rim + 0.5, 0, 0.3), 0.3, 3));
+            return m;
+        }
+
+        /// <summary> what the relief of a surface closes in is empty in the result. Where more than half of the area is surface without a solid that was never a body, and ThickenedSurface says what the result is: only the number is set </summary>
+        [Theory]
+        [InlineData(0.8, true)]
+        [InlineData(1.4, false)]
+        public void AFileThatIsMostlySurface_HasTheNumberOnly(double rim, bool marked)
+        {
+            DMesh3 m = Boulder(rim);
+            MeshRobustRepair r = Repair(m, false, m.CachedBounds.DiagonalLength / 0.08);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.InRange(r.WrapMissingVolumeShare, 0.55, 0.75);
+            Assert.InRange(r.ThickenedSurfaceShare, marked ? 0.2 : 0.6, marked ? 0.45 : 0.85);
+            Assert.True(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.ThickenedSurface));
+            Assert.Equal(marked, r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
+        }
+
+        /// <summary> a body of loose plates is not taken for a file of flat sheets: a wrap that goes in between them is marked </summary>
+        [Fact]
+        public void ABodyOfLoosePlates_IsMarked()
+        {
+            MeshRobustRepair r = Repair(Plates(4), false, 100);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.True(r.WrapMissingVolumeShare > 0.7);
+            Assert.True(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
+        }
+
+        /// <summary> a body keeps its mark beside or on a sheet, however large: the sheet does not count, and does not hide it either. A whole body beside such a sheet gets none </summary>
+        [Theory]
+        [InlineData(3, 4)]
+        [InlineData(4, 4)]
+        [InlineData(4, 1)]
+        public void ABodyOnALargeSheet_IsJudgedWithoutTheSheet(double side, int hole)
+        {
+            DMesh3 m = OpenBox(hole);
+            MeshEditor.Append(m, Box(new Vector3d(1, 0, -0.2), 0.3, 3));
+            MeshEditor.Append(m, Sheet(Vector3d.Zero, side));
+            MeshRobustRepair r = Repair(m, false, m.CachedBounds.DiagonalLength / 0.055);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.True(r.ThickenedSurfaceShare > MeshRobustRepairWrapVolume.MostlySheets, r.ThickenedSurfaceShare.ToString());
+            Assert.True((hole == 4) == (r.WrapMissingVolumeShare > 0.3), r.WrapMissingVolumeShare + " " + r.ResultLosses);
+            Assert.Equal(hole == 4, r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
+        }
+
+        /// <summary> the ground in tiles, none larger than the box: the box reads as a sheet beside them and is the largest, but alone it is none, so the tiles go. More tiles than rounds go in the last one </summary>
+        [Theory]
+        [InlineData(2, 4)]
+        [InlineData(3, 4)]
+        [InlineData(2, 1)]
+        public void ABodyOnAGroundInTiles_IsJudgedWithoutThem(int tiles, int hole)
+        {
+            DMesh3 m = OpenBox(hole);
+            MeshEditor.Append(m, Box(new Vector3d(1, 0, -0.2), 0.3, 3));
+            double tile = 4.0 / tiles;
+            for (int i = 0; i < tiles * tiles; ++i)
+                MeshEditor.Append(m, Sheet(new Vector3d((i % tiles + 0.5) * tile - 2, (i / tiles + 0.5) * tile - 2, 0), tile - 0.02));
+            MeshRobustRepair r = Repair(m, false, m.CachedBounds.DiagonalLength / 0.055);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.True(r.ThickenedSurfaceShare > MeshRobustRepairWrapVolume.MostlySheets, r.ThickenedSurfaceShare.ToString());
+            Assert.True((hole == 4) == (r.WrapMissingVolumeShare > 0.3), r.WrapMissingVolumeShare + " " + r.ResultLosses);
+            Assert.Equal(hole == 4, r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
+        }
+
+        // a flat square just below the bodies above
+        static DMesh3 Sheet(Vector3d at, double side)
+        {
+            DMesh3 sheet = Box(at, side / 2, (int)(5 * side));
+            foreach (int t in sheet.TriangleIndices().ToArray())
+                if (sheet.GetTriCentroid(t).z < at.z + side / 2 - 1e-9)
+                    sheet.RemoveTriangle(t);
+            MeshTransforms.Translate(sheet, 0, 0, -0.55 - side / 2);
+            return sheet;
+        }
+
+        /// <summary> a body of loose plates on several sheets: the largest goes first, and the others are read again without it, until sheets are less than half. Sheets alone leave nothing to judge </summary>
+        [Fact]
+        public void PlatesOnSeveralSheets_AreReadWithoutThem()
+        {
+            DMesh3 plates = Plates(4), m = new DMesh3(plates), sheets = Sheet(Vector3d.Zero, 3);
+            MeshEditor.Append(sheets, Sheet(new Vector3d(4, 0, 0), 2.8));
+            MeshEditor.Append(sheets, Sheet(new Vector3d(-4, 0, 0.5), 2.6));
+            MeshEditor.Append(m, sheets);
+            DMesh3 rest = MeshRobustRepairThickened.WithoutSheets(m, m, null);
+            Assert.Equal(plates.TriangleCount, rest.TriangleCount);
+            Assert.Equal(plates.TriangleIndices().Sum(t => plates.GetTriArea(t)), rest.TriangleIndices().Sum(t => rest.GetTriArea(t)), 9);
+            DMesh3 serial = MeshRobustRepairThickened.WithoutSheets(m, m, null, parallel: false);
+            Assert.Equal(Coordinates(rest), Coordinates(serial));
+            Assert.Equal(0, MeshRobustRepairThickened.WithoutSheets(sheets, sheets, null).TriangleCount);
+            Assert.Null(MeshRobustRepairThickened.WithoutSheets(m, m, () => true));
+            // (more sheets than rounds: the last round takes all that are left)
+            for (int i = 0; i < 4; ++i)
+                MeshEditor.Append(sheets, Sheet(new Vector3d(0, 4 + 2.8 * i, 0), 2.7));
+            Assert.Equal(0, MeshRobustRepairThickened.WithoutSheets(sheets, sheets, null).TriangleCount);
         }
 
         /// <summary> parts repaired one by one: the share is the largest of theirs, not that of the attempt as a whole </summary>

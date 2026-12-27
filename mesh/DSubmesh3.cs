@@ -205,6 +205,7 @@ namespace g3
             int est_verts = tri_count_est / 2;
 
             SubMesh = new DMesh3( BaseMesh.Components & WantComponents );
+            SubMesh.NormalsLeftOut = BaseMesh.NormalsLeftOut && (WantComponents & MeshComponents.VertexNormals) != 0;
 
             BaseSubmeshV = new IndexFlagSet(BaseMesh.MaxVertexID, est_verts);
             BaseToSubV = new IndexMap(BaseMesh.MaxVertexID, est_verts);

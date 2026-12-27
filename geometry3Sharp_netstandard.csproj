@@ -132,6 +132,8 @@
     <InternalsVisibleTo Include="MeshMiteredOffsetProvenance" />
     <!-- ExactPlaneCut Milestone-0 probe and A/B benchmark (#3084) -->
     <InternalsVisibleTo Include="ConvexDecompositionBenchmark" />
+    <!-- Flat-array FindNearestTriangle experiment (#3369) -->
+    <InternalsVisibleTo Include="FlatNearestBenchmark" />
   </ItemGroup>
 
   <!-- banned APIs and analyzers in the exact-arithmetic code (BannedSymbols.txt, G3E0001-3; scoped by .editorconfig;
