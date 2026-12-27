@@ -140,6 +140,17 @@ namespace geometry3Sharp.Tests
             DMesh3 file = Joined(Left(), Right(), Box(Vector3d.Zero, new Vector3d(0.7, 0.6, 0.6), false)), solid = Box(Vector3d.Zero, new Vector3d(1, 1, 1));
             MeshRobustRepairHollowsAcross walls = MeshRobustRepairHollowsAcross.Find(file, () => false);
             Assert.Equal("0 1", walls.CountKept(solid) + " " + walls.CountKept(Joined(solid, Box(Vector3d.Zero, new Vector3d(0.7, 0.6, 0.6), false))));
+            // a result whose hollow space is smaller than the wall, eg from a grid, and one that has nothing at the place at all
+            foreach (double part in new[] { 0.98, 0.8 })
+                Assert.Equal(1, walls.CountKept(Joined(solid, Box(Vector3d.Zero, part * new Vector3d(0.7, 0.6, 0.6), false))));
+            Assert.Equal(0, walls.CountKept(Box(new Vector3d(5, 0, 0), new Vector3d(1, 1, 1))));
+            // no such wall: a part that reaches out of the bodies, one of which a tenth lies in the gap between them, and a thin hollow body inside out with two rooms that bridges a wide gap (the walls of
+            // its rooms are not around it)
+            Assert.Null(MeshRobustRepairHollowsAcross.Find(Joined(Left(), Right(), Box(new Vector3d(0, 0, 0.7), new Vector3d(0.7, 0.6, 0.6), false)), () => false));
+            Assert.Null(MeshRobustRepairHollowsAcross.Find(Joined(Left(), Box(new Vector3d(0.7, 0, 0), new Vector3d(0.5, 1, 1)), Box(new Vector3d(0.3, 0, 0), new Vector3d(0.7, 0.6, 0.6), false, 7)), () => false));
+            DMesh3 apart = Joined(Left(), Box(new Vector3d(1.1, 0, 0), new Vector3d(0.5, 1, 1))), bridge = Box(new Vector3d(0.3, 0, 0), new Vector3d(0.7, 0.6, 0.6), false);
+            DMesh3 rooms = Joined(Box(new Vector3d(-0.05, 0, 0), new Vector3d(0.345, 0.595, 0.595)), Box(new Vector3d(0.65, 0, 0), new Vector3d(0.345, 0.595, 0.595)));
+            Assert.Null(MeshRobustRepairHollowsAcross.Find(Joined(apart, bridge, rooms), () => false));
             Assert.Null(MeshRobustRepairHollowsAcross.Find(file, () => true));
             Assert.Null(MeshRobustRepairHollowsAcross.Find(Joined(Left(), Right(), solid), () => false));
         }

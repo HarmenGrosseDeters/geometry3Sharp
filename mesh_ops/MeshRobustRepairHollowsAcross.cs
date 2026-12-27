@@ -15,7 +15,8 @@ namespace gs
         const int MaxWalls = 1000, MaxSamples = 128;
         const double MaxOutside = 0.01;
         // the points beside the wall, as shares of the way to the opposite wall: what stands close to the wall hides the farther ones, a result of the grid moves the wall
-        static readonly double[] Beside = { 1e-4, 0.02, 0.25 };
+        static readonly double[] Beside = { 1e-4, 0.25 };
+        const double BesideInFile = 0.02;
 
         // a point on the wall and the way from it to the opposite wall
         struct Sample { public Vector3d On, Across; public double Area; }
@@ -121,7 +122,7 @@ namespace gs
             double all = 0, outside = 0;
             var outOf = new double[around.Count];
             foreach (Sample s in samples) {
-                Vector3d p = s.On + Beside[1] * s.Across;
+                Vector3d p = s.On + BesideInFile * s.Across;
                 double sum = 0;
                 for (int k = 0; k < around.Count; ++k) {
                     double w = boxes[around[k]].Contains(p) ? treeOf(around[k]).FastWindingNumber(p) : 0;
