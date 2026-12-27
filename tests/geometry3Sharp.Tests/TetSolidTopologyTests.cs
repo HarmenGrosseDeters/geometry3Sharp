@@ -177,13 +177,17 @@ namespace geometry3Sharp.Tests
             Assert.Equal(differs ? TetMeshFidelity.TopologyResult.Different : TetMeshFidelity.TopologyResult.Same, f.SolidTopology);
         }
 
+        static DMesh3 Soup(DMesh3 input)
+        {
+            var soup = new DMesh3();
+            foreach (int t in input.TriangleIndices()) { Index3i v = input.GetTriangle(t); soup.AppendTriangle(soup.AppendVertex(input.GetVertex(v.a)), soup.AppendVertex(input.GetVertex(v.b)), soup.AppendVertex(input.GetVertex(v.c))); }
+            return soup;
+        }
         // a file without shared vertices is closed once equal positions are one
         [Fact]
         public void TriangleSoup_IsReadAsClosed()
         {
-            DMesh3 input = Together(Plate(8), Bar), soup = new DMesh3();
-            foreach (int t in input.TriangleIndices()) { Index3i v = input.GetTriangle(t); soup.AppendTriangle(soup.AppendVertex(input.GetVertex(v.a)), soup.AppendVertex(input.GetVertex(v.b)), soup.AppendVertex(input.GetVertex(v.c))); }
-            TetMeshFidelity f = Tets(soup).Fidelity;
+            TetMeshFidelity f = Tets(Soup(Together(Plate(8), Bar))).Fidelity;
             Assert.Equal(TetMeshFidelity.TopologyResult.Same, f.SolidTopology); AssertShape(f.InputShape, 1, 1, 0);
         }
 
@@ -346,7 +350,7 @@ namespace geometry3Sharp.Tests
                 var r = new Random(seed); var used = new System.Collections.Generic.HashSet<(int, int, int)>(); var boxes = new System.Collections.Generic.List<Cells>();
                 while (boxes.Count < 4) {
                     int x = r.Next(3), y = r.Next(3), z = r.Next(2); if (!used.Add((x, y, z))) continue;
-                    double w = r.Next(2) == 0 ? 10 : 2, h = r.Next(2) == 0 ? 10 : 0.5; boxes.Add(Shape(At(10 * x, 10 * x + w), At(10 * y, 10 * y + 10), At(10 * z, 10 * z + h)));       // (full cells touch, the others only on one side)
+                    double w = r.Next(2) == 0 ? 10 : 2, h = r.Next(2) == 0 ? 10 : 0.5; boxes.Add(Shape(At(10 * x, 10 * x + w), At(10 * y, 10 * y + 10), At(10 * z, 10 * z + h), seed % 2 == 1));       // (full cells touch, the others only on one side; every second set is inside out)
                 }
                 DMesh3 input = MeshOf(boxes.ToArray()); TetMeshFidelity f = Compared(SideBySide(boxes.ToArray()), input); Assert.True(f.SolidTopology != TetMeshFidelity.TopologyResult.Different, seed + ": " + f.ShapeNote);
                 for (int k = 0; k < boxes.Count; ++k, ++lost) {
@@ -354,6 +358,8 @@ namespace geometry3Sharp.Tests
                 }
             }
             Assert.Equal(160, lost);
+            // (also in a file without shared vertices)
+            Cells one = Shape(At(0, 10), At(0, 10), At(0, 10)), next = Shape(At(10, 20), At(0, 10), At(0, 4)); Assert.Equal("lost 1 body of the input", Compared(CellTets(one), Soup(MeshOf(one, next))).ShapeNote);
         }
 
         // the numbers are right, but a hollow space is filled and another one opened; a part is lost and another one split off
@@ -366,6 +372,15 @@ namespace geometry3Sharp.Tests
             f = Compared(CellTets(here), MeshOf(there), true); Assert.Equal(TetMeshFidelity.TopologyResult.Same, f.SolidTopology);
             Cells bar = Shape(At(0, 20), At(0, 5), At(0, 5)), half = Shape(At(0, 9.99), At(0, 5), At(0, 5)), rest = Shape(At(10.01, 20), At(0, 5), At(0, 5)), box = Shape(At(0, 5), At(20, 25), At(0, 5));
             f = Compared(SideBySide(half, rest), MeshOf(bar, box)); Assert.Equal(TetMeshFidelity.TopologyResult.Different, f.SolidTopology); Assert.Equal("lost 1 part of the input", f.ShapeNote);
+        }
+
+        // what counts is the volume, not the surface: of a cube on a wide sheet, the cube alone is more than half, the sheet alone is not (the distance of the surfaces says that the sheet is gone)
+        [Theory, InlineData(true), InlineData(false)]
+        public void HalfOfABody_IsHalfOfItsVolume(bool cube)
+        {
+            Cells sheet = Shape(At(0, 40), At(0, 40), At(0, 0.3)), block = Shape(At(15, 25), At(15, 25), At(0, 10)), other = Shape(At(0, 5), At(0, 5), At(20, 25)); DMesh3 input = Together(CellTets(sheet, block).ToSurfaceMesh(), other.Mesh());
+            TetMeshFidelity f = Compared(SideBySide(cube ? block : sheet, other), input);
+            Assert.Equal(cube ? TetMeshFidelity.TopologyResult.Same : TetMeshFidelity.TopologyResult.Different, f.SolidTopology);
         }
 
         // a sheet of 0.05 % of the diagonal, moved by 0.1 % as a tolerance allows, lies nowhere in itself, and is there all the same
