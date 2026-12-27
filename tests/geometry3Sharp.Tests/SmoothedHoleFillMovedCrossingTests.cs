@@ -195,6 +195,30 @@ namespace geometry3Sharp.Tests
             Assert.True(f.FillCrossedMesh);
         }
 
+        // The same with a body in pieces that have no corner in common: a post of thin boxes that lie on each other, narrow and wide in turn. The fill moves the mesh from one
+        // box to the next
+        [Fact]
+        public void AnOldCrossing_WithABodyInPieces_IsNoReasonToRefuse()
+        {
+            int named = 0;
+            foreach (Vector2d at in new[] { new Vector2d(0.78, 0.53), new Vector2d(0.93, 0.53), new Vector2d(1.05, 0.65), new Vector2d(1.25, 0.58), new Vector2d(1.44, 0.56), new Vector2d(1.62, 0.62) }) {
+                DMesh3 m = Wedge(0.9, 10, 9, 1.28, 0.38, 30);
+                int[] rim = Assert.Single(new MeshBoundaryLoops(m)).Vertices;
+                for (int k = -10; k < 10; ++k) {
+                    double w = k % 2 == 0 ? 0.01 : 0.011;
+                    var g = new TrivialBox3Generator { Box = new Box3d(new Vector3d(at.x, at.y, (2 * k + 1) * 0.002), new Vector3d(w, w, 0.002)), NoSharedVertices = false };
+                    g.Generate();
+                    new MeshEditor(m).AppendMesh(g.MakeDMesh());
+                }
+                DMesh3 before = new DMesh3(m);
+                var f = new SmoothedHoleFill(m, EdgeLoop.FromVertices(m, rim)) { TargetEdgeLength = 0.3 };
+                Assert.True(f.Apply());
+                Assert.Equal(TheFillCrosses(before, m), f.FillCrossedMesh);
+                if (f.FillCrossedMesh) named++;
+            }
+            Assert.True(named > 0);
+        }
+
         // one side of the wedge goes through the other one beside the hole
         [Fact]
         public void WhereTheWedgeCrossedItselfBefore_TheFillIsKeptAndNamed()

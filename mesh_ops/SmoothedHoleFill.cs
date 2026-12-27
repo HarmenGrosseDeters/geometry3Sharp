@@ -468,28 +468,21 @@ namespace gs
             bool isNew = !snapshot.Restore(useLoop, FillTriangles);
             if (!isNew) {
                 box.Contain(box_of(recorded));
-                HashSet<int> old = old_partners(recorded, box);
-                isNew = old != null && now.Exists(p => !old.Contains(p.b));
+                isNew = made_a_crossing(recorded, box, now, new HashSet<int>(changed));
             }
             if (!filled.Restore(useLoop, null)) RestoreIncomplete = true;
             return isNew;
         }
 
-        // The mesh before the fill: everything in the box that the recorded triangles around the hole may cross without a fault of the fill. Its own triangles are others
-        // after the fill, so the crossings are told apart by the partner: with each triangle that a recorded one crosses, the triangles connected to it (at
-        // corners in the same place, so that a body of single triangles is one too). null if such a partner is connected to the recorded triangles, or is one: the
-        // surface crossed itself, and nobody can tell which part of it a crossing after the fill belongs to
-        HashSet<int> old_partners(List<int> recorded, AxisAlignedBox3d box)
+        // Called on the mesh before the fill, with the crossings after it. If the triangles around the hole crossed nothing, every crossing is new. If they crossed
+        // another body, one with a body is not sure: it may be the same one, at another triangle or at another piece of a body that is stored in pieces. But one of the
+        // surface with itself is new, as long as the surface did not cross itself before. The surface: the triangles that are connected to those around the hole in the
+        // box, at corners in the same place. (No list of crossings: a corner is not finite)
+        bool made_a_crossing(List<int> recorded, AxisAlignedBox3d box, List<Index2i> now, HashSet<int> changed)
         {
-            HashSet<int> ours = new HashSet<int>(recorded), old = new HashSet<int>();
-            Queue<int> next = new Queue<int>();
             List<Index2i> before = new List<Index2i>();
-            FillIntersectsMesh(Mesh, recorded, before);
-            foreach (Index2i p in before) {
-                if (ours.Contains(p.b)) return null;
-                if (old.Add(p.b)) next.Enqueue(p.b);
-            }
-            if (old.Count == 0) return old;
+            if (now.Count == 0 || !FillIntersectsMesh(Mesh, recorded, before)) return true;
+            HashSet<int> ours = new HashSet<int>(recorded);
             Dictionary<Vector3d, List<int>> at = new Dictionary<Vector3d, List<int>>();
             foreach (int tid in FillAndSurroundings(Mesh, recorded, ours, box))
                 for (int j = 0; j < 3; ++j) {
@@ -497,18 +490,16 @@ namespace gs
                     if (!at.TryGetValue(v, out List<int> tris)) at.Add(v, tris = new List<int>());
                     tris.Add(tid);
                 }
+            Queue<int> next = new Queue<int>(recorded);
             while (next.Count > 0) {
                 int tid = next.Dequeue();
                 for (int j = 0; j < 3; ++j)
                     if (at.TryGetValue(corner(tid, j), out List<int> tris)) {
                         at.Remove(corner(tid, j));
-                        foreach (int nbr in tris) {
-                            if (ours.Contains(nbr)) return null;
-                            if (old.Add(nbr)) next.Enqueue(nbr);
-                        }
+                        foreach (int nbr in tris) if (ours.Add(nbr)) next.Enqueue(nbr);
                     }
             }
-            return old;
+            return !before.Exists(p => ours.Contains(p.b)) && now.Exists(p => changed.Contains(p.b) || ours.Contains(p.b));
         }
 
         // (-0 and 0 are the same place)
