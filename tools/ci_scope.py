@@ -46,12 +46,14 @@ Usage:
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --quick [--summary <file>]
     python3 tools/ci_scope.py --net11 a|b      # the filter of a leg of the job net11 (the full suite on .NET 11 in two halves)
     python3 tools/ci_scope.py --quick-g3cli    # the filter of the g3cli contract tests of the job quick
-    git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --platform [--summary <file>]
+    git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --platform [--leg a|b] [--summary <file>]
+    git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --windows-legs   # one leg, or two for a selection of many classes
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --net48 pr [--summary <file>]
 """
 
 import fnmatch
 import functools
+import json
 import os
 import re
 import sys
@@ -485,10 +487,35 @@ def _windows_terms(fixed, classes, in_global, tail, indirect=()):
     return fixed + _class_terms(SMOKE)
 
 
-def platform_filter(classes=(), in_global=(), indirect=()):
-    """the filter of the Windows net10.0 leg: the fixed platform-sensitive set, plus the classes of the quick selection; never empty"""
+def platform_filter(classes=(), in_global=(), indirect=(), leg="all"):
+    """the filter of the Windows net10.0 leg: the fixed platform-sensitive set, plus the classes of the quick selection; never empty.
+    With leg `a` or `b` one of the two complementary halves of it (see windows_legs)"""
     terms = _windows_terms([f"FullyQualifiedName~.{p}" for p in PLATFORM_PREFIXES], classes, in_global, QUICK_FILTER_TAIL, indirect)
-    return "(" + "|".join(terms) + ")&" + QUICK_FILTER_TAIL
+    return "(" + "|".join(terms) + ")&" + QUICK_FILTER_TAIL + _windows_half(leg)
+
+
+# A selection of more than WINDOWS_SPLIT_CLASSES classes runs in two legs of the job windows-net10 (owner 2026-12-27: batch thirteen
+# did not fit into its 30 minutes). Leg a is the class names that contain one of WINDOWS_SHARD_A, leg b the rest: 51 % and 49 % of
+# the summed test time of batch thirteen's selection (4558 s on Windows, run 52070053367). A small selection keeps one runner.
+WINDOWS_SPLIT_CLASSES = 150
+WINDOWS_SHARD_A = ("RobustRepair", "Mitered")
+
+
+def _windows_half(leg):
+    if leg == "all":
+        return ""
+    if leg == "a":
+        return "&(" + "|".join(f"FullyQualifiedName~{s}" for s in WINDOWS_SHARD_A) + ")"
+    if leg == "b":
+        return "".join(f"&FullyQualifiedName!~{s}" for s in WINDOWS_SHARD_A)
+    raise ValueError(f"unknown windows leg {leg!r} (all, a or b)")
+
+
+def windows_legs(classes):
+    """the matrix of the job windows-net10 for a selection of `classes`"""
+    if len(classes) <= WINDOWS_SPLIT_CLASSES:
+        return [{"name": "windows-net10", "leg": "all"}]
+    return [{"name": "windows-net10", "leg": "a"}, {"name": "windows-net10-b", "leg": "b"}]
 
 
 # --- the net48 job `netstandard` of ci.yml on a pull request and a batched master run (owner 2026-12-03, 30-day cost audit;
@@ -754,11 +781,16 @@ def main(argv):
     if "--platform" in argv:
         # (a run that is not a PR has no changed list: stdin is empty, and the fixed set runs alone)
         result = quick_tests(sys.stdin.read().split("\n"))
-        print("filter=" + platform_filter(result["classes"], result["global"], result["indirect"]))
+        leg = argv[argv.index("--leg") + 1] if "--leg" in argv else "all"
+        print("filter=" + platform_filter(result["classes"], result["global"], result["indirect"], leg))
         if "--summary" in argv:
             with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
                 f.write("### Windows net10.0: the platform-sensitive set (" + ", ".join(f"`{p}*`" for p in PLATFORM_PREFIXES) + ") and the changed areas\n\n"
                         + quick_summary(result).split("\n", 2)[2])
+        return 0
+    if "--windows-legs" in argv:
+        result = quick_tests(sys.stdin.read().split("\n"))
+        print("windows_legs=" + json.dumps(windows_legs(result["classes"]), separators=(",", ":")))
         return 0
     if "--net48" in argv:
         shard = argv[argv.index("--net48") + 1]

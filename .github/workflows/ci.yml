@@ -89,6 +89,7 @@ jobs:
       printprep: ${{ steps.scope.outputs.printprep }}
       full: ${{ steps.full.outputs.full }}
       net48_legs: ${{ steps.full.outputs.net48_legs }}
+      windows_legs: ${{ steps.full.outputs.windows_legs }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -146,6 +147,12 @@ jobs:
             echo 'net48_legs=[{"name":"netstandard","shard":"pr","first":true}]' >> "$GITHUB_OUTPUT"
           else
             python3 tools/net48_split.py legs --summary "$GITHUB_STEP_SUMMARY" | sed 's/^legs=/net48_legs=/' | tee -a "$GITHUB_OUTPUT"
+          fi
+          # the legs of the job windows-net10: two for a selection of many classes (only a PR has a changed list)
+          if [ "$EVENT" = pull_request ] && [ -f changed.txt ]; then
+            python3 tools/ci_scope.py --windows-legs < changed.txt | tee -a "$GITHUB_OUTPUT"
+          else
+            echo 'windows_legs=[{"name":"windows-net10","leg":"all"}]' >> "$GITHUB_OUTPUT"
           fi
       # (review of #1469, N1) a full run on a head that already has a full-ci status (a bugfix re-run, a re-run of the jobs) sets
       # it back to pending at once, so a stale green never stands while the head is being tested again; full-ci-status posts the
@@ -670,10 +677,15 @@ jobs:
   # CoreMath tests), without Slow and Nightly. A run that is not a PR has no changed list and runs the fixed set alone. Like the
   # netstandard jobs it starts on every full run (a fixed check name) and skips its steps when no library test is in scope.
   windows-net10:
+    name: ${{ matrix.name }}
     needs: scope
     if: needs.scope.outputs.full == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: windows-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.scope.outputs.windows_legs) }}
     steps:
       - uses: actions/checkout@v4
         if: needs.scope.outputs.library == 'true'
@@ -691,7 +703,7 @@ jobs:
         shell: bash
         run: |
           if [ "${{ github.event_name }}" = pull_request ]; then git diff --name-only --no-renames HEAD^1 HEAD > changed.txt; else : > changed.txt; fi
-          python tools/ci_scope.py --platform --summary "$GITHUB_STEP_SUMMARY" < changed.txt > which.txt
+          python tools/ci_scope.py --platform --leg "${{ matrix.leg }}" --summary "$GITHUB_STEP_SUMMARY" < changed.txt > which.txt
           sed -n 's/^filter=//p' which.txt > filter.txt
           cat filter.txt
       - name: Test the platform-sensitive set and the changed areas (net10.0, Windows)
@@ -701,7 +713,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-net10-results
+          name: ${{ matrix.name }}-results
           path: test-results/
           if-no-files-found: ignore
 

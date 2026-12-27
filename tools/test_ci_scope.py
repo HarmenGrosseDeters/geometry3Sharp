@@ -1,6 +1,7 @@
 """Unit tests of tools/ci_scope.py (python3 -m unittest discover -s tools -p 'test_ci_scope.py')."""
 
 import glob
+import json
 import os
 import re
 import subprocess
@@ -262,6 +263,39 @@ class Net11Legs(unittest.TestCase):
         for shard in "ab":
             out = subprocess.run([sys.executable, tool, "--net11", shard], input="", capture_output=True, text=True, check=True).stdout
             self.assertEqual(["filter=" + c.net11_filter(shard)], out.splitlines())
+
+
+class WindowsLegs(unittest.TestCase):
+    """Owner 2026-12-27: a large selection of the job windows-net10 runs in two legs that together run every test of it once."""
+
+    def test_two_legs_only_for_a_large_selection(self):
+        few = [f"C{i}Tests" for i in range(c.WINDOWS_SPLIT_CLASSES)]
+        self.assertEqual([{"name": "windows-net10", "leg": "all"}], c.windows_legs(few))
+        self.assertEqual([("windows-net10", "a"), ("windows-net10-b", "b")],
+                         [(x["name"], x["leg"]) for x in c.windows_legs(few + ["OneMoreTests"])])
+
+    def test_the_halves_are_complements_of_the_selection(self):
+        whole = c.platform_filter(["ATests"])
+        self.assertEqual(whole + "&(" + "|".join("FullyQualifiedName~" + x for x in c.WINDOWS_SHARD_A) + ")",
+                         c.platform_filter(["ATests"], leg="a"))
+        self.assertEqual(whole + "".join("&FullyQualifiedName!~" + x for x in c.WINDOWS_SHARD_A), c.platform_filter(["ATests"], leg="b"))
+        with self.assertRaises(ValueError):
+            c.platform_filter(leg="c")
+        classes = [t for f in c.test_files(ROOT) for t in c.test_classes_of(c._read(ROOT, f))]
+        for sub in c.WINDOWS_SHARD_A:
+            self.assertTrue(any(sub in cls for cls in classes), sub)
+
+    def test_the_longest_filter_stays_within_a_windows_command_line(self):
+        many = [f"Class{i:04d}Tests" for i in range(800)]
+        for leg in ("a", "b"):
+            self.assertLess(len(c.platform_filter(many, leg=leg)), 32000)
+
+    def test_cli(self):
+        import subprocess
+        tool = os.path.join(ROOT, "tools", "ci_scope.py")
+        run = lambda *a: subprocess.run([sys.executable, tool, *a], input="", capture_output=True, text=True, check=True).stdout.splitlines()
+        self.assertEqual(['windows_legs=[{"name":"windows-net10","leg":"all"}]'], run("--windows-legs"))
+        self.assertEqual("filter=" + c.platform_filter(c.quick_tests([""])["classes"], leg="b"), run("--platform", "--leg", "b")[0])
 
 
 class Net48Legs(unittest.TestCase):
@@ -532,6 +566,16 @@ class TwoStageWorkflow(unittest.TestCase):
         self.assertIn("tools/ci_scope.py --platform", body)
         self.assertIn("dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --no-build", body)
         self.assertIn('--filter "$(cat filter.txt)"', body)
+
+    def test_the_windows_net10_job_takes_its_legs_from_ci_scope(self):
+        self.assertIn("name: ${{ matrix.name }}", self.header("windows-net10"))
+        self.assertIn("fail-fast: false", self.header("windows-net10"))
+        self.assertIn("include: ${{ fromJSON(needs.scope.outputs.windows_legs) }}", self.header("windows-net10"))
+        self.assertIn("windows_legs: ${{ steps.full.outputs.windows_legs }}", self.header("scope"))
+        self.assertIn('python3 tools/ci_scope.py --windows-legs < changed.txt | tee -a "$GITHUB_OUTPUT"', self.job("scope"))
+        self.assertIn("echo 'windows_legs=%s'" % json.dumps(c.windows_legs([]), separators=(",", ":")), self.job("scope"))
+        self.assertIn('--platform --leg "${{ matrix.leg }}"', self.job("windows-net10"))
+        self.assertIn("name: ${{ matrix.name }}-results", self.job("windows-net10"))
 
     def test_new_tests_on_base_and_determinism_are_jobs_of_the_full_stage(self):
         # (review of #1469: they were in the merge rule but not in the status; reusable workflows in the PR's context now)
