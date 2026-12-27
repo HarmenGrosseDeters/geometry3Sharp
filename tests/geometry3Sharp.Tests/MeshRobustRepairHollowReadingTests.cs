@@ -72,6 +72,7 @@ namespace geometry3Sharp.Tests
             Assert.True(again.Apply());
             Assert.Equal(0, again.WallsAcrossBodies);
             Assert.Equal(MeshRobustRepair.Losses.None, again.ResultLosses);
+            AssertNoneInACleanFile(again, two);
         }
 
         /// <summary> such a result has a mark of its own: with every option that may replace the result, without the measure of lost surface, and beside another mark. No other result has it </summary>
@@ -107,6 +108,7 @@ namespace geometry3Sharp.Tests
             DMesh3 file = Joined(Left(), Right(), Box(Vector3d.Zero, new Vector3d(0.7, 0.6, 0.6), false)), solid = Box(Vector3d.Zero, new Vector3d(1, 1, 1));
             Func<DMesh3, int> count = m => MeshRobustRepairWallsAcross.Count(m, () => false);
             Assert.Equal(1, count(file));
+            Assert.Equal(1, count(Joined(Left(), Right(), Box(new Vector3d(0, 0, 0.4), new Vector3d(0.7, 0.6, 0.6), false))));      // (up to the top of the bodies)
             // a part that reaches out of the bodies, one of which a tenth lies in the gap between them, and a thin hollow body inside out with two rooms that bridges a wide gap (the walls of
             // its rooms are not around it)
             Assert.Equal(0, count(Joined(Left(), Right(), Box(new Vector3d(0, 0, 0.7), new Vector3d(0.7, 0.6, 0.6), false))));
@@ -132,15 +134,15 @@ namespace geometry3Sharp.Tests
                     counts += count(file(a, b, c, wall)) + " ";
             // (the last three files have more volume inside out: there an outward wall can be one, too)
             Assert.Equal("1 1 1 1 1 0 0 0 0 1 1 1 ", counts);
-            // (a wall that runs like the two bodies it lies in, and only touches a third one)
-            Assert.Equal(0, count(Joined(body(-1, false), body(0, false), body(1, true), body(2, true), Box(new Vector3d(-0.5, 0, 0), new Vector3d(0.8, 0.6, 0.6), false))));
+            // (a wall that runs like the two bodies it lies in, and reaches into a third one by a thousandth)
+            Assert.Equal(0, count(Joined(body(-1, false), body(0, false), body(1, true), body(2, true), Box(new Vector3d(-0.3995, 0, 0), new Vector3d(0.9005, 0.6, 0.6), false))));
         }
 
         /// <summary> turned in space, a thin body between two others lies in the box of the wall, but not in the wall </summary>
         [Fact]
         public void AThinBodyInTheBoxOfTheWall_IsAroundIt()
         {
-            DMesh3 file = Joined(Box(new Vector3d(-1, 0, 0), new Vector3d(0.9, 0.5, 0.5)), Box(Vector3d.Zero, new Vector3d(0.1, 0.5, 0.5)), Box(new Vector3d(1, 0, 0), new Vector3d(0.9, 0.5, 0.5)), Box(Vector3d.Zero, new Vector3d(1.5, 0.4, 0.4), false));
+            DMesh3 file = Joined(Box(new Vector3d(-1, 0, 0), new Vector3d(0.9, 0.5, 0.5)), Box(Vector3d.Zero, new Vector3d(0.1, 0.5, 0.5)), Box(new Vector3d(1, 0, 0), new Vector3d(0.9, 0.5, 0.5)), Box(Vector3d.Zero, new Vector3d(1.5, 0.4, 0.4), false, 8));
             MeshTransforms.Rotate(file, Vector3d.Zero, new Quaterniond(new Vector3d(-1, 1, 0).Normalized, 45) * new Quaterniond(new Vector3d(0, 0, 1), 45));
             var parts = new MeshConnectedComponents(file);
             parts.FindConnectedT();
@@ -197,6 +199,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal(7.6, Invariance.Volume(again.Mesh), 6);
             Assert.Equal(0, again.WallsUnderAHole);
             Assert.False(again.ResultLosses.HasFlag(MeshRobustRepair.Losses.UnclearHollowSpace));
+            AssertNoneInACleanFile(again, UnderAHole(hole, depth));
+        }
+
+        // after a file with such a wall, one that is clean as it is
+        static void AssertNoneInACleanFile(MeshRobustRepair again, DMesh3 unclear)
+        {
+            again.Mesh = new DMesh3(unclear);
+            Assert.True(again.Apply(), again.ResultReason);
+            Assert.Equal(1, again.WallsAcrossBodies + again.WallsUnderAHole);
+            again.Mesh = Box(Vector3d.Zero, new Vector3d(1, 1, 1));
+            Assert.True(again.Apply(), again.ResultReason);
+            Assert.Equal(0, again.WallsAcrossBodies + again.WallsUnderAHole);
+            Assert.Equal(MeshRobustRepair.Losses.None, again.ResultLosses);
         }
 
         [Fact]
@@ -209,6 +224,12 @@ namespace geometry3Sharp.Tests
             DMesh3 half = Box(new Vector3d(0, 0, -0.1), new Vector3d(1, 1, 0.9));
             // (closed far below: the wall and what it encloses are gone)
             DMesh3 open = Box(new Vector3d(0, 0, -0.4), new Vector3d(1, 1, 0.6));
+            // (three sides of the body are open: less than half of the directions around the wall are the body's, and the file reads it as a body inside out)
+            DMesh3 corner = new DMesh3(UnderAHole(1, 0.06));
+            foreach (int t in corner.TriangleIndices().Where(t => corner.GetTriCentroid(t).x > 0.99 || corner.GetTriCentroid(t).y > 0.99).ToArray())
+                corner.RemoveTriangle(t);
+            corner = new DMesh3(corner, true);
+            Assert.InRange(new DMeshAABBTree3(corner, true).FastWindingNumber(new Vector3d(0, 0, 0.74)), -0.9, -0.55);
             foreach (Similarity sim in Similarity.All()) {
                 Func<DMesh3, DMesh3, string> count = (m, result) => {
                     DMesh3 given = Invariance.Transformed(m, sim);
@@ -216,8 +237,8 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(0, counts.Filled);
                     return counts.UnderHole + "";
                 };
-                Assert.Equal(sim.Name + ": 1 1 0 0 0 1", sim.Name + ": " + count(input, body) + " " + count(input, Joined(body, Box(new Vector3d(0, 0, 0.74), new Vector3d(0.5, 0.5, 0.2), false)))
-                    + " " + count(input, low) + " " + count(outward, body) + " " + count(input, half) + " " + count(input, open));
+                Assert.Equal(sim.Name + ": 1 1 0 0 0 1 0", sim.Name + ": " + count(input, body) + " " + count(input, Joined(body, Box(new Vector3d(0, 0, 0.74), new Vector3d(0.5, 0.5, 0.2), false)))
+                    + " " + count(input, low) + " " + count(outward, body) + " " + count(input, half) + " " + count(input, open) + " " + count(corner, body));
             }
         }
     }

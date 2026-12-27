@@ -116,6 +116,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
             Assert.False(r.HollowSpacesPutBack);
             Assert.Equal(0, r.HollowSpacesFilled);
+            Assert.Equal(0, r.WallsUnderAHole);         // (the wrap has solid around it, as around everything)
             Assert.True(Solid(r.Mesh, 4, 3, 3.8), "the body is there");
         }
 
