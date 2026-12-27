@@ -81,6 +81,7 @@ namespace TetEnvelopeMesher
             var m = new DMesh3(given, true);
             foreach (int v in m.VertexIndices()) m.SetVertex(v, scaled(m.GetVertex(v), -exponent));
             new MergeCoincidentEdges(m) { MergeDistance = 0 }.Apply();
+            if (Orient) m = oriented(m);
             input = new DMesh3(m, true);
             diagonal = input.GetBounds().DiagonalLength; eps = tolerance * diagonal;
             S = input;
@@ -98,7 +99,24 @@ namespace TetEnvelopeMesher
             Inserted = new DMesh3(S, true);
             foreach (int v in Inserted.VertexIndices()) Inserted.SetVertex(v, scaled(Inserted.GetVertex(v), exponent));
         }
-        internal bool NearOnly = false, Uncrossed = true, CheckFirstStage = true, GrowAtOnce = false;       // (to measure what they do)
+        // a closed shell with some triangles turned the other way has no inside: the winding number is a fraction all around them, and the labels leak (81262: 2.7 times the volume, 75275: 1.4 times). Every
+        // component gets one orientation, that of the larger part of its area, as the exact boolean reads it (OrientationModes.AreaMajority). Open inputs stay as they are: where more than two faces meet the pairs
+        // are a guess, and 32 of 78 edges of 180694 still disagreed afterwards, with three times the border that nothing covers
+        DMesh3 oriented(DMesh3 given)
+        {
+            int before = MeshRepairMetrics.InconsistentlyOrientedEdges(given); if (before == 0 || !given.IsClosed()) return given;
+            var m = new DMesh3(given, true); m.CompactInPlace(); var was = new DMesh3(m, true); new MeshRepairOrientation(m).OrientComponents();
+            bool same(int t) => m.GetTriNormal(t).Dot(was.GetTriNormal(t)) >= 0;
+            var parts = new MeshConnectedComponents(m); parts.FindConnectedT();
+            foreach (var part in parts.Components) {
+                double kept = 0, other = 0; foreach (int t in part.Indices) if (same(t)) kept += was.GetTriArea(t); else other += was.GetTriArea(t);
+                if (other > kept) foreach (int t in part.Indices) m.ReverseTriOrientation(t);
+            }
+            int after = MeshRepairMetrics.InconsistentlyOrientedEdges(m), turned = m.TriangleIndices().Count(t => !same(t));
+            step($"triangles turned the other way within their closed shell: {turned}; edges whose two sides disagree: {before}, then {after}{(after > 0 ? ": input left as it is" : "")}");
+            return after > 0 ? given : m;
+        }
+        internal bool Orient = true, NearOnly = false, Uncrossed = true, CheckFirstStage = true, GrowAtOnce = false;       // (to measure what they do)
         DMesh3 simplified(bool noNewCrossings)
         {
             var s = new DMesh3(input, true); double rest = 0.8;

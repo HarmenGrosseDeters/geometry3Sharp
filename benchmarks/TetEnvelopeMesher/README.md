@@ -4,7 +4,7 @@ Prototype for [#2964](https://github.com/HarmenGrosseDeters/geometry3Sharp/issue
 move by at most 0.1 % of the diagonal (the *envelope*). Not part of the library.
 
 ```
-dotnet run -c Release --project benchmarks/TetEnvelopeMesher -- insertion <stl files or cube, plate, hollow, antenna, inward, one-inward, open, fin> [-v] [-d]
+dotnet run -c Release --project benchmarks/TetEnvelopeMesher -- insertion <stl files or cube, plate, hollow, antenna, inward, one-inward, turned, open, fin> [-v] [-d]
 dotnet run -c Release --project benchmarks/TetEnvelopeMesher -- mesh <...> [-v] [-nothin]
 dotnet run -c Release --project benchmarks/TetEnvelopeMesher -- judge <envelope | default | tolerance | finished | tets.bin> <...>
 dotnet run -c Release --project benchmarks/TetEnvelopeMesher -- judge-faults

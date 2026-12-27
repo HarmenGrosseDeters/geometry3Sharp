@@ -10,7 +10,7 @@ namespace TetEnvelopeMesher
 {
     /// <summary>
     /// #2964. insertion &lt;files or shape names&gt;: gate 1, the mesh after insertion and labels, checked by IndependentChecker. mesh &lt;...&gt;: the whole method. judge &lt;arm&gt; &lt;...&gt;: an arm with the common judge. With -i also IndependentChecker. judge-faults: planted faults for the judge.
-    /// Shapes: cube, plate, hollow, antenna, inward, one-inward, open, fin. Option -v: the log of the steps, with -bits a hash of the mesh after each; -t=0.0005: the envelope, of the diagonal.
+    /// Shapes: cube, plate, hollow, antenna, inward, one-inward, turned, open, fin. Option -v: the log of the steps, with -bits a hash of the mesh after each; -t=0.0005: the envelope, of the diagonal.
     /// </summary>
     public static class Program
     {
@@ -18,7 +18,7 @@ namespace TetEnvelopeMesher
         {
             bool verbose = args.Contains("-v"); var names = args.Where(a => a[0] != '-').Skip(1).ToList();
             string tol = args.FirstOrDefault(a => a.StartsWith("-t=")); double tolerance = tol == null ? 1e-3 : double.Parse(tol.Substring(3), System.Globalization.CultureInfo.InvariantCulture);
-            if (args.Length == 0) { Console.WriteLine("insertion | mesh <stl files or cube, plate, hollow, antenna, inward, one-inward, open, fin> [-v] | judge <arm> <...> | judge-faults"); return 2; }
+            if (args.Length == 0) { Console.WriteLine("insertion | mesh <stl files or cube, plate, hollow, antenna, inward, one-inward, turned, open, fin> [-v] | judge <arm> <...> | judge-faults"); return 2; }
             if (args[0] == "crossing") { foreach (string name in names) CrossingCheck.Run(Path.GetFileNameWithoutExtension(name), StandardMeshReader.ReadMesh(name)); return 0; }
             if (args[0] == "judge-faults") return JudgeFaults.Run() == 0 ? 0 : 1;
             if (args[0] == "judge") {       // judge <arm> <files or shapes>
@@ -76,6 +76,8 @@ namespace TetEnvelopeMesher
                 // from the review of PR 4016: everything inside out, one of two boxes inside out, an open box, a fin of 0.16 % of the diagonal (it lost 10 %)
                 case "inward": Box(s, 0, 0, 0, 1, 1, 1, true); Box(s, 0.25, 0.25, 0.25, 0.75, 0.75, 0.75, false); break;
                 case "one-inward": Box(s, 0, 0, 0, 1, 1, 1, false); Box(s, 1.5, 0, 0, 2.5, 1, 1, true); break;
+                // one side of the cube turned round: one shell without one orientation (81262, 75275)
+                case "turned": Box(s, 0, 0, 0, 1, 1, 1, false); for (int t = 0; t < 2; ++t) for (int k = 3; k < 6; ++k) (s[9 * t + k], s[9 * t + k + 3]) = (s[9 * t + k + 3], s[9 * t + k]); break;
                 case "open": Box(s, 0, 0, 0, 1, 1, 1, false); s.RemoveRange(27, 9); break;
                 case "fin": Fin(s, 0.0033); break;
                 default: return null;
