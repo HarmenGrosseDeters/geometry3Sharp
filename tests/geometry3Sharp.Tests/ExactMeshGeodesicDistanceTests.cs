@@ -986,6 +986,9 @@ namespace geometry3Sharp.Tests
             ExactInterval lost = ExactMeshGeodesicDistance.Scaled(ExactInterval.Of(ExactPoint3.ScaleB(3, -1000)), -75), below = ExactMeshGeodesicDistance.Scaled(ExactInterval.Of(ExactPoint3.ScaleB(-5, -1000)), -76), above = ExactMeshGeodesicDistance.Scaled(ExactInterval.Of(ExactPoint3.ScaleB(5, -1000)), -76);
             Assert.True(lost.Lo <= double.Epsilon && lost.Hi >= 2 * double.Epsilon);
             Assert.True(below.Lo <= -2 * double.Epsilon && below.Hi >= -double.Epsilon && above.Hi >= 2 * double.Epsilon);
+            // 2^-1022 less half a step is rounded up to 2^-1022, a normal number
+            double under = ExactInterval.Down(1), least = ExactPoint3.ScaleB(1, -1022);
+            Assert.True(ExactMeshGeodesicDistance.Scaled(ExactInterval.Of(under), -1022).Lo < least && ExactMeshGeodesicDistance.Scaled(ExactInterval.Of(-under), -1022).Hi > -least);
         }
 
         static Vector3d Times(Vector3d v, int k) => new Vector3d(ExactPoint3.ScaleB(v.x, k), ExactPoint3.ScaleB(v.y, k), ExactPoint3.ScaleB(v.z, k));

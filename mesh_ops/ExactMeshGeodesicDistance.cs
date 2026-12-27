@@ -727,11 +727,11 @@ namespace g3
             x = Scaled(x, e); y = Scaled(y, e); z = Scaled(z, e);
         }
         static double Mag(ExactInterval a) => Math.Max(Math.Abs(a.Lo), Math.Abs(a.Hi));
-        // exact, except where an end becomes subnormal: that one is rounded, then moved outward
+        // exact, except where an end becomes subnormal (or is rounded up from there to 2^-1022): that one is rounded, then moved outward
         internal static ExactInterval Scaled(ExactInterval a, int e)
         {
             double lo = ExactPoint3.ScaleB(a.Lo, e), hi = ExactPoint3.ScaleB(a.Hi, e);
-            return new ExactInterval(a.Lo != 0 && Math.Abs(lo) < MinNormal ? ExactInterval.Down(lo) : lo, a.Hi != 0 && Math.Abs(hi) < MinNormal ? ExactInterval.Up(hi) : hi);
+            return new ExactInterval(a.Lo != 0 && Math.Abs(lo) <= MinNormal ? ExactInterval.Down(lo) : lo, a.Hi != 0 && Math.Abs(hi) <= MinNormal ? ExactInterval.Up(hi) : hi);
         }
         const double MinNormal = 2.2250738585072014E-308;      // 2^-1022
 
