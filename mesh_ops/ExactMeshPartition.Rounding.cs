@@ -42,6 +42,7 @@ namespace g3
             lastExactPtBound = null;
             lastDefectSheetBoxes = new List<DefectSheetBox>();
             lastEscSnap = null;
+            lastSpots = null;
 
             // Group kept pieces by sorted (BackMat, FrontMat) sheet keys.
             var sheetKeyMap = new Dictionary<long, int>(EdgeKeyComparer.Instance);
@@ -510,9 +511,10 @@ namespace g3
                 exactFans = ExactComplexFans.OfSheets(arr, usedPts, sheetGlobalTris, sheetKeys);
                 exactFans.Merged = r2Merged;
             }
+            var places = new List<(int[] Vertices, bool Shell)>();
             audit_rounded_orientations(workPos, trisArr, sheetsArr, sheetKeys, exactFans,
                 out lastInvertedMaterials, out lastInvertedShellBoxes,
-                out lastTouchingCandidateMaterials, out lastTouchingCandidateBoxes, out lastPinchBoxes);
+                out lastTouchingCandidateMaterials, out lastTouchingCandidateBoxes, out lastPinchBoxes, places);
             stageClock.Lap("audit");
             add_phase_ms("audit", phaseLapMs["audit"]);
 
@@ -549,6 +551,11 @@ namespace g3
                     CompDiag = compDiag,
                     AreaDiag = areaDiag,
                     SheetFloor = sheetFloor
+                };
+                lastSpots = new TinySpots {
+                    Owner = this, Pos = workPos, OrigPos = baseOrigPos, VComp = vComp, CompMaxAbs = compMaxAbs, CompDiag = compDiag, SheetFloor = sheetFloor,
+                    Fans = exactFans, Tris = trisArr, Sheets = sheetsArr, Prov = provArr, SheetKeys = sheetKeys,
+                    Degenerate = degenTris, Crossing = crossingPairs, Double = sharedThreeHits, Places = places
                 };
             }
             return true;

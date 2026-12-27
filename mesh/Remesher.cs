@@ -79,7 +79,8 @@ namespace g3 {
         /// of the half, quarter and eighth of its step that flips nothing, in place (EnableSmoothInPlace) a move is checked as it is
         /// made, and RemesherPro's tracked projection pass is guarded alike. A box of 12 triangles refined to 1 % of its diagonal held
         /// 944 triangles facing against the input after 11 passes (and self-intersections), none now.
-        /// Not guarded: the projection of a new vertex of a split, and the flips of a triangle that is flat before. On curved coarse
+        /// Not guarded: the projection of a new vertex of a split, the flips of a triangle that is flat before, and (with
+        /// MinTriangleQuality) the flip for a poor triangle, which is tested against the better of the two old triangles only. On curved coarse
         /// inputs (a sphere of 96 triangles, a cylinder) a few triangles can still face against the input during the refinement (up to
         /// 25 of some thousand triangles in the cases measured).
         /// </remarks>

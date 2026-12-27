@@ -1204,7 +1204,7 @@ namespace geometry3Sharp.Tests
             Assert.False(part.TestTryCollapse(MakePos(2.01), tris, sheets, sheetKeys, dtIdx: 3, shellMatId: 1, expectedSign: 1, compDiag: 2e5));
         }
 
-        static DMesh3[] MakeCurvedSandwichRepro(int edgeVertices)
+        internal static DMesh3[] MakeCurvedSandwichRepro(int edgeVertices)
         {
             Vector3d axis = new Vector3d(-0.52, 0.31, 0.79);
             axis.Normalize();
@@ -1241,7 +1241,8 @@ namespace geometry3Sharp.Tests
                     Rule = PartitionMaterialRule.HighestIndexWins,
                     SafeRounding = true,
                     AbsorbThinCells = true,
-                    StrictRounding = true
+                    StrictRounding = true,
+                    WithoutTinySpotsForTest = true      // (it makes the scenes clean)
                 };
                 Assert.False(part.Compute());
                 Assert.Equal(PartitionStatus.RoundingNotClean, part.Status);
@@ -1300,7 +1301,8 @@ namespace geometry3Sharp.Tests
                 SafeRounding = true,
                 StrictRounding = strictRounding,
                 AbsorbThinCells = absorbThinCells,
-                TrackFaceProvenance = trackProvenance
+                TrackFaceProvenance = trackProvenance,
+                WithoutTinySpotsForTest = true      // (it makes the scene clean)
             };
             Assert.True(escalated.EnableCoupledEscalation);
             bool okOn = escalated.Compute();
