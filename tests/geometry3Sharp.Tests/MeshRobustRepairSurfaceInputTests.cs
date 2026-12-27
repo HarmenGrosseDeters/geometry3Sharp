@@ -544,6 +544,8 @@ namespace geometry3Sharp.Tests
             Assert.True(!on.UsedExactResolve && double.IsNaN(on.GenusBefore) && double.IsNaN(on.GenusAfter));
             Assert.InRange(on.LostArea, 0, 0.9 * off.LostArea);
             Assert.True(!double.IsNaN(off.ResultVolumeIoU) && double.IsNaN(on.ResultVolumeIoU));
+            // (without the questions of the mark for lost pieces: they come when the result stands)
+            asked -= MeshRobustRepairLostPiecesTests.Questions(m, on);
             Assert.InRange(on.AlphaWrapMinAngleDegrees, 0, 60);
             Assert.True(small.AlphaWrapCoarsening > 1 && small.AlphaWrapTriangles < on.AlphaWrapTriangles);
             bool replaced = false, refused = false;
@@ -667,7 +669,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
             Assert.NotEqual(MeshRobustRepair.InputWrapSurfaceFile, on.InputWrapReason);        // (wrapped after the repair)
             var ofTheWay = new HashSet<string> { "WrapInput", "PhaseMilliseconds", "FallbackReason", "RepairVolumeIoU", "Solidify", "SolidifyReason", "ComponentsFlippedByNesting", "ExactResolveRounding", "ExactResolveReason", "ExactResolveRoundsUsed",
-                "ExactResolveSelfIntersections", "ExactRoundingEdits", "ResultPath", "ResultLosses", "LostSurfaceShare", "LostOpenSurfaceShare" };
+                "ExactResolveSelfIntersections", "ExactRoundingEdits", "ResultPath", "ResultLosses", "LostSurfaceShare", "LostOpenSurfaceShare", "LostPieceLength", "FilledPieceLength" };
             var left = new List<string>();
             var changed = new HashSet<string>();
             var flags = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance;
