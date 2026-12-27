@@ -39,10 +39,14 @@ for id in $IDS; do
     for arm in envelope-grow finished; do timeout 2400 dotnet "$DLL" sides $arm "$f" 2> "$DIR/err" | tee -a "$OUT"; rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] || echo "$id | $arm | EXIT $rc" | tee -a "$OUT"; done
     rm -f "$f"; continue
   fi
-  ARMS="envelope finished tolerance default"; [ "$MODE" = cures ] && ARMS="envelope envelope-grow"; [ "$MODE" = new ] && ARMS="envelope finished envelope-grow"; [ "$MODE" = third ] && ARMS="envelope-grow finished"; [ "$MODE" = all ] && ARMS="envelope-grow"; [ "$MODE" = library ] && ARMS="library envelope-grow finished default"; [ "$MODE" = near ] && ARMS="envelope-grow envelope-both"
+  ARMS="envelope finished tolerance default"; [ "$MODE" = cures ] && ARMS="envelope envelope-grow"; [ "$MODE" = new ] && ARMS="envelope finished envelope-grow"; [ "$MODE" = third ] && ARMS="envelope-grow finished"; [ "$MODE" = all ] && ARMS="envelope-grow"; [ "$MODE" = library ] && ARMS="library finished default"; [ "$MODE" = near ] && ARMS="envelope-grow envelope-both"
+  # library: the prototype runs on the first sample only, the runs 52057625276 and 52059209824 have its bits for the other 229
+  [ "$MODE" = library ] && grep -qx "$id" "$LIST" && ARMS="library envelope-grow finished default"
   for arm in $ARMS; do
     timeout 900 dotnet "$DLL" judge $arm "$f" 2> "$DIR/err" | tee -a "$OUT"; rc=${PIPESTATUS[0]}
     [ "$rc" -eq 0 ] || echo "$id | $arm | EXIT $rc $(head -c 300 "$DIR/err" | head -n 1 | sed "s#$DIR##g")" | tee -a "$OUT"
+    # library: it refuses open inputs, so the other methods are not timed on them
+    [ "$arm" = library ] && grep -q "^$id | library | starts, open" "$OUT" && break
   done
   rm -f "$f"
 done
