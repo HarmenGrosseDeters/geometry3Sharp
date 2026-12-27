@@ -72,6 +72,7 @@
     <!-- ExactMeshGeodesicDistance on the real-data models (benchmarks/RealDataModulesThingi; owner OK 2026-12-11) -->
     <InternalsVisibleTo Include="RealDataModulesThingi" />
     <InternalsVisibleTo Include="TetMeshBenchmark" />
+    <InternalsVisibleTo Include="TetEnvelopeMesher" />
     <InternalsVisibleTo Include="ReducerBenchmark" />
     <!-- the crossover of gParallel.ForRange (benchmarks/ParallelTinyLoops) -->
     <InternalsVisibleTo Include="ParallelTinyLoops" />
