@@ -33,6 +33,19 @@ namespace g3
 
         public IOReadResult Read(TextReader reader, ReadOptions options, IMeshBuilder builder)
         {
+            MeshReadLimits limits = options != null ? options.Limits : null;
+            if (limits != null)
+                limits.BeginRead();
+            try {
+                return read_impl(reader, options, builder, limits);
+            } finally {
+                if (limits != null)
+                    limits.EndRead();
+            }
+        }
+
+        IOReadResult read_impl(TextReader reader, ReadOptions options, IMeshBuilder builder, MeshReadLimits limits)
+        {
 			// format is:
 			//
 			// OFF
@@ -46,7 +59,6 @@ namespace g3
             // header: [ST][C][N]OFF (texture coordinates, colors, normals follow the vertex coordinates and are
             // ignored), optionally after comment lines and with the counts on the same line. 4OFF / nOFF (other
             // dimensions) and binary OFF are not supported.
-            MeshReadLimits limits = options != null ? options.Limits : null;
             if (limits != null && limits.Cancel.IsCancellationRequested)
                 return limits.CancelRead();
 
@@ -101,14 +113,14 @@ namespace g3
                 }
                 if (lVerts < 0 || lTris < 0)
                     return new IOReadResult(IOCode.FileParsingError, "OFF file has a negative vertex or face count");
-                if (limits.MaxVertices > 0 && lVerts > limits.MaxVertices)
-                    return limits.Exceed("OFF vertex count ({0}) exceeds MaxVertices ({1})", lVerts, limits.MaxVertices);
-                if (limits.MaxTriangles > 0 && lTris > limits.MaxTriangles)
-                    return limits.Exceed("OFF triangle count ({0}) exceeds MaxTriangles ({1})", lTris, limits.MaxTriangles);
+                if (limits.HasVerticesLimit && lVerts > limits.EffectiveVerticesCap)
+                    return limits.Exceed("OFF vertex count ({0}) exceeds MaxVertices ({1})", lVerts, limits.EffectiveVerticesCap);
+                if (limits.HasTrianglesLimit && lTris > limits.EffectiveTrianglesCap)
+                    return limits.Exceed("OFF triangle count ({0}) exceeds MaxTriangles ({1})", lTris, limits.EffectiveTrianglesCap);
                 if (limits.MaxElements > 0 && (lTris > limits.MaxElements - lVerts))
                     return limits.Exceed("OFF element count exceeds MaxElements ({0})", limits.MaxElements);
                 if (lVerts > int.MaxValue || lTris > int.MaxValue)
-                    throw new OverflowException("OFF vertex or face count exceeds Int32.MaxValue");
+                    return new IOReadResult(IOCode.FileParsingError, "OFF vertex or face count exceeds Int32.MaxValue");
                 nVertexCount = (int)lVerts;
                 nTriangleCount = (int)lTris;
             } else {
@@ -179,8 +191,8 @@ namespace g3
 
                 if (limits != null) {
                     long faceTris = nV - 2;
-                    if (limits.MaxTriangles > 0 && faceTris > limits.MaxTriangles - totalTris)
-                        return limits.Exceed("OFF triangle count exceeds MaxTriangles ({0})", limits.MaxTriangles);
+                    if (limits.HasTrianglesLimit && faceTris > limits.EffectiveTrianglesCap - totalTris)
+                        return limits.Exceed("OFF triangle count exceeds MaxTriangles ({0})", limits.EffectiveTrianglesCap);
                     totalTris += faceTris;
                     if (limits.MaxElements > 0 && totalTris > limits.MaxElements - nVertexCount)
                         return limits.Exceed("OFF element count exceeds MaxElements ({0})", limits.MaxElements);

@@ -93,10 +93,11 @@ namespace g3
         /// </summary>
         public CancellationToken Cancel = CancellationToken.None;
 
-        long nParsed, nAppended;
+        long nParsed, nAppended, nParsedRefs;
         long nParsedVertices, nParsedTriangles, nAppendedVertices, nAppendedTriangles;
         long nDecompressedBytes, nParsedObjects, nUnknownElements;
         long effMaxElements, effMaxVertices, effMaxTriangles, effMaxDecompressedBytes;
+        bool effHasMaxVertices, effHasMaxTriangles, effHasMaxDecompressedBytes, effHasMaxEntries;
         long effMaxObjects, effMaxUnknownElements;
         int effMaxEntries;
         CancellationToken effCancelA, effCancelB;
@@ -161,17 +162,19 @@ namespace g3
         {
             readOptions = options;
             limits = options != null ? options.Limits : null;
+            if (limits != null)
+                limits.BeginRead();
             effCancelA = Cancel;
             effCancelB = limits != null ? limits.Cancel : CancellationToken.None;
             long limElems = limits != null ? limits.MaxElements : 0;
-            effMaxElements = limElems > 0 ? (MaxElements > 0 ? Math.Min(MaxElements, limElems) : limElems) : MaxElements;
-            effMaxVertices = effective_cap(MaxVertices, limits != null ? limits.MaxVertices : 0);
-            effMaxTriangles = effective_cap(MaxTriangles, limits != null ? limits.MaxTriangles : 0);
-            effMaxDecompressedBytes = effective_cap(MaxDecompressedBytes, limits != null ? limits.MaxDecompressedBytes : 0);
-            effMaxEntries = effective_cap(MaxEntries, limits != null ? limits.MaxEntries : 0);
+            effMaxElements = limElems > 0 ? Math.Min(MaxElements, limElems) : MaxElements;
+            effMaxVertices = effective_cap(MaxVertices, limits != null ? limits.MaxVertices : 0, limits != null && limits.StrictZeroVertices, out effHasMaxVertices);
+            effMaxTriangles = effective_cap(MaxTriangles, limits != null ? limits.MaxTriangles : 0, limits != null && limits.StrictZeroTriangles, out effHasMaxTriangles);
+            effMaxDecompressedBytes = effective_cap(MaxDecompressedBytes, limits != null ? limits.MaxDecompressedBytes : 0, limits != null && limits.StrictZeroDecompressedBytes, out effHasMaxDecompressedBytes);
+            effMaxEntries = effective_cap(MaxEntries, limits != null ? limits.MaxEntries : 0, limits != null && limits.StrictZeroEntries, out effHasMaxEntries);
             bool enforceXmlGuards = limits != null || MaxVertices > 0 || MaxTriangles > 0 || MaxDecompressedBytes > 0 || MaxEntries > 0;
-            if (enforceXmlGuards && (effMaxVertices > 0 || effMaxTriangles > 0)) {
-                long maxVT = Math.Max(effMaxVertices, effMaxTriangles);
+            if (enforceXmlGuards && (effHasMaxVertices || effHasMaxTriangles)) {
+                long maxVT = Math.Max(effHasMaxVertices ? effMaxVertices : 0L, effHasMaxTriangles ? effMaxTriangles : 0L);
                 effMaxObjects = Math.Max(1024L, saturate_mul(maxVT, 2L));
                 effMaxUnknownElements = Math.Max(4096L, saturate_mul(maxVT, 4L));
             } else {
@@ -179,10 +182,9 @@ namespace g3
                 effMaxUnknownElements = 0;
             }
 
-            if (is_cancelled())
-                return cancelled_result();
-
             try {
+                if (is_cancelled())
+                    return cancelled_result();
                 return read(stream, builder);
             } catch (ThreeMFLimitException e) {
                 return fail_limit(e.Message);
@@ -194,6 +196,9 @@ namespace g3
                 if (limits != null && limits.LimitExceeded)
                     return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
                 return new IOReadResult(IOCode.FileParsingError, "error reading 3MF: " + e.Message);
+            } finally {
+                if (limits != null)
+                    limits.EndRead();
             }
         }
 
@@ -202,20 +207,46 @@ namespace g3
 
         IOReadResult read(Stream stream, IMeshBuilder builder)
         {
-            nParsed = nAppended = 0;
+            nParsed = nAppended = nParsedRefs = 0;
             nParsedVertices = nParsedTriangles = nAppendedVertices = nAppendedTriangles = 0;
             nDecompressedBytes = nParsedObjects = nUnknownElements = 0;
+
+            bool alreadyBounded = stream is BoundedMeshIO.NonClosingBoundedStream;
+            if (limits != null && !alreadyBounded && limits.HasFileBytesLimit && stream.CanSeek) {
+                long remaining = stream.Length - stream.Position;
+                if (remaining > limits.EffectiveFileBytesCap) {
+                    return fail_limit(string.Format(CultureInfo.InvariantCulture,
+                        "3MF stream size ({0} bytes) exceeds MaxFileBytes ({1} bytes)", remaining, limits.EffectiveFileBytesCap));
+                }
+            }
 
             MemoryStream copy = null;
             try {
                 if (stream.CanSeek == false) {      // (ZipArchive would make the same copy, but the checksums need it too)
                     copy = new MemoryStream();
-                    if (effCancelA.CanBeCanceled || effCancelB.CanBeCanceled) {
+                    bool enforceFileCap = limits != null && !alreadyBounded && limits.HasFileBytesLimit;
+                    if (effCancelA.CanBeCanceled || effCancelB.CanBeCanceled || enforceFileCap) {
                         byte[] buf = new byte[65536];
-                        int n;
-                        while ((n = stream.Read(buf, 0, buf.Length)) > 0) {
+                        while (true) {
                             if (is_cancelled())
                                 return cancelled_result();
+                            int toRead = buf.Length;
+                            if (enforceFileCap) {
+                                long remaining = limits.EffectiveFileBytesCap - limits.BytesRead;
+                                if (remaining < 0)
+                                    return fail_limit(string.Format(CultureInfo.InvariantCulture,
+                                        "3MF stream size exceeded MaxFileBytes ({0} bytes)", limits.EffectiveFileBytesCap));
+                                toRead = remaining >= buf.Length ? buf.Length : (int)(remaining + 1L);
+                            }
+                            int n = stream.Read(buf, 0, toRead);
+                            if (n <= 0)
+                                break;
+                            if (enforceFileCap) {
+                                limits.AddBytes(n);
+                                if (limits.BytesRead > limits.EffectiveFileBytesCap)
+                                    return fail_limit(string.Format(CultureInfo.InvariantCulture,
+                                        "3MF stream size ({0} bytes) exceeds MaxFileBytes ({1} bytes)", limits.BytesRead, limits.EffectiveFileBytesCap));
+                            }
                             copy.Write(buf, 0, n);
                         }
                     } else {
@@ -230,7 +261,7 @@ namespace g3
                 ZipArchive zip = null;
                 try {
                     zip = new ZipArchive(stream, ZipArchiveMode.Read, true);
-                    if (effMaxEntries > 0 && zip.Entries.Count > effMaxEntries) {
+                    if (effHasMaxEntries && zip.Entries.Count > effMaxEntries) {
                         int count = zip.Entries.Count;
                         zip.Dispose();
                         zip = null;
@@ -315,9 +346,9 @@ namespace g3
         Stream open_entry(ZipArchiveEntry entry, bool isRels)
         {
             Stream raw = checksums.Open(entry);
-            if (effMaxDecompressedBytes <= 0 && !effCancelA.CanBeCanceled && !effCancelB.CanBeCanceled)
+            if (!effHasMaxDecompressedBytes && !effCancelA.CanBeCanceled && !effCancelB.CanBeCanceled)
                 return raw;
-            long entryCap = (isRels && effMaxDecompressedBytes > 0)
+            long entryCap = (isRels && effHasMaxDecompressedBytes)
                 ? Math.Min(effMaxDecompressedBytes, MaxRelsDecompressedBytes)
                 : effMaxDecompressedBytes;
             return new BoundedReadStream(this, raw, entryCap, entry.FullName);
@@ -419,7 +450,7 @@ namespace g3
                             if (cur != null && cur.Mesh != null) {
                                 if (add_parsed() == false)
                                     return too_large();
-                                if (effMaxVertices > 0) {
+                                if (effHasMaxVertices) {
                                     if (nParsedVertices >= effMaxVertices)
                                         return too_many_vertices();
                                     nParsedVertices++;
@@ -432,7 +463,7 @@ namespace g3
                             if (cur != null && cur.Mesh != null) {
                                 if (add_parsed() == false)
                                     return too_large();
-                                if (effMaxTriangles > 0) {
+                                if (effHasMaxTriangles) {
                                     if (nParsedTriangles >= effMaxTriangles)
                                         return too_many_triangles();
                                     nParsedTriangles++;
@@ -442,13 +473,19 @@ namespace g3
                             break;
 
                         case "component":
-                            if (cur != null)
+                            if (cur != null) {
+                                if (add_parsed_ref() == false)
+                                    return too_large();
                                 cur.Components.Add(parse_reference(xml, path));
+                            }
                             break;
 
                         case "item":
-                            if (buildItems != null)
+                            if (buildItems != null) {
+                                if (add_parsed_ref() == false)
+                                    return too_large();
                                 buildItems.Add(parse_reference(xml, path));
+                            }
                             break;
                     }
                 }
@@ -544,12 +581,12 @@ namespace g3
 
             if (obj.Mesh != null) {
                 Mesh3MF mesh = obj.Mesh;
-                if (effMaxVertices > 0) {
+                if (effHasMaxVertices) {
                     if (mesh.Vertices.Count > effMaxVertices - nAppendedVertices)
                         return too_many_vertices();
                     nAppendedVertices += mesh.Vertices.Count;
                 }
-                if (effMaxTriangles > 0) {
+                if (effHasMaxTriangles) {
                     if (mesh.Triangles.Count > effMaxTriangles - nAppendedTriangles)
                         return too_many_triangles();
                     nAppendedTriangles += mesh.Triangles.Count;
@@ -595,16 +632,34 @@ namespace g3
         }
 
 
-        static long effective_cap(long a, long b)
+        static long effective_cap(long a, long b, bool bStrictZero, out bool hasLimit)
         {
-            if (a <= 0) return b > 0 ? b : 0;
+            if (bStrictZero) {
+                hasLimit = true;
+                return 0;
+            }
+            if (a <= 0 && b <= 0) {
+                hasLimit = false;
+                return 0;
+            }
+            hasLimit = true;
+            if (a <= 0) return b;
             if (b <= 0) return a;
             return Math.Min(a, b);
         }
 
-        static int effective_cap(int a, int b)
+        static int effective_cap(int a, int b, bool bStrictZero, out bool hasLimit)
         {
-            if (a <= 0) return b > 0 ? b : 0;
+            if (bStrictZero) {
+                hasLimit = true;
+                return 0;
+            }
+            if (a <= 0 && b <= 0) {
+                hasLimit = false;
+                return 0;
+            }
+            hasLimit = true;
+            if (a <= 0) return b;
             if (b <= 0) return a;
             return Math.Min(a, b);
         }
@@ -642,6 +697,16 @@ namespace g3
             if (effMaxElements <= 0 || nParsed >= effMaxElements)
                 return false;
             nParsed++;
+            return true;
+        }
+
+        // count one parsed component or build item reference against MaxElements independently of nParsed
+        // so millions of empty <item>/<component> elements cannot exhaust memory before expansion
+        bool add_parsed_ref()
+        {
+            if (effMaxElements <= 0 || nParsedRefs >= effMaxElements)
+                return false;
+            nParsedRefs++;
             return true;
         }
 
@@ -707,7 +772,7 @@ namespace g3
                     throw new OperationCanceledException();
                 }
                 int toRead = count;
-                if (owner.effMaxDecompressedBytes > 0) {
+                if (owner.effHasMaxDecompressedBytes) {
                     long remainingTotal = owner.effMaxDecompressedBytes - owner.nDecompressedBytes;
                     if (remainingTotal < 0)
                         throw_exceeded();
@@ -726,7 +791,7 @@ namespace g3
                 if (n > 0) {
                     entryBytes += n;
                     owner.nDecompressedBytes += n;
-                    if (owner.effMaxDecompressedBytes > 0 &&
+                    if (owner.effHasMaxDecompressedBytes &&
                         (owner.nDecompressedBytes > owner.effMaxDecompressedBytes || (entryMax > 0 && entryBytes > entryMax))) {
                         throw_exceeded();
                     }

@@ -1078,12 +1078,13 @@ namespace geometry3Sharp.Tests
             IOReadResult vpRes = ReadDirect(viewlessPosBytes, ".gltf", vpLim, out _);
             Assert.Equal(IOCode.FileParsingError, vpRes.code);
             Assert.True(vpLim.LimitExceeded);
-            Assert.Contains("MaxVertices", vpRes.message);
+            Assert.Contains("MaxValuesWithoutView", vpRes.message);
 
             using (var ms = new MemoryStream(viewlessPosBytes)) {
                 MeshReadDiagnostics d = BoundedMeshIO.ReadMeshesWithDiagnostics(ms, ".gltf");
                 Assert.True(d.LimitExceeded);
                 Assert.Equal(IOCode.FileParsingError, d.Result.code);
+                Assert.Contains("MaxValuesWithoutView", d.Error);
             }
 
             // 2. glTF viewless NORMAL accessor bomb
@@ -1638,6 +1639,575 @@ namespace geometry3Sharp.Tests
             MeshReadDiagnostics missing = BoundedMeshIO.ReadMeshesWithDiagnostics(
                 Path.Combine(Path.GetTempPath(), "missing_" + Guid.NewGuid().ToString("N") + ".obj"));
             Assert.Equal(IOCode.FileAccessError, missing.Result.code);
+        }
+
+        [Fact]
+        public void PLYReader_FaceBeforeVertex_MaxElements_AndSingleHugePolygon_PreFill()
+        {
+            // B1a: element face precedes element vertex; quad (2 tris) + 4 verts = 6 elements.
+            // Header declares 4 verts + 1 face = 5 <= MaxElements(5), so face loop must catch 4 + 2 = 6 > 5.
+            string quadFaceFirst =
+                "ply\n" +
+                "format ascii 1.0\n" +
+                "element face 1\n" +
+                "property list uchar int vertex_indices\n" +
+                "element vertex 4\n" +
+                "property float x\n" +
+                "property float y\n" +
+                "property float z\n" +
+                "end_header\n" +
+                "4 0 1 2 3\n" +
+                "0 0 0\n1 0 0\n1 1 0\n0 1 0\n";
+            byte[] qfBytes = Encoding.ASCII.GetBytes(quadFaceFirst);
+            var lim5 = new MeshReadLimits { MaxElements = 5 };
+            IOReadResult r5 = ReadDirect(qfBytes, ".ply", lim5, out _);
+            Assert.Equal(IOCode.FileParsingError, r5.code);
+            Assert.True(lim5.LimitExceeded);
+            Assert.Contains("MaxElements", r5.message);
+
+            var lim6 = new MeshReadLimits { MaxElements = 6 };
+            IOReadResult r6 = ReadDirect(qfBytes, ".ply", lim6, out DMesh3Builder b6);
+            Assert.Equal(IOCode.Ok, r6.code);
+            Assert.False(lim6.LimitExceeded);
+            Assert.Equal(4, b6.Meshes[0].VertexCount);
+            Assert.Equal(2, b6.Meshes[0].TriangleCount);
+
+            // B1b: binary PLY claiming a single 100-vertex polygon with NO payload bytes left.
+            // Must reject on MaxTriangles BEFORE attempting to read/fill the 100 indices.
+            byte[] header = Encoding.ASCII.GetBytes(
+                "ply\n" +
+                "format binary_little_endian 1.0\n" +
+                "element vertex 4\n" +
+                "property float x\n" +
+                "property float y\n" +
+                "property float z\n" +
+                "element face 1\n" +
+                "property list int int vertex_indices\n" +
+                "end_header\n");
+            using (var ms = new MemoryStream()) {
+                ms.Write(header, 0, header.Length);
+                using (var bw = new BinaryWriter(ms, Encoding.ASCII, leaveOpen: true)) {
+                    for (int v = 0; v < 4; ++v) {
+                        bw.Write((float)v);
+                        bw.Write(0f);
+                        bw.Write(0f);
+                    }
+                    bw.Write(100); // claims 100-vertex polygon (98 triangles), zero index bytes follow
+                }
+                byte[] hugePolyBytes = ms.ToArray();
+                var polyLim = new MeshReadLimits { MaxTriangles = 10 };
+                IOReadResult rp = ReadDirect(hugePolyBytes, ".ply", polyLim, out _);
+                Assert.Equal(IOCode.FileParsingError, rp.code);
+                Assert.True(polyLim.LimitExceeded);
+                Assert.Contains("MaxTriangles", rp.message);
+            }
+        }
+
+        [Fact]
+        public void BoundedMeshIO_ZeroCaps_RejectNonEmptyDirectly()
+        {
+            // B2: MaxEntries = 0 rejects 1-entry 3MF directly
+            byte[] oneEntryZip = BuildZip(("3D/3dmodel.model",
+                "<?xml version=\"1.0\"?><model unit=\"millimeter\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\"><resources/><build/></model>",
+                CompressionLevel.Fastest));
+            using (var ms = new MemoryStream(oneEntryZip)) {
+                MeshReadDiagnostics d = BoundedMeshIO.ReadMeshesWithDiagnostics(ms, ".3mf", new BoundedIOOptions { MaxEntries = 0 });
+                Assert.True(d.LimitExceeded);
+                Assert.Equal(IOCode.FileParsingError, d.Result.code);
+                Assert.Contains("MaxEntries", d.Error);
+                Assert.Contains("(0)", d.Error);
+            }
+
+            // B2: MaxDecompressedBytes = 0 rejects 1-byte entry directly
+            using (var ms = new MemoryStream(oneEntryZip)) {
+                MeshReadDiagnostics d = BoundedMeshIO.ReadMeshesWithDiagnostics(ms, ".3mf", new BoundedIOOptions { MaxDecompressedBytes = 0 });
+                Assert.True(d.LimitExceeded);
+                Assert.Equal(IOCode.FileParsingError, d.Result.code);
+                Assert.Contains("MaxDecompressedBytes", d.Error);
+                Assert.Contains("(0", d.Error);
+            }
+
+            // B2: MaxVertices = 0 rejects 1-vertex OBJ and 1-vertex unreferenced 3MF object directly
+            byte[] oneVertObj = Encoding.ASCII.GetBytes("v 0 0 0\n");
+            using (var ms = new MemoryStream(oneVertObj)) {
+                MeshReadDiagnostics d = BoundedMeshIO.ReadMeshesWithDiagnostics(ms, ".obj", new BoundedIOOptions { MaxVertices = 0 });
+                Assert.True(d.LimitExceeded);
+                Assert.Contains("MaxVertices", d.Error);
+                Assert.Contains("(0)", d.Error);
+            }
+
+            byte[] unrefOneVert3mf = BuildZip(
+                ("_rels/.rels", StandardRelsXml(), CompressionLevel.Fastest),
+                ("3D/3dmodel.model",
+                    "<?xml version=\"1.0\"?><model unit=\"millimeter\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">" +
+                    "<resources><object id=\"1\" type=\"model\"><mesh><vertices><vertex x=\"0\" y=\"0\" z=\"0\"/></vertices><triangles/></mesh></object></resources><build/></model>",
+                    CompressionLevel.Fastest));
+            using (var ms = new MemoryStream(unrefOneVert3mf)) {
+                MeshReadDiagnostics d = BoundedMeshIO.ReadMeshesWithDiagnostics(ms, ".3mf", new BoundedIOOptions { MaxVertices = 0 });
+                Assert.True(d.LimitExceeded);
+                Assert.Contains("MaxVertices", d.Error);
+                Assert.Contains("(0)", d.Error);
+            }
+
+            // B2: MaxTriangles = 0 rejects 1 degenerate triangle in glTF and STL directly
+            byte[] degenGltf = Encoding.UTF8.GetBytes(
+                "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"uri\":\"data:application/octet-stream;base64," + Convert.ToBase64String(new byte[36]) + "\",\"byteLength\":36}]," +
+                "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36}]," +
+                "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}]," +
+                "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}]}");
+            using (var ms = new MemoryStream(degenGltf)) {
+                MeshReadDiagnostics d = BoundedMeshIO.ReadMeshesWithDiagnostics(ms, ".gltf", new BoundedIOOptions { MaxTriangles = 0 });
+                Assert.True(d.LimitExceeded);
+                Assert.Contains("MaxTriangles", d.Error);
+                Assert.Contains("(0)", d.Error);
+            }
+
+            byte[] degenAsciiStl = Encoding.ASCII.GetBytes(
+                "solid s\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 0 0 0\nvertex 0 0 0\nendloop\nendfacet\nendsolid s\n");
+            using (var ms = new MemoryStream(degenAsciiStl)) {
+                MeshReadDiagnostics d = BoundedMeshIO.ReadMeshesWithDiagnostics(ms, ".stl", new BoundedIOOptions { MaxTriangles = 0 });
+                Assert.True(d.LimitExceeded);
+                Assert.Contains("MaxTriangles", d.Error);
+                Assert.Contains("(0)", d.Error);
+            }
+
+            // B2: MaxFileBytes = 0 rejects 1-byte path read via single FileStream open; 0-byte file does not trigger MaxFileBytes.
+            // Also verify ReadPreOpened still resolves relative .mtl for path reads.
+            string dir = Path.Combine(Path.GetTempPath(), "g3_b2_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try {
+                string oneByteObj = Path.Combine(dir, "one.obj");
+                File.WriteAllBytes(oneByteObj, new byte[] { (byte)'v' });
+                MeshReadDiagnostics dOne = BoundedMeshIO.ReadMeshesWithDiagnostics(oneByteObj, new BoundedIOOptions { MaxFileBytes = 0 });
+                Assert.True(dOne.LimitExceeded);
+                Assert.Contains("MaxFileBytes", dOne.Error);
+                Assert.Contains("0 bytes", dOne.Error);
+
+                string zeroByteObj = Path.Combine(dir, "zero.obj");
+                File.WriteAllBytes(zeroByteObj, Array.Empty<byte>());
+                MeshReadDiagnostics dZero = BoundedMeshIO.ReadMeshesWithDiagnostics(zeroByteObj, new BoundedIOOptions { MaxFileBytes = 0 });
+                Assert.False(dZero.LimitExceeded);
+
+                string mtlPath = Path.Combine(dir, "mat.mtl");
+                File.WriteAllText(mtlPath, "newmtl m1\nKd 1 0 0\n");
+                string objWithMtl = Path.Combine(dir, "with_mtl.obj");
+                File.WriteAllText(objWithMtl, "mtllib mat.mtl\nusemtl m1\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+                var optsMtl = new BoundedIOOptions {
+                    MaxFileBytes = 1024,
+                    ReadOptions = new ReadOptions { ReadMaterials = true }
+                };
+                MeshReadDiagnostics dMtl = BoundedMeshIO.ReadMeshesWithDiagnostics(objWithMtl, optsMtl);
+                Assert.True(dMtl.Ok, dMtl.Error);
+                Assert.True(dMtl.BytesRead > new FileInfo(objWithMtl).Length);
+            } finally {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void ThreeMFReader_B3_And_N7_EdgeCases()
+        {
+            byte[] tet3mf = WriteToBytes(MakeTetrahedron(), ".3mf", true);
+
+            // B3a: MaxElements = 0 on ThreeMFReader must NOT be widened to 100 by ReadOptions.Limits.MaxElements
+            using (var ms = new MemoryStream(tet3mf)) {
+                var r = new ThreeMFReader { MaxElements = 0 };
+                var lim = new MeshReadLimits { MaxElements = 100 };
+                IOReadResult res = r.Read(ms, new ReadOptions { Limits = lim }, new DMesh3Builder());
+                Assert.Equal(IOCode.FileParsingError, res.code);
+                Assert.True(lim.LimitExceeded);
+                Assert.Contains("MaxElements", res.message);
+            }
+
+            // B3b: Direct ThreeMFReader.Read enforces limits.MaxFileBytes on seekable AND non-seekable streams
+            using (var ms = new MemoryStream(tet3mf)) {
+                var lim = new MeshReadLimits { MaxFileBytes = tet3mf.Length - 1 };
+                IOReadResult res = new ThreeMFReader().Read(ms, new ReadOptions { Limits = lim }, new DMesh3Builder());
+                Assert.Equal(IOCode.FileParsingError, res.code);
+                Assert.True(lim.LimitExceeded);
+                Assert.Contains("MaxFileBytes", res.message);
+            }
+            using (var backing = new MemoryStream(tet3mf))
+            using (var ns = new SpyStream(backing, allowSeek: false)) {
+                var lim = new MeshReadLimits { MaxFileBytes = tet3mf.Length - 1 };
+                IOReadResult res = new ThreeMFReader().Read(ns, new ReadOptions { Limits = lim }, new DMesh3Builder());
+                Assert.Equal(IOCode.FileParsingError, res.code);
+                Assert.True(lim.LimitExceeded);
+                Assert.Contains("MaxFileBytes", res.message);
+            }
+
+            // B3c: 150 empty <item> refs and 150 empty <component> refs capped by MaxElements = 50 during XML parsing
+            var itemsSb = new StringBuilder();
+            var compsSb = new StringBuilder();
+            for (int i = 0; i < 150; ++i) {
+                itemsSb.Append("<item objectid=\"1\"/>");
+                compsSb.Append("<component objectid=\"1\"/>");
+            }
+            string modelItems =
+                "<?xml version=\"1.0\"?><model unit=\"millimeter\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">" +
+                "<resources><object id=\"1\" type=\"model\"><mesh><vertices/><triangles/></mesh></object></resources>" +
+                "<build>" + itemsSb + "</build></model>";
+            byte[] itemsZip = BuildZip(("_rels/.rels", StandardRelsXml(), CompressionLevel.Fastest), ("3D/3dmodel.model", modelItems, CompressionLevel.Fastest));
+            using (var ms = new MemoryStream(itemsZip)) {
+                var lim = new MeshReadLimits { MaxElements = 50 };
+                IOReadResult res = new ThreeMFReader().Read(ms, new ReadOptions { Limits = lim }, new DMesh3Builder());
+                Assert.Equal(IOCode.FileParsingError, res.code);
+                Assert.True(lim.LimitExceeded);
+                Assert.Contains("MaxElements", res.message);
+            }
+
+            string modelComps =
+                "<?xml version=\"1.0\"?><model unit=\"millimeter\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">" +
+                "<resources><object id=\"1\" type=\"model\"><components>" + compsSb + "</components></object></resources><build/></model>";
+            byte[] compsZip = BuildZip(("_rels/.rels", StandardRelsXml(), CompressionLevel.Fastest), ("3D/3dmodel.model", modelComps, CompressionLevel.Fastest));
+            using (var ms = new MemoryStream(compsZip)) {
+                var lim = new MeshReadLimits { MaxElements = 50 };
+                IOReadResult res = new ThreeMFReader().Read(ms, new ReadOptions { Limits = lim }, new DMesh3Builder());
+                Assert.Equal(IOCode.FileParsingError, res.code);
+                Assert.True(lim.LimitExceeded);
+                Assert.Contains("MaxElements", res.message);
+            }
+
+            // N7: Exact cap vs cap-1 for ThreeMFReader.MaxDecompressedBytes
+            string relsXml = StandardRelsXml();
+            string simpleModel =
+                "<?xml version=\"1.0\"?><model unit=\"millimeter\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">" +
+                "<resources><object id=\"1\" type=\"model\"><mesh><vertices>" +
+                "<vertex x=\"0\" y=\"0\" z=\"0\"/><vertex x=\"1\" y=\"0\" z=\"0\"/><vertex x=\"0\" y=\"1\" z=\"0\"/>" +
+                "</vertices><triangles><triangle v1=\"0\" v2=\"1\" v3=\"2\"/></triangles></mesh></object></resources>" +
+                "<build><item objectid=\"1\"/></build></model>";
+            long exactDecomp = Encoding.UTF8.GetByteCount(relsXml) + Encoding.UTF8.GetByteCount(simpleModel);
+            byte[] exactZip = BuildZip(("_rels/.rels", relsXml, CompressionLevel.Optimal), ("3D/3dmodel.model", simpleModel, CompressionLevel.Optimal));
+            using (var ms = new MemoryStream(exactZip)) {
+                IOReadResult okRes = new ThreeMFReader { MaxDecompressedBytes = exactDecomp }.Read(ms, ReadOptions.Defaults, new DMesh3Builder());
+                Assert.Equal(IOCode.Ok, okRes.code);
+            }
+            using (var ms = new MemoryStream(exactZip)) {
+                IOReadResult failRes = new ThreeMFReader { MaxDecompressedBytes = exactDecomp - 1 }.Read(ms, ReadOptions.Defaults, new DMesh3Builder());
+                Assert.Equal(IOCode.FileParsingError, failRes.code);
+                Assert.Contains("MaxDecompressedBytes", failRes.message);
+            }
+
+            // N7: 4 MiB *.rels cap stays OFF when MaxDecompressedBytes == 0, and fires when MaxDecompressedBytes > 0
+            string bigRels =
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!--" + new string('a', 4 * 1024 * 1024 + 1024) + "-->\n" +
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                "<Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/>" +
+                "</Relationships>";
+            byte[] bigRelsZip = BuildZip(("_rels/.rels", bigRels, CompressionLevel.Fastest), ("3D/3dmodel.model", simpleModel, CompressionLevel.Fastest));
+            using (var ms = new MemoryStream(bigRelsZip)) {
+                IOReadResult offRes = new ThreeMFReader { MaxDecompressedBytes = 0 }.Read(ms, ReadOptions.Defaults, new DMesh3Builder());
+                Assert.Equal(IOCode.Ok, offRes.code);
+            }
+            using (var ms = new MemoryStream(bigRelsZip)) {
+                IOReadResult onRes = new ThreeMFReader { MaxDecompressedBytes = 10L * 1024 * 1024 }.Read(ms, ReadOptions.Defaults, new DMesh3Builder());
+                Assert.Equal(IOCode.FileParsingError, onRes.code);
+                Assert.Contains("MaxDecompressedBytes", onRes.message);
+            }
+        }
+
+        [Fact]
+        public void BinaryG3Reader_B4_EnforcesCapsBeforeAllocAndSupportsCancellation()
+        {
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 8 }.Generate().MakeDMesh();
+            byte[] g3Bytes = WriteToBytes(sphere, ".g3mesh", true);
+
+            var vLim = new MeshReadLimits { MaxFileBytes = 10_000_000, MaxVertices = 10 };
+            IOReadResult vr = ReadDirect(g3Bytes, ".g3mesh", vLim, out _);
+            Assert.Equal(IOCode.FileParsingError, vr.code);
+            Assert.True(vLim.LimitExceeded);
+            Assert.Contains("MaxVertices", vr.message);
+
+            var tLim = new MeshReadLimits { MaxFileBytes = 10_000_000, MaxTriangles = 10 };
+            IOReadResult tr = ReadDirect(g3Bytes, ".g3mesh", tLim, out _);
+            Assert.Equal(IOCode.FileParsingError, tr.code);
+            Assert.True(tLim.LimitExceeded);
+            Assert.Contains("MaxTriangles", tr.message);
+
+            var eLim = new MeshReadLimits { MaxFileBytes = 10_000_000, MaxElements = 20 };
+            IOReadResult er = ReadDirect(g3Bytes, ".g3mesh", eLim, out _);
+            Assert.Equal(IOCode.FileParsingError, er.code);
+            Assert.True(eLim.LimitExceeded);
+            Assert.Contains("MaxElements", er.message);
+
+            // Truncated non-seekable g3mesh declaring 100 vertices (300 doubles) must fail on MaxVertices, NOT EOF
+            byte[] fakeG3;
+            using (var ms = new MemoryStream()) {
+                using (var bw = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true)) {
+                    bw.Write(1); // nMeshes
+                    bw.Write(gSerialization.DMesh3Version);
+                    bw.Write(0); // MeshComponents
+                    bw.Write(300); // 100 vertices * 3 doubles, no vertex payload follows
+                }
+                fakeG3 = ms.ToArray();
+            }
+            var preAllocLim = new MeshReadLimits { MaxFileBytes = 10_000_000, MaxVertices = 10 };
+            IOReadResult preRes = ReadDirect(fakeG3, ".g3mesh", preAllocLim, out _, allowSeek: false);
+            Assert.Equal(IOCode.FileParsingError, preRes.code);
+            Assert.True(preAllocLim.LimitExceeded);
+            Assert.Contains("MaxVertices", preRes.message);
+
+            using (var cts = new CancellationTokenSource()) {
+                cts.Cancel();
+                var cLim = new MeshReadLimits { Cancel = cts.Token };
+                IOReadResult cr = ReadDirect(g3Bytes, ".g3mesh", cLim, out _);
+                Assert.True(cLim.Cancelled);
+                Assert.NotEqual(IOCode.Ok, cr.code);
+            }
+        }
+
+        [Fact]
+        public void MeshReadLimits_Reuse_And_SeekableStlFormatReaderMaxFileBytes_N1()
+        {
+            DMesh3 tet = MakeTetrahedron();
+            byte[] obj = WriteToBytes(tet, ".obj", false);
+            byte[] stl = WriteToBytes(tet, ".stl", true);
+            byte[] off = WriteToBytes(tet, ".off", false);
+            byte[] ply = WriteToBytes(tet, ".ply", false);
+            byte[] xyz = WriteToBytes(tet, ".xyz", false);
+            byte[] tmf = WriteToBytes(tet, ".3mf", true);
+            byte[] glb = WriteToBytes(tet, ".glb", true);
+            byte[] g3 = WriteToBytes(tet, ".g3mesh", true);
+
+            var lim = new MeshReadLimits { MaxVertices = 1 };
+            // First read fails and sets LimitExceeded = true
+            using (var ms = new MemoryStream(obj)) {
+                var rFail = new OBJReader().Read(new StreamReader(ms), new ReadOptions { Limits = lim }, new DMesh3Builder());
+                Assert.Equal(IOCode.FileParsingError, rFail.code);
+                Assert.True(lim.LimitExceeded);
+            }
+
+            // Reusing the same instance directly on every reader must reset stale state
+            lim.MaxVertices = 1000;
+            lim.MaxTriangles = 1000;
+            lim.MaxFileBytes = 100000;
+            Assert.Equal(IOCode.Ok, new OBJReader().Read(new StreamReader(new MemoryStream(obj)), new ReadOptions { Limits = lim }, new DMesh3Builder()).code);
+            Assert.False(lim.LimitExceeded);
+            Assert.Equal(IOCode.Ok, new STLReader().Read(new BinaryReader(new MemoryStream(stl)), new ReadOptions { Limits = lim }, new DMesh3Builder()).code);
+            Assert.False(lim.LimitExceeded);
+            Assert.Equal(IOCode.Ok, new OFFReader().Read(new StreamReader(new MemoryStream(off)), new ReadOptions { Limits = lim }, new DMesh3Builder()).code);
+            Assert.False(lim.LimitExceeded);
+            Assert.Equal(IOCode.Ok, new PLYReader().Read(new BinaryReader(new MemoryStream(ply)), new ReadOptions { Limits = lim }, new DMesh3Builder()).code);
+            Assert.False(lim.LimitExceeded);
+            Assert.Equal(IOCode.Ok, new XYZReader().Read(new StreamReader(new MemoryStream(xyz)), new ReadOptions { Limits = lim }, new DMesh3Builder()).code);
+            Assert.False(lim.LimitExceeded);
+            Assert.Equal(IOCode.Ok, new ThreeMFReader().Read(new MemoryStream(tmf), new ReadOptions { Limits = lim }, new DMesh3Builder()).code);
+            Assert.False(lim.LimitExceeded);
+            Assert.Equal(IOCode.Ok, new GLTFReader().Read(new MemoryStream(glb), new ReadOptions { Limits = lim }, new DMesh3Builder()).code);
+            Assert.False(lim.LimitExceeded);
+            Assert.Equal(IOCode.Ok, new BinaryG3Reader().Read(new BinaryReader(new MemoryStream(g3)), new ReadOptions { Limits = lim }, new DMesh3Builder()).code);
+            Assert.False(lim.LimitExceeded);
+
+            // Direct STLFormatReader.ReadFile enforces MaxFileBytes on seekable stream
+            using (var ms = new MemoryStream(stl)) {
+                var stlLim = new MeshReadLimits { MaxFileBytes = stl.Length - 1 };
+                IOReadResult res = new STLFormatReader().ReadFile(ms, new DMesh3Builder(), new ReadOptions { Limits = stlLim }, null);
+                Assert.Equal(IOCode.FileParsingError, res.code);
+                Assert.True(stlLim.LimitExceeded);
+                Assert.Contains("MaxFileBytes", res.message);
+            }
+        }
+
+        [Fact]
+        public void OBJ_STL_GLTF_OFF_N2_N4_N7_EdgeCases()
+        {
+            // N2: OBJ vn/vt caps
+            var vnSb = new StringBuilder();
+            var vtSb = new StringBuilder();
+            for (int i = 0; i < 10; ++i) {
+                vnSb.Append("vn 0 0 1\n");
+                vtSb.Append("vt 0 0\n");
+            }
+            var vnLim = new MeshReadLimits { MaxVertices = 5 };
+            IOReadResult vnRes = ReadDirect(Encoding.ASCII.GetBytes(vnSb.ToString()), ".obj", vnLim, out _);
+            Assert.Equal(IOCode.FileParsingError, vnRes.code);
+            Assert.Contains("MaxVertices", vnRes.message);
+
+            var vtLim = new MeshReadLimits { MaxVertices = 5 };
+            IOReadResult vtRes = ReadDirect(Encoding.ASCII.GetBytes(vtSb.ToString()), ".obj", vtLim, out _);
+            Assert.Equal(IOCode.FileParsingError, vtRes.code);
+            Assert.Contains("MaxVertices", vtRes.message);
+
+            // N2: STL empty solid cap
+            var solidSb = new StringBuilder();
+            for (int i = 0; i < 1200; ++i)
+                solidSb.Append("solid s").Append(i).Append("\nendsolid\n");
+            var solidLim = new MeshReadLimits { MaxTriangles = 10 };
+            IOReadResult solidRes = ReadDirect(Encoding.ASCII.GetBytes(solidSb.ToString()), ".stl", solidLim, out _);
+            Assert.Equal(IOCode.FileParsingError, solidRes.code);
+            Assert.True(solidLim.LimitExceeded);
+
+            // N7: glTF viewless POSITION count == MaxVertices + 1 hits MaxVertices (NOT MaxValuesWithoutView)
+            byte[] viewless11 = Encoding.UTF8.GetBytes(@"{
+  ""asset"": { ""version"": ""2.0"" },
+  ""accessors"": [{ ""componentType"": 5126, ""count"": 11, ""type"": ""VEC3"" }],
+  ""meshes"": [{ ""primitives"": [{ ""attributes"": { ""POSITION"": 0 } }] }]
+}");
+            var v10 = new MeshReadLimits { MaxVertices = 10 };
+            IOReadResult v10Res = ReadDirect(viewless11, ".gltf", v10, out _);
+            Assert.Equal(IOCode.FileParsingError, v10Res.code);
+            Assert.Contains("MaxVertices", v10Res.message);
+            Assert.DoesNotContain("MaxValuesWithoutView", v10Res.message);
+
+            // N7: glTF viewless indices count == 33 (11 tris) hits MaxTriangles (NOT MaxValuesWithoutView)
+            byte[] viewlessIdx = Encoding.UTF8.GetBytes(@"{
+  ""asset"": { ""version"": ""2.0"" },
+  ""accessors"": [
+    { ""componentType"": 5126, ""count"": 3, ""type"": ""VEC3"" },
+    { ""componentType"": 5125, ""count"": 33, ""type"": ""SCALAR"" }
+  ],
+  ""meshes"": [{ ""primitives"": [{ ""attributes"": { ""POSITION"": 0 }, ""indices"": 1 }] }]
+}");
+            var t10 = new MeshReadLimits { MaxVertices = 20, MaxTriangles = 10 };
+            IOReadResult t10Res = ReadDirect(viewlessIdx, ".gltf", t10, out _);
+            Assert.Equal(IOCode.FileParsingError, t10Res.code);
+            Assert.Contains("MaxTriangles", t10Res.message);
+            Assert.DoesNotContain("MaxValuesWithoutView", t10Res.message);
+
+            // N2: glTF viewless JOINTS_0, WEIGHTS_0, inverseBindMatrices, and mismatched non-viewless NORMAL
+            foreach (string attr in new[] { "JOINTS_0", "WEIGHTS_0" }) {
+                byte[] jwBytes = Encoding.UTF8.GetBytes(@"{
+  ""asset"": { ""version"": ""2.0"" },
+  ""accessors"": [
+    { ""componentType"": 5126, ""count"": 3, ""type"": ""VEC3"" },
+    { ""componentType"": 5126, ""count"": 25, ""type"": ""VEC4"" }
+  ],
+  ""meshes"": [{ ""primitives"": [{ ""attributes"": { ""POSITION"": 0, """ + attr + @""": 1 } }] }]
+}");
+                var jwLim = new MeshReadLimits { MaxVertices = 10 };
+                IOReadResult jwRes = ReadDirect(jwBytes, ".gltf", jwLim, out _);
+                Assert.Equal(IOCode.FileParsingError, jwRes.code);
+                Assert.Contains("MaxVertices", jwRes.message);
+            }
+
+            byte[] ibmBytes = Encoding.UTF8.GetBytes(@"{
+  ""asset"": { ""version"": ""2.0"" },
+  ""buffers"": [{ ""uri"": ""data:application/octet-stream;base64," + Convert.ToBase64String(new byte[36]) + @""", ""byteLength"": 36 }],
+  ""bufferViews"": [{ ""buffer"": 0, ""byteOffset"": 0, ""byteLength"": 36 }],
+  ""accessors"": [
+    { ""bufferView"": 0, ""componentType"": 5126, ""count"": 3, ""type"": ""VEC3"" },
+    { ""componentType"": 5126, ""count"": 25, ""type"": ""MAT4"" }
+  ],
+  ""meshes"": [{ ""primitives"": [{ ""attributes"": { ""POSITION"": 0 } }] }],
+  ""nodes"": [{ ""mesh"": 0, ""skin"": 0 }],
+  ""skins"": [{ ""joints"": [0], ""inverseBindMatrices"": 1 }]
+}");
+            var ibmLim = new MeshReadLimits { MaxVertices = 10 };
+            IOReadResult ibmRes = ReadDirect(ibmBytes, ".gltf", ibmLim, out _);
+            Assert.Equal(IOCode.FileParsingError, ibmRes.code);
+            Assert.Contains("MaxVertices", ibmRes.message);
+
+            byte[] mismatchNorm = Encoding.UTF8.GetBytes(@"{
+  ""asset"": { ""version"": ""2.0"" },
+  ""buffers"": [{ ""uri"": ""data:application/octet-stream;base64," + Convert.ToBase64String(new byte[1200]) + @""", ""byteLength"": 1200 }],
+  ""bufferViews"": [{ ""buffer"": 0, ""byteOffset"": 0, ""byteLength"": 1200 }],
+  ""accessors"": [
+    { ""bufferView"": 0, ""componentType"": 5126, ""count"": 3, ""type"": ""VEC3"" },
+    { ""bufferView"": 0, ""componentType"": 5126, ""count"": 100, ""type"": ""VEC3"" }
+  ],
+  ""meshes"": [{ ""primitives"": [{ ""attributes"": { ""POSITION"": 0, ""NORMAL"": 1 } }] }]
+}");
+            var mmLim = new MeshReadLimits { MaxVertices = 10 };
+            IOReadResult mmRes = ReadDirect(mismatchNorm, ".gltf", mmLim, out _);
+            Assert.Equal(IOCode.FileParsingError, mmRes.code);
+            Assert.Contains("MaxVertices", mmRes.message);
+
+            // N4: OFF count > Int32.MaxValue with unlimited MaxVertices returns FileParsingError (no OverflowException)
+            byte[] hugeOff = Encoding.ASCII.GetBytes("OFF\n3000000000 0 0\n");
+            var offLim = new MeshReadLimits { MaxVertices = 0 };
+            IOReadResult offRes = new OFFReader().Read(new StreamReader(new MemoryStream(hugeOff)), new ReadOptions { Limits = offLim }, new DMesh3Builder());
+            Assert.Equal(IOCode.FileParsingError, offRes.code);
+        }
+
+        [Fact]
+        public void NonClosingBoundedStream_SeekOverflow_And_4xReReadCap_And_CallbackCancel_And_PercentTraversal()
+        {
+            // N5: Seek and Position overflow checks
+            using (var ms = new MemoryStream(new byte[64])) {
+                ms.Position = 5;
+                var bounded = new BoundedMeshIO.NonClosingBoundedStream(ms, 64, CancellationToken.None);
+                bounded.Position = 10;
+                var exCur = Assert.Throws<IOException>(() => bounded.Seek(long.MaxValue, SeekOrigin.Current));
+                Assert.Contains("Int64.MaxValue", exCur.Message);
+                var exEnd = Assert.Throws<IOException>(() => bounded.Seek(long.MaxValue, SeekOrigin.End));
+                Assert.Contains("Int64.MaxValue", exEnd.Message);
+                var exBeg = Assert.Throws<IOException>(() => bounded.Seek(long.MaxValue, SeekOrigin.Begin));
+                Assert.Contains("Int64.MaxValue", exBeg.Message);
+                var exPos = Assert.Throws<IOException>(() => bounded.Position = long.MaxValue);
+                Assert.Contains("Int64.MaxValue", exPos.Message);
+                var exNeg = Assert.Throws<IOException>(() => bounded.Seek(long.MinValue, SeekOrigin.Current));
+                Assert.Contains("before the beginning", exNeg.Message);
+            }
+
+            // N7: 4 * MaxFileBytes branch (MaxFileBytes = 32768 => rawCap = 131072 > 32768 + 65536 = 98304)
+            byte[] buf32k = new byte[32768];
+            using (var ms = new MemoryStream(buf32k)) {
+                var bounded = new BoundedMeshIO.NonClosingBoundedStream(ms, 32768, CancellationToken.None);
+                byte[] tmp = new byte[32768];
+                for (int i = 0; i < 4; ++i) {
+                    bounded.Position = 0;
+                    Assert.Equal(32768, bounded.Read(tmp, 0, tmp.Length));
+                }
+                bounded.Position = 0;
+                var exCap = Assert.Throws<BoundedMeshIO.IOByteLimitException>(() => bounded.Read(tmp, 0, 1));
+                Assert.Contains("MaxFileBytes", exCap.Message);
+            }
+
+            // N7: Post-read cancellation triggered via IMeshBuilder and warningEvent callbacks
+            byte[] objBytes = WriteToBytes(MakeTetrahedron(), ".obj", false);
+            using (var cts = new CancellationTokenSource()) {
+                var lim = new MeshReadLimits { Cancel = cts.Token };
+                var smr = new StandardMeshReader { MeshBuilder = new CancellingMeshBuilder(cts) };
+                IOReadResult res = smr.Read(new MemoryStream(objBytes), "obj", new ReadOptions { Limits = lim });
+                Assert.True(lim.Cancelled);
+                Assert.NotEqual(IOCode.Ok, res.code);
+            }
+            byte[] badAttrObj = Encoding.ASCII.GetBytes("v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nf 1//99 2//99 3//99\n");
+            using (var cts = new CancellationTokenSource()) {
+                var lim = new MeshReadLimits { Cancel = cts.Token };
+                var smr = new StandardMeshReader { MeshBuilder = new DMesh3Builder() };
+                smr.warningEvent += (msg, _) => cts.Cancel();
+                IOReadResult res = smr.Read(new MemoryStream(badAttrObj), "obj", new ReadOptions { Limits = lim });
+                Assert.True(lim.Cancelled);
+                Assert.NotEqual(IOCode.Ok, res.code);
+            }
+
+            // N7: Percent-encoded %2e%2e%2f traversal rejected by GLTFFormatReader and BoundedMeshIO
+            string parent = Path.Combine(Path.GetTempPath(), "g3_pct_" + Guid.NewGuid().ToString("N"));
+            string sub = Path.Combine(parent, "sub");
+            Directory.CreateDirectory(sub);
+            try {
+                File.WriteAllBytes(Path.Combine(parent, "secret.bin"), new byte[36]);
+                string gltfPath = Path.Combine(sub, "evil.gltf");
+                File.WriteAllText(gltfPath,
+                    "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"uri\":\"%2e%2e%2fsecret.bin\",\"byteLength\":36}]," +
+                    "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36}]," +
+                    "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}]," +
+                    "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}]}");
+                var smr = new StandardMeshReader { MeshBuilder = new DMesh3Builder() };
+                IOReadResult sr = smr.Read(gltfPath, ReadOptions.Defaults);
+                Assert.Equal(IOCode.FileAccessError, sr.code);
+                MeshReadDiagnostics bd = BoundedMeshIO.ReadMeshesWithDiagnostics(gltfPath);
+                Assert.Equal(IOCode.FileAccessError, bd.Result.code);
+            } finally {
+                Directory.Delete(parent, recursive: true);
+            }
+        }
+
+        sealed class CancellingMeshBuilder : DMesh3Builder, IMeshBuilder
+        {
+            readonly CancellationTokenSource _cts;
+            public CancellingMeshBuilder(CancellationTokenSource cts) { _cts = cts; }
+            int IMeshBuilder.AppendVertex(double x, double y, double z)
+            {
+                _cts.Cancel();
+                return base.AppendVertex(x, y, z);
+            }
+            int IMeshBuilder.AppendVertex(NewVertexInfo info)
+            {
+                _cts.Cancel();
+                return base.AppendVertex(info);
+            }
         }
     }
 }

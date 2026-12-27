@@ -155,16 +155,16 @@ namespace g3
                 return new IOReadResult(IOCode.UnknownFormatError, "format " + sExtension + " is not supported");
 
             MeshReadLimits limits = options != null ? options.Limits : null;
-            if (limits != null) {
-                limits.Reset();
-                if (limits.Cancel.IsCancellationRequested)
-                    return limits.CancelRead();
-            }
+            if (limits != null)
+                limits.BeginRead();
 
             // save current culture
             var current_culture = Thread.CurrentThread.CurrentCulture;
 
             try {
+                if (limits != null && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
+
                 // push invariant culture for write
                 if (ReadInvariantCulture)
                     Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
@@ -174,17 +174,9 @@ namespace g3
                 normalize_limit_result(ref result, limits);
                 report_builder_changes(ref result, counts);
 
-                // restore culture
-                if (ReadInvariantCulture)
-                    Thread.CurrentThread.CurrentCulture = current_culture;
-
                 return result;
 
             } catch (Exception e) {
-                // restore culture
-                if (ReadInvariantCulture)
-                    Thread.CurrentThread.CurrentCulture = current_culture;
-
                 if (limits != null) {
                     if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
                         return limits.CancelRead();
@@ -192,7 +184,79 @@ namespace g3
                         return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
                 }
                 return new IOReadResult(IOCode.GenericReaderError, "Unknown error : exception : " + e.Message);
+            } finally {
+                // restore culture
+                if (ReadInvariantCulture)
+                    Thread.CurrentThread.CurrentCulture = current_culture;
+                if (limits != null)
+                    limits.EndRead();
             }
+        }
+
+
+        /// <summary>
+        /// Read mesh from an already-opened stream while retaining <paramref name="sFilename"/> for resolving relative
+        /// external files (OBJ .mtl, glTF .bin) without reopening the primary file on disk.
+        /// </summary>
+        internal IOReadResult ReadPreOpened(string sFilename, Stream stream, string sExtension, ReadOptions options)
+        {
+            if (MeshBuilder == null)
+                return new IOReadResult(IOCode.GenericReaderError, "MeshBuilder is null!");
+            MeshFormatReader useReader = find_reader(sExtension);
+            if (useReader == null)
+                return new IOReadResult(IOCode.UnknownFormatError, "format " + sExtension + " is not supported");
+
+            MeshReadLimits limits = options != null ? options.Limits : null;
+            if (limits != null)
+                limits.BeginRead();
+
+            var current_culture = Thread.CurrentThread.CurrentCulture;
+            try {
+                if (limits != null && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
+
+                if (ReadInvariantCulture)
+                    Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
+
+                Index2i counts = builder_counts();
+                IOReadResult result;
+                if (useReader is OBJFormatReader objReader)
+                    result = objReader.ReadFromStreamWithPath(stream, sFilename, MeshBuilder, options, on_warning);
+                else if (useReader is GLTFFormatReader gltfReader)
+                    result = gltfReader.ReadFromStreamWithPath(stream, sFilename, MeshBuilder, options, on_warning);
+                else
+                    result = useReader.ReadFile(stream, MeshBuilder, options, on_warning);
+                normalize_limit_result(ref result, limits);
+                report_builder_changes(ref result, counts);
+                return result;
+            } catch (Exception e) {
+                if (limits != null) {
+                    if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
+                        return limits.CancelRead();
+                    if (limits.LimitExceeded)
+                        return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
+                }
+                return new IOReadResult(IOCode.GenericReaderError, "Unknown error : exception : " + e.Message);
+            } finally {
+                if (ReadInvariantCulture)
+                    Thread.CurrentThread.CurrentCulture = current_culture;
+                if (limits != null)
+                    limits.EndRead();
+            }
+        }
+
+        MeshFormatReader find_reader(string sExtension)
+        {
+            MeshFormatReader useReader = null;
+            foreach (var reader in Readers) {
+                foreach (string ext in reader.SupportedExtensions) {
+                    if (ext.Equals(sExtension, StringComparison.OrdinalIgnoreCase))
+                        useReader = reader;
+                }
+                if (useReader != null)
+                    break;
+            }
+            return useReader;
         }
 
 
@@ -206,36 +270,31 @@ namespace g3
         {
             if (MeshBuilder == null)
                 return new IOReadResult(IOCode.GenericReaderError, "MeshBuilder is null!");
-            MeshFormatReader useReader = null;
-            foreach (var reader in Readers) {
-                foreach (string ext in reader.SupportedExtensions) {
-                    if (ext.Equals(sExtension, StringComparison.OrdinalIgnoreCase))
-                        useReader = reader;
-                }
-                if (useReader != null)
-                    break;
-            }
+            MeshFormatReader useReader = find_reader(sExtension);
             if (useReader == null)
                 return new IOReadResult(IOCode.UnknownFormatError, "format " + sExtension + " is not supported");
 
             MeshReadLimits limits = options != null ? options.Limits : null;
-            bool wrapStream = false;
-            if (limits != null && !(stream is BoundedMeshIO.NonClosingBoundedStream)) {
-                limits.Reset();
-                if (limits.Cancel.IsCancellationRequested)
-                    return limits.CancelRead();
-                if (limits.MaxFileBytes > 0 && stream != null && stream.CanSeek) {
-                    long remaining = stream.Length - stream.Position;
-                    if (remaining > limits.MaxFileBytes)
-                        return limits.Exceed("Stream size ({0} bytes) exceeds MaxFileBytes ({1} bytes).", remaining, limits.MaxFileBytes);
-                }
-                wrapStream = stream != null;
-            }
+            bool callerBounded = stream is BoundedMeshIO.NonClosingBoundedStream;
+            if (limits != null)
+                limits.BeginRead();
 
             // save current culture
             var current_culture = Thread.CurrentThread.CurrentCulture;
 
             try {
+                bool wrapStream = false;
+                if (limits != null && !callerBounded) {
+                    if (limits.Cancel.IsCancellationRequested)
+                        return limits.CancelRead();
+                    if (limits.HasFileBytesLimit && stream != null && stream.CanSeek) {
+                        long remaining = stream.Length - stream.Position;
+                        if (remaining > limits.EffectiveFileBytesCap)
+                            return limits.Exceed("Stream size ({0} bytes) exceeds MaxFileBytes ({1} bytes).", remaining, limits.EffectiveFileBytesCap);
+                    }
+                    wrapStream = stream != null;
+                }
+
                 // push invariant culture for write
                 if (ReadInvariantCulture)
                     Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
@@ -243,7 +302,7 @@ namespace g3
                 Index2i counts = builder_counts();
                 IOReadResult result;
                 if (wrapStream) {
-                    using (var bounded = new BoundedMeshIO.NonClosingBoundedStream(stream, limits.MaxFileBytes, limits.Cancel, limits, unlimitedWhenZero: true))
+                    using (var bounded = new BoundedMeshIO.NonClosingBoundedStream(stream, limits.EffectiveFileBytesCap, limits.Cancel, limits, unlimitedWhenZero: !limits.StrictZeroFileBytes))
                         result = useReader.ReadFile(bounded, MeshBuilder, options, on_warning);
                 } else {
                     result = useReader.ReadFile(stream, MeshBuilder, options, on_warning);
@@ -251,17 +310,9 @@ namespace g3
                 normalize_limit_result(ref result, limits);
                 report_builder_changes(ref result, counts);
 
-                // restore culture
-                if (ReadInvariantCulture)
-                    Thread.CurrentThread.CurrentCulture = current_culture;
-
                 return result;
 
             } catch (Exception e) {
-                // restore culture
-                if (ReadInvariantCulture)
-                    Thread.CurrentThread.CurrentCulture = current_culture;
-
                 if (limits != null) {
                     if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
                         return limits.CancelRead();
@@ -269,6 +320,12 @@ namespace g3
                         return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
                 }
                 return new IOReadResult(IOCode.GenericReaderError, "Unknown error : exception : " + e.Message);
+            } finally {
+                // restore culture
+                if (ReadInvariantCulture)
+                    Thread.CurrentThread.CurrentCulture = current_culture;
+                if (limits != null)
+                    limits.EndRead();
             }
         }
 
@@ -305,7 +362,7 @@ namespace g3
         {
             if (limits == null)
                 return;
-            if (limits.Cancelled) {
+            if (limits.Cancelled || limits.Cancel.IsCancellationRequested) {
                 result = limits.CancelRead();
                 return;
             }
@@ -338,9 +395,9 @@ namespace g3
             using (stream) {
                 try {
                     if (limits != null) {
-                        if (limits.MaxFileBytes > 0 && stream.CanSeek && stream.Length > limits.MaxFileBytes)
-                            return limits.Exceed("File size ({0} bytes) exceeds MaxFileBytes ({1} bytes).", stream.Length, limits.MaxFileBytes);
-                        using (var bounded = new BoundedMeshIO.NonClosingBoundedStream(stream, limits.MaxFileBytes, limits.Cancel, limits, unlimitedWhenZero: true)) {
+                        if (limits.HasFileBytesLimit && stream.CanSeek && stream.Length > limits.EffectiveFileBytesCap)
+                            return limits.Exceed("File size ({0} bytes) exceeds MaxFileBytes ({1} bytes).", stream.Length, limits.EffectiveFileBytesCap);
+                        using (var bounded = new BoundedMeshIO.NonClosingBoundedStream(stream, limits.EffectiveFileBytesCap, limits.Cancel, limits, unlimitedWhenZero: !limits.StrictZeroFileBytes)) {
                             IOReadResult res = readF(bounded);
                             normalize_limit_result(ref res, limits);
                             return res;
@@ -509,15 +566,16 @@ namespace g3
 
         public IOReadResult ReadFile(string sFilename, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
         {
-            return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, options, (stream) => {
-                OBJReader reader = new OBJReader();
-                if (options != null && options.ReadMaterials)
-                    reader.MTLFileSearchPaths.Add(Path.GetDirectoryName(sFilename));
-                reader.warningEvent += messages;
+            return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, options, (stream) => ReadFromStreamWithPath(stream, sFilename, builder, options, messages));
+        }
 
-                var result = reader.Read(new StreamReader(stream), options, builder);
-                return result;
-            });
+        internal IOReadResult ReadFromStreamWithPath(Stream stream, string sFilename, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
+        {
+            OBJReader reader = new OBJReader();
+            if (options != null && options.ReadMaterials)
+                reader.MTLFileSearchPaths.Add(Path.GetDirectoryName(sFilename));
+            reader.warningEvent += messages;
+            return reader.Read(new StreamReader(stream), options, builder);
         }
 
         public IOReadResult ReadFile(Stream stream, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
@@ -551,22 +609,29 @@ namespace g3
         public IOReadResult ReadFile(Stream stream, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
         {
             MeshReadLimits limits = options != null ? options.Limits : null;
+            if (limits != null)
+                limits.BeginRead();
             MemoryStream bufferedCopy = null;
             try {
+                bool alreadyBounded = stream is BoundedMeshIO.NonClosingBoundedStream;
+                if (limits != null && !alreadyBounded && stream.CanSeek && limits.HasFileBytesLimit) {
+                    long remaining = stream.Length - stream.Position;
+                    if (remaining > limits.EffectiveFileBytesCap)
+                        return limits.Exceed("Stream size ({0} bytes) exceeds MaxFileBytes ({1} bytes).", remaining, limits.EffectiveFileBytesCap);
+                }
                 if (limits != null && !stream.CanSeek) {
                     if (limits.Cancel.IsCancellationRequested)
                         return limits.CancelRead();
                     bufferedCopy = new MemoryStream();
-                    bool alreadyBounded = stream is BoundedMeshIO.NonClosingBoundedStream;
                     byte[] buf = new byte[65536];
                     while (true) {
                         if (limits.Cancel.IsCancellationRequested)
                             return limits.CancelRead();
                         int toRead = buf.Length;
-                        if (!alreadyBounded && limits.MaxFileBytes > 0) {
-                            long remaining = limits.MaxFileBytes - limits.BytesRead;
+                        if (!alreadyBounded && limits.HasFileBytesLimit) {
+                            long remaining = limits.EffectiveFileBytesCap - limits.BytesRead;
                             if (remaining < 0)
-                                return limits.Exceed("Stream size exceeded MaxFileBytes ({0} bytes).", limits.MaxFileBytes);
+                                return limits.Exceed("Stream size exceeded MaxFileBytes ({0} bytes).", limits.EffectiveFileBytesCap);
                             toRead = remaining >= buf.Length ? buf.Length : (int)(remaining + 1L);
                         }
                         int n = stream.Read(buf, 0, toRead);
@@ -574,8 +639,8 @@ namespace g3
                             break;
                         if (!alreadyBounded) {
                             limits.AddBytes(n);
-                            if (limits.MaxFileBytes > 0 && limits.BytesRead > limits.MaxFileBytes)
-                                return limits.Exceed("Stream size ({0} bytes) exceeded MaxFileBytes ({1} bytes).", limits.BytesRead, limits.MaxFileBytes);
+                            if (limits.HasFileBytesLimit && limits.BytesRead > limits.EffectiveFileBytesCap)
+                                return limits.Exceed("Stream size ({0} bytes) exceeded MaxFileBytes ({1} bytes).", limits.BytesRead, limits.EffectiveFileBytesCap);
                         }
                         bufferedCopy.Write(buf, 0, n);
                     }
@@ -629,6 +694,8 @@ namespace g3
             } finally {
                 if (bufferedCopy != null)
                     bufferedCopy.Dispose();
+                if (limits != null)
+                    limits.EndRead();
             }
         }
 
@@ -783,11 +850,14 @@ namespace g3
 
         public IOReadResult ReadFile(string sFilename, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
         {
-            return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, options, (stream) => {
-                string dir = Path.GetDirectoryName(Path.GetFullPath(sFilename));
-                MeshReadLimits limits = options != null ? options.Limits : null;
-                return read(stream, builder, options, messages, (uri) => read_relative(dir, uri, limits), limits != null);
-            });
+            return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, options, (stream) => ReadFromStreamWithPath(stream, sFilename, builder, options, messages));
+        }
+
+        internal IOReadResult ReadFromStreamWithPath(Stream stream, string sFilename, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
+        {
+            string dir = Path.GetDirectoryName(Path.GetFullPath(sFilename));
+            MeshReadLimits limits = options != null ? options.Limits : null;
+            return read(stream, builder, options, messages, (uri) => read_relative(dir, uri, limits), limits != null);
         }
 
         // external buffers (.bin files) cannot be resolved when reading from a stream
@@ -826,12 +896,12 @@ namespace g3
                         throw new OperationCanceledException(limits.Cancel);
                     }
                     int toRead = buf.Length;
-                    if (limits.MaxFileBytes > 0) {
-                        long remaining = limits.MaxFileBytes - limits.BytesRead;
+                    if (limits.HasFileBytesLimit) {
+                        long remaining = limits.EffectiveFileBytesCap - limits.BytesRead;
                         if (remaining < 0) {
                             limits.LimitExceeded = true;
                             limits.LimitMessage = string.Format(CultureInfo.InvariantCulture,
-                                "External glTF buffer '{0}' exceeded MaxFileBytes ({1} bytes).", uri, limits.MaxFileBytes);
+                                "External glTF buffer '{0}' exceeded MaxFileBytes ({1} bytes).", uri, limits.EffectiveFileBytesCap);
                             throw new BoundedMeshIO.IOByteLimitException(limits.LimitMessage);
                         }
                         toRead = remaining >= buf.Length ? buf.Length : (int)(remaining + 1L);
@@ -840,10 +910,10 @@ namespace g3
                     if (n <= 0)
                         break;
                     limits.AddBytes(n);
-                    if (limits.MaxFileBytes > 0 && limits.BytesRead > limits.MaxFileBytes) {
+                    if (limits.HasFileBytesLimit && limits.BytesRead > limits.EffectiveFileBytesCap) {
                         limits.LimitExceeded = true;
                         limits.LimitMessage = string.Format(CultureInfo.InvariantCulture,
-                            "External glTF buffer '{0}' exceeded MaxFileBytes ({1} bytes > {2} bytes).", uri, limits.BytesRead, limits.MaxFileBytes);
+                            "External glTF buffer '{0}' exceeded MaxFileBytes ({1} bytes > {2} bytes).", uri, limits.BytesRead, limits.EffectiveFileBytesCap);
                         throw new BoundedMeshIO.IOByteLimitException(limits.LimitMessage);
                     }
                     ms.Write(buf, 0, n);

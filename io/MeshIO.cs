@@ -79,6 +79,35 @@ namespace g3
         public bool Cancelled { get; internal set; }
 
         internal string LimitMessage;
+        internal bool StrictZeroFileBytes;
+        internal bool StrictZeroDecompressedBytes;
+        internal bool StrictZeroEntries;
+        internal bool StrictZeroVertices;
+        internal bool StrictZeroTriangles;
+        internal int ActiveDepth;
+
+        internal bool HasFileBytesLimit => StrictZeroFileBytes || MaxFileBytes > 0;
+        internal long EffectiveFileBytesCap => StrictZeroFileBytes ? 0 : MaxFileBytes;
+        internal bool HasDecompressedBytesLimit => StrictZeroDecompressedBytes || MaxDecompressedBytes > 0;
+        internal long EffectiveDecompressedBytesCap => StrictZeroDecompressedBytes ? 0 : MaxDecompressedBytes;
+        internal bool HasEntriesLimit => StrictZeroEntries || MaxEntries > 0;
+        internal int EffectiveEntriesCap => StrictZeroEntries ? 0 : MaxEntries;
+        internal bool HasVerticesLimit => StrictZeroVertices || MaxVertices > 0;
+        internal long EffectiveVerticesCap => StrictZeroVertices ? 0 : MaxVertices;
+        internal bool HasTrianglesLimit => StrictZeroTriangles || MaxTriangles > 0;
+        internal long EffectiveTrianglesCap => StrictZeroTriangles ? 0 : MaxTriangles;
+
+        internal void BeginRead()
+        {
+            if (ActiveDepth++ == 0)
+                Reset();
+        }
+
+        internal void EndRead()
+        {
+            if (ActiveDepth > 0)
+                ActiveDepth--;
+        }
 
         internal void Reset()
         {

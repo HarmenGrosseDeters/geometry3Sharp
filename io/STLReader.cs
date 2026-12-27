@@ -193,20 +193,20 @@ namespace g3
 
         void check_vertex_cap(long currentPlusOne)
         {
-            if (activeLimits != null && activeLimits.MaxVertices > 0 && currentPlusOne > activeLimits.MaxVertices - nAppendedVertices) {
+            if (activeLimits != null && activeLimits.HasVerticesLimit && currentPlusOne > activeLimits.EffectiveVerticesCap - nAppendedVertices) {
                 activeLimits.LimitExceeded = true;
                 activeLimits.LimitMessage = string.Format(CultureInfo.InvariantCulture,
-                    "STL vertex count exceeds MaxVertices ({0})", activeLimits.MaxVertices);
+                    "STL vertex count exceeds MaxVertices ({0})", activeLimits.EffectiveVerticesCap);
                 throw new STLLimitException(activeLimits.LimitMessage);
             }
         }
 
         void check_triangle_cap(long count)
         {
-            if (activeLimits != null && activeLimits.MaxTriangles > 0 && count > activeLimits.MaxTriangles - nAppendedTriangles) {
+            if (activeLimits != null && activeLimits.HasTrianglesLimit && count > activeLimits.EffectiveTrianglesCap - nAppendedTriangles) {
                 activeLimits.LimitExceeded = true;
                 activeLimits.LimitMessage = string.Format(CultureInfo.InvariantCulture,
-                    "STL triangle count exceeds MaxTriangles ({0})", activeLimits.MaxTriangles);
+                    "STL triangle count exceeds MaxTriangles ({0})", activeLimits.EffectiveTrianglesCap);
                 throw new STLLimitException(activeLimits.LimitMessage);
             }
         }
@@ -231,6 +231,8 @@ namespace g3
         public IOReadResult Read(BinaryReader reader, ReadOptions options, IMeshBuilder builder)
         {
             activeLimits = options != null ? options.Limits : null;
+            if (activeLimits != null)
+                activeLimits.BeginRead();
             nAppendedVertices = 0;
             nAppendedTriangles = 0;
             try {
@@ -244,12 +246,12 @@ namespace g3
                 int totalTris = reader.ReadInt32();
                 if (activeLimits != null) {
                     uint uTotalTris = unchecked((uint)totalTris);
-                    if (activeLimits.MaxTriangles > 0 && uTotalTris > activeLimits.MaxTriangles)
-                        return activeLimits.Exceed("binary STL triangle count ({0}) exceeds MaxTriangles ({1})", uTotalTris, activeLimits.MaxTriangles);
+                    if (activeLimits.HasTrianglesLimit && uTotalTris > activeLimits.EffectiveTrianglesCap)
+                        return activeLimits.Exceed("binary STL triangle count ({0}) exceeds MaxTriangles ({1})", uTotalTris, activeLimits.EffectiveTrianglesCap);
                     if (activeLimits.MaxElements > 0 && uTotalTris > activeLimits.MaxElements)
                         return activeLimits.Exceed("binary STL element count ({0}) exceeds MaxElements ({1})", uTotalTris, activeLimits.MaxElements);
-                    if (RebuildStrategy == Strategy.NoProcessing && activeLimits.MaxVertices > 0 && (long)uTotalTris > activeLimits.MaxVertices / 3L)
-                        return activeLimits.Exceed("binary STL vertex count ({0}) exceeds MaxVertices ({1})", (long)uTotalTris * 3L, activeLimits.MaxVertices);
+                    if (RebuildStrategy == Strategy.NoProcessing && activeLimits.HasVerticesLimit && (long)uTotalTris > activeLimits.EffectiveVerticesCap / 3L)
+                        return activeLimits.Exceed("binary STL vertex count ({0}) exceeds MaxVertices ({1})", (long)uTotalTris * 3L, activeLimits.EffectiveVerticesCap);
                 }
                 if (totalTris < 0)
                     return fail("binary STL declares a negative number of triangles (" + totalTris + ")");
@@ -327,6 +329,8 @@ namespace g3
             } catch (OperationCanceledException) when (activeLimits != null && (activeLimits.Cancelled || activeLimits.Cancel.IsCancellationRequested)) {
                 return activeLimits.CancelRead();
             } finally {
+                if (activeLimits != null)
+                    activeLimits.EndRead();
                 activeLimits = null;
             }
         }
@@ -341,6 +345,8 @@ namespace g3
         public IOReadResult Read(TextReader reader, ReadOptions options, IMeshBuilder builder)
         {
             activeLimits = options != null ? options.Limits : null;
+            if (activeLimits != null)
+                activeLimits.BeginRead();
             nAppendedVertices = 0;
             nAppendedTriangles = 0;
             try {
@@ -349,6 +355,17 @@ namespace g3
 
                 if (activeLimits != null && activeLimits.Cancel.IsCancellationRequested)
                     return activeLimits.CancelRead();
+
+                long solidCap = 0;
+                if (activeLimits != null) {
+                    long maxVT = Math.Max(
+                        activeLimits.HasTrianglesLimit ? activeLimits.EffectiveTrianglesCap : 0L,
+                        activeLimits.HasVerticesLimit ? activeLimits.EffectiveVerticesCap : 0L);
+                    if (activeLimits.HasTrianglesLimit || activeLimits.HasVerticesLimit)
+                        solidCap = Math.Max(1024L, maxVT);
+                    if (activeLimits.MaxElements > 0)
+                        solidCap = solidCap > 0 ? Math.Min(solidCap, activeLimits.MaxElements) : activeLimits.MaxElements;
+                }
 
                 // format is just this, with facet repeated N times:
                 //solid "stl_ascii"
@@ -393,11 +410,11 @@ namespace g3
                             return fail("ASCII STL line " + nLines + ": a facet has more than three vertices");
                         if (activeLimits != null) {
                             nAsciiVertices++;
-                            if (RebuildStrategy == Strategy.NoProcessing && activeLimits.MaxVertices > 0 && nAsciiVertices > activeLimits.MaxVertices)
-                                return activeLimits.Exceed("ASCII STL vertex count ({0}) exceeds MaxVertices ({1})", nAsciiVertices, activeLimits.MaxVertices);
+                            if (RebuildStrategy == Strategy.NoProcessing && activeLimits.HasVerticesLimit && nAsciiVertices > activeLimits.EffectiveVerticesCap)
+                                return activeLimits.Exceed("ASCII STL vertex count ({0}) exceeds MaxVertices ({1})", nAsciiVertices, activeLimits.EffectiveVerticesCap);
                             long trisSoFar = (nAsciiVertices + 2L) / 3L;
-                            if (activeLimits.MaxTriangles > 0 && trisSoFar > activeLimits.MaxTriangles)
-                                return activeLimits.Exceed("ASCII STL triangle count ({0}) exceeds MaxTriangles ({1})", trisSoFar, activeLimits.MaxTriangles);
+                            if (activeLimits.HasTrianglesLimit && trisSoFar > activeLimits.EffectiveTrianglesCap)
+                                return activeLimits.Exceed("ASCII STL triangle count ({0}) exceeds MaxTriangles ({1})", trisSoFar, activeLimits.EffectiveTrianglesCap);
                             if (activeLimits.MaxElements > 0 && trisSoFar > activeLimits.MaxElements)
                                 return activeLimits.Exceed("ASCII STL element count ({0}) exceeds MaxElements ({1})", trisSoFar, activeLimits.MaxElements);
                         }
@@ -430,8 +447,8 @@ namespace g3
                             return fail("ASCII STL line " + nLines + ": the facet before it has " + vertices_in_facet + " vertices, not three");
                         if (activeLimits != null) {
                             nFacets++;
-                            if (activeLimits.MaxTriangles > 0 && nFacets > activeLimits.MaxTriangles)
-                                return activeLimits.Exceed("ASCII STL triangle count ({0}) exceeds MaxTriangles ({1})", nFacets, activeLimits.MaxTriangles);
+                            if (activeLimits.HasTrianglesLimit && nFacets > activeLimits.EffectiveTrianglesCap)
+                                return activeLimits.Exceed("ASCII STL triangle count ({0}) exceeds MaxTriangles ({1})", nFacets, activeLimits.EffectiveTrianglesCap);
                             if (activeLimits.MaxElements > 0 && nFacets > activeLimits.MaxElements)
                                 return activeLimits.Exceed("ASCII STL element count ({0}) exceeds MaxElements ({1})", nFacets, activeLimits.MaxElements);
                         }
@@ -446,6 +463,8 @@ namespace g3
 
 
                     } else if (tokens[0].Equals("solid", StringComparison.OrdinalIgnoreCase)) {
+                        if (solidCap > 0 && Objects.Count >= solidCap)
+                            return activeLimits.Exceed("ASCII STL solid count ({0}) exceeds limit ({1}) derived from MaxElements/MaxTriangles/MaxVertices", Objects.Count + 1L, solidCap);
                         STLSolid newObj = new STLSolid();
                         if (tokens.Length == 2)
                             newObj.Name = tokens[1];
@@ -492,6 +511,8 @@ namespace g3
             } catch (OperationCanceledException) when (activeLimits != null && (activeLimits.Cancelled || activeLimits.Cancel.IsCancellationRequested)) {
                 return activeLimits.CancelRead();
             } finally {
+                if (activeLimits != null)
+                    activeLimits.EndRead();
                 activeLimits = null;
             }
         }
@@ -868,7 +889,9 @@ namespace g3
                 }
                 return v;
             };
+            int step = 0;
             foreach (int ti in collapsed) {
+                if ((++step & 1023) == 0) check_cancel();
                 int a = find(mapV[3 * ti]);
                 parent[a] = a;
                 for (int j = 1; j < 3; ++j) {
@@ -877,9 +900,12 @@ namespace g3
                 }
             }
             var touching = new HashSet<int>();      // parts that share a vertex with a triangle that stayed
-            foreach (int v in new List<int>(parent.Keys))
+            step = 0;
+            foreach (int v in new List<int>(parent.Keys)) {
+                if ((++step & 1023) == 0) check_cancel();
                 if (mesh.GetVtxEdgeCount(v) > 0)
                     touching.Add(find(v));
+            }
 
             DVectorArray3d dv = double_vertices(solid);
             Func<int, Vector3d> corner = (i) => (dv != null ? dv[i] : (Vector3d)solid.Vertices[i]) + Vector3d.Zero;    // (-0 is 0)
@@ -888,7 +914,9 @@ namespace g3
             var edgeUses = new Dictionary<Index2i, int>();
             var edgePart = new Dictionary<Index2i, int>();
             var cornersOf = new Dictionary<int, HashSet<int>>();
+            step = 0;
             foreach (int ti in collapsed) {
+                if ((++step & 1023) == 0) check_cancel();
                 int part = find(mapV[3 * ti]);
                 if (WeldTolerance != MathUtil.ZeroTolerancef || touching.Contains(part)) {
                     skip.Add(part);
@@ -910,23 +938,33 @@ namespace g3
                     edgePart[e] = part;
                 }
             }
-            foreach (var e in edgeUses)
+            step = 0;
+            foreach (var e in edgeUses) {
+                if ((++step & 1023) == 0) check_cancel();
                 if (e.Value != 2)
                     skip.Add(edgePart[e.Key]);
-            foreach (var c in cornersOf)
+            }
+            step = 0;
+            foreach (var c in cornersOf) {
+                if ((++step & 1023) == 0) check_cancel();
                 if (c.Value.Count < 4)      // a sliver and its back side: closed, but flat
                     skip.Add(c.Key);
+            }
 
             var vertexAt = new Dictionary<Vector3d, int>();
             var lost = new List<int>();
+            step = 0;
             foreach (int ti in collapsed) {
+                if ((++step & 1023) == 0) check_cancel();
                 if (skip.Contains(find(mapV[3 * ti])))
                     continue;
                 lost.Add(ti);
                 for (int j = 0; j < 3; ++j)
                     vertexAt[mesh.GetVertex(mapV[3 * ti + j])] = mapV[3 * ti + j];
             }
+            step = 0;
             foreach (int ti in lost) {
+                if ((++step & 1023) == 0) check_cancel();
                 Index3i t = Index3i.Zero;
                 for (int j = 0; j < 3; ++j) {
                     Vector3d p = corner(3 * ti + j);

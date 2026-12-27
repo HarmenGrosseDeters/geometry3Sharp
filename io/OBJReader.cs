@@ -158,49 +158,58 @@ namespace g3
         /// </summary>
         public IOReadResult Read(TextReader reader, ReadOptions options, IMeshBuilder builder)
         {
-            Materials = new Dictionary<string, OBJMaterial>();
-            UsedMaterials = new Dictionary<int, string>();
-            HasComplexVertices = false;
-            warningCount.Clear();
-            normalBeforeFirstLines.Clear();
-            uvBeforeFirstLines.Clear();
-
-            if (nWarningLevel >= 1)
-                emit_warning("[OBJReader] starting parse");
-
-            var parseResult = ParseInput(reader, options);
-            if (parseResult.code != IOCode.Ok)
-                return parseResult;
-
             MeshReadLimits limits = options != null ? options.Limits : null;
-            if (limits != null && limits.Cancel.IsCancellationRequested)
-                return limits.CancelRead();
+            if (limits != null)
+                limits.BeginRead();
+            try {
+                Materials = new Dictionary<string, OBJMaterial>();
+                UsedMaterials = new Dictionary<int, string>();
+                HasComplexVertices = false;
+                warningCount.Clear();
+                normalBeforeFirstLines.Clear();
+                uvBeforeFirstLines.Clear();
 
-            // (after the whole file: a face may name a vertex that comes later)
-            split_inward_polygons();
-            warn_invalid_attribute_indices();
-            if (m_bOBJHasPerVertexColors && vColors.Length != vPositions.Length)
-                emit_warning("[OBJReader] only some vertices have a color: all colors are dropped");
+                if (nWarningLevel >= 1)
+                    emit_warning("[OBJReader] starting parse");
 
-            if (nWarningLevel >= 1)
-                emit_warning("[OBJReader] completed parse. building.");
+                var parseResult = ParseInput(reader, options);
+                if (parseResult.code != IOCode.Ok)
+                    return parseResult;
 
-            // (one material and faces without any: they are apart too, or they would get that material)
-            bool bByMaterial = UsedMaterials.Count > 1 || HasComplexVertices;
-            for (int k = 0; UsedMaterials.Count == 1 && bByMaterial == false && k < vTriangles.Length; ++k)
-                bByMaterial = vTriangles[k].nMaterialID == Triangle.InvalidMaterialID;
+                if (limits != null && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
 
-            var buildResult = 
-                bByMaterial ?
-                    BuildMeshes_ByMaterial(options, builder) : BuildMeshes_Simple(options, builder);
+                // (after the whole file: a face may name a vertex that comes later)
+                if (!split_inward_polygons(limits))
+                    return limits.CancelRead();
+                if (!warn_invalid_attribute_indices(limits))
+                    return limits.CancelRead();
+                if (m_bOBJHasPerVertexColors && vColors.Length != vPositions.Length)
+                    emit_warning("[OBJReader] only some vertices have a color: all colors are dropped");
 
-            if (nWarningLevel >= 1)
-                emit_warning("[OBJReader] build complete.");
+                if (nWarningLevel >= 1)
+                    emit_warning("[OBJReader] completed parse. building.");
 
-            if (buildResult.code != IOCode.Ok)
-                return buildResult;
+                // (one material and faces without any: they are apart too, or they would get that material)
+                bool bByMaterial = UsedMaterials.Count > 1 || HasComplexVertices;
+                for (int k = 0; UsedMaterials.Count == 1 && bByMaterial == false && k < vTriangles.Length; ++k)
+                    bByMaterial = vTriangles[k].nMaterialID == Triangle.InvalidMaterialID;
 
-            return new IOReadResult(IOCode.Ok, "");
+                var buildResult = 
+                    bByMaterial ?
+                        BuildMeshes_ByMaterial(options, builder) : BuildMeshes_Simple(options, builder);
+
+                if (nWarningLevel >= 1)
+                    emit_warning("[OBJReader] build complete.");
+
+                if (buildResult.code != IOCode.Ok)
+                    return buildResult;
+
+                return new IOReadResult(IOCode.Ok, "");
+            } finally {
+                if (limits != null)
+                    limits.EndRead();
+            }
         }
 
 
@@ -404,8 +413,8 @@ namespace g3
                             int use_vtx = -1;
                             if (mapV.ContainsKey(vk) == false) {
                                 if (limits != null) {
-                                    if (limits.MaxVertices > 0 && nAppendedVerts >= limits.MaxVertices)
-                                        return limits.Exceed("OBJ vertex count exceeds MaxVertices ({0})", limits.MaxVertices);
+                                    if (limits.HasVerticesLimit && nAppendedVerts >= limits.EffectiveVerticesCap)
+                                        return limits.Exceed("OBJ vertex count exceeds MaxVertices ({0})", limits.EffectiveVerticesCap);
                                     if (limits.MaxElements > 0 && nAppendedVerts + nAppendedTris >= limits.MaxElements)
                                         return limits.Exceed("OBJ element count exceeds MaxElements ({0})", limits.MaxElements);
                                     nAppendedVerts++;
@@ -418,8 +427,8 @@ namespace g3
                             t2.vIndices[j] = use_vtx;
                         }
                         if (limits != null) {
-                            if (limits.MaxTriangles > 0 && nAppendedTris >= limits.MaxTriangles)
-                                return limits.Exceed("OBJ triangle count exceeds MaxTriangles ({0})", limits.MaxTriangles);
+                            if (limits.HasTrianglesLimit && nAppendedTris >= limits.EffectiveTrianglesCap)
+                                return limits.Exceed("OBJ triangle count exceeds MaxTriangles ({0})", limits.EffectiveTrianglesCap);
                             if (limits.MaxElements > 0 && nAppendedVerts + nAppendedTris >= limits.MaxElements)
                                 return limits.Exceed("OBJ element count exceeds MaxElements ({0})", limits.MaxElements);
                             nAppendedTris++;
@@ -446,6 +455,19 @@ namespace g3
         /// </summary>
         public IOReadResult ParseInput(TextReader reader, ReadOptions options)
         {
+            MeshReadLimits limits = options != null ? options.Limits : null;
+            if (limits != null)
+                limits.BeginRead();
+            try {
+                return parse_input_impl(reader, options, limits);
+            } finally {
+                if (limits != null)
+                    limits.EndRead();
+            }
+        }
+
+        IOReadResult parse_input_impl(TextReader reader, ReadOptions options, MeshReadLimits limits)
+        {
             vPositions = new DVector<double>();
             vNormals = new DVector<float>();
             vUVs = new DVector<float>();
@@ -453,7 +475,6 @@ namespace g3
             vTriangles = new DVector<Triangle>();
             vPolygons = new List<Index2i>();
 
-            MeshReadLimits limits = options != null ? options.Limits : null;
             bool readMaterials = options != null && options.ReadMaterials;
             if (limits != null && limits.Cancel.IsCancellationRequested)
                 return limits.CancelRead();
@@ -498,8 +519,8 @@ namespace g3
                                 return new IOReadResult(IOCode.FileParsingError, "OBJ line " + nLines + ": a vertex needs 3 coordinates: " + line);
                             if (limits != null) {
                                 long nVerts = (long)(vPositions.Length / 3) + 1;
-                                if (limits.MaxVertices > 0 && nVerts > limits.MaxVertices)
-                                    return limits.Exceed("OBJ vertex count ({0}) exceeds MaxVertices ({1})", nVerts, limits.MaxVertices);
+                                if (limits.HasVerticesLimit && nVerts > limits.EffectiveVerticesCap)
+                                    return limits.Exceed("OBJ vertex count ({0}) exceeds MaxVertices ({1})", nVerts, limits.EffectiveVerticesCap);
                                 if (limits.MaxElements > 0 && nVerts + vTriangles.Length > limits.MaxElements)
                                     return limits.Exceed("OBJ element count ({0}) exceeds MaxElements ({1})", nVerts + vTriangles.Length, limits.MaxElements);
                             }
@@ -523,6 +544,13 @@ namespace g3
                         } else if (tokens[0][1] == 'n') {
                             if (tokens.Length < 4)
                                 return new IOReadResult(IOCode.FileParsingError, "OBJ line " + nLines + ": a normal needs 3 coordinates: " + line);
+                            if (limits != null) {
+                                long nNorms = (long)(vNormals.Length / 3) + 1;
+                                if (limits.HasVerticesLimit && nNorms > limits.EffectiveVerticesCap)
+                                    return limits.Exceed("OBJ normal count ({0}) exceeds MaxVertices ({1})", nNorms, limits.EffectiveVerticesCap);
+                                if (limits.MaxElements > 0 && nNorms > limits.MaxElements)
+                                    return limits.Exceed("OBJ normal count ({0}) exceeds MaxElements ({1})", nNorms, limits.MaxElements);
+                            }
                             if (tokens.Length >= 4) {
                                 float x = MeshIOUtil.ParseFloat(tokens[1]), y = MeshIOUtil.ParseFloat(tokens[2]), z = MeshIOUtil.ParseFloat(tokens[3]);
                                 vNormals.Add(x); vNormals.Add(y); vNormals.Add(z);
@@ -531,6 +559,13 @@ namespace g3
                                 emit_warning("[OBJReader] normal has more than 3 coordinates: " + line);
 
                         } else if (tokens[0][1] == 't') {
+                            if (limits != null && tokens.Length >= 2) {
+                                long nUvs = (long)(vUVs.Length / 2) + 1;
+                                if (limits.HasVerticesLimit && nUvs > limits.EffectiveVerticesCap)
+                                    return limits.Exceed("OBJ UV count ({0}) exceeds MaxVertices ({1})", nUvs, limits.EffectiveVerticesCap);
+                                if (limits.MaxElements > 0 && nUvs > limits.MaxElements)
+                                    return limits.Exceed("OBJ UV count ({0}) exceeds MaxElements ({1})", nUvs, limits.MaxElements);
+                            }
                             if (tokens.Length >= 3) {
                                 float u = MeshIOUtil.ParseFloat(tokens[1]), v = MeshIOUtil.ParseFloat(tokens[2]);
                                 vUVs.Add(u); vUVs.Add(v);
@@ -554,8 +589,8 @@ namespace g3
                         } else if (tokens.Length == 4) {
                             if (limits != null) {
                                 long nTris = (long)vTriangles.Length + 1;
-                                if (limits.MaxTriangles > 0 && nTris > limits.MaxTriangles)
-                                    return limits.Exceed("OBJ triangle count ({0}) exceeds MaxTriangles ({1})", nTris, limits.MaxTriangles);
+                                if (limits.HasTrianglesLimit && nTris > limits.EffectiveTrianglesCap)
+                                    return limits.Exceed("OBJ triangle count ({0}) exceeds MaxTriangles ({1})", nTris, limits.EffectiveTrianglesCap);
                                 if (limits.MaxElements > 0 && (long)(vPositions.Length / 3) + nTris > limits.MaxElements)
                                     return limits.Exceed("OBJ element count ({0}) exceeds MaxElements ({1})", (long)(vPositions.Length / 3) + nTris, limits.MaxElements);
                             }
@@ -578,8 +613,8 @@ namespace g3
                             if (limits != null) {
                                 long added = tokens.Length - 3;
                                 long nTris = (long)vTriangles.Length + added;
-                                if (limits.MaxTriangles > 0 && nTris > limits.MaxTriangles)
-                                    return limits.Exceed("OBJ triangle count ({0}) exceeds MaxTriangles ({1})", nTris, limits.MaxTriangles);
+                                if (limits.HasTrianglesLimit && nTris > limits.EffectiveTrianglesCap)
+                                    return limits.Exceed("OBJ triangle count ({0}) exceeds MaxTriangles ({1})", nTris, limits.EffectiveTrianglesCap);
                                 if (limits.MaxElements > 0 && (long)(vPositions.Length / 3) + nTris > limits.MaxElements)
                                     return limits.Exceed("OBJ element count ({0}) exceeds MaxElements ({1})", (long)(vPositions.Length / 3) + nTris, limits.MaxElements);
                             }
@@ -738,10 +773,13 @@ namespace g3
 
         // append_face stores every polygon as its fan: corners 0, 1, 2 in the first triangle, one more corner in each next
         // one. Where the fan overlaps itself, the triangles are replaced by the ears, with the same corners.
-        void split_inward_polygons()
+        bool split_inward_polygons(MeshReadLimits limits)
         {
             var notFlat = new PolygonTriangles.NotFlatFaces();
+            int pStep = 0;
             foreach (Index2i polygon in vPolygons) {
+                if (limits != null && (pStep++ & 63) == 0 && limits.Cancel.IsCancellationRequested)
+                    return false;
                 int first = polygon.a, n = polygon.b;
                 var corners = new Vector3d[n];
                 var v = new int[n];
@@ -749,6 +787,8 @@ namespace g3
                 var vt = new int[n];
                 bool bValid = true;
                 for (int k = 0; k < n && bValid; ++k) {
+                    if (limits != null && (k & 255) == 0 && limits.Cancel.IsCancellationRequested)
+                        return false;
                     Triangle t = vTriangles[first + Math.Max(0, k - 2)];
                     int j = Math.Min(k, 2);
                     v[k] = t.vIndices[j]; vn[k] = t.vNormals[j]; vt[k] = t.vUVs[j];
@@ -766,6 +806,8 @@ namespace g3
                 if (ears == null)
                     continue;
                 for (int i = 0; i < ears.Count; ++i) {
+                    if (limits != null && (i & 255) == 0 && limits.Cancel.IsCancellationRequested)
+                        return false;
                     Triangle t = vTriangles[first + i];
                     for (int j = 0; j < 3; ++j) {
                         int k = ears[i][j];
@@ -778,6 +820,7 @@ namespace g3
             }
             if (notFlat.Count > 0)
                 emit_warning("[OBJReader] non-flat: " + notFlat.Message);
+            return true;
         }
 
         private void parse_triangle(string[] tokens, ref Triangle t ){
@@ -912,7 +955,7 @@ namespace g3
             try {
                 if (limits != null) {
                     fs = File.Open(sPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-                    bounded = new BoundedMeshIO.NonClosingBoundedStream(fs, limits.MaxFileBytes, limits.Cancel, limits, unlimitedWhenZero: true);
+                    bounded = new BoundedMeshIO.NonClosingBoundedStream(fs, limits.EffectiveFileBytesCap, limits.Cancel, limits, unlimitedWhenZero: !limits.StrictZeroFileBytes);
                     reader = new StreamReader(bounded);
                 } else {
                     reader = new StreamReader(sPath);
@@ -1122,11 +1165,13 @@ namespace g3
 
         // A normal or UV index that names no entry of its list is read as if the corner had none. Said once per kind,
         // after the whole file (a face may name an entry that comes later).
-        private void warn_invalid_attribute_indices()
+        private bool warn_invalid_attribute_indices(MeshReadLimits limits)
         {
             int nNormals = vNormals.Length / 3, nUVs = vUVs.Length / 2;
             int badNormals = 0, badUVs = 0, normalLine = 0, uvLine = 0;
             for (int k = 0; k < vTriangles.Length; ++k) {
+                if (limits != null && (k & 1023) == 0 && limits.Cancel.IsCancellationRequested)
+                    return false;
                 Triangle t = vTriangles[k];
                 bool bNormal = normalBeforeFirstLines.Contains(t.nLine), bUV = uvBeforeFirstLines.Contains(t.nLine);
                 for (int j = 0; j < 3; ++j) {
@@ -1144,6 +1189,7 @@ namespace g3
             if (badUVs > 0)
                 emit_warning("[OBJReader] invalid UV index in " + badUVs + " triangles (first: line " + uvLine + "; the file has "
                     + nUVs + " UVs): those corners get no UV of the file");
+            return true;
         }
 
 

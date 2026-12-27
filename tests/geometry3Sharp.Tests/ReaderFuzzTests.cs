@@ -487,6 +487,62 @@ namespace geometry3Sharp.Tests
             Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
         }
 
+        [Theory]
+        [InlineData("obj", false)]
+        [InlineData("stl", false)]
+        [InlineData("stl", true)]
+        [InlineData("off", false)]
+        [InlineData("ply", false)]
+        [InlineData("ply", true)]
+        [InlineData("xyz", false)]
+        [InlineData("3mf", true)]
+        [InlineData("glb", true)]
+        [InlineData("gltf", false)]
+        [InlineData("g3mesh", true)]
+        public void MutatedFiles_ReadSafely_ViaStandardMeshReader_WithTightMaxFileBytes(string extension, bool binary)
+        {
+            byte[] valid = Write(extension, binary);
+            bool text = binary == false;
+            var failures = new List<string>();
+            int cases = Math.Max(1, CasesPerFormat / 4);
+            for (int seed = 0; seed < cases; ++seed) {
+                var rand = new Random(seed * 7919 + extension.Sum(c => (int)c) + (binary ? 5 : 0) + 1423);
+                byte[] data = Mutate(valid, text, rand, out string what);
+                long tightCap = Math.Max(1L, data.Length > 2 ? data.Length / 2 : 1L);
+                var limits = new MeshReadLimits {
+                    MaxFileBytes = (seed % 2 == 0) ? tightCap : Math.Max(64L, data.Length + 64L),
+                    MaxDecompressedBytes = 4L * 1024 * 1024,
+                    MaxEntries = 128,
+                    MaxVertices = 100_000,
+                    MaxTriangles = 200_000,
+                    MaxElements = 300_000
+                };
+                var opts = new ReadOptions { Limits = limits };
+                var builder = new DMesh3Builder();
+                var smr = new StandardMeshReader { MeshBuilder = builder };
+                IOReadResult result = default(IOReadResult);
+                Exception thrown = null;
+                bool finished = Timed.Finishes(() => {
+                    try {
+                        result = smr.Read(new MemoryStream(data, false), extension, opts);
+                    } catch (Exception e) {
+                        thrown = e;
+                    }
+                }, TimeBudget);
+                if (!finished) {
+                    failures.Add($"{extension}{(binary ? " binary" : "")} smr-tight seed {seed} ({what}): no result");
+                    break;
+                }
+                if (thrown != null)
+                    failures.Add($"{extension}{(binary ? " binary" : "")} smr-tight seed {seed} ({what}): threw {thrown.GetType().Name}: {thrown.Message}");
+                else if (data.Length > limits.MaxFileBytes && (result.code == IOCode.Ok || !limits.LimitExceeded || (result.message ?? "").IndexOf("MaxFileBytes", StringComparison.Ordinal) < 0))
+                    failures.Add($"{extension}{(binary ? " binary" : "")} smr-tight seed {seed} ({what}): failed to reject MaxFileBytes ({result.code}, {result.message})");
+                else if (result.code == IOCode.Ok && (limits.LimitExceeded || limits.Cancelled))
+                    failures.Add($"{extension}{(binary ? " binary" : "")} smr-tight seed {seed} ({what}): Ok with LimitExceeded/Cancelled set");
+            }
+            Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
+        }
+
         // ---- Triangle's .node / .poly / .ele (g3cli TrianglePolyFormat, also used by Meshing2Benchmark): text, read from strings ----
 
         static string ValidTriangleFile(string kind)

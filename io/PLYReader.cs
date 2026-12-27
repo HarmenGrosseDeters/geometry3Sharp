@@ -102,6 +102,18 @@ namespace g3
         {
             readOptions = options;
             limits = options != null ? options.Limits : null;
+            if (limits != null)
+                limits.BeginRead();
+            try {
+                return read_impl(reader, builder);
+            } finally {
+                if (limits != null)
+                    limits.EndRead();
+            }
+        }
+
+        IOReadResult read_impl(BinaryReader reader, IMeshBuilder builder)
+        {
             if (limits != null && limits.Cancel.IsCancellationRequested)
                 return limits.CancelRead();
 
@@ -196,12 +208,12 @@ namespace g3
                             if (tokens.Length < 3 || long.TryParse(tokens[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out lCount) == false || lCount < 0)
                                 return new IOReadResult(IOCode.FileParsingError, "invalid PLY element line: " + lines[li]);
                             if (tokens[1] == "vertex") {
-                                if (limits.MaxVertices > 0 && lCount > limits.MaxVertices - declaredVerts)
-                                    return limits.Exceed("PLY vertex count exceeds MaxVertices ({0})", limits.MaxVertices);
+                                if (limits.HasVerticesLimit && lCount > limits.EffectiveVerticesCap - declaredVerts)
+                                    return limits.Exceed("PLY vertex count exceeds MaxVertices ({0})", limits.EffectiveVerticesCap);
                                 declaredVerts += lCount;
                             } else if (tokens[1] == "face") {
-                                if (limits.MaxTriangles > 0 && lCount > limits.MaxTriangles - declaredFaces)
-                                    return limits.Exceed("PLY face count exceeds MaxTriangles ({0})", limits.MaxTriangles);
+                                if (limits.HasTrianglesLimit && lCount > limits.EffectiveTrianglesCap - declaredFaces)
+                                    return limits.Exceed("PLY face count exceeds MaxTriangles ({0})", limits.EffectiveTrianglesCap);
                                 declaredFaces += lCount;
                             }
                             if (lCount > int.MaxValue)
@@ -247,10 +259,10 @@ namespace g3
             if (bHaveFormat == false)
                 return new IOReadResult(IOCode.FileParsingError, "PLY header has no format line");
             if (limits != null) {
-                if (limits.MaxVertices > 0 && declaredVerts > limits.MaxVertices)
-                    return limits.Exceed("PLY vertex count ({0}) exceeds MaxVertices ({1})", declaredVerts, limits.MaxVertices);
-                if (limits.MaxTriangles > 0 && declaredFaces > limits.MaxTriangles)
-                    return limits.Exceed("PLY face count ({0}) exceeds MaxTriangles ({1})", declaredFaces, limits.MaxTriangles);
+                if (limits.HasVerticesLimit && declaredVerts > limits.EffectiveVerticesCap)
+                    return limits.Exceed("PLY vertex count ({0}) exceeds MaxVertices ({1})", declaredVerts, limits.EffectiveVerticesCap);
+                if (limits.HasTrianglesLimit && declaredFaces > limits.EffectiveTrianglesCap)
+                    return limits.Exceed("PLY face count ({0}) exceeds MaxTriangles ({1})", declaredFaces, limits.EffectiveTrianglesCap);
                 if (limits.MaxElements > 0 && declaredFaces > limits.MaxElements - declaredVerts)
                     return limits.Exceed("PLY element count exceeds MaxElements ({0})", limits.MaxElements);
             }
@@ -329,6 +341,7 @@ namespace g3
             List<int> polygon = new List<int>();
             long totalTris = 0;
             bool isPolyBuilder = builder is IPolygonMeshBuilder;
+            long maxVertsForElements = vertexElem.Count;
 
             foreach (PlyElement elem in elements) {
                 if (elem == vertexElem) {
@@ -363,6 +376,8 @@ namespace g3
                         }
                         vertexInfos.Add(info);
                     }
+                    if (vertexInfos.Count > maxVertsForElements)
+                        maxVertsForElements = vertexInfos.Count;
 
                 } else if (elem.Name == "face") {
                     int iIndices = elem.Properties.FindIndex((p) => p.IsList && (p.Name == "vertex_indices" || p.Name == "vertex_index"));
@@ -384,8 +399,16 @@ namespace g3
                             int n = list_length(readValue(p.CountType));
                             if (n < 0)
                                 return new IOReadResult(IOCode.FileParsingError, "invalid PLY list length");
-                            if (pi == iIndices)
+                            if (pi == iIndices) {
+                                if (limits != null && !isPolyBuilder && n >= 3) {
+                                    long faceTris = (long)n - 2L;
+                                    if (limits.HasTrianglesLimit && faceTris > limits.EffectiveTrianglesCap - totalTris)
+                                        return limits.Exceed("PLY triangle count exceeds MaxTriangles ({0})", limits.EffectiveTrianglesCap);
+                                    if (limits.MaxElements > 0 && (maxVertsForElements > limits.MaxElements - totalTris || faceTris > limits.MaxElements - maxVertsForElements - totalTris))
+                                        return limits.Exceed("PLY element count exceeds MaxElements ({0})", limits.MaxElements);
+                                }
                                 polygon.Clear();
+                            }
                             for (int k = 0; k < n; ++k) {
                                 if (limits != null && (k & 255) == 0 && limits.Cancel.IsCancellationRequested)
                                     return limits.CancelRead();
@@ -400,11 +423,11 @@ namespace g3
                             return new IOReadResult(IOCode.FileParsingError, string.Format("PLY face {0} has {1} vertices, a face needs at least 3", fi, polygon.Count));
                         if (limits != null && !isPolyBuilder) {
                             long faceTris = polygon.Count - 2;
-                            if (limits.MaxTriangles > 0 && faceTris > limits.MaxTriangles - totalTris)
-                                return limits.Exceed("PLY triangle count exceeds MaxTriangles ({0})", limits.MaxTriangles);
-                            totalTris += faceTris;
-                            if (limits.MaxElements > 0 && totalTris > limits.MaxElements - vertexInfos.Count)
+                            if (limits.HasTrianglesLimit && faceTris > limits.EffectiveTrianglesCap - totalTris)
+                                return limits.Exceed("PLY triangle count exceeds MaxTriangles ({0})", limits.EffectiveTrianglesCap);
+                            if (limits.MaxElements > 0 && (maxVertsForElements > limits.MaxElements - totalTris || faceTris > limits.MaxElements - maxVertsForElements - totalTris))
                                 return limits.Exceed("PLY element count exceeds MaxElements ({0})", limits.MaxElements);
+                            totalTris += faceTris;
                         }
                         faces.Add(new KeyValuePair<int[], int>(polygon.ToArray(), group));
                     }
