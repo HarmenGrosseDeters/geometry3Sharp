@@ -122,6 +122,11 @@ namespace gs
             // (a wrap of the file as given has the mark already)
             if (ok && markLostSurface && (ResultLosses & Losses.ThickenedSurface) == 0 && (ResultPath == ResultPaths.Solidify || ResultPath == ResultPaths.AlphaWrap) && CancelF() == false)
                 mark_thickened_surface(given);
+            // (a wrap of the file as given is a solid around its surfaces: its closed spaces are no solid of the file)
+            if (ok && markLostSurface && InputWrapReason == "" && ResultPath != ResultPaths.PassThrough && CancelF() == false)
+                mark_divided_space(given);
+            if (ok && markLostSurface && UsedAlphaWrap && CancelF() == false)
+                mark_enclosed_space(given);
             lossesOfAll = ResultLosses;
             if (ok && markLostSurface && double.IsNaN(LostSurfaceShare) == false && CancelF() == false)
                 mark_lost_pieces(given);
