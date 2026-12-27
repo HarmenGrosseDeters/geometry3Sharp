@@ -75,7 +75,7 @@ namespace geometry3Sharp.Tests
 
         // below 10,000 triangles there is nothing to save, and the fill is the one it was
         [Theory]
-        [InlineData(0.02, false, 1)] [InlineData(0.02, false, 0.5)] [InlineData(2, true, 0.5)]
+        [InlineData(0.02, false, 1)] [InlineData(0.02, false, 0.5)] [InlineData(2, true, 0.35)]
         public void ASmallerFill_StaysAsItWas(double steep, bool lid, double factor)
         {
             DMesh3 m = Cup(64, steep, lid), at_once = Cup(64, steep, lid);
