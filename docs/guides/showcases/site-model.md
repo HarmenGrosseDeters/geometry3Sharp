@@ -230,7 +230,7 @@ if (rd3mf.code != IOCode.Ok || rdGlb.code != IOCode.Ok)
 
 ## Stage 5: Subsurface Tetrahedral Mesh (`Msh41`)
 
-`MeshTetrahedralization` uses creased alpha-wrap meshing (`RelativeAlpha = 20`, `RelativeOffset = 300`, not an input-exact CDT) to discretize the closed `DesignSolid` earthworks block (`624` vertices, `2024` tetrahedra, `0` inverted tets, minimum dihedral `10.19` deg), attaches surface boundary group markers via `TetMeshMarkers`, and formats ASCII Gmsh 4.1 text with `TetMeshWriter`.
+`MeshTetrahedralization` uses creased alpha-wrap meshing (`RelativeAlpha = 20`, `RelativeOffset = 300`, not an input-exact CDT) to discretize the closed `DesignSolid` earthworks block (`3840` vertices, `13405` tetrahedra, `0` inverted tets, minimum dihedral `10.02` deg), attaches surface boundary group markers via `TetMeshMarkers`, and formats ASCII Gmsh 4.1 text with `TetMeshWriter`.
 
 <!-- snippet: SiteModelShowcaseExample.cs#site_tet_subsurface -->
 ```csharp
@@ -268,7 +268,7 @@ All values below come verbatim from `SiteModelShowcaseTests.SiteModel_AllStagesP
 | `1:200` watertight shell + Gyroid assembly | `13226` tris (`12532` Gyroid), `0.012986` vol | Closed manifold (`NotCleanReason == ""`; no slicer/wall check) |
 | Binary 3MF / GLB round-trip fidelity | `13226` / `13226` tris | `0.000E+000%` (`""` clean) / `4.174E-006%` (`float32` seams) |
 | Binary STL UTM vs. local quantization error | `0.1301` m vs. `0.000E+000` m | UTM direct write fails precision; local shift exact |
-| Alpha-wrap `MeshTetrahedralization` | `624` verts, `2024` tets, `10.19` deg min dihedral | `InvertedTets == 0`, valid `Msh41` text (alpha `20`, offset `300`) |
+| Alpha-wrap `MeshTetrahedralization` | `3840` verts, `13405` tets, `10.02` deg min dihedral | `InvertedTets == 0`, valid `Msh41` text (alpha `20`, offset `300`) |
 
 - **2D invariance (`Similarity.All2D()`):** Passes across `identity` plus all `7` non-identity plane frames (`rotated z`, `utm`, `scale 2^-10`, `scale 2^10`, `scale 1e-3`, `scale 1e3`, `rotated z, scale 1e-3, utm`).
 - **3D invariance & determinism:** Extrusion, building union, mitered plinth, Gyroid lattice, and `MeshTetrahedralization` pass across `Similarity.All()`, `Pow2` bit-identity, random vertex/triangle permutations, and repeated runs.

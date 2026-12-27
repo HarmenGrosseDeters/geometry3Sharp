@@ -113,7 +113,7 @@ IntrinsicCommonSubdivision exact = Ti.ExtractCommonSubdivision();
 var path = new MeshGeodesicPath(mesh);
 path.Compute(source, target);
 path.ComputeThrough(new[] { a, b, c }, closed: true);
-path.Shorten(edgeLoop, closed: true);
+path.Shorten(vertexLoop, closed: true);   // vertex IDs, eg edgeLoop.Vertices
 ```
 
 ### `MeshGeodesicBezier`
