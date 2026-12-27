@@ -226,6 +226,56 @@ namespace geometry3Sharp.Tests
         }
 
         // the points on the edges of the grid leave nearly no thin triangles
+        // a triangle of large cells without a certificate, far from the missing sheet: the cells there become small as well, and the grid of one size is not needed
+        [Theory]
+        [InlineData(false)] [InlineData(true)]
+        public void ATriangleWithoutACertificate_IsMadeAgainWithSmallCells(bool whole)
+        {
+            DMesh3 m = BlockWithPlate(0.4);
+            int moved = -1;
+            MeshOffset o = Run(m, -Ad, true, x => {
+                x.LargerWholeForTests = whole;
+                x.LargerFirstForTests = first => {
+                    // (a vertex on the side of the block away from the plate, along its normal by one cell)
+                    var normals = new MeshNormals(first.Mesh);
+                    normals.Compute();
+                    Vector3d away = Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 25) * new Vector3d(-1, -0.1, -0.2);
+                    moved = first.Mesh.VertexIndices().OrderByDescending(v => first.Mesh.GetVertex(v).Dot(away)).First();
+                    first.Mesh.SetVertex(moved, first.Mesh.GetVertex(moved) + H * (Vector3d)normals[moved]);
+                };
+            });
+            Assert.True(moved >= 0);
+            AssertGood(o);
+            Assert.Equal("", o.LargerReason);
+        }
+
+        // a polygon between large cells that does not fit into the mesh: contoured once more with small cells there, and not given up
+        [Theory]
+        [InlineData(Ad)] [InlineData(-Ad)]
+        public void APolygonThatDoesNotFit_IsMadeAgainWithSmallCells(double d)
+        {
+            DMesh3 m = BlockWithPlate(4);
+            Vector3i at = new Vector3i(-1, -1, -1);
+            MeshOffset without = Run(m, d, true), o = Run(m, d, true, x => {
+                x.LargerMakerForTests = maker => maker.NoFitForTests = (i, j, l, level) => {
+                    if (level == 0) return false;
+                    if (at.x < 0) at = new Vector3i(i, j, l);
+                    return at == new Vector3i(i, j, l);
+                };
+            });
+            Assert.True(at.x >= 0);
+            Assert.Equal(1, o.LargerMaker.ContouredAgain);
+            Assert.Equal(0, without.LargerMaker.ContouredAgain);
+            AssertGood(o);
+            Assert.InRange(o.Result.TriangleCount, without.Result.TriangleCount + 1, 1.5 * without.Result.TriangleCount);
+
+            // (one that never fits: the grid of one size)
+            MeshOffset never = Run(m, d, true, x => x.LargerMakerForTests = maker => maker.NoFitForTests = (i, j, l, level) => i == at.x && j == at.y && l == at.z);
+            Assert.False(never.UsedLargerCells);
+            Assert.Equal("contour", never.LargerReason);
+            Assert.Equal("", Invariance.Difference(Run(m, d, false).Result, never.Result));
+        }
+
         [Fact]
         public void ThinTriangles_AreRare()
         {

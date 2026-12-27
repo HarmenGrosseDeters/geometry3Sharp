@@ -20,6 +20,9 @@ namespace gs
         // the cells of the grid by those of a grid of one size; above MaxCellShare the larger cells save less than they cost
         internal double CellShare, MaxCellShare = double.MaxValue;
 
+        const int MostMadeSmall = 100, RingsMadeSmall = 4;
+        internal int ContouredAgain;      // (tests)
+
         // null: not on this grid (or cancelled)
         internal Stage ContourStage(DMesh3 mesh, SlabAABBTree tree, double d, double h, Vector3d origin, int nx, int ny, int nz, double tol, double near, Action<string> phase)
         {
@@ -39,6 +42,14 @@ namespace gs
             if (SmallCells == null && CellShare > MaxCellShare) return null;
             List<TriCertMeta> meta;
             stage.Mesh = ContourOctree(mesh, tree, grid, d, ad, h, tauSlab, signs, fields, out meta, out NonManifoldTriangles, out SelfIntersectionFree);
+            // (a few polygons did not fit, eg where two larger cells touch along one edge only: once more with small cells there)
+            if (NonManifoldTriangles > 0 && NotManifoldAt.Count <= MostMadeSmall && !CancelF()) {
+                KeepSmall(NotManifoldAt.ToArray(), RingsMadeSmall);
+                SettleOctree(grid, tree, d, ad, h, signs, fields, SmallCells, ref maxInside, out tooLarge);
+                if (CancelF() || tooLarge) return null;
+                ++ContouredAgain;
+                stage.Mesh = ContourOctree(mesh, tree, grid, d, ad, h, tauSlab, signs, fields, out meta, out NonManifoldTriangles, out SelfIntersectionFree);
+            }
             phase("larger-contour");
             stage.Meta = meta;
             // (closed: the proof of the check needs it. With cells above |d| / 2, which MeshOffset refuses, polygons can be missing at thin parts)

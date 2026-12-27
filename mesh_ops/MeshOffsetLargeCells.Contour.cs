@@ -107,6 +107,9 @@ namespace gs
         // =========================================================================
         // Dual contouring of the octree (MESH_OFFSET_LARGER_CELLS.md, section 3)
         // =========================================================================
+        internal Func<int, int, int, int, bool> NoFitForTests;                      // (the node and the level of an edge) its polygon counts as one that did not fit
+        internal readonly List<Vector3i> NotManifoldAt = new List<Vector3i>();      // (of the last contour) the grid nodes at the edges whose polygon did not fit into the mesh
+
         DMesh3 ContourOctree(
             DMesh3 inputMesh, SlabAABBTree tree, AdaptiveOctree octree,
             double d, double ad, double h, double tauSlab,
@@ -115,10 +118,10 @@ namespace gs
         {
             // blocks: only the crossings of cells in these are contoured, so the mesh is open and wrong at their rim
             Func<OctreeLeaf, bool> within = (leaf) => blocks == null || blocks.Contains(new Vector3i((leaf.I << leaf.Level) >> BlockLevel, (leaf.J << leaf.Level) >> BlockLevel, (leaf.L << leaf.Level) >> BlockLevel));
-            if (blocks != null) foreach (OctreeLeaf leaf in octree.AllLeaves()) leaf.DenseIdx = -1;
+            if (blocks != null || SmallCells != null) foreach (OctreeLeaf leaf in octree.AllLeaves()) leaf.DenseIdx = -1;      // (that of the contour before)
             var metaList = new List<TriCertMeta>();
             triMeta = metaList;
-            nonManifoldTriangles = 0;
+            nonManifoldTriangles = 0; NotManifoldAt.Clear();
             selfIntersectionFree = false;
             double sideWant = d > 0 ? 1.0 : -1.0;
             double cap = ad + 2.0 * h;
@@ -928,7 +931,7 @@ namespace gs
                             if (!okFan) {
                                 for (int r = 0; r < tris.Count; ++r) mesh.RemoveTriangle(tris[r], false, false);
                                 mesh.RemoveVertex(center, false, false);
-                                nonManifoldTriangles += n;
+                                nonManifoldTriangles += n; NotManifoldAt.Add(new Vector3i(e.Fx, e.Fy, e.Fz));
                             } else if (fanCovered) {
                                 for (int r = 0; r < tris.Count; ++r) coveredTriangles.Add(tris[r]);
                             }
@@ -937,7 +940,7 @@ namespace gs
                             for (int i = 0; i < n; ++i) ord[i] = e.StartInside ? cycleVerts[i] : cycleVerts[n - 1 - i];
                             for (int i = 1; i + 1 < n; ++i) {
                                 int t = mesh.AppendTriangle(ord[0], ord[i], ord[i + 1]);
-                                if (t < 0) nonManifoldTriangles++;
+                                if (t < 0) { nonManifoldTriangles++; NotManifoldAt.Add(new Vector3i(e.Fx, e.Fy, e.Fz)); }
                                 else RecordTriMeta(t, new TriCertMeta { LeafCount = 0 });
                             }
                         }
@@ -970,11 +973,12 @@ namespace gs
                 }
 
                 int beforeTri = mesh.MaxTriangleID;
-                bool okQuad = EmitSameLevelQuad(
+                bool covered = false;
+                bool okQuad = !(NoFitForTests != null && NoFitForTests(e.Fx, e.Fy, e.Fz, e.Level)) && EmitSameLevelQuad(
                     mesh, e, ci, envelope, forcedVert, poly, hPoints, hNormals, quadMeta, polyLeaves[0],
-                    EdgePoint, EdgeSurfaceT, AppendAuxVertex, AppendQuad, TrySplitQuad, RecordTriMeta, out bool covered);
+                    EdgePoint, EdgeSurfaceT, AppendAuxVertex, AppendQuad, TrySplitQuad, RecordTriMeta, out covered);
                 if (!okQuad) {
-                    nonManifoldTriangles += 2;
+                    nonManifoldTriangles += 2; NotManifoldAt.Add(new Vector3i(e.Fx, e.Fy, e.Fz));
                 } else if (covered) {
                     for (int t = beforeTri; t < mesh.MaxTriangleID; ++t)
                         if (mesh.IsTriangle(t)) coveredTriangles.Add(t);
