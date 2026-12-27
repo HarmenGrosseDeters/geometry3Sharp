@@ -754,7 +754,7 @@ def _method(text, signature):
 
 
 # mesh_ops/MeshRoundingRepair.SweptParts.cs without comments, runs of white space as one space (see source_contract)
-SWEPT_PARTS_SHA256 = '9d843ceea94e0f164656b3a7db624c544971e7e149429e16afb54897a79651b7'
+SWEPT_PARTS_SHA256 = '9fe685efdf10e3f4aa2f0c74d73663f9ee0e19dce62f5afb59e3b5d4c471d9ac'
 
 # the reference rule as implemented in mesh_ops/MeshRoundingRepair.cs (compared without comments and white space by
 # source_contract; a change of any of these methods is a change of the rule or its bookkeeping: review it against
