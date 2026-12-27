@@ -178,7 +178,7 @@ namespace geometry3Sharp.Tests
             sheet.AppendTriangle(a, b, c);
             sheet.AppendTriangle(a, c, d);
             Assert.Equal(Open, Run(Join(Cube(), sheet), Cube()).ResultLosses);
-            Assert.Equal(Open | Outer, Run(Join(Cube(), sheet, Bar(0.9, 0.05, 0.7)), Cube()).ResultLosses);
+            Assert.Equal(Open | Outer, Run(Join(Cube(), sheet, Bar(0.7, 0.05, 0.7)), Cube()).ResultLosses);
         }
 
         // a box with a hole in its bottom and a second one through its side, which one sees through the hole: the union closes the hole, and nothing was filled where both boxes were solid. (A space that was filled: AFilledGap_IsNarrowSpace)
@@ -205,6 +205,29 @@ namespace geometry3Sharp.Tests
                     m.RemoveTriangle(t);
             }
             return m;
+        }
+
+        /// <summary>
+        /// a thin bar close above the cube, and under it plates in the cube, in the same cells of the first look: most samples there are of the plates, which nobody sees. Under a part of the bar (its place among the parts is such that the
+        /// first look misses it there, and only the cells beside those find it), and under all of it (the first and the last sample of each cell are of plates, one between them is of the bar)
+        /// </summary>
+        [Theory]
+        [InlineData(false, 4)]
+        [InlineData(true, 6)]
+        public void APieceOverManyHiddenSurfaces_IsWhole(bool everywhere, int place)
+        {
+            double cell = 4 * MeshRobustRepairLostPieces.Spacing * new Vector3d(1, 1, 1.0232).Length;
+            var parts = new System.Collections.Generic.List<DMesh3>() { Box(0, 0, -0.99, 1, 1, 0.01) };
+            for (int k = 0; k < 12; ++k) {
+                if (k == place)
+                    parts.Add(Box(3.5 * cell, 14.4 * cell, 0.0235, 17.5 * cell, 14.6 * cell, 0.0332));
+                double z = 0.0002 + 0.0005 * k;
+                for (int x = 5; x < 16; x += 4)
+                    parts.Add(Box((everywhere ? x - 2.9 : x + 0.1) * cell, 13.1 * cell, z, (everywhere ? x + 3.9 : x + 1.9) * cell, 15.9 * cell, z + 0.0002));
+            }
+            MeshRobustRepair r = Run(Join(parts.ToArray()), Box(0, 0, -0.99, 1, 1, 0.01));
+            Assert.InRange(r.LostPieceLength, 0.26, 0.285);     // 14 cells of 0.02
+            Assert.Equal(Outer, r.ResultLosses);
         }
 
         /// <summary>
