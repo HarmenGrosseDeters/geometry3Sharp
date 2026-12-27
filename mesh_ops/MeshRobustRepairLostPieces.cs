@@ -15,7 +15,8 @@ namespace gs
         /// </summary>
         public double LostPieceLength { get; private set; } = double.NaN;
         /// <summary>
-        /// MarkLostSurface: as LostPieceLength, for surface of a solid that lies inside the result's solid, eg the wall of a bore that a lid closed. From LostPieceMarkLength on, ResultLosses has NarrowSpace
+        /// MarkLostSurface: as LostPieceLength, for surface of a solid that lies inside the result's solid, eg the wall of a bore that a lid closed. From LostPieceMarkLength on, ResultLosses has NarrowSpace.
+        /// 0 for the grid step and the alpha wrap: their surface runs beside that of the input everywhere, and a sheet that they made thick covers a strip of what it touches
         /// </summary>
         public double FilledPieceLength { get; private set; } = double.NaN;
 
@@ -29,7 +30,9 @@ namespace gs
         {
             phase_timer.Restart();
             MeshRobustRepairLostPieces.Piece gone, filled;
-            if (MeshRobustRepairLostPieces.Longest(given, Mesh, CancelF, out gone, out filled)) {
+            bool moved = ResultPath == ResultPaths.Solidify || ResultPath == ResultPaths.AlphaWrap;
+            // (a grid can move the surface by a cell)
+            if (MeshRobustRepairLostPieces.Longest(given, Mesh, CancelF, out gone, out filled, grid_cell(), moved == false)) {
                 LostPieceLength = gone.Length;
                 FilledPieceLength = filled.Length;
                 if (gone.Length >= LostPieceMarkLength && (ResultLosses & (Losses.OuterSurface | Losses.OpenSurface)) == 0)
@@ -43,7 +46,7 @@ namespace gs
 
     /// <summary>
     /// The connected pieces of an input's surface that one can see from outside and that a repair result lacks (MeshRobustRepair.LostPieceLength). The input is sampled about every Spacing; a sample is lost where the result is Far or more
-    /// away, a piece where that is Deep or more somewhere, and seen where a ray from it leaves the input without a hit. Lost samples closer than about twice that belong to one piece. All lengths are shares of the diagonal of the input's bounds
+    /// away, a piece where that is Deep (and atLeast) or more somewhere, and seen where a ray from it leaves the input without a hit. Lost samples closer than about twice that belong to one piece. All lengths are shares of the diagonal of the input's bounds
     /// </summary>
     internal static class MeshRobustRepairLostPieces
     {
@@ -60,7 +63,7 @@ namespace gs
         }
 
         /// <summary> false if cancelled </summary>
-        internal static bool Longest(DMesh3 given, DMesh3 result, Func<bool> cancelF, out Piece gone, out Piece filled, bool parallel = true)
+        internal static bool Longest(DMesh3 given, DMesh3 result, Func<bool> cancelF, out Piece gone, out Piece filled, double atLeast = 0, bool askFilled = true, bool parallel = true)
         {
             gone = filled = new Piece();
             double diagonal = MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
@@ -110,11 +113,11 @@ namespace gs
                         continue;
                     Vector3d step = Step * diagonal * normals[i];
                     solid[i] = Math.Abs(tree.FastWindingNumber(points[i] - step)) > MeshRobustRepairLostArea.SolidWinding || Math.Abs(tree.FastWindingNumber(points[i] + step)) > MeshRobustRepairLostArea.SolidWinding;
-                    deep[i] = made.FindNearestTriangle(points[i], out _, Deep * diagonal) == DMesh3.InvalidID;
+                    deep[i] = made.FindNearestTriangle(points[i], out _, Math.Max(Deep * diagonal, atLeast)) == DMesh3.InvalidID;
                     if (Math.Abs(made.FastWindingNumber(points[i])) <= MeshRobustRepairLostArea.SolidWinding)
                         lost[i] = 1;
                     // (a sheet that bounds no solid lies in the middle of a plate that was made of it: ThickenedSurfaceShare)
-                    else if (solid[i])
+                    else if (solid[i] && askFilled)
                         lost[i] = 2;
                 }
             });
