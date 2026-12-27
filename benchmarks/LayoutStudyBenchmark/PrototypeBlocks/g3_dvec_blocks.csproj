@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;netstandard2.0</TargetFrameworks>
+    <OutputType>Library</OutputType>
+    <RootNamespace>g3</RootNamespace>
+    <AssemblyName>geometry3Sharp</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion Condition="'$(TargetFramework)' == 'netstandard2.0'">10.0</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>$(NoWarn);CS1591;CS1573;CS1574;CS0419;CS0618</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\..\**\*.cs"
+             Exclude="..\..\..\core\DVector.cs;..\..\..\Properties\AssemblyInfo.cs;..\..\..\tests\**;..\..\..\benchmarks\**;..\..\..\docs\**;..\..\..\tools\**;..\..\..\addons\**;..\..\..\demos\**;..\..\..\bin\**;..\..\..\obj\**" />
+    <Compile Include="DVector_BlockArray.cs" />
+  </ItemGroup>
+
+</Project>
