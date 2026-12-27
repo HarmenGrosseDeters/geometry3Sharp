@@ -352,7 +352,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 given = Join(Open(Box(0, 10)), Hollow(a, b)), made = fill ? Box(0, 10) : Join(Box(0, 10), Hollow(a, b));
             int nt = given.TriangleCount;
-            var p = new SolidBooleanPipeline(given, Tool(), Ops.Difference) { RepairOnRefusal = true, RobustRepairSetupForTests = r => {
+            var p = new SolidBooleanPipeline(given, Tool(), Ops.Difference) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, RobustRepairSetupForTests = r => {
                 r.PassThroughCleanParts = false;
                 r.MinVolumeIoU = 0;
                 r.NoHollowsPutBack = true;       // (else the repair keeps the space, or refuses)
@@ -374,7 +374,7 @@ namespace geometry3Sharp.Tests
         public void Pipeline_OpensTheHollowSpace_OrMarks(double a, double b, string hole)
         {
             DMesh3 outer = Box(0, 10), inner = Hollow(a, b);
-            var p = new SolidBooleanPipeline(Join(hole == "outer" ? Open(outer) : outer, hole == "inner" ? Open(inner) : inner), Tool(), Ops.Difference) { RepairOnRefusal = true };
+            var p = new SolidBooleanPipeline(Join(hole == "outer" ? Open(outer) : outer, hole == "inner" ? Open(inner) : inner), Tool(), Ops.Difference) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false };
             Assert.True(p.Compute(), p.Error);
             double want = 100 * Cut - (b - a) * (b - a) * (Cut - a), v = Invariance.Volume(p.Result);
             Assert.True(p.Report.RepairVolumeNotConfirmed || Math.Abs(v - want) < 1e-9 * want, "volume " + v + " instead of " + want);

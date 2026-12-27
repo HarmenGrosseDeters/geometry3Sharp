@@ -301,11 +301,17 @@ namespace gs
         /// </summary>
         public static int SeparateTouchingVertices(DMesh3 mesh, double fraction)
         {
-            return SeparateTouchingVertices(mesh, fraction, null);
+            return SeparateTouchingVertices(mesh, fraction, null, null);
         }
 
         /// <summary> as SeparateTouchingVertices(mesh, fraction), and adds the vertices moved to moved (if not null) </summary>
         public static int SeparateTouchingVertices(DMesh3 mesh, double fraction, List<int> moved)
+        {
+            return SeparateTouchingVertices(mesh, fraction, moved, null);
+        }
+
+        // (each move from -> to is told to onMove, if not null)
+        static int SeparateTouchingVertices(DMesh3 mesh, double fraction, List<int> moved, Action<Vector3d, Vector3d> onMove)
         {
             var at = new Dictionary<Vector3d, List<int>>();
             foreach (int vid in mesh.VertexIndices()) {
@@ -331,6 +337,7 @@ namespace gs
                 }
             }
             foreach (var m in moves) {
+                onMove?.Invoke(mesh.GetVertex(m.Key), m.Value);
                 mesh.SetVertex(m.Key, m.Value);
                 moved?.Add(m.Key);
             }

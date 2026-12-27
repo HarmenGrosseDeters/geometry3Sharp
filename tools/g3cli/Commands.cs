@@ -488,8 +488,11 @@ namespace g3cli
             o["result_losses"] = losses;
             o["lost_surface_share"] = MeshReport.Num(repair.LostSurfaceShare);
             o["lost_open_surface_share"] = MeshReport.Num(repair.LostOpenSurfaceShare);
+            o["lost_piece_length"] = MeshReport.Num(repair.LostPieceLength);
+            o["filled_piece_length"] = MeshReport.Num(repair.FilledPieceLength);
             o["gone_surface_share"] = MeshReport.Num(repair.GoneSurfaceShare);
             o["thickened_surface_share"] = MeshReport.Num(repair.ThickenedSurfaceShare);
+            o["divided_space_share"] = MeshReport.Num(repair.DividedSpaceShare);
             o["input_wrap_reason"] = repair.InputWrapReason == "" ? null : repair.InputWrapReason;
         }
 
@@ -499,10 +502,17 @@ namespace g3cli
             return "the result is a solid with some thickness around the surfaces of the file, not its repair: " + repair.InputWrapReason;
         }
 
-        /// <summary> the warning for a result that lost surface of the input or made plates of it, "" if none is known </summary>
+        /// <summary> the warning for a result that lost surface of the input, made plates of it or filled a part of a closed space, "" if none is known </summary>
         internal static string LossWarning(MeshRobustRepair repair)
         {
             string lost = LostWarning(repair);
+            if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.DividedSpace))
+                lost += (lost == "" ? "" : "; ") + "the repair filled a part of a space that the file closes on all sides (eg a notch with its own walls and faces over it): at least " +
+                    (100 * repair.DividedSpaceShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of the volume is wrong";
+            if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace))
+                lost += (lost == "" ? "" : "; ") + "space that the input's surface encloses is empty in the result: " +
+                    (100 * repair.WrapMissingVolumeShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) +
+                    " % of what reads as its solid. Mostly this space was air (eg in a lampshade, in a room under a roof) and the result is right; else the alpha wrap went in through openings and the solid is gone: look at it";
             if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.ThickenedSurface) == false || double.IsNaN(repair.ThickenedSurfaceShare))
                 return lost;
             return (lost == "" ? "" : lost + "; ") + "the repair made thin plates of surface without thickness (eg a flat sheet): " +
@@ -513,10 +523,16 @@ namespace g3cli
         {
             bool wall = repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OuterSurface), open = repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OpenSurface);
             string bodies = repair.BodiesLost == 0 ? "" : "the repair lost " + repair.BodiesLost + (repair.BodiesLost == 1 ? " closed body" : " closed bodies") + " of the input";
-            if (!wall && !open)
-                return bodies;
-            return (bodies == "" ? "" : bodies + "; ") + "the repair lost " + (wall && open ? "surface of a solid (eg a thin wall) and open surface" : wall ? "surface of a solid (eg a thin wall)" : "open surface (eg a sheet)") +
-                " of the input: " + (100 * repair.LostSurfaceShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of its area";
+            string percent(double share) { return (100 * share).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " %"; }
+            var parts = new List<string>();
+            if (bodies != "")
+                parts.Add(bodies);
+            if (wall || open)
+                parts.Add("the repair lost " + (wall && open ? "surface of a solid (eg a thin wall) and open surface" : wall ? "surface of a solid (eg a thin wall)" : "open surface (eg a sheet)") +
+                " of the input: " + percent(repair.LostSurfaceShare) + " of its area" + (repair.LostSurfaceShare <= MeshRobustRepair.LostSurfaceMarkShare && repair.LostPieceLength > 0 ? ", the longest piece " + percent(repair.LostPieceLength) + " of its diagonal" : ""));
+            if (repair.FilledPieceLength >= MeshRobustRepair.LostPieceMarkLength)
+                parts.Add("the repair filled space of the input (eg a bore or a narrow gap), the longest piece " + percent(repair.FilledPieceLength) + " of its diagonal");
+            return string.Join("; ", parts);
         }
 
         /// <summary> how much surface a result lacks that was refused for it, for the message; "" for another reason </summary>
