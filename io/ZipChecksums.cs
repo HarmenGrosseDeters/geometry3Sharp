@@ -6,8 +6,8 @@ using System.IO.Compression;
 namespace g3
 {
     /// <summary>
-    /// The CRC-32 checksums of a zip package. <see cref="ZipArchive"/> does not compare them with the data it unpacks (neither .NET Framework
-    /// nor .NET 10), and on netstandard2.0 it does not tell them: a file with a changed byte would be read without an error.
+    /// The CRC-32 checksums of a zip package. <see cref="ZipArchive"/> does not compare them with the data it unpacks on .NET Framework
+    /// and .NET 10 (.NET 11 does), and on netstandard2.0 it does not tell them: a file with a changed byte would be read without an error.
     /// The list of the entries is read here once more (PKWARE APPNOTE.TXT 4.3.12 to 4.3.16, zip64 included).
     /// </summary>
     internal sealed class ZipChecksums
@@ -149,7 +149,12 @@ namespace g3
 
             public override int Read(byte[] buffer, int offset, int count)
             {
-                int n = inner.Read(buffer, offset, count);
+                int n;
+                try {
+                    n = inner.Read(buffer, offset, count);
+                } catch (InvalidDataException e) {     // (.NET 11 compares the checksum itself, and no runtime says which part is broken)
+                    throw new InvalidDataException("the part " + name + " is damaged: " + e.Message, e);
+                }
                 if (n > 0)
                     crc = Update(crc, buffer, offset, n);
                 else if (count > 0 && crc != expected)

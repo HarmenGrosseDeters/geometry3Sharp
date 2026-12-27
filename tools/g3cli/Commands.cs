@@ -226,6 +226,36 @@ namespace g3cli
             c.Params.Add(Binary());
             c.Run = args => {
                 MeshFiles.CheckWritable(args.String("output"));
+                if (args.Has("tolerance") && args.Number("tolerance") <= 0)
+                    throw new CommandException(ResultCodes.InvalidArguments, "'tolerance' must be > 0");
+                if (args.Integer("solidify_resolution") < 8 || args.Integer("solidify_resolution") > 2048)
+                    throw new CommandException(ResultCodes.InvalidArguments, "'solidify_resolution' must be in 8..2048");
+                double minVolIoU = args.Number("min_volume_iou");
+                if (!double.IsFinite(minVolIoU) || minVolIoU < 0 || minVolIoU > 1)
+                    throw new CommandException(ResultCodes.InvalidArguments, "'min_volume_iou' must be in 0..1");
+                var rounding = RoundingTolerances(args);
+                if (args.Integer("exact_resolve_max_pairs") < 0)
+                    throw new CommandException(ResultCodes.InvalidArguments, "'exact_resolve_max_pairs' must be >= 0");
+                if (args.Integer("exact_resolve_max_pieces") < 0)
+                    throw new CommandException(ResultCodes.InvalidArguments, "'exact_resolve_max_pieces' must be >= 0");
+                if (args.Bool("check_lost_components") && minVolIoU <= 0)
+                    throw new CommandException(ResultCodes.InvalidArguments, "'check_lost_components' needs min_volume_iou > 0");
+                int resolveRounds = args.Integer("exact_resolve_rounds");
+                if (resolveRounds < 1 || resolveRounds > 64)
+                    throw new CommandException(ResultCodes.InvalidArguments, "'exact_resolve_rounds' must be in 1..64");
+                foreach (string name in new[] { "wrap_relative_alpha", "wrap_relative_offset" })
+                    if (!(args.Number(name) >= 1 && args.Number(name) <= 1e6))
+                        throw new CommandException(ResultCodes.InvalidArguments, "'" + name + "' must be in 1..1e6");
+                if (args.Integer("wrap_target_triangles") < 0)
+                    throw new CommandException(ResultCodes.InvalidArguments, "'wrap_target_triangles' must be >= 0");
+                if (!(args.Number("wrap_target_factor") >= 0 && args.Number("wrap_target_factor") <= 1e6))
+                    throw new CommandException(ResultCodes.InvalidArguments, "'wrap_target_factor' must be in 0..1e6");
+                if (!(args.Number("wrap_target_max_distance") >= 0.5 && args.Number("wrap_target_max_distance") <= 1e6))
+                    throw new CommandException(ResultCodes.InvalidArguments, "'wrap_target_max_distance' must be in 0.5..1e6");
+                double separate = args.Number("separate_fraction");
+                if (!(separate > 0 && separate < 1))
+                    throw new CommandException(ResultCodes.InvalidArguments, "'separate_fraction' must be in (0, 1)");
+
                 var warnings = new List<string>();
                 DMesh3 mesh = MeshFiles.Read(args.String("input"), warnings);
                 bool selfInt = args.Bool("self_intersections");
@@ -233,14 +263,18 @@ namespace g3cli
                 o["input_mesh"] = MeshReport.Metrics(mesh, selfInt);
 
                 Action<MeshAutoRepair> configure = r => {
-                    if (args.Has("tolerance")) {
-                        if (args.Number("tolerance") <= 0)
-                            throw new CommandException(ResultCodes.InvalidArguments, "'tolerance' must be > 0");
+                    if (args.Has("tolerance"))
                         r.RepairTolerance = args.Number("tolerance");
-                    }
                 };
+
                 DMesh3 result;
                 if (args.String("method") == "auto") {
+                    var ignoredRobust = c.Params
+                        .Select(p => p.Name)
+                        .Where(n => n != "input" && n != "output" && n != "method" && n != "tolerance" && n != "self_intersections" && n != "binary" && n != "timeout_ms" && args.WasProvided(n))
+                        .ToList();
+                    if (ignoredRobust.Count > 0)
+                        warnings.Add($"method 'auto' ignores robust-only options: {string.Join(", ", ignoredRobust)}");
                     var repair = new MeshAutoRepair(new DMesh3(mesh));
                     configure(repair);
                     // (false also where nothing is left, which the check below says)
@@ -248,30 +282,6 @@ namespace g3cli
                         throw new CommandException(ResultCodes.OperationFailed, "MeshAutoRepair failed");
                     result = repair.Mesh;
                 } else {
-                    if (args.Integer("solidify_resolution") < 8 || args.Integer("solidify_resolution") > 2048)
-                        throw new CommandException(ResultCodes.InvalidArguments, "'solidify_resolution' must be in 8..2048");
-                    var rounding = RoundingTolerances(args);
-                    if (args.Integer("exact_resolve_max_pairs") < 0)
-                        throw new CommandException(ResultCodes.InvalidArguments, "'exact_resolve_max_pairs' must be >= 0");
-                    if (args.Integer("exact_resolve_max_pieces") < 0)
-                        throw new CommandException(ResultCodes.InvalidArguments, "'exact_resolve_max_pieces' must be >= 0");
-                    if (args.Bool("check_lost_components") && args.Number("min_volume_iou") <= 0)
-                        throw new CommandException(ResultCodes.InvalidArguments, "'check_lost_components' needs min_volume_iou > 0");
-                    int resolveRounds = args.Integer("exact_resolve_rounds");
-                    if (resolveRounds < 1 || resolveRounds > 64)
-                        throw new CommandException(ResultCodes.InvalidArguments, "'exact_resolve_rounds' must be in 1..64");
-                    foreach (string name in new[] { "wrap_relative_alpha", "wrap_relative_offset" })
-                        if (!(args.Number(name) >= 1 && args.Number(name) <= 1e6))
-                            throw new CommandException(ResultCodes.InvalidArguments, "'" + name + "' must be in 1..1e6");
-                    if (args.Integer("wrap_target_triangles") < 0)
-                        throw new CommandException(ResultCodes.InvalidArguments, "'wrap_target_triangles' must be >= 0");
-                    if (!(args.Number("wrap_target_factor") >= 0 && args.Number("wrap_target_factor") <= 1e6))
-                        throw new CommandException(ResultCodes.InvalidArguments, "'wrap_target_factor' must be in 0..1e6");
-                    if (!(args.Number("wrap_target_max_distance") >= 0.5 && args.Number("wrap_target_max_distance") <= 1e6))
-                        throw new CommandException(ResultCodes.InvalidArguments, "'wrap_target_max_distance' must be in 0.5..1e6");
-                    double separate = args.Number("separate_fraction");
-                    if (!(separate > 0 && separate < 1))
-                        throw new CommandException(ResultCodes.InvalidArguments, "'separate_fraction' must be in (0, 1)");
                     var repair = new MeshRobustRepair(new DMesh3(mesh)) {
                         ExactResolveRounds = resolveRounds,
                         WrapRelativeAlpha = args.Number("wrap_relative_alpha"),
@@ -281,7 +291,7 @@ namespace g3cli
                         PassThroughCleanParts = args.Bool("passthrough_clean_parts"),
                         SeparateFraction = separate,
                         SolidifyResolution = args.Integer("solidify_resolution"),
-                        MinVolumeIoU = args.Number("min_volume_iou"),
+                        MinVolumeIoU = minVolIoU,
                         CheckSelfIntersections = true,        // (the repair's own check; --self-intersections=false only skips the count in the reported metrics, #1834)
                         ExactResolve = args.Bool("exact_resolve"),
                         ExactResolveMaxPairs = args.Integer("exact_resolve_max_pairs"),
@@ -1260,14 +1270,19 @@ namespace g3cli
             c.Params.Add(Output());
             c.Params.Add(Binary());
             c.Run = args => {
-                MeshFiles.CheckWritable(args.String("output"));
+                string outPath = args.String("output");
+                MeshFiles.CheckWritable(outPath);
                 var warnings = new List<string>();
                 DMesh3 mesh = MeshFiles.Read(args.String("input"), warnings);
-                MeshFiles.Write(args.String("output"), mesh, args.Bool("binary"), warnings: warnings);
-                var o = new JsonObject() { ["input"] = args.String("input"), ["output"] = args.String("output") };
+                MeshFiles.WarnDroppedAttributes(outPath, mesh, warnings);
+                MeshFiles.Write(outPath, mesh, args.Bool("binary"),
+                    uvs: mesh.HasVertexUVs, groups: mesh.HasTriangleGroups,
+                    normals: mesh.HasVertexNormals, colors: mesh.HasVertexColors,
+                    warnings: warnings);
+                var o = new JsonObject() { ["input"] = args.String("input"), ["output"] = outPath };
                 o["vertices"] = mesh.VertexCount;
                 o["triangles"] = mesh.TriangleCount;
-                o["bytes"] = new FileInfo(args.String("output")).Length;
+                o["bytes"] = new FileInfo(outPath).Length;
                 o["warnings"] = Warnings(warnings);
                 return o;
             };

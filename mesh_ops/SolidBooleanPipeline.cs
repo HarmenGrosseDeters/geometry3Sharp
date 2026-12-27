@@ -1063,7 +1063,8 @@ namespace gs
         /// dense packings (N &gt;= 24 and mean degree &gt;= 11.0) to Morton-ordered batches of 16 followed by a balanced
         /// binary merge tree. Batched unions perform multi-pass double rounding between tree levels, so the output
         /// triangulation and triangle count can differ from a single-pass union (while preserving volume and cleanliness;
-        /// Report.Route records a "BatchUnion" step with mode, batch size, and mean degree). Under Verification,
+        /// Report.Route records a "BatchUnion" step with mode, batch size, and mean degree). With PreserveTriangleGroups the
+        /// batches keep the input order instead of the Morton order, so that a coplanar overlap takes the group of the lowest input. Under Verification,
         /// NoInventedSurface checks the final mesh against all caller inputs using the summed per-level rounding bound,
         /// RoundingVolume aggregates the net signed rounding volume delta across all levels, and ExactQuantities /
         /// TopologyPreservation check every leaf and merge op against its own exact unrounded surface (failing with
