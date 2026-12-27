@@ -28,7 +28,8 @@ namespace gs
 		DMeshAABBTree3 spatial;
 		protected DMeshAABBTree3 Spatial {
 			get {
-				if (spatial == null)
+				// (a tree of another mesh, or from before a change of this one, eg by turning triangles, is not used)
+				if (spatial == null || spatial.Mesh != Mesh || spatial.IsValid == false)
 					spatial = new DMeshAABBTree3(Mesh, true);
 				return spatial; 
 			}
@@ -65,7 +66,7 @@ namespace gs
 			return r;
 		}
 
-		/// <summary> spatial is an optional prebuilt AABB tree of mesh3 (built on demand otherwise) </summary>
+		/// <summary> spatial is an optional prebuilt AABB tree of mesh3 (built on demand otherwise, or when the mesh has changed since) </summary>
 		public MeshRepairOrientation(DMesh3 mesh3, DMeshAABBTree3 spatial = null)
 		{
 			Mesh = mesh3;
@@ -80,6 +81,7 @@ namespace gs
 			public double inFacing;
 		}
 		List<Component> Components = new List<Component>();
+		DMesh3 componentsOf;        // the mesh of Components: triangle ids mean nothing on another one
 
 
 
@@ -104,6 +106,7 @@ namespace gs
 		/// </summary>
 		public void OrientComponents()
 		{
+			componentsOf = Mesh;
 			if (KeepShortSeams == false) {
 				orient_depth_first();
 				return;
@@ -331,7 +334,8 @@ namespace gs
 
 		/// <summary>
 		/// For each component found by OrientComponents(), sum the area of triangles hit from the front and
-		/// from the back by rays from far outside (used by SolveGlobalOrientation).
+		/// from the back by rays from far outside (used by SolveGlobalOrientation). If Mesh was set to another mesh since
+		/// OrientComponents(), that is called for it first.
 		/// </summary>
 		public void ComputeStatistics()
 		{
@@ -340,6 +344,8 @@ namespace gs
 		// stopWhenCertain: a component's sums can end as soon as no triangle left could change which one is larger
 		void compute_statistics(bool stopWhenCertain)
 		{
+			if (componentsOf != null && componentsOf != Mesh)
+				OrientComponents();
 			if (Components.Count <= 1)
 				{ var s = this.Spatial; }  // make sure this exists (one component: its rays go through the tree of the mesh; else through a tree of the component, below)
             // (bounds of the finite triangles: one non-finite vertex made them infinite or NaN, so every triangle was
@@ -490,7 +496,7 @@ namespace gs
             // meet the boxes of every other component on the way (#2431). The nearest hit among the triangles of c is the same set of candidates; two hits at
             // exactly the same distance (a coplanar copy of a triangle in the component) are told apart by the order of the tree, as before
             bool own = Components.Count > 1;
-            DMeshAABBTree3 tree = spatial;
+            DMeshAABBTree3 tree = null;
             OrientationRayTree rayTree = null; int[] treeOrder = null;
             if (SplitLongTriangles ?? OrientationRayTree.Worthwhile(Mesh, c.triangles)) {
                 // (the position in the order is the tie rule: the index in the component's own mesh, or the triangle id)
@@ -529,7 +535,7 @@ namespace gs
                     own = false;
             }
             if (own == false && rayTree == null) {
-                tree = spatial ?? Spatial;
+                tree = Spatial;
                 // (the only component has all triangles: nothing to leave out)
                 tree.TriangleFilterF = null;
                 if (NC < Mesh.TriangleCount) {
@@ -619,7 +625,8 @@ namespace gs
 
 		/// <summary>
 		/// Reverse each component (from OrientComponents) that is hit from outside on its back side more than
-		/// on its front side (area weighted). Does nothing if OrientComponents() was not called.
+		/// on its front side (area weighted). Does nothing if OrientComponents() was not called; if Mesh was set to another
+		/// mesh since, that is called for it first.
 		/// </summary>
 		public void SolveGlobalOrientation()
 		{
