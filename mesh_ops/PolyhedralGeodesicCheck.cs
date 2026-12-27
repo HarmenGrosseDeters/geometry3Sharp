@@ -10,14 +10,15 @@ namespace g3
         internal DMesh3 Mesh;
         internal double[] X, Y, Z;          // per vertex: exact (a translation and a power of two)
         internal bool[] Turns;              // per vertex: a shortest path may bend here (or it is not known that it can not)
+        internal bool[] Touching;           // per vertex: several fans of triangles meet there (null: nowhere)
         internal bool[] InPart;             // per vertex: in a component of a source
         internal int[] EdgeA, EdgeB;        // per edge, -1 outside the part
         internal int[] Opposite, Triangle;  // per edge side (2 e + k): the third vertex and the triangle, -1 on a boundary
         internal int[] Side;                // per edge side and end (4 e + 2 k + end): the other edge of that triangle at that end
 
-        internal PolyhedralGeodesicFrame(DMesh3 mesh, double[] x, double[] y, double[] z, bool[] turns, int[] sources)
+        internal PolyhedralGeodesicFrame(DMesh3 mesh, double[] x, double[] y, double[] z, bool[] turns, int[] sources, bool[] touching = null)
         {
-            Mesh = mesh; X = x; Y = y; Z = z; Turns = turns;
+            Mesh = mesh; X = x; Y = y; Z = z; Turns = turns; Touching = touching;
             InPart = new bool[mesh.MaxVertexID];
             var stack = new Stack<int>();
             foreach (int s in sources) if (!InPart[s]) { InPart[s] = true; stack.Push(s); }

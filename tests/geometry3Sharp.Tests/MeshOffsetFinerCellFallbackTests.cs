@@ -172,6 +172,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void DefaultTolerance_FallbackCertifiesAtTheToleranceOfTheRequestedCell()
         {
+            using var loose = new CentreBoundsOnly();     // (the case needs triangles that this bound does not certify)
             DMesh3 m = TiltedCube();
             var plain = new MeshOffset(m, D) { MaxBandSplitDepth = 3 };
             plain.Compute();
