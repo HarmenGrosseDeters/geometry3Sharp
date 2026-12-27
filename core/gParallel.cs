@@ -54,7 +54,7 @@ namespace g3
             if (SerialOnThisThread)
                 ForEach(Interval1i.Range(count), body);
             else
-                caller_first_range_count(0, count, body);
+                caller_first_range_count(0, count, body, range_chunk_limit(count));
 #endif
         }
 
@@ -89,7 +89,7 @@ namespace g3
 #if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
                         ForEach_Sequential<int>(Interval1i.Range(i, count - i), body);
 #else
-                        caller_first_range_count(i, count - i, body);
+                        caller_first_range_count(i, count - i, body, range_chunk_limit(count - i));
 #endif
                         return;
                     }
@@ -383,8 +383,7 @@ namespace g3
                                 ForEach_Sequential<int>(Interval1i.Range(startVal + k, n - k), intBody);
 #else
                                 int rem = n - k;
-                                int maxChunk = (rem < 1024L * Environment.ProcessorCount) ? EachChunkLimit(new Interval1i(startVal + k, range.b)) : 0;
-                                caller_first_range_count(startVal + k, rem, intBody, maxChunk);
+                                caller_first_range_count(startVal + k, rem, intBody, range_chunk_limit(rem));
 #endif
                                 return;
                             }
@@ -841,6 +840,11 @@ namespace g3
             loop.Close();
         }
 
+        static int range_chunk_limit(long count)
+        {
+            return (int)Math.Max(1, Math.Min(64, count / (16L * Environment.ProcessorCount)));
+        }
+
         /// <summary>
         /// the largest number of items that one participant of ForEach takes at once from a source that is not a list. 64 in
         /// general; for a range of indices, whose length is known, at most 1/16 of a participant's share: with a few hundred
@@ -851,8 +855,7 @@ namespace g3
             if (!(source is Interval1i))
                 return 64;
             var range = (Interval1i)source;
-            long count = (long)range.b - range.a + 1;
-            return (int)Math.Max(1, Math.Min(64, count / (16L * Environment.ProcessorCount)));
+            return range_chunk_limit((long)range.b - range.a + 1);
         }
 
         /// <summary> body(v) for every v of source, caller first (an Interval1i or IList by index lock-free, any other source in growing chunks under a lock) </summary>
@@ -863,8 +866,7 @@ namespace g3
                 if (span <= 0)
                     return;
                 if (span <= int.MaxValue) {
-                    int maxChunk = (span < 1024L * Environment.ProcessorCount) ? EachChunkLimit(range) : 0;
-                    caller_first_range_count(range.a, (int)span, intBody, maxChunk);
+                    caller_first_range_count(range.a, (int)span, intBody, range_chunk_limit(span));
                     return;
                 }
             }

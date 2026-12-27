@@ -442,23 +442,122 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void GParallel_LongRangeWithSlowPrefix_ChunksStayCappedAt64()
+        {
+            if (Environment.ProcessorCount < 2)
+                return;
+
+            // Long enough that an uncapped first guided chunk is n / (2 * P) >= 1024, which would hold items
+            // [64, 256) behind item 0 on the same thread and time out the wait below.
+            int n = Math.Max(20000, 2048 * Environment.ProcessorCount);
+
+            // 1. ForEach(Interval1i)
+            using (var after64 = new ManualResetEventSlim(false)) {
+                bool reached = false;
+                gParallel.ForEach(Interval1i.Range(n), (i) => {
+                    if (i == 0)
+                        reached = after64.Wait(TimeSpan.FromSeconds(3));
+                    else if (i >= 64 && i < 256)
+                        after64.Set();
+                });
+                Assert.True(reached, "ForEach(Interval1i) held items [64, 256) behind item 0 in an oversized chunk");
+            }
+
+            // 2. ForIndex(n)
+            using (var after64 = new ManualResetEventSlim(false)) {
+                bool reached = false;
+                gParallel.ForIndex(n, (i) => {
+                    if (i == 0)
+                        reached = after64.Wait(TimeSpan.FromSeconds(3));
+                    else if (i >= 64 && i < 256)
+                        after64.Set();
+                });
+                Assert.True(reached, "ForIndex held items [64, 256) behind item 0 in an oversized chunk");
+            }
+
+            // 3. ForEachSmall(Interval1i) handover path (budget=1 tick -> hands over after item 0)
+            WithParallelMode(0, 1, () => {
+                gParallel.SmallLoopHandovers = 0;
+                using (var after65 = new ManualResetEventSlim(false)) {
+                    bool reached = false;
+                    gParallel.ForEachSmall(Interval1i.Range(n), (i) => {
+                        if (i == 0) {
+                            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                            while (System.Diagnostics.Stopwatch.GetTimestamp() - t0 < 2)
+                                Thread.SpinWait(10);
+                        } else if (i == 1) {
+                            reached = after65.Wait(TimeSpan.FromSeconds(3));
+                        } else if (i >= 65 && i < 256) {
+                            after65.Set();
+                        }
+                    });
+                    Assert.True(gParallel.SmallLoopHandovers > 0);
+                    Assert.True(reached, "ForEachSmall(Interval1i) handover held items [65, 256) behind item 1 in an oversized chunk");
+                }
+            });
+
+            // 4. ForIndexSmall(n) handover path (budget=1 tick -> hands over after item 0)
+            WithParallelMode(0, 1, () => {
+                gParallel.SmallLoopHandovers = 0;
+                using (var after65 = new ManualResetEventSlim(false)) {
+                    bool reached = false;
+                    gParallel.ForIndexSmall(n, (i) => {
+                        if (i == 0) {
+                            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                            while (System.Diagnostics.Stopwatch.GetTimestamp() - t0 < 2)
+                                Thread.SpinWait(10);
+                        } else if (i == 1) {
+                            reached = after65.Wait(TimeSpan.FromSeconds(3));
+                        } else if (i >= 65 && i < 256) {
+                            after65.Set();
+                        }
+                    });
+                    Assert.True(gParallel.SmallLoopHandovers > 0);
+                    Assert.True(reached, "ForIndexSmall handover held items [65, 256) behind item 1 in an oversized chunk");
+                }
+            });
+        }
+
+        [Fact]
         public void MeshWindingNumberGrid_CancelAndException_BehaveAsBefore()
         {
             DMesh3 mesh = MakeBumpySphere(10);
             var spatial = new DMeshAABBTree3(mesh, true);
+
+            // Reference uncancelled FullGrid fast-winding result so we can verify cancelled runs leave cells uncomputed.
+            var refFullFast = new MeshWindingNumberGrid(mesh, spatial, 0.2) {
+                ComputeMode = MeshWindingNumberGrid.ComputeModes.FullGrid,
+                UseFastWindingNumber = true
+            };
+            refFullFast.Compute();
+            float[] refBuf = refFullFast.Grid.Buffer;
+            int refNonZero = 0;
+            for (int i = 0; i < refBuf.Length; ++i)
+                if (refBuf[i] != 0.0f)
+                    refNonZero++;
+            Assert.True(refNonZero > 500);
 
             foreach (int threads in new[] { 1, 2, 4 }) {
                 WithParallelMode(threads, -1, () => {
                     foreach (bool useFast in new[] { false, true }) {
                         foreach (var mode in new[] { MeshWindingNumberGrid.ComputeModes.NarrowBand, MeshWindingNumberGrid.ComputeModes.FullGrid }) {
                             int calls = 0;
-                            var grid = new MeshWindingNumberGrid(mesh, spatial, 0.25) {
+                            var grid = new MeshWindingNumberGrid(mesh, spatial, 0.2) {
                                 ComputeMode = mode,
                                 UseFastWindingNumber = useFast,
                                 CancelF = () => Interlocked.Increment(ref calls) > 2
                             };
                             grid.Compute();
                             Assert.True(calls > 0);
+                            if (mode == MeshWindingNumberGrid.ComputeModes.FullGrid && useFast) {
+                                float[] got = grid.Grid.Buffer;
+                                int uncomputed = 0;
+                                for (int i = 0; i < refBuf.Length; ++i)
+                                    if (refBuf[i] != 0.0f && got[i] == 0.0f)
+                                        uncomputed++;
+                                Assert.True(uncomputed > refNonZero / 2,
+                                    $"Cancelled FullGrid (threads={threads}) computed too many cells: uncomputed={uncomputed}, refNonZero={refNonZero}");
+                            }
                         }
                     }
 
