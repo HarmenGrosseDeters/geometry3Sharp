@@ -249,5 +249,25 @@ namespace geometry3Sharp.Tests
             Assert.True(f.FillCrossedMesh);
             Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
         }
+
+        // The same where the crossing is not at the common corner: a strip of three triangles that begins at a corner of the wedge, goes on above it and through it at the end
+        [Fact]
+        public void WhereAPartFartherAwayCrossedTheSurfaceBefore_TheFillIsKeptAndNamed()
+        {
+            DMesh3 m = Wedge(0.7, 8, 9, 1, 0.39, 70);
+            int[] rim = Assert.Single(new MeshBoundaryLoops(m)).Vertices;
+            int first = m.VertexIndices().OrderBy(i => m.GetVertex(i).DistanceSquared(new Vector3d(0, 7.0 / 9, 0.0047))).First();
+            double h = Math.Tan(0.7 * Math.PI / 360), y = 7.0 / 9;
+            int Corner(double x, double back, double above) => m.AppendVertex(new Vector3d(x, y - back, h * (y - back) + above));
+            int b = Corner(0.12, 0.12, 0.0002), c = Corner(0.13, 0.11, 0.0002), d = Corner(0.24, 0.24, 0.0002), below = Corner(0.25, 0.23, -0.0004);
+            int touching = m.AppendTriangle(first, b, c), above = m.AppendTriangle(b, c, d), through = m.AppendTriangle(c, d, below);
+            Assert.True(touching >= 0 && above >= 0);
+            List<Index2i> crossings = MeshRepairMetrics.SelfIntersectionPairs(m);
+            Assert.NotEmpty(crossings);
+            Assert.All(crossings, p => Assert.Equal(through, Math.Max(p.a, p.b)));
+            var f = new SmoothedHoleFill(m, EdgeLoop.FromVertices(m, rim)) { TargetEdgeLength = 3.0 / 8 };
+            Assert.True(f.Apply());
+            Assert.True(f.FillCrossedMesh);
+        }
     }
 }
