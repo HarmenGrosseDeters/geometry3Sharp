@@ -101,7 +101,7 @@ aRemesh.FastestRemesh(3);
 ```
 <!-- /snippet -->
 
-In `CompareUniformVsAdaptiveSizing`, the adaptive mesh uses `1,000` triangles (`0` self-intersections, `RemeshCertificate.Passed = true`) with regional mean edge lengths of `0.450` on the thin fin (`0.60` wall thickness), `0.854` on the spherical boss, and `1.677` on the flat underside, reducing two-sided Hausdorff distance `4.15x` from `0.7825` to `0.1885`.
+In `CompareUniformVsAdaptiveSizing`, the adaptive mesh uses `978` triangles (`0` self-intersections, `RemeshCertificate.Passed = true`) with regional mean edge lengths of `0.454` on the thin fin (`0.60` wall thickness), `0.891` on the spherical boss, and `1.658` on the flat underside, reducing two-sided Hausdorff distance `4.15x` from `0.7825` to `0.1884`.
 
 ![Tutorial 3: Remeshing Safeguards, Quality Pass, and Adaptive Sizing](assets/t03-remesh-safe-and-quality.png)
 

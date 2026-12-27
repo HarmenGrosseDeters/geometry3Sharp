@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using g3;
 
 namespace gs
@@ -350,7 +351,11 @@ namespace gs
             // volume IoUs, of the whole reference's solid and of its outer faces' (own random sequence, so the other
             // outputs do not depend on VolumeSamples)
             if (VolumeSamples > 0) {
-                volume_ious(MeshRepairMetrics.OrientedForVolume(reference) ?? reference, mesh, meshSurface, size, degenerateArea);
+                int[] triangleIds;
+                volume_ious(MeshRepairMetrics.OrientedForVolume(reference, out triangleIds) ?? reference, mesh, meshSurface, size, degenerateArea);
+                // (the welded copy has triangle ids of its own: the output names those of the reference)
+                if (triangleIds != null && OuterFaceRemovedIds != null)
+                    OuterFaceRemovedIds = OuterFaceRemovedIds.Select(tid => triangleIds[tid]).ToArray();
                 if (samplingCancelled || CancelF())
                     return fail();
             }
@@ -374,7 +379,8 @@ namespace gs
             return true;
         }
 
-        // a cancel seen inside the volume sampling leaves a NaN that must not be read as "no sample in the solid": Compute() fails, also if CancelF was true only once
+        // a cancel seen inside the volume sampling leaves a NaN that must not be read as "no sample in the solid", and one seen inside the outer face classification
+        // leaves it unfinished: Compute() fails, also if CancelF was true only once
         bool samplingCancelled;
         bool sampling_cancel()
         {
@@ -473,6 +479,8 @@ namespace gs
                 return;
             double outerArea;
             DMesh3 outer = OuterFaces(oriented, refTree, OuterOffset * size, degenerateArea, serial, out outerArea);
+            if (samplingCancelled)
+                return;
             double area = 0;
             foreach (int tid in oriented.TriangleIndices())
                 area += oriented.GetTriArea(tid);
@@ -531,7 +539,7 @@ namespace gs
         public bool OuterFaceIncremental = true;
         /// <summary> output (OuterFaceIncremental): faces judged again with the winding number tree after the first round </summary>
         public long OuterFaceRedoFaces;
-        /// <summary> output (OuterSurface, VolumeSamples): the triangle ids of the reference that the outer face classification removed (sorted; null if OuterSurface or VolumeSamples is off), eg to compare two settings </summary>
+        /// <summary> output (OuterSurface, VolumeSamples): the triangle ids of the reference that the outer face classification removed (sorted; null if OuterSurface or VolumeSamples is off), eg to compare two settings. If the reference's triangles disagree in orientation, a welded copy is judged: triangles that the weld collapses or leaves out are not listed </summary>
         public int[] OuterFaceRemovedIds;
         /// <summary> distance, in winding number units, of a stored winding number to a decision boundary below which a face is judged again (OuterFaceIncremental). 0.2: see benchmarks/MeshRepairBenchmark/README.md for the measurements behind it </summary>
         public double OuterFaceIncrementalMargin = 0.2;
@@ -544,7 +552,7 @@ namespace gs
         bool for_cancellable(int n, int chunk, bool serial, Action<int, int> body, int block = 256)
         {
             for (int from = 0; from < n; from += chunk) {
-                if (from > 0 && CancelF())
+                if (from > 0 && sampling_cancel())
                     return false;
                 gParallel.BlockStartEnd(from, Math.Min(n, from + chunk) - 1, body, block, serial);
             }
@@ -576,7 +584,7 @@ namespace gs
             while (left.Count > 0 && OuterFaceRounds < MaxOuterFaceRounds) {
                 // (a cancel stops the classification before the next round, not converged: a round costs a tree build and 8 winding numbers per face left, and on a
                 // heavily self-intersecting reference of 424k faces the rounds took more than 14 minutes in which CancelF was never asked, #2818)
-                if (CancelF())
+                if (sampling_cancel())
                     break;
                 OuterFaceRounds++;
                 int[] cand = left.ToArray();
@@ -670,7 +678,7 @@ namespace gs
                         if (list.Count == 0)
                             break;
                         // (a cancel is asked between the chunks of the judging, never inside the parallel blocks: the delegate is the caller's; #2818)
-                        if (CancelF()) {
+                        if (sampling_cancel()) {
                             cancelledInRound = true;
                             break;
                         }
@@ -686,7 +694,7 @@ namespace gs
                         foreach (int i in items) done_redo[cand[i]] = OuterFaceRounds;
                     }
                 }
-                if (cancelledInRound || CancelF())
+                if (cancelledInRound || sampling_cancel())
                     break;      // before the removals: this round changes nothing, not converged
                 double maxMean = double.NegativeInfinity;
                 for (int i = 0; i < cand.Length; ++i)
@@ -1048,10 +1056,11 @@ namespace gs
         /// of their endpoints, so triangle soups (unwelded STL) give the same edges as welded meshes. An edge is
         /// sharp if the angle between the normals of its two triangles exceeds angleDeg, with the normals oriented
         /// consistently across the edge (an orientation flip at the edge is not a crease), or if more than two
-        /// triangles share it (non-manifold). Boundary edges and edges at triangles of height at most minHeight
+        /// triangles share it (non-manifold). A triangle with two corners at one position covers nothing and is left out (it would
+        /// count twice at its one edge). Boundary edges and edges at triangles of height at most minHeight
         /// (twice the area over the longest edge; no reliable normal) are not sharp; non-manifold edges are always sharp. In the order of first
         /// appearance (triangle order). normals (if given) gets the unit sum of the oriented normals of the first two
-        /// faces of each sharp edge (zero if one is degenerate). At an edge where two solids only touch (non-manifold,
+        /// faces of each sharp edge (of the first alone if the second is degenerate, zero if the first is). At an edge where two solids only touch (non-manifold,
         /// the first two faces from one solid) that direction points into the other solid, and the edge is not outer.
         /// </summary>
         internal static List<Vector3d> SharpEdges(DMesh3 mesh, double angleDeg, double minHeight, List<Vector3d> normals = null)
@@ -1064,6 +1073,8 @@ namespace gs
                 Index3i t = mesh.GetTriangle(tid);
                 for (int j = 0; j < 3; ++j)
                     v[j] = mesh.GetVertex(t[j]) + Vector3d.Zero;    // -0 to +0, for the hash
+                if (v[0] == v[1] || v[1] == v[2] || v[2] == v[0])
+                    continue;
                 double area;
                 Vector3d n = MeshAnalysisNormals.TriNormal(mesh, tid, out area);
                 double lmax = Math.Max(v[0].Distance(v[1]), Math.Max(v[1].Distance(v[2]), v[2].Distance(v[0])));
@@ -1071,10 +1082,7 @@ namespace gs
                     n = Vector3d.Zero;      // narrower than minHeight: its normal is rounding noise
                 for (int j = 0; j < 3; ++j) {
                     Vector3d p = v[j], q = v[(j + 1) % 3];
-                    int cmp = p.CompareTo(q);
-                    if (cmp == 0)
-                        continue;
-                    bool forward = cmp < 0;
+                    bool forward = p.CompareTo(q) < 0;
                     var key = forward ? (p, q) : (q, p);
                     int e;
                     if (index.TryGetValue(key, out e) == false) {

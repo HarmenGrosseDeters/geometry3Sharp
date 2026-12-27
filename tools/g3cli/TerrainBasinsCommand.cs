@@ -15,7 +15,7 @@ namespace g3cli
                 Name = "terrain_basins",
                 ReadOnly = true,
                 Description = "Compute depression (basin) merge tree, spill levels, depths, and lake capacities of a terrain mesh (gs.TerrainBasins). " +
-                    "Supports optional water level queries (volume_below and area_below) and max_nodes truncation for compact JSON output.",
+                    "Supports optional water level queries (volume_below and area_below) and max_basins truncation for compact JSON output.",
             };
             c.Params.Add(Input());
             c.Params.Add(new Param("up_axis", ParamType.String, "height axis: z (default), y or x") { Default = "z", Enum = new[] { "x", "y", "z" } });
@@ -94,6 +94,7 @@ namespace g3cli
                     ["emitted_count"] = emitted,
                     ["truncated"] = maxBasins > 0 && (closedOnly ? closedCount : tb.Nodes.Count) > emitted,
                     ["basins"] = nodesJson,
+                    ["warnings"] = Warnings(warnings),
                 };
             };
             return c;
