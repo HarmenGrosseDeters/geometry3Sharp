@@ -45,6 +45,7 @@ namespace g3
             InitializeQueue();
             if (Cancelled())
                 return;
+            loss_init();
             end_setup();
 
             begin_ops();
@@ -84,6 +85,7 @@ namespace g3
                 if (Cancelled())
                     return;
 
+                Index2i lossEnds = mesh.GetEdgeV(eid);
                 int vKept;
                 ProcessResult result;
                 enforceQuadricBudget = ReduceMode == TargetModes.MaxQuadricError;
@@ -93,6 +95,7 @@ namespace g3
                     enforceQuadricBudget = false;
                 }
                 if (result == ProcessResult.Ok_Collapsed) {
+                    if (TrialMemory != 0) loss_collapsed(eid, vKept, lossEnds.a, lossEnds.b);
                     if (pairKept2 >= 0) {
                         // an edge and its twin edge: each kept vertex gets the quadrics of its own sheet
                         vertQuadrics[vKept] = new QuadricError(ref vertQuadrics[vKept], ref vertQuadrics[pairRemoved1]);
