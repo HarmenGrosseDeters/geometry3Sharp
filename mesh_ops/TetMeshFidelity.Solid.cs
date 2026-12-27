@@ -320,8 +320,9 @@ namespace gs
             });
             if (cancel != null && cancel()) return false;
             int lost = 0, given_lost = 0, filled = 0; for (int k = 0; k < asked.Count; ++k) if (!there[k]) { if (!asked[k].Body) ++filled; else if (asked[k].Mesh == solid) ++lost; else ++given_lost; }
-            var what = new List<string>(); if (lost > 0) what.Add(lost + (lost == 1 ? " part" : " parts") + " of the input missing"); else if (given_lost > 0) what.Add(given_lost + (given_lost == 1 ? " body" : " bodies") + " of the input missing");
-            if (filled > 0) what.Add(filled + (filled == 1 ? " hollow space" : " hollow spaces") + " of the input filled");
+            // (reads on after "the tets have")
+            var what = new List<string>(); if (lost > 0) what.Add("lost " + lost + (lost == 1 ? " part" : " parts") + " of the input"); else if (given_lost > 0) what.Add("lost " + given_lost + (given_lost == 1 ? " body" : " bodies") + " of the input");
+            if (filled > 0) what.Add("filled " + filled + (filled == 1 ? " hollow space" : " hollow spaces") + " of the input");
             if (what.Count > 0) missing = string.Join(", ", what);
             return true;
         }

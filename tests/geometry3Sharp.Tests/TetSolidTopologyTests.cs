@@ -361,11 +361,11 @@ namespace geometry3Sharp.Tests
         public void TheRightNumber_OfOtherParts_IsDifferent()
         {
             Cells here = Shape(At(0, 1, 9, 20), At(0, 1, 9, 10), At(0, 1, 9, 10)), there = Shape(At(0, 11, 19, 20), At(0, 1, 9, 10), At(0, 1, 9, 10));
-            TetMeshFidelity f = Compared(CellTets(here), MeshOf(there)); Assert.Equal(TetMeshFidelity.TopologyResult.Different, f.SolidTopology); Assert.Equal("1 hollow space of the input filled", f.ShapeNote);
+            TetMeshFidelity f = Compared(CellTets(here), MeshOf(there)); Assert.Equal(TetMeshFidelity.TopologyResult.Different, f.SolidTopology); Assert.Equal("filled 1 hollow space of the input", f.ShapeNote);
             f = Compared(CellTets(here), MeshOf(here)); Assert.Equal(TetMeshFidelity.TopologyResult.Same, f.SolidTopology);
             f = Compared(CellTets(here), MeshOf(there), true); Assert.Equal(TetMeshFidelity.TopologyResult.Same, f.SolidTopology);
             Cells bar = Shape(At(0, 20), At(0, 5), At(0, 5)), half = Shape(At(0, 9.99), At(0, 5), At(0, 5)), rest = Shape(At(10.01, 20), At(0, 5), At(0, 5)), box = Shape(At(0, 5), At(20, 25), At(0, 5));
-            f = Compared(SideBySide(half, rest), MeshOf(bar, box)); Assert.Equal(TetMeshFidelity.TopologyResult.Different, f.SolidTopology); Assert.Equal("1 part of the input missing", f.ShapeNote);
+            f = Compared(SideBySide(half, rest), MeshOf(bar, box)); Assert.Equal(TetMeshFidelity.TopologyResult.Different, f.SolidTopology); Assert.Equal("lost 1 part of the input", f.ShapeNote);
         }
 
         // a sheet of 0.05 % of the diagonal, moved by 0.1 % as a tolerance allows, lies nowhere in itself, and is there all the same
