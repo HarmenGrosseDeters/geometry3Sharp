@@ -113,6 +113,76 @@ namespace geometry3Sharp.Tests
             Assert.Equal(tris.Length, memory.Tested);
         }
 
+        static DMesh3 Fan(double tip, params int[] second)
+        {
+            var m = new DMesh3();
+            foreach (Vector3d p in new[] { new Vector3d(0, 0, tip), new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(-1, 0, 0) }) m.AppendVertex(p);
+            m.AppendTriangle(0, 1, 2);
+            if (second.Length == 0) m.AppendTriangle(0, 2, 3);
+            if (second.Length == 3) m.AppendTriangle(second[0], second[1], second[2]);
+            return m;
+        }
+
+        [Fact]
+        public void ARepairedSheet_IsTakenAgainOnlyForTheSameInput()
+        {
+            bool[] free = new bool[4], tipFixed = { true, false, false, false };
+            ExactMeshPartition.SheetRepair Of(double tip) => new ExactMeshPartition.SheetRepair(Fan(tip), free, 0.5, 0);
+            var repairs = new ExactMeshPartition.SheetRepairs();
+            repairs.Start();
+            Assert.Null(repairs.Find(Fan(0), free, 0.5, 0));
+            for (int i = 0; i < 5; ++i) repairs.Add(Of(i));
+            Assert.Null(repairs.Find(Fan(0), free, 0.5, 0));     // (this rounding's own ones are for the next)
+
+            repairs.Start();
+            DMesh3 turned = Fan(0, 2, 3, 0), smaller = Fan(0, -1), other = Fan(0);
+            other.SetVertex(3, new Vector3d(-1, 0, 1e-300));
+            Assert.Null(repairs.Find(turned, free, 0.5, 0));
+            Assert.Null(repairs.Find(smaller, free, 0.5, 0));
+            Assert.Null(repairs.Find(other, free, 0.5, 0));
+            Assert.Null(repairs.Find(Fan(0), tipFixed, 0.5, 0));
+            Assert.Null(repairs.Find(Fan(0), free, 0.25, 0));
+            Assert.Null(repairs.Find(Fan(0), free, 0.5, 1e-9));
+            Assert.True(repairs.Find(Fan(1), free, 0.5, 0).IsFor(Fan(1), free, 0.5, 0));     // sheet 0 was left out
+            Assert.Null(repairs.Find(Fan(9), free, 0.5, 0));                                  // a new one
+            Assert.NotNull(repairs.Find(Fan(3), free, 0.5, 0));
+            Assert.Equal(2, repairs.Reused);
+
+            repairs.Start();        // the ones taken again are there the next time too, the others are gone
+            Assert.NotNull(repairs.Find(Fan(1), free, 0.5, 0));
+            Assert.Null(repairs.Find(Fan(4), free, 0.5, 0));
+            Assert.NotNull(repairs.Find(Fan(3), free, 0.5, 0));
+        }
+
+        [Theory]
+        [InlineData(1001886, false)]
+        [InlineData(1001382, false)]
+        [InlineData(1001382, true)]
+        public void APartitionThatRoundsAgain_IsTheSameWithTheSheetsItRepairedBefore(int seed, bool provenance)
+        {
+            // a thin cell between two boxes is given to one of them, then all is rounded again; a third box has nothing to do with it
+            DMesh3[] inputs = ExactMeshPartitionCavityGateTests.GrazingTetScene(seed);
+            var far = new DMesh3(inputs[0]);
+            MeshTransforms.Translate(far, new Vector3d(50, 0, 0));
+            ExactMeshPartition Of(bool without)
+            {
+                var p = new ExactMeshPartition(inputs.Concat(new[] { far }).Select(m => new DMesh3(m)).ToArray()) {
+                    Rule = PartitionMaterialRule.HighestIndexWins, AbsorbThinCells = true, TrackFaceProvenance = provenance, WithoutSheetReuseForTest = without
+                };
+                Assert.True(p.Compute(), p.Error);
+                return p;
+            }
+            ExactMeshPartition with = Of(false), all = Of(true);
+            Assert.Single(with.AbsorbedCells);
+            Assert.InRange(with.sheetRepairs.Reused, 1, 100);
+            Assert.Equal(0, all.sheetRepairs.Reused);
+            Assert.True(with.RoundingClean);
+            Assert.Equal(all.Complex.VertexIndices().Select(v => all.Complex.GetVertex(v)), with.Complex.VertexIndices().Select(v => with.Complex.GetVertex(v)));
+            Assert.Equal(all.Complex.TriangleIndices().Select(t => all.Complex.GetTriangle(t)), with.Complex.TriangleIndices().Select(t => with.Complex.GetTriangle(t)));
+            Assert.Equal(all.Counts.OrderBy(c => c.Key), with.Counts.OrderBy(c => c.Key));
+            if (provenance) Assert.Equal(all.ResultProvenance, with.ResultProvenance);
+        }
+
         [Fact]
         public void TheWallsAheadOfAPoint_AreTheSameWithATree()
         {

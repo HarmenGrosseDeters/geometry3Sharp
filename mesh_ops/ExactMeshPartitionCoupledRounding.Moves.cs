@@ -259,9 +259,11 @@ namespace g3
             var near = precompute_nearby_tris(state, nearby, null);
 
             var crossWit = new List<Index2i>();
+            state.Pairs.Reset(incCount, incCount + near.Ids.Count);
             DefectTuple curDef = evaluate_local_defects(state, includeAreaFloor, inc, vShells, near,
                 incTri, incBox, incExactDeg, hasTarget: false, default(DefectTuple), crossWit);
             if (curDef.IsZero) return false;
+            state.Pairs.SetAsideFixed(v, -1, inc, state.Tris, state.Pos, near.Idx, near.Tri);
 
             for (int i = 0; i < crossWit.Count; ++i) {
                 Index3i tB = state.Tris[crossWit[i].b];
@@ -345,9 +347,11 @@ namespace g3
             var near = precompute_nearby_tris(state, nearby, null);
 
             var crossWit = new List<Index2i>();
+            state.Pairs.Reset(incCount, incCount + near.Ids.Count);
             DefectTuple curDef = evaluate_local_defects(state, includeAreaFloor, incPair, pairShells, near,
                 incTri, incBox, incExactDeg, hasTarget: false, default(DefectTuple), crossWit);
             if (curDef.IsZero) return false;
+            state.Pairs.SetAsideFixed(u, v, incPair, state.Tris, state.Pos, near.Idx, near.Tri);
 
             double maxRu = ExactMeshBoolean.ldexp_exact(state.VertD2(u), -1);
             double maxRv = ExactMeshBoolean.ldexp_exact(state.VertD2(v), -1);

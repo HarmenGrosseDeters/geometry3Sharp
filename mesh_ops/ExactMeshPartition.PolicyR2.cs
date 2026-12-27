@@ -115,7 +115,7 @@ namespace g3
                         incTriBuf, incBoxBuf, incExactDegBuf, floorDiag, int.MaxValue, blockers);
                     if (curDef <= defectFloor)
                         continue;
-                    blockers.SetAsideFixed(v, incident, tris, workPos, nearbyIdxBuf, nearbyTriBuf);
+                    blockers.SetAsideFixed(v, -1, incident, tris, workPos, nearbyIdxBuf, nearbyTriBuf);
 
                     double maxAbsCoord = MathUtil.MaxExact(Math.Abs(oPos.x), MathUtil.MaxExact(Math.Abs(oPos.y), Math.Abs(oPos.z)));
                     double baseStep = ulp_exact(maxAbsCoord);
@@ -280,8 +280,7 @@ namespace g3
             for (int h = 0; h < blockers.Found.Count; ++h) {
                 Index2i pair = blockers.Found[h];
                 if (is_defect_pair(pair.a, pair.b, incident, tris, nearbyIdx, nearbyTri, nearbyBox, incTriBuf, incBoxBuf, incExactDegBuf)) {
-                    // (one place forward, so that the pairs that are defects at most positions come first)
-                    if (h > 0) { blockers.Found[h] = blockers.Found[h - 1]; blockers.Found[h - 1] = pair; }
+                    blockers.MoveForward(h);
                     defects++;
                     if (defects >= abortAt) return defects;
                 }
@@ -376,15 +375,18 @@ namespace g3
 
             /// <summary>
             /// Sets the found pairs aside whose incident triangle crosses the other one with its side opposite v already: this side stays where it is when v moves.
+            /// w: a second vertex that moves, or -1 (a triangle with both has no side that stays).
             /// </summary>
-            public void SetAsideFixed(int v, List<int> incident, Index3i[] tris, Vector3d[] pos, List<Index3i> nearbyIdx, List<Triangle3d> nearbyTri)
+            public void SetAsideFixed(int v, int w, List<int> incident, Index3i[] tris, Vector3d[] pos, List<Index3i> nearbyIdx, List<Triangle3d> nearbyTri)
             {
                 int kept = 0;
                 for (int h = 0; h < Found.Count; ++h) {
                     Index2i pair = Found[h];
                     if (pair.b >= incident.Count) {
                         Index3i t = tris[incident[pair.a]], near = nearbyIdx[pair.b - incident.Count];
-                        int p = t.a == v ? t.b : t.a, q = t.c == v ? t.b : t.c;
+                        int moved = has_corner(t, v) ? v : w;
+                        if (moved == v && w >= 0 && has_corner(t, w)) { Found[kept++] = pair; continue; }
+                        int p = t.a == moved ? t.b : t.a, q = t.c == moved ? t.b : t.c;
                         Triangle3d other = nearbyTri[pair.b - incident.Count];
                         if (!has_corner(near, p) && !has_corner(near, q) && ExactTriangleIntersection.SegmentIntersectsTriangle(pos[p], pos[q], ref other)) {
                             Fixed.Add(pair);
@@ -398,6 +400,15 @@ namespace g3
             }
 
             static bool has_corner(Index3i t, int v) { return t.a == v || t.b == v || t.c == v; }
+
+            /// <summary> one place forward in Found for a pair that is a defect again, so that the frequent ones come first </summary>
+            public void MoveForward(int h)
+            {
+                if (h == 0) return;
+                Index2i pair = Found[h];
+                Found[h] = Found[h - 1];
+                Found[h - 1] = pair;
+            }
 
             public bool Contains(int a, int b) { return remember && seen[a * stride + b]; }
 

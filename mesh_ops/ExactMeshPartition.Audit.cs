@@ -151,10 +151,10 @@ namespace g3
             // O(F log F) TriangleBoxTree exact crossing audit.
             TriangleBoxTree tree = build_tri_tree(pos, tris);
             var cands = new List<int>(32);
-            bool[] test = memory?.TrianglesToTest(pos, tris, triples, isExactDegen, tree, cands);
+            CrossingMemory.State[] states = memory?.StatesOf(pos, tris, triples, isExactDegen, tree, cands);
             int tested = 0;
             for (int i = 0; i < nT; ++i) {
-                if (isExactDegen[i] || (test != null && !test[i])) continue;
+                if (isExactDegen[i] || (states != null && states[i] == CrossingMemory.State.Known)) continue;
                 ++tested;
                 Index3i ti = tris[i];
                 var triA = new Triangle3d(pos[ti.a], pos[ti.b], pos[ti.c]);
@@ -165,7 +165,7 @@ namespace g3
                 tree.Query(box, cands);
                 for (int k = 0; k < cands.Count; ++k) {
                     int j = cands[k];
-                    if (j <= i || isExactDegen[j]) continue;
+                    if (j <= i || isExactDegen[j] || (states != null && CrossingMemory.IsKnownApart(states[i], states[j]))) continue;
                     Index3i tj = tris[j];
                     // Skip shared=3 pairs (already recorded in sharedThreeHits).
                     if (shares_all_three(ti, tj)) continue;
@@ -190,14 +190,22 @@ namespace g3
             /// <summary> the number of triangles whose pairs the last audit tested </summary>
             internal int Tested;
 
+            /// <summary> what the last audit says about a triangle; Known: nothing that a pair with it needs a test for </summary>
+            public enum State : byte { Known = 0, NearChange = 1, Crossed = 2, Changed = 4 }
+
+            /// <summary> whether two triangles do not cross because both were there in the last audit and one of them crossed none </summary>
+            public static bool IsKnownApart(State a, State b)
+            {
+                return ((a | b) & State.Changed) == 0 && (a & b & State.Crossed) == 0;
+            }
+
             /// <summary>
-            /// The triangles whose pairs with later ones (in the order of tris) must be tested: the changed ones, the ones that crossed another one, and all whose
-            /// boxes meet a changed one. No other pair can cross. null: all (no audit before, or much has changed)
+            /// The states of the triangles: all pairs of which one is Known are apart, also with the changed ones. null: test all (no audit before, or much has changed)
             /// </summary>
-            public bool[] TrianglesToTest(Vector3d[] pos, Index3i[] tris, TriTripleEntry[] triples, bool[] isExactDegen, TriangleBoxTree tree, List<int> near)
+            public State[] StatesOf(Vector3d[] pos, Index3i[] tris, TriTripleEntry[] triples, bool[] isExactDegen, TriangleBoxTree tree, List<int> near)
             {
                 if (this.triples == null) return null;
-                var test = new bool[tris.Length];
+                var states = new State[tris.Length];
                 var changed = new List<int>();
                 // both lists are in the order of the sorted corners
                 int first = 0;
@@ -207,9 +215,12 @@ namespace g3
                     bool known = false;
                     for (int k = first; k < this.triples.Length && compare_corners(this.triples[k], triples[i]) == 0; ++k) {
                         known = true;
-                        test[t] |= crosses[this.triples[k].TriIdx];
+                        if (crosses[this.triples[k].TriIdx]) states[t] |= State.Crossed;
                     }
-                    if (!known || !is_at_same_place(tris[t].a, pos) || !is_at_same_place(tris[t].b, pos) || !is_at_same_place(tris[t].c, pos)) changed.Add(t);
+                    if (!known || !is_at_same_place(tris[t].a, pos) || !is_at_same_place(tris[t].b, pos) || !is_at_same_place(tris[t].c, pos)) {
+                        states[t] = State.Changed;
+                        changed.Add(t);
+                    }
                 }
                 if (changed.Count > tris.Length / 4) return null;
                 foreach (int t in changed) {
@@ -219,9 +230,9 @@ namespace g3
                     box.Contain(pos[tris[t].c]);
                     near.Clear();
                     tree.Query(box, near);
-                    foreach (int n in near) test[n] = true;      // (t too)
+                    foreach (int n in near) states[n] |= State.NearChange;
                 }
-                return test;
+                return states;
             }
 
             bool is_at_same_place(int v, Vector3d[] now)

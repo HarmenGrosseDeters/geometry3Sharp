@@ -263,6 +263,8 @@ namespace g3
         double[] r2FloorDiag;
         // the crossings that the last audit_global of this Compute found
         CrossingMemory crossingMemory;
+        // the repairs of the sheets in its last rounding
+        internal SheetRepairs sheetRepairs;
         List<AxisAlignedBox3d> lastInvertedShellBoxes;
         // #2203: cavities that touch their encloser at a vertex of the complex (valid output, #2205), offered to thin-cell absorption only
         List<int> lastTouchingCandidateMaterials;
@@ -498,6 +500,7 @@ namespace g3
             Error = null;
             RoundingClean = false;
             crossingMemory = new CrossingMemory();
+            sheetRepairs = new SheetRepairs();
             MaterialIds = new int[0];
             AbsorbedCells = new int[0];
             SharedThreeWitnesses = new SharedThreeWitness[0];
@@ -529,6 +532,9 @@ namespace g3
 
         /// <summary> for tests: leave out the last step (TinySpots) </summary>
         internal bool WithoutTinySpotsForTest = false;
+
+        /// <summary> for tests: repair every sheet in every rounding </summary>
+        internal bool WithoutSheetReuseForTest = false;
 
         /// <summary> for tests: act as if the result of the last step (TinySpots) could not be built </summary>
         internal bool ForceTinySpotsBuildFailureForTest = false;

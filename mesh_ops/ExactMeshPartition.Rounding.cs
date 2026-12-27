@@ -10,6 +10,81 @@ namespace g3
     // the rounding pipeline: per-sheet simplification, rounding repair and audit
     public sealed partial class ExactMeshPartition
     {
+        /// <summary> a repair of one sheet: what went in, and the result </summary>
+        internal sealed class SheetRepair
+        {
+            readonly Vector3d[] points;
+            readonly Index3i[] tris;
+            readonly bool[] isFixed;
+            readonly double maxDisplacement, tolerance;
+
+            public DMesh3 Repaired;
+            public bool Clean, OutsideRange, ScaleNotFinite;
+            public double MaxLength;
+
+            public SheetRepair(DMesh3 sheet, bool[] isFixed, double maxDisplacement, double tolerance)
+            {
+                points = new Vector3d[sheet.MaxVertexID];
+                for (int v = 0; v < points.Length; ++v) points[v] = sheet.GetVertex(v);
+                tris = new Index3i[sheet.MaxTriangleID];
+                for (int t = 0; t < tris.Length; ++t) tris[t] = sheet.GetTriangle(t);
+                this.isFixed = isFixed;
+                this.maxDisplacement = maxDisplacement;
+                this.tolerance = tolerance;
+            }
+
+            public bool IsFor(DMesh3 sheet, bool[] nowFixed, double displacement, double absolute)
+            {
+                if (sheet.MaxVertexID != points.Length || sheet.MaxTriangleID != tris.Length || nowFixed.Length != isFixed.Length
+                    || displacement != maxDisplacement || absolute != tolerance) return false;
+                for (int v = 0; v < points.Length; ++v)
+                    if (!(sheet.GetVertex(v) == points[v])) return false;
+                for (int v = 0; v < isFixed.Length; ++v)
+                    if (nowFixed[v] != isFixed[v]) return false;
+                for (int t = 0; t < tris.Length; ++t) {
+                    Index3i a = sheet.GetTriangle(t), b = tris[t];
+                    if (a.a != b.a || a.b != b.b || a.c != b.c) return false;
+                }
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// The repairs of the sheets in the last rounding, in their order. The repair depends on nothing but its input, so the next rounding takes the result of
+        /// a sheet that comes again as it was. Both go through the sheets in the same order, with few put in or left out.
+        /// </summary>
+        internal sealed class SheetRepairs
+        {
+            // how far a sheet can have moved in the order
+            const int Reach = 64;
+
+            List<SheetRepair> before = new List<SheetRepair>(), now = new List<SheetRepair>();
+            int next;
+
+            public int Reused;
+
+            public void Start(bool forgetAll = false)
+            {
+                before = forgetAll ? new List<SheetRepair>() : now;
+                now = new List<SheetRepair>();
+                next = 0;
+            }
+
+            public SheetRepair Find(DMesh3 sheet, bool[] isFixed, double maxDisplacement, double tolerance)
+            {
+                for (int i = next; i < before.Count && i < next + Reach; ++i) {
+                    if (!before[i].IsFor(sheet, isFixed, maxDisplacement, tolerance)) continue;
+                    next = i + 1;
+                    ++Reused;
+                    now.Add(before[i]);
+                    return before[i];
+                }
+                return null;
+            }
+
+            public void Add(SheetRepair repair) { now.Add(repair); }
+        }
+
         // Per-sheet simplification, Stage 1 manifold split + MeshRoundingRepair, global exact audit, and Stage 2 Policy R2.
         bool run_rounding_pipeline(
             ExactMeshArrangement arr,
@@ -43,6 +118,7 @@ namespace g3
             lastDefectSheetBoxes = new List<DefectSheetBox>();
             lastEscSnap = null;
             lastSpots = null;
+            sheetRepairs.Start(WithoutSheetReuseForTest);
 
             // Group kept pieces by sorted (BackMat, FrontMat) sheet keys.
             var sheetKeyMap = new Dictionary<long, int>(EdgeKeyComparer.Instance);
@@ -348,22 +424,33 @@ namespace g3
                             repair.MaxDisplacement = 0;
                             repair.AbsoluteTolerance = is_finite(cDiag) ? RoundingMaxDisplacement * cDiag : 0;
                         }
-                        bool repairOk = repair.Apply();
-                        if (Cancellation.IsCancellationRequested)
-                            return cancelled();
-                        if (repair.OutsideRange) {
+                        // (after an absorption of thin cells most sheets come again as they were)
+                        SheetRepair done = sheetRepairs.Find(sheetMesh, localFixed, repair.MaxDisplacement, repair.AbsoluteTolerance);
+                        if (done == null) {
+                            done = new SheetRepair(sheetMesh, localFixed, repair.MaxDisplacement, repair.AbsoluteTolerance);
+                            done.Clean = repair.Apply() || repair.IsClean;
+                            if (Cancellation.IsCancellationRequested)
+                                return cancelled();
+                            done.Repaired = sheetMesh;
+                            done.OutsideRange = repair.OutsideRange;
+                            done.ScaleNotFinite = repair.ScaleNotFinite;
+                            done.MaxLength = repair.MaxLength;
+                            sheetRepairs.Add(done);
+                        }
+                        sheetMesh = done.Repaired;
+                        if (done.OutsideRange) {
                             lastStage1FailureReason = "Stage 1 MeshRoundingRepair did not run: coordinates outside supported range [2^-200, 2^200]";
                             Counts["partition_outside_range"] = 1;
-                        } else if (repair.ScaleNotFinite) {
+                        } else if (done.ScaleNotFinite) {
                             lastStage1FailureReason = "Stage 1 MeshRoundingRepair did not run: non-finite component scale";
                             Counts["partition_scale_not_finite"] = 1;
-                        } else if (!repairOk && !repair.IsClean) {
+                        } else if (!done.Clean) {
                             sheetHadUnclean = true;
                         }
 
                         TriangleProvenance[] sheetProv = null;
                         if (TrackFaceProvenance)
-                            sheetProv = ExactMeshBoolean.RederiveProvenance(sheetMesh, Inputs, beforeTris, beforeProv, repair.MaxLength);
+                            sheetProv = ExactMeshBoolean.RederiveProvenance(sheetMesh, Inputs, beforeTris, beforeProv, done.MaxLength);
 
                         // Map repaired local vertices back to global vertex IDs (seam vertices keep exact shared globalVid;
                         // interior vertices update workPosList or append newly created vertices from Stage 1 splits).
