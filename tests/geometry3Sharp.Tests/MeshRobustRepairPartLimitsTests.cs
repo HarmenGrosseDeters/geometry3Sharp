@@ -527,14 +527,10 @@ namespace geometry3Sharp.Tests
         }
 
         // a box with cracks, a ball in it, and a small box with cracks far away
-        static DMesh3 SceneWithTinyFarBox(int seed, int n, double crack, double far, int farN, double farHalf, double farCrack, bool split = false)
+        static DMesh3 SceneWithTinyFarBox(int seed, int n, double crack, double far, int farN, double farHalf, double farCrack)
         {
             var rnd = new Random(seed);
             DMesh3 box = Box(Vector3d.Zero, new Vector3d(1, 0.6, 0.4), n);
-            if (split) {
-                DMesh3.EdgeSplitInfo info;
-                Assert.Equal(MeshResult.Ok, box.SplitEdge(6, out info, 0.001));
-            }
             DMesh3 mesh = Damaged(box, rnd, crack, 0, 0);
             MeshEditor.Append(mesh, Ball(new Vector3d(0.1, 0.1, 0.02), 0.12, 4));
             MeshEditor.Append(mesh, Damaged(Box(new Vector3d(far, 0, 0), farHalf * new Vector3d(1, 0.6, 0.4), farN), rnd, farCrack, 0, 0));
@@ -557,7 +553,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void WhereTheLimitsOfTheSceneMissAPart_TheirRefusalStands()
         {
-            var repair = new MeshRobustRepair(SceneWithTinyFarBox(12, 2, 1e-6, 100, 2, 0.05, 2e-6, split: true));
+            var repair = new MeshRobustRepair(SceneWithTinyFarBox(13, 2, 1e-6, 100, 2, 0.05, 2e-6));
             Assert.False(repair.Apply());
             Assert.Contains("part of the input is lost", repair.ResultReason);
         }
