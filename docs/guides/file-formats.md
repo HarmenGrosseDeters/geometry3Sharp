@@ -10,19 +10,36 @@
 - **Error handling:** `WriteMesh` returns `IOWriteResult` (`IOCode` + message) without throwing; `StandardMeshReader.ReadMesh` returns `null` on read failure (and throws if a file reads cleanly but contains no mesh).
 - **Files with several meshes** (glTF nodes with a mesh, 3MF build items, STL solids): `ReadMesh` returns the first one only and says nothing about the rest. `ReadMergedMesh` returns all of them as one mesh (parts not welded, triangle groups kept apart); `ReadMeshes` returns a list, one per part.
 - **Content that is not read:** where a reader leaves out part of a file (eg data after the declared counts, a required 3MF or glTF extension), the result is `Ok` and `StandardMeshReader.warningEvent` says what; connect to it to notice incomplete meshes. 3MF files in the 0.93 namespace are read; a model in an unknown namespace fails. glTF morph target weights, GPU instancing and meshes of other scenes are not read, each with a warning; a skinned glTF mesh is placed by its joints (its rest pose), not by its node.
+- **Colors and attributes that are not read** also give a warning: PLY face colors and face `texcoord`, and OBJ vertex colors if only some vertices have one. So do XYZ values 4 to 6 that look like colors rather than normals, a 3MF part with another unit than the root model, and a GLB file shorter than its header says.
 - **Vertex limit:** a vertex takes at most 32,766 triangles. `DMesh3Builder` doubles a full vertex and gives the further triangles to the new one, so no surface is missing, but the mesh has an open seam there. `DoubledVertices` counts them; `StandardMeshReader` says how many in a warning and in the result message, while the code stays `Ok`.
 - **Non-finite coordinates:** by default (`ReadOptions.AllowNonFiniteCoordinates = false`), NaN or infinite vertex coordinates (including text values overflowing `double`) fail with `IOCode.FileParsingError` on every .NET runtime. Set `AllowNonFiniteCoordinates = true` to accept them.
 - **Example:** [MeshIOExample.cs](../examples/MeshIOExample.cs)
 
 ```csharp
+using System.Collections.Generic;
 using g3;
 
+// Simple static read/write
 DMesh3 mesh = StandardMeshReader.ReadMergedMesh("scan.glb");
 if (mesh != null) {
     IOWriteResult res = StandardMeshWriter.WriteMesh("scan.3mf", mesh, WriteOptions.Defaults);
     if (res.code != IOCode.Ok)
         Console.WriteLine(res.message);
 }
+
+// Write several named parts into one .3mf file (read back with StandardMeshReader.ReadMeshes)
+var parts = new List<WriteMesh> { new WriteMesh(partA, "part_a"), new WriteMesh(partB, "part_b") };
+IOWriteResult plateRes = StandardMeshWriter.WriteFile("plate.3mf", parts, WriteOptions.Defaults);
+if (plateRes.code != IOCode.Ok)
+    Console.WriteLine(plateRes.message);
+
+// Capture reader warnings (warningEvent is an instance event, not available on static helpers)
+var builder = new DMesh3Builder();
+var reader = new StandardMeshReader { MeshBuilder = builder };
+reader.warningEvent += (msg, _) => Console.WriteLine("warning: " + msg);
+IOReadResult readRes = reader.Read("scan.off", ReadOptions.Defaults);
+if (readRes.code == IOCode.Ok)
+    Console.WriteLine($"{builder.Meshes.Count} meshes");      // the result is in the builder
 ```
 
 ### Supported Formats
@@ -44,7 +61,7 @@ if (mesh != null) {
 - **STL (`STLWriter` / `STLReader`):** With `RealPrecisionDigits` of 15 (the default) or more, ASCII STL coordinates are the shortest text that reads back as the same `double` (with an exponent, `1E-16`, for very small or large values); below 15 they have that many decimals. `STLReader` parses its vertices as `double` (correctly rounded, invariant culture), and its welding strategies compare them in `double`, so an ASCII round trip keeps the precision also at UTM coordinates (#1803; before, ASCII was read as `float32` too). For ASCII files of other tools this means: two copies of a vertex written with different digits that round to the same `float32` are two points now (only the tolerant weld, within `WeldTolerance`, joins them), and a coordinate beyond the `float32` range is finite. Binary STL stays `float32` by the format; recentre before writing it, as above.
 - **Welding STL:** by default `STLReader` closes cracks up to `WeldTolerance` (1e-6). Where that would collapse triangles of a model smaller than 1, it welds with 1e-6 of the model's largest box side instead, so a small model keeps its triangles (slivers beside long edges are still dropped). With the default tolerance, a closed part that the weld would drop altogether (all its triangles thinner than the tolerance, none touching what stays) is kept; other dropped triangles are counted in a warning. A `WeldTolerance` that you set is used as it is.
 - **Triangles STL cannot keep:** STL stores no vertex indices, so a triangle with two corners at one point is not in the mesh that is read. `STLReader` reports their number to `warningEvent`; the result stays `Ok`. This also covers triangles that a `TolerantVertexWeld` you ask for welds together.
-- **Polygons (OBJ, OFF, PLY):** a face with more than three corners is split as a fan from its first corner. Where a corner points inwards, so that the fan would leave the face and overlap itself, the face is triangulated in its plane instead (above 256 corners by `ConstrainedDelaunayMesh2`). A face with a hole can be written as one outline that runs to the hole and back along the same edge. A face whose outline crosses itself keeps the fan, with a warning; so does one above 256 corners whose outline touches itself in another way. An `IPolygonMeshBuilder` gets PLY faces whole.
+- **Polygons (OBJ, OFF, PLY):** a face with more than three corners is split as a fan from its first corner. Where a corner points inwards, so that the fan would leave the face and overlap itself, the face is triangulated in its plane instead (above 256 corners by `ConstrainedDelaunayMesh2`). A face with a hole can be written as one outline that runs to the hole and back along the same edge. A face whose outline crosses itself keeps the fan, with a warning where a fan triangle faces against the face (a symmetric bowtie, which has no area vector, gets none); so does one above 256 corners whose outline touches itself in another way. An `IPolygonMeshBuilder` gets PLY faces whole.
 - **Faces that are not flat:** how such a face is split changes the shape, so the three readers report it through `warningEvent`, once per file: the number of faces with a corner off its mean plane by more than 1/100 of the face's width (and 1/10,000 of its radius), and the largest such distance. The triangles are not changed; 3MF, STL and glTF files hold triangles only.
 - **OFF and the OBJ attributes (`OFFWriter`, `OBJWriter`, `SimpleQuadMesh.WriteOBJ`):** OFF positions follow ASCII STL (above). OBJ colours and the UVs of a separate layer (`WriteMesh.UVs`) have 8 decimals, normals and per-vertex UVs 10, as the exact decimal value rounded to the nearest (an exact tie to even, as `F` on .NET 10), the same text on every framework. `SimpleQuadMesh.WriteOBJ` writes positions as `OBJWriter` does (the shortest exact text, invariant culture; before, the current culture's decimal separator).
 - **OBJ materials and groups (`OBJReader`, `OBJWriter`):** in an OBJ file a `g` or `usemtl` line holds for all faces after it. `OBJWriter` therefore puts faces of a mesh without groups that follow a group under `g default`, and gives triangles without a material that follow one with a material `usemtl default`, a grey material it adds to the `.mtl` file. Different materials with one name are written as `name`, `name_2`.
@@ -53,7 +70,7 @@ if (mesh != null) {
 - **glTF / GLB (`GLTFReader` / `GLTFWriter`):** glTF stores `float32` vertex positions. To preserve precision at large coordinates (such as UTM), `GLTFWriter` writes vertices relative to each mesh's bounding-box center and stores the center in the node translation. `GLTFReader` applies the node transform in `double`. Coordinates are not axis-converted (glTF is Y-up in meters). Materials, Draco, and meshopt are not supported.
 - **3MF (`ThreeMFReader` / `ThreeMFWriter`):** `ThreeMFReader.ConvertToMillimeters` is `true` by default. A mirroring item or component transform turns the triangles, so the volume keeps its sign. A model part that does not match its checksum in the zip file is `FileParsingError`. `ThreeMFWriter` writes coordinates unscaled in its configured `Unit` (millimeter by default). The package is byte-reproducible (output change, owner 2026-11-22): every zip entry carries the fixed time 1980-01-01 00:00:00 instead of the time of the write, so two writes of the same meshes with the same options give the same bytes on one runtime and operating system.
 - **3MF per-part transforms (`ThreeMFTransform`):** **Experimental:** the struct and overload may change. Pass per-mesh build-item transforms (`ThreeMFTransform.FromTranslation`, `FromFrame`, `FromRotationTranslation`, or general 3x3 + translation) via `ThreeMFWriter.ItemTransforms` or `ThreeMFWriter.Write(stream, meshes, itemTransforms, options)`. Identity transforms omit the XML attribute, keeping untransformed output byte-identical.
-- **XYZ (`XYZReader` / `XYZWriter`):** reads `x y z` or `x y z nx ny nz` per line into a vertex-only `DMesh3`; `XYZWriter` writes round-trip exact decimal values.
+- **XYZ (`StandardMeshReader` / `XYZWriter`):** reads `x y z` or `x y z nx ny nz` per line into a vertex-only `DMesh3`; `XYZWriter` writes round-trip exact decimal values.
 
 ---
 

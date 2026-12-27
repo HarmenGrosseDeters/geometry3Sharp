@@ -98,15 +98,76 @@ namespace g3
                     nearStamp = new int[sax.Length];
                     nearPool = new int[1024];
                     nearPoolLen = 0;
+                    nearDirections = null;
                 }
                 for (int pass = 0; pass < 2; ++pass) {
                     int v = pass == 0 ? u : w;
                     if (nearOff[v] < 0) BuildNear(v, pass == 0 ? ux : wx, pass == 0 ? uy : wy, tube, tube2, perpFactor);
                     int start = nearOff[v], end = start + nearLen[v];
-                    for (int i = start; i < end; ++i)
+                    double dx = wx - ux, dy = wy - uy;
+                    // a source within the tube of both ends is almost parallel to u-w: the sine of the angle is at most 2 tube / length,
+                    // and the pseudo angle moves no faster than the angle. 8 tube / length leaves room for rounding
+                    double spread = 8 * tube / Math.Sqrt(dx * dx + dy * dy);
+                    if (nearLen[v] > CoverDirectionMin && spread < 0.25 && !NoCoverDirectionsForTests) {
+                        var (keys, byKey) = NearByDirection(v);
+                        double at = PseudoAngle(dx, dy), lo = at - spread - 1e-12, hi = at + spread + 1e-12;
+                        // (-1 and 1 are the same line)
+                        if (WouldAddBetween(keys, byKey, lo, hi, ux, uy, wx, wy, tube2, perpFactor, locked, m0, markerBuf)
+                            || (hi > 1 && WouldAddBetween(keys, byKey, -1, hi - 2, ux, uy, wx, wy, tube2, perpFactor, locked, m0, markerBuf))
+                            || (lo < -1 && WouldAddBetween(keys, byKey, lo + 2, 1, ux, uy, wx, wy, tube2, perpFactor, locked, m0, markerBuf)))
+                            return false;
+                        continue;
+                    }
+                    for (int i = start; i < end; ++i) {
+                        ++WorkNearChecks;
                         if (CoverWouldAdd(nearPool[i], ux, uy, wx, wy, tube2, perpFactor, locked, m0, markerBuf)) return false;
+                    }
                 }
                 return true;
+            }
+
+            /// <summary> a vertex with more sources near it keeps them ordered by direction (else n subsegments at one point cost n^2, #4141) </summary>
+            const int CoverDirectionMin = 64;
+            Dictionary<int, (double[] Keys, int[] Sources)> nearDirections;
+            /// <summary> for tests: every list is scanned from end to end; the sources looked at in the lists </summary>
+            internal bool NoCoverDirectionsForTests;
+            internal long WorkNearChecks;
+
+            (double[] Keys, int[] Sources) NearByDirection(int v)
+            {
+                if (nearDirections == null) nearDirections = new Dictionary<int, (double[], int[])>();
+                if (nearDirections.TryGetValue(v, out var entry)) return entry;
+                int len = nearLen[v];
+                var keys = new double[len];
+                var byKey = new int[len];
+                Array.Copy(nearPool, nearOff[v], byKey, 0, len);
+                for (int i = 0; i < len; ++i) keys[i] = PseudoAngle(sdx[byKey[i]], sdy[byKey[i]]);
+                Array.Sort(keys, byKey);
+                nearDirections.Add(v, (keys, byKey));
+                return (keys, byKey);
+            }
+
+            /// <summary> monotone in the angle of the line through (dx, dy), in [-1, 1] with -1 and 1 the same line, with slope between 1/2 and 1; no libm </summary>
+            static double PseudoAngle(double dx, double dy)
+            {
+                if (dy < 0) { dx = -dx; dy = -dy; }
+                double s = Math.Abs(dx) + dy;
+                return s > 0 ? dx / s : 0;
+            }
+
+            bool WouldAddBetween(double[] keys, int[] byKey, double lo, double hi, double ux, double uy, double wx, double wy, double tube2,
+                double perpFactor, bool locked, int m0, List<int> markerBuf)
+            {
+                int i = 0, end = keys.Length;
+                while (i < end) {
+                    int mid = (i + end) >> 1;
+                    if (keys[mid] < lo) i = mid + 1; else end = mid;
+                }
+                for (; i < keys.Length && keys[i] <= hi; ++i) {
+                    ++WorkNearChecks;
+                    if (CoverWouldAdd(byKey[i], ux, uy, wx, wy, tube2, perpFactor, locked, m0, markerBuf)) return true;
+                }
+                return false;
             }
 
             void BuildNear(int v, double vx, double vy, double tube, double tube2, double perpFactor)

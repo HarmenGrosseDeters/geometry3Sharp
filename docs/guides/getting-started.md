@@ -27,7 +27,7 @@ Always reference **`geometry3Sharp_netstandard.csproj`**:
 
 ## Namespaces (`g3` vs. `gs`)
 
-Core types live in `g3`, while many higher-level mesh-processing operations live in `gs` (repair, alpha wrap, solidify, hole filling, wall thickness, deviation, Hausdorff and geodesic distances, intrinsic triangulations, offset, terrain). Include both in files that process meshes:
+Core types live in `g3`, while many higher-level mesh-processing operations live in `gs` (repair, alpha wrap, solidify, hole filling, wall thickness, deviation, Hausdorff and geodesic distances, intrinsic triangulations, offset, terrain; some, eg `PolyhedralGeodesicDistance`, `PlanarHoleFiller` and `ExactMeshBoolean`, are in `g3`). Include both in files that process meshes:
 
 ```csharp
 using g3;
@@ -117,9 +117,15 @@ tet.AppendTriangle(v0, v1, v3);
 tet.AppendTriangle(v1, v2, v3);
 tet.AppendTriangle(v2, v0, v3);
 
-// Procedural generator
+// Procedural generators
 DMesh3 box = new GridBox3Generator { EdgeVertices = 5 }.Generate().MakeDMesh();
+// CappedCylinderGenerator: float dimensions along +Y (y = 0 to Height); default NoSharedVertices = false gives a closed mesh
+DMesh3 cyl = new CappedCylinderGenerator {
+    BaseRadius = 1.5f, TopRadius = 1.5f, Height = 3.0f, Slices = 32, NoSharedVertices = false
+}.Generate().MakeDMesh();
 ```
+
+`CappedCylinderGenerator` uses `float` for `BaseRadius`, `TopRadius`, `Height`, `StartAngleDeg`, and `EndAngleDeg`, aligns the axis along `+Y` from `y = 0` to `y = Height`, and defaults `NoSharedVertices = false` (closed welded mesh; setting `NoSharedVertices = true` duplicates seam and cap rim vertices for UVs/sharp edges, leaving open boundaries).
 
 **Experimental:** `Cylinder3Generator` (the class may change) generates double-precision cylinders, frustums, and cones along an arbitrary `Origin` / `Axis` (or `Frame3d` via `SetFrame`), with optional `Centered`, `Capped`, and `UseApothem` (exact inscribed flat-wall distance) settings.
 

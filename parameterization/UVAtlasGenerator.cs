@@ -83,7 +83,7 @@ namespace g3
         /// component whose cone result would have passed)
         /// </summary>
         public bool ConeEarlyStop = true;
-        /// <summary> gap between charts in the unit square (UVPacker.Padding), in [0, UVPacker.MaxPadding) when Pack is set (else InvalidInput); with many charts the packer lowers the gap to fit; unused without Pack </summary>
+        /// <summary> gap between charts in the unit square (UVPacker.Padding), in [0, UVPacker.MaxPadding) when Pack is set (else InvalidInput); with too many charts for the gap the packer lowers it (UVPacker.Padding); unused without Pack </summary>
         public double Padding = 0.005;
         /// <summary> false: no packing, each chart keeps its own UVs (charts overlap each other; Overlap only tests within charts) </summary>
         public bool Pack = true;
@@ -190,6 +190,8 @@ namespace g3
             public int[] ToWorkT;
             public ChartInfo Info = new ChartInfo();
             public bool Injective;
+            public int SlimFailedAt;        // triangles of the last chart on its line of splits that SLIM could not help; 0: none
+            public int SlimFailures;        // how many charts on that line it could not help
         }
 
         DMesh3 work;
@@ -221,7 +223,7 @@ namespace g3
         bool compute(int localFrom)
         {
             Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null;
-            ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = FloatRoundingDefects = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
+            ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = FloatRoundingDefects = 0; SlimSkipped = DistanceSplits = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
             Charts = new List<ChartInfo>(); ConeAttempts = new List<ConeAttempt>();
             Overlap = null; Distortion = null; StoredOverlap = null;
             AtlasToInputVertex = AtlasToInputTriangle = TriangleChart = null;
@@ -314,6 +316,18 @@ namespace g3
         internal int AheadFrom = MeshChartSegmentation.LocalFrom;
         /// <summary> for tests: the segmentations computed beside a cone attempt that the charts then used </summary>
         internal int AheadUsed;
+        /// <summary> for tests: how many SLIM retries of charts that overlap without a fold were skipped </summary>
+        internal int SlimSkipped;
+        /// <summary> charts of up to this many triangles are always retried (tests lower it) </summary>
+        internal int SlimRetryFloor = 20000;
+        /// <summary> larger ones too, until SLIM has failed this many times on their line of splits </summary>
+        internal int SlimRetryTries = 3;
+        /// <summary> for tests: splits of overlapping charts by distance instead of by normals </summary>
+        internal int DistanceSplits;
+        /// <summary> only charts of more triangles than this are split by distance (tests lower it) </summary>
+        internal int DistanceSplitFloor = 5000;
+        /// <summary> and whose split by normals would leave under one triangle in this many on one side (tests lower it) </summary>
+        internal int DistanceSplitShare = 500;
         /// <summary> for tests: runs on the second thread before its segmentation </summary>
         internal Action AheadStarted;
 
@@ -441,7 +455,18 @@ namespace g3
                     continue;
                 var a = new List<int>(); var b = new List<int>();
                 for (int i = 0; i < region.Count; ++i) (split[i] == 0 ? a : b).Add(region[i]);
-                Chart[] halves = flattenAll(new List<List<int>> { a, b });
+                Chart parent = leaves[next.Index].Chart;
+                Chart[] halves = flattenAll(new List<List<int>> { a, b }, parent);
+                // The normals of a chart that only overlaps itself can differ on a few triangles only. Where taking
+                // those off does not cure the large rest, split after split takes a few more off it: cut the chart
+                // into two parts far apart instead (#4205)
+                Chart rest = halves[a.Count > b.Count ? 0 : 1];
+                if (parent != null && !parent.Injective && overlapsOnly(parent) && (rest == null || !rest.Injective)
+                    && splitByDistanceInstead(region.Count, Math.Min(a.Count, b.Count), leaves.Count, budget)) {
+                    splitByDistance(region, out a, out b);
+                    ++DistanceSplits;
+                    halves = flattenAll(new List<List<int>> { a, b }, parent);
+                }
                 add(a, halves[0], next.Path + "0", next.Index);
                 add(b, halves[1], next.Path + "1", leaves.Count);
             }
@@ -458,6 +483,45 @@ namespace g3
                 result.Add(c);
             }
             return result;
+        }
+
+        /// <summary> whether a large overlapping chart, whose split by normals left only `smaller` triangles (under one in
+        /// 500) on one side, is split by distance: only while most of the chart budget is free, else halves that still
+        /// overlap use up the limit </summary>
+        internal bool splitByDistanceInstead(int triangles, int smaller, int charts, int budget)
+        {
+            return triangles > DistanceSplitFloor && (long)DistanceSplitShare * smaller < triangles && budget >= 256 && 4L * charts < budget;
+        }
+
+        // two connected parts of a connected region: every triangle goes to the nearer (in steps over edges) of two
+        // triangles far apart
+        void splitByDistance(List<int> region, out List<int> a, out List<int> b)
+        {
+            var side = new Dictionary<int, int>(region.Count);
+            var queue = new Queue<int>();
+            Func<int, int, int> grow = (first, second) => {
+                foreach (int t in region) side[t] = -1;
+                queue.Clear();
+                side[first] = 0; queue.Enqueue(first);
+                if (second >= 0) { side[second] = 1; queue.Enqueue(second); }
+                int last = first;
+                while (queue.Count > 0) {
+                    last = queue.Dequeue();
+                    Index3i neighbours = work.GetTriNeighbourTris(last);
+                    for (int j = 0; j < 3; ++j) {
+                        int s;
+                        if (side.TryGetValue(neighbours[j], out s) && s < 0) {
+                            side[neighbours[j]] = side[last];
+                            queue.Enqueue(neighbours[j]);
+                        }
+                    }
+                }
+                return last;
+            };
+            int from = grow(region[0], -1);
+            grow(from, grow(from, -1));
+            a = new List<int>(); b = new List<int>();
+            foreach (int t in region) (side[t] == 0 ? a : b).Add(t);
         }
 
         static int compareInTree(string x, string y)
@@ -522,23 +586,56 @@ namespace g3
 
         // the regions flattened side by side (each on its own copy of the triangles; the mesh is only read). The charts,
         // and Error where a cut fails, are those of one region after the other
-        Chart[] flattenAll(List<List<int>> regions)
+        Chart[] flattenAll(List<List<int>> regions, Chart split = null)
         {
             var result = new Chart[regions.Count];
             var errors = new string[regions.Count];
             gParallel.ForRange(regions.Count, k => {
                 Chart c = flattenDisc(regions[k], out errors[k]);
                 // BFF is conformal; where it folds (eg at sliver triangles) the flip-free SLIM may be good enough
+                // SLIM keeps triangles from folding, not parts apart. Where it has failed several times on a chart that
+                // overlaps itself without a folded triangle, a large rest is tried again only once the splits have
+                // halved the last chart it failed on: a split often takes only a few triangles off, and there the retry
+                // costs seconds each time (#4205)
+                int failedAt = split == null ? 0 : split.SlimFailedAt, failures = split == null ? 0 : split.SlimFailures;
                 if (c != null && !c.Injective) {
-                    Chart s = slim(c);
-                    if (s != null && s.Info.WithinLimits) c = s;
+                    bool noFold = overlapsOnly(c);
+                    int n = regions[k].Count;
+                    if (skipSlimRetry(noFold, n, failedAt, failures))
+                        System.Threading.Interlocked.Increment(ref SlimSkipped);
+                    else {
+                        Chart s = slim(c);
+                        if (s != null && s.Info.WithinLimits) c = s;
+                        else if (noFold) { failedAt = n; ++failures; }
+                    }
                 }
+                if (c != null) { c.SlimFailedAt = failedAt; c.SlimFailures = failures; }
                 result[k] = c;
             });
             foreach (string error in errors)
                 if (error != null)
                     Error = error;
             return result;
+        }
+
+        // a result with a UV map for every triangle: flipped triangles are left to evaluate()
+        static bool hasMap(ParameterizationResult r)
+        {
+            return r.Succeeded || r.Status == ParameterizationStatus.FlippedTriangles;
+        }
+
+        /// <summary> whether a chart of so many triangles that is not injective goes without the SLIM retry; failedAt
+        /// and failures: the last chart on its line of splits that SLIM could not help, and how many there were </summary>
+        internal bool skipSlimRetry(bool noFold, int triangles, int failedAt, int failures)
+        {
+            return noFold && failures >= SlimRetryTries && triangles > SlimRetryFloor && 2 * triangles > failedAt;
+        }
+
+        // no UV triangle of the chart's map is flipped, of zero area or nearly collapsed
+        static bool overlapsOnly(Chart c)
+        {
+            ParameterizationDistortion d = c.Info.Distortion;
+            return d != null && d.FlippedTriangles + d.DegenerateUVTriangles == 0;
         }
 
         // cut the region into a disc, flatten with BFF (LSCM if BFF fails)
@@ -562,12 +659,14 @@ namespace g3
             }
             ParameterizationResult r = new BoundaryFirstFlattening(disc) { ScaleToSurfaceArea = true }.Compute();
             string method = "bff";
-            if (!r.Succeeded) {
+            bool mapped = hasMap(r);        // a folded BFF map is kept: the overlap test judges it
+            if (!mapped) {
                 r = new LSCMParameterization(disc).Compute();
                 method = "lscm";
+                mapped = r.Succeeded;
             }
             var c = makeChart(disc, cut.CutToInputVertex, cut.CutToInputTriangle, subToWorkV, subToWorkT);
-            if (!r.Succeeded) {
+            if (!mapped) {
                 c.Info.Method = method;
                 return c;   // UV null: not injective, gets the fallback
             }
@@ -602,8 +701,8 @@ namespace g3
             ParameterizationResult r = cf.Compute();
             attempt.Trace = cf.PlacementTrace;
             attempt.StoppedEarly = cf.EarlyStopped;
-            attempt.Cones = r.Succeeded ? cf.ConeVertices.Count : -1;
-            if (!r.Succeeded)
+            attempt.Cones = hasMap(r) ? cf.ConeVertices.Count : -1;
+            if (!hasMap(r))
                 return null;
             var c = makeChart(cf.CutMesh, cf.Cut.CutToInputVertex, cf.Cut.CutToInputTriangle, subToWorkV, subToWorkT);
             evaluate(c, r, "cones");

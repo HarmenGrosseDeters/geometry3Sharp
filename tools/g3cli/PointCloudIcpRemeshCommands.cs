@@ -23,9 +23,9 @@ namespace g3cli
                 Description = "Rigid Iterative Closest Point alignment of a source mesh or point cloud onto a target mesh (g3.MeshICP). " +
                     "Returns translation, rotation quaternion, alignment error, and optionally writes the aligned source mesh.",
             };
-            c.Params.Add(new Param("source", ParamType.String, "source mesh or point cloud file") { Required = true, Positional = true });
+            c.Params.Add(new Param("source", ParamType.String, $"source mesh or point cloud file ({string.Join(", ", MeshFiles.PointCloudReadFormats)})") { Required = true, Positional = true });
             c.Params.Add(new Param("target", ParamType.String, "target mesh file") { Required = true, Positional = true });
-            c.Params.Add(new Param("output", ParamType.String, "optional output path for the aligned source mesh"));
+            c.Params.Add(new Param("output", ParamType.String, "optional output path for the aligned source mesh") { Positional = true });
             c.Params.Add(new Param("max_iterations", ParamType.Integer, "maximum ICP iterations") { Default = 25 });
             c.Params.Add(new Param("max_distance", ParamType.Number, "optional outlier correspondence cutoff distance"));
             c.Params.Add(Binary());
@@ -39,7 +39,7 @@ namespace g3cli
                     throw new CommandException(ResultCodes.InvalidArguments, "'max_distance' must be a finite number > 0");
 
                 var warnings = new List<string>();
-                DMesh3 src = MeshFiles.Read(args.String("source"), warnings, allowEmpty: true);
+                DMesh3 src = MeshFiles.Read(args.String("source"), warnings, allowEmpty: true, allowPointCloudFormats: true);
                 if (src.VertexCount == 0) throw new CommandException(ResultCodes.EmptyMesh, "source has no vertices");
                 DMesh3 target = MeshFiles.Read(args.String("target"), warnings);
 
@@ -84,7 +84,7 @@ namespace g3cli
                 Description = "Reconstruct a closed manifold surface mesh (gs.PointCloudSurface, which estimates and orients normals outward via gs.PointCloudNormals) " +
                     "from a point cloud (.ply, .xyz via mesh reader) or mesh vertices.",
             };
-            c.Params.Add(Input());
+            c.Params.Add(new Param("input", ParamType.String, $"input point cloud or mesh file ({string.Join(", ", MeshFiles.PointCloudReadFormats)})") { Required = true, Positional = true });
             c.Params.Add(Output());
             c.Params.Add(new Param("orient_normals", ParamType.Boolean, "consistently orient estimated normals outward (only true is supported by gs.PointCloudSurface)") { Default = true });
             c.Params.Add(SelfIntersections());
@@ -95,7 +95,7 @@ namespace g3cli
                         "'orient_normals=false' is not supported by gs.PointCloudSurface (which always orients normals outward)");
                 MeshFiles.CheckWritable(args.String("output"));
                 var warnings = new List<string>();
-                DMesh3 input = MeshFiles.Read(args.String("input"), warnings, allowEmpty: true);
+                DMesh3 input = MeshFiles.Read(args.String("input"), warnings, allowEmpty: true, allowPointCloudFormats: true);
                 if (input.VertexCount == 0)
                     throw new CommandException(ResultCodes.EmptyMesh, "input has no vertices");
 

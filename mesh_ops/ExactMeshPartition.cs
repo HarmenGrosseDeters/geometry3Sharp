@@ -317,7 +317,7 @@ namespace g3
             }
         }
 
-        struct SharedThreeHit
+        internal struct SharedThreeHit
         {
             public int A, B, C;
             public int Tri1, Tri2;
@@ -519,9 +519,16 @@ namespace g3
             lastExactPtBound = null;
             lastDefectSheetBoxes = null;
             lastEscSnap = null;
+            lastSpots = null;
             CellVolumeIntervalDecided = 0;
             CellVolumeExactFallback = 0;
         }
+
+        /// <summary> for tests: leave out the last step (TinySpots) </summary>
+        internal bool WithoutTinySpotsForTest = false;
+
+        /// <summary> for tests: act as if the result of the last step (TinySpots) could not be built </summary>
+        internal bool ForceTinySpotsBuildFailureForTest = false;
 
         /// <summary> for tests: bypass the ExactInterval fast-path in compute_cell_exact_volume_and_area and force exact balanced ExactRational.Sum </summary>
         internal bool ForceExactCellVolume = false;
@@ -820,10 +827,15 @@ namespace g3
                 {
                     if (!build_complex_output(sheetKeys, finalPos, finalTris, finalSheets, finalProv))
                         return false;
+                    return finish_clean(sheetKeys.Count, !floorViolated);
+                }
+
+                bool finish_clean(int sheetCount, bool roundingClean)
+                {
                     AbsorbedCells = absorbedList.ToArray();
                     SharedThreeWitnesses = new SharedThreeWitness[0];
-                    RoundingClean = !floorViolated;
-                    Counts["partition_sheets"] = sheetKeys.Count;
+                    RoundingClean = roundingClean;
+                    Counts["partition_sheets"] = sheetCount;
                     Counts["partition_triangles"] = Complex.TriangleCount;
                     Counts["partition_vertices"] = Complex.VertexCount;
                     Counts["partition_absorbed_cells"] = absorbedList.Count;
@@ -960,19 +972,11 @@ namespace g3
                     if (escClean) {
                         if (build_complex_output(escSnap.SheetKeys, escPos, escTris, escSheets, escProv,
                                 setFailureState: false, forceFailForTest: ForceEscalationBuildFailureForTest)) {
-                            AbsorbedCells = absorbedList.ToArray();
-                            SharedThreeWitnesses = new SharedThreeWitness[0];
-                            RoundingClean = !escViolated;
-                            Counts["partition_sheets"] = escSnap.SheetKeys.Count;
-                            Counts["partition_triangles"] = Complex.TriangleCount;
-                            Counts["partition_vertices"] = Complex.VertexCount;
-                            Counts["partition_absorbed_cells"] = absorbedList.Count;
-                            Counts["partition_coupled_escalations"] = 1;
                             // MaxRoundingBound retains the baseline Policy R2 pass value (coupled escalation enforces
                             // the same per-vertex vert_d2_bound via WithinBounds), and partition_shared3_witnesses
                             // stays unset as on baseline-clean runs.
-                            Status = PartitionStatus.Success;
-                            return true;
+                            Counts["partition_coupled_escalations"] = 1;
+                            return finish_clean(escSnap.SheetKeys.Count, !escViolated);
                         }
                         // S4: If building the escalated NTMesh3 fails (e.g. valence limit), fall back to the intact
                         // baseline outputs, witnesses, ExactMaterialVolumes, and OccupancyMaskOfMaterial below.
@@ -982,6 +986,26 @@ namespace g3
                     lastInvertedShellBoxes = savedInvBoxes;
                     lastPinchBoxes = savedPinchBoxes;
                     lastDefectSheetBoxes = savedDefectBoxes;
+                }
+
+                // The last step: the places of what is left, each drawn together into one vertex. Only a result that is clean then is taken, so all
+                // other results stay as they are.
+                TinySpots spots = lastSpots;
+                lastSpots = null;
+                if (spots != null && !WithoutTinySpotsForTest) {
+                    var spotClock = new PhaseClock(lapMs, lapBytes);
+                    bool drawn = spots.TryClean();
+                    spotClock.Lap("tiny_spots");
+                    add_phase_ms("tiny_spots", lapMs["tiny_spots"]);
+                    if (Cancellation.IsCancellationRequested)
+                        return cancelled();
+                    if (drawn && build_complex_output(spots.SheetKeys, spots.Pos, spots.Tris, spots.Sheets, spots.Prov,
+                            setFailureState: false, forceFailForTest: ForceTinySpotsBuildFailureForTest)) {
+                        Counts["partition_spot_steps"] = spots.Steps;
+                        Counts["partition_filled_pieces"] = spots.FilledPieces;
+                        Counts["partition_touching_cavities"] = spots.TouchingCavities;
+                        return finish_clean(spots.SheetKeys.Count, true);
+                    }
                 }
 
                 // Unresolvable defects remain: build self-contained 3D SharedThreeWitnesses deterministically.

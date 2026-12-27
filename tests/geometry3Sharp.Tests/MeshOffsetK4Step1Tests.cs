@@ -13,8 +13,12 @@ namespace geometry3Sharp.Tests
     ///   - Item B: opt-in early certified refusal from centered volumetric thickness 2*|V|/A (default 0 = disabled,
     ///     returns Status.NotResolved, never Empty, AUROC = 0.931 on Wave C1 Inward 0.015 NotResolved).
     /// </summary>
-    public class MeshOffsetK4Step1Tests
+    public class MeshOffsetK4Step1Tests : IDisposable
     {
+        // (the extra levels are for right triangles that the bound from the centre does not certify; the bound of a piece as a whole certifies nearly all of these cases at once)
+        readonly CentreBoundsOnly loose = new CentreBoundsOnly();
+        public void Dispose() { loose.Dispose(); }
+
         static DMesh3 UnitBox() => DegenerateFamilies.Box(Vector3d.Zero, Vector3d.One);
 
         static DMesh3 ThinSlab(double t = 0.05) => DegenerateFamilies.Box(Vector3d.Zero, new Vector3d(1.0, 1.0, t));
