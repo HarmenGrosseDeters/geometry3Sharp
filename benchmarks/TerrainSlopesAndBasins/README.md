@@ -80,7 +80,7 @@ All `520` sanitized result rows (no geometry, no local paths) are published in:
 
 ## Results (`46f041ec` on `origin/master` `9ca7df4d`)
 
-**Not current.** Measured on 2026-12-25 before that day's changes to `TerrainSlopeDesign` (#3859, #3875, #3886, #3892) reached master. Do not quote the slope rates as today's; they are due to be measured again.
+**Not current.** Measured on 2026-12-25 with a library that lacks that day's changes to `TerrainSlopeDesign` (#3859, #3875, #3886, #3892). Do not quote these slope rates as today's; the current ones are under [Random USGS lidar ground](#random-usgs-lidar-ground-cloud-runners).
 
 Zero silent wrong answers across all `40` `pilot` runs, all `400` unseen `main` runs, and all `60` `LocalFrame = true` `stress` runs (`quantized_flat` + `synthetic`). On the `raw_utm` (`LocalFrame = false`) stress subset, the bidirectional catch-vs-region-border check (`1e-5 m`) catches `10/11` `Success` runs where `CatchLines` diverges from `SlopeRegion`'s border by `0.22 mm`–`5.06 mm` (filed as [#3908](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3908)); `0` timeouts, `0` crashes, `0` `not_judged`, `0` runs `> 20 s`.
 
@@ -193,22 +193,35 @@ python3 benchmarks/TerrainSlopesAndBasins/run_usgs.py fetch --data-dir /tmp/usgs
 python3 benchmarks/TerrainSlopesAndBasins/run_usgs.py run --data-dir /tmp/usgs --out /tmp/usgs/rows.jsonl
 ```
 
-### Results, 100 tiles (run 52080990671, library `e6bcd15c`, seed `2026122604`)
+### Results of 2026-12-27 (library `e6bcd15c`)
 
-Slopes with `LocalFrame`, never to be merged into one number:
+[Run 52080990671](https://github.com/HarmenGrosseDeters/geometry3Sharp/actions/runs/52080990671): harness `137feb17`, seed `2026122604`, 50 random and 50 steep tiles, canaries right.
+"Right of built" counts the three slope designs without those that leave the patch (`NoDaylight`, confirmed by the judge). The judge's verdicts as reported:
 
-| Group | Relief | Slopes right | 95 % Wilson CI | Leave the patch (`NoDaylight`, confirmed) | Basins right |
-|---|---|---:|---|---:|---:|
-| `random`, 50 tiles of 80 m | 0.5 to 74.5 m, median 4.9 m | 133 of 133 | [97.2 %, 100 %] | 17 | 50 of 50 |
-| `steep`, 50 tiles of 240 m | 15 to 117 m, median 36 m | 119 of 119 | [96.9 %, 100 %] | 31 | 50 of 50 |
+| Group | Frame | Slopes right of built | Leave the patch | Basins right |
+|---|---|---:|---:|---:|
+| random | `LocalFrame` | 133 of 133 | 17 | 50 of 50 |
+| random | `LocalFrame`, heights in 0.25 m steps | 133 of 134 | 16 | 50 of 50 |
+| random | map coordinates, no `LocalFrame` | 126 of 133 | 17 | 50 of 50 |
+| steep | `LocalFrame` | 118 of 119 | 31 | 48 of 50 |
+| steep | `LocalFrame`, heights in 0.25 m steps | 118 of 119 | 31 | 50 of 50 |
+| steep | map coordinates, no `LocalFrame` | 117 of 120 | 30 | 48 of 50 |
 
-The run's own report has lower numbers, because the judge of that day marked 17 designs of the three frames. An independent check found 16 of them right or rightly refused: hollows behind ridges narrower than the grid,
-level ground exactly at the level asked for, or limits that the guide states (without `LocalFrame` the composite leaves out strips of about a litre). One fill on ground in 0.25 m steps is an exact tie: the ground
-is as steep as the slope, so filling the hollow behind it or not are both right. The judge still marks such a tie.
+A separate blind check drew the 15 tiles with a reported case again and got the same 17 verdicts. It found no wrong slope:
 
-The partial results of all 142 `NoDaylight` designs agree with the ordered slope too (within 2.3 cm, volume within 0.05 %).
+- One exact tie on a quantized tile (a hollow joined at depth exactly 0).
+- One quantized `fill_pad` where the judge's grid is too coarse for a 7 mm ridge.
+- Four basin rows where the judge's half level lies 1.4e-14 above the level the library was asked for, on a flat.
+- The rest are documented limits: two heights at a toe crossing, catch lines and composite volume without `LocalFrame` at map coordinates, and one refusal whose true answer is `NoDaylight`.
 
-**Weakest point:** 14 of the 48 `auto_open` designs of `random` move less than 0.25 m³, because the ground there is nearly level.
+Checked since with the limits of today (5 cm, 5 litres or 1 %):
+
+- The 41 tiles with a reported case or a refusal: judged again, three frames, 492 cases. With `LocalFrame` everything is right except the exact tie. Without it, the documented limits above are still marked.
+- The other 59 tiles: the errors in the rows of the run are within the new limits in all 531 slopes (largest height error 3.2 cm).
+- The partial slopes of all 142 `NoDaylight` designs of the three frames: within 2.3 cm of the ordered slope, volume within 0.05 %.
+
+Weak point: a hollow behind a ridge or neck narrower than about 5 cm passes both ways; `oracle_undecided_vol` says how much that is (at most 22 litres in these cases).
+The two groups are never added into one rate.
 
 ## Usage & Reproduction
 
