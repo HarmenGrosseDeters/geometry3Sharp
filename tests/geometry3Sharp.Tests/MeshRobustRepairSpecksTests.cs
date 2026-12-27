@@ -96,9 +96,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Triangles(kept.Mesh, before.Last()), Triangles(r.Mesh, r.Mesh.TriangleIndices()));
             Assert.Equal(kept.ResultLosses, r.ResultLosses);
             // without the checks of the result it is the plain grid result
-            var plain = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 48, MinVolumeIoU = 0 };
+            var plain = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 48, MinVolumeIoU = 0, RepairF = x => new DMesh3(), ExactResolve = false };
             Assert.True(plain.Apply(), plain.ResultReason);
-            Assert.Equal(0, plain.SpecksDropped);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, plain.ResultPath);
+            Assert.Equal("0 " + before.Count, plain.SpecksDropped + " " + Bodies(plain.Mesh).Count);
         }
 
         [Theory, MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
@@ -113,6 +114,27 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(one.SpecksDropped, r.SpecksDropped);
                 Assert.Equal("", Invariance.Difference(one.Mesh, Invariance.MappedBack(r.Mesh, sim)));
             }
+        }
+
+        /// <summary> two rings apart are repaired one by one: SpecksDropped is the sum </summary>
+        [Fact]
+        public void TwoRings_CountTogether()
+        {
+            DMesh3 one = WithHole(Torus(0.2, 20, 11), 7, 0.35), two = WithHole(Torus(0.2, 20, 11), 0, 0.35);
+            MeshTransforms.Translate(two, new Vector3d(5, 0, 0));
+            MeshRobustRepair r = Repaired(Joined(one, two)), kept = Repaired(Joined(one, two), true);
+            Assert.Equal(2, Bodies(r.Mesh).Count);
+            Assert.InRange(r.SpecksDropped, 2, 40);
+            Assert.Equal(Bodies(kept.Mesh).Count - 2, r.SpecksDropped);
+            // far apart, the grid of both together is too coarse for either: each is repaired alone, and the count is that of these two results
+            MeshTransforms.Translate(two, new Vector3d(400, 0, 0));
+            r = new MeshRobustRepair(Joined(one, two));
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(2, r.ClusterCount);
+            Assert.Equal(2, Bodies(r.Mesh).Count);
+            kept = new MeshRobustRepair(Joined(one, two)) { KeepSpecksForTests = true };
+            Assert.True(kept.Apply(), kept.ResultReason);
+            Assert.Equal(Bodies(kept.Mesh).Count - 2, r.SpecksDropped);
         }
 
         [Fact]
@@ -213,6 +235,35 @@ namespace geometry3Sharp.Tests
                 DMesh3 sheet = new DMesh3();
                 sheet.AppendTriangle(sheet.AppendVertex(new Vector3d(3, -1, -1)), sheet.AppendVertex(new Vector3d(3, 1, -1)), sheet.AppendVertex(new Vector3d(3, 0, 1)));
                 Assert.True(Dropped(speck(3, 0, 0), Joined(walls, sheet)));
+                // what is within a cell counts, and nothing farther away
+                Assert.False(Dropped(speck(3.11, 3, 3), Joined(walls, speck(3, 3, 3))));
+                Assert.True(Dropped(speck(3.25, 3, 3), Joined(walls, speck(3, 3, 3))));
+                // a small part beside the middle of a long triangle, and a second side beside the tip of a body
+                Assert.False(Dropped(Box(new Vector3d(1, 0, 0), new Vector3d(0.03, 0.03, 0.5)), Joined(walls, Box(new Vector3d(0.93, 0, 0.17), new Vector3d(0.03, 0.03, 0.03)))));
+                DMesh3 spike = new DMesh3();
+                int a = spike.AppendVertex(new Vector3d(0.98, -0.02, -0.5)), b = spike.AppendVertex(new Vector3d(1.02, 0, -0.5)), c = spike.AppendVertex(new Vector3d(0.98, 0.02, -0.5)), d = spike.AppendVertex(new Vector3d(0.97, 0, 0.5));
+                foreach (Index3i t in new[] { new Index3i(a, c, b), new Index3i(a, b, d), new Index3i(b, c, d), new Index3i(c, a, d) })
+                    spike.AppendTriangle(t);
+                Assert.True(Invariance.Volume(spike) > 0);
+                Assert.True(Dropped(spike, walls));
+                Assert.False(Dropped(spike, Joined(walls, Box(new Vector3d(1.02, 0, 0.5), new Vector3d(0.03, 0.9, 0.1)))));
+            }
+        }
+
+        /// <summary> a sharp edge: the surface beside the body turns by more than a right angle from its mean direction </summary>
+        [Fact]
+        public void ABodyAtASharpEdge_Stays()
+        {
+            foreach (var (angle, stays) in new[] { (60.0, true), (80, false), (120, false) }) {
+                // the wall x = 1 below the edge in three triangles, and one that goes back from the edge at this angle to the wall
+                var input = new DMesh3();
+                Func<double, double, double, int> v = (x, y, z) => input.AppendVertex(new Vector3d(x, y, z));
+                double rad = angle * MathUtil.Deg2Rad;
+                int p = v(1, 1, 0), lo = v(1, 1, -2), hi = v(1, 1, 2), l = v(1, -1, -3), h = v(1, -1, 3), back = v(1 - 2 * Math.Sin(rad), 1 - 2 * Math.Cos(rad), 0), lo2 = v(1, 1, -2), hi2 = v(1, 1, 2);
+                foreach (Index3i t in new[] { new Index3i(p, l, lo), new Index3i(p, h, l), new Index3i(p, hi, h), new Index3i(hi2, lo2, back) })
+                    input.AppendTriangle(t);
+                Assert.True(input.GetTriNormal(0).x > 0.99 && Math.Abs(input.GetTriNormal(3).x + Math.Cos(rad)) < 1e-9 && input.GetTriNormal(3).y > 0);
+                Assert.Equal(angle + " " + stays, angle + " " + (Dropped(Box(new Vector3d(1, 1, 0), new Vector3d(0.03, 0.03, 0.03)), input) == false));
             }
         }
 
