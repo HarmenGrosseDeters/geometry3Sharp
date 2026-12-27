@@ -221,33 +221,6 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void ASheetOfVeryLowTrianglesOnly_IsNotSearchedAsAWholeForEachRimEdge()
-        {
-            // some micrometres at map coordinates: every triangle is as low as the rounding, none has a neighbour with a normal
-            const int n = 120;
-            const double size = 1e-6;
-            Func<double, double, double, Vector3d> place = (x, y, z) => size * new Vector3d(x, y, z) + new Vector3d(500000.3, 5000000.7, 100.1);
-            var sheet = new DMesh3();
-            for (int i = 0; i <= n; ++i)
-                for (int j = 0; j <= n; ++j)
-                    sheet.AppendVertex(place(-5 + 70.0 * i / n, -10 + 105.0 * j / n, 15));
-            for (int i = 0; i < n; ++i)
-                for (int j = 0; j < n; ++j) {
-                    int a = i * (n + 1) + j;
-                    sheet.AppendTriangle(a, a + n + 1, a + n + 2);
-                    sheet.AppendTriangle(a, a + n + 2, a + 1);
-                }
-            DMesh3 box = SheetGeometry.Box(0, 0, 0, 60, 100, 40);
-            foreach (int vid in box.VertexIndices().ToList()) {
-                Vector3d p = box.GetVertex(vid);
-                box.SetVertex(vid, place(p.x, p.y, p.z));
-            }
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            new MeshSheetExtension { Sheet = sheet, Workpiece = box }.Compute();
-            Assert.True(watch.Elapsed.TotalSeconds < 5, watch.Elapsed.ToString());      // (a second; 9 with the search)
-        }
-
-        [Fact]
         public void ARowOfVeryLowTrianglesThatRises_IsContinuedAsItRises()
         {
             // (rounding can turn these triangles by 2e-3, a tenth of what they rise by)
@@ -264,6 +237,42 @@ namespace geometry3Sharp.Tests
                 Assert.False(op.Report.Extended);
                 Assert.Equal(0, op.Report.U);
                 Assert.Equal(0, op.Report.URelativeToWorkpiece);
+            }
+        }
+
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+MeshSheetExtensionStitchedPartsTests.`) still select them
+        public class WallClock
+        {
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class MeshSheetExtensionStitchedPartsTests
+            {
+                [Fact]
+                public void ASheetOfVeryLowTrianglesOnly_IsNotSearchedAsAWholeForEachRimEdge()
+                {
+                    // some micrometres at map coordinates: every triangle is as low as the rounding, none has a neighbour with a normal
+                    const int n = 120;
+                    const double size = 1e-6;
+                    Func<double, double, double, Vector3d> place = (x, y, z) => size * new Vector3d(x, y, z) + new Vector3d(500000.3, 5000000.7, 100.1);
+                    var sheet = new DMesh3();
+                    for (int i = 0; i <= n; ++i)
+                        for (int j = 0; j <= n; ++j)
+                            sheet.AppendVertex(place(-5 + 70.0 * i / n, -10 + 105.0 * j / n, 15));
+                    for (int i = 0; i < n; ++i)
+                        for (int j = 0; j < n; ++j) {
+                            int a = i * (n + 1) + j;
+                            sheet.AppendTriangle(a, a + n + 1, a + n + 2);
+                            sheet.AppendTriangle(a, a + n + 2, a + 1);
+                        }
+                    DMesh3 box = SheetGeometry.Box(0, 0, 0, 60, 100, 40);
+                    foreach (int vid in box.VertexIndices().ToList()) {
+                        Vector3d p = box.GetVertex(vid);
+                        box.SetVertex(vid, place(p.x, p.y, p.z));
+                    }
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    new MeshSheetExtension { Sheet = sheet, Workpiece = box }.Compute();
+                    Assert.True(watch.Elapsed.TotalSeconds < 5, watch.Elapsed.ToString());      // (a second; 9 with the search)
+                }
             }
         }
     }

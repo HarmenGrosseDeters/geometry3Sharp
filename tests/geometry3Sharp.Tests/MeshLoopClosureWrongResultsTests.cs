@@ -159,23 +159,32 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // nothing to close: refused at once (the first took a minute, the second threw)
-        [Fact]
-        public void ATriangleThatIsAPoint_OrAnEmptyLoop_IsRefused()
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+MeshLoopClosureWrongResultsTests.`) still select them
+        public class WallClock
         {
-            var plane = new Frame3f(new Vector3f(0, -1, 0), Vector3f.AxisY, 1);
-            var m = new DMesh3();
-            for (int i = 0; i < 3; ++i)
-                m.AppendVertex(new Vector3d(1, 2, 3));
-            m.AppendTriangle(0, 1, 2);
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            Assert.False(new MeshLoopClosure(m, new MeshBoundaryLoops(m)[0]) { FlatClosePlane = plane }.Close());
-            Assert.True(watch.Elapsed.TotalSeconds < 10, watch.Elapsed.ToString());         // (it is a matter of microseconds)
-            Assert.Equal(1, m.TriangleCount);
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class MeshLoopClosureWrongResultsTests
+            {
+                // nothing to close: refused at once (the first took a minute, the second threw)
+                [Fact]
+                public void ATriangleThatIsAPoint_OrAnEmptyLoop_IsRefused()
+                {
+                    var plane = new Frame3f(new Vector3f(0, -1, 0), Vector3f.AxisY, 1);
+                    var m = new DMesh3();
+                    for (int i = 0; i < 3; ++i)
+                        m.AppendVertex(new Vector3d(1, 2, 3));
+                    m.AppendTriangle(0, 1, 2);
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    Assert.False(new MeshLoopClosure(m, new MeshBoundaryLoops(m)[0]) { FlatClosePlane = plane }.Close());
+                    Assert.True(watch.Elapsed.TotalSeconds < 10, watch.Elapsed.ToString());         // (it is a matter of microseconds)
+                    Assert.Equal(1, m.TriangleCount);
 
-            DMesh3 box = new TrivialBox3Generator().Generate().MakeDMesh(), before = new DMesh3(box);
-            Assert.False(new MeshLoopClosure(box, new EdgeLoop(box, new int[0], new int[0], false)) { FlatClosePlane = plane }.Close());
-            Assert.Equal("", Invariance.Difference(before, box));
+                    DMesh3 box = new TrivialBox3Generator().Generate().MakeDMesh(), before = new DMesh3(box);
+                    Assert.False(new MeshLoopClosure(box, new EdgeLoop(box, new int[0], new int[0], false)) { FlatClosePlane = plane }.Close());
+                    Assert.Equal("", Invariance.Difference(before, box));
+                }
+            }
         }
     }
 }

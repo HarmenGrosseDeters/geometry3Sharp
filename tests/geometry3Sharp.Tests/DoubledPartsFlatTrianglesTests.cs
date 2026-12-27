@@ -481,39 +481,6 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void ManyPointsOnOneLine_AreReadInAWalkAlongIt()
-        {
-            // four walls at the z axis: two that go through, one that is split at all points and one at every second point. Triangles on the axis close them
-            const int n = 1024;
-            Vector3d at(double x, double y, int i) => new Vector3d(x, y, i / 1024.0);
-            Vector2d[] d = { new Vector2d(1, 0), new Vector2d(0, 1), new Vector2d(-1, 0), new Vector2d(0, -1) };
-            var m = new DMesh3();
-            Action<Vector3d, Vector3d, Vector3d> add = (a, b, c) => {
-                m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c));
-                m.AppendTriangle(m.AppendVertex(b), m.AppendVertex(a), m.AppendVertex(c));
-            };
-            for (int s = 0; s < 4; ++s) {
-                Vector2d p = d[s], q = d[(s + 1) % 4];
-                foreach (int z in new[] { 0, n })
-                    add(at(0, 0, z), at(p.x, p.y, z), at(q.x, q.y, z));
-                add(at(p.x, p.y, 0), at(q.x, q.y, 0), at(q.x, q.y, n));
-                add(at(p.x, p.y, 0), at(q.x, q.y, n), at(p.x, p.y, n));
-                add(at(0, 0, n), at(p.x, p.y, 0), at(p.x, p.y, n));
-                int step = s == 1 ? 1 : s == 2 ? 2 : n;
-                for (int i = 0; i < n; i += step) {
-                    add(at(0, 0, i), at(0, 0, i + step), at(p.x, p.y, 0));
-                    if (i > 0)
-                        add(at(0, 0, 0), at(0, 0, i), at(0, 0, i + step));
-                }
-            }
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            DoubledParts found = DoubledParts.Find(m, 0.45);
-            Assert.True(watch.Elapsed.TotalSeconds < 3, watch.Elapsed.ToString());         // (0.1 s; half a minute when each edge was walked along by itself)
-            Assert.Equal(4, found.Parts);
-            Assert.InRange(found.Volume, 2 - 1e-9, 2 + 1e-9);
-        }
-
-        [Fact]
         public void Join_AWallWhosePointIsOnTheEdge_HasNoOrder()
         {
             Vector3d a = new Vector3d(0, 0, 0), b = new Vector3d(6, 10, 14);
@@ -544,6 +511,48 @@ namespace geometry3Sharp.Tests
                     new DoubledPartChambers.Wall { Patch = 2, Third = at(-1e-9, 0, 0.5), Along = true } }));
                 // (each front faces the back of the wall before it: three chambers)
                 Assert.Equal(3, chambers.Count);
+            }
+        }
+
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+DoubledPartsFlatTrianglesTests.`) still select them
+        public class WallClock
+        {
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class DoubledPartsFlatTrianglesTests
+            {
+                [Fact]
+                public void ManyPointsOnOneLine_AreReadInAWalkAlongIt()
+                {
+                    // four walls at the z axis: two that go through, one that is split at all points and one at every second point. Triangles on the axis close them
+                    const int n = 1024;
+                    Vector3d at(double x, double y, int i) => new Vector3d(x, y, i / 1024.0);
+                    Vector2d[] d = { new Vector2d(1, 0), new Vector2d(0, 1), new Vector2d(-1, 0), new Vector2d(0, -1) };
+                    var m = new DMesh3();
+                    Action<Vector3d, Vector3d, Vector3d> add = (a, b, c) => {
+                        m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c));
+                        m.AppendTriangle(m.AppendVertex(b), m.AppendVertex(a), m.AppendVertex(c));
+                    };
+                    for (int s = 0; s < 4; ++s) {
+                        Vector2d p = d[s], q = d[(s + 1) % 4];
+                        foreach (int z in new[] { 0, n })
+                            add(at(0, 0, z), at(p.x, p.y, z), at(q.x, q.y, z));
+                        add(at(p.x, p.y, 0), at(q.x, q.y, 0), at(q.x, q.y, n));
+                        add(at(p.x, p.y, 0), at(q.x, q.y, n), at(p.x, p.y, n));
+                        add(at(0, 0, n), at(p.x, p.y, 0), at(p.x, p.y, n));
+                        int step = s == 1 ? 1 : s == 2 ? 2 : n;
+                        for (int i = 0; i < n; i += step) {
+                            add(at(0, 0, i), at(0, 0, i + step), at(p.x, p.y, 0));
+                            if (i > 0)
+                                add(at(0, 0, 0), at(0, 0, i), at(0, 0, i + step));
+                        }
+                    }
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    DoubledParts found = DoubledParts.Find(m, 0.45);
+                    Assert.True(watch.Elapsed.TotalSeconds < 3, watch.Elapsed.ToString());         // (0.1 s; half a minute when each edge was walked along by itself)
+                    Assert.Equal(4, found.Parts);
+                    Assert.InRange(found.Volume, 2 - 1e-9, 2 + 1e-9);
+                }
             }
         }
     }
