@@ -404,5 +404,97 @@ namespace geometry3Sharp.CadIO.Tests
             Assert.Throws<ArgumentOutOfRangeException>(() => new IfcMapConversion("EPSG:25832", 0, 0, 0, 1, 0, -2.0));
             Assert.Throws<ArgumentOutOfRangeException>(() => new IfcMapConversion("EPSG:25832", 0, 0, 0, 1, 0, double.NaN));
         }
+
+        [Fact]
+        public void Ifc_SkippedUnsupportedShapes_CountedAndNamedInWarnings()
+        {
+            string ifc = Header +
+                "#1=IFCPOLYLINE((#2,#3));\n" +
+                "#2=IFCCARTESIANPOINT((0.,0.,0.));\n" +
+                "#3=IFCCARTESIANPOINT((1.,0.,0.));\n" +
+                "#4=IFCEXTRUDEDAREASOLID($,$,$,10.);\n" +
+                "#5=IFCEXTRUDEDAREASOLID($,$,$,20.);\n" +
+                "#6=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#4,#5);\n" +
+                "#7=IFCREVOLVEDAREASOLID($,$,$,1.5);\n" +
+                "#8=IFCSWEPTDISKSOLID($,0.5,$,0.,1.);\n" +
+                "#10=IFCSHAPEREPRESENTATION($,'Axis','Curve2D',(#1));\n" +
+                "#11=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#4,#6));\n" +
+                "#12=IFCPRODUCTDEFINITIONSHAPE($,$,(#10,#11));\n" +
+                "#13=IFCWALL('guid-skip',$,'SkippedWall',$,$,$,#12,$);\n" +
+                Footer;
+
+            IfcReadResult r = IfcPolygonalReader.ReadString(ifc);
+            Assert.True(r.Ok, r.Error);
+            Assert.Empty(r.Model.Elements);
+            Assert.Contains(r.Warnings, w => w.Contains("IFCEXTRUDEDAREASOLID") && w.Contains("2"));
+            Assert.Contains(r.Warnings, w => w.Contains("IFCBOOLEANCLIPPINGRESULT") && w.Contains("1"));
+            Assert.Contains(r.Warnings, w => w.Contains("IFCPOLYLINE") && w.Contains("1"));
+            Assert.Contains(r.Warnings, w => w.Contains("IFCREVOLVEDAREASOLID") && w.Contains("1"));
+            Assert.Contains(r.Warnings, w => w.Contains("IFCSWEPTDISKSOLID") && w.Contains("1"));
+        }
+
+        [Fact]
+        public void Ifc_MappedItemAndSurfaceModels_ExtractPlacedMeshesAndGuardCycles()
+        {
+            // Unit box mapped via non-trivial MappingOrigin (1,0,0) and mirrored non-uniform target transform.
+            string ifc = Header +
+                "#1=IFCCARTESIANPOINTLIST3D(((1.,0.,0.),(2.,0.,0.),(2.,1.,0.),(1.,1.,0.),(1.,0.,1.),(2.,0.,1.),(2.,1.,1.),(1.,1.,1.)));\n" +
+                "#2=IFCTRIANGULATEDFACESET(#1,$,.T.,((1,4,3),(1,3,2),(5,6,7),(5,7,8),(1,2,6),(1,6,5),(4,8,7),(4,7,3),(1,5,8),(1,8,4),(2,3,7),(2,7,6)),$);\n" +
+                "#3=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#2));\n" +
+                "#4=IFCCARTESIANPOINT((1.,0.,0.));\n" +
+                "#5=IFCAXIS2PLACEMENT3D(#4,$,$);\n" +
+                "#6=IFCREPRESENTATIONMAP(#5,#3);\n" +
+                "#7=IFCCARTESIANPOINT((10.,20.,30.));\n" +
+                "#8=IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM($,$,#7,-2.,$,3.,4.);\n" +
+                "#9=IFCMAPPEDITEM(#6,#8);\n" +
+                "#10=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#9));\n" +
+                "#11=IFCPRODUCTDEFINITIONSHAPE($,$,(#10));\n" +
+                "#12=IFCSANITARYTERMINAL('guid-basin',$,'Basin',$,$,$,#11,$,$);\n" +
+                // Open shell surface model (single quad, area = 6).
+                "#20=IFCCARTESIANPOINT((0.,0.,0.));\n" +
+                "#21=IFCCARTESIANPOINT((2.,0.,0.));\n" +
+                "#22=IFCCARTESIANPOINT((2.,3.,0.));\n" +
+                "#23=IFCCARTESIANPOINT((0.,3.,0.));\n" +
+                "#24=IFCPOLYLOOP((#20,#21,#22,#23));\n" +
+                "#25=IFCFACEOUTERBOUND(#24,.T.);\n" +
+                "#26=IFCFACE((#25));\n" +
+                "#27=IFCOPENSHELL((#26));\n" +
+                "#28=IFCSHELLBASEDSURFACEMODEL((#27));\n" +
+                "#29=IFCCONNECTEDFACESET((#26));\n" +
+                "#30=IFCFACEBASEDSURFACEMODEL((#29));\n" +
+                Footer;
+
+            IfcReadResult r = IfcPolygonalReader.ReadString(ifc);
+            Assert.True(r.Ok, r.Error);
+            Assert.Equal(3, r.Model.Elements.Count);
+
+            // Mapped item: mirrored box (-2 * 3 * 4 = 24 positive volume after winding flip).
+            IfcMeshElement basin = r.Model.Elements[0];
+            Assert.Equal("IFCSANITARYTERMINAL", basin.IfcType);
+            Assert.Equal("Basin", basin.Name);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(basin.Mesh));
+            Vector2d va = MeshMeasurements.VolumeArea(basin.Mesh, basin.Mesh.TriangleIndices(), basin.Mesh.GetVertex);
+            Assert.True(Math.Abs(va.x - 24.0) < 1e-12, "Expected mirrored mapped volume +24, got " + va.x);
+            Assert.True((basin.Mesh.CachedBounds.Min - new Vector3d(8.0, 20.0, 30.0)).Length < 1e-12);
+            Assert.True((basin.Mesh.CachedBounds.Max - new Vector3d(10.0, 23.0, 34.0)).Length < 1e-12);
+
+            // ShellBasedSurfaceModel and FaceBasedSurfaceModel.
+            Assert.Equal("IFCSHELLBASEDSURFACEMODEL", r.Model.Elements[1].IfcType);
+            Assert.Equal(2, r.Model.Elements[1].Mesh.TriangleCount);
+            Assert.True(Math.Abs(MeshMeasurements.VolumeArea(r.Model.Elements[1].Mesh, r.Model.Elements[1].Mesh.TriangleIndices(), r.Model.Elements[1].Mesh.GetVertex).y - 6.0) < 1e-12);
+
+            Assert.Equal("IFCFACEBASEDSURFACEMODEL", r.Model.Elements[2].IfcType);
+            Assert.Equal(2, r.Model.Elements[2].Mesh.TriangleCount);
+
+            // Cyclic IFCREPRESENTATIONMAP must return CyclicPlacement.
+            string cycleIfc = Header +
+                "#1=IFCMAPPEDITEM(#2,$);\n" +
+                "#2=IFCREPRESENTATIONMAP($,#3);\n" +
+                "#3=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#1));\n" +
+                "#4=IFCPRODUCTDEFINITIONSHAPE($,$,(#3));\n" +
+                "#5=IFCWALL('g',$,'Cyclic',$,$,$,#4,$);\n" +
+                Footer;
+            Assert.Equal(IfcStatus.CyclicPlacement, IfcPolygonalReader.ReadString(cycleIfc).Status);
+        }
     }
 }

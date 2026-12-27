@@ -8,11 +8,12 @@ using System.Threading;
 namespace g3
 {
     /// <summary>
-    /// Clean-room IFC4 polygonal subset reader built on ISO 10303-21 (STEP-SPF).
+    /// Clean-room IFC2x3 / IFC4 polygonal subset reader built on ISO 10303-21 (STEP-SPF).
     /// Supports <c>IfcTriangulatedFaceSet</c> (with optional <c>PnIndex</c>), <c>IfcPolygonalFaceSet</c>
-    /// (<c>IfcIndexedPolygonalFace</c> and <c>IfcIndexedPolygonalFaceWithVoids</c>), <c>IfcFacetedBrep</c>
-    /// (<c>IfcClosedShell</c> / <c>IfcFace</c> / <c>IfcFaceOuterBound</c> / <c>IfcFaceBound</c> / <c>IfcPolyLoop</c>),
-    /// chained <c>IfcLocalPlacement</c> / <c>IfcAxis2Placement3D</c>, and <c>IfcMapConversion</c>.
+    /// (<c>IfcIndexedPolygonalFace</c> and <c>IfcIndexedPolygonalFaceWithVoids</c>), <c>IfcFacetedBrep</c>,
+    /// <c>IfcShellBasedSurfaceModel</c> / <c>IfcFaceBasedSurfaceModel</c> (<c>IfcClosedShell</c> / <c>IfcOpenShell</c> / <c>IfcConnectedFaceSet</c>),
+    /// <c>IfcMappedItem</c> / <c>IfcRepresentationMap</c>, chained <c>IfcLocalPlacement</c> / <c>IfcAxis2Placement3D</c>, and <c>IfcMapConversion</c>.
+    /// Every skipped geometric representation item is counted and named in <see cref="IfcReadResult.Warnings"/>.
     /// </summary>
     public static class IfcPolygonalReader
     {
@@ -101,7 +102,7 @@ namespace g3
                 var spf = new StepSpfParser(reader, options, warnings, cancellationToken);
                 spf.Parse();
 
-                var builder = new Builder(spf.Entities, spf.Schemas, options, warnings, cancellationToken);
+                var builder = new Builder(spf.Entities, spf.EntityTypeNames, spf.Schemas, options, warnings, cancellationToken);
                 IfcModel model = builder.Build();
                 return new IfcReadResult(IfcStatus.Ok, model, warnings, null);
             } catch (StepAbortException ex) {
@@ -113,16 +114,36 @@ namespace g3
         {
             public readonly Matrix3d Linear;
             public readonly Vector3d Translation;
+            public readonly bool FlipsOrientation;
 
             public Affine3d(Matrix3d linear, Vector3d translation)
             {
                 Linear = linear;
                 Translation = translation;
+                double maxAbs = 0.0;
+                maxAbs = Math.Max(maxAbs, Math.Max(Math.Abs(linear.Row0.x), Math.Max(Math.Abs(linear.Row0.y), Math.Abs(linear.Row0.z))));
+                maxAbs = Math.Max(maxAbs, Math.Max(Math.Abs(linear.Row1.x), Math.Max(Math.Abs(linear.Row1.y), Math.Abs(linear.Row1.z))));
+                maxAbs = Math.Max(maxAbs, Math.Max(Math.Abs(linear.Row2.x), Math.Max(Math.Abs(linear.Row2.y), Math.Abs(linear.Row2.z))));
+                if (maxAbs > 0.0 && CadInternalMath.IsFinite(maxAbs)) {
+                    double s = CadInternalMath.Pow2Inv(maxAbs);
+                    Vector3d r0 = linear.Row0 * s;
+                    Vector3d r1 = linear.Row1 * s;
+                    Vector3d r2 = linear.Row2 * s;
+                    FlipsOrientation = r0.Dot(r1.Cross(r2)) < 0.0;
+                } else {
+                    FlipsOrientation = false;
+                }
             }
 
             public static readonly Affine3d Identity = new Affine3d(Matrix3d.Identity, Vector3d.Zero);
 
             public Vector3d Apply(Vector3d p) => Linear * p + Translation;
+
+            public Affine3d InvertRigid()
+            {
+                Matrix3d rt = Linear.Transpose();
+                return new Affine3d(rt, -(rt * Translation));
+            }
 
             public static Affine3d Compose(Affine3d parent, Affine3d local)
             {
@@ -133,6 +154,7 @@ namespace g3
         private sealed class Builder
         {
             private readonly Dictionary<int, StepEntity> entities;
+            private readonly Dictionary<int, string> entityTypeNames;
             private readonly List<string> schemas;
             private readonly IfcReadOptions options;
             private readonly List<string> warnings;
@@ -140,17 +162,23 @@ namespace g3
             private readonly Dictionary<int, (Affine3d xform, int depth)> placementCache = new Dictionary<int, (Affine3d, int)>();
             private readonly Dictionary<int, Vector3d[]> pointListCache = new Dictionary<int, Vector3d[]>();
             private readonly HashSet<int> visitedGeomIds = new HashSet<int>();
+            private readonly HashSet<int> visitedSkippedIds = new HashSet<int>();
+            private readonly HashSet<int> activeRepMaps = new HashSet<int>();
+            private readonly Dictionary<string, int> skippedRepItemCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             private readonly List<IfcMeshElement> elements = new List<IfcMeshElement>();
             private IfcMapConversion? mapConversion;
+            private int emittedItemCount;
 
             public Builder(
                 Dictionary<int, StepEntity> entities,
+                Dictionary<int, string> entityTypeNames,
                 List<string> schemas,
                 IfcReadOptions options,
                 List<string> warnings,
                 CancellationToken cancellationToken)
             {
                 this.entities = entities;
+                this.entityTypeNames = entityTypeNames;
                 this.schemas = schemas;
                 this.options = options;
                 this.warnings = warnings;
@@ -194,20 +222,7 @@ namespace g3
                             !string.Equals(rep.TypeName, "IFCSHAPEREPRESENTATION", StringComparison.Ordinal)) {
                             continue;
                         }
-                        if (rep.Args.Count < 4 || rep.Args[3].Kind != StepValueKind.List || rep.Args[3].ListValue == null)
-                            continue;
-
-                        var items = rep.Args[3].ListValue!;
-                        for (int k = 0; k < items.Count; ++k) {
-                            if (items[k].Kind != StepValueKind.EntityRef) continue;
-                            int itemId = items[k].RefId;
-                            if (!entities.TryGetValue(itemId, out StepEntity? item)) continue;
-                            if (!IsDirectGeometryType(item.TypeName)) continue;
-                            visitedGeomIds.Add(itemId);
-                            DMesh3? mesh = BuildGeometryItem(item, placement);
-                            if (mesh != null)
-                                elements.Add(new IfcMeshElement(ent.Id, item.Id, ent.TypeName, name, mesh));
-                        }
+                        ProcessShapeRepresentation(ent, name, rep, placement, mapDepth: 0);
                     }
                 }
 
@@ -219,7 +234,7 @@ namespace g3
                         ResolveLocalPlacement(ent.Id);
                 }
 
-                // Pass 3: Emit standalone geometry items not already claimed by an IfcProduct.
+                // Pass 3: Emit standalone geometry items not already claimed by an IfcProduct (or mapped item).
                 for (int i = 0; i < orderedIds.Count; ++i) {
                     cancellationToken.ThrowIfCancellationRequested();
                     StepEntity ent = entities[orderedIds[i]];
@@ -231,14 +246,218 @@ namespace g3
                         elements.Add(new IfcMeshElement(ent.Id, ent.Id, ent.TypeName, string.Empty, mesh));
                 }
 
+                // Pass 4: Account for standalone unsupported geometry entities not referenced by any representation.
+                if (entityTypeNames.Count > 0) {
+                    var skippedIds = new List<int>(entityTypeNames.Keys);
+                    skippedIds.Sort();
+                    for (int i = 0; i < skippedIds.Count; ++i) {
+                        int id = skippedIds[i];
+                        if (visitedSkippedIds.Contains(id))
+                            continue;
+                        string typeName = entityTypeNames[id];
+                        if (IsKnownUnsupportedGeometryType(typeName))
+                            IncrementSkipped(id, typeName);
+                    }
+                }
+
+                if (skippedRepItemCounts.Count > 0) {
+                    var skippedKeys = new List<string>(skippedRepItemCounts.Keys);
+                    skippedKeys.Sort(StringComparer.OrdinalIgnoreCase);
+                    for (int i = 0; i < skippedKeys.Count; ++i) {
+                        string k = skippedKeys[i];
+                        AddWarning("Skipped " + skippedRepItemCounts[k] + " unsupported IFC representation item(s) of type '" + k + "'.");
+                    }
+                }
+
                 return new IfcModel(schemas, elements, mapConversion);
+            }
+
+            private void ProcessShapeRepresentation(StepEntity ownerEnt, string ownerName, StepEntity rep, Affine3d placement, int mapDepth)
+            {
+                if (rep.Args.Count < 4 || rep.Args[3].Kind != StepValueKind.List || rep.Args[3].ListValue == null)
+                    return;
+
+                var items = rep.Args[3].ListValue!;
+                for (int k = 0; k < items.Count; ++k) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (items[k].Kind != StepValueKind.EntityRef) continue;
+                    int itemId = items[k].RefId;
+                    if (!entities.TryGetValue(itemId, out StepEntity? item)) {
+                        string skippedType = entityTypeNames.TryGetValue(itemId, out string? tn) ? tn : "UNKNOWN";
+                        IncrementSkipped(itemId, skippedType);
+                        continue;
+                    }
+
+                    if (string.Equals(item.TypeName, "IFCMAPPEDITEM", StringComparison.Ordinal)) {
+                        ExpandMappedItem(ownerEnt, ownerName, item, placement, mapDepth);
+                        continue;
+                    }
+
+                    if (!IsDirectGeometryType(item.TypeName)) {
+                        IncrementSkipped(itemId, item.TypeName);
+                        continue;
+                    }
+
+                    if (++emittedItemCount > Math.Max(1, options.MaxEntities))
+                        throw Abort(IfcStatus.LimitExceeded, "Expanded IFC representation item count exceeds MaxEntities (" + options.MaxEntities + ").");
+
+                    visitedGeomIds.Add(itemId);
+                    DMesh3? mesh = BuildGeometryItem(item, placement);
+                    if (mesh != null)
+                        elements.Add(new IfcMeshElement(ownerEnt.Id, item.Id, ownerEnt.TypeName, ownerName, mesh));
+                }
+            }
+
+            private void ExpandMappedItem(StepEntity ownerEnt, string ownerName, StepEntity mappedItem, Affine3d placement, int mapDepth)
+            {
+                if (mappedItem.Args.Count < 2 || mappedItem.Args[0].Kind != StepValueKind.EntityRef)
+                    throw Abort(IfcStatus.InvalidFormat, "Invalid IFCMAPPEDITEM #" + mappedItem.Id + ".");
+
+                int mapId = mappedItem.Args[0].RefId;
+                if (!entities.TryGetValue(mapId, out StepEntity? repMap) ||
+                    !string.Equals(repMap.TypeName, "IFCREPRESENTATIONMAP", StringComparison.Ordinal) ||
+                    repMap.Args.Count < 2 ||
+                    repMap.Args[1].Kind != StepValueKind.EntityRef) {
+                    throw Abort(IfcStatus.InvalidFormat, "IFCMAPPEDITEM #" + mappedItem.Id + " references invalid IFCREPRESENTATIONMAP #" + mapId + ".");
+                }
+
+                if (!activeRepMaps.Add(mapId))
+                    throw Abort(IfcStatus.CyclicPlacement, "Cyclic IFCREPRESENTATIONMAP detected involving #" + mapId + ".");
+                if (mapDepth >= options.MaxNestingDepth) {
+                    activeRepMaps.Remove(mapId);
+                    throw Abort(IfcStatus.NestingDepthExceeded, "IFCMAPPEDITEM nesting depth exceeds MaxNestingDepth (" + options.MaxNestingDepth + ").");
+                }
+
+                try {
+                    if (!entities.TryGetValue(repMap.Args[1].RefId, out StepEntity? mappedRep) ||
+                        !string.Equals(mappedRep.TypeName, "IFCSHAPEREPRESENTATION", StringComparison.Ordinal)) {
+                        string skippedType = entityTypeNames.TryGetValue(repMap.Args[1].RefId, out string? tn) ? tn : "UNKNOWN";
+                        IncrementSkipped(repMap.Args[1].RefId, skippedType);
+                        return;
+                    }
+
+                    Affine3d invOrigin = Affine3d.Identity;
+                    if (repMap.Args[0].Kind == StepValueKind.EntityRef)
+                        invOrigin = ResolveAxis2Placement(repMap.Args[0].RefId).InvertRigid();
+
+                    Affine3d mappingTarget = Affine3d.Identity;
+                    if (mappedItem.Args[1].Kind == StepValueKind.EntityRef)
+                        mappingTarget = ResolveCartesianTransform3D(mappedItem.Args[1].RefId);
+
+                    Affine3d childPlacement = Affine3d.Compose(Affine3d.Compose(placement, mappingTarget), invOrigin);
+                    ProcessShapeRepresentation(ownerEnt, ownerName, mappedRep, childPlacement, mapDepth + 1);
+                } finally {
+                    activeRepMaps.Remove(mapId);
+                }
+            }
+
+            private Affine3d ResolveCartesianTransform3D(int id)
+            {
+                if (!entities.TryGetValue(id, out StepEntity? ent))
+                    throw Abort(IfcStatus.InvalidFormat, "Missing transformation operator #" + id + ".");
+
+                bool isUniform = string.Equals(ent.TypeName, "IFCCARTESIANTRANSFORMATIONOPERATOR3D", StringComparison.Ordinal);
+                bool isNonUniform = string.Equals(ent.TypeName, "IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM", StringComparison.Ordinal);
+                if (!isUniform && !isNonUniform)
+                    throw Abort(IfcStatus.InvalidFormat, "Unsupported mapping target #" + id + " (" + ent.TypeName + ").");
+
+                Vector3d loc = (ent.Args.Count >= 3 && ent.Args[2].Kind == StepValueKind.EntityRef)
+                    ? ResolveCartesianPoint(ent.Args[2].RefId)
+                    : Vector3d.Zero;
+                double s1 = (ent.Args.Count >= 4 && ent.Args[3].Kind != StepValueKind.Null && ent.Args[3].Kind != StepValueKind.Derived)
+                    ? RequireDouble(ent.Args[3], ent.TypeName + ".Scale", id)
+                    : 1.0;
+                double s2 = s1;
+                double s3 = s1;
+                if (isNonUniform) {
+                    if (ent.Args.Count >= 6 && ent.Args[5].Kind != StepValueKind.Null && ent.Args[5].Kind != StepValueKind.Derived)
+                        s2 = RequireDouble(ent.Args[5], ent.TypeName + ".Scale2", id);
+                    if (ent.Args.Count >= 7 && ent.Args[6].Kind != StepValueKind.Null && ent.Args[6].Kind != StepValueKind.Derived)
+                        s3 = RequireDouble(ent.Args[6], ent.TypeName + ".Scale3", id);
+                }
+                if (s1 == 0.0 || s2 == 0.0 || s3 == 0.0)
+                    throw Abort(IfcStatus.InvalidFormat, ent.TypeName + " #" + id + " has zero scale factor.");
+
+                Vector3d axis3 = (ent.Args.Count >= 5 && ent.Args[4].Kind == StepValueKind.EntityRef)
+                    ? ResolveDirection(ent.Args[4].RefId)
+                    : Vector3d.AxisZ;
+                Vector3d u3 = CadInternalMath.ScaleAndNormalize(axis3);
+                if (u3.x == 0.0 && u3.y == 0.0 && u3.z == 0.0)
+                    u3 = Vector3d.AxisZ;
+
+                Vector3d axis1 = (ent.Args.Count >= 1 && ent.Args[0].Kind == StepValueKind.EntityRef)
+                    ? ResolveDirection(ent.Args[0].RefId)
+                    : Vector3d.AxisX;
+                Vector3d r1 = CadInternalMath.ScaleAndNormalize(axis1);
+                if (r1.x == 0.0 && r1.y == 0.0 && r1.z == 0.0)
+                    r1 = (Math.Abs(u3.x) < 0.9) ? Vector3d.AxisX : Vector3d.AxisY;
+                Vector3d p1 = r1 - r1.Dot(u3) * u3;
+                Vector3d u1 = p1.Length >= 1e-12
+                    ? CadInternalMath.ScaleAndNormalize(p1)
+                    : CadInternalMath.ScaleAndNormalize(((Math.Abs(u3.x) < 0.9) ? Vector3d.AxisX : Vector3d.AxisY) - (((Math.Abs(u3.x) < 0.9) ? Vector3d.AxisX : Vector3d.AxisY).Dot(u3)) * u3);
+
+                Vector3d u2;
+                if (ent.Args.Count >= 2 && ent.Args[1].Kind == StepValueKind.EntityRef) {
+                    Vector3d r2 = CadInternalMath.ScaleAndNormalize(ResolveDirection(ent.Args[1].RefId));
+                    Vector3d p2 = r2 - r2.Dot(u3) * u3 - r2.Dot(u1) * u1;
+                    u2 = p2.Length >= 1e-12 ? CadInternalMath.ScaleAndNormalize(p2) : CadInternalMath.ScaleAndNormalize(u3.Cross(u1));
+                } else {
+                    u2 = CadInternalMath.ScaleAndNormalize(u3.Cross(u1));
+                }
+
+                var linear = new Matrix3d(u1 * s1, u2 * s2, u3 * s3, false);
+                return new Affine3d(linear, loc);
+            }
+
+            private void IncrementSkipped(int itemId, string typeName)
+            {
+                visitedSkippedIds.Add(itemId);
+                if (skippedRepItemCounts.TryGetValue(typeName, out int c))
+                    skippedRepItemCounts[typeName] = c + 1;
+                else
+                    skippedRepItemCounts[typeName] = 1;
+            }
+
+            private static bool IsKnownUnsupportedGeometryType(string typeName)
+            {
+                return string.Equals(typeName, "IFCEXTRUDEDAREASOLID", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCEXTRUDEDAREASOLIDTAPERED", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCREVOLVEDAREASOLID", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCREVOLVEDAREASOLIDTAPERED", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCSWEPTDISKSOLID", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCSWEPTDISKSOLIDPOLYGONAL", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCSWEPTAREASOLID", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCSURFACECURVESWEPTAREASOLID", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCFIXEDREFERENCESWEPTAREASOLID", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCBOOLEANCLIPPINGRESULT", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCBOOLEANRESULT", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCCSGSOLID", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCHALFSPACESOLID", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCPOLYGONALBOUNDEDHALFSPACE", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCFACETEDBREPWITHVOIDS", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCADVANCEDBREP", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCADVANCEDBREPWITHVOIDS", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCTRIANGULATEDIRREGULARNETWORK", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCSECTIONEDSOLID", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCSECTIONEDSOLIDHORIZONTAL", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCSECTIONEDSURFACE", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCBLOCK", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCRIGHTCIRCULARCYLINDER", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCRIGHTCIRCULARCONE", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCSPHERE", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCRECTANGULARPYRAMID", StringComparison.Ordinal) ||
+                       typeName.StartsWith("IFCBSPLINESURFACE", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCBOUNDEDSURFACE", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCCURVEBOUNDEDPLANE", StringComparison.Ordinal);
             }
 
             private static bool IsDirectGeometryType(string typeName)
             {
                 return string.Equals(typeName, "IFCTRIANGULATEDFACESET", StringComparison.Ordinal) ||
                        string.Equals(typeName, "IFCPOLYGONALFACESET", StringComparison.Ordinal) ||
-                       string.Equals(typeName, "IFCFACETEDBREP", StringComparison.Ordinal);
+                       string.Equals(typeName, "IFCFACETEDBREP", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCSHELLBASEDSURFACEMODEL", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCFACEBASEDSURFACEMODEL", StringComparison.Ordinal);
             }
 
             private static bool IsHelperType(string typeName)
@@ -248,14 +467,20 @@ namespace g3
                        string.Equals(typeName, "IFCDIRECTION", StringComparison.Ordinal) ||
                        string.Equals(typeName, "IFCAXIS2PLACEMENT3D", StringComparison.Ordinal) ||
                        string.Equals(typeName, "IFCAXIS2PLACEMENT2D", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCCARTESIANTRANSFORMATIONOPERATOR3D", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM", StringComparison.Ordinal) ||
                        string.Equals(typeName, "IFCLOCALPLACEMENT", StringComparison.Ordinal) ||
                        string.Equals(typeName, "IFCINDEXEDPOLYGONALFACE", StringComparison.Ordinal) ||
                        string.Equals(typeName, "IFCINDEXEDPOLYGONALFACEWITHVOIDS", StringComparison.Ordinal) ||
                        string.Equals(typeName, "IFCCLOSEDSHELL", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCOPENSHELL", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCCONNECTEDFACESET", StringComparison.Ordinal) ||
                        string.Equals(typeName, "IFCFACE", StringComparison.Ordinal) ||
                        string.Equals(typeName, "IFCFACEOUTERBOUND", StringComparison.Ordinal) ||
                        string.Equals(typeName, "IFCFACEBOUND", StringComparison.Ordinal) ||
                        string.Equals(typeName, "IFCPOLYLOOP", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCMAPPEDITEM", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCREPRESENTATIONMAP", StringComparison.Ordinal) ||
                        string.Equals(typeName, "IFCMAPCONVERSION", StringComparison.Ordinal) ||
                        string.Equals(typeName, "IFCPROJECTEDCRS", StringComparison.Ordinal) ||
                        string.Equals(typeName, "IFCPRODUCTDEFINITIONSHAPE", StringComparison.Ordinal) ||
@@ -482,6 +707,10 @@ namespace g3
                     return BuildPolygonalFaceSet(item, placement);
                 if (string.Equals(item.TypeName, "IFCFACETEDBREP", StringComparison.Ordinal))
                     return BuildFacetedBrep(item, placement);
+                if (string.Equals(item.TypeName, "IFCSHELLBASEDSURFACEMODEL", StringComparison.Ordinal))
+                    return BuildSurfaceModel(item, placement, "IFCSHELLBASEDSURFACEMODEL");
+                if (string.Equals(item.TypeName, "IFCFACEBASEDSURFACEMODEL", StringComparison.Ordinal))
+                    return BuildSurfaceModel(item, placement, "IFCFACEBASEDSURFACEMODEL");
                 return null;
             }
 
@@ -522,7 +751,10 @@ namespace g3
                     Vector3d v0 = TransformPoint(pts[p0], placement);
                     Vector3d v1 = TransformPoint(pts[p1], placement);
                     Vector3d v2 = TransformPoint(pts[p2], placement);
-                    AppendWeldedTriangle(mesh, weld, v0, v1, v2, item.Id);
+                    if (placement.FlipsOrientation)
+                        AppendWeldedTriangle(mesh, weld, v0, v2, v1, item.Id);
+                    else
+                        AppendWeldedTriangle(mesh, weld, v0, v1, v2, item.Id);
                 }
                 return mesh;
             }
@@ -638,7 +870,10 @@ namespace g3
                     // Commit vertices only after face triangulation succeeds (prevents orphan vertices).
                     for (int t = 0; t < tris.Count; ++t) {
                         Index3i tri = tris[t];
-                        AppendWeldedTriangle(mesh, weld, localPts[tri.a], localPts[tri.b], localPts[tri.c], item.Id);
+                        if (placement.FlipsOrientation)
+                            AppendWeldedTriangle(mesh, weld, localPts[tri.a], localPts[tri.c], localPts[tri.b], item.Id);
+                        else
+                            AppendWeldedTriangle(mesh, weld, localPts[tri.a], localPts[tri.b], localPts[tri.c], item.Id);
                     }
                 }
                 return mesh;
@@ -658,9 +893,48 @@ namespace g3
 
                 var mesh = new DMesh3(false, false, false, false);
                 var weld = new Dictionary<CadVec3Key, int>();
-                var faces = shell.Args[0].ListValue!;
                 long totalVertices = 0;
+                BuildShellInto(shell, item.Id, "IFCFACETEDBREP", placement, mesh, weld, ref totalVertices);
+                return mesh;
+            }
 
+            private DMesh3 BuildSurfaceModel(StepEntity item, Affine3d placement, string ownerType)
+            {
+                if (item.Args.Count < 1 || item.Args[0].Kind != StepValueKind.List || item.Args[0].ListValue == null)
+                    throw Abort(IfcStatus.InvalidFormat, "Invalid " + ownerType + " #" + item.Id + ".");
+
+                var mesh = new DMesh3(false, false, false, false);
+                var weld = new Dictionary<CadVec3Key, int>();
+                long totalVertices = 0;
+                var shells = item.Args[0].ListValue!;
+
+                for (int s = 0; s < shells.Count; ++s) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (shells[s].Kind != StepValueKind.EntityRef ||
+                        !entities.TryGetValue(shells[s].RefId, out StepEntity? shell) ||
+                        (!string.Equals(shell.TypeName, "IFCCLOSEDSHELL", StringComparison.Ordinal) &&
+                         !string.Equals(shell.TypeName, "IFCOPENSHELL", StringComparison.Ordinal) &&
+                         !string.Equals(shell.TypeName, "IFCCONNECTEDFACESET", StringComparison.Ordinal)) ||
+                        shell.Args.Count < 1 ||
+                        shell.Args[0].Kind != StepValueKind.List ||
+                        shell.Args[0].ListValue == null) {
+                        throw Abort(IfcStatus.InvalidFormat, ownerType + " #" + item.Id + " references invalid shell/face set.");
+                    }
+                    BuildShellInto(shell, item.Id, ownerType, placement, mesh, weld, ref totalVertices);
+                }
+                return mesh;
+            }
+
+            private void BuildShellInto(
+                StepEntity shell,
+                int ownerItemId,
+                string ownerType,
+                Affine3d placement,
+                DMesh3 mesh,
+                Dictionary<CadVec3Key, int> weld,
+                ref long totalVertices)
+            {
+                var faces = shell.Args[0].ListValue!;
                 for (int f = 0; f < faces.Count; ++f) {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (faces[f].Kind != StepValueKind.EntityRef ||
@@ -669,7 +943,7 @@ namespace g3
                         faceEnt.Args.Count < 1 ||
                         faceEnt.Args[0].Kind != StepValueKind.List ||
                         faceEnt.Args[0].ListValue == null) {
-                        throw Abort(IfcStatus.InvalidFormat, "Invalid IFCFACE entry in IFCCLOSEDSHELL #" + shell.Id + ".");
+                        throw Abort(IfcStatus.InvalidFormat, "Invalid IFCFACE entry in " + shell.TypeName + " #" + shell.Id + ".");
                     }
 
                     var bounds = faceEnt.Args[0].ListValue!;
@@ -703,7 +977,7 @@ namespace g3
                         var rawPts = loopEnt.Args[0].ListValue!;
                         totalVertices += rawPts.Count;
                         if (totalVertices > options.MaxIndicesPerFaceSet)
-                            throw Abort(IfcStatus.LimitExceeded, "IFCFACETEDBREP #" + item.Id + " exceeds MaxIndicesPerFaceSet.");
+                            throw Abort(IfcStatus.LimitExceeded, ownerType + " #" + ownerItemId + " exceeds MaxIndicesPerFaceSet.");
 
                         var lPts = new List<Vector3d>(rawPts.Count);
                         var lIds = new List<int>(rawPts.Count);
@@ -751,16 +1025,18 @@ namespace g3
                     }
 
                     if (!CadInternalMath.TryTriangulatePlanarFace(outerPts, outerLocalIds, holes3d, holeLocalIds, out List<Index3i> tris, out string? triErr, cancellationToken)) {
-                        AddWarning("Skipped face #" + faceEnt.Id + " in IFCFACETEDBREP #" + item.Id + ": " + triErr);
+                        AddWarning("Skipped face #" + faceEnt.Id + " in " + ownerType + " #" + ownerItemId + ": " + triErr);
                         continue;
                     }
                     // Commit vertices only after face triangulation succeeds (prevents orphan vertices).
                     for (int t = 0; t < tris.Count; ++t) {
                         Index3i tri = tris[t];
-                        AppendWeldedTriangle(mesh, weld, localPts[tri.a], localPts[tri.b], localPts[tri.c], item.Id);
+                        if (placement.FlipsOrientation)
+                            AppendWeldedTriangle(mesh, weld, localPts[tri.a], localPts[tri.c], localPts[tri.b], ownerItemId);
+                        else
+                            AppendWeldedTriangle(mesh, weld, localPts[tri.a], localPts[tri.b], localPts[tri.c], ownerItemId);
                     }
                 }
-                return mesh;
             }
 
             private static int PickLargestAreaLoop(List<(List<Vector3d> pts, List<int> vids, bool isOuter)> loops)

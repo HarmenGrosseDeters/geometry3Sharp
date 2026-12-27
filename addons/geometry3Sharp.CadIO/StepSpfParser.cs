@@ -171,6 +171,8 @@ namespace g3
 
         public readonly List<string> Schemas = new List<string>();
         public readonly Dictionary<int, StepEntity> Entities = new Dictionary<int, StepEntity>();
+        public readonly Dictionary<int, string> EntityTypeNames = new Dictionary<int, string>();
+        private readonly Dictionary<string, string> typeNamePool = new Dictionary<string, string>(StringComparer.Ordinal);
 
         private static readonly HashSet<string> RetainedTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
             "IFCCARTESIANPOINTLIST3D",
@@ -178,17 +180,25 @@ namespace g3
             "IFCDIRECTION",
             "IFCAXIS2PLACEMENT3D",
             "IFCAXIS2PLACEMENT2D",
+            "IFCCARTESIANTRANSFORMATIONOPERATOR3D",
+            "IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM",
             "IFCLOCALPLACEMENT",
             "IFCTRIANGULATEDFACESET",
             "IFCPOLYGONALFACESET",
             "IFCINDEXEDPOLYGONALFACE",
             "IFCINDEXEDPOLYGONALFACEWITHVOIDS",
             "IFCFACETEDBREP",
+            "IFCSHELLBASEDSURFACEMODEL",
+            "IFCFACEBASEDSURFACEMODEL",
             "IFCCLOSEDSHELL",
+            "IFCOPENSHELL",
+            "IFCCONNECTEDFACESET",
             "IFCFACE",
             "IFCFACEOUTERBOUND",
             "IFCFACEBOUND",
             "IFCPOLYLOOP",
+            "IFCMAPPEDITEM",
+            "IFCREPRESENTATIONMAP",
             "IFCMAPCONVERSION",
             "IFCPROJECTEDCRS",
             "IFCPRODUCTDEFINITIONSHAPE",
@@ -310,7 +320,7 @@ namespace g3
                 if (rhs.Kind != TokenKind.Keyword)
                     throw Abort(IfcStatus.InvalidFormat, "Expected entity type name for #" + id + " at line " + line + ".");
 
-                string typeName = rhs.Text.ToUpperInvariant();
+                string typeName = PoolTypeName(rhs.Text.ToUpperInvariant());
                 bool keepAlways = RetainedTypes.Contains(typeName);
                 bool keepValues = keepAlways || IsLikelyProductType(typeName);
                 List<StepValue>? args = ParseArgList(depth: 0, keepValues: keepValues);
@@ -318,8 +328,47 @@ namespace g3
 
                 if (args != null && (keepAlways || LooksLikeIfcProduct(args))) {
                     Entities[id] = new StepEntity(id, typeName, args);
+                } else if (!IsIgnoredMetadataType(typeName)) {
+                    EntityTypeNames[id] = typeName;
                 }
             }
+        }
+
+        private string PoolTypeName(string upper)
+        {
+            if (typeNamePool.TryGetValue(upper, out string? pooled))
+                return pooled;
+            typeNamePool[upper] = upper;
+            return upper;
+        }
+
+        private static bool IsIgnoredMetadataType(string typeName)
+        {
+            return typeName.StartsWith("IFCREL", StringComparison.Ordinal) ||
+                   typeName.StartsWith("IFCPROPERTY", StringComparison.Ordinal) ||
+                   typeName.StartsWith("IFCQUANTITY", StringComparison.Ordinal) ||
+                   typeName.StartsWith("IFCSTYLED", StringComparison.Ordinal) ||
+                   typeName.StartsWith("IFCCOLOUR", StringComparison.Ordinal) ||
+                   typeName.StartsWith("IFCMATERIAL", StringComparison.Ordinal) ||
+                   typeName.StartsWith("IFCPRESENTATION", StringComparison.Ordinal) ||
+                   typeName.StartsWith("IFCSURFACESTYLE", StringComparison.Ordinal) ||
+                   typeName.StartsWith("IFCCURVESTYLE", StringComparison.Ordinal) ||
+                   typeName.StartsWith("IFCFILLAREASTYLE", StringComparison.Ordinal) ||
+                   typeName.StartsWith("IFCPERSON", StringComparison.Ordinal) ||
+                   typeName.StartsWith("IFCDERIVEDUNIT", StringComparison.Ordinal) ||
+                   typeName.StartsWith("IFCMEASURE", StringComparison.Ordinal) ||
+                   string.Equals(typeName, "IFCOWNERHISTORY", StringComparison.Ordinal) ||
+                   string.Equals(typeName, "IFCAPPLICATION", StringComparison.Ordinal) ||
+                   string.Equals(typeName, "IFCORGANIZATION", StringComparison.Ordinal) ||
+                   string.Equals(typeName, "IFCPOSTALADDRESS", StringComparison.Ordinal) ||
+                   string.Equals(typeName, "IFCTELECOMADDRESS", StringComparison.Ordinal) ||
+                   string.Equals(typeName, "IFCSIUNIT", StringComparison.Ordinal) ||
+                   string.Equals(typeName, "IFCCONVERSIONBASEDUNIT", StringComparison.Ordinal) ||
+                   string.Equals(typeName, "IFCDIMENSIONALEXPONENTS", StringComparison.Ordinal) ||
+                   string.Equals(typeName, "IFCUNITASSIGNMENT", StringComparison.Ordinal) ||
+                   string.Equals(typeName, "IFCGEOMETRICREPRESENTATIONCONTEXT", StringComparison.Ordinal) ||
+                   string.Equals(typeName, "IFCGEOMETRICREPRESENTATIONSUBCONTEXT", StringComparison.Ordinal) ||
+                   string.Equals(typeName, "IFCNORMALISEDRATIOMEASURE", StringComparison.Ordinal);
         }
 
         private static bool IsLikelyProductType(string typeName)
@@ -339,14 +388,24 @@ namespace g3
             "IFCBUILDINGELEMENTPROXY", "IFCELEMENTASSEMBLY", "IFCFURNISHINGELEMENT", "IFCFURNITURE",
             "IFCFLOWSEGMENT", "IFCFLOWTERMINAL", "IFCFLOWFITTING", "IFCFLOWCONTROLLER",
             "IFCFLOWSTORAGEDEVICE", "IFCFLOWMOVINGDEVICE", "IFCFLOWTREATMENTDEVICE",
+            "IFCAIRTERMINAL", "IFCSANITARYTERMINAL", "IFCWASTETERMINAL", "IFCFIRESUPPRESSIONTERMINAL",
+            "IFCDISTRIBUTIONCHAMBERELEMENT", "IFCSWITCHINGDEVICE", "IFCLAMP", "IFCOUTLET",
             "IFCPIPEFITTING", "IFCPIPESEGMENT", "IFCDUCTFITTING", "IFCDUCTSEGMENT",
             "IFCCABLECARRIERFITTING", "IFCCABLECARRIERSEGMENT", "IFCCABLEFITTING", "IFCCABLESEGMENT",
-            "IFCSPACE", "IFCSITE", "IFCBUILDING", "IFCBUILDINGSTOREY", "IFCCIVILELEMENT",
+            "IFCVALVE", "IFCPUMP", "IFCFAN", "IFCTANK", "IFCDAMPER", "IFCFILTER", "IFCJUNCTIONBOX",
+            "IFCELECTRICAPPLIANCE", "IFCELECTRICDISTRIBUTIONBOARD", "IFCELECTRICMOTOR",
+            "IFCCOMMUNICATIONSAPPLIANCE", "IFCAUDIOVISUALAPPLIANCE", "IFCMEDICALDEVICE",
+            "IFCPROTECTIVEDEVICE", "IFCTRANSFORMER", "IFCHEATEXCHANGER", "IFCBOILER",
+            "IFCCHILLER", "IFCCOIL", "IFCCOMPRESSOR", "IFCCONDENSER", "IFCEVAPORATOR",
+            "IFCUNITARYEQUIPMENT", "IFCVIBRATIONISOLATOR", "IFCSIGN",
+            "IFCSPACE", "IFCSPATIALZONE", "IFCSITE", "IFCBUILDING", "IFCBUILDINGSTOREY", "IFCCIVILELEMENT",
             "IFCPROXY", "IFCGEOGRAPHICELEMENT", "IFCSHADINGDEVICE", "IFCTRANSPORTELEMENT",
-            "IFCDISCRETEACCESSORY", "IFCMECHANICALFASTENER", "IFCOPENINGELEMENT", "IFCFASTENER",
-            "IFCCHIMNEY", "IFCREINFORCINGBAR", "IFCREINFORCINGMESH", "IFCTENDON",
+            "IFCDISCRETEACCESSORY", "IFCMECHANICALFASTENER", "IFCOPENINGELEMENT", "IFCOPENINGSTANDARDCASE", "IFCFASTENER",
+            "IFCCHIMNEY", "IFCREINFORCINGBAR", "IFCREINFORCINGMESH", "IFCREINFORCINGELEMENT", "IFCTENDON", "IFCTENDONANCHOR",
             "IFCPROJECTIONELEMENT", "IFCVIRTUALELEMENT", "IFCANNOTATION", "IFCSURFACEFEATURE",
             "IFCBRIDGE", "IFCBRIDGEPART", "IFCROAD", "IFCROADPART", "IFCRAILWAY",
+            "IFCALIGNMENT", "IFCPAVEMENT", "IFCKERB", "IFCCOURSE", "IFCRAIL", "IFCTIE", "IFCSIGNAL",
+            "IFCDEEPFOUNDATION", "IFCCAISSONFOUNDATION", "IFCEARTHWORKSCUT", "IFCEARTHWORKSFILL",
             "IFCFACILITY", "IFCFACILITYPART", "IFCSTRUCTURALCURVEMEMBER", "IFCSTRUCTURALSURFACEMEMBER",
             "IFCEQUIPMENTELEMENT", "IFCDISTRIBUTIONELEMENT", "IFCDISTRIBUTIONCONTROLELEMENT",
             "IFCSENSOR", "IFCACTUATOR", "IFCALARM", "IFCSOLARDEVICE", "IFCLIGHTFIXTURE"

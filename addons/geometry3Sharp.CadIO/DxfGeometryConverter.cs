@@ -178,6 +178,243 @@ namespace g3
             return res.Mesh;
         }
 
+        internal static Vector3d[]? SampleEllipse(
+            DxfEllipse ellipse,
+            double maxAngleStepRad,
+            int maxSegments,
+            double chordTolerance,
+            out bool isClosed,
+            out string? skipReason)
+        {
+            isClosed = false;
+            skipReason = null;
+
+            Vector3d aVec = ellipse.MajorAxisEndpoint;
+            Vector3d aDir = CadInternalMath.ScaleAndNormalize(aVec, out double aLen);
+            if (!(aLen > 0.0) || !(ellipse.MinorToMajorRatio > 0.0) || !CadInternalMath.IsFinite(ellipse.MinorToMajorRatio)) {
+                skipReason = "degenerate ELLIPSE";
+                return null;
+            }
+            Vector3d normal = CadInternalMath.ScaleAndNormalize(ellipse.Extrusion);
+            if (normal.x == 0.0 && normal.y == 0.0 && normal.z == 0.0)
+                normal = Vector3d.AxisZ;
+            Vector3d cross = normal.Cross(aDir);
+            if (!(cross.Length >= 1e-12)) {
+                skipReason = "ELLIPSE whose major axis is collinear with extrusion";
+                return null;
+            }
+            Vector3d bDir = CadInternalMath.ScaleAndNormalize(cross);
+            double bLen = aLen * ellipse.MinorToMajorRatio;
+
+            double start = ellipse.StartParameter;
+            double end = ellipse.EndParameter;
+            if (!CadInternalMath.IsFinite(start) || !CadInternalMath.IsFinite(end)) {
+                skipReason = "ELLIPSE with non-finite parameter range";
+                return null;
+            }
+            double sweep = (end - start) % MathUtil.TwoPI;
+            if (sweep <= 0.0) sweep += MathUtil.TwoPI;
+            isClosed = Math.Abs(sweep - MathUtil.TwoPI) <= 1e-9;
+
+            double rMax = Math.Max(aLen, bLen);
+            int segs = isClosed
+                ? Math.Max(4, ComputeArcSegmentsCore(rMax, MathUtil.TwoPI, maxAngleStepRad, maxSegments, chordTolerance))
+                : ComputeArcSegmentsCore(rMax, Math.Abs(sweep), maxAngleStepRad, maxSegments, chordTolerance);
+
+            int count = isClosed ? segs : segs + 1;
+            var pts = new Vector3d[count];
+            for (int i = 0; i < segs; ++i) {
+                double t = start + sweep * ((double)i / segs);
+                pts[i] = ellipse.Center + (Math.Cos(t) * aLen) * aDir + (Math.Sin(t) * bLen) * bDir;
+            }
+            if (!isClosed) {
+                double tEnd = start + sweep;
+                pts[segs] = ellipse.Center + (Math.Cos(tEnd) * aLen) * aDir + (Math.Sin(tEnd) * bLen) * bDir;
+            }
+            return pts;
+        }
+
+        internal static List<Vector3d>? SampleSpline(
+            DxfSpline spline,
+            int samplesPerSpan,
+            out bool usedFitPointsOnly,
+            out string? skipReason)
+        {
+            usedFitPointsOnly = false;
+            skipReason = null;
+
+            int cpCount = spline.ControlPoints.Count;
+            int p = spline.Degree;
+
+            if (cpCount == 0) {
+                if (spline.FitPoints.Count >= 2) {
+                    usedFitPointsOnly = true;
+                    return new List<Vector3d>(spline.FitPoints);
+                }
+                return null;
+            }
+
+            if (p < 1 || p >= cpCount || spline.Knots.Count != cpCount + p + 1) {
+                skipReason = "invalid degree/knot/control-point counts";
+                return null;
+            }
+
+            for (int i = 0; i < spline.Knots.Count; ++i) {
+                if (!CadInternalMath.IsFinite(spline.Knots[i]) || (i > 0 && spline.Knots[i] < spline.Knots[i - 1])) {
+                    skipReason = "non-monotonic or non-finite knot vector";
+                    return null;
+                }
+            }
+
+            List<double>? weights = null;
+            if (spline.Weights.Count > 0) {
+                if (spline.Weights.Count != cpCount) {
+                    skipReason = "mismatched weight and control-point counts";
+                    return null;
+                }
+                for (int i = 0; i < spline.Weights.Count; ++i) {
+                    double w = spline.Weights[i];
+                    if (!CadInternalMath.IsFinite(w) || !(w > 0.0)) {
+                        skipReason = "non-positive or non-finite weight";
+                        return null;
+                    }
+                }
+                weights = spline.Weights;
+            }
+
+            int n = cpCount - 1;
+            int steps = Math.Max(1, Math.Min(samplesPerSpan, 1024));
+            double[] basis = new double[p + 1];
+            double[] left = new double[p + 1];
+            double[] right = new double[p + 1];
+
+            var sampled = new List<Vector3d>();
+            for (int k = p; k < cpCount; ++k) {
+                double u0 = spline.Knots[k];
+                double u1 = spline.Knots[k + 1];
+                if (!(u1 > u0)) continue;
+                for (int s = 0; s < steps; ++s) {
+                    double u = u0 + (u1 - u0) * ((double)s / steps);
+                    if (!TryEvalNurbsCore(n, p, u, spline.Knots, spline.ControlPoints, weights, basis, left, right, out Vector3d pt)) {
+                        skipReason = "zero or non-finite homogeneous weight";
+                        return null;
+                    }
+                    sampled.Add(pt);
+                }
+            }
+            if (TryEvalNurbsCore(n, p, spline.Knots[cpCount], spline.Knots, spline.ControlPoints, weights, basis, left, right, out Vector3d endPt)) {
+                sampled.Add(endPt);
+            }
+
+            return sampled.Count >= 2 ? sampled : null;
+        }
+
+        private static int ComputeArcSegmentsCore(double radius, double absSweepRad, double maxAngleStepRad, int maxSegmentsPerCurve, double chordTolerance)
+        {
+            double stepRad = maxAngleStepRad;
+            if (chordTolerance > 0.0 && CadInternalMath.IsFinite(chordTolerance) && radius > 0.0) {
+                double ratio = chordTolerance / radius;
+                if (ratio < 2.0) {
+                    double cosArg = 1.0 - ratio;
+                    if (cosArg > -1.0 && cosArg < 1.0) {
+                        double chordStep = 2.0 * Math.Acos(cosArg);
+                        if (chordStep > 0.0 && chordStep < stepRad)
+                            stepRad = chordStep;
+                    }
+                }
+            }
+            double raw = Math.Ceiling(absSweepRad / stepRad);
+            if (!CadInternalMath.IsFinite(raw) || raw > maxSegmentsPerCurve)
+                return maxSegmentsPerCurve;
+            return Math.Max(1, (int)raw);
+        }
+
+        private static int FindSpanCore(int n, int p, double u, List<double> knots)
+        {
+            if (u >= knots[n + 1] || knots[p] == knots[n + 1]) {
+                // For trailing knot multiplicity > p + 1, return the last valid non-degenerate span index <= n.
+                int last = n;
+                while (last > p && knots[last] >= knots[n + 1])
+                    --last;
+                return last;
+            }
+            if (u <= knots[p]) return p;
+            int low = p;
+            int high = n + 1;
+            int mid = (low + high) / 2;
+            while (u < knots[mid] || u >= knots[mid + 1]) {
+                if (u < knots[mid]) high = mid;
+                else low = mid;
+                if (low >= high) break;
+                int nextMid = (low + high) / 2;
+                if (nextMid == mid) break;
+                mid = nextMid;
+            }
+            if (mid < p) return p;
+            if (mid > n) return n;
+            return mid;
+        }
+
+        private static bool TryEvalNurbsCore(
+            int n,
+            int p,
+            double u,
+            List<double> knots,
+            List<Vector3d> controlPoints,
+            List<double>? weights,
+            double[] basis,
+            double[] left,
+            double[] right,
+            out Vector3d result)
+        {
+            int span = FindSpanCore(n, p, u, knots);
+            basis[0] = 1.0;
+            for (int j = 1; j <= p; ++j) {
+                left[j] = u - knots[span + 1 - j];
+                right[j] = knots[span + j] - u;
+                double saved = 0.0;
+                for (int r = 0; r < j; ++r) {
+                    double denom = right[r + 1] + left[j - r];
+                    double temp = (denom != 0.0) ? (basis[r] / denom) : 0.0;
+                    basis[r] = saved + right[r + 1] * temp;
+                    saved = left[j - r] * temp;
+                }
+                basis[j] = saved;
+            }
+
+            double wScale = 1.0;
+            if (weights != null) {
+                double maxW = 0.0;
+                for (int j = 0; j <= p; ++j) {
+                    double w = weights[span - p + j];
+                    if (w > maxW) maxW = w;
+                }
+                if (!(maxW > 0.0) || !CadInternalMath.IsFinite(maxW)) {
+                    result = Vector3d.Zero;
+                    return false;
+                }
+                wScale = CadInternalMath.Pow2Inv(maxW);
+            }
+
+            double x = 0.0, y = 0.0, z = 0.0, wSum = 0.0;
+            for (int j = 0; j <= p; ++j) {
+                int idx = span - p + j;
+                Vector3d cp = controlPoints[idx];
+                double w = (weights != null) ? (weights[idx] * wScale) : 1.0;
+                double nw = basis[j] * w;
+                x += nw * cp.x;
+                y += nw * cp.y;
+                z += nw * cp.z;
+                wSum += nw;
+            }
+            if (!(wSum > 0.0) || !CadInternalMath.IsFinite(wSum)) {
+                result = Vector3d.Zero;
+                return false;
+            }
+            result = new Vector3d(x / wSum, y / wSum, z / wSum);
+            return CadInternalMath.IsFinite(result);
+        }
+
         private readonly struct Affine3d
         {
             public readonly Matrix3d Linear;
@@ -651,61 +888,28 @@ namespace g3
 
             private void EmitEllipse(DxfEllipse ellipse, Affine3d xform)
             {
-                Vector3d aVec = ellipse.MajorAxisEndpoint;
-                Vector3d aDir = CadInternalMath.ScaleAndNormalize(aVec, out double aLen);
-                if (!(aLen > 0.0) || !(ellipse.MinorToMajorRatio > 0.0) || !CadInternalMath.IsFinite(ellipse.MinorToMajorRatio)) {
-                    AddWarning("Skipped degenerate ELLIPSE.");
+                Vector3d[]? worldPts = SampleEllipse(ellipse, maxAngleStepRad, maxSegmentsPerCurve, options.ChordTolerance, out bool isClosed, out string? skipReason);
+                if (worldPts == null) {
+                    if (skipReason != null)
+                        AddWarning("Skipped " + skipReason + ".");
                     return;
                 }
-                Vector3d normal = CadInternalMath.ScaleAndNormalize(ellipse.Extrusion);
-                if (normal.x == 0.0 && normal.y == 0.0 && normal.z == 0.0)
-                    normal = Vector3d.AxisZ;
-                Vector3d cross = normal.Cross(aDir);
-                if (!(cross.Length >= 1e-12)) {
-                    AddWarning("Skipped ELLIPSE whose major axis is collinear with extrusion.");
-                    return;
-                }
-                Vector3d bDir = CadInternalMath.ScaleAndNormalize(cross);
-                double bLen = aLen * ellipse.MinorToMajorRatio;
 
-                double start = ellipse.StartParameter;
-                double end = ellipse.EndParameter;
-                if (!CadInternalMath.IsFinite(start) || !CadInternalMath.IsFinite(end)) {
-                    AddWarning("Skipped ELLIPSE with non-finite parameter range.");
-                    return;
-                }
-                double sweep = (end - start) % MathUtil.TwoPI;
-                if (sweep <= 0.0) sweep += MathUtil.TwoPI;
-                bool isClosed = Math.Abs(sweep - MathUtil.TwoPI) <= 1e-9;
-
-                double rMax = Math.Max(aLen, bLen);
-                int segs = isClosed
-                    ? Math.Max(4, ComputeArcSegments(rMax, MathUtil.TwoPI))
-                    : ComputeArcSegments(rMax, Math.Abs(sweep));
-
-                var pts3 = new Vector3d[segs + 1];
-                var pts2 = new Vector2d[segs + 1];
-                var loop = isClosed ? new List<Vector2d>(segs) : null;
-                for (int i = 0; i < segs; ++i) {
-                    double t = start + sweep * ((double)i / segs);
-                    Vector3d w = ellipse.Center + (Math.Cos(t) * aLen) * aDir + (Math.Sin(t) * bLen) * bDir;
-                    Vector3d p = xform.Apply(w);
+                int count = worldPts.Length;
+                var pts3 = new Vector3d[isClosed ? count + 1 : count];
+                var pts2 = new Vector2d[pts3.Length];
+                var loop = isClosed ? new List<Vector2d>(count) : null;
+                for (int i = 0; i < count; ++i) {
+                    Vector3d p = xform.Apply(worldPts[i]);
                     ValidateFinite(p, "ELLIPSE point");
                     pts3[i] = p;
                     pts2[i] = p.xy;
                     if (loop != null) loop.Add(p.xy);
                 }
                 if (isClosed) {
-                    pts3[segs] = pts3[0];
-                    pts2[segs] = pts2[0];
+                    pts3[count] = pts3[0];
+                    pts2[count] = pts2[0];
                     closedLoops.Add(loop!);
-                } else {
-                    double tEnd = start + sweep;
-                    Vector3d w = ellipse.Center + (Math.Cos(tEnd) * aLen) * aDir + (Math.Sin(tEnd) * bLen) * bDir;
-                    Vector3d p = xform.Apply(w);
-                    ValidateFinite(p, "ELLIPSE end point");
-                    pts3[segs] = p;
-                    pts2[segs] = p.xy;
                 }
 
                 polyLines3d.Add(new PolyLine3d(pts3));
@@ -714,71 +918,15 @@ namespace g3
 
             private void EmitSpline(DxfSpline spline, Affine3d xform)
             {
-                int cpCount = spline.ControlPoints.Count;
-                int p = spline.Degree;
-
-                if (cpCount == 0) {
-                    if (spline.FitPoints.Count >= 2) {
-                        AddWarning("SPLINE has fit points only (no control points/knots); emitted polyline through fit points.");
-                        EmitPointList(spline.FitPoints, spline.IsClosed, xform);
-                    }
+                List<Vector3d>? rawPts = SampleSpline(spline, splineSamplesPerSpan, out bool usedFitPointsOnly, out string? skipReason);
+                if (rawPts == null) {
+                    if (skipReason != null)
+                        AddWarning("Skipped SPLINE with " + skipReason + ".");
                     return;
                 }
-
-                if (p < 1 || p >= cpCount || spline.Knots.Count != cpCount + p + 1) {
-                    AddWarning("Skipped SPLINE with invalid degree/knot/control-point counts.");
-                    return;
-                }
-
-                for (int i = 0; i < spline.Knots.Count; ++i) {
-                    if (!CadInternalMath.IsFinite(spline.Knots[i]) || (i > 0 && spline.Knots[i] < spline.Knots[i - 1])) {
-                        AddWarning("Skipped SPLINE with non-monotonic or non-finite knot vector.");
-                        return;
-                    }
-                }
-
-                List<double>? weights = null;
-                if (spline.Weights.Count > 0) {
-                    if (spline.Weights.Count != cpCount) {
-                        AddWarning("Skipped SPLINE with mismatched weight and control-point counts.");
-                        return;
-                    }
-                    for (int i = 0; i < spline.Weights.Count; ++i) {
-                        double w = spline.Weights[i];
-                        if (!CadInternalMath.IsFinite(w) || !(w > 0.0)) {
-                            AddWarning("Skipped SPLINE with non-positive or non-finite weight.");
-                            return;
-                        }
-                    }
-                    weights = spline.Weights;
-                }
-
-                int n = cpCount - 1;
-                double[] basis = new double[p + 1];
-                double[] left = new double[p + 1];
-                double[] right = new double[p + 1];
-
-                var sampled = new List<Vector3d>();
-                for (int k = p; k < cpCount; ++k) {
-                    double u0 = spline.Knots[k];
-                    double u1 = spline.Knots[k + 1];
-                    if (!(u1 > u0)) continue;
-                    int steps = splineSamplesPerSpan;
-                    for (int s = 0; s < steps; ++s) {
-                        double u = u0 + (u1 - u0) * ((double)s / steps);
-                        if (!TryEvalNurbs(n, p, u, spline.Knots, spline.ControlPoints, weights, basis, left, right, out Vector3d pt)) {
-                            AddWarning("SPLINE evaluation encountered zero or non-finite homogeneous weight.");
-                            return;
-                        }
-                        sampled.Add(xform.Apply(pt));
-                    }
-                }
-                if (TryEvalNurbs(n, p, spline.Knots[cpCount], spline.Knots, spline.ControlPoints, weights, basis, left, right, out Vector3d endPt)) {
-                    sampled.Add(xform.Apply(endPt));
-                }
-
-                if (sampled.Count < 2) return;
-                EmitPointList(sampled, spline.IsClosed);
+                if (usedFitPointsOnly)
+                    AddWarning("SPLINE has fit points only (no control points/knots); emitted polyline through fit points.");
+                EmitPointList(rawPts, spline.IsClosed, xform);
             }
 
             private void EmitPointList(List<Vector3d> pts, bool isClosed, Affine3d xform)
@@ -817,92 +965,6 @@ namespace g3
                     for (int i = 0; i < pts.Count; ++i) loop.Add(pts2[i]);
                     closedLoops.Add(loop);
                 }
-            }
-
-            private static int FindSpan(int n, int p, double u, List<double> knots)
-            {
-                if (u >= knots[n + 1] || knots[p] == knots[n + 1]) {
-                    // For trailing knot multiplicity > p + 1, return the last valid non-degenerate span index <= n.
-                    int last = n;
-                    while (last > p && knots[last] >= knots[n + 1])
-                        --last;
-                    return last;
-                }
-                if (u <= knots[p]) return p;
-                int low = p;
-                int high = n + 1;
-                int mid = (low + high) / 2;
-                while (u < knots[mid] || u >= knots[mid + 1]) {
-                    if (u < knots[mid]) high = mid;
-                    else low = mid;
-                    if (low >= high) break;
-                    int nextMid = (low + high) / 2;
-                    if (nextMid == mid) break;
-                    mid = nextMid;
-                }
-                if (mid < p) return p;
-                if (mid > n) return n;
-                return mid;
-            }
-
-            private static bool TryEvalNurbs(
-                int n,
-                int p,
-                double u,
-                List<double> knots,
-                List<Vector3d> controlPoints,
-                List<double>? weights,
-                double[] basis,
-                double[] left,
-                double[] right,
-                out Vector3d result)
-            {
-                int span = FindSpan(n, p, u, knots);
-                basis[0] = 1.0;
-                for (int j = 1; j <= p; ++j) {
-                    left[j] = u - knots[span + 1 - j];
-                    right[j] = knots[span + j] - u;
-                    double saved = 0.0;
-                    for (int r = 0; r < j; ++r) {
-                        double denom = right[r + 1] + left[j - r];
-                        double temp = (denom != 0.0) ? (basis[r] / denom) : 0.0;
-                        basis[r] = saved + right[r + 1] * temp;
-                        saved = left[j - r] * temp;
-                    }
-                    basis[j] = saved;
-                }
-
-                double wScale = 1.0;
-                if (weights != null) {
-                    double maxW = 0.0;
-                    for (int j = 0; j <= p; ++j) {
-                        double w = weights[span - p + j];
-                        if (w > maxW) maxW = w;
-                    }
-                    if (!(maxW > 0.0) || !CadInternalMath.IsFinite(maxW)) {
-                        result = Vector3d.Zero;
-                        return false;
-                    }
-                    wScale = CadInternalMath.Pow2Inv(maxW);
-                }
-
-                double x = 0.0, y = 0.0, z = 0.0, wSum = 0.0;
-                for (int j = 0; j <= p; ++j) {
-                    int idx = span - p + j;
-                    Vector3d cp = controlPoints[idx];
-                    double w = (weights != null) ? (weights[idx] * wScale) : 1.0;
-                    double nw = basis[j] * w;
-                    x += nw * cp.x;
-                    y += nw * cp.y;
-                    z += nw * cp.z;
-                    wSum += nw;
-                }
-                if (!(wSum > 0.0) || !CadInternalMath.IsFinite(wSum)) {
-                    result = Vector3d.Zero;
-                    return false;
-                }
-                result = new Vector3d(x / wSum, y / wSum, z / wSum);
-                return CadInternalMath.IsFinite(result);
             }
 
             private void Emit3DFace(Dxf3DFace face, Affine3d xform)
@@ -1094,22 +1156,7 @@ namespace g3
 
             private int ComputeArcSegments(double radius, double absSweepRad)
             {
-                double stepRad = maxAngleStepRad;
-                if (options.ChordTolerance > 0.0 && CadInternalMath.IsFinite(options.ChordTolerance) && radius > 0.0) {
-                    double ratio = options.ChordTolerance / radius;
-                    if (ratio < 2.0) {
-                        double cosArg = 1.0 - ratio;
-                        if (cosArg > -1.0 && cosArg < 1.0) {
-                            double chordStep = 2.0 * Math.Acos(cosArg);
-                            if (chordStep > 0.0 && chordStep < stepRad)
-                                stepRad = chordStep;
-                        }
-                    }
-                }
-                double raw = Math.Ceiling(absSweepRad / stepRad);
-                if (!CadInternalMath.IsFinite(raw) || raw > maxSegmentsPerCurve)
-                    return maxSegmentsPerCurve;
-                return Math.Max(1, (int)raw);
+                return ComputeArcSegmentsCore(radius, absSweepRad, maxAngleStepRad, maxSegmentsPerCurve, options.ChordTolerance);
             }
 
             private List<GeneralPolygon2d> BuildNestedPolygons(List<List<Vector2d>> rawLoops)

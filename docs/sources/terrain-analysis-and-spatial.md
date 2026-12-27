@@ -468,15 +468,15 @@ Own implementation from standard exact geometric predicates, half-plane clipping
 
 ---
 
-## Clean-room ASCII DXF & IFC4 polygonal reader (`addons/geometry3Sharp.CadIO`)
+## Clean-room ASCII/Binary DXF & IFC2x3/IFC4 polygonal reader (`addons/geometry3Sharp.CadIO`)
 
-Implemented strictly from published Autodesk DXF and ISO / buildingSMART specifications without reading or copying external CAD/BIM libraries (OpenCASCADE and libdxfrw were never consulted).
+Implemented strictly from published Autodesk DXF and ISO / buildingSMART specifications without reading or copying external CAD/BIM libraries (OpenCASCADE, libdxfrw, and IfcOpenShell were never consulted).
 
 | Part | Source |
 |---|---|
-| ASCII DXF group-code structure (`HEADER`, `TABLES`/`LAYER`, `BLOCKS`, `ENTITIES`), entity codes (`LINE`, `LWPOLYLINE` bulge convention, `POLYLINE`/`VERTEX`/`SEQEND`, `ARC`, `CIRCLE`, `ELLIPSE`, `SPLINE`, `3DFACE`, `SOLID`, `INSERT`), and Arbitrary Axis Algorithm | Autodesk, *DXF Reference* (ASCII DXF format specification) |
-| Rational B-spline (NURBS) span lookup and Cox–de Boor basis evaluation (`FindSpan`, `BasisFuns`) | L. Piegl, W. Tiller, *The NURBS Book*, 2nd ed., Springer 1997, Algorithms A2.1 and A2.2 |
+| ASCII and Binary (pre-R13 and R13–R2000) DXF group-code structure (`HEADER`, `TABLES`/`LTYPE`/`LAYER`/`STYLE`, `BLOCKS`, `ENTITIES`), entity codes (`LINE`, `LWPOLYLINE` bulge convention, `POLYLINE`/`VERTEX`/`SEQEND`, `ARC`, `CIRCLE`, `ELLIPSE`, `SPLINE`, `3DFACE`, `SOLID`, `INSERT`), R12 `AC1009` output layout, and Arbitrary Axis Algorithm | Autodesk, *DXF Reference* (ASCII and Binary DXF format specifications) |
+| Rational B-spline (NURBS) span lookup and Cox–de Boor basis evaluation (`FindSpanCore`, `TryEvalNurbsCore`; planned to unify onto `NURBSCurve3` after #4271 merges) | L. Piegl, W. Tiller, *The NURBS Book*, 2nd ed., Springer 1997, Algorithms A2.1 and A2.2 |
 | STEP-SPF clear-text encoding (`ISO-10303-21;`, `HEADER`, `DATA`, comments, escaped strings, typed parameter values, entity references) | ISO 10303-21, *Industrial automation systems and integration — Clear text encoding of the exchange structure* |
-| IFC4 polygonal geometry entities (`IfcCartesianPointList3D`, `IfcAxis2Placement3D`, `IfcLocalPlacement`, `IfcTriangulatedFaceSet` with `PnIndex`, `IfcPolygonalFaceSet`, `IfcIndexedPolygonalFaceWithVoids`, `IfcFacetedBrep`, `IfcMapConversion`) | buildingSMART International, *IFC4 / IFC4.3 Schema Specification* |
+| IFC2x3 / IFC4 polygonal, surface-model & mapped-item entities (`IfcTriangulatedFaceSet` with `PnIndex`, `IfcPolygonalFaceSet`, `IfcIndexedPolygonalFaceWithVoids`, `IfcFacetedBrep`, `IfcShellBasedSurfaceModel`, `IfcFaceBasedSurfaceModel`, `IfcOpenShell`, `IfcMappedItem`, `IfcRepresentationMap`, `IfcCartesianTransformationOperator3D`, `IfcLocalPlacement`, `IfcMapConversion`) | buildingSMART International, *IFC2x3 / IFC4 / IFC4.3 Schema Specification* |
 
 

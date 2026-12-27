@@ -16,25 +16,33 @@ namespace g3
         /// <summary>True when <see cref="Status"/> is <see cref="DxfStatus.Ok"/>.</summary>
         public bool Ok => Status == DxfStatus.Ok;
 
+        /// <summary>Non-fatal diagnostic warnings (for example, entities converted for R12 compatibility).</summary>
+        public IReadOnlyList<string> Warnings { get; }
+
         /// <summary>Error description when <see cref="Ok"/> is false; otherwise null.</summary>
         public string? Error { get; }
 
-        internal DxfWriteResult(DxfStatus status, string? error = null)
+        internal DxfWriteResult(DxfStatus status, List<string>? warnings = null, string? error = null)
         {
             Status = status;
+            Warnings = warnings ?? new List<string>();
             Error = error;
         }
 
-        internal static DxfWriteResult Success() => new DxfWriteResult(DxfStatus.Ok);
-        internal static DxfWriteResult Fail(DxfStatus status, string error) => new DxfWriteResult(status, error);
+        internal static DxfWriteResult Success(List<string>? warnings = null) => new DxfWriteResult(DxfStatus.Ok, warnings);
+        internal static DxfWriteResult Fail(DxfStatus status, string error, List<string>? warnings = null) => new DxfWriteResult(status, warnings, error);
     }
 
     /// <summary>
-    /// Deterministic, invariant-culture ASCII DXF writer (<c>\n</c> line endings) supporting all entity types
-    /// in <see cref="DxfDocument"/> plus direct exporters for polygons, polylines, and <see cref="DMesh3"/>.
+    /// Deterministic, invariant-culture ASCII AutoCAD R12 (<c>AC1009</c>) DXF writer (<c>\n</c> line endings).
+    /// Writes complete <c>HEADER</c>, <c>TABLES</c> (<c>LTYPE</c>, <c>LAYER</c>, <c>STYLE</c>), <c>BLOCKS</c>,
+    /// <c>ENTITIES</c>, and <c>EOF</c> sections. Losslessly lowers <c>LWPOLYLINE</c> to R12
+    /// <c>POLYLINE</c>/<c>VERTEX</c>/<c>SEQEND</c> (preserving elevation, widths, bulges, and closed flag),
+    /// and converts post-R12 <c>ELLIPSE</c>/<c>SPLINE</c> entities to 3D <c>POLYLINE</c> curves with warnings.
     /// </summary>
     public static class DxfWriter
     {
+        private const string R12Version = "AC1009";
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
 
         /// <summary>Writes <paramref name="document"/> to <paramref name="path"/>.</summary>
@@ -85,20 +93,21 @@ namespace g3
             if (document == null)
                 return DxfWriteResult.Fail(DxfStatus.InvalidFormat, "Document is null.");
 
+            var warnings = new List<string>();
             try {
-                var w = new Writer(writer, cancellationToken);
+                var w = new Writer(writer, warnings, cancellationToken);
                 w.WriteDocument(document);
-                return DxfWriteResult.Success();
+                return DxfWriteResult.Success(warnings);
             } catch (OperationCanceledException) {
-                return DxfWriteResult.Fail(DxfStatus.Cancelled, "DXF writing was cancelled.");
+                return DxfWriteResult.Fail(DxfStatus.Cancelled, "DXF writing was cancelled.", warnings);
             } catch (WriteAbortException ex) {
-                return DxfWriteResult.Fail(ex.Status, ex.Message);
+                return DxfWriteResult.Fail(ex.Status, ex.Message, warnings);
             } catch (IOException ex) {
-                return DxfWriteResult.Fail(DxfStatus.IoError, ex.Message);
+                return DxfWriteResult.Fail(DxfStatus.IoError, ex.Message, warnings);
             }
         }
 
-        /// <summary>Serializes <paramref name="document"/> to an ASCII DXF string; throws on invalid or non-finite content.</summary>
+        /// <summary>Serializes <paramref name="document"/> to an ASCII R12 DXF string; throws on invalid or non-finite content.</summary>
         public static string WriteToString(DxfDocument document, CancellationToken cancellationToken = default)
         {
             if (document == null)
@@ -112,7 +121,7 @@ namespace g3
             return sb.ToString();
         }
 
-        /// <summary>Exports 2D polygons (outer rings and holes) as closed <c>LWPOLYLINE</c> entities to <paramref name="path"/>.</summary>
+        /// <summary>Exports 2D polygons (outer rings and holes) as closed R12 <c>POLYLINE</c> entities to <paramref name="path"/>.</summary>
         public static DxfWriteResult WritePolygons(string path, IEnumerable<GeneralPolygon2d> polygons, string layer = "0", CancellationToken cancellationToken = default)
         {
             try {
@@ -124,7 +133,7 @@ namespace g3
             }
         }
 
-        /// <summary>Exports 2D polygons (outer rings and holes) as closed <c>LWPOLYLINE</c> entities to a leave-open stream.</summary>
+        /// <summary>Exports 2D polygons (outer rings and holes) as closed R12 <c>POLYLINE</c> entities to a leave-open stream.</summary>
         public static DxfWriteResult WritePolygons(Stream stream, IEnumerable<GeneralPolygon2d> polygons, string layer = "0", CancellationToken cancellationToken = default)
         {
             try {
@@ -136,7 +145,7 @@ namespace g3
             }
         }
 
-        /// <summary>Exports 2D polylines as <c>LWPOLYLINE</c> entities to <paramref name="path"/>.</summary>
+        /// <summary>Exports 2D polylines as R12 <c>POLYLINE</c> entities to <paramref name="path"/>.</summary>
         public static DxfWriteResult WritePolyLines(string path, IEnumerable<PolyLine2d> polylines, string layer = "0", CancellationToken cancellationToken = default)
         {
             try {
@@ -148,7 +157,7 @@ namespace g3
             }
         }
 
-        /// <summary>Exports 2D polylines as <c>LWPOLYLINE</c> entities to a leave-open stream.</summary>
+        /// <summary>Exports 2D polylines as R12 <c>POLYLINE</c> entities to a leave-open stream.</summary>
         public static DxfWriteResult WritePolyLines(Stream stream, IEnumerable<PolyLine2d> polylines, string layer = "0", CancellationToken cancellationToken = default)
         {
             try {
@@ -160,7 +169,7 @@ namespace g3
             }
         }
 
-        /// <summary>Exports 3D polylines as 3D <c>POLYLINE</c> entities to <paramref name="path"/>.</summary>
+        /// <summary>Exports 3D polylines as 3D R12 <c>POLYLINE</c> entities to <paramref name="path"/>.</summary>
         public static DxfWriteResult WritePolyLines(string path, IEnumerable<PolyLine3d> polylines, string layer = "0", CancellationToken cancellationToken = default)
         {
             try {
@@ -172,7 +181,7 @@ namespace g3
             }
         }
 
-        /// <summary>Exports 3D polylines as 3D <c>POLYLINE</c> entities to a leave-open stream.</summary>
+        /// <summary>Exports 3D polylines as 3D R12 <c>POLYLINE</c> entities to a leave-open stream.</summary>
         public static DxfWriteResult WritePolyLines(Stream stream, IEnumerable<PolyLine3d> polylines, string layer = "0", CancellationToken cancellationToken = default)
         {
             try {
@@ -184,28 +193,43 @@ namespace g3
             }
         }
 
-        /// <summary>Exports a triangle mesh as <c>3DFACE</c> entities with optional double-precision <paramref name="originOffset"/>.</summary>
+        /// <summary>Exports a triangle mesh as R12 <c>3DFACE</c> entities with optional double-precision <paramref name="originOffset"/>.</summary>
         public static DxfWriteResult WriteMesh(string path, DMesh3 mesh, Vector3d originOffset = default, string layer = "0", CancellationToken cancellationToken = default)
         {
             try {
-                DxfWriteResult build = BuildMeshDocument(mesh, originOffset, layer, out DxfDocument? doc, cancellationToken);
+                DxfWriteResult build = BuildMeshDocument(mesh, originOffset, layer, out DxfDocument? doc, out int triCount, cancellationToken);
                 if (!build.Ok || doc == null) return build;
-                return WriteFile(path, doc, cancellationToken);
+                DxfWriteResult res = WriteFile(path, doc, cancellationToken);
+                if (res.Ok)
+                    return AppendMeshWarning(res, triCount);
+                return res;
             } catch (OperationCanceledException) {
                 return DxfWriteResult.Fail(DxfStatus.Cancelled, "DXF writing was cancelled.");
             }
         }
 
-        /// <summary>Exports a triangle mesh as <c>3DFACE</c> entities to a leave-open stream.</summary>
+        /// <summary>Exports a triangle mesh as R12 <c>3DFACE</c> entities to a leave-open stream.</summary>
         public static DxfWriteResult WriteMesh(Stream stream, DMesh3 mesh, Vector3d originOffset = default, string layer = "0", CancellationToken cancellationToken = default)
         {
             try {
-                DxfWriteResult build = BuildMeshDocument(mesh, originOffset, layer, out DxfDocument? doc, cancellationToken);
+                DxfWriteResult build = BuildMeshDocument(mesh, originOffset, layer, out DxfDocument? doc, out int triCount, cancellationToken);
                 if (!build.Ok || doc == null) return build;
-                return Write(stream, doc, cancellationToken);
+                DxfWriteResult res = Write(stream, doc, cancellationToken);
+                if (res.Ok)
+                    return AppendMeshWarning(res, triCount);
+                return res;
             } catch (OperationCanceledException) {
                 return DxfWriteResult.Fail(DxfStatus.Cancelled, "DXF writing was cancelled.");
             }
+        }
+
+        private static DxfWriteResult AppendMeshWarning(DxfWriteResult res, int triCount)
+        {
+            var list = new List<string>(res.Warnings.Count + 1);
+            for (int i = 0; i < res.Warnings.Count; ++i)
+                list.Add(res.Warnings[i]);
+            list.Add("Converted MESH (" + CadInternalMath.FormatInt(triCount) + " triangle(s)) to R12 3DFACE entities.");
+            return DxfWriteResult.Success(list);
         }
 
         private static DxfWriteResult BuildPolygonsDocument(IEnumerable<GeneralPolygon2d> polygons, string layer, out DxfDocument? doc, CancellationToken cancellationToken)
@@ -293,9 +317,10 @@ namespace g3
             return DxfWriteResult.Success();
         }
 
-        private static DxfWriteResult BuildMeshDocument(DMesh3 mesh, Vector3d originOffset, string layer, out DxfDocument? doc, CancellationToken cancellationToken)
+        private static DxfWriteResult BuildMeshDocument(DMesh3 mesh, Vector3d originOffset, string layer, out DxfDocument? doc, out int triCount, CancellationToken cancellationToken)
         {
             doc = null;
+            triCount = 0;
             if (mesh == null)
                 return DxfWriteResult.Fail(DxfStatus.InvalidFormat, "Mesh is null.");
             if (!CadInternalMath.IsFinite(originOffset))
@@ -319,6 +344,7 @@ namespace g3
                     V3 = v2,
                     IsQuad = false
                 });
+                ++triCount;
             }
             doc = d;
             return DxfWriteResult.Success();
@@ -342,32 +368,57 @@ namespace g3
 
         private sealed class Writer
         {
-            private readonly TextWriter tw;
-            private readonly CancellationToken cancellationToken;
+            private const double DefaultMaxAngleStepRad = 15.0 * MathUtil.Deg2Rad;
+            private const int DefaultMaxCurveSegments = 4096;
+            private const int DefaultSplineSamplesPerSpan = 16;
 
-            public Writer(TextWriter tw, CancellationToken cancellationToken)
+            private readonly TextWriter tw;
+            private readonly List<string> warnings;
+            private readonly CancellationToken cancellationToken;
+            private int convertedEllipses;
+            private int convertedSplines;
+            private int fitOnlySplines;
+
+            public Writer(TextWriter tw, List<string> warnings, CancellationToken cancellationToken)
             {
                 this.tw = tw;
+                this.warnings = warnings;
                 this.cancellationToken = cancellationToken;
             }
 
             public void WriteDocument(DxfDocument doc)
             {
                 WriteHeader(doc.Header);
-                WriteTables(doc.Layers);
+                WriteTables(doc);
                 WriteBlocks(doc.Blocks);
                 WriteEntities(doc.Entities);
                 Pair(0, "EOF");
+
+                if (convertedEllipses > 0)
+                    warnings.Add("Converted " + CadInternalMath.FormatInt(convertedEllipses) + " ELLIPSE entity/entities to R12 3D POLYLINE (sampled curve).");
+                if (convertedSplines > 0)
+                    warnings.Add("Converted " + CadInternalMath.FormatInt(convertedSplines) + " SPLINE entity/entities to R12 3D POLYLINE (sampled curve).");
+                if (fitOnlySplines > 0)
+                    warnings.Add(CadInternalMath.FormatInt(fitOnlySplines) + " converted SPLINE entity/entities had fit points only (no control points/knots).");
             }
 
             private void WriteHeader(DxfHeader header)
             {
+                if (!string.IsNullOrEmpty(header.AcadVersion) &&
+                    !string.Equals(header.AcadVersion, R12Version, StringComparison.OrdinalIgnoreCase)) {
+                    warnings.Add("Header AcadVersion '" + header.AcadVersion + "' written as R12 ('" + R12Version + "').");
+                }
+
                 Pair(0, "SECTION");
                 Pair(2, "HEADER");
                 Pair(9, "$ACADVER");
-                Pair(1, string.IsNullOrEmpty(header.AcadVersion) ? "AC1015" : header.AcadVersion);
-                Pair(9, "$INSUNITS");
-                Pair(70, header.InsUnits);
+                Pair(1, R12Version);
+                Pair(9, "$INSBASE");
+                Point3(10, Vector3d.Zero);
+                if (header.InsUnits != 0) {
+                    Pair(9, "$INSUNITS");
+                    Pair(70, header.InsUnits);
+                }
                 if (header.ExtMin.HasValue) {
                     Pair(9, "$EXTMIN");
                     Point3(10, header.ExtMin.Value);
@@ -379,38 +430,93 @@ namespace g3
                 Pair(0, "ENDSEC");
             }
 
-            private void WriteTables(List<DxfLayer> layers)
+            private static void CollectEntityRefs(List<DxfEntity> entities, HashSet<string> seenLayers, List<DxfLayer> orderedLayers, HashSet<string> seenLineTypes, List<string> orderedLineTypes)
             {
-                var ordered = new List<DxfLayer>(layers.Count + 1);
-                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < entities.Count; ++i) {
+                    DxfEntity e = entities[i];
+                    if (e == null) continue;
+                    string layerName = string.IsNullOrEmpty(e.Layer) ? "0" : e.Layer;
+                    if (seenLayers.Add(layerName))
+                        orderedLayers.Add(new DxfLayer(layerName));
+                    if (!string.IsNullOrEmpty(e.LineType) && seenLineTypes.Add(e.LineType!))
+                        orderedLineTypes.Add(e.LineType!);
+                }
+            }
+
+            private static int CompareNamesFirst(string a, string b, string pinnedFirst)
+            {
+                bool aFirst = string.Equals(a, pinnedFirst, StringComparison.OrdinalIgnoreCase);
+                bool bFirst = string.Equals(b, pinnedFirst, StringComparison.OrdinalIgnoreCase);
+                if (aFirst != bFirst) return aFirst ? -1 : 1;
+                int cmp = StringComparer.OrdinalIgnoreCase.Compare(a, b);
+                return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(a, b);
+            }
+
+            private void WriteTables(DxfDocument doc)
+            {
+                var orderedLayers = new List<DxfLayer>(doc.Layers.Count + 1);
+                var seenLayers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var orderedLineTypes = new List<string>(4);
+                var seenLineTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                if (seenLineTypes.Add("CONTINUOUS"))
+                    orderedLineTypes.Add("CONTINUOUS");
+
                 bool hasZero = false;
-                for (int i = 0; i < layers.Count; ++i) {
-                    DxfLayer l = layers[i];
+                for (int i = 0; i < doc.Layers.Count; ++i) {
+                    DxfLayer l = doc.Layers[i];
                     if (l == null || string.IsNullOrEmpty(l.Name)) continue;
-                    if (!seen.Add(l.Name)) continue;
+                    if (!seenLayers.Add(l.Name)) continue;
                     if (string.Equals(l.Name, "0", StringComparison.OrdinalIgnoreCase))
                         hasZero = true;
-                    ordered.Add(l);
+                    orderedLayers.Add(l);
+                    string lt = string.IsNullOrEmpty(l.LineType) ? "CONTINUOUS" : l.LineType;
+                    if (seenLineTypes.Add(lt))
+                        orderedLineTypes.Add(lt);
                 }
-                if (!hasZero)
-                    ordered.Add(new DxfLayer("0"));
+                if (!hasZero) {
+                    seenLayers.Add("0");
+                    orderedLayers.Add(new DxfLayer("0"));
+                }
 
-                ordered.Sort((a, b) => {
-                    bool a0 = string.Equals(a.Name, "0", StringComparison.OrdinalIgnoreCase);
-                    bool b0 = string.Equals(b.Name, "0", StringComparison.OrdinalIgnoreCase);
-                    if (a0 != b0) return a0 ? -1 : 1;
-                    int cmp = StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name);
-                    return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(a.Name, b.Name);
-                });
+                // Auto-declare layers and linetypes referenced by entities so ezdxf audit reports 0 errors and 0 fixes.
+                CollectEntityRefs(doc.Entities, seenLayers, orderedLayers, seenLineTypes, orderedLineTypes);
+                foreach (KeyValuePair<string, DxfBlock> kv in doc.Blocks) {
+                    if (kv.Value != null)
+                        CollectEntityRefs(kv.Value.Entities, seenLayers, orderedLayers, seenLineTypes, orderedLineTypes);
+                }
+
+                orderedLayers.Sort((a, b) => CompareNamesFirst(a.Name, b.Name, "0"));
+                orderedLineTypes.Sort((a, b) => CompareNamesFirst(a, b, "CONTINUOUS"));
 
                 Pair(0, "SECTION");
                 Pair(2, "TABLES");
+
+                // LTYPE table (CONTINUOUS always present + any referenced linetypes).
+                Pair(0, "TABLE");
+                Pair(2, "LTYPE");
+                Pair(70, orderedLineTypes.Count);
+                for (int i = 0; i < orderedLineTypes.Count; ++i) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    string lt = orderedLineTypes[i];
+                    bool isCont = string.Equals(lt, "CONTINUOUS", StringComparison.OrdinalIgnoreCase);
+                    Pair(0, "LTYPE");
+                    Pair(2, lt);
+                    Pair(70, 0);
+                    Pair(3, isCont ? "Solid line" : string.Empty);
+                    Pair(72, 65);
+                    Pair(73, 0);
+                    Pair(40, 0);
+                }
+                Pair(0, "ENDTAB");
+
+                // LAYER table (layer 0 always present first).
                 Pair(0, "TABLE");
                 Pair(2, "LAYER");
-                Pair(70, ordered.Count);
-                for (int i = 0; i < ordered.Count; ++i) {
+                Pair(70, orderedLayers.Count);
+                for (int i = 0; i < orderedLayers.Count; ++i) {
                     cancellationToken.ThrowIfCancellationRequested();
-                    DxfLayer l = ordered[i];
+                    DxfLayer l = orderedLayers[i];
                     int flags = (l.IsFrozen ? 1 : 0) | (l.IsLocked ? 4 : 0);
                     if (l.ColorIndex == int.MinValue)
                         throw new WriteAbortException(DxfStatus.InvalidFormat, "Layer '" + l.Name + "' has invalid ColorIndex (int.MinValue).");
@@ -424,6 +530,23 @@ namespace g3
                     Pair(6, string.IsNullOrEmpty(l.LineType) ? "CONTINUOUS" : l.LineType);
                 }
                 Pair(0, "ENDTAB");
+
+                // STYLE table (STANDARD always present for R12 compliance).
+                Pair(0, "TABLE");
+                Pair(2, "STYLE");
+                Pair(70, 1);
+                Pair(0, "STYLE");
+                Pair(2, "STANDARD");
+                Pair(70, 0);
+                Pair(40, 0);
+                Pair(41, 1);
+                Pair(50, 0);
+                Pair(71, 0);
+                Double(42, 0.2);
+                Pair(3, "txt");
+                Pair(4, string.Empty);
+                Pair(0, "ENDTAB");
+
                 Pair(0, "ENDSEC");
             }
 
@@ -441,6 +564,8 @@ namespace g3
                         cancellationToken.ThrowIfCancellationRequested();
                         DxfBlock block = blocks[names[i]];
                         if (block == null) continue;
+                        if (string.IsNullOrEmpty(block.Name))
+                            throw new WriteAbortException(DxfStatus.InvalidFormat, "BLOCK name is empty.");
                         Pair(0, "BLOCK");
                         Pair(8, "0");
                         Pair(2, block.Name);
@@ -470,13 +595,15 @@ namespace g3
 
             private void WriteCommon(DxfEntity e)
             {
-                if (!string.IsNullOrEmpty(e.Handle))
-                    Pair(5, e.Handle!);
+                // Omit group code 5 (handles) in R12 where $HANDLING is disabled to avoid duplicate/invalid handle errors.
                 Pair(8, string.IsNullOrEmpty(e.Layer) ? "0" : e.Layer);
                 if (!string.IsNullOrEmpty(e.LineType))
                     Pair(6, e.LineType!);
-                if (e.ColorIndex.HasValue)
+                if (e.ColorIndex.HasValue) {
+                    if (e.ColorIndex.Value == int.MinValue)
+                        throw new WriteAbortException(DxfStatus.InvalidFormat, "Entity has invalid ColorIndex (int.MinValue).");
                     Pair(62, e.ColorIndex.Value);
+                }
             }
 
             private void WriteExtrusion(Vector3d extrusion)
@@ -485,6 +612,37 @@ namespace g3
                     throw new WriteAbortException(DxfStatus.NonFiniteValue, "Entity extrusion contains a non-finite value.");
                 if (extrusion.x != 0.0 || extrusion.y != 0.0 || extrusion.z != 1.0)
                     Point3(210, extrusion);
+            }
+
+            private void Write3dPolylinePoints(DxfEntity source, IReadOnlyList<Vector3d> pts, bool isClosed)
+            {
+                string layer = string.IsNullOrEmpty(source.Layer) ? "0" : source.Layer;
+                Pair(0, "POLYLINE");
+                WriteCommon(source);
+                Pair(66, 1);
+                Point3(10, Vector3d.Zero);
+                Pair(70, isClosed ? 9 : 8);
+                for (int i = 0; i < pts.Count; ++i) {
+                    Pair(0, "VERTEX");
+                    Pair(8, layer);
+                    Point3(10, pts[i]);
+                    Pair(70, 32);
+                }
+                Pair(0, "SEQEND");
+                Pair(8, layer);
+            }
+
+            private static void RequireFinite(double value, int code)
+            {
+                if (!CadInternalMath.IsFinite(value))
+                    throw new WriteAbortException(DxfStatus.NonFiniteValue, "Non-finite value for DXF group code " + code + ".");
+            }
+
+            private static void RequireFinite(Vector3d v, int baseCode)
+            {
+                RequireFinite(v.x, baseCode);
+                RequireFinite(v.y, baseCode + 10);
+                RequireFinite(v.z, baseCode + 20);
             }
 
             private void WriteEntity(DxfEntity entity)
@@ -501,45 +659,73 @@ namespace g3
                         WriteExtrusion(line.Extrusion);
                         break;
 
-                    case DxfLwPolyline lw:
-                        Pair(0, "LWPOLYLINE");
+                    case DxfLwPolyline lw: {
+                        // Validate finiteness before emitting (even if empty).
+                        RequireFinite(lw.Elevation, 38);
+                        if (!CadInternalMath.IsFinite(lw.Extrusion))
+                            throw new WriteAbortException(DxfStatus.NonFiniteValue, "Entity extrusion contains a non-finite value.");
+                        if (lw.Vertices.Count == 0) {
+                            warnings.Add("Skipped empty LWPOLYLINE with zero vertices.");
+                            break;
+                        }
+                        string layer = string.IsNullOrEmpty(lw.Layer) ? "0" : lw.Layer;
+                        Pair(0, "POLYLINE");
                         WriteCommon(lw);
-                        Pair(90, lw.Vertices.Count);
+                        Pair(66, 1);
+                        Point3(10, new Vector3d(0.0, 0.0, lw.Elevation));
                         Pair(70, lw.IsClosed ? 1 : 0);
-                        if (lw.Elevation != 0.0)
-                            Double(38, lw.Elevation);
+                        WriteExtrusion(lw.Extrusion);
                         for (int i = 0; i < lw.Vertices.Count; ++i) {
                             DxfLwPolylineVertex v = lw.Vertices[i];
+                            Pair(0, "VERTEX");
+                            Pair(8, layer);
                             Double(10, v.Position.x);
                             Double(20, v.Position.y);
+                            Double(30, lw.Elevation);
                             if (v.StartWidth != 0.0) Double(40, v.StartWidth);
+                            else RequireFinite(v.StartWidth, 40);
                             if (v.EndWidth != 0.0) Double(41, v.EndWidth);
+                            else RequireFinite(v.EndWidth, 41);
                             if (v.Bulge != 0.0) Double(42, v.Bulge);
+                            else RequireFinite(v.Bulge, 42);
+                            Pair(70, 0);
                         }
-                        WriteExtrusion(lw.Extrusion);
+                        Pair(0, "SEQEND");
+                        Pair(8, layer);
                         break;
+                    }
 
                     case DxfPolyline pl: {
-                        int flags = pl.Flags;
+                        RequireFinite(pl.Elevation, 30);
+                        if (!CadInternalMath.IsFinite(pl.Extrusion))
+                            throw new WriteAbortException(DxfStatus.NonFiniteValue, "Entity extrusion contains a non-finite value.");
+                        if (pl.Vertices.Count == 0) {
+                            warnings.Add("Skipped empty POLYLINE with zero vertices.");
+                            break;
+                        }
+                        int flags = pl.Flags & ~(16 | 64);
                         if (pl.IsClosed) flags |= 1; else flags &= ~1;
                         if (pl.Is3D) flags |= 8; else flags &= ~8;
+                        string layer = string.IsNullOrEmpty(pl.Layer) ? "0" : pl.Layer;
                         Pair(0, "POLYLINE");
                         WriteCommon(pl);
                         Pair(66, 1);
-                        Point3(10, new Vector3d(0.0, 0.0, pl.Elevation));
+                        Point3(10, new Vector3d(0.0, 0.0, pl.Is3D ? 0.0 : pl.Elevation));
                         Pair(70, flags);
                         WriteExtrusion(pl.Extrusion);
                         for (int i = 0; i < pl.Vertices.Count; ++i) {
                             Vector3d v = pl.Vertices[i];
                             Pair(0, "VERTEX");
-                            Pair(8, string.IsNullOrEmpty(pl.Layer) ? "0" : pl.Layer);
+                            Pair(8, layer);
                             Point3(10, pl.Is3D ? v : new Vector3d(v.x, v.y, pl.Elevation));
-                            if (i < pl.Bulges.Count && pl.Bulges[i] != 0.0)
+                            if (!pl.Is3D && i < pl.Bulges.Count && pl.Bulges[i] != 0.0)
                                 Double(42, pl.Bulges[i]);
+                            else if (i < pl.Bulges.Count)
+                                RequireFinite(pl.Bulges[i], 42);
                             Pair(70, pl.Is3D ? 32 : 0);
                         }
                         Pair(0, "SEQEND");
-                        Pair(8, string.IsNullOrEmpty(pl.Layer) ? "0" : pl.Layer);
+                        Pair(8, layer);
                         break;
                     }
 
@@ -561,42 +747,66 @@ namespace g3
                         WriteExtrusion(circle.Extrusion);
                         break;
 
-                    case DxfEllipse ellipse:
-                        Pair(0, "ELLIPSE");
-                        WriteCommon(ellipse);
-                        Point3(10, ellipse.Center);
-                        Point3(11, ellipse.MajorAxisEndpoint);
-                        WriteExtrusion(ellipse.Extrusion);
-                        Double(40, ellipse.MinorToMajorRatio);
-                        Double(41, ellipse.StartParameter);
-                        Double(42, ellipse.EndParameter);
+                    case DxfEllipse ellipse: {
+                        RequireFinite(ellipse.Center, 10);
+                        RequireFinite(ellipse.MajorAxisEndpoint, 11);
+                        RequireFinite(ellipse.MinorToMajorRatio, 40);
+                        RequireFinite(ellipse.StartParameter, 41);
+                        RequireFinite(ellipse.EndParameter, 42);
+                        if (!CadInternalMath.IsFinite(ellipse.Extrusion))
+                            throw new WriteAbortException(DxfStatus.NonFiniteValue, "Entity extrusion contains a non-finite value.");
+
+                        Vector3d[]? pts = DxfGeometryConverter.SampleEllipse(
+                            ellipse,
+                            DefaultMaxAngleStepRad,
+                            DefaultMaxCurveSegments,
+                            0.0,
+                            out bool isClosed,
+                            out string? skipReason);
+                        if (pts == null || pts.Length < 2) {
+                            warnings.Add("Skipped " + (skipReason ?? "ELLIPSE") + " while writing R12 DXF.");
+                            break;
+                        }
+                        Write3dPolylinePoints(ellipse, pts, isClosed);
+                        ++convertedEllipses;
                         break;
+                    }
 
                     case DxfSpline spline: {
-                        bool writeWeights = spline.Weights.Count == spline.ControlPoints.Count && spline.Weights.Count > 0;
-                        int flags = spline.Flags;
-                        if (writeWeights) flags |= 4;
-                        Pair(0, "SPLINE");
-                        WriteCommon(spline);
-                        WriteExtrusion(spline.Extrusion);
-                        Pair(70, flags);
-                        Pair(71, spline.Degree);
-                        Pair(72, spline.Knots.Count);
-                        Pair(73, spline.ControlPoints.Count);
-                        Pair(74, spline.FitPoints.Count);
-                        Double(42, spline.KnotTolerance);
-                        Double(43, spline.ControlPointTolerance);
-                        Double(44, spline.FitTolerance);
+                        RequireFinite(spline.KnotTolerance, 42);
+                        RequireFinite(spline.ControlPointTolerance, 43);
+                        RequireFinite(spline.FitTolerance, 44);
+                        if (!CadInternalMath.IsFinite(spline.Extrusion))
+                            throw new WriteAbortException(DxfStatus.NonFiniteValue, "Entity extrusion contains a non-finite value.");
                         for (int i = 0; i < spline.Knots.Count; ++i)
-                            Double(40, spline.Knots[i]);
-                        if (writeWeights) {
-                            for (int i = 0; i < spline.Weights.Count; ++i)
-                                Double(41, spline.Weights[i]);
-                        }
+                            RequireFinite(spline.Knots[i], 40);
+                        for (int i = 0; i < spline.Weights.Count; ++i)
+                            RequireFinite(spline.Weights[i], 41);
                         for (int i = 0; i < spline.ControlPoints.Count; ++i)
-                            Point3(10, spline.ControlPoints[i]);
+                            RequireFinite(spline.ControlPoints[i], 10);
                         for (int i = 0; i < spline.FitPoints.Count; ++i)
-                            Point3(11, spline.FitPoints[i]);
+                            RequireFinite(spline.FitPoints[i], 11);
+
+                        List<Vector3d>? pts = DxfGeometryConverter.SampleSpline(
+                            spline,
+                            DefaultSplineSamplesPerSpan,
+                            out bool usedFitPointsOnly,
+                            out string? skipReason);
+                        if (pts == null || pts.Count < 2) {
+                            warnings.Add("Skipped SPLINE" + (skipReason != null ? " (" + skipReason + ")" : string.Empty) + " while writing R12 DXF.");
+                            break;
+                        }
+                        bool isClosed = spline.IsClosed && pts.Count >= 3;
+                        if (isClosed) {
+                            Vector3d first = pts[0];
+                            Vector3d last = pts[pts.Count - 1];
+                            if (first.x == last.x && first.y == last.y && first.z == last.z)
+                                pts.RemoveAt(pts.Count - 1);
+                        }
+                        Write3dPolylinePoints(spline, pts, isClosed);
+                        ++convertedSplines;
+                        if (usedFitPointsOnly)
+                            ++fitOnlySplines;
                         break;
                     }
 
@@ -627,13 +837,19 @@ namespace g3
                         Pair(2, ins.BlockName);
                         Point3(10, ins.Position);
                         if (ins.Scale.x != 1.0) Double(41, ins.Scale.x);
+                        else RequireFinite(ins.Scale.x, 41);
                         if (ins.Scale.y != 1.0) Double(42, ins.Scale.y);
+                        else RequireFinite(ins.Scale.y, 42);
                         if (ins.Scale.z != 1.0) Double(43, ins.Scale.z);
+                        else RequireFinite(ins.Scale.z, 43);
                         if (ins.RotationDeg != 0.0) Double(50, ins.RotationDeg);
+                        else RequireFinite(ins.RotationDeg, 50);
                         if (ins.ColumnCount > 1) Pair(70, ins.ColumnCount);
                         if (ins.RowCount > 1) Pair(71, ins.RowCount);
                         if (ins.ColumnSpacing != 0.0) Double(44, ins.ColumnSpacing);
+                        else RequireFinite(ins.ColumnSpacing, 44);
                         if (ins.RowSpacing != 0.0) Double(45, ins.RowSpacing);
+                        else RequireFinite(ins.RowSpacing, 45);
                         WriteExtrusion(ins.Extrusion);
                         break;
 
@@ -651,8 +867,7 @@ namespace g3
 
             private void Double(int code, double value)
             {
-                if (!CadInternalMath.IsFinite(value))
-                    throw new WriteAbortException(DxfStatus.NonFiniteValue, "Non-finite value for DXF group code " + code + ".");
+                RequireFinite(value, code);
                 Pair(code, CadInternalMath.FormatDouble(value));
             }
 

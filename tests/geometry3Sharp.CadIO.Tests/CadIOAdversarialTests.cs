@@ -83,8 +83,9 @@ namespace geometry3Sharp.CadIO.Tests
 
             byte[] binMagic = Encoding.ASCII.GetBytes("AutoCAD Binary DXF\r\n\x1a\0extra");
             using (var ms = new MemoryStream(binMagic)) {
-                Assert.Equal(DxfStatus.BinaryDxfUnsupported, DxfReader.Read(ms).Status);
+                Assert.Equal(DxfStatus.InvalidFormat, DxfReader.Read(ms).Status);
             }
+            Assert.Equal(DxfStatus.BinaryDxfUnsupported, DxfReader.ReadString("AutoCAD Binary DXF\r\n\x1a\0extra").Status);
 
             string[] badNums = { "NaN", "Infinity", "-Infinity", "1e400" };
             foreach (string num in badNums) {
@@ -363,6 +364,132 @@ namespace geometry3Sharp.CadIO.Tests
                 string mutIfc = Mutate(ifcSeeds[i % ifcSeeds.Length], rng, alphabet);
                 IfcPolygonalReader.ReadString(mutIfc, new IfcReadOptions { MaxEntities = 500, MaxNestingDepth = 16 });
             }
+        }
+
+        [Fact]
+        public void Dxf_BinaryTruncatedCorruptNonFiniteAndFuzz_HandledSafely()
+        {
+            byte[] magic = Encoding.ASCII.GetBytes("AutoCAD Binary DXF\r\n\x1a\0");
+
+            // Header-only and header + 1 byte must return InvalidFormat.
+            using (var ms = new MemoryStream(magic))
+                Assert.Equal(DxfStatus.InvalidFormat, DxfReader.Read(ms).Status);
+            var hdrPlusOne = new byte[magic.Length + 1];
+            Buffer.BlockCopy(magic, 0, hdrPlusOne, 0, magic.Length);
+            using (var ms = new MemoryStream(hdrPlusOne))
+                Assert.Equal(DxfStatus.InvalidFormat, DxfReader.Read(ms).Status);
+
+            // Unterminated string in binary DXF.
+            byte[] unterminated = Concat(magic, new byte[] { 0x00, 0x00, (byte)'S', (byte)'E', (byte)'C' });
+            using (var ms = new MemoryStream(unterminated))
+                Assert.Equal(DxfStatus.InvalidFormat, DxfReader.Read(ms).Status);
+
+            // Unknown group code (500) in R13+ binary DXF.
+            byte[] unknownCode = Concat(magic, new byte[] { 0x00, 0x00, (byte)'S', (byte)'E', (byte)'C', (byte)'T', (byte)'I', (byte)'O', (byte)'N', 0x00, 0xF4, 0x01 });
+            using (var ms = new MemoryStream(unknownCode))
+                Assert.Equal(DxfStatus.InvalidFormat, DxfReader.Read(ms).Status);
+
+            // Binary IEEE-754 NaN and +Infinity rejected when RejectNonFinite=true.
+            foreach (double badVal in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity }) {
+                using (var ms = new MemoryStream()) {
+                    ms.Write(magic, 0, magic.Length);
+                    WriteBinStr(ms, true, 0, "SECTION");
+                    WriteBinStr(ms, true, 2, "ENTITIES");
+                    WriteBinStr(ms, true, 0, "LINE");
+                    WriteBinCode(ms, true, 10);
+                    byte[] db = BitConverter.GetBytes(badVal);
+                    ms.Write(db, 0, db.Length);
+                    WriteBinStr(ms, true, 0, "ENDSEC");
+                    WriteBinStr(ms, true, 0, "EOF");
+                    ms.Position = 0;
+                    Assert.Equal(DxfStatus.NonFiniteValue, DxfReader.Read(ms).Status);
+                }
+            }
+
+            // Build valid R12 and R13+ seeds and fuzz truncations + bit flips.
+            byte[][] seeds = { BuildMinimalBinarySeed(false), BuildMinimalBinarySeed(true) };
+            for (int s = 0; s < seeds.Length; ++s) {
+                byte[] seed = seeds[s];
+                using (var ms = new MemoryStream(seed))
+                    Assert.True(DxfReader.Read(ms).Ok);
+
+                // Every single prefix truncation before full length must fail cleanly (never throw).
+                for (int len = magic.Length; len < seed.Length; len += 3) {
+                    var trunc = new byte[len];
+                    Buffer.BlockCopy(seed, 0, trunc, 0, len);
+                    using (var ms = new MemoryStream(trunc)) {
+                        DxfReadResult rr = DxfReader.Read(ms, new DxfReadOptions { MaxEntities = 100, MaxVerticesPerEntity = 100 });
+                        Assert.False(rr.Ok);
+                    }
+                }
+            }
+
+            var rng = new Random(54321);
+            for (int i = 0; i < 150; ++i) {
+                byte[] seed = seeds[i % seeds.Length];
+                var mut = (byte[])seed.Clone();
+                int edits = rng.Next(1, 5);
+                for (int e = 0; e < edits; ++e) {
+                    int pos = rng.Next(magic.Length, mut.Length);
+                    mut[pos] = (byte)rng.Next(0, 256);
+                }
+                using (var ms = new MemoryStream(mut)) {
+                    DxfReadResult dr = DxfReader.Read(ms, new DxfReadOptions { MaxEntities = 200, MaxVerticesPerEntity = 200, MaxFileBytes = 4096 });
+                    if (dr.Ok && dr.Document != null)
+                        DxfGeometryConverter.Convert(dr.Document, new DxfConvertOptions { MaxExpandedEntities = 200 });
+                }
+            }
+        }
+
+        private static byte[] BuildMinimalBinarySeed(bool isR13)
+        {
+            using (var ms = new MemoryStream()) {
+                byte[] magic = Encoding.ASCII.GetBytes("AutoCAD Binary DXF\r\n\x1a\0");
+                ms.Write(magic, 0, magic.Length);
+                WriteBinStr(ms, isR13, 0, "SECTION");
+                WriteBinStr(ms, isR13, 2, "ENTITIES");
+                WriteBinStr(ms, isR13, 0, "LINE");
+                WriteBinStr(ms, isR13, 8, "0");
+                WriteBinCode(ms, isR13, 10); ms.Write(BitConverter.GetBytes(1.0), 0, 8);
+                WriteBinCode(ms, isR13, 20); ms.Write(BitConverter.GetBytes(2.0), 0, 8);
+                WriteBinCode(ms, isR13, 30); ms.Write(BitConverter.GetBytes(0.0), 0, 8);
+                WriteBinCode(ms, isR13, 11); ms.Write(BitConverter.GetBytes(3.0), 0, 8);
+                WriteBinCode(ms, isR13, 21); ms.Write(BitConverter.GetBytes(4.0), 0, 8);
+                WriteBinCode(ms, isR13, 31); ms.Write(BitConverter.GetBytes(0.0), 0, 8);
+                WriteBinStr(ms, isR13, 0, "ENDSEC");
+                WriteBinStr(ms, isR13, 0, "EOF");
+                return ms.ToArray();
+            }
+        }
+
+        private static void WriteBinCode(Stream ms, bool isR13, int code)
+        {
+            if (isR13) {
+                ms.WriteByte((byte)(code & 0xFF));
+                ms.WriteByte((byte)((code >> 8) & 0xFF));
+            } else if (code >= 0 && code < 255) {
+                ms.WriteByte((byte)code);
+            } else {
+                ms.WriteByte(0xFF);
+                ms.WriteByte((byte)(code & 0xFF));
+                ms.WriteByte((byte)((code >> 8) & 0xFF));
+            }
+        }
+
+        private static void WriteBinStr(Stream ms, bool isR13, int code, string value)
+        {
+            WriteBinCode(ms, isR13, code);
+            byte[] b = Encoding.UTF8.GetBytes(value);
+            ms.Write(b, 0, b.Length);
+            ms.WriteByte(0);
+        }
+
+        private static byte[] Concat(byte[] a, byte[] b)
+        {
+            var r = new byte[a.Length + b.Length];
+            Buffer.BlockCopy(a, 0, r, 0, a.Length);
+            Buffer.BlockCopy(b, 0, r, a.Length, b.Length);
+            return r;
         }
 
         private static string Mutate(string src, Random rng, string alphabet)

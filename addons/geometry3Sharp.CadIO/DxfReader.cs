@@ -7,7 +7,7 @@ using System.Threading;
 
 namespace g3
 {
-    /// <summary>Outcome status of reading or writing an ASCII DXF document.</summary>
+    /// <summary>Outcome status of reading or writing a DXF document.</summary>
     public enum DxfStatus
     {
         /// <summary>The operation completed without error.</summary>
@@ -22,7 +22,7 @@ namespace g3
         LimitExceeded,
         /// <summary>The operation was cancelled through the provided <see cref="CancellationToken"/>.</summary>
         Cancelled,
-        /// <summary>The input carries the <c>AutoCAD Binary DXF</c> signature, which is not supported.</summary>
+        /// <summary>Returned when binary DXF bytes are passed to <see cref="DxfReader.ReadString"/> instead of <see cref="DxfReader.Read(Stream, DxfReadOptions?, CancellationToken)"/> or <see cref="DxfReader.ReadFile"/>.</summary>
         BinaryDxfUnsupported
     }
 
@@ -50,7 +50,7 @@ namespace g3
         /// <summary>Maximum warning messages retained in <see cref="DxfReadResult.Warnings"/>. Default is 1,000.</summary>
         public int MaxWarnings { get; set; } = 1_000;
 
-        /// <summary>When true (default), reject <c>NaN</c>, <c>Infinity</c>, and overflowing numeric tokens.</summary>
+        /// <summary>When true (default), reject <c>NaN</c>, <c>Infinity</c>, and overflowing numeric tokens or IEEE-754 values.</summary>
         public bool RejectNonFinite { get; set; } = true;
     }
 
@@ -87,7 +87,7 @@ namespace g3
     }
 
     /// <summary>
-    /// Clean-room ASCII DXF reader implemented from the published Autodesk DXF group-code specification.
+    /// Clean-room ASCII and Binary (R12–R2000) DXF reader implemented from the published Autodesk DXF group-code specification.
     /// Supports <c>HEADER</c>, <c>TABLES/LAYER</c>, <c>BLOCKS</c>, and <c>ENTITIES</c> with strict resource caps,
     /// cooperative cancellation, and leave-open <see cref="Stream"/> overloads.
     /// </summary>
@@ -95,7 +95,7 @@ namespace g3
     {
         private static readonly byte[] BinaryMagic = Encoding.ASCII.GetBytes("AutoCAD Binary DXF\r\n\x1a\0");
 
-        /// <summary>Reads an ASCII DXF file from <paramref name="path"/>.</summary>
+        /// <summary>Reads an ASCII or Binary DXF file from <paramref name="path"/>.</summary>
         public static DxfReadResult ReadFile(string path, DxfReadOptions? options = null, CancellationToken cancellationToken = default)
         {
             if (path == null)
@@ -129,11 +129,11 @@ namespace g3
                 dxfText = dxfText.Substring(1);
 
             if (dxfText.StartsWith("AutoCAD Binary DXF\r\n\x1a", StringComparison.Ordinal))
-                return DxfReadResult.Fail(DxfStatus.BinaryDxfUnsupported, "Binary DXF files are not supported.");
+                return DxfReadResult.Fail(DxfStatus.BinaryDxfUnsupported, "Use DxfReader.Read(Stream) or DxfReader.ReadFile(string) for binary DXF inputs.");
 
             try {
                 using (var reader = new StringReader(dxfText))
-                    return new Parser(reader, opts, cancellationToken).Parse();
+                    return new Parser(new AsciiPairReader(reader, cancellationToken), opts).Parse();
             } catch (OperationCanceledException) {
                 return DxfReadResult.Fail(DxfStatus.Cancelled, "DXF reading was cancelled.");
             } catch (CadLimitExceededException ex) {
@@ -141,7 +141,7 @@ namespace g3
             }
         }
 
-        /// <summary>Reads an ASCII DXF document from <paramref name="stream"/> without closing or disposing it.</summary>
+        /// <summary>Reads an ASCII or Binary DXF document from <paramref name="stream"/> without closing or disposing it.</summary>
         public static DxfReadResult Read(Stream stream, DxfReadOptions? options = null, CancellationToken cancellationToken = default)
         {
             if (stream == null)
@@ -162,12 +162,14 @@ namespace g3
                     if (n <= 0) break;
                     prefixRead += n;
                 }
-                if (IsBinaryHeader(prefix, prefixRead))
-                    return DxfReadResult.Fail(DxfStatus.BinaryDxfUnsupported, "Binary DXF files are not supported.");
+                if (IsBinaryHeader(prefix, prefixRead)) {
+                    var binReader = new BinaryPairReader(limited, opts.MaxFileBytes, BinaryMagic.Length, cancellationToken);
+                    return new Parser(binReader, opts).Parse();
+                }
 
                 using (var prefixed = new PrefixStream(prefix, prefixRead, limited))
                 using (var reader = new StreamReader(prefixed, Encoding.UTF8, true, 4096, leaveOpen: true)) {
-                    return new Parser(reader, opts, cancellationToken).Parse();
+                    return new Parser(new AsciiPairReader(reader, cancellationToken), opts).Parse();
                 }
             } catch (OperationCanceledException) {
                 return DxfReadResult.Fail(DxfStatus.Cancelled, "DXF reading was cancelled.");
@@ -198,6 +200,352 @@ namespace g3
                 if (prefix[i] != BinaryMagic[i]) return false;
             }
             return true;
+        }
+
+        private enum PairValueKind
+        {
+            String = 0,
+            Double,
+            Int,
+            Binary
+        }
+
+        private readonly struct DxfPair
+        {
+            public readonly int Code;
+            public readonly PairValueKind Kind;
+            public readonly string StringValue;
+            public readonly double DoubleValue;
+            public readonly int IntValue;
+
+            public DxfPair(int code, string value)
+            {
+                Code = code;
+                Kind = PairValueKind.String;
+                StringValue = value;
+                DoubleValue = 0.0;
+                IntValue = 0;
+            }
+
+            public DxfPair(int code, double value)
+            {
+                Code = code;
+                Kind = PairValueKind.Double;
+                StringValue = string.Empty;
+                DoubleValue = value;
+                IntValue = 0;
+            }
+
+            public DxfPair(int code, int value)
+            {
+                Code = code;
+                Kind = PairValueKind.Int;
+                StringValue = string.Empty;
+                DoubleValue = 0.0;
+                IntValue = value;
+            }
+
+            public static DxfPair BinaryChunk(int code) => new DxfPair(code, PairValueKind.Binary);
+
+            private DxfPair(int code, PairValueKind kind)
+            {
+                Code = code;
+                Kind = kind;
+                StringValue = string.Empty;
+                DoubleValue = 0.0;
+                IntValue = 0;
+            }
+        }
+
+        private interface IPairReader
+        {
+            string Location { get; }
+            bool TryReadPair(out DxfPair pair);
+        }
+
+        private sealed class AsciiPairReader : IPairReader
+        {
+            private readonly TextReader reader;
+            private readonly CancellationToken cancellationToken;
+            private int lineNumber;
+
+            public AsciiPairReader(TextReader reader, CancellationToken cancellationToken)
+            {
+                this.reader = reader;
+                this.cancellationToken = cancellationToken;
+            }
+
+            public string Location => "line " + lineNumber;
+
+            public bool TryReadPair(out DxfPair pair)
+            {
+                while (true) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    string? codeLine = reader.ReadLine();
+                    if (codeLine == null) {
+                        pair = default;
+                        return false;
+                    }
+                    ++lineNumber;
+
+                    if (!CadInternalMath.TryParseStrictInt(codeLine, out int parsedCode))
+                        throw Abort(DxfStatus.InvalidFormat, "Invalid DXF group code '" + codeLine + "' at " + Location + ".");
+
+                    string? valLine = reader.ReadLine();
+                    if (valLine == null)
+                        throw Abort(DxfStatus.InvalidFormat, "Truncated DXF group pair (missing value for code " + parsedCode + ") at " + Location + ".");
+                    ++lineNumber;
+
+                    // Group code 999 denotes comment lines anywhere in the file.
+                    if (parsedCode == 999)
+                        continue;
+
+                    pair = new DxfPair(parsedCode, valLine);
+                    return true;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Clean-room binary DXF pair decoder supporting pre-R13 (1-byte group code with 0xFF 16-bit escape)
+        /// and R13–R2000 (2-byte little-endian group code) per the Autodesk DXF Reference.
+        /// </summary>
+        private sealed class BinaryPairReader : IPairReader
+        {
+            private readonly Stream stream;
+            private readonly long maxFileBytes;
+            private readonly CancellationToken cancellationToken;
+            private readonly byte[] readBuf = new byte[4096];
+            private readonly byte[] scratch = new byte[8];
+            private readonly List<byte> stringBuf = new List<byte>(128);
+            private int bufPos;
+            private int bufLen;
+            private long streamOffset;
+            private bool modeDetected;
+            private bool isTwoByteCode;
+            private bool hasPushbackByte;
+            private byte pushbackByte;
+            private int pairCounter;
+
+            public BinaryPairReader(Stream stream, long maxFileBytes, long initialOffset, CancellationToken cancellationToken)
+            {
+                this.stream = stream;
+                this.maxFileBytes = maxFileBytes;
+                this.streamOffset = initialOffset;
+                this.cancellationToken = cancellationToken;
+            }
+
+            public string Location => "offset " + streamOffset;
+
+            public bool TryReadPair(out DxfPair pair)
+            {
+                while (true) {
+                    if ((++pairCounter & 255) == 0)
+                        cancellationToken.ThrowIfCancellationRequested();
+
+                    if (!TryReadGroupCode(out int code)) {
+                        pair = default;
+                        return false;
+                    }
+
+                    pair = ReadValue(code);
+                    if (code == 999)
+                        continue;
+                    return true;
+                }
+            }
+
+            private bool TryReadGroupCode(out int code)
+            {
+                if (!modeDetected) {
+                    if (!TryReadByte(out byte b0)) {
+                        code = 0;
+                        return false;
+                    }
+                    if (!TryReadByte(out byte b1))
+                        throw Abort(DxfStatus.InvalidFormat, "Truncated binary DXF header at " + Location + ".");
+
+                    modeDetected = true;
+                    if ((b0 == 0 && b1 == 0) || (b0 == 0xE7 && b1 == 0x03)) {
+                        // R13+ binary DXF always encodes group codes as 2-byte little-endian Int16
+                        // (top of file starts with 0/SECTION or 999/comment).
+                        isTwoByteCode = true;
+                        code = unchecked((short)(b0 | (b1 << 8)));
+                        return true;
+                    }
+                    isTwoByteCode = false;
+                    if (b0 == 0xFF) {
+                        if (!TryReadByte(out byte b2))
+                            throw Abort(DxfStatus.InvalidFormat, "Truncated binary DXF extended group code at " + Location + ".");
+                        code = unchecked((short)(b1 | (b2 << 8)));
+                        return true;
+                    }
+                    hasPushbackByte = true;
+                    pushbackByte = b1;
+                    code = b0;
+                    return true;
+                }
+
+                if (isTwoByteCode) {
+                    if (!TryReadByte(out byte lo)) {
+                        code = 0;
+                        return false;
+                    }
+                    if (!TryReadByte(out byte hi))
+                        throw Abort(DxfStatus.InvalidFormat, "Truncated binary DXF group code at " + Location + ".");
+                    code = unchecked((short)(lo | (hi << 8)));
+                    return true;
+                }
+
+                if (!TryReadByte(out byte b)) {
+                    code = 0;
+                    return false;
+                }
+                if (b == 0xFF) {
+                    ReadExact(scratch, 2, "extended group code");
+                    code = unchecked((short)(scratch[0] | (scratch[1] << 8)));
+                    return true;
+                }
+                code = b;
+                return true;
+            }
+
+            private DxfPair ReadValue(int code)
+            {
+                if (IsStringCode(code))
+                    return new DxfPair(code, ReadNullTerminatedString(code));
+
+                if (IsDoubleCode(code)) {
+                    ReadExact(scratch, 8, "double for code " + code);
+                    long bits = ReadInt64LE(scratch);
+                    return new DxfPair(code, BitConverter.Int64BitsToDouble(bits));
+                }
+
+                if (IsInt16Code(code)) {
+                    ReadExact(scratch, 2, "int16 for code " + code);
+                    short v = unchecked((short)(scratch[0] | (scratch[1] << 8)));
+                    return new DxfPair(code, v);
+                }
+
+                if (IsInt32Code(code)) {
+                    ReadExact(scratch, 4, "int32 for code " + code);
+                    int v = scratch[0] | (scratch[1] << 8) | (scratch[2] << 16) | (scratch[3] << 24);
+                    return new DxfPair(code, v);
+                }
+
+                if (code >= 160 && code <= 169) {
+                    ReadExact(scratch, 8, "int64 for code " + code);
+                    long v64 = ReadInt64LE(scratch);
+                    // Retain as string if outside Int32 so uncommon 64-bit metadata codes do not overflow or fail.
+                    return new DxfPair(code, v64.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+
+                if (code >= 290 && code <= 299) {
+                    if (!TryReadByte(out byte flag))
+                        throw Abort(DxfStatus.InvalidFormat, "Truncated binary DXF byte value for code " + code + " at " + Location + ".");
+                    return new DxfPair(code, (int)flag);
+                }
+
+                if ((code >= 310 && code <= 319) || code == 1004) {
+                    if (!TryReadByte(out byte chunkLen))
+                        throw Abort(DxfStatus.InvalidFormat, "Truncated binary DXF chunk length for code " + code + " at " + Location + ".");
+                    for (int i = 0; i < chunkLen; ++i) {
+                        if (!TryReadByte(out _))
+                            throw Abort(DxfStatus.InvalidFormat, "Truncated binary DXF chunk payload for code " + code + " at " + Location + ".");
+                    }
+                    return DxfPair.BinaryChunk(code);
+                }
+
+                throw Abort(DxfStatus.InvalidFormat, "Unsupported binary DXF group code " + code + " at " + Location + ".");
+            }
+
+            private static bool IsStringCode(int c) =>
+                (c >= 0 && c <= 9) ||
+                (c >= 100 && c <= 105) ||
+                (c >= 300 && c <= 309) ||
+                (c >= 320 && c <= 369) ||
+                (c >= 390 && c <= 399) ||
+                (c >= 410 && c <= 419) ||
+                (c >= 430 && c <= 439) ||
+                (c >= 470 && c <= 479) ||
+                (c >= 480 && c <= 481) ||
+                (c >= 999 && c <= 1003) ||
+                (c >= 1005 && c <= 1009);
+
+            private static bool IsDoubleCode(int c) =>
+                (c >= 10 && c <= 59) ||
+                (c >= 110 && c <= 149) ||
+                (c >= 210 && c <= 239) ||
+                (c >= 460 && c <= 469) ||
+                (c >= 1010 && c <= 1059);
+
+            private static bool IsInt16Code(int c) =>
+                (c >= 60 && c <= 79) ||
+                (c >= 170 && c <= 179) ||
+                (c >= 270 && c <= 289) ||
+                (c >= 370 && c <= 389) ||
+                (c >= 400 && c <= 409) ||
+                (c >= 1060 && c <= 1070);
+
+            private static bool IsInt32Code(int c) =>
+                (c >= 90 && c <= 99) ||
+                (c >= 420 && c <= 429) ||
+                (c >= 440 && c <= 459) ||
+                c == 1071;
+
+            private static long ReadInt64LE(byte[] b)
+            {
+                unchecked {
+                    uint lo = (uint)(b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24));
+                    uint hi = (uint)(b[4] | (b[5] << 8) | (b[6] << 16) | (b[7] << 24));
+                    return (long)(((ulong)hi << 32) | lo);
+                }
+            }
+
+            private string ReadNullTerminatedString(int code)
+            {
+                stringBuf.Clear();
+                while (true) {
+                    if (!TryReadByte(out byte b))
+                        throw Abort(DxfStatus.InvalidFormat, "Unterminated binary DXF string for code " + code + " at " + Location + ".");
+                    if (b == 0)
+                        break;
+                    if (stringBuf.Count >= maxFileBytes)
+                        throw Abort(DxfStatus.LimitExceeded, "Binary DXF string exceeds MaxFileBytes (" + maxFileBytes + ").");
+                    stringBuf.Add(b);
+                }
+                if (stringBuf.Count == 0)
+                    return string.Empty;
+                return Encoding.UTF8.GetString(stringBuf.ToArray());
+            }
+
+            private void ReadExact(byte[] dst, int count, string what)
+            {
+                for (int i = 0; i < count; ++i) {
+                    if (!TryReadByte(out dst[i]))
+                        throw Abort(DxfStatus.InvalidFormat, "Truncated binary DXF " + what + " at " + Location + ".");
+                }
+            }
+
+            private bool TryReadByte(out byte value)
+            {
+                if (hasPushbackByte) {
+                    hasPushbackByte = false;
+                    value = pushbackByte;
+                    return true;
+                }
+                if (bufPos >= bufLen) {
+                    bufLen = stream.Read(readBuf, 0, readBuf.Length);
+                    bufPos = 0;
+                    if (bufLen <= 0) {
+                        value = 0;
+                        return false;
+                    }
+                }
+                value = readBuf[bufPos++];
+                ++streamOffset;
+                return true;
+            }
         }
 
         private sealed class PrefixStream : Stream
@@ -249,25 +597,23 @@ namespace g3
             }
         }
 
+        private static ParseAbortException Abort(DxfStatus status, string message) => new ParseAbortException(status, message);
+
         private sealed class Parser
         {
-            private readonly TextReader reader;
+            private readonly IPairReader reader;
             private readonly DxfReadOptions options;
-            private readonly CancellationToken cancellationToken;
             private readonly DxfDocument doc = new DxfDocument();
             private readonly List<string> warnings = new List<string>();
             private readonly Dictionary<string, int> skippedEntityCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            private int lineNumber;
             private int entityCount;
             private bool hasPushback;
-            private int pushCode;
-            private string pushValue = string.Empty;
+            private DxfPair pushPair;
 
-            public Parser(TextReader reader, DxfReadOptions options, CancellationToken cancellationToken)
+            public Parser(IPairReader reader, DxfReadOptions options)
             {
                 this.reader = reader;
                 this.options = options;
-                this.cancellationToken = cancellationToken;
             }
 
             public DxfReadResult Parse()
@@ -275,12 +621,12 @@ namespace g3
                 try {
                     bool sawEof = false;
                     bool sawAnyPair = false;
-                    while (TryReadPair(out int code, out string value)) {
+                    while (TryReadPair(out DxfPair pair)) {
                         sawAnyPair = true;
-                        if (code != 0)
-                            throw Abort(DxfStatus.InvalidFormat, "Expected group code 0 at top level (got " + code + ") at line " + lineNumber + ".");
+                        if (pair.Code != 0)
+                            throw Abort(DxfStatus.InvalidFormat, "Expected group code 0 at top level (got " + pair.Code + ") at " + reader.Location + ".");
 
-                        string tag = value.Trim();
+                        string tag = pair.StringValue.Trim();
                         if (string.Equals(tag, "EOF", StringComparison.OrdinalIgnoreCase)) {
                             sawEof = true;
                             break;
@@ -288,7 +634,7 @@ namespace g3
                         if (string.Equals(tag, "SECTION", StringComparison.OrdinalIgnoreCase)) {
                             ParseSection();
                         } else {
-                            throw Abort(DxfStatus.InvalidFormat, "Unexpected top-level tag '" + tag + "' at line " + lineNumber + ".");
+                            throw Abort(DxfStatus.InvalidFormat, "Unexpected top-level tag '" + tag + "' at " + reader.Location + ".");
                         }
                     }
 
@@ -314,10 +660,10 @@ namespace g3
 
             private void ParseSection()
             {
-                if (!TryReadPair(out int nameCode, out string nameVal) || nameCode != 2)
-                    throw Abort(DxfStatus.InvalidFormat, "Expected section name (group code 2) after SECTION at line " + lineNumber + ".");
+                if (!TryReadPair(out DxfPair namePair) || namePair.Code != 2)
+                    throw Abort(DxfStatus.InvalidFormat, "Expected section name (group code 2) after SECTION at " + reader.Location + ".");
 
-                string sectionName = nameVal.Trim();
+                string sectionName = namePair.StringValue.Trim();
                 if (string.Equals(sectionName, "HEADER", StringComparison.OrdinalIgnoreCase)) {
                     ParseHeaderSection();
                 } else if (string.Equals(sectionName, "TABLES", StringComparison.OrdinalIgnoreCase)) {
@@ -333,13 +679,13 @@ namespace g3
 
             private void SkipUntilEndSec()
             {
-                while (TryReadPair(out int code, out string value)) {
-                    if (code == 0) {
-                        string tag = value.Trim();
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code == 0) {
+                        string tag = pair.StringValue.Trim();
                         if (string.Equals(tag, "ENDSEC", StringComparison.OrdinalIgnoreCase))
                             return;
                         if (string.Equals(tag, "EOF", StringComparison.OrdinalIgnoreCase))
-                            throw Abort(DxfStatus.InvalidFormat, "Unclosed SECTION before EOF at line " + lineNumber + ".");
+                            throw Abort(DxfStatus.InvalidFormat, "Unclosed SECTION before EOF at " + reader.Location + ".");
                     }
                 }
                 throw Abort(DxfStatus.InvalidFormat, "Unclosed SECTION before end of stream.");
@@ -353,36 +699,37 @@ namespace g3
                 Vector3d extMax = Vector3d.Zero;
                 bool hasExtMax = false;
 
-                while (TryReadPair(out int code, out string value)) {
+                while (TryReadPair(out DxfPair pair)) {
+                    int code = pair.Code;
                     if (code == 0) {
-                        string tag = value.Trim();
+                        string tag = pair.StringValue.Trim();
                         if (string.Equals(tag, "ENDSEC", StringComparison.OrdinalIgnoreCase)) {
                             if (hasExtMin) doc.Header.ExtMin = extMin;
                             if (hasExtMax) doc.Header.ExtMax = extMax;
                             return;
                         }
-                        throw Abort(DxfStatus.InvalidFormat, "Unexpected tag '" + tag + "' in HEADER at line " + lineNumber + ".");
+                        throw Abort(DxfStatus.InvalidFormat, "Unexpected tag '" + tag + "' in HEADER at " + reader.Location + ".");
                     }
 
                     if (code == 9) {
-                        currentVar = value.Trim();
+                        currentVar = pair.StringValue.Trim();
                         continue;
                     }
                     if (currentVar == null)
                         continue;
 
                     if (string.Equals(currentVar, "$ACADVER", StringComparison.OrdinalIgnoreCase) && code == 1) {
-                        doc.Header.AcadVersion = value.Trim();
+                        doc.Header.AcadVersion = pair.StringValue.Trim();
                     } else if (string.Equals(currentVar, "$INSUNITS", StringComparison.OrdinalIgnoreCase) && code == 70) {
-                        doc.Header.InsUnits = ParseInt(value);
+                        doc.Header.InsUnits = ParseInt(pair);
                     } else if (string.Equals(currentVar, "$EXTMIN", StringComparison.OrdinalIgnoreCase)) {
-                        if (code == 10) { extMin.x = ParseDouble(value); hasExtMin = true; }
-                        else if (code == 20) { extMin.y = ParseDouble(value); hasExtMin = true; }
-                        else if (code == 30) { extMin.z = ParseDouble(value); hasExtMin = true; }
+                        if (code == 10) { extMin.x = ParseDouble(pair); hasExtMin = true; }
+                        else if (code == 20) { extMin.y = ParseDouble(pair); hasExtMin = true; }
+                        else if (code == 30) { extMin.z = ParseDouble(pair); hasExtMin = true; }
                     } else if (string.Equals(currentVar, "$EXTMAX", StringComparison.OrdinalIgnoreCase)) {
-                        if (code == 10) { extMax.x = ParseDouble(value); hasExtMax = true; }
-                        else if (code == 20) { extMax.y = ParseDouble(value); hasExtMax = true; }
-                        else if (code == 30) { extMax.z = ParseDouble(value); hasExtMax = true; }
+                        if (code == 10) { extMax.x = ParseDouble(pair); hasExtMax = true; }
+                        else if (code == 20) { extMax.y = ParseDouble(pair); hasExtMax = true; }
+                        else if (code == 30) { extMax.z = ParseDouble(pair); hasExtMax = true; }
                     }
                 }
                 throw Abort(DxfStatus.InvalidFormat, "Unclosed HEADER section before end of stream.");
@@ -390,10 +737,10 @@ namespace g3
 
             private void ParseTablesSection()
             {
-                while (TryReadPair(out int code, out string value)) {
-                    if (code != 0)
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code != 0)
                         continue;
-                    string tag = value.Trim();
+                    string tag = pair.StringValue.Trim();
                     if (string.Equals(tag, "ENDSEC", StringComparison.OrdinalIgnoreCase))
                         return;
                     if (string.Equals(tag, "TABLE", StringComparison.OrdinalIgnoreCase)) {
@@ -408,25 +755,25 @@ namespace g3
             private void ParseTable()
             {
                 string tableName = string.Empty;
-                while (TryReadPair(out int code, out string value)) {
-                    if (code == 0) {
-                        PushBack(code, value);
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code == 0) {
+                        PushBack(pair);
                         break;
                     }
-                    if (code == 2)
-                        tableName = value.Trim();
+                    if (pair.Code == 2)
+                        tableName = pair.StringValue.Trim();
                 }
 
                 bool isLayer = string.Equals(tableName, "LAYER", StringComparison.OrdinalIgnoreCase);
-                while (TryReadPair(out int code, out string value)) {
-                    if (code != 0)
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code != 0)
                         continue;
-                    string tag = value.Trim();
+                    string tag = pair.StringValue.Trim();
                     if (string.Equals(tag, "ENDTAB", StringComparison.OrdinalIgnoreCase))
                         return;
                     if (string.Equals(tag, "EOF", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(tag, "ENDSEC", StringComparison.OrdinalIgnoreCase)) {
-                        throw Abort(DxfStatus.InvalidFormat, "Unclosed TABLE '" + tableName + "' at line " + lineNumber + ".");
+                        throw Abort(DxfStatus.InvalidFormat, "Unclosed TABLE '" + tableName + "' at " + reader.Location + ".");
                     }
                     if (isLayer && string.Equals(tag, "LAYER", StringComparison.OrdinalIgnoreCase)) {
                         if (doc.Layers.Count >= options.MaxLayers)
@@ -447,22 +794,22 @@ namespace g3
                 int flags = 0;
                 string lineType = "CONTINUOUS";
 
-                while (TryReadPair(out int code, out string value)) {
-                    if (code == 0) {
-                        PushBack(code, value);
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code == 0) {
+                        PushBack(pair);
                         break;
                     }
-                    switch (code) {
-                        case 2: name = value.Trim(); break;
-                        case 6: lineType = value.Trim(); break;
+                    switch (pair.Code) {
+                        case 2: name = pair.StringValue.Trim(); break;
+                        case 6: lineType = pair.StringValue.Trim(); break;
                         case 62:
-                            int raw = ParseInt(value);
+                            int raw = ParseInt(pair);
                             if (raw == int.MinValue)
-                                throw Abort(DxfStatus.InvalidFormat, "Invalid DXF layer color index (int.MinValue) at line " + lineNumber + ".");
+                                throw Abort(DxfStatus.InvalidFormat, "Invalid DXF layer color index (int.MinValue) at " + reader.Location + ".");
                             if (raw < 0) { isOff = true; color = -raw; }
                             else { isOff = false; color = raw; }
                             break;
-                        case 70: flags = ParseInt(value); break;
+                        case 70: flags = ParseInt(pair); break;
                     }
                 }
 
@@ -479,10 +826,10 @@ namespace g3
 
             private void ParseBlocksSection()
             {
-                while (TryReadPair(out int code, out string value)) {
-                    if (code != 0)
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code != 0)
                         continue;
-                    string tag = value.Trim();
+                    string tag = pair.StringValue.Trim();
                     if (string.Equals(tag, "ENDSEC", StringComparison.OrdinalIgnoreCase))
                         return;
                     if (string.Equals(tag, "BLOCK", StringComparison.OrdinalIgnoreCase)) {
@@ -503,38 +850,38 @@ namespace g3
                 string name = string.Empty;
                 Vector3d basePoint = Vector3d.Zero;
 
-                while (TryReadPair(out int code, out string value)) {
-                    if (code == 0) {
-                        PushBack(code, value);
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code == 0) {
+                        PushBack(pair);
                         break;
                     }
-                    switch (code) {
-                        case 2: name = value.Trim(); break;
-                        case 10: basePoint.x = ParseDouble(value); break;
-                        case 20: basePoint.y = ParseDouble(value); break;
-                        case 30: basePoint.z = ParseDouble(value); break;
+                    switch (pair.Code) {
+                        case 2: name = pair.StringValue.Trim(); break;
+                        case 10: basePoint.x = ParseDouble(pair); break;
+                        case 20: basePoint.y = ParseDouble(pair); break;
+                        case 30: basePoint.z = ParseDouble(pair); break;
                     }
                 }
 
                 if (name.Length == 0)
-                    throw Abort(DxfStatus.InvalidFormat, "BLOCK missing name (group code 2) at line " + lineNumber + ".");
+                    throw Abort(DxfStatus.InvalidFormat, "BLOCK missing name (group code 2) at " + reader.Location + ".");
 
                 var block = new DxfBlock(name) { BasePoint = basePoint };
                 bool closed = false;
-                while (TryReadPair(out int code, out string value)) {
-                    if (code != 0)
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code != 0)
                         continue;
-                    string tag = value.Trim();
+                    string tag = pair.StringValue.Trim();
                     if (string.Equals(tag, "ENDBLK", StringComparison.OrdinalIgnoreCase)) {
                         SkipEntityBody();
                         closed = true;
                         break;
                     }
                     if (string.Equals(tag, "BLOCK", StringComparison.OrdinalIgnoreCase))
-                        throw Abort(DxfStatus.InvalidFormat, "Nested BLOCK definition inside '" + name + "' at line " + lineNumber + ".");
+                        throw Abort(DxfStatus.InvalidFormat, "Nested BLOCK definition inside '" + name + "' at " + reader.Location + ".");
                     if (string.Equals(tag, "ENDSEC", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(tag, "EOF", StringComparison.OrdinalIgnoreCase)) {
-                        throw Abort(DxfStatus.InvalidFormat, "Unclosed BLOCK '" + name + "' at line " + lineNumber + ".");
+                        throw Abort(DxfStatus.InvalidFormat, "Unclosed BLOCK '" + name + "' at " + reader.Location + ".");
                     }
 
                     DxfEntity? entity = ParseEntity(tag);
@@ -552,10 +899,10 @@ namespace g3
 
             private void ParseEntitiesSection()
             {
-                while (TryReadPair(out int code, out string value)) {
-                    if (code != 0)
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code != 0)
                         continue;
-                    string tag = value.Trim();
+                    string tag = pair.StringValue.Trim();
                     if (string.Equals(tag, "ENDSEC", StringComparison.OrdinalIgnoreCase))
                         return;
                     if (string.Equals(tag, "EOF", StringComparison.OrdinalIgnoreCase))
@@ -573,6 +920,14 @@ namespace g3
                 ++entityCount;
                 if (entityCount > options.MaxEntities)
                     throw Abort(DxfStatus.LimitExceeded, "DXF entity count exceeds MaxEntities (" + options.MaxEntities + ").");
+            }
+
+            private void IncrementSkipped(string key)
+            {
+                if (skippedEntityCounts.TryGetValue(key, out int c))
+                    skippedEntityCounts[key] = c + 1;
+                else
+                    skippedEntityCounts[key] = 1;
             }
 
             private DxfEntity? ParseEntity(string entityType)
@@ -600,34 +955,31 @@ namespace g3
                 if (string.Equals(entityType, "INSERT", StringComparison.OrdinalIgnoreCase))
                     return ParseInsert();
 
-                if (skippedEntityCounts.TryGetValue(entityType, out int c))
-                    skippedEntityCounts[entityType] = c + 1;
-                else
-                    skippedEntityCounts[entityType] = 1;
+                IncrementSkipped(entityType);
                 SkipEntityBody();
                 return null;
             }
 
             private void SkipEntityBody()
             {
-                while (TryReadPair(out int code, out string value)) {
-                    if (code == 0) {
-                        PushBack(code, value);
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code == 0) {
+                        PushBack(pair);
                         return;
                     }
                 }
             }
 
-            private static bool TryParseCommonEntityCode(DxfEntity entity, int code, string value, Parser parser)
+            private static bool TryParseCommonEntityCode(DxfEntity entity, in DxfPair pair, Parser parser)
             {
-                switch (code) {
-                    case 5: entity.Handle = value.Trim(); return true;
-                    case 6: entity.LineType = value.Trim(); return true;
-                    case 8: entity.Layer = value.Trim(); return true;
-                    case 62: entity.ColorIndex = parser.ParseInt(value); return true;
-                    case 210: { var e = entity.Extrusion; e.x = parser.ParseDouble(value); entity.Extrusion = e; return true; }
-                    case 220: { var e = entity.Extrusion; e.y = parser.ParseDouble(value); entity.Extrusion = e; return true; }
-                    case 230: { var e = entity.Extrusion; e.z = parser.ParseDouble(value); entity.Extrusion = e; return true; }
+                switch (pair.Code) {
+                    case 5: entity.Handle = pair.StringValue.Trim(); return true;
+                    case 6: entity.LineType = pair.StringValue.Trim(); return true;
+                    case 8: entity.Layer = pair.StringValue.Trim(); return true;
+                    case 62: entity.ColorIndex = parser.ParseInt(pair); return true;
+                    case 210: { var e = entity.Extrusion; e.x = parser.ParseDouble(pair); entity.Extrusion = e; return true; }
+                    case 220: { var e = entity.Extrusion; e.y = parser.ParseDouble(pair); entity.Extrusion = e; return true; }
+                    case 230: { var e = entity.Extrusion; e.z = parser.ParseDouble(pair); entity.Extrusion = e; return true; }
                     default: return false;
                 }
             }
@@ -637,16 +989,16 @@ namespace g3
                 var line = new DxfLine();
                 Vector3d s = Vector3d.Zero;
                 Vector3d e = Vector3d.Zero;
-                while (TryReadPair(out int code, out string value)) {
-                    if (code == 0) { PushBack(code, value); break; }
-                    if (TryParseCommonEntityCode(line, code, value, this)) continue;
-                    switch (code) {
-                        case 10: s.x = ParseDouble(value); break;
-                        case 20: s.y = ParseDouble(value); break;
-                        case 30: s.z = ParseDouble(value); break;
-                        case 11: e.x = ParseDouble(value); break;
-                        case 21: e.y = ParseDouble(value); break;
-                        case 31: e.z = ParseDouble(value); break;
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code == 0) { PushBack(pair); break; }
+                    if (TryParseCommonEntityCode(line, pair, this)) continue;
+                    switch (pair.Code) {
+                        case 10: s.x = ParseDouble(pair); break;
+                        case 20: s.y = ParseDouble(pair); break;
+                        case 30: s.z = ParseDouble(pair); break;
+                        case 11: e.x = ParseDouble(pair); break;
+                        case 21: e.y = ParseDouble(pair); break;
+                        case 31: e.z = ParseDouble(pair); break;
                     }
                 }
                 line.Start = s;
@@ -660,44 +1012,44 @@ namespace g3
                 bool hasVertex = false;
                 DxfLwPolylineVertex cur = default;
 
-                while (TryReadPair(out int code, out string value)) {
-                    if (code == 0) { PushBack(code, value); break; }
-                    if (TryParseCommonEntityCode(poly, code, value, this)) continue;
-                    switch (code) {
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code == 0) { PushBack(pair); break; }
+                    if (TryParseCommonEntityCode(poly, pair, this)) continue;
+                    switch (pair.Code) {
                         case 90:
-                            int hint = ParseInt(value);
+                            int hint = ParseInt(pair);
                             if (hint < 0 || hint > options.MaxVerticesPerEntity)
                                 throw Abort(DxfStatus.LimitExceeded, "LWPOLYLINE vertex count hint (" + hint + ") exceeds MaxVerticesPerEntity (" + options.MaxVerticesPerEntity + ").");
                             break;
                         case 70:
-                            poly.IsClosed = (ParseInt(value) & 1) != 0;
+                            poly.IsClosed = (ParseInt(pair) & 1) != 0;
                             break;
                         case 38:
-                            poly.Elevation = ParseDouble(value);
+                            poly.Elevation = ParseDouble(pair);
                             break;
                         case 10:
                             if (hasVertex) poly.Vertices.Add(cur);
                             if (poly.Vertices.Count >= options.MaxVerticesPerEntity)
                                 throw Abort(DxfStatus.LimitExceeded, "LWPOLYLINE exceeds MaxVerticesPerEntity (" + options.MaxVerticesPerEntity + ").");
                             cur = default;
-                            cur.Position.x = ParseDouble(value);
+                            cur.Position.x = ParseDouble(pair);
                             hasVertex = true;
                             break;
                         case 20:
                             if (!hasVertex)
-                                throw Abort(DxfStatus.InvalidFormat, "LWPOLYLINE group code 20 before 10 at line " + lineNumber + ".");
-                            cur.Position.y = ParseDouble(value);
+                                throw Abort(DxfStatus.InvalidFormat, "LWPOLYLINE group code 20 before 10 at " + reader.Location + ".");
+                            cur.Position.y = ParseDouble(pair);
                             break;
                         case 40:
-                            if (hasVertex) cur.StartWidth = ParseDouble(value);
+                            if (hasVertex) cur.StartWidth = ParseDouble(pair);
                             break;
                         case 41:
-                            if (hasVertex) cur.EndWidth = ParseDouble(value);
+                            if (hasVertex) cur.EndWidth = ParseDouble(pair);
                             break;
                         case 42:
                             if (!hasVertex)
-                                throw Abort(DxfStatus.InvalidFormat, "LWPOLYLINE group code 42 before 10 at line " + lineNumber + ".");
-                            cur.Bulge = ParseDouble(value);
+                                throw Abort(DxfStatus.InvalidFormat, "LWPOLYLINE group code 42 before 10 at " + reader.Location + ".");
+                            cur.Bulge = ParseDouble(pair);
                             break;
                     }
                 }
@@ -705,53 +1057,64 @@ namespace g3
                 return poly;
             }
 
-            private DxfPolyline ParsePolyline()
+            private DxfPolyline? ParsePolyline()
             {
                 var poly = new DxfPolyline();
-                while (TryReadPair(out int code, out string value)) {
-                    if (code == 0) { PushBack(code, value); break; }
-                    if (TryParseCommonEntityCode(poly, code, value, this)) continue;
-                    switch (code) {
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code == 0) { PushBack(pair); break; }
+                    if (TryParseCommonEntityCode(poly, pair, this)) continue;
+                    switch (pair.Code) {
                         case 70:
-                            int flags = ParseInt(value);
+                            int flags = ParseInt(pair);
                             poly.Flags = flags;
                             poly.IsClosed = (flags & 1) != 0;
                             poly.Is3D = (flags & 8) != 0;
                             break;
                         case 30:
-                            poly.Elevation = ParseDouble(value);
+                            poly.Elevation = ParseDouble(pair);
                             break;
                     }
                 }
 
+                // Polyface meshes (flag 64) and 3D polygon meshes (flag 16) are not curves; skip their sequence with a warning
+                // instead of corrupting face-index records into (0, 0, 0) polyline vertices.
+                bool isPolyfaceMesh = (poly.Flags & 64) != 0;
+                bool isPolygonMesh = !isPolyfaceMesh && (poly.Flags & 16) != 0;
+                bool skipSequence = isPolyfaceMesh || isPolygonMesh;
+
                 bool closedSeq = false;
                 int seenVertices = 0;
-                while (TryReadPair(out int code, out string value)) {
-                    if (code != 0)
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code != 0)
                         continue;
-                    string tag = value.Trim();
+                    string tag = pair.StringValue.Trim();
                     if (string.Equals(tag, "SEQEND", StringComparison.OrdinalIgnoreCase)) {
                         SkipEntityBody();
                         closedSeq = true;
                         break;
                     }
                     if (!string.Equals(tag, "VERTEX", StringComparison.OrdinalIgnoreCase))
-                        throw Abort(DxfStatus.InvalidFormat, "Expected VERTEX or SEQEND inside POLYLINE, got '" + tag + "' at line " + lineNumber + ".");
+                        throw Abort(DxfStatus.InvalidFormat, "Expected VERTEX or SEQEND inside POLYLINE, got '" + tag + "' at " + reader.Location + ".");
 
                     if (++seenVertices > options.MaxVerticesPerEntity)
                         throw Abort(DxfStatus.LimitExceeded, "POLYLINE exceeds MaxVerticesPerEntity (" + options.MaxVerticesPerEntity + ").");
 
+                    if (skipSequence) {
+                        SkipEntityBody();
+                        continue;
+                    }
+
                     Vector3d v = new Vector3d(0.0, 0.0, poly.Elevation);
                     double bulge = 0.0;
                     int vFlags = 0;
-                    while (TryReadPair(out int vc, out string vv)) {
-                        if (vc == 0) { PushBack(vc, vv); break; }
-                        switch (vc) {
-                            case 10: v.x = ParseDouble(vv); break;
-                            case 20: v.y = ParseDouble(vv); break;
-                            case 30: v.z = ParseDouble(vv); break;
-                            case 42: bulge = ParseDouble(vv); break;
-                            case 70: vFlags = ParseInt(vv); break;
+                    while (TryReadPair(out DxfPair vp)) {
+                        if (vp.Code == 0) { PushBack(vp); break; }
+                        switch (vp.Code) {
+                            case 10: v.x = ParseDouble(vp); break;
+                            case 20: v.y = ParseDouble(vp); break;
+                            case 30: v.z = ParseDouble(vp); break;
+                            case 42: bulge = ParseDouble(vp); break;
+                            case 70: vFlags = ParseInt(vp); break;
                         }
                     }
 
@@ -768,6 +1131,11 @@ namespace g3
                 if (!closedSeq)
                     throw Abort(DxfStatus.InvalidFormat, "Unclosed POLYLINE missing SEQEND before end of stream.");
 
+                if (skipSequence) {
+                    IncrementSkipped(isPolyfaceMesh ? "POLYLINE (polyface mesh)" : "POLYLINE (polygon mesh)");
+                    return null;
+                }
+
                 return poly;
             }
 
@@ -775,16 +1143,16 @@ namespace g3
             {
                 var arc = new DxfArc();
                 Vector3d c = Vector3d.Zero;
-                while (TryReadPair(out int code, out string value)) {
-                    if (code == 0) { PushBack(code, value); break; }
-                    if (TryParseCommonEntityCode(arc, code, value, this)) continue;
-                    switch (code) {
-                        case 10: c.x = ParseDouble(value); break;
-                        case 20: c.y = ParseDouble(value); break;
-                        case 30: c.z = ParseDouble(value); break;
-                        case 40: arc.Radius = ParseDouble(value); break;
-                        case 50: arc.StartAngleDeg = ParseDouble(value); break;
-                        case 51: arc.EndAngleDeg = ParseDouble(value); break;
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code == 0) { PushBack(pair); break; }
+                    if (TryParseCommonEntityCode(arc, pair, this)) continue;
+                    switch (pair.Code) {
+                        case 10: c.x = ParseDouble(pair); break;
+                        case 20: c.y = ParseDouble(pair); break;
+                        case 30: c.z = ParseDouble(pair); break;
+                        case 40: arc.Radius = ParseDouble(pair); break;
+                        case 50: arc.StartAngleDeg = ParseDouble(pair); break;
+                        case 51: arc.EndAngleDeg = ParseDouble(pair); break;
                     }
                 }
                 arc.Center = c;
@@ -795,14 +1163,14 @@ namespace g3
             {
                 var circle = new DxfCircle();
                 Vector3d c = Vector3d.Zero;
-                while (TryReadPair(out int code, out string value)) {
-                    if (code == 0) { PushBack(code, value); break; }
-                    if (TryParseCommonEntityCode(circle, code, value, this)) continue;
-                    switch (code) {
-                        case 10: c.x = ParseDouble(value); break;
-                        case 20: c.y = ParseDouble(value); break;
-                        case 30: c.z = ParseDouble(value); break;
-                        case 40: circle.Radius = ParseDouble(value); break;
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code == 0) { PushBack(pair); break; }
+                    if (TryParseCommonEntityCode(circle, pair, this)) continue;
+                    switch (pair.Code) {
+                        case 10: c.x = ParseDouble(pair); break;
+                        case 20: c.y = ParseDouble(pair); break;
+                        case 30: c.z = ParseDouble(pair); break;
+                        case 40: circle.Radius = ParseDouble(pair); break;
                     }
                 }
                 circle.Center = c;
@@ -814,19 +1182,19 @@ namespace g3
                 var ellipse = new DxfEllipse();
                 Vector3d c = Vector3d.Zero;
                 Vector3d major = Vector3d.AxisX;
-                while (TryReadPair(out int code, out string value)) {
-                    if (code == 0) { PushBack(code, value); break; }
-                    if (TryParseCommonEntityCode(ellipse, code, value, this)) continue;
-                    switch (code) {
-                        case 10: c.x = ParseDouble(value); break;
-                        case 20: c.y = ParseDouble(value); break;
-                        case 30: c.z = ParseDouble(value); break;
-                        case 11: major.x = ParseDouble(value); break;
-                        case 21: major.y = ParseDouble(value); break;
-                        case 31: major.z = ParseDouble(value); break;
-                        case 40: ellipse.MinorToMajorRatio = ParseDouble(value); break;
-                        case 41: ellipse.StartParameter = ParseDouble(value); break;
-                        case 42: ellipse.EndParameter = ParseDouble(value); break;
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code == 0) { PushBack(pair); break; }
+                    if (TryParseCommonEntityCode(ellipse, pair, this)) continue;
+                    switch (pair.Code) {
+                        case 10: c.x = ParseDouble(pair); break;
+                        case 20: c.y = ParseDouble(pair); break;
+                        case 30: c.z = ParseDouble(pair); break;
+                        case 11: major.x = ParseDouble(pair); break;
+                        case 21: major.y = ParseDouble(pair); break;
+                        case 31: major.z = ParseDouble(pair); break;
+                        case 40: ellipse.MinorToMajorRatio = ParseDouble(pair); break;
+                        case 41: ellipse.StartParameter = ParseDouble(pair); break;
+                        case 42: ellipse.EndParameter = ParseDouble(pair); break;
                     }
                 }
                 ellipse.Center = c;
@@ -842,53 +1210,53 @@ namespace g3
                 bool hasPendingFit = false;
                 Vector3d pendingFit = Vector3d.Zero;
 
-                while (TryReadPair(out int code, out string value)) {
-                    if (code == 0) { PushBack(code, value); break; }
-                    if (TryParseCommonEntityCode(spline, code, value, this)) continue;
-                    switch (code) {
-                        case 70: spline.Flags = ParseInt(value); break;
-                        case 71: spline.Degree = ParseInt(value); break;
-                        case 72: ValidateHint(ParseInt(value), "SPLINE knot count"); break;
-                        case 73: ValidateHint(ParseInt(value), "SPLINE control point count"); break;
-                        case 74: ValidateHint(ParseInt(value), "SPLINE fit point count"); break;
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code == 0) { PushBack(pair); break; }
+                    if (TryParseCommonEntityCode(spline, pair, this)) continue;
+                    switch (pair.Code) {
+                        case 70: spline.Flags = ParseInt(pair); break;
+                        case 71: spline.Degree = ParseInt(pair); break;
+                        case 72: ValidateHint(ParseInt(pair), "SPLINE knot count"); break;
+                        case 73: ValidateHint(ParseInt(pair), "SPLINE control point count"); break;
+                        case 74: ValidateHint(ParseInt(pair), "SPLINE fit point count"); break;
                         case 40:
                             if (spline.Knots.Count >= options.MaxVerticesPerEntity)
                                 throw Abort(DxfStatus.LimitExceeded, "SPLINE knot count exceeds MaxVerticesPerEntity (" + options.MaxVerticesPerEntity + ").");
-                            spline.Knots.Add(ParseDouble(value));
+                            spline.Knots.Add(ParseDouble(pair));
                             break;
                         case 41:
                             if (spline.Weights.Count >= options.MaxVerticesPerEntity)
                                 throw Abort(DxfStatus.LimitExceeded, "SPLINE weight count exceeds MaxVerticesPerEntity (" + options.MaxVerticesPerEntity + ").");
-                            spline.Weights.Add(ParseDouble(value));
+                            spline.Weights.Add(ParseDouble(pair));
                             break;
-                        case 42: spline.KnotTolerance = ParseDouble(value); break;
-                        case 43: spline.ControlPointTolerance = ParseDouble(value); break;
-                        case 44: spline.FitTolerance = ParseDouble(value); break;
+                        case 42: spline.KnotTolerance = ParseDouble(pair); break;
+                        case 43: spline.ControlPointTolerance = ParseDouble(pair); break;
+                        case 44: spline.FitTolerance = ParseDouble(pair); break;
                         case 10:
                             if (hasPendingCtrl) spline.ControlPoints.Add(pendingCtrl);
                             if (spline.ControlPoints.Count >= options.MaxVerticesPerEntity)
                                 throw Abort(DxfStatus.LimitExceeded, "SPLINE control point count exceeds MaxVerticesPerEntity (" + options.MaxVerticesPerEntity + ").");
-                            pendingCtrl = new Vector3d(ParseDouble(value), 0.0, 0.0);
+                            pendingCtrl = new Vector3d(ParseDouble(pair), 0.0, 0.0);
                             hasPendingCtrl = true;
                             break;
                         case 20:
-                            if (hasPendingCtrl) pendingCtrl.y = ParseDouble(value);
+                            if (hasPendingCtrl) pendingCtrl.y = ParseDouble(pair);
                             break;
                         case 30:
-                            if (hasPendingCtrl) pendingCtrl.z = ParseDouble(value);
+                            if (hasPendingCtrl) pendingCtrl.z = ParseDouble(pair);
                             break;
                         case 11:
                             if (hasPendingFit) spline.FitPoints.Add(pendingFit);
                             if (spline.FitPoints.Count >= options.MaxVerticesPerEntity)
                                 throw Abort(DxfStatus.LimitExceeded, "SPLINE fit point count exceeds MaxVerticesPerEntity (" + options.MaxVerticesPerEntity + ").");
-                            pendingFit = new Vector3d(ParseDouble(value), 0.0, 0.0);
+                            pendingFit = new Vector3d(ParseDouble(pair), 0.0, 0.0);
                             hasPendingFit = true;
                             break;
                         case 21:
-                            if (hasPendingFit) pendingFit.y = ParseDouble(value);
+                            if (hasPendingFit) pendingFit.y = ParseDouble(pair);
                             break;
                         case 31:
-                            if (hasPendingFit) pendingFit.z = ParseDouble(value);
+                            if (hasPendingFit) pendingFit.z = ParseDouble(pair);
                             break;
                     }
                 }
@@ -908,23 +1276,23 @@ namespace g3
                 var face = new Dxf3DFace();
                 Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero, v3 = Vector3d.Zero;
                 bool hasV3 = false;
-                while (TryReadPair(out int code, out string value)) {
-                    if (code == 0) { PushBack(code, value); break; }
-                    if (TryParseCommonEntityCode(face, code, value, this)) continue;
-                    switch (code) {
-                        case 10: v0.x = ParseDouble(value); break;
-                        case 20: v0.y = ParseDouble(value); break;
-                        case 30: v0.z = ParseDouble(value); break;
-                        case 11: v1.x = ParseDouble(value); break;
-                        case 21: v1.y = ParseDouble(value); break;
-                        case 31: v1.z = ParseDouble(value); break;
-                        case 12: v2.x = ParseDouble(value); break;
-                        case 22: v2.y = ParseDouble(value); break;
-                        case 32: v2.z = ParseDouble(value); break;
-                        case 13: v3.x = ParseDouble(value); hasV3 = true; break;
-                        case 23: v3.y = ParseDouble(value); hasV3 = true; break;
-                        case 33: v3.z = ParseDouble(value); hasV3 = true; break;
-                        case 70: face.InvisibleEdgeFlags = ParseInt(value); break;
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code == 0) { PushBack(pair); break; }
+                    if (TryParseCommonEntityCode(face, pair, this)) continue;
+                    switch (pair.Code) {
+                        case 10: v0.x = ParseDouble(pair); break;
+                        case 20: v0.y = ParseDouble(pair); break;
+                        case 30: v0.z = ParseDouble(pair); break;
+                        case 11: v1.x = ParseDouble(pair); break;
+                        case 21: v1.y = ParseDouble(pair); break;
+                        case 31: v1.z = ParseDouble(pair); break;
+                        case 12: v2.x = ParseDouble(pair); break;
+                        case 22: v2.y = ParseDouble(pair); break;
+                        case 32: v2.z = ParseDouble(pair); break;
+                        case 13: v3.x = ParseDouble(pair); hasV3 = true; break;
+                        case 23: v3.y = ParseDouble(pair); hasV3 = true; break;
+                        case 33: v3.z = ParseDouble(pair); hasV3 = true; break;
+                        case 70: face.InvisibleEdgeFlags = ParseInt(pair); break;
                     }
                 }
                 if (!hasV3) v3 = v2;
@@ -941,22 +1309,22 @@ namespace g3
                 var solid = new DxfSolid();
                 Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero, v3 = Vector3d.Zero;
                 bool hasV3 = false;
-                while (TryReadPair(out int code, out string value)) {
-                    if (code == 0) { PushBack(code, value); break; }
-                    if (TryParseCommonEntityCode(solid, code, value, this)) continue;
-                    switch (code) {
-                        case 10: v0.x = ParseDouble(value); break;
-                        case 20: v0.y = ParseDouble(value); break;
-                        case 30: v0.z = ParseDouble(value); break;
-                        case 11: v1.x = ParseDouble(value); break;
-                        case 21: v1.y = ParseDouble(value); break;
-                        case 31: v1.z = ParseDouble(value); break;
-                        case 12: v2.x = ParseDouble(value); break;
-                        case 22: v2.y = ParseDouble(value); break;
-                        case 32: v2.z = ParseDouble(value); break;
-                        case 13: v3.x = ParseDouble(value); hasV3 = true; break;
-                        case 23: v3.y = ParseDouble(value); hasV3 = true; break;
-                        case 33: v3.z = ParseDouble(value); hasV3 = true; break;
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code == 0) { PushBack(pair); break; }
+                    if (TryParseCommonEntityCode(solid, pair, this)) continue;
+                    switch (pair.Code) {
+                        case 10: v0.x = ParseDouble(pair); break;
+                        case 20: v0.y = ParseDouble(pair); break;
+                        case 30: v0.z = ParseDouble(pair); break;
+                        case 11: v1.x = ParseDouble(pair); break;
+                        case 21: v1.y = ParseDouble(pair); break;
+                        case 31: v1.z = ParseDouble(pair); break;
+                        case 12: v2.x = ParseDouble(pair); break;
+                        case 22: v2.y = ParseDouble(pair); break;
+                        case 32: v2.z = ParseDouble(pair); break;
+                        case 13: v3.x = ParseDouble(pair); hasV3 = true; break;
+                        case 23: v3.y = ParseDouble(pair); hasV3 = true; break;
+                        case 33: v3.z = ParseDouble(pair); hasV3 = true; break;
                     }
                 }
                 if (!hasV3) v3 = v2;
@@ -973,22 +1341,22 @@ namespace g3
                 var ins = new DxfInsert();
                 Vector3d pos = Vector3d.Zero;
                 Vector3d scale = Vector3d.One;
-                while (TryReadPair(out int code, out string value)) {
-                    if (code == 0) { PushBack(code, value); break; }
-                    if (TryParseCommonEntityCode(ins, code, value, this)) continue;
-                    switch (code) {
-                        case 2: ins.BlockName = value.Trim(); break;
-                        case 10: pos.x = ParseDouble(value); break;
-                        case 20: pos.y = ParseDouble(value); break;
-                        case 30: pos.z = ParseDouble(value); break;
-                        case 41: scale.x = ParseDouble(value); break;
-                        case 42: scale.y = ParseDouble(value); break;
-                        case 43: scale.z = ParseDouble(value); break;
-                        case 44: ins.ColumnSpacing = ParseDouble(value); break;
-                        case 45: ins.RowSpacing = ParseDouble(value); break;
-                        case 50: ins.RotationDeg = ParseDouble(value); break;
-                        case 70: ins.ColumnCount = ParseInt(value); break;
-                        case 71: ins.RowCount = ParseInt(value); break;
+                while (TryReadPair(out DxfPair pair)) {
+                    if (pair.Code == 0) { PushBack(pair); break; }
+                    if (TryParseCommonEntityCode(ins, pair, this)) continue;
+                    switch (pair.Code) {
+                        case 2: ins.BlockName = pair.StringValue.Trim(); break;
+                        case 10: pos.x = ParseDouble(pair); break;
+                        case 20: pos.y = ParseDouble(pair); break;
+                        case 30: pos.z = ParseDouble(pair); break;
+                        case 41: scale.x = ParseDouble(pair); break;
+                        case 42: scale.y = ParseDouble(pair); break;
+                        case 43: scale.z = ParseDouble(pair); break;
+                        case 44: ins.ColumnSpacing = ParseDouble(pair); break;
+                        case 45: ins.RowSpacing = ParseDouble(pair); break;
+                        case 50: ins.RotationDeg = ParseDouble(pair); break;
+                        case 70: ins.ColumnCount = ParseInt(pair); break;
+                        case 71: ins.RowCount = ParseInt(pair); break;
                     }
                 }
                 ins.Position = pos;
@@ -1000,69 +1368,55 @@ namespace g3
                 return ins;
             }
 
-            private void PushBack(int code, string value)
+            private void PushBack(in DxfPair pair)
             {
                 hasPushback = true;
-                pushCode = code;
-                pushValue = value;
+                pushPair = pair;
             }
 
-            private bool TryReadPair(out int code, out string value)
+            private bool TryReadPair(out DxfPair pair)
             {
                 if (hasPushback) {
                     hasPushback = false;
-                    code = pushCode;
-                    value = pushValue;
+                    pair = pushPair;
                     return true;
                 }
+                return reader.TryReadPair(out pair);
+            }
 
-                while (true) {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    string? codeLine = reader.ReadLine();
-                    if (codeLine == null) {
-                        code = 0;
-                        value = string.Empty;
-                        return false;
-                    }
-                    ++lineNumber;
+            private int ParseInt(in DxfPair pair)
+            {
+                if (pair.Kind == PairValueKind.Int)
+                    return pair.IntValue;
+                if (pair.Kind == PairValueKind.String && CadInternalMath.TryParseStrictInt(pair.StringValue, out int val))
+                    return val;
+                throw Abort(DxfStatus.InvalidFormat, "Invalid DXF integer '" + pair.StringValue + "' at " + reader.Location + ".");
+            }
 
-                    if (!CadInternalMath.TryParseStrictInt(codeLine, out int parsedCode))
-                        throw Abort(DxfStatus.InvalidFormat, "Invalid DXF group code '" + codeLine + "' at line " + lineNumber + ".");
-
-                    string? valLine = reader.ReadLine();
-                    if (valLine == null)
-                        throw Abort(DxfStatus.InvalidFormat, "Truncated DXF group pair (missing value for code " + parsedCode + ") at line " + lineNumber + ".");
-                    ++lineNumber;
-
-                    // Group code 999 denotes comment lines anywhere in the file.
-                    if (parsedCode == 999)
-                        continue;
-
-                    code = parsedCode;
-                    value = valLine;
-                    return true;
+            private double ParseDouble(in DxfPair pair)
+            {
+                if (pair.Kind == PairValueKind.Double) {
+                    double dv = pair.DoubleValue;
+                    if (CadInternalMath.IsFinite(dv))
+                        return CadInternalMath.NormalizeZero(dv);
+                    if (options.RejectNonFinite)
+                        throw Abort(DxfStatus.NonFiniteValue, "Non-finite binary DXF numeric value at " + reader.Location + ".");
+                    AddWarning("Accepted non-finite binary DXF value at " + reader.Location + ".");
+                    return dv;
                 }
-            }
+                if (pair.Kind != PairValueKind.String)
+                    throw Abort(DxfStatus.InvalidFormat, "Expected numeric value for DXF group code " + pair.Code + " at " + reader.Location + ".");
 
-            private int ParseInt(string raw)
-            {
-                if (!CadInternalMath.TryParseStrictInt(raw, out int val))
-                    throw Abort(DxfStatus.InvalidFormat, "Invalid DXF integer '" + raw + "' at line " + lineNumber + ".");
-                return val;
-            }
-
-            private double ParseDouble(string raw)
-            {
-                CadNumberParseResult status = CadInternalMath.TryParseStrictDouble(raw, out double val);
+                CadNumberParseResult status = CadInternalMath.TryParseStrictDouble(pair.StringValue, out double val);
                 if (status == CadNumberParseResult.Ok)
                     return val;
                 if (status == CadNumberParseResult.NonFinite) {
                     if (options.RejectNonFinite)
-                        throw Abort(DxfStatus.NonFiniteValue, "Non-finite DXF numeric value '" + raw + "' at line " + lineNumber + ".");
-                    AddWarning("Accepted non-finite DXF value '" + raw + "' at line " + lineNumber + ".");
+                        throw Abort(DxfStatus.NonFiniteValue, "Non-finite DXF numeric value '" + pair.StringValue + "' at " + reader.Location + ".");
+                    AddWarning("Accepted non-finite DXF value '" + pair.StringValue + "' at " + reader.Location + ".");
                     return val;
                 }
-                throw Abort(DxfStatus.InvalidFormat, "Invalid DXF numeric value '" + raw + "' at line " + lineNumber + ".");
+                throw Abort(DxfStatus.InvalidFormat, "Invalid DXF numeric value '" + pair.StringValue + "' at " + reader.Location + ".");
             }
 
             private void AddWarning(string message)
@@ -1070,8 +1424,6 @@ namespace g3
                 if (warnings.Count < options.MaxWarnings)
                     warnings.Add(message);
             }
-
-            private static ParseAbortException Abort(DxfStatus status, string message) => new ParseAbortException(status, message);
         }
     }
 }

@@ -110,12 +110,21 @@ namespace geometry3Sharp.CadIO.Tests
             Assert.Equal(text1, text2); // byte-identical determinism
             Assert.DoesNotContain("\r\n", text1);
 
+            DxfWriteResult writeRes;
+            using (var ms = new MemoryStream()) {
+                writeRes = DxfWriter.Write(ms, doc);
+                Assert.True(writeRes.Ok, writeRes.Error);
+            }
+            Assert.Contains(writeRes.Warnings, w => w.Contains("AC1027") && w.Contains("AC1009"));
+            Assert.Contains(writeRes.Warnings, w => w.Contains("ELLIPSE"));
+            Assert.Contains(writeRes.Warnings, w => w.Contains("SPLINE"));
+
             DxfReadResult read = DxfReader.ReadString(text1);
             Assert.True(read.Ok, read.Error);
             Assert.NotNull(read.Document);
             DxfDocument rt = read.Document;
 
-            Assert.Equal("AC1027", rt.Header.AcadVersion);
+            Assert.Equal("AC1009", rt.Header.AcadVersion);
             Assert.Equal(6, rt.Header.InsUnits);
             Assert.Equal(doc.Header.ExtMin.Value, rt.Header.ExtMin.Value);
             Assert.Equal(doc.Header.ExtMax.Value, rt.Header.ExtMax.Value);
@@ -131,14 +140,14 @@ namespace geometry3Sharp.CadIO.Tests
             Assert.Equal(new Vector3d(0, 0, 0), rtLine.Start);
             Assert.Equal(new Vector3d(10, 5, 2), rtLine.End);
 
-            var rtLw = Assert.IsType<DxfLwPolyline>(rt.Entities[1]);
+            // LWPOLYLINE lowers losslessly to R12 2D POLYLINE preserving vertices, elevation, bulges, and closed flag.
+            var rtLw = Assert.IsType<DxfPolyline>(rt.Entities[1]);
+            Assert.False(rtLw.Is3D);
             Assert.True(rtLw.IsClosed);
             Assert.Equal(3.5, rtLw.Elevation);
             Assert.Equal(3, rtLw.Vertices.Count);
-            Assert.Equal(1.0, rtLw.Vertices[1].Bulge);
-            Assert.Equal(-1.0, rtLw.Vertices[2].Bulge);
-            Assert.Equal(0.1, rtLw.Vertices[0].StartWidth);
-            Assert.Equal(0.2, rtLw.Vertices[0].EndWidth);
+            Assert.Equal(1.0, rtLw.Bulges[1]);
+            Assert.Equal(-1.0, rtLw.Bulges[2]);
 
             var rtArc = Assert.IsType<DxfArc>(rt.Entities[4]);
             Assert.Equal(new Vector3d(1, 2, 3), rtArc.Center);
@@ -150,18 +159,17 @@ namespace geometry3Sharp.CadIO.Tests
             Assert.Equal(new Vector3d(2, 3, 0), rtCircle.Center);
             Assert.Equal(4.0, rtCircle.Radius);
 
-            var rtEllipse = Assert.IsType<DxfEllipse>(rt.Entities[6]);
-            Assert.Equal(new Vector3d(0, 0, 0), rtEllipse.Center);
-            Assert.Equal(new Vector3d(5, 0, 0), rtEllipse.MajorAxisEndpoint);
-            Assert.Equal(0.5, rtEllipse.MinorToMajorRatio);
-            Assert.Equal(0.0, rtEllipse.StartParameter);
-            Assert.True(Math.Abs(rtEllipse.EndParameter - MathUtil.TwoPI) < 1e-12);
+            // ELLIPSE and SPLINE convert cleanly to R12 3D POLYLINE curves.
+            var rtEllipse = Assert.IsType<DxfPolyline>(rt.Entities[6]);
+            Assert.True(rtEllipse.Is3D);
+            Assert.True(rtEllipse.IsClosed);
+            Assert.True(rtEllipse.Vertices.Count >= 4);
 
-            var rtSpline = Assert.IsType<DxfSpline>(rt.Entities[7]);
-            Assert.Equal(2, rtSpline.Degree);
-            Assert.True(rtSpline.IsRational);
-            Assert.Equal(3, rtSpline.Weights.Count);
-            Assert.True(Math.Abs(rtSpline.Weights[1] - MathUtil.SqrtTwoInv) < 1e-15);
+            var rtSpline = Assert.IsType<DxfPolyline>(rt.Entities[7]);
+            Assert.True(rtSpline.Is3D);
+            Assert.True(rtSpline.Vertices.Count >= 3);
+            foreach (Vector3d p in rtSpline.Vertices)
+                Assert.True(Math.Abs(p.Length - 1.0) < 1e-12);
 
             var rtFace = Assert.IsType<Dxf3DFace>(rt.Entities[8]);
             Assert.True(rtFace.IsQuad);
@@ -179,6 +187,48 @@ namespace geometry3Sharp.CadIO.Tests
             Assert.Equal(2, rtIns.RowCount);
             Assert.Equal(3.0, rtIns.ColumnSpacing);
             Assert.Equal(4.0, rtIns.RowSpacing);
+        }
+
+        [Fact]
+        public void AsciiReader_PostR12Entities_LwPolylineEllipseAndRationalSpline_ParsedDirectly()
+        {
+            string dxf =
+                "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1024\n0\nENDSEC\n" +
+                "0\nSECTION\n2\nENTITIES\n" +
+                "0\nLWPOLYLINE\n8\nWALLS\n90\n3\n70\n1\n38\n3.5\n" +
+                "10\n0\n20\n0\n40\n0.1\n41\n0.2\n" +
+                "10\n4\n20\n0\n42\n1\n" +
+                "10\n4\n20\n4\n42\n-1\n" +
+                "0\nELLIPSE\n8\n0\n10\n0\n20\n0\n30\n0\n11\n5\n21\n0\n31\n0\n40\n0.5\n41\n0\n42\n6.283185307179586\n" +
+                "0\nSPLINE\n8\n0\n70\n4\n71\n2\n72\n6\n73\n3\n74\n0\n" +
+                "40\n0\n40\n0\n40\n0\n40\n1\n40\n1\n40\n1\n" +
+                "41\n1\n41\n0.7071067811865476\n41\n1\n" +
+                "10\n1\n20\n0\n30\n0\n10\n1\n20\n1\n30\n0\n10\n0\n20\n1\n30\n0\n" +
+                "0\nENDSEC\n0\nEOF\n";
+
+            DxfReadResult rr = DxfReader.ReadString(dxf);
+            Assert.True(rr.Ok, rr.Error);
+            Assert.Equal("AC1024", rr.Document.Header.AcadVersion);
+            Assert.Equal(3, rr.Document.Entities.Count);
+
+            var lw = Assert.IsType<DxfLwPolyline>(rr.Document.Entities[0]);
+            Assert.True(lw.IsClosed);
+            Assert.Equal(3.5, lw.Elevation);
+            Assert.Equal(0.1, lw.Vertices[0].StartWidth);
+            Assert.Equal(0.2, lw.Vertices[0].EndWidth);
+            Assert.Equal(1.0, lw.Vertices[1].Bulge);
+            Assert.Equal(-1.0, lw.Vertices[2].Bulge);
+
+            var el = Assert.IsType<DxfEllipse>(rr.Document.Entities[1]);
+            Assert.Equal(new Vector3d(5, 0, 0), el.MajorAxisEndpoint);
+            Assert.Equal(0.5, el.MinorToMajorRatio);
+            Assert.True(Math.Abs(el.EndParameter - MathUtil.TwoPI) < 1e-12);
+
+            var sp = Assert.IsType<DxfSpline>(rr.Document.Entities[2]);
+            Assert.Equal(2, sp.Degree);
+            Assert.True(sp.IsRational);
+            Assert.Equal(3, sp.Weights.Count);
+            Assert.True(Math.Abs(sp.Weights[1] - MathUtil.SqrtTwoInv) < 1e-15);
         }
 
         [Fact]
@@ -718,6 +768,299 @@ namespace geometry3Sharp.CadIO.Tests
             // Leading UTF-8 BOM stripped in ReadString.
             DxfReadResult bomRead = DxfReader.ReadString("\uFEFF" + dupText);
             Assert.True(bomRead.Ok, bomRead.Error);
+        }
+
+        [Fact]
+        public void DxfWriter_EmitsValidR12TextStructureTablesPolylinesAndWarnings()
+        {
+            var doc = new DxfDocument();
+            doc.Header.AcadVersion = "AC1015";
+            doc.Layers.Add(new DxfLayer("WALLS") { ColorIndex = 1, LineType = "DASHED" });
+
+            var blk = new DxfBlock("BLK1") { BasePoint = new Vector3d(1, 2, 0) };
+            blk.Entities.Add(new DxfLine(new Vector3d(1, 2, 0), new Vector3d(3, 2, 0), "BLK_AUTO_LAYER") { LineType = "CENTER" });
+            doc.Blocks["BLK1"] = blk;
+
+            var lw = new DxfLwPolyline { Layer = "WALLS", IsClosed = true, Elevation = 2.5, Handle = "ABC" };
+            lw.Vertices.Add(new DxfLwPolylineVertex(new Vector2d(0, 0), bulge: 0.0, startWidth: 0.25, endWidth: 0.5));
+            lw.Vertices.Add(new DxfLwPolylineVertex(new Vector2d(4, 0), bulge: 1.0));
+            lw.Vertices.Add(new DxfLwPolylineVertex(new Vector2d(4, 4), bulge: 0.0));
+            doc.Entities.Add(lw);
+
+            var pl3d = new DxfPolyline { Layer = "AUTO_ENTITY_LAYER", Is3D = true, IsClosed = true };
+            pl3d.Vertices.Add(new Vector3d(0, 0, 0));
+            pl3d.Vertices.Add(new Vector3d(1, 0, 1));
+            pl3d.Vertices.Add(new Vector3d(0, 1, 2));
+            doc.Entities.Add(pl3d);
+
+            doc.Entities.Add(new DxfEllipse {
+                Center = Vector3d.Zero,
+                MajorAxisEndpoint = new Vector3d(3, 0, 0),
+                MinorToMajorRatio = 0.5,
+                StartParameter = 0.0,
+                EndParameter = MathUtil.TwoPI
+            });
+
+            var spline = new DxfSpline { Degree = 2, Flags = 4 };
+            spline.Knots.AddRange(new[] { 0.0, 0.0, 0.0, 1.0, 1.0, 1.0 });
+            spline.ControlPoints.AddRange(new[] { new Vector3d(1, 0, 0), new Vector3d(1, 1, 0), new Vector3d(0, 1, 0) });
+            spline.Weights.AddRange(new[] { 1.0, MathUtil.SqrtTwoInv, 1.0 });
+            doc.Entities.Add(spline);
+
+            doc.Entities.Add(new DxfInsert { BlockName = "BLK1", Position = new Vector3d(5, 0, 0) });
+
+            DxfWriteResult wr;
+            string text;
+            using (var ms = new MemoryStream()) {
+                wr = DxfWriter.Write(ms, doc);
+                Assert.True(wr.Ok, wr.Error);
+                text = Encoding.UTF8.GetString(ms.ToArray());
+            }
+
+            Assert.Contains(wr.Warnings, w => w.Contains("AC1015") && w.Contains("AC1009"));
+            Assert.Contains(wr.Warnings, w => w.Contains("ELLIPSE"));
+            Assert.Contains(wr.Warnings, w => w.Contains("SPLINE"));
+
+            List<(int code, string val)> pairs = ParseRawPairs(text);
+            Assert.DoesNotContain(pairs, p => p.code == 5); // R12 omits handles when $HANDLING is disabled
+            Assert.DoesNotContain(pairs, p => p.code == 0 && (p.val == "LWPOLYLINE" || p.val == "ELLIPSE" || p.val == "SPLINE"));
+            Assert.Equal((0, "EOF"), pairs[pairs.Count - 1]);
+
+            // Sections in canonical R12 order: HEADER, TABLES, BLOCKS, ENTITIES.
+            var sections = new List<string>();
+            for (int i = 0; i + 1 < pairs.Count; ++i) {
+                if (pairs[i].code == 0 && pairs[i].val == "SECTION") {
+                    Assert.Equal(2, pairs[i + 1].code);
+                    sections.Add(pairs[i + 1].val);
+                }
+            }
+            Assert.Equal(new[] { "HEADER", "TABLES", "BLOCKS", "ENTITIES" }, sections.ToArray());
+
+            // HEADER variables.
+            Assert.Contains((9, "$ACADVER"), pairs);
+            int verIdx = pairs.FindIndex(p => p.code == 9 && p.val == "$ACADVER");
+            Assert.Equal((1, "AC1009"), pairs[verIdx + 1]);
+            Assert.Contains((9, "$INSBASE"), pairs);
+
+            // TABLES contains LTYPE, LAYER, STYLE with auto-declared entity/block layers & linetypes.
+            Assert.Contains((2, "LTYPE"), pairs);
+            Assert.Contains((2, "CONTINUOUS"), pairs);
+            Assert.Contains((2, "DASHED"), pairs);
+            Assert.Contains((2, "CENTER"), pairs);
+            Assert.Contains((2, "LAYER"), pairs);
+            Assert.Contains((2, "0"), pairs);
+            Assert.Contains((2, "WALLS"), pairs);
+            Assert.Contains((2, "AUTO_ENTITY_LAYER"), pairs);
+            Assert.Contains((2, "BLK_AUTO_LAYER"), pairs);
+            Assert.Contains((2, "STYLE"), pairs);
+            Assert.Contains((2, "STANDARD"), pairs);
+
+            // First entity is lowered LWPOLYLINE -> POLYLINE (66=1, 70=1) + VERTEX (widths + bulge 42=1) + SEQEND.
+            int entStart = pairs.FindIndex(p => p.code == 2 && p.val == "ENTITIES");
+            Assert.Equal((0, "POLYLINE"), pairs[entStart + 1]);
+            int seqEnd = pairs.FindIndex(entStart + 1, p => p.code == 0 && p.val == "SEQEND");
+            List<(int code, string val)> lwPairs = pairs.GetRange(entStart + 1, seqEnd - entStart);
+            Assert.Contains((66, "1"), lwPairs);
+            Assert.Contains((70, "1"), lwPairs);
+            Assert.Contains((40, "0.25"), lwPairs);
+            Assert.Contains((41, "0.5"), lwPairs);
+            Assert.Contains((42, "1"), lwPairs);
+            Assert.Equal(3, lwPairs.FindAll(p => p.code == 0 && p.val == "VERTEX").Count);
+            Assert.Equal((8, "WALLS"), pairs[seqEnd + 1]);
+
+            // Second entity is closed 3D POLYLINE (70=9) with VERTEX 70=32.
+            int pl3Start = seqEnd + 2;
+            Assert.Equal((0, "POLYLINE"), pairs[pl3Start]);
+            int pl3End = pairs.FindIndex(pl3Start, p => p.code == 0 && p.val == "SEQEND");
+            List<(int code, string val)> pl3Pairs = pairs.GetRange(pl3Start, pl3End - pl3Start + 1);
+            Assert.Contains((70, "9"), pl3Pairs);
+            Assert.Equal(3, pl3Pairs.FindAll(p => p.code == 70 && p.val == "32").Count);
+
+            // Third entity is closed ELLIPSE lowered to 3D POLYLINE (70=9) with no duplicate closing vertex.
+            int elStart = pl3End + 2;
+            Assert.Equal((0, "POLYLINE"), pairs[elStart]);
+            int elEnd = pairs.FindIndex(elStart, p => p.code == 0 && p.val == "SEQEND");
+            List<(int code, string val)> elPairs = pairs.GetRange(elStart, elEnd - elStart + 1);
+            Assert.Contains((70, "9"), elPairs);
+            Assert.Contains((70, "32"), elPairs);
+            int firstV = elPairs.FindIndex(p => p.code == 0 && p.val == "VERTEX");
+            int lastV = elPairs.FindLastIndex(p => p.code == 0 && p.val == "VERTEX");
+            Assert.NotEqual(elPairs[firstV + 2], elPairs[lastV + 2]); // distinct X or Y from vertex 0
+
+            // WriteMesh emits 3DFACEs and records a warning naming MESH.
+            using (var ms = new MemoryStream()) {
+                DxfWriteResult mwr = DxfWriter.WriteMesh(ms, MakeUnitBox());
+                Assert.True(mwr.Ok, mwr.Error);
+                Assert.Contains(mwr.Warnings, w => w.Contains("MESH") && w.Contains("3DFACE"));
+                string mText = Encoding.UTF8.GetString(ms.ToArray());
+                List<(int code, string val)> mPairs = ParseRawPairs(mText);
+                Assert.Equal(12, mPairs.FindAll(p => p.code == 0 && p.val == "3DFACE").Count);
+            }
+        }
+
+        [Fact]
+        public void DxfReader_BinaryDxf_R12AndR13Plus_ReadsEntitiesBlocksAndWarnings()
+        {
+            foreach (bool isR13 in new[] { false, true }) {
+                byte[] bin = BuildSyntheticBinaryDxf(isR13);
+                DxfReadResult rr;
+                using (var ms = new MemoryStream(bin)) {
+                    rr = DxfReader.Read(ms);
+                    Assert.True(ms.CanRead);
+                }
+
+                Assert.True(rr.Ok, "isR13=" + isR13 + ": " + rr.Error);
+                Assert.NotNull(rr.Document);
+                Assert.Equal(isR13 ? "AC1015" : "AC1009", rr.Document.Header.AcadVersion);
+                Assert.Contains(rr.Document.Layers, l => l.Name == "WALLS" && l.ColorIndex == 3);
+                Assert.True(rr.Document.Blocks.ContainsKey("MYBLK"));
+                Assert.Contains(rr.Warnings, w => w.Contains("TEXT"));
+
+                Assert.Equal(5, rr.Document.Entities.Count);
+                var line = Assert.IsType<DxfLine>(rr.Document.Entities[0]);
+                Assert.Equal(new Vector3d(1.25, -2.5, 3.75), line.Start);
+                Assert.Equal(new Vector3d(4.5, 5.25, 0.0), line.End);
+
+                var lw = Assert.IsType<DxfLwPolyline>(rr.Document.Entities[1]);
+                Assert.True(lw.IsClosed);
+                Assert.Equal(2, lw.Vertices.Count);
+                Assert.Equal(0.5, lw.Vertices[0].Bulge);
+
+                var circle = Assert.IsType<DxfCircle>(rr.Document.Entities[2]);
+                Assert.Equal(new Vector3d(2.0, 3.0, 0.0), circle.Center);
+                Assert.Equal(1.5, circle.Radius);
+
+                var face = Assert.IsType<Dxf3DFace>(rr.Document.Entities[3]);
+                Assert.False(face.IsQuad);
+                Assert.Equal(new Vector3d(0, 0, 1), face.V2);
+
+                var ins = Assert.IsType<DxfInsert>(rr.Document.Entities[4]);
+                Assert.Equal("MYBLK", ins.BlockName);
+                Assert.Equal(new Vector3d(10, 0, 0), ins.Position);
+
+                DxfConvertResult conv = DxfGeometryConverter.Convert(rr.Document);
+                Assert.True(conv.Ok, conv.Error);
+                Assert.Equal(1, conv.Mesh.TriangleCount);
+                Assert.Equal(4, conv.PolyLines3d.Count); // LINE + LWPOLYLINE + CIRCLE + expanded INSERT LINE
+            }
+        }
+
+        [Fact]
+        public void DxfReader_PolyfaceAndPolygonMeshPolylines_SkippedWithExplicitWarning()
+        {
+            string dxf =
+                "0\nSECTION\n2\nENTITIES\n" +
+                "0\nPOLYLINE\n8\n0\n66\n1\n70\n64\n" +
+                "0\nVERTEX\n8\n0\n10\n0\n20\n0\n30\n0\n70\n192\n" +
+                "0\nVERTEX\n8\n0\n10\n1\n20\n0\n30\n0\n70\n192\n" +
+                "0\nVERTEX\n8\n0\n10\n0\n20\n1\n30\n0\n70\n192\n" +
+                "0\nVERTEX\n8\n0\n10\n0\n20\n0\n30\n0\n70\n128\n71\n1\n72\n2\n73\n3\n" +
+                "0\nSEQEND\n8\n0\n" +
+                "0\nPOLYLINE\n8\n0\n66\n1\n70\n16\n" +
+                "0\nVERTEX\n8\n0\n10\n0\n20\n0\n30\n0\n70\n64\n" +
+                "0\nSEQEND\n8\n0\n" +
+                "0\nENDSEC\n0\nEOF\n";
+
+            DxfReadResult rr = DxfReader.ReadString(dxf);
+            Assert.True(rr.Ok, rr.Error);
+            Assert.Empty(rr.Document.Entities);
+            Assert.Contains(rr.Warnings, w => w.Contains("POLYLINE (polyface mesh)"));
+            Assert.Contains(rr.Warnings, w => w.Contains("POLYLINE (polygon mesh)"));
+        }
+
+        private static List<(int code, string val)> ParseRawPairs(string dxfText)
+        {
+            string[] lines = dxfText.Split(new[] { '\n' }, StringSplitOptions.None);
+            int len = lines.Length;
+            if (len > 0 && lines[len - 1].Length == 0) --len;
+            Assert.True(len % 2 == 0, "DXF output must contain an even number of lines.");
+            var pairs = new List<(int, string)>(len / 2);
+            for (int i = 0; i < len; i += 2)
+                pairs.Add((int.Parse(lines[i].Trim(), CultureInfo.InvariantCulture), lines[i + 1]));
+            return pairs;
+        }
+
+        private static byte[] BuildSyntheticBinaryDxf(bool isR13)
+        {
+            using (var ms = new MemoryStream()) {
+                byte[] magic = Encoding.ASCII.GetBytes("AutoCAD Binary DXF\r\n\x1a\0");
+                ms.Write(magic, 0, magic.Length);
+
+                Action<int> writeCode = code => {
+                    if (isR13) {
+                        ms.WriteByte((byte)(code & 0xFF));
+                        ms.WriteByte((byte)((code >> 8) & 0xFF));
+                    } else if (code >= 0 && code < 255) {
+                        ms.WriteByte((byte)code);
+                    } else {
+                        ms.WriteByte(0xFF);
+                        ms.WriteByte((byte)(code & 0xFF));
+                        ms.WriteByte((byte)((code >> 8) & 0xFF));
+                    }
+                };
+                Action<int, string> ws = (code, s) => {
+                    writeCode(code);
+                    byte[] b = Encoding.UTF8.GetBytes(s);
+                    ms.Write(b, 0, b.Length);
+                    ms.WriteByte(0);
+                };
+                Action<int, double> wd = (code, d) => {
+                    writeCode(code);
+                    byte[] b = BitConverter.GetBytes(d);
+                    ms.Write(b, 0, b.Length);
+                };
+                Action<int, short> wh = (code, v) => {
+                    writeCode(code);
+                    ms.WriteByte((byte)(v & 0xFF));
+                    ms.WriteByte((byte)((v >> 8) & 0xFF));
+                };
+                Action<int, int> wi = (code, v) => {
+                    writeCode(code);
+                    ms.WriteByte((byte)(v & 0xFF));
+                    ms.WriteByte((byte)((v >> 8) & 0xFF));
+                    ms.WriteByte((byte)((v >> 16) & 0xFF));
+                    ms.WriteByte((byte)((v >> 24) & 0xFF));
+                };
+
+                ws(999, "synthetic binary DXF comment");
+                ws(0, "SECTION"); ws(2, "HEADER");
+                ws(9, "$ACADVER"); ws(1, isR13 ? "AC1015" : "AC1009");
+                if (isR13) {
+                    // Exercise R13+ 2-byte group codes including 280 (int16) and 310 (binary chunk).
+                    writeCode(310); ms.WriteByte(3); ms.WriteByte(0xAA); ms.WriteByte(0xBB); ms.WriteByte(0xCC);
+                    wh(280, 0);
+                } else {
+                    // Exercise pre-R13 0xFF escape for extended code >= 255.
+                    wh(280, 0);
+                }
+                ws(0, "ENDSEC");
+
+                ws(0, "SECTION"); ws(2, "TABLES");
+                ws(0, "TABLE"); ws(2, "LAYER"); wh(70, 1);
+                ws(0, "LAYER"); ws(2, "WALLS"); wh(70, 0); wh(62, 3); ws(6, "CONTINUOUS");
+                ws(0, "ENDTAB"); ws(0, "ENDSEC");
+
+                ws(0, "SECTION"); ws(2, "BLOCKS");
+                ws(0, "BLOCK"); ws(8, "0"); ws(2, "MYBLK"); wh(70, 0); wd(10, 0); wd(20, 0); wd(30, 0);
+                ws(0, "LINE"); ws(8, "WALLS"); wd(10, 0); wd(20, 0); wd(30, 0); wd(11, 2); wd(21, 0); wd(31, 0);
+                ws(0, "ENDBLK"); ws(8, "0");
+                ws(0, "ENDSEC");
+
+                ws(0, "SECTION"); ws(2, "ENTITIES");
+                ws(0, "LINE"); ws(8, "WALLS"); wd(10, 1.25); wd(20, -2.5); wd(30, 3.75); wd(11, 4.5); wd(21, 5.25); wd(31, 0.0);
+                ws(0, "LWPOLYLINE"); ws(8, "0"); wi(90, 2); wh(70, 1); wd(10, 0); wd(20, 0); wd(42, 0.5); wd(10, 2); wd(20, 0);
+                ws(0, "CIRCLE"); ws(8, "0"); wd(10, 2.0); wd(20, 3.0); wd(30, 0.0); wd(40, 1.5);
+                ws(0, "3DFACE"); ws(8, "0");
+                wd(10, 0); wd(20, 0); wd(30, 0);
+                wd(11, 1); wd(21, 0); wd(31, 0);
+                wd(12, 0); wd(22, 0); wd(32, 1);
+                wd(13, 0); wd(23, 0); wd(33, 1);
+                ws(0, "INSERT"); ws(8, "0"); ws(2, "MYBLK"); wd(10, 10); wd(20, 0); wd(30, 0);
+                ws(0, "TEXT"); ws(8, "0"); ws(1, "skipped"); wd(10, 0); wd(20, 0); wd(30, 0);
+                ws(0, "ENDSEC");
+                ws(0, "EOF");
+                return ms.ToArray();
+            }
         }
 
         private static DxfLwPolyline MakeRectLw(double x0, double y0, double x1, double y1, bool clockwise)

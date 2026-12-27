@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Optional package: clean-room ASCII DXF 2D/3D reader/writer and IFC4 polygonal subset reader
-    for geometry3Sharp. Zero third-party runtime dependencies beyond geometry3Sharp.Robust.
+    Optional package: clean-room ASCII/Binary DXF 2D/3D reader, R12 DXF writer, and IFC2x3/IFC4 polygonal
+    subset reader for geometry3Sharp. Zero third-party runtime dependencies beyond geometry3Sharp.Robust.
   -->
   <PropertyGroup>
     <Version>1.0.0-beta.1</Version>
@@ -17,7 +17,7 @@
     <PackageId>geometry3Sharp.CadIO</PackageId>
     <Title>geometry3Sharp.CadIO</Title>
     <Authors>geometry3Sharp.Robust contributors</Authors>
-    <Description>Clean-room ASCII DXF 2D/3D reader/writer (with curve tessellation, block expansion, polygon nesting, and DMesh3 conversion) and ISO 10303-21 / IFC4 polygonal subset reader (IfcTriangulatedFaceSet, IfcPolygonalFaceSet, IfcFacetedBrep, IfcLocalPlacement, IfcMapConversion) for geometry3Sharp.</Description>
+    <Description>Clean-room ASCII and Binary (R12-R2000) DXF 2D/3D reader, AutoCAD R12 (AC1009) DXF writer (with curve tessellation, block expansion, polygon nesting, and DMesh3 conversion), and ISO 10303-21 / IFC2x3-IFC4 polygonal and surface-model subset reader (IfcTriangulatedFaceSet, IfcPolygonalFaceSet, IfcFacetedBrep, IfcShellBasedSurfaceModel, IfcMappedItem, IfcLocalPlacement, IfcMapConversion) for geometry3Sharp.</Description>
     <PackageLicenseExpression>BSL-1.0</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageProjectUrl>https://github.com/HarmenGrosseDeters/geometry3Sharp</PackageProjectUrl>

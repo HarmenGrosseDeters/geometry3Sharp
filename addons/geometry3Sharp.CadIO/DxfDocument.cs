@@ -9,8 +9,8 @@ namespace g3
     /// </summary>
     public sealed class DxfHeader
     {
-        /// <summary>AutoCAD DXF version string (<c>$ACADVER</c>), e.g. <c>AC1015</c>.</summary>
-        public string AcadVersion { get; set; } = "AC1015";
+        /// <summary>AutoCAD DXF version string (<c>$ACADVER</c>), e.g. <c>AC1009</c> (R12, emitted by <see cref="DxfWriter"/>).</summary>
+        public string AcadVersion { get; set; } = "AC1009";
 
         /// <summary>Default drawing units (<c>$INSUNITS</c>); 0 = unitless, 4 = mm, 6 = m.</summary>
         public int InsUnits { get; set; }
@@ -74,7 +74,7 @@ namespace g3
     }
 
     /// <summary>
-    /// In-memory ASCII DXF document model containing header variables, layers, blocks, and model-space entities.
+    /// In-memory DXF document model containing header variables, layers, blocks, and model-space entities.
     /// </summary>
     public sealed class DxfDocument
     {
