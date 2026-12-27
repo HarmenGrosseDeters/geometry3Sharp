@@ -571,7 +571,7 @@ namespace g3
             error = "";
             Vector3d tan = e.TangentForSide(isLeft);
             double dot = dirFromVertex.Dot(tan);
-            if (dot <= 0.0)
+            if (dot <= 1e-12)
                 return MeshEdgeBevelStatus.Success;
             // Verify angle between unselected edge and selected edge.
             double sinGamma = ScaledLength(dirFromVertex.Cross(e.EHat));
@@ -597,6 +597,7 @@ namespace g3
         }
 
         MeshEdgeBevelStatus SolveClamping(
+            DMesh3 input,
             SelectedEdgeData[] edgeData,
             VertexStar[] stars,
             Dictionary<int, int> vidToStar,
@@ -612,6 +613,7 @@ namespace g3
         {
             error = "";
             double alpha = options.ClampSafetyFactor;
+            var dynRatios = new double[edgeData.Length];
 
             if (!options.ClampOverlap) {
                 // Single pass check with no modification.
@@ -631,9 +633,12 @@ namespace g3
                     if (!UpdateEdgeWidth(ref edgeData[i], currentWidthsWork[i], options.WidthMode, out error))
                         return MeshEdgeBevelStatus.RefusedGeometryTooThin;
                 }
-                if (!CheckDynamicPullbacks(edgeData, stars, vidToStar, wPos, faceSet, options, effectiveSegments, alpha, out int badSelA, out int badSelB, out double badRatio, out error)) {
+                var dynSt = CheckDynamicPullbacks(input, wPos, edgeData, stars, vidToStar, faceSet, options, effectiveSegments, alpha, dynRatios, out bool dynViolated, out error);
+                if (dynSt != MeshEdgeBevelStatus.Success)
+                    return dynSt;
+                if (dynViolated) {
                     if (error.Length == 0)
-                        error = "Selected edge " + edgeData[badSelA].EdgeId + " pullback exceeds ClampSafetyFactor * L_e with ClampOverlap = false.";
+                        error = "Selected edge pullback exceeds ClampSafetyFactor * L_e with ClampOverlap = false.";
                     return MeshEdgeBevelStatus.RefusedGeometryTooThin;
                 }
                 return MeshEdgeBevelStatus.Success;
@@ -671,19 +676,22 @@ namespace g3
                     if (!UpdateEdgeWidth(ref edgeData[i], currentWidthsWork[i], options.WidthMode, out error))
                         return MeshEdgeBevelStatus.RefusedGeometryTooThin;
                 }
-                if (!CheckDynamicPullbacks(edgeData, stars, vidToStar, wPos, faceSet, options, effectiveSegments, alpha, out int badSelA, out int badSelB, out double badRatio, out string dynErr)) {
-                    if (dynErr.Length > 0) {
-                        error = dynErr;
-                        return MeshEdgeBevelStatus.RefusedGeometryTooThin;
+                var dynSt = CheckDynamicPullbacks(input, wPos, edgeData, stars, vidToStar, faceSet, options, effectiveSegments, alpha, dynRatios, out bool dynViolated, out string dynErr);
+                if (dynSt != MeshEdgeBevelStatus.Success) {
+                    error = dynErr;
+                    return dynSt;
+                }
+                if (dynViolated) {
+                    for (int i = 0; i < edgeData.Length; ++i) {
+                        double r = dynRatios[i];
+                        if (r < 1.0) {
+                            if (!(r > 0.0) || !MathUtil.IsFinite(r)) {
+                                error = "Degenerate pullback ratio on edge " + edgeData[i].EdgeId + ".";
+                                return MeshEdgeBevelStatus.RefusedGeometryTooThin;
+                            }
+                            currentWidthsWork[i] *= r;
+                        }
                     }
-                    if (!(badRatio > 0.0) || !MathUtil.IsFinite(badRatio)) {
-                        error = "Degenerate pullback ratio on edge " + edgeData[badSelA].EdgeId + ".";
-                        return MeshEdgeBevelStatus.RefusedGeometryTooThin;
-                    }
-                    currentWidthsWork[badSelA] *= badRatio;
-                    if (badSelB >= 0 && badSelB != badSelA)
-                        currentWidthsWork[badSelB] *= badRatio;
-                    // Also scale any other edges touching the affected endpoints proportionally so multi-edge corners stay consistent.
                     anyViolated = true;
                 }
 
@@ -696,6 +704,15 @@ namespace g3
             if (!converged) {
                 // Global 0.5x residual backoff for rounding residuals after MaxClampIterations.
                 for (int b = 0; b < options.MaxGlobalBackoffSteps; ++b) {
+                    StageCheckpointForTests?.Invoke("residual_backoff");
+                    if (cancelToken.IsCancellationRequested) {
+                        error = "Cancelled during residual clamping backoff.";
+                        return MeshEdgeBevelStatus.Cancelled;
+                    }
+                    if (!ChargeWork(1 + constraints.Count)) {
+                        error = "Work budget exceeded (MaxWorkUnits).";
+                        return MeshEdgeBevelStatus.NotClean;
+                    }
                     for (int i = 0; i < currentWidthsWork.Length; ++i)
                         currentWidthsWork[i] = ExactPoint3.ScaleB(currentWidthsWork[i], -1);
                     bool ok = true;
@@ -710,7 +727,12 @@ namespace g3
                             if (!UpdateEdgeWidth(ref edgeData[i], currentWidthsWork[i], options.WidthMode, out error))
                                 return MeshEdgeBevelStatus.RefusedGeometryTooThin;
                         }
-                        if (CheckDynamicPullbacks(edgeData, stars, vidToStar, wPos, faceSet, options, effectiveSegments, alpha, out _, out _, out _, out _)) {
+                        var dynSt = CheckDynamicPullbacks(input, wPos, edgeData, stars, vidToStar, faceSet, options, effectiveSegments, alpha, dynRatios, out bool dynViolated, out string dynErr);
+                        if (dynSt != MeshEdgeBevelStatus.Success) {
+                            error = dynErr;
+                            return dynSt;
+                        }
+                        if (!dynViolated) {
                             converged = true;
                             break;
                         }
@@ -756,56 +778,69 @@ namespace g3
             }
         }
 
-        static bool CheckDynamicPullbacks(
+        MeshEdgeBevelStatus CheckDynamicPullbacks(
+            DMesh3 input,
+            Vector3d[] wPos,
             SelectedEdgeData[] edgeData,
             VertexStar[] stars,
             Dictionary<int, int> vidToStar,
-            Vector3d[] wPos,
             CoplanarFaceSet faceSet,
             MeshEdgeBevelOptions options,
             int effectiveSegments,
             double alpha,
-            out int badSelA,
-            out int badSelB,
-            out double ratio,
+            double[] scaleFactors,
+            out bool anyViolated,
             out string error)
         {
-            badSelA = -1;
-            badSelB = -1;
-            ratio = 1.0;
+            anyViolated = false;
             error = "";
+            for (int i = 0; i < edgeData.Length; ++i)
+                scaleFactors[i] = 1.0;
 
             for (int i = 0; i < edgeData.Length; ++i) {
                 ref readonly SelectedEdgeData e = ref edgeData[i];
-                double tA = EstimateEndpointPullback(stars[vidToStar[e.A]], e, edgeData, faceSet, options, effectiveSegments, out int partnerA);
-                double tB = EstimateEndpointPullback(stars[vidToStar[e.B]], e, edgeData, faceSet, options, effectiveSegments, out int partnerB);
+                double tA = EstimateEndpointPullback(input, wPos, stars[vidToStar[e.A]], e, edgeData, faceSet, options, effectiveSegments, out int partnerA, out long workA);
+                double tB = EstimateEndpointPullback(input, wPos, stars[vidToStar[e.B]], e, edgeData, faceSet, options, effectiveSegments, out int partnerB, out long workB);
+                if (workA + workB > 0 && !ChargeWork(workA + workB)) {
+                    error = "Work budget exceeded (MaxWorkUnits).";
+                    return MeshEdgeBevelStatus.NotClean;
+                }
                 double sum = tA + tB;
                 double rhs = alpha * e.Length;
                 if (!MathUtil.IsFinite(sum)) {
-                    badSelA = i;
-                    ratio = 0.0;
                     error = "Non-finite pullback on edge " + e.EdgeId + ".";
-                    return false;
+                    return MeshEdgeBevelStatus.RefusedGeometryTooThin;
                 }
                 if (sum > rhs && sum > 0.0) {
-                    badSelA = i;
-                    badSelB = tA >= tB ? partnerA : partnerB;
-                    ratio = rhs / sum;
-                    return false;
+                    double r = rhs / sum;
+                    if (!(r > 0.0) || !MathUtil.IsFinite(r)) {
+                        error = "Degenerate pullback ratio on edge " + e.EdgeId + ".";
+                        return MeshEdgeBevelStatus.RefusedGeometryTooThin;
+                    }
+                    if (r < scaleFactors[i]) scaleFactors[i] = r;
+                    int partner = tA >= tB ? partnerA : partnerB;
+                    if (partner >= 0 && partner != i && r < scaleFactors[partner])
+                        scaleFactors[partner] = r;
+                    anyViolated = true;
+                    error = "Selected edge " + e.EdgeId + " pullback exceeds ClampSafetyFactor * L_e.";
                 }
             }
-            return true;
+            return MeshEdgeBevelStatus.Success;
         }
 
         static double EstimateEndpointPullback(
+            DMesh3 input,
+            Vector3d[] wPos,
             VertexStar star,
             in SelectedEdgeData e,
             SelectedEdgeData[] edgeData,
             CoplanarFaceSet faceSet,
             MeshEdgeBevelOptions options,
             int effectiveSegments,
-            out int partnerSelIdx)
+            out int partnerSelIdx,
+            out long valence2SegWork)
         {
+            valence2SegWork = 0;
             partnerSelIdx = -1;
             if (star.IsBoundary) {
                 // Boundary edge termination may shift slightly if boundary edges are skewed.
@@ -851,13 +886,14 @@ namespace g3
                     CoplanarFace face = faceSet.Faces[sec.SubFaceIds[0]];
                     bool leftStart = edgeData[sec.StartSelIdx].IsLeftAtVertex(star.VertexId, sec.FirstTri);
                     bool leftEnd = edgeData[sec.EndSelIdx].IsLeftAtVertex(star.VertexId, sec.LastTri);
+                    bool isConvex = SumSectorAngle(wPos, input, star.VertexId, sec) < Math.PI - 1e-6;
                     Vector3d mPt = ComputeSingleFaceSectorCorner(
                         star.VertexId, star.Pos, face,
                         edgeData[sec.StartSelIdx], leftStart,
                         edgeData[sec.EndSelIdx], leftEnd,
-                        options.MiterLimit, out bool usedCut, out Vector3d c0, out Vector3d c1, out bool bridged);
+                        options.MiterLimit, isConvex, out bool usedCut, out Vector3d c0, out Vector3d c1, out bool bridged, out bool cutFailed);
                     double s;
-                    if (bridged) {
+                    if (bridged || cutFailed) {
                         bool isLeft = e.IsLeftAtVertex(star.VertexId, isStart ? sec.FirstTri : sec.LastTri);
                         Vector3d pOwn = star.Pos + e.Setback * e.TangentForSide(isLeft);
                         s = (pOwn - star.Pos).Dot(eOut);
@@ -890,6 +926,7 @@ namespace g3
                 ref readonly SelectedEdgeData e0 = ref edgeData[star.SelectedEdgeIndices[0]];
                 ref readonly SelectedEdgeData e1 = ref edgeData[star.SelectedEdgeIndices[1]];
                 if (CanAttemptValence2Weld(star, e0, e1, faceSet, options)) {
+                    valence2SegWork = effectiveSegments;
                     Vector3d d0Out = e0.OutwardDirFrom(star.VertexId);
                     Vector3d d1Out = e1.OutwardDirFrom(star.VertexId);
                     // Match e0's side in S_0 (start of S_0) to e1's side in S_0 (end of S_0).

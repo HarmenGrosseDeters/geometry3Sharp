@@ -18,6 +18,13 @@ namespace g3
             public bool IsOpenBoundary;
         }
 
+        internal struct CachedTri2D
+        {
+            public int Tid;
+            public Vector2d A, B, C;
+            public double MinX, MinY, MaxX, MaxY;
+        }
+
         internal sealed class CoplanarFace
         {
             public int Id;
@@ -30,11 +37,39 @@ namespace g3
             public bool HasMixedGroups;
             public int PrimaryGroup;
             public List<List<FaceBoundaryHalfEdge>> BoundaryLoops = new List<List<FaceBoundaryHalfEdge>>();
+            public Vector2d[][] ProjectedBoundaryLoops = new Vector2d[0][];
+            public CachedTri2D[]? CachedTris2D;
 
             public Vector2d Project(Vector3d p)
             {
                 Vector3d d = p - Origin;
                 return new Vector2d(d.Dot(BasisU), d.Dot(BasisV));
+            }
+
+            public CachedTri2D[] EnsureTriCache2D(DMesh3 input, Vector3d[] inputWorkPos)
+            {
+                if (CachedTris2D != null)
+                    return CachedTris2D;
+                var cache = new CachedTri2D[Tris.Length];
+                for (int ti = 0; ti < Tris.Length; ++ti) {
+                    int tid = Tris[ti];
+                    Index3i tv = input.GetTriangle(tid);
+                    Vector2d a = Project(inputWorkPos[tv.a]);
+                    Vector2d b = Project(inputWorkPos[tv.b]);
+                    Vector2d c = Project(inputWorkPos[tv.c]);
+                    cache[ti] = new CachedTri2D {
+                        Tid = tid,
+                        A = a,
+                        B = b,
+                        C = c,
+                        MinX = Math.Min(a.x, Math.Min(b.x, c.x)),
+                        MinY = Math.Min(a.y, Math.Min(b.y, c.y)),
+                        MaxX = Math.Max(a.x, Math.Max(b.x, c.x)),
+                        MaxY = Math.Max(a.y, Math.Max(b.y, c.y))
+                    };
+                }
+                CachedTris2D = cache;
+                return cache;
             }
         }
 
@@ -229,6 +264,7 @@ namespace g3
 
         static void MarkAndExtractFaceBoundaries(
             DMesh3 mesh,
+            Vector3d[] wPos,
             CoplanarFaceSet faceSet,
             Dictionary<int, int> eidToSelIndex,
             Dictionary<int, int> vidToStar)
@@ -326,6 +362,15 @@ namespace g3
                     if (loop.Count > 0)
                         face.BoundaryLoops.Add(loop);
                 }
+
+                face.ProjectedBoundaryLoops = new Vector2d[face.BoundaryLoops.Count][];
+                for (int li = 0; li < face.BoundaryLoops.Count; ++li) {
+                    var loop = face.BoundaryLoops[li];
+                    var poly = new Vector2d[loop.Count];
+                    for (int i = 0; i < loop.Count; ++i)
+                        poly[i] = face.Project(wPos[loop[i].StartV]);
+                    face.ProjectedBoundaryLoops[li] = poly;
+                }
             }
         }
 
@@ -359,7 +404,7 @@ namespace g3
                 stars[vi] = star;
             }
 
-            MarkAndExtractFaceBoundaries(mesh, faceSet, eidToSelIndex, vidToStar);
+            MarkAndExtractFaceBoundaries(mesh, wPos, faceSet, eidToSelIndex, vidToStar);
             return true;
         }
 
@@ -692,13 +737,16 @@ namespace g3
             in SelectedEdgeData eEnd,
             bool leftEnd,
             double miterLimit,
+            bool checkConvexWedge,
             out bool usedCut,
             out Vector3d cut0,
             out Vector3d cut1,
-            out bool bridged)
+            out bool bridged,
+            out bool cutFailed)
         {
             usedCut = false;
             bridged = false;
+            cutFailed = false;
             cut0 = vPos;
             cut1 = vPos;
 
@@ -754,6 +802,11 @@ namespace g3
             }
             double s0 = (limit - o0.Dot(b2)) / den0;
             double s1 = (limit - o1.Dot(b2)) / den1;
+            if (!MathUtil.IsFinite(s0) || !MathUtil.IsFinite(s1) ||
+                (checkConvexWedge ? (s0 < 0.0 || s1 < 0.0) : (s0 > 0.0 || s1 > 0.0))) {
+                cutFailed = true;
+                return p0;
+            }
             Vector2d q0 = o0 + s0 * u0;
             Vector2d q1 = o1 + s1 * u1;
             cut0 = vPos + q0.x * face.BasisU + q0.y * face.BasisV;
@@ -761,6 +814,20 @@ namespace g3
             if (!cut0.IsFinite || !cut1.IsFinite) {
                 bridged = true;
                 return p0;
+            }
+            if ((cut0 - cut1).Dot(d0Out - d1Out) < -1e-12 * maxD) {
+                cutFailed = true;
+                return p0;
+            }
+            if (checkConvexWedge) {
+                Vector3d dc0 = cut0 - vPos;
+                Vector3d dc1 = cut1 - vPos;
+                double wTol = -1e-12 * maxD;
+                if (dc0.Cross(d1Out).Dot(face.Normal) < wTol || d0Out.Cross(dc0).Dot(face.Normal) < wTol ||
+                    dc1.Cross(d1Out).Dot(face.Normal) < wTol || d0Out.Cross(dc1).Dot(face.Normal) < wTol) {
+                    cutFailed = true;
+                    return p0;
+                }
             }
             usedCut = true;
             return 0.5 * (cut0 + cut1);
@@ -870,34 +937,40 @@ namespace g3
                    p.y >= Math.Min(a.y, b.y) && p.y <= Math.Max(a.y, b.y);
         }
 
-        static bool PointInPolygon2D(IReadOnlyList<Vector2d> poly, Vector2d p)
+        static bool PointInPolygon2D(IReadOnlyList<Vector2d> poly, Vector2d p, out bool onBoundary)
         {
+            onBoundary = false;
             bool inside = false;
             int n = poly.Count;
             for (int i = 0, j = n - 1; i < n; j = i++) {
                 Vector2d pi = poly[i], pj = poly[j];
-                if (ExactPredicates.Orient2d(pj, pi, p) == 0 && OnSegmentClosed2D(pj, pi, p))
-                    return true;
-                bool cond = (pi.y > p.y) != (pj.y > p.y);
-                if (cond) {
-                    double xInt = (pj.x - pi.x) * (p.y - pi.y) / (pj.y - pi.y) + pi.x;
-                    if (p.x < xInt)
+                if (ExactPredicates.Orient2d(pj, pi, p) == 0 && OnSegmentClosed2D(pj, pi, p)) {
+                    onBoundary = true;
+                    return false;
+                }
+                bool piAbove = pi.y > p.y;
+                bool pjAbove = pj.y > p.y;
+                if (piAbove != pjAbove) {
+                    int o = piAbove
+                        ? ExactPredicates.Orient2d(pj, pi, p)
+                        : ExactPredicates.Orient2d(pi, pj, p);
+                    if (o > 0)
                         inside = !inside;
                 }
             }
             return inside;
         }
 
-        static bool PointStrictlyInsideFace2D(CoplanarFace face, Vector3d[] wPos, Vector2d p2)
+        static bool PointStrictlyInsideFace2D(CoplanarFace face, Vector2d p2)
         {
             int insideCount = 0;
-            for (int li = 0; li < face.BoundaryLoops.Count; ++li) {
-                var loop = face.BoundaryLoops[li];
-                var poly = new Vector2d[loop.Count];
-                for (int i = 0; i < loop.Count; ++i)
-                    poly[i] = face.Project(wPos[loop[i].StartV]);
-                if (PointInPolygon2D(poly, p2))
+            Vector2d[][] loops = face.ProjectedBoundaryLoops;
+            for (int li = 0; li < loops.Length; ++li) {
+                if (PointInPolygon2D(loops[li], p2, out bool onBoundary)) {
                     insideCount++;
+                } else if (onBoundary) {
+                    return false;
+                }
             }
             return (insideCount & 1) == 1;
         }
@@ -1022,6 +1095,12 @@ namespace g3
             if (options.Profile != BevelProfile.CircularArc) {
                 if (!(options.Profile == BevelProfile.SuperEllipse && options.SuperEllipseExponent == 2.0))
                     return false;
+                for (int i = 0; i < n; ++i) {
+                    for (int j = i + 1; j < n; ++j) {
+                        if (Math.Abs(edgeData[star.SelectedEdgeIndices[i]].EHat.Dot(edgeData[star.SelectedEdgeIndices[j]].EHat)) >= 1e-9)
+                            return false;
+                    }
+                }
             }
             ref readonly SelectedEdgeData e0 = ref edgeData[star.SelectedEdgeIndices[0]];
             double maxR = e0.Radius;

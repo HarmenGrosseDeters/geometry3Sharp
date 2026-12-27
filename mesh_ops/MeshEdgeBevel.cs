@@ -370,7 +370,7 @@ namespace g3
             Array.Copy(reqWidthsWork, currentWidthsWork, edgeData.Length);
 
             var clampStatus = SolveClamping(
-                edgeData, stars, vidToStar, wPos, faceSet, options, effectiveSegments,
+                mesh, edgeData, stars, vidToStar, wPos, faceSet, options, effectiveSegments,
                 reqWidthsWork, floorWidthsWork, currentWidthsWork, constraints, out string clampErr);
             if (clampStatus != MeshEdgeBevelStatus.Success)
                 return Fail(clampStatus, sortedEdgeIds, clampErr);
@@ -394,7 +394,8 @@ namespace g3
                 for (int i = 0; i < edgeData.Length; ++i) {
                     if (currentWidthsWork[i] < floorWidthsWork[i]) {
                         lastFailStatus = MeshEdgeBevelStatus.RefusedGeometryTooThin;
-                        lastReason = "Edge " + edgeData[i].EdgeId + " width hit minimum floor after backoff step " + backoff + ".";
+                        lastReason = "Edge " + edgeData[i].EdgeId + " width hit minimum floor after backoff step " + backoff
+                            + (lastNotClean.Length > 0 ? " (last verification: " + lastNotClean + ")." : ".");
                         widthOk = false;
                         break;
                     }
@@ -682,13 +683,17 @@ namespace g3
             }
 
             if (options.EdgeWidths != null) {
-                foreach (var kv in options.EdgeWidths) {
-                    if (!selectedLookup.Contains(kv.Key)) {
-                        error = "EdgeWidths contains unknown or unselected edge ID " + kv.Key + ".";
+                var ewKeys = new List<int>(options.EdgeWidths.Keys);
+                ewKeys.Sort();
+                for (int i = 0; i < ewKeys.Count; ++i) {
+                    int key = ewKeys[i];
+                    double val = options.EdgeWidths[key];
+                    if (!selectedLookup.Contains(key)) {
+                        error = "EdgeWidths contains unknown or unselected edge ID " + key + ".";
                         return false;
                     }
-                    if (!MathUtil.IsFinite(kv.Value) || !(kv.Value > 0.0)) {
-                        error = "EdgeWidths value for edge " + kv.Key + " must be finite and > 0.";
+                    if (!MathUtil.IsFinite(val) || !(val > 0.0)) {
+                        error = "EdgeWidths value for edge " + key + " must be finite and > 0.";
                         return false;
                     }
                 }

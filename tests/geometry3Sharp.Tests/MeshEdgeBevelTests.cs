@@ -612,6 +612,7 @@ namespace geometry3Sharp.Tests
                 Profile = BevelProfile.Flat
             });
             Assert.Equal(MeshEdgeBevelStatus.Success, bladeRes.Status);
+            AssertCleanClosed(bladeRes, blade);
             // Measure fitted setback from original blade edge along side face.
             double half = 0.5 * psiRad;
             Vector3d nSide = new Vector3d(-Math.Sin(half), -Math.Cos(half), 0.0);
@@ -667,7 +668,7 @@ namespace geometry3Sharp.Tests
                 Width = 0.15,
                 Profile = BevelProfile.Flat
             });
-            Assert.Equal(MeshEdgeBevelStatus.Success, flat.Status);
+            Assert.True(flat.Status == MeshEdgeBevelStatus.Success, $"{flat.Status}: {flat.Reason} ({flat.NotCleanReason})");
             AssertCleanClosed(flat, oct);
             Assert.Equal(1, flat.FallbackPatchCount);
 
@@ -677,7 +678,7 @@ namespace geometry3Sharp.Tests
                 Profile = BevelProfile.CircularArc,
                 Segments = 4
             });
-            Assert.Equal(MeshEdgeBevelStatus.Success, curved.Status);
+            Assert.True(curved.Status == MeshEdgeBevelStatus.Success, $"{curved.Status}: {curved.Reason} ({curved.NotCleanReason})");
             AssertCleanClosed(curved, oct);
             Assert.Equal(1, curved.FallbackPatchCount);
         }
@@ -1101,6 +1102,7 @@ namespace geometry3Sharp.Tests
             int e0 = FindEdgeBetween(cube, new Vector3d(0, 0, 0), new Vector3d(1, 0, 0));
             var baseRes = bevel.Compute(cube, new[] { e0 }, new MeshEdgeBevelOptions { Width = 0.1, Profile = BevelProfile.Flat });
             Assert.Equal(MeshEdgeBevelStatus.Success, baseRes.Status);
+            Assert.Equal(124L, baseRes.GlobalWorkCount);
             var atCap = bevel.Compute(cube, new[] { e0 }, new MeshEdgeBevelOptions {
                 Width = 0.1,
                 Profile = BevelProfile.Flat,
@@ -1114,6 +1116,27 @@ namespace geometry3Sharp.Tests
             });
             Assert.Equal(MeshEdgeBevelStatus.NotClean, belowCap.Status);
             Assert.Null(belowCap.Mesh);
+
+            // GlobalWorkCount invariance across vertex/triangle renumbering (same geometry).
+            var perm = new DMesh3();
+            int[] oldVids = cube.VertexIndices().Reverse().ToArray();
+            var oldToNew = new Dictionary<int, int>();
+            for (int i = 0; i < oldVids.Length; ++i)
+                oldToNew[oldVids[i]] = perm.AppendVertex(cube.GetVertex(oldVids[i]));
+            int[] oldTids = cube.TriangleIndices().Reverse().ToArray();
+            for (int i = 0; i < oldTids.Length; ++i) {
+                Index3i tv = cube.GetTriangle(oldTids[i]);
+                perm.AppendTriangle(oldToNew[tv.a], oldToNew[tv.b], oldToNew[tv.c]);
+            }
+            int permE0 = FindEdgeBetween(perm, new Vector3d(0, 0, 0), new Vector3d(1, 0, 0));
+            var permRes = bevel.Compute(perm, new[] { permE0 }, new MeshEdgeBevelOptions {
+                Width = 0.1,
+                Profile = BevelProfile.Flat
+            });
+            Assert.Equal(MeshEdgeBevelStatus.Success, permRes.Status);
+            AssertCleanClosed(permRes, perm);
+            Assert.Equal(baseRes.GlobalWorkCount, permRes.GlobalWorkCount);
+            Assert.Equal(baseRes.EffectiveWidths[0], permRes.EffectiveWidths[0]);
         }
 
         [Fact]
@@ -1137,6 +1160,417 @@ namespace geometry3Sharp.Tests
             Assert.Null(invalid.Mesh);
             Assert.Contains("AppendTriangle", invalid.Reason);
             Assert.Contains("InvalidID", invalid.Reason);
+        }
+
+        [Fact]
+        public void ResidualBackoff_CancellationAndWorkBudget_B1()
+        {
+            DMesh3 cube = MakeUnitCube();
+            int eA = FindEdgeBetween(cube, new Vector3d(0, 0, 1), new Vector3d(1, 0, 1));
+            int eB = FindEdgeBetween(cube, new Vector3d(0, 1, 1), new Vector3d(1, 1, 1));
+            int[] sel = { eA, eB };
+
+            // MaxClampIterations = 1 with overlapping widths forces entry into residual_backoff loop.
+            var baseOpts = new MeshEdgeBevelOptions {
+                Width = 0.6,
+                Profile = BevelProfile.Flat,
+                ClampOverlap = true,
+                ClampSafetyFactor = 0.95,
+                MaxClampIterations = 1,
+                MaxGlobalBackoffSteps = 4,
+                MinEffectiveWidthRatio = 0.05
+            };
+            var okRes = new MeshEdgeBevel().Compute(cube, sel, baseOpts);
+            Assert.Equal(MeshEdgeBevelStatus.SuccessClamped, okRes.Status);
+            AssertCleanClosed(okRes, cube);
+
+            // 1. Cancellation inside residual_backoff returns Cancelled.
+            var cancelBevel = new MeshEdgeBevel();
+            bool sawResidual = false;
+            using (var cts = new CancellationTokenSource()) {
+                cancelBevel.StageCheckpointForTests = stage => {
+                    if (stage == "residual_backoff") {
+                        sawResidual = true;
+                        cts.Cancel();
+                    }
+                };
+                var cancelled = cancelBevel.Compute(cube, sel, baseOpts, cts.Token);
+                Assert.True(sawResidual, "Expected residual_backoff checkpoint to fire");
+                Assert.Equal(MeshEdgeBevelStatus.Cancelled, cancelled.Status);
+                Assert.Null(cancelled.Mesh);
+            }
+
+            // 2. Work budget exhausted at residual_backoff returns NotClean.
+            var noBackoff = new MeshEdgeBevel().Compute(cube, sel, new MeshEdgeBevelOptions {
+                Width = 0.6,
+                Profile = BevelProfile.Flat,
+                ClampOverlap = true,
+                ClampSafetyFactor = 0.95,
+                MaxClampIterations = 1,
+                MaxGlobalBackoffSteps = 0,
+                MinEffectiveWidthRatio = 0.05
+            });
+            Assert.Equal(MeshEdgeBevelStatus.RefusedGeometryTooThin, noBackoff.Status);
+
+            var budgetBevel = new MeshEdgeBevel();
+            bool sawBudgetResidual = false;
+            budgetBevel.StageCheckpointForTests = stage => {
+                if (stage == "residual_backoff")
+                    sawBudgetResidual = true;
+            };
+            var exhausted = budgetBevel.Compute(cube, sel, new MeshEdgeBevelOptions {
+                Width = 0.6,
+                Profile = BevelProfile.Flat,
+                ClampOverlap = true,
+                ClampSafetyFactor = 0.95,
+                MaxClampIterations = 1,
+                MaxGlobalBackoffSteps = 4,
+                MinEffectiveWidthRatio = 0.05,
+                MaxWorkUnits = noBackoff.GlobalWorkCount
+            });
+            Assert.True(sawBudgetResidual, "Expected residual_backoff checkpoint before budget exhaustion");
+            Assert.Equal(MeshEdgeBevelStatus.NotClean, exhausted.Status);
+            Assert.Null(exhausted.Mesh);
+            Assert.Contains("Work budget", exhausted.Reason);
+        }
+
+        [Fact]
+        public void DynamicPullback_FiftyIndependentViolations_ConvergesWithoutGlobalHalving_B2()
+        {
+            // 80 disconnected T-shapes where triangle inset clamps (e1, e2) to 0.475 while leaving e0 at 0.55,
+            // so e1 violates dynamic pullback (0.55 + 0.475 = 1.025 > 0.95) on all 80 simultaneously (80 > MaxClampIterations=60).
+            const int count = 80;
+            var combined = new DMesh3();
+            var editor = new MeshEditor(combined);
+            for (int i = 0; i < count; ++i) {
+                double x = 6.0 * i;
+                var poly = new[] {
+                    new Vector2d(x, 0.0),
+                    new Vector2d(x + 1.0, 0.0),
+                    new Vector2d(x + 1.0, 1.0),
+                    new Vector2d(x + 2.0, 1.0),
+                    new Vector2d(x + 2.0, 2.0),
+                    new Vector2d(x - 1.0, 2.0),
+                    new Vector2d(x - 1.0, 1.0),
+                    new Vector2d(x, 1.0)
+                };
+                editor.AppendMesh(MakeExtrudedPolygonZ(poly, 0.0, 1.0));
+            }
+
+            var sel = new List<int>(count * 3);
+            foreach (int eid in combined.EdgeIndices()) {
+                Index2i ev = combined.GetEdgeV(eid);
+                Vector3d p0 = combined.GetVertex(ev.a);
+                Vector3d p1 = combined.GetVertex(ev.b);
+                if (Math.Abs(p0.z - 1.0) > 1e-12 || Math.Abs(p1.z - 1.0) > 1e-12)
+                    continue;
+                if (!MeshEdgeBevel.TryComputeEdgeBendAngle(combined, eid, out double alpha) || alpha < 0.1)
+                    continue;
+                bool isBottom = Math.Abs(p0.y) < 1e-12 && Math.Abs(p1.y) < 1e-12;
+                bool isStemSide = Math.Abs(p0.x - p1.x) < 1e-12 && p0.y <= 1.0 + 1e-12 && p1.y <= 1.0 + 1e-12;
+                if (isBottom || isStemSide)
+                    sel.Add(eid);
+            }
+            Assert.Equal(count * 3, sel.Count);
+
+            var res = new MeshEdgeBevel().Compute(combined, sel, new MeshEdgeBevelOptions {
+                Width = 0.55,
+                Profile = BevelProfile.Flat,
+                ClampOverlap = true,
+                ClampSafetyFactor = 0.95,
+                MaxClampIterations = 60
+            });
+            Assert.True(res.Status == MeshEdgeBevelStatus.SuccessClamped, $"{res.Status}: {res.Reason} ({res.NotCleanReason})");
+            AssertCleanClosed(res, combined);
+            // Global 0.5x backoff would drop initial 0.55 edges to <= 0.275; parallel sweep converges near 0.475.
+            Assert.True(res.MaxEffectiveWidth > 0.40,
+                $"Expected sweep convergence without global halving, got MaxEffectiveWidth={res.MaxEffectiveWidth}");
+        }
+
+        [Fact]
+        public void OpenLSheet_NearOppositeWall_BackoffAndRefusal_M6()
+        {
+            DMesh3 sheet = MakeOpenLSheet();
+            // Opposite open quad at y = 0.1, z in [0.1, 0.6]: no contact with floor z=0 or wall y=0,
+            // intersected by chamfer plane y+z=0.4, cleared by backoff plane y+z=0.1.
+            int q0 = sheet.AppendVertex(new Vector3d(0.0, 0.1, 0.1));
+            int q1 = sheet.AppendVertex(new Vector3d(1.0, 0.1, 0.1));
+            int q2 = sheet.AppendVertex(new Vector3d(1.0, 0.1, 0.6));
+            int q3 = sheet.AppendVertex(new Vector3d(0.0, 0.1, 0.6));
+            sheet.AppendTriangle(q0, q1, q2);
+            sheet.AppendTriangle(q0, q2, q3);
+            int ridge = FindEdgeBetween(sheet, new Vector3d(0, 0, 0), new Vector3d(1, 0, 0));
+
+            var noBackoff = new MeshEdgeBevel().Compute(sheet, new[] { ridge }, new MeshEdgeBevelOptions {
+                Width = 0.4,
+                Profile = BevelProfile.Flat,
+                ClampOverlap = true,
+                MaxGlobalBackoffSteps = 0
+            });
+            Assert.NotEqual(MeshEdgeBevelStatus.Success, noBackoff.Status);
+            Assert.NotEqual(MeshEdgeBevelStatus.SuccessClamped, noBackoff.Status);
+            Assert.Null(noBackoff.Mesh);
+            Assert.Equal("self-intersections", noBackoff.NotCleanReason);
+
+            var withBackoff = new MeshEdgeBevel().Compute(sheet, new[] { ridge }, new MeshEdgeBevelOptions {
+                Width = 0.4,
+                Profile = BevelProfile.Flat,
+                ClampOverlap = true,
+                MaxGlobalBackoffSteps = 8
+            });
+            Assert.Equal(MeshEdgeBevelStatus.SuccessClamped, withBackoff.Status);
+            AssertCleanOpen(withBackoff, sheet, expectedLoops: 2);
+            Assert.True(withBackoff.MaxEffectiveWidth < 0.2);
+        }
+
+        [Fact]
+        public void ConcaveAndAsymmetricValence3_Orient3d_M4()
+        {
+            DMesh3 outer = MakeBox(0, 0, 0, 2, 2, 2);
+            DMesh3 cutout = MakeBox(1, 1, 1, 3, 3, 3);
+            var diff = new ExactMeshBoolean(outer, cutout, ExactMeshBoolean.Operations.Difference);
+            Assert.True(diff.Compute());
+            DMesh3 notch = diff.Result;
+            double volIn = ResultChecks.Volume(notch);
+
+            int eX = FindEdgeBetween(notch, new Vector3d(1, 1, 1), new Vector3d(2, 1, 1));
+            int eY = FindEdgeBetween(notch, new Vector3d(1, 1, 1), new Vector3d(1, 2, 1));
+            int eZ = FindEdgeBetween(notch, new Vector3d(1, 1, 1), new Vector3d(1, 1, 2));
+
+            var asymFlat = new MeshEdgeBevel().Compute(notch, new[] { eX, eY, eZ }, new MeshEdgeBevelOptions {
+                EdgeWidths = new Dictionary<int, double> { { eX, 0.1 }, { eY, 0.15 }, { eZ, 0.2 } },
+                Profile = BevelProfile.Flat
+            });
+            Assert.Equal(MeshEdgeBevelStatus.Success, asymFlat.Status);
+            AssertCleanClosed(asymFlat, notch);
+            Assert.True(ResultChecks.Volume(asymFlat.Mesh) > volIn);
+
+            var curved = new MeshEdgeBevel().Compute(notch, new[] { eX, eY, eZ }, new MeshEdgeBevelOptions {
+                Width = 0.15,
+                WidthMode = BevelWidthMode.RollingBallRadius,
+                Profile = BevelProfile.CircularArc,
+                Segments = 4
+            });
+            Assert.Equal(MeshEdgeBevelStatus.Success, curved.Status);
+            AssertCleanClosed(curved, notch);
+            Assert.True(ResultChecks.Volume(curved.Mesh) > volIn);
+        }
+
+        [Fact]
+        public void ValidateTrimmedFaceLoopAreas_RejectsInvertedLoops_B4()
+        {
+            Assert.False(MeshEdgeBevel.ValidateTrimmedFaceLoopAreas(new[] { -1.0 }, 0, out string r1));
+            Assert.NotEmpty(r1);
+            Assert.False(MeshEdgeBevel.ValidateTrimmedFaceLoopAreas(new[] { -1.0, -0.25 }, 1, out string r2));
+            Assert.NotEmpty(r2);
+            Assert.False(MeshEdgeBevel.ValidateTrimmedFaceLoopAreas(new[] { 0.0 }, 2, out _));
+            Assert.False(MeshEdgeBevel.ValidateTrimmedFaceLoopAreas(new[] { double.NaN }, 3, out _));
+            Assert.False(MeshEdgeBevel.ValidateTrimmedFaceLoopAreas(new double[0], 4, out _));
+            Assert.True(MeshEdgeBevel.ValidateTrimmedFaceLoopAreas(new[] { 1.0, -0.25 }, 5, out string rOk));
+            Assert.Equal("", rOk);
+        }
+
+        [Fact]
+        public void MiterLimit_BevelCutCap_PositiveAndRefusal_N4()
+        {
+            // Positive: 300-degree reflex V-notch with d=0.1 and MiterLimit=1.5 caps the outward miter spike from x=0.20 to x=0.15.
+            double yNotch = 2.0 / Math.Sqrt(3.0);
+            var notchPoly = new[] {
+                new Vector2d(0.0, 0.0),
+                new Vector2d(-2.0, -yNotch),
+                new Vector2d(-2.0, -2.0),
+                new Vector2d(2.0, -2.0),
+                new Vector2d(2.0, 2.0),
+                new Vector2d(-2.0, 2.0),
+                new Vector2d(-2.0, yNotch)
+            };
+            DMesh3 notch = MakeExtrudedPolygonZ(notchPoly, 0.0, 1.0);
+            int eNa = FindEdgeBetween(notch, new Vector3d(0, 0, 1), new Vector3d(-2.0, -yNotch, 1));
+            int eNb = FindEdgeBetween(notch, new Vector3d(0, 0, 1), new Vector3d(-2.0, yNotch, 1));
+
+            var capRes = new MeshEdgeBevel().Compute(notch, new[] { eNa, eNb }, new MeshEdgeBevelOptions {
+                Width = 0.1,
+                Profile = BevelProfile.Flat,
+                MiterLimit = 1.5
+            });
+            Assert.True(capRes.Status == MeshEdgeBevelStatus.Success, $"{capRes.Status}: {capRes.Reason} ({capRes.NotCleanReason})");
+            AssertCleanClosed(capRes, notch);
+            Assert.Equal(3, capRes.CornerCount);
+            var capVerts = new List<Vector3d>();
+            foreach (int vid in capRes.Mesh.VertexIndices()) {
+                Vector3d p = capRes.Mesh.GetVertex(vid);
+                if (p.x > 0.08 && p.x < 0.5 && Math.Abs(p.y) < 0.1 && Math.Abs(p.z - 1.0) < 1e-9)
+                    capVerts.Add(p);
+            }
+            Assert.Equal(2, capVerts.Count);
+            Assert.All(capVerts, p => Assert.Equal(0.15, p.x, 6));
+
+            // Refusal: 20-degree wedge with MiterLimit=1.5 (< 0.5/sin(10 deg) = 2.88) escapes convex wedge.
+            double psi20 = 20.0 * Math.PI / 180.0;
+            double x20 = 2.0 * Math.Cos(0.5 * psi20);
+            double y20 = 2.0 * Math.Sin(0.5 * psi20);
+            DMesh3 w20 = MakeWedgePrism(psi20, sideLen: 2.0, height: 1.0);
+            int e20a = FindEdgeBetween(w20, new Vector3d(0, 0, 1), new Vector3d(x20, -y20, 1));
+            int e20b = FindEdgeBetween(w20, new Vector3d(0, 0, 1), new Vector3d(x20, y20, 1));
+
+            var refuseRes = new MeshEdgeBevel().Compute(w20, new[] { e20a, e20b }, new MeshEdgeBevelOptions {
+                Width = 0.05,
+                Profile = BevelProfile.Flat,
+                MiterLimit = 1.5
+            });
+            Assert.Equal(MeshEdgeBevelStatus.RefusedGeometryTooThin, refuseRes.Status);
+            Assert.Null(refuseRes.Mesh);
+            Assert.NotEmpty(refuseRes.Reason);
+        }
+
+        [Fact]
+        public void EdgeCases_ReviewCoverage_N9()
+        {
+            // 1. Valence-2 CreaseSplit == true sector (unequal widths across unselected vertical crease at origin).
+            DMesh3 cube = MakeUnitCube();
+            int eX = FindEdgeBetween(cube, new Vector3d(0, 0, 0), new Vector3d(1, 0, 0));
+            int eY = FindEdgeBetween(cube, new Vector3d(0, 0, 0), new Vector3d(0, 1, 0));
+            var splitRes = new MeshEdgeBevel().Compute(cube, new[] { eX, eY }, new MeshEdgeBevelOptions {
+                EdgeWidths = new Dictionary<int, double> { { eX, 0.1 }, { eY, 0.2 } },
+                Profile = BevelProfile.Flat
+            });
+            Assert.Equal(MeshEdgeBevelStatus.Success, splitRes.Status);
+            AssertCleanClosed(splitRes, cube);
+
+            // 2. Coplanar face trimming with an interior hole (pierced square plate).
+            DMesh3 outerPlate = MakeBox(0, 0, 0, 4, 4, 1);
+            DMesh3 holeBox = MakeBox(1, 1, -1, 3, 3, 2);
+            var pierce = new ExactMeshBoolean(outerPlate, holeBox, ExactMeshBoolean.Operations.Difference);
+            Assert.True(pierce.Compute());
+            DMesh3 plate = pierce.Result;
+            int outerTop = FindEdgeBetween(plate, new Vector3d(0, 0, 1), new Vector3d(4, 0, 1));
+            var plateRes = new MeshEdgeBevel().Compute(plate, new[] { outerTop }, new MeshEdgeBevelOptions {
+                Width = 0.2,
+                Profile = BevelProfile.Flat
+            });
+            Assert.Equal(MeshEdgeBevelStatus.Success, plateRes.Status);
+            AssertCleanClosed(plateRes, plate);
+
+            // 3. w_areaFloor,e refusal (above ratioFloor and wMinWorld, below 2*S*1e-12*diag^2/(c_e*L_e)).
+            DMesh3 longBox = MakeBox(0, 0, 0, 100, 1, 1);
+            int shortEdge = FindEdgeBetween(longBox, new Vector3d(0, 0, 0), new Vector3d(0, 1, 0));
+            var areaFloorRes = new MeshEdgeBevel().Compute(longBox, new[] { shortEdge }, new MeshEdgeBevelOptions {
+                Width = 1e-8,
+                MinEffectiveWidthRatio = 0.01,
+                Profile = BevelProfile.Flat
+            });
+            Assert.Equal(MeshEdgeBevelStatus.RefusedGeometryTooThin, areaFloorRes.Status);
+            Assert.Null(areaFloorRes.Mesh);
+
+            // 4. MaxGlobalBackoffSteps hitting floorWidthsWork preserves lastNotClean reason.
+            DMesh3 chan = MakeThinCChannel(gap: 0.1);
+            int innerEdge = FindEdgeBetween(chan, new Vector3d(1, 1, 0), new Vector3d(1, 1, 1));
+            var floorRes = new MeshEdgeBevel().Compute(chan, new[] { innerEdge }, new MeshEdgeBevelOptions {
+                Width = 0.4,
+                MinEffectiveWidthRatio = 0.6,
+                Profile = BevelProfile.Flat,
+                ClampOverlap = true,
+                MaxGlobalBackoffSteps = 4
+            });
+            Assert.Equal(MeshEdgeBevelStatus.RefusedGeometryTooThin, floorRes.Status);
+            Assert.Null(floorRes.Mesh);
+            Assert.Equal("self-intersections", floorRes.NotCleanReason);
+            Assert.Contains("self-intersections", floorRes.Reason);
+
+            // 5. PreserveOriginalGroups with mixed-group coplanar face and maxG overflow guard.
+            DMesh3 mixed = MakeSubdividedCube(2);
+            mixed.EnableTriangleGroups();
+            int g11Count = 0, g22Count = 0;
+            foreach (int tid in mixed.TriangleIndices()) {
+                Index3i tv = mixed.GetTriangle(tid);
+                Vector3d a = mixed.GetVertex(tv.a), b = mixed.GetVertex(tv.b), c = mixed.GetVertex(tv.c);
+                if (a.z == 1.0 && b.z == 1.0 && c.z == 1.0) {
+                    double cy = (a.y + b.y + c.y) / 3.0;
+                    if (cy < 0.5) { mixed.SetTriangleGroup(tid, 11); g11Count++; }
+                    else { mixed.SetTriangleGroup(tid, 22); g22Count++; }
+                } else {
+                    mixed.SetTriangleGroup(tid, 3);
+                }
+            }
+            Assert.True(g11Count > 0 && g22Count > 0);
+            int[] topFrontEdges = mixed.EdgeIndices().Where(eid => {
+                Index2i ev = mixed.GetEdgeV(eid);
+                Vector3d p0 = mixed.GetVertex(ev.a), p1 = mixed.GetVertex(ev.b);
+                return p0.z == 1.0 && p1.z == 1.0 && p0.y == 0.0 && p1.y == 0.0;
+            }).ToArray();
+            var mixedRes = new MeshEdgeBevel().Compute(mixed, topFrontEdges, new MeshEdgeBevelOptions {
+                Width = 0.1,
+                Profile = BevelProfile.Flat,
+                PreserveOriginalGroups = true
+            });
+            Assert.Equal(MeshEdgeBevelStatus.Success, mixedRes.Status);
+            AssertCleanClosed(mixedRes, mixed);
+            var outGroups = new HashSet<int>();
+            foreach (int tid in mixedRes.Mesh.TriangleIndices())
+                outGroups.Add(mixedRes.Mesh.GetTriangleGroup(tid));
+            Assert.Contains(11, outGroups);
+            Assert.Contains(22, outGroups);
+
+            DMesh3 ovf = MakeUnitCube();
+            ovf.EnableTriangleGroups();
+            ovf.SetTriangleGroup(ovf.TriangleIndices().First(), int.MaxValue - 2);
+            var ovfRes = new MeshEdgeBevel().Compute(ovf, new[] { eX }, new MeshEdgeBevelOptions {
+                Width = 0.1,
+                PreserveOriginalGroups = true
+            });
+            Assert.Equal(MeshEdgeBevelStatus.NotClean, ovfRes.Status);
+            Assert.Null(ovfRes.Mesh);
+
+            // 6. ComputeVertexNormals = true at 2^-540 and 2^540.
+            foreach (double s in new[] { ExactPoint3.ScaleB(1.0, -540), ExactPoint3.ScaleB(1.0, 540) }) {
+                DMesh3 sc = ScaleMesh(cube, s);
+                var nr = new MeshEdgeBevel().Compute(sc, new[] { eX }, new MeshEdgeBevelOptions {
+                    Width = 0.2 * s,
+                    Profile = BevelProfile.Flat,
+                    ComputeVertexNormals = true
+                });
+                Assert.Equal(MeshEdgeBevelStatus.Success, nr.Status);
+                AssertCleanClosed(nr, sc);
+                Assert.True(nr.Mesh.HasVertexNormals);
+                foreach (int vid in nr.Mesh.VertexIndices()) {
+                    Vector3f n = nr.Mesh.GetVertexNormal(vid);
+                    Assert.True(MathUtil.IsFinite(n.x) && MathUtil.IsFinite(n.y) && MathUtil.IsFinite(n.z));
+                    Assert.InRange(n.Length, 0.99f, 1.01f);
+                }
+            }
+
+            // 7. SuperEllipse on concave inner edge and non-90-degree edge.
+            DMesh3 lbr = MakeLBracket();
+            int conc = FindEdgeBetween(lbr, new Vector3d(1, 1, 0), new Vector3d(1, 1, 1));
+            var seConc = new MeshEdgeBevel().Compute(lbr, new[] { conc }, new MeshEdgeBevelOptions {
+                Width = 0.15,
+                Profile = BevelProfile.SuperEllipse,
+                Segments = 3,
+                SuperEllipseExponent = 3.0
+            });
+            Assert.Equal(MeshEdgeBevelStatus.Success, seConc.Status);
+            AssertCleanClosed(seConc, lbr);
+
+            DMesh3 hex = MakeRegularPrism(6, radius: 1.0, height: 2.0);
+            int hexVert = hex.EdgeIndices().First(eid => {
+                Index2i ev = hex.GetEdgeV(eid);
+                return Math.Abs(hex.GetVertex(ev.a).z - hex.GetVertex(ev.b).z) > 1.0;
+            });
+            var seHex = new MeshEdgeBevel().Compute(hex, new[] { hexVert }, new MeshEdgeBevelOptions {
+                Width = 0.1,
+                Profile = BevelProfile.SuperEllipse,
+                Segments = 3,
+                SuperEllipseExponent = 3.0
+            });
+            Assert.Equal(MeshEdgeBevelStatus.Success, seHex.Status);
+            AssertCleanClosed(seHex, hex);
+
+            // 8. FindSharpEdges validation exceptions.
+            Assert.Throws<ArgumentNullException>(() => MeshEdgeBevel.FindSharpEdges(null, 30.0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => MeshEdgeBevel.FindSharpEdges(cube, -1.0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => MeshEdgeBevel.FindSharpEdges(cube, 181.0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => MeshEdgeBevel.FindSharpEdges(cube, double.NaN));
+            Assert.Throws<InvalidOperationException>(() => MeshEdgeBevel.FindSharpEdges(MakeOpenLSheet(), 30.0, skipBoundaryEdges: false));
         }
     }
 }

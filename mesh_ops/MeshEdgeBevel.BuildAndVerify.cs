@@ -97,22 +97,33 @@ namespace g3
                 double bestDist2 = double.PositiveInfinity;
                 int bestTid = face.Tris[0];
                 double bu = 1.0, bv = 0.0, bw = 0.0;
-                for (int ti = 0; ti < face.Tris.Length; ++ti) {
-                    int tid = face.Tris[ti];
-                    Index3i tv = Input.GetTriangle(tid);
-                    Vector2d a = face.Project(InputWorkPos[tv.a]);
-                    Vector2d b = face.Project(InputWorkPos[tv.b]);
-                    Vector2d c = face.Project(InputWorkPos[tv.c]);
-                    if (TryBarycentric2D(a, b, c, q, out double u, out double v, out double w)) {
-                        double cu = Clamp01(u), cv = Clamp01(v), cw = Clamp01(w);
-                        double dist2 = (u - cu) * (u - cu) + (v - cv) * (v - cv) + (w - cw) * (w - cw);
-                        if (dist2 < bestDist2) {
-                            bestDist2 = dist2;
-                            bestTid = tid;
-                            double sum = cu + cv + cw;
-                            if (sum > 0.0) { bu = cu / sum; bv = cv / sum; bw = cw / sum; }
-                            if (dist2 == 0.0)
-                                break;
+                var tris2D = face.EnsureTriCache2D(Input, InputWorkPos);
+                for (int ti = 0; ti < tris2D.Length; ++ti) {
+                    ref readonly CachedTri2D ct = ref tris2D[ti];
+                    if (q.x < ct.MinX || q.x > ct.MaxX || q.y < ct.MinY || q.y > ct.MaxY)
+                        continue;
+                    if (TryBarycentric2D(ct.A, ct.B, ct.C, q, out double u, out double v, out double w) &&
+                        u >= 0.0 && v >= 0.0 && w >= 0.0) {
+                        bestDist2 = 0.0;
+                        bestTid = ct.Tid;
+                        bu = u; bv = v; bw = w;
+                        break;
+                    }
+                }
+                if (bestDist2 > 0.0) {
+                    for (int ti = 0; ti < tris2D.Length; ++ti) {
+                        ref readonly CachedTri2D ct = ref tris2D[ti];
+                        if (TryBarycentric2D(ct.A, ct.B, ct.C, q, out double u, out double v, out double w)) {
+                            double cu = Clamp01(u), cv = Clamp01(v), cw = Clamp01(w);
+                            double dist2 = (u - cu) * (u - cu) + (v - cv) * (v - cv) + (w - cw) * (w - cw);
+                            if (dist2 < bestDist2) {
+                                bestDist2 = dist2;
+                                bestTid = ct.Tid;
+                                double sum = cu + cv + cw;
+                                if (sum > 0.0) { bu = cu / sum; bv = cv / sum; bw = cw / sum; }
+                                if (dist2 == 0.0)
+                                    break;
+                            }
                         }
                     }
                 }
@@ -441,8 +452,10 @@ namespace g3
                 return false;
             }
             if (TryNormalizeScaled(refNormal, out Vector3d nUnit, out _)) {
+                double maxEdge = Math.Max(ScaledLength(b - a), Math.Max(ScaledLength(c - b), ScaledLength(a - c)));
+                double triScale = Math.Max(1e-12 * ctx.DiagWork, maxEdge);
                 // Verify outward orientation via exact Orient3d against a point behind the triangle.
-                if (ExactPredicates.Orient3d(a, b, c, a - nUnit) >= 0) {
+                if (ExactPredicates.Orient3d(a, b, c, a - triScale * nUnit) >= 0) {
                     reason = "Inverted triangle orientation in " + context + ".";
                     return false;
                 }
@@ -604,7 +617,7 @@ namespace g3
                         break;
                     }
                     Vector3d pEnd = basePt + (Math.Abs(sK) <= 1e-15 * e.Setback ? 0.0 : sK) * eOut;
-                    if (!pEnd.IsFinite || (k > 0 && k < segs && !PointStrictlyInsideFace2D(fEnd, ctx.InputWorkPos, fEnd.Project(pEnd)))) {
+                    if (!pEnd.IsFinite || (k > 0 && k < segs && !PointStrictlyInsideFace2D(fEnd, fEnd.Project(pEnd)))) {
                         flushOk = false;
                         break;
                     }
@@ -755,20 +768,25 @@ namespace g3
 
                 if (sec.IsSingleFace) {
                     CoplanarFace face = faceSet.Faces[sec.SubFaceIds[0]];
+                    bool isConvexSector = SumSectorAngle(ctx.InputWorkPos, ctx.Input, vid, sec) < Math.PI - 1e-6;
                     Vector3d mPt = ComputeSingleFaceSectorCorner(
                         vid, star.Pos, face, eStart, leftStart, eEnd, leftEnd,
-                        options.MiterLimit, out bool usedCut, out Vector3d c0, out Vector3d c1, out bool bridged);
+                        options.MiterLimit, isConvexSector, out bool usedCut, out Vector3d c0, out Vector3d c1, out bool bridged, out bool cutFailed);
 
+                    if (cutFailed) {
+                        reason = "MiterLimit cut failed or left convex sector wedge at vertex " + vid + ".";
+                        retryWithBackoff = false;
+                        return MeshEdgeBevelStatus.RefusedGeometryTooThin;
+                    }
                     if (!usedCut && !bridged) {
                         // Sector ordering check on convex (< pi) sectors.
-                        double angleSum = SumSectorAngle(ctx.InputWorkPos, ctx.Input, vid, sec);
-                        if (angleSum < Math.PI - 1e-6) {
+                        if (isConvexSector) {
                             double maxD = Math.Max(eStart.Setback, eEnd.Setback);
                             double tol = -1e-12 * maxD;
                             Vector3d dm = mPt - star.Pos;
                             if (dm.Cross(dEndOut).Dot(face.Normal) < tol || dStartOut.Cross(dm).Dot(face.Normal) < tol) {
                                 reason = "Miter vertex left convex sector wedge at vertex " + vid + ".";
-                                retryWithBackoff = true;
+                                retryWithBackoff = false;
                                 return MeshEdgeBevelStatus.RefusedGeometryTooThin;
                             }
                         }
@@ -798,12 +816,14 @@ namespace g3
                     int m = sec.InteriorCreaseEdgeIds.Length;
                     Vector3d firstOther = star.OrderedEdgeOtherPos[sec.InteriorCreaseEdgePos[0]];
                     Vector3d lastOther = star.OrderedEdgeOtherPos[sec.InteriorCreaseEdgePos[m - 1]];
-                    if (!TryIntersectRailWithEdge(star.Pos, firstOther, eStart.Setback, eStart.TangentForSide(leftStart), out double lamS, out Vector3d xStart) || !(lamS < 1.0)) {
+                    Vector3d tStart = eStart.TangentForSide(leftStart);
+                    Vector3d tEnd = eEnd.TangentForSide(leftEnd);
+                    if (!TryIntersectRailWithEdge(star.Pos, firstOther, eStart.Setback, tStart, out double lamS, out Vector3d xStart) || !(lamS < 1.0)) {
                         reason = "Crease intersection failed at vertex " + vid + ", edge " + sec.InteriorCreaseEdgeIds[0] + ".";
                         retryWithBackoff = true;
                         return MeshEdgeBevelStatus.RefusedGeometryTooThin;
                     }
-                    if (!TryIntersectRailWithEdge(star.Pos, lastOther, eEnd.Setback, eEnd.TangentForSide(leftEnd), out double lamE, out Vector3d xEnd) || !(lamE < 1.0)) {
+                    if (!TryIntersectRailWithEdge(star.Pos, lastOther, eEnd.Setback, tEnd, out double lamE, out Vector3d xEnd) || !(lamE < 1.0)) {
                         reason = "Crease intersection failed at vertex " + vid + ", edge " + sec.InteriorCreaseEdgeIds[m - 1] + ".";
                         retryWithBackoff = true;
                         return MeshEdgeBevelStatus.RefusedGeometryTooThin;
@@ -835,7 +855,15 @@ namespace g3
                         double lamMid = Math.Min(0.5, 0.5 * (lamS + lamE));
                         for (int j = 1; j < m - 1; ++j) {
                             Vector3d otherJ = star.OrderedEdgeOtherPos[sec.InteriorCreaseEdgePos[j]];
-                            pts[j] = star.Pos + lamMid * (otherJ - star.Pos);
+                            double lamJ = lamMid;
+                            if (TryIntersectRailWithEdge(star.Pos, otherJ, eStart.Setback, tStart, out double lamJS, out _) &&
+                                lamJS > 0.0 && lamJS < 1.0 &&
+                                TryIntersectRailWithEdge(star.Pos, otherJ, eEnd.Setback, tEnd, out double lamJE, out _) &&
+                                lamJE > 0.0 && lamJE < 1.0) {
+                                double w = (double)j / (m - 1);
+                                lamJ = (1.0 - w) * lamJS + w * lamJE;
+                            }
+                            pts[j] = star.Pos + lamJ * (otherJ - star.Pos);
                         }
                         plans[si] = new SectorBuild {
                             Points = pts,
@@ -1397,7 +1425,9 @@ namespace g3
             if (!(ScaledLength(cr) > 2.0 * ctx.DegenerateAreaWork2))
                 return false;
             if (TryNormalizeScaled(refNormal, out Vector3d nUnit, out _)) {
-                if (ExactPredicates.Orient3d(a, b, c, a - nUnit) >= 0)
+                double maxEdge = Math.Max(ScaledLength(b - a), Math.Max(ScaledLength(c - b), ScaledLength(a - c)));
+                double triScale = Math.Max(1e-12 * ctx.DiagWork, maxEdge);
+                if (ExactPredicates.Orient3d(a, b, c, a - triScale * nUnit) >= 0)
                     return false;
             }
             return true;
@@ -1455,6 +1485,8 @@ namespace g3
 
             Vector2d[]? chosenP2 = null;
             Vector3d chosenN = Vector3d.AxisZ;
+            Vector3d chosenU = Vector3d.AxisX;
+            Vector3d chosenV = Vector3d.AxisY;
             int maxPlanes = Math.Min(candidates.Count, MaxAlternatePlanes + 1);
             for (int ci = 0; ci < maxPlanes; ++ci) {
                 Vector3d nCand = candidates[ci];
@@ -1467,6 +1499,8 @@ namespace g3
                 if (IsSimpleCCWPolygon2D(p2, out _)) {
                     chosenP2 = p2;
                     chosenN = nCand;
+                    chosenU = tU;
+                    chosenV = tV;
                     break;
                 }
                 // Charge every rejected alternate tangent plane to GlobalWorkCount (§4.4 item 2).
@@ -1506,8 +1540,12 @@ namespace g3
                 }
                 Array.Sort(lens);
                 double medLen = lens[nb / 2];
-                double maxArea = medLen * medLen;
-                long remaining = Math.Max(0, maxWorkUnits - globalWorkCount);
+                double maxArea = 0.2 * medLen * medLen;
+                long remaining = maxWorkUnits - globalWorkCount;
+                if (remaining <= 0) {
+                    reason = "Work budget exceeded (MaxWorkUnits).";
+                    return MeshEdgeBevelStatus.NotClean;
+                }
                 int steinerCap = (int)Math.Min(1024L, remaining);
                 var qm = new QualityMesh2 {
                     MinAngle = 20.0,
@@ -1595,11 +1633,21 @@ namespace g3
 
                 bool projectedSph = false;
                 if (useSphere) {
-                    Vector3d diff = pt3 - sphCenter;
-                    double dLen = ScaledLength(diff);
-                    if (dLen > 1e-12 * sphRad && TryNormalizeScaled(diff, out Vector3d dir, out _)) {
-                        pt3 = sphCenter + sphRad * dir;
-                        projectedSph = true;
+                    // Project vertically along chosenN onto the rolling sphere so (q.x, q.y) stays unchanged
+                    // and every 2D CCW triangle keeps strictly positive Orient3d against chosenN.
+                    Vector3d pXY = op + q.x * chosenU + q.y * chosenV;
+                    Vector3d dXY = pXY - sphCenter;
+                    double hu = dXY.Dot(chosenU);
+                    double hv = dXY.Dot(chosenV);
+                    double r2 = hu * hu + hv * hv;
+                    double rad2 = sphRad * sphRad;
+                    if (r2 < rad2 && sphSign * (pt3 - sphCenter).Dot(chosenN) > 0.0) {
+                        double hz = sphSign * Math.Sqrt(rad2 - r2);
+                        Vector3d pSph = sphCenter + hu * chosenU + hv * chosenV + hz * chosenN;
+                        if (pSph.IsFinite) {
+                            pt3 = pSph;
+                            projectedSph = true;
+                        }
                     }
                 }
                 if (!pt3.IsFinite) {
@@ -1658,6 +1706,34 @@ namespace g3
             return TryNormalizeScaled(sum, out normal, out _);
         }
 
+        internal static bool ValidateTrimmedFaceLoopAreas(IReadOnlyList<double> ringAreas, int faceId, out string reason)
+        {
+            reason = "";
+            if (ringAreas.Count == 0) {
+                reason = "Trimmed planar face " + faceId + " has no boundary loops.";
+                return false;
+            }
+            bool hasOuter = false;
+            for (int i = 0; i < ringAreas.Count; ++i) {
+                double a = ringAreas[i];
+                if (!MathUtil.IsFinite(a) || a == 0.0) {
+                    reason = "Trimmed planar face " + faceId + " loop has zero or non-finite area.";
+                    return false;
+                }
+                if (a > 0.0)
+                    hasOuter = true;
+            }
+            if (ringAreas.Count == 1 && ringAreas[0] <= 0.0) {
+                reason = "Trimmed planar face " + faceId + " single loop is inverted (area <= 0).";
+                return false;
+            }
+            if (!hasOuter) {
+                reason = "Trimmed planar face " + faceId + " has no outer CCW loop (all loops inverted).";
+                return false;
+            }
+            return true;
+        }
+
         MeshEdgeBevelStatus EmitTrimmedCoplanarFace(
             BuildContext ctx,
             CoplanarFace face,
@@ -1709,6 +1785,11 @@ namespace g3
                 ringsVids.Add(rVids.ToArray());
                 rings2D.Add(r2);
                 ringsArea.Add(area2);
+            }
+
+            if (!ValidateTrimmedFaceLoopAreas(ringsArea, face.Id, out reason)) {
+                retryWithBackoff = true;
+                return MeshEdgeBevelStatus.RefusedGeometryTooThin;
             }
 
             // Fast path for single triangle or convex quad (no holes).
@@ -1837,16 +1918,15 @@ namespace g3
 
             Vector3d cent = (ctx.WorkVerts[v0] + ctx.WorkVerts[v1] + ctx.WorkVerts[v2]) / 3.0;
             Vector2d q = face.Project(cent);
-            for (int ti = 0; ti < face.Tris.Length; ++ti) {
-                int tid = face.Tris[ti];
-                Index3i tv = ctx.Input.GetTriangle(tid);
-                Vector2d a = face.Project(ctx.InputWorkPos[tv.a]);
-                Vector2d b = face.Project(ctx.InputWorkPos[tv.b]);
-                Vector2d c = face.Project(ctx.InputWorkPos[tv.c]);
-                if (ExactPredicates.Orient2d(a, b, q) >= 0 &&
-                    ExactPredicates.Orient2d(b, c, q) >= 0 &&
-                    ExactPredicates.Orient2d(c, a, q) >= 0)
-                    return ctx.Input.GetTriangleGroup(tid);
+            var tris2D = face.EnsureTriCache2D(ctx.Input, ctx.InputWorkPos);
+            for (int ti = 0; ti < tris2D.Length; ++ti) {
+                ref readonly CachedTri2D ct = ref tris2D[ti];
+                if (q.x < ct.MinX || q.x > ct.MaxX || q.y < ct.MinY || q.y > ct.MaxY)
+                    continue;
+                if (ExactPredicates.Orient2d(ct.A, ct.B, q) >= 0 &&
+                    ExactPredicates.Orient2d(ct.B, ct.C, q) >= 0 &&
+                    ExactPredicates.Orient2d(ct.C, ct.A, q) >= 0)
+                    return ctx.Input.GetTriangleGroup(ct.Tid);
             }
             return face.PrimaryGroup;
         }
