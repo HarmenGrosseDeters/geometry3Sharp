@@ -178,9 +178,10 @@ namespace geometry3Sharp.Tests
             Assert.True(right >= 12, right + " of 24 right");
         }
 
+        // (InputRepair alone, without the repair after a refusal)
         static SolidBooleanPipeline Run(DMesh3 a, DMesh3 b, Ops op, Modes mode = Modes.AutoRepair)
         {
-            var p = new SolidBooleanPipeline(a, b, op) { InputRepair = mode };
+            var p = new SolidBooleanPipeline(a, b, op) { InputRepair = mode, RepairOnRefusal = false };
             p.Compute();
             return p;
         }
@@ -203,6 +204,13 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
                     Assert.Contains("does not agree with the inputs as given", p.Error);
                     Assert.Null(p.Result);
+                    // the exact repair after the refusal finds the box
+                    if (s.IsExact) {
+                        p.RepairOnRefusal = true;
+                        Assert.True(p.Compute(), p.Error);
+                        Assert.False(p.Report.RepairVolumeNotConfirmed);
+                        Assert.Equal(volume, Invariance.Volume(p.Result) / Math.Pow(s.Scale, 3), 4);
+                    }
                 }
                 // (with the ball it is a small part that is missing: marked. Without it nothing is)
                 SolidBooleanPipeline all = Run(at(file), at(Far()), Ops.Union), ball = Run(at(file), at(Box(0, 5)), Ops.Intersection);
@@ -335,7 +343,7 @@ namespace geometry3Sharp.Tests
             MeshEditor.Append(file, box);
             MeshEditor.Append(file, Cracked(BoxAt(15, 3), 2.5e-4, 1));
             MeshEditor.Append(file, Cracked(BallAt(35, 0.3), 1e-4, 2));
-            var p = new SolidBooleanPipeline(file, BoxAt(27, 4), Ops.Intersection) { InputRepair = Modes.AutoRepairThenRobust, SkipAutoRepairForTests = skip };
+            var p = new SolidBooleanPipeline(file, BoxAt(27, 4), Ops.Intersection) { RepairOnRefusal = false, InputRepair = Modes.AutoRepairThenRobust, SkipAutoRepairForTests = skip };
             Assert.Equal(!skip, p.Compute());
             Assert.Equal(skip ? "MeshRobustRepair" : "MeshAutoRepair", p.Report.RepairedInputs.Single().Method);
             if (skip) {
