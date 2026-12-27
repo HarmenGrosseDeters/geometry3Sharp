@@ -58,10 +58,11 @@ namespace gs
             // faces where D̃ <= hi somewhere
             // (sharing an overlay vertex: a closed set can connect through a point). A band ring elsewhere, eg around a hill
             // the cone passes under (TERRAIN.md 5.5, "Region"), is cut off by faces with D̃ > hi, where D > 0: not the line
-            var reach = reachable(o, dir, hi);
+            var planes = new Planes(o);
+            var reach = reachable(o, planes, dir, hi);
             // the band piece of each face, as corner points of boxes (null: no band there, or not reachable)
             var corners = new List<Vector2d>[o.Faces.Count];
-            for (int fi = 0; fi < o.Faces.Count; ++fi) corners[fi] = reach[fi] ? piece(o, fi, dir, lo, hi) : null;
+            for (int fi = 0; fi < o.Faces.Count; ++fi) corners[fi] = reach[fi] ? piece(o, planes, fi, dir, lo, hi) : null;
             // each piece to its best segment, breadth first over band faces through shared overlay edges
             for (int fi = 0; fi < o.Faces.Count; ++fi) {
                 if (corners[fi] == null) continue;
@@ -115,30 +116,15 @@ namespace gs
 
         // the faces reached from the region's faces and the low faces on the toe through faces where D̃ <= hi somewhere (interval lower bounds at their
         // vertices; a face whose planes are not decided counts as such), over shared overlay vertices
-        static bool[] reachable(SlopeTerrainOverlay o, int dir, double hi)
+        static bool[] reachable(SlopeTerrainOverlay o, Planes planes, int dir, double hi)
         {
             int n = o.Faces.Count;
-            var low = new bool[n];
-            var facesAt = new Dictionary<long, List<int>>(EdgeKeyComparer.Instance);
-            for (int fi = 0; fi < n; ++fi) {
-                var f = o.Faces[fi];
-                Index3i ta = o.Slope.GetTriangle(f.TA), tb = o.Terrain.GetTriangle(f.TB);
-                Plane pa = Plane.Of(o.Slope.GetVertex(ta.a), o.Slope.GetVertex(ta.b), o.Slope.GetVertex(ta.c));
-                Plane pb = Plane.Of(o.Terrain.GetVertex(tb.a), o.Terrain.GetVertex(tb.b), o.Terrain.GetVertex(tb.c));
-                bool any = pa.Ok == false || pb.Ok == false;
-                foreach (var oe in f.Edges)
-                    foreach (long k in new[] { oe.P, oe.Q }) {
-                        List<int> l;
-                        if (facesAt.TryGetValue(k, out l) == false) facesAt[k] = l = new List<int>();
-                        if (l.Count == 0 || l[l.Count - 1] != fi) l.Add(fi);
-                        if (any == false) {
-                            IBox b = vertex_box(o, k);
-                            ExactInterval d = pa.At(b) - pb.At(b);
-                            if ((dir > 0 ? d.Lo : -d.Hi) <= hi) any = true;
-                        }
-                    }
-                low[fi] = any;
-            }
+            // (decided when the search first asks for the face: most faces of a large slope are far from its region)
+            var known = new sbyte[n];
+            Func<int, bool> low = (fi) => {
+                if (known[fi] == 0) known[fi] = (sbyte)(is_low(o, planes, fi, dir, hi) ? 1 : -1);
+                return known[fi] > 0;
+            };
             var reach = new bool[n];
             var queue = new Queue<int>();
             // (seeds: the region's faces, and the low faces on the toe: a true cut can start at a toe stretch within εT above
@@ -146,35 +132,57 @@ namespace gs
             for (int fi = 0; fi < n; ++fi) {
                 var f = o.Faces[fi];
                 bool seed = f.Region;
-                if (seed == false && low[fi])
+                if (seed == false)
                     foreach (var oe in f.Edges)
-                        if (SlopeTerrainOverlay.ekind(oe.Key) == 0 && o.BoundaryKind(SlopeTerrainOverlay.eedge(oe.Key)) == SlopeTerrainOverlay.KindToe) { seed = true; break; }
+                        if (SlopeTerrainOverlay.ekind(oe.Key) == 0 && o.BoundaryKind(SlopeTerrainOverlay.eedge(oe.Key)) == SlopeTerrainOverlay.KindToe) { seed = low(fi); break; }
                 if (seed) { reach[fi] = true; queue.Enqueue(fi); }
             }
-            while (queue.Count > 0) {
-                int fi = queue.Dequeue();
-                foreach (var oe in o.Faces[fi].Edges)
-                    foreach (long k in new[] { oe.P, oe.Q })
-                        foreach (int g in facesAt[k])
-                            if (reach[g] == false && low[g]) { reach[g] = true; queue.Enqueue(g); }
-            }
+            SlopeTerrainOverlay.VertexFaces at = o.FacesAtVertices;
+            var seen = new bool[at.Face.Length];        // (per vertex, at its first entry: its faces are looked at once)
+            while (queue.Count > 0)
+                foreach (var oe in o.Faces[queue.Dequeue()].Edges)
+                    for (int end = 0; end < 2; ++end) {
+                        int first = at.First[end == 0 ? oe.P : oe.Q];
+                        if (seen[first]) continue;
+                        seen[first] = true;
+                        for (int i = first; i >= 0; i = at.Next[i])
+                            if (reach[at.Face[i]] == false && low(at.Face[i])) { reach[at.Face[i]] = true; queue.Enqueue(at.Face[i]); }
+                    }
             return reach;
         }
 
+        // whether D̃ <= hi somewhere in the face, for all that the intervals tell
+        static bool is_low(SlopeTerrainOverlay o, Planes planes, int fi, int dir, double hi)
+        {
+            var f = o.Faces[fi];
+            // (a vertex with D̃ < 0, exact, is below hi >= 0. With a toe band the terrain counts as lower for the signs: D̃ < -Band there)
+            if (f.Negative) return true;
+            Plane pa = planes.Slope(f.TA), pb = planes.Terrain(f.TB);
+            if (pa.Ok == false || pb.Ok == false) return true;
+            foreach (var oe in f.Edges)
+                for (int end = 0; end < 2; ++end) {
+                    IBox b = vertex_box(o, end == 0 ? oe.P : oe.Q);
+                    ExactInterval d = pa.At(b) - pb.At(b);
+                    if ((dir > 0 ? d.Lo : -d.Hi) <= hi) return true;
+                }
+            return false;
+        }
+
         /// <summary> tests: the corners of boxes that hold face fi's part of the band [lo, hi] (null if it is empty for sure) </summary>
-        internal static List<Vector2d> Piece(SlopeTerrainOverlay o, int fi, double lo, double hi) { return piece(o, fi, o.Dir, lo, hi); }
+        internal static List<Vector2d> Piece(SlopeTerrainOverlay o, int fi, double lo, double hi) { return piece(o, new Planes(o), fi, o.Dir, lo, hi); }
+
+        /// <summary> tests: the faces that the true line can be in, and whether face fi is one that the search for them passes through (hi >= 0) </summary>
+        internal static bool[] Reachable(SlopeTerrainOverlay o, double hi) { return reachable(o, new Planes(o), o.Dir, hi); }
+        internal static bool IsLow(SlopeTerrainOverlay o, int fi, double hi) { return is_low(o, new Planes(o), fi, o.Dir, hi); }
 
         /// <summary> tests: whether the intervals decide the plane through a, b, c (its nz away from 0) </summary>
         internal static bool PlaneDecided(Vector3d a, Vector3d b, Vector3d c) { return Plane.Of(a, b, c).Ok; }
 
         // the corners of boxes that hold the face's part of the band (null if the part is empty for sure)
-        static List<Vector2d> piece(SlopeTerrainOverlay o, int fi, int dir, double lo, double hi)
+        static List<Vector2d> piece(SlopeTerrainOverlay o, Planes planes, int fi, int dir, double lo, double hi)
         {
             var f = o.Faces[fi];
-            DMesh3 A = o.Slope, B = o.Terrain;
-            Index3i ta = A.GetTriangle(f.TA), tb = B.GetTriangle(f.TB);
-            Plane pa = Plane.Of(A.GetVertex(ta.a), A.GetVertex(ta.b), A.GetVertex(ta.c));
-            Plane pb = Plane.Of(B.GetVertex(tb.a), B.GetVertex(tb.b), B.GetVertex(tb.c));
+            Plane pa = planes.Slope(f.TA), pb = planes.Terrain(f.TB);
             // (a plane not decided by the intervals, a sliver with nz near 0: the whole face, all its vertices' boxes)
             if (pa.Ok == false || pb.Ok == false) {
                 var all = new List<Vector2d>();
@@ -295,6 +303,23 @@ namespace gs
             public ExactInterval At(IBox b)
             {
                 return ExactInterval.Of(az) + cx * (b.X - ExactInterval.Of(ax)) + cy * (b.Y - ExactInterval.Of(ay));
+            }
+        }
+
+        // the planes of both surfaces' triangles, each made once (a slope triangle can lie over thousands of terrain triangles)
+        sealed class Planes
+        {
+            readonly SlopeTerrainOverlay o;
+            readonly Dictionary<int, Plane> slope = new Dictionary<int, Plane>(), terrain = new Dictionary<int, Plane>();
+            public Planes(SlopeTerrainOverlay o) { this.o = o; }
+            public Plane Slope(int t) { return of(o.Slope, slope, t); }
+            public Plane Terrain(int t) { return of(o.Terrain, terrain, t); }
+            static Plane of(DMesh3 mesh, Dictionary<int, Plane> made, int t)
+            {
+                Plane p;
+                if (made.TryGetValue(t, out p)) return p;
+                Index3i v = mesh.GetTriangle(t);
+                return made[t] = Plane.Of(mesh.GetVertex(v.a), mesh.GetVertex(v.b), mesh.GetVertex(v.c));
             }
         }
 

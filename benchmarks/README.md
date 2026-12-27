@@ -137,6 +137,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/intern
 | [ContouringTopology](ContouringTopology/README.md) | Upper-bound study for contouring topology guarantees |
 | [BranchingTubeProbe](BranchingTubeProbe/README.md) | Research probe: genus of a tapered branching-tube fixture with a `1/8` or `1/128` tip gap under aligned and shifted `MarchingCubes`, strict `ExactMeshBoolean` and `MeshAlphaWrap`, with `NotCleanReason` per result |
 | [MeshOffsetBenchmark](MeshOffsetBenchmark/README.md) | `MeshOffset` certified band accuracy and timing vs. SDF Marching Cubes |
+| [MeshOffsetLargerCells](MeshOffsetLargerCells/README.md) | `MeshOffset` with and without larger cells where the surface is flat (`LargerCells`): time, memory, triangles, certificate |
 | [ContourLoftBenchmark](ContourLoftBenchmark/README.md) | Scaling and quality of `ContourLoft` and `ContourLoftStack` |
 | [TpmsLattice](TpmsLattice/README.md) | Stage timings for `TpmsLattice` (gyroid, Schwarz P/D, Neovius, I-WP, Lidinoid) |
 
@@ -198,6 +199,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/intern
 | [GridIndexerBenchmark](GridIndexerBenchmark/README.md) | Throughput probe for `ShiftGridIndexer3.ToGrid` |
 | [LongHashAudit](LongHashAudit/README.md) | Hash collision and distribution audit for `long`-keyed tables outside booleans |
 | [TextFormatBenchmark](TextFormatBenchmark/README.md) | Coordinate formatting throughput of `MeshIOUtil.FormatDouble` / `FormatFloat` (`ShortestDecimal`) |
+| [BulkBufferBenchmark](BulkBufferBenchmark/README.md) | Interleaved wall time and allocations for `DMesh3Buffers` bulk import, compact export, span copy, and triangle soup export vs. per-element loops |
 | [FileWritersAnd3mfImport](FileWritersAnd3mfImport/README.md) | Real-data success rates (Group A, #3423): all 9 `StandardMeshWriter` formats on 100 unseen Thingi10K models + 20×4 far/small stress group, and `ThreeMFReader` on 100 unseen permissive `.3mf` files, judged independently via `trimesh` (MIT) and `lib3mf` (BSD-2-Clause) |
 
 ## Cross-Runtime, Verification & Shared Helpers

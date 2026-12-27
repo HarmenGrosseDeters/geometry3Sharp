@@ -115,10 +115,10 @@ namespace gs
             // (cells made small for the repair can miss a thin part that the larger ones had, and the repair then follows it from ring to ring until its limit. The grid of one size can be complete there:
             // what it completes must not be lost)
             if (check && RepairsMissing && !suppressRefine && !suppressMissing && RefineRejectReason != Cut && !(unc == 0 && cover.Bound + wayBack <= tol)) { LargerReason = "incomplete"; return false; }
-            // (thin parts that the first mesh had and the changed one has not)
-            var named = new HashSet<Vector3d>(first.Thin.Select(t => t.At));
-            first.Thin.AddRange(later.Where(t => named.Add(t.At)));
-            if (check) set_cover(cover, first.Thin, result, h, wayBack, tol, sInv);
+            // (thin parts that an earlier mesh showed: each is measured against the result, as in MeshOffset)
+            cover.AddThin(first);
+            cover.AddThin(new Cover { Thin = later });
+            if (check) set_cover(cover, cover.Thin, result, h, wayBack, tol, sInv);
             wayBackBroke = false;
             way_back(result, dev, unc, wayBack, tol, refPt, sInv, recentred, phase);
             if (wayBackBroke) { wayBackBroke = false; LargerReason = "way back"; return false; }
