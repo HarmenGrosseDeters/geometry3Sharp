@@ -130,13 +130,13 @@ namespace g3
         /// (point format high bit <c>0x80</c> or a <c>laszip encoded</c> VLR/EVLR with record ID 22204).
         /// When <c>null</c> (default), LAZ inputs continue to return <see cref="LasStatus.Compressed"/> unchanged.
         /// </summary>
-        public ILazDecompressor LazDecompressor { get; set; }
+        public ILazDecompressor LazDecompressor = null;
 
         /// <summary>
         /// Optional cancellation token forwarded to <see cref="LazDecompressor"/>.
         /// Defaults to <see cref="CancellationToken.None"/>.
         /// </summary>
-        public CancellationToken Cancel { get; set; }
+        public CancellationToken Cancel = default(CancellationToken);
     }
 
     /// <summary>
@@ -335,8 +335,16 @@ namespace g3
             VersionMajor = 1;
             VersionMinor = 4;
             Version = new Version(1, 4);
-            PointFormat = 6;
-            PointRecordLength = 0;
+            if (nir != null) {
+                PointFormat = 8;
+                PointRecordLength = 38;
+            } else if (rgb != null) {
+                PointFormat = 7;
+                PointRecordLength = 36;
+            } else {
+                PointFormat = 6;
+                PointRecordLength = 30;
+            }
             Scale = Vector3d.One;
             Offset = Vector3d.Zero;
             CrsWkt = crsWkt;
@@ -699,6 +707,13 @@ namespace g3
                 streamPos = offsetToPointData;
             }
 
+            // 4b. On seekable streams with a pluggable LAZ decompressor, pre-scan EVLR headers before MaxPoints checks
+            // or raw point decoding so EVLR-only LAZ files delegate even if raw bytes appear oversized or corrupt.
+            if (canSeek && versionMinor >= 4 && numEvlrs > 0 && options.LazDecompressor != null) {
+                if (HasLazEvlr(stream, initialPos, availableBytes, (ulong)streamPos, startOfFirstEvlr, numEvlrs))
+                    return DelegateToLazDecompressor(stream, initialPos, options, "compressed LAZ file (laszip encoded EVLR)");
+            }
+
             // 5. Build optional class filter lookup and validate point count / file length before allocating.
             bool[] classFilter = null;
             if (options.Classes != null) {
@@ -902,16 +917,59 @@ namespace g3
             return LasReadResult.Success(cloud, warningMessage, reportedUnexplained);
         }
 
+        static bool HasLazEvlr(Stream stream, long initialPos, long availableBytes, ulong minOffset, ulong startOfFirstEvlr, uint numEvlrs)
+        {
+            ulong availU = (ulong)availableBytes;
+            if (startOfFirstEvlr == 0UL || startOfFirstEvlr < minOffset || startOfFirstEvlr > availU)
+                return false;
+
+            long savedPos = stream.Position;
+            try {
+                stream.Position = initialPos + (long)startOfFirstEvlr;
+                ulong pos = startOfFirstEvlr;
+                byte[] evlrHeader = new byte[EvlrHeaderSize];
+                for (uint e = 0; e < numEvlrs; ++e) {
+                    if (pos > ulong.MaxValue - EvlrHeaderSize || pos + EvlrHeaderSize > availU)
+                        return false;
+                    if (!ReadExact(stream, evlrHeader, 0, EvlrHeaderSize))
+                        return false;
+                    pos += EvlrHeaderSize;
+
+                    ushort recordId = ReadUInt16LE(evlrHeader, 18);
+                    ulong payloadLen = ReadUInt64LE(evlrHeader, 20);
+                    string userId = ReadAsciiNullTerminated(evlrHeader, 2, 16);
+                    if (recordId == LaszipRecordId && string.Equals(userId, "laszip encoded", StringComparison.Ordinal))
+                        return true;
+
+                    if (payloadLen > availU - pos)
+                        return false;
+                    pos += payloadLen;
+                    if (e + 1u < numEvlrs)
+                        stream.Position = initialPos + (long)pos;
+                }
+                return false;
+            } finally {
+                stream.Position = savedPos;
+            }
+        }
+
         static LasReadResult DelegateToLazDecompressor(Stream stream, long initialPos, LasReadOptions options, string detectionMessage)
         {
             if (!stream.CanSeek)
                 return LasReadResult.Fail(LasStatus.Compressed, detectionMessage + " (stream must be seekable for LazDecompressor)");
             stream.Position = initialPos;
             LasReadResult res = options.LazDecompressor.Decompress(stream, options);
-            if (res.Status == LasStatus.Ok && res.Cloud == null)
-                return LasReadResult.Fail(LasStatus.IoError, "LazDecompressor returned Ok with a null point cloud");
-            if (res.Status != LasStatus.Ok && res.Cloud != null)
+            if (!Enum.IsDefined(typeof(LasStatus), res.Status))
+                return LasReadResult.Fail(LasStatus.IoError, "LazDecompressor returned undefined LasStatus value " + (int)res.Status);
+            if (res.Status == LasStatus.Ok) {
+                if (res.Cloud == null || res.Cloud.Points == null)
+                    return LasReadResult.Fail(LasStatus.IoError, "LazDecompressor returned Ok with a null point cloud");
+                long effectiveMaxPoints = Math.Min(Math.Max(0L, options.MaxPoints), MaxHardPoints);
+                if (res.Cloud.Count > effectiveMaxPoints)
+                    return LasReadResult.Fail(LasStatus.TooLarge, "LazDecompressor returned " + res.Cloud.Count + " points exceeding MaxPoints (" + effectiveMaxPoints + ")");
+            } else if (res.Cloud != null) {
                 res.Cloud = null;
+            }
             if (res.Message == null)
                 res.Message = "";
             return res;

@@ -397,10 +397,16 @@ namespace geometry3Sharp.Tests
             AssertFailNoBytes(valid, new LasWriteOptions { ScaleFactor = new Vector3d(double.PositiveInfinity, 1, 1) }, LasWriteStatus.InvalidInput);
             AssertFailNoBytes(valid, new LasWriteOptions { Offset = new Vector3d(0, double.NaN, 0) }, LasWriteStatus.InvalidInput);
 
-            // Exact int32 quantization boundary: int.MaxValue - 1 (2147483647) succeeds, int.MaxValue + 1 (2147483648) fails!
-            var atCap = new LasPointCloud(new[] { new Vector3d(2147483647.0, 0, 0) });
+            // Exact symmetric int32 quantization boundary: [-2147483647, 2147483647] ([int.MinValue + 1, int.MaxValue]) accepted,
+            // while -2147483648 and 2147483648 fail with CoordinateRangeOverflow.
+            var atPosCap = new LasPointCloud(new[] { new Vector3d(2147483647.0, 0, 0) });
             using (var ms = new MemoryStream()) {
-                LasWriteResult ok = LasWriter.Write(ms, atCap, new LasWriteOptions { ScaleFactor = Vector3d.One, Offset = Vector3d.Zero });
+                LasWriteResult ok = LasWriter.Write(ms, atPosCap, new LasWriteOptions { ScaleFactor = Vector3d.One, Offset = Vector3d.Zero });
+                Assert.True(ok.Ok, ok.Error);
+            }
+            var atNegCap = new LasPointCloud(new[] { new Vector3d(-2147483647.0, 0, 0) });
+            using (var ms = new MemoryStream()) {
+                LasWriteResult ok = LasWriter.Write(ms, atNegCap, new LasWriteOptions { ScaleFactor = Vector3d.One, Offset = Vector3d.Zero });
                 Assert.True(ok.Ok, ok.Error);
             }
             var pastCap = new LasPointCloud(new[] { new Vector3d(2147483648.0, 0, 0) });
@@ -408,20 +414,47 @@ namespace geometry3Sharp.Tests
             var negPastCap = new LasPointCloud(new[] { new Vector3d(-2147483648.0, 0, 0) });
             AssertFailNoBytes(negPastCap, new LasWriteOptions { ScaleFactor = Vector3d.One, Offset = Vector3d.Zero }, LasWriteStatus.CoordinateRangeOverflow);
 
-            // Legacy attribute limits (format 0-3).
+            // CreationDayOfYear validation (N5): 0 and 367 rejected; 1 and 366 accepted.
+            AssertFailNoBytes(valid, new LasWriteOptions { CreationDayOfYear = 0 }, LasWriteStatus.InvalidInput);
+            AssertFailNoBytes(valid, new LasWriteOptions { CreationDayOfYear = 367 }, LasWriteStatus.InvalidInput);
+            using (var ms = new MemoryStream())
+                Assert.True(LasWriter.Write(ms, valid, new LasWriteOptions { CreationDayOfYear = 1 }).Ok);
+            using (var ms = new MemoryStream())
+                Assert.True(LasWriter.Write(ms, valid, new LasWriteOptions { CreationDayOfYear = 366 }).Ok);
+
+            // Legacy and extended attribute limits (N4: undefined flag bits rejected, never silently masked).
             var cls32 = new LasPointCloud(new[] { Vector3d.Zero }, classification: new byte[] { 32 });
             AssertFailNoBytes(cls32, new LasWriteOptions { VersionMinor = 2, PointDataRecordFormat = 0 }, LasWriteStatus.InvalidInput);
             var ret8 = new LasPointCloud(new[] { Vector3d.Zero }, returnNumber: new byte[] { 8 }, numberOfReturns: new byte[] { 8 });
             AssertFailNoBytes(ret8, new LasWriteOptions { VersionMinor = 4, PointDataRecordFormat = 3 }, LasWriteStatus.InvalidInput);
             var overlap = new LasPointCloud(new[] { Vector3d.Zero }, classificationFlags: new[] { LasClassificationFlags.Overlap });
             AssertFailNoBytes(overlap, new LasWriteOptions { VersionMinor = 2, PointDataRecordFormat = 2 }, LasWriteStatus.InvalidInput);
+            var highFlags10 = new LasPointCloud(new[] { Vector3d.Zero }, classificationFlags: new[] { (LasClassificationFlags)0x10 });
+            AssertFailNoBytes(highFlags10, new LasWriteOptions { VersionMinor = 2, PointDataRecordFormat = 0 }, LasWriteStatus.InvalidInput);
+            AssertFailNoBytes(highFlags10, new LasWriteOptions { VersionMinor = 4, PointDataRecordFormat = 6 }, LasWriteStatus.InvalidInput);
+            var highFlags80 = new LasPointCloud(new[] { Vector3d.Zero }, classificationFlags: new[] { (LasClassificationFlags)0x80 });
+            AssertFailNoBytes(highFlags80, new LasWriteOptions { VersionMinor = 4, PointDataRecordFormat = 8 }, LasWriteStatus.InvalidInput);
             var ret16 = new LasPointCloud(new[] { Vector3d.Zero }, returnNumber: new byte[] { 16 }, numberOfReturns: new byte[] { 16 });
             AssertFailNoBytes(ret16, new LasWriteOptions { VersionMinor = 4, PointDataRecordFormat = 6 }, LasWriteStatus.InvalidInput);
 
-            // WKT constraints: embedded NUL rejected; > 65535 bytes rejected on LAS 1.2 VLR but allowed on LAS 1.4 EVLR.
+            // WKT constraints: embedded NUL rejected; exact LAS 1.2 multi-byte UTF-8 boundary (65535 accepted, 65536 rejected; N3).
+            LasPointCloud validLegacy = MakeCloud(0, 4);
             AssertFailNoBytes(valid, new LasWriteOptions { WktCoordinateSystem = "A\0B" }, LasWriteStatus.InvalidInput);
+            string utf8Cap65535 = "é" + new string('A', 65532); // 2 + 65532 + 1 NUL = 65535 UTF-8 bytes (char length 65533)
+            string utf8Over65536 = "é" + new string('A', 65533); // 2 + 65533 + 1 NUL = 65536 UTF-8 bytes (char length 65534)
+            Assert.Equal(65535, Encoding.UTF8.GetByteCount(utf8Cap65535) + 1);
+            Assert.Equal(65536, Encoding.UTF8.GetByteCount(utf8Over65536) + 1);
+            using (var ms = new MemoryStream()) {
+                LasWriteResult ok12Cap = LasWriter.Write(ms, validLegacy, new LasWriteOptions { VersionMinor = 2, PointDataRecordFormat = 0, WktCoordinateSystem = utf8Cap65535 });
+                Assert.True(ok12Cap.Ok, ok12Cap.Error);
+                LasReadResult rr = LasReader.Read(ms.ToArray());
+                Assert.True(rr.Ok, rr.Message);
+                Assert.Equal(utf8Cap65535, rr.Cloud.CrsWkt);
+            }
+            AssertFailNoBytes(validLegacy, new LasWriteOptions { VersionMinor = 2, PointDataRecordFormat = 0, WktCoordinateSystem = utf8Over65536 }, LasWriteStatus.InvalidInput);
+
             string longWkt = new string('X', 70000);
-            AssertFailNoBytes(valid, new LasWriteOptions { VersionMinor = 2, PointDataRecordFormat = 0, WktCoordinateSystem = longWkt }, LasWriteStatus.InvalidInput);
+            AssertFailNoBytes(validLegacy, new LasWriteOptions { VersionMinor = 2, PointDataRecordFormat = 0, WktCoordinateSystem = longWkt }, LasWriteStatus.InvalidInput);
             using (var ms = new MemoryStream()) {
                 LasWriteResult ok14 = LasWriter.Write(ms, valid, new LasWriteOptions { VersionMinor = 4, PointDataRecordFormat = 6, WktCoordinateSystem = longWkt });
                 Assert.True(ok14.Ok, ok14.Error);
@@ -436,7 +469,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Write_Cancellation_PreAndMidLoop()
+        public void Write_Cancellation_PreMidLoopAndBeforeEvlr()
         {
             var small = MakeCloud(6, 10);
             using (var cts = new CancellationTokenSource()) {
@@ -447,12 +480,21 @@ namespace geometry3Sharp.Tests
             // 5,000 points * 30 bytes = 150 KB (> 64 KB chunk buffer) so cancelling on first chunk Write cancels mid-loop.
             LasPointCloud large = MakeCloud(6, 5000);
             using (var cts = new CancellationTokenSource())
-            using (var stream = new CancelAfterFirstWriteStream(cts)) {
+            using (var stream = new CancelAfterNthWriteStream(cts, cancelOnWrite: 2)) {
                 LasWriteResult wr = LasWriter.Write(stream, large, new LasWriteOptions { Cancel = cts.Token });
                 Assert.Equal(LasWriteStatus.Cancelled, wr.Status);
                 Assert.Equal(0L, wr.PointsWritten);
                 Assert.True(wr.BytesWritten > 0L);
                 Assert.True(stream.CanWrite);
+            }
+
+            // Cancel immediately after the single point chunk of a small WKT EVLR cloud -> cancelled before writing EVLR (N10).
+            using (var cts = new CancellationTokenSource())
+            using (var stream = new CancelAfterNthWriteStream(cts, cancelOnWrite: 2)) {
+                LasWriteResult wr = LasWriter.Write(stream, small, new LasWriteOptions { VersionMinor = 4, PointDataRecordFormat = 6, WktCoordinateSystem = "PROJCS[\"EVLR\"]", Cancel = cts.Token });
+                Assert.Equal(LasWriteStatus.Cancelled, wr.Status);
+                Assert.Equal(0L, wr.PointsWritten);
+                Assert.Equal(375L + 10L * 30L, wr.BytesWritten);
             }
         }
 
@@ -465,19 +507,27 @@ namespace geometry3Sharp.Tests
                 new Vector3d(7, 8, 9)
             };
             var minimal = new LasPointCloud(pts, crsWkt: "PROJCS[\"FROM_CLOUD\"]");
+            Assert.Equal((byte)6, minimal.PointFormat);
+            Assert.Equal((ushort)30, minimal.PointRecordLength);
+            Assert.Equal((byte)7, new LasPointCloud(pts, rgb: new LasColor16[3]).PointFormat);
+            Assert.Equal((ushort)36, new LasPointCloud(pts, rgb: new LasColor16[3]).PointRecordLength);
+            Assert.Equal((byte)8, new LasPointCloud(pts, nir: new ushort[3]).PointFormat);
+            Assert.Equal((ushort)38, new LasPointCloud(pts, nir: new ushort[3]).PointRecordLength);
+
             using (var ms = new MemoryStream()) {
                 LasWriteResult wr = LasWriter.Write(ms, minimal, new LasWriteOptions {
                     VersionMinor = 4,
                     PointDataRecordFormat = 8,
                     SystemIdentifier = new string('S', 40),
-                    GeneratingSoftware = null
+                    GeneratingSoftware = "AéüΩZ"
                 });
                 Assert.True(wr.Ok, wr.Error);
                 byte[] bytes = ms.ToArray();
-                // SystemIdentifier truncated to 32 bytes; GeneratingSoftware null -> all zero bytes.
+                // SystemIdentifier truncated to 32 bytes; non-ASCII replaced with '?' in GeneratingSoftware (N10).
                 for (int i = 0; i < 32; ++i)
                     Assert.Equal((byte)'S', bytes[26 + i]);
-                for (int i = 0; i < 32; ++i)
+                Assert.Equal("A???Z", Encoding.ASCII.GetString(bytes, 58, 5));
+                for (int i = 5; i < 32; ++i)
                     Assert.Equal(0, bytes[58 + i]);
 
                 LasReadResult rr = LasReader.Read(bytes);
@@ -489,6 +539,11 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(new ushort[] { 0, 0, 0 }, rr.Cloud.Nir);
             }
 
+            // Explicit null GeneratingSoftware produces all zero bytes.
+            byte[] nullSw = WriteToBytes(minimal, new LasWriteOptions { GeneratingSoftware = null }, out _);
+            for (int i = 0; i < 32; ++i)
+                Assert.Equal(0, nullSw[58 + i]);
+
             // Explicit empty WktCoordinateSystem suppresses cloud.CrsWkt; non-empty overrides it.
             byte[] suppressed = WriteToBytes(minimal, new LasWriteOptions { WktCoordinateSystem = "" }, out _);
             Assert.Null(LasReader.Read(suppressed).Cloud.CrsWkt);
@@ -496,25 +551,142 @@ namespace geometry3Sharp.Tests
             byte[] overridden = WriteToBytes(minimal, new LasWriteOptions { WktCoordinateSystem = "PROJCS[\"OVERRIDE\"]" }, out _);
             Assert.Equal("PROJCS[\"OVERRIDE\"]", LasReader.Read(overridden).Cloud.CrsWkt);
 
-            // Return-number histogram verification (legacy 1..5 on fmt 0-3, extended 1..15 on LAS 1.4).
+            // Return-number histogram verification including 0, 6, and 7 (N10).
             var histCloud = new LasPointCloud(
-                new[] { Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ },
-                returnNumber: new byte[] { 1, 2, 5, 1 },
-                numberOfReturns: new byte[] { 5, 5, 5, 1 });
+                new[] { Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ, Vector3d.One, -Vector3d.AxisX },
+                returnNumber: new byte[] { 0, 1, 2, 5, 6, 7 },
+                numberOfReturns: new byte[] { 0, 7, 7, 7, 7, 7 });
             byte[] fmt3Bytes = WriteToBytes(histCloud, new LasWriteOptions { VersionMinor = 4, PointDataRecordFormat = 3 }, out _);
-            Assert.Equal(2u, ReadUInt32LE(fmt3Bytes, 111 + 0 * 4));
+            Assert.Equal(1u, ReadUInt32LE(fmt3Bytes, 111 + 0 * 4));
             Assert.Equal(1u, ReadUInt32LE(fmt3Bytes, 111 + 1 * 4));
+            Assert.Equal(0u, ReadUInt32LE(fmt3Bytes, 111 + 2 * 4));
             Assert.Equal(1u, ReadUInt32LE(fmt3Bytes, 111 + 4 * 4));
-            Assert.Equal(2UL, ReadUInt64LE(fmt3Bytes, 255 + 0 * 8));
+            Assert.Equal(1UL, ReadUInt64LE(fmt3Bytes, 255 + 0 * 8));
             Assert.Equal(1UL, ReadUInt64LE(fmt3Bytes, 255 + 1 * 8));
             Assert.Equal(1UL, ReadUInt64LE(fmt3Bytes, 255 + 4 * 8));
+            Assert.Equal(1UL, ReadUInt64LE(fmt3Bytes, 255 + 5 * 8));
+            Assert.Equal(1UL, ReadUInt64LE(fmt3Bytes, 255 + 6 * 8));
 
             byte[] fmt6Bytes = WriteToBytes(histCloud, new LasWriteOptions { VersionMinor = 4, PointDataRecordFormat = 6 }, out _);
             for (int r = 0; r < 5; ++r)
                 Assert.Equal(0u, ReadUInt32LE(fmt6Bytes, 111 + r * 4));
-            Assert.Equal(2UL, ReadUInt64LE(fmt6Bytes, 255 + 0 * 8));
+            Assert.Equal(1UL, ReadUInt64LE(fmt6Bytes, 255 + 0 * 8));
             Assert.Equal(1UL, ReadUInt64LE(fmt6Bytes, 255 + 1 * 8));
             Assert.Equal(1UL, ReadUInt64LE(fmt6Bytes, 255 + 4 * 8));
+            Assert.Equal(1UL, ReadUInt64LE(fmt6Bytes, 255 + 5 * 8));
+            Assert.Equal(1UL, ReadUInt64LE(fmt6Bytes, 255 + 6 * 8));
+        }
+
+        [Fact]
+        public void Write_ExtremeScales_SinglePoint_AndNonFiniteGps()
+        {
+            // Single-point / zero-span cloud preserves exact bit pattern (N2).
+            var singlePt = new Vector3d(123456.789, -987654.321, 42.5);
+            byte[] singleBytes = WriteToBytes(new LasPointCloud(new[] { singlePt }), new LasWriteOptions(), out _);
+            LasReadResult singleRead = LasReader.Read(singleBytes);
+            Assert.True(singleRead.Ok, singleRead.Message);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(singlePt.x), BitConverter.DoubleToInt64Bits(singleRead.Cloud.Points[0].x));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(singlePt.y), BitConverter.DoubleToInt64Bits(singleRead.Cloud.Points[0].y));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(singlePt.z), BitConverter.DoubleToInt64Bits(singleRead.Cloud.Points[0].z));
+
+            // Extreme scales 2^-50 and 2^50 (N2).
+            var unitPts = new[] { new Vector3d(-1.0, 2.0, -3.5), new Vector3d(4.0, -2.5, 1.25) };
+            foreach (double factor in new[] { Math.Pow(2.0, -50), Math.Pow(2.0, 50) }) {
+                var scaledPts = new[] { unitPts[0] * factor, unitPts[1] * factor };
+                byte[] b = WriteToBytes(new LasPointCloud(scaledPts), new LasWriteOptions(), out _);
+                LasReadResult rr = LasReader.Read(b);
+                Assert.True(rr.Ok, rr.Message);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(scaledPts[0].x), BitConverter.DoubleToInt64Bits(rr.Cloud.Points[0].x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(scaledPts[1].z), BitConverter.DoubleToInt64Bits(rr.Cloud.Points[1].z));
+            }
+
+            // Huge opposite-sign coordinates near ±1e308 (SafeMidpoint overflow guard; N2).
+            var hugePts = new[] { new Vector3d(-1e308, 1e308, -1e308), new Vector3d(1e308, -1e308, 1e308) };
+            LasWriteResult hugeWr;
+            byte[] hugeBytes;
+            using (var ms = new MemoryStream()) {
+                hugeWr = LasWriter.Write(ms, new LasPointCloud(hugePts));
+                hugeBytes = ms.ToArray();
+            }
+            Assert.True(hugeWr.Ok, hugeWr.Error);
+            LasReadResult hugeRead = LasReader.Read(hugeBytes);
+            Assert.True(hugeRead.Ok, hugeRead.Message);
+            Assert.True(MathUtil.IsFinite(hugeRead.Cloud.Bounds.Min.x) && MathUtil.IsFinite(hugeRead.Cloud.Bounds.Max.x));
+
+            // NaN GPS time: rejected when RejectNonFinite=true, preserved verbatim when false (N2).
+            var nanGps = new LasPointCloud(new[] { Vector3d.Zero }, gpsTime: new[] { double.NaN });
+            AssertFailNoBytes(nanGps, new LasWriteOptions { PointDataRecordFormat = 6, RejectNonFinite = true }, LasWriteStatus.InvalidInput);
+            byte[] nanGpsBytes = WriteToBytes(nanGps, new LasWriteOptions { PointDataRecordFormat = 6, RejectNonFinite = false }, out _);
+            LasReadResult nanGpsRead = LasReader.Read(nanGpsBytes);
+            Assert.True(nanGpsRead.Ok, nanGpsRead.Message);
+            Assert.True(double.IsNaN(nanGpsRead.Cloud.GpsTime[0]));
+
+            // LasPointCloud constructor argument validation (N10).
+            Assert.Throws<ArgumentNullException>(() => new LasPointCloud(null));
+            Assert.Throws<ArgumentException>(() => new LasPointCloud(unitPts, classification: new byte[1]));
+            Assert.Throws<ArgumentException>(() => new LasPointCloud(unitPts, intensity: new ushort[1]));
+            Assert.Throws<ArgumentException>(() => new LasPointCloud(unitPts, returnNumber: new byte[1]));
+            Assert.Throws<ArgumentException>(() => new LasPointCloud(unitPts, numberOfReturns: new byte[1]));
+            Assert.Throws<ArgumentException>(() => new LasPointCloud(unitPts, classificationFlags: new LasClassificationFlags[1]));
+            Assert.Throws<ArgumentException>(() => new LasPointCloud(unitPts, rgb: new LasColor16[1]));
+            Assert.Throws<ArgumentException>(() => new LasPointCloud(unitPts, gpsTime: new double[1]));
+            Assert.Throws<ArgumentException>(() => new LasPointCloud(unitPts, nir: new ushort[1]));
+        }
+
+        [Theory]
+        [InlineData(2, 1)]
+        [InlineData(2, 3)]
+        [InlineData(4, 6)]
+        [InlineData(4, 7)]
+        [InlineData(4, 8)]
+        public void FilteredAndResize_GpsTimeAndNir_BitExactAcrossFormats(byte minor, byte format)
+        {
+            // 5,000 points exceeds PointStore's 4,096 initial cap on filtered/non-seekable reads, forcing Resize() (B2).
+            const int total = 5000;
+            bool hasGps = format == 1 || format == 3 || format >= 6;
+            bool hasNir = format == 8;
+            LasPointCloud src = MakeCloud(format, total, includeWkt: false);
+            byte[] bytes = WriteToBytes(src, new LasWriteOptions { VersionMinor = minor, PointDataRecordFormat = format }, out _);
+
+            var expectedCls = new bool[256];
+            for (int c = 0; c < 32; c += 2)
+                expectedCls[c] = true;
+            var filterOpts = new LasReadOptions {
+                Classes = new byte[] { 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30 }
+            };
+
+            // Both filtered seekable and filtered non-seekable paths exercise DecodeBatchFiltered and PointStore.Resize.
+            foreach (bool seekable in new[] { true, false }) {
+                LasReadResult rr = seekable
+                    ? LasReader.Read(bytes, filterOpts)
+                    : LasReader.Read(new LasReaderTests.ChunkedNonSeekableStream(bytes, 137), filterOpts);
+                Assert.True(rr.Ok, $"fmt={format}, seekable={seekable}: {rr.Message}");
+                LasPointCloud dst = rr.Cloud;
+
+                int kept = 0;
+                for (int i = 0; i < total; ++i) {
+                    if (!expectedCls[src.Classification[i]])
+                        continue;
+                    if (hasGps)
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(src.GpsTime[i]), BitConverter.DoubleToInt64Bits(dst.GpsTime[kept]));
+                    if (hasNir)
+                        Assert.Equal(src.Nir[i], dst.Nir[kept]);
+                    kept++;
+                }
+                Assert.Equal(kept, dst.Count);
+                Assert.True(kept > 100);
+            }
+
+            // Unfiltered non-seekable read with 5,000 points guarantees PointStore.Resize runs past 4,096 capacity!
+            LasReadResult nsFull = LasReader.Read(new LasReaderTests.ChunkedNonSeekableStream(bytes, 251));
+            Assert.True(nsFull.Ok, nsFull.Message);
+            Assert.Equal(total, nsFull.Cloud.Count);
+            for (int i = 0; i < total; ++i) {
+                if (hasGps)
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(src.GpsTime[i]), BitConverter.DoubleToInt64Bits(nsFull.Cloud.GpsTime[i]));
+                if (hasNir)
+                    Assert.Equal(src.Nir[i], nsFull.Cloud.Nir[i]);
+            }
         }
 
         [Fact]
@@ -575,6 +747,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(LasStatus.IoError, rBadOk.Status);
             Assert.NotNull(rBadOk.Message);
 
+            // Misbehaving hook returning undefined LasStatus -> normalized to IoError (N1).
+            var badEnumHook = new RecordingLazDecompressor(_ => new LasReadResult { Status = (LasStatus)999, Cloud = sentinel, Message = "bad" });
+            LasReadResult rBadEnum = LasReader.Read(highBitLaz, new LasReadOptions { LazDecompressor = badEnumHook });
+            Assert.False(rBadEnum.Ok);
+            Assert.Equal(LasStatus.IoError, rBadEnum.Status);
+            Assert.Null(rBadEnum.Cloud);
+
+            // Misbehaving hook returning more points than MaxPoints -> normalized to TooLarge (N1).
+            var tooManyHook = new RecordingLazDecompressor(_ => LasReadResult.Success(sentinel));
+            LasReadResult rTooMany = LasReader.Read(highBitLaz, new LasReadOptions { MaxPoints = 1, LazDecompressor = tooManyHook });
+            Assert.False(rTooMany.Ok);
+            Assert.Equal(LasStatus.TooLarge, rTooMany.Status);
+            Assert.Null(rTooMany.Cloud);
+
             // Misbehaving hook returning failure with non-null Cloud and null Message -> Cloud cleared, Message non-null.
             var dirtyFailHook = new RecordingLazDecompressor(_ => new LasReadResult { Status = LasStatus.Truncated, Cloud = sentinel, Message = null });
             LasReadResult rDirty = LasReader.Read(highBitLaz, new LasReadOptions { LazDecompressor = dirtyFailHook });
@@ -582,6 +768,59 @@ namespace geometry3Sharp.Tests
             Assert.Equal(LasStatus.Truncated, rDirty.Status);
             Assert.Null(rDirty.Cloud);
             Assert.Equal("", rDirty.Message);
+        }
+
+        [Fact]
+        public void LazHook_EvlrOnlyLaz_DelegatesBeforeMaxPointsAndRawDecode()
+        {
+            LasPointCloud sentinel = MakeCloud(6, 2);
+
+            // 1. EVLR-only LAZ whose declared point count exceeds MaxPoints must still invoke LazDecompressor (B3).
+            var bigCountSpec = new LasReaderTests.TestLasSpec {
+                VersionMinor = 4,
+                PointFormat = 6,
+                ExtendedPointCountOverride = 99_999_999UL,
+                StartOfFirstEvlrOverride = 375UL + 2UL * 30UL,
+                Points = MakeLazTestPoints(2)
+            };
+            bigCountSpec.Evlrs.Add(new LasReaderTests.TestVlr { UserId = "laszip encoded", RecordId = 22204, Payload = new byte[34] });
+            byte[] bigCountEvlr = LasReaderTests.BuildLas(bigCountSpec);
+            var hook1 = new RecordingLazDecompressor(_ => LasReadResult.Success(sentinel));
+            LasReadResult r1 = LasReader.Read(bigCountEvlr, new LasReadOptions { MaxPoints = 10, LazDecompressor = hook1 });
+            Assert.True(r1.Ok, r1.Message);
+            Assert.Equal(1, hook1.Calls);
+
+            // 2. EVLR-only LAZ whose raw bytes would overflow double if decoded uncompressed (Scale = 1e308, RawX = 1000).
+            var overflowPts = MakeLazTestPoints(2);
+            overflowPts[0] = new LasReaderTests.TestPoint { RawX = 1000, ReturnNumber = 1, NumberOfReturns = 1 };
+            var overflowSpec = new LasReaderTests.TestLasSpec {
+                VersionMinor = 4,
+                PointFormat = 6,
+                Scale = new Vector3d(1e308, 1.0, 1.0),
+                Offset = Vector3d.Zero,
+                HeaderBoundsOverride = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One),
+                Points = overflowPts
+            };
+            overflowSpec.Evlrs.Add(new LasReaderTests.TestVlr { UserId = "laszip encoded", RecordId = 22204, Payload = new byte[34] });
+            byte[] overflowEvlr = LasReaderTests.BuildLas(overflowSpec);
+            var hook2 = new RecordingLazDecompressor(_ => LasReadResult.Success(sentinel));
+            LasReadResult r2 = LasReader.Read(overflowEvlr, new LasReadOptions { LazDecompressor = hook2 });
+            Assert.True(r2.Ok, r2.Message);
+            Assert.Equal(1, hook2.Calls);
+
+            // 3. Hostile non-LAZ file claiming numEvlrs = uint.MaxValue exits pre-scan safely without hanging.
+            var hostileSpec = new LasReaderTests.TestLasSpec {
+                VersionMinor = 4,
+                PointFormat = 6,
+                NumEvlrsOverride = uint.MaxValue,
+                StartOfFirstEvlrOverride = 375UL + 2UL * 30UL,
+                Points = MakeLazTestPoints(2)
+            };
+            byte[] hostileBytes = LasReaderTests.BuildLas(hostileSpec);
+            var hook3 = new RecordingLazDecompressor(_ => LasReadResult.Success(sentinel));
+            LasReadResult r3 = LasReader.Read(hostileBytes, new LasReadOptions { LazDecompressor = hook3 });
+            Assert.False(r3.Ok);
+            Assert.Equal(0, hook3.Calls);
         }
 
         sealed class RecordingLazDecompressor : ILazDecompressor
@@ -619,20 +858,22 @@ namespace geometry3Sharp.Tests
             public override void Write(byte[] buffer, int offset, int count) => throw new IOException("disk full");
         }
 
-        sealed class CancelAfterFirstWriteStream : MemoryStream
+        sealed class CancelAfterNthWriteStream : MemoryStream
         {
             readonly CancellationTokenSource cts;
+            readonly int cancelOnWrite;
             int writes;
 
-            public CancelAfterFirstWriteStream(CancellationTokenSource cts)
+            public CancelAfterNthWriteStream(CancellationTokenSource cts, int cancelOnWrite)
             {
                 this.cts = cts;
+                this.cancelOnWrite = cancelOnWrite;
             }
 
             public override void Write(byte[] buffer, int offset, int count)
             {
                 base.Write(buffer, offset, count);
-                if (++writes == 2)
+                if (++writes == cancelOnWrite)
                     cts.Cancel();
             }
         }

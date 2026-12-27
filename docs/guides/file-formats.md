@@ -101,20 +101,24 @@ square within `GridTolerance` (0.001 cells) up to the far end of the grid, in XY
 `LasReader` is not registered in `StandardMeshReader` because a mesh drops per-point classification and return metadata.
 `LasPointCloud.Points` (`Vector3d[]`) passes directly to `ClothSimulationFilter`; pass `LasReadOptions.Classes` to keep
 only selected ASPRS classes (such as `{ 2 }` for ground) and `MaxPoints` (default 50,000,000; hard cap 80,000,000; WKT
-EVLR cap 1 MiB) to bound memory before allocation. `LasPointCloud` also exposes optional `GpsTime` (`double[]`) and `Nir`
-(`ushort[]`) arrays alongside `Rgb`.
+EVLR cap 1 MiB) to bound memory before allocation. `LasPointCloud` also exposes optional `GpsTime` (`double[]`, +8 B/pt)
+and `Nir` (`ushort[]`, +2 B/pt) arrays alongside `Rgb`, increasing peak memory by up to +10 B/pt on formats that carry them.
 
 `LasWriter` writes uncompressed, deterministic ASPRS LAS 1.2 (formats 0–3) and LAS 1.4 R15 (formats 0–3, 6–8) files or
-streams (leaving caller streams open). When `ScaleFactor` or `Offset` is omitted, it centers offsets in `double` and picks
-a power-of-two scale per axis guaranteeing `int32` safety (even at UTM `1e8` coordinates) while rejecting non-finite inputs,
-incompatible version/format pairs, out-of-range attributes, and explicit scale/offset overflows before emitting bytes.
-`WktCoordinateSystem` (falling back to `LasPointCloud.CrsWkt`; pass `""` to omit) is written as a `LASF_Projection`
-record ID `2112` EVLR on LAS 1.4 (setting Global Encoding bit 4) or VLR on LAS 1.2 (max 65,535 bytes).
+streams (leaving caller streams open). Global Encoding bit 0 is written as `0` (GPS Week Time); attributes absent from the
+target PDRF (`GpsTime`, `Rgb`, `Nir`) are omitted when writing. When `ScaleFactor` or `Offset` is omitted, it centers
+offsets in `double` and picks a power-of-two scale per axis guaranteeing `int32` safety (even at UTM `1e8` coordinates).
+
+Validation rejects non-finite inputs, incompatible version/format pairs, invalid `CreationDayOfYear` (`1..366`),
+out-of-range attributes or undefined flag bits, and explicit scale/offset overflows with 0 bytes written. If writing fails
+mid-stream (`Cancelled`, `IOError`, or concurrent-mutation overflow), partial bytes may remain (`BytesWritten` reports how
+many bytes were emitted). `WktCoordinateSystem` (falling back to `LasPointCloud.CrsWkt`; pass `""` to omit) writes a
+`LASF_Projection` record ID `2112` EVLR on LAS 1.4 (setting Global Encoding bit 4) or VLR on LAS 1.2 (max 65,535 bytes).
 
 LAZ files (high bit set on the point format byte or a `laszip encoded` VLR/EVLR with record ID 22204) return
-`LasStatus.Compressed` unless `LasReadOptions.LazDecompressor` is supplied; on seekable streams, `LasReader` rewinds to the
-start and delegates to `ILazDecompressor.Decompress` with `options` (including `MaxPoints` and `Cancel`). Built-in LAZ
-decompression (see [LAZ_DECOMPRESSION.md](../internal/design/LAZ_DECOMPRESSION.md)), waveform payloads, GeoTIFF CRS key
+`LasStatus.Compressed` unless `LasReadOptions.LazDecompressor` is supplied; on seekable streams, `LasReader` rewinds to
+`initialPos` and delegates to `ILazDecompressor.Decompress` with `options` (including `MaxPoints` and `Cancel`). Built-in
+LAZ decompression (see [LAZ_DECOMPRESSION.md](../internal/design/LAZ_DECOMPRESSION.md)), waveform payloads, GeoTIFF CRS key
 parsing, and reprojection are out of scope.
 
 When bytes remain after the declared point data that neither EVLRs (1.4+) nor internal waveform packet data (1.3+)

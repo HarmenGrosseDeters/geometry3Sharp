@@ -17,7 +17,7 @@ namespace g3
         Success = 0,
         /// <summary>The cloud, path, stream, options, WKT CRS, coordinates, or attribute values failed validation.</summary>
         InvalidInput = 1,
-        /// <summary>One or more quantized coordinates exceed the safe <c>int32</c> range <c>[int.MinValue + 1, int.MaxValue - 1]</c>.</summary>
+        /// <summary>One or more quantized coordinates exceed the safe <c>int32</c> range <c>[int.MinValue + 1, int.MaxValue]</c> (<c>[-2147483647, 2147483647]</c>).</summary>
         CoordinateRangeOverflow = 2,
         /// <summary>The target file or stream could not be opened, written, or does not support writing.</summary>
         IOError = 3,
@@ -46,8 +46,8 @@ namespace g3
         /// <summary>
         /// Optional explicit coordinate scale factors (must be finite and strictly positive).
         /// When <c>null</c>, an automatic power-of-two scale is selected per axis so every point fits safely inside
-        /// <c>[int.MinValue + 1, int.MaxValue - 1]</c> while keeping step size at or below <c>0.001</c> units
-        /// for extents up to about <c>2,097,152</c> units (preserving exact <c>2^k</c> scaling invariance).
+        /// <c>[int.MinValue + 1, int.MaxValue]</c> (<c>[-2147483647, 2147483647]</c>) while keeping step size at or below
+        /// <c>0.001</c> units for extents up to about <c>2,097,152</c> units (preserving exact <c>2^k</c> scaling invariance).
         /// </summary>
         public Vector3d? ScaleFactor { get; set; }
 
@@ -66,13 +66,13 @@ namespace g3
         /// </summary>
         public string? WktCoordinateSystem { get; set; }
 
-        /// <summary>ASCII system identifier written into header bytes 26..57 (truncated/zero-padded to 32 bytes).</summary>
+        /// <summary>ASCII system identifier written into header bytes 26..57 (truncated/zero-padded to 32 bytes; non-ASCII replaced with <c>?</c>).</summary>
         public string SystemIdentifier { get; set; } = "geometry3Sharp";
 
-        /// <summary>ASCII generating software string written into header bytes 58..89 (truncated/zero-padded to 32 bytes).</summary>
+        /// <summary>ASCII generating software string written into header bytes 58..89 (truncated/zero-padded to 32 bytes; non-ASCII replaced with <c>?</c>).</summary>
         public string GeneratingSoftware { get; set; } = "geometry3Sharp LasWriter";
 
-        /// <summary>Deterministic file creation day of year (1..366; default <c>1</c>).</summary>
+        /// <summary>Deterministic file creation day of year (must be in <c>1..366</c>; default <c>1</c>).</summary>
         public ushort CreationDayOfYear { get; set; } = 1;
 
         /// <summary>Deterministic file creation year (default <c>2026</c>).</summary>
@@ -82,7 +82,7 @@ namespace g3
         /// When <c>true</c> (default), <c>NaN</c> and infinite point coordinates (and non-finite GPS times when the
         /// target format carries GPS time) fail with <see cref="LasWriteStatus.InvalidInput"/>.
         /// When <c>false</c>, non-finite coordinates still cannot be quantized and fail with
-        /// <see cref="LasWriteStatus.CoordinateRangeOverflow"/>.
+        /// <see cref="LasWriteStatus.CoordinateRangeOverflow"/> (non-finite GPS times are written verbatim).
         /// </summary>
         public bool RejectNonFinite { get; set; } = true;
 
@@ -101,7 +101,7 @@ namespace g3
         /// <summary>Number of point records written (0 on failure).</summary>
         public long PointsWritten { get; }
 
-        /// <summary>Total number of bytes written to the destination stream or file (0 on validation failure).</summary>
+        /// <summary>Total number of bytes written to the destination stream or file (0 on validation failure; may be non-zero on mid-write cancellation or overflow).</summary>
         public long BytesWritten { get; }
 
         /// <summary>Coordinate scale factor recorded in the public header block.</summary>
@@ -160,12 +160,14 @@ namespace g3
         const string WktDescription = "OGC Coordinate System WKT";
 
         const double IntMinSafe = -2147483647.0; // int.MinValue + 1
-        const double IntMaxSafe = 2147483647.0;  // int.MaxValue - 1
+        const double IntMaxSafe = 2147483647.0;  // int.MaxValue
         const double DefaultEmptyScale = 0.001;
 
         /// <summary>
         /// Writes <paramref name="cloud"/> as an uncompressed LAS 1.2 or 1.4 file at <paramref name="path"/>.
-        /// Input validation runs before creating or truncating the destination file.
+        /// Input validation runs before creating or truncating the destination file. If writing fails mid-stream
+        /// (<see cref="LasWriteStatus.Cancelled"/>, <see cref="LasWriteStatus.IOError"/>, or
+        /// <see cref="LasWriteStatus.CoordinateRangeOverflow"/> due to concurrent mutation), a partial file may remain on disk.
         /// </summary>
         public static LasWriteResult Write(string path, LasPointCloud cloud, LasWriteOptions? options = null)
         {
@@ -193,6 +195,9 @@ namespace g3
         /// <summary>
         /// Writes <paramref name="cloud"/> as an uncompressed LAS 1.2 or 1.4 payload to <paramref name="stream"/>.
         /// The caller's stream is always left open on return. All validation completes before any bytes are written.
+        /// If writing fails mid-stream (<see cref="LasWriteStatus.Cancelled"/>, <see cref="LasWriteStatus.IOError"/>, or
+        /// <see cref="LasWriteStatus.CoordinateRangeOverflow"/> due to concurrent mutation), partial bytes may have been
+        /// written; check <see cref="LasWriteResult.BytesWritten"/>.
         /// </summary>
         public static LasWriteResult Write(Stream stream, LasPointCloud cloud, LasWriteOptions? options = null)
         {
@@ -269,6 +274,9 @@ namespace g3
             if (opts.VersionMinor == 2 && isExtendedFmt)
                 return LasWriteResult.Fail(LasWriteStatus.InvalidInput,
                     "point data record format " + fmt + " requires LAS 1.4 (not supported in LAS 1.2)");
+            if (opts.CreationDayOfYear < 1 || opts.CreationDayOfYear > 366)
+                return LasWriteResult.Fail(LasWriteStatus.InvalidInput,
+                    "CreationDayOfYear must be in 1..366 (got " + opts.CreationDayOfYear + ")");
 
             int n = cloud.Points.Length;
             if ((cloud.Classification != null && cloud.Classification.Length != n) ||
@@ -363,15 +371,24 @@ namespace g3
                     if (cls != null && cls[i] > 31)
                         return LasWriteResult.Fail(LasWriteStatus.InvalidInput,
                             "point " + i + " classification " + cls[i] + " exceeds the 5-bit limit (0..31) for format " + fmt);
-                    if (flags != null && (flags[i] & LasClassificationFlags.Overlap) != 0)
-                        return LasWriteResult.Fail(LasWriteStatus.InvalidInput,
-                            "point " + i + " has Overlap flag which is only supported in formats 6-8");
+                    if (flags != null) {
+                        byte fb = (byte)flags[i];
+                        if ((flags[i] & LasClassificationFlags.Overlap) != 0)
+                            return LasWriteResult.Fail(LasWriteStatus.InvalidInput,
+                                "point " + i + " has Overlap flag which is only supported in formats 6-8");
+                        if ((fb & ~0x07) != 0)
+                            return LasWriteResult.Fail(LasWriteStatus.InvalidInput,
+                                "point " + i + " classification flags (0x" + fb.ToString("X2") + ") contain undefined bits for format " + fmt);
+                    }
                     if (rn >= 1 && rn <= 5)
                         legacyPointsByReturn[rn - 1]++;
                 } else {
                     if (rn > 15 || nr > 15)
                         return LasWriteResult.Fail(LasWriteStatus.InvalidInput,
                             "point " + i + " return fields (" + rn + "/" + nr + ") exceed the 4-bit limit (0..15) for format " + fmt);
+                    if (flags != null && ((byte)flags[i] & ~0x0F) != 0)
+                        return LasWriteResult.Fail(LasWriteStatus.InvalidInput,
+                            "point " + i + " classification flags (0x" + ((byte)flags[i]).ToString("X2") + ") contain undefined bits for format " + fmt);
                 }
 
                 if (rn >= 1 && rn <= 15)
@@ -547,9 +564,14 @@ namespace g3
                     int o = 0;
                     for (int k = 0; k < batch; ++k, ++idx, o += recLen) {
                         Vector3d p = pts[idx];
-                        TryQuantize(p.x, ox, sx, out int qx);
-                        TryQuantize(p.y, oy, sy, out int qy);
-                        TryQuantize(p.z, oz, sz, out int qz);
+                        if (!TryQuantize(p.x, ox, sx, out int qx) ||
+                            !TryQuantize(p.y, oy, sy, out int qy) ||
+                            !TryQuantize(p.z, oz, sz, out int qz)) {
+                            return LasWriteResult.Fail(
+                                LasWriteStatus.CoordinateRangeOverflow,
+                                "point " + idx + " overflows safe int32 range under applied scale/offset",
+                                bytesWritten);
+                        }
 
                         WriteInt32LE(chunkBuf, o, qx);
                         WriteInt32LE(chunkBuf, o + 4, qy);
@@ -706,7 +728,7 @@ namespace g3
         }
 
         // Exact power-of-two scale via IEEE 754 exponent extraction (zero libm calls):
-        // guarantees halfSpan / scale < 2^30 < (int.MaxValue - 1) and preserves exact 2^k scaling invariance.
+        // guarantees halfSpan / scale < 2^30 < int.MaxValue and preserves exact 2^k scaling invariance.
         static double AutoScaleForHalfSpan(double halfSpan)
         {
             if (halfSpan <= 0.0)
