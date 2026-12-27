@@ -31,7 +31,7 @@ BASES = {"thingi": f"{ra.THINGI_BASE}/resolve/main/", "web": "https://huggingfac
 SHARES = ("LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare")     # (of the driver's answer)
 REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
 # The paired comparison (#4098): the same file through this version of the library and through an older one, on the same machine
-OLD_SHA = "17862d490ead5e94a75c58d562a0041444b33b94"
+OLD_SHA = "20265431ae0c893e32abb371f79fe5ba83f27897"      # (the third version of the comparison, alone)
 OLD_DLL = os.path.join(tempfile.gettempdir(), "g3_old_library", "benchmarks", "MeshAutoRepairThingi", "bin", "Release", "net10.0", "MeshAutoRepairThingi.dll")
 PAIR = ("robust", "robust_old")
 CLEAN_BIN = os.path.join(ra.BENCH_DIR, "bin", "Release", "clean_reference")      # built here on first use: the input without repeated triangles, neighbours turned to agree
@@ -396,7 +396,7 @@ def main(argv=None):
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--source", choices=sorted(LISTS), required=True); p.add_argument("--first", type=int, default=0)
     p.add_argument("--count", type=int, default=5); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
-    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default=",".join(PAIR))
+    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default="robust_old")
     p = sp.add_parser("summary"); p.add_argument("rows", nargs="+"); p.add_argument("--planned", type=int, default=0)
     p.add_argument("--shards", type=int, default=0); p.add_argument("--without", default="", help="ids to leave out, separated by commas")
     a = ap.parse_args(argv)
