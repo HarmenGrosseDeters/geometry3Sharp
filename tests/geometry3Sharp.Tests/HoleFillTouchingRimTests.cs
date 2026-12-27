@@ -16,9 +16,6 @@ namespace geometry3Sharp.Tests
             return new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1.1, 1.2)), EdgeVertices = 5, NoSharedVertices = false }.Generate().MakeDMesh();
         }
 
-        // at these the hole still comes out with flat triangles or crossings, in every position of the box
-        static readonly int[] StillWrong = { 6, 7, 13, 17, 22, 23 };
-
         // the triangles around a vertex in order
         static List<int> Fan(DMesh3 m, int v)
         {
@@ -62,7 +59,7 @@ namespace geometry3Sharp.Tests
             // (every frame, each with other vertices)
             for (int v = 0; v < vertices; ++v) {
                 DMesh3 given = WithTouchingHoles(v, loose);
-                if (given == null || (loose && StillWrong.Contains(v)))
+                if (given == null)
                     continue;
                 Similarity s = frames[v % frames.Length];
                 DMesh3 m = Invariance.Transformed(given, s);
@@ -81,7 +78,7 @@ namespace geometry3Sharp.Tests
             int tried = 0;
             for (int v = 0; v < Box().VertexCount; ++v) {
                 DMesh3 m = WithTouchingHoles(v, true);
-                if (m == null || StillWrong.Contains(v))
+                if (m == null)
                     continue;
                 var turn = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 10 + 7 * v);
                 foreach (int i in m.VertexIndices())
@@ -92,6 +89,75 @@ namespace geometry3Sharp.Tests
                 ++tried;
             }
             Assert.True(tried > 80);
+        }
+
+        // 2 to 8 triangles missing around a corner of a coarser box: where three corners of a rim lie on a line, a triangle stays flat whichever way its edge is flipped, and the shorter edge is the better one.
+        // (Four cases that the flips by the ratios alone leave with crossings, then four that need the shorter edge: with "a flat edge stays" they keep flat triangles or crossings)
+        [Theory]
+        [InlineData(1041)]
+        [InlineData(1849)]
+        [InlineData(1895)]
+        [InlineData(2345)]
+        [InlineData(190)]
+        [InlineData(1154)]
+        [InlineData(2123)]
+        [InlineData(2588)]
+        public void SeveralTrianglesAroundACorner_AreFilled(int seed)
+        {
+            DMesh3 m = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1.1, 1.2)), EdgeVertices = 4, NoSharedVertices = false }.Generate().MakeDMesh();
+            var random = new Random(seed);
+            int count = random.Next(2, 9), v = random.Next(m.VertexCount);
+            var around = new HashSet<int>(m.VtxTrianglesItr(v));
+            foreach (int w in m.VtxVerticesItr(v))
+                foreach (int t in m.VtxTrianglesItr(w))
+                    around.Add(t);
+            foreach (int t in around.OrderBy(t => t).OrderBy(_ => random.Next()).Take(count).ToArray())
+                m.RemoveTriangle(t);
+            if (seed % 3 > 0) {
+                var turn = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 10 + 7 * (seed % 50));
+                foreach (int i in m.VertexIndices()) {
+                    Vector3d p = turn * m.GetVertex(i) + new Vector3d(0.3, -0.7, 5);
+                    m.SetVertex(i, seed % 3 == 1 ? p : (Vector3d)(Vector3f)p);
+                }
+            }
+            var soup = new DMesh3();
+            foreach (Index3i t in m.Triangles())
+                soup.AppendTriangle(soup.AppendVertex(m.GetVertex(t.a)), soup.AppendVertex(m.GetVertex(t.b)), soup.AppendVertex(m.GetVertex(t.c)));
+            Assert.True(new MeshAutoRepair(soup).Apply());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(soup));
+        }
+
+        // 2 to 8 triangles missing around a corner of a thin plate. A flip that turns two triangles with an area into one without, or the other way round, goes by the ratios (+infinity is the worst), not by
+        // the length of the edge: that rule is for flips with a flat triangle before and after. With it for either of the two these fills keep flat triangles
+        [Theory]
+        [InlineData(10)]
+        [InlineData(86)]
+        [InlineData(87)]
+        [InlineData(119)]
+        [InlineData(182)]
+        [InlineData(207)]
+        [InlineData(220)]
+        public void SeveralTrianglesOfAThinPlate_AreFilled(int seed)
+        {
+            var random = new Random(seed);
+            double height = new[] { 0.001, 0.005, 0.02, 0.05 }[random.Next(4)];
+            DMesh3 m = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.5, height / 2)), EdgeVertices = random.Next(3, 6), NoSharedVertices = false }.Generate().MakeDMesh();
+            int count = random.Next(2, 9), v = random.Next(m.VertexCount);
+            var around = new HashSet<int>(m.VtxTrianglesItr(v));
+            foreach (int w in m.VtxVerticesItr(v))
+                foreach (int t in m.VtxTrianglesItr(w))
+                    around.Add(t);
+            foreach (int t in around.OrderBy(t => t).OrderBy(_ => random.Next()).Take(count).ToArray())
+                m.RemoveTriangle(t);
+            var soup = new DMesh3(false, false, false, false);
+            foreach (Index3i t in m.Triangles())
+                soup.AppendTriangle(soup.AppendVertex(m.GetVertex(t.a)), soup.AppendVertex(m.GetVertex(t.b)), soup.AppendVertex(m.GetVertex(t.c)));
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 r = Invariance.Transformed(soup, s);
+                Assert.True(new MeshAutoRepair(r).Apply(), s.Name);
+                Assert.True("" == MeshRobustRepair.NotCleanReason(r), s.Name + " " + MeshRobustRepair.NotCleanReason(r));
+                Assert.Equal(1, Invariance.Volume(r) / Math.Pow(s.Scale, 3) / height, 3);
+            }
         }
 
         // the unit box with a slit in its upper side, 1e-9 high and 0.6 long, both rims with 2 to 7 corners between its ends
