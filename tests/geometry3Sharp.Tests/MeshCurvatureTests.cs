@@ -507,6 +507,27 @@ namespace geometry3Sharp.Tests
             Assert.Equal(m.VertexCount - 1, c0.ValidVertices);
         }
 
+        [Theory]
+        [InlineData(1e3)]
+        [InlineData(1e5)]
+        public void TheTipOfALongNeedle_KeepsItsNormal(double length)
+        {
+            // small angles at the tip make the sum of the weighted normals small, and the bound of its rounding with it
+            foreach (Similarity s in Similarity.All()) {
+                if (s.Translation != Vector3d.Zero)
+                    continue;       // (far away the rounding of the coordinates bends the needle)
+                var m = new DMesh3();
+                foreach (Vector3d p in new[] { new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(-1, 0, 0), new Vector3d(0, -1, 0), new Vector3d(0, 0, length), new Vector3d(0, 0, -1) })
+                    m.AppendVertex(s.Apply(p));
+                for (int i = 0; i < 4; ++i) {
+                    m.AppendTriangle(i, (i + 1) % 4, 4);
+                    m.AppendTriangle((i + 1) % 4, i, 5);
+                }
+                Assert.True(MeshCurvature.Compute(m).Valid[4], s.Name);
+                Assert.Equal(1, MeshPrincipalCurvature.Compute(m).Normal[4].Length, 12);
+            }
+        }
+
         [Fact]
         public void Invariance_SimilarityAll()
         {
