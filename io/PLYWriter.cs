@@ -165,7 +165,7 @@ namespace g3
             if (left.Count > 0)
                 layout.Result = new IOWriteResult(IOCode.Ok, "PLY vertex " + string.Join(", ", left) + " are not written: not all meshes have them");
             if (layout.bNormals && vMeshes.Exists((wm) => !wm.Mesh.HasVertexNormals))
-                layout.Result = new IOWriteResult(IOCode.Ok, (layout.Result.message.Length > 0 ? layout.Result.message + "; " : "") + "PLY vertex normals of the meshes without them are computed from their triangles");
+                layout.Result = new IOWriteResult(IOCode.Ok, (left.Count > 0 ? layout.Result.message + "; " : "") + "PLY vertex normals of the meshes without them are computed from their triangles");
             return layout;
         }
 
@@ -175,17 +175,11 @@ namespace g3
         {
             if (!layout.bNormals || mesh.HasVertexNormals)
                 return null;
-            var sum = new Vector3d[mesh.MaxVertexID];
-            foreach (int tid in mesh.TriangleIndices()) {
-                Index3i t = mesh.GetTriangle(tid);
-                Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
-                double area;
-                Vector3d n = MathUtil.FastNormalArea(ref a, ref b, ref c, out area);
-                sum[t.a] += area * n; sum[t.b] += area * n; sum[t.c] += area * n;
-            }
+            var computed = new MeshNormals((DMesh3)mesh);      // only a DMesh3 is such a result
+            computed.Compute();
             var normals = new Vector3f[mesh.MaxVertexID];
             foreach (int vid in mesh.VertexIndices())
-                normals[vid] = (Vector3f)sum[vid].Normalized;
+                normals[vid] = (Vector3f)computed.Normals[vid];
             return normals;
         }
 

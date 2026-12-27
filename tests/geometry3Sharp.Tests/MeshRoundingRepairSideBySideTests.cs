@@ -141,7 +141,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(serial.Result, checkSelfIntersections: true));
             Assert.Equal(1, serial.Counts["rounding_retries"]);
             Assert.Equal(1, serial.Rounding.OrderVariant);
-            Assert.True(serial.Result.HasVertexNormals);
+            Assert.False(serial.Result.HasVertexNormals);      // (#4360: a boolean result claims none)
             ExactMeshBoolean again = Union(3);
             for (int i = 0; i < 5; ++i) {
                 Assert.True(again.Compute(), again.Error);

@@ -131,6 +131,99 @@ namespace geometry3Sharp.Tests
             Assert.False(new ArapMeshDeformer(mesh).Compute(Handles(mesh)).Mesh.HasVertexNormals);
         }
 
+        [Fact]
+        public void DeformersKeepComputingAfterEveryWayToCopyAResult()
+        {
+            DMesh3 result = Union();
+            var gaps = new DMesh3(result);
+            gaps.RemoveTriangle(gaps.TriangleIndices().First());
+            var compact = new DMesh3(gaps, true);
+            var fromInterface = new DMesh3((IMesh)result, MeshHints.None);
+            var appended = DMesh3.WithoutNormals();
+            MeshEditor.AppendKeepingNormals(appended, result);
+            var fromAppend = new DMesh3(false);
+            MeshEditor.AppendKeepingNormals(fromAppend, result);
+            foreach (DMesh3 mesh in new[] { compact, fromInterface, appended, fromAppend }) {
+                Assert.False(mesh.HasVertexNormals);
+                NoPlaceholders(new ArapMeshDeformer(mesh).Compute(Handles(mesh)).Mesh);
+            }
+        }
+
+        [Fact]
+        public void DeformersComputeNormalsWhenEveryVertexIsHeld()
+        {
+            DMesh3 mesh = Union();
+            var all = mesh.VertexIndices().ToDictionary(v => v, v => mesh.GetVertex(v));
+            NoPlaceholders(new ArapMeshDeformer(mesh).Compute(all).Mesh);
+            NoPlaceholders(new BiharmonicMeshDeformer(mesh).Compute(all).Mesh);
+        }
+
+        [Fact]
+        public void AppendingLeavesThePartAsItIs()
+        {
+            var whole = Box(0, 0, 0, true);
+            DMesh3 part = Union();
+            MeshEditor.AppendKeepingNormals(whole, part);
+            Assert.False(part.HasVertexNormals);
+        }
+
+        [Fact]
+        public void PartitionHullAndSurfaceResultsClaimNoNormals()
+        {
+            var partition = new ExactMeshPartition(Box(0, 0, 0), Box(1, 0.5, 0.5), Box(3, 0, 0));
+            Assert.True(partition.Compute());
+            Assert.False(partition.ExtractMaterial(1).HasVertexNormals);
+            Assert.False(partition.ExtractMaterial(0).HasVertexNormals);
+            var hull = new ConvexHull3(Box(0, 0, 0));
+            Assert.True(hull.Compute());
+            Assert.False(hull.Result.HasVertexNormals);
+            var tets = new TetMesh3();
+            tets.Vertices.AddRange(new[] { Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY });
+            tets.BoundaryTriangles.Add(new Index3i(0, 1, 2));
+            Assert.False(tets.ToSurfaceMesh().HasVertexNormals);
+            Assert.False(new NTMesh3(Union()).Deconstruct().HasVertexNormals);
+            Assert.False(MeshEditor.Combine(Union(), Union()).HasVertexNormals);
+            Assert.True(MeshEditor.Combine(Box(0, 0, 0, true)).HasVertexNormals);
+        }
+
+        [Theory]
+        [InlineData(-30)]
+        [InlineData(260)]
+        public void PlyNormalsOfASmallOrLargeResultAreNotZero(int power)
+        {
+            double s = Math.Pow(2, power);
+            DMesh3 without = Union(), with = Box(5, 0, 0, true);
+            MeshTransforms.Scale(without, s);
+            MeshTransforms.Scale(with, s);
+            var options = WriteOptions.Defaults;
+            options.bPerVertexNormals = true;
+            options.RealPrecisionDigits = 15;
+            var text = new StringWriter();
+            var result = new PLYWriter().Write(text, new List<WriteMesh>() { new WriteMesh(without), new WriteMesh(with) }, options);
+            Assert.Equal(IOCode.Ok, result.code);
+            string[] lines = text.ToString().Split('\n');
+            int first = Array.IndexOf(lines, "end_header") + 1;
+            for (int i = 0; i < without.VertexCount; ++i) {
+                double[] f = lines[first + i].Split(' ').Select(x => double.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+                Assert.Equal(1.0, new Vector3d(f[3], f[4], f[5]).Length, 4);
+            }
+        }
+
+        [Fact]
+        public void TurningAPartAlsoTurnsItsNormals()
+        {
+            // the walls of a hollow space: a lone box reads outwards, the reference (the same box inside a larger one) turns it
+            DMesh3 reference = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, 3 * Vector3d.One) }.Generate().MakeDMesh();
+            DMesh3 hollow = Box(0, 0, 0);
+            hollow.ReverseOrientation();
+            MeshEditor.Append(reference, hollow);
+            DMesh3 mesh = Box(0, 0, 0);
+            MeshNormals.QuickCompute(mesh);
+            DMesh3 oriented = MeshRobustRepair.OrientedByReference(mesh, reference);
+            Assert.True(MeshMeasurements.VolumeArea(oriented, oriented.TriangleIndices(), oriented.GetVertex).x < 0);
+            NoPlaceholders(oriented);
+        }
+
         static Dictionary<int, Vector3d> Handles(DMesh3 mesh)
         {
             double min = mesh.GetBounds().Min.x, max = mesh.GetBounds().Max.x;

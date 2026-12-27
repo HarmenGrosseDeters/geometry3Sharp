@@ -946,6 +946,9 @@ namespace g3
             foreach ( var mesh in appendMeshes ) {
                 editor.AppendMesh(mesh, m.AllocateTriangleGroup());
             }
+            // (none has normals: none are claimed, #4360)
+            if (Array.TrueForAll(appendMeshes, (part) => !part.HasVertexNormals))
+                m.DiscardVertexNormals();
             return m;
         }
         /// <summary> append a copy of append to appendTo (not welded), as a new triangle group if appendTo has
