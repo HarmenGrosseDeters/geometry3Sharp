@@ -511,7 +511,7 @@ namespace gs
                 bool placed = remesh.BackPropropagate();
                 FillTriangles = remesh.CurrentBaseTriangles;
                 MostTriangles = Math.Max(MostTriangles, FillTriangles.Length);
-                if (placed && !DeclineRefinedForTests && mean_inner_edge(FillTriangles) <= ClearlyCoarser * TargetEdgeLength && mend_and_check(FillTriangles) && !HasSliver(Mesh, FillTriangles) && !HoleFillDegenerate.Spoils(Mesh, FillTriangles)) {
+                if (placed && !DeclineRefinedForTests && mean_inner_edge(FillTriangles) <= ClearlyCoarser * TargetEdgeLength && mend_and_check(FillTriangles) && (without_tiny(FillTriangles) || flip_tiny(FillTriangles))) {
                     MeshVertexSelection inner = new MeshVertexSelection(Mesh);
                     MeshFaceSelection tris = new MeshFaceSelection(Mesh);
                     tris.Select(FillTriangles);
@@ -790,7 +790,35 @@ namespace gs
             return sound || FillIsSound(Mesh, tris);
         }
 
-        static bool try_flip_cap(DMesh3 mesh, int tid, HashSet<int> fill)
+        bool without_tiny(int[] tris) { return !HasSliver(Mesh, tris) && !HoleFillDegenerate.Spoils(Mesh, tris); }
+
+        // A sound fine fill of up to 472,000 triangles was thrown away for one or a few triangles without a real area, and made again for nothing (#4081): tiny ones where
+        // edges of the rim are far shorter than the others, and slivers that can be flipped only since mend_and_check() has moved a vertex next to
+        // them. So flip the longest edges of those too. True if the fill has none any more and is still sound. (A fill that is declined is put back by the caller)
+        internal bool flip_tiny(int[] tris)
+        {
+            HoleFillDegenerate least = HoleFillDegenerate.Of(Mesh);
+            var fill = new HashSet<int>(tris);
+            var work = new List<int>();
+            foreach (int tid in tris) if (Mesh.IsTriangle(tid) && is_tiny(Mesh, tid, least)) work.Add(tid);
+            work.Sort();
+            // (as RemoveFlatCaps: a flip can make its neighbour possible, and none makes a new one)
+            for (int before = work.Count + 1; work.Count > 0 && work.Count < before; ) {
+                before = work.Count;
+                work.RemoveAll(tid => try_flip_cap(Mesh, tid, fill, least));
+            }
+            return without_tiny(tris) && FillIsSound(Mesh, tris);
+        }
+
+        static bool is_tiny(DMesh3 mesh, int tid, HoleFillDegenerate least)
+        {
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            mesh.GetTriVertices(tid, ref a, ref b, ref c);
+            return !(flatness(a, b, c, out _) >= FlatLimit) || least.Below(a, b, c);
+        }
+
+        // least: neither of the two new triangles may be below this area (else the flips among several tiny ones can end with some left)
+        static bool try_flip_cap(DMesh3 mesh, int tid, HashSet<int> fill, HoleFillDegenerate? least = null)
         {
             Index3i t = mesh.GetTriangle(tid);
             flatness(mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c), out int j);
@@ -804,6 +832,7 @@ namespace gs
             Vector3d a = mesh.GetVertex(va), b = mesh.GetVertex(vb), c = mesh.GetVertex(vc), d = mesh.GetVertex(vd);
             // both new triangles have an area, and face as the neighbour does (a neighbour that is a sliver itself has to go first)
             if (!(flatness(c, a, d, out _) >= FlatLimit) || !(flatness(a, d, b, out _) >= FlatLimit) || !(flatness(d, c, b, out _) >= FlatLimit)) return false;
+            if (least is HoleFillDegenerate l && (l.Below(a, d, b) || l.Below(d, c, b))) return false;
             Vector3d n = facing(c, a, d);
             if (!(facing(a, d, b).Dot(n) > 0) || !(facing(d, c, b).Dot(n) > 0)) return false;
             return mesh.FlipEdge(eid, out _) == MeshResult.Ok;
