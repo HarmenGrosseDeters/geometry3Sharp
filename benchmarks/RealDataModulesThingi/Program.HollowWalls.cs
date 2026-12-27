@@ -114,9 +114,11 @@ static partial class Program
     static DMesh3 HollowCanary()
     {
         DMesh3 box(double a, double b) => new TrivialBox3Generator { Box = new Box3d(new Vector3d((a + b) / 2, (a + b) / 2, (a + b) / 2), Vector3d.One * ((b - a) / 2)), NoSharedVertices = false }.Generate().MakeDMesh();
-        DMesh3 m = box(0, 10), wall = box(3, 6);
+        DMesh3 m = box(0, 10), wall = new DMesh3(new Sphere3Generator_NormalizedCube { Radius = 2, EdgeVertices = 4 }.Generate().MakeDMesh(), true, false, false, false);     // (a hollow ball beside the open side of a box)
+        MeshTransforms.Translate(wall, new Vector3d(2.6, 5, 2.6));
         if (SignedVolume(m) < 0) m.ReverseOrientation();
         if (SignedVolume(wall) > 0) wall.ReverseOrientation();
+        foreach (int t in m.TriangleIndices().ToArray()) if (m.GetTriCentroid(t)[int.Parse(Environment.GetEnvironmentVariable("AX") ?? "2")] < 1) m.RemoveTriangle(t);
         MeshEditor.Append(m, wall);
         return m;
     }

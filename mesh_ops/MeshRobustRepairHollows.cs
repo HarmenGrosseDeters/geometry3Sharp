@@ -16,6 +16,7 @@ namespace gs
     /// </summary>
     internal static class MeshRobustRepairHollows
     {
+        internal static double ClosedLimit = 0.5;      // (run branch only: 0.25 is master)
         internal const int MaxShells = 1000;
         const int Points = 32, MinPoints = 8, Tries = 2048;
 
@@ -146,7 +147,7 @@ namespace gs
                         return;
                     // (each number once: on a large input they are nearly all of the time)
                     double all = tree.FastWindingNumber(p), rest = all - w, asGiven = givenTree == tree ? all : givenTree.FastWindingNumber(p);
-                    bool emptyAsGiven = Math.Abs(asGiven) <= 0.25;
+                    bool emptyAsGiven = Math.Abs(asGiven) <= (Math.Abs(w) > 0.99 ? ClosedLimit : 0.25);
                     if (Math.Abs(rest) < (emptyAsGiven ? 0.5 : 0.75)) {
                         ++outside;
                         return;
