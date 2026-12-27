@@ -166,6 +166,20 @@ namespace gs
             }
             return true;
         }
+        // the same checks for tets of another method (MeshEnvelopeTetrahedralization): Fidelity, and what they miss of the limits, distance among them. false: cancelled
+        internal bool JudgeOther(TetMesh3 tets, TetInputStructures structures, out List<string> misses, out bool distance)
+        {
+            misses = null; distance = false; shared = structures;
+            try {
+                Result = tets; Fidelity = TetMeshFidelity.Measure(tets, Mesh, shared);
+                // (tets that can lie inside the input as well as outside of it: the drift would let one cancel the other)
+                var volumes = new TetMeshFidelity(); if (LimitOn(MaxVolumeError) && !volumes.MeasureVolumesExactly(tets, Mesh, cancel_or_null()) || !Judge()) return false;
+                if (!double.IsNaN(volumes.VolumeError)) Fidelity.TakeVolumes(volumes);
+                misses = Misses(Fidelity); distance = LimitOn(MaxWholeDistance) && !(Fidelity.WholeSurfaceDistance <= MaxWholeDistance * Mesh.GetBounds().DiagonalLength);
+                return true;
+            }
+            finally { Result = null; shared = null; }
+        }
         bool LimitsOnTheInput { get { return LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || LimitOn(MaxWholeDistance) || RequireSameTopology || RequireSameSolid; } }
         static bool LimitOn(double limit) { return limit > 0 && !double.IsInfinity(limit); }
 
