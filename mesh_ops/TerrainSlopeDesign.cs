@@ -523,7 +523,7 @@ namespace gs
             MaxSlopeRatio = 0; UsedSlopeMargin = UsedToeLowering = UsedMinFeatureSize = FacetAngle = 0; FanTolerance = 0;
             CatchMove = 0; CatchLineBandSlack = 0;
             Volume = PlanArea = SlopeArea = 0; CutVolume = FillVolume = CutArea = FillArea = 0;
-            lastOverlay = null; lastPieces = null; TerrainLeftAtToe = new List<Vector3d>(); SlopesAcrossToes = new List<Index2i>(); TargetHeightLines = new List<TargetHeightLine>(); AutoCut = AutoFill = null;
+            lastOverlay = null; lastPieces = null; TerrainReuses = Measured = 0; TerrainLeftAtToe = new List<Vector3d>(); SlopesAcrossToes = new List<Index2i>(); TargetHeightLines = new List<TargetHeightLine>(); AutoCut = AutoFill = null;
             PhaseSeconds = new Dictionary<string, double>(); Attempts = 0; Realizations = 0; PredicateCalls = ExactFallbacks = ExactConstructions = 0;
             MergedPositions = 0; MergeLambdaRequired = 0; NeedleFlips = 0; LastRealized = null; realizationMode = 0; crackAfterStrict = false;
             MaxMergeDistance = 0; BandMerges = 0; RegionNeedles = RegionNeedleHits = 0; SkippedTerrainCopies = 0; CompositeBuilds = 0; UsedMergeRadius = UsedBandMergeRadius = 0; AttemptProblemAltitudes = new List<List<double>>();
@@ -581,6 +581,7 @@ namespace gs
                 Message = e.Message;
             } finally {
                 Tolerance = givenTolerance;
+                terrainUnder = null;
             }
             check_outputs();
             if (Status == Statuses.CatchLineAccuracyNotReached) {
@@ -807,6 +808,12 @@ namespace gs
 
         // the last successful build's overlay and pieces (a mixed run builds its composite from those of its two runs)
         internal SlopeTerrainOverlay lastOverlay;
+        // the terrain part of this run's last overlay, for the next one
+        SlopeTerrainOverlay.TerrainUnder terrainUnder;
+        /// <summary> diagnostics: the overlays of the last Compute that took over the terrain part of the one before </summary>
+        internal int TerrainReuses;
+        /// <summary> diagnostics: the realizations of the last Compute whose catch lines and volumes were measured (not those whose region failed) </summary>
+        internal int Measured;
         List<InPiece> lastPieces;
 
         /// <summary>
@@ -2449,9 +2456,11 @@ namespace gs
                 kinds[e] = kind;
             }
             if (wideToeBand) UsedToeBand = MathUtil.MaxExact(UsedToeBand, 2 * UsedToeLowering);
-            var overlay = new SlopeTerrainOverlay(mesh, Terrain, fill, kinds, CancelF, UsedToeBand);
+            var overlay = new SlopeTerrainOverlay(mesh, Terrain, fill, kinds, CancelF, UsedToeBand) { EarlierUnder = terrainUnder };
             reachedCap = false;
             bool overlayOk = overlay.Compute();
+            if (terrainUnder != null && overlay.Under == terrainUnder) TerrainReuses++;
+            terrainUnder = overlay.Under;
             reachedCap = overlay.ReachedHeightLimit;
             if (overlayOk == false)
                 return overlay.NotHeightField ? fail(Statuses.NotHeightField, overlay.Problem) : fail(Statuses.Failed, "overlay: " + overlay.Problem);
@@ -2459,26 +2468,32 @@ namespace gs
             br.Overlay = overlay;
             br.LeftAtToe = overlay.LeftNearToe(Tolerance);
             br.AcrossToes = slopes_across_toes(map, mesh, pieces, overlay);
-            // the gradient and the contact of each catch-line segment (its uncertainty when Compute ends)
-            for (int li = 0; li < overlay.CatchLines.Count; ++li) {
-                CatchLine l = overlay.CatchLines[li];
-                l.Gradient.Clear(); l.Tangential.Clear(); l.Uncertainty.Clear(); l.ProvenUncertainty.Clear(); l.ProvenBand.Clear();
-                foreach (int fi in overlay.CatchFaces[li]) {
-                    double g; bool coplanar;
-                    overlay.SegmentContact(fi, out g, out coplanar);
-                    l.Gradient.Add(g); l.Tangential.Add(coplanar);
+            // (what only a result needs: not made for a region that fails the check below and is made again)
+            Action measure = () => {
+                Measured++;
+                // the gradient and the contact of each catch-line segment (its uncertainty when Compute ends)
+                for (int li = 0; li < overlay.CatchLines.Count; ++li) {
+                    CatchLine l = overlay.CatchLines[li];
+                    l.Gradient.Clear(); l.Tangential.Clear(); l.Uncertainty.Clear(); l.ProvenUncertainty.Clear(); l.ProvenBand.Clear();
+                    foreach (int fi in overlay.CatchFaces[li]) {
+                        double g; bool coplanar;
+                        overlay.SegmentContact(fi, out g, out coplanar);
+                        l.Gradient.Add(g); l.Tangential.Add(coplanar);
+                    }
                 }
-            }
-            // the proven bound of each segment (without the snap's move, added with the estimate's), TERRAIN.md 5.5
-            {
-                var proven = SlopeCatchLineBound.Compute(overlay, Tolerance, Math.Max(0, TerrainVerticalUncertainty), UsedToeBand > 0 ? ExactInterval.Up(lastEz + UsedToeBand) : lastEz, br.BandWithoutLine, out CatchLineBandSlack);
-                for (int li = 0; li < overlay.CatchLines.Count; ++li) overlay.CatchLines[li].ProvenBand.AddRange(proven[li]);
-            }
-            overlay.Integrate(pieces.Count, out br.Volumes, out br.PlanAreas, out br.SlopeAreas);
+                // the proven bound of each segment (without the snap's move, added with the estimate's), TERRAIN.md 5.5
+                {
+                    var proven = SlopeCatchLineBound.Compute(overlay, Tolerance, Math.Max(0, TerrainVerticalUncertainty), UsedToeBand > 0 ? ExactInterval.Up(lastEz + UsedToeBand) : lastEz, br.BandWithoutLine, out CatchLineBandSlack);
+                    for (int li = 0; li < overlay.CatchLines.Count; ++li) overlay.CatchLines[li].ProvenBand.AddRange(proven[li]);
+                }
+                overlay.Integrate(pieces.Count, out br.Volumes, out br.PlanAreas, out br.SlopeAreas);
+                phase("measure");
+            };
             phase("overlay");
             // (a local height limit that the region reaches is raised and everything built again: no composite now)
             if (reachedCap && capMayGrow)
                 return fail(Statuses.NoDaylight, "the region reaches the local height limit");
+            if (BuildComposite == false) measure();
             foreach (var kv in overlay.PhaseSeconds) {
                 double t0;
                 PhaseSeconds.TryGetValue("overlay-" + kv.Key, out t0);
@@ -2527,6 +2542,8 @@ namespace gs
                 };
                 if (comp.Build() == false) {
                     composeThrown = comp.Thrown;
+                    phase("composite");
+                    measure();
                     return fail(Statuses.CompositeFailed, "composite: " + comp.Problem);
                 }
                 phase("composite");
@@ -2556,6 +2573,7 @@ namespace gs
                     br.BadMesh = comp.Region;
                     return Statuses.SlopeViolation;
                 }
+                measure();
                 // the snap certificate (TERRAIN.md 5.5): the budget of the realized surface (its sum rounded up), plus the exact bound
                 // of the deviation that the catch points' moves made, within Tolerance; else a larger margin δ, whose
                 // smaller MinFeatureSize moves them less

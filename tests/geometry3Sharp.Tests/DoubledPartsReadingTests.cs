@@ -109,6 +109,27 @@ namespace geometry3Sharp.Tests
                 }
         }
 
+        // volumes are products of three lengths: beyond about 2^340 times the usual size (or below 2^-340) they are infinite (or 0), and the part was not seen (#3134)
+        [Theory]
+        [MemberData(nameof(Operations))]
+        public void ADoubledSolid_CountsLikeThePlainOne_AtAnyScale(string operation)
+        {
+            DMesh3 plain = Join(First, Second), file = Join(First, BothSides(Second));
+            foreach (int e in new[] { -500, -345, 300, 345, 500 }) {
+                var f = new Similarity("2^" + e, Math.Pow(2, e), Matrix3d.Identity, Vector3d.Zero);
+                Outcome want = Run(operation, Invariance.Transformed(plain, f), true, f), got = Run(operation, Invariance.Transformed(file, f), true, f);
+                Assert.Equal((want.Ok, want.Status), (got.Ok, got.Status));
+                Assert.Equal((1, true, false), (got.Doubled.Parts, got.Doubled.ReadOneSide, got.Doubled.UnclearSides));
+                // (what an operation itself does at such a scale is not the matter here)
+                if (want.Ok == false)
+                    continue;
+                foreach (Outcome o in new[] { want, got })
+                    foreach (DMesh3 m in o.Meshes)
+                        MeshRepairMetrics.ScaleVertices(m, Math.Pow(2, -e));
+                Assert.InRange(Volume(got) / Volume(want), 1 - 1e-6, 1 + 1e-6);
+            }
+        }
+
         [Theory]
         [MemberData(nameof(Operations))]
         public void TheMeshAsGiven_LosesIt_AndNamesIt(string operation)
@@ -540,6 +561,115 @@ namespace geometry3Sharp.Tests
             Assert.Equal(20, both.Count);
             Assert.Equal(plain, both);
             Assert.Equal(SolidFracture.ImpactSeeds(Second, new Vector3d(4, 0, 0), 3, 20, 3), SolidFracture.ImpactSeeds(BothSides(Second), new Vector3d(4, 0, 0), 3, 20, 3));
+        }
+
+        // two pyramids on one square with the corners r away from its middle, without small side faces
+        static DMesh3 DoublePyramid(double r, double z, double height)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < 4; ++i)
+                m.AppendVertex(new Vector3d(i % 2 == 0 ? (1 - i) * r : 0, i % 2 == 1 ? (2 - i) * r : 0, z));
+            int top = m.AppendVertex(new Vector3d(0, 0, z + height)), bottom = m.AppendVertex(new Vector3d(0, 0, z - height));
+            for (int i = 0; i < 4; ++i) {
+                m.AppendTriangle(i, (i + 1) % 4, top);
+                m.AppendTriangle((i + 1) % 4, i, bottom);
+            }
+            return m;
+        }
+
+        /// <summary>
+        /// a solid that is stored with both sides, thinner than the step from its triangles to the points at which the file is asked for it, between two plates: the points lay in the plates, and the
+        /// solid counted as one that is there anyway (#3930)
+        /// </summary>
+        [Theory]
+        [InlineData(1e-2)]
+        [InlineData(2e-4)]
+        [InlineData(1e-6)]
+        public void AThinDoubledSolid_CloseToOthers_IsRead(double thickness)
+        {
+            double t = thickness;
+            DMesh3 plates = Join(Box(-15, -15, -10, 15, 15, 0), Box(-15, -15, 3 * t, 15, 15, 10)), sheet = DoublePyramid(10, 1.5 * t, t / 2), probe = Box(-12, -12, 0.5 * t, 12, 12, 2.5 * t);
+            foreach (Similarity f in new[] { Similarity.Identity, Similarity.Pow2Small, Similarity.Pow2Large, Similarity.Rotated }) {
+                DMesh3 file = Invariance.Transformed(Join(plates, BothSides(sheet)), f);
+                var o = new ExactMeshBoolean(file, Invariance.Transformed(probe, f), ExactMeshBoolean.Operations.Intersection);
+                Assert.True(o.Compute(), f.Name);
+                Assert.Single(o.DoubledInputs);
+                double volume = 200.0 / 3 * t * f.Scale * f.Scale * f.Scale;
+                Assert.InRange(Invariance.Volume(o.Result) / volume, 1 - 1e-6, 1 + 1e-6);
+            }
+        }
+
+        /// <summary> the same for a solid thinner than the step to the points: the empty place lies between two thin layers that the body fills too, and only the search through all the gaps finds it </summary>
+        [Theory]
+        [InlineData(2e-4)]
+        [InlineData(1e-6)]
+        public void AThinDoubledSolid_PressedIntoASmallerHollow_IsRead(double t)
+        {
+            DMesh3 body = Join(Box(-15, -15, -10, 15, 15, 10), Reversed(DoublePyramid(10, 0, t / 2))), core = BothSides(DoublePyramid(10.1, 0, 1.01 * t / 2)), probe = Box(-1, -1, -1, 1, 1, 1);
+            foreach (Similarity f in new[] { Similarity.Identity, Similarity.Pow2Small, Similarity.Pow2Large, Similarity.Rotated }) {
+                var o = new ExactMeshBoolean(Invariance.Transformed(Join(body, core), f), Invariance.Transformed(probe, f), ExactMeshBoolean.Operations.Difference);
+                Assert.True(o.Compute(), f.Name);
+                Assert.Single(o.DoubledInputs);
+            }
+        }
+
+        /// <summary> a thin solid stored with both sides just below the surface of a body: solid in the file. What is empty lies behind its own opposite wall, so the search stops there </summary>
+        [Theory]
+        [InlineData(2e-4)]
+        [InlineData(1e-6)]
+        public void AThinDoubledSolid_JustBelowASurface_IsNotMissing(double t)
+        {
+            DMesh3 body = Box(-15, -15, -10, 15, 15, 0), sheet = BothSides(DoublePyramid(10, -t, t / 2)), probe = Box(-12, -12, -1, 12, 12, 1);
+            // (alone, the point one step away is empty; with a plate above, the gap between the two)
+            foreach (DMesh3 file in new[] { Join(body, sheet), Join(Join(body, Box(-15, -15, t, 15, 15, 10)), sheet) })
+                foreach (Similarity f in new[] { Similarity.Identity, Similarity.Pow2Small, Similarity.Pow2Large, Similarity.Rotated }) {
+                    var o = new ExactMeshBoolean(Invariance.Transformed(file, f), Invariance.Transformed(probe, f), ExactMeshBoolean.Operations.Intersection);
+                    Assert.True(o.Compute(), f.Name);
+                    Assert.Equal(f.Name + ": 0", f.Name + ": " + (o.DoubledInputs?.Count ?? 0));
+                }
+        }
+
+        /// <summary>
+        /// a solid that is stored with both sides and pressed into a hollow that is a little too small for it: beside its walls lies a thin layer that the body fills too, and the empty place comes after
+        /// it. Only the first gap was asked, so the solid was missing in the result
+        /// </summary>
+        [Theory]
+        [InlineData(1e-4)]
+        [InlineData(1e-6)]
+        [InlineData(1e-8)]
+        public void ADoubledSolid_PressedIntoASmallerHollow_IsRead(double over)
+        {
+            DMesh3 hollow = Box(1, 1, 1, 2, 2, 2);
+            hollow.ReverseOrientation();
+            DMesh3 body = Join(Box(0, 0, 0, 3, 3, 3), hollow), core = BothSides(Box(1 - over, 1 - over, 1 - over, 2 + over, 2 + over, 2 + over)), probe = Box(1.2, 1.3, 1.4, 1.7, 1.8, 1.6);
+            foreach (Similarity f in new[] { Similarity.Identity, Similarity.Pow2Small, Similarity.Pow2Large, Similarity.Rotated }) {
+                var o = new ExactMeshBoolean(Invariance.Transformed(Join(body, core), f), Invariance.Transformed(probe, f), ExactMeshBoolean.Operations.Intersection);
+                Assert.True(o.Compute(), f.Name);
+                Assert.Single(o.DoubledInputs);
+                Assert.InRange(Invariance.Volume(o.Result) / (0.05 * f.Scale * f.Scale * f.Scale), 1 - 1e-6, 1 + 1e-6);
+            }
+        }
+
+        /// <summary> two blocks that touch around a solid stored with both sides, one of its walls close to their joint: it is solid in the file, also where the turned corners leave a gap of a rounding there </summary>
+        [Theory]
+        [InlineData(3e-5)]
+        [InlineData(1e-7)]
+        public void ADoubledSolid_InTwoBlocksThatTouch_IsNotMissing(double below)
+        {
+            DMesh3 file = Join(Join(Box(0, 0, 0, 3.1, 3, 1.5), Box(-0.1, 0.1, 1.5, 2.9, 3, 3)), BothSides(Box(1, 1, 1.5 - below, 2, 2, 2))), probe = Box(1.2, 1.3, 1.4, 1.7, 1.8, 1.9);
+            for (int seed = 0; seed < 20; ++seed) {
+                var random = new Random(seed);
+                var turn = new Quaterniond(new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, 1).Normalized, 360 * random.NextDouble());
+                DMesh3 a = new DMesh3(file), b = new DMesh3(probe);
+                foreach (DMesh3 m in new[] { a, b }) {
+                    MeshTransforms.Rotate(m, Vector3d.Zero, turn);
+                    MeshTransforms.Translate(m, new Vector3d(random.NextDouble(), random.NextDouble(), random.NextDouble()));
+                }
+                var o = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Intersection);
+                Assert.True(o.Compute(), "seed " + seed);
+                Assert.Equal("seed " + seed + ": 0", "seed " + seed + ": " + (o.DoubledInputs?.Count ?? 0));
+                Assert.InRange(Invariance.Volume(o.Result), 0.125 * (1 - 1e-6), 0.125 * (1 + 1e-6));
+            }
         }
     }
 }

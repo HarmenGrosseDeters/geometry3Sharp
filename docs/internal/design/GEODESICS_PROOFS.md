@@ -822,9 +822,9 @@ all 15 benchmark 64-bit result digests (`Distance`, `NearestSource`, `Windows`) 
    Now, for each non-boundary, non-bowtie interior vertex with valence `tc <= AngleMaxValence (1024)`:
    - Each incident triangle corner computes `u2 = |u|^2`, `w2 = |w|^2`, `c2 = |u x w|^2`, `y = sqrt(c2)`, `x = u . w`, and
      `CoreMath.Atan2(y, x)` on the unit-scaled coordinates `vx, vy, vz` (so `2^k` scales stay bit-identical and `fl(a - p)` has
-     relative error `<= u` regardless of UTM coordinate offsets). At extreme scales (`2^+/-600`) where the unscaled oracle's
-     `CornerAngle` would underflow/overflow `y.Lo` to `kind = 1`, the unit-scaled fast path keeps the true convex `kind = 0` and
-     preserves exact `2^k` scale invariance.
+     relative error `<= u` regardless of UTM coordinate offsets). The oracle's `CornerAngle`, which
+     decides near `2 pi`, brings each side to unit size first (exact powers of two): before, its fourth powers left the range from
+     `2^+/-256` on and gave `kind = 1`, so a few needle meshes got another `MaxErrorBound` at `2^+/-300` (#3930).
    - Guards `u2, w2 in (AngleLenSqLo = 1e-100, AngleLenSqHi = 1e100)` and `c2 > AngleSliverRelSq (1e-20) * (u2 * w2)` exclude
      overflow, subnormal loss, and ultra-thin slivers where `ExactInterval`'s `y.Lo` could hit 0.
    - `tools/ErrorBoundAudit/bounds.py` (`PGD-1`) proves in exact rationals (under the same `CoreMath.Atan2` correct-rounding
