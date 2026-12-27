@@ -655,7 +655,7 @@ namespace gs
                 if (filled == false) {
                     MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop) { CheckFill = false };   // (unchanged behaviour, #2657)
                     filled = filler.Apply();
-                    if (filled && loop.VertexCount >= 4) minimalFills.Add((loop, filler));
+                    if (filled && loop.VertexCount >= 4 && replace_folded_fill(loop, filler) == false) minimalFills.Add((loop, filler));
                 }
 				if (filled == false) {
                     if (Cancelled()) break;
