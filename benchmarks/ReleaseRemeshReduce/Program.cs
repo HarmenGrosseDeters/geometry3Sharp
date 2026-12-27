@@ -157,6 +157,7 @@ static class Program
         Console.Out.Flush();
         try {
             
+            SetArm(arm);
             var m = new DMesh3(input);
             var sw = Stopwatch.StartNew();
             var r = new Reducer(m) { PreventSelfIntersections = true, CountLostSurface = arm != "A" };
@@ -173,7 +174,15 @@ static class Program
         Console.Out.Flush();
     }
 
-    static void SetArm(string arm) { }
+    static void SetArm(string arm)
+    {
+        var f = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+        void Set(string name, double v) => typeof(Reducer).GetField(name, f).SetValue(null, v);
+        double w = 10, gross = 1, boost = 1;
+        if (arm.StartsWith("W")) w = double.Parse(arm.Substring(1));
+        if (arm.StartsWith("G")) { w = 3; gross = double.Parse(arm.Substring(1)); boost = 10.0 / 3; }
+        Set("SurfaceLossWeight", w); Set("SurfaceLossGross", gross); Set("SurfaceLossBoost", boost);
+    }
 
     static bool SameBits(DMesh3 a, DMesh3 b, double factor)
     {

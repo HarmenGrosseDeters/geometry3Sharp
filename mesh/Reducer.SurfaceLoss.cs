@@ -11,7 +11,8 @@ namespace g3
         // Where the surface around the edge is not folded, the new triangles lie over the old ones and the quadric says it all: nothing is measured there.
 
         /// <summary> the integral counts this many times: a quadric counts every triangle once for each of its corners, and more above that keeps thin walls better </summary>
-        const double SurfaceLossWeight = 10;
+        internal static double SurfaceLossWeight = 10, SurfaceLossGross = 1, SurfaceLossBoost = 1;     // (run branch only)
+        static double lost_cost(double err, double loss) { return loss > SurfaceLossGross * err ? Math.Max(err, SurfaceLossBoost * loss) : err; }
         /// <summary> no second look around more triangles than this (the work grows with the square of their number) </summary>
         const int SurfaceLossMaxTriangles = 256;
 
@@ -62,14 +63,14 @@ namespace g3
             double err = evaluate(ref q, EdgeQuadrics[eid].collapse_pt);
             double before = vertLoss[ev.a] + vertLoss[ev.b];
             edgeLoss[eid] = before;
-            edgeCost[eid] = Math.Max(err, before);
+            edgeCost[eid] = lost_cost(err, before);
             if (star_is_folded(ev.a, ev.b) == false)
                 return edgeCost[eid];
 
             double loss = before + surface_loss(ev.a, ev.b, EdgeQuadrics[eid].collapse_pt);
-            double best = Math.Max(err, loss);
+            double best = lost_cost(err, loss);
             // (an end on the border keeps its place)
-            if (loss > err && !(HaveBoundary && PreserveBoundaryShape && (IsBoundaryV(ev.a) || IsBoundaryV(ev.b)))) {
+            if (best > err && !(HaveBoundary && PreserveBoundaryShape && (IsBoundaryV(ev.a) || IsBoundaryV(ev.b)))) {
                 Vector3d pa = mesh.GetVertex(ev.a), pb = mesh.GetVertex(ev.b);
                 for (int k = 0; k < 3; ++k) {
                     Vector3d p = project(k == 0 ? pa : k == 1 ? pb : pa * 0.5 + pb * 0.5);
@@ -77,8 +78,8 @@ namespace g3
                     if (!(e < best))
                         continue;
                     double l = before + surface_loss(ev.a, ev.b, p);
-                    if (Math.Max(e, l) < best) {
-                        best = Math.Max(e, l);
+                    if (lost_cost(e, l) < best) {
+                        best = lost_cost(e, l);
                         loss = l;
                         EdgeQuadrics[eid].collapse_pt = p;
                     }

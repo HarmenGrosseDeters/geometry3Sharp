@@ -65,10 +65,10 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Canary, then today's Reducer (A) and the new cost (N) on fresh models (#4153)
+      - name: Canary, then today's Reducer (A) and the new cost with weight 10 (N), 3 and 6 on the models of run 52084334524, used up (#4153)
         env:
           PART: ${{ matrix.part }}
-          ARMS: A,N
+          ARMS: A,N,W3,W6
           RATIOS: r50,r25,r10
         run: |
           echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
