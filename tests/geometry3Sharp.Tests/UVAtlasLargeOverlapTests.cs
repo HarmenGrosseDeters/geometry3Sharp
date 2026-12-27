@@ -84,5 +84,83 @@ namespace geometry3Sharp.Tests
             Assert.True(all.Compute(), all.Error);
             Assert.Equal(0, all.SlimSkipped);
         }
+
+        [Fact]
+        public void LargeOverlappingChart_IsSplitByDistance_WithFewerCharts()
+        {
+            DMesh3 coil = Coil();
+            var byNormals = new UVAtlasGenerator(coil) { Method = UVAtlasGenerator.Methods.Charts, DistanceSplitFloor = int.MaxValue };
+            Assert.True(byNormals.Compute(), byNormals.Error);
+            UVAtlasGenerator g = ByDistance(coil);
+            Assert.True(g.DistanceSplits > 0, "no split by distance");
+            Assert.True(g.ChartCount < byNormals.ChartCount, g.ChartCount + " against " + byNormals.ChartCount);
+            Vector2d[] uv = g.UV;
+            int splits = g.DistanceSplits;
+            Assert.True(g.Compute(), g.Error);
+            Assert.Equal(splits, g.DistanceSplits);
+            Assert.Equal(uv, g.UV);
+            Assert.Equal(uv, ByDistance(coil).UV);
+            foreach (var s in Similarity.All().Where(s => s.IsExact))
+                Assert.Equal(uv, ByDistance(Invariance.Transformed(coil, s)).UV);
+        }
+
+        static UVAtlasGenerator ByDistance(DMesh3 m)
+        {
+            var g = new UVAtlasGenerator(m) { Method = UVAtlasGenerator.Methods.Charts, DistanceSplitFloor = 50, DistanceSplitShare = 10 };
+            Assert.True(g.Compute(), g.Status + " " + g.Error);
+            Assert.True(UVOverlap.Compute(g.AtlasMesh, g.UV).IsInjective, "overlaps");
+            Assert.Equal(m.TriangleCount, g.AtlasMesh.TriangleCount);
+            return g;
+        }
+
+        [Fact]
+        public void DistanceSplit_OnlyForLargeChartsWithUnevenSplitsAndAFreeChartBudget()
+        {
+            var g = new UVAtlasGenerator(Coil());
+            Assert.Equal(5000, g.DistanceSplitFloor);
+            Assert.Equal(500, g.DistanceSplitShare);
+            Assert.True(g.splitByDistanceInstead(5001, 10, 255, 1024));
+            Assert.False(g.splitByDistanceInstead(5000, 1, 1, 1024));
+            Assert.False(g.splitByDistanceInstead(5500, 11, 1, 1024));      // one in 500 is even enough
+            Assert.False(g.splitByDistanceInstead(5001, 10, 256, 1024));    // a quarter of the budget used
+            Assert.False(g.splitByDistanceInstead(5001, 10, 1, 255));       // a small budget
+            Assert.True(g.splitByDistanceInstead(5001, 10, 1, 256));
+        }
+
+        // a flat plate of 60 x 60 cells with a hole and a flap that rises from one side of the hole at 30 degrees and is
+        // longer than the hole is wide: unfolded it lies on the plate
+        static DMesh3 PlateWithFlap()
+        {
+            const int n = 60, length = 10;
+            var m = new DMesh3();
+            var at = new int[n + 1, n + 1];
+            for (int x = 0; x <= n; ++x)
+                for (int y = 0; y <= n; ++y)
+                    at[x, y] = m.AppendVertex(new Vector3d(x, y, 0));
+            Action<int, int, int, int> quad = (a, b, c, d) => { m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d); };
+            for (int x = 0; x < n; ++x)
+                for (int y = 0; y < n; ++y)
+                    if (!(x >= 25 && x < 30 && y >= 25 && y < 35))
+                        quad(at[x, y], at[x + 1, y], at[x + 1, y + 1], at[x, y + 1]);
+            var row = new int[7];
+            for (int j = 0; j < 7; ++j) row[j] = at[25, 27 + j];
+            for (int i = 1; i <= length; ++i) {
+                var next = new int[7];
+                for (int j = 0; j < 7; ++j)
+                    next[j] = m.AppendVertex(new Vector3d(25 + Math.Sqrt(0.75) * i, 27 + j, 0.5 * i));
+                for (int j = 0; j < 6; ++j)
+                    quad(row[j], next[j], next[j + 1], row[j + 1]);
+                row = next;
+            }
+            return m;
+        }
+
+        [Fact]
+        public void SplitThatCuresTheOverlap_IsKept()
+        {
+            UVAtlasGenerator g = ByDistance(PlateWithFlap());
+            Assert.Equal(0, g.DistanceSplits);
+            Assert.Equal(2, g.ChartCount);
+        }
     }
 }

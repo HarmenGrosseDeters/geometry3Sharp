@@ -187,6 +187,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshRobustRepair.SurfaceLost, body.ResultReason);
         }
 
+        /// <summary> the wall of a hollow space is repaired by itself, and the space is worth more than a sheet that hangs on it: no refusal there </summary>
+        [Fact]
+        public void TheWallOfAHollowSpace_IsNotRefused()
+        {
+            DMesh3 wall = BoxWithFin(1);
+            var r = new MeshRobustRepair(new DMesh3(wall));
+            Assert.False(r.Apply());
+            Assert.Equal(MeshRobustRepair.SurfaceLost, r.ResultReason);
+            DMesh3 closed = MeshRobustRepairHollows.repaired(new DMesh3(wall), () => false, true);
+            Assert.NotNull(closed);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(closed));
+            Assert.Equal(1, Invariance.Volume(closed), 6);
+        }
+
         [Fact]
         public void Reuse_AndARunWithoutLoss_LeaveNothingOfTheFirst()
         {
