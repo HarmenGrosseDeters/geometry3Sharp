@@ -81,7 +81,8 @@ namespace g3
     /// No subdivisions along top/base rings or height steps.
     /// cylinder triangles have groupid = 1, bottom cap = 2, top cap = 3, wedge faces 4 and 5
     /// Side normals follow the slope. Descending angles give the same solid, also facing outward.
-    /// With the default NoSharedVertices = false and a full 360 degree range the mesh is closed, with outward normals.
+    /// With the default NoSharedVertices = false and a full 360 degree range the mesh is closed, with outward normals. A vertex
+    /// shared by the side and a cap then carries the side's normal, at about a right angle to the cap (NoSharedVertices: one each).
     /// </summary>
     public class CappedCylinderGenerator : MeshGenerator
     {
@@ -227,6 +228,8 @@ namespace g3
     /// For the conical region, we use the planar disc parameterization (ie tip at .5,.5) rather than
     /// a cylinder-like projection
     /// Descending angles give the same solid as ascending ones, also facing outward.
+    /// With the default NoSharedVertices = false a vertex of the base rim carries the side's normal, which points away from the
+    /// base cap's faces (more than a right angle to them); set NoSharedVertices for one normal per face.
     /// </summary>
     public class ConeGenerator : MeshGenerator
     {
@@ -361,7 +364,8 @@ namespace g3
     /// Sections must be set before Generate() and ordered by SectionY. Note that NoSharedVertices defaults to true
     /// here, so the default result is not a closed mesh.
     /// Side normals follow the slope of the profile (a flat step has vertical normals); a shared ring gets the
-    /// normal halfway between its two bands.
+    /// normal halfway between its two bands. With NoSharedVertices false, a vertex of a band and a cap carries the band's
+    /// normal, not the cap's.
     /// </summary>
     public class VerticalGeneralizedCylinderGenerator : MeshGenerator
     {
