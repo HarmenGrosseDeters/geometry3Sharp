@@ -252,6 +252,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1.3, Bound(Plane((x, y) => 0), Fan(new Vector2d(3, 0), h(3, 0), h), inRegion: (r, ta, tb) => ta == 3), 12);
         }
 
+        // with both runs (the cut slope 50 above, the ground on t) the second one's region counts too
+        [Fact]
+        public void TheRegionOfTheSecondRunCounts()
+        {
+            Assert.Equal(2.0, Bound(Plane((x, y) => 0), Plane((x, y) => 50), Plane((x, y) => 1 + 0.1 * x), inRegion: (r, ta, tb) => r == 1), 12);
+            Assert.Equal(0.0, Bound(Plane((x, y) => 0), Plane((x, y) => 50), Plane((x, y) => 1 + 0.1 * x), inRegion: (r, ta, tb) => false), 12);
+        }
+
+        // a slope triangle with a corner at t's corner (0, 0) and the two others beyond t's longest edge: the first two points
+        // of the face are that corner, found twice, and the face has an area. Its deepest corner is on x + y = 10, at x = 20/3
+        [Fact]
+        public void AFaceWhoseFirstCornerIsFoundTwice_Counts()
+        {
+            var slope = new DMesh3();
+            Func<double, double, int> v = (x, y) => slope.AppendVertex(new Vector3d(x, y, -1 - 0.1 * x));
+            slope.AppendTriangle(v(0, 0), v(40, 20), v(20, 40));
+            Assert.Equal(1 + 2.0 / 3, Bound(Plane((x, y) => 0), slope, inRegion: (r, ta, tb) => true), 12);
+        }
+
         // a face in the region counts only if t reaches into it: t overlaps the slope triangle and the terrain triangle of
         // the face, and those overlap each other, but the three have no point, or only a line, in common
         [Fact]
