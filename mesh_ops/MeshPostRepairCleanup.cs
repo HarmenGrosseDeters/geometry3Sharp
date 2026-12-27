@@ -863,6 +863,14 @@ namespace gs
                     // (no shell encloses it by itself, but several bodies of the other orientation do together, eg a hollow across the joint of two that touch)
                     if (nestedIn == null && across_joints(boxes, overlaps[i], pts_i ?? (pts_i = pointsOf(i)), treeOf, j => mutual(i, j)))
                         around = -signs[i];
+                    // (the same for what lies in such a hollow, eg a body standing in it: the bodies around the hollow are around it too, but not
+                    // the hollows that a body around it has inside)
+                    else if (nestedIn != null) {
+                        int j = nestedIn.FindIndex(k => across_joints(boxes, overlaps[k].FindAll(l => l != i && boxes[l].Intersects(boxes[i]) && nestedIn.Contains(l) == false),
+                            pts_i ?? (pts_i = pointsOf(i)), treeOf, l => mutual(i, l) || (signs[k] != signs[i] && mutual(k, l))));
+                        if (j >= 0)
+                            around -= signs[nestedIn[j]];
+                    }
                     bool flag = inverted[i] ? around != 1 : (signs[i] > 0 && around == -1);
                     // (#3513) an inward shell around this one can be the wall of a hollow in a nearly closed open body, which no closed component shows: then it is no inverted
                     // body, and each such open body counts as one more outward shell around. (Asked at those walls and at an inward shell itself; not at an outward one: a body near the

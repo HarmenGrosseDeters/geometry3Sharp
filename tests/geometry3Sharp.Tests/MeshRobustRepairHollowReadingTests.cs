@@ -98,6 +98,42 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        /// <summary> what stands in a hollow across several bodies lies in those bodies too: it is not turned, and it stays in the result </summary>
+        [Fact]
+        public void ABodyInAHollowSpaceAcrossSeveralBodies_IsKept()
+        {
+            Func<double, bool, DMesh3> inside = (half, outward) => Box(new Vector3d(0.05, 0, 0), half * new Vector3d(1, 1, 1), outward);
+            DMesh3 hollow = Box(Vector3d.Zero, new Vector3d(0.7, 0.6, 0.6), false);
+            DMesh3 body = Joined(Left(), Right(), hollow, inside(0.4, true)), withHollow = Joined(inside(0.3, false), inside(0.4, true), hollow, Right(), Left());
+            // (a thin room around a core: the wall is turned on the outside and the inside)
+            DMesh3 thin = Joined(inside(0.4, false), Right(), inside(0.39, true), Left());
+            // most of the hollow lies in one of the bodies, and what stands in it reaches into both
+            DMesh3 mostly = Joined(Box(new Vector3d(-0.4, 0, 0), new Vector3d(0.6, 1, 1)), Box(new Vector3d(0.6, 0, 0), new Vector3d(0.4, 1, 1)), Box(new Vector3d(0, 0, 0), new Vector3d(0.7, 0.6, 0.6), false), Box(new Vector3d(0.2, 0, 0), new Vector3d(0.3, 0.4, 0.4)));
+            foreach (Similarity sim in Similarity.All())
+                Assert.Equal(sim.Name + " 0 0 0 0", sim.Name + " " + string.Join(" ", new[] { body, withHollow, thin, mostly }.Select(m => Flips(Invariance.Transformed(m, sim)))));
+            // in the hollow of one body: two that touch with a hollow across them; a shell in the hollow and in a second body that reaches into it; two thin hollow bodies inside out, which are turned
+            DMesh3 room = Joined(Box(Vector3d.Zero, new Vector3d(2, 2, 2)), Box(Vector3d.Zero, new Vector3d(1.5, 1.5, 1.5), false));
+            DMesh3 joint = Joined(room, Left(), Right(), hollow), twice = Joined(room, Box(new Vector3d(1.25, 0, 0), new Vector3d(1.75, 0.9, 0.9)), inside(0.4, false));
+            Func<double, DMesh3> turned = z => Joined(Box(new Vector3d(0, 0, z), new Vector3d(0.5, 0.5, 0.5), false), Box(new Vector3d(0, 0, z), 0.99999 * new Vector3d(0.5, 0.5, 0.5)));
+            // three hollows of one body that cross: the third lies in the two others together, and stays a hollow
+            Func<double, double, DMesh3> hole = (x, half) => Box(new Vector3d(x, 0, 0), new Vector3d(half, 0.5 + half, 0.5 + half), false);
+            DMesh3 crossing = Joined(Box(Vector3d.Zero, new Vector3d(2, 2, 2)), hole(-0.6, 0.62), hole(0.6, 0.62), hole(0, 0.4));
+            foreach (Similarity sim in Similarity.All())
+                Assert.Equal(sim.Name + " 0 0 0 4", sim.Name + " " + string.Join(" ", new[] { joint, twice, crossing, Joined(room, turned(-0.7), turned(0.7)) }.Select(m => Flips(Invariance.Transformed(m, sim)))));
+            // the file inside out: all of it is turned
+            foreach (DMesh3 m in new[] { body, withHollow, thin }) {
+                var mirror = new DMesh3(m);
+                mirror.ReverseOrientation();
+                Assert.Equal(Shells(m), Flips(mirror));
+            }
+            double rest = 8 - 1.4 * 1.44;
+            Assert.Equal(rest + 0.512, Invariance.Volume(Repaired(body).Mesh), 6);
+            Assert.Equal(rest + 0.512 - 0.216, Invariance.Volume(Repaired(withHollow).Mesh), 6);
+            Assert.Equal(8 - 0.512 + 0.78 * 0.78 * 0.78, Invariance.Volume(Repaired(thin).Mesh), 6);
+            Assert.Equal(rest + 0.6 * 0.64, Invariance.Volume(Repaired(mostly).Mesh), 6);
+        }
+        static int Shells(DMesh3 m) { var c = new MeshConnectedComponents(m); c.FindConnectedT(); return c.Count; }
+
         /// <summary> a hollow body with a thin wall, inside out as a whole, that touches another: its own inner wall is not around it, and both of its walls are turned </summary>
         [Fact]
         public void AThinHollowBodyInsideOut_BesideOneThatTouches_IsTurned()
@@ -134,6 +170,18 @@ namespace geometry3Sharp.Tests
             Assert.True(MeshRobustRepairHollows.HasInnerShell(input));
             Assert.False(MeshRobustRepairHollows.HasInnerShell(Joined(Left(), Right(), Box(Vector3d.Zero, new Vector3d(0.7, 0.6, 0.6)))));      // (it runs outward)
             Assert.False(MeshRobustRepairHollows.HasInnerShell(outside));
+        }
+
+        /// <summary> three bodies side by side, inside out, with a hollow for the most part in the middle one: that body is no hollow around it, so the hollow counts </summary>
+        [Fact]
+        public void AFilledHollow_InAFileInsideOut_IsCounted()
+        {
+            Func<double, DMesh3> body = x => Box(new Vector3d(x, 0, 0), new Vector3d(0.5, 1, 1), false);
+            DMesh3 file = Joined(body(-1), body(0), body(1), Box(new Vector3d(0.1, 0, 0), new Vector3d(0.3, 0.3, 0.3))), solid = Box(Vector3d.Zero, new Vector3d(1.5, 1, 1));
+            foreach (Similarity sim in Similarity.All()) {
+                DMesh3 given = Invariance.Transformed(file, sim);
+                Assert.Equal(sim.Name + " 1", sim.Name + " " + MeshRobustRepairHollows.Count(given, given, Invariance.Transformed(solid, sim)).Filled);
+            }
         }
 
         // a body with a hole in its top and a hollow space below it. depth: of the hollow's top below the hole
