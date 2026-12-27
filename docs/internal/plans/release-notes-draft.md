@@ -71,15 +71,10 @@ Cases where the library reports success and the result can be wrong:
   bodies are put back where possible; `BodiesLost` counts only those that are more than half missing.
 - `MeshAutoRepair` on its own can drop almost the whole surface of a cracked file and return `true`, when the cracks are just
   wider than the welding distance. `SolidBooleanPipeline` with `InputRepair` checks for this.
-- `TerrainSlopeDesign` with several toes: the end line of an open toe can cut off the slopes of the other toes, so the
-  volume is too small ([#4045](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4045)).
 - `TerrainSlopeDesign`: a wall that a toe reaches only at its start can stay uncut. `TerrainLeftAtToe` names such places
   only within `Tolerance` of the toe ([#3870](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3870)).
-- `TerrainScatteredTIN` on a turned grid: a border edge can be metres off the terrain while `MaxErrorMet` is true
-  ([#4108](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4108)).
-- `TerrainSlopeDesign` without `LocalFrame`, at map coordinates: catch lines can lie up to 5 mm off the slope surface
-  ([#3908](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3908)).
-- `TerrainSlopeDesign` with two open toes: the slope of one can reach past its end ([#3891](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3891)).
+- `SmoothedHoleFill` can return `true` although remeshing the surroundings tore the surface open ([#4178](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4178)).
+- `Reducer` with a projection target can leave a small separate part on the wrong side of the surface ([#4200](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4200)).
 - `MeshOffset` can leave out surface or gaps thinner than about a grid cell with status `Success`. `SurfaceComplete` and
   `BandCertified` are then false, except for parts thinner than about 0.02 cells and at most a cell away
   ([#2623](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2623)).
@@ -97,6 +92,7 @@ Other limits:
 
 - `TerrainSlopeDesign` without `LocalFrame`, at map coordinates, can refuse a design because of a pinched vertex
   ([#3896](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3896)); `LocalFrame` can avoid it.
+- `SmoothedHoleFill.OffsetDistance` has almost no effect with the default settings, as in 1.0.324 ([#4191](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4191)).
 - Exact booleans: some results with parts that touch along an edge still cross themselves there. They are reported as not
   clean ([#3379](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3379)).
 - Nearly coplanar terrain sheets can, rarely, give results that are reported as not clean (the case that was open is closed,
