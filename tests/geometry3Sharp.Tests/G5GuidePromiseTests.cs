@@ -42,6 +42,19 @@ namespace geometry3Sharp.Tests
                 CandidateCells = new List<Vector3i> { new Vector3i(0, 1, 1), new Vector3i(1, 1, 1) }
             };
             Assert.Contains("Implicit", Assert.Throws<ArgumentException>(sparse.Generate).Message);
+            sparse.HermiteF = (Vector3d a, Vector3d b, Vector3d crossing, out Vector3d point, out Vector3d normal) => {
+                point = normal = Vector3d.Zero;
+                return false;
+            };
+            Assert.Contains("Implicit", Assert.Throws<ArgumentException>(sparse.Generate).Message);
+            sparse.HermiteF = (Vector3d a, Vector3d b, Vector3d crossing, out Vector3d point, out Vector3d normal) => {
+                point = crossing;
+                normal = (crossing - new Vector3d(0.5, 0.5, 0.5)).Normalized;
+                return true;
+            };
+            sparse.Generate();
+            Assert.True(sparse.Mesh.TriangleCount > 0);
+            sparse.HermiteF = null;
             sparse.Implicit = ball;
             sparse.Generate();
             Assert.True(sparse.Mesh.TriangleCount > 0);

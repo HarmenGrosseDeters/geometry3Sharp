@@ -535,8 +535,7 @@ namespace g3
 
             // Hermite data per crossing
             int NC = crossings.Count;
-            if (NC > 0 && Implicit == null && HermiteF == null && HermiteLazyF == null)     // (the normals come from it)
-                throw new ArgumentException("DualContouring needs Implicit or HermiteF for the normals, also with CandidateCells");
+            gradientWithoutImplicit = false;
             Vector3d[] hpoints = new Vector3d[NC];
             Vector3d[] hnormals = new Vector3d[NC];
             Vector3d[] edgePoints = new Vector3d[NC];
@@ -605,6 +604,8 @@ namespace g3
                 gParallel.ForIndex(NC, compute_hermite);
             else
                 for (int ci = 0; ci < NC; ++ci) compute_hermite(ci);
+            if (gradientWithoutImplicit)        // (not thrown in the loop: it may run in parallel)
+                throw new ArgumentException("DualContouring needs Implicit for the normal of an edge that HermiteF gives none for");
             phase("hermite");
             if (CancelF()) return;
 
