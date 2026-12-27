@@ -35,6 +35,10 @@ namespace g3
         public EdgeLoop InitialBorderLoop;
 
         // [TODO] auto-mode for this option
+        /// <summary>
+        /// The plane of the cap; the wall runs from the loop straight to it. It has to lie on the open side of the loop. A plane behind the body gives a closed mesh around the
+        /// space beside the body: the body's own triangles keep their direction, so the whole is inside out (reverse it to have that space as a solid)
+        /// </summary>
         public Frame3f FlatClosePlane;
 
         // 0: the mean edge length of the mesh; a large or very long wall is then built straight (see LargeWallRows)
