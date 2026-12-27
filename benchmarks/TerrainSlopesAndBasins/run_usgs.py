@@ -81,6 +81,8 @@ class Cloud:
         self.bounds = json.loads(get(name + "/ept.json"))["bounds"]
         self.width = self.bounds[3] - self.bounds[0]
         self.nodes = json.loads(get(name + "/ept-hierarchy/0-0-0-0.json"))
+        if not self.nodes:  # (some data sets hold the word null there)
+            raise Dropped("no list of files")
 
     def count(self, key):
         s = "-".join(map(str, key))
