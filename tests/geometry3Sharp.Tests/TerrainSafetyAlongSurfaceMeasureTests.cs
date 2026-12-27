@@ -241,11 +241,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AFailedMeasurement_IsReported_NotZeroBelow()
         {
-            // a triangle of zero area next to the source (three collinear corners): PolyhedralGeodesicDistance refuses the band
+            // two corners of a triangle next to the source at one place: PolyhedralGeodesicDistance refuses the band
             // (DegenerateTriangles); the lines are drawn, but the measurement failed: AlongSurfaceMeasured false, NaN, 0
             DMesh3 m = Flat();
             const int n = 81;
-            m.SetVertex(40 * n + 42, new Vector3d(41.5, 40.5, 0));   // (42, 40) onto the diagonal from (41, 40) to (42, 41)
+            m.SetVertex(40 * n + 42, m.GetVertex(40 * n + 41));
             var sl = new TerrainSafetyLines(m, new[] { new List<Vector3d> { new Vector3d(40.45, 40.4, 0) } }, 8.0) {
                 Mode = TerrainSafetyLines.Modes.AlongSurface, MeasureAlongSurface = true };
             Assert.True(sl.Compute());
@@ -253,6 +253,48 @@ namespace geometry3Sharp.Tests
             Assert.False(sl.AlongSurfaceMeasured);
             Assert.True(double.IsNaN(sl.MinLineGeodesic));
             Assert.Equal(0, sl.LinePointsBelowSafetyDistance);
+        }
+
+        [Fact]
+        public void ATriangleWithThreeCornersOnOneLine_DoesNotStopTheMeasurement()
+        {
+            // the mesh stays a plane, so the measured distance is the straight one to the line's nearest point (#3930; before, the measurement failed)
+            DMesh3 m = Flat();
+            const int n = 81;
+            m.SetVertex(40 * n + 42, new Vector3d(41.5, 40.5, 0));   // (42, 40) onto the diagonal from (41, 40) to (42, 41)
+            var source = new Vector3d(40.45, 40.4, 0);
+            var sl = new TerrainSafetyLines(m, new[] { new List<Vector3d> { source } }, 8.0) {
+                Mode = TerrainSafetyLines.Modes.AlongSurface, MeasureAlongSurface = true };
+            Assert.True(sl.Compute());
+            Assert.True(sl.AlongSurfaceMeasured);
+            double straight = sl.Lines.SelectMany(l => l).Min(p => p.Distance(source));
+            Assert.True(Math.Abs(sl.MinLineGeodesic - straight) <= 1e-4 * 1.5 + 1e-6, $"{sl.MinLineGeodesic} vs {straight}");
+        }
+
+        [Fact]
+        public void NextToANeedle_TheProvenDistancesAreUsed()
+        {
+            // two vertices 3e-12 apart on an uneven terrain: the first run on the band is refused, the second attempt proves its distances and, since #3930, has the paths the measurement needs
+            const int n = 81;
+            DMesh3 Terrain(double least)
+            {
+                DMesh3 m = Flat(); var r = new Random(226); double height = 0.3 * r.NextDouble(); r.Next();
+                foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); if (Math.Abs(p.x - 40.5) > 4 || Math.Abs(p.y - 40.5) > 4) continue; p.z = height * r.NextDouble(); m.SetVertex(v, p); }
+                r.Next(); r.Next(); r.Next(); int a = 41 * n + 40, b = a + 1; double apart = Math.Max(least, Math.Pow(10, -6 - 9 * r.NextDouble()));
+                m.SetVertex(b, m.GetVertex(a) + apart * (m.GetVertex(b) - m.GetVertex(a)));
+                return m;
+            }
+            var source = new Vector3d(40.45, 40.4, 0);
+            var sl = new TerrainSafetyLines(Terrain(0), new[] { new List<Vector3d> { source } }, 8.0) { Mode = TerrainSafetyLines.Modes.AlongSurface, MeasureAlongSurface = true };
+            Assert.True(sl.Compute()); Assert.True(sl.AlongSurfaceMeasured);
+            // the same line on the terrain with the two vertices 1e-4 apart, which the first run answers; the source as a vertex
+            DMesh3 open = Terrain(1e-4); int near = MeshQueries.FindNearestTriangle_LinearSearch(open, source); Assert.Equal(MeshResult.Ok, open.PokeTriangle(near, MeshQueries.TriangleDistance(open, near, source).TriangleBaryCoords, out DMesh3.PokeTriangleInfo poked));
+            var g = new PolyhedralGeodesicDistance(open) { SecondAttempt = false }; Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { poked.new_vid })); var tree = new DMeshAABBTree3(open, true); double least = double.MaxValue;
+            foreach (Vector3d p in sl.Lines.SelectMany(l => l)) {
+                int t = tree.FindNearestTriangle(p); PolyhedralGeodesicPath path = g.TracePath(t, MeshQueries.TriangleDistance(open, t, p).TriangleBaryCoords); Assert.Equal(PolyhedralGeodesicPathStatus.Ok, path.Status);
+                least = Math.Min(least, path.Distance);
+            }
+            Assert.InRange(sl.MinLineGeodesic, least - 3e-4, least + 3e-4);
         }
 
         [Fact]

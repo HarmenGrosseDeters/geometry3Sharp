@@ -620,10 +620,11 @@ namespace gs
             // bulges further out and was cut off there: where a node on the border of the grid is still inside, pad the
             // grid (by unreferenced vertices, whole cells below the first one so the nodes stay where they are) and redo.
             // A bulge reaches about the size of the opening: at most twice the longest side of the mesh is added on each
-            // side. How far it reaches is first looked up on a grid of 4 times the cell. No padding for a closed mesh, which
-            // has no opening (only rough winding numbers at a tiny iso value reach its grid border), nor for an iso value of 0
+            // side. How far it reaches is first looked up on a grid of 4 times the cell. No padding for a closed mesh, whose winding
+            // number is 0 outside (unless some of its triangles run the other way: then the surface bulges there as in front of an opening;
+            // only rough winding numbers at a tiny iso value reach its grid border), nor for an iso value of 0
             // or less, where the outside is inside.
-            double cap = WindingIso > 0 && !Mesh.IsClosed() ? Math.Max(8, Math.Ceiling(2 * (high - low).MaxAbs / cellSize)) : 0;
+            double cap = WindingIso > 0 && !(Mesh.IsClosed() && ExactMeshBoolean.IsWindingClosed(Mesh)) ? Math.Max(8, Math.Ceiling(2 * (high - low).MaxAbs / cellSize)) : 0;
             MeshWindingNumberGrid mwn;
             int evaluations = 0, nextPadding = 0;
             for (int padding = 0; ; padding = nextPadding) {
