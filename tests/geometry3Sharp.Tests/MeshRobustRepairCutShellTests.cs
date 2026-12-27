@@ -53,45 +53,43 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        static void AssertKeptInEveryFrame(DMesh3 input, double volume, double tolerance, int solidifyResolution)
+        // the repair of input in this frame is a clean solid of this volume with the space kept; in the frames scaled by a power of two the same bit for bit as in its own, also run twice on one instance
+        static void AssertKept(DMesh3 input, double volume, double tolerance, int solidifyResolution, string frame)
         {
+            Similarity sim = Similarity.ByName(frame);
             DMesh3 first = null;
-            foreach (Similarity sim in Similarity.All()) {
-                var r = new MeshRobustRepair(Invariance.Transformed(input, sim)) { SolidifyResolution = solidifyResolution };
-                // (twice on one instance)
-                for (int run = 0; run < (first == null ? 2 : 1); ++run) {
-                    r.Mesh = Invariance.Transformed(input, sim);
-                    Assert.True(r.Apply(), sim.Name + ": " + r.ResultReason);
-                    Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
-                    Assert.True(r.Mesh.IsClosed());
-                    Assert.Equal(0, r.HollowSpacesFilled);
-                    DMesh3 back = Invariance.MappedBack(r.Mesh, sim);
-                    Assert.True(Math.Abs(Invariance.Volume(back) - volume) < tolerance, sim.Name + ": " + Invariance.Volume(back));
-                    if (sim.IsExact) {
-                        first = first ?? back;
-                        Assert.Equal("", Invariance.Difference(first, back));
-                    }
-                }
+            var r = new MeshRobustRepair(new DMesh3()) { SolidifyResolution = solidifyResolution };
+            foreach (Similarity s in sim.IsExact ? new[] { Similarity.Identity, sim } : new[] { sim }) {
+                r.Mesh = Invariance.Transformed(input, s);
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+                Assert.True(r.Mesh.IsClosed());
+                Assert.Equal(0, r.HollowSpacesFilled);
+                Assert.False(r.AcceptedAsGiven);
+                DMesh3 back = Invariance.MappedBack(r.Mesh, s);
+                Assert.True(Math.Abs(Invariance.Volume(back) - volume) < tolerance, "volume " + Invariance.Volume(back));
+                first = first ?? back;
+                Assert.Equal("", Invariance.Difference(first, back));
             }
         }
 
-        [Fact]
-        public void AHollowInAShellOfTwoHalves_IsKept()
+        [Theory, MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void AHollowInAShellOfTwoHalves_IsKept(string frame)
         {
-            AssertKeptInEveryFrame(Together(Halves(0.005), Box(Half, 2, true)), HollowBody, 0.05, 64);
+            AssertKept(Together(Halves(0.005), Box(Half, 2, true)), HollowBody, 0.05, 64, frame);
         }
 
-        [Fact]
-        public void AHollowInAShellOfSixLooseFaces_IsKept()
+        [Theory, MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void AHollowInAShellOfSixLooseFaces_IsKept(string frame)
         {
             // the faces enclose nothing one by one: the wall of the hollow, inward, has the only volume, and the file as a whole looked inside out
-            AssertKeptInEveryFrame(Together(SixFaces(0.01), Box(0.3, 2, true)), 8 - 8 * 0.027, 0.25, 32);
+            AssertKept(Together(SixFaces(0.01), Box(0.3, 2, true)), 8 - 8 * 0.027, 0.25, 32, frame);
         }
 
-        [Fact]
-        public void ABodyInTheHollow_IsKeptToo()
+        [Theory, MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ABodyInTheHollow_IsKeptToo(string frame)
         {
-            AssertKeptInEveryFrame(Together(Halves(0.005), Box(Half, 2, true), Box(0.3, 1)), HollowBody + 8 * 0.027, 0.05, 64);
+            AssertKept(Together(Halves(0.005), Box(Half, 2, true), Box(0.3, 1)), HollowBody + 8 * 0.027, 0.05, 64, frame);
         }
 
         static void CountShells(DMesh3 input, DMesh3 result, out int filled, out int unclear)
@@ -186,25 +184,11 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        [Fact]
-        public void APocketWithAWallOfMixedDirections_IsNotFilled()
+        [Theory, MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void APocketWithAWallOfMixedDirections_IsNotFilled(string frame)
         {
-            DMesh3 whole = BoxWithPocket(i => false, false, out double volume);
-            Assert.Equal(volume, Invariance.Volume(whole), 9);
-            DMesh3 input = BoxWithPocket(i => i % 4 != 0, true, out _), first = null;
-            foreach (Similarity sim in Similarity.All()) {
-                var r = new MeshRobustRepair(Invariance.Transformed(input, sim)) { SolidifyResolution = 48 };
-                Assert.True(r.Apply(), sim.Name + ": " + r.ResultReason);
-                Assert.False(r.AcceptedAsGiven, sim.Name);
-                Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
-                Assert.True(r.Mesh.IsClosed());
-                DMesh3 back = Invariance.MappedBack(r.Mesh, sim);
-                Assert.True(Math.Abs(Invariance.Volume(back) - volume) < 0.05 * volume, sim.Name + ": " + Invariance.Volume(back));
-                if (sim.IsExact) {
-                    first = first ?? back;
-                    Assert.Equal("", Invariance.Difference(first, back));
-                }
-            }
+            Assert.Equal(8 - 1.2 * 1.2 * 1.5, Invariance.Volume(BoxWithPocket(i => false, false, out double volume)), 9);
+            AssertKept(BoxWithPocket(i => i % 4 != 0, true, out _), volume, 0.05 * volume, 32, frame);
         }
 
         [Fact]
@@ -214,8 +198,7 @@ namespace geometry3Sharp.Tests
             var solid = MeshRepairMetrics.SolidReference.Unoriented(reading);
             bool Mixed(Func<int, bool> turned, DMesh3 result)
             {
-                bool mixed = MeshRepairMetrics.DiffersAtAMixedWall(solid, MeshRepairMetrics.SolidReference.Unoriented(BoxWithPocket(turned, false, out _)), MeshRepairMetrics.SolidReference.Unoriented(result));
-                return mixed;
+                return MeshRepairMetrics.DiffersAtAMixedWall(solid, MeshRepairMetrics.SolidReference.Unoriented(BoxWithPocket(turned, false, out _)), MeshRepairMetrics.SolidReference.Unoriented(result));
             }
             DMesh3 filled = Box(1, 1);
             Assert.True(Mixed(i => i % 4 != 0, filled));
