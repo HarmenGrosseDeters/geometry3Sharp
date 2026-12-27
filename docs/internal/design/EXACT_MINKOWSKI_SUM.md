@@ -122,6 +122,8 @@ Every plane is verified against all vertices with `ExactPredicates.Orient3d` on 
 
 **Rounding.** The joined pieces give the same solid with other vertices and faces, so now and then its rounding leaves a defect where that of the single patches leaves none (8 of 1,091 random solids; the other way round 13). If the result is not `RoundingClean`, the sum is therefore computed once more with single patches and groups of 8, and that result is taken if it is clean. So no case that is clean with single patches is lost. `Counts["single_patch_retry"]` is 1 if the second result was taken and 0 if not; without a retry it is absent. Each try has the full `MaxArrangementPieces`. With `SafeRounding = false` nothing is retried.
 
+**Contacts and leftovers.** The union accepts two corners at one position as a contact; the sum does not (`IsRoundedMeshClean`). If the last union leaves such corners, a second `MeshRoundingRepair` without `SharedPositionsTouch` moves them apart within what the first one left of the bound. If that fails, the last union runs once more with `RoundingLeftoverCure` (which needs the exact points and can take seconds), at most once per sum; the try with single patches comes last and does without it.
+
 **Refusals.** The number of pieces only grows, so the joining ends as soon as it has more than `MaxPatchHulls`; `Counts["patch_count"]` is then the limit plus one.
 
 **Dropping contained pieces gains nothing.** `conv(P) ⊕ C ⊂ conv(Q) ⊕ C` holds only if `conv(P) ⊂ conv(Q)` (cancellation law for convex bodies). By (1) the triangles of `P` do not enter the open hull of `Q`, so this happens only for coplanar leftovers.

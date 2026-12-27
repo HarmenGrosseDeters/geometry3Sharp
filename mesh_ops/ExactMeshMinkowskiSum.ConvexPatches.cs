@@ -28,11 +28,13 @@ namespace g3
             var sw = Stopwatch.StartNew();
             var other = new ExactMeshMinkowskiSum(MeshA, MeshB) {
                 ReadOneSide = false,       // (they are read already)
+                LeftoverCure = false,
                 JoinConvexPatches = false, TreeGroupSize = Math.Max(TreeGroupSize, SinglePatchGroupSize), SafeRounding = SafeRounding, StrictRounding = StrictRounding,
                 RoundingMaxDisplacement = RoundingMaxDisplacement, UnionMode = UnionMode, SingleArrangementPatchLimit = SingleArrangementPatchLimit,
                 MaxConvexPointPairs = MaxConvexPointPairs, MaxPatchHulls = MaxPatchHulls, MaxArrangementPieces = MaxArrangementPieces, Cancellation = Cancellation
             };
             bool clean = other.Compute() && other.RoundingClean;
+            CuresForTests += other.CuresForTests;
             if (other.Status == MinkowskiStatus.Cancelled)
                 return fail(MinkowskiStatus.Cancelled, other.Error);
             if (clean) {
@@ -50,11 +52,11 @@ namespace g3
             Result = o.Result; Status = o.Status; Error = o.Error; ExecutionPath = o.ExecutionPath; RoundingClean = o.RoundingClean;
             ExactInputsToUnion = o.ExactInputsToUnion; HasSingleExactVolume = o.HasSingleExactVolume;
             MaxInputSumRoundingError = o.MaxInputSumRoundingError; MaxRoundingDrift = o.MaxRoundingDrift;
-            ExactVolumeNumerator = o.ExactVolumeNumerator; ExactVolumeDenominator = o.ExactVolumeDenominator; ExactVolume = o.ExactVolume;
+            exactVolume = o.exactVolume; ExactVolume = o.ExactVolume;
             RoundedVolumeNumerator = o.RoundedVolumeNumerator; RoundedVolumeDenominator = o.RoundedVolumeDenominator; RoundedVolume = o.RoundedVolume;
             RoundingVolumeDifference = o.RoundingVolumeDifference; RoundingVolumeRelativeDifference = o.RoundingVolumeRelativeDifference;
             ResultExactVertices = o.ResultExactVertices; PreRoundingTopology = o.PreRoundingTopology;
-            ExactVolumeRational = o.ExactVolumeRational; RoundedVolumeRational = o.RoundedVolumeRational;
+            RoundedVolumeRational = o.RoundedVolumeRational;
             Counts = o.Counts; PhaseMilliseconds = o.PhaseMilliseconds;
             ExactOrient3dCalls = o.ExactOrient3dCalls; BigIntOrient3dCalls = o.BigIntOrient3dCalls;
         }

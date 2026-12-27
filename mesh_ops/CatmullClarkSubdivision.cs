@@ -33,10 +33,10 @@ namespace gs
         /// <summary> Rule applied to boundary edges and vertices. </summary>
         public SubdivisionBoundaryMode BoundaryMode = SubdivisionBoundaryMode.Smooth;
 
-        /// <summary> When true, projects final vertices onto the exact Catmull-Clark limit surface. </summary>
+        /// <summary> When true, projects final vertices onto the Catmull-Clark limit surface. Exact except at vertices where a single crease ends, and only if every finite sharpness is at most <see cref="Levels"/>. </summary>
         public bool ProjectToLimitSurface = false;
 
-        /// <summary> When true, computes analytic unit limit normals at every output vertex in <see cref="LimitNormals"/>. Pinned boundary, crease, and corner vertices receive a single area-weighted average corner normal. </summary>
+        /// <summary> When true, computes analytic unit limit normals at every output vertex in <see cref="LimitNormals"/> (same exactness conditions as <see cref="ProjectToLimitSurface"/>). Pinned boundary, crease, and corner vertices receive a single area-weighted average corner normal. </summary>
         public bool ComputeLimitNormals = false;
 
         /// <summary> Maximum allowed face count before allocating each subdivision level. Must be positive. </summary>
@@ -390,6 +390,16 @@ namespace gs
                         ef1[eid] = f;
                     }
                     faceEdges[k] = eid;
+                }
+            }
+
+            foreach (KeyValuePair<long, double> kv in creases) {
+                if (!edgeMap.ContainsKey(kv.Key)) {
+                    int a = (int)(kv.Key >> 32);
+                    int b = (int)(uint)kv.Key;
+                    status = SubdivisionStatus.InvalidInput;
+                    error = $"Crease vertex pair ({a}, {b}) does not form an edge in the input mesh.";
+                    return null;
                 }
             }
 

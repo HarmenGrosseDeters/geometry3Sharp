@@ -67,6 +67,27 @@ namespace geometry3Sharp.Tests
             Assert.True(3 * judged < 2 * judgedAnew && 2 * rays < raysAnew && refused > 0, all);
         }
 
+        // #4338: a part above the limit is not judged. Its vertices are not counted again for every proposed edit beside it
+        [Fact]
+        public void ThatAPartIsTooLarge_IsNotCountedAgain()
+        {
+            long counted = 0, countedAnew = 0;
+            foreach (Similarity s in Similarity.All()) {
+                var r = new Random(3);
+                // (1,538 vertices, and small parts on one of its walls)
+                var parts = new List<DMesh3> { Rough(r, Vector3d.Zero, 1, 16, 1e-12) };
+                for (int i = 0; i < 40; ++i)
+                    parts.Add(Rough(r, new Vector3d(1, (i % 7 - 3) / 4.0, (i / 7 - 3) / 4.0), 1e-9 * (1 + i % 3), 2, 1e-9));
+                DMesh3 m = Invariance.Transformed(MeshRobustRepairResolvesTests.Joined(parts.ToArray()), s);
+                MeshRoundingRepair anew = Rounded(m, true), now = Rounded(m, false);
+                Assert.Equal(MeshRoundingRepairPartnerListsTests.Hash(anew.Mesh), MeshRoundingRepairPartnerListsTests.Hash(now.Mesh));
+                Assert.Equal((anew.Evaluations, anew.PartJumpsRefused, anew.RemainingIntersections, anew.ExactPairTests), (now.Evaluations, now.PartJumpsRefused, now.RemainingIntersections, now.ExactPairTests));
+                Assert.True(now.Collapses > 100, s.Name);
+                counted += now.PartVerticesCounted; countedAnew += anew.PartVerticesCounted;
+            }
+            Assert.True(countedAnew > 100000 && 3 * counted < countedAnew, $"counted {counted} of {countedAnew}");
+        }
+
         // two boxes that touch at a corner, their vertices there a rounding apart, crossed by the corner of a third one
         static DMesh3 Touching()
         {

@@ -235,6 +235,7 @@ namespace g3
             vertices = new DVector<double>(copy.vertices);
 
             normals = (bNormals && copy.normals != null) ? new DVector<float>(copy.normals) : null;
+            NormalsLeftOut = bNormals && copy.NormalsLeftOut;
             colors = (bColors && copy.colors != null) ? new DVector<float>(copy.colors) : null;
             uv = (bUVs && copy.uv != null) ? new DVector<float>(copy.uv) : null;
 
@@ -277,6 +278,7 @@ namespace g3
             max_group_id = 0;
 
             normals = (bNormals && copy.HasVertexNormals) ? new DVector<float>() : null;
+            NormalsLeftOut = bNormals && copy is DMesh3 source && source.NormalsLeftOut;
             colors = (bColors && copy.HasVertexColors) ? new DVector<float>() : null;
             uv = (bUVs && copy.HasVertexUVs) ? new DVector<float>() : null;
             triangle_groups = (copy.HasTriangleGroups) ? new DVector<int>() : null;
@@ -713,6 +715,16 @@ namespace g3
 
 
 
+        // set for a mesh that an operation built without vertex normals because it has no real ones to give (#4360): the mesh
+        // deformers compute the normals of such a mesh, but not of one whose caller made it without or discarded them. Copies
+        // and submeshes keep it; serialization does not
+        internal bool NormalsLeftOut;
+
+        internal static DMesh3 WithoutNormals()
+        {
+            return new DMesh3(false) { NormalsLeftOut = true };
+        }
+
         public void EnableVertexNormals(Vector3f initial_normal)
         {
             if (HasVertexNormals)
@@ -729,6 +741,7 @@ namespace g3
             updateTimeStamp(false);
         }
         public void DiscardVertexNormals() {
+            NormalsLeftOut = false;
             if (HasVertexNormals == false)
                 return;
             normals = null;

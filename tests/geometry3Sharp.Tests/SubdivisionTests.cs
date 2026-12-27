@@ -1356,7 +1356,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void FractionalCreases_AreContinuousAcrossBoundaryAndMixedInfiniteRegimes()
+        public void FractionalCreases_SingleFractionalEdge_IsContinuousAcrossBoundaryAndMixedInfiniteRegimes()
         {
             Func<double, double, double> zFn = (x, y) => 0.3 * (x * x - y * y) + 0.15 * x * y;
             DPolyMesh qFan = MakeBoundaryFanPoly(3, zFn);
@@ -1702,6 +1702,226 @@ namespace geometry3Sharp.Tests
                 }
             }
             Assert.True(loopFlatVerts > 25);
+        }
+
+        [Fact]
+        public void SetCrease_NonEdgeOrOutOfRange_ReturnsInvalidInput()
+        {
+            DPolyMesh cube = MakeCubePoly();
+            var cc = new CatmullClarkSubdivision { Input = cube, Levels = 1 };
+            cc.SetCrease(0, 6, double.PositiveInfinity); // space diagonal, not an edge
+            Assert.False(cc.Compute());
+            Assert.Equal(SubdivisionStatus.InvalidInput, cc.Status);
+            cc.ClearCreases();
+            cc.SetCrease(0, 99999, 2.0);
+            Assert.False(cc.Compute());
+            Assert.Equal(SubdivisionStatus.InvalidInput, cc.Status);
+
+            DMesh3 tet = MakeTetrahedron();
+            var loop = new LoopSubdivision { Input = tet, Levels = 1 };
+            loop.SetCrease(0, 99999, 2.0);
+            Assert.False(loop.Compute());
+            Assert.Equal(SubdivisionStatus.InvalidInput, loop.Status);
+
+            DMesh3 oct = MakeOctahedron();
+            // Vertices 0 and 5 are opposite poles of the octahedron (no edge between them)
+            var loop2 = new LoopSubdivision { Input = oct, Levels = 1 };
+            int vFar = -1;
+            foreach (int v in oct.VertexIndices()) {
+                if (v != 0 && oct.FindEdge(0, v) == DMesh3.InvalidID) { vFar = v; break; }
+            }
+            Assert.True(vFar >= 0);
+            loop2.SetCrease(0, vFar, double.PositiveInfinity);
+            Assert.False(loop2.Compute());
+            Assert.Equal(SubdivisionStatus.InvalidInput, loop2.Status);
+        }
+
+        [Fact]
+        public void LimitProjection_ExactCases_Level2MatchesLevel5()
+        {
+            // No creases, finite sharpness <= 2, and fractional sharpness 0.5:
+            // Levels=2 with ProjectToLimitSurface must match Levels=5 with ProjectToLimitSurface on original vertices.
+            DPolyMesh cube = MakeCubePoly();
+            DMesh3 oct = MakeOctahedron();
+
+            var cc2 = new CatmullClarkSubdivision { Input = cube, Levels = 2, ProjectToLimitSurface = true, UseParallel = false };
+            var cc5 = new CatmullClarkSubdivision { Input = cube, Levels = 5, ProjectToLimitSurface = true, UseParallel = false };
+            Assert.True(cc2.Compute(), cc2.Error);
+            Assert.True(cc5.Compute(), cc5.Error);
+            for (int v = 0; v < cube.VertexCount; ++v)
+                Assert.True((cc2.Result.GetVertex(v) - cc5.Result.GetVertex(v)).Length < 1e-12, $"CC smooth vertex {v}");
+
+            cc2.SetCrease(0, 1, 2.0); cc5.SetCrease(0, 1, 2.0);
+            cc2.SetCrease(1, 2, 0.5); cc5.SetCrease(1, 2, 0.5);
+            Assert.True(cc2.Compute(), cc2.Error);
+            Assert.True(cc5.Compute(), cc5.Error);
+            for (int v = 0; v < cube.VertexCount; ++v)
+                Assert.True((cc2.Result.GetVertex(v) - cc5.Result.GetVertex(v)).Length < 1e-12, $"CC finite crease vertex {v}");
+
+            var l2 = new LoopSubdivision { Input = oct, Levels = 2, ProjectToLimitSurface = true, UseParallel = false };
+            var l5 = new LoopSubdivision { Input = oct, Levels = 5, ProjectToLimitSurface = true, UseParallel = false };
+            l2.SetCrease(0, 2, 2.0); l5.SetCrease(0, 2, 2.0);
+            l2.SetCrease(0, 3, 0.5); l5.SetCrease(0, 3, 0.5);
+            Assert.True(l2.Compute(), l2.Error);
+            Assert.True(l5.Compute(), l5.Error);
+            for (int v = 0; v < oct.VertexCount; ++v)
+                Assert.True((l2.Result.GetVertex(v) - l5.Result.GetVertex(v)).Length < 1e-12, $"Loop finite crease vertex {v}");
+        }
+
+        [Fact]
+        public void Loop_Valence3Weight_AndSharpnessDecay_MatchHandComputed()
+        {
+            // Mutant killer: Loop valence-3 smooth weight beta(3) = 3/16 (not 3/17).
+            DMesh3 tet = MakeTetrahedron();
+            var loop = new LoopSubdivision { Input = tet, Levels = 1, UseParallel = false };
+            Assert.True(loop.Compute(), loop.Error);
+            for (int v = 0; v < 4; ++v) {
+                Vector3d sum = Vector3d.Zero;
+                foreach (int nb in tet.VtxVerticesItr(v))
+                    sum += tet.GetVertex(nb);
+                Vector3d expected = (1.0 - 3.0 * (3.0 / 16.0)) * tet.GetVertex(v) + (3.0 / 16.0) * sum;
+                Assert.True((loop.Result.GetVertex(v) - expected).Length < 1e-14, $"Tet v{v} mismatch");
+            }
+
+            // Mutant killer: sharpness decays by 1.0 per level (not 0.9):
+            // sharpness 2 for Levels=3 must match 2 infinite levels followed by 1 smooth level.
+            DPolyMesh cube = MakeCubePoly();
+            var ccDirect = new CatmullClarkSubdivision { Input = cube, Levels = 3, UseParallel = false };
+            ccDirect.SetCrease(0, 1, 2.0);
+            Assert.True(ccDirect.Compute(), ccDirect.Error);
+
+            var ccInf2 = new CatmullClarkSubdivision { Input = cube, Levels = 2, UseParallel = false };
+            ccInf2.SetCrease(0, 1, double.PositiveInfinity);
+            Assert.True(ccInf2.Compute(), ccInf2.Error);
+            var ccSmooth1 = new CatmullClarkSubdivision { Input = ccInf2.Result, Levels = 1, UseParallel = false };
+            Assert.True(ccSmooth1.Compute(), ccSmooth1.Error);
+
+            Assert.Equal(ccSmooth1.Result.VertexCount, ccDirect.Result.VertexCount);
+            int sharedCount = ccInf2.Result.VertexCount;
+            for (int v = 0; v < sharedCount; ++v)
+                Assert.True((ccDirect.Result.GetVertex(v) - ccSmooth1.Result.GetVertex(v)).Length < 1e-13, $"CC decay v{v}");
+            for (int v = sharedCount; v < ccDirect.Result.VertexCount; ++v) {
+                Vector3d p = ccDirect.Result.GetVertex(v);
+                double best = double.PositiveInfinity;
+                for (int u = sharedCount; u < ccSmooth1.Result.VertexCount; ++u)
+                    best = Math.Min(best, (p - ccSmooth1.Result.GetVertex(u)).Length);
+                Assert.True(best < 1e-13, $"CC decay unmatched level-3 v{v}, best={best}");
+            }
+        }
+
+        [Fact]
+        public void CreaseBlending_TwoFractional_AndTwoInfinitePlusFractional_MatchHandComputed()
+        {
+            // Unit cube vertex 0 = (0,0,0), incident edges to (1,0,0), (0,1,0), (0,0,1).
+            DPolyMesh cube = MakeCubePoly();
+            int v0 = 0;
+            Vector3d p0 = cube.GetVertex(v0);
+            // Smooth reference for vertex 0
+            var ccSmooth = new CatmullClarkSubdivision { Input = cube, Levels = 1, UseParallel = false };
+            Assert.True(ccSmooth.Compute(), ccSmooth.Error);
+            Vector3d vSmooth = ccSmooth.Result.GetVertex(v0);
+
+            // Identify neighbors of v0
+            var nbs = new List<int>();
+            for (int f = 0; f < cube.FaceCount; ++f) {
+                int s = cube.FaceOffsets[f], e = cube.FaceOffsets[f + 1];
+                for (int k = s; k < e; ++k) {
+                    if (cube.FaceIndices[k] == v0) {
+                        int prev = cube.FaceIndices[k > s ? k - 1 : e - 1];
+                        int next = cube.FaceIndices[k + 1 < e ? k + 1 : s];
+                        if (!nbs.Contains(prev)) nbs.Add(prev);
+                        if (!nbs.Contains(next)) nbs.Add(next);
+                    }
+                }
+            }
+            Assert.Equal(3, nbs.Count);
+
+            // Mutant killer: two fractional creases (0.5 each) blend with half the sum (0.5), not sum (1.0).
+            var ccTwoFrac = new CatmullClarkSubdivision { Input = cube, Levels = 1, UseParallel = false };
+            ccTwoFrac.SetCrease(v0, nbs[0], 0.5);
+            ccTwoFrac.SetCrease(v0, nbs[1], 0.5);
+            Assert.True(ccTwoFrac.Compute(), ccTwoFrac.Error);
+            Vector3d vCrease = 0.75 * p0 + 0.125 * cube.GetVertex(nbs[0]) + 0.125 * cube.GetVertex(nbs[1]);
+            Vector3d expectedTwoFrac = 0.5 * vSmooth + 0.5 * vCrease;
+            Assert.True((ccTwoFrac.Result.GetVertex(v0) - expectedTwoFrac).Length < 1e-13,
+                $"Two-frac got {ccTwoFrac.Result.GetVertex(v0)}, expected {expectedTwoFrac}");
+
+            // Mutant killer: two infinite creases + one fractional (0.5) blend toward corner p0 (blend factor 0.5).
+            var ccTwoInf = new CatmullClarkSubdivision { Input = cube, Levels = 1, UseParallel = false };
+            ccTwoInf.SetCrease(v0, nbs[0], double.PositiveInfinity);
+            ccTwoInf.SetCrease(v0, nbs[1], double.PositiveInfinity);
+            ccTwoInf.SetCrease(v0, nbs[2], 0.5);
+            Assert.True(ccTwoInf.Compute(), ccTwoInf.Error);
+            Vector3d expectedTwoInf = 0.5 * vCrease + 0.5 * p0;
+            Assert.True((ccTwoInf.Result.GetVertex(v0) - expectedTwoInf).Length < 1e-13,
+                $"Two-inf+frac got {ccTwoInf.Result.GetVertex(v0)}, expected {expectedTwoInf}");
+        }
+
+        [Fact]
+        public void CatmullClark_AsymmetricBorderNormal_AndNGonAlpha_MatchLimit()
+        {
+            // Mutant killer: border normal with 2 faces (factor 4 vs 3) on an asymmetric open quad strip.
+            DPolyMesh strip = MakeQuadGridPoly(2, 1, (x, y) => 0.4 * x * x + 0.25 * x * y + 0.15 * y * y);
+            // Move one neighbor asymmetrically so a wrong factor 4->3 shifts the normal.
+            strip.SetVertex(4, strip.GetVertex(4) + new Vector3d(0.1, -0.05, 0.35));
+            var cc0 = new CatmullClarkSubdivision { Input = strip, Levels = 0, ProjectToLimitSurface = true, ComputeLimitNormals = true, UseParallel = false };
+            var cc5 = new CatmullClarkSubdivision { Input = strip, Levels = 5, ProjectToLimitSurface = true, ComputeLimitNormals = true, UseParallel = false };
+            Assert.True(cc0.Compute(), cc0.Error);
+            Assert.True(cc5.Compute(), cc5.Error);
+            // Vertex 1 is the middle border vertex shared by 2 faces (valence 3).
+            double angle = Vector3d.AngleD(cc0.LimitNormals[1], cc5.LimitNormals[1]);
+            Assert.True(angle < 1e-6, $"Asymmetric 2-face border normal drifted by {angle} deg");
+
+            // Mutant killer: n-gon border vertex alpha factor at Levels=0 vs Levels=5.
+            // Open pentagon + adjacent quad sharing one edge so boundary vertex sees an n-gon (m=5).
+            var m = new DPolyMesh();
+            m.AppendVertex(new Vector3d(0, 0, 0.0));
+            m.AppendVertex(new Vector3d(1, 0, 0.1));
+            m.AppendVertex(new Vector3d(1.5, 0.8, 0.25));
+            m.AppendVertex(new Vector3d(0.5, 1.4, -0.15));
+            m.AppendVertex(new Vector3d(-0.4, 0.9, 0.3));
+            m.AppendVertex(new Vector3d(2.2, 0.1, -0.2));
+            m.AppendVertex(new Vector3d(2.4, 1.0, 0.15));
+            m.AppendFace(new[] { 0, 1, 2, 3, 4 });
+            m.AppendFace(new[] { 1, 5, 6, 2 });
+            var n0 = new CatmullClarkSubdivision { Input = m, Levels = 0, ProjectToLimitSurface = true, ComputeLimitNormals = true, UseParallel = false };
+            var n5 = new CatmullClarkSubdivision { Input = m, Levels = 5, ProjectToLimitSurface = true, ComputeLimitNormals = true, UseParallel = false };
+            Assert.True(n0.Compute(), n0.Error);
+            Assert.True(n5.Compute(), n5.Error);
+            // Vertex 1 and 2 are 2-face border vertices touching the 5-gon and 4-gon.
+            for (int bv = 1; bv <= 2; ++bv) {
+                double a = Vector3d.AngleD(n0.LimitNormals[bv], n5.LimitNormals[bv]);
+                Assert.True(a < 1e-5, $"N-gon border vertex {bv} normal drifted by {a} deg");
+            }
+        }
+
+        [Fact]
+        public void Subdivision_FarCoordinates_MatchOriginShifted()
+        {
+            Vector3d shift = new Vector3d(5.6e6, 0.0, 0.0);
+            DPolyMesh c0 = MakeCubePoly();
+            DPolyMesh cFar = MakeCubePoly();
+            for (int v = 0; v < cFar.VertexCount; ++v)
+                cFar.SetVertex(v, cFar.GetVertex(v) + shift);
+
+            var cc0 = new CatmullClarkSubdivision { Input = c0, Levels = 2, ProjectToLimitSurface = true, UseParallel = false };
+            var ccFar = new CatmullClarkSubdivision { Input = cFar, Levels = 2, ProjectToLimitSurface = true, UseParallel = false };
+            Assert.True(cc0.Compute(), cc0.Error);
+            Assert.True(ccFar.Compute(), ccFar.Error);
+            for (int v = 0; v < cc0.Result.VertexCount; ++v)
+                Assert.True((ccFar.Result.GetVertex(v) - shift - cc0.Result.GetVertex(v)).Length < 1e-9, $"CC far shift v{v}");
+
+            DMesh3 o0 = MakeOctahedron();
+            DMesh3 oFar = MakeOctahedron();
+            foreach (int v in oFar.VertexIndices())
+                oFar.SetVertex(v, oFar.GetVertex(v) + shift);
+
+            var l0 = new LoopSubdivision { Input = o0, Levels = 2, ProjectToLimitSurface = true, UseParallel = false };
+            var lFar = new LoopSubdivision { Input = oFar, Levels = 2, ProjectToLimitSurface = true, UseParallel = false };
+            Assert.True(l0.Compute(), l0.Error);
+            Assert.True(lFar.Compute(), lFar.Error);
+            foreach (int v in l0.Result.VertexIndices())
+                Assert.True((lFar.Result.GetVertex(v) - shift - l0.Result.GetVertex(v)).Length < 1e-9, $"Loop far shift v{v}");
         }
     }
 }

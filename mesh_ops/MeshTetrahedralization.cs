@@ -337,7 +337,9 @@ namespace gs
             /// <summary> KeepInputSurface: the edges of the input need more split points than the work limit allows; Result is null. Counted, not timed </summary>
             WorkLimitReached = 7,
             /// <summary> KeepInputSurface: a face of the input could not be recovered, or the mesh is not valid in doubles (Error says which); Result is null </summary>
-            SurfaceNotKept = 8
+            SurfaceNotKept = 8,
+            /// <summary> MeshEnvelopeTetrahedralization only: a dihedral angle below 1 degree, or more than 1 % of the tets below 5; Result has the tets </summary>
+            TetsTooFlat = 9
         }
 
         /// <summary>

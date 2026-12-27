@@ -30,10 +30,10 @@ namespace gs
         /// <summary> Rule applied to boundary edges and vertices. </summary>
         public SubdivisionBoundaryMode BoundaryMode = SubdivisionBoundaryMode.Smooth;
 
-        /// <summary> When true, projects final vertices onto the exact Loop limit surface. </summary>
+        /// <summary> When true, projects final vertices onto the Loop limit surface. Exact except at vertices where a single crease ends, and only if every finite sharpness is at most <see cref="Levels"/>. </summary>
         public bool ProjectToLimitSurface = false;
 
-        /// <summary> When true, interpolates UVs and vertex colors, propagates triangle groups, and computes analytic limit normals when present on <see cref="Input"/>. Pinned boundary, crease, and corner vertices receive a single area-weighted average corner normal. </summary>
+        /// <summary> When true, interpolates UVs and vertex colors, propagates triangle groups, and computes analytic limit normals when present on <see cref="Input"/> (same exactness conditions as <see cref="ProjectToLimitSurface"/>). Pinned boundary, crease, and corner vertices receive a single area-weighted average corner normal. </summary>
         public bool PreserveAttributes = true;
 
         /// <summary> Maximum allowed triangle count before allocating each subdivision level. Must be positive. </summary>
@@ -133,6 +133,8 @@ namespace gs
                 int b = (int)(uint)kv.Key;
                 if (a < 0 || b < 0 || a == b)
                     return Fail(SubdivisionStatus.InvalidInput, "Crease vertex indices must be non-negative and distinct.");
+                if (a >= Input.MaxVertexID || b >= Input.MaxVertexID || !Input.IsVertex(a) || !Input.IsVertex(b) || Input.FindEdge(a, b) == DMesh3.InvalidID)
+                    return Fail(SubdivisionStatus.InvalidInput, $"Crease vertex pair ({a}, {b}) does not form an edge in the input mesh.");
             }
             foreach (KeyValuePair<int, double> kv in edgeCreases) {
                 if (!SubdivisionHelpers.IsValidSharpness(kv.Value))
