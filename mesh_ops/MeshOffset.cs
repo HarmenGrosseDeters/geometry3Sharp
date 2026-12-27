@@ -1922,14 +1922,18 @@ namespace gs
         static double side_step(DMesh3 mesh, DMeshAABBTree3 tree, int t, Vector3d c, Vector3d n)
         {
             var ray = new Ray3d(c, n, true);
-            tree.TriangleFilterF = other => other != t;
-            int hit = tree.FindNearestHitTriangle(ray, 2 * SideStep);
-            tree.TriangleFilterF = null;
-            if (hit == DMesh3.InvalidID) return SideStep;
-            double half = 0.5 * MeshQueries.TriangleIntersection(mesh, hit, ray).RayParameter;
-            return half > 1e-6 * SideStep ? Math.Min(half, SideStep) : SideStep;       // (another triangle in the same place)
+            var hits = new List<int>();
+            tree.FindAllHitTriangles(ray, hits, 2 * SideStep);
+            double step = SideStep;
+            foreach (int hit in hits) {
+                if (hit == t) continue;
+                double half = 0.5 * MeshQueries.TriangleIntersection(mesh, hit, ray).RayParameter;
+                if (half > SideFloor && half < step) step = half;       // (nearer: another triangle in the same place, up to rounding)
+            }
+            return step;
         }
 
+        const double SideFloor = 2e-15;
         const double SideStep = 1e-7;      // (in units of the scaled input, whose extent is in [1, 2))
 
         // more than half of the area of mesh runs the other way in wound (the same mesh with some triangles reversed)
