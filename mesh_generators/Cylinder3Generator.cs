@@ -8,7 +8,7 @@ namespace g3
     /// Supports capped solids and uncapped tubes, centered or base-anchored placement, and apothem (inscribed) radius mode
     /// (<see cref="UseApothem"/>) so flat side walls lie at an exact perpendicular distance from the axis.
     /// Triangle groups are assigned as: 1 = side surface, 2 = base cap, 3 = top cap. With <see cref="NoSharedVertices"/> false a
-    /// rim vertex carries the side's normal, at a right angle to the cap.
+    /// rim vertex carries the side's normal, at a right angle to the cap for equal radii, more for a cone.
     /// </summary>
     public class Cylinder3Generator : MeshGenerator
     {

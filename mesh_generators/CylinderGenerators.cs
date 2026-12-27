@@ -82,7 +82,8 @@ namespace g3
     /// cylinder triangles have groupid = 1, bottom cap = 2, top cap = 3, wedge faces 4 and 5
     /// Side normals follow the slope. Descending angles give the same solid, also facing outward.
     /// With the default NoSharedVertices = false and a full 360 degree range the mesh is closed, with outward normals. A vertex
-    /// shared by the side and a cap then carries the side's normal, at about a right angle to the cap (NoSharedVertices: one each).
+    /// shared by the side and a cap then carries the side's normal, at a right angle to the cap for equal radii, more for a cone
+    /// (NoSharedVertices: one each).
     /// </summary>
     public class CappedCylinderGenerator : MeshGenerator
     {
