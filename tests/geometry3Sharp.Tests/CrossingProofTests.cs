@@ -234,5 +234,205 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(there, search.SettledVertex(Vector3d.Zero, foot.Select(p => p.Normalized).ToList()));
             }
         }
+
+        // -- results that would be called near if one step of the proof were left out
+
+        static DMesh3 Block(Vector3d min, Vector3d max)
+        {
+            return new TrivialBox3Generator { NoSharedVertices = false, Box = new Box3d(0.5 * (min + max), 0.5 * (max - min)) }.Generate().MakeDMesh();
+        }
+        static DMesh3 Small(Vector3d centre, double half) { return Block(centre - half * Vector3d.One, centre + half * Vector3d.One); }
+
+        const double Ad = 0.2, Near = 0.05;
+        static MeshOffset.CrossingProof ProofNear(DMesh3 input, DMesh3 result, DMesh3 bad = null, double band = 0.8 * Near)
+        {
+            var proof = new MeshOffset.CrossingProof(new DMeshAABBTree3(input, true), new DMeshAABBTree3(result, true), bad == null ? null : new DMeshAABBTree3(bad, true), Ad, Near, band);
+            Assert.True(proof.Usable);
+            return proof;
+        }
+        static readonly Vector3d Up = Vector3d.AxisZ;
+        static DMesh3 Slab(double top = 0) { return Block(new Vector3d(-3, -3, -1), new Vector3d(3, 3, top)); }
+        static DMesh3 SlabOffset() { return Block(new Vector3d(-3 - Ad, -3 - Ad, -1 - Ad), new Vector3d(3 + Ad, 3 + Ad, Ad)); }
+
+        [Fact]
+        public void ACrumbBetweenTheCopies_ProvesNothing()
+        {
+            // (nearer to the inner copy than to the offset: a copy that is not all of the way in would lie inside it)
+            DMesh3 crumb = Block(new Vector3d(-0.01, -0.01, 0.8 * Ad), new Vector3d(0.01, 0.01, 0.95 * Ad));
+            Assert.False(ProofNear(Slab(), crumb).Face(Vector3d.Zero, Up, 0.5, 0));
+        }
+
+        [Fact]
+        public void TheErrorOfAPiece_TakesFromTheRoomForTheInput()
+        {
+            const double room = 0.2 * Near;
+            // (the face is at z = 0; the input stands half of the room above it)
+            Assert.True(ProofNear(Slab(), SlabOffset()).Face(Vector3d.Zero, Up, 0.5, 0.9 * room));
+            Assert.True(ProofNear(Slab(0.5 * room), SlabOffset()).Face(Vector3d.Zero, Up, 0.5, 0));
+            Assert.False(ProofNear(Slab(0.5 * room), SlabOffset()).Face(Vector3d.Zero, Up, 0.5, 0.9 * room));
+        }
+
+        // a crumb that is not certified lies across one of the two copies, so the line between them goes through its wall once
+        [Theory]
+        [InlineData(0.13, 0.18)] [InlineData(0.22, 0.27)]
+        public void ABadCrumb_IsLookedForAtBothCopies(double from, double to)
+        {
+            DMesh3 crumb = Block(new Vector3d(-0.01, -0.01, from), new Vector3d(0.01, 0.01, to));
+            Assert.False(ProofNear(Slab(), crumb, crumb).Face(Vector3d.Zero, Up, 0.03, 0));
+            Assert.True(ProofNear(Slab(), crumb).Face(Vector3d.Zero, Up, 0.03, 0));      // (it is the list that says no)
+        }
+
+        [Fact]
+        public void AnUndecidedParity_IsNotAProof()
+        {
+            // a crumb between the copies, one wall of which leans over the line by 1e-6
+            DMesh3 crumb = Block(new Vector3d(0, -0.013, 0.8 * Ad), new Vector3d(0.02, 0.011, 0.9 * Ad));
+            foreach (int v in crumb.VertexIndices()) {
+                Vector3d p = crumb.GetVertex(v);
+                if (p.x < 0.01) crumb.SetVertex(v, new Vector3d(p.z > 0.85 * Ad ? 5e-7 : -5e-7, p.y, p.z));
+            }
+            Assert.Equal(-1, new DMeshAABBTree3(crumb, true).SegmentParity((Ad - Near) * Up, Up, 2 * Near));
+            Assert.False(ProofNear(Slab(), crumb).Face(Vector3d.Zero, Up, 0.5, 0));
+        }
+
+        // a bad crumb at the end of the outer copy of an arc, or at the rim of a cap: as far from its middle as the piece reaches
+        [Theory]
+        [InlineData(0)] [InlineData(90)]
+        public void AnArc_ReachesToItsEnds(double end)
+        {
+            DMesh3 input = Along(new[] { P(-1, -1), P(0, -1), P(0, 0), P(-1, 0) }), result = Along(RoundCorner(Ad));
+            DMesh3 crumb = Small((Ad + Near) * Direction(end), 1e-3), both = new DMesh3(result);
+            MeshEditor.Append(both, crumb);
+            Func<DMesh3, DMesh3, bool> edge = (r, bad) => ProofNear(input, r, bad).Edge(Vector3d.Zero, Vector3d.AxisY, 0.01, Direction(0), Direction(90), 0.5 * Math.PI, 0);
+            Assert.True(edge(result, null));
+            Assert.False(edge(both, crumb));
+        }
+
+        static Vector2d[] RoundCorner(double r)
+        {
+            var o = new List<Vector2d> { P(-1 - r, -1 - r), P(r, -1 - r) };
+            for (int k = 0; k <= 45; ++k) { Vector3d u = r * Direction(2 * k); o.Add(P(u.x, u.z)); }
+            o.Add(P(-1 - r, r));
+            return o.ToArray();
+        }
+
+        [Fact]
+        public void ACap_ReachesToItsRim()
+        {
+            // a spike up to the origin; its result is a block with the top at |d|, near enough for a small cap
+            var input = new DMesh3();
+            foreach (Vector3d p in new[] { new Vector3d(-0.02, -0.02, -1), new Vector3d(0.02, -0.02, -1), new Vector3d(0, 0.03, -1), Vector3d.Zero }) input.AppendVertex(p);
+            input.AppendTriangle(0, 2, 1); input.AppendTriangle(0, 1, 3); input.AppendTriangle(1, 2, 3); input.AppendTriangle(2, 0, 3);
+            Assert.True(Invariance.Volume(input) > 0);
+            const double chord = 0.5;
+            DMesh3 result = Block(new Vector3d(-0.5, -0.5, -1.5), new Vector3d(0.5, 0.5, 0.97 * Ad));
+            // (at the rim: chord 0.96 of the cap's, in between |d| and |d| + within times it)
+            double half = Math.Asin(0.5 * 0.96 * chord);
+            Vector3d rim = (Ad + Near) * new Vector3d(Math.Sin(2 * half), 0, Math.Cos(2 * half));
+            Assert.InRange(rim.Distance((Ad + Near) * Up), 1.05 * Ad * chord, (Ad + Near) * chord);
+            DMesh3 crumb = Small(rim, 1e-3), both = new DMesh3(result);
+            MeshEditor.Append(both, crumb);
+            Assert.True(ProofNear(input, result).Vertex(Vector3d.Zero, Up, chord));
+            Assert.False(ProofNear(input, both, crumb).Vertex(Vector3d.Zero, Up, chord));
+        }
+
+        // the tip of a pyramid that is blunt in one direction only: its directions reach far to two sides, whichever spoke comes last
+        [Theory]
+        [InlineData(0, 1, 2, 3)] [InlineData(1, 2, 3, 0)] [InlineData(2, 3, 0, 1)] [InlineData(3, 0, 1, 2)] [InlineData(0, 2, 1, 3)] [InlineData(3, 1, 2, 0)]
+        public void ATip_IsSettledOnlyIfItsFarthestDirectionIs(params int[] order)
+        {
+            Vector3d[] foot = { new Vector3d(6, 1, -0.6), new Vector3d(-6, 1, -0.6), new Vector3d(-6, -1, -0.6), new Vector3d(6, -1, -0.6) };
+            var input = new DMesh3();
+            foreach (Vector3d p in foot) input.AppendVertex(p);
+            int tip = input.AppendVertex(Vector3d.Zero), below = input.AppendVertex(-2 * Up);
+            for (int i = 0; i < 4; ++i) { input.AppendTriangle(i, (i + 1) % 4, tip); input.AppendTriangle((i + 1) % 4, i, below); }
+            Assert.True(input.IsClosed() && Invariance.Volume(input) > 0);
+            // the normals of the faces, the farthest directions, are 0.5 to both sides of the middle
+            double far = Ad * Enumerable.Range(0, 4).Max(i => foot[i].Cross(foot[(i + 1) % 4]).Normalized.Distance(Up));
+            var spokes = order.Select(i => foot[i].Normalized).ToList();
+            foreach (double tol in new[] { 0.9 * far, 1.1 * far }) {
+                DMesh3 crumb = Small(Ad * Up, 1e-3);
+                var search = new MeshOffset.PatchSearch(new DMeshAABBTree3(input, true), new DMeshAABBTree3(crumb, true), Ad, 2 * tol, tol, 0, () => false);
+                Assert.Equal(tol > far, search.SettledVertex(Vector3d.Zero, spokes));
+            }
+        }
+
+        // -- the pieces that cover_offset makes: every point that is missing without the proof is missing with it
+
+        static MeshOffset.Cover Check(DMesh3 input, DMesh3 result, double d, double h, double near, bool proof, DMesh3 bad = null)
+        {
+            var tree = new DMeshAABBTree3(input, true);
+            var badTree = bad == null || bad.TriangleCount == 0 ? null : new DMeshAABBTree3(bad, true);
+            Func<DMeshAABBTree3, MeshOffset.CrossingProof> crossing = r => new MeshOffset.CrossingProof(tree, r, badTree, d, near, near * (1 - 1.0 / 1024));
+            return MeshOffset.cover_offset(input, tree, result, d, h, near, true, () => false, crossing: proof ? crossing : null);
+        }
+
+        static int AssertNothingHidden(DMesh3 input, DMesh3 result, double d, double h, double near, DMesh3 bad = null)
+        {
+            MeshOffset.Cover all = Check(input, result, d, h, near, false, bad), with = Check(input, result, d, h, near, true, bad);
+            var found = new HashSet<Vector3d>(with.Missing);
+            int hidden = all.Missing.Count(p => !found.Contains(p));
+            Assert.True(hidden == 0, $"{hidden} of {all.Missing.Count} missing points are not found with the proof");
+            return all.Missing.Count;
+        }
+
+        // the middle of a piece of a row lies beside the slanted side of the triangle, farther from the input than the inner copy of a point on it:
+        // a crumb around that copy is within the band, and holds the point where the parity is counted
+        [Theory]
+        [InlineData(0.7)] [InlineData(0.75)] [InlineData(0.875)]
+        public void APieceWithItsMiddleBesideTheTriangle_IsNotProven(double x)
+        {
+            Vector3d[] top = { Vector3d.Zero, Vector3d.AxisX, new Vector3d(0.01, 0.0499, 0) };
+            var input = new DMesh3();
+            foreach (Vector3d p in top) input.AppendVertex(p);
+            foreach (Vector3d p in top) input.AppendVertex(p - 0.5 * Up);
+            input.AppendTriangle(0, 1, 2); input.AppendTriangle(3, 5, 4);
+            for (int i = 0; i < 3; ++i) { int j = (i + 1) % 3; input.AppendTriangle(i, i + 3, j); input.AppendTriangle(j, i + 3, j + 3); }
+            Assert.True(input.IsClosed() && Invariance.Volume(input) > 0);
+            // (within the band everywhere)
+            Vector3d at = new Vector3d(x, 0.5 * 0.0499, Ad - Near);
+            DMesh3 crumb = Small(at, 1e-4);
+            var tree = new DMeshAABBTree3(input, true);
+            foreach (Vector3d p in crumb.Vertices()) Assert.InRange(Math.Sqrt(MeshQueries.TriDistanceSqr(input, tree.FindNearestTriangle(p), p)), Ad - Near * (1 - 1.0 / 1024), Ad);
+            Assert.True(AssertNothingHidden(input, crumb, Ad, 0.1, Near) > 100);
+        }
+
+        // results that end somewhere: the offset of the input cut by a plane, with the triangles at the cut in the bad list
+        [Theory]
+        [InlineData(1)] [InlineData(2)] [InlineData(3)] [InlineData(4)] [InlineData(5)] [InlineData(6)]
+        public void WhereTheResultEnds_NoMissingPointIsHidden(int seed)
+        {
+            var random = new Random(seed);
+            Func<double, double, double> between = (a, b) => a + (b - a) * random.NextDouble();
+            double d = seed % 2 == 0 ? Ad : -Ad, h = 0.5 * Ad, near = 0.5 * h;
+            // a prism over a triangle with one long side, whose foot lies anywhere under it: rows that begin and end elsewhere
+            Vector3d[] top = { Vector3d.Zero, new Vector3d(between(2.5, 3.5), 0, 0), new Vector3d(between(0.1, 2.4), between(1.4, 1.8), 0) };
+            var input = new DMesh3();
+            foreach (Vector3d p in top) input.AppendVertex(p);
+            foreach (Vector3d p in top) input.AppendVertex(p - 1.2 * Up);
+            input.AppendTriangle(0, 1, 2); input.AppendTriangle(3, 5, 4);
+            for (int i = 0; i < 3; ++i) { int j = (i + 1) % 3; input.AppendTriangle(i, i + 3, j); input.AppendTriangle(j, i + 3, j + 3); }
+            MeshTransforms.Rotate(input, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(between(-1, 1), between(-1, 1), 1).Normalized, between(0, 90)));
+            var whole = new MeshOffset(input, d) { RelativeCellSize = 0.5 };
+            Assert.True(whole.Compute() && whole.BandCertified);
+            var tree = new DMeshAABBTree3(input, true);
+            int missing = 0;
+            for (int k = 0; k < 6; ++k) {
+                DMesh3 result = new DMesh3(whole.Result);
+                AxisAlignedBox3d box = result.CachedBounds;
+                Vector3d at = box.Center + new Vector3d(between(-0.3, 0.3), between(-0.2, 0.2), between(-0.2, 0.2)), n = new Vector3d(between(-1, 1), between(-1, 1), between(-1, 1)).Normalized;
+                var cut = new MeshPlaneCut(result, at, n);
+                Assert.True(cut.Cut() && cut.FillHoles() && result.IsClosed());
+                var bad = new DMesh3(result);
+                foreach (int t in result.TriangleIndices()) {
+                    Vector3d a = result.GetTriVertex(t, 0), b = result.GetTriVertex(t, 1), c = result.GetTriVertex(t, 2);
+                    bool cap = Math.Abs(n.Dot(a - at)) + Math.Abs(n.Dot(b - at)) + Math.Abs(n.Dot(c - at)) < 1e-9;
+                    if (!cap) bad.RemoveTriangle(t);
+                }
+                Assert.True(bad.TriangleCount > 0);
+                missing += AssertNothingHidden(input, result, d, h, near, bad);
+            }
+            Assert.True(missing > 1000, missing + " missing points");
+        }
     }
 }

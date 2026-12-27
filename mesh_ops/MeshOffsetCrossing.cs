@@ -15,7 +15,7 @@ namespace gs
         ///   (2) the result, a closed surface, has one of the two copies inside and the other outside (the parity of the crossings at one point of each:
         ///       a copy is connected and does not touch the result, so the parity is the same all over it). It is counted along the line between the two points.
         /// The line from p + (|d| - reach) u to p + (|d| + reach) u then crosses the result, at most reach away from p + |d| u.
-        /// (1) for the inner copy: p is at most |d| - reach away, so |sd| is at most that and sd - d is beyond the band, on whatever side of the input it is.
+        /// (1) for the inner copy: p is on the input (the caller sees to that for the middle of the piece, where the parity is counted) and |d| - reach away, so |sd| is at most that and sd - d is beyond the band, on whatever side of the input it is.
         /// (1) for the outer copy: every triangle of the input must be at least |d| + band away. It is if it lies below the plane through p with the normal u,
         /// raised by reach - band, for each p and u of the piece (the outer copy is |d| + reach above that plane), or if it is far enough from the copy's middle.
         /// Both copies must also be free of the bad triangles. A piece that is not proven is split by the caller, down to the patches of PatchSearch.
@@ -46,7 +46,7 @@ namespace gs
                 };
             }
 
-            /// <summary> the piece over a flat part of a face: p within radius of centre, in the plane through it with the normal n; error: of a point p + |d| n </summary>
+            /// <summary> the piece over a flat part of a face: p within radius of centre, a point of the face, in the plane through it with the normal n; error: of a point p + |d| n </summary>
             public bool Face(Vector3d centre, Vector3d n, double radius, double error)
             {
                 arc = false; capRadius = 0; u0 = u1 = n;
