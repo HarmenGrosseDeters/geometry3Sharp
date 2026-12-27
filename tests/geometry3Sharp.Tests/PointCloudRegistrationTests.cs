@@ -1012,5 +1012,218 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < collinear.Length; ++i) collinear[i] = new Vector3d(i * 0.1, 0.0, 0.0);
             Assert.Equal(PointCloudRegistrationStatus.DegenerateInput, PointCloudRegistration.Register(collinear, collinear).Status);
         }
+
+        // ---- Separately Sampled, Cut-Off, Symmetric & Ambiguity Gate Tests ----
+
+        static (Vector3d[] Points, Vector3d[] Normals) SampleMeshDeterministically(DMesh3 mesh, int count, ulong seed)
+        {
+            var rng = new UniformRng(seed);
+            var tids = new List<int>(mesh.TriangleCount);
+            var cdf = new double[mesh.TriangleCount];
+            double total = 0.0;
+            int idx = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                double a = mesh.GetTriArea(tid);
+                total += a;
+                cdf[idx++] = total;
+                tids.Add(tid);
+            }
+            var pts = new Vector3d[count];
+            var nrm = new Vector3d[count];
+            Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
+            for (int i = 0; i < count; ++i) {
+                double u = rng.NextDouble() * total;
+                int lo = Array.BinarySearch(cdf, u);
+                if (lo < 0) lo = ~lo;
+                if (lo >= tids.Count) lo = tids.Count - 1;
+                int tid = tids[lo];
+                mesh.GetTriVertices(tid, ref v0, ref v1, ref v2);
+                double r1 = Math.Sqrt(rng.NextDouble());
+                double r2 = rng.NextDouble();
+                pts[i] = (1.0 - r1) * v0 + (r1 * (1.0 - r2)) * v1 + (r1 * r2) * v2;
+                nrm[i] = mesh.GetTriNormal(tid);
+            }
+            return (pts, nrm);
+        }
+
+        static (Vector3d[] Points, Vector3d[] Normals) PlaneCutCloud(
+            Vector3d[] pts, Vector3d[] nrm, Vector3d dir, double keepFrac, bool keepHigh)
+        {
+            int n = pts.Length;
+            var proj = new double[n];
+            for (int i = 0; i < n; ++i) proj[i] = pts[i].Dot(dir);
+            var sorted = (double[])proj.Clone();
+            Array.Sort(sorted);
+            int cutIdx = keepHigh
+                ? Math.Max(0, Math.Min(n - 1, (int)((1.0 - keepFrac) * n)))
+                : Math.Max(0, Math.Min(n - 1, (int)(keepFrac * n)));
+            double thresh = sorted[cutIdx];
+            var outP = new List<Vector3d>(n);
+            var outN = new List<Vector3d>(n);
+            for (int i = 0; i < n; ++i) {
+                if (keepHigh ? (proj[i] >= thresh) : (proj[i] <= thresh)) {
+                    outP.Add(pts[i]);
+                    outN.Add(nrm[i]);
+                }
+            }
+            return (outP.ToArray(), outN.ToArray());
+        }
+
+        static DMesh3 BuildAsymmetricMeshForSampling()
+        {
+            var boxes = new[] {
+                new AxisAlignedBox3d(new Vector3d(0.0, 0.0, 0.0), new Vector3d(1.4, 0.45, 0.30)),
+                new AxisAlignedBox3d(new Vector3d(0.0, 0.45, 0.0), new Vector3d(0.42, 1.05, 0.55)),
+                new AxisAlignedBox3d(new Vector3d(0.85, 0.0, 0.30), new Vector3d(1.30, 0.35, 0.85)),
+                new AxisAlignedBox3d(new Vector3d(0.0, 0.0, -0.35), new Vector3d(0.55, 0.38, 0.0))
+            };
+            var acc = new DMesh3();
+            var ed = new MeshEditor(acc);
+            foreach (AxisAlignedBox3d bx in boxes) {
+                var g = new TrivialBox3Generator { Box = new Box3d(bx) };
+                g.Generate();
+                ed.AppendMesh(g.MakeDMesh());
+            }
+            return acc;
+        }
+
+        [Fact]
+        public void SymmetricShapes_CubeCylinderSphereAndPlane_ReturnAmbiguous()
+        {
+            DMesh3 cube = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.5, 0.5)) }.Generate().MakeDMesh();
+            DMesh3 cyl = new CappedCylinderGenerator { BaseRadius = 0.5f, TopRadius = 0.5f, Height = 1.5f, Slices = 48 }.Generate().MakeDMesh();
+            DMesh3 sph = new Sphere3Generator_NormalizedCube { Radius = 0.5, EdgeVertices = 14 }.Generate().MakeDMesh();
+
+            Matrix3d rTrue = Matrix3d.AxisAngleD(new Vector3d(0.3, 0.7, -0.6).Normalized, 113.0);
+            var tTrue = new Vector3d(1.2, -0.8, 0.9);
+
+            foreach ((string name, DMesh3 mesh, ulong seed) in new[] { ("Cube", cube, 101UL), ("Cylinder", cyl, 202UL), ("Sphere", sph, 303UL) }) {
+                var (sp, sn) = SampleMeshDeterministically(mesh, 1400, seed);
+                var (tbp, tbn) = SampleMeshDeterministically(mesh, 1400, seed + 1000UL);
+                var (tp, tn) = TransformCloud(tbp, tbn, rTrue, tTrue);
+
+                PointCloudRegistrationResult res = PointCloudRegistration.Register(sp, tp, sn, tn);
+                Assert.True(res.Status == PointCloudRegistrationStatus.Ambiguous,
+                    $"{name}: expected Ambiguous, got {res.Status} ({res.Message})");
+                Assert.False(res.IsSuccess);
+                AssertProperRotation(res.Rotation);
+            }
+
+            // Planar patch (continuous 3-DOF sliding/rotation degeneracy) also returns Ambiguous.
+            var planePts = new List<Vector3d>();
+            var planeNrm = new List<Vector3d>();
+            for (int y = 0; y < 12; ++y) {
+                for (int x = 0; x < 12; ++x) {
+                    planePts.Add(new Vector3d(x * 0.1, y * 0.1, 0.0));
+                    planeNrm.Add(Vector3d.AxisZ);
+                }
+            }
+            var (tpPlane, tnPlane) = TransformCloud(planePts.ToArray(), planeNrm.ToArray(), rTrue, tTrue);
+            PointCloudRegistrationResult planeRes = PointCloudRegistration.Register(planePts, tpPlane, planeNrm, tnPlane);
+            Assert.Equal(PointCloudRegistrationStatus.Ambiguous, planeRes.Status);
+            Assert.False(planeRes.IsSuccess);
+        }
+
+        [Fact]
+        public void SeparatelySampled_FullAndCutOffOverlap_ZeroWrongSuccesses()
+        {
+            DMesh3 mesh = BuildAsymmetricMeshForSampling();
+            double diag = mesh.CachedBounds.DiagonalLength;
+            var (evalPts, _) = SampleMeshDeterministically(mesh, 200, 999UL);
+
+            // 1. Separately sampled full overlap recovers true pose cleanly.
+            var (sFull, sFullN) = SampleMeshDeterministically(mesh, 1600, 1001UL);
+            var (tFullBase, tFullBaseN) = SampleMeshDeterministically(mesh, 1600, 2002UL);
+            Matrix3d rFull = Matrix3d.AxisAngleD(new Vector3d(0.4, -0.6, 0.7).Normalized, 127.0);
+            var tFull = new Vector3d(-1.3, 2.1, -0.7);
+            var (tFullPts, tFullNrm) = TransformCloud(tFullBase, tFullBaseN, rFull, tFull);
+
+            PointCloudRegistrationResult fullRes = PointCloudRegistration.Register(sFull, tFullPts, sFullN, tFullNrm);
+            Assert.True(fullRes.IsSuccess, $"Full separately sampled failed: {fullRes.Status} ({fullRes.Message})");
+            double fullErr = 0.0;
+            for (int i = 0; i < evalPts.Length; ++i)
+                fullErr += ((rFull * evalPts[i] + tFull) - fullRes.Transform(evalPts[i])).LengthSquared;
+            fullErr = Math.Sqrt(fullErr / evalPts.Length);
+            Assert.True(fullErr < 0.005 * diag, $"Full separately sampled pose error {fullErr / diag:F5} * diag");
+
+            // 2. Cut-off partial overlaps (60% and 30%) across multiple cut planes & rotations: ZERO wrong Success!
+            var cutDirs = new[] {
+                new Vector3d(1, 0, 0),
+                new Vector3d(0, 1, 0),
+                new Vector3d(1, 1, 0.5).Normalized,
+                new Vector3d(-0.4, 0.8, -0.5).Normalized
+            };
+            double[] angles = { 75.0, 132.0, 164.0, 98.0 };
+            int rightCount = 0;
+            for (int k = 0; k < cutDirs.Length; ++k) {
+                foreach (double ov in new[] { 0.6, 0.3 }) {
+                    double keepFrac = 0.5 * (1.0 + ov);
+                    var (fs, fsn) = SampleMeshDeterministically(mesh, 1600, 3000UL + (ulong)(k * 17) + (ov > 0.5 ? 0UL : 500UL));
+                    var (ft, ftn) = SampleMeshDeterministically(mesh, 1600, 4000UL + (ulong)(k * 17) + (ov > 0.5 ? 0UL : 500UL));
+                    var (sp, sn) = PlaneCutCloud(fs, fsn, cutDirs[k], keepFrac, keepHigh: false);
+                    var (tbp, tbn) = PlaneCutCloud(ft, ftn, cutDirs[k], keepFrac, keepHigh: true);
+
+                    Matrix3d rT = Matrix3d.AxisAngleD(new Vector3d(0.2 + 0.1 * k, -0.7, 0.6 - 0.1 * k).Normalized, angles[k]);
+                    var tT = new Vector3d(0.5 * k, -0.8, 1.1);
+                    var (tp, tn) = TransformCloud(tbp, tbn, rT, tT);
+
+                    PointCloudRegistrationResult res = PointCloudRegistration.Register(sp, tp, sn, tn);
+                    if (res.IsSuccess) {
+                        double rms = 0.0;
+                        for (int i = 0; i < evalPts.Length; ++i)
+                            rms += ((rT * evalPts[i] + tT) - res.Transform(evalPts[i])).LengthSquared;
+                        rms = Math.Sqrt(rms / evalPts.Length);
+                        Assert.True(rms <= 0.01 * diag,
+                            $"Wrong Success on k={k}, ov={ov}: err/diag={rms / diag:F4}, inlierRatio={res.InlierRatio:F3}");
+                        rightCount++;
+                    } else {
+                        Assert.True(
+                            res.Status == PointCloudRegistrationStatus.Ambiguous ||
+                            res.Status == PointCloudRegistrationStatus.InsufficientCorrespondences ||
+                            res.Status == PointCloudRegistrationStatus.NotConverged,
+                            $"Unexpected non-success status {res.Status}");
+                    }
+                }
+            }
+            Assert.True(rightCount >= 2, $"Expected at least 2 true partial-overlap recoveries, got {rightCount}");
+        }
+
+        [Fact]
+        public void DisjointHalvesAndIncompatibleShapes_NeverReportSuccess()
+        {
+            // Disjoint non-overlapping halves of an asymmetric shape must never return Success.
+            DMesh3 mesh = BuildAsymmetricMeshForSampling();
+            var (fs, fsn) = SampleMeshDeterministically(mesh, 1400, 7701UL);
+            var (ft, ftn) = SampleMeshDeterministically(mesh, 1400, 7702UL);
+            var (leftP, leftN) = PlaneCutCloud(fs, fsn, Vector3d.AxisX, 0.35, keepHigh: false);
+            var (rightP, rightN) = PlaneCutCloud(ft, ftn, Vector3d.AxisX, 0.35, keepHigh: true);
+            Matrix3d rRot = Matrix3d.AxisAngleD(new Vector3d(0.3, 0.8, -0.5).Normalized, 117.0);
+            var (rightTP, rightTN) = TransformCloud(rightP, rightN, rRot, new Vector3d(1.5, -1.0, 0.5));
+
+            PointCloudRegistrationResult disjointRes = PointCloudRegistration.Register(leftP, rightTP, leftN, rightTN);
+            Assert.False(disjointRes.IsSuccess, $"Disjoint halves wrongly reported Success (inlierRatio={disjointRes.InlierRatio:F3})");
+
+            // Symmetric box with a prominent asymmetric corner block (~22% of surface area):
+            // full cloud resolves uniquely; symmetric body alone is Ambiguous.
+            var symBody = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.6, 0.4, 0.3)) }.Generate().MakeDMesh();
+            var withTab = new DMesh3(symBody);
+            var tab = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0.35, 0.20, 0.55), new Vector3d(0.30, 0.25, 0.25)) }.Generate().MakeDMesh();
+            new MeshEditor(withTab).AppendMesh(tab);
+
+            var (sTab, sTabN) = SampleMeshDeterministically(withTab, 1400, 8801UL);
+            var (tTabB, tTabBN) = SampleMeshDeterministically(withTab, 1400, 8802UL);
+            Matrix3d r180 = Matrix3d.AxisAngleD(Vector3d.AxisZ, 180.0);
+            var (tTab, tTabN) = TransformCloud(tTabB, tTabBN, r180, new Vector3d(0.8, -0.4, 0.2));
+            PointCloudRegistrationResult uniqueRes = PointCloudRegistration.Register(sTab, tTab, sTabN, tTabN);
+            Assert.True(uniqueRes.IsSuccess, $"Box-with-tab expected Success, got {uniqueRes.Status} ({uniqueRes.Message})");
+            Assert.True(RotationErrorDeg(r180, uniqueRes.Rotation) < 1.0, $"rotErr={RotationErrorDeg(r180, uniqueRes.Rotation)}");
+
+            var (sSym, sSymN) = SampleMeshDeterministically(symBody, 1400, 8803UL);
+            var (tSymB, tSymBN) = SampleMeshDeterministically(symBody, 1400, 8804UL);
+            var (tSym, tSymN) = TransformCloud(tSymB, tSymBN, r180, new Vector3d(0.8, -0.4, 0.2));
+            PointCloudRegistrationResult symRes = PointCloudRegistration.Register(sSym, tSym, sSymN, tSymN);
+            Assert.Equal(PointCloudRegistrationStatus.Ambiguous, symRes.Status);
+            Assert.False(symRes.IsSuccess);
+        }
     }
 }

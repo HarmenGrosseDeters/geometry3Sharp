@@ -27,7 +27,9 @@ namespace gs
         /// <summary>Operation stopped because the supplied <see cref="CancellationToken"/> was cancelled.</summary>
         Cancelled = 6,
         /// <summary>Global FGR compatibility search exhausted <see cref="PointCloudRegistrationOptions.MaxTupleEvaluations"/> before finishing.</summary>
-        BudgetExceeded = 7
+        BudgetExceeded = 7,
+        /// <summary>Alignment is geometrically underconstrained (e.g., planar, cylindrical, or spherical overlap) or multiple distinct rigid poses achieve comparable surface fit (symmetric or ambiguous partial overlap).</summary>
+        Ambiguous = 8
     }
 
     /// <summary>
@@ -263,8 +265,8 @@ namespace gs
         const int MaxFinePoints = 2500;
         const int MaxFeatureNeighbors = 64;
         const int MaxGlobalHypotheses = 24;
-        const int MaxRefinedHypotheses = 5;
-        const int VerifySampleLimit = 120;
+        const int MaxRefinedHypotheses = 8;
+        const int VerifySampleLimit = 160;
         const double OrthonormalTol = 1e-6;
         const double MinEigenRatio = 1e-9;
 
@@ -420,6 +422,7 @@ namespace gs
             Vector3d tCurNorm = tInitNorm;
             Matrix3d rCoarse = rCur;
             Vector3d tCoarseNorm = tCurNorm;
+            List<RigidHypothesis>? coarseHypotheses = null;
 
             // ---- Global Stage (FPFH + FGR) ----
             if (Options.Mode == PointCloudRegistrationMode.GlobalThenFine || Options.Mode == PointCloudRegistrationMode.GlobalOnly) {
@@ -488,10 +491,11 @@ namespace gs
 
                 int maxTupleEvals = Options.MaxTupleEvaluations > 0 ? Options.MaxTupleEvaluations : DefaultMaxTupleEvaluations;
                 bool okGlobal = RunFastGlobalRegistration(
-                    srcGlobPts, srcN, dstGlobPts, dstN, dstGlobTree, corrs,
-                    globalVs, normDiag, Options.TupleScale, cosMaxAngle, Options.GlobalMaxIterations,
+                    srcGlobPts, srcN, srcGlobValid, srcGlobTree,
+                    dstGlobPts, dstN, dstGlobValid, dstGlobTree,
+                    corrs, globalVs, normDiag, Options.TupleScale, cosMaxAngle, Options.GlobalMaxIterations,
                     minGlobal, maxTupleEvals, rInit, tInitNorm,
-                    out rCoarse, out tCoarseNorm,
+                    out rCoarse, out tCoarseNorm, out coarseHypotheses,
                     out int tupleCount, out int tupleEvals, out bool budgetExhausted, out int globalIters,
                     cancellationToken, PhaseHook);
 
@@ -518,6 +522,49 @@ namespace gs
                 tCurNorm = tCoarseNorm;
 
                 if (Options.Mode == PointCloudRegistrationMode.GlobalOnly) {
+                    double globSpacing = Math.Max(
+                        EstimateSpacing(srcGlobPts, allowParallel, cancellationToken),
+                        EstimateSpacing(dstGlobPts, allowParallel, cancellationToken));
+                    if (!(globSpacing > 0.0)) globSpacing = globalVs;
+
+                    var globVerified = new List<VerifiedHypothesis>(coarseHypotheses.Count + 10);
+                    for (int hi = 0; hi < coarseHypotheses.Count; ++hi) {
+                        if (cancellationToken.IsCancellationRequested)
+                            return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
+                        RigidHypothesis h = coarseHypotheses[hi];
+                        AlignmentVerification v = VerifyAlignment(
+                            srcGlobPts, srcN, srcGlobValid, srcGlobTree,
+                            dstGlobPts, dstN, dstGlobValid, dstGlobTree,
+                            h.R, h.T, globSpacing, globalVs, normDiag, usedMaxCorrNorm,
+                            cosMaxAngle, Options.MaxNormalAngleDeg, isGlobalOnly: true, allowParallel, cancellationToken);
+                        AddOrUpdateVerifiedHypothesis(globVerified, h.R, h.T, h.R, h.T, v, converged: true, iters: 0, normDiag);
+                    }
+                    if (cancellationToken.IsCancellationRequested)
+                        return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
+
+                    SortVerifiedHypotheses(globVerified);
+                    if (globVerified.Count > 0) {
+                        VerifiedHypothesis bestG = globVerified[0];
+                        var symProbesG = GenerateSymmetryProbes(bestG.R, bestG.T, bestG.Verify.InlierCentroid, bestG.Verify.InlierPcaBasis);
+                        for (int pi = 0; pi < symProbesG.Count; ++pi) {
+                            if (cancellationToken.IsCancellationRequested)
+                                return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
+                            var probe = symProbesG[pi];
+                            AlignmentVerification vp = VerifyAlignment(
+                                srcGlobPts, srcN, srcGlobValid, srcGlobTree,
+                                dstGlobPts, dstN, dstGlobValid, dstGlobTree,
+                                probe.R, probe.T, globSpacing, globalVs, normDiag, usedMaxCorrNorm,
+                                cosMaxAngle, Options.MaxNormalAngleDeg, isGlobalOnly: true, allowParallel, cancellationToken);
+                            AddOrUpdateVerifiedHypothesis(globVerified, probe.R, probe.T, probe.R, probe.T, vp, converged: true, iters: 0, normDiag);
+                        }
+                        SortVerifiedHypotheses(globVerified);
+                        bestG = globVerified[0];
+                        rCoarse = bestG.R;
+                        tCoarseNorm = bestG.T;
+                        rCur = rCoarse;
+                        tCurNorm = tCoarseNorm;
+                    }
+
                     EvaluateMetrics(srcGlobPts, srcN, srcGlobValid, dstGlobPts, dstN, dstGlobValid, dstGlobTree,
                         rCur, tCurNorm, usedMaxCorrNorm, cosMaxAngle, scaleExp,
                         out int inliersG, out int totalG, out double rmseG, out double p2pRmseG);
@@ -530,14 +577,20 @@ namespace gs
                     if (!SetFinalTransforms(result, rCoarse, tCoarseNorm, rCur, tCurNorm, srcMid, dstMid, scaleExp))
                         return Fail(result, PointCloudRegistrationStatus.InvalidInput, "Computed translation overflows finite double range.");
 
-                    if (inliersG < 3)
+                    if (inliersG < 3 || globVerified.Count == 0)
                         return Fail(result, PointCloudRegistrationStatus.InsufficientCorrespondences,
                             "Global registration produced fewer than 3 inlier correspondences.");
 
                     if (!MathUtil.IsFinite(rmseG) || !MathUtil.IsFinite(p2pRmseG))
                         return Fail(result, PointCloudRegistrationStatus.InvalidInput, "Computed global RMSE is not finite.");
 
-                    result.Status = PointCloudRegistrationStatus.Success;
+                    AlignmentVerification? runnerUpG = FindBestDistinctRunnerUp(globVerified, normDiag);
+                    EvaluateAcceptance(
+                        result, globVerified[0].Verify, runnerUpG,
+                        CountTrue(srcGlobValid), CountTrue(dstGlobValid),
+                        globSpacing, normDiag, usedMaxCorrNorm,
+                        Options.MinCorrespondences, Options.Loss,
+                        isGlobalOnly: true, checkDistinctCompetitor: true);
                     return result;
                 }
             }
@@ -575,20 +628,264 @@ namespace gs
             if (cancellationToken.IsCancellationRequested)
                 return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
 
-            if (CountTrue(srcFineValid) < 3 || CountTrue(dstFineValid) < 3)
+            int srcFineValidCount = CountTrue(srcFineValid);
+            int dstFineValidCount = CountTrue(dstFineValid);
+            if (srcFineValidCount < 3 || dstFineValidCount < 3)
                 return Fail(result, PointCloudRegistrationStatus.DegenerateInput, "Too few non-degenerate normals for symmetric point-to-plane ICP.");
 
-            bool converged = RunSymmetricIcp(
-                srcFinePts, srcFineN, srcFineValid,
-                dstFinePts, dstFineN, dstFineValid, dstFineTree,
-                ref rCur, ref tCurNorm,
-                usedMaxCorrNorm, cosMaxAngle, normDiag,
-                Options.Loss, optLossScaleNorm,
-                Options.FineMaxIterations,
-                Options.RelativeRotationTolerance, Options.RelativeTranslationTolerance,
-                allowParallel,
-                out int icpIters, out bool insufficientInliers,
-                cancellationToken, PhaseHook);
+            double fineSpS = EstimateSpacing(srcFinePts, allowParallel, cancellationToken);
+            double fineSpT = EstimateSpacing(dstFinePts, allowParallel, cancellationToken);
+            if (cancellationToken.IsCancellationRequested)
+                return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
+            double fineSpacing = Math.Max(fineSpS, fineSpT);
+            if (!(fineSpacing > 0.0)) fineSpacing = usedVoxelNorm;
+
+            bool converged;
+            int icpIters;
+            bool insufficientInliers;
+            AlignmentVerification bestVerify;
+            AlignmentVerification? runnerUpVerify = null;
+
+            if (Options.Mode == PointCloudRegistrationMode.GlobalThenFine && coarseHypotheses != null && coarseHypotheses.Count > 0) {
+                int screenIters = Math.Min(Options.FineMaxIterations, 20);
+                var verified = new List<VerifiedHypothesis>(coarseHypotheses.Count + 12);
+
+                for (int hi = 0; hi < coarseHypotheses.Count; ++hi) {
+                    if (cancellationToken.IsCancellationRequested)
+                        return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
+                    RigidHypothesis seed = coarseHypotheses[hi];
+                    Matrix3d rH = seed.R;
+                    Vector3d tH = seed.T;
+                    bool convH = RunSymmetricIcp(
+                        srcFinePts, srcFineN, srcFineValid,
+                        dstFinePts, dstFineN, dstFineValid, dstFineTree,
+                        ref rH, ref tH,
+                        usedMaxCorrNorm, cosMaxAngle, normDiag,
+                        Options.Loss, optLossScaleNorm,
+                        screenIters,
+                        Options.RelativeRotationTolerance, Options.RelativeTranslationTolerance,
+                        allowParallel,
+                        out int itersH, out bool insufH,
+                        cancellationToken, hi == 0 ? PhaseHook : null);
+                    if (cancellationToken.IsCancellationRequested)
+                        return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
+                    if (insufH) continue;
+
+                    AlignmentVerification vH = VerifyAlignment(
+                        srcFinePts, srcFineN, srcFineValid, srcFineTree,
+                        dstFinePts, dstFineN, dstFineValid, dstFineTree,
+                        rH, tH, fineSpacing, usedVoxelNorm, normDiag, usedMaxCorrNorm,
+                        cosMaxAngle, Options.MaxNormalAngleDeg, isGlobalOnly: false, allowParallel, cancellationToken);
+                    AddOrUpdateVerifiedHypothesis(verified, seed.R, seed.T, rH, tH, vH, convH, itersH, normDiag);
+                }
+
+                if (cancellationToken.IsCancellationRequested)
+                    return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
+
+                if (verified.Count == 0) {
+                    result.Iterations = 0;
+                    SetFinalTransforms(result, rCoarse, tCoarseNorm, rCur, tCurNorm, srcMid, dstMid, scaleExp);
+                    return Fail(result, PointCloudRegistrationStatus.InsufficientCorrespondences,
+                        "Symmetric ICP found fewer than 3 valid correspondences across global hypotheses.");
+                }
+
+                SortVerifiedHypotheses(verified);
+
+                // Finish full ICP on the winning screened candidate before probing symmetries.
+                VerifiedHypothesis winner = verified[0];
+                if (!winner.Converged && winner.Iters < Options.FineMaxIterations) {
+                    Matrix3d rW = winner.R;
+                    Vector3d tW = winner.T;
+                    bool convMore = RunSymmetricIcp(
+                        srcFinePts, srcFineN, srcFineValid,
+                        dstFinePts, dstFineN, dstFineValid, dstFineTree,
+                        ref rW, ref tW,
+                        usedMaxCorrNorm, cosMaxAngle, normDiag,
+                        Options.Loss, optLossScaleNorm,
+                        Options.FineMaxIterations - winner.Iters,
+                        Options.RelativeRotationTolerance, Options.RelativeTranslationTolerance,
+                        allowParallel,
+                        out int extraIters, out bool insufW,
+                        cancellationToken, null);
+                    if (cancellationToken.IsCancellationRequested)
+                        return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
+                    if (!insufW) {
+                        AlignmentVerification vW = VerifyAlignment(
+                            srcFinePts, srcFineN, srcFineValid, srcFineTree,
+                            dstFinePts, dstFineN, dstFineValid, dstFineTree,
+                            rW, tW, fineSpacing, usedVoxelNorm, normDiag, usedMaxCorrNorm,
+                            cosMaxAngle, Options.MaxNormalAngleDeg, isGlobalOnly: false, allowParallel, cancellationToken);
+                        winner = new VerifiedHypothesis {
+                            CoarseR = winner.CoarseR,
+                            CoarseT = winner.CoarseT,
+                            R = rW,
+                            T = tW,
+                            Verify = vW,
+                            Converged = convMore,
+                            Iters = winner.Iters + extraIters
+                        };
+                        verified[0] = winner;
+                    }
+                }
+
+                // Probe deterministic discrete/axial symmetries around the winning overlap frame.
+                int probeSCount = Math.Min(srcFinePts.Length, VerifySampleLimit);
+                int probeTCount = Math.Min(dstFinePts.Length, VerifySampleLimit);
+                var probeSIdx = BuildStridedIndices(srcFinePts.Length, probeSCount);
+                var probeTIdx = BuildStridedIndices(dstFinePts.Length, probeTCount);
+                double probeRadius = Math.Min(usedMaxCorrNorm, Math.Max(3.0 * fineSpacing, 0.04 * normDiag));
+                RigidHypothesis winCoarseScore = ScoreHypothesisBidir(
+                    srcFinePts, srcFineN, srcFineTree, dstFinePts, dstFineN, dstFineTree,
+                    probeSIdx, probeTIdx, probeRadius, cosMaxAngle, winner.R, winner.T);
+
+                var symProbes = GenerateSymmetryProbes(winner.R, winner.T, winner.Verify.InlierCentroid, winner.Verify.InlierPcaBasis);
+                int probeIters = Math.Min(Options.FineMaxIterations, 25);
+                for (int pi = 0; pi < symProbes.Count; ++pi) {
+                    if (cancellationToken.IsCancellationRequested)
+                        return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
+                    var probe = symProbes[pi];
+                    RigidHypothesis pScore = ScoreHypothesisBidir(
+                        srcFinePts, srcFineN, srcFineTree, dstFinePts, dstFineN, dstFineTree,
+                        probeSIdx, probeTIdx, probeRadius, cosMaxAngle, probe.R, probe.T);
+                    if (pScore.Inliers < (int)(0.30 * winCoarseScore.Inliers) && winner.Verify.QualityScore >= 0.55)
+                        continue;
+
+                    Matrix3d rP = probe.R;
+                    Vector3d tP = probe.T;
+                    bool convP = RunSymmetricIcp(
+                        srcFinePts, srcFineN, srcFineValid,
+                        dstFinePts, dstFineN, dstFineValid, dstFineTree,
+                        ref rP, ref tP,
+                        usedMaxCorrNorm, cosMaxAngle, normDiag,
+                        Options.Loss, optLossScaleNorm,
+                        probeIters,
+                        Options.RelativeRotationTolerance, Options.RelativeTranslationTolerance,
+                        allowParallel,
+                        out int itersP, out bool insufP,
+                        cancellationToken, null);
+                    if (cancellationToken.IsCancellationRequested)
+                        return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
+                    if (insufP) continue;
+
+                    AlignmentVerification vP = VerifyAlignment(
+                        srcFinePts, srcFineN, srcFineValid, srcFineTree,
+                        dstFinePts, dstFineN, dstFineValid, dstFineTree,
+                        rP, tP, fineSpacing, usedVoxelNorm, normDiag, usedMaxCorrNorm,
+                        cosMaxAngle, Options.MaxNormalAngleDeg, isGlobalOnly: false, allowParallel, cancellationToken);
+                    AddOrUpdateVerifiedHypothesis(verified, probe.R, probe.T, rP, tP, vP, convP, itersP, normDiag);
+                }
+
+                SortVerifiedHypotheses(verified);
+                winner = verified[0];
+                if (!winner.Converged && winner.Iters < Options.FineMaxIterations) {
+                    Matrix3d rW = winner.R;
+                    Vector3d tW = winner.T;
+                    bool convMore = RunSymmetricIcp(
+                        srcFinePts, srcFineN, srcFineValid,
+                        dstFinePts, dstFineN, dstFineValid, dstFineTree,
+                        ref rW, ref tW,
+                        usedMaxCorrNorm, cosMaxAngle, normDiag,
+                        Options.Loss, optLossScaleNorm,
+                        Options.FineMaxIterations - winner.Iters,
+                        Options.RelativeRotationTolerance, Options.RelativeTranslationTolerance,
+                        allowParallel,
+                        out int extraIters, out bool insufW,
+                        cancellationToken, null);
+                    if (cancellationToken.IsCancellationRequested)
+                        return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
+                    if (!insufW) {
+                        AlignmentVerification vW = VerifyAlignment(
+                            srcFinePts, srcFineN, srcFineValid, srcFineTree,
+                            dstFinePts, dstFineN, dstFineValid, dstFineTree,
+                            rW, tW, fineSpacing, usedVoxelNorm, normDiag, usedMaxCorrNorm,
+                            cosMaxAngle, Options.MaxNormalAngleDeg, isGlobalOnly: false, allowParallel, cancellationToken);
+                        winner = new VerifiedHypothesis {
+                            CoarseR = winner.CoarseR,
+                            CoarseT = winner.CoarseT,
+                            R = rW,
+                            T = tW,
+                            Verify = vW,
+                            Converged = convMore,
+                            Iters = winner.Iters + extraIters
+                        };
+                        verified[0] = winner;
+                    }
+                }
+
+                // Also give a strong un-converged distinct runner-up its remaining iterations for a fair uniqueness check.
+                for (int ri = 1; ri < verified.Count; ++ri) {
+                    VerifiedHypothesis cand = verified[ri];
+                    if (!IsDistinctPose(winner.R, winner.T, cand.R, cand.T, normDiag))
+                        continue;
+                    if (!cand.Converged && cand.Iters < Options.FineMaxIterations && cand.Verify.QualityScore >= 0.70 * winner.Verify.QualityScore) {
+                        Matrix3d rR = cand.R;
+                        Vector3d tR = cand.T;
+                        bool convR = RunSymmetricIcp(
+                            srcFinePts, srcFineN, srcFineValid,
+                            dstFinePts, dstFineN, dstFineValid, dstFineTree,
+                            ref rR, ref tR,
+                            usedMaxCorrNorm, cosMaxAngle, normDiag,
+                            Options.Loss, optLossScaleNorm,
+                            Options.FineMaxIterations - cand.Iters,
+                            Options.RelativeRotationTolerance, Options.RelativeTranslationTolerance,
+                            allowParallel,
+                            out int extraR, out bool insufR,
+                            cancellationToken, null);
+                        if (cancellationToken.IsCancellationRequested)
+                            return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
+                        if (!insufR) {
+                            AlignmentVerification vR = VerifyAlignment(
+                                srcFinePts, srcFineN, srcFineValid, srcFineTree,
+                                dstFinePts, dstFineN, dstFineValid, dstFineTree,
+                                rR, tR, fineSpacing, usedVoxelNorm, normDiag, usedMaxCorrNorm,
+                                cosMaxAngle, Options.MaxNormalAngleDeg, isGlobalOnly: false, allowParallel, cancellationToken);
+                            verified[ri] = new VerifiedHypothesis {
+                                CoarseR = cand.CoarseR,
+                                CoarseT = cand.CoarseT,
+                                R = rR,
+                                T = tR,
+                                Verify = vR,
+                                Converged = convR,
+                                Iters = cand.Iters + extraR
+                            };
+                        }
+                    }
+                    break;
+                }
+
+                SortVerifiedHypotheses(verified);
+                winner = verified[0];
+                rCoarse = winner.CoarseR;
+                tCoarseNorm = winner.CoarseT;
+                rCur = winner.R;
+                tCurNorm = winner.T;
+                converged = winner.Converged;
+                icpIters = winner.Iters;
+                insufficientInliers = false;
+                bestVerify = winner.Verify;
+                runnerUpVerify = FindBestDistinctRunnerUp(verified, normDiag);
+            } else {
+                converged = RunSymmetricIcp(
+                    srcFinePts, srcFineN, srcFineValid,
+                    dstFinePts, dstFineN, dstFineValid, dstFineTree,
+                    ref rCur, ref tCurNorm,
+                    usedMaxCorrNorm, cosMaxAngle, normDiag,
+                    Options.Loss, optLossScaleNorm,
+                    Options.FineMaxIterations,
+                    Options.RelativeRotationTolerance, Options.RelativeTranslationTolerance,
+                    allowParallel,
+                    out icpIters, out insufficientInliers,
+                    cancellationToken, PhaseHook);
+
+                if (cancellationToken.IsCancellationRequested)
+                    return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
+
+                bestVerify = VerifyAlignment(
+                    srcFinePts, srcFineN, srcFineValid, srcFineTree,
+                    dstFinePts, dstFineN, dstFineValid, dstFineTree,
+                    rCur, tCurNorm, fineSpacing, usedVoxelNorm, normDiag, usedMaxCorrNorm,
+                    cosMaxAngle, Options.MaxNormalAngleDeg, isGlobalOnly: false, allowParallel, cancellationToken);
+            }
 
             result.Iterations = icpIters;
 
@@ -615,12 +912,31 @@ namespace gs
                 return Fail(result, PointCloudRegistrationStatus.InvalidInput, "Computed ICP RMSE is not finite.");
 
             if (!converged) {
+                bool isUnderconstrained = bestVerify.BidirTightFrac >= 0.18 && bestVerify.HessianCondRatio < 2e-3;
+                bool hasTiedCompetitor = Options.Mode == PointCloudRegistrationMode.GlobalThenFine &&
+                    runnerUpVerify.HasValue &&
+                    bestVerify.QualityScore > 0.0 &&
+                    runnerUpVerify.Value.BidirTightFrac >= 0.15 &&
+                    runnerUpVerify.Value.QualityScore >= 0.85 * bestVerify.QualityScore;
+                if (isUnderconstrained || hasTiedCompetitor) {
+                    result.Status = PointCloudRegistrationStatus.Ambiguous;
+                    result.Message = isUnderconstrained
+                        ? "Overlapping surface geometry does not uniquely constrain all 6 rigid degrees of freedom."
+                        : "Multiple distinct rigid poses achieve comparable surface fit (symmetric or ambiguous overlap).";
+                    return result;
+                }
                 result.Status = PointCloudRegistrationStatus.NotConverged;
                 result.Message = "Symmetric point-to-plane ICP reached maximum iterations (" + Options.FineMaxIterations + ") before converging.";
                 return result;
             }
 
-            result.Status = PointCloudRegistrationStatus.Success;
+            EvaluateAcceptance(
+                result, bestVerify, runnerUpVerify,
+                srcFineValidCount, dstFineValidCount,
+                fineSpacing, normDiag, usedMaxCorrNorm,
+                Options.MinCorrespondences, Options.Loss,
+                isGlobalOnly: false,
+                checkDistinctCompetitor: Options.Mode == PointCloudRegistrationMode.GlobalThenFine);
             return result;
         }
 
@@ -1669,11 +1985,48 @@ namespace gs
             public int Order;
         }
 
+        struct PoseCandidate
+        {
+            public Matrix3d R;
+            public Vector3d T;
+        }
+
+        struct AlignmentVerification
+        {
+            public double QualityScore;
+            public double BidirTightFrac;
+            public double TightFracS;
+            public double TightFracT;
+            public int TightInliersS;
+            public int TightInliersT;
+            public double ConflictRatio;
+            public double MedianP2P;
+            public double RmsP2P;
+            public double HessianCondRatio;
+            public double InlierSpanRatio;
+            public Vector3d InlierCentroid;
+            public Matrix3d InlierPcaBasis;
+        }
+
+        struct VerifiedHypothesis
+        {
+            public Matrix3d CoarseR;
+            public Vector3d CoarseT;
+            public Matrix3d R;
+            public Vector3d T;
+            public AlignmentVerification Verify;
+            public bool Converged;
+            public int Iters;
+        }
+
         static bool RunFastGlobalRegistration(
             Vector3d[] srcPts,
             Vector3d[] srcNrm,
+            bool[] srcValid,
+            KdTree3d srcTree,
             Vector3d[] dstPts,
             Vector3d[] dstNrm,
+            bool[] dstValid,
             KdTree3d dstTree,
             Correspondence[] corrs,
             double voxelSize,
@@ -1687,6 +2040,7 @@ namespace gs
             Vector3d tInit,
             out Matrix3d bestR,
             out Vector3d bestT,
+            out List<RigidHypothesis> outHypotheses,
             out int validTupleCount,
             out int tupleEvals,
             out bool budgetExhausted,
@@ -1696,6 +2050,7 @@ namespace gs
         {
             bestR = rInit;
             bestT = tInit;
+            outHypotheses = new List<RigidHypothesis>();
             validTupleCount = 0;
             tupleEvals = 0;
             budgetExhausted = false;
@@ -1766,8 +2121,10 @@ namespace gs
                 subCompat[i] |= bits;
             }
 
-            var bestTriples = new List<Index3i>(MaxGlobalHypotheses);
-            var bestTripleScores = new List<double>(MaxGlobalHypotheses);
+            var bestTriplesArea = new List<Index3i>(MaxGlobalHypotheses);
+            var bestScoresArea = new List<double>(MaxGlobalHypotheses);
+            var bestTriplesCompact = new List<Index3i>(MaxGlobalHypotheses);
+            var bestScoresCompact = new List<double>(MaxGlobalHypotheses);
 
             for (int i = 0; i < triplePool; ++i) {
                 if ((i & 15) == 0 && ct.IsCancellationRequested) return false;
@@ -1802,8 +2159,11 @@ namespace gs
                         double l3 = (p2 - p1).Length;
                         double minL = Math.Min(l1, Math.Min(l2, l3));
                         if (minL >= minEdgeLen && area > 0.05 * l1 * l2) {
-                            double quality = area * minL / (1.0 + corrs[a].DistSq + corrs[b].DistSq + corrs[c].DistSq);
-                            InsertTopTriple(bestTriples, bestTripleScores, new Index3i(a, b, c), quality, MaxGlobalHypotheses);
+                            double distDen = 1.0 + corrs[a].DistSq + corrs[b].DistSq + corrs[c].DistSq;
+                            double areaQuality = area * minL / distDen;
+                            InsertTopTriple(bestTriplesArea, bestScoresArea, new Index3i(a, b, c), areaQuality, MaxGlobalHypotheses);
+                            double compactQuality = (pairDegree[a] + pairDegree[b] + pairDegree[c] + 1.0) * Math.Sqrt(area) / distDen;
+                            InsertTopTriple(bestTriplesCompact, bestScoresCompact, new Index3i(a, b, c), compactQuality, MaxGlobalHypotheses);
                         }
                     }
                 }
@@ -1823,31 +2183,51 @@ namespace gs
                 for (int i = 0; i < take; ++i) filtered.Add(corrs[i]);
             }
 
-            int probeCount = Math.Min(srcPts.Length, VerifySampleLimit);
-            var probeIdx = new int[probeCount];
-            for (int i = 0; i < probeCount; ++i)
-                probeIdx[i] = probeCount == srcPts.Length ? i : (int)((long)i * srcPts.Length / probeCount);
-            double verifyRadius = Math.Max(1.0 * voxelSize, 0.03 * normDiag);
+            int srcProbeCount = Math.Min(srcPts.Length, VerifySampleLimit);
+            int dstProbeCount = Math.Min(dstPts.Length, VerifySampleLimit);
+            int[] srcProbeIdx = BuildStridedIndices(srcPts.Length, srcProbeCount);
+            int[] dstProbeIdx = BuildStridedIndices(dstPts.Length, dstProbeCount);
+            double verifyRadius = Math.Max(1.2 * voxelSize, 0.03 * normDiag);
 
-            var candidates = new List<RigidHypothesis>(bestTriples.Count + 1);
-            RigidHypothesis initHyp = ScoreHypothesis(srcPts, srcNrm, dstPts, dstNrm, dstTree, probeIdx, verifyRadius, cosMaxAngle, rInit, tInit);
+            var candidates = new List<RigidHypothesis>(bestTriplesArea.Count + bestTriplesCompact.Count + 25);
+            RigidHypothesis initHyp = ScoreHypothesisBidir(
+                srcPts, srcNrm, srcTree, dstPts, dstNrm, dstTree,
+                srcProbeIdx, dstProbeIdx, verifyRadius, cosMaxAngle, rInit, tInit);
             initHyp.Order = 0;
             candidates.Add(initHyp);
 
+            int nextOrder = 1;
             var triX = new Vector3d[3];
             var triY = new Vector3d[3];
             var triW = new[] { 1.0, 1.0, 1.0 };
-            for (int t = 0; t < bestTriples.Count; ++t) {
-                Index3i tri = bestTriples[t];
-                triX[0] = srcPts[corrs[tri.a].Src]; triY[0] = dstPts[corrs[tri.a].Dst];
-                triX[1] = srcPts[corrs[tri.b].Src]; triY[1] = dstPts[corrs[tri.b].Dst];
-                triX[2] = srcPts[corrs[tri.c].Src]; triY[2] = dstPts[corrs[tri.c].Dst];
-                if (!RigidAlignment.Solve(triX, triY, triW, 3, out Quaterniond q, out Vector3d tv))
-                    continue;
-                RigidHypothesis hyp = ScoreHypothesis(srcPts, srcNrm, dstPts, dstNrm, dstTree, probeIdx, verifyRadius, cosMaxAngle, q.ToRotationMatrix(), tv);
-                hyp.Order = t + 1;
-                candidates.Add(hyp);
+
+            void AddTripleCandidates(List<Index3i> triples)
+            {
+                for (int t = 0; t < triples.Count; ++t) {
+                    Index3i tri = triples[t];
+                    triX[0] = srcPts[corrs[tri.a].Src]; triY[0] = dstPts[corrs[tri.a].Dst];
+                    triX[1] = srcPts[corrs[tri.b].Src]; triY[1] = dstPts[corrs[tri.b].Dst];
+                    triX[2] = srcPts[corrs[tri.c].Src]; triY[2] = dstPts[corrs[tri.c].Dst];
+                    if (!RigidAlignment.Solve(triX, triY, triW, 3, out Quaterniond q, out Vector3d tv))
+                        continue;
+                    RigidHypothesis hyp = ScoreHypothesisBidir(
+                        srcPts, srcNrm, srcTree, dstPts, dstNrm, dstTree,
+                        srcProbeIdx, dstProbeIdx, verifyRadius, cosMaxAngle, q.ToRotationMatrix(), tv);
+                    hyp.Order = nextOrder++;
+                    candidates.Add(hyp);
+                }
             }
+
+            AddTripleCandidates(bestTriplesArea);
+            AddTripleCandidates(bestTriplesCompact);
+
+            // Add all 24 deterministic proper octahedral PCA alignments so symmetric shapes, axis swaps,
+            // and near-symmetric 180-degree flips are always explored.
+            AddPcaHypotheses(
+                srcPts, srcNrm, srcValid, srcTree,
+                dstPts, dstNrm, dstValid, dstTree,
+                srcProbeIdx, dstProbeIdx, verifyRadius, cosMaxAngle,
+                candidates, ref nextOrder);
 
             candidates.Sort((x, y) => {
                 int c = x.Score.CompareTo(y.Score);
@@ -1858,7 +2238,7 @@ namespace gs
 
             var selected = new List<RigidHypothesis>(MaxRefinedHypotheses + 1);
             for (int i = 0; i < candidates.Count && selected.Count < MaxRefinedHypotheses; ++i)
-                if (!IsNearHypothesis(selected, candidates[i], voxelSize))
+                if (!IsNearHypothesis(selected, candidates[i], voxelSize, normDiag))
                     selected.Add(candidates[i]);
             if (selected.Count == 0)
                 selected.Add(new RigidHypothesis { R = rInit, T = tInit, Score = initHyp.Score, Inliers = initHyp.Inliers, Order = 0 });
@@ -1867,6 +2247,7 @@ namespace gs
             double bestScore = double.PositiveInfinity;
             int bestInliers = -1;
             bool foundAny = false;
+            var refinedList = new List<RigidHypothesis>(selected.Count);
 
             for (int h = 0; h < selected.Count; ++h) {
                 phaseHook?.Invoke("gnc");
@@ -1877,13 +2258,18 @@ namespace gs
                 Vector3d tH = seed.T;
                 bool isSeeded = seed.Order != 0;
                 RunGncIrls(srcPts, dstPts, corrArr, voxelSize, normDiag, maxIterations, isSeeded, ref rH, ref tH, out int iters, ct);
-                RigidHypothesis refined = ScoreHypothesis(srcPts, srcNrm, dstPts, dstNrm, dstTree, probeIdx, verifyRadius, cosMaxAngle, rH, tH);
+                RigidHypothesis refined = ScoreHypothesisBidir(
+                    srcPts, srcNrm, srcTree, dstPts, dstNrm, dstTree,
+                    srcProbeIdx, dstProbeIdx, verifyRadius, cosMaxAngle, rH, tH);
+                refined.Order = seed.Order;
                 // Retain the unrefined pose (including caller initial transform) whenever GNC worsens its cloud score.
                 if (seed.Score < refined.Score || (seed.Score == refined.Score && seed.Inliers > refined.Inliers)) {
                     refined = seed;
                     rH = seed.R;
                     tH = seed.T;
                 }
+                if (!IsNearHypothesis(refinedList, refined, voxelSize, normDiag))
+                    refinedList.Add(refined);
                 if (!foundAny || refined.Score < bestScore || (refined.Score == bestScore && refined.Inliers > bestInliers)) {
                     foundAny = true;
                     bestScore = refined.Score;
@@ -1894,7 +2280,22 @@ namespace gs
                 }
             }
 
+            refinedList.Sort((x, y) => {
+                int c = x.Score.CompareTo(y.Score);
+                if (c != 0) return c;
+                c = y.Inliers.CompareTo(x.Inliers);
+                return c != 0 ? c : x.Order.CompareTo(y.Order);
+            });
+            outHypotheses = refinedList;
             return foundAny && bestInliers >= 3;
+        }
+
+        static int[] BuildStridedIndices(int length, int count)
+        {
+            var idx = new int[count];
+            for (int i = 0; i < count; ++i)
+                idx[i] = count == length ? i : (int)((long)i * length / count);
+            return idx;
         }
 
         static void InsertTopTriple(List<Index3i> triples, List<double> scores, Index3i tri, double score, int cap)
@@ -1921,47 +2322,669 @@ namespace gs
             }
         }
 
-        static bool IsNearHypothesis(List<RigidHypothesis> list, RigidHypothesis cand, double voxelSize)
+        static bool IsNearHypothesis(List<RigidHypothesis> list, RigidHypothesis cand, double voxelSize, double normDiag)
         {
-            double distTol = 2.0 * voxelSize;
+            double distTol = Math.Max(2.0 * voxelSize, 0.04 * normDiag);
             double distTolSq = distTol * distTol;
             for (int i = 0; i < list.Count; ++i) {
-                if (RotationAngleRad(list[i].R, cand.R) < 0.2 && (list[i].T - cand.T).LengthSquared < distTolSq)
+                if (RotationAngleRad(list[i].R, cand.R) < 0.16 && (list[i].T - cand.T).LengthSquared < distTolSq)
                     return true;
             }
             return false;
         }
 
-        static RigidHypothesis ScoreHypothesis(
+        static bool IsDistinctPose(Matrix3d rA, Vector3d tA, Matrix3d rB, Vector3d tB, double normDiag)
+        {
+            const double angleTolRad = 8.0 * (Math.PI / 180.0);
+            double transTol = 0.03 * normDiag;
+            return RotationAngleRad(rA, rB) > angleTolRad || (tA - tB).LengthSquared > transTol * transTol;
+        }
+
+        static RigidHypothesis ScoreHypothesisBidir(
             Vector3d[] srcPts,
             Vector3d[] srcNrm,
+            KdTree3d srcTree,
             Vector3d[] dstPts,
             Vector3d[] dstNrm,
             KdTree3d dstTree,
-            int[] probeIdx,
+            int[] srcProbeIdx,
+            int[] dstProbeIdx,
             double verifyRadius,
             double cosMaxAngle,
             Matrix3d r,
             Vector3d t)
         {
             double rSqMax = verifyRadius * verifyRadius;
-            double score = 0.0;
-            int inliers = 0;
-            for (int p = 0; p < probeIdx.Length; ++p) {
-                int i = probeIdx[p];
+            double conflictSqMax = 0.5 * rSqMax;
+            double cosConflict = cosMaxAngle < -1.5 ? -2.0 : 0.42261826174069944; // cos(65 deg)
+            double scoreS = 0.0;
+            int inliersS = 0;
+            for (int p = 0; p < srcProbeIdx.Length; ++p) {
+                int i = srcProbeIdx[p];
                 Vector3d tp = r * srcPts[i] + t;
                 int j = dstTree.FindNearest(tp, out double d2);
                 if (j >= 0 && d2 <= rSqMax) {
                     double ndot = (r * srcNrm[i]).Dot(dstNrm[j]);
                     if (ndot >= cosMaxAngle) {
-                        score += d2 * (1.25 - 0.25 * Math.Max(0.0, ndot));
-                        ++inliers;
+                        scoreS += d2 * (1.25 - 0.25 * Math.Max(0.0, ndot));
+                        ++inliersS;
+                        continue;
+                    }
+                    if (d2 <= conflictSqMax && ndot < cosConflict) {
+                        scoreS += 1.5 * rSqMax;
                         continue;
                     }
                 }
-                score += rSqMax;
+                scoreS += rSqMax;
             }
-            return new RigidHypothesis { R = r, T = t, Score = score, Inliers = inliers };
+
+            Matrix3d rT = r.Transpose();
+            double scoreT = 0.0;
+            int inliersT = 0;
+            for (int p = 0; p < dstProbeIdx.Length; ++p) {
+                int j = dstProbeIdx[p];
+                Vector3d qp = rT * (dstPts[j] - t);
+                int i = srcTree.FindNearest(qp, out double d2);
+                if (i >= 0 && d2 <= rSqMax) {
+                    double ndot = srcNrm[i].Dot(rT * dstNrm[j]);
+                    if (ndot >= cosMaxAngle) {
+                        scoreT += d2 * (1.25 - 0.25 * Math.Max(0.0, ndot));
+                        ++inliersT;
+                        continue;
+                    }
+                    if (d2 <= conflictSqMax && ndot < cosConflict) {
+                        scoreT += 1.5 * rSqMax;
+                        continue;
+                    }
+                }
+                scoreT += rSqMax;
+            }
+
+            double normS = srcProbeIdx.Length > 0 ? scoreS / srcProbeIdx.Length : rSqMax;
+            double normT = dstProbeIdx.Length > 0 ? scoreT / dstProbeIdx.Length : rSqMax;
+            return new RigidHypothesis {
+                R = r,
+                T = t,
+                Score = 0.5 * (normS + normT),
+                Inliers = inliersS + inliersT
+            };
+        }
+
+        static Vector3d CanonicalizeSign(Vector3d v)
+        {
+            double ax = Math.Abs(v.x), ay = Math.Abs(v.y), az = Math.Abs(v.z);
+            if (ax >= ay && ax >= az)
+                return v.x < 0.0 ? -v : v;
+            if (ay >= az)
+                return v.y < 0.0 ? -v : v;
+            return v.z < 0.0 ? -v : v;
+        }
+
+        static bool ComputePcaFrame(Vector3d[] pts, bool[]? valid, out Vector3d centroid, out Matrix3d basis)
+        {
+            centroid = Vector3d.Zero;
+            basis = Matrix3d.Identity;
+            int n = 0;
+            double mx = 0.0, my = 0.0, mz = 0.0;
+            for (int i = 0; i < pts.Length; ++i) {
+                if (valid != null && !valid[i]) continue;
+                Vector3d p = pts[i];
+                if (!p.IsFinite) continue;
+                mx += p.x; my += p.y; mz += p.z;
+                ++n;
+            }
+            if (n < 3) return false;
+            double invN = 1.0 / n;
+            centroid = new Vector3d(mx * invN, my * invN, mz * invN);
+
+            double xx = 0.0, xy = 0.0, xz = 0.0, yy = 0.0, yz = 0.0, zz = 0.0;
+            for (int i = 0; i < pts.Length; ++i) {
+                if (valid != null && !valid[i]) continue;
+                Vector3d p = pts[i];
+                if (!p.IsFinite) continue;
+                double dx = p.x - centroid.x;
+                double dy = p.y - centroid.y;
+                double dz = p.z - centroid.z;
+                xx += dx * dx; xy += dx * dy; xz += dx * dz;
+                yy += dy * dy; yz += dy * dz; zz += dz * dz;
+            }
+            double trace = xx + yy + zz;
+            if (!(trace > 0.0) || !MathUtil.IsFinite(trace)) return false;
+
+            double invT = 1.0 / trace;
+            var cov = new double[9] {
+                xx * invT, xy * invT, xz * invT,
+                xy * invT, yy * invT, yz * invT,
+                xz * invT, yz * invT, zz * invT
+            };
+            var solver = new SymmetricEigenSolver(3, 4096);
+            if (solver.Solve(cov, SymmetricEigenSolver.SortType.Increasing) == SymmetricEigenSolver.NO_CONVERGENCE)
+                return false;
+
+            var ev0 = new double[3];
+            var ev1 = new double[3];
+            solver.GetEigenvector(0, ev0);
+            solver.GetEigenvector(1, ev1);
+            if (!SafeNormalize(new Vector3d(ev0[0], ev0[1], ev0[2]), out Vector3d c0)) return false;
+            if (!SafeNormalize(new Vector3d(ev1[0], ev1[1], ev1[2]), out Vector3d c1)) return false;
+            c0 = CanonicalizeSign(c0);
+            c1 = CanonicalizeSign(c1 - c0.Dot(c1) * c0);
+            if (!SafeNormalize(c1, out c1)) return false;
+            if (!SafeNormalize(c0.Cross(c1), out Vector3d c2)) return false;
+
+            basis = new Matrix3d(
+                c0.x, c1.x, c2.x,
+                c0.y, c1.y, c2.y,
+                c0.z, c1.z, c2.z);
+            return true;
+        }
+
+        static readonly int[,] OctahedralPerms = {
+            { 0, 1, 2,  1,  1,  1 }, { 0, 1, 2,  1, -1, -1 }, { 0, 1, 2, -1,  1, -1 }, { 0, 1, 2, -1, -1,  1 },
+            { 1, 2, 0,  1,  1,  1 }, { 1, 2, 0,  1, -1, -1 }, { 1, 2, 0, -1,  1, -1 }, { 1, 2, 0, -1, -1,  1 },
+            { 2, 0, 1,  1,  1,  1 }, { 2, 0, 1,  1, -1, -1 }, { 2, 0, 1, -1,  1, -1 }, { 2, 0, 1, -1, -1,  1 },
+            { 0, 2, 1, -1, -1, -1 }, { 0, 2, 1, -1,  1,  1 }, { 0, 2, 1,  1, -1,  1 }, { 0, 2, 1,  1,  1, -1 },
+            { 2, 1, 0, -1, -1, -1 }, { 2, 1, 0, -1,  1,  1 }, { 2, 1, 0,  1, -1,  1 }, { 2, 1, 0,  1,  1, -1 },
+            { 1, 0, 2, -1, -1, -1 }, { 1, 0, 2, -1,  1,  1 }, { 1, 0, 2,  1, -1,  1 }, { 1, 0, 2,  1,  1, -1 }
+        };
+
+        static void AddPcaHypotheses(
+            Vector3d[] srcPts,
+            Vector3d[] srcNrm,
+            bool[] srcValid,
+            KdTree3d srcTree,
+            Vector3d[] dstPts,
+            Vector3d[] dstNrm,
+            bool[] dstValid,
+            KdTree3d dstTree,
+            int[] srcProbeIdx,
+            int[] dstProbeIdx,
+            double verifyRadius,
+            double cosMaxAngle,
+            List<RigidHypothesis> candidates,
+            ref int nextOrder)
+        {
+            if (!ComputePcaFrame(srcPts, srcValid, out Vector3d cS, out Matrix3d uS))
+                return;
+            if (!ComputePcaFrame(dstPts, dstValid, out Vector3d cT, out Matrix3d uT))
+                return;
+            Matrix3d uST = uS.Transpose();
+
+            for (int k = 0; k < 24; ++k) {
+                int p0 = OctahedralPerms[k, 0], p1 = OctahedralPerms[k, 1], p2 = OctahedralPerms[k, 2];
+                double s0 = OctahedralPerms[k, 3], s1 = OctahedralPerms[k, 4], s2 = OctahedralPerms[k, 5];
+                Matrix3d perm = Matrix3d.Zero;
+                perm[p0, 0] = s0;
+                perm[p1, 1] = s1;
+                perm[p2, 2] = s2;
+                Matrix3d rCand = ProjectSO3(uT * perm * uST);
+                Vector3d tCand = cT - rCand * cS;
+                if (!IsMatrixFinite(rCand) || !tCand.IsFinite) continue;
+                RigidHypothesis hyp = ScoreHypothesisBidir(
+                    srcPts, srcNrm, srcTree, dstPts, dstNrm, dstTree,
+                    srcProbeIdx, dstProbeIdx, verifyRadius, cosMaxAngle, rCand, tCand);
+                hyp.Order = nextOrder++;
+                candidates.Add(hyp);
+            }
+        }
+
+        static List<PoseCandidate> GenerateSymmetryProbes(Matrix3d r, Vector3d t, Vector3d centroid, Matrix3d basis)
+        {
+            var probes = new List<PoseCandidate>(10);
+            var e0 = new Vector3d(basis[0, 0], basis[1, 0], basis[2, 0]);
+            var e1 = new Vector3d(basis[0, 1], basis[1, 1], basis[2, 1]);
+            var e2 = new Vector3d(basis[0, 2], basis[1, 2], basis[2, 2]);
+            if (!SafeNormalize(e0, out e0)) e0 = Vector3d.AxisX;
+            if (!SafeNormalize(e1, out e1)) e1 = Vector3d.AxisY;
+            if (!SafeNormalize(e2, out e2)) e2 = Vector3d.AxisZ;
+            if (!SafeNormalize(e0 + e1 + e2, out Vector3d diagAxis)) diagAxis = new Vector3d(1.0, 1.0, 1.0).Normalized;
+
+            void AddProbe(Vector3d axis, double angleRad)
+            {
+                Matrix3d rSym = ExpSO3(axis * angleRad);
+                Matrix3d rP = ProjectSO3(rSym * r);
+                Vector3d tP = rSym * (t - centroid) + centroid;
+                if (IsMatrixFinite(rP) && tP.IsFinite)
+                    probes.Add(new PoseCandidate { R = rP, T = tP });
+            }
+
+            // 2-fold (180 deg) around all 3 principal axes
+            AddProbe(e0, Math.PI);
+            AddProbe(e1, Math.PI);
+            AddProbe(e2, Math.PI);
+            // 4-fold (90 deg) around all 3 principal axes
+            AddProbe(e0, 0.5 * Math.PI);
+            AddProbe(e1, 0.5 * Math.PI);
+            AddProbe(e2, 0.5 * Math.PI);
+            // 3-fold (120 deg) around body diagonal
+            AddProbe(diagAxis, (2.0 * Math.PI) / 3.0);
+            // 5-fold / axial (72 deg) around smallest and largest inertia axes
+            AddProbe(e0, (2.0 * Math.PI) / 5.0);
+            AddProbe(e2, (2.0 * Math.PI) / 5.0);
+            // 8-fold / continuous axial (45 deg) around largest inertia axis
+            AddProbe(e2, 0.25 * Math.PI);
+
+            return probes;
+        }
+
+        static AlignmentVerification VerifyAlignment(
+            Vector3d[] srcPts,
+            Vector3d[] srcNrm,
+            bool[] srcValid,
+            KdTree3d srcTree,
+            Vector3d[] dstPts,
+            Vector3d[] dstNrm,
+            bool[] dstValid,
+            KdTree3d dstTree,
+            Matrix3d r,
+            Vector3d t,
+            double spacing,
+            double voxelSize,
+            double normDiag,
+            double usedMaxCorrNorm,
+            double cosMaxAngle,
+            double maxNormalAngleDeg,
+            bool isGlobalOnly,
+            bool allowParallel,
+            CancellationToken ct)
+        {
+            int nS = srcPts.Length;
+            int nT = dstPts.Length;
+
+            double rTight = isGlobalOnly
+                ? Math.Min(usedMaxCorrNorm, Math.Max(2.2 * voxelSize, 0.05 * normDiag))
+                : Math.Min(usedMaxCorrNorm, Math.Max(2.5 * spacing, 0.025 * normDiag));
+            double rTightSq = rTight * rTight;
+            double conflictDistSq = (0.65 * rTight) * (0.65 * rTight);
+
+            double rPlane = isGlobalOnly
+                ? 0.75 * rTight
+                : Math.Min(0.6 * rTight, Math.Max(0.45 * spacing, 0.005 * normDiag));
+            double halfRPlane = Math.Max(0.5 * rPlane, 1e-12);
+            double invHalfRPlaneSq = 1.0 / (halfRPlane * halfRPlane);
+            double invRTightSq = rTightSq > 0.0 ? 1.0 / rTightSq : 0.0;
+
+            double cosTight;
+            double cosConflict;
+            if (maxNormalAngleDeg >= 180.0) {
+                cosTight = -2.0;
+                cosConflict = -2.0;
+            } else {
+                double tightDeg = Math.Min(maxNormalAngleDeg, 45.0);
+                cosTight = Math.Max(cosMaxAngle, CoreMath.Cos(tightDeg * (Math.PI / 180.0)));
+                double conflictDeg = Math.Max(65.0, maxNormalAngleDeg);
+                cosConflict = CoreMath.Cos(conflictDeg * (Math.PI / 180.0));
+            }
+
+            var sState = new byte[nS]; // 0 = miss, 1 = nearby compatible, 2 = tight inlier, 3 = normal conflict
+            var sP2P = new double[nS];
+            var sWeight = new double[nS];
+            var sTP = new Vector3d[nS];
+            var sNHat = new Vector3d[nS];
+
+            Action<int> evalS = (i) => {
+                if (ct.IsCancellationRequested || !srcValid[i]) return;
+                Vector3d tp = r * srcPts[i] + t;
+                if (!tp.IsFinite) return;
+                int j = dstTree.FindNearest(tp, out double d2);
+                if (j < 0 || !dstValid[j] || d2 > rTightSq) return;
+
+                Vector3d tn = r * srcNrm[i];
+                double ndot = tn.Dot(dstNrm[j]);
+                if (ndot >= cosTight) {
+                    Vector3d nSum = tn + dstNrm[j];
+                    double nLen = nSum.Length;
+                    if (!(nLen > 1e-12)) return;
+                    Vector3d nHat = nSum * (1.0 / nLen);
+                    double pl = Math.Abs((tp - dstPts[j]).Dot(nHat));
+                    if (!MathUtil.IsFinite(pl)) return;
+                    sP2P[i] = pl;
+                    sTP[i] = tp;
+                    sNHat[i] = nHat;
+                    if (pl <= rPlane) {
+                        sState[i] = 2;
+                        sWeight[i] = 1.0 / (1.0 + pl * pl * invHalfRPlaneSq + 0.25 * d2 * invRTightSq);
+                    } else {
+                        sState[i] = 1;
+                    }
+                } else if (d2 <= conflictDistSq && ndot < cosConflict) {
+                    sState[i] = 3;
+                }
+            };
+
+            if (allowParallel && nS >= 128) gParallel.ForRange(nS, evalS);
+            else for (int i = 0; i < nS; ++i) evalS(i);
+
+            Matrix3d rT = r.Transpose();
+            var tState = new byte[nT];
+            var tP2P = new double[nT];
+            var tWeight = new double[nT];
+
+            Action<int> evalT = (j) => {
+                if (ct.IsCancellationRequested || !dstValid[j]) return;
+                Vector3d qp = rT * (dstPts[j] - t);
+                if (!qp.IsFinite) return;
+                int i = srcTree.FindNearest(qp, out double d2);
+                if (i < 0 || !srcValid[i] || d2 > rTightSq) return;
+
+                Vector3d qn = rT * dstNrm[j];
+                double ndot = qn.Dot(srcNrm[i]);
+                if (ndot >= cosTight) {
+                    Vector3d nSum = qn + srcNrm[i];
+                    double nLen = nSum.Length;
+                    if (!(nLen > 1e-12)) return;
+                    double pl = Math.Abs((qp - srcPts[i]).Dot(nSum)) / nLen;
+                    if (!MathUtil.IsFinite(pl)) return;
+                    tP2P[j] = pl;
+                    if (pl <= rPlane) {
+                        tState[j] = 2;
+                        tWeight[j] = 1.0 / (1.0 + pl * pl * invHalfRPlaneSq + 0.25 * d2 * invRTightSq);
+                    } else {
+                        tState[j] = 1;
+                    }
+                } else if (d2 <= conflictDistSq && ndot < cosConflict) {
+                    tState[j] = 3;
+                }
+            };
+
+            if (allowParallel && nT >= 128) gParallel.ForRange(nT, evalT);
+            else for (int j = 0; j < nT; ++j) evalT(j);
+
+            // Deterministic serial reduction.
+            int validS = 0, tightS = 0, conflictsS = 0, nearbyCount = 0;
+            double scoreSumS = 0.0;
+            double cx = 0.0, cy = 0.0, cz = 0.0;
+            double minX = double.PositiveInfinity, minY = double.PositiveInfinity, minZ = double.PositiveInfinity;
+            double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity, maxZ = double.NegativeInfinity;
+            var nearbyP2P = new double[nS + nT];
+            double p2pSumSq = 0.0;
+
+            for (int i = 0; i < nS; ++i) {
+                if (!srcValid[i]) continue;
+                ++validS;
+                byte st = sState[i];
+                if (st == 2) {
+                    ++tightS;
+                    scoreSumS += sWeight[i];
+                    nearbyP2P[nearbyCount++] = sP2P[i];
+                    p2pSumSq += sP2P[i] * sP2P[i];
+                    Vector3d p = sTP[i];
+                    cx += p.x; cy += p.y; cz += p.z;
+                    if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+                    if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+                    if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z;
+                } else if (st == 1) {
+                    nearbyP2P[nearbyCount++] = sP2P[i];
+                    p2pSumSq += sP2P[i] * sP2P[i];
+                } else if (st == 3) {
+                    ++conflictsS;
+                }
+            }
+
+            int validT = 0, tightT = 0, conflictsT = 0;
+            double scoreSumT = 0.0;
+            for (int j = 0; j < nT; ++j) {
+                if (!dstValid[j]) continue;
+                ++validT;
+                byte st = tState[j];
+                if (st == 2) {
+                    ++tightT;
+                    scoreSumT += tWeight[j];
+                    nearbyP2P[nearbyCount++] = tP2P[j];
+                    p2pSumSq += tP2P[j] * tP2P[j];
+                } else if (st == 1) {
+                    nearbyP2P[nearbyCount++] = tP2P[j];
+                    p2pSumSq += tP2P[j] * tP2P[j];
+                } else if (st == 3) {
+                    ++conflictsT;
+                }
+            }
+
+            double tightFracS = validS > 0 ? (double)tightS / validS : 0.0;
+            double tightFracT = validT > 0 ? (double)tightT / validT : 0.0;
+            double bidirTightFrac = Math.Min(tightFracS, tightFracT);
+            double rawS = validS > 0 ? scoreSumS / validS : 0.0;
+            double rawT = validT > 0 ? scoreSumT / validT : 0.0;
+            double conflictRatio = (double)(conflictsS + conflictsT) / Math.Max(1, tightS + tightT + conflictsS + conflictsT);
+            double qualityScore = (0.5 * (0.5 * (rawS + rawT)) + 0.5 * Math.Min(rawS, rawT)) * Math.Max(0.0, 1.0 - 0.75 * conflictRatio);
+
+            double medianP2P = nearbyCount > 0 ? Median(nearbyP2P, nearbyCount) : double.PositiveInfinity;
+            double rmsP2P = nearbyCount > 0 ? Math.Sqrt(p2pSumSq / nearbyCount) : double.PositiveInfinity;
+
+            Vector3d centroid = tightS > 0 ? new Vector3d(cx / tightS, cy / tightS, cz / tightS) : Vector3d.Zero;
+            double inlierSpanRatio = 0.0;
+            if (tightS >= 2 && MathUtil.IsFinite(minX) && MathUtil.IsFinite(maxX) && normDiag > 0.0) {
+                double dx = maxX - minX, dy = maxY - minY, dz = maxZ - minZ;
+                inlierSpanRatio = Math.Sqrt(dx * dx + dy * dy + dz * dz) / normDiag;
+            }
+
+            // Compute 6-DOF normalized point-to-plane Fisher/Hessian condition ratio + inlier PCA basis.
+            double hessianCond = 0.0;
+            Matrix3d inlierBasis = Matrix3d.Identity;
+            if (tightS >= 6) {
+                double radSqSum = 0.0;
+                for (int i = 0; i < nS; ++i) {
+                    if (sState[i] != 2) continue;
+                    radSqSum += (sTP[i] - centroid).LengthSquared;
+                }
+                double rmsRad = Math.Sqrt(radSqSum / tightS);
+                if (rmsRad > 1e-12 && MathUtil.IsFinite(rmsRad)) {
+                    double invRad = 1.0 / rmsRad;
+                    var hMat = new double[36];
+                    double pxx = 0.0, pxy = 0.0, pxz = 0.0, pyy = 0.0, pyz = 0.0, pzz = 0.0;
+                    for (int i = 0; i < nS; ++i) {
+                        if (sState[i] != 2) continue;
+                        Vector3d d = (sTP[i] - centroid) * invRad;
+                        pxx += d.x * d.x; pxy += d.x * d.y; pxz += d.x * d.z;
+                        pyy += d.y * d.y; pyz += d.y * d.z; pzz += d.z * d.z;
+                        Vector3d nHat = sNHat[i];
+                        Vector3d tau = d.Cross(nHat);
+                        double j0 = tau.x, j1 = tau.y, j2 = tau.z, j3 = nHat.x, j4 = nHat.y, j5 = nHat.z;
+                        hMat[0] += j0 * j0; hMat[1] += j0 * j1; hMat[2] += j0 * j2; hMat[3] += j0 * j3; hMat[4] += j0 * j4; hMat[5] += j0 * j5;
+                        hMat[6] += j1 * j0; hMat[7] += j1 * j1; hMat[8] += j1 * j2; hMat[9] += j1 * j3; hMat[10] += j1 * j4; hMat[11] += j1 * j5;
+                        hMat[12] += j2 * j0; hMat[13] += j2 * j1; hMat[14] += j2 * j2; hMat[15] += j2 * j3; hMat[16] += j2 * j4; hMat[17] += j2 * j5;
+                        hMat[18] += j3 * j0; hMat[19] += j3 * j1; hMat[20] += j3 * j2; hMat[21] += j3 * j3; hMat[22] += j3 * j4; hMat[23] += j3 * j5;
+                        hMat[24] += j4 * j0; hMat[25] += j4 * j1; hMat[26] += j4 * j2; hMat[27] += j4 * j3; hMat[28] += j4 * j4; hMat[29] += j4 * j5;
+                        hMat[30] += j5 * j0; hMat[31] += j5 * j1; hMat[32] += j5 * j2; hMat[33] += j5 * j3; hMat[34] += j5 * j4; hMat[35] += j5 * j5;
+                    }
+                    double hTrace = hMat[0] + hMat[7] + hMat[14] + hMat[21] + hMat[28] + hMat[35];
+                    if (hTrace > 0.0 && MathUtil.IsFinite(hTrace)) {
+                        double invH = 1.0 / hTrace;
+                        for (int k = 0; k < 36; ++k) hMat[k] *= invH;
+                        var eig6 = new SymmetricEigenSolver(6, 4096);
+                        if (eig6.Solve(hMat, SymmetricEigenSolver.SortType.Increasing) != SymmetricEigenSolver.NO_CONVERGENCE) {
+                            double evMin = eig6.GetEigenvalue(0);
+                            double evMax = eig6.GetEigenvalue(5);
+                            if (evMax > 0.0 && MathUtil.IsFinite(evMin) && MathUtil.IsFinite(evMax))
+                                hessianCond = Math.Max(0.0, evMin) / evMax;
+                        }
+                    }
+
+                    double pTrace = pxx + pyy + pzz;
+                    if (pTrace > 0.0 && MathUtil.IsFinite(pTrace)) {
+                        double invP = 1.0 / pTrace;
+                        var pCov = new double[9] {
+                            pxx * invP, pxy * invP, pxz * invP,
+                            pxy * invP, pyy * invP, pyz * invP,
+                            pxz * invP, pyz * invP, pzz * invP
+                        };
+                        var eig3 = new SymmetricEigenSolver(3, 4096);
+                        if (eig3.Solve(pCov, SymmetricEigenSolver.SortType.Increasing) != SymmetricEigenSolver.NO_CONVERGENCE) {
+                            var v0 = new double[3];
+                            var v1 = new double[3];
+                            eig3.GetEigenvector(0, v0);
+                            eig3.GetEigenvector(1, v1);
+                            if (SafeNormalize(new Vector3d(v0[0], v0[1], v0[2]), out Vector3d c0) &&
+                                SafeNormalize(new Vector3d(v1[0], v1[1], v1[2]), out Vector3d c1)) {
+                                c0 = CanonicalizeSign(c0);
+                                c1 = CanonicalizeSign(c1 - c0.Dot(c1) * c0);
+                                if (SafeNormalize(c1, out c1) && SafeNormalize(c0.Cross(c1), out Vector3d c2)) {
+                                    inlierBasis = new Matrix3d(
+                                        c0.x, c1.x, c2.x,
+                                        c0.y, c1.y, c2.y,
+                                        c0.z, c1.z, c2.z);
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Fallback PCA of transformed source cloud so symmetry probes still have a valid center/frame.
+                var transformed = new Vector3d[nS];
+                for (int i = 0; i < nS; ++i) transformed[i] = r * srcPts[i] + t;
+                ComputePcaFrame(transformed, srcValid, out centroid, out inlierBasis);
+            }
+
+            return new AlignmentVerification {
+                QualityScore = qualityScore,
+                BidirTightFrac = bidirTightFrac,
+                TightFracS = tightFracS,
+                TightFracT = tightFracT,
+                TightInliersS = tightS,
+                TightInliersT = tightT,
+                ConflictRatio = conflictRatio,
+                MedianP2P = medianP2P,
+                RmsP2P = rmsP2P,
+                HessianCondRatio = hessianCond,
+                InlierSpanRatio = inlierSpanRatio,
+                InlierCentroid = centroid,
+                InlierPcaBasis = inlierBasis
+            };
+        }
+
+        static void AddOrUpdateVerifiedHypothesis(
+            List<VerifiedHypothesis> list,
+            Matrix3d coarseR,
+            Vector3d coarseT,
+            Matrix3d r,
+            Vector3d t,
+            AlignmentVerification v,
+            bool converged,
+            int iters,
+            double normDiag)
+        {
+            var entry = new VerifiedHypothesis {
+                CoarseR = coarseR,
+                CoarseT = coarseT,
+                R = r,
+                T = t,
+                Verify = v,
+                Converged = converged,
+                Iters = iters
+            };
+            for (int i = 0; i < list.Count; ++i) {
+                if (!IsDistinctPose(list[i].R, list[i].T, r, t, normDiag)) {
+                    if (v.QualityScore > list[i].Verify.QualityScore ||
+                        (v.QualityScore == list[i].Verify.QualityScore && v.MedianP2P < list[i].Verify.MedianP2P)) {
+                        list[i] = entry;
+                    }
+                    return;
+                }
+            }
+            list.Add(entry);
+        }
+
+        static void SortVerifiedHypotheses(List<VerifiedHypothesis> list)
+        {
+            list.Sort((a, b) => {
+                int c = b.Verify.QualityScore.CompareTo(a.Verify.QualityScore);
+                if (c != 0) return c;
+                c = a.Verify.MedianP2P.CompareTo(b.Verify.MedianP2P);
+                if (c != 0) return c;
+                return b.Verify.BidirTightFrac.CompareTo(a.Verify.BidirTightFrac);
+            });
+        }
+
+        static AlignmentVerification? FindBestDistinctRunnerUp(List<VerifiedHypothesis> sorted, double normDiag)
+        {
+            if (sorted.Count < 2) return null;
+            VerifiedHypothesis best = sorted[0];
+            for (int i = 1; i < sorted.Count; ++i) {
+                if (IsDistinctPose(best.R, best.T, sorted[i].R, sorted[i].T, normDiag))
+                    return sorted[i].Verify;
+            }
+            return null;
+        }
+
+        static void EvaluateAcceptance(
+            PointCloudRegistrationResult result,
+            AlignmentVerification v,
+            AlignmentVerification? runnerUp,
+            int validS,
+            int validT,
+            double spacing,
+            double normDiag,
+            double usedMaxCorrNorm,
+            int minCorrespondences,
+            RegistrationRobustLoss loss,
+            bool isGlobalOnly,
+            bool checkDistinctCompetitor)
+        {
+            int minCloud = Math.Min(validS, validT);
+            int minReq = Math.Min(Math.Max(minCorrespondences, 12), Math.Max(3, minCloud / 2));
+            double minFrac = isGlobalOnly ? 0.15 : 0.18;
+
+            // Gate 1: minimum bidirectional tight surface support.
+            if (v.TightInliersS < minReq || v.TightInliersT < minReq || v.BidirTightFrac < minFrac) {
+                result.Status = PointCloudRegistrationStatus.InsufficientCorrespondences;
+                result.Message = "Bidirectional surface overlap is too small for a reliable alignment.";
+                return;
+            }
+
+            // Gate 2: tight surface residual and close normal-conflict check.
+            if (!isGlobalOnly) {
+                bool fineUnweighted = !checkDistinctCompetitor && loss == RegistrationRobustLoss.None;
+                double maxMedP2P = fineUnweighted
+                    ? Math.Max(0.15 * usedMaxCorrNorm, 0.22 * spacing)
+                    : Math.Max(0.22 * spacing, 0.0025 * normDiag);
+                double maxRmsP2P = fineUnweighted
+                    ? Math.Max(0.25 * usedMaxCorrNorm, 0.35 * spacing)
+                    : Math.Max(0.32 * spacing, 0.004 * normDiag);
+                double maxConflict = fineUnweighted ? 0.35 : 0.22;
+
+                if (!MathUtil.IsFinite(v.MedianP2P) || v.MedianP2P > maxMedP2P ||
+                    !MathUtil.IsFinite(v.RmsP2P) || v.RmsP2P > maxRmsP2P) {
+                    result.Status = PointCloudRegistrationStatus.InsufficientCorrespondences;
+                    result.Message = "Surface point-to-plane residuals exceed tight verification tolerance.";
+                    return;
+                }
+                if (v.ConflictRatio > maxConflict) {
+                    result.Status = PointCloudRegistrationStatus.InsufficientCorrespondences;
+                    result.Message = "Aligned surfaces exhibit too many close normal-conflicting contacts.";
+                    return;
+                }
+            } else {
+                if (v.ConflictRatio > 0.30) {
+                    result.Status = PointCloudRegistrationStatus.InsufficientCorrespondences;
+                    result.Message = "Coarse aligned surfaces exhibit too many close normal-conflicting contacts.";
+                    return;
+                }
+            }
+
+            // Gate 3: 6-DOF geometric conditioning & spatial lever arm (catches planes, spheres, cylinders, flat patches).
+            if (v.HessianCondRatio < 2e-3) {
+                result.Status = PointCloudRegistrationStatus.Ambiguous;
+                result.Message = "Overlapping surface geometry does not uniquely constrain all 6 rigid degrees of freedom.";
+                return;
+            }
+            if (v.InlierSpanRatio < 0.18) {
+                result.Status = PointCloudRegistrationStatus.Ambiguous;
+                result.Message = "Overlapping surface region is too spatially localized to uniquely determine global pose.";
+                return;
+            }
+
+            // Gate 4: competing distinct rigid pose / discrete symmetry check.
+            if (checkDistinctCompetitor && runnerUp.HasValue) {
+                AlignmentVerification ru = runnerUp.Value;
+                if (v.QualityScore > 0.0 && ru.BidirTightFrac >= 0.15 && ru.QualityScore >= 0.85 * v.QualityScore) {
+                    result.Status = PointCloudRegistrationStatus.Ambiguous;
+                    result.Message = "Multiple distinct rigid poses achieve comparable surface fit (symmetric or ambiguous overlap).";
+                    return;
+                }
+            }
+
+            result.Status = PointCloudRegistrationStatus.Success;
+            result.Message = string.Empty;
         }
 
         static void RunGncIrls(
