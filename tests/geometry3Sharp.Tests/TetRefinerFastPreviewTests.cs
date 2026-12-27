@@ -336,7 +336,7 @@ namespace geometry3Sharp.Tests
         }
 
         // up to eight lengths are multiplied: without a common size the wedge had 90 degrees at 2^150, and at 2^-160 it was flat
-        [Theory, InlineData(61), InlineData(150), InlineData(400), InlineData(1020), InlineData(-61), InlineData(-130), InlineData(-160), InlineData(-400), InlineData(-960)]
+        [Theory, InlineData(61), InlineData(150), InlineData(400), InlineData(1023), InlineData(-61), InlineData(-130), InlineData(-160), InlineData(-400), InlineData(-960)]
         public void TheAnglesOfATet_AreTheSameAtEverySize(int exponent)
         {
             var random = new Random(5); double h = 2 * Math.Sin(Math.PI / 180);       // (a wedge of 2 degrees)

@@ -215,8 +215,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(TetStatus.InputNotFollowed, t.Status); Assert.Contains("not shown to be within the tolerance", t.Error); Assert.DoesNotContain("; ", t.Error); Assert.NotNull(t.Result); Assert.Equal(1, t.Counts["tries"]);
         }
 
-        // the measures of the angles and of small parts multiply up to eight lengths: at 2^150 a wedge of 2 degrees had a smallest angle of 90
-        [Theory, InlineData(150), InlineData(300), InlineData(-130), InlineData(-300)]
+        // the measures of the angles and of small parts multiply up to eight lengths: at 2^150 a wedge of 2 degrees had a smallest angle of 90 (above about 2^335 the volume is no double any more: refused)
+        [Theory, InlineData(150), InlineData(300), InlineData(-130), InlineData(-300), InlineData(-360)]
         public void VeryLargeAndVerySmallInputs_AreJudgedAsAtSizeOne(int exponent)
         {
             // (a body and a hollow space of less than 1 % of the diagonal: nothing asks for them, they are counted)
