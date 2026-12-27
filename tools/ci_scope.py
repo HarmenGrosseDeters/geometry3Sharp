@@ -25,6 +25,7 @@ With --quick (the job `quick` of ci.yml, the first stage of PR CI, owner 2026-11
     filter=<dotnet test filter>   the net10.0 tests of the changed areas (empty: no library test to run)
     broad=true|false              a change too broad to map (test harness, build settings, a type that most tests use):
                                   the smoke set plus the directly named classes only; the full matrix (label `full-ci`) is the gate
+                                  (for a type that very many tests use, the tests of the library files that use it are left out too)
 and with --summary <file> a markdown summary of the selection (appended).
 
 With --net48-builds (the job `quick`, owner 2026-12-06) it prints one line `<csproj>|<build properties>` for every net48-capable project that
@@ -43,6 +44,7 @@ Usage:
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py
     python3 tools/ci_scope.py --all        # push to master, manual runs: everything
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --quick [--summary <file>]
+    python3 tools/ci_scope.py --net11 a|b      # the filter of a leg of the job net11 (the full suite on .NET 11 in two halves)
     python3 tools/ci_scope.py --quick-g3cli    # the filter of the g3cli contract tests of the job quick
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --platform [--summary <file>]
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --net48 pr [--summary <file>]
@@ -287,7 +289,7 @@ def test_classes_of(text):
     return [t for t in declared_types(text) if "Test" in t]
 
 
-def quick_tests(paths, root=ROOT, files=None):
+def quick_tests(paths, root=ROOT, files=None, narrow=False):
     """{"classes": sorted test class names, "broad": bool, "notes": [why]} for the changed paths"""
     paths = [p.strip() for p in paths if p.strip()]
     files = test_files(root) if files is None else files
@@ -343,8 +345,14 @@ def quick_tests(paths, root=ROOT, files=None):
             # (a deleted file: the build is the check)
             notes.append(f"`{p}`: deleted, the build checks it")
             continue
-        broad |= _users(p, text, files, classes, notes)
-        _indirect_users(p, root, text, files, words, indirect, notes)
+        wide = _users(p, text, files, classes, notes)
+        broad |= wide
+        if wide and narrow:
+            # (owner 2026-12-27: a type that very many test files use has library users all over; a comment in such a file
+            # selected 187 classes. Only for the job `quick`: the full stage's selections keep them)
+            notes.append(f"`{p}`: widely used, the tests of the library files that use it are left to the full stage")
+        else:
+            _indirect_users(p, root, text, files, words, indirect, notes)
     if library:
         classes |= set(SMOKE)
     # classes in files without a namespace have the FullyQualifiedName `C.M` (no leading dot): quick_filter matches them by `C.`
@@ -555,6 +563,23 @@ def linux_filter(shard):
     return terms + "&" + LINUX_FILTER_TAIL
 
 
+# --- the job `net11` of ci.yml (the suite on .NET 11, #2261), in two legs with complementary filters since 2026-12-27 (owner OK): the
+# one job no longer fitted into its 75 minutes. Leg a is the substrings of NET11_SHARD_A (the linux shard b and the Exact families),
+# leg b everything else: 7142 s and 7031 s of summed test time (local full run of 2026-12-27 on .NET 11, 47,874 tests).
+NET11_SHARD_A = LINUX_SHARD_B + ("Exact",)
+
+
+def net11_filter(shard):
+    """the dotnet test filter of a leg of the job net11: `a` or `b` (complementary, the full suite without Nightly)"""
+    if shard == "a":
+        terms = "(" + "|".join(f"FullyQualifiedName~{s}" for s in NET11_SHARD_A) + ")"
+    elif shard == "b":
+        terms = "(" + "&".join(f"FullyQualifiedName!~{s}" for s in NET11_SHARD_A) + ")"
+    else:
+        raise ValueError(f"unknown net11 shard {shard!r} (a or b)")
+    return terms + "&" + LINUX_FILTER_TAIL
+
+
 def g3cli_quick_filter():
     """the dotnet test filter of the g3cli step of the job quick: the contract classes G3CLI_QUICK (not Slow, not Nightly)"""
     return "(" + "|".join(f"FullyQualifiedName~.{c}." for c in G3CLI_QUICK) + ")&" + QUICK_FILTER_TAIL
@@ -742,11 +767,14 @@ def main(argv):
             with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
                 f.write(f"### linux: shard {shard} of the full net10.0 suite\n")
         return 0
+    if "--net11" in argv:
+        print("filter=" + net11_filter(argv[argv.index("--net11") + 1]))
+        return 0
     if "--quick-g3cli" in argv:
         print("filter=" + g3cli_quick_filter())
         return 0
     if "--quick" in argv:
-        result = quick_tests(sys.stdin.read().split("\n"))
+        result = quick_tests(sys.stdin.read().split("\n"), narrow=True)
         print("filter=" + quick_filter(result["classes"], result["global"]))
         print("broad=" + ("true" if result["broad"] else "false"))
         # (on standard error too: a script that reads only `filter=` would take a selection that leaves tests out for a complete one)

@@ -49,7 +49,7 @@ now be refused or differ.
   (`SecondAttempt`).
 - `MeshAlphaWrap` does not enter a space through a gap narrower than the ball
   (`GuardNarrowPassages`).
-- `MeshRobustRepair` notes lost surface in `ResultLosses` (`MarkLostSurface`); mesh and status are not changed by it.
+- `MeshRobustRepair` notes lost surface in `ResultLosses` (`MarkLostSurface`). A result that lacks more than 10 % of the surface is refused, with the mesh and the reason (`MaxLostSurfaceShare`).
 - `Remesher.KeepNarrowGaps` is on (off in `RemesherPro`, `RegionRemesher` and `EdgeLoopRemesher`).
 - `MeshRobustRepair` repairs a result that lost an inside-out part once more (`ResolveLostParts`).
 - `SmoothedHoleFill` fills inside the hole and leaves the surrounding triangles alone where it can (`KeepSurroundings`).
@@ -79,7 +79,7 @@ Cases where the library reports success and the result can be wrong:
   ([#2623](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2623)).
 - `PointCloudNormals`: two thin slabs with a narrow gap, or a wall sampled much more sparsely on one side, can give
   confident normals that point the wrong way. This is a limit of the method (see the point cloud guide).
-- `MeshRobustRepair` can remove thin walls of web and game models and still report success. `ResultLosses` and
+- `MeshRobustRepair` can remove thin walls of web and game models (up to 10 % of the surface) and still report success. `ResultLosses` and
   `LostSurfaceShare` say so.
 - `ExactMeshBoolean` expects closed, outward-oriented solids. An inside-out input returns `Success` with a wrong solid. Use
   `SolidBooleanPipeline`, which refuses it.

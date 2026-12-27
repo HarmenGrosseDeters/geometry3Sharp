@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Globalization;
@@ -163,15 +163,28 @@ namespace g3
 
 
 
-        // entire data block for stl triangle, that we can directly convert to byte[]
-        [StructLayout(LayoutKind.Sequential, Pack=1)]
-        struct stl_triangle
+        static float ReadSingleLittleEndian(byte[] buf, int offset)
         {
-            public float nx, ny, nz;
-            public float ax, ay, az;
-            public float bx, by, bz;
-            public float cx, cy, cz;
-            public short attrib;
+#if NET8_0_OR_GREATER
+            return BitConverter.Int32BitsToSingle(
+                System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(offset, 4)));
+#else
+            if (BitConverter.IsLittleEndian)
+                return BitConverter.ToSingle(buf, offset);
+            byte[] tmp = { buf[offset + 3], buf[offset + 2], buf[offset + 1], buf[offset] };
+            return BitConverter.ToSingle(tmp, 0);
+#endif
+        }
+
+        static short ReadInt16LittleEndian(byte[] buf, int offset)
+        {
+#if NET8_0_OR_GREATER
+            return System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(buf.AsSpan(offset, 2));
+#else
+            if (BitConverter.IsLittleEndian)
+                return BitConverter.ToInt16(buf, offset);
+            return (short)(buf[offset] | (buf[offset + 1] << 8));
+#endif
         }
 
 
@@ -192,11 +205,6 @@ namespace g3
             Objects.Add(new STLSolid());
             doubleVertices.Clear();
 
-            int tri_size = 50;      // bytes
-            IntPtr bufptr = Marshal.AllocHGlobal(tri_size);
-            stl_triangle tmp = new stl_triangle();
-            Type tri_type = tmp.GetType();
-
             DVector<short> tri_attribs = new DVector<short>();
 
             int nRead = 0;
@@ -207,25 +215,32 @@ namespace g3
                         break;
                     nRead++;
 
-                    Marshal.Copy(tri_bytes, 0, bufptr, tri_size);
-                    stl_triangle tri = (stl_triangle)Marshal.PtrToStructure(bufptr, tri_type);
+                    // Binary STL triangle record: 12-byte normal (ignored), 36-byte vertices, 2-byte attribute
+                    float ax = ReadSingleLittleEndian(tri_bytes, 12);
+                    float ay = ReadSingleLittleEndian(tri_bytes, 16);
+                    float az = ReadSingleLittleEndian(tri_bytes, 20);
+                    float bx = ReadSingleLittleEndian(tri_bytes, 24);
+                    float by = ReadSingleLittleEndian(tri_bytes, 28);
+                    float bz = ReadSingleLittleEndian(tri_bytes, 32);
+                    float cx = ReadSingleLittleEndian(tri_bytes, 36);
+                    float cy = ReadSingleLittleEndian(tri_bytes, 40);
+                    float cz = ReadSingleLittleEndian(tri_bytes, 44);
+                    short attrib = ReadInt16LittleEndian(tri_bytes, 48);
 
-                    if (ReadOptions.RejectsPosition(options, tri.ax, tri.ay, tri.az))
-                        return ReadOptions.NonFinitePosition(tri.ax, tri.ay, tri.az);
-                    if (ReadOptions.RejectsPosition(options, tri.bx, tri.by, tri.bz))
-                        return ReadOptions.NonFinitePosition(tri.bx, tri.by, tri.bz);
-                    if (ReadOptions.RejectsPosition(options, tri.cx, tri.cy, tri.cz))
-                        return ReadOptions.NonFinitePosition(tri.cx, tri.cy, tri.cz);
-                    append_vertex(tri.ax, tri.ay, tri.az);
-                    append_vertex(tri.bx, tri.by, tri.bz);
-                    append_vertex(tri.cx, tri.cy, tri.cz);
-                    tri_attribs.Add(tri.attrib);
+                    if (ReadOptions.RejectsPosition(options, ax, ay, az))
+                        return ReadOptions.NonFinitePosition(ax, ay, az);
+                    if (ReadOptions.RejectsPosition(options, bx, by, bz))
+                        return ReadOptions.NonFinitePosition(bx, by, bz);
+                    if (ReadOptions.RejectsPosition(options, cx, cy, cz))
+                        return ReadOptions.NonFinitePosition(cx, cy, cz);
+                    append_vertex(ax, ay, az);
+                    append_vertex(bx, by, bz);
+                    append_vertex(cx, cy, cz);
+                    tri_attribs.Add(attrib);
                 }
 
             } catch (Exception e) {
                 return new IOReadResult(IOCode.GenericReaderError, "exception: " + e.Message);
-            } finally {
-                Marshal.FreeHGlobal(bufptr);
             }
 
             // bytes after the declared triangles are ignored, with a warning (writers that fill the count in at the end leave

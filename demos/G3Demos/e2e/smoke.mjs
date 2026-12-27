@@ -230,10 +230,17 @@ for (const tab of ['tolerance-band', 'terrain-offset', 'certified-remesh', 'swee
     await waitDone('decomp (cleared upload)');
     const cleared = await page.textContent('#headline');
     if (!cleared.includes('convex pieces')) problems.push('decomp: no result after clearing the upload: ' + cleared);
-    // the merge checkbox reaches the library: the L-bracket stays in more pieces without the pass
+    // the merge checkbox reaches the library: the flange at concavity 0.08 stays in more pieces without the pass
+    await page.locator('aside.params select').first().selectOption('flange');
+    await waitDone('decomp flange');
+    await page.locator('#decomp-value').fill('0.08');
+    await page.locator('#decomp-value').dispatchEvent('change');
+    await page.waitForTimeout(100);
+    await waitDone('decomp flange 0.08');
+    const merged = await page.textContent('#headline');
     await page.locator('#decomp-merge').uncheck();
     await page.waitForFunction(h => document.querySelector('#headline')?.dataset.state === 'done'
-            && document.querySelector('#headline').textContent !== h, cleared, { timeout: 10000 })
+            && document.querySelector('#headline').textContent !== h, merged, { timeout: 10000 })
         .catch(() => problems.push('decomp: unticking the merge pass changes nothing'));
     await page.locator('#decomp-merge').check();
     await waitDone('decomp (merge on)');
