@@ -519,6 +519,103 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void GParallel_CostlyItemsSideBySide_FirstPrefixSharedAcrossThreads()
+        {
+            if (Environment.ProcessorCount < 2)
+                return;
+
+            // Costly items sit side by side in the first ~12% prefix [0, prefix).
+            // Choose n so an uncapped guided chunk n / (2 * P) strictly exceeds prefix on any core count P >= 2,
+            // which would give one thread the entire costly prefix and starve helpers.
+            int P = Environment.ProcessorCount;
+            int n = Math.Max(5000, 1280 * P);
+            int prefix = Math.Min(600, n / (2 * P) - 1);
+            Assert.True(prefix >= 256);
+
+            int[] listItems = Enumerable.Range(0, n).ToArray();
+
+            void CheckPrefixShared(string label, int firstParallelIdx, Action<Action<int>> runLoop)
+            {
+                using (var otherThreadInPrefix = new ManualResetEventSlim(false)) {
+                    int firstThreadId = -1;
+                    int otherThreadHits = 0;
+                    bool shared = false;
+                    runLoop((i) => {
+                        if (i >= prefix)
+                            return;
+                        if (i == firstParallelIdx) {
+                            Volatile.Write(ref firstThreadId, Environment.CurrentManagedThreadId);
+                            shared = otherThreadInPrefix.Wait(TimeSpan.FromSeconds(3));
+                        } else if (i >= firstParallelIdx + 64) {
+                            // Costly adjacent prefix item: if another thread picks it up, the prefix is not monopolized.
+                            int owner = Volatile.Read(ref firstThreadId);
+                            if (owner == -1 || Environment.CurrentManagedThreadId != owner) {
+                                Interlocked.Increment(ref otherThreadHits);
+                                otherThreadInPrefix.Set();
+                            }
+                        }
+                    });
+                    Assert.True(shared && otherThreadHits > 0,
+                        $"{label}: costly side-by-side prefix [0, {prefix}) was not shared across threads (hits={otherThreadHits})");
+                }
+            }
+
+            // 1. ForEach(Interval1i)
+            CheckPrefixShared("ForEach(Interval1i)", 0, (body) => gParallel.ForEach(Interval1i.Range(n), body));
+
+            // 2. ForIndex(n)
+            CheckPrefixShared("ForIndex", 0, (body) => gParallel.ForIndex(n, body));
+
+            // 3. ForEach(IList<int>)
+            CheckPrefixShared("ForEach(IList<int>)", 0, (body) => gParallel.ForEach(listItems, body));
+
+            // 4. ForEachSmall(Interval1i) handover after item 0
+            WithParallelMode(0, 1, () => {
+                gParallel.SmallLoopHandovers = 0;
+                CheckPrefixShared("ForEachSmall(Interval1i)", 1, (body) => gParallel.ForEachSmall(Interval1i.Range(n), (i) => {
+                    if (i == 0) {
+                        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                        while (System.Diagnostics.Stopwatch.GetTimestamp() - t0 < 2)
+                            Thread.SpinWait(10);
+                    } else {
+                        body(i);
+                    }
+                }));
+                Assert.True(gParallel.SmallLoopHandovers > 0);
+            });
+
+            // 5. ForEachSmall(IList<int>) handover after item 0
+            WithParallelMode(0, 1, () => {
+                gParallel.SmallLoopHandovers = 0;
+                CheckPrefixShared("ForEachSmall(IList<int>)", 1, (body) => gParallel.ForEachSmall(listItems, (i) => {
+                    if (i == 0) {
+                        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                        while (System.Diagnostics.Stopwatch.GetTimestamp() - t0 < 2)
+                            Thread.SpinWait(10);
+                    } else {
+                        body(i);
+                    }
+                }));
+                Assert.True(gParallel.SmallLoopHandovers > 0);
+            });
+
+            // 6. ForIndexSmall(n) handover after item 0
+            WithParallelMode(0, 1, () => {
+                gParallel.SmallLoopHandovers = 0;
+                CheckPrefixShared("ForIndexSmall", 1, (body) => gParallel.ForIndexSmall(n, (i) => {
+                    if (i == 0) {
+                        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                        while (System.Diagnostics.Stopwatch.GetTimestamp() - t0 < 2)
+                            Thread.SpinWait(10);
+                    } else {
+                        body(i);
+                    }
+                }));
+                Assert.True(gParallel.SmallLoopHandovers > 0);
+            });
+        }
+
+        [Fact]
         public void MeshWindingNumberGrid_CancelAndException_BehaveAsBefore()
         {
             DMesh3 mesh = MakeBumpySphere(10);

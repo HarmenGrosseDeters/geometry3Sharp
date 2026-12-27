@@ -417,7 +417,8 @@ namespace g3
                             for (; k < n; ++k)
                                 body(list[k]);
 #else
-                            caller_first_range_count(k, n - k, (idx) => body(list[idx]));
+                            int rem = n - k;
+                            caller_first_range_count(k, rem, (idx) => body(list[idx]), range_chunk_limit(rem));
 #endif
                             return;
                         }
@@ -872,7 +873,7 @@ namespace g3
             }
             var list = source as IList<T>;
             if (list != null) {
-                caller_first_range_count(0, list.Count, (i) => body(list[i]));
+                caller_first_range_count(0, list.Count, (i) => body(list[i]), range_chunk_limit(list.Count));
                 return;
             }
             var loop = new CallerFirstLoop();
