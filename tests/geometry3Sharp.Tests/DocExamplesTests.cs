@@ -2557,5 +2557,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, poly.FaceCount);
             Assert.Equal(3, triBuf.TriangleCount);
         }
+
+        [Fact]
+        public void SystemNumericsInteropExample_ConvertsVectorsPlanesFramesAndSpans()
+        {
+#if NET8_0_OR_GREATER
+            SystemNumericsInteropExample.Summary s = SystemNumericsInteropExample.Run();
+            Assert.True(s.DirectFloatError > 0.1, $"expected direct UTM float error > 0.1, got {s.DirectFloatError}");
+            Assert.Equal(0.0, s.OffsetFloatError, 12);
+            Assert.Equal(s.UtmExpected, s.UtmRoundTripped);
+            Assert.Equal(s.PlaneG3Distance, s.PlaneDotCoordinate, 5);
+            Assert.True(
+                System.Math.Abs(s.FrameTransformedByMatrix4x4.X - s.FrameTransformedByG3.x) < 1e-5 &&
+                System.Math.Abs(s.FrameTransformedByMatrix4x4.Y - s.FrameTransformedByG3.y) < 1e-5 &&
+                System.Math.Abs(s.FrameTransformedByMatrix4x4.Z - s.FrameTransformedByG3.z) < 1e-5);
+            Assert.Equal(new Vector3f(14f, 25f, 36f), s.SpanMutatedVertex);
+#endif
+        }
     }
 }
