@@ -45,10 +45,16 @@ namespace g3
         /// <summary>
         /// Signed enclosed volume computed relative to the triangle-bounds center for closed meshes,
         /// 0 for empty meshes, or <see cref="double.NaN"/> for open meshes.
+        /// Intermediate coordinates are power-of-two normalized; results beyond IEEE-754 double range
+        /// (roughly scales &gt; 2^340 for volume or &lt; 2^-358 subnormal underflow) may overflow to infinity or underflow to 0.
         /// </summary>
         public double Volume { get; }
 
-        /// <summary>Total surface area of the triangles (scale-safe).</summary>
+        /// <summary>
+        /// Total surface area of the triangles (power-of-two normalized during summation).
+        /// Results beyond IEEE-754 double range (roughly scales &gt; 2^510 for area or &lt; 2^-537 underflow)
+        /// may overflow to infinity or underflow to 0.
+        /// </summary>
         public double SurfaceArea { get; }
 
         /// <summary>Axis-aligned bounds of triangle-used vertices (<see cref="AxisAlignedBox3d.Empty"/> when there are no triangles).</summary>
@@ -68,7 +74,8 @@ namespace g3
         private const double TwoTo64 = 18446744073709551616.0;          // 2^64 (exact)
 
         /// <summary>
-        /// Repairs a general or open mesh copy using <see cref="MeshRobustRepair"/> without mutating the input.
+        /// Repairs a general or open mesh copy by delegating to <see cref="SolidOps.Repair"/> (<see cref="MeshRobustRepair"/>),
+        /// which closes open meshes into watertight solids without mutating the input.
         /// Surfaces any non-zero <see cref="MeshRobustRepair.ResultLosses"/> flags and fallback paths as warnings.
         /// </summary>
         public static GeometryResult<DMesh3> Repair(
@@ -108,13 +115,14 @@ namespace g3
                 result.EnableVertexNormals(Vector3f.AxisY);
 
             var tris = new List<int>();
+            var scaledNormals = new List<(Vector3d Dir, int Exp)>();
             int checkedCount = 0;
             foreach (int vid in result.VertexIndices())
             {
                 if ((checkedCount++ & 1023) == 0 && cancel.IsCancellationRequested)
                     return GeometryResult<DMesh3>.Fail(GeometryStatus.Cancelled, "Operation was cancelled.");
 
-                Vector3d n = ComputeSafeVertexNormal(result, vid, tris);
+                Vector3d n = ComputeSafeVertexNormal(result, vid, tris, scaledNormals);
                 result.SetVertexNormal(vid, (Vector3f)n);
             }
 
@@ -124,6 +132,8 @@ namespace g3
         /// <summary>
         /// Computes a read-only <see cref="MeshSummary"/> (counts, closedness, volume, surface area, triangle bounds,
         /// and <see cref="MeshRobustRepair.NotCleanReason"/>) without modifying <paramref name="mesh"/>.
+        /// Returns <see cref="GeometryStatus.SuccessWithWarnings"/> if <see cref="MeshSummary.SurfaceArea"/> or
+        /// (for closed meshes) <see cref="MeshSummary.Volume"/> overflows IEEE-754 double precision.
         /// </summary>
         public static GeometryResult<MeshSummary> Measure(DMesh3 mesh)
         {
@@ -156,13 +166,26 @@ namespace g3
             ComputeScaleSafeVolumeAndArea(mesh, bounds, isClosed, out double volume, out double area);
             string notClean = MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true);
 
-            return GeometryResult<MeshSummary>.Ok(
-                new MeshSummary(mesh.VertexCount, mesh.TriangleCount, boundaryEdges, isClosed, volume, area, bounds, notClean));
+            var warnings = new List<string>();
+            if (!MathUtil.IsFinite(area))
+                warnings.Add("SurfaceArea overflowed or is non-finite in IEEE-754 double precision.");
+            if (isClosed && !MathUtil.IsFinite(volume))
+                warnings.Add("Volume overflowed or is non-finite in IEEE-754 double precision.");
+
+            var summary = new MeshSummary(mesh.VertexCount, mesh.TriangleCount, boundaryEdges, isClosed, volume, area, bounds, notClean);
+            return warnings.Count > 0
+                ? GeometryResult<MeshSummary>.OkWithWarnings(summary, warnings)
+                : GeometryResult<MeshSummary>.Ok(summary);
         }
 
-        private static Vector3d ComputeSafeVertexNormal(DMesh3 mesh, int vid, List<int> tris)
+        private static Vector3d ComputeSafeVertexNormal(
+            DMesh3 mesh,
+            int vid,
+            List<int> tris,
+            List<(Vector3d Dir, int Exp)> scaledNormals)
         {
             tris.Clear();
+            scaledNormals.Clear();
             foreach (int tid in mesh.VtxTrianglesItr(vid))
                 tris.Add(tid);
             if (tris.Count == 0)
@@ -170,58 +193,81 @@ namespace g3
 
             tris.Sort();
 
-            bool needPreScale = false;
-            double maxUnscaled = Pow2(500);
+            int maxAreaExp = int.MinValue;
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
             for (int i = 0; i < tris.Count; ++i)
             {
                 mesh.GetTriVertices(tris[i], ref a, ref b, ref c);
-                if (a.MaxAbs > maxUnscaled || b.MaxAbs > maxUnscaled || c.MaxAbs > maxUnscaled)
+
+                // Cyclic permutation anchored at the smallest-magnitude vertex preserves orientation
+                // while preventing a huge coordinate on one leg from flushing a tiny perpendicular leg to 0.
+                double ma = a.MaxAbs, mb = b.MaxAbs, mc = c.MaxAbs;
+                Vector3d p0 = a, p1 = b, p2 = c;
+                if (mb < ma && mb <= mc)
                 {
-                    needPreScale = true;
-                    break;
+                    p0 = b; p1 = c; p2 = a;
                 }
+                else if (mc < ma && mc < mb)
+                {
+                    p0 = c; p1 = a; p2 = b;
+                }
+
+                if (!ComputeNormalizedEdge(p0, p1, out Vector3d u1, out int exp1))
+                    continue;
+                if (!ComputeNormalizedEdge(p0, p2, out Vector3d u2, out int exp2))
+                    continue;
+
+                Vector3d cross = u1.Cross(u2);
+                double crossMax = cross.MaxAbs;
+                if (!(crossMax > 0) || !MathUtil.IsFinite(crossMax))
+                    continue;
+
+                int cExp = GetBinaryExponent(crossMax);
+                Vector3d dir = ScaleByPow2(cross, -cExp);
+                int areaExp = exp1 + exp2 + cExp;
+                scaledNormals.Add((dir, areaExp));
+                if (areaExp > maxAreaExp)
+                    maxAreaExp = areaExp;
             }
 
-            double preScale = needPreScale ? Pow2(-512) : 1.0;
-            double maxEdgeAbs = 0;
-            for (int i = 0; i < tris.Count; ++i)
-            {
-                mesh.GetTriVertices(tris[i], ref a, ref b, ref c);
-                if (needPreScale)
-                {
-                    a = new Vector3d(a.x * preScale, a.y * preScale, a.z * preScale);
-                    b = new Vector3d(b.x * preScale, b.y * preScale, b.z * preScale);
-                    c = new Vector3d(c.x * preScale, c.y * preScale, c.z * preScale);
-                }
-                Vector3d e1 = b - a;
-                Vector3d e2 = c - a;
-                double m = Math.Max(e1.MaxAbs, e2.MaxAbs);
-                if (m > maxEdgeAbs)
-                    maxEdgeAbs = m;
-            }
-
-            if (!(maxEdgeAbs > 0) || !MathUtil.IsFinite(maxEdgeAbs))
+            if (scaledNormals.Count == 0)
                 return Vector3d.Zero;
 
-            int edgeExp = GetBinaryExponent(maxEdgeAbs);
-            int shift = -edgeExp;
             Vector3d sum = Vector3d.Zero;
-            for (int i = 0; i < tris.Count; ++i)
+            for (int i = 0; i < scaledNormals.Count; ++i)
             {
-                mesh.GetTriVertices(tris[i], ref a, ref b, ref c);
-                if (needPreScale)
-                {
-                    a = new Vector3d(a.x * preScale, a.y * preScale, a.z * preScale);
-                    b = new Vector3d(b.x * preScale, b.y * preScale, b.z * preScale);
-                    c = new Vector3d(c.x * preScale, c.y * preScale, c.z * preScale);
-                }
-                Vector3d e1 = ScaleByPow2(b - a, shift);
-                Vector3d e2 = ScaleByPow2(c - a, shift);
-                sum += 0.5 * e1.Cross(e2);
+                int relExp = scaledNormals[i].Exp - maxAreaExp;
+                if (relExp < -1075)
+                    continue;
+                sum += ScaleByPow2(scaledNormals[i].Dir, relExp);
             }
 
             return MeshNormals.UnitOrZero(sum);
+        }
+
+        private static bool ComputeNormalizedEdge(Vector3d p0, Vector3d p1, out Vector3d unit, out int exp)
+        {
+            Vector3d d = p1 - p0;
+            int preExp = 0;
+            if (!d.IsFinite)
+            {
+                double s = Pow2(-512);
+                d = new Vector3d(p1.x * s - p0.x * s, p1.y * s - p0.y * s, p1.z * s - p0.z * s);
+                preExp = 512;
+            }
+
+            double maxAbs = d.MaxAbs;
+            if (!(maxAbs > 0) || !MathUtil.IsFinite(maxAbs))
+            {
+                unit = Vector3d.Zero;
+                exp = 0;
+                return false;
+            }
+
+            int dExp = GetBinaryExponent(maxAbs);
+            unit = ScaleByPow2(d, -dExp);
+            exp = dExp + preExp;
+            return true;
         }
 
         private static void ComputeScaleSafeVolumeAndArea(

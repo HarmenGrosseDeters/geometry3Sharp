@@ -142,7 +142,7 @@ namespace g3
         /// <summary>Optional minimum triangle quality override in [0, 1] (null uses <see cref="Remesher.DefaultMinTriangleQuality"/>).</summary>
         public double? MinTriangleQuality { get; set; }
 
-        /// <summary>Optional certified one-sided deviation band relative to the input (must be non-negative if set).</summary>
+        /// <summary>Optional certified one-sided deviation band relative to the input (0 or null disables; must be non-negative if set).</summary>
         public double? MaxDeviation { get; set; }
 
         /// <summary>Optional triangle limit above which guarded rerun is skipped (0 disables; default 0).</summary>
@@ -158,7 +158,10 @@ namespace g3
     /// <summary>Options for safe-by-default offset / inset operations in <see cref="SolidOps.Offset"/>.</summary>
     public sealed class SolidOffsetFacadeOptions
     {
-        /// <summary>Explicit grid cell size in mesh units (0 uses <see cref="RelativeCellSize"/> times |distance|).</summary>
+        /// <summary>
+        /// Explicit grid cell size in mesh units (0 uses <see cref="RelativeCellSize"/> times |distance|).
+        /// Ignored when <c>distance == 0</c> (which returns a clean copy without voxelizing), though negative or non-finite values are rejected.
+        /// </summary>
         public double CellSize { get; set; } = 0;
 
         /// <summary>Grid cell size as a fraction of |distance| in (0, 0.5] when <see cref="CellSize"/> is 0 (default 0.25).</summary>
@@ -233,6 +236,12 @@ namespace g3
     /// </summary>
     public static class SolidOps
     {
+        [ThreadStatic]
+        internal static Action? OnRemeshPassForTests;
+
+        [ThreadStatic]
+        internal static Action? OnSimplifyCancelPollForTests;
+
         /// <summary>Computes the union of two closed, consistently outward-oriented solids without mutating either input.</summary>
         public static GeometryResult<DMesh3> Union(
             DMesh3 a,
@@ -291,18 +300,6 @@ namespace g3
                 if (!validated.IsSuccess || validated.Value == null)
                     return validated;
                 copies.Add(validated.Value);
-            }
-
-            if (copies.Count == 1)
-            {
-                DMesh3 single = new DMesh3(copies[0], bCompact: true);
-                if (opts.VerifyClean)
-                {
-                    string reason = MeshRobustRepair.NotCleanReason(single, checkSelfIntersections: true);
-                    if (reason.Length > 0)
-                        return GeometryResult<DMesh3>.Fail(GeometryStatus.NotClean, "Input solid is not clean: " + reason);
-                }
-                return GeometryResult<DMesh3>.Ok(single);
             }
 
             return ExecuteBooleanPipeline(copies, ExactMeshBoolean.Operations.Union, opts, cancel);
@@ -415,7 +412,9 @@ namespace g3
 
         /// <summary>
         /// Remeshes a closed solid copy using <see cref="GuardedRemesh"/> without mutating <paramref name="mesh"/>.
-        /// Surfaces guard fallback, budget, and loss diagnostics honestly as warnings or <see cref="GeometryStatus.NotClean"/>.
+        /// Surfaces guard fallback, budget, unchanged, and loss diagnostics honestly as warnings or <see cref="GeometryStatus.NotClean"/>.
+        /// Inside <see cref="GuardedRemesh"/> guarded/region reruns (when <see cref="SolidRemeshFacadeOptions.MaxRerunWork"/> &gt; 0),
+        /// cancellation takes effect between passes because <see cref="GuardedRemesh"/> binds its internal work-budget progress object.
         /// </summary>
         public static GeometryResult<DMesh3> Remesh(
             DMesh3 mesh,
@@ -461,9 +460,10 @@ namespace g3
                     {
                         for (int pass = 0; pass < options.Passes; ++pass)
                         {
-                            if (cancel.IsCancellationRequested)
-                                break;
+                            cancel.ThrowIfCancellationRequested();
                             r.BasicRemeshPass();
+                            OnRemeshPassForTests?.Invoke();
+                            cancel.ThrowIfCancellationRequested();
                         }
                     },
                     options.MaxRerunTriangles,
@@ -487,6 +487,8 @@ namespace g3
             else if (status == GuardedRemeshStatus.InputIntersecting)
                 warnings.Add("Input mesh already contained self-intersections; guard could not remove them.");
 
+            if (report.Unchanged && options.Passes > 0)
+                warnings.Add("Remesh left the mesh unchanged after the requested passes.");
             if (report.AreaFloorUsed)
                 warnings.Add("Remesh retried with a minimum triangle area floor to prevent degenerate triangles.");
             if (report.InvertingPartsHeld > 0)
@@ -511,7 +513,9 @@ namespace g3
 
         /// <summary>
         /// Offsets (positive <paramref name="distance"/>) or insets (negative <paramref name="distance"/>) a closed solid copy
-        /// via <see cref="MeshOffset"/> without mutating <paramref name="mesh"/>. A distance of exactly 0 returns a validated compact copy.
+        /// via <see cref="MeshOffset"/> without mutating <paramref name="mesh"/>. A distance of exactly 0 returns a validated
+        /// compact copy with unused isolated vertices removed without voxelizing (range checks on options still run, and a
+        /// positive <see cref="SolidOffsetFacadeOptions.CellSize"/> emits a warning noting it was ignored).
         /// </summary>
         public static GeometryResult<DMesh3> Offset(
             DMesh3 mesh,
@@ -535,14 +539,22 @@ namespace g3
 
             if (distance == 0)
             {
-                DMesh3 copy = new DMesh3(validated.Value, bCompact: true);
+                DMesh3 zeroCopy = validated.Value;
+                MeshEditor.RemoveUnusedVertices(zeroCopy);
+                zeroCopy = new DMesh3(zeroCopy, bCompact: true);
                 if (opts.VerifyClean)
                 {
-                    string reason = MeshRobustRepair.NotCleanReason(copy, checkSelfIntersections: true);
+                    string reason = MeshRobustRepair.NotCleanReason(zeroCopy, checkSelfIntersections: true);
                     if (reason.Length > 0)
                         return GeometryResult<DMesh3>.Fail(GeometryStatus.NotClean, "Input solid is not clean: " + reason);
                 }
-                return GeometryResult<DMesh3>.Ok(copy);
+                if (opts.CellSize > 0)
+                {
+                    return GeometryResult<DMesh3>.OkWithWarnings(
+                        zeroCopy,
+                        new[] { "Offset distance is 0; returned a clean copy without voxelizing (CellSize was ignored)." });
+                }
+                return GeometryResult<DMesh3>.Ok(zeroCopy);
             }
 
             var offset = new MeshOffset(validated.Value, distance)
@@ -609,8 +621,14 @@ namespace g3
                 warnings.Add("Offset used the coarsest allowed grid cell (" + offset.UsedCellSize.ToString("G6", CultureInfo.InvariantCulture) + ").");
             if (offset.FinerCellUsed)
                 warnings.Add("Offset retried on a finer grid cell (" + offset.UsedCellSize.ToString("G6", CultureInfo.InvariantCulture) + ").");
-            if (offset.DoubledInput != null && offset.DoubledInput.Parts > 0)
-                warnings.Add("Input contained " + offset.DoubledInput.Parts.ToString(CultureInfo.InvariantCulture) + " doubled-face part(s); one side was read.");
+            AddDoubledInputWarnings(warnings, offset.DoubledInput, "Input");
+            if (offset.MissingThinPoints > 0)
+            {
+                warnings.Add(
+                    "Offset reported " + offset.MissingThinPoints.ToString(CultureInfo.InvariantCulture) +
+                    " missing thin point(s) (MissingThinDistance=" +
+                    offset.MissingThinDistance.ToString("G6", CultureInfo.InvariantCulture) + ").");
+            }
             if (!offset.SelfIntersectionFree)
                 warnings.Add("Offset output is not certified free of self-intersections or degenerate triangles.");
             if (!offset.BandCertified)
@@ -619,7 +637,12 @@ namespace g3
                     "Offset band was not certified (BandDeviation=" +
                     offset.BandDeviation.ToString("G6", CultureInfo.InvariantCulture) +
                     ", UncertifiedTriangles=" +
-                    offset.UncertifiedTriangles.ToString(CultureInfo.InvariantCulture) + ").");
+                    offset.UncertifiedTriangles.ToString(CultureInfo.InvariantCulture) +
+                    ", SurfaceComplete=" + offset.SurfaceComplete +
+                    ", MissingBound=" +
+                    offset.MissingBound.ToString("G6", CultureInfo.InvariantCulture) +
+                    ", MissingPoints=" +
+                    offset.MissingPoints.ToString(CultureInfo.InvariantCulture) + ").");
             }
 
             if (opts.VerifyClean)
@@ -639,6 +662,8 @@ namespace g3
         /// <summary>
         /// Cuts a closed solid copy with the specified plane via <see cref="SolidPlaneCut"/> and returns the kept half
         /// (the side opposite <paramref name="planeNormal"/>) without mutating <paramref name="mesh"/>.
+        /// Note: <see cref="SolidPlaneCut"/> does not accept a cancellation token internally, so <paramref name="cancel"/>
+        /// is checked before and after <see cref="SolidPlaneCut.Compute"/>.
         /// </summary>
         public static GeometryResult<DMesh3> PlaneCut(
             DMesh3 mesh,
@@ -698,8 +723,11 @@ namespace g3
                 return GeometryResult<DMesh3>.Fail(GeometryStatus.OperationFailed, "Plane cut returned a null kept half.");
 
             var warnings = new List<string>();
-            if (cut.DoubledInput != null && cut.DoubledInput.Parts > 0)
-                warnings.Add("Input contained " + cut.DoubledInput.Parts.ToString(CultureInfo.InvariantCulture) + " doubled-face part(s); one side was read.");
+            if (cut.IsExact)
+                warnings.Add("Plane cut used the exact boolean fallback (coordinates were rounded once more).");
+            if (opts.ComputeRemoved && !cut.CutFacesMatch)
+                warnings.Add("Cut faces of kept and removed halves may not match bit for bit (CutFacesMatch=false).");
+            AddDoubledInputWarnings(warnings, cut.DoubledInput, "Input");
             if (cut.LargestMove > 0 && MathUtil.IsFinite(cut.LargestMove))
                 warnings.Add("Plane cut merged near-coincident vertices by up to " + cut.LargestMove.ToString("G6", CultureInfo.InvariantCulture) + ".");
 
@@ -751,7 +779,11 @@ namespace g3
                 PreserveBoundaryShape = options.PreserveBoundaryShape,
                 MinCollapseTriangleQuality = options.MinTriangleQuality,
                 MaxDeviationTwoSided = options.MaxDeviationTwoSided,
-                Progress = new ProgressCancel(() => cancel.IsCancellationRequested)
+                Progress = new ProgressCancel(() =>
+                {
+                    OnSimplifyCancelPollForTests?.Invoke();
+                    return cancel.IsCancellationRequested;
+                })
             };
 
             if (options.MaxDeviation.HasValue && options.MaxDeviation.Value > 0)
@@ -787,6 +819,17 @@ namespace g3
                 warnings.Add(
                     "Requested target triangle count " + options.TargetTriangleCount.Value.ToString(CultureInfo.InvariantCulture) +
                     " was not reached; stopped at " + result.TriangleCount.ToString(CultureInfo.InvariantCulture) + " triangles.");
+            }
+            else if (options.TargetEdgeLength.HasValue)
+            {
+                double target = options.TargetEdgeLength.Value;
+                int shortEdges = CountEdgesShorterThan(result, target);
+                if (shortEdges > 0)
+                {
+                    warnings.Add(
+                        "Requested target edge length " + target.ToString("G6", CultureInfo.InvariantCulture) +
+                        " was not fully reached; " + shortEdges.ToString(CultureInfo.InvariantCulture) + " edge(s) remain shorter.");
+                }
             }
 
             if (options.VerifyClean)
@@ -926,7 +969,7 @@ namespace g3
             if (cancel.IsCancellationRequested || pipeline.Status == SolidBooleanPipeline.PipelineStatus.Cancelled)
                 return GeometryResult<DMesh3>.Fail(GeometryStatus.Cancelled, "Operation was cancelled.");
 
-            List<string> warnings = CollectBooleanWarnings(pipeline.Report);
+            List<string> warnings = CollectBooleanWarnings(pipeline.Report, opts.VerifyClean);
             if (!ok || pipeline.Status != SolidBooleanPipeline.PipelineStatus.Success)
             {
                 string error = !string.IsNullOrEmpty(pipeline.Error) ? pipeline.Error : pipeline.Status.ToString();
@@ -976,9 +1019,73 @@ namespace g3
         {
             if (!MathUtil.IsFinite(opts.SeparateSelfContacts) || opts.SeparateSelfContacts < 0)
                 return GeometryResult<DMesh3>.Fail(GeometryStatus.InvalidInput, "SeparateSelfContacts must be finite and non-negative.");
-            if (!MathUtil.IsFinite(opts.InputGrid) || opts.InputGrid < 0)
-                return GeometryResult<DMesh3>.Fail(GeometryStatus.InvalidInput, "InputGrid must be finite and non-negative.");
+            if (!(opts.InputGrid == 0 || IsPowerOfTwo(opts.InputGrid)))
+                return GeometryResult<DMesh3>.Fail(GeometryStatus.InvalidInput, "InputGrid must be 0 or a positive normal power of two.");
+            if (opts.BatchUnion < SolidBooleanPipeline.BatchUnionModes.Off || opts.BatchUnion > SolidBooleanPipeline.BatchUnionModes.ForceBatched)
+                return GeometryResult<DMesh3>.Fail(GeometryStatus.InvalidInput, "BatchUnion is not a defined value.");
+            const SolidBooleanPipeline.AutomaticStepModes allAutoSteps =
+                SolidBooleanPipeline.AutomaticStepModes.Grid |
+                SolidBooleanPipeline.AutomaticStepModes.GridBeforeFallback |
+                SolidBooleanPipeline.AutomaticStepModes.GridAfterRoundingNotClean;
+            if ((opts.AutomaticSteps & ~allAutoSteps) != 0)
+                return GeometryResult<DMesh3>.Fail(GeometryStatus.InvalidInput, "AutomaticSteps is not a defined value.");
+            const SolidBooleanPipeline.VerificationModes allVerification =
+                SolidBooleanPipeline.VerificationModes.NoInventedSurface |
+                SolidBooleanPipeline.VerificationModes.RoundingVolume |
+                SolidBooleanPipeline.VerificationModes.ExactQuantities |
+                SolidBooleanPipeline.VerificationModes.TopologyPreservation |
+                SolidBooleanPipeline.VerificationModes.InputIntentGuard;
+            if ((opts.Verification & ~allVerification) != 0)
+                return GeometryResult<DMesh3>.Fail(GeometryStatus.InvalidInput, "Verification is not a defined value.");
             return null;
+        }
+
+        private static bool IsPowerOfTwo(double g)
+        {
+            if (!(g > 0) || !MathUtil.IsFinite(g))
+                return false;
+            return (BitConverter.DoubleToInt64Bits(g) & 0xFFFFFFFFFFFFFL) == 0;
+        }
+
+        private static int CountEdgesShorterThan(DMesh3 mesh, double target)
+        {
+            int count = 0;
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero;
+            foreach (int eid in mesh.EdgeIndices())
+            {
+                if (!mesh.GetEdgeV(eid, ref a, ref b))
+                    continue;
+                Vector3d d = b - a;
+                if (!d.IsFinite)
+                    continue;
+                double maxAbs = d.MaxAbs;
+                if (maxAbs >= target)
+                    continue;
+                if (maxAbs == 0)
+                {
+                    count++;
+                    continue;
+                }
+                double len = maxAbs * (d / maxAbs).Length;
+                if (len < target)
+                    count++;
+            }
+            return count;
+        }
+
+        private static void AddDoubledInputWarnings(List<string> warnings, SolidBooleanDoubledInput? d, string label)
+        {
+            if (d == null || (d.Parts <= 0 && !d.UnclearSides && d.NestedParts <= 0))
+                return;
+
+            var details = new List<string>();
+            if (d.Parts > 0)
+                details.Add(d.Parts.ToString(CultureInfo.InvariantCulture) + " doubled-face part(s)" + (d.ReadOneSide ? " (one side read)" : ""));
+            if (d.NestedParts > 0)
+                details.Add("NestedParts=" + d.NestedParts.ToString(CultureInfo.InvariantCulture));
+            if (d.UnclearSides)
+                details.Add("UnclearSides=true");
+            warnings.Add(label + " had doubled-face diagnostics: " + string.Join(", ", details) + ".");
         }
 
         private static GeometryResult<DMesh3>? ValidateRepairOptions(SolidRepairFacadeOptions opts)
@@ -1008,8 +1115,8 @@ namespace g3
                 return GeometryResult<DMesh3>.Fail(GeometryStatus.InvalidInput, "MaxDeviationTwoSided requires a positive MaxDeviation.");
             if (opts.FeatureAngle.HasValue && (!MathUtil.IsFinite(opts.FeatureAngle.Value) || opts.FeatureAngle.Value < 0 || opts.FeatureAngle.Value > 180))
                 return GeometryResult<DMesh3>.Fail(GeometryStatus.InvalidInput, "FeatureAngle must be finite and in [0, 180].");
-            if (!MathUtil.IsFinite(opts.MinTriangleQuality) || opts.MinTriangleQuality < 0)
-                return GeometryResult<DMesh3>.Fail(GeometryStatus.InvalidInput, "MinTriangleQuality must be finite and non-negative.");
+            if (!MathUtil.IsFinite(opts.MinTriangleQuality) || opts.MinTriangleQuality < 0 || opts.MinTriangleQuality > 1)
+                return GeometryResult<DMesh3>.Fail(GeometryStatus.InvalidInput, "MinTriangleQuality must be finite and in [0, 1].");
             if (!opts.TargetTriangleCount.HasValue && !opts.TargetEdgeLength.HasValue && (!opts.MaxDeviation.HasValue || opts.MaxDeviation.Value <= 0))
                 return GeometryResult<DMesh3>.Fail(GeometryStatus.InvalidInput, "Specify TargetTriangleCount, TargetEdgeLength, or a positive MaxDeviation.");
             return null;
@@ -1055,7 +1162,7 @@ namespace g3
             return null;
         }
 
-        private static List<string> CollectBooleanWarnings(SolidBooleanReport? report)
+        private static List<string> CollectBooleanWarnings(SolidBooleanReport? report, bool verifyClean)
         {
             var warnings = new List<string>();
             if (report == null)
@@ -1087,13 +1194,19 @@ namespace g3
                 warnings.Add("Input(s) with winding number outside {0, 1}: " + string.Join(", ", report.InputsWithWindingOutsideZeroOne) + ".");
             if (report.InputsWithFilledHollows.Count > 0)
                 warnings.Add("Input(s) with filled hollow spaces: " + string.Join(", ", report.InputsWithFilledHollows) + ".");
-            if (report.DoubledInputs.Exists(d => d.Parts > 0))
-                warnings.Add("Input(s) contained doubled-face solid parts.");
+            if (report.DoubledInputs != null)
+            {
+                for (int i = 0; i < report.DoubledInputs.Count; ++i)
+                {
+                    SolidBooleanDoubledInput d = report.DoubledInputs[i];
+                    AddDoubledInputWarnings(warnings, d, "Input " + d.Index.ToString(CultureInfo.InvariantCulture));
+                }
+            }
             if (report.RepairVolumeNotConfirmed)
                 warnings.Add("Repair volume was not confirmed against the raw inputs.");
             if (report.ClosedOpeningNotConfirmed)
                 warnings.Add("Result volume depends on how an opening was closed.");
-            if (report.ResultKind == SolidBooleanResultKind.SolidNotClean && report.NotCleanReason.Length > 0)
+            if (!verifyClean && report.ResultKind == SolidBooleanResultKind.SolidNotClean && report.NotCleanReason.Length > 0)
                 warnings.Add("Boolean result is not clean: " + report.NotCleanReason + ".");
 
             return warnings;

@@ -105,8 +105,8 @@ For everyday workflows where you want non-mutating calls with upfront validation
 
 - **Never mutates inputs:** every method validates null, empty, and non-finite coordinates first and operates on defensive `DMesh3` copies.
 - **Explicit results:** methods return `GeometryResult<T>` (`IsSuccess`, `Status`, `Value`, `Error`, `Warnings`) instead of throwing on geometric failures.
-- **Safe defaults:** `SolidOps` booleans, `Repair`, `Simplify` (`PreventSelfIntersections = true`), `Remesh` (`GuardedRemesh`), `Offset`, and `PlaneCut` verify cleanliness and report contacts, fallbacks, or repair losses in `Warnings`.
-- **General meshes:** `MeshOps` provides `Repair`, `Simplify`, scale-safe `ComputeNormals`, and read-only `Measure` returning `MeshSummary`.
+- **Safe defaults:** `SolidOps` booleans, `Repair`, `Simplify` (`PreventSelfIntersections = true`), `Remesh` (`GuardedRemesh`), `Offset`, and `PlaneCut` verify cleanliness and report contacts, fallbacks (`IsExact`, `!CutFacesMatch`, `CoarserCellUsed`, `MissingThinPoints`, `!BandCertified`), doubled-face ambiguity, or repair losses in `Warnings`.
+- **General meshes:** `MeshOps` provides `Repair` (delegating to `MeshRobustRepair`, which closes open meshes into watertight solids), `Simplify`, scale-safe `ComputeNormals`, and read-only `Measure` returning `MeshSummary`.
 
 Compiled example: [SolidOpsFacadeExample.cs](../examples/SolidOpsFacadeExample.cs).
 
