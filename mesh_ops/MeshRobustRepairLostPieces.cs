@@ -96,8 +96,9 @@ namespace gs
             };
             if (all(points.Count, i => { lost[i] = (sbyte)(made.FindNearestTriangle(points[i], out _, Far * diagonal) == DMesh3.InvalidID ? 1 : 0); }) == false)
                 return false;
+            Func<int, bool> outside = (i) => Math.Abs(made.FastWindingNumber(points[i])) <= MeshRobustRepairLostArea.SolidWinding;
             Func<int, sbyte> kind = (i) => {
-                if (Math.Abs(made.FastWindingNumber(points[i])) <= MeshRobustRepairLostArea.SolidWinding)
+                if (outside(i))
                     return 1;
                 // (a sheet that bounds no solid lies in the middle of a plate that was made of it: ThickenedSurfaceShare. Where two bodies overlap, both sides were solid before: nothing was filled)
                 return (sbyte)(askFilled && solid_beside(tree, points[i], normals[i], diagonal) == 1 ? 2 : 0);
@@ -108,6 +109,13 @@ namespace gs
             if (all(cells.Count, k => {
                 for (int a = 0; a < Asked && a < cells[k].Count && found[k] == false; ++a)
                     found[k] = kind(one_of(cells[k], a)) != 0;
+                // (a piece close above many hidden surfaces has only a few samples of the cell)
+                if (found[k] == false && cells[k].Count > Crowded)
+                    foreach (int i in one_per_place(points, cells[k], spacing))
+                        if (outside(i)) {
+                            found[k] = true;
+                            break;
+                        }
             }) == false)
                 return false;
             var near = new HashSet<Vector3i>();
@@ -133,10 +141,18 @@ namespace gs
                     any = any || kind(i) != 0;
                     visible = any && seen(tree, points[i], normals[i], rays, diagonal);
                 }
+                if (visible == false && cell.Count > Crowded / 4)
+                    foreach (int i in one_per_place(points, cell, spacing))
+                        if (outside(i) && seen(tree, points[i], normals[i], rays, diagonal)) {
+                            visible = true;
+                            break;
+                        }
                 int every = 1 + (cell.Count - 1) / AskedOfCell;
+                // (of a crowded cell every place is asked too: the piece keeps its samples)
+                var places = new HashSet<int>(visible && every > 1 ? one_per_place(points, cell, spacing) : new List<int>());
                 for (int a = 0; a < cell.Count; ++a) {
                     int i = cell[a];
-                    lost[i] = visible && a % every == 0 ? kind(i) : (sbyte)0;
+                    lost[i] = visible && (a % every == 0 || places.Contains(i)) ? kind(i) : (sbyte)0;
                     // (each sample of a filled piece is asked: a cell at the foot of a fin has samples outside, and others inside the solid that no one saw)
                     if (lost[i] == 2 && seen(tree, points[i], normals[i], rays, diagonal) == false)
                         lost[i] = 0;
@@ -162,6 +178,18 @@ namespace gs
         // the first Asked of a cell, spread over it
         static int one_of(List<int> cell, int a) { return cell[cell.Count <= Asked ? a : a * (cell.Count - 1) / (Asked - 1)]; }
         const int Asked = 5, AskedOfCell = 64, AskedForSolid = 1000;
+        // more samples than one surface has in a cell of the first look (16 places, up to 4 in each)
+        const int Crowded = 64;
+        // The first sample of a cell in each smaller cell. What is gone and Deep away from the result does not share one with surface inside the result: their distance is more than Deep, the smaller cells are Spacing wide
+        static List<int> one_per_place(List<Vector3d> points, List<int> cell, double spacing)
+        {
+            var places = new HashSet<Vector3i>();
+            var first = new List<int>();
+            foreach (int i in cell)
+                if (places.Add(cell_at(points[i], spacing)))
+                    first.Add(i);
+            return first;
+        }
 
         // on how many sides of the surface there the input is solid
         static int solid_beside(DMeshAABBTree3 tree, Vector3d p, Vector3d n, double diagonal)

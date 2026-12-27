@@ -232,6 +232,32 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Outer, r.ResultLosses);
         }
 
+        /// <summary> as above, on random scenes with many thin bodies close under the top of the cube and a flat bar close above it: the length is that without the bodies, which nobody sees </summary>
+        [Theory]
+        [InlineData(15)]
+        [InlineData(30)]
+        [InlineData(60)]
+        public void AFlatPieceCloseAboveManyBodies_IsAsLongAsWithoutThem(int bodies)
+        {
+            var random = new Random(bodies);
+            DMesh3 cube = Box(0, 0, -0.986, 1, 1, 0.014);       // (a cell of the first look is 0.035 wide: the bodies and the bar share the one from 0 on)
+            for (int scene = 0; scene < 5; ++scene) {
+                var parts = new System.Collections.Generic.List<DMesh3>() { cube };
+                for (int k = 0; k < bodies; ++k) {
+                    double x = 0.45 * random.NextDouble(), y = 0.45 * random.NextDouble(), z = 0.0005 + 0.009 * random.NextDouble();
+                    parts.Add(Box(x + 0.01, y + 0.01, z, x + 0.5, y + 0.5, z + 0.002));
+                }
+                double from = 0.1 + 0.3 * random.NextDouble(), at = 0.1 + 0.8 * random.NextDouble(), above = 0.014 + 1.74 * (0.008 + 0.003 * random.NextDouble());
+                DMesh3 bar = Box(from, at, above, from + 0.35, at + 0.01, above + 0.002);
+                parts.Insert(random.Next(1, parts.Count), bar);
+                MeshRobustRepairLostPieces.Piece gone, alone;
+                Assert.True(MeshRobustRepairLostPieces.Longest(Join(parts.ToArray()), cube, () => false, out gone, out _));
+                Assert.True(MeshRobustRepairLostPieces.Longest(Join(cube, bar), cube, () => false, out alone, out _));
+                Assert.InRange(alone.Length, 0.19, 0.21);
+                Assert.True(Math.Abs(gone.Length - alone.Length) < 0.002, scene + ": " + gone.Length + ", alone " + alone.Length);
+            }
+        }
+
         /// <summary>
         /// a file whose lost surface is nearly all inside other bodies: winding numbers and rays are asked for a few samples of each place first. Asked for each sample, the mark took 4 to 5 times as
         /// long as the whole repair before it; now about half as long (the best of three runs)
