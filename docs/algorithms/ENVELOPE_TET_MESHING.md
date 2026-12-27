@@ -51,6 +51,7 @@ check        the same limits on volume, parts, holes and distance as the default
 - **Time.** At the median about four times that of the default mesher, and about nine times what an estimate from the sizes says. Half of it are the questions whether a step stays within the envelope.
 - **Walls near or below 2 `eps`** can lose too much volume and are refused then.
 - **Sharp edges of the input.** Tets at an edge of 2 degrees are as flat as that edge. The mesh is refined there in vain, for a minute or more, and refused (`TetsTooFlat`).
+- **Walls about as thin as the tolerance.** The tets there have to be as small as the wall is thick. A fin of 0.6 tolerances took 70 s, a disc of 1.2 tolerances 3 minutes and was refused; from about 2 tolerances on such parts take seconds.
 - **Gaps narrower than `eps`** that keep tets flat are closed after 20 rounds. If that joins parts or closes a hole, the check refuses the result.
 
 ## Measured
