@@ -383,6 +383,32 @@ namespace geometry3Sharp.Tests
             Assert.Equal(cube ? TetMeshFidelity.TopologyResult.Same : TetMeshFidelity.TopologyResult.Different, f.SolidTopology);
         }
 
+        // two slabs that cross in the middle of a cube cover 7.8 % of it, and all of its three middle planes (review of PR 4387)
+        [Fact]
+        public void ALostBody_IsMissed_WhereOthersRunThroughItsMiddle()
+        {
+            Cells cube = Shape(At(0, 10), At(0, 10), At(0, 10)), one = Shape(At(4.8, 5.2), At(-5, 15), At(-5, 15)), two = Shape(At(-5, 15), At(4.8, 5.2), At(-5, 15)); DMesh3 input = MeshOf(cube, one, two);
+            Assert.NotEqual(TetMeshFidelity.TopologyResult.Different, Compared(CellTets(cube, one, two), input).SolidTopology);
+            TetMeshFidelity f = Compared(CellTets(one, two), input); Assert.Equal(TetMeshFidelity.TopologyResult.Different, f.SolidTopology); Assert.Equal("lost 1 body of the input", f.ShapeNote);
+        }
+
+        // the limit is a half, at every size
+        [Theory, InlineData(3.5, true, 0), InlineData(6.5, false, 0), InlineData(3.5, true, -400), InlineData(6.5, false, -400), InlineData(3.5, true, 300), InlineData(6.5, false, 300)]
+        public void ABodyOfWhichLessThanHalfIsThere_IsLost(double there, bool lost, int exponent)
+        {
+            double s = Math.Pow(2, exponent); DMesh3 input = MeshOf(Shape(At(0, 10), At(0, 5), At(0, 5)), Shape(At(0, 5), At(20, 25), At(0, 5))); TetMesh3 tets = SideBySide(Shape(At(0, there), At(0, 5), At(0, 5)), Shape(At(0, 5), At(20, 25), At(0, 5)));
+            foreach (int v in input.VertexIndices()) input.SetVertex(v, s * input.GetVertex(v)); for (int i = 0; i < tets.Vertices.Count; ++i) tets.Vertices[i] *= s;
+            TetMeshFidelity f = Compared(tets, input); Assert.Equal(lost ? TetMeshFidelity.TopologyResult.Different : TetMeshFidelity.TopologyResult.Same, f.SolidTopology); Assert.Equal(lost ? "lost 1 part of the input" : null, f.ShapeNote);
+        }
+
+        [Fact]
+        public void ACancelledSearchForLostBodies_SaysSo()
+        {
+            DMesh3 input = MeshOf(Shape(At(0, 10), At(0, 5), At(0, 5)), Shape(At(0, 5), At(20, 25), At(0, 5)));
+            Assert.False(TetMeshFidelity.missing_shell(input, input, input, 30, true, () => true, out string missing)); Assert.Null(missing);
+            Assert.True(TetMeshFidelity.missing_shell(input, input, input, 30, true, () => false, out missing)); Assert.Null(missing);
+        }
+
         // a sheet of 0.05 % of the diagonal, moved by 0.1 % as a tolerance allows, lies nowhere in itself, and is there all the same
         [Theory, InlineData(0.04, false), InlineData(0.2, true)]
         public void AThinSheet_ThatMovedWithinTheTolerance_IsThere(double by, bool differs)

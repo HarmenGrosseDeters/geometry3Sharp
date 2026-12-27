@@ -283,7 +283,7 @@ namespace gs
         const int PlacesPerShell = 64; const double NearlyThin = 4;
         // a part of the solid or a body of the input that the tets do not have, or a hollow space that they fill; null: none. Bodies that touch or cross are one part of the solid, so each shell of the input is asked too. A body is
         // there if more than half of it is in the tets or nearer to them than ThinHollow (a wall as thin as the tolerance may move by its own thickness), a hollow space if more than half of it is outside of them or as near.
-        // Asked at PlacesPerShell places spread evenly over the shell: the middle of the way from there through the material (or the space) to the next wall, which counts as much as that way is long. Shells that are thin,
+        // Asked at PlacesPerShell places: from points spread evenly over the shell, somewhere on the way through the material (or the space) to the next wall. Each counts as much as that way is long. Shells that are thin,
         // or would be if the surface moved by 0.01 %, are not asked. false: cancelled
         internal static bool missing_shell(DMesh3 input, DMesh3 solid, DMesh3 boundary, double diagonal, bool hollows, Func<bool> cancel, out string missing)
         {
@@ -306,14 +306,14 @@ namespace gs
                 foreach (int t in triangles) {
                     m.GetTriVertices(t, ref a, ref b, ref c); Vector3d n = (unit * (b - a)).Cross(unit * (c - a)); double l = n.Length; area += l;
                     for (; done < PlacesPerShell && (done + 0.5) * all <= area * PlacesPerShell; ++done) {
-                        // (a sequence that spreads the places over a triangle, also over a large one)
-                        double u = (0.5 + 0.7548776662466927 * done) % 1, v = (0.5 + 0.5698402909980532 * done) % 1; if (u + v > 1) { u = 1 - u; v = 1 - v; }
+                        // (a sequence that spreads the places over a triangle, also over a large one, and along the ways: their middles alone would lie in a few planes, where another body can run through)
+                        double u = (0.5 + 0.8191725133961645 * done) % 1, v = (0.5 + 0.6710436067037893 * done) % 1, w = (0.5 + 0.5497004779019703 * done) % 1; if (u + v > 1) { u = 1 - u; v = 1 - v; }
                         Vector3d into = (turned ? 1 / l : -1 / l) * n, from = a + u * (b - a) + v * (c - a) + lift * into; var ray = new Ray3d(from, into, true);
                         int hit = own.FindNearestHitTriangle(ray); if (hit == DMesh3.InvalidID) continue;
-                        double way = MeshQueries.TriangleIntersection(shell, hit, ray).RayParameter; Vector3d middle = from + 0.5 * way * into;
+                        double way = MeshQueries.TriangleIntersection(shell, hit, ray).RayParameter; Vector3d place = from + w * way * into;
                         // (what a shell of the input encloses is no body where another one makes it hollow)
-                        if (given && !walls.IsInside(middle)) continue;
-                        sum += way; if (tets.IsInside(middle) == body || tets.FindNearestTriangle(middle, out _, near) != DMesh3.InvalidID) found += way;
+                        if (given && !walls.IsInside(place)) continue;
+                        sum += way; if (tets.IsInside(place) == body || tets.FindNearestTriangle(place, out _, near) != DMesh3.InvalidID) found += way;
                     }
                 }
                 there[k] = !(found <= 0.5 * sum) || sum == 0;
