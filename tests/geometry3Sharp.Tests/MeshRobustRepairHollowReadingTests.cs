@@ -45,9 +45,9 @@ namespace geometry3Sharp.Tests
         static DMesh3 Left() { return Box(new Vector3d(-0.5, 0, 0), new Vector3d(0.5, 1, 1)); }
         static DMesh3 Right(int n = 2) { return Box(new Vector3d(0.5, 0, 0), new Vector3d(0.5, 1, 1), true, n); }
 
-        static MeshRobustRepair Repaired(DMesh3 input)
+        static MeshRobustRepair Repaired(DMesh3 input, double maxLost = 0.1)
         {
-            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 48 };
+            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 48, MaxLostSurfaceShare = maxLost };
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
             Assert.True(r.Mesh.IsClosed());
@@ -115,7 +115,13 @@ namespace geometry3Sharp.Tests
             // with the corner in a body it is a hollow space
             DMesh3 full = Joined(Left(), low, Box(new Vector3d(0.5, 0, 0.75), new Vector3d(0.5, 1, 0.25)), wall);
             Assert.Equal(0, Flips(full));
-            Assert.Equal(8 - 1.4 * 1.44, Invariance.Volume(Repaired(full).Mesh), 6);
+            // (the faces between the three bodies are gone in the space, 11 % of all surface: by default such a result is refused)
+            Assert.Equal(8 - 1.4 * 1.44, Invariance.Volume(Repaired(full, 1).Mesh), 6);
+            var refused = new MeshRobustRepair(new DMesh3(full));
+            Assert.False(refused.Apply());
+            Assert.Equal(MeshRobustRepair.SurfaceLost, refused.ResultReason);
+            Assert.InRange(refused.GoneSurfaceShare, 0.1, 0.12);
+            Assert.True(refused.ResultLosses.HasFlag(MeshRobustRepair.Losses.UnclearHollowSpace));
             // and with less than a hundredth of the wall outside (0.3 %, seen by some points of a finer wall) it still is one
             DMesh3 nearly = Joined(Left(), Box(new Vector3d(0.5, 0, -0.235), new Vector3d(0.5, 1, 0.765)), Box(new Vector3d(0.5, -0.235, 0.75), new Vector3d(0.5, 0.765, 0.25)),
                 Box(new Vector3d(0.25, 0.7, 0.75), new Vector3d(0.25, 0.3, 0.25)), Box(Vector3d.Zero, new Vector3d(0.7, 0.6, 0.6), false, 8));
