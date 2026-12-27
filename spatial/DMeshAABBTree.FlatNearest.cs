@@ -492,5 +492,549 @@ namespace g3
             fNearestSqr = nearSqr;
             tID = nearID;
         }
+
+        // ---- Step 3 (#3369): FindTriangleWithin, FindNearestTriangleByClosestPoint, FindNearestVertex ----
+
+        bool find_tri_within_flat_entry(Vector3d p, double stopDistance, ref double nearestSqr, out int tID)
+        {
+            tID = DMesh3.InvalidID;
+            if (!try_get_flat_nearest(out FlatNearestBox[] boxes, out FlatNearestTri[] tris))
+                return find_tri_within(root_index, p, stopDistance, ref nearestSqr, ref tID);
+            return find_tri_within_flat(boxes, tris, 0, ref p, stopDistance, ref nearestSqr, ref tID);
+        }
+
+        // Exact iterative mirror of find_tri_within (TriangleFilterF is not asked, matching FindTriangleWithin).
+        static unsafe bool find_tri_within_flat(FlatNearestBox[] boxes, FlatNearestTri[] tris, int startSlot,
+            ref Vector3d p, double stopDistance, ref double nearestSqr, ref int tID)
+        {
+            const int StackCap = 128;
+            int* stackSlot = stackalloc int[StackCap];
+            double* stackDist = stackalloc double[StackCap];
+            int sp = 0;
+
+            double nearSqr = nearestSqr;
+            int nearID = tID;
+            int slot = startSlot;
+
+            while (true) {
+                ref FlatNearestBox node = ref boxes[slot];
+                int count = node.Count;
+                int first = node.First;
+
+                if (count >= 0) {
+                    int end = first + count;
+                    for (int i = first; i < end; ++i) {
+                        ref FlatNearestTri tri = ref tris[i];
+                        double dSqr = MeshQueries.TriDistanceSqr(ref tri.V0, ref tri.V1, ref tri.V2, ref p);
+                        if (dSqr < nearSqr) {
+                            nearSqr = dSqr;
+                            nearID = tri.TriID;
+                            if (Math.Sqrt(Math.Max(0.0, dSqr)) <= stopDistance) {
+                                nearestSqr = nearSqr;
+                                tID = nearID;
+                                return true;
+                            }
+                        }
+                    }
+                } else if (count == -2) {
+                    int c1 = first;
+                    int c2 = first + 1;
+                    double d1 = flat_box_distance_sqr(ref boxes[c1], ref p);
+                    double d2 = flat_box_distance_sqr(ref boxes[c2], ref p);
+                    if (d1 < d2) {
+                        if (d1 < nearSqr) {
+                            if (d2 < nearSqr) {
+                                if (sp < StackCap) {
+                                    stackSlot[sp] = c2;
+                                    stackDist[sp] = d2;
+                                    sp++;
+                                    slot = c1;
+                                    continue;
+                                }
+                                if (find_tri_within_flat(boxes, tris, c1, ref p, stopDistance, ref nearSqr, ref nearID)) {
+                                    nearestSqr = nearSqr;
+                                    tID = nearID;
+                                    return true;
+                                }
+                                if (d2 < nearSqr) {
+                                    slot = c2;
+                                    continue;
+                                }
+                            } else {
+                                slot = c1;
+                                continue;
+                            }
+                        }
+                    } else {
+                        if (d2 < nearSqr) {
+                            if (d1 < nearSqr) {
+                                if (sp < StackCap) {
+                                    stackSlot[sp] = c1;
+                                    stackDist[sp] = d1;
+                                    sp++;
+                                    slot = c2;
+                                    continue;
+                                }
+                                if (find_tri_within_flat(boxes, tris, c2, ref p, stopDistance, ref nearSqr, ref nearID)) {
+                                    nearestSqr = nearSqr;
+                                    tID = nearID;
+                                    return true;
+                                }
+                                if (d1 < nearSqr) {
+                                    slot = c1;
+                                    continue;
+                                }
+                            } else {
+                                slot = c2;
+                                continue;
+                            }
+                        }
+                    }
+                } else {
+                    double d1 = flat_box_distance_sqr(ref boxes[first], ref p);
+                    if (d1 <= nearSqr) {
+                        slot = first;
+                        continue;
+                    }
+                }
+
+                bool found = false;
+                while (sp > 0) {
+                    sp--;
+                    if (stackDist[sp] < nearSqr) {
+                        slot = stackSlot[sp];
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found)
+                    break;
+            }
+
+            nearestSqr = nearSqr;
+            tID = nearID;
+            return false;
+        }
+
+        int find_nearest_tri_closest_flat_entry(ref Vector3d p, ref double nearest, ref double nearestSqr)
+        {
+            int tNearID = DMesh3.InvalidID;
+            if (!try_get_flat_nearest(out FlatNearestBox[] boxes, out FlatNearestTri[] tris)) {
+                find_nearest_tri_closest(root_index, ref p, ref nearest, ref nearestSqr, ref tNearID);
+                return tNearID;
+            }
+            Func<int, bool> filter = TriangleFilterF;
+            if (filter == null)
+                find_nearest_tri_closest_flat(boxes, tris, 0, ref p, ref nearest, ref nearestSqr, ref tNearID);
+            else
+                find_nearest_tri_closest_flat_filtered(boxes, tris, 0, ref p, ref nearest, ref nearestSqr, ref tNearID, filter);
+            return tNearID;
+        }
+
+        // Exact iterative mirror of find_nearest_tri_closest (<= for both 1-child and 2-child, non-finite first-tri fallback).
+        static unsafe void find_nearest_tri_closest_flat(FlatNearestBox[] boxes, FlatNearestTri[] tris, int startSlot,
+            ref Vector3d p, ref double nearest, ref double nearestSqr, ref int tID)
+        {
+            const int StackCap = 128;
+            int* stackSlot = stackalloc int[StackCap];
+            double* stackDist = stackalloc double[StackCap];
+            int sp = 0;
+
+            double near = nearest;
+            double nearSqr = nearestSqr;
+            int nearID = tID;
+            int slot = startSlot;
+            Triangle3d tri = new Triangle3d();
+
+            while (true) {
+                ref FlatNearestBox node = ref boxes[slot];
+                int count = node.Count;
+                int first = node.First;
+
+                if (count >= 0) {
+                    int end = first + count;
+                    for (int i = first; i < end; ++i) {
+                        ref FlatNearestTri ft = ref tris[i];
+                        tri.V0 = ft.V0;
+                        tri.V1 = ft.V1;
+                        tri.V2 = ft.V2;
+                        DistPoint3Triangle3.DistanceSqr(ref p, ref tri, out Vector3d closest, out _);
+                        double d = p.Distance(closest);
+                        if (d < near) {
+                            near = d;
+                            nearSqr = d * d;
+                            nearID = ft.TriID;
+                        } else if (nearID == DMesh3.InvalidID) {
+                            nearID = ft.TriID;
+                        }
+                    }
+                } else if (count == -2) {
+                    int c1 = first;
+                    int c2 = first + 1;
+                    double d1 = flat_box_distance_sqr(ref boxes[c1], ref p);
+                    double d2 = flat_box_distance_sqr(ref boxes[c2], ref p);
+                    int firstChild = (d1 < d2) ? c1 : c2;
+                    int secondChild = (d1 < d2) ? c2 : c1;
+                    double df = Math.Min(d1, d2);
+                    double ds = (d1 < d2) ? d2 : d1;
+                    if (df <= nearSqr) {
+                        if (ds <= nearSqr) {
+                            if (sp < StackCap) {
+                                stackSlot[sp] = secondChild;
+                                stackDist[sp] = ds;
+                                sp++;
+                                slot = firstChild;
+                                continue;
+                            }
+                            find_nearest_tri_closest_flat(boxes, tris, firstChild, ref p, ref near, ref nearSqr, ref nearID);
+                            if (ds <= nearSqr) {
+                                slot = secondChild;
+                                continue;
+                            }
+                        } else {
+                            slot = firstChild;
+                            continue;
+                        }
+                    }
+                } else {
+                    double d1 = flat_box_distance_sqr(ref boxes[first], ref p);
+                    if (d1 <= nearSqr) {
+                        slot = first;
+                        continue;
+                    }
+                }
+
+                bool found = false;
+                while (sp > 0) {
+                    sp--;
+                    if (stackDist[sp] <= nearSqr) {
+                        slot = stackSlot[sp];
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found)
+                    break;
+            }
+
+            nearest = near;
+            nearestSqr = nearSqr;
+            tID = nearID;
+        }
+
+        static unsafe void find_nearest_tri_closest_flat_filtered(FlatNearestBox[] boxes, FlatNearestTri[] tris, int startSlot,
+            ref Vector3d p, ref double nearest, ref double nearestSqr, ref int tID, Func<int, bool> filter)
+        {
+            const int StackCap = 128;
+            int* stackSlot = stackalloc int[StackCap];
+            double* stackDist = stackalloc double[StackCap];
+            int sp = 0;
+
+            double near = nearest;
+            double nearSqr = nearestSqr;
+            int nearID = tID;
+            int slot = startSlot;
+            Triangle3d tri = new Triangle3d();
+
+            while (true) {
+                ref FlatNearestBox node = ref boxes[slot];
+                int count = node.Count;
+                int first = node.First;
+
+                if (count >= 0) {
+                    int end = first + count;
+                    for (int i = first; i < end; ++i) {
+                        ref FlatNearestTri ft = ref tris[i];
+                        if (filter(ft.TriID) == false)
+                            continue;
+                        tri.V0 = ft.V0;
+                        tri.V1 = ft.V1;
+                        tri.V2 = ft.V2;
+                        DistPoint3Triangle3.DistanceSqr(ref p, ref tri, out Vector3d closest, out _);
+                        double d = p.Distance(closest);
+                        if (d < near) {
+                            near = d;
+                            nearSqr = d * d;
+                            nearID = ft.TriID;
+                        } else if (nearID == DMesh3.InvalidID) {
+                            nearID = ft.TriID;
+                        }
+                    }
+                } else if (count == -2) {
+                    int c1 = first;
+                    int c2 = first + 1;
+                    double d1 = flat_box_distance_sqr(ref boxes[c1], ref p);
+                    double d2 = flat_box_distance_sqr(ref boxes[c2], ref p);
+                    int firstChild = (d1 < d2) ? c1 : c2;
+                    int secondChild = (d1 < d2) ? c2 : c1;
+                    double df = Math.Min(d1, d2);
+                    double ds = (d1 < d2) ? d2 : d1;
+                    if (df <= nearSqr) {
+                        if (ds <= nearSqr) {
+                            if (sp < StackCap) {
+                                stackSlot[sp] = secondChild;
+                                stackDist[sp] = ds;
+                                sp++;
+                                slot = firstChild;
+                                continue;
+                            }
+                            find_nearest_tri_closest_flat_filtered(boxes, tris, firstChild, ref p, ref near, ref nearSqr, ref nearID, filter);
+                            if (ds <= nearSqr) {
+                                slot = secondChild;
+                                continue;
+                            }
+                        } else {
+                            slot = firstChild;
+                            continue;
+                        }
+                    }
+                } else {
+                    double d1 = flat_box_distance_sqr(ref boxes[first], ref p);
+                    if (d1 <= nearSqr) {
+                        slot = first;
+                        continue;
+                    }
+                }
+
+                bool found = false;
+                while (sp > 0) {
+                    sp--;
+                    if (stackDist[sp] <= nearSqr) {
+                        slot = stackSlot[sp];
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found)
+                    break;
+            }
+
+            nearest = near;
+            nearestSqr = nearSqr;
+            tID = nearID;
+        }
+
+        int find_nearest_vtx_flat_entry(Vector3d p, ref double fNearestSqr)
+        {
+            if (!try_get_flat_nearest(out FlatNearestBox[] boxes, out FlatNearestTri[] tris)) {
+                int vNearID = DMesh3.InvalidID;
+                find_nearest_vtx(root_index, p, ref fNearestSqr, ref vNearID);
+                return vNearID;
+            }
+            int nearTriID = DMesh3.InvalidID;
+            int nearCorner = 0;
+            Func<int, bool> filter = TriangleFilterF;
+            if (filter == null)
+                find_nearest_vtx_flat(boxes, tris, 0, ref p, ref fNearestSqr, ref nearTriID, ref nearCorner);
+            else
+                find_nearest_vtx_flat_filtered(boxes, tris, 0, ref p, ref fNearestSqr, ref nearTriID, ref nearCorner, filter);
+            return (nearTriID == DMesh3.InvalidID) ? DMesh3.InvalidID : mesh.GetTriangle(nearTriID)[nearCorner];
+        }
+
+        // Exact iterative mirror of find_nearest_vtx. Tracks winning (TriID, corner) in FlatNearestTri
+        // without adding any vertex-ID fields to FlatNearestTri, resolving mesh.GetTriangle once at the end.
+        static unsafe void find_nearest_vtx_flat(FlatNearestBox[] boxes, FlatNearestTri[] tris, int startSlot,
+            ref Vector3d p, ref double fNearestSqr, ref int nearTriID, ref int nearCorner)
+        {
+            const int StackCap = 128;
+            int* stackSlot = stackalloc int[StackCap];
+            double* stackDist = stackalloc double[StackCap];
+            int sp = 0;
+
+            double nearSqr = fNearestSqr;
+            int bestTri = nearTriID;
+            int bestCorner = nearCorner;
+            int slot = startSlot;
+
+            while (true) {
+                ref FlatNearestBox node = ref boxes[slot];
+                int count = node.Count;
+                int first = node.First;
+
+                if (count >= 0) {
+                    int end = first + count;
+                    for (int i = first; i < end; ++i) {
+                        ref FlatNearestTri tri = ref tris[i];
+                        double d0 = tri.V0.DistanceSquared(ref p);
+                        if (d0 < nearSqr) { nearSqr = d0; bestTri = tri.TriID; bestCorner = 0; }
+                        double d1 = tri.V1.DistanceSquared(ref p);
+                        if (d1 < nearSqr) { nearSqr = d1; bestTri = tri.TriID; bestCorner = 1; }
+                        double d2 = tri.V2.DistanceSquared(ref p);
+                        if (d2 < nearSqr) { nearSqr = d2; bestTri = tri.TriID; bestCorner = 2; }
+                    }
+                } else if (count == -2) {
+                    int c1 = first;
+                    int c2 = first + 1;
+                    double d1 = flat_box_distance_sqr(ref boxes[c1], ref p);
+                    double d2 = flat_box_distance_sqr(ref boxes[c2], ref p);
+                    if (d1 < d2) {
+                        if (d1 < nearSqr) {
+                            if (d2 < nearSqr) {
+                                if (sp < StackCap) {
+                                    stackSlot[sp] = c2;
+                                    stackDist[sp] = d2;
+                                    sp++;
+                                    slot = c1;
+                                    continue;
+                                }
+                                find_nearest_vtx_flat(boxes, tris, c1, ref p, ref nearSqr, ref bestTri, ref bestCorner);
+                                if (d2 < nearSqr) {
+                                    slot = c2;
+                                    continue;
+                                }
+                            } else {
+                                slot = c1;
+                                continue;
+                            }
+                        }
+                    } else {
+                        if (d2 < nearSqr) {
+                            if (d1 < nearSqr) {
+                                if (sp < StackCap) {
+                                    stackSlot[sp] = c1;
+                                    stackDist[sp] = d1;
+                                    sp++;
+                                    slot = c2;
+                                    continue;
+                                }
+                                find_nearest_vtx_flat(boxes, tris, c2, ref p, ref nearSqr, ref bestTri, ref bestCorner);
+                                if (d1 < nearSqr) {
+                                    slot = c1;
+                                    continue;
+                                }
+                            } else {
+                                slot = c2;
+                                continue;
+                            }
+                        }
+                    }
+                } else {
+                    double d1 = flat_box_distance_sqr(ref boxes[first], ref p);
+                    if (d1 <= nearSqr) {
+                        slot = first;
+                        continue;
+                    }
+                }
+
+                bool found = false;
+                while (sp > 0) {
+                    sp--;
+                    if (stackDist[sp] < nearSqr) {
+                        slot = stackSlot[sp];
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found)
+                    break;
+            }
+
+            fNearestSqr = nearSqr;
+            nearTriID = bestTri;
+            nearCorner = bestCorner;
+        }
+
+        static unsafe void find_nearest_vtx_flat_filtered(FlatNearestBox[] boxes, FlatNearestTri[] tris, int startSlot,
+            ref Vector3d p, ref double fNearestSqr, ref int nearTriID, ref int nearCorner, Func<int, bool> filter)
+        {
+            const int StackCap = 128;
+            int* stackSlot = stackalloc int[StackCap];
+            double* stackDist = stackalloc double[StackCap];
+            int sp = 0;
+
+            double nearSqr = fNearestSqr;
+            int bestTri = nearTriID;
+            int bestCorner = nearCorner;
+            int slot = startSlot;
+
+            while (true) {
+                ref FlatNearestBox node = ref boxes[slot];
+                int count = node.Count;
+                int first = node.First;
+
+                if (count >= 0) {
+                    int end = first + count;
+                    for (int i = first; i < end; ++i) {
+                        ref FlatNearestTri tri = ref tris[i];
+                        if (filter(tri.TriID) == false)
+                            continue;
+                        double d0 = tri.V0.DistanceSquared(ref p);
+                        if (d0 < nearSqr) { nearSqr = d0; bestTri = tri.TriID; bestCorner = 0; }
+                        double d1 = tri.V1.DistanceSquared(ref p);
+                        if (d1 < nearSqr) { nearSqr = d1; bestTri = tri.TriID; bestCorner = 1; }
+                        double d2 = tri.V2.DistanceSquared(ref p);
+                        if (d2 < nearSqr) { nearSqr = d2; bestTri = tri.TriID; bestCorner = 2; }
+                    }
+                } else if (count == -2) {
+                    int c1 = first;
+                    int c2 = first + 1;
+                    double d1 = flat_box_distance_sqr(ref boxes[c1], ref p);
+                    double d2 = flat_box_distance_sqr(ref boxes[c2], ref p);
+                    if (d1 < d2) {
+                        if (d1 < nearSqr) {
+                            if (d2 < nearSqr) {
+                                if (sp < StackCap) {
+                                    stackSlot[sp] = c2;
+                                    stackDist[sp] = d2;
+                                    sp++;
+                                    slot = c1;
+                                    continue;
+                                }
+                                find_nearest_vtx_flat_filtered(boxes, tris, c1, ref p, ref nearSqr, ref bestTri, ref bestCorner, filter);
+                                if (d2 < nearSqr) {
+                                    slot = c2;
+                                    continue;
+                                }
+                            } else {
+                                slot = c1;
+                                continue;
+                            }
+                        }
+                    } else {
+                        if (d2 < nearSqr) {
+                            if (d1 < nearSqr) {
+                                if (sp < StackCap) {
+                                    stackSlot[sp] = c1;
+                                    stackDist[sp] = d1;
+                                    sp++;
+                                    slot = c2;
+                                    continue;
+                                }
+                                find_nearest_vtx_flat_filtered(boxes, tris, c2, ref p, ref nearSqr, ref bestTri, ref bestCorner, filter);
+                                if (d1 < nearSqr) {
+                                    slot = c1;
+                                    continue;
+                                }
+                            } else {
+                                slot = c2;
+                                continue;
+                            }
+                        }
+                    }
+                } else {
+                    double d1 = flat_box_distance_sqr(ref boxes[first], ref p);
+                    if (d1 <= nearSqr) {
+                        slot = first;
+                        continue;
+                    }
+                }
+
+                bool found = false;
+                while (sp > 0) {
+                    sp--;
+                    if (stackDist[sp] < nearSqr) {
+                        slot = stackSlot[sp];
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found)
+                    break;
+            }
+
+            fNearestSqr = nearSqr;
+            nearTriID = bestTri;
+            nearCorner = bestCorner;
+        }
     }
 }

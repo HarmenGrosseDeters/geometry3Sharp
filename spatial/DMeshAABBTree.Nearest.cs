@@ -67,7 +67,11 @@ namespace g3
             if (mesh_timestamp != mesh.ShapeTimestamp)
                 throw new Exception("DMeshAABBTree3.FindTriangleWithin: mesh has been modified since tree construction");
             tID = DMesh3.InvalidID;
-            return mesh.TriangleCount > 0 && find_tri_within(root_index, p, stopDistance, ref nearestSqr, ref tID);
+            if (mesh.TriangleCount == 0)
+                return false;
+            if (UseFlatNearest)
+                return find_tri_within_flat_entry(p, stopDistance, ref nearestSqr, out tID);
+            return find_tri_within(root_index, p, stopDistance, ref nearestSqr, ref tID);
         }
         // the traversal of find_nearest_tri
         bool find_tri_within(int iBox, Vector3d p, double stopDistance, ref double nearestSqr, ref int tID)
@@ -120,6 +124,8 @@ namespace g3
                 throw new Exception("DMeshAABBTree3.FindNearestTriangleByClosestPoint: mesh has been modified since tree construction");
             distance = double.MaxValue;
             double nearestSqr = double.MaxValue;
+            if (UseFlatNearest)
+                return find_nearest_tri_closest_flat_entry(ref p, ref distance, ref nearestSqr);
             int tNearID = DMesh3.InvalidID;
             find_nearest_tri_closest(root_index, ref p, ref distance, ref nearestSqr, ref tNearID);
             return tNearID;
@@ -297,6 +303,8 @@ namespace g3
                 throw new Exception("DMeshAABBTree3.FindNearestVertex: mesh has been modified since tree construction");
 
             double fNearestSqr = squared_limit(fMaxDist);
+            if (UseFlatNearest)
+                return find_nearest_vtx_flat_entry(p, ref fNearestSqr);
             int vNearID = DMesh3.InvalidID;
             find_nearest_vtx(root_index, p, ref fNearestSqr, ref vNearID);
             return vNearID;

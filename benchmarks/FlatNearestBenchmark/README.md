@@ -49,3 +49,18 @@ Machine: Linux x86-64, 4-core Intel Xeon @ 2.00 GHz (38.5 MB L3), .NET 10, Relea
 | Multi-threaded lazy crossover (`2T`, `Q = max(40k, 5*thresh)`, 10 models) | **-26.5%** | -37.6% to +4.8% (1 build/tree, bit-equal) | +0.9% |
 | `Remesher` (`AfterRefinement`, 10 models, default parallel proj) | **-3.65%** | -9.4% to +0.1% | +1.05% |
 | `Remesher` (`Inline`, 3 models `0,1,2`) | **-13.8%** | -16.5% to -8.3% | -0.4% |
+
+### Step 3 — `FindTriangleWithin`, `FindNearestTriangleByClosestPoint`, `FindNearestVertex` (`perf-g7-flat-step3`)
+
+```bash
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- profile-step3 <thingi-dir> 2000 5
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- bench-step3 <thingi-dir> 2000 5
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-hausdorff <thingi-dir> 0 5 1e-3
+```
+
+| Query / Caller | Profile `boxes+read` | Median (`OLD -> NEW`) | Range / Detail | `OLD -> OLD` Control |
+|---|---:|---|---|---|
+| `FindTriangleWithin` (1T / 2T) | **70.7%** (`dist=21.7%`) | **-38.1%** / **-37.9%** | -48.0% to -25.5% | +1.1% |
+| `FindNearestTriangleByClosestPoint` (1T / 2T) | **69.0%** (`dist=23.6%`) | **-34.5%** / **-33.9%** | -44.3% to -19.8% | +1.8% |
+| `FindNearestVertex` (1T / 2T) | **~91.7%** (`dist=8.3%`) | **-43.5%** / **-40.8%** | -56.2% to -9.5% | +1.3% |
+| `MeshHausdorffDistance` (`Symmetric`, `relTol=1e-3`, 10 models) | — | **-13.6%** | -18.4% to -0.8% (bit-equal) | +1.3% |

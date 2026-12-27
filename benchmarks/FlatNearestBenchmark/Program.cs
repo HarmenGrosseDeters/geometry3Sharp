@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 using g3;
 using gs;
 
-static class Program
+static partial class Program
 {
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -1239,6 +1239,14 @@ static class Program
             return RunBench(dataDir, qCount, rounds);
         if (mode == "lazy-short")
             return RunLazyShort(dataDir, rounds);
+        if (mode == "profile-step3")
+            return RunProfileStep3(dataDir, qCount, rounds);
+        if (mode == "bench-step3")
+            return RunBenchStep3(dataDir, qCount, rounds);
+        if (mode == "users-hausdorff") {
+            double relTol = args.Length > 4 ? double.Parse(args[4], Inv) : 1e-3;
+            return RunUsersHausdorff(dataDir, rounds, relTol);
+        }
         if (mode == "users-offset") {
             var models = LoadSelection(dataDir);
             double relD = args.Length > 4 ? double.Parse(args[4], Inv) : 0.05;
