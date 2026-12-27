@@ -253,8 +253,10 @@ namespace g3
                 return false;
             if (!data.PropertyGroups.TryGetValue(prop.PropertyGroupId, out ThreeMFPropertyGroup? group) || group == null)
                 return false;
-            int p2 = prop.P2 >= 0 ? prop.P2 : prop.P1;
-            int p3 = prop.P3 >= 0 ? prop.P3 : prop.P1;
+            if (prop.P2 < -1 || prop.P3 < -1)
+                return false;
+            int p2 = prop.P2 == -1 ? prop.P1 : prop.P2;
+            int p3 = prop.P3 == -1 ? prop.P1 : prop.P3;
             if (prop.P1 < 0 || prop.P1 >= group.Count || p2 < 0 || p2 >= group.Count || p3 < 0 || p3 >= group.Count)
                 return false;
             c1 = group.GetColor(prop.P1);

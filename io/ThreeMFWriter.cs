@@ -273,6 +273,8 @@ namespace g3
                     return new IOWriteResult(IOCode.WriterError, "ThreeMFWriter: property group " + kv.Key + " is null");
                 if (kv.Value.Id != kv.Key)
                     return new IOWriteResult(IOCode.WriterError, "ThreeMFWriter: property group key " + kv.Key + " does not match Id " + kv.Value.Id);
+                if (kv.Value.Kind != ThreeMFPropertyGroupKind.BaseMaterials && kv.Value.Kind != ThreeMFPropertyGroupKind.ColorGroup)
+                    return new IOWriteResult(IOCode.WriterError, "ThreeMFWriter: property group " + kv.Key + " has invalid Kind " + kv.Value.Kind);
                 if (kv.Value.Count <= 0)
                     return new IOWriteResult(IOCode.WriterError, "ThreeMFWriter: property group " + kv.Key + " must contain at least one entry");
             }
@@ -312,13 +314,15 @@ namespace g3
                         return new IOWriteResult(IOCode.WriterError, "ThreeMFWriter: mesh " + i + " TriangleProperties count must match TriangleCount");
                     for (int ti = 0; ti < me.TriangleProperties.Count; ++ti) {
                         ThreeMFTriangleProperty tp = me.TriangleProperties[ti];
-                        if (tp.PropertyGroupId == 0 && tp.P1 < 0 && tp.P2 < 0 && tp.P3 < 0)
+                        if (tp.PropertyGroupId == 0 && tp.P1 == -1 && tp.P2 == -1 && tp.P3 == -1)
                             continue;
+                        if (tp.P2 < -1 || tp.P3 < -1)
+                            return new IOWriteResult(IOCode.WriterError, "ThreeMFWriter: mesh " + i + " triangle " + ti + " has invalid negative property index");
                         ThreeMFPropertyGroup grp;
                         if (!extensions.PropertyGroups.TryGetValue(tp.PropertyGroupId, out grp))
                             return new IOWriteResult(IOCode.WriterError, "ThreeMFWriter: mesh " + i + " triangle " + ti + " references unknown property group " + tp.PropertyGroupId);
-                        int p2 = tp.P2 >= 0 ? tp.P2 : tp.P1;
-                        int p3 = tp.P3 >= 0 ? tp.P3 : tp.P1;
+                        int p2 = tp.P2 == -1 ? tp.P1 : tp.P2;
+                        int p3 = tp.P3 == -1 ? tp.P1 : tp.P3;
                         if (tp.P1 < 0 || tp.P1 >= grp.Count || p2 < 0 || p2 >= grp.Count || p3 < 0 || p3 >= grp.Count)
                             return new IOWriteResult(IOCode.WriterError, "ThreeMFWriter: mesh " + i + " triangle " + ti + " property index is out of range");
                     }

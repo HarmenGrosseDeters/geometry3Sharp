@@ -209,18 +209,44 @@ namespace g3
         /// and exact under power-of-two coordinate/radius scaling.
         /// <para>
         /// <paramref name="radialSegments"/> is clamped to [<see cref="MinRadialSegments"/>, <see cref="MaxRadialSegments"/>].
-        /// Beams of zero length or strictly shorter than <see cref="MinLength"/> are skipped.
+        /// Zero-length beams (<c>p1 == p2</c>) and beams strictly shorter than <see cref="MinLength"/> are skipped.
+        /// When both ends use <see cref="BeamLatticeCapMode.Sphere"/>, the exact C1-tangent envelope of both spheres
+        /// and the frustum is emitted (or the single enclosing sphere when one sphere contains the other);
+        /// mixed <see cref="BeamLatticeCapMode.Sphere"/> + <see cref="BeamLatticeCapMode.Butt"/> or
+        /// <see cref="BeamLatticeCapMode.Hemisphere"/> renders the rounded end as a hemisphere joined at the endpoint
+        /// so the profile stays strictly monotonic along the beam axis.
         /// Multiple beams emit separate closed manifold components (one per beam; no boolean union is performed).
-        /// Throws <see cref="InvalidOperationException"/> if <see cref="Validate"/> fails, an emitted coordinate overflows
-        /// to non-finite, or the triangle count exceeds <see cref="MaxTessellatedTriangles"/>; throws
-        /// <see cref="OperationCanceledException"/> when <paramref name="cancel"/> is signalled.
+        /// Throws <see cref="InvalidOperationException"/> if <see cref="Validate"/> fails, a radius underflows relative
+        /// to the beam length, an emitted coordinate overflows to non-finite, or the triangle count exceeds
+        /// <see cref="MaxTessellatedTriangles"/>; throws <see cref="OperationCanceledException"/> when
+        /// <paramref name="cancel"/> is signalled.
         /// </para>
         /// </summary>
         public DMesh3 ToDMesh3(int radialSegments = 12, ProgressCancel? cancel = null)
         {
+            DMesh3? mesh;
+            string error;
+            if (!TryToDMesh3(radialSegments, MaxTessellatedTriangles, long.MaxValue, long.MaxValue, cancel, out mesh, out error))
+                throw new InvalidOperationException(error);
+            return mesh!;
+        }
+
+        // Bounded internal entry point used by ThreeMFReader so MaxTriangles/MaxVertices/MaxElements are enforced before allocating.
+        internal bool TryToDMesh3(
+            int radialSegments,
+            long maxOutputTriangles,
+            long maxOutputVertices,
+            long maxOutputElements,
+            ProgressCancel? cancel,
+            out DMesh3? result,
+            out string error)
+        {
+            result = null;
             string validationError = Validate();
-            if (validationError.Length != 0)
-                throw new InvalidOperationException(validationError);
+            if (validationError.Length != 0) {
+                error = validationError;
+                return false;
+            }
             if (cancel != null && cancel.Cancelled())
                 throw new OperationCanceledException("BeamLattice3.ToDMesh3 was cancelled");
 
@@ -230,6 +256,10 @@ namespace g3
                 radialSegments = MaxRadialSegments;
 
             int capRings = Math.Max(2, (radialSegments + 3) / 4);
+            long beamVertBound = 2L + 2L * capRings * radialSegments;
+            long beamTriBound = (long)radialSegments * (2L + 4L * capRings);
+            long beamElemBound = beamVertBound + beamTriBound;
+
             double[] cosTable = new double[radialSegments];
             double[] sinTable = new double[radialSegments];
             for (int i = 0; i < radialSegments; ++i) {
@@ -239,6 +269,7 @@ namespace g3
             }
 
             DMesh3 mesh = new DMesh3(MeshComponents.None);
+            long totalVertices = 0;
             long totalTriangles = 0;
             int[] ringPrev = new int[radialSegments];
             int[] ringCur = new int[radialSegments];
@@ -247,21 +278,35 @@ namespace g3
                 if (cancel != null && cancel.Cancelled())
                     throw new OperationCanceledException("BeamLattice3.ToDMesh3 was cancelled");
 
+                if (beamTriBound > maxOutputTriangles - totalTriangles) {
+                    error = maxOutputTriangles == MaxTessellatedTriangles
+                        ? "BeamLattice3.ToDMesh3 exceeds MaxTessellatedTriangles (" + MaxTessellatedTriangles + ")"
+                        : "BeamLattice3.ToDMesh3 exceeds MaxTriangles budget (" + maxOutputTriangles + ")";
+                    return false;
+                }
+                if (beamVertBound > maxOutputVertices - totalVertices) {
+                    error = "BeamLattice3.ToDMesh3 exceeds MaxVertices budget (" + maxOutputVertices + ")";
+                    return false;
+                }
+                if (beamElemBound > maxOutputElements - (totalVertices + totalTriangles)) {
+                    error = "BeamLattice3.ToDMesh3 exceeds MaxElements budget (" + maxOutputElements + ")";
+                    return false;
+                }
+
                 BeamLatticeBeam beam = Beams[bi];
                 Vector3d p1 = Nodes[beam.V1];
                 Vector3d p2 = Nodes[beam.V2];
                 BeamLatticeCapMode cap1 = beam.Cap1 ?? DefaultCapMode;
                 BeamLatticeCapMode cap2 = beam.Cap2 ?? DefaultCapMode;
 
-                // Estimate upper bound on triangles for this beam before allocating vertices.
-                long beamTriBound = (long)radialSegments * (2L + 4L * capRings);
-                if (totalTriangles + beamTriBound > MaxTessellatedTriangles)
-                    throw new InvalidOperationException("BeamLattice3.ToDMesh3 exceeds MaxTessellatedTriangles (" + MaxTessellatedTriangles + ")");
-
+                int vertsBefore = mesh.VertexCount;
                 totalTriangles += AppendBeam(mesh, p1, p2, beam.R1, beam.R2, cap1, cap2, radialSegments, capRings, cosTable, sinTable, ringPrev, ringCur);
+                totalVertices += mesh.VertexCount - vertsBefore;
             }
 
-            return mesh;
+            result = mesh;
+            error = string.Empty;
+            return true;
         }
 
         int AppendBeam(
@@ -322,6 +367,8 @@ namespace g3
             double sL = CoreMath.Ldexp(scaledLenD, lenExp - exp);
             double sr1 = CoreMath.Ldexp(r1, -exp);
             double sr2 = CoreMath.Ldexp(r2, -exp);
+            if ((sr1 == 0.0 && r1 > 0.0) || (sr2 == 0.0 && r2 > 0.0))
+                throw new InvalidOperationException("BeamLattice3.ToDMesh3 beam radius underflows relative to beam length");
 
             // Both ends spherical: emit the exact C1-tangent envelope of sphere(p1, r1), frustum, and sphere(p2, r2).
             if (cap1 == BeamLatticeCapMode.Sphere && cap2 == BeamLatticeCapMode.Sphere) {
@@ -353,18 +400,18 @@ namespace g3
                     Swap(ref ringPrev, ref ringCur);
                 }
 
-                // North tangent ring on sphere(p2, r2) at angle alpha up to north pole at p2 + r2 * axis.
+                // North tangent ring on sphere(p2, r2) anchored at p2 to avoid overflow when p2 - p1 exceeds double.MaxValue.
                 int northRings = Math.Max(2, capRings);
                 for (int ri = 0; ri < northRings; ++ri) {
                     double phi = alpha + (HalfPi - alpha) * ri / northRings;
-                    double t = sL + sr2 * CoreMath.Sin(phi);
+                    double tRel = sr2 * CoreMath.Sin(phi);
                     double rho = sr2 * CoreMath.Cos(phi);
-                    FillRing(mesh, p1, t, rho, exp, axis, u, v, radialSegments, cosTable, sinTable, ringCur);
+                    FillRing(mesh, p2, tRel, rho, exp, axis, u, v, radialSegments, cosTable, sinTable, ringCur);
                     // ri == 0 connects the south tangent ring directly to the north tangent ring (tapered frustum).
                     triCount += ConnectRings(mesh, ringPrev, ringCur, radialSegments);
                     Swap(ref ringPrev, ref ringCur);
                 }
-                int northPole = AppendOffsetVertex(mesh, p1, axis * (sL + sr2), exp);
+                int northPole = AppendOffsetVertex(mesh, p2, axis * sr2, exp);
                 triCount += ConnectTopPole(mesh, northPole, ringPrev, radialSegments);
                 return triCount;
             }
@@ -396,24 +443,24 @@ namespace g3
                 tris += ConnectBottomPole(mesh, bottomCenter, ringPrev, radialSegments);
             }
 
-            // Lateral frustum wall from (0, sr1) to (sL, sr2).
-            FillRing(mesh, p1, sL, sr2, exp, axis, u, v, radialSegments, cosTable, sinTable, ringCur);
+            // Lateral frustum wall from (p1, sr1) to (p2, sr2) anchored directly at p2.
+            FillRing(mesh, p2, 0.0, sr2, exp, axis, u, v, radialSegments, cosTable, sinTable, ringCur);
             tris += ConnectRings(mesh, ringPrev, ringCur, radialSegments);
             Swap(ref ringPrev, ref ringCur);
 
             if (cap2Rounded) {
                 for (int k = 1; k < capRings; ++k) {
                     double phi = HalfPi * k / capRings;
-                    double t = sL + sr2 * CoreMath.Sin(phi);
+                    double tRel = sr2 * CoreMath.Sin(phi);
                     double rho = sr2 * CoreMath.Cos(phi);
-                    FillRing(mesh, p1, t, rho, exp, axis, u, v, radialSegments, cosTable, sinTable, ringCur);
+                    FillRing(mesh, p2, tRel, rho, exp, axis, u, v, radialSegments, cosTable, sinTable, ringCur);
                     tris += ConnectRings(mesh, ringPrev, ringCur, radialSegments);
                     Swap(ref ringPrev, ref ringCur);
                 }
-                int northPole = AppendOffsetVertex(mesh, p1, axis * (sL + sr2), exp);
+                int northPole = AppendOffsetVertex(mesh, p2, axis * sr2, exp);
                 tris += ConnectTopPole(mesh, northPole, ringPrev, radialSegments);
             } else {
-                int topCenter = AppendOffsetVertex(mesh, p1, axis * sL, exp);
+                int topCenter = AppendOffsetVertex(mesh, p2, Vector3d.Zero, exp);
                 tris += ConnectTopPole(mesh, topCenter, ringPrev, radialSegments);
             }
 
