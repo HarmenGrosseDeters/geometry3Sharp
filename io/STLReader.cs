@@ -387,9 +387,11 @@ namespace g3
                 doubledOfWeld = 0;
                 repeatedCornersOfWeld = 0;
                 collapsed.Clear();
+                sourceTriangles.Clear();
                 DMesh3 result = RebuildStrategy == Strategy.AutoBestResult ? BuildMesh_Auto(solid)
                     : RebuildStrategy == Strategy.IdenticalVertexWeld ? BuildMesh_IdenticalWeld(solid) : BuildMesh_TolerantWeld(solid, WeldTolerance);
                 builder.AppendNewMesh(result);
+                sourceTriangles.TryGetValue(result, out meshSources);
                 // (the weld has a builder of its own)
                 if (builder is DMesh3Builder meshes)
                     meshes.DoubledVertices += doubledOfWeld;
@@ -399,11 +401,34 @@ namespace g3
                 if (nLeftOut > 0)
                     emit_warning("STL: " + nLeftOut + " triangles left out, two of their corners are one vertex after welding");
             } else {
+                meshSources = null;
                 BuildMesh_NoMerge(solid, builder);
             }
 
             if (WantPerTriAttribs && solid.TriAttribs != null && builder.SupportsMetaData)
-                builder.AppendMetaData(PerTriAttribMetadataName, solid.TriAttribs);
+                builder.AppendMetaData(PerTriAttribMetadataName, mesh_attributes(solid.TriAttribs, meshSources));
+        }
+
+        // for the welded meshes of one BuildMesh(): the triangle of the file that each triangle comes from, by triangle id
+        readonly Dictionary<DMesh3, List<int>> sourceTriangles = new Dictionary<DMesh3, List<int>>();
+        List<int> meshSources;
+
+        static void record_source(List<int> sources, int tid, int fileTriangle)
+        {
+            if (tid == sources.Count)      // (a repeat returns the id it has, a refused one an id below 0)
+                sources.Add(fileTriangle);
+        }
+
+        // the attributes of the file in the order of the triangles of the mesh: the weld leaves triangles out and appends
+        // restored ones at the end (#3930)
+        static DVector<short> mesh_attributes(DVector<short> fileAttributes, List<int> sources)
+        {
+            if (sources == null)
+                return fileAttributes;
+            var result = new DVector<short>();
+            foreach (int ti in sources)
+                result.Add(fileAttributes[ti]);
+            return result;
         }
 
 
@@ -736,8 +761,11 @@ namespace g3
                         vertexAt[p] = vid = mesh.AppendVertex(p);
                     t[j] = vid;
                 }
-                if (mesh.AppendTriangle(t) < 0)     // (a third triangle on an edge, or a repeat: on its own vertices)
-                    mesh.AppendTriangle(mesh.AppendVertex(corner(3 * ti)), mesh.AppendVertex(corner(3 * ti + 1)), mesh.AppendVertex(corner(3 * ti + 2)));
+                int tid = mesh.AppendTriangle(t);
+                if (tid < 0)     // (a third triangle on an edge, or a repeat: on its own vertices)
+                    tid = mesh.AppendTriangle(mesh.AppendVertex(corner(3 * ti)), mesh.AppendVertex(corner(3 * ti + 1)), mesh.AppendVertex(corner(3 * ti + 2)));
+                if (sourceTriangles.TryGetValue(mesh, out List<int> sources))
+                    record_source(sources, tid, ti);
             }
             int nDropped = collapsed.Count - lost.Count;
             if (nDropped > 0)
@@ -771,6 +799,7 @@ namespace g3
             repeatedCornersOfWeld = 0;
             DVectorArray3d dv = double_vertices(solid);
             int nTris = solid.Vertices.Count / 3;
+            List<int> sources = sourceTriangles[builder.Meshes[0]] = new List<int>();
             for (int ti = 0; ti < nTris; ++ti) {
                 int a = mapV[3 * ti];
                 int b = mapV[3 * ti + 1];
@@ -789,7 +818,7 @@ namespace g3
                     }
                     continue;
                 }
-                builder.AppendTriangle(a, b, c);
+                record_source(sources, builder.AppendTriangle(a, b, c), ti);
             }
             doubledOfWeld = builder.DoubledVertices;
         }
