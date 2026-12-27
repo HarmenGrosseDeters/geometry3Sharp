@@ -279,7 +279,8 @@ namespace gs
             return outside > 0.01 * all;
         }
 
-        // is the result solid around some of the shell (which runs inward): just outside it, at up to 2 * Points of its triangles, more than one of ten?
+        // is the result solid around some of the shell (which runs inward): just outside it, at up to 2 * Points of its triangles, more than one of ten? Around an open one nine of ten: a scrap beside a
+        // hole that lies half in the solid encloses nothing by itself
         static bool in_solid(DMesh3 shell, Func<Vector3d, bool> solid)
         {
             double off = 1e-6 * MeshRobustRepairLostParts.diagonal(shell.CachedBounds);
@@ -292,7 +293,7 @@ namespace gs
                 ++asked;
                 if (solid(shell.GetTriCentroid(t) - off * normal)) ++yes;
             }
-            return 10 * yes > asked;
+            return shell.IsClosed() ? 10 * yes > asked : asked > 0 && 10 * yes >= 9 * asked;
         }
 
         static void mark_thin(Shell[] shells, DMesh3 reading, DMesh3 result)

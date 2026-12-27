@@ -414,6 +414,28 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        /// <summary> a wall that is open itself and lies only half in the solid is a scrap beside the hole: it does not refuse the result (Thingi10K 78533). Wholly in the solid it counts </summary>
+        [Fact]
+        public void AnOpenWallUnderAHole_IsAHollowSpace_OnlyIfAllOfItLiesInTheSolid()
+        {
+            DMesh3 body = Box(Vector3d.Zero, new Vector3d(1, 1, 1)), half = Box(new Vector3d(0, 0, -0.1), new Vector3d(1, 1, 0.9));
+            DMesh3 around = new DMesh3(UnderAHole(0.75, 0.06)), wall = Box(new Vector3d(0, 0, 0.74), new Vector3d(0.5, 0.5, 0.2), false, 9);
+            foreach (int t in around.TriangleIndices().ToArray()) {
+                Vector3d c = around.GetTriCentroid(t);
+                if (Math.Max(Math.Abs(c.x), Math.Max(Math.Abs(c.y), Math.Abs(c.z))) < 0.99)
+                    around.RemoveTriangle(t);       // (the closed wall)
+            }
+            DMesh3 open = new DMesh3(wall);
+            open.RemoveTriangle(open.TriangleIndices().First(t => open.GetTriCentroid(t).z < 0.55));
+            foreach (Similarity sim in Similarity.All()) {
+                Func<DMesh3, DMesh3, string> count = (w, result) => {
+                    DMesh3 given = Invariance.Transformed(Joined(new DMesh3(around, true), new DMesh3(w, true)), sim);
+                    return MeshRobustRepairHollows.Count(given, given, Invariance.Transformed(result, sim)).Filled + "";
+                };
+                Assert.Equal(sim.Name + ": 1 1 1 0", sim.Name + ": " + count(wall, body) + " " + count(wall, half) + " " + count(open, body) + " " + count(open, half));
+            }
+        }
+
         /// <summary> the box of the body around it was looked for along x only: with the same extent there the order in the file decided </summary>
         [Fact]
         public void AWallAsWideAsTheBody_IsFound_WhateverTheOrder()
