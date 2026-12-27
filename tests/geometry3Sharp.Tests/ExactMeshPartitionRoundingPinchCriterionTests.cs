@@ -395,7 +395,7 @@ namespace geometry3Sharp.Tests
             bool Accepts(bool byCell, int[][] rounded, bool joined = false, int merged = -1)
             {
                 ExactMeshPartition.ExactComplexFans fans = BodiesAtAnEdge(joined);
-                fans.KnowFansByCell = byCell;
+                fans.AllSteps = byCell;
                 if (merged >= 0) fans.Merged[0] = new List<int> { merged };
                 bool all = fans.IsExactPinch(1, 0, rounded.ToList());
                 // the order of the fans does not matter
@@ -424,9 +424,16 @@ namespace geometry3Sharp.Tests
             Assert.False(Accepts(true, new[] { new[] { 7, 8, 9 }, a }));
             Assert.False(Accepts(true, new[] { new[] { 1, 5, 8 }, new[] { 6, 7 } }));
             ExactMeshPartition.ExactComplexFans touch = BodiesAtAnEdge(touching: true);
-            touch.KnowFansByCell = true;
+            touch.AllSteps = true;
             Assert.True(touch.IsExactPinch(1, 0, new List<int[]> { new[] { 7, 8 }, b }));
             Assert.False(touch.IsExactPinch(1, 0, new List<int[]> { new[] { 1, 5, 8 }, new[] { 6, 7 } }));
+            // a vertex of B's body was merged into one of the fan's, or both into a new one: the fan can come from either
+            foreach (var (into, dropped, fan) in new[] { (8, new[] { 9 }, new[] { 7, 8 }), (10, new[] { 9 }, new[] { 8, 10 }), (10, new[] { 11 }, new[] { 8, 10 }) }) {
+                ExactMeshPartition.ExactComplexFans fans = BodiesAtAnEdge();
+                fans.AllSteps = true;
+                fans.Merged[into] = dropped.ToList();
+                Assert.Equal(dropped[0] == 11, fans.IsExactPinch(1, 0, new List<int[]> { fan, b }));
+            }
             // 7 alone is on both
             Assert.False(Accepts(true, new[] { new[] { 7 }, b }));
         }

@@ -442,7 +442,7 @@ namespace geometry3Sharp.Tests
                 Vector3d[] exact = c.Pos.ToArray();
                 exact[5] += 0.5 * Bound * Vector3d.AxisY;
                 way[6] = before;
-                return s.Owner.is_flat(piece, s.Pos, exact, s.VComp, s.CompMaxAbs, s.CompDiag, new List<int>[7], way, out _, out _);
+                return s.Owner.is_flat(piece, s.Pos, exact, s.VComp, s.CompMaxAbs, s.CompDiag, new List<int>[7], way, false, out _, out _);
             }
             Assert.True(Flat(0.49 * Bound, new double[7]));
             Assert.False(Flat(0.51 * Bound, new double[7]));
@@ -760,7 +760,7 @@ namespace geometry3Sharp.Tests
 
         // Material 1: a tetrahedron, and a cone over a ring that goes on, as a flat layer over 0, 4, 5, to the vertex 0 of the tetrahedron. Below the layer is
         // material 2 or nothing, above it nothing or another material. ring: x and y of the vertices of the ring from 4 to 5
-        static Complex Layer(double[] ring, int below, double thickness, out int apex, int above = 0)
+        internal static Complex Layer(double[] ring, int below, double thickness, out int apex, int above = 0)
         {
             var c = new Complex();
             c.Add(0, 0, 0); c.Add(2, 0, 0); c.Add(0, 2, 0); c.Add(0, 0, 2);

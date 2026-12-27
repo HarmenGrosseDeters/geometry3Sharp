@@ -76,9 +76,9 @@ namespace g3
                 Pairs = 0;
                 Fans.Merged = merged;
                 more = true;
-                Fans.KnowFansByCell = true;
+                Fans.AllSteps = true;
                 bool clean = try_steps();
-                Fans.KnowFansByCell = false;
+                Fans.AllSteps = false;
                 return clean;
             }
 
@@ -98,7 +98,7 @@ namespace g3
                     int filled = fill_flat_pieces();
                     var spots = new SpotCollapse {
                         Owner = Owner, Pos = Pos, OrigPos = OrigPos, VComp = VComp, CompMaxAbs = CompMaxAbs, CompDiag = CompDiag,
-                        Tris = Tris, Sheets = Sheets, Prov = Prov, SheetKeys = SheetKeys, Merged = Fans.Merged, Fans = Fans, Shift = Shift, Pairs = Pairs
+                        Tris = Tris, Sheets = Sheets, Prov = Prov, SheetKeys = SheetKeys, Merged = Fans.Merged, Fans = Fans, Shift = Shift, Pairs = Pairs, MaxPairs = MaxPairs
                     };
                     spots.Prepare();
                     draw_all(spots);
@@ -238,9 +238,10 @@ namespace g3
                     foreach (int r in cut) {
                         List<Index3i> piece = pieces[r].ConvertAll(i => matTris[i]);
                         if (stays[uf_find(cell, r)] == r || !is_closed(piece) || !is_thin(piece, OrigPos, VComp, CompMaxAbs)
-                            || !Owner.is_flat(piece, Pos, OrigPos, VComp, CompMaxAbs, CompDiag, Fans.Merged, Shift, out _, out double extent)) continue;
+                            || !Owner.is_flat(piece, Pos, OrigPos, VComp, CompMaxAbs, CompDiag, Fans.Merged, Shift, more, out _, out double extent)) continue;
                         fill(pieces[r], ids, matTris, m);
-                        add_shift(Shift, piece, extent);
+                        if (more) carry(Shift, corners_of(piece), extent, Pos, OrigPos, Fans.Merged);
+                        else add_shift(Shift, piece, extent);
                         ++filled;
                     }
                 }
@@ -308,11 +309,11 @@ namespace g3
                 var gone = new bool[seeds.Count];
                 // (no vertex is lost by these)
                 for (int i = 0; i < Degenerate.Count && more; ++i) {
-                    if (is_over(spots)) return;
+                    if (spots.IsOver()) return;
                     gone[i] = spots.TrySplit(new Index3i(seeds[i].Vertices[0], seeds[i].Vertices[1], seeds[i].Vertices[2]));
                 }
                 for (int i = 0; i < seeds.Count; ++i) {
-                    if (is_over(spots)) return;
+                    if (spots.IsOver()) return;
                     int[] v = seeds[i].Vertices;
                     if (gone[i] || (i >= places && spots.TryCut(v[0]))) continue;
                     if (more && helps(spots, v, seeds[i].Shell, i >= places)) continue;
@@ -324,15 +325,10 @@ namespace g3
             static bool helps(SpotCollapse spots, int[] v, bool shell, bool contact)
             {
                 if (shell) return spots.TryRestore(v) || spots.TryTurn(v);
-                if (contact) return spots.TryPart(v[0]);
+                if (contact) return v.Length == 2 ? spots.TryPartSide(v[0], v[1]) : spots.TryPart(v[0]);
                 if (v.Length == 3) return spots.TryNet(new Index3i(v[0], v[1], v[2]));
                 Index3i one = new Index3i(v[0], v[1], v[2]), two = new Index3i(v[3], v[4], v[5]);
                 return spots.TryJoin(one, two) || spots.TryFlip(one, two);
-            }
-
-            bool is_over(SpotCollapse spots)
-            {
-                return spots.Pairs > MaxPairs || is_cancelled();
             }
 
             bool is_cancelled() { return Owner.Cancellation.IsCancellationRequested; }
@@ -340,7 +336,7 @@ namespace g3
 
         // whether the triangles lie between two parallel planes (normal: theirs, extent: their distance, in the rounded complex) so close that the walls
         // there, moved onto each other, are still within the displacement bound of every vertex. shift: how far such steps moved the walls at a vertex before
-        internal bool is_flat(List<Index3i> piece, Vector3d[] pos, Vector3d[] origPos, int[] vComp, double[] compMaxAbs, double[] compDiag, List<int>[] merged, double[] shift,
+        internal bool is_flat(List<Index3i> piece, Vector3d[] pos, Vector3d[] origPos, int[] vComp, double[] compMaxAbs, double[] compDiag, List<int>[] merged, double[] shift, bool allSteps,
             out Vector3d normal, out double extent)
         {
             normal = Vector3d.Zero;
@@ -360,12 +356,13 @@ namespace g3
                     double h = normal.Dot(pos[t[k]] - origin);
                     low = MathUtil.MinExact(low, h);
                     high = MathUtil.MaxExact(high, h);
-                    before = MathUtil.MaxExact(before, shift[t[k]]);
+                    before = MathUtil.MaxExact(before, allSteps ? way(t[k], pos[t[k]], pos, origPos, merged, shift, true) : shift[t[k]]);
                 }
             extent = high - low;
             foreach (Index3i t in piece)
                 for (int k = 0; k < 3; ++k)
-                    if (!(moved(t[k], pos[t[k]], origPos, merged) + before + extent <= vert_d2_bound(t[k], vComp, compMaxAbs, compDiag))) return false;
+                    // (with all steps, before is the way of the walls in all)
+                    if (!((allSteps ? before : moved(t[k], pos[t[k]], origPos, merged) + before) + extent <= vert_d2_bound(t[k], vComp, compMaxAbs, compDiag))) return false;
             return true;
         }
 
@@ -398,6 +395,32 @@ namespace g3
         static Vector3d area_normal(Vector3d[] pos, Index3i t)
         {
             return (pos[t.b] - pos[t.a]).Cross(pos[t.c] - pos[t.a]);
+        }
+
+        // How far the walls at a vertex would be from their exact places with the vertex at the place to. In the first run, whose results stay as they are, shift is
+        // added to the way of the vertex. With all steps a shift above 0 is the way of the walls themselves, with the vertex where it is now (carry)
+        internal static double way(int v, Vector3d to, Vector3d[] pos, Vector3d[] origPos, List<int>[] merged, double[] shift, bool allSteps)
+        {
+            double d = moved(v, to, origPos, merged);
+            if (!allSteps) return d + shift[v];
+            return shift[v] > 0 ? MathUtil.MaxExact(d, shift[v] + pos[v].Distance(to)) : d;
+        }
+
+        // With all steps: walls with these corners went onto each other, up to height away. At each corner the one that is left stands for the others too, which went as
+        // far as at the farthest corner, and by the height
+        internal static void carry(double[] shift, List<int> wall, double height, Vector3d[] pos, Vector3d[] origPos, List<int>[] merged)
+        {
+            double most = 0;
+            foreach (int v in wall) most = MathUtil.MaxExact(most, way(v, pos[v], pos, origPos, merged, shift, true));
+            foreach (int v in wall) shift[v] = most + height;
+        }
+
+        static List<int> corners_of(List<Index3i> piece)
+        {
+            var corners = new List<int>();
+            foreach (Index3i t in piece)
+                for (int k = 0; k < 3; ++k) add_sorted_unique(corners, t[k]);
+            return corners;
         }
 
         // the walls of the piece moved by its extent, on top of what they moved before
@@ -472,7 +495,10 @@ namespace g3
             public double[] Shift;
             public int Steps;
             // the pairs of triangles compared so far
-            public long Pairs;
+            public long Pairs, MaxPairs = long.MaxValue;
+
+            /// <summary> whether as many pairs were compared as all rounds may, or the token is cancelled: the steps under way end </summary>
+            public bool IsOver() { return Pairs > MaxPairs || Owner.is_coupled_cancelled(); }
 
             // the step under way (begin)
             List<int> stepTris;
@@ -695,7 +721,7 @@ namespace g3
             // Moves a vertex if that leaves fewer defects than before (worse: than before and this many)
             bool try_move(int v, Vector3d to, int worse)
             {
-                if (!(moved(v, to, OrigPos, Merged) + Shift[v] <= Owner.vert_d2_bound(v, VComp, CompMaxAbs, CompDiag))) return false;
+                if (!(way_to(v, to) <= Owner.vert_d2_bound(v, VComp, CompMaxAbs, CompDiag))) return false;
                 var inc = new List<int>();
                 foreach (int t in vertTris[v]) add_sorted_unique(inc, t);
                 Vector3d from = Pos[v];
@@ -706,6 +732,7 @@ namespace g3
                     rollback();
                     return false;
                 }
+                if (Fans.AllSteps && Shift[v] > 0) Shift[v] += from.Distance(to);
                 commit(inc);
                 ++Steps;
                 return true;
@@ -766,7 +793,7 @@ namespace g3
                     parts.Add(goes ? new Index3i(0, 0, 0) : with_corner(Tris[t], a, c));
                     parts.Add(goes ? new Index3i(0, 0, 0) : with_corner(Tris[t], b, c));
                 }
-                return try_split(hosts, parts, 2, c, height, worse);
+                return try_split(hosts, parts, 2, c, way_led(new[] { a, b }, height), worse);
             }
 
             bool try_split_inside(Index3i host, int c, double height)
@@ -777,20 +804,28 @@ namespace g3
                     if (same_corners(Tris[t], host)) add_sorted_unique(hosts, t);
                 foreach (int t in hosts)
                     for (int k = 0; k < 3; ++k) parts.Add(with_corner(Tris[t], Tris[t][k], c));
-                return try_split(hosts, parts, 3, c, height);
+                return try_split(hosts, parts, 3, c, way_led(new[] { host.a, host.b, host.c }, height));
             }
 
-            // replaces each of the triangles hosts by its parts (each a number of them, one after the other; (0, 0, 0): none) with the vertex c
-            bool try_split(List<int> hosts, List<Index3i> parts, int each, int c, double height, int worse = 0)
+            // How far a wall is from its exact place at a corner that it is led through, height away from its side or triangle with these corners: at the most as far
+            // as at the farthest of them, and the height. At any other point of the wall it is as far as its corners say, by the weights of the point, so at the corners
+            // that it had before nothing changes
+            double way_led(int[] of, double height)
+            {
+                double most = 0;
+                foreach (int v in of) most = MathUtil.MaxExact(most, way_to(v, Pos[v]));
+                return most + height;
+            }
+
+            // replaces each of the triangles hosts by its parts (each a number of them, one after the other; (0, 0, 0): none) with the vertex c; led: how far the
+            // wall is from its exact place there (way_led)
+            bool try_split(List<int> hosts, List<Index3i> parts, int each, int c, double led, int worse = 0)
             {
                 if (hosts.Count == 0) return false;
                 // (with the triangles that a part would lie on)
                 var inc = new List<int>();
-                foreach (int t in hosts) {
-                    add_sorted_unique(inc, t);
-                    for (int k = 0; k < 3; ++k) if (!stays_within(Tris[t][k], height)) return false;
-                }
-                if (!stays_within(c, height)) return false;
+                foreach (int t in hosts) add_sorted_unique(inc, t);
+                if (!is_within(c, led)) return false;
                 foreach (int t in vertTris[c])
                     foreach (Index3i p in parts)
                         if (p.a != p.b && same_corners(p, Tris[t])) { add_sorted_unique(inc, t); break; }
@@ -819,8 +854,7 @@ namespace g3
                     rollback();
                     return false;
                 }
-                foreach (int t in hosts) for (int k = 0; k < 3; ++k) lift(oldTris[stepTris.BinarySearch(t)][k], height);
-                lift(c, height);
+                Shift[c] = MathUtil.MaxExact(Shift[c], led);
                 commit(left);
                 ++Steps;
                 return true;
@@ -870,13 +904,14 @@ namespace g3
                 return side(a, b, c, n) * side(a, b, d, n) < 0 && side(c, d, a, n) * side(c, d, b, n) < 0;
             }
 
-            // t and o become newT and newO, if that leaves fewer defects; height: how far the wall moves
+            // t and o become newT and newO, if that leaves fewer defects. Both have the new side a-b, and c in one and in the other are the ends of the old one;
+            // height: how far the wall moves where the two cross. It is led through the ends of the new side there (way_led)
             bool try_flip(int t, int o, Index3i newT, Index3i newO, double height)
             {
+                double led = way_led(new[] { newT.c, newO.c }, height);
+                if (!is_within(newT.a, led) || !is_within(newT.b, led)) return false;
                 var inc = new List<int> { t };
                 add_sorted_unique(inc, o);
-                foreach (int id in new[] { t, o })
-                    for (int k = 0; k < 3; ++k) if (!stays_within(Tris[id][k], height)) return false;
                 // (with the triangles that a new one would lie on)
                 foreach (Index3i n in new[] { newT, newO })
                     foreach (int id in vertTris[n.a])
@@ -892,18 +927,20 @@ namespace g3
                     rollback();
                     return false;
                 }
-                foreach (int v in around) lift(v, height);
+                Shift[newT.a] = MathUtil.MaxExact(Shift[newT.a], led);
+                Shift[newT.b] = MathUtil.MaxExact(Shift[newT.b], led);
                 commit(left);
                 ++Steps;
                 return true;
             }
 
-            bool stays_within(int v, double height)
+            double way_to(int v, Vector3d to) { return way(v, to, Pos, OrigPos, Merged, Shift, Fans.AllSteps); }
+
+            bool is_within(int v, double way)
             {
-                return moved(v, Pos[v], OrigPos, Merged) + Shift[v] + height <= Owner.vert_d2_bound(v, VComp, CompMaxAbs, CompDiag);
+                return way <= Owner.vert_d2_bound(v, VComp, CompMaxAbs, CompDiag);
             }
 
-            void lift(int v, double height) { Shift[v] = Shift[v] + height; }
 
             static bool has_corner(Index3i t, int v) { return t.a == v || t.b == v || t.c == v; }
 
@@ -940,7 +977,8 @@ namespace g3
             /// <summary>
             /// The rounding made a material touch itself at the vertex v: one of the parts there gets a vertex of its own, at the exact place of a vertex that was
             /// merged into v, or a small way off. Where the part has a side in common with other walls, a small triangle between the two vertices closes
-            /// the gap, so the boundary of every material stays closed. Of more than two parts one goes at a time.
+            /// the gap, so the boundary of every material stays closed. Of more than two parts one goes at a time, one in each round: a contact of more parts than
+            /// there are rounds for stays.
             /// </summary>
             public bool TryPart(int v)
             {
@@ -948,7 +986,7 @@ namespace g3
                 foreach (int m in materials_at(v)) {
                     if (m <= 0) continue;
                     List<List<int>> fans = fans_at(v, m, out _);
-                    if (fans.Count < 2) continue;
+                    if (fans.Count < 2 || fans.Count > MaxParts) continue;
                     int copy = add_vertex(v);
                     // (first the exact places, for any part)
                     foreach (bool exact in new[] { true, false })
@@ -956,11 +994,52 @@ namespace g3
                             List<Vector3d> places = exact ? places_lost(v) : places_beside(v, fan);
                             if (places.Count == 0) continue;
                             List<int> gaps = gaps_beside(v, fan, out List<Index2i> gapKeys);
-                            foreach (Vector3d place in places)
+                            foreach (Vector3d place in places) {
+                                if (IsOver()) { take_vertex_back(); return false; }
                                 if (try_part(v, copy, fan, gaps, gapKeys, place, fans.Count > 2 ? 1 : 0)) return true;
+                            }
                         }
                     take_vertex_back();
                 }
+                return false;
+            }
+
+            /// <summary>
+            /// The rounding made a material touch itself along the side a-b: one of the walls there, two triangles of one sheet, gets a corner of its own in the middle
+            /// of the side, a small way off. The boundary of both materials of the wall runs through it then and stays closed. The steps do not count such contacts (a
+            /// step may make one on the way), so this one may leave the material touching itself at both ends of the side: TryPart comes after it.
+            /// </summary>
+            public bool TryPartSide(int a, int b)
+            {
+                var one = new List<int>();
+                var other = new List<int>();
+                foreach (int t in vertTris[a]) {
+                    if (corner_after(Tris[t], a, b) >= 0) add_sorted_unique(one, t);
+                    if (corner_after(Tris[t], b, a) >= 0) add_sorted_unique(other, t);
+                }
+                // (no contact is left: a step before took it apart)
+                if (one.Count + other.Count < 4) return false;
+                Vector3d middle = (Pos[a] + Pos[b]) * 0.5;
+                int v = append_vertex(middle, (OrigPos[a] + OrigPos[b]) * 0.5, a);
+                double bound = Owner.vert_d2_bound(v, VComp, CompMaxAbs, CompDiag);
+                foreach (int power in PartSteps)
+                    foreach (int s in one)
+                        foreach (int t in other) {
+                            if (Sheets[s] != Sheets[t]) continue;
+                            Vector3d n = area_normal(Pos, Tris[s]) + area_normal(Pos, Tris[t]);
+                            double l = n.Length;
+                            if (!(l > 0)) continue;
+                            double step = ExactMeshBoolean.ldexp_exact(bound, -power);
+                            var hosts = new List<int> { Math.Min(s, t), Math.Max(s, t) };
+                            var parts = new List<Index3i>();
+                            foreach (int h in hosts) { parts.Add(with_corner(Tris[h], a, v)); parts.Add(with_corner(Tris[h], b, v)); }
+                            foreach (double way in new[] { step / l, -step / l }) {
+                                if (IsOver()) { take_vertex_back(); return false; }
+                                Pos[v] = middle + n * way;
+                                if (try_split(hosts, parts, 2, v, way_led(new[] { a, b }, step), 3)) return true;
+                            }
+                        }
+                take_vertex_back();
                 return false;
             }
 
@@ -1077,13 +1156,14 @@ namespace g3
                 return places;
             }
 
-            const int MaxPartSides = 8;
+            const int MaxPartSides = 8, MaxParts = MaxSpotRounds + 1;
             static readonly int[] PartSteps = { 4, 8, 12, 16, 20 };
 
             // gives the part at v the vertex copy at the place, if that leaves fewer defects (worse: up to this many more)
             bool try_part(int v, int copy, List<int> part, List<int> gaps, List<Index2i> gapKeys, Vector3d place, int worse)
             {
-                if (!(moved(copy, place, OrigPos, Merged) + Shift[copy] <= Owner.vert_d2_bound(copy, VComp, CompMaxAbs, CompDiag))) return false;
+                // (the copy stands for v and all that was merged into it, so its way is that of v)
+                if (!(way_to(v, place) <= Owner.vert_d2_bound(copy, VComp, CompMaxAbs, CompDiag))) return false;
                 Pos[copy] = place;
                 var inc = new List<int>(vertTris[v].Count);
                 foreach (int t in vertTris[v]) add_sorted_unique(inc, t);
@@ -1107,6 +1187,7 @@ namespace g3
                     rollback();
                     return false;
                 }
+                if (Fans.AllSteps && Shift[v] > 0) Shift[copy] = Shift[v] + Pos[v].Distance(place);
                 commit(left);
                 ++Steps;
                 return true;
@@ -1115,6 +1196,18 @@ namespace g3
             // a new vertex that stands for v
             int add_vertex(int v)
             {
+                int n = append_vertex(Pos[v], OrigPos[v], v);
+                Shift[n] = Shift[v];
+                Merged[n] = new List<int> { v };
+                if (Merged[v] != null) foreach (int u in Merged[v]) Merged[n].Add(u);
+                if (Fans.CopyOf == null) Fans.CopyOf = new Dictionary<int, int>();
+                Fans.CopyOf[n] = v;
+                return n;
+            }
+
+            // a new vertex in the component of like
+            int append_vertex(Vector3d pos, Vector3d orig, int like)
+            {
                 int n = Pos.Length;
                 Array.Resize(ref Pos, n + 1);
                 Array.Resize(ref OrigPos, n + 1);
@@ -1122,16 +1215,11 @@ namespace g3
                 Array.Resize(ref Shift, n + 1);
                 Array.Resize(ref vertTris, n + 1);
                 Array.Resize(ref Merged, n + 1);
-                Pos[n] = Pos[v];
-                OrigPos[n] = OrigPos[v];
-                VComp[n] = VComp[v];
-                Shift[n] = Shift[v];
+                Pos[n] = pos;
+                OrigPos[n] = orig;
+                VComp[n] = VComp[like];
                 vertTris[n] = new List<int>();
-                Merged[n] = new List<int> { v };
-                if (Merged[v] != null) foreach (int u in Merged[v]) Merged[n].Add(u);
                 Fans.Merged = Merged;
-                if (Fans.CopyOf == null) Fans.CopyOf = new Dictionary<int, int>();
-                Fans.CopyOf[n] = v;
                 return n;
             }
 
@@ -1145,7 +1233,7 @@ namespace g3
                 Array.Resize(ref vertTris, n);
                 Array.Resize(ref Merged, n);
                 Fans.Merged = Merged;
-                Fans.CopyOf.Remove(n);
+                if (Fans.CopyOf != null) Fans.CopyOf.Remove(n);
             }
 
             /// <summary>
@@ -1203,7 +1291,7 @@ namespace g3
             // fan: triangles of material m around a vertex, seen: the same from outside of m, the vertex first
             bool try_cut(int m, List<int> fan, List<Index3i> seen)
             {
-                if (!Owner.is_flat(seen, Pos, OrigPos, VComp, CompMaxAbs, CompDiag, Merged, Shift, out Vector3d normal, out double extent)) return false;
+                if (!Owner.is_flat(seen, Pos, OrigPos, VComp, CompMaxAbs, CompDiag, Merged, Shift, Fans.AllSteps, out Vector3d normal, out double extent)) return false;
                 var ring = new List<int> { seen[0].b };
                 while (ring.Count < seen.Count) {
                     int next = -1;
@@ -1274,7 +1362,8 @@ namespace g3
                 relink(left);
                 if (better(left, limit)) {
                     commit(left);
-                    add_shift(Shift, seen, extent);
+                    if (Fans.AllSteps) carry(Shift, corners_of(seen), extent, Pos, OrigPos, Merged);
+                    else add_shift(Shift, seen, extent);
                     return true;
                 }
                 rollback();
@@ -1386,7 +1475,7 @@ namespace g3
                 tooFar = false;
                 for (int i = 0; i < ball.Count && !tooFar; ++i)
                     tooFar = !Owner.within_orig_bounds(ball[i], Pos[keep], OrigPos, VComp, CompMaxAbs, CompDiag, Merged)
-                        || (Shift[ball[i]] > 0 && !(moved(ball[i], Pos[keep], OrigPos, Merged) + Shift[ball[i]] <= Owner.vert_d2_bound(ball[i], VComp, CompMaxAbs, CompDiag)));
+                        || (Shift[ball[i]] > 0 && !(way_to(ball[i], Pos[keep]) <= Owner.vert_d2_bound(ball[i], VComp, CompMaxAbs, CompDiag)));
                 if (tooFar) return false;
 
                 int had = begin(inc);
@@ -1415,7 +1504,8 @@ namespace g3
                 relink(left);
                 if ((shell == null || !shell_left(shell)) && better(left, limit)) {
                     commit(left);
-                    foreach (int v in ball) Shift[keep] = MathUtil.MaxExact(Shift[keep], Shift[v]);
+                    foreach (int v in ball)
+                        Shift[keep] = MathUtil.MaxExact(Shift[keep], Fans.AllSteps && Shift[v] > 0 ? Shift[v] + Pos[v].Distance(Pos[keep]) : Shift[v]);
                     return true;
                 }
                 rollback();
@@ -1508,7 +1598,7 @@ namespace g3
                 failed.Clear();
                 foreach (int t in stepTris) dead[t] = left.BinarySearch(t) < 0;
                 for (int t = oldSize; t < size; ++t) dead[t] = left.BinarySearch(t) < 0;
-                if (Prov != null && Fans.KnowFansByCell)
+                if (Prov != null && Fans.AllSteps)
                     foreach (int t in left) renew_source(t);
             }
 
@@ -1518,30 +1608,41 @@ namespace g3
             {
                 double bound = 0;
                 for (int k = 0; k < 3; ++k) bound = MathUtil.MaxExact(bound, Owner.vert_d2_bound(Tris[t][k], VComp, CompMaxAbs, CompDiag));
-                double least = distance_to_source(Prov[t], Tris[t], out _);
+                // (only what is certain counts: a face that is hardly wider than the rounding of its corners has no certain plane)
+                double least = distance_to_source(Prov[t], Tris[t], out _, out double noise) - noise;
                 if (!(least > bound)) return;
                 foreach (TriangleProvenance source in oldProv) {
-                    double d = distance_to_source(source, Tris[t], out bool reversed);
+                    double d = distance_to_source(source, Tris[t], out bool reversed, out noise) + noise;
                     if (!(d < least)) continue;
                     least = d;
                     Prov[t] = new TriangleProvenance { MeshIndex = source.MeshIndex, SourceTriangle = source.SourceTriangle, Reversed = reversed };
                 }
             }
 
-            // how far the corners of the triangle are from the plane of a face of an input, and whether it is turned the other way; infinite without a face
-            double distance_to_source(TriangleProvenance source, Index3i t, out bool reversed)
+            // how far the corners of the triangle are from the plane of a face of an input, and whether it is turned the other way; infinite without a face.
+            // noise: how much the rounding of the plane's normal can make of it
+            internal double distance_to_source(TriangleProvenance source, Index3i t, out bool reversed, out double noise)
             {
                 reversed = false;
+                noise = 0;
                 if (source.MeshIndex < 0) return double.PositiveInfinity;
                 DMesh3 mesh = Owner.Inputs[source.MeshIndex];
                 Index3i f = mesh.GetTriangle(source.SourceTriangle);
-                Vector3d a = mesh.GetVertex(f.a), n = (mesh.GetVertex(f.b) - a).Cross(mesh.GetVertex(f.c) - a);
+                Vector3d a = mesh.GetVertex(f.a), ab = mesh.GetVertex(f.b) - a, ac = mesh.GetVertex(f.c) - a, n = ab.Cross(ac);
                 reversed = n.Dot(area_normal(Pos, t)) < 0;
-                double most = 0;
-                for (int k = 0; k < 3; ++k) most = MathUtil.MaxExact(most, Math.Abs(n.Dot(Pos[t[k]] - a)));
+                double most = 0, away = 0;
+                for (int k = 0; k < 3; ++k) {
+                    most = MathUtil.MaxExact(most, Math.Abs(n.Dot(Pos[t[k]] - a)));
+                    away = MathUtil.MaxExact(away, a.Distance(Pos[t[k]]));
+                }
                 double l = n.Length;
-                return l > 0 ? most / l : double.PositiveInfinity;
+                if (!(l > 0)) return double.PositiveInfinity;
+                // (each difference of two corners is off by an ulp of the largest coordinate at most, and the products by as much of their size)
+                noise = 4 * ulp_exact(MathUtil.MaxExact(max_abs(a), MathUtil.MaxExact(max_abs(mesh.GetVertex(f.b)), max_abs(mesh.GetVertex(f.c))))) * (ab.Length + ac.Length) / l * away;
+                return most / l;
             }
+
+            static double max_abs(Vector3d v) { return MathUtil.MaxExact(Math.Abs(v.x), MathUtil.MaxExact(Math.Abs(v.y), Math.Abs(v.z))); }
 
             void rollback()
             {

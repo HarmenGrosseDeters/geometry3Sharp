@@ -14,6 +14,13 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class ExactMeshPartitionMoreStepsTests
     {
+        // as in the run with all steps
+        static ExactMeshPartition.SpotCollapse Collapse(ExactMeshPartition.TinySpots s)
+        {
+            s.Fans.AllSteps = true;
+            return ExactMeshPartitionTinySpotsTests.Collapse(s);
+        }
+
         static ExactMeshPartition.TinySpots Marked(Complex c, Complex exact = null, Dictionary<int, int> merged = null, Vector3d[] exactPos = null)
         {
             Assert.False(c.Spots(exact, merged, exactPos).TryClean());
@@ -262,15 +269,16 @@ namespace geometry3Sharp.Tests
                     ExactMeshPartition.SpotCollapse spots = Collapse(c.Spots());
                     spots.Shift[v] = way * Bound;
                     Index2i pair = c.Spots().Crossing[0];
-                    Assert.Equal(way < 0.7, spots.TryJoin(c.Tris[pair.a], c.Tris[pair.b]));
-                    if (way < 0.7) Assert.Equal((way + 0.3) * Bound, spots.Shift[v], 12);
-                    else Assert.Equal(way * Bound, spots.Shift[v]);
+                    // (the corner 4 says how far its own walls went; the wall that is led through it goes the way of its corners and 0.3 bounds)
+                    Assert.Equal(way < 0.7 || v == 4, spots.TryJoin(c.Tris[pair.a], c.Tris[pair.b]));
+                    Assert.Equal(way * Bound, spots.Shift[v]);
+                    if (v == 0) Assert.Equal((way < 0.7 ? way + 0.3 : 0) * Bound, spots.Shift[4], 12);
 
                     // nor one with a corner that is not at its exact place any more
                     Vector3d[] exactPos = c.Pos.ToArray();
                     exactPos[v].z -= way * Bound;
                     spots = Collapse(c.Spots(exactPos: exactPos));
-                    Assert.Equal(way < 0.7, spots.TryJoin(c.Tris[pair.a], c.Tris[pair.b]));
+                    Assert.Equal(way < 0.7 || v == 4, spots.TryJoin(c.Tris[pair.a], c.Tris[pair.b]));
                 }
         }
 
@@ -630,6 +638,427 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(a.Pos, b.Pos);
                 Assert.Equal((a.Steps, a.FilledPieces, a.Pairs), (b.Steps, b.FilledPieces, b.Pairs));
             }
+        }
+
+        // two bodies of one material with the side 0-1 in common. In the exact complex the second one has two corners of its own there (6 and 7), so far away; the
+        // rounding merged them into 0 and 1. around: another material around the second one's corner 5
+        static Complex AtASide(double apart, out Complex exact)
+        {
+            var c = new Complex();
+            c.Add(0, 0, 0); c.Add(2, 0, 0); c.Add(1, 2, 1); c.Add(1, 2, -1); c.Add(1, -2, 1); c.Add(1, -2, -1);
+            c.Add(0, -apart, 0); c.Add(2, -apart, 0);
+            exact = new Complex();
+            exact.Pos.AddRange(c.Pos);
+            exact.Tetrahedron(0, 1, 2, 3, 1);
+            exact.Tetrahedron(6, 7, 4, 5, 1);
+            c.Tetrahedron(0, 1, 2, 3, 1);
+            c.Tetrahedron(0, 1, 4, 5, 1);
+            return c;
+        }
+
+        static readonly Dictionary<int, int> SideMerged = new Dictionary<int, int> { [6] = 0, [7] = 1 };
+
+        static int[] SidesOf(ExactMeshPartition.TinySpots s, int m, int triangles) => SideCounts(s.Tris, s.Sheets, s.SheetKeys, m).Where(n => n > triangles).ToArray();
+
+        static IEnumerable<int> SideCounts(Index3i[] tris, int[] sheets, List<Index2i> keys, int m) =>
+            Enumerable.Range(0, tris.Length).Where(i => keys[sheets[i]].a == m || keys[sheets[i]].b == m)
+                .SelectMany(i => Enumerable.Range(0, 3).Select(k => (Math.Min(tris[i][k], tris[i][(k + 1) % 3]), Math.Max(tris[i][k], tris[i][(k + 1) % 3]))))
+                .GroupBy(side => side).Select(g => g.Count());
+
+        [Fact]
+        public void AContactAlongASide_IsTakenApart()
+        {
+            Complex c = AtASide(0.1 * Bound, out Complex exact);
+            ExactMeshPartition.TinySpots s = Marked(c, exact, SideMerged);
+            ExactMeshPartition.SpotCollapse spots = Collapse(s);
+            Assert.True(spots.TryPartSide(0, 1));
+            Assert.Equal((1, c.Pos.Count + 1), (spots.Steps, spots.Pos.Length));
+            AssertLists(spots);
+            spots.Compact(out Index3i[] tris, out int[] sheets, out _);
+            AssertClosed(tris, sheets, spots.SheetKeys);
+            Assert.All(SideCounts(tris, sheets, spots.SheetKeys, 1), n => Assert.Equal(2, n));
+            // the new corner is in the middle of the side, a small way off, and what that is counts for the wall
+            Vector3d middle = (c.Pos[0] + c.Pos[1]) * 0.5;
+            Assert.Equal(middle, spots.OrigPos.Last());
+            double way = spots.Pos.Last().Distance(middle);
+            Assert.True(way > 0 && way <= Bound / 16 && spots.Shift.Last() >= way);
+            // it is done
+            Assert.False(spots.TryPartSide(0, 1));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AContactAlongASide_WithWallsToAnotherMaterial_StaysClosed(bool onBothSides)
+        {
+            // a third body, of material 2, stands on the first one's face 0-1-3: only two walls of one sheet can part, else a boundary is left open. With a fourth
+            // one, of material 3, on the face 0-1-2 only the second body's own two walls are of one sheet, and the new corner has to go into that body
+            Complex c = new Complex(), exact;
+            Complex two = AtASide(0.1 * Bound, out exact);
+            c.Pos.AddRange(two.Pos);
+            int top = c.Add(1, 1, -3);
+            exact.Pos.Add(c.Pos[top]);
+            foreach (Complex of in new[] { c, exact }) {
+                int a = of == c ? 0 : 6, b = of == c ? 1 : 7;
+                of.Tris.Clear(); of.Sheets.Clear();
+                of.Wall(0, 1, 3, 2, 1);
+                if (onBothSides) {
+                    int far = of == c ? c.Add(1, 1, 3) : exact.Add(1, 1, 3);
+                    of.Wall(0, 1, 2, 1, 3);
+                    of.Wall(0, 1, far, 3, 0); of.Wall(1, 2, far, 3, 0); of.Wall(2, 0, far, 3, 0);
+                }
+                else of.Wall(0, 1, 2, 1, 0);
+                of.Wall(2, 1, 3, 1, 0); of.Wall(0, 2, 3, 1, 0);
+                of.Wall(1, 0, top, 2, 0); of.Wall(3, 1, top, 2, 0); of.Wall(0, 3, top, 2, 0);
+                of.Tetrahedron(a, b, 4, 5, 1);
+            }
+            foreach (Complex of in new[] { c, exact }) AssertClosed(of.Tris.ToArray(), of.Sheets.ToArray(), of.Keys);
+            ExactMeshPartition.SpotCollapse spots = Collapse(Marked(c, exact, SideMerged));
+            Assert.True(spots.TryPartSide(0, 1));
+            spots.Compact(out Index3i[] tris, out int[] sheets, out _);
+            AssertClosed(tris, sheets, spots.SheetKeys);
+            Assert.Contains(spots.SheetKeys, k => k.a == 2 && k.b == 1);
+        }
+
+        [Fact]
+        public void TheNewCornerOfASide_CountsFromTheExactSide()
+        {
+            Complex c = AtASide(0.1 * Bound, out Complex exact);
+            Vector3d[] places = c.Pos.ToArray();
+            places[0] += 0.25 * Bound * Vector3d.AxisX;
+            ExactMeshPartition.SpotCollapse spots = Collapse(Marked(c, exact, SideMerged, places));
+            Assert.True(spots.TryPartSide(0, 1));
+            Assert.Equal((places[0] + places[1]) * 0.5, spots.OrigPos.Last());
+
+            // and the way that the walls went at either end counts
+            foreach (int end in new[] { 0, 1 }) {
+                spots = Collapse(Marked(c, exact, SideMerged));
+                spots.Shift[end] = 0.4 * Bound;
+                Assert.True(spots.TryPartSide(0, 1));
+                Assert.InRange(spots.Shift.Last(), 0.4 * Bound, 0.5 * Bound);
+            }
+        }
+
+        [Fact]
+        public void AContactAlongASide_BesideOtherWalls_IsTakenApartBeforeThem()
+        {
+            // needles of material 2 point at the side from all four directions, each a little beside it so that it meets one wall only: a corner farther away than their
+            // tips would lead a wall through one of them, which makes a few defects more
+            double tip = Bound / 40;
+            Complex c = AtASide(0.1 * Bound, out Complex exact);
+            foreach (Complex of in new[] { c, exact })
+                foreach (var (y, z, around) in new[] { (1, 0, 1), (-1, 0, 1), (0, 1, 0), (0, -1, 0) }) {
+                    var way = new Vector3d(0, y, z);
+                    var across = new Vector3d(0, z, y) * (0.2 * tip);
+                    Vector3d at = new Vector3d(0.7, 0, 0) + across * 2, wide = Vector3d.AxisX * (0.2 * tip), end = at + way * (0.5 * Bound);
+                    int first = of.Pos.Count;
+                    of.Pos.AddRange(new[] { at + way * tip, end + wide, end - wide + across, end - wide - across });
+                    of.Tetrahedron(first, first + 1, first + 2, first + 3, 2, around);
+                }
+            ExactMeshPartition.SpotCollapse spots = Collapse(Marked(c, exact, SideMerged));
+            Assert.True(spots.TryPartSide(0, 1));
+            Assert.InRange(spots.Pos.Last().Distance(new Vector3d(1, 0, 0)), 1e-3 * tip, tip);
+        }
+
+        [Fact]
+        public void TheWayOfAWall_InTheFirstRun_IsTheSumAsBefore()
+        {
+            // the vertex went 1 from its exact place and goes 2 more, its walls went 4
+            var pos = new[] { new Vector3d(1, 0, 0) };
+            var exact = new[] { Vector3d.Zero };
+            double[] shift = { 4 };
+            var to = new Vector3d(3, 0, 0);
+            Assert.Equal(7, ExactMeshPartition.way(0, to, pos, exact, new List<int>[1], shift, false));
+            Assert.Equal(6, ExactMeshPartition.way(0, to, pos, exact, new List<int>[1], shift, true));
+            Assert.Equal(3, ExactMeshPartition.way(0, to, pos, exact, new List<int>[1], new double[1], true));
+        }
+
+        [Fact]
+        public void AContactAlongASide_IsADefectIfTheExactComplexHasNone()
+        {
+            Complex c = AtASide(0.1 * Bound, out Complex exact);
+            bool Made(Complex of, Dictionary<int, int> merged, bool all = true)
+            {
+                ExactMeshPartition.TinySpots s = c.Spots(of, merged);
+                s.Fans.AllSteps = all;
+                s.Audit();
+                return s.Places.Any(p => !p.Shell && p.Vertices.Length == 2 && p.Vertices.OrderBy(v => v).SequenceEqual(new[] { 0, 1 }));
+            }
+            Assert.True(Made(exact, SideMerged));
+            // the exact complex has it itself, or at the corners that were merged
+            Assert.False(Made(null, null));
+            var there = new Complex();
+            there.Pos.AddRange(c.Pos);
+            there.Tetrahedron(6, 7, 2, 3, 1);
+            there.Tetrahedron(6, 7, 4, 5, 1);
+            Assert.False(Made(there, SideMerged));
+            Assert.True(Made(there, new Dictionary<int, int> { [6] = 0 }));
+            // only the second run looks for it
+            Assert.False(Made(exact, SideMerged, false));
+
+            // more triangles than the exact complex has there
+            ExactMeshPartition.ExactComplexFans fans = c.Spots().Fans;
+            Assert.True(fans.HasSide(1, 0, 1, 4) && fans.HasSide(1, 1, 0, 3));
+            Assert.False(fans.HasSide(1, 0, 1, 5) || fans.HasSide(1, 0, 2, 3) || fans.HasSide(2, 0, 1, 1));
+
+            // a wall that fell onto another one is no contact, but three walls there are
+            var walls = new List<Index3i> { new Index3i(0, 1, 9), new Index3i(1, 0, 9), new Index3i(0, 1, 8), new Index3i(1, 0, 10) };
+            Assert.Empty(fans.SidesMade(1, walls));
+            Assert.Empty(fans.SidesMade(1, walls.Select(t => new Index3i(t.a + 20, t.b + 20, t.c)).ToList()));
+            walls.Add(new Index3i(1, 0, 11)); walls.Add(new Index3i(12, 0, 1));
+            Assert.Empty(fans.SidesMade(1, walls));
+            walls.Add(new Index3i(1, 0, 13));
+            Assert.Equal(new Index2i(0, 1), Assert.Single(fans.SidesMade(1, walls)));
+
+            // a third wall is one too many already
+            Assert.Equal(new Index2i(20, 21), Assert.Single(fans.SidesMade(1, new List<Index3i> { new Index3i(20, 21, 9), new Index3i(21, 20, 10), new Index3i(20, 21, 11) })));
+        }
+
+        [Fact]
+        public void AContactAlongASide_WithoutAWayOut_LeavesNoTrace()
+        {
+            Complex c = AtASide(0.1 * Bound, out Complex exact);
+            foreach (bool cancelled in new[] { false, true }) {
+                ExactMeshPartition.SpotCollapse spots = Collapse(Marked(c, exact, SideMerged));
+                using (var stop = new System.Threading.CancellationTokenSource()) {
+                    if (cancelled) { stop.Cancel(); spots.Owner.Cancellation = stop.Token; }
+                    else for (int v = 0; v < spots.Shift.Length; ++v) spots.Shift[v] = Bound;
+                    Assert.False(spots.TryPartSide(0, 1));
+                }
+                Assert.Equal(c.Pos, spots.Pos);
+                Assert.Equal((c.Pos.Count, 0), (spots.Merged.Length, spots.Steps));
+                AssertLists(spots);
+            }
+        }
+
+        [Fact]
+        public void AWallThatAStepLaidAnew_HasTheWayOfItsCorners()
+        {
+            // (corner 4 is led into a wall whose corners went 0.65 bounds: by steps, or from their exact places)
+            Complex c = Standing(0.25, 0, 0.3 * Bound);
+            Index2i pair = c.Spots().Crossing[0];
+            foreach (bool moved in new[] { false, true }) {
+                Vector3d[] exactPos = c.Pos.ToArray();
+                if (moved) foreach (int v in new[] { 0, 1, 2 }) exactPos[v].z -= 0.65 * Bound;
+                ExactMeshPartition.SpotCollapse spots = Collapse(c.Spots(exactPos: exactPos));
+                if (!moved) foreach (int v in new[] { 0, 1, 2 }) spots.Shift[v] = 0.65 * Bound;
+                Assert.True(spots.TryJoin(c.Tris[pair.a], c.Tris[pair.b]));
+                Assert.InRange(spots.Shift[4], 0.949 * Bound, 0.951 * Bound);
+            }
+
+            // each corner of the triangle counts, and each end of the side
+            foreach (var (y, wall) in new[] { (0.0, new[] { 0, 1, 2 }), (-2.0, new[] { 0, 1 }) }) {
+                c = Standing(0.25, y, 0.3 * Bound);
+                ExactMeshPartition.TinySpots s = c.Spots();
+                foreach (int v in wall) {
+                    ExactMeshPartition.SpotCollapse spots = Collapse(s);
+                    spots.Shift[v] = 0.65 * Bound;
+                    Assert.Contains(s.Crossing, p => spots.TryJoin(c.Tris[p.a], c.Tris[p.b]));
+                    Assert.InRange(spots.Shift[4], 0.949 * Bound, 0.951 * Bound);
+                }
+            }
+
+            // a flip: one of the four corners went before
+            int ofOld = 0;
+            foreach (bool moved in new[] { false, true }) {
+                c = TwoWays(1, 0.2 * Bound);
+                for (int before = 0; before < 5; ++before) {
+                    Vector3d[] exactPos = c.Pos.ToArray();
+                    if (moved) exactPos[before].z -= 0.5 * Bound;
+                    ExactMeshPartition.TinySpots s = c.Spots(exactPos: exactPos);
+                    ExactMeshPartition.SpotCollapse spots = Collapse(s);
+                    if (!moved) spots.Shift[before] = 0.5 * Bound;
+                    double[] start = spots.Shift.ToArray();
+                    if (!s.Crossing.Any(p => spots.TryFlip(c.Tris[p.a], c.Tris[p.b]))) continue;
+                    // the ends of the new side stand for the wall that the ends of the old one had: a side that is gone, and one that is new
+                    spots.Compact(out Index3i[] now, out _, out _);
+                    HashSet<(int, int)> Sides(IEnumerable<Index3i> tris) => new HashSet<(int, int)>(tris.SelectMany(t => Enumerable.Range(0, 3).Select(k => (Math.Min(t[k], t[(k + 1) % 3]), Math.Max(t[k], t[(k + 1) % 3])))));
+                    int[] raised = Enumerable.Range(0, spots.Shift.Length).Where(v => spots.Shift[v] > start[v]).ToArray();
+                    Assert.InRange(raised.Length, 1, 2);
+                    (int, int) old = Sides(c.Tris).Except(Sides(now)).DefaultIfEmpty((-1, -1)).Single();
+                    bool went = old.Item1 == before || old.Item2 == before;
+                    if (went) ++ofOld;
+                    Assert.All(raised, v => Assert.InRange(spots.Shift[v], went ? 0.5 * Bound : 0, (went ? 0.7001 : 0.2001) * Bound));
+                }
+            }
+            Assert.True(ofOld > 1);
+
+            // (the way of a corner is what it says, or its own from its exact place)
+            var shift = new[] { 0.1, 0.3, 0.7 };
+            Vector3d[] at = { new Vector3d(0, 0, 0.5), new Vector3d(1, 0, 0), new Vector3d(2, 0, 0) }, from = { Vector3d.Zero, new Vector3d(1, 0, 0), new Vector3d(2, 0, 0) };
+            ExactMeshPartition.carry(shift, new List<int> { 0, 1 }, 0.25, at, from, new List<int>[3]);
+            Assert.Equal(new[] { 0.75, 0.75, 0.7 }, shift);
+        }
+
+        [Fact]
+        public void AVertexThatMoves_TakesItsWallsAlong()
+        {
+            // the cell is turned back by moving its corner by twice its depth. Its walls went a way before
+            Vector3d[] exactPos;
+            foreach (double before in new[] { 0.3, 0.85 }) {
+                Complex c = TurnedCell(0.2 * Bound, -0.2 * Bound, out exactPos);
+                ExactMeshPartition.SpotCollapse spots = Collapse(c.Spots(exactPos: exactPos));
+                for (int v = 0; v < 4; ++v) spots.Shift[v] = before * Bound;
+                Assert.Equal(before < 0.5, spots.TryTurn(new[] { 3, 0, 1, 2 }));
+                Assert.Equal((before < 0.5 ? before + 0.4 : before) * Bound, spots.Shift[3], 12);
+            }
+            // the exact place is closer, but the walls go the way there
+            {
+                Complex c = TurnedCell(0.2 * Bound, 0.2 * Bound, out exactPos);
+                ExactMeshPartition.SpotCollapse spots = Collapse(c.Spots(exactPos: exactPos));
+                for (int v = 0; v < 4; ++v) spots.Shift[v] = 0.85 * Bound;
+                Assert.False(spots.TryTurn(new[] { 3, 0, 1, 2 }));
+                for (int v = 0; v < 4; ++v) spots.Shift[v] = 0.5 * Bound;
+                Assert.True(spots.TryTurn(new[] { 3, 0, 1, 2 }));
+            }
+
+            // a part that gets a vertex of its own
+            Complex hanging = Hanging(0.5);
+            foreach (double before in new[] { 0.0, 0.5, 0.99 }) {
+                ExactMeshPartition.SpotCollapse spots = Collapse(Marked(hanging, OneFan()));
+                spots.Shift[0] = before * Bound;
+                Assert.True(spots.TryPart(0));
+                double way = spots.Pos.Last().Distance(hanging.Pos[0]);
+                Assert.True(way > 0);
+                Assert.Equal(before > 0 ? before * Bound + way : 0, spots.Shift.Last());
+                Assert.True(spots.Shift.Last() <= Bound);
+            }
+
+            // vertices drawn together
+            foreach (bool all in new[] { true, false }) {
+                Complex c = Caps(new Vector3d(0.25 * Bound, 0, 0));
+                ExactMeshPartition.TinySpots s = c.Spots();
+                ExactMeshPartition.SpotCollapse spots = Collapse(s);
+                s.Fans.AllSteps = all;
+                spots.Shift[4] = 0.5 * Bound;
+                Assert.True(spots.TryDraw(new[] { 0, 4, 1 }, false));
+                Assert.Equal((all ? 0.75 : 0.5) * Bound, spots.Shift.Max(), 12);
+            }
+        }
+
+        [Fact]
+        public void AFlatPiece_GoesTheWayOfItsCorners()
+        {
+            // the piece at the vertex 0 goes to its neighbour. With all steps the way of its corners counts for the walls that it leaves
+            foreach (bool all in new[] { false, true })
+                foreach (double way in new[] { 0.5, 1.0 }) {
+                    Complex c = Layer(new double[] { -2, -2 }, 0, Thin, out int apex);
+                    Vector3d[] exactPos = c.Pos.ToArray();
+                    for (int v = 0; v < exactPos.Length; ++v) exactPos[v].z += way * Bound;
+                    ExactMeshPartition.TinySpots s = c.Spots(OneFan(apex), exactPos: exactPos);
+                    ExactMeshPartition.SpotCollapse spots = Collapse(s);
+                    s.Fans.AllSteps = all;
+                    if (!spots.TryCut(0)) { Assert.Equal(1.0, way); continue; }
+                    Assert.Equal(0.5, way);
+                    Assert.Equal(all ? 0.5 * Bound : 0, spots.Shift.Max(), 9);
+                }
+
+            // a piece that is cut off by itself, next to a cap that only the run with all steps cures
+            Complex both = Hanging(Thin), caps = Caps(new Vector3d(1, 0, 0));
+            int first = both.Pos.Count;
+            both.Pos.AddRange(caps.Pos.Select(p => p + new Vector3d(-1, -1, -4.5)));
+            for (int i = 0; i < caps.Tris.Count; ++i)
+                both.Wall(first + caps.Tris[i].a, first + caps.Tris[i].b, first + caps.Tris[i].c, caps.Keys[caps.Sheets[i]].a, caps.Keys[caps.Sheets[i]].b);
+            Vector3d[] exact = both.Pos.Select(p => p + 0.5 * Bound * Vector3d.AxisZ).ToArray();
+            ExactMeshPartition.TinySpots marked = Marked(both, OneFan(), null, exact);
+            Clean(both, marked, exact);
+            Assert.Equal((1, 1), (marked.FilledPieces, marked.Steps));
+            Assert.Equal(0.5 * Bound, marked.Shift[6], 12);
+        }
+
+        // cones of one material around the z-axis, thin tetrahedra, whose tips the rounding merged into the vertex 0
+        static Complex Cones(int n, out Complex exact, out Dictionary<int, int> merged)
+        {
+            var c = new Complex();
+            exact = new Complex();
+            merged = new Dictionary<int, int>();
+            c.Add(0, 0, 0);
+            var tips = new List<int>();
+            for (int i = 0; i < n; ++i) {
+                double angle = 2 * Math.PI * i / n;
+                double x = 2 * Math.Cos(angle), y = 2 * Math.Sin(angle);
+                int first = c.Add(x, y, 0);
+                c.Add(x - 0.1 * y, y + 0.1 * x, 0); c.Add(x, y, 0.2);
+                c.Tetrahedron(0, first, first + 1, first + 2, 1);
+            }
+            for (int i = 1; i < n; ++i) { tips.Add(c.Pos.Count); merged[c.Pos.Count] = 0; c.Add(0, 0, 0); }
+            exact.Pos.AddRange(c.Pos);
+            for (int i = 0; i < n; ++i) exact.Tetrahedron(i == 0 ? 0 : tips[i - 1], 3 * i + 1, 3 * i + 2, 3 * i + 3, 1);
+            return c;
+        }
+
+        [Fact]
+        public void AContactOfManyParts_IsLeftAlone()
+        {
+            // one part goes in each round, and there are eight of them
+            foreach (int n in new[] { 9, 10 }) {
+                Complex c = Cones(n, out Complex exact, out Dictionary<int, int> merged);
+                ExactMeshPartition.SpotCollapse spots = Collapse(Marked(c, exact, merged));
+                Assert.Equal(n == 9, spots.TryPart(0));
+                Assert.Equal(n == 9, spots.Pairs > 0);
+            }
+            Complex most = Cones(9, out Complex of, out Dictionary<int, int> into);
+            ExactMeshPartition.TinySpots s = Marked(most, of, into);
+            Clean(most, s);
+            Assert.Equal(8, s.Steps);
+        }
+
+        [Fact]
+        public void TheSearchForAPlace_EndsAtTheLimitOfPairs_AndWhenCancelled()
+        {
+            // (the exact places are where the tip is: the first tries do not help)
+            Complex c = Cones(5, out Complex exact, out Dictionary<int, int> merged);
+            ExactMeshPartition.SpotCollapse Spots() => Collapse(Marked(c, exact, merged));
+            ExactMeshPartition.SpotCollapse all = Spots(), few = Spots(), stopped = Spots();
+            Assert.True(all.TryPart(0));
+            few.MaxPairs = all.Pairs / 4;
+            Assert.False(few.TryPart(0));
+            Assert.InRange(few.Pairs, few.MaxPairs, all.Pairs / 2);
+            using (var stop = new System.Threading.CancellationTokenSource()) {
+                stop.Cancel();
+                stopped.Owner.Cancellation = stop.Token;
+                Assert.False(stopped.TryPart(0));
+                Assert.Equal(0, stopped.Pairs);
+            }
+            foreach (ExactMeshPartition.SpotCollapse left in new[] { few, stopped }) {
+                Assert.Equal(c.Pos, left.Pos);
+                Assert.True(left.Fans.CopyOf == null || left.Fans.CopyOf.Count == 0);
+                AssertLists(left);
+            }
+
+            // the last step as a whole
+            ExactMeshPartition.TinySpots s = Marked(c, exact, merged);
+            s.MaxPairs = few.MaxPairs;
+            Assert.False(s.TryClean());
+            Assert.True(s.Pairs < all.Pairs);
+        }
+
+        [Fact]
+        public void AFaceAsThinAsTheRounding_SaysNothingOfItsPlane()
+        {
+            var c = new Complex();
+            c.Add(0, 0, 0); c.Add(1, 0, 0); c.Add(0, 1, 0);
+            c.Add(1.0 / 3, 1.0 / 3, 0); c.Add(4.0 / 3, 1.0 / 3, 0); c.Add(1, 1.0 / 3 + 1e-15, 1e-15);
+            c.Add(0, 0, 0.5 * Bound); c.Add(1, 0, 0.5 * Bound); c.Add(0, 1, 0.5 * Bound);
+            c.Wall(0, 1, 2, 1, 0); c.Wall(3, 4, 5, 1, 0); c.Wall(6, 7, 8, 1, 0);
+            ExactMeshPartition.SpotCollapse spots = Collapse(c.Spots());
+            var thin = new TriangleProvenance { MeshIndex = 0, SourceTriangle = 1 };
+            double d = spots.distance_to_source(thin, spots.Tris[0], out _, out double noise);
+            Assert.True(d > Bound && noise > d, $"{d}, {noise}");
+            spots.Prov[0] = thin;
+            spots.oldProv = new List<TriangleProvenance> { new TriangleProvenance { MeshIndex = 0, SourceTriangle = 2 } };
+            spots.renew_source(0);
+            Assert.Equal(1, spots.Prov[0].SourceTriangle);
+            // nor is it a closer one: this triangle has a face that is farther away, by less than what is uncertain
+            c.Add(0, 0, d + 0.5 * noise); c.Add(1, 0, d + 0.5 * noise); c.Add(0, 1, d + 0.5 * noise);
+            c.Wall(9, 10, 11, 1, 0);
+            spots = Collapse(c.Spots());
+            spots.Prov[0] = new TriangleProvenance { MeshIndex = 0, SourceTriangle = 3 };
+            spots.oldProv = new List<TriangleProvenance> { thin };
+            spots.renew_source(0);
+            Assert.Equal(3, spots.Prov[0].SourceTriangle);
+            // (a face of some width has a certain one)
+            Assert.True(spots.distance_to_source(spots.Prov[2], spots.Tris[0], out _, out noise) > 1e6 * noise);
         }
     }
 }
