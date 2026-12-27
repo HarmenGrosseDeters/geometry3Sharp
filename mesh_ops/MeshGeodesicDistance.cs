@@ -110,6 +110,7 @@ namespace gs
         List<Vector3d> layout;      // tris in the plane: corners (0,0), (x,0), (y,z)
         List<KeyValuePair<Index2i, double>> heatEdges;     // edge weights of the heat flow (cotan, at least 0)
 
+        DMesh3 builtMesh;
         int timestamp = -1;
         bool[] boundaryIndex;       // per index: on the boundary (mesh vertices and inserted vertices)
         int[] component;            // per index; -1 for vertices without a (non-degenerate) triangle
@@ -147,6 +148,7 @@ namespace gs
         {
             PrecomputeCount++;
             L = null;
+            builtMesh = null;
             heatN = heatD = poissonN = heatDS = poissonP = null; heatDSources = poissonPSources = null; heatTime = double.NaN;
             spatial = null;
             toIndex = new int[Mesh.MaxVertexID];
@@ -287,6 +289,7 @@ namespace gs
             }
             componentCount = ids.Count;
             representative = reps.ToArray();
+            builtMesh = Mesh;
             timestamp = Mesh.ShapeTimestamp;
             builtSettings = built_settings();
         }
@@ -429,7 +432,7 @@ namespace gs
         /// </summary>
         public bool Compute(IEnumerable<int> sources)
         {
-            if (L == null || timestamp != Mesh.ShapeTimestamp || built_settings() != builtSettings)
+            if (L == null || !ReferenceEquals(builtMesh, Mesh) || timestamp != Mesh.ShapeTimestamp || built_settings() != builtSettings)
                 precompute();
             Distance = null; sourceVertices = null; distanceUnit = null;
             if (lengthDisparity)
@@ -628,15 +631,15 @@ namespace gs
         // The path is traced on the mesh in unit scale (positions times 2^-scaleExp, the distances in unit scale), where its
         // absolute thresholds (1e-24, 1e-15, 1e-300) act on lengths of unit size; the points go back to the units of the mesh.
         // (Without a scale, the mesh itself.)
-        DMesh3 meshUnit;
+        DMesh3 meshUnit, meshUnitSource;
         int meshUnitStamp = -1, meshUnitExp;
         DMesh3 MU {
             get {
                 if (scaleExp == 0) return Mesh;
-                if (meshUnit == null || meshUnitStamp != Mesh.ShapeTimestamp || meshUnitExp != scaleExp) {
+                if (meshUnit == null || !ReferenceEquals(meshUnitSource, Mesh) || meshUnitStamp != Mesh.ShapeTimestamp || meshUnitExp != scaleExp) {
                     meshUnit = new DMesh3(Mesh);
                     foreach (int vid in Mesh.VertexIndices()) meshUnit.SetVertex(vid, Down(Mesh.GetVertex(vid)));
-                    meshUnitStamp = Mesh.ShapeTimestamp; meshUnitExp = scaleExp;
+                    meshUnitSource = Mesh; meshUnitStamp = Mesh.ShapeTimestamp; meshUnitExp = scaleExp;
                     spatial = null;
                 }
                 return meshUnit;
@@ -652,7 +655,7 @@ namespace gs
 
         void check_computed()
         {
-            if (Distance == null || sourceVertices == null || timestamp != Mesh.ShapeTimestamp)
+            if (Distance == null || sourceVertices == null || !ReferenceEquals(builtMesh, Mesh) || timestamp != Mesh.ShapeTimestamp)
                 throw new InvalidOperationException("TracePath: no distances computed for the current mesh");
         }
 

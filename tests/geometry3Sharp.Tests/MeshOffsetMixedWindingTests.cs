@@ -231,5 +231,52 @@ namespace geometry3Sharp.Tests
             foreach (int t in m.TriangleIndices())
                 Assert.Equal(m.GetTriNormal(t), wound.GetTriNormal(t));
         }
+
+        /// <summary> the side of a triangle was asked at a fixed distance: from below a finer plate through it and out of it, and across the gap into the body, so the plate was turned inside out (#3930) </summary>
+        [Theory]
+        [InlineData(1e-3)]
+        [InlineData(1e-8)]
+        [InlineData(1e-10)]
+        public void WoundOutward_AlsoAPlateAndAGap_FinerThanTheStep(double fine)
+        {
+            DMesh3 m = DegenerateFamilies.Box(Vector3d.Zero, new Vector3d(1, 1, 0.5));
+            int plate = m.TriangleCount;
+            MeshEditor.Append(m, DegenerateFamilies.Box(new Vector3d(0, 0, 0.5 + fine), new Vector3d(1, 1, 0.5 + 2 * fine)));
+            // (the largest faces of the plate are those towards the body)
+            Predicate<int> below = t => m.GetTriCentroid(t).z < 0.5 + 1.5 * fine;
+            for (int round = 0; round < 4; ++round)
+                foreach (int t in m.TriangleIndices().ToList())
+                    if (t >= plate && (round == 0 || below(t) == false))
+                        m.PokeTriangle(t, out _);
+            DMesh3 mixed = Turned(m, t => t == m.TriangleIndices().First());
+            DMesh3 wound = MeshOffset.wound_outward(mixed, new DMeshAABBTree3(mixed, true));
+            foreach (int t in m.TriangleIndices())
+                Assert.Equal(m.GetTriNormal(t), wound.GetTriNormal(t));
+        }
+
+        /// <summary> stacks of plates and blocks that touch, or with gaps and walls down to 1e-14, turned at random: each triangle comes back as it was before some were turned round </summary>
+        [Fact]
+        public void WoundOutward_StacksWithGapsWallsAndContacts_AsBuilt()
+        {
+            for (int seed = 0; seed < 400; ++seed) {
+                var random = new Random(seed);
+                double fine = Math.Pow(10, -3 - random.Next(12)), z = 0;
+                var m = new DMesh3(false, false, false, false);
+                for (int k = 0; k < 4; ++k) {
+                    double thick = random.Next(2) == 0 ? fine * (1 + random.NextDouble()) : 0.05 + 0.15 * random.NextDouble();
+                    MeshEditor.Append(m, DegenerateFamilies.Box(new Vector3d(-0.3 * random.NextDouble(), -0.3 * random.NextDouble(), z), new Vector3d(0.5 + 0.5 * random.NextDouble(), 0.5 + 0.5 * random.NextDouble(), z + thick)));
+                    z += thick + (random.Next(2) == 0 ? 0 : fine * (1 + random.NextDouble()));
+                }
+                foreach (int t in m.TriangleIndices().ToList())
+                    if (random.Next(2) == 0)
+                        m.PokeTriangle(t, out _);
+                if (seed % 2 == 0)
+                    MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(random.NextDouble(), random.NextDouble(), 1).Normalized, 360 * random.NextDouble()));
+                DMesh3 mixed = Turned(m, t => t == 0 || random.Next(4) == 0);
+                DMesh3 wound = MeshOffset.wound_outward(mixed, new DMeshAABBTree3(mixed, true));
+                foreach (int t in m.TriangleIndices())
+                    Assert.True(m.GetTriNormal(t).Dot(wound.GetTriNormal(t)) > 0, $"seed {seed}, triangle {t}, {fine:E0}");
+            }
+        }
     }
 }

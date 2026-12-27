@@ -417,6 +417,25 @@ public class RepairDesktopTests
         }
     }
 
+    [Fact]      // (the rays are cast on several threads: each must compare with its own normal)
+    public void FlatPlaces_InAllDirections_AreAllCounted()
+    {
+        var mesh = new DMesh3();
+        const int Plates = 1500;
+        for (int i = 0; i < Plates; ++i)
+        {
+            // every other plate is thin, but not flat
+            DMesh3 plate = MakeCube(5.0, Vector3d.Zero);
+            MeshTransforms.Scale(plate, new Vector3d(1, 1, i % 2 == 0 ? 0 : 0.001), Vector3d.Zero);
+            var axis = new Vector3d(Math.Cos(i), Math.Sin(i), Math.Cos(3 * i)).Normalized;
+            MeshTransforms.Rotate(plate, Vector3d.Zero, Quaterniond.AxisAngleD(axis, 37.0 * i));
+            MeshTransforms.Translate(plate, new Vector3d(20 * (i % 40), 20 * (i / 40), 0));
+            MeshEditor.Append(mesh, plate);
+        }
+        for (int repeat = 0; repeat < 3; ++repeat)
+            Assert.Equal(4 * Plates / 2, LeftoverPieces.CountFlatTriangles(mesh));
+    }
+
     [Theory]
     [InlineData(0.02, 4)]    // flat area 0.0032 of 600
     [InlineData(0.005, 0)]   // 0.0002, below a millionth

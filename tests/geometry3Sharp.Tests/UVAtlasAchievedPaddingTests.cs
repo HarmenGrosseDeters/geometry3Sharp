@@ -333,5 +333,44 @@ namespace geometry3Sharp.Tests
             Assert.True(g.PaddingLowered);
             Assert.Equal(lowered, g.AchievedPadding);
         }
+
+        // #3930: 500 charts fit a gap only below 1/24. Lowered only that far, they were left 0.002 % of the square
+        [Theory]
+        [InlineData(0.05)]
+        [InlineData(1.0 / 24)]
+        [InlineData(0.249)]
+        public void Padding_ThatCannotFit_IsLoweredToHalfTheLimit_ChartsKeepRoom(double padding)
+        {
+            DMesh3 squares = EqualSquares(500);
+            var packer = new UVPacker(squares) { Padding = padding };
+            ParameterizationResult r = packer.Compute();
+            Assert.True(r.Succeeded, r.Error);
+            Assert.False(r.Converged);
+            Assert.InRange(packer.AchievedPadding, 0.5 / 24 * (1 - 1e-9), 0.5 / 24 * 1.005);
+            Assert.True(packer.Coverage > 0.15, "coverage " + packer.Coverage);
+            Vector2d[] uv = r.UV;
+            Assert.Equal(uv, packer.Compute().UV);                                          // reuse
+            Assert.Equal(uv, new UVPacker(squares) { Padding = padding }.Compute().UV);     // repeatable
+            // the same lowered gap for every padding that cannot fit
+            Assert.Equal(uv, new UVPacker(squares) { Padding = 0.1 }.Compute().UV);
+        }
+
+        [Fact]
+        public void Padding_ThatCannotFit_SameInEveryFrame()
+        {
+            DMesh3 squares = EqualSquares(100);
+            var reference = new UVAtlasGenerator(squares) { Padding = 0.2 };
+            Assert.True(reference.Compute(), reference.Error);
+            Assert.True(reference.PaddingLowered);
+            Assert.True(reference.Coverage > 0.15, "coverage " + reference.Coverage);
+            foreach (var s in Similarity.All()) {
+                var g = new UVAtlasGenerator(Invariance.Transformed(squares, s)) { Padding = 0.2 };
+                Assert.True(g.Compute(), g.Error);
+                Assert.InRange(g.AchievedPadding, 0.5 / 11 * (1 - 1e-9), 0.5 / 11 * 1.005);
+                Assert.True(g.Coverage > 0.15, s.Name + " coverage " + g.Coverage);
+                if (s.IsExact)
+                    Assert.Equal(reference.UV, g.UV);
+            }
+        }
     }
 }
