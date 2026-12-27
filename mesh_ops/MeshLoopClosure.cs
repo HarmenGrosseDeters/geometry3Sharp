@@ -31,6 +31,14 @@ namespace g3
         /// </summary>
         public UnusedLength TargetEdgeLenUnused { get; private set; }
 
+        /// <summary>
+        /// Set by Close and Close_Flat: the space between the opening and the plane is more than 1 % larger or smaller than with
+        /// straight walls. Only where the straight wall is not clean, eg as another part of the mesh is in its way, and the
+        /// remeshed one passes beside it. Close returns true for such a wall if it is clean; where Close returns false, this is
+        /// about the wall it refused
+        /// </summary>
+        public bool VolumeNotKept { get; private set; }
+
         public DMesh3 Mesh;
         public EdgeLoop InitialBorderLoop;
 
@@ -110,6 +118,7 @@ namespace g3
         {
             refused_input = null;
             TargetEdgeLenUnused = UnusedLength.None;
+            VolumeNotKept = false;
             double minlen, maxlen, avglen;
             MeshQueries.EdgeLengthStats(Mesh, out minlen, out maxlen, out avglen, 1000);
             double target_edge_len = (TargetEdgeLen <= 0) ? avglen : TargetEdgeLen;
@@ -240,8 +249,8 @@ namespace g3
             // where another part of the mesh is in the way, or the outline of the cap crosses itself, the new part is not
             // clean, and a coarse wall can be drawn in. Then take the straight closure, in rows or else in one, if it is clean, else
             // keep this result, which Close refuses if it is not clean
-            bool clean = IsAcceptable(before);
-            if (!clean || !keeps_volume(before)) {
+            bool clean = IsAcceptable(before), same_volume = keeps_volume(before);
+            if (!clean || !same_volume) {
                 DMesh3 remeshed = new DMesh3(Mesh);
                 Mesh.Copy(split);
                 if (!slow && close_in_rows(true))
@@ -250,6 +259,7 @@ namespace g3
                 if (!CloseStraight(beyond: true)) {
                     Mesh.Copy(remeshed);
                     refused_input = clean ? null : before;
+                    VolumeNotKept = !same_volume;
                 } else
                     note_unused(UnusedLength.RemeshRejected);
             }
