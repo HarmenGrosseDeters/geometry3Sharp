@@ -27,7 +27,10 @@ One line per item: id, owner, raised, status. The daily retro reads this first a
 | R1225-1 | master: netstandard-c exceeds 60 min, no complete run since 12-24; split or speed up | CI thread; Harmen (OK) | 2026-12-25 | done 2026-12-26 |
 | R1225-2 | ExactPoints_ComputedConcurrently failed once on net11: issue and repeat run | boolean thread | 2026-12-25 | done 2026-12-25 (#3893, #3914) |
 | R1225-3 | night batch two: full Linux run at the merged commit, or say on the card that there is none | merge thread | 2026-12-25 | closed 2026-12-26 (merged on card) |
-| R1226-1 | merge #4168 or revert #4030 | merge thread | 2026-12-26 | open |
+| R1226-1 | merge #4168 or revert #4030 | merge thread | 2026-12-26 | done 2026-12-27 (#4168 in batch twelve) |
 | R1226-2 | Nightly and daily net48 on the current head, both green before release talk | CI / release thread | 2026-12-26 | open |
-| R1226-3 | boolean default: judge canary for vanishing lids, one number with SHA | boolean thread | 2026-12-26 | open |
-| R1226-4 | #3494 'decided to leave': owner decision or remove from gate list | coordinator | 2026-12-26 | open |
+| R1226-3 | boolean default: judge canary for vanishing lids, one number with SHA | boolean thread | 2026-12-26 | done 2026-12-26 (one number, owner yes) |
+| R1226-4 | #3494 'decided to leave': owner decision or remove from gate list | coordinator | 2026-12-26 | done 2026-12-26 (#4192) |
+| R1227-1 | master CI: 3MF tests on .NET 11, and net11 finishes within its limit | 3MF / CI thread; Harmen (OK for CI change) | 2026-12-27 | open |
+| R1227-2 | batch thirteen: name the test that runs past the Windows and net48 limits before merging; no higher timeouts | merge / boolean thread | 2026-12-27 | open |
+| R1227-3 | browser demos: issue and fix for the failing Pages check (no deploy since 12-23) | coordinator | 2026-12-27 | open |
