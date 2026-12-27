@@ -23,16 +23,18 @@ namespace g3
     /// <summary> Completion or refusal status of <see cref="RailSweepGenerator"/>. </summary>
     public enum RailSweepStatus
     {
-        /// <summary> Sweep mesh generated successfully (and passed cleanliness verification when <see cref="RailSweepGenerator.VerifyClean"/> is true). </summary>
+        /// <summary> Sweep mesh generated successfully and passed cleanliness verification (<see cref="RailSweepGenerator.VerifyClean"/> is true). </summary>
         Success = 0,
-        /// <summary> Profile, rail, guide curve, frame options, or scale/twist callback returned invalid input. </summary>
+        /// <summary> Profile, rail, guide curve, frame options, <see cref="RailSweepGenerator.MiterLimit"/>, or scale/twist callback returned invalid input. </summary>
         InvalidInput = 1,
         /// <summary> End-cap constrained Delaunay triangulation or wall triangle insertion failed. </summary>
         TriangulationFailed = 2,
-        /// <summary> Output mesh failed <see cref="MeshRobustRepair.NotCleanReason(DMesh3, bool)"/> verification. </summary>
+        /// <summary> Output mesh failed cleanliness verification (<see cref="MeshRobustRepair.NotCleanReason(DMesh3, bool)"/> on closed sweeps, <see cref="MeshRobustRepair.FindDefects(DMesh3, bool)"/> on open sweeps). </summary>
         NotClean = 3,
         /// <summary> Operation was cancelled via <see cref="RailSweepGenerator.Cancel"/>. </summary>
-        Cancelled = 4
+        Cancelled = 4,
+        /// <summary> Sweep mesh generated without cleanliness verification because <see cref="RailSweepGenerator.VerifyClean"/> is false. </summary>
+        SuccessUnverified = 5
     }
 
     /// <summary> Double-precision orthonormal frame along a swept rail station. </summary>
@@ -63,13 +65,16 @@ namespace g3
         /// <summary> Completion or failure status. </summary>
         public RailSweepStatus Status { get; }
 
-        /// <summary> True iff <see cref="Status"/> is <see cref="RailSweepStatus.Success"/>. </summary>
-        public bool Ok => Status == RailSweepStatus.Success;
+        /// <summary> True iff mesh generation completed (<see cref="RailSweepStatus.Success"/> or <see cref="RailSweepStatus.SuccessUnverified"/>). </summary>
+        public bool Ok => Status == RailSweepStatus.Success || Status == RailSweepStatus.SuccessUnverified;
 
-        /// <summary> Human-readable diagnostic message (empty on success). </summary>
+        /// <summary> True iff cleanliness verification ran and confirmed the mesh is clean (<see cref="Status"/> is <see cref="RailSweepStatus.Success"/>). </summary>
+        public bool CleanlinessVerified { get; }
+
+        /// <summary> Human-readable diagnostic message (empty on success or unverified success). </summary>
         public string Error { get; }
 
-        /// <summary> Swept <see cref="DMesh3"/> on success (or inspecting mesh on <see cref="RailSweepStatus.NotClean"/>); null on earlier failure. </summary>
+        /// <summary> Swept <see cref="DMesh3"/> on success, unverified success, or <see cref="RailSweepStatus.NotClean"/>; null on earlier failure. </summary>
         public DMesh3? Mesh { get; }
 
         /// <summary> Orthonormal frames computed at each rail station. </summary>
@@ -84,7 +89,7 @@ namespace g3
         /// <summary> Residual end-to-start RMF twist angle in radians on closed loops before loop-twist closure. </summary>
         public double ResidualLoopTwistRadians { get; }
 
-        /// <summary> Cleanliness failure reason returned by <see cref="MeshRobustRepair.NotCleanReason(DMesh3, bool)"/> when <see cref="RailSweepGenerator.VerifyClean"/> is enabled. </summary>
+        /// <summary> Cleanliness failure reason returned by <see cref="MeshRobustRepair.NotCleanReason(DMesh3, bool)"/> (closed sweeps) or <see cref="MeshRobustRepair.DescribeDefects"/> (open sweeps) when <see cref="RailSweepGenerator.VerifyClean"/> is enabled. </summary>
         public string NotCleanReason { get; }
 
         internal RailSweepResult(
@@ -95,7 +100,8 @@ namespace g3
             int railSampleCount,
             double totalRailLength,
             double residualLoopTwistRadians,
-            string notCleanReason)
+            string notCleanReason,
+            bool cleanlinessVerified)
         {
             Status = status;
             Error = error ?? "";
@@ -105,18 +111,22 @@ namespace g3
             TotalRailLength = totalRailLength;
             ResidualLoopTwistRadians = residualLoopTwistRadians;
             NotCleanReason = notCleanReason ?? "";
+            CleanlinessVerified = cleanlinessVerified;
         }
 
         internal static RailSweepResult Failed(RailSweepStatus status, string error)
         {
-            return new RailSweepResult(status, error, null, Array.Empty<RailFrame>(), 0, 0.0, 0.0, "");
+            return new RailSweepResult(status, error, null, Array.Empty<RailFrame>(), 0, 0.0, 0.0, "", cleanlinessVerified: false);
         }
     }
 
     /// <summary>
     /// Sweeps a 2D <see cref="GeneralPolygon2d"/> (supporting non-convex outer rings and interior holes) along a
     /// 3D rail polyline or spline using double-reflection Rotation Minimizing Frames (Wang et al. 2008),
-    /// fixed-up, or guide-curve framing, with watertight locked-boundary end caps via <see cref="ConstrainedDelaunayMesh2"/>.
+    /// fixed-up, or guide-curve framing, mitred corner joints matching <see cref="TubeGenerator.MiterLimit"/>,
+    /// and watertight locked-boundary end caps via <see cref="ConstrainedDelaunayMesh2"/>.
+    /// Verifies cleanliness by default (returning <see cref="RailSweepStatus.NotClean"/> on self-intersections or
+    /// other defects, or <see cref="RailSweepStatus.SuccessUnverified"/> when <see cref="VerifyClean"/> is disabled).
     /// Guarantees outward-consistent winding, continuous normalized UVs guarded against float overflow,
     /// deterministic output, clean instance reuse, and power-of-two scale invariance.
     /// </summary>
@@ -162,6 +172,14 @@ namespace g3
         /// <summary> Smoothly distributes residual end-to-start RMF twist across closed loops so the seam matches. </summary>
         public bool CloseLoopTwist = true;
 
+        /// <summary>
+        /// Largest factor by which a ring is widened in the bend plane at a corner, at least 1 (default 2, matching
+        /// <see cref="TubeGenerator.MiterLimit"/>). A value of 1 disables widening so rings stay at profile radius and
+        /// segments narrow toward sharp corners. Widening is also bounded by half the shorter adjacent segment and
+        /// falls back to the unwidened bisector or chord ring where a segment would fold.
+        /// </summary>
+        public double MiterLimit = 2.0;
+
         /// <summary> Optional twist law mapping normalized rail arc length s in [0, 1] to radians. </summary>
         public Func<double, double>? TwistRadiansF = null;
 
@@ -184,10 +202,13 @@ namespace g3
         public bool EnableUVs = true;
 
         /// <summary>
-        /// Runs <see cref="MeshRobustRepair.NotCleanReason(DMesh3, bool)"/> on the output mesh and returns <see cref="RailSweepStatus.NotClean"/> if non-clean.
-        /// Setting <see cref="Capped"/> = false on an open rail fails this check with <c>NotCleanReason == "not closed"</c>.
+        /// Runs cleanliness verification on the output mesh by default (<c>true</c>): <see cref="MeshRobustRepair.NotCleanReason(DMesh3, bool)"/>
+        /// on closed sweeps, and <see cref="MeshRobustRepair.FindDefects(DMesh3, bool)"/> on open sweeps so self-intersections,
+        /// degenerate triangles, bowties, and inconsistent orientation are reported alongside <c>"not closed"</c>.
+        /// Returns <see cref="RailSweepStatus.NotClean"/> on any defect. When explicitly set to <c>false</c>, skips
+        /// verification and returns <see cref="RailSweepStatus.SuccessUnverified"/> with <see cref="RailSweepResult.CleanlinessVerified"/> = <c>false</c>.
         /// </summary>
-        public bool VerifyClean = false;
+        public bool VerifyClean = true;
 
         /// <summary>
         /// Optional cancellation source checked across computation phases. Polled immediately before and after
@@ -288,6 +309,9 @@ namespace g3
                 FrameMode != RailFrameMode.GuideCurve)
                 return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, "Unknown FrameMode."));
 
+            if (!(MiterLimit >= 1.0))
+                return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, "MiterLimit must be at least 1."));
+
             if (!TryExtractProfile(out Vector2d[][]? rings, out int[]? ringStart, out int totalProfileVerts, out string? profileErr))
                 return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, profileErr ?? "Invalid profile."));
 
@@ -304,7 +328,7 @@ namespace g3
             if (IsCancelled())
                 return Finish(RailSweepResult.Failed(RailSweepStatus.Cancelled, "Cancelled during validation."));
 
-            // Shift and power-of-two scale rail for overflow/underflow-safe tangent & RMF computation.
+            // Shift and power-of-two scale rail for overflow/underflow-safe tangent, mitre, & RMF computation.
             Vector3d railOrigin = rail[0];
             Vector3d[] relRail = BuildRelativeScaledPoints(rail, railOrigin, out int railExp);
 
@@ -331,21 +355,8 @@ namespace g3
             }
             double worldTotalLen = CoreMath.Ldexp(totalRelLen, railExp);
 
-            Vector3d[] tangents = new Vector3d[m];
-            for (int i = 0; i < m; ++i) {
-                if (IsCancelled())
-                    return Finish(RailSweepResult.Failed(RailSweepStatus.Cancelled, "Cancelled during tangent computation."));
-                tangents[i] = ComputeTangent(relRail, i, ClosedLoop);
-                if (tangents[i] == Vector3d.Zero)
-                    return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, "Degenerate zero-length rail tangent."));
-            }
-
-            if (!TryComputeFrames(rail, relRail, tangents, sParam, alignedGuide, out RailFrame[]? frames, out double residualTwist, out string? frameErr))
-                return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, frameErr ?? "Frame computation failed."));
-            if (IsCancelled())
-                return Finish(RailSweepResult.Failed(RailSweepStatus.Cancelled, "Cancelled during frame computation."));
-
-            // Evaluate optional twist & scale laws up front so failures happen before mesh allocation.
+            // Evaluate optional twist & scale laws up front so mitre radii see per-station scale and failures happen before allocation.
+            double[]? twistArr = TwistRadiansF != null ? new double[m] : null;
             double[] sxArr = new double[m];
             double[] syArr = new double[m];
             for (int i = 0; i < m; ++i) {
@@ -356,7 +367,7 @@ namespace g3
                     double tw = TwistRadiansF(sVal);
                     if (!MathUtil.IsFinite(tw))
                         return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, "TwistRadiansF returned a non-finite value."));
-                    frames![i] = RotateFrame(frames[i], tw);
+                    twistArr![i] = tw;
                 }
                 double sx = 1.0, sy = 1.0;
                 if (ScaleF != null) {
@@ -377,6 +388,27 @@ namespace g3
                     return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, "Combined ScaleF * Scale2DF must remain strictly positive and finite."));
                 sxArr[i] = sx;
                 syArr[i] = sy;
+            }
+
+            double[] sizeRel = ComputeScaledProfileRadii(rings!, sxArr, syArr, railExp, ScaleF != null, Scale2DF != null);
+            if (!TryBuildMiterRings(relRail, sizeRel, ClosedLoop, MiterLimit, out MitreRing[]? miterRings, out string? ringErr, out bool ringCancelled)) {
+                return Finish(RailSweepResult.Failed(
+                    ringCancelled ? RailSweepStatus.Cancelled : RailSweepStatus.InvalidInput,
+                    ringErr ?? (ringCancelled ? "Cancelled during mitre ring computation." : "Degenerate zero-length rail tangent.")));
+            }
+
+            Vector3d[] tangents = new Vector3d[m];
+            for (int i = 0; i < m; ++i)
+                tangents[i] = miterRings![i].Direction;
+
+            if (!TryComputeFrames(rail, relRail, tangents, sParam, alignedGuide, out RailFrame[]? frames, out double residualTwist, out string? frameErr))
+                return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, frameErr ?? "Frame computation failed."));
+            if (IsCancelled())
+                return Finish(RailSweepResult.Failed(RailSweepStatus.Cancelled, "Cancelled during frame computation."));
+
+            if (twistArr != null) {
+                for (int i = 0; i < m; ++i)
+                    frames![i] = RotateFrame(frames[i], twistArr[i]);
             }
 
             // Triangulate end caps if needed (before building walls so failures return cleanly).
@@ -424,6 +456,7 @@ namespace g3
                 if (IsCancelled())
                     return Finish(RailSweepResult.Failed(RailSweepStatus.Cancelled, "Cancelled during vertex generation."));
                 RailFrame f = frames![i];
+                MitreRing mr = miterRings![i];
                 double sx = sxArr[i], sy = syArr[i];
                 float vCoord = (float)sParam[i];
                 if (!MathUtil.IsFinite(vCoord)) vCoord = 0.0f;
@@ -433,7 +466,10 @@ namespace g3
                     double[] uArr = ringU[r];
                     for (int j = 0; j < ring.Length; ++j) {
                         Vector2d p2 = ring[j];
-                        Vector3d wp = f.Origin + (sx * p2.x) * f.Normal + (sy * p2.y) * f.Binormal;
+                        Vector3d offset = (sx * p2.x) * f.Normal + (sy * p2.y) * f.Binormal;
+                        if (mr.Widen != 1.0)
+                            offset += (mr.Widen - 1.0) * offset.Dot(mr.Bend) * mr.Bend;
+                        Vector3d wp = f.Origin + offset;
                         if (!wp.IsFinite)
                             return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, "Swept vertex overflowed to non-finite coordinates."));
                         int vid = mesh.AppendVertex(wp);
@@ -501,10 +537,16 @@ namespace g3
             }
 
             string reason = "";
+            bool verified = false;
             if (VerifyClean) {
                 if (IsCancelled())
                     return Finish(RailSweepResult.Failed(RailSweepStatus.Cancelled, "Cancelled before cleanliness verification."));
-                reason = MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true);
+                if (mesh.IsClosed()) {
+                    reason = MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true);
+                } else {
+                    MeshRobustRepair.Defects defects = MeshRobustRepair.FindDefects(mesh, checkSelfIntersections: true);
+                    reason = MeshRobustRepair.DescribeDefects(defects);
+                }
                 if (reason != "") {
                     return Finish(new RailSweepResult(
                         RailSweepStatus.NotClean,
@@ -514,22 +556,25 @@ namespace g3
                         m,
                         worldTotalLen,
                         residualTwist,
-                        reason));
+                        reason,
+                        cleanlinessVerified: false));
                 }
+                verified = true;
             }
 
             if (IsCancelled())
                 return Finish(RailSweepResult.Failed(RailSweepStatus.Cancelled, "Cancelled before returning result."));
 
             return Finish(new RailSweepResult(
-                RailSweepStatus.Success,
+                verified ? RailSweepStatus.Success : RailSweepStatus.SuccessUnverified,
                 "",
                 mesh,
                 new ReadOnlyCollection<RailFrame>(frames!),
                 m,
                 worldTotalLen,
                 residualTwist,
-                reason));
+                reason,
+                cleanlinessVerified: verified));
         }
 
         RailSweepResult Finish(RailSweepResult result)
@@ -927,21 +972,280 @@ namespace g3
             return new RailFrame(f.Origin, r, b, f.Tangent);
         }
 
-        static Vector3d ComputeTangent(Vector3d[] relRail, int i, bool closed)
+        // Ring across Direction, widened by Widen along Bend (a unit vector orthogonal to Direction in the bend plane).
+        struct MitreRing
         {
-            int m = relRail.Length;
-            if (!closed) {
-                if (i == 0) return SafeNormalize(relRail[1] - relRail[0], out _);
-                if (i == m - 1) return SafeNormalize(relRail[m - 1] - relRail[m - 2], out _);
+            public Vector3d Direction;
+            public Vector3d Bend;
+            public double Widen;
+        }
+
+        static double[] ComputeScaledProfileRadii(
+            Vector2d[][] rings,
+            double[] sxArr,
+            double[] syArr,
+            int railExp,
+            bool hasUniformScale,
+            bool hasScale2D)
+        {
+            int m = sxArr.Length;
+            var radii = new double[m];
+            if (!hasScale2D) {
+                double baseSize = 0.0;
+                for (int r = 0; r < rings.Length; ++r) {
+                    Vector2d[] ring = rings[r];
+                    for (int j = 0; j < ring.Length; ++j) {
+                        double len = SafeLength2(ScaleVec2(ring[j], -railExp));
+                        if (len > baseSize) baseSize = len;
+                    }
+                }
+                for (int i = 0; i < m; ++i)
+                    radii[i] = hasUniformScale ? baseSize * sxArr[i] : baseSize;
+                return radii;
             }
-            Vector3d pPrev = relRail[(i - 1 + m) % m];
-            Vector3d pCur = relRail[i];
-            Vector3d pNext = relRail[(i + 1) % m];
-            Vector3d tIn = SafeNormalize(pCur - pPrev, out _);
-            Vector3d tOut = SafeNormalize(pNext - pCur, out _);
-            Vector3d sum = tIn + tOut;
-            Vector3d bis = SafeNormalize(sum, out double sLen);
-            return sLen > 1e-12 ? bis : tOut;
+
+            var scaledRings = new Vector2d[rings.Length][];
+            for (int r = 0; r < rings.Length; ++r) {
+                Vector2d[] ring = rings[r];
+                var sr = new Vector2d[ring.Length];
+                for (int j = 0; j < ring.Length; ++j)
+                    sr[j] = ScaleVec2(ring[j], -railExp);
+                scaledRings[r] = sr;
+            }
+            for (int i = 0; i < m; ++i) {
+                double sx = sxArr[i], sy = syArr[i];
+                double maxR = 0.0;
+                for (int r = 0; r < scaledRings.Length; ++r) {
+                    Vector2d[] sr = scaledRings[r];
+                    for (int j = 0; j < sr.Length; ++j) {
+                        double len = SafeLength2(new Vector2d(sx * sr[j].x, sy * sr[j].y));
+                        if (len > maxR) maxR = len;
+                    }
+                }
+                radii[i] = maxR;
+            }
+            return radii;
+        }
+
+        // Matches TubeGenerator.make_rings: each corner gets the mitre ring (bisector widened by 1/cos(turn/2),
+        // clamped by MiterLimit and half the shorter adjacent segment), falling back to unwidened bisector and
+        // then chord ring shortest-folded-segment first so the result is independent of loop start/direction.
+        bool TryBuildMiterRings(
+            Vector3d[] relRail,
+            double[] sizeRel,
+            bool closedLoop,
+            double miterLimit,
+            out MitreRing[]? outRings,
+            out string? error,
+            out bool cancelled)
+        {
+            const int Plain = 0, Mitre = 2;
+            outRings = null;
+            error = null;
+            cancelled = false;
+
+            int n = relRail.Length;
+            int[] before = DistinctNeighbours(relRail, -1, closedLoop);
+            int[] after = DistinctNeighbours(relRail, 1, closedLoop);
+
+            int[] first = new int[n];
+            for (int i = 0; i < n; ++i)
+                first[i] = (i > 0 && relRail[i] == relRail[i - 1]) ? first[i - 1] : i;
+            if (closedLoop) {
+                for (int i = 0; i < n - 1 && relRail[i] == relRail[n - 1] && first[i] == 0; ++i)
+                    first[i] = first[n - 1];
+            }
+
+            var level = new int[n];
+            var rings = new MitreRing[n];
+            for (int i = 0; i < n; ++i) {
+                if ((i & 63) == 0 && IsCancelled()) {
+                    cancelled = true;
+                    return false;
+                }
+                if (first[i] != i)
+                    continue;
+                level[i] = Mitre;
+                rings[i] = RingAt(relRail, sizeRel, miterLimit, i, Mitre, before, after);
+                if (rings[i].Direction == Vector3d.Zero) {
+                    error = "Degenerate zero-length rail tangent.";
+                    return false;
+                }
+            }
+
+            var todo = new SortedSet<(double length, double x, double y, double z, int start)>();
+            void LookAt(int a)
+            {
+                int b = first[after[a]];
+                Vector3d p = relRail[a], q = relRail[after[a]];
+                Vector3d seg = q - p;
+                if (Folds(seg, rings[a], rings[b], sizeRel[a], sizeRel[b]))
+                    todo.Add((seg.LengthSquared, p.x + q.x, p.y + q.y, p.z + q.z, a));
+            }
+            for (int i = 0; i < n; ++i) {
+                if (first[i] == i && after[i] >= 0)
+                    LookAt(i);
+            }
+
+            int iters = 0;
+            while (todo.Count > 0) {
+                if ((iters++ & 63) == 0 && IsCancelled()) {
+                    cancelled = true;
+                    return false;
+                }
+                var next = todo.Min;
+                todo.Remove(next);
+                int a = next.start, b = first[after[a]];
+                int top = Math.Max(level[a], level[b]);
+                if (top == Plain || !Folds(relRail[after[a]] - relRail[a], rings[a], rings[b], sizeRel[a], sizeRel[b]))
+                    continue;
+                for (int end = 0; end < 2; ++end) {
+                    int idx = end == 0 ? a : b;
+                    if (level[idx] != top)
+                        continue;
+                    level[idx] = top - 1;
+                    rings[idx] = RingAt(relRail, sizeRel, miterLimit, idx, level[idx], before, after);
+                    if (rings[idx].Direction == Vector3d.Zero) {
+                        error = "Degenerate zero-length rail tangent.";
+                        return false;
+                    }
+                    if (after[idx] >= 0)
+                        LookAt(idx);
+                    if (before[idx] >= 0)
+                        LookAt(first[before[idx]]);
+                }
+                LookAt(a);
+            }
+
+            for (int i = 0; i < n; ++i)
+                rings[i] = rings[first[i]];
+            outRings = rings;
+            return true;
+        }
+
+        static MitreRing RingAt(
+            Vector3d[] relRail,
+            double[] sizeRel,
+            double miterLimit,
+            int i,
+            int level,
+            int[] before,
+            int[] after)
+        {
+            Vector3d from = (before[i] < 0) ? relRail[i] : relRail[before[i]];
+            Vector3d to = (after[i] < 0) ? relRail[i] : relRail[after[i]];
+            Vector3d plainDir = SafeNormalize(to - from, out _);
+            var plain = new MitreRing { Direction = plainDir, Widen = 1.0 };
+            if (level == 0 && plainDir != Vector3d.Zero)
+                return plain;
+            var ring = new MitreRing { Direction = PathDirection(relRail, sizeRel[i], i, before, after), Widen = 1.0 };
+            if (level == 0 || before[i] < 0 || after[i] < 0)
+                return ring;
+            Vector3d incoming = SafeNormalize(relRail[i] - from, out double inLength);
+            Vector3d outgoing = SafeNormalize(to - relRail[i], out double outLength);
+            if (inLength == 0.0 || outLength == 0.0)
+                return ring;
+            // Where the path nearly turns back on itself, the difference of the neighbors can lie less flat to the segments.
+            if (plainDir != Vector3d.Zero) {
+                double flat = Math.Min(Math.Abs(ring.Direction.Dot(incoming)), Math.Abs(ring.Direction.Dot(outgoing)));
+                if (Math.Min(Math.Abs(plainDir.Dot(incoming)), Math.Abs(plainDir.Dot(outgoing))) > flat + 1e-6)
+                    return plain;
+            }
+            if (level == 1)
+                return ring;
+            double cos = 0.5 * SafeLength(incoming + outgoing);
+            Vector3d bend = outgoing - incoming;
+            bend -= bend.Dot(ring.Direction) * ring.Direction;
+            bend = SafeNormalize(bend, out double bendLen);
+            if (cos <= 0.0 || cos > 1.0 - 1e-12 || bendLen < 1e-9)
+                return ring;
+            double size = sizeRel[i];
+            // A mitre reaches radius * tan(half the turn) along its segments: clamp to at most half of the shorter one.
+            double reach = (size > 0.0) ? (0.5 * Math.Min(inLength, outLength) / size) : double.PositiveInfinity;
+            double reachLimit = MathUtil.IsFinite(reach) ? Math.Sqrt(1.0 + reach * reach) : double.PositiveInfinity;
+            ring.Widen = Math.Min(Math.Min(miterLimit, reachLimit), 1.0 / cos);
+            ring.Bend = bend;
+            return ring;
+        }
+
+        static bool Folds(Vector3d segment, in MitreRing a, in MitreRing b, double sizeA, double sizeB)
+        {
+            Vector3d segDir = SafeNormalize(segment, out double length);
+            if (!(length > 0.0)) return false;
+            if (a.Direction.Dot(segDir) < 0.0 || b.Direction.Dot(segDir) < 0.0)
+                return true;
+            Vector3d lean = (sizeA * a.Widen) * (a.Direction - a.Direction.Dot(segDir) * segDir)
+                - (sizeB * b.Widen) * (b.Direction - b.Direction.Dot(segDir) * segDir);
+            return !(length > SafeLength(lean));
+        }
+
+        static Vector3d PathDirection(Vector3d[] relRail, double size, int i, int[] before, int[] after)
+        {
+            double inLength = 0.0, outLength = 0.0;
+            Vector3d incoming = (before[i] < 0) ? Vector3d.Zero : SafeNormalize(relRail[i] - relRail[before[i]], out inLength);
+            Vector3d outgoing = (after[i] < 0) ? Vector3d.Zero : SafeNormalize(relRail[after[i]] - relRail[i], out outLength);
+            if (before[i] < 0) return outgoing;
+            if (after[i] < 0) return incoming;
+            if (inLength == 0.0 && outLength == 0.0) return Vector3d.Zero;
+            Vector3d sum;
+            if (size > 0.0) {
+                sum = Math.Min(inLength, size) * incoming + Math.Min(outLength, size) * outgoing;
+                double weight = Math.Min(size, Math.Max(inLength, outLength));
+                if (weight > 0.0)
+                    sum /= weight;
+            } else {
+                sum = incoming + outgoing;
+            }
+            if (SafeLength(sum) < 1e-6)
+                return outgoing;
+            Vector3d halfway = SafeNormalize(sum, out _);
+            Vector3d chord = SafeNormalize(relRail[after[i]] - relRail[before[i]], out _);
+            return (chord != Vector3d.Zero && halfway.Dot(chord) > 1.0 - 1e-12) ? chord : halfway;
+        }
+
+        static int[] DistinctNeighbours(Vector3d[] pts, int step, bool closedLoop)
+        {
+            int n = pts.Length;
+            int[] found = new int[n];
+            int first = (step > 0) ? n - 1 : 0;
+            if (closedLoop) {
+                first = -1;
+                for (int i = 0; i < n && first < 0; ++i) {
+                    if (pts[i] != pts[(i + step + n) % n])
+                        first = i;
+                }
+                if (first < 0) {
+                    for (int i = 0; i < n; ++i)
+                        found[i] = -1;
+                    return found;
+                }
+            }
+            for (int k = 0; k < n; ++k) {
+                int i = (first - k * step + n) % n;
+                int next = i + step;
+                if (closedLoop)
+                    next = (next + n) % n;
+                if (next >= 0 && next < n && pts[i] == pts[next])
+                    found[i] = found[next];
+                else
+                    found[i] = FirstDistinct(pts, i, step, closedLoop);
+            }
+            return found;
+        }
+
+        static int FirstDistinct(Vector3d[] pts, int i, int step, bool closedLoop)
+        {
+            int n = pts.Length;
+            for (int k = 1; k < n; ++k) {
+                int j = i + k * step;
+                if (closedLoop)
+                    j = (j % n + n) % n;
+                else if (j < 0 || j >= n)
+                    break;
+                if (SafeNormalize(pts[j] - pts[i], out _) != Vector3d.Zero)
+                    return j;
+            }
+            return -1;
         }
 
         static bool TryTriangulateCap(

@@ -2502,6 +2502,7 @@ namespace geometry3Sharp.Tests
         {
             RailSweepResult hollow = RailSweepExample.SweepHollowChannel();
             Assert.Equal(RailSweepStatus.Success, hollow.Status);
+            Assert.True(hollow.CleanlinessVerified);
             Assert.NotNull(hollow.Mesh);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(hollow.Mesh));
             Assert.True(Invariance.Volume(hollow.Mesh) > 0.0);
@@ -2517,6 +2518,7 @@ namespace geometry3Sharp.Tests
 
             RailSweepResult loop = RailSweepExample.SweepClosedNurbsLoop();
             Assert.Equal(RailSweepStatus.Success, loop.Status);
+            Assert.True(loop.CleanlinessVerified);
             Assert.NotNull(loop.Mesh);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(loop.Mesh));
             Assert.True(Invariance.Volume(loop.Mesh) > 0.0);

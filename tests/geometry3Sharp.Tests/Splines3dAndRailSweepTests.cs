@@ -589,7 +589,8 @@ namespace geometry3Sharp.Tests
             };
             sweepS.SetRail(sCurve, 48);
             RailSweepResult resS = sweepS.Compute();
-            Assert.True(resS.Ok, resS.Error);
+            Assert.Equal(RailSweepStatus.Success, resS.Status);
+            Assert.True(resS.CleanlinessVerified);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(resS.Mesh));
             for (int i = 1; i < resS.Frames.Count; ++i)
                 Assert.True(resS.Frames[i - 1].Normal.Dot(resS.Frames[i].Normal) > 0.9, $"Flip at {i}");
@@ -613,7 +614,8 @@ namespace geometry3Sharp.Tests
                 VerifyClean = true
             };
             RailSweepResult resT = sweepT.Compute();
-            Assert.True(resT.Ok, resT.Error);
+            Assert.Equal(RailSweepStatus.Success, resT.Status);
+            Assert.True(resT.CleanlinessVerified);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(resT.Mesh));
             for (int i = 1; i < resT.Frames.Count; ++i)
                 Assert.True(resT.Frames[i - 1].Normal.Dot(resT.Frames[i].Normal) > 0.9, $"Trefoil flip at {i}");
@@ -632,7 +634,8 @@ namespace geometry3Sharp.Tests
                 VerifyClean = true
             };
             RailSweepResult resL = sweepL.Compute();
-            Assert.True(resL.Ok, resL.Error);
+            Assert.Equal(RailSweepStatus.Success, resL.Status);
+            Assert.True(resL.CleanlinessVerified);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(resL.Mesh));
             var groupsL = CollectGroups(resL.Mesh);
             Assert.Contains(RailSweepGenerator.WallGroupId, groupsL);
@@ -655,7 +658,8 @@ namespace geometry3Sharp.Tests
             };
             sweepH.SetRail(curved, 28);
             RailSweepResult resH = sweepH.Compute();
-            Assert.True(resH.Ok, resH.Error);
+            Assert.Equal(RailSweepStatus.Success, resH.Status);
+            Assert.True(resH.CleanlinessVerified);
             Assert.Equal(callerFirst, hollow.Outer[0]);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(resH.Mesh));
             var groupsH = CollectGroups(resH.Mesh);
@@ -676,7 +680,8 @@ namespace geometry3Sharp.Tests
                 VerifyClean = true
             };
             RailSweepResult res2H = sweep2H.Compute();
-            Assert.True(res2H.Ok, res2H.Error);
+            Assert.Equal(RailSweepStatus.Success, res2H.Status);
+            Assert.True(res2H.CleanlinessVerified);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(res2H.Mesh));
             Assert.True(Math.Abs(Invariance.Volume(res2H.Mesh) - twoHoles.Area * 10.0) < 1e-10);
         }
@@ -694,7 +699,8 @@ namespace geometry3Sharp.Tests
             sweep.SetProfile(Polygon2d.MakeCircle(r, 24));
             sweep.SetRail(circle, 64);
             RailSweepResult res = sweep.Compute();
-            Assert.True(res.Ok, res.Error);
+            Assert.Equal(RailSweepStatus.Success, res.Status);
+            Assert.True(res.CleanlinessVerified);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(res.Mesh));
             Assert.True(Math.Abs(res.ResidualLoopTwistRadians) < 1e-10);
             double expectedVol = 2.0 * Math.PI * Math.PI * R * r * r;
@@ -720,7 +726,8 @@ namespace geometry3Sharp.Tests
                 VerifyClean = true
             };
             RailSweepResult resUp = fixedUp.Compute();
-            Assert.True(resUp.Ok, resUp.Error);
+            Assert.Equal(RailSweepStatus.Success, resUp.Status);
+            Assert.True(resUp.CleanlinessVerified);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(resUp.Mesh));
             foreach (RailFrame f in resUp.Frames)
                 Assert.True(f.Binormal.Dot(Vector3d.AxisZ) > 0.9);
@@ -732,7 +739,8 @@ namespace geometry3Sharp.Tests
                 VerifyClean = true
             };
             RailSweepResult resVert = vertSweep.Compute();
-            Assert.True(resVert.Ok, resVert.Error);
+            Assert.Equal(RailSweepStatus.Success, resVert.Status);
+            Assert.True(resVert.CleanlinessVerified);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(resVert.Mesh));
 
             var guided = new RailSweepGenerator(MakeLProfile(0.25), rail) {
@@ -742,7 +750,8 @@ namespace geometry3Sharp.Tests
                 VerifyClean = true
             };
             RailSweepResult resGuide = guided.Compute();
-            Assert.True(resGuide.Ok, resGuide.Error);
+            Assert.Equal(RailSweepStatus.Success, resGuide.Status);
+            Assert.True(resGuide.CleanlinessVerified);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(resGuide.Mesh));
             for (int i = 0; i < rail.Count; ++i) {
                 Vector3d expected = (guide[i] - rail[i]);
@@ -767,7 +776,8 @@ namespace geometry3Sharp.Tests
                 VerifyClean = true
             };
             RailSweepResult res = sweep.Compute();
-            Assert.True(res.Ok, res.Error);
+            Assert.Equal(RailSweepStatus.Success, res.Status);
+            Assert.True(res.CleanlinessVerified);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(res.Mesh));
             Assert.True(AllAttributesFinite(res.Mesh, expectNormals: true, expectUvs: true));
 
@@ -799,7 +809,8 @@ namespace geometry3Sharp.Tests
                 VerifyClean = true
             };
             RailSweepResult res = sweep.Compute();
-            Assert.True(res.Ok, res.Error);
+            Assert.Equal(RailSweepStatus.Success, res.Status);
+            Assert.True(res.CleanlinessVerified);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(res.Mesh));
             Assert.True(AllAttributesFinite(res.Mesh, expectNormals: false, expectUvs: true));
         }
@@ -822,7 +833,9 @@ namespace geometry3Sharp.Tests
                 VerifyClean = true
             };
             RailSweepResult baseRes = baseSweep.Compute();
-            Assert.True(baseRes.Ok, baseRes.Error);
+            Assert.Equal(RailSweepStatus.Success, baseRes.Status);
+            Assert.True(baseRes.CleanlinessVerified);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(baseRes.Mesh));
             double baseVol = Invariance.Volume(baseRes.Mesh);
 
             foreach (Similarity sim in Similarity.All()) {
@@ -835,7 +848,8 @@ namespace geometry3Sharp.Tests
                     VerifyClean = true
                 };
                 RailSweepResult res = gen.Compute();
-                Assert.True(res.Ok, $"{sim.Name}: {res.Error}");
+                Assert.True(res.Status == RailSweepStatus.Success, $"{sim.Name}: {res.Status} {res.Error}");
+                Assert.True(res.CleanlinessVerified, sim.Name);
                 Assert.Equal(baseRes.Mesh.VertexCount, res.Mesh.VertexCount);
                 Assert.Equal(baseRes.Mesh.TriangleCount, res.Mesh.TriangleCount);
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(res.Mesh));
@@ -863,7 +877,9 @@ namespace geometry3Sharp.Tests
             var baseProfile = MakeHollowSquare(0.3, 0.15);
             var baseGen = new RailSweepGenerator(baseProfile, baseRail) { Capped = true };
             RailSweepResult baseRes = baseGen.Compute();
-            Assert.True(baseRes.Ok, baseRes.Error);
+            Assert.Equal(RailSweepStatus.Success, baseRes.Status);
+            Assert.True(baseRes.CleanlinessVerified);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(baseRes.Mesh));
             double baseScaledVol = ScaledSignedVolume(baseRes.Mesh);
 
             foreach (int exp in new[] { -540, 540 }) {
@@ -882,7 +898,9 @@ namespace geometry3Sharp.Tests
                 prof.AddHole(hole, bCheckContainment: false, bCheckOrientation: false);
 
                 var res = new RailSweepGenerator(prof, rail) { Capped = true, VerifyClean = false }.Compute();
+                Assert.Equal(RailSweepStatus.SuccessUnverified, res.Status);
                 Assert.True(res.Ok, $"exp={exp}: {res.Error}");
+                Assert.False(res.CleanlinessVerified);
                 Assert.True(res.Mesh.IsClosed());
                 Assert.True(res.Mesh.CheckValidity(false, FailMode.ReturnOnly));
                 Assert.True(AllAttributesFinite(res.Mesh, expectNormals: true, expectUvs: true));
@@ -901,7 +919,9 @@ namespace geometry3Sharp.Tests
             var shift = new Vector3d(1e8, -1e8, 5e7);
             var farRail = new[] { shift + baseRail[0], shift + baseRail[1], shift + baseRail[2] };
             var farRes = new RailSweepGenerator(baseProfile, farRail) { Capped = true, VerifyClean = false }.Compute();
+            Assert.Equal(RailSweepStatus.SuccessUnverified, farRes.Status);
             Assert.True(farRes.Ok, farRes.Error);
+            Assert.False(farRes.CleanlinessVerified);
             Assert.True(farRes.Mesh.IsClosed());
             Assert.True(farRes.Mesh.CheckValidity(false, FailMode.ReturnOnly));
             Assert.True(AllAttributesFinite(farRes.Mesh, expectNormals: true, expectUvs: true));
@@ -941,6 +961,7 @@ namespace geometry3Sharp.Tests
             badTorus.SetRail(tightCircle, 24);
             RailSweepResult badRes = badTorus.Compute();
             Assert.Equal(RailSweepStatus.NotClean, badRes.Status);
+            Assert.False(badRes.CleanlinessVerified);
             Assert.Contains("self-intersections", badRes.NotCleanReason);
         }
 
@@ -954,7 +975,9 @@ namespace geometry3Sharp.Tests
             gen.Capped = true;
             gen.VerifyClean = true;
             RailSweepResult resA = gen.Compute();
-            Assert.True(resA.Ok, resA.Error);
+            Assert.Equal(RailSweepStatus.Success, resA.Status);
+            Assert.True(resA.CleanlinessVerified);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(resA.Mesh));
 
             // Switch to closed torus on the same instance.
             var loop = NURBSCurve3.CreateCircle(Vector3d.Zero, Vector3d.AxisZ, 3.0);
@@ -962,7 +985,9 @@ namespace geometry3Sharp.Tests
             gen.SetRail(loop, 32);
             gen.ClosedLoop = true;
             RailSweepResult resB1 = gen.Compute();
-            Assert.True(resB1.Ok, resB1.Error);
+            Assert.Equal(RailSweepStatus.Success, resB1.Status);
+            Assert.True(resB1.CleanlinessVerified);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(resB1.Mesh));
 
             // Mid-loop cancellation (cancel on the 10th poll).
             int polls = 0;
@@ -975,7 +1000,9 @@ namespace geometry3Sharp.Tests
             // Reuse after cancellation matches a fresh instance bit-for-bit.
             gen.Cancel = null;
             RailSweepResult resB2 = gen.Compute();
-            Assert.True(resB2.Ok, resB2.Error);
+            Assert.Equal(RailSweepStatus.Success, resB2.Status);
+            Assert.True(resB2.CleanlinessVerified);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(resB2.Mesh));
             Assert.Equal("", Invariance.Difference(resB1.Mesh, resB2.Mesh));
 
             var fresh = new RailSweepGenerator {
@@ -985,7 +1012,9 @@ namespace geometry3Sharp.Tests
             fresh.SetProfile(Polygon2d.MakeCircle(0.4, 12));
             fresh.SetRail(loop, 32);
             RailSweepResult resFresh = fresh.Compute();
-            Assert.True(resFresh.Ok, resFresh.Error);
+            Assert.Equal(RailSweepStatus.Success, resFresh.Status);
+            Assert.True(resFresh.CleanlinessVerified);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(resFresh.Mesh));
             Assert.Equal("", Invariance.Difference(resB1.Mesh, resFresh.Mesh));
         }
 
@@ -1202,6 +1231,7 @@ namespace geometry3Sharp.Tests
             var uncapped = new RailSweepGenerator(profile, rail) { Capped = false, VerifyClean = true };
             RailSweepResult uncappedRes = uncapped.Compute();
             Assert.Equal(RailSweepStatus.NotClean, uncappedRes.Status);
+            Assert.False(uncappedRes.CleanlinessVerified);
             Assert.Equal("not closed", uncappedRes.NotCleanReason);
 
             // Non-planar trefoil knot: verify CloseLoopTwist false vs true and non-zero ResidualLoopTwistRadians.
@@ -1219,14 +1249,18 @@ namespace geometry3Sharp.Tests
                 VerifyClean = true
             };
             RailSweepResult resTwist = closedTwist.Compute();
-            Assert.True(resTwist.Ok, resTwist.Error);
+            Assert.Equal(RailSweepStatus.Success, resTwist.Status);
+            Assert.True(resTwist.CleanlinessVerified);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(resTwist.Mesh));
             Assert.True(Math.Abs(resTwist.ResidualLoopTwistRadians) > 0.05, $"Expected nonzero trefoil twist, got {resTwist.ResidualLoopTwistRadians}");
 
             var noTwist = new RailSweepGenerator(Polygon2d.MakeCircle(0.25, 12), trefoil, closedLoop: true) {
                 CloseLoopTwist = false
             };
             RailSweepResult resNoTwist = noTwist.Compute();
-            Assert.True(resNoTwist.Ok, resNoTwist.Error);
+            Assert.Equal(RailSweepStatus.Success, resNoTwist.Status);
+            Assert.True(resNoTwist.CleanlinessVerified);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(resNoTwist.Mesh));
             Assert.Equal(0.0, resNoTwist.ResidualLoopTwistRadians);
             Assert.NotEqual("", Invariance.Difference(resTwist.Mesh, resNoTwist.Mesh));
 
@@ -1238,6 +1272,161 @@ namespace geometry3Sharp.Tests
             RailSweepResult hugeRes = new RailSweepGenerator(hugePoly, new[] { Vector3d.Zero, Vector3d.AxisZ }) { Capped = true }.Compute();
             Assert.Equal(RailSweepStatus.TriangulationFailed, hugeRes.Status);
             Assert.Contains("overflow", hugeRes.Error, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void RailSweep_DefaultVerifyClean_RejectsTightArcAndHairpin()
+        {
+            Assert.True(new RailSweepGenerator().VerifyClean);
+            Polygon2d unitCircle = Polygon2d.MakeCircle(1.0, 16);
+
+            // Tight arc (radius 0.3 < profile radius 1.0): capped and open must both fail with NotClean (never Success).
+            var tightArc = NURBSCurve3.CreateCircularArc(Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, 0.3, 0.0, Math.PI);
+            var cappedArc = new RailSweepGenerator { Profile = new GeneralPolygon2d(unitCircle), Capped = true };
+            cappedArc.SetRail(tightArc, 24);
+            RailSweepResult cappedArcRes = cappedArc.Compute();
+            Assert.Equal(RailSweepStatus.NotClean, cappedArcRes.Status);
+            Assert.False(cappedArcRes.Ok);
+            Assert.False(cappedArcRes.CleanlinessVerified);
+            Assert.NotEqual("", cappedArcRes.NotCleanReason);
+            Assert.Contains("self-intersections", MeshRobustRepair.NotCleanReasons(cappedArcRes.Mesh));
+
+            var openArc = new RailSweepGenerator { Profile = new GeneralPolygon2d(unitCircle), Capped = false };
+            openArc.SetRail(tightArc, 24);
+            RailSweepResult openArcRes = openArc.Compute();
+            Assert.Equal(RailSweepStatus.NotClean, openArcRes.Status);
+            Assert.False(openArcRes.Ok);
+            Assert.False(openArcRes.CleanlinessVerified);
+            Assert.Contains("not closed", openArcRes.NotCleanReason);
+            Assert.Contains("self-intersections", openArcRes.NotCleanReason);
+
+            // Hairpin paths (sharp V-turn, narrow U-turn, and exact 180-degree reversal) must never return Success.
+            Vector3d[][] hairpins = {
+                new[] { new Vector3d(0.0, 0.0, 0.0), new Vector3d(5.0, 0.0, 0.0), new Vector3d(0.0, 0.2, 0.0) },
+                new[] { new Vector3d(0.0, 0.0, 0.0), new Vector3d(5.0, 0.0, 0.0), new Vector3d(5.0, 0.2, 0.0), new Vector3d(0.0, 0.2, 0.0) },
+                new[] { new Vector3d(0.0, 0.0, 0.0), new Vector3d(5.0, 0.0, 0.0), new Vector3d(0.0, 0.0, 0.0) }
+            };
+            foreach (Vector3d[] hairpin in hairpins) {
+                RailSweepResult hpRes = new RailSweepGenerator(unitCircle, hairpin) { Capped = true }.Compute();
+                Assert.Equal(RailSweepStatus.NotClean, hpRes.Status);
+                Assert.False(hpRes.Ok);
+                Assert.False(hpRes.CleanlinessVerified);
+                Assert.NotEqual("", hpRes.NotCleanReason);
+                Assert.Contains("self-intersections", MeshRobustRepair.NotCleanReasons(hpRes.Mesh));
+            }
+
+            // Explicit VerifyClean = false must return SuccessUnverified (never Success) with CleanlinessVerified = false.
+            var uncheckedArc = new RailSweepGenerator { Profile = new GeneralPolygon2d(unitCircle), VerifyClean = false };
+            uncheckedArc.SetRail(tightArc, 24);
+            RailSweepResult uncheckedArcRes = uncheckedArc.Compute();
+            Assert.Equal(RailSweepStatus.SuccessUnverified, uncheckedArcRes.Status);
+            Assert.NotEqual(RailSweepStatus.Success, uncheckedArcRes.Status);
+            Assert.True(uncheckedArcRes.Ok);
+            Assert.False(uncheckedArcRes.CleanlinessVerified);
+            Assert.Equal("", uncheckedArcRes.NotCleanReason);
+
+            RailSweepResult uncheckedClean = new RailSweepGenerator(unitCircle, new[] { Vector3d.Zero, new Vector3d(0.0, 0.0, 4.0) }) {
+                VerifyClean = false
+            }.Compute();
+            Assert.Equal(RailSweepStatus.SuccessUnverified, uncheckedClean.Status);
+            Assert.NotEqual(RailSweepStatus.Success, uncheckedClean.Status);
+            Assert.True(uncheckedClean.Ok);
+            Assert.False(uncheckedClean.CleanlinessVerified);
+            Assert.Equal("", uncheckedClean.NotCleanReason);
+        }
+
+        [Fact]
+        public void RailSweep_MitredCorners_MatchClosedFormVolumeAndMiterLimit()
+        {
+            Assert.Equal(2.0, new RailSweepGenerator().MiterLimit);
+
+            var straight = new[] { Vector3d.Zero, Vector3d.AxisX };
+            foreach (double badLimit in new[] { 0.999, 0.0, -1.0, double.NaN }) {
+                Assert.Equal(RailSweepStatus.InvalidInput,
+                    new RailSweepGenerator(Polygon2d.MakeCircle(0.5, 16), straight) { MiterLimit = badLimit }.Compute().Status);
+            }
+
+            Polygon2d circle16 = Polygon2d.MakeCircle(0.5, 16);
+            double circleArea = circle16.Area; // ~0.76536686; L1+L2=10 gives 7.6537 mitred vs 6.5328 unmitred at 90 deg.
+
+            Vector3d[] MakeCornerRail(double interiorDeg, double leg)
+            {
+                double turnRad = (180.0 - interiorDeg) * MathUtil.Deg2Rad;
+                return new[] {
+                    new Vector3d(0.0, 0.0, 0.0),
+                    new Vector3d(leg, 0.0, 0.0),
+                    new Vector3d(leg + leg * Math.Cos(turnRad), leg * Math.Sin(turnRad), 0.0)
+                };
+            }
+
+            double ClosedFormVolume(double area, double leg, double interiorDeg, double widen)
+            {
+                double halfTurnRad = 0.5 * (180.0 - interiorDeg) * MathUtil.Deg2Rad;
+                return area * leg * (1.0 + widen * Math.Cos(halfTurnRad));
+            }
+
+            double MaxCornerRadius(DMesh3 mesh, int ringStart, int ringCount, Vector3d corner)
+            {
+                double maxR = 0.0;
+                for (int j = 0; j < ringCount; ++j)
+                    maxR = Math.Max(maxR, mesh.GetVertex(ringStart + j).Distance(corner));
+                return maxR;
+            }
+
+            // 90-degree and 150-degree interior bends (unclamped at default MiterLimit = 2.0) and 30-degree acute bend (clamped at 2.0, full at 4.0).
+            var cases = new[] {
+                (interiorDeg: 150.0, leg: 10.0, miterLimit: 2.0, expectedWiden: 1.0 / Math.Cos(15.0 * MathUtil.Deg2Rad)),
+                (interiorDeg: 150.0, leg: 10.0, miterLimit: 1.0, expectedWiden: 1.0),
+                (interiorDeg:  90.0, leg:  5.0, miterLimit: 2.0, expectedWiden: Math.Sqrt(2.0)),
+                (interiorDeg:  90.0, leg:  5.0, miterLimit: 1.0, expectedWiden: 1.0),
+                (interiorDeg:  30.0, leg: 10.0, miterLimit: 2.0, expectedWiden: 2.0),
+                (interiorDeg:  30.0, leg: 10.0, miterLimit: 4.0, expectedWiden: 1.0 / Math.Cos(75.0 * MathUtil.Deg2Rad))
+            };
+            foreach (var c in cases) {
+                Vector3d[] cornerRail = MakeCornerRail(c.interiorDeg, c.leg);
+                RailSweepResult res = new RailSweepGenerator(circle16, cornerRail) {
+                    MiterLimit = c.miterLimit,
+                    Capped = true
+                }.Compute();
+                Assert.True(res.Status == RailSweepStatus.Success, $"interior={c.interiorDeg}, limit={c.miterLimit}: {res.Status} {res.Error}");
+                Assert.True(res.CleanlinessVerified);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(res.Mesh));
+
+                double expectedVol = ClosedFormVolume(circleArea, c.leg, c.interiorDeg, c.expectedWiden);
+                double actualVol = Invariance.Volume(res.Mesh);
+                Assert.True(Math.Abs(actualVol - expectedVol) < 1e-9 * expectedVol,
+                    $"interior={c.interiorDeg}, limit={c.miterLimit}: actual={actualVol}, expected={expectedVol}");
+
+                double maxCornerR = MaxCornerRadius(res.Mesh, circle16.VertexCount, circle16.VertexCount, cornerRail[1]);
+                double expectedR = 0.5 * c.expectedWiden;
+                Assert.InRange(maxCornerR, 0.99 * expectedR, expectedR + 1e-9);
+            }
+
+            // Unit square profile at 90 degrees keeps exact cross-section volume 10.0 (unmitred = 8.5355...).
+            Polygon2d square = Polygon2d.MakeRectangle(Vector2d.Zero, 1.0, 1.0);
+            Vector3d[] rail90 = MakeCornerRail(90.0, 5.0);
+            RailSweepResult sqMitred = new RailSweepGenerator(square, rail90) { Capped = true }.Compute();
+            Assert.Equal(RailSweepStatus.Success, sqMitred.Status);
+            Assert.True(sqMitred.CleanlinessVerified);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(sqMitred.Mesh));
+            Assert.Equal(10.0, Invariance.Volume(sqMitred.Mesh), 9);
+
+            RailSweepResult sqUnmitred = new RailSweepGenerator(square, rail90) { MiterLimit = 1.0, Capped = true }.Compute();
+            Assert.Equal(RailSweepStatus.Success, sqUnmitred.Status);
+            Assert.True(sqUnmitred.CleanlinessVerified);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(sqUnmitred.Mesh));
+            Assert.Equal(ClosedFormVolume(square.Area, 5.0, 90.0, 1.0), Invariance.Volume(sqUnmitred.Mesh), 9);
+
+            // Short-leg reach clamp: leg = 1.3, radius = 1.0, 90 deg -> reach = 0.65 -> widen = sqrt(1 + 0.65^2) < sqrt(2).
+            Polygon2d circle1 = Polygon2d.MakeCircle(1.0, 16);
+            Vector3d[] shortRail = MakeCornerRail(90.0, 1.3);
+            double reachWiden = Math.Sqrt(1.0 + 0.65 * 0.65);
+            RailSweepResult shortRes = new RailSweepGenerator(circle1, shortRail) { MiterLimit = 2.0, Capped = true }.Compute();
+            Assert.Equal(RailSweepStatus.Success, shortRes.Status);
+            Assert.True(shortRes.CleanlinessVerified);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(shortRes.Mesh));
+            Assert.Equal(ClosedFormVolume(circle1.Area, 1.3, 90.0, reachWiden), Invariance.Volume(shortRes.Mesh), 9);
+            Assert.InRange(MaxCornerRadius(shortRes.Mesh, circle1.VertexCount, circle1.VertexCount, shortRail[1]), 0.99 * reachWiden, reachWiden + 1e-9);
         }
     }
 }
