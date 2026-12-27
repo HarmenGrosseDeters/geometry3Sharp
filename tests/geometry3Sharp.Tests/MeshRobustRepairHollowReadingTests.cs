@@ -167,10 +167,33 @@ namespace geometry3Sharp.Tests
             // twice on one instance, the second time with none
             var again = new MeshRobustRepair(new DMesh3(two)) { SolidifyResolution = 48 };
             Assert.True(again.Apply());
+            Assert.True(again.ResultLosses.HasFlag(MeshRobustRepair.Losses.UnclearHollowSpace));
             again.Mesh = new DMesh3(one);
             Assert.True(again.Apply());
             Assert.Equal(0, again.HollowSpacesAcrossBodies);
+            Assert.Equal(MeshRobustRepair.Losses.None, again.ResultLosses);
         }
+
+        /// <summary> such a result has a mark of its own: with every option that may replace the result, without the measure of lost surface, and beside another mark. No other result has it </summary>
+        [Fact]
+        public void AHollowSpaceAcrossSeveralBodies_IsMarkedAsUnclear()
+        {
+            const MeshRobustRepair.Losses Unclear = MeshRobustRepair.Losses.UnclearHollowSpace;
+            DMesh3 wall = Box(Vector3d.Zero, new Vector3d(0.7, 0.6, 0.6), false), two = Joined(Left(), Right(4), wall);
+            DMesh3 one = Joined(Box(Vector3d.Zero, new Vector3d(1, 1, 1)), Box(new Vector3d(1.5, 0, 0), new Vector3d(0.5, 1, 1)), wall);
+            foreach (Action<MeshRobustRepair> set in new Action<MeshRobustRepair>[] { r => { }, r => r.MarkLostSurface = false, r => { r.RepairLostSurface = true; r.WrapRelativeAlpha = 30; }, r => r.RefuseOpenSurfaces = true, r => r.KeepExactOnLoss = true,
+                    r => r.MinVolumeIoU = 0 }) {
+                foreach (DMesh3 file in new[] { two, one }) {
+                    var r = new MeshRobustRepair(new DMesh3(file)) { SolidifyResolution = 48 };
+                    set(r);
+                    // (with OpenSurface: the faces of the joint in the hollow space are gone, which RefuseOpenSurfaces refuses. The marks are there after a refusal too)
+                    Assert.Equal(file == two && r.RefuseOpenSurfaces ? MeshRobustRepair.OpenSurfaceLost : "", r.Apply() ? "" : r.ResultReason);
+                    Assert.Equal(file == one ? MeshRobustRepair.Losses.None : r.MarkLostSurface || r.RepairLostSurface ? Unclear | MeshRobustRepair.Losses.OpenSurface : Unclear, r.ResultLosses);
+                    Assert.Equal(file == two ? 1 : 0, r.HollowSpacesAcrossBodies);
+                }
+            }
+        }
+
         static DMesh3 MeshTransformed(DMesh3 mesh, Vector3d by)
         {
             var m = new DMesh3(mesh);

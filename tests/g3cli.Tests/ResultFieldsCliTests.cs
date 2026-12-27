@@ -225,6 +225,25 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void LossWarning_NamesAnUnclearHollowSpace()
+        {
+            // two boxes that touch at x = 0, and a wall that runs inward across the joint: a hollow space, or a box stored inside out
+            var a = new DMesh3();
+            foreach (var (center, half, sign) in new[] { (-0.5, new Vector3d(0.5, 1, 1), 1), (0.5, new Vector3d(0.5, 1, 1), 1), (0.0, new Vector3d(0.7, 0.6, 0.6), -1) }) {
+                DMesh3 box = new GridBox3Generator() { Box = new Box3d(new Vector3d(center, 0, 0), half), EdgeVertices = 2, NoSharedVertices = false }.Generate().MakeDMesh();
+                if (MeshMeasurements.VolumeArea(box, box.TriangleIndices(), box.GetVertex).x * sign < 0)
+                    box.ReverseOrientation();
+                new MeshEditor(a).AppendMesh(box);
+            }
+            var repair = new MeshRobustRepair(a) { MarkLostSurface = false };
+            Assert.True(repair.Apply(), repair.ResultReason);
+            var o = new JsonObject();
+            Commands.AddLosses(o, repair);
+            Assert.Equal(new[] { "unclear_hollow_space" }, o["result_losses"].AsArray().Select(S));
+            Assert.Equal("a wall in several bodies together was read as a hollow space, it can also be a body stored inside out: 1", Commands.LossWarning(repair));
+        }
+
+        [Fact]
         public void LossWarning_CountsLostBodies()
         {
             // a hollow cube, and in its hollow a plate far thinner than a cell that crosses itself (a vertex of its top pushed through its bottom): it cannot be put back

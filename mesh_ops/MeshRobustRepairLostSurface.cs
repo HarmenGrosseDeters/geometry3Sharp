@@ -250,6 +250,7 @@ namespace gs
             ResultLosses = c.ResultLosses;
             BodiesPutBack = c.BodiesPutBack;
             BodiesLost = c.BodiesLost;
+            HollowSpacesAcrossBodies = c.HollowSpacesAcrossBodies;
         }
 
         // false if cancelled

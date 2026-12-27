@@ -605,7 +605,12 @@ namespace gs
             /// surfaces without thickness became thin plates. More than LostSurfaceMarkShare of the input's area, eg a flat sheet beside a solid, where the grid step or the alpha wrap made the result (with MarkLostSurface,
             /// ThickenedSurfaceShare); or the whole result is no repair but a solid around the surfaces of the file (with WrapInput; see InputWrapReason and UsedSurfaceThickness)
             /// </summary>
-            ThickenedSurface = 256
+            ThickenedSurface = 256,
+            /// <summary>
+            /// a wall that lies in several bodies of the input together, eg across the joint of two that touch, was read as that of a hollow space (HollowSpacesAcrossBodies). It can also be a body stored inside
+            /// out, whose solid is then missing in the result; the input does not say which. Mostly nothing is lost: look at such a result where it matters
+            /// </summary>
+            UnclearHollowSpace = 2048
         }
         /// <summary> KeepExactOnLoss: the share of the result's solid above which ResultLosses has OpenSpaceFilled </summary>
         public const double OpenSpaceMarkShare = 0.1;
@@ -2455,7 +2460,7 @@ namespace gs
         public int UnclearShellsFilled { get; private set; }
         /// <summary>
         /// the number of hollow spaces in Mesh whose wall lies in several bodies of the last Apply()'s input together and in none of them alone, eg across the joint of two bodies that touch. The wall can
-        /// also be a body inside out; the input does not say which, and the repair takes it for a hollow space, as the winding number of the file does. Only reported
+        /// also be a body inside out; the input does not say which, and the repair takes it for a hollow space, as the winding number of the file does. Above 0 ResultLosses has UnclearHollowSpace
         /// </summary>
         public int HollowSpacesAcrossBodies { get; private set; }
 

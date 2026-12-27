@@ -493,8 +493,16 @@ namespace g3cli
             return "the result is a solid with some thickness around the surfaces of the file, not its repair: " + repair.InputWrapReason;
         }
 
-        /// <summary> the warning for a result that lost surface of the input or made plates of it, "" if none is known </summary>
+        /// <summary> the warning for a result that lost surface of the input or made plates of it, or that has an unclear hollow space, "" if none is known </summary>
         internal static string LossWarning(MeshRobustRepair repair)
+        {
+            string lost = SurfaceWarning(repair);
+            if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.UnclearHollowSpace) == false)
+                return lost;
+            return (lost == "" ? "" : lost + "; ") + "a wall in several bodies together was read as a hollow space, it can also be a body stored inside out: " + repair.HollowSpacesAcrossBodies;
+        }
+
+        static string SurfaceWarning(MeshRobustRepair repair)
         {
             string lost = LostWarning(repair);
             if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.ThickenedSurface) == false || double.IsNaN(repair.ThickenedSurfaceShare))

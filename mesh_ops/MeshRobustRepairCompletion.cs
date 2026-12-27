@@ -131,6 +131,9 @@ namespace gs
             if (measureFilled && ResultPath != ResultPaths.None && CancelF() == false) {
                 FilledSpaceShare = double.IsNaN(filledShare) ? filled_space_share(given, Mesh, grid_cell(), givenTree) : filledShare;
             }
+            // (last: a mark for the reader, no step asks for it)
+            if (HollowSpacesAcrossBodies > 0)
+                ResultLosses |= Losses.UnclearHollowSpace;
             resultTree = null;
             check_read_copy();
             return ok;
