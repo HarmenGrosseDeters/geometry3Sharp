@@ -443,6 +443,23 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        /// <summary> beside two missing sides the winding number of the body falls below 1/2 as well: a closed wall in the solid of the result is a hollow space all the same, and one that runs outward is not </summary>
+        [Fact]
+        public void AWallBesideTwoMissingSides_IsAHollowSpace()
+        {
+            DMesh3 body = Box(Vector3d.Zero, new Vector3d(1, 1, 1)), open = Box(Vector3d.Zero, new Vector3d(1, 1, 1), true, 9);
+            foreach (int t in open.TriangleIndices().ToArray())
+                if (open.GetTriCentroid(t).z > 0.99 || open.GetTriCentroid(t).x > 0.99)
+                    open.RemoveTriangle(t);
+            foreach (Similarity sim in Similarity.All()) {
+                Func<bool, int> count = (inward) => {
+                    DMesh3 given = Invariance.Transformed(Joined(new DMesh3(open, true), Box(new Vector3d(0.6, 0, 0.6), new Vector3d(0.3, 0.3, 0.3), !inward)), sim);
+                    return MeshRobustRepairHollows.Count(given, given, Invariance.Transformed(body, sim)).Filled;
+                };
+                Assert.Equal(sim.Name + ": 1 0", sim.Name + ": " + count(true) + " " + count(false));
+            }
+        }
+
         /// <summary> a wall that is open itself and lies only half in the solid is a scrap beside the hole: it does not refuse the result (Thingi10K 78533). Wholly in the solid it counts </summary>
         [Fact]
         public void AnOpenWallUnderAHole_IsAHollowSpace_OnlyIfAllOfItLiesInTheSolid()

@@ -203,9 +203,9 @@ namespace gs
                     // (each number once: on a large input they are nearly all of the time)
                     double all = tree.FastWindingNumber(p), rest = all - w, asGiven = givenTree == tree ? all : givenTree.FastWindingNumber(p);
                     bool emptyAsGiven = Math.Abs(asGiven) <= 0.25;
-                    // (under a hole of the body around it the winding number of a hollow space is not near 0. The result says how the hole was closed: with the wall in its solid it is one, also
-                    // where the surface that closed the hole runs through the space, which is lost then)
-                    if (w <= -0.75 && rest >= 0.5 && rest < 0.75 && emptyAsGiven == false && asGiven < 0.25 && wallInSolid()) {
+                    // (under a hole of the body around it the winding number of a hollow space is not near 0. The result says how the hole was closed: with the wall in its solid it is one, also where the surface that closed the hole
+                    // runs through the space, which is lost then. Beside a wide hole the number falls below 1/2 as well)
+                    if (w <= -0.75 && rest >= 0.25 && rest < 0.75 && emptyAsGiven == false && asGiven < 0.25 && wallInSolid()) {
                         ++hollow;
                         if (4 * outside <= Points && solid(p)) ++hollowFilled;
                         return;
