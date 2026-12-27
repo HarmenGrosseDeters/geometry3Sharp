@@ -55,7 +55,7 @@ jobs:
           G_QUESTION: ${{ inputs.question }}
           G_FULL_REASON: ${{ inputs.full_reason }}
           G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
-          G_MODELS: ${{ inputs.mode == 'verdicts' && '571' || (inputs.mode == 'web' || inputs.mode == 'abc' || inputs.mode == 'parts') && '103' || inputs.mode == 'fourth' && '241' || inputs.mode == 'library' && '330' || inputs.mode == 'all' && '230' || (inputs.mode == 'third' || inputs.mode == 'sides') && '101' || (inputs.mode == 'new' || inputs.mode == 'full' || inputs.mode == 'xfull') && '96' || inputs.mode == 'near' && '130' || inputs.mode == 'cures' && '30' || inputs.mode == 'known' && '21' || '6' }}
+          G_MODELS: ${{ (inputs.mode == 'verdicts' || inputs.mode == 'moved') && '571' || (inputs.mode == 'web' || inputs.mode == 'web-known' || inputs.mode == 'abc' || inputs.mode == 'parts') && '103' || inputs.mode == 'fourth' && '241' || inputs.mode == 'library' && '330' || inputs.mode == 'all' && '230' || (inputs.mode == 'third' || inputs.mode == 'sides') && '101' || (inputs.mode == 'new' || inputs.mode == 'full' || inputs.mode == 'xfull') && '96' || inputs.mode == 'near' && '130' || inputs.mode == 'cures' && '30' || inputs.mode == 'known' && '21' || '6' }}
           G_VARIANTS: envelope,finished,tolerance,default
           G_SEC_PER_CASE: '70'
           G_SHARDS: ${{ inputs.shards }}

@@ -21,9 +21,9 @@ namespace TetEnvelopeMesher
             if (args.Length == 0) { Console.WriteLine("insertion | mesh <stl files or cube, plate, hollow, antenna, inward, one-inward, turned, open, fin> [-v] | judge <arm> <...> | sides <arm> <...> | judge-faults"); return 2; }
             if (args[0] == "crossing") { foreach (string name in names) CrossingCheck.Run(Path.GetFileNameWithoutExtension(name), StandardMeshReader.ReadMesh(name)); return 0; }
             if (args[0] == "facts") { InputFacts.Run(names[0], names[1], names[2]); return 0; }
-            if (args[0] == "verdict") {       // verdict <file>: only what the class and the default say themselves, with the time of a repeated comparison of the shape (#4374: a refusal for a lost body or a filled hollow space says so)
+            if (args[0] == "verdict" || args[0] == "verdict-class") {       // verdict <file>: only what the class and the default say themselves, with the time of a repeated comparison of the shape (#4374: a refusal for a lost body or a filled hollow space says so)
                 DMesh3 mesh = StandardMeshReader.ReadMesh(names[0]); string id = Path.GetFileNameWithoutExtension(names[0]); TetMesh3 r; TetMeshFidelity f;
-                foreach (string arm in new[] { "library", "default" }) {
+                foreach (string arm in args[0] == "verdict" ? new[] { "library", "default" } : new[] { "library" }) {
                     var sw = Stopwatch.StartNew(); string say;
                     if (arm == "library") { var t = new MeshEnvelopeTetrahedralization(mesh); t.Compute(); r = t.Result; f = t.Fidelity; say = t.Status + " " + t.Error; }
                     else { var t = new MeshTetrahedralization(mesh) { FillEnclosedCavities = false }; t.Compute(); r = t.Result; f = t.Fidelity; say = t.Status + " " + t.Error; }
