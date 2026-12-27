@@ -61,12 +61,22 @@ namespace gs
         /// </summary>
         internal static bool HasIntersectionWith(DMesh3 mesh, Func<int, bool> isFill, Func<int, int, bool> alsoIf = null)
         {
-            Func<int, int, bool> pairOf = (ta, tb) => {
+            return self_intersection_pairs(mesh, 1, pairs_with(mesh, isFill, alsoIf)).Count > 0;
+        }
+
+        // all pairs that HasIntersectionWith asks for, each once, sorted
+        internal static List<Index2i> IntersectionPairsWith(DMesh3 mesh, Func<int, bool> isFill)
+        {
+            return self_intersection_pairs(mesh, int.MaxValue, pairs_with(mesh, isFill, null));
+        }
+
+        static Func<int, int, bool> pairs_with(DMesh3 mesh, Func<int, bool> isFill, Func<int, int, bool> alsoIf)
+        {
+            return (ta, tb) => {
                 if (!isFill(ta) && !isFill(tb)) return false;
                 Triangle3d A = triangle(mesh, ta), B = triangle(mesh, tb);
                 return Remesher.pair_intersects(mesh.GetTriangle(ta), ref A, mesh.GetTriangle(tb), ref B) && (alsoIf == null || alsoIf(ta, tb));
             };
-            return self_intersection_pairs(mesh, 1, pairOf).Count > 0;
         }
 
         /// <summary> the intersecting triangle pairs (see SelfIntersections), each once, sorted </summary>
