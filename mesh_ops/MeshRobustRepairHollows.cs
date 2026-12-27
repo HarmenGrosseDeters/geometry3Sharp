@@ -295,7 +295,7 @@ namespace gs
                 if (solid(shell.GetTriCentroid(t) - off * normal)) ++yes;
             }
             if (10 * yes > asked && 10 * yes < 9 * asked) ++Between;     // (run branch)
-            return PartIsEnough ? 10 * yes > asked : asked > 0 && 10 * yes >= 9 * asked;
+            return PartIsEnough && shell.IsClosed() ? 10 * yes > asked : asked > 0 && 10 * yes >= 9 * asked;
         }
 
         static void mark_thin(Shell[] shells, DMesh3 reading, DMesh3 result)
