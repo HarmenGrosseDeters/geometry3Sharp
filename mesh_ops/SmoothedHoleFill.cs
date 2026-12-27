@@ -489,21 +489,28 @@ namespace gs
         // same triangles and positions under the same ids (#4081)
         void refine_to_length(EdgeLoop useLoop)
         {
-            if (!(mean_inner_edge(FillTriangles) > ClearlyCoarser * TargetEdgeLength))
+            double coarseEdge = mean_inner_edge(FillTriangles);
+            if (!(coarseEdge > ClearlyCoarser * TargetEdgeLength))
                 return;
             int[] coarse = FillTriangles, coarseVertices = FillVertices;
             var surface = new DMesh3(new DSubmesh3(Mesh, coarse).SubMesh);
             var target = new MeshProjectionTarget(surface, new DMeshAABBTree3(surface, true));
-            // (KeepNarrowGaps stays closest to the coarse fill, but keeps more long edges; the last one, without safeguards, splits also the few triangles of a small hole)
-            for (int way = 0; way < 3; ++way) {
+            // The first two ways let the edges grow towards the long edges of the rim: without that each pass flattens more triangles there, up to 60 % of the
+            // fill. In a slot, or a hole with few edges, that leaves the triangles far too long; the other three come next, and if they fail too, the first
+            // fill that was only too coarse is taken. (KeepNarrowGaps stays closest to the coarse fill, but keeps more long edges; the way without
+            // safeguards splits also the few triangles of a small hole)
+            int tooCoarse = -1;
+            for (int k = ZzOld ? 2 : 0; k <= RefineWays; ++k) {
+                int way = k < RefineWays ? k : tooCoarse;
+                if (way < 0) break;
                 RegionSnapshot before = new RegionSnapshot(Mesh);
                 before.Ensure(coarse, 0);
-                var remesh = new RegionRemesher(Mesh, coarse) { SeparateSweeps = way < 2, KeepNarrowGaps = way == 0, EnableSmoothing = SmoothAlpha > 0, SmoothSpeedT = 0.5 };
-                if (way == 2) remesh.MinTriangleQuality = 0;
+                var remesh = new RegionRemesher(Mesh, coarse) { SeparateSweeps = way < 4, KeepNarrowGaps = way == 0 || way == 2, GradeFromFixedEdges = way < 2, EnableSmoothing = SmoothAlpha > 0, SmoothSpeedT = 0.5 };
+                if (way == 4) remesh.MinTriangleQuality = 0;
                 remesh.SetTargetEdgeLength(TargetEdgeLength);
                 remesh.SetProjectionTarget(target);
                 bool ok = true;
-                for (int k = 0; k < RefinePasses && ok; ++k) {
+                for (int pass = 0; pass < RefinePasses && ok; ++pass) {
                     remesh.BasicRemeshPass();
                     ok = !runs_away(remesh.Mesh, TargetEdgeLength, BlownUpTriangles, BlownUpArea);
                 }
@@ -511,12 +518,18 @@ namespace gs
                 bool placed = remesh.BackPropropagate();
                 FillTriangles = remesh.CurrentBaseTriangles;
                 MostTriangles = Math.Max(MostTriangles, FillTriangles.Length);
-                if (placed && !DeclineRefinedForTests && mean_inner_edge(FillTriangles) <= ClearlyCoarser * TargetEdgeLength && mend_and_check(FillTriangles) && (without_tiny(FillTriangles) || (!ZzOld && flip_tiny(FillTriangles)))) {
+                double edge = mean_inner_edge(FillTriangles);
+                bool fine = edge <= ClearlyCoarser * TargetEdgeLength;
+                bool finer = way < 2 && ClearlyCoarser * edge < coarseEdge && (tooCoarse < 0 || k == RefineWays);
+                bool good = placed && !DeclineRefinedForTests && (fine || finer) && mend_and_check(FillTriangles) && (without_tiny(FillTriangles) || (!ZzOld && ZzFlip() && flip_tiny(FillTriangles)));
+                if (good && !fine && k < RefineWays) tooCoarse = way;
+                if (good && (fine || k == RefineWays)) {
                     MeshVertexSelection inner = new MeshVertexSelection(Mesh);
                     MeshFaceSelection tris = new MeshFaceSelection(Mesh);
                     tris.Select(FillTriangles);
                     inner.SelectInteriorVertices(tris);
                     FillVertices = inner.ToArray();
+                    ZzLog += $" way{k}.{way},{ZzPoor(FillTriangles)}";
                     return;
                 }
                 if (!before.Restore(useLoop, FillTriangles)) RestoreIncomplete = true;
@@ -570,7 +583,7 @@ namespace gs
 
         internal double SmallFill = 1000;       // triangles (a field for the tests)
         const double ClearlyCoarser = 1.2;
-        const int RefinePasses = 15;
+        const int RefinePasses = 15, RefineWays = 5;
         internal bool DeclineRefinedForTests;
 
         // the mean length of the edges between two triangles of the fill, NaN if there are none
@@ -790,25 +803,29 @@ namespace gs
             return sound || FillIsSound(Mesh, tris);
         }
 
+        public static bool ZzOld; public static string ZzLog = "", ZzTrial = "T- 0 0";
+        static double ZQ(Vector3d a, Vector3d b, Vector3d c) { double l = (b - a).LengthSquared + (c - b).LengthSquared + (a - c).LengthSquared; return l > 0 ? 4 * Math.Sqrt(3) * 0.5 * (b - a).Cross(c - a).Length / l : 0; }
+        bool ZzFlip() { ZzLog += " flip"; return true; }
+        string ZzPoor(int[] ts) { int a = 0, b = 0; foreach (int x in ts) { var q = Mesh.GetTriangle(x); double z = ZQ(Mesh.GetVertex(q.a), Mesh.GetVertex(q.b), Mesh.GetVertex(q.c)); if (z < 0.01) a++; if (z < 0.2) b++; } return $"{100.0 * a / ts.Length:F2},{100.0 * b / ts.Length:F2}"; }
+        static double ZD(DMeshAABBTree3 t, Vector3d p) { int id = t.FindNearestTriangle(p); return Math.Sqrt(MeshQueries.TriangleDistance(t.Mesh, id, p).DistanceSquared); }
         bool without_tiny(int[] tris) { return !HasSliver(Mesh, tris) && !HoleFillDegenerate.Spoils(Mesh, tris); }
 
         // A sound fine fill of up to 472,000 triangles was thrown away for one or a few triangles without a real area, and made again for nothing (#4081): tiny ones where
         // edges of the rim are far shorter than the others, and slivers that can be flipped only since mend_and_check() has moved a vertex next to
         // them. So flip the longest edges of those too. True if the fill has none any more and is still sound. (A fill that is declined is put back by the caller)
-        public static bool ZzOld; public static string ZzLog = "", ZzTrial = "T- 0 0";
-        bool flip_tiny(int[] tris)
+        internal bool flip_tiny(int[] tris)
         {
             HoleFillDegenerate least = HoleFillDegenerate.Of(Mesh);
             var fill = new HashSet<int>(tris);
             var work = new List<int>();
             foreach (int tid in tris) if (Mesh.IsTriangle(tid) && is_tiny(Mesh, tid, least)) work.Add(tid);
             work.Sort();
-            // (a flip can make its neighbour possible, as in RemoveFlatCaps)
+            // (as RemoveFlatCaps: a flip can make its neighbour possible, and none makes a new one)
             for (int before = work.Count + 1; work.Count > 0 && work.Count < before; ) {
                 before = work.Count;
-                work.RemoveAll(tid => !is_tiny(Mesh, tid, least) || try_flip_cap(Mesh, tid, fill, least));
+                work.RemoveAll(tid => try_flip_cap(Mesh, tid, fill, least));
             }
-            bool zg = without_tiny(tris) && FillIsSound(Mesh, tris); ZzLog += " mend" + tris.Length + (zg ? "O" : ""); return zg;
+            return without_tiny(tris) && FillIsSound(Mesh, tris);
         }
 
         static bool is_tiny(DMesh3 mesh, int tid, HoleFillDegenerate least)
