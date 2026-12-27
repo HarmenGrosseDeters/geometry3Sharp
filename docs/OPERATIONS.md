@@ -13,7 +13,7 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 
 | Guide | Topics covered |
 |---|---|
-| [Getting Started](guides/getting-started.md) | Project file (`geometry3Sharp_netstandard.csproj`), targets, `g3` vs. `gs`, `DMesh3` conventions, Unity interop |
+| [Getting Started](guides/getting-started.md) | Project file (`geometry3Sharp_netstandard.csproj`), targets, `g3` vs. `gs`, `DMesh3` conventions, `System.Numerics` & Unity interop |
 | [File Formats & I/O](guides/file-formats.md) | OBJ, STL, OFF, PLY, 3MF, glTF/GLB, XYZ, g3mesh, UTM precision, `PolyMeshIO`, `TetMeshWriter`, `HeightGridReader`, `GeoTiffReader`, `LasReader` |
 | [Booleans & Imprinting](guides/booleans-and-imprint.md) | `ExactMeshBoolean`, `ExactMeshPartition`, `ToleranceBandBoolean`, `ExactMesh`, `SolidBooleanPipeline`, `ExactMeshImprint`, validation checklist |
 | [Repair & Wrapping](guides/repair-and-wrapping.md) | `MeshAutoRepair`, `MeshRobustRepair`, hole fillers, `MeshWindingNumberSolidify`, `MeshAlphaWrap`, `PassageWrap` |
@@ -33,6 +33,7 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 | Task | Main classes | Guide | Example |
 |---|---|---|---|
 | Build meshes, procedural generators | `DMesh3`, `TrivialBox3Generator`, `GridBox3Generator`, `Sphere3Generator_NormalizedCube`, `CappedCylinderGenerator`, `Cylinder3Generator` *(experimental)* | [Getting Started](guides/getting-started.md) | [MeshConstructionExample](examples/MeshConstructionExample.cs) |
+| Convert `g3` math types to/from `System.Numerics` (.NET 8+) | `SystemNumericsInterop` (`ToNumerics`, `ToG3`, `ToG3Double`, `ToMatrix4x4`, `ToFrame3f`, `ToFrame3d`, `AsNumericsSpan`, `AsG3Span`) | [Getting Started](guides/getting-started.md#systemnumerics-interop-net-8) | [SystemNumericsInteropExample](examples/SystemNumericsInteropExample.cs) |
 | Read / write OBJ, STL, OFF, PLY, 3MF, glTF/GLB, XYZ | `StandardMeshReader`, `StandardMeshWriter`, `PLYReader`/`Writer`, `ThreeMFReader`/`Writer`, `ThreeMFTransform` *(experimental)*, `GLTFReader`/`Writer` | [File Formats](guides/file-formats.md) | [MeshIOExample](examples/MeshIOExample.cs) |
 | Exact booleans (binary, n-ary, winding predicates, resolve) | `ExactMeshBoolean`, `ExactMeshBoolean.AtLeast`, `ExactMeshBoolean.Resolve` | [Booleans](guides/booleans-and-imprint.md) | [ExactMeshBooleanExample](examples/ExactMeshBooleanExample.cs), [UnionTreeExample](examples/UnionTreeExample.cs) (many overlapping bodies: one call or a tree of pairwise unions) |
 | Exact multi-material conformal partition (shared-vertex `NTMesh3` complex, per-material 2-manifold extraction, exact volumes, walls between materials) | `ExactMeshPartition`, `PartitionMaterialRule`, `MaterialVolumeInterval`, `MaterialInterface`, `SharedThreeWitness` | [Booleans](guides/booleans-and-imprint.md#exact-multi-material-partition-exactmeshpartition) | [ExactMeshPartitionExample](examples/ExactMeshPartitionExample.cs) |
