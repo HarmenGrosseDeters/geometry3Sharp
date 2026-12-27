@@ -123,6 +123,67 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TheCounts_AreThoseOfTheLastRun()
+        {
+            var repair = new MeshAutoRepair(Join(Box(0, 10), Box(3, 6, true), Box(1, 2, true, 20)));
+            Assert.True(repair.Apply());
+            Assert.Equal((1, 1), (repair.KeptHollowSpaces, repair.DoubtfulHollowSpaces));
+            repair.KeepHollowSpaces = false;
+            Assert.True(repair.Apply());
+            Assert.Equal((0, 0, 0), (repair.KeptHollowSpaces, repair.DoubtfulHollowSpaces, repair.UnclearHollowSpaces));
+        }
+
+        sealed class Look : PipelineStep
+        {
+            public DMesh3 Seen;
+            public override string Name => "Look";
+            public override FuzzStepResult Run(DMesh3 m, Random rng) { Seen = new DMesh3(m); return new FuzzStepResult(); }
+        }
+
+        // #4341: a chain of the nightly fuzzer, shortened. The repair filled the hollow space that the boolean before it had made, and the test spoke of the boolean after it
+        [Fact]
+        public void AHollowSpaceThatABooleanMade_StaysOne()
+        {
+            const string made = "cylinder 3 73 | NearDegenerateSolidBoolean 580153 | ExactBoolean 85774";
+            DMesh3 After(string chain)
+            {
+                var look = new Look();
+                PipelineFailure f = PipelineFuzzer.Run(PipelineChain.Parse(chain + " | Look 1"), new PipelineOptions { Steps = PipelineFuzzer.AllSteps.Concat(new[] { look }).ToList(), InvarianceRate = 0 });
+                Assert.True(f == null, f?.ToString());
+                return look.Seen;
+            }
+            DMesh3 before = After(made), repaired = After(made + " | AutoRepair 709716");
+            Assert.Equal(0.11679, Invariance.Volume(before), 5);
+            AssertVolume(Invariance.Volume(before), repaired);
+            AssertVolume(Invariance.Volume(before), Repaired(before).Mesh);
+        }
+
+        static DMesh3 Brick(double x0, double x1, double y0, double y1, double z0, double z1, bool inward)
+        {
+            DMesh3 m = new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(x0, y0, z0), new Vector3d(x1, y1, z1))), NoSharedVertices = false }.Generate().MakeDMesh();
+            if (Invariance.Volume(m) < 0 != inward)
+                m.ReverseOrientation();
+            return m;
+        }
+
+        // a part that runs inward and sticks out of the body: a hole that was modelled as a part of its own, or a solid that is turned wrong. It is cut out, as in the booleans, and marked
+        [Fact]
+        public void AKeptWallThatReachesOut_IsDoubtful()
+        {
+            foreach (Similarity s in Similarity.All())
+                foreach (double top in new[] { 9, 10, 10.1, 12 }) {     // in the body, on its skin, out of it a little, out of it by a third
+                    DMesh3 m = Join(Box(0, 10), Box(1, 2, true), Brick(4, 6, 4, 6, 6, top, true));
+                    MeshAutoRepair repair = Repaired(Invariance.Transformed(m, s));
+                    Assert.Equal(s.Name + top + ": 2", s.Name + top + ": " + repair.KeptHollowSpaces);
+                    Assert.Equal(s.Name + top + (top > 10 ? ": 1" : ": 0"), s.Name + top + ": " + repair.DoubtfulHollowSpaces);
+                }
+            // (a flat one, thinner than the points are moved in; and one that a solid fills in part)
+            Assert.Equal(0, Repaired(Join(Box(0, 10), Brick(1, 9, 1, 9, 5, 5.0002, true))).DoubtfulHollowSpaces);
+            Assert.Equal(0, Repaired(Join(Box(0, 10), Brick(1, 9, 1, 9, 9.9998, 10, true))).DoubtfulHollowSpaces);
+            Assert.Equal(0, Repaired(Join(Box(0, 10), Box(3, 6, true), Brick(3, 6, 3, 6, 3, 4, false))).DoubtfulHollowSpaces);
+        }
+
+        [Fact]
         public void AWallOfWhichTooLittleIsLeft_IsFilled_AndCounted()
         {
             // (two of the four faces of a tetrahedron)

@@ -38,5 +38,19 @@ namespace g3cli.Tests
             Assert.Equal(0, I(r["hollow_spaces_unclear"]));
             Assert.Equal(freePartTurnedWrong, r["warnings"].AsArray().Any(w => S(w).Contains("only turned wrong")));
         }
+
+        [Fact]
+        public void Auto_WarnsOfAWallThatReachesOut()
+        {
+            var mesh = new DMesh3();
+            Box(mesh, 0, 10, false);
+            Box(mesh, 4, 8, true, 3);       // (x from 7 to 11)
+            string input = m.Path_("hollow_reaching.obj");
+            StandardMeshWriter.WriteMesh(input, mesh, WriteOptions.Defaults);
+            var (exit, r) = Run("repair", input, m.Path_("hollow_reaching_out.obj"), "--method", "auto", "--compact");
+            Assert.Equal(0, exit);
+            Assert.Equal((1, 1), (I(r["hollow_spaces_kept"]), I(r["hollow_spaces_doubtful"])));
+            Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("reaches out of the solid"));
+        }
     }
 }
