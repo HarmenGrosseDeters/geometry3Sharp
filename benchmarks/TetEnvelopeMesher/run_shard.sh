@@ -18,10 +18,12 @@ CURED="112530 331745 325076 325084 226679 77525 99029 288447 314748"
 FRESH="$(dirname "$0")/fresh100b.txt"
 # third: 100 more that no arm has seen (fresh100c.txt, drawn with the seed 2026122602), the setting of registration 8092535797 against SurfaceTolerance with its second improvement
 THIRD="$(dirname "$0")/fresh100c.txt"
+# fourth: 240 more that no tet run has used (fresh240d.txt, drawn with the seed 2026122703): the class of the library, SurfaceTolerance with its second improvement and the default, the first two with both checks, the default with the judge. fourth-pilot: five models seen before, for the harness
+FOURTH="$(dirname "$0")/fresh240d.txt"
 # all: every model of the runs near and third, envelope-grow alone (to compare the bits of a changed prototype with those runs)
 # library: every known model, the class of the library against this prototype, SurfaceTolerance and the default
 # near: late rounds only near the bad tets (after registration 8092244466), with and without, sizes growing at once, on the 29 known models and those of the second run
-case "$MODE" in near) IDS="$KNOWN $CURED $(tr '\n' ' ' < "$FRESH")";; new) IDS="$(tr '\n' ' ' < "$FRESH")";; all) IDS="$KNOWN $CURED $(cat "$FRESH" <(echo) "$THIRD" | tr '\n' ' ')";; library) IDS="$KNOWN $CURED $(cat "$LIST" <(echo) "$FRESH" <(echo) "$THIRD" | tr '\n' ' ')";; third|sides) IDS="$(tr '\n' ' ' < "$THIRD")";; cures) IDS="$KNOWN $CURED";; xpilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; xfull) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
+case "$MODE" in fourth) IDS="$(tr '\n' ' ' < "$FOURTH")";; fourth-pilot) IDS="126286 65587 627441 81262 1772294";; near) IDS="$KNOWN $CURED $(tr '\n' ' ' < "$FRESH")";; new) IDS="$(tr '\n' ' ' < "$FRESH")";; all) IDS="$KNOWN $CURED $(cat "$FRESH" <(echo) "$THIRD" | tr '\n' ' ')";; library) IDS="$KNOWN $CURED $(cat "$LIST" <(echo) "$FRESH" <(echo) "$THIRD" | tr '\n' ' ')";; third|sides) IDS="$(tr '\n' ' ' < "$THIRD")";; cures) IDS="$KNOWN $CURED";; xpilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; xfull) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
 [ "$SHARD" = 0 ] && IDS="$IDS 218730"
 k=0
 for id in $IDS; do
@@ -39,11 +41,12 @@ for id in $IDS; do
     for arm in envelope-grow finished; do timeout 2400 dotnet "$DLL" sides $arm "$f" 2> "$DIR/err" | tee -a "$OUT"; rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] || echo "$id | $arm | EXIT $rc" | tee -a "$OUT"; done
     rm -f "$f"; continue
   fi
-  ARMS="envelope finished tolerance default"; [ "$MODE" = cures ] && ARMS="envelope envelope-grow"; [ "$MODE" = new ] && ARMS="envelope finished envelope-grow"; [ "$MODE" = third ] && ARMS="envelope-grow finished"; [ "$MODE" = all ] && ARMS="envelope-grow"; [ "$MODE" = library ] && ARMS="library finished default"; [ "$MODE" = near ] && ARMS="envelope-grow envelope-both"
+  ARMS="envelope finished tolerance default"; [ "$MODE" = cures ] && ARMS="envelope envelope-grow"; [ "$MODE" = new ] && ARMS="envelope finished envelope-grow"; [ "$MODE" = third ] && ARMS="envelope-grow finished"; [ "$MODE" = all ] && ARMS="envelope-grow"; [ "$MODE" = library ] && ARMS="library finished default"; [ "${MODE%-pilot}" = fourth ] && ARMS="library finished default"; [ "$MODE" = near ] && ARMS="envelope-grow envelope-both"
   # library: the prototype runs on the first sample only, the runs 52057625276 and 52059209824 have its bits for the other 229
   [ "$MODE" = library ] && grep -qx "$id" "$LIST" && ARMS="library envelope-grow finished default"
   for arm in $ARMS; do
-    timeout 900 dotnet "$DLL" judge $arm "$f" 2> "$DIR/err" | tee -a "$OUT"; rc=${PIPESTATUS[0]}
+    SIDES=""; [ "${MODE%-pilot}" = fourth ] && [ "$arm" != default ] && SIDES="-sides"       # (the default is in no bar, and the second check takes minutes on its hundreds of thousands of tets)
+    timeout $([ -n "$SIDES" ] && echo 1800 || echo 900) dotnet "$DLL" judge $arm "$f" $SIDES 2> "$DIR/err" | tee -a "$OUT"; rc=${PIPESTATUS[0]}
     [ "$rc" -eq 0 ] || echo "$id | $arm | EXIT $rc $(head -c 300 "$DIR/err" | head -n 1 | sed "s#$DIR##g")" | tee -a "$OUT"
     # library: it refuses open inputs, so the other methods are not timed on them
     [ "$arm" = library ] && grep -q "^$id | library | starts, open" "$OUT" && break

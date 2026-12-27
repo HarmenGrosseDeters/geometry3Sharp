@@ -30,6 +30,7 @@ namespace TetEnvelopeMesher
                     Console.WriteLine($"{id} | {arm} | {s:F1} s | computed, {(r == null ? 0 : r.Tets.Count)} tets");       // (kept if the judge is cut off)
                     Console.WriteLine($"{id} | {arm} | {s:F1} s | {Judge.Line(r, mesh, out _)} | {note}");
                     if (r != null && r.Tets.Count > 0 && args.Contains("-i")) Console.WriteLine($"{id} | {arm} | independent: {IndependentChecker.Check(surf, ToTets(r)).Line()}");
+                    if (r != null && r.Tets.Count > 0 && args.Contains("-sides")) { var sc = Stopwatch.StartNew(); Console.WriteLine($"{id} | {arm} | sides | {SideCheck.Run(r, EnvelopeMesher.Oriented(mesh)).Line()} | {sc.Elapsed.TotalSeconds:F0} s | bits {Hash(r)}"); }
                 }
                 return 0;
             }

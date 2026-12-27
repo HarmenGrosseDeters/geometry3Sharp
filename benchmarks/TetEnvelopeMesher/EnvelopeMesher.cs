@@ -102,6 +102,7 @@ namespace TetEnvelopeMesher
         // a closed shell with some triangles turned the other way has no inside: the winding number is a fraction all around them, and the labels leak (81262: 2.7 times the volume, 75275: 1.4 times). Every
         // component gets one orientation, that of the larger part of its area, as the exact boolean reads it (OrientationModes.AreaMajority). Open inputs stay as they are: where more than two faces meet the pairs
         // are a guess, and 32 of 78 edges of 180694 still disagreed afterwards, with three times the border that nothing covers
+        internal static DMesh3 Oriented(DMesh3 given) { var c = new DMesh3(given); new MergeCoincidentEdges(c) { MergeDistance = 0 }.Apply(); return new EnvelopeMesher().oriented(c); }       // (for SideCheck: its winding sums need one orientation per component)
         DMesh3 oriented(DMesh3 given)
         {
             int before = MeshRepairMetrics.InconsistentlyOrientedEdges(given); if (before == 0 || !given.IsClosed()) return given;
