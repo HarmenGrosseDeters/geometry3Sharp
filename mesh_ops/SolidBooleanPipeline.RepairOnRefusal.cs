@@ -642,6 +642,7 @@ namespace gs
                 if ((!ok && !sheetsLost) || robust.Mesh.TriangleCount == 0)
                     e.Refused = robust.ResultReason != "" ? robust.ResultReason : "no triangles left";
                 else {
+                    robust.CloseContacts();       // (what touched in the solid touches in the copy: the gap of the repair is for meshes that have to be clean)
                     e.Repaired = robust.Mesh;
                     e.RepairedTimestamp = robust.Mesh.Timestamp;
                     e.Path = robust.ResultPath;

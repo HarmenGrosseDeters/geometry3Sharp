@@ -852,6 +852,7 @@ namespace gs
         {
             reset_apply_state();
             frameScale = 1;
+            movedApart.Clear();
             LastFrameScale = 1;
             phase_timer.Restart();
             // unused vertices are no part of the solid, but far away they would make every threshold relative to the
