@@ -9,6 +9,33 @@ namespace gs
     // MeshMiteredOffset, one run of the offset in the centred, scaled frame: pieces, booleans, repair and checks.
     public partial class MeshMiteredOffset
     {
+        /// <summary>
+        /// The unit normal of the triangle (a, b, c), or false where the offset cannot use the triangle: it is collinear up to rounding, or its prism of height d on a side that is offset
+        /// (doPos: along the normal, doNeg: against it) is not positively oriented. The edges are scaled by a power of two, so that tiny valid components do not underflow.
+        /// </summary>
+        internal static bool offset_face_normal(Vector3d a, Vector3d b, Vector3d c, double d, bool doPos, bool doNeg, out Vector3d normal)
+        {
+            normal = Vector3d.Zero;
+            Vector3d e1 = b - a, e2 = c - a, e3 = c - b;
+            double maxEdgeComp = Math.Max(max_abs(e1), Math.Max(max_abs(e2), max_abs(e3)));
+            if (!(maxEdgeComp > 0)) return false;
+            int eExp = pow2_exp(maxEdgeComp);
+            Vector3d se1 = scale_vec(e1, -eExp), se2 = scale_vec(e2, -eExp), se3 = scale_vec(e3, -eExp);
+            double maxEdgeSq = Math.Max(se1.LengthSquared, Math.Max(se2.LengthSquared, se3.LengthSquared));
+            Vector3d n = se1.Cross(se2);
+            double len = n.Length;
+            if (!MathUtil.IsFinite(len) || !(len > 1e-12 * maxEdgeSq))
+                return false;
+            Vector3d unitN = n / len;
+            Vector3d off = d * unitN;
+            if (doPos && ExactPredicates.Orient3d(a, b, c, a + off) <= 0)
+                return false;
+            if (doNeg && ExactPredicates.Orient3d(a - off, b - off, c - off, a) <= 0)
+                return false;
+            normal = unitN;
+            return true;
+        }
+
         bool compute_in_work_frame(Vector3d[] workVerts, List<Index3i> tris, double dWork, bool resolvedSelfOverlap,
             out DMesh3 res, out bool booleanRoundingClean, out DMesh3 refWorkMesh, out List<(Vector3d a, Vector3d b)> refBoundaryEdges,
             bool allowOctreeDrop = true)
@@ -36,28 +63,12 @@ namespace gs
             bool doNeg = Mode == OffsetModes.Inward || Mode == OffsetModes.DoubleSided;
 
             // Validate triangles against collinearity/slivers and exact prism orientation before building topology.
-            // Rescale edge vectors by a power of two per triangle so tiny valid components do not underflow.
             var faceValid = new bool[nt];
             var faceNormal = new Vector3d[nt];
             int validFaces = 0;
             for (int t = 0; t < nt; ++t) {
                 Index3i f = tris[t];
-                Vector3d a = workVerts[f.a], b = workVerts[f.b], c = workVerts[f.c];
-                Vector3d e1 = b - a, e2 = c - a, e3 = c - b;
-                double maxEdgeComp = Math.Max(max_abs(e1), Math.Max(max_abs(e2), max_abs(e3)));
-                if (!(maxEdgeComp > 0)) continue;
-                int eExp = pow2_exp(maxEdgeComp);
-                Vector3d se1 = scale_vec(e1, -eExp), se2 = scale_vec(e2, -eExp), se3 = scale_vec(e3, -eExp);
-                double maxEdgeSq = Math.Max(se1.LengthSquared, Math.Max(se2.LengthSquared, se3.LengthSquared));
-                Vector3d n = se1.Cross(se2);
-                double len = n.Length;
-                if (!MathUtil.IsFinite(len) || !(len > 1e-12 * maxEdgeSq))
-                    continue;
-                Vector3d unitN = n / len;
-                Vector3d off = dWork * unitN;
-                if (doPos && ExactPredicates.Orient3d(a, b, c, a + off) <= 0)
-                    continue;
-                if (doNeg && ExactPredicates.Orient3d(a - off, b - off, c - off, a) <= 0)
+                if (!offset_face_normal(workVerts[f.a], workVerts[f.b], workVerts[f.c], dWork, doPos, doNeg, out Vector3d unitN))
                     continue;
                 faceNormal[t] = unitN;
                 faceValid[t] = true;

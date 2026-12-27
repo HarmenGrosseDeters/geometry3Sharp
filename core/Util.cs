@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -219,6 +219,9 @@ namespace g3
 
 
         // conversion to/from bytes
+#if NET8_0_OR_GREATER
+        [System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Non-generic Marshal structure marshaling requires dynamic code generation under NativeAOT.")]
+#endif
         public static byte[] StructureToByteArray(object obj)
         {
             int len = Marshal.SizeOf(obj);
@@ -230,6 +233,9 @@ namespace g3
             return arr;
         }
 
+#if NET8_0_OR_GREATER
+        [System.Diagnostics.CodeAnalysis.RequiresDynamicCode("Non-generic Marshal structure marshaling requires dynamic code generation under NativeAOT.")]
+#endif
         public static void ByteArrayToStructure(byte[] bytearray, ref object obj)
         {
             int len = Marshal.SizeOf(obj);
