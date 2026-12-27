@@ -214,6 +214,8 @@ namespace geometry3Sharp.Unity.Tests
             Assert.Equal(fullData.Colors, fromDirect.Colors);
             Assert.Equal(fullData.Indices, fromDirect.Indices);
             Assert.Equal(fullData.SubMeshes, fromDirect.SubMeshes);
+            Assert.Equal(0, directMesh.GetSubMesh(0).indexStart);
+            Assert.Equal(3, directMesh.GetSubMesh(1).indexStart);
 
             // Path 2: Writable Mesh.MeshData buffer
             Mesh.MeshDataArray mda = Mesh.AllocateWritableMeshData(1);
@@ -322,6 +324,7 @@ namespace geometry3Sharp.Unity.Tests
             Assert.Equal(box, box.ToUnityBounds(axis).ToG3Bounds(axis));
             Assert.Equal(default(Bounds), AxisAlignedBox3f.Empty.ToUnity());
             Assert.Throws<ArgumentException>(() => new AxisAlignedBox3f(float.NaN, 0f, 0f, 1f, 1f, 1f).ToUnity());
+            Assert.Throws<ArgumentException>(() => new AxisAlignedBox3f(1f, float.NaN, 0f, 0f, 1f, 1f).ToUnity());
             Assert.Throws<ArgumentException>(() => new AxisAlignedBox3f(float.MinValue, 0f, 0f, float.MaxValue, 0f, 0f).ToUnity());
 
             // Ray round-trip.
@@ -339,6 +342,7 @@ namespace geometry3Sharp.Unity.Tests
         {
             var emptyData = new UnityMeshData(Array.Empty<Vector3f>(), Array.Empty<int>());
             var mesh = CreateProceduralBoxWithAttributes().ToUnityMesh(name: "Initial");
+            mesh.indexFormat = IndexFormat.UInt32;
             Assert.True(mesh.vertexCount > 0);
             Assert.True(mesh.subMeshCount > 0);
 
@@ -346,6 +350,10 @@ namespace geometry3Sharp.Unity.Tests
             Assert.Equal(0, mesh.vertexCount);
             Assert.Equal(0, mesh.subMeshCount);
             Assert.Equal(IndexFormat.UInt16, mesh.indexFormat);
+
+            // Stub rejects index 65535 (0xFFFF) when IndexFormat is UInt16.
+            var strictMesh = new Mesh { indexFormat = IndexFormat.UInt16, vertices = new Vector3[65535], subMeshCount = 1 };
+            Assert.Throws<InvalidOperationException>(() => strictMesh.SetTriangles(new[] { 0, 1, 65535 }, 0, 3, 0));
 
             Mesh.MeshDataArray mda = Mesh.AllocateWritableMeshData(1);
             emptyData.ApplyTo(mda[0]);
@@ -396,12 +404,14 @@ namespace geometry3Sharp.Unity.Tests
             string pkgDir = Path.Combine(root, "addons", "geometry3Sharp.Unity");
             string forbidden = "gradient" + "space";
 
-            // package.json must use neutral name and omit forbidden token.
+            // package.json must use neutral name, repository directory, and omit forbidden token.
             string packageJson = File.ReadAllText(Path.Combine(pkgDir, "package.json"));
             Assert.Contains("\"name\": \"com.geometry3sharp.robust.unity\"", packageJson);
             Assert.Contains("\"unity\": \"2021.3\"", packageJson);
             Assert.Contains("\"license\": \"BSL-1.0\"", packageJson);
+            Assert.Contains("\"directory\": \"addons/geometry3Sharp.Unity\"", packageJson);
             Assert.DoesNotContain(forbidden, packageJson, StringComparison.OrdinalIgnoreCase);
+            Assert.True(File.Exists(Path.Combine(pkgDir, "LICENSE.md")), "Missing LICENSE.md in UPM package directory.");
 
             // No file in the Unity add-on or its tests may mention the old company/package identifier.
             foreach (string sub in new[]
@@ -446,9 +456,6 @@ namespace geometry3Sharp.Unity.Tests
                         continue;
                     }
 
-                    if (name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
-                        continue;
-
                     string metaPath = file + ".meta";
                     Assert.True(File.Exists(metaPath), $"Missing .meta file for UPM asset: {file}");
 
@@ -468,7 +475,7 @@ namespace geometry3Sharp.Unity.Tests
             }
 
             CheckDirectory(pkgDir);
-            Assert.True(checkedAssets >= 6, $"Expected at least 6 UPM assets with .meta files, found {checkedAssets}.");
+            Assert.True(checkedAssets >= 8, $"Expected at least 8 UPM assets with .meta files, found {checkedAssets}.");
         }
 
         private static void ValidateMeta(string metaPath, string expectedToken, Regex guidRegex, HashSet<string> guids)

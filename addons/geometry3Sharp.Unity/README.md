@@ -14,11 +14,27 @@ Actual Unity Editor package import, assembly-definition resolution, `G3_USING_UN
 
 ## Supplying `geometry3Sharp` in a Unity Project
 
-Because `geometry3Sharp.Unity.asmdef` declares `"references": ["geometry3Sharp"]`, supply the core library in one of two ways (neither path has been run inside a Unity Editor yet; `.csproj` is for `dotnet`/NuGet builds only):
+Because `geometry3Sharp.Unity.asmdef` declares `"references": ["geometry3Sharp"]`, supply the core library using **Option A** below on current Unity releases (`2021.3 LTS`, `2022.3 LTS`, and `Unity 6`). Neither path has been run inside a Unity Editor yet; `.csproj` is for `dotnet`/NuGet builds only.
 
-### Option A: Source Import (with `geometry3Sharp.asmdef`)
+### Option A: Prebuilt `netstandard2.0` DLL (Recommended)
 
-Place the core library source folders (excluding `addons/`, `tests/`, `benchmarks/`, `demos/`, and `tools/` so Unity does not try to compile them) under `Assets/geometry3Sharp/` (or as a local UPM package) alongside the root `geometry3Sharp.asmdef`:
+Build the core library for `netstandard2.0`:
+
+```bash
+dotnet build geometry3Sharp_netstandard.csproj -c Release -f netstandard2.0
+```
+
+Copy `bin/Release/netstandard2.0/geometry3Sharp.dll` (and optionally `geometry3Sharp.xml`) into `Assets/Plugins/geometry3Sharp/` with **Auto Referenced** enabled in Unity's Plugin Inspector (the default).
+
+- **No `G3_USING_UNITY` implicit operators:** the prebuilt DLL is compiled without `G3_USING_UNITY`. Use the explicit `UnityEngineExtensions` helpers (`ToUnity()` / `ToG3()`, `ToUnityPosition()` / `ToG3Position()`, etc.) instead of implicit `g3` <-> `UnityEngine` casts.
+- **Editing `geometry3Sharp.Unity.asmdef`:** an `.asmdef` `"references"` entry resolves only other `.asmdef` assets (not loose DLLs), so remove `"geometry3Sharp"` from `"references"` when using a prebuilt DLL. If **Auto Referenced** is disabled on the plugin, also set `"overrideReferences": true` and `"precompiledReferences": ["geometry3Sharp.dll"]`.
+- **Immutable PackageCache:** packages installed via git URL live in the read-only `Library/PackageCache/`. Embed or copy the package into `Packages/` or `Assets/` before editing `geometry3Sharp.Unity.asmdef`.
+
+### Option B: Source Import (Currently Blocked on Unity's C# 9.0 Compiler)
+
+Source import is currently **blocked** on Unity `2021.3 LTS`, `2022.3 LTS`, and `Unity 6` because their C# 9.0 compiler does not support the C# 10 syntax used in `math/CoreMath/` (file-scoped namespaces such as `namespace g3.CoreMathPort;` and `readonly record struct` declarations for `Uint128`, `Dint`, and `Tint`).
+
+If targeting a future Unity release with C# 10+ support, place the core library source folders (excluding `addons/`, `tests/`, `benchmarks/`, `demos/`, `tools/`, `docs/`, and `Properties/`) under `Assets/geometry3Sharp/` alongside the root `geometry3Sharp.asmdef`:
 
 ```json
 {
@@ -31,19 +47,7 @@ Place the core library source folders (excluding `addons/`, `tests/`, `benchmark
 }
 ```
 
-Optionally add `G3_USING_UNITY` to Unity's Scripting Define Symbols to enable implicit float conversions between `g3` and `UnityEngine` value types.
-
-### Option B: Prebuilt `netstandard2.0` DLL
-
-Build the core library for `netstandard2.0`:
-
-```bash
-dotnet build geometry3Sharp_netstandard.csproj -c Release -f netstandard2.0
-```
-
-Copy `bin/Release/netstandard2.0/geometry3Sharp.dll` (and optionally `geometry3Sharp.xml`) into `Assets/Plugins/geometry3Sharp/` with **Auto Referenced** enabled in Unity's Plugin Inspector (the default).
-
-Because an `.asmdef` `"references"` entry resolves only other `.asmdef` assets (not loose DLLs), remove `"geometry3Sharp"` from `"references"` in your local copy of `geometry3Sharp.Unity.asmdef` when using a prebuilt DLL. If **Auto Referenced** is disabled on the plugin, also set `"overrideReferences": true` and `"precompiledReferences": ["geometry3Sharp.dll"]`.
+In a source-import setup, optionally add `G3_USING_UNITY` to Unity's Scripting Define Symbols to enable implicit float conversions between `g3` and `UnityEngine` value types.
 
 ## Relationship to `DMesh3Buffers` (#4264)
 

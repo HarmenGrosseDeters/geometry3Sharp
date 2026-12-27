@@ -25,7 +25,7 @@ namespace g3
             if (data == null) throw new ArgumentNullException(nameof(data));
             if (mesh == null) throw new ArgumentNullException(nameof(mesh));
 
-            mesh.Clear();
+            mesh.Clear(false);
             mesh.indexFormat = data.IndexFormat == UnityIndexFormat.UInt32 ? IndexFormat.UInt32 : IndexFormat.UInt16;
 
             int nv = data.VertexCount;
@@ -367,6 +367,12 @@ namespace g3
         /// </summary>
         public static Bounds ToUnity(this AxisAlignedBox3f b)
         {
+            if (float.IsNaN(b.Min.x) || float.IsNaN(b.Min.y) || float.IsNaN(b.Min.z) ||
+                float.IsNaN(b.Max.x) || float.IsNaN(b.Max.y) || float.IsNaN(b.Max.z))
+            {
+                throw new ArgumentException("AxisAlignedBox3f bounds contain NaN.", nameof(b));
+            }
+
             if (b.Max.x < b.Min.x || b.Max.y < b.Min.y || b.Max.z < b.Min.z)
                 return default(Bounds);
 

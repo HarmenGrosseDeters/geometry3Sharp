@@ -620,7 +620,7 @@ namespace UnityEngine
             for (int i = 0; i < trianglesLength; ++i)
             {
                 int raw = triangles[trianglesStart + i];
-                if (indexFormat == IndexFormat.UInt16 && (raw < 0 || raw > 65535))
+                if (indexFormat == IndexFormat.UInt16 && (raw < 0 || raw >= 65535))
                     throw new InvalidOperationException($"Index {raw} exceeds IndexFormat.UInt16 range.");
                 int idx = raw + baseVertex;
                 if (idx < 0 || idx >= _vertices.Length)
@@ -634,6 +634,7 @@ namespace UnityEngine
                 Topology = MeshTopology.Triangles,
                 Descriptor = new SubMeshDescriptor(0, trianglesLength, MeshTopology.Triangles) { baseVertex = baseVertex }
             };
+            RecomputeSubMeshIndexStarts();
 
             if (calculateBounds && _vertices.Length > 0)
                 RecalculateBounds();
@@ -648,17 +649,38 @@ namespace UnityEngine
         {
             if (indices == null) throw new ArgumentNullException(nameof(indices));
             if (submesh < 0 || submesh >= _subMeshes.Length) throw new ArgumentOutOfRangeException(nameof(submesh));
+            if (indexFormat == IndexFormat.UInt16 && _vertices.Length > 65535)
+                throw new InvalidOperationException("Cannot write mesh with > 65535 vertices while indexFormat is IndexFormat.UInt16.");
             var copy = new int[indices.Length];
             for (int i = 0; i < indices.Length; ++i)
-                copy[i] = indices[i] + baseVertex;
+            {
+                int raw = indices[i];
+                if (indexFormat == IndexFormat.UInt16 && (raw < 0 || raw >= 65535))
+                    throw new InvalidOperationException($"Index {raw} exceeds IndexFormat.UInt16 range.");
+                copy[i] = raw + baseVertex;
+            }
             _subMeshes[submesh] = new SubMeshEntry
             {
                 Indices = copy,
                 Topology = topology,
                 Descriptor = new SubMeshDescriptor(0, indices.Length, topology) { baseVertex = baseVertex }
             };
+            RecomputeSubMeshIndexStarts();
             if (calculateBounds && _vertices.Length > 0)
                 RecalculateBounds();
+        }
+
+        private void RecomputeSubMeshIndexStarts()
+        {
+            int runningStart = 0;
+            for (int i = 0; i < _subMeshes.Length; ++i)
+            {
+                SubMeshDescriptor desc = _subMeshes[i].Descriptor;
+                desc.indexStart = runningStart;
+                desc.indexCount = _subMeshes[i].Indices.Length;
+                _subMeshes[i].Descriptor = desc;
+                runningStart += _subMeshes[i].Indices.Length;
+            }
         }
 
         public int[] GetTriangles(int submesh)
