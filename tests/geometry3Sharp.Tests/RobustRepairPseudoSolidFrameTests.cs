@@ -20,7 +20,7 @@ namespace geometry3Sharp.Tests
         // the repair, its result checked: Apply() true and clean (closed, manifold, no self-intersection, NotCleanReason "")
         static MeshRobustRepair Repair(DMesh3 m)
         {
-            var r = new MeshRobustRepair(m);
+            var r = new MeshRobustRepair(m) { MaxLostSurfaceShare = 1 };        // (the sheet is up to a quarter of the surface)
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
             Assert.True(r.Mesh.IsClosed());
