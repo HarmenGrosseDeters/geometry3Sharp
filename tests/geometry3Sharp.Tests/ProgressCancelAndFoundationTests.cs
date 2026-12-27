@@ -338,7 +338,10 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public async Task ProgressCancel_ConcurrentCancelledAndReport_AreThreadSafeAndSticky()
+        public void ProgressCancel_ConcurrentCancelledAndReport_AreThreadSafeAndSticky() =>
+            SyncAsync.Run(ProgressCancel_ConcurrentCancelledAndReport_AreThreadSafeAndStickyAsync); // (#2752: no test method returns a Task)
+
+        static async Task ProgressCancel_ConcurrentCancelledAndReport_AreThreadSafeAndStickyAsync()
         {
             var recorder = new RecordingProgress();
             using (var cts = new CancellationTokenSource())
@@ -394,49 +397,54 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public async Task ProgressCancel_ConcurrentFlakyResettingSource_RemainsStickyAcrossThreads()
+        public void ProgressCancel_ConcurrentFlakyResettingSource_RemainsStickyAcrossThreads() =>
+            SyncAsync.Run(ProgressCancel_ConcurrentFlakyResettingSource_RemainsStickyAcrossThreadsAsync); // (#2752: no test method returns a Task)
+
+        static async Task ProgressCancel_ConcurrentFlakyResettingSource_RemainsStickyAcrossThreadsAsync()
         {
             var source = new FlakyOnceCancelSource();
             var pc = new ProgressCancel(source);
             const int workers = 4;
             const int iterations = 400;
-            var startGate = new ManualResetEventSlim(false);
-            int postCancelFalseObserved = 0;
-            int everSawTrue = 0;
-
-            Task[] tasks = new Task[workers];
-            for (int w = 0; w < workers; w++)
+            using (var startGate = new ManualResetEventSlim(false))
             {
-                int workerId = w;
-                tasks[w] = Task.Run(() =>
+                int postCancelFalseObserved = 0;
+                int everSawTrue = 0;
+
+                Task[] tasks = new Task[workers];
+                for (int w = 0; w < workers; w++)
                 {
-                    startGate.Wait();
-                    bool seenCancel = false;
-                    for (int i = 0; i < iterations; i++)
+                    int workerId = w;
+                    tasks[w] = Task.Run(() =>
                     {
-                        if (workerId == 0 && i == 25)
-                            source.TriggerOnce();
+                        startGate.Wait();
+                        bool seenCancel = false;
+                        for (int i = 0; i < iterations; i++)
+                        {
+                            if (workerId == 0 && i == 25)
+                                source.TriggerOnce();
 
-                        bool nowCancelled = pc.Cancelled();
-                        if (seenCancel && !nowCancelled)
-                            Interlocked.Increment(ref postCancelFalseObserved);
-                        if (nowCancelled)
-                            seenCancel = true;
-                    }
-                    if (seenCancel)
-                        Interlocked.Increment(ref everSawTrue);
-                });
+                            bool nowCancelled = pc.Cancelled();
+                            if (seenCancel && !nowCancelled)
+                                Interlocked.Increment(ref postCancelFalseObserved);
+                            if (nowCancelled)
+                                seenCancel = true;
+                        }
+                        if (seenCancel)
+                            Interlocked.Increment(ref everSawTrue);
+                    });
+                }
+
+                startGate.Set();
+                await Task.WhenAll(tasks);
+
+                Assert.Equal(0, postCancelFalseObserved);
+                Assert.True(everSawTrue >= 1);
+                // Even though FlakyOnceCancelSource only returned true once and now returns false,
+                // WasCancelled must remain sticky and visible across threads.
+                Assert.False(source.Cancelled());
+                Assert.True(pc.Cancelled());
             }
-
-            startGate.Set();
-            await Task.WhenAll(tasks);
-
-            Assert.Equal(0, postCancelFalseObserved);
-            Assert.True(everSawTrue >= 1);
-            // Even though FlakyOnceCancelSource only returned true once and now returns false,
-            // WasCancelled must remain sticky and visible across threads.
-            Assert.False(source.Cancelled());
-            Assert.True(pc.Cancelled());
         }
 
         [Fact]
