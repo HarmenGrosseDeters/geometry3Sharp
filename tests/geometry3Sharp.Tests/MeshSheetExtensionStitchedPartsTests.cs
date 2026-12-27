@@ -189,6 +189,65 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TwoRowsOfVeryLowTrianglesAtTheRim_ContinueTheTrianglesBehindBoth()
+        {
+            var offset = new Vector3d(500000.3, 5000000.7, 100.1);
+            foreach (double angle in new double[] { 10, 28, 50 })
+                foreach (double low in new[] { 1e-9, 1e-8, 1e-7 }) {
+                    var turn = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, angle);
+                    // (the row in the middle moves to twice the height of the last one)
+                    DMesh3 sheet = LowRow(low, 0, 2, p => turn * (p.y == 40 ? new Vector3d(p.x, 95 - 2 * low, p.z) : p) + offset), box = SheetGeometry.Box(0, 0, 0, 60, 100, 40);
+                    foreach (int vid in box.VertexIndices().ToList())
+                        box.SetVertex(vid, turn * box.GetVertex(vid) + offset);
+                    AssertCut(sheet, box, 60 * 100 * 25, 1e-7);
+                }
+        }
+
+        [Fact]
+        public void ATriangleWithoutAreaAtTheRim_IsNoReasonToCallTheStripTurned()
+        {
+            // the point in the middle of the upper rim edge belongs to a triangle of its own
+            foreach (double angle in new double[] { 28, 77, 120 }) {
+                var turn = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, angle);
+                DMesh3 sheet = new DMesh3(), box = SheetGeometry.Box(0, 0, 0, 60, 100, 40);
+                foreach (var p in new[] { new Vector3d(-5, -10, 20), new Vector3d(65, -10, 20), new Vector3d(65, 99, 20), new Vector3d(-5, 99, 20), new Vector3d(30, 99, 20) })
+                    sheet.AppendVertex(turn * p);
+                foreach (Index3i t in new[] { new Index3i(0, 1, 4), new Index3i(1, 2, 4), new Index3i(3, 0, 4), new Index3i(4, 2, 3) })
+                    sheet.AppendTriangle(t);
+                foreach (int vid in box.VertexIndices().ToList())
+                    box.SetVertex(vid, turn * box.GetVertex(vid));
+                AssertCut(sheet, box, 60 * 100 * 20);
+            }
+        }
+
+        [Fact]
+        public void ASheetOfVeryLowTrianglesOnly_IsNotSearchedAsAWholeForEachRimEdge()
+        {
+            // some micrometres at map coordinates: every triangle is as low as the rounding, none has a neighbour with a normal
+            const int n = 120;
+            const double size = 1e-6;
+            Func<double, double, double, Vector3d> place = (x, y, z) => size * new Vector3d(x, y, z) + new Vector3d(500000.3, 5000000.7, 100.1);
+            var sheet = new DMesh3();
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= n; ++j)
+                    sheet.AppendVertex(place(-5 + 70.0 * i / n, -10 + 105.0 * j / n, 15));
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j) {
+                    int a = i * (n + 1) + j;
+                    sheet.AppendTriangle(a, a + n + 1, a + n + 2);
+                    sheet.AppendTriangle(a, a + n + 2, a + 1);
+                }
+            DMesh3 box = SheetGeometry.Box(0, 0, 0, 60, 100, 40);
+            foreach (int vid in box.VertexIndices().ToList()) {
+                Vector3d p = box.GetVertex(vid);
+                box.SetVertex(vid, place(p.x, p.y, p.z));
+            }
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            new MeshSheetExtension { Sheet = sheet, Workpiece = box }.Compute();
+            Assert.True(watch.Elapsed.TotalSeconds < 5, watch.Elapsed.ToString());      // (a second; 9 with the search)
+        }
+
+        [Fact]
         public void ARowOfVeryLowTrianglesThatRises_IsContinuedAsItRises()
         {
             // (rounding can turn these triangles by 2e-3, a tenth of what they rise by)

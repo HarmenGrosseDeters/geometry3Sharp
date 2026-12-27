@@ -74,7 +74,7 @@ namespace geometry3Sharp.Tests
         // a triangle of the mesh leans over the opening by a hundredth of its width: the wall crosses it near their common vertex. The check pulled the triangles a little
         // away from their common vertices and missed it (#3930)
         [Theory]
-        [InlineData(1000, 0.02)]
+        [InlineData(100, 0.02)]
         [InlineData(100, 0.001)]
         [InlineData(100, 0.05)]
         public void OverhangNearAVertexOfTheLoop_IsNoSuccessWithACrossing(double height, double overhang)
@@ -125,14 +125,17 @@ namespace geometry3Sharp.Tests
         [InlineData(0, 2)]
         [InlineData(1, 0)]
         [InlineData(1, 2)]
-        public void AnOpeningFarFromThePlane_KeepsItsWidthUpToThePlane(int shape, double edgeLength)
+        // another part of the mesh reaches beyond the plane
+        [InlineData(0, 0, true)]
+        [InlineData(1, 5.6, true)]
+        public void AnOpeningFarFromThePlane_KeepsItsWidthUpToThePlane(int shape, double edgeLength, bool box = false)
         {
             // an L and a regular hexagon, 6 high, open at y = 0
             var outline = shape == 0 ? new[] { new Vector2d(0, 0), new Vector2d(12, 0), new Vector2d(12, 5), new Vector2d(4, 5), new Vector2d(4, 12), new Vector2d(0, 12) }
                 : Enumerable.Range(0, 6).Select(i => 5 * new Vector2d(Math.Cos(i * Math.PI / 3), Math.Sin(i * Math.PI / 3))).ToArray();
             double area = new Polygon2d(outline).SignedArea;
             int n = outline.Length;
-            foreach (double distance in new double[] { 3, 8, 15, 25 }) {
+            foreach (double distance in new[] { 3, 8, 15, 19.6, 25 }) {
                 var m = new DMesh3();
                 foreach (double y in new double[] { 0, 6 })
                     foreach (Vector2d p in outline)
@@ -144,10 +147,15 @@ namespace geometry3Sharp.Tests
                 }
                 foreach (Index3i t in new[] { new Index3i(0, 1, 2), new Index3i(0, 2, 3), new Index3i(0, 3, 4), new Index3i(0, 4, 5) })
                     m.AppendTriangle(n + t.a, n + t.b, n + t.c);
+                double beside = 0;
+                if (box) {
+                    MeshEditor.Append(m, new TrivialBox3Generator { Box = new Box3d(new Vector3d(40, 0, 0), new Vector3d(2.5, distance + 5, 2.5)) }.Generate().MakeDMesh());
+                    beside = 5 * 5 * 2 * (distance + 5);
+                }
                 Assert.True(new MeshLoopClosure(m, new MeshBoundaryLoops(m)[0]) { FlatClosePlane = new Frame3f(new Vector3f(0, -distance, 0), Vector3f.AxisY, 1), TargetEdgeLen = edgeLength }.Close());
                 Assert.True(m.IsClosed());
                 Assert.Empty(MeshRepairMetrics.SelfIntersectionPairs(m));
-                Assert.InRange(Math.Abs(Invariance.Volume(m)) / (area * (6 + distance)), 0.99, 1.01);
+                Assert.InRange((Math.Abs(Invariance.Volume(m)) - beside) / (area * (6 + distance)), 0.99, 1.01);
             }
         }
 

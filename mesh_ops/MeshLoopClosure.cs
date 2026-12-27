@@ -99,7 +99,7 @@ namespace g3
         const double MaxCapPoints = 100000, MaxCapTests = 1e8;     // inner cap points; and times outline points
 
         /// <summary>
-        /// As Close, but keeps a result that Close refuses
+        /// As Close, but keeps a result that Close refuses, and says nothing where there is nothing to close
         /// </summary>
         public void Close_Flat()
         {
@@ -146,14 +146,14 @@ namespace g3
             // rows and inner cap points at the wanted distance, without the remesh
             bool slow = remesh_is_slow(target_edge_len, out double opening_area);
             DMesh3 split = new DMesh3(Mesh);
-            Func<bool> close_in_rows = () => {
+            Func<bool, bool> close_in_rows = beyond => {
                 int count = fill_loop.Vertices.Length;
                 double spacing = 2 * target_edge_len;
                 return 2 * rows * count <= MaxWallTriangles && cap_spacing(opening_area, count, spacing) == spacing
-                    && CloseStraight((int)rows, spacing, fill_loop) && built_as_asked;
+                    && CloseStraight((int)rows, spacing, fill_loop, beyond) && built_as_asked;
             };
             if (slow) {
-                if (close_in_rows())
+                if (close_in_rows(false))
                     return;
                 Mesh.Copy(before);
                 if (CloseStraight()) {
@@ -244,10 +244,10 @@ namespace g3
             if (!clean || !keeps_volume(before)) {
                 DMesh3 remeshed = new DMesh3(Mesh);
                 Mesh.Copy(split);
-                if (!slow && close_in_rows())
+                if (!slow && close_in_rows(true))
                     return;
                 Mesh.Copy(before);
-                if (!CloseStraight()) {
+                if (!CloseStraight(beyond: true)) {
                     Mesh.Copy(remeshed);
                     refused_input = clean ? null : before;
                 } else
@@ -494,7 +494,7 @@ namespace g3
         // extrude the loop straight to the plane and cap it with a constrained triangulation of the outline there. Returns
         // false, with the mesh unchanged, unless the plane is beyond the whole mesh, the outline does not cross itself and
         // no wall crosses or folds onto the mesh
-        internal bool CloseStraight(int rows = 1, double capSpacing = 0, EdgeLoop border = null)
+        internal bool CloseStraight(int rows = 1, double capSpacing = 0, EdgeLoop border = null, bool beyond = false)
         {
             border = border ?? InitialBorderLoop;
             int[] loop = border.Vertices;
@@ -504,7 +504,8 @@ namespace g3
 
             double side = (Mesh.GetVertex(loop[0]) - origin).Dot(n) > 0 ? 1 : -1;     // NaN is refused below
             double eps = tolerance(Mesh);
-            foreach (int vid in Mesh.VertexIndices()) {
+            // (beyond: only the loop has to be on one side. The check for crossings covers the rest of the mesh)
+            foreach (int vid in beyond ? loop : Mesh.VertexIndices()) {
                 if (Mesh.GetVtxEdgeCount(vid) > 0 && !(side * (Mesh.GetVertex(vid) - origin).Dot(n) > eps))
                     return false;
             }

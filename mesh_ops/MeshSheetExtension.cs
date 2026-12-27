@@ -184,7 +184,7 @@ namespace gs
             SheetNotSurface = 4,
             /// <summary> a continued rim vertex is shared by more than two rim edges (a bowtie): refused, no per-wedge points </summary>
             BowtieVertex = 5,
-            /// <summary> the two outward normals of a rim vertex cancel, or a rim triangle is degenerate </summary>
+            /// <summary> the two outward normals of a rim vertex cancel, or a rim triangle is degenerate and none behind it has a normal </summary>
             NoDirection = 6,
             /// <summary> the ray of a rim point leaves the workpiece nowhere (defensive: a point inside a closed workpiece always has an exit; only a rounding failure of the ray query could give none, and no input is known that does) </summary>
             NoExit = 7,
@@ -608,7 +608,8 @@ namespace gs
                     // ring by ring, up to the first ring with a normal
                     var seen = new HashSet<int> { t, near[i] };
                     var front = new List<int> { near[i] };
-                    for (bool found = false; found == false && front.Count > 0; ) {
+                    for (int ring = 0; ring < MaxRings && front.Count > 0; ++ring) {
+                        bool found = false;
                         var next = new List<int>();
                         foreach (int f in front) {
                             Index3i nb = S.GetTriNeighbourTris(f);
@@ -619,15 +620,29 @@ namespace gs
                                 if (res.Contains(nb[j]) == false) res.Add(nb[j]);
                             }
                         }
+                        if (found)
+                            break;
                         front = next;
                     }
                 }
                 return res;
             }
 
+            // (a sheet all of whose triangles are that low would be searched as a whole for each rim edge)
+            const int MaxRings = 16;
+
             // the normal of the sheet at a rim triangle: its own, or if rounding can account for all that it differs by the one behind the middle of the triangle's longest edge
             // (the mean, where several triangles meet there). Where it differs by more, the sheet bends there
             Vector3d RimNormal(int t)
+            {
+                if (rim_normals.TryGetValue(t, out Vector3d known) == false)
+                    rim_normals[t] = known = ComputeRimNormal(t);
+                return known;
+            }
+
+            readonly Dictionary<int, Vector3d> rim_normals = new Dictionary<int, Vector3d>();
+
+            Vector3d ComputeRimNormal(int t)
             {
                 Vector3d own = TriNormal(S, t);
                 double error = NormalError(t);
