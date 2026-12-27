@@ -76,12 +76,29 @@ namespace g3
         /// </summary>
         public virtual bool Close()
         {
-            close_flat();
-            if (refused_input == null)
-                return true;
-            Mesh.Copy(refused_input);
-            refused_input = null;
-            return false;
+            bool closed = true;
+            with_groups(() => {
+                close_flat();
+                if (refused_input == null)
+                    return;
+                Mesh.Copy(refused_input);
+                refused_input = null;
+                closed = false;
+            });
+            return closed;
+        }
+
+        // the wall is told from the cap by its triangle group, so a mesh without groups gets them while it is closed
+        void with_groups(Action close)
+        {
+            bool given = Mesh.HasTriangleGroups;
+            Mesh.EnableTriangleGroups();
+            try {
+                close();
+            } finally {
+                if (!given)
+                    Mesh.DiscardTriangleGroups();
+            }
         }
 
 
@@ -101,7 +118,7 @@ namespace g3
         /// </summary>
         public void Close_Flat()
         {
-            close_flat();
+            with_groups(close_flat);
         }
 
         void close_flat()

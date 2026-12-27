@@ -281,5 +281,21 @@ namespace geometry3Sharp.Tests
             Assert.True(!filled && cut.CapNotClean);
             Assert.Equal(Found.SelfIntersections, cut.CutDefects);
         }
+
+        // Cut() on an instance that has cut and filled another mesh: everything the first one said is gone
+        [Fact]
+        public void TheNextCut_ForgetsTheFirst()
+        {
+            MeshPlaneCut cut = Cut(Join(Box(0, 0, 0, 3, 3, 3), Box(1, 1, 1, 2, 2, 2)), new Vector3d(0, 0, 1.4), Vector3d.AxisZ, out _, out bool filled);
+            Assert.True(!filled && cut.CapNotClean && cut.LoopFillTriangles.Count == 2);
+            cut.Mesh = Box(0, 0, 0, 1, 1, 1);
+            cut.PlaneOrigin = new Vector3d(0, 0, 0.5);
+            Assert.True(cut.Cut());
+            Assert.False(cut.CapNotClean);
+            Assert.Null(cut.LoopFillTriangles);
+            Assert.Equal(Found.None, cut.CutDefects);
+            Assert.Single(cut.CutLoops);
+            Assert.True(cut.FillHoles() && cut.Mesh.IsClosed());
+        }
     }
 }
