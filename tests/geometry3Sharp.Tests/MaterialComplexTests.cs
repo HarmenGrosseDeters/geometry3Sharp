@@ -183,6 +183,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new[] { new Index3i(0, 1, 2), new Index3i(0, 1, 3) }, c.Mesh.Triangles());
             Assert.Equal(new[] { new Index2i(7, 3), new Index2i(7, 0) }, c.Materials);
             Assert.Equal(new[] { 1, 0 }, c.Mesh.TriangleIndices().Select(c.Mesh.GetTriangleGroup));
+            Assert.Equal(new[] { 3, 7 }, c.MaterialIds());      // (3 is in front of all its walls)
             c = ReadBack(Ply(Corners + Materials, "3 0 1 2 3 7"));
             Assert.Equal(new Index3i(0, 2, 1), c.Mesh.GetTriangle(0));
             Assert.Equal(new Index2i(7, 3), c.Materials[0]);
@@ -204,6 +205,18 @@ namespace geometry3Sharp.Tests
             Assert.Equal(IOCode.FileParsingError, result.code);
             Assert.Contains("PLY face 1 ", result.message);
             Assert.Contains(message, result.message);
+            Assert.Null(complex);
+        }
+
+        [Fact]
+        public void ACornerWithMoreTrianglesThanTheMeshCanHold_IsRefused()
+        {
+            var text = new StringBuilder("ply\nformat ascii 1.0\nelement vertex 40001\nproperty float x\nproperty float y\nproperty float z\nelement face 40000\n" + Corners + Materials + "end_header\n");
+            for (int i = 0; i <= 40000; ++i) text.Append(i).Append(" 0 0\n");
+            for (int i = 0; i < 40000; ++i) text.Append("3 40000 ").Append(i).Append(' ').Append((i + 1) % 40000).Append(" 1 0\n");
+            IOReadResult result = Read(Encoding.ASCII.GetBytes(text.ToString()), out MaterialComplex complex);
+            Assert.Equal(IOCode.FileParsingError, result.code);
+            Assert.Contains("too many triangles at one corner", result.message);
             Assert.Null(complex);
         }
 
