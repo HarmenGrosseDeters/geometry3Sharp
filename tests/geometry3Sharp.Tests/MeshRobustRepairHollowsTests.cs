@@ -607,6 +607,23 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, filled);
         }
 
+        // a pipe in a beam of loose sheets, which the reading has turned inside out: the numbers of the two cancel out, but the pipe runs outward and the file as given is solid there
+        [Fact]
+        public void ABodyInABodyThatTheReadingTurned_IsNoHollowSpace()
+        {
+            DMesh3 body = Box(0, 5, 6), turned = Reversed(Box(0, 5, 6)), pipe = Ball(1, 2, true), result = Box(0, 5, 2);
+            foreach (Similarity sim in Similarity.All()) {
+                Func<DMesh3, DMesh3> at = m => Invariance.Transformed(m, sim);
+                DMesh3 reading = at(Joined(turned, pipe)), given = at(Joined(body, turned, pipe));
+                MeshRobustRepairHollows.Count(reading, given, at(result), out int filled, out _);
+                Assert.True(filled == 0, sim.ToString());
+                Assert.Null(MeshRobustRepairHollows.WithWalls(reading, given, at(result), true, () => false));
+                // (the file as given is empty there: a hollow space of a body that is stored inside out)
+                MeshRobustRepairHollows.Count(reading, reading, at(result), out filled, out _);
+                Assert.True(filled == 1, sim.ToString());
+            }
+        }
+
         // the weld may have moved the vertices of the one side a little: the other side is then beside it, not on it
         [Fact]
         public void TheOtherSideALittleBesideTheWall_IsTheOtherSide()

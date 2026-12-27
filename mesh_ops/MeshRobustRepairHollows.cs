@@ -152,9 +152,10 @@ namespace gs
                         return;
                     }
                     // (what the file as given has solid is no hollow space: the weld can keep only one of two sides)
+                    // (nor is a shell that runs outward there: it is a body, and the reading has turned the open pieces around it inside out)
                     // (a file that says solid twice where the reading says empty has a body in a body, or a wall that runs the wrong way, which the weld has turned: it does not say which)
                     bool twiceAsGiven = Math.Abs(all) <= 0.25 && Math.Abs(asGiven) >= 1.5;
-                    if (twiceAsGiven == false && (emptyAsGiven || (Math.Abs(all) <= 0.25 && (asGiven < 0.5 || twoSides() == false)))) {
+                    if (twiceAsGiven == false && (emptyAsGiven || (Math.Abs(all) <= 0.25 && (asGiven < 0.5 || (w < 0 && twoSides() == false))))) {
                         ++hollow;
                         if (4 * outside <= Points && solid(p)) ++hollowFilled;
                         if (w > 0) ++hollowOutward;
