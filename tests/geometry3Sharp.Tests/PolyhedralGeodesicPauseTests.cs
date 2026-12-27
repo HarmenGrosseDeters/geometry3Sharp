@@ -334,7 +334,11 @@ namespace geometry3Sharp.Tests
         {
             var t = new Tongue(60, 3, 1e-6, 1e-6); PolyhedralGeodesicDistance g = Always(t.Mesh); Assert.Equal(Ok, g.Compute(new[] { 5 })); var bary = new Vector3d(0.2, 0.3, 0.5);
             PolyhedralGeodesicPath good = g.TracePath(200, bary); Assert.Equal(Found, good.Status); double before = good.Distance;
-            double[] d = g.LastCheck.D; for (int i = 0; i < d.Length; ++i) d[i] -= 0.01;
+            // (the tolerance is 1e-6 of the extent: half of it is still a path, twice as much is not; D is in the unit of the longest edge)
+            double[] d = g.LastCheck.D; double extent = ExactPoint3.ScaleB(t.Mesh.CachedBounds.MaxDim, -gs.IntrinsicTriangulation.EdgeExponent(t.Mesh)), lowered = 0; void LowerTo(double to) { for (int i = 0; i < d.Length; ++i) d[i] -= to - lowered; lowered = to; }
+            LowerTo(0.5e-6 * extent); PolyhedralGeodesicPath near = g.TracePath(200, bary); Assert.Equal(Found, near.Status); Assert.Equal(before, near.Distance);
+            LowerTo(2e-6 * extent); Assert.Equal(PolyhedralGeodesicPathStatus.TraceFailed, g.TracePath(200, bary).Status);
+            LowerTo(0.01);
             PolyhedralGeodesicPath p = g.TracePath(200, bary); Assert.Equal(PolyhedralGeodesicPathStatus.TraceFailed, p.Status); Assert.Equal(-1, p.Source); Assert.InRange(p.Distance, before - 0.01, before - 0.001);      // the lower limit, not the length
         }
 
