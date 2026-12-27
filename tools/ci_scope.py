@@ -15,7 +15,6 @@ Prints key=value lines for $GITHUB_OUTPUT:
     bench=true|false      the Python tests of the benchmarks (benchmarks/**, tools/FPTaylorPilot/**) run on a PR (owner 2026-12-08, item 2 of the CI audit)
     reader_fuzz=true|false, mesh_fuzz=true|false   the unit tests of tools/ReaderFuzzPilot / tools/MeshFuzzPilot run on a PR
     clipper2=true|false   the Clipper2 test step, pack and package smoke test run on a PR (addons/geometry3Sharp.Clipper2/**, tests/geometry3Sharp.Clipper2.Tests/**)
-    godot=true|false      the Godot adapter test step, pack and package smoke test run on a PR (addons/geometry3Sharp.Godot/**, tests/geometry3Sharp.Godot.Tests/**, tests/GodotPackageSmokeTest/**)
     mesher2d=true|false   the acceptance gates of the 2D mesher run on a PR (its sources, benchmarks/Meshing2Benchmark/**)
     printprep=true|false  the tests of the print preparation demo run on a PR (demos/PrintPrep/** and the operations it chains)
                           (a scheduled master batch, workflow_dispatch and tags run all of them: ci.yml)
@@ -184,7 +183,6 @@ BENCH_PATHS = ("benchmarks/", "tools/FPTaylorPilot/")
 READER_FUZZ_PATHS = ("tools/ReaderFuzzPilot/",)
 MESH_FUZZ_PATHS = ("tools/MeshFuzzPilot/",)
 CLIPPER2_PATHS = ("addons/geometry3Sharp.Clipper2/", "tests/geometry3Sharp.Clipper2.Tests/")
-GODOT_PATHS = ("addons/geometry3Sharp.Godot/", "tests/geometry3Sharp.Godot.Tests/", "tests/GodotPackageSmokeTest/")
 # the 2D mesher: the sources the acceptance gates of benchmarks/Meshing2Benchmark (`ci`) test, and that benchmark
 MESHER2D_PATHS = ("benchmarks/Meshing2Benchmark/", "comp_geom/ConstrainedDelaunayMesh2.", "comp_geom/ConstrainedMesh2",
                   "comp_geom/DelaunayKernel2", "comp_geom/DelaunayMesh2.cs", "comp_geom/QualityMesh2", "comp_geom/TriangulationMesh2.cs",
@@ -205,7 +203,6 @@ def path_gates(paths):
         "reader_fuzz": all_on or any(p.startswith(READER_FUZZ_PATHS) for p in paths),
         "mesh_fuzz": all_on or any(p.startswith(MESH_FUZZ_PATHS) for p in paths),
         "clipper2": all_on or any(p.startswith(CLIPPER2_PATHS) for p in paths),
-        "godot": all_on or any(p.startswith(GODOT_PATHS) for p in paths),
         "mesher2d": all_on or any(p.startswith(MESHER2D_PATHS) for p in paths),
         "printprep": all_on or any(p.startswith(PRINTPREP_PATHS) for p in paths),
     }

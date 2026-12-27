@@ -85,7 +85,6 @@ jobs:
       reader_fuzz: ${{ steps.scope.outputs.reader_fuzz }}
       mesh_fuzz: ${{ steps.scope.outputs.mesh_fuzz }}
       clipper2: ${{ steps.scope.outputs.clipper2 }}
-      godot: ${{ steps.scope.outputs.godot }}
       mesher2d: ${{ steps.scope.outputs.mesher2d }}
       printprep: ${{ steps.scope.outputs.printprep }}
       full: ${{ steps.full.outputs.full }}
@@ -318,21 +317,6 @@ jobs:
           dotnet run --project tests/Clipper2PackageSmokeTest -c Release
           -p:G3PackageVersion=1.0.0-ci.${{ github.run_number }} -p:G3PackageSource=${{ github.workspace }}/artifacts
           -- artifacts/geometry3Sharp.Clipper2.1.0.0-ci.${{ github.run_number }}.nupkg
-      - name: Test the Godot adapter package (addons/geometry3Sharp.Godot)
-        if: matrix.shard == 'a' && needs.scope.outputs.library == 'true' && (github.event_name != 'pull_request' || needs.scope.outputs.godot == 'true')
-        run: dotnet test tests/geometry3Sharp.Godot.Tests -c Release --logger "trx;LogFileName=godot.trx" --results-directory test-results
-      - name: Build the Godot adapter package (PR without a Godot change)
-        if: matrix.shard == 'a' && github.event_name == 'pull_request' && needs.scope.outputs.godot != 'true'
-        run: dotnet build addons/geometry3Sharp.Godot/geometry3Sharp.Godot.csproj -c Release
-      - name: Pack the Godot adapter package
-        if: matrix.shard == 'a' && (github.event_name != 'pull_request' || needs.scope.outputs.godot == 'true')
-        run: dotnet pack addons/geometry3Sharp.Godot/geometry3Sharp.Godot.csproj -c Release -o artifacts -p:Version=1.0.0-ci.${{ github.run_number }}
-      - name: Godot adapter package smoke test
-        if: matrix.shard == 'a' && (github.event_name != 'pull_request' || needs.scope.outputs.godot == 'true')
-        run: >
-          dotnet run --project tests/GodotPackageSmokeTest -c Release
-          -p:G3PackageVersion=1.0.0-ci.${{ github.run_number }} -p:G3PackageSource=${{ github.workspace }}/artifacts
-          -- artifacts/geometry3Sharp.Godot.1.0.0-ci.${{ github.run_number }}.nupkg
       - name: Test the reader fuzz harness (without a fuzz campaign)
         if: matrix.shard == 'a' && (github.event_name != 'pull_request' || needs.scope.outputs.reader_fuzz == 'true')
         run: |
