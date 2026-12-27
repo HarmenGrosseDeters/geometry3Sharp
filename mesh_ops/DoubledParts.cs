@@ -609,6 +609,10 @@ namespace gs
             // (one place that is empty is enough: a part that lies in another one for the most part, but looks out of it, is missing there. Every wall is asked, because a sample goes by the number
             // of triangles, and the end that looks out can be the one with few of them. Only a part that is full all over pays for all of its walls)
             bool any = false;
+            var own = new HashSet<int>();
+            foreach (int i in part.Triangles)
+                foreach (int copy in groups[i].Copies)
+                    own.Add(copy >= 0 ? copy : ~copy);
             for (int k = 0; k < part.Triangles.Count; ++k) {
                 int i = part.Triangles[k];
                 if (groups[i].Both == false)
@@ -616,7 +620,7 @@ namespace gs
                 any = true;
                 // (inside the part. Where the copies cancel, the other side is the same)
                 Index3i t = groups[i].Corners;
-                if (Math.Abs(given.At(given.NotBeyond((points[t.a] + points[t.b] + points[t.c]) / 3, Beside(t, points, -part.Turn[k] * face[i])))) <= 0.5)
+                if (given.IsEmptyBetween((points[t.a] + points[t.b] + points[t.c]) / 3, Beside(t, points, -part.Turn[k] * face[i]), own))
                     return true;
             }
             return any == false;

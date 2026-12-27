@@ -50,18 +50,39 @@ namespace gs
                     onSurface = OnSurface * Math.Max(box.Min.MaxAbs, box.Max.MaxAbs);
                 }
 
-                /// <summary> to, or where a surface lies between the triangle at from and to, the middle between the two: a part thinner than the step from its triangle, or a gap </summary>
-                internal Vector3d NotBeyond(Vector3d from, Vector3d to)
+                /// <summary>
+                /// is there a place of the winding number 0 between the triangle at from and to, inside the part with these triangles? Asked in the middle of each gap between two surfaces, as the part, its
+                /// neighbours and the layers where they overlap can all be thinner than the step, up to the part's own opposite wall; and at to, if that wall lies behind it
+                /// </summary>
+                internal bool IsEmptyBetween(Vector3d from, Vector3d to, HashSet<int> own)
                 {
                     double step = from.Distance(to);
                     if (tree == null || !(step > 0))
-                        return to;
+                        return Math.Abs(At(to)) <= 0.5;
                     // (started a little off the triangle, which can be there several times, up to the rounding of its corners)
-                    double off = Math.Max(1e-6 * step, 1e-14 * from.MaxAbs);
+                    double off = Math.Max(1e-6 * step, 1e-14 * from.MaxAbs), end = step;
                     var ray = new Ray3d(from + off / step * (to - from), (to - from) / step, true);
-                    int hit = tree.FindNearestHitTriangle(ray, step);
-                    double at = hit == DMesh3.InvalidID ? step : MeshQueries.TriangleIntersection(tree.Mesh, hit, ray).RayParameter;
-                    return at > off && at < step ? ray.PointAt(0.5 * at) : to;
+                    var hits = new List<int>();
+                    tree.FindAllHitTriangles(ray, hits, step);
+                    var walls = new List<double>();
+                    foreach (int t in hits) {
+                        double at = MeshQueries.TriangleIntersection(tree.Mesh, t, ray).RayParameter;
+                        if (!(at > off && at < step))
+                            continue;
+                        walls.Add(at);
+                        if (own.Contains(t))
+                            end = Math.Min(end, at);
+                    }
+                    walls.Sort();
+                    double before = 0;
+                    foreach (double at in walls) {
+                        if (at > end)
+                            break;
+                        if (at - before > off && Math.Abs(At(ray.PointAt(0.5 * (before + at)))) <= 0.5)       // (finer: two bodies that touch, a rounding apart)
+                            return true;
+                        before = at;
+                    }
+                    return end == step && Math.Abs(At(to)) <= 0.5;
                 }
 
                 /// <summary> the full sum </summary>
