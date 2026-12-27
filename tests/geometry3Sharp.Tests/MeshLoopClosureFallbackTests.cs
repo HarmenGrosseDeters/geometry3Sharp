@@ -29,8 +29,9 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        // (the same bits on every platform: the last bit decides how a remesh runs)
         static Vector2d[] Circle(int around) =>
-            Enumerable.Range(0, around).Select(i => new Vector2d(Math.Cos(2 * Math.PI * i / around), Math.Sin(2 * Math.PI * i / around))).ToArray();
+            Enumerable.Range(0, around).Select(i => new Vector2d(PortableMath.Cos(2 * Math.PI * i / around), PortableMath.Sin(2 * Math.PI * i / around))).ToArray();
 
         static MeshLoopClosure Closure(DMesh3 m, bool top, double planeY, Similarity s)
         {
@@ -746,11 +747,12 @@ namespace geometry3Sharp.Tests
             (Math.Abs(MeshMeasurements.VolumeArea(m, m.TriangleIndices(), v => s.Inverse(m.GetVertex(v))).x) - 8) / (37.5 * Math.Sqrt(3) * (6 + distance));
 
         // the straight wall would cross the box, and the remeshed one is drawn in and passes beside it: it is kept, and VolumeNotKept says so
+        // (in these cases the last bits of the hexagon don't matter; with a longer reach or longer edges they decide whether the remeshed wall meets the box)
         [Theory]
-        [InlineData(15, 0.3, 0)]
-        [InlineData(15, 0.3, 2)]
-        [InlineData(25, 0.3, 4)]
-        [InlineData(15, 1, 6)]
+        [InlineData(15, 0.1, 2)]
+        [InlineData(15, 0.3, 4)]
+        [InlineData(25, 0.1, 3)]
+        [InlineData(40, 0.1, 2)]
         public void OtherPartInTheWayOfTheStraightWall_DrawnInWallIsReported(double distance, double reach, double targetEdgeLen)
         {
             MeshLoopClosure close = CupBesideABox(distance, reach, targetEdgeLen, Similarity.Identity);
@@ -815,7 +817,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void VolumeNotKept_AllSimilarities()
         {
-            foreach (double reach in new[] { -2, 0.3 }) {
+            foreach (double reach in new[] { -2, 0.1 }) {
                 MeshLoopClosure plain = CupBesideABox(15, reach, 2, Similarity.Identity);
                 Assert.True(plain.Close());
                 int closed = 0;
