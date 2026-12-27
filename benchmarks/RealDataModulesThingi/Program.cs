@@ -30,6 +30,7 @@ static partial class Program
     {
         CultureInfo.DefaultThreadCurrentCulture = ci;
         CultureInfo.CurrentCulture = ci;
+        if (args.Length == 2 && args[0] == "sections") { Sections(args[1]); return 0; }
         if (args.Length == 2 && args[0] == "sheets" && Directory.Exists(args[1])) return SheetsFolder(args[1]);
         if (args.Length < 2 || args.Length > 3) { Console.Error.WriteLine("usage: RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|repair|sweep|sweep_planes|convex|sheets> [budget_s], or: sheets <data folder>"); return 1; }
         string id = Path.GetFileNameWithoutExtension(args[0]);

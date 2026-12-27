@@ -61,12 +61,54 @@ static partial class Program
         row["ok"] = okKeep; row["ok_fill"] = okFill;
         row["kept"] = keep.KeptHollowSpaces; row["unclear"] = keep.UnclearHollowSpaces; row["doubtful"] = keep.DoubtfulHollowSpaces;
         double d3 = diag * diag * diag;
+        if (keep.KeptHollowSpaces > 0) {
+            // how much of the area of each kept wall lies near the other parts, against the size of the wall, and its volume against that of the result; thin: 4 V / (A sqrt(A))
+            DMesh3[] parts = MeshConnectedComponents.Separate(keep.Mesh);
+            double all = Math.Abs(SignedVolume(keep.Mesh));
+            var walls = new List<object>();
+            foreach (int k in Enumerable.Range(0, parts.Length).Where(i => SignedVolume(parts[i]) < 0).OrderBy(i => SignedVolume(parts[i])).Take(4)) {
+                var rest = new DMesh3();
+                for (int j = 0; j < parts.Length; ++j) if (j != k) MeshEditor.Append(rest, parts[j]);
+                var tree = new DMeshAABBTree3(rest, true);
+                double size = MeshRepairMetrics.TriangleBounds(parts[k]).DiagonalLength, area = 0;
+                double[] limits = { 1e-5, 1e-3, 3e-3, 1e-2, 3e-2 }, near = new double[5];
+                int[] ts = parts[k].TriangleIndices().ToArray(); int step = Math.Max(1, ts.Length / 1000);
+                for (int i = 0; i < ts.Length; i += step) {
+                    Vector3d c = parts[k].GetTriCentroid(ts[i]); double a = parts[k].GetTriArea(ts[i]); area += a;
+                    int t = tree.FindNearestTriangle(c); double d = Math.Sqrt(MeshQueries.TriangleDistance(rest, t, c).DistanceSquared);
+                    for (int l = 0; l < 5; ++l) if (d <= limits[l] * size) near[l] += a;
+                }
+                double vol = -SignedVolume(parts[k]);
+                walls.Add(new { t = ts.Length, vol = Math.Round(vol / all, 7), size = Math.Round(size / diag, 5), near = near.Select(x => Math.Round(x / area, 3)).ToArray() });
+            }
+            row["walls"] = walls;
+        }
         row["vol_keep"] = SignedVolume(keep.Mesh) / d3; row["vol_fill"] = SignedVolume(fill.Mesh) / d3;
         bool same = keep.Mesh.TriangleCount == fill.Mesh.TriangleCount && keep.Mesh.VertexCount == fill.Mesh.VertexCount;
         row["same_triangles"] = same;
         // (nothing but the direction of the kept walls may differ)
         if (okKeep != okFill || !same || (keep.KeptHollowSpaces == 0) != keep.Mesh.IsSameMesh(fill.Mesh, true)) Defect("differs-otherwise", 1);
         if (keep.DoubtfulHollowSpaces > 0) Defect("doubtful", keep.KeptHollowSpaces);
+    }
+
+    static void Sections(string file)
+    {
+        DMesh3 m = Load(file);
+        var r = new MeshAutoRepair(m); r.Apply();
+        DMesh3[] parts = MeshConnectedComponents.Separate(r.Mesh);
+        double[] v = parts.Select(SignedVolume).ToArray();
+        int big = Array.IndexOf(v, v.Min());
+        Console.WriteLine("P " + parts.Length + " neg " + v.Count(x => x < 0) + " big " + v[big].ToString("G4") + " all " + v.Sum().ToString("G4"));
+        Vector3d c = MeshRepairMetrics.TriangleBounds(parts[big]).Center;
+        for (int axis = 0; axis < 3; ++axis)
+            for (int k = 0; k < parts.Length; ++k)
+                foreach (int t in parts[k].TriangleIndices()) {
+                    var q = new Vector3d[3]; parts[k].GetTriVertices(t, ref q[0], ref q[1], ref q[2]);
+                    var hit = new List<Vector3d>();
+                    double at = c[axis] + 1.234e-6;
+                    for (int e = 0; e < 3; ++e) { Vector3d a = q[e], b = q[(e + 1) % 3]; if (a[axis] < at != b[axis] < at) hit.Add(a + (b - a) * ((at - a[axis]) / (b[axis] - a[axis]))); }
+                    if (hit.Count == 2) { int u = axis == 0 ? 1 : 0, w = axis == 2 ? 1 : 2; Console.WriteLine($"S {axis} {(v[k] < 0 ? 1 : 0)} {hit[0][u]:R} {hit[0][w]:R} {hit[1][u]:R} {hit[1][w]:R}"); }
+                }
     }
 
     static DMesh3 HollowCanary()
