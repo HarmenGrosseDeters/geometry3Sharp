@@ -1248,58 +1248,62 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", DMeshFullDifference(loopFresh.Result, loop.Result));
         }
 
-        [Fact]
-        public void CatmullClark_ParallelMatchesSerialBitExact_100k()
+        [Collection(WallClockCollection.Name)]
+        public class WallClock
         {
-            DPolyMesh bigQuad = MakeQuadGridPoly(160, 160, (x, y) => 0.1 * Math.Sin(4.0 * x) * Math.Cos(4.0 * y));
-            var ccSerial = new CatmullClarkSubdivision(bigQuad) { Levels = 1, UseParallel = false, ProjectToLimitSurface = true, ComputeLimitNormals = true };
-            var ccPar = new CatmullClarkSubdivision(bigQuad) { Levels = 1, UseParallel = true, ProjectToLimitSurface = true, ComputeLimitNormals = true };
-            Assert.True(ccSerial.Compute(), ccSerial.Error);
-            var sw = Stopwatch.StartNew();
-            Assert.True(ccPar.Compute(), ccPar.Error);
-            sw.Stop();
-            Assert.Equal(102400, ccPar.Result.FaceCount);
-            Assert.Equal("", PolyDifference(ccSerial.Result, ccPar.Result));
-            Assert.Equal("", NormalsDifference(ccSerial.LimitNormals, ccPar.LimitNormals));
-            Assert.True(sw.Elapsed.TotalSeconds < 5.0, $"Catmull-Clark 102k took {sw.Elapsed.TotalSeconds:F3}s");
+            [Fact]
+            public void CatmullClark_ParallelMatchesSerialBitExact_100k()
+            {
+                DPolyMesh bigQuad = MakeQuadGridPoly(160, 160, (x, y) => 0.1 * Math.Sin(4.0 * x) * Math.Cos(4.0 * y));
+                var ccSerial = new CatmullClarkSubdivision(bigQuad) { Levels = 1, UseParallel = false, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+                var ccPar = new CatmullClarkSubdivision(bigQuad) { Levels = 1, UseParallel = true, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+                Assert.True(ccSerial.Compute(), ccSerial.Error);
+                var sw = Stopwatch.StartNew();
+                Assert.True(ccPar.Compute(), ccPar.Error);
+                sw.Stop();
+                Assert.Equal(102400, ccPar.Result.FaceCount);
+                Assert.Equal("", PolyDifference(ccSerial.Result, ccPar.Result));
+                Assert.Equal("", NormalsDifference(ccSerial.LimitNormals, ccPar.LimitNormals));
+                Assert.True(sw.Elapsed.TotalSeconds < 5.0, $"Catmull-Clark 102k took {sw.Elapsed.TotalSeconds:F3}s");
 
-            var ccRev = new CatmullClarkSubdivision(bigQuad) { Levels = 1, UseParallel = true, ProjectToLimitSurface = true, ComputeLimitNormals = true };
-            gParallel.SerialOnThisThread = true;
-            gParallel.SerialOrderOnThisThread = -1;
-            try {
-                Assert.True(ccRev.Compute(), ccRev.Error);
-            } finally {
-                gParallel.SerialOrderOnThisThread = 0;
-                gParallel.SerialOnThisThread = false;
+                var ccRev = new CatmullClarkSubdivision(bigQuad) { Levels = 1, UseParallel = true, ProjectToLimitSurface = true, ComputeLimitNormals = true };
+                gParallel.SerialOnThisThread = true;
+                gParallel.SerialOrderOnThisThread = -1;
+                try {
+                    Assert.True(ccRev.Compute(), ccRev.Error);
+                } finally {
+                    gParallel.SerialOrderOnThisThread = 0;
+                    gParallel.SerialOnThisThread = false;
+                }
+                Assert.Equal("", PolyDifference(ccSerial.Result, ccRev.Result));
+                Assert.Equal("", NormalsDifference(ccSerial.LimitNormals, ccRev.LimitNormals));
             }
-            Assert.Equal("", PolyDifference(ccSerial.Result, ccRev.Result));
-            Assert.Equal("", NormalsDifference(ccSerial.LimitNormals, ccRev.LimitNormals));
-        }
 
-        [Fact]
-        public void Loop_ParallelMatchesSerialBitExact_100k()
-        {
-            DMesh3 bigTri = MakeTriGrid(112, 112, (x, y) => 0.1 * Math.Sin(4.0 * x) * Math.Cos(4.0 * y), withUVs: true, withColors: true);
-            var loopSerial = new LoopSubdivision(bigTri) { Levels = 1, UseParallel = false, ProjectToLimitSurface = true, PreserveAttributes = true };
-            var loopPar = new LoopSubdivision(bigTri) { Levels = 1, UseParallel = true, ProjectToLimitSurface = true, PreserveAttributes = true };
-            Assert.True(loopSerial.Compute(), loopSerial.Error);
-            var sw = Stopwatch.StartNew();
-            Assert.True(loopPar.Compute(), loopPar.Error);
-            sw.Stop();
-            Assert.Equal(100352, loopPar.Result.TriangleCount);
-            Assert.Equal("", DMeshFullDifference(loopSerial.Result, loopPar.Result));
-            Assert.True(sw.Elapsed.TotalSeconds < 5.0, $"Loop 100k took {sw.Elapsed.TotalSeconds:F3}s");
+            [Fact]
+            public void Loop_ParallelMatchesSerialBitExact_100k()
+            {
+                DMesh3 bigTri = MakeTriGrid(112, 112, (x, y) => 0.1 * Math.Sin(4.0 * x) * Math.Cos(4.0 * y), withUVs: true, withColors: true);
+                var loopSerial = new LoopSubdivision(bigTri) { Levels = 1, UseParallel = false, ProjectToLimitSurface = true, PreserveAttributes = true };
+                var loopPar = new LoopSubdivision(bigTri) { Levels = 1, UseParallel = true, ProjectToLimitSurface = true, PreserveAttributes = true };
+                Assert.True(loopSerial.Compute(), loopSerial.Error);
+                var sw = Stopwatch.StartNew();
+                Assert.True(loopPar.Compute(), loopPar.Error);
+                sw.Stop();
+                Assert.Equal(100352, loopPar.Result.TriangleCount);
+                Assert.Equal("", DMeshFullDifference(loopSerial.Result, loopPar.Result));
+                Assert.True(sw.Elapsed.TotalSeconds < 5.0, $"Loop 100k took {sw.Elapsed.TotalSeconds:F3}s");
 
-            var loopRev = new LoopSubdivision(bigTri) { Levels = 1, UseParallel = true, ProjectToLimitSurface = true, PreserveAttributes = true };
-            gParallel.SerialOnThisThread = true;
-            gParallel.SerialOrderOnThisThread = -1;
-            try {
-                Assert.True(loopRev.Compute(), loopRev.Error);
-            } finally {
-                gParallel.SerialOrderOnThisThread = 0;
-                gParallel.SerialOnThisThread = false;
+                var loopRev = new LoopSubdivision(bigTri) { Levels = 1, UseParallel = true, ProjectToLimitSurface = true, PreserveAttributes = true };
+                gParallel.SerialOnThisThread = true;
+                gParallel.SerialOrderOnThisThread = -1;
+                try {
+                    Assert.True(loopRev.Compute(), loopRev.Error);
+                } finally {
+                    gParallel.SerialOrderOnThisThread = 0;
+                    gParallel.SerialOnThisThread = false;
+                }
+                Assert.Equal("", DMeshFullDifference(loopSerial.Result, loopRev.Result));
             }
-            Assert.Equal("", DMeshFullDifference(loopSerial.Result, loopRev.Result));
         }
 
         // ---- review regression tests (Findings 1-9) ----
@@ -1577,6 +1581,127 @@ namespace geometry3Sharp.Tests
             Assert.True(ccShell.Compute(), ccShell.Error);
             Assert.Equal(8, ccShell.Result.FaceCount);
             Assert.All(ccShell.Result.VertexCoordinates, c => Assert.True(MathUtil.IsFinite(c)));
+        }
+
+        [Fact]
+        public void Both_MultipleComponentsAndOpenBorders_PreserveTopologyFlatPatchesAndStraightCreases()
+        {
+            // Catmull-Clark: 2 disconnected closed cubes + 1 open flat 2x2 quad patch (3 components total).
+            var multiPoly = new DPolyMesh();
+            int AddCube(double ox)
+            {
+                int b = multiPoly.VertexCount;
+                multiPoly.AppendVertex(ox, 0, 0); multiPoly.AppendVertex(ox + 1, 0, 0);
+                multiPoly.AppendVertex(ox + 1, 1, 0); multiPoly.AppendVertex(ox, 1, 0);
+                multiPoly.AppendVertex(ox, 0, 1); multiPoly.AppendVertex(ox + 1, 0, 1);
+                multiPoly.AppendVertex(ox + 1, 1, 1); multiPoly.AppendVertex(ox, 1, 1);
+                multiPoly.AppendQuad(b + 0, b + 3, b + 2, b + 1);
+                multiPoly.AppendQuad(b + 4, b + 5, b + 6, b + 7);
+                multiPoly.AppendQuad(b + 0, b + 1, b + 5, b + 4);
+                multiPoly.AppendQuad(b + 2, b + 3, b + 7, b + 6);
+                multiPoly.AppendQuad(b + 0, b + 4, b + 7, b + 3);
+                multiPoly.AppendQuad(b + 1, b + 2, b + 6, b + 5);
+                return b;
+            }
+            int c0 = AddCube(0.0);
+            int c1 = AddCube(4.0);
+            int patchStart = multiPoly.VertexCount;
+            for (int iy = 0; iy <= 2; ++iy)
+                for (int ix = 0; ix <= 2; ++ix)
+                    multiPoly.AppendVertex(8.0 + ix, iy, 0.5);
+            for (int iy = 0; iy < 2; ++iy)
+                for (int ix = 0; ix < 2; ++ix) {
+                    int v00 = patchStart + iy * 3 + ix;
+                    multiPoly.AppendQuad(v00, v00 + 1, v00 + 4, v00 + 3);
+                }
+
+            var cc = new CatmullClarkSubdivision(multiPoly) {
+                Levels = 2,
+                BoundaryMode = SubdivisionBoundaryMode.PinCorners,
+                ProjectToLimitSurface = true
+            };
+            // Mark bottom perimeter + 4 vertical edges of cube 0 as hard creases so bottom corners are pinned (3 creases) and bottom edges stay straight
+            cc.SetCrease(c0 + 0, c0 + 1, double.PositiveInfinity);
+            cc.SetCrease(c0 + 1, c0 + 2, double.PositiveInfinity);
+            cc.SetCrease(c0 + 2, c0 + 3, double.PositiveInfinity);
+            cc.SetCrease(c0 + 3, c0 + 0, double.PositiveInfinity);
+            cc.SetCrease(c0 + 0, c0 + 4, double.PositiveInfinity);
+            cc.SetCrease(c0 + 1, c0 + 5, double.PositiveInfinity);
+            cc.SetCrease(c0 + 2, c0 + 6, double.PositiveInfinity);
+            cc.SetCrease(c0 + 3, c0 + 7, double.PositiveInfinity);
+            Assert.True(cc.Compute(), cc.Error);
+            Assert.Equal((6 + 6 + 4) * 16, cc.Result.FaceCount);
+            DMesh3 ccTri = cc.Result.ToDMesh3(out _);
+            var ccComps = new MeshConnectedComponents(ccTri);
+            ccComps.FindConnectedT();
+            Assert.Equal(3, ccComps.Count);
+            // Open flat patch (x >= 7.5) stays strictly on z == 0.5
+            int flatPatchVerts = 0;
+            foreach (int vid in ccTri.VertexIndices()) {
+                Vector3d p = ccTri.GetVertex(vid);
+                if (p.x >= 7.5) {
+                    flatPatchVerts++;
+                    Assert.True(Math.Abs(p.z - 0.5) < 1e-13, $"flat patch z drift {p.z - 0.5}");
+                }
+            }
+            Assert.True(flatPatchVerts > 25);
+            // Cube 0 bottom crease edge (c0+0..c0+1): all subdivided vertices along y==0, x in [0,1] stay on z==0
+            int creaseEdgeVerts = 0;
+            for (int vid = 0; vid < cc.Result.VertexCount; ++vid) {
+                Vector3d p = cc.Result.GetVertex(vid);
+                if (p.x >= -1e-9 && p.x <= 1.0 + 1e-9 && Math.Abs(p.y) < 1e-9 && p.z < 0.1) {
+                    creaseEdgeVerts++;
+                    Assert.True(Math.Abs(p.z) < 1e-13, $"hard crease drifted off z=0: {p.z}");
+                }
+            }
+            Assert.True(creaseEdgeVerts >= 5);
+
+            // Loop: 2 disconnected closed octahedra + 1 open flat triangulated 2x2 patch (3 components total).
+            DMesh3 multiTri = MakeOctahedron();
+            DMesh3 oct2 = MakeOctahedron();
+            MeshTransforms.Translate(oct2, new Vector3d(5.0, 0.0, 0.0));
+            MeshEditor.Append(multiTri, oct2);
+            var patchMesh = new DMesh3();
+            for (int iy = 0; iy <= 2; ++iy)
+                for (int ix = 0; ix <= 2; ++ix)
+                    patchMesh.AppendVertex(new Vector3d(10.0 + ix, iy, -0.25));
+            for (int iy = 0; iy < 2; ++iy)
+                for (int ix = 0; ix < 2; ++ix) {
+                    int v00 = iy * 3 + ix;
+                    patchMesh.AppendTriangle(v00, v00 + 1, v00 + 4);
+                    patchMesh.AppendTriangle(v00, v00 + 4, v00 + 3);
+                }
+            MeshEditor.Append(multiTri, patchMesh);
+
+            int inputTris = multiTri.TriangleCount; // 8 + 8 + 8 = 24
+            var loop = new LoopSubdivision(multiTri) {
+                Levels = 2,
+                BoundaryMode = SubdivisionBoundaryMode.PinCorners,
+                ProjectToLimitSurface = true
+            };
+            // Pin equator of first octahedron as hard straight creases (z == 0)
+            foreach (int eid in multiTri.EdgeIndices()) {
+                Index2i ev = multiTri.GetEdgeV(eid);
+                Vector3d a = multiTri.GetVertex(ev.a), b = multiTri.GetVertex(ev.b);
+                if (a.x < 2.0 && b.x < 2.0 && Math.Abs(a.z) < 1e-12 && Math.Abs(b.z) < 1e-12)
+                    loop.SetCreaseEdge(eid, double.PositiveInfinity);
+            }
+            Assert.True(loop.Compute(), loop.Error);
+            Assert.Equal(inputTris * 16, loop.Result.TriangleCount);
+            Assert.True(loop.Result.CheckValidity(false, FailMode.ReturnOnly));
+            var loopComps = new MeshConnectedComponents(loop.Result);
+            loopComps.FindConnectedT();
+            Assert.Equal(3, loopComps.Count);
+
+            int loopFlatVerts = 0;
+            foreach (int vid in loop.Result.VertexIndices()) {
+                Vector3d p = loop.Result.GetVertex(vid);
+                if (p.x >= 9.5) {
+                    loopFlatVerts++;
+                    Assert.True(Math.Abs(p.z - (-0.25)) < 1e-13, $"Loop flat patch z drift {p.z + 0.25}");
+                }
+            }
+            Assert.True(loopFlatVerts > 25);
         }
     }
 }
