@@ -1390,10 +1390,11 @@ namespace gs
         // always gave. The counters of the run (Attempts, Realizations, PredicateCalls, ...) add up over the reruns: they count
         // the work done; the problem lists (ProblemTriangles, AttemptProblemAltitudes) hold the last run's; a refused rerun leaves the plain run's diagnostics)
         // (where a toe has points inside a straight stretch, a refused design runs once more with the other choice in make_strips: lowered
-        // strips where they were not, and not lowered where they were. A refusal keeps the first run's results and diagnostics)
+        // strips where they were not, and not lowered where they were, and if that is refused too with the planes of each segment, as if there were
+        // no straight stretch: a design that is built with those is never lost. A refusal keeps the first run's results and diagnostics)
         Statuses attempts(List<InPiece> pieces, List<List<Vector3d>> toePts, double H, bool fill)
         {
-            if (pieces.Any(pc => pc.RunDrop > 0) == false) return attempts_of_strips(pieces, toePts, H, fill);
+            if (straightPoints.Count == 0) return attempts_of_strips(pieces, toePts, H, fill);
             Statuses st;
             try {
                 st = attempts_of_strips(pieces, toePts, H, fill);
@@ -1403,15 +1404,23 @@ namespace gs
             if (st != Statuses.SlopeViolation && st != Statuses.Failed && st != Statuses.CompositeFailed) return st;
             var kept = new Diagnostics(this);
             var results = keep_results();
-            otherStripDrop = true;
-            try {
-                FanTolerance = 0;
-                Message = ""; ProblemTriangles = new List<int>(); AttemptProblemAltitudes = new List<List<double>>();
-                Statuses again = attempts_of_strips(pieces, toePts, H, fill);
-                if (again == Statuses.Success || again == Statuses.NoDaylight) return again;
-            } catch (InvalidOperationException) {
-                // (refused again)
-            } finally { otherStripDrop = false; }
+            bool drops = pieces.Any(pc => pc.RunDrop > 0), noRuns = NoStraightRuns;
+            for (int run = drops ? 0 : 1; run < 2; ++run) {
+                try {
+                    otherStripDrop = run == 0;
+                    if (run == 1) { NoStraightRuns = true; straight_runs(pieces, toePts); }
+                    FanTolerance = 0;
+                    Message = ""; ProblemTriangles = new List<int>(); AttemptProblemAltitudes = new List<List<double>>();
+                    Statuses again = attempts_of_strips(pieces, toePts, H, fill);
+                    if (again == Statuses.Success || again == Statuses.NoDaylight) return again;
+                } catch (InvalidOperationException) {
+                    // (refused again)
+                } finally {
+                    otherStripDrop = false;
+                    // (a further round of RequiredCatchLineAccuracy starts with the stretches again)
+                    if (run == 1) { NoStraightRuns = noRuns; straight_runs(pieces, toePts); }
+                }
+            }
             results();
             kept.Restore(this);
             return fail(st, kept.Message);
@@ -2916,7 +2925,7 @@ namespace gs
             straightDrop = 0;
             // (the rounding is that of the input's coordinates, also in a local frame)
             Vector2d o = UsedOrigin + inputOrigin;
-            foreach (var pc in pieces) { pc.RunA = pc.A; pc.RunB = pc.B; }
+            foreach (var pc in pieces) { pc.RunA = pc.A; pc.RunB = pc.B; pc.DropA = pc.DropB = pc.RunDrop = 0; }
             if (NoStraightRuns) return;
             var indexOf = new Dictionary<InPiece, int>();
             for (int k = 0; k < pieces.Count; ++k) indexOf[pieces[k]] = k;

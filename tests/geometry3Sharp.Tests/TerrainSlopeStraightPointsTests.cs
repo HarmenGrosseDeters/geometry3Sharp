@@ -355,7 +355,7 @@ namespace geometry3Sharp.Tests
             builds = 0;
             d.AfterSimplify = map => { throw new InvalidOperationException("thrown by the test, build " + ++builds); };
             Assert.False(d.Compute());
-            Assert.Equal(2, builds);
+            Assert.Equal(3, builds);       // (the first run, the other strips, each segment's own planes)
             Assert.Equal(TerrainSlopeDesign.Statuses.Failed, d.Status);
             Assert.Contains("build 1", d.Message);
         }
@@ -374,7 +374,7 @@ namespace geometry3Sharp.Tests
             SlopeComposite.ThrowOnBuildForTests = () => true;
             try {
                 Assert.False(d.Compute());
-                Assert.Equal(2 * BuildsOfTheFirst, builds);
+                Assert.Equal(3 * BuildsOfTheFirst, builds);
                 Assert.True(d.Status == TerrainSlopeDesign.Statuses.CompositeFailed, d.Status + " " + d.Message);
                 DMesh3 surface = d.SlopeSurface;
                 double volume = d.Volume;
@@ -383,7 +383,7 @@ namespace geometry3Sharp.Tests
                 string ofTheFirst = diagnostics();
                 builds = 0; stops = true;
                 Assert.False(d.Compute());
-                Assert.Equal(BuildsOfTheFirst + 1, builds);
+                Assert.Equal(BuildsOfTheFirst + 2, builds);
                 Assert.True(d.Status == TerrainSlopeDesign.Statuses.CompositeFailed, d.Status + " " + d.Message);
                 Assert.Equal(ofTheFirst, diagnostics());
                 Assert.Equal(volume, d.Volume);
@@ -449,20 +449,57 @@ namespace geometry3Sharp.Tests
             Assert.True(refused.Count == 0, string.Join("\n", refused));
         }
 
+        // a fine Tolerance at map coordinates: with the planes of the whole stretch no realization is manifold, in either choice of the strips (Failed); each segment's own planes build it, as before the stretches
+        [Theory]
+        [InlineData(59.631363, 0.5, true, true, 17, 7, 0.0, 6.683439)]
+        [InlineData(228.281425, 1.5, false, false, 10, 4, 0.0, 7.459790)]
+        [InlineData(84.581967, 3.0, true, false, 8, 5, 0.0035455, 7.465893)]
+        public void OnePoint_FineTolerance_EachSegmentsOwnPlanes(double degrees, double ratio, bool cut, bool local, int split, int wide, double thick, double share)
+        {
+            const double Origin = 5712000; double sign = cut ? 1 : -1;
+            TerrainSlopeDesign Make(bool withPoint, double scale = 1, double angle = 0)
+            {
+                double a = (degrees + angle) * Math.PI / 180, c = Math.Cos(a), s = Math.Sin(a);
+                Vector3d F(double x, double y, double z) => scale * new Vector3d(0.7 * Origin + c * x - s * y, Origin + s * x + c * y, 100 + z);
+                // level with the toe up to split, then on the slope with a thin layer to remove or to fill
+                double H(int x, int y) => y <= 6 || x < split ? 0 : y - 6 <= wide ? sign * ((y - 6) / ratio + thick) : sign * (wide / ratio + thick - 0.5 * (y - 6 - wide));
+                var m = new DMesh3();
+                for (int x = 0; x <= 24; ++x) for (int y = 0; y <= 24; ++y) m.AppendVertex(F(x, y, H(x, y)));
+                for (int x = 0; x < 24; ++x) for (int y = 0; y < 24; ++y) { int p = x * 25 + y, q = p + 25; m.AppendTriangle(p, q, q + 1); m.AppendTriangle(p, q + 1, p + 1); }
+                var d = new TerrainSlopeDesign { Terrain = m, Tolerance = 0.001 * scale, BuildComposite = true, LocalFrame = local, Direction = cut ? TerrainSlopeDesign.Directions.Cut : TerrainSlopeDesign.Directions.Fill };
+                var toe = new List<Vector3d> { F(5, 6, 0), F(19, 6, 0) }; if (withPoint) toe.Insert(1, F(5 + share, 6, 0));
+                d.Toes.Add(SlopeToe.Constant(toe, false, SlopeToe.Sides.Left, SlopeSpec.Ratio(ratio)));
+                return d;
+            }
+            int refused = 0;
+            for (int k = 0; k < 6; ++k) {
+                TerrainSlopeDesign plain = Make(false, 1, 3 * k), with = Make(true, 1, 3 * k), own = Make(true, 1, 3 * k); own.NoStraightRuns = true;
+                plain.Compute(); own.Compute(); with.Compute();
+                if (own.Status == TerrainSlopeDesign.Statuses.Success) Assert.True(with.Status == TerrainSlopeDesign.Statuses.Success, $"{k}: {with.Status} {with.Message}"); else ++refused;
+                if (plain.Status == TerrainSlopeDesign.Statuses.Success && with.Status == TerrainSlopeDesign.Statuses.Success) Assert.InRange(with.Volume - plain.Volume, -0.01, 0.01);      // (Tolerance on 14 m x 7 m is ten times that)
+                if (k > 0 || with.Status != TerrainSlopeDesign.Statuses.Success) continue;
+                Assert.False(with.NoStraightRuns);
+                Assert.Equal(1, with.StraightPointCount);       // (the stretches are back for a further round, of RequiredCatchLineAccuracy or a higher cap)
+                var first = new DMesh3(with.Composite); Assert.True(with.Compute(), with.Message); Assert.Equal("", Invariance.Difference(first, with.Composite));
+                var scaled = Make(true, 1024); Assert.True(scaled.Compute(), scaled.Message); MeshTransforms.Scale(scaled.Composite, 1.0 / 1024); Assert.Equal("", Invariance.Difference(first, scaled.Composite));
+            }
+            Assert.True(refused < 6);
+        }
+
         // a second run that builds leaves nothing of the refusal before it, and one that is refused leaves the first run's problem triangles and numbers
         [Fact]
         public void SecondRun_TheDiagnosticsAreOfTheRunThatCounts()
         {
             var d = FacingPads(Turned(12.65, 300), true, true, 2);
             int builds = 0, last = int.MaxValue;
-            d.AfterSimplify = map => { if (++builds == last) throw new InvalidOperationException("thrown by the test"); };
+            d.AfterSimplify = map => { if (++builds >= last) throw new InvalidOperationException("thrown by the test"); };
             Built(d, "the second run builds");
             Assert.Empty(d.ProblemTriangles);
             Assert.Empty(d.AttemptProblemAltitudes);
 
             last = builds; builds = 0;       // (the build that passed is of the second run)
             Assert.False(d.Compute());
-            Assert.Equal(last, builds);
+            Assert.Equal(last + 1, builds);     // (the third run stops at its first build)
             Assert.Equal(TerrainSlopeDesign.Statuses.SlopeViolation, d.Status);
             Assert.NotEmpty(d.ProblemTriangles);
             Assert.NotEmpty(d.AttemptProblemAltitudes);

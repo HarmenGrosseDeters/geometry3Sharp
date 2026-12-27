@@ -1102,6 +1102,9 @@ documentation says so.
   - at a corner the design side's strip is part of the slope surface where the neighbouring side has another slope, and 4 d lower there it
     is a steep step in small triangles. So it is lowered only where no side of another slope is next to the stretch. A facing toe's surface can need
     it lowered all the same: a refused design runs once more the other way round (`attempts`, `otherStripDrop`);
+  - if that is refused too, a last run gives each segment its own planes, as if there were no straight stretch. At map coordinates with a
+    `Tolerance` of 1 mm the planes of the whole stretch can leave no manifold realization where the own ones do (9 of 400 random designs).
+    So a design that builds with the own planes is not lost;
   - the toe lowering starts d deeper and its bound is d larger;
   - what is left of the tangle (within 16 d / (s sin(θ/2)), at most 1e-4 of Tolerance, only corners of the stretch's own planes and of planes
     that the point lies on, eg of a facing toe whose slope starts on this toe's line, and on no other barrier) is taken as the point itself (`merge_at_straight_points`);
