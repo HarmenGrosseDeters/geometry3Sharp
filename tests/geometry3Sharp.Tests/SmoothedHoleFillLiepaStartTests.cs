@@ -104,25 +104,25 @@ namespace geometry3Sharp.Tests
             SameMesh(b2, b);
         }
 
-        // the default fill of a thin part: replaced by the inner fill, and put back exactly when that one is declined
+        // the default fill of a thin part crosses the mesh: replaced by the inner fill, and the hole is put back when that one is declined or not wanted (#4376)
         [Theory]
         [InlineData(73)] [InlineData(1057)] [InlineData(2129)]
-        public void AnUncheckedDefaultFill_IsReplaced_OrKeptWhereNothingElseIsPossible(int seed)
+        public void ADefaultFillThatCrosses_IsReplaced_OrNotTaken(int seed)
         {
-            DMesh3 m = SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out EdgeLoop l);
+            DMesh3 m = SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out EdgeLoop l), before = new DMesh3(m);
             SmoothedHoleFill f = Fill(m, l, false);
             Assert.True(f.Apply());
             Assert.True(f.ConstrainedFallbackUsed);
             Assert.False(f.VolumeGuardRetried);
 
-            DMesh3 off = SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out EdgeLoop lo), kept = SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out EdgeLoop lk);
+            DMesh3 off = SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out EdgeLoop lo), declined = SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out EdgeLoop ld);
             SmoothedHoleFill f0 = Fill(off, lo, false); f0.FallBackToConstrained = false; f0.VolumeGuard = 0;
-            Assert.True(f0.Apply());            // the old behaviour
-            Assert.NotEqual("", MeshRobustRepair.NotCleanReason(off, true));
-            SmoothedHoleFill f1 = Fill(kept, lk, false); f1.DeclineConstrainedForTests = true;
-            Assert.True(f1.Apply());
+            Assert.False(f0.Apply());
+            SameMesh(before, off);
+            SmoothedHoleFill f1 = Fill(declined, ld, false); f1.DeclineConstrainedForTests = true;
+            Assert.False(f1.Apply());
             Assert.False(f1.ConstrainedFallbackUsed);
-            SameMesh(off, kept);
+            SameMesh(before, declined);
         }
 
         // a ConfigureRemesherF that changes the mesh outside its region: the fill cannot be undone completely, so it is not tried

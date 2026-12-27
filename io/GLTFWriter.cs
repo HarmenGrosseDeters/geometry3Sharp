@@ -48,10 +48,10 @@ namespace g3
             if (MeshIOUtil.CheckFinite(vMeshes, options, false, true, true, out nonFinite, checkSeparateUVs: false) == false)
                 return nonFinite;      // a coordinate that is not finite: the file would be unusable (#1873)
             bool writeMats = WriteMaterials || options.bWriteMaterials;
-            if (writeMats && ValidateMaterials(vMeshes, out IOWriteResult matError) == false)
+            if (writeMats && ValidateMaterials(vMeshes, options, out IOWriteResult matError) == false)
                 return matError;
             byte[] bin;
-            string json = build(vMeshes, options, false, writeMats, out bin);
+            string json = build(vMeshes, options, false, writeMats, out bin, out int skippedNonPbr);
             byte[] jsonBytes = pad(new UTF8Encoding(false).GetBytes(json), (byte)' ');
             byte[] binBytes = pad(bin, 0);
 
@@ -69,6 +69,8 @@ namespace g3
                 w.Write(binBytes);
             }
             w.Flush();
+            if (skippedNonPbr > 0)
+                return new IOWriteResult(IOCode.Ok, skippedNonPbr + " material(s) are not PbrMaterial and were skipped");
             return IOWriteResult.Ok;
         }
 
@@ -82,22 +84,37 @@ namespace g3
             if (MeshIOUtil.CheckFinite(vMeshes, options, false, true, true, out nonFinite, checkSeparateUVs: false) == false)
                 return nonFinite;      // a coordinate that is not finite: the file would be unusable (#1873)
             bool writeMats = WriteMaterials || options.bWriteMaterials;
-            if (writeMats && ValidateMaterials(vMeshes, out IOWriteResult matError) == false)
+            if (writeMats && ValidateMaterials(vMeshes, options, out IOWriteResult matError) == false)
                 return matError;
             byte[] bin;
-            string json = build(vMeshes, options, true, writeMats, out bin);
+            string json = build(vMeshes, options, true, writeMats, out bin, out int skippedNonPbr);
             writer.Write(json);
+            if (skippedNonPbr > 0)
+                return new IOWriteResult(IOCode.Ok, skippedNonPbr + " material(s) are not PbrMaterial and were skipped");
             return IOWriteResult.Ok;
         }
 
 
-        static bool ValidateMaterials(List<WriteMesh> vMeshes, out IOWriteResult error)
+        static bool has_any_texture(PbrMaterial pm)
+        {
+            return !string.IsNullOrEmpty(pm.BaseColorTextureUri)
+                || !string.IsNullOrEmpty(pm.MetallicRoughnessTextureUri)
+                || !string.IsNullOrEmpty(pm.NormalTextureUri)
+                || !string.IsNullOrEmpty(pm.OcclusionTextureUri)
+                || !string.IsNullOrEmpty(pm.EmissiveTextureUri);
+        }
+
+
+        static bool ValidateMaterials(List<WriteMesh> vMeshes, WriteOptions options, out IOWriteResult error)
         {
             error = IOWriteResult.Ok;
             for (int mi = 0; mi < vMeshes.Count; ++mi) {
                 List<GenericMaterial> mats = vMeshes[mi].Materials;
                 if (mats == null || mats.Count == 0)
                     continue;
+                IMesh mesh = vMeshes[mi].Mesh;
+                bool hasTriangles = mesh != null && mesh.TriangleCount > 0;
+                bool hasUVs = hasTriangles && options.bPerVertexUVs && mesh.HasVertexUVs;
                 for (int i = 0; i < mats.Count; ++i) {
                     if (mats[i] is PbrMaterial pm) {
                         if (!pm.BaseColorFactor.IsFinite
@@ -130,14 +147,33 @@ namespace g3
                         }
                     }
                 }
-                if (vMeshes[mi].TriToMaterialMap != null && vMeshes[mi].Mesh != null) {
-                    IMesh mesh = vMeshes[mi].Mesh;
+                if (hasTriangles) {
                     IIndexMap triMap = vMeshes[mi].TriToMaterialMap;
-                    foreach (int tid in mesh.TriangleIndices()) {
-                        int idx = triMap[tid];
-                        if (idx < -1 || idx >= mats.Count) {
-                            error = new IOWriteResult(IOCode.WriterError, "TriToMaterialMap index " + idx + " is out of range for mesh " + mi + " triangle " + tid);
-                            return false;
+                    if (triMap != null) {
+                        bool[] checkedMat = new bool[mats.Count];
+                        foreach (int tid in mesh.TriangleIndices()) {
+                            int idx = triMap[tid];
+                            if (idx < -1 || idx >= mats.Count) {
+                                error = new IOWriteResult(IOCode.WriterError, "TriToMaterialMap index " + idx + " is out of range for mesh " + mi + " triangle " + tid);
+                                return false;
+                            }
+                            if (idx >= 0 && !checkedMat[idx]) {
+                                checkedMat[idx] = true;
+                                if (!hasUVs && mats[idx] is PbrMaterial pm && has_any_texture(pm)) {
+                                    error = new IOWriteResult(IOCode.WriterError, "PbrMaterial references a texture, but mesh " + mi + " has no TEXCOORD_0 UVs (material " + idx + ")");
+                                    return false;
+                                }
+                            }
+                        }
+                    } else if (!hasUVs) {
+                        for (int i = 0; i < mats.Count; ++i) {
+                            if (mats[i] is PbrMaterial pm) {
+                                if (has_any_texture(pm)) {
+                                    error = new IOWriteResult(IOCode.WriterError, "PbrMaterial references a texture, but mesh " + mi + " has no TEXCOORD_0 UVs (material " + i + ")");
+                                    return false;
+                                }
+                                break;
+                            }
                         }
                     }
                 }
@@ -167,7 +203,7 @@ namespace g3
         }
 
 
-        string build(List<WriteMesh> vMeshes, WriteOptions options, bool bEmbedBuffer, bool writeMats, out byte[] bin)
+        string build(List<WriteMesh> vMeshes, WriteOptions options, bool bEmbedBuffer, bool writeMats, out byte[] bin, out int skippedNonPbr)
         {
             CultureInfo ci = CultureInfo.InvariantCulture;
             MemoryStream data = new MemoryStream();
@@ -178,6 +214,7 @@ namespace g3
             JsonList images = writeMats ? new JsonList() : null;
             Dictionary<PbrMaterial, int> matMap = writeMats ? new Dictionary<PbrMaterial, int>() : null;
             Dictionary<string, int> texUriMap = writeMats ? new Dictionary<string, int>(StringComparer.Ordinal) : null;
+            HashSet<GenericMaterial> skippedMaterials = writeMats ? new HashSet<GenericMaterial>() : null;
 
             Func<int, int, string> addView = (offset, length) =>
                 views.Add(string.Format(ci, "{{\"buffer\":0,\"byteOffset\":{0},\"byteLength\":{1}}}", offset, length)).ToString(ci);
@@ -334,23 +371,25 @@ namespace g3
                     if (writeMats && vMeshes[mi].Materials != null && vMeshes[mi].Materials.Count > 0) {
                         List<GenericMaterial> meshMats = vMeshes[mi].Materials;
                         int[] mappedMats = new int[meshMats.Count];
-                        int firstMat = -1;
-                        for (int i = 0; i < meshMats.Count; ++i) {
-                            if (meshMats[i] is PbrMaterial pm) {
-                                mappedMats[i] = registerMaterial(pm);
-                                if (firstMat < 0)
-                                    firstMat = mappedMats[i];
-                            } else {
-                                mappedMats[i] = -1;
-                            }
-                        }
+                        for (int i = 0; i < meshMats.Count; ++i)
+                            mappedMats[i] = -1;
 
                         if (vMeshes[mi].TriToMaterialMap != null) {
                             IIndexMap triMap = vMeshes[mi].TriToMaterialMap;
                             SortedDictionary<int, List<int>> groups = new SortedDictionary<int, List<int>>();
                             foreach (int tid in mesh.TriangleIndices()) {
                                 int rawIdx = triMap[tid];
-                                int gltfMat = (rawIdx >= 0 && rawIdx < mappedMats.Length) ? mappedMats[rawIdx] : -1;
+                                int gltfMat = -1;
+                                if (rawIdx >= 0 && rawIdx < meshMats.Count) {
+                                    if (mappedMats[rawIdx] >= 0) {
+                                        gltfMat = mappedMats[rawIdx];
+                                    } else if (meshMats[rawIdx] is PbrMaterial pm) {
+                                        gltfMat = registerMaterial(pm);
+                                        mappedMats[rawIdx] = gltfMat;
+                                    } else if (meshMats[rawIdx] != null) {
+                                        skippedMaterials.Add(meshMats[rawIdx]);
+                                    }
+                                }
                                 List<int> list;
                                 if (!groups.TryGetValue(gltfMat, out list)) {
                                     list = new List<int>();
@@ -373,6 +412,15 @@ namespace g3
                             }
                             primitivesJson = primList.ToString();
                         } else {
+                            int firstMat = -1;
+                            for (int i = 0; i < meshMats.Count; ++i) {
+                                if (meshMats[i] is PbrMaterial pm) {
+                                    firstMat = registerMaterial(pm);
+                                    break;
+                                } else if (meshMats[i] != null) {
+                                    skippedMaterials.Add(meshMats[i]);
+                                }
+                            }
                             offset = (int)data.Length;
                             foreach (int tid in mesh.TriangleIndices()) {
                                 Index3i t = mesh.GetTriangle(tid);
@@ -404,6 +452,7 @@ namespace g3
 
             bw.Flush();
             bin = data.ToArray();
+            skippedNonPbr = skippedMaterials != null ? skippedMaterials.Count : 0;
 
             StringBuilder sceneNodes = new StringBuilder();
             for (int i = 0; i < nodes.Items.Count; ++i)

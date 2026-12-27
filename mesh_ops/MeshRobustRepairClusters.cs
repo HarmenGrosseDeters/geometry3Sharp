@@ -58,7 +58,7 @@ namespace gs
                     Index3i tv = mesh.GetTriangle(t);
                     used.Add(tv.a); used.Add(tv.b); used.Add(tv.c);
                 }
-                var m = new DMesh3();
+                var m = DMesh3.WithoutNormals();
                 foreach (int v in used)
                     map[v] = m.AppendVertex(mesh.GetVertex(v));
                 foreach (int t in tris[k]) {

@@ -320,9 +320,10 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":5}]}],\"materials\":[{\"name\":\"ok\"}]")]
         [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":-1}]}],\"materials\":[{\"name\":\"ok\"}]")]
-        [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"pbrMetallicRoughness\":{\"metallicFactor\":NaN}}]")]
+        [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[null]")]
         [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"pbrMetallicRoughness\":{\"metallicFactor\":1e400}}]")]
         [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"pbrMetallicRoughness\":{\"roughnessFactor\":1e50}}]")]
+        [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,2,3]}}]")]
         [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,2]}}]")]
         [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"emissiveFactor\":[1,2]}]")]
         [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"alphaCutoff\":-0.1}]")]
@@ -332,17 +333,125 @@ namespace geometry3Sharp.Tests
         [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"name\":\"ok\"}],\"textures\":{}")]
         [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"name\":\"ok\"}],\"images\":{}")]
         [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"doubleSided\":\"true\"}]")]
+        [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"doubleSided\":1}]")]
         [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"alphaMode\":1}]")]
         [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0}}}],\"textures\":[{\"source\":5}],\"images\":[]")]
-        public void GLTFReader_CorruptPbrMaterials_ReturnError_AndLeaveBuilderEmpty(string snippet)
+        public void GLTFReader_CorruptPbrMaterials_WarnAndKeepMesh(string snippet)
         {
             string json = SingleTriangleGltf(snippet);
+            List<string> warnings = new List<string>();
+            GLTFReader reader = new GLTFReader { ReadMaterials = true };
+            reader.warningEvent += (msg, _) => warnings.Add(msg);
             DMesh3Builder builder = new DMesh3Builder();
-            IOReadResult res = new GLTFReader { ReadMaterials = true }.Read(
+            IOReadResult res = reader.Read(
                 new MemoryStream(Encoding.UTF8.GetBytes(json)), ReadOptions.Defaults, builder);
-            Assert.Equal(IOCode.FileParsingError, res.code);
-            Assert.Empty(builder.Meshes);
-            Assert.Empty(builder.Materials);
+            Assert.Equal(IOCode.Ok, res.code);
+            DMesh3 mesh = Assert.Single(builder.Meshes);
+            Assert.Equal(1, mesh.TriangleCount);
+            Assert.NotEmpty(warnings);
+        }
+
+        [Fact]
+        public void GLTFReader_EmbeddedBufferViewImage_AndUnsupportedTextureFeatures_WarnAndKeepMesh()
+        {
+            string snippet = "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],"
+                + "\"materials\":[{\"name\":\"textured\",\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0,\"texCoord\":1,\"extensions\":{\"KHR_texture_transform\":{\"scale\":[2,2]}}}}}],"
+                + "\"textures\":[{\"source\":0}],"
+                + "\"images\":[{\"bufferView\":0,\"mimeType\":\"image/png\"}]";
+            string json = SingleTriangleGltf(snippet);
+            List<string> warnings = new List<string>();
+            GLTFReader reader = new GLTFReader { ReadMaterials = true };
+            reader.warningEvent += (msg, _) => warnings.Add(msg);
+            DMesh3Builder builder = new DMesh3Builder();
+            IOReadResult res = reader.Read(new MemoryStream(Encoding.UTF8.GetBytes(json)), ReadOptions.Defaults, builder);
+            Assert.Equal(IOCode.Ok, res.code);
+            Assert.Single(builder.Meshes);
+            PbrMaterial mat = Assert.IsType<PbrMaterial>(Assert.Single(builder.Materials));
+            Assert.Equal("textured", mat.name);
+            Assert.Null(mat.BaseColorTextureUri);
+            Assert.Contains(warnings, w => w.Contains("bufferView") && w.Contains("embedded"));
+            Assert.Contains(warnings, w => w.Contains("texCoord"));
+            Assert.Contains(warnings, w => w.Contains("KHR_texture_transform"));
+        }
+
+        [Fact]
+        public void GLTFWriter_TexturedMaterialWithoutUVs_ReturnsWriterError()
+        {
+            DMesh3 noUvMesh = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 3 }.Generate().MakeDMesh();
+            noUvMesh.DiscardVertexUVs();
+            PbrMaterial texMat = new PbrMaterial { name = "tex", BaseColorTextureUri = "albedo.png" };
+
+            using (MemoryStream ms = new MemoryStream())
+            {
+                WriteOptions opts = WriteOptions.Defaults;
+                opts.bWriteMaterials = true;
+                opts.bPerVertexUVs = true;
+                IOWriteResult res = new GLTFWriter().WriteGLB(ms, new List<WriteMesh> {
+                    new WriteMesh(noUvMesh) { Materials = new List<GenericMaterial> { texMat } }
+                }, opts);
+                Assert.Equal(IOCode.WriterError, res.code);
+                Assert.Contains("TEXCOORD_0", res.message);
+                Assert.Equal(0, ms.Length);
+            }
+
+            // Mesh with UVs but bPerVertexUVs = false must also refuse textured material
+            DMesh3 uvMesh = AttributeSphere(Vector3d.Zero);
+            StringWriter sw = new StringWriter();
+            WriteOptions noUvOpt = WriteOptions.Defaults;
+            noUvOpt.bWriteMaterials = true;
+            noUvOpt.bPerVertexUVs = false;
+            IOWriteResult resGltf = new GLTFWriter().WriteGLTF(sw, new List<WriteMesh> {
+                new WriteMesh(uvMesh) { Materials = new List<GenericMaterial> { texMat } }
+            }, noUvOpt);
+            Assert.Equal(IOCode.WriterError, resGltf.code);
+            Assert.Equal(0, sw.ToString().Length);
+
+            // Untextured material without UVs is valid
+            using (MemoryStream ms = new MemoryStream())
+            {
+                WriteOptions opts = WriteOptions.Defaults;
+                opts.bWriteMaterials = true;
+                opts.bPerVertexUVs = false;
+                IOWriteResult res = new GLTFWriter().WriteGLB(ms, new List<WriteMesh> {
+                    new WriteMesh(noUvMesh) { Materials = new List<GenericMaterial> { new PbrMaterial { name = "solid" } } }
+                }, opts);
+                Assert.Equal(IOCode.Ok, res.code);
+                Assert.True(ms.Length > 0);
+            }
+        }
+
+        [Fact]
+        public void GLTFWriter_NonPbrMaterial_ReturnsOkWithMessage()
+        {
+            DMesh3 mesh = AttributeSphere(Vector3d.Zero);
+            OBJMaterial objMat = new OBJMaterial { name = "legacy", Kd = new Vector3f(0.8f, 0.2f, 0.1f) };
+            WriteOptions opts = AllAttributes(true);
+            opts.bWriteMaterials = true;
+
+            using (MemoryStream ms = new MemoryStream())
+            {
+                IOWriteResult res = new GLTFWriter().WriteGLB(ms, new List<WriteMesh> {
+                    new WriteMesh(mesh, "obj_part") { Materials = new List<GenericMaterial> { objMat } }
+                }, opts);
+                Assert.Equal(IOCode.Ok, res.code);
+                Assert.Contains("PbrMaterial", res.message);
+                Assert.Contains("skipped", res.message);
+                Assert.True(ms.Length > 0);
+            }
+
+            // Also with TriToMaterialMap
+            using (MemoryStream ms = new MemoryStream())
+            {
+                IOWriteResult res = new GLTFWriter().WriteGLB(ms, new List<WriteMesh> {
+                    new WriteMesh(mesh, "obj_mapped") {
+                        Materials = new List<GenericMaterial> { objMat },
+                        TriToMaterialMap = new ConstantIndexMap(0)
+                    }
+                }, opts);
+                Assert.Equal(IOCode.Ok, res.code);
+                Assert.Contains("1 material(s)", res.message);
+                Assert.True(ms.Length > 0);
+            }
         }
 
         [Fact]

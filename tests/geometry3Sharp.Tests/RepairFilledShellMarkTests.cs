@@ -38,7 +38,7 @@ namespace geometry3Sharp.Tests
 
         static SolidBooleanPipeline Run(DMesh3 mesh, DMesh3 other)
         {
-            var p = new SolidBooleanPipeline(new List<DMesh3> { mesh, other }, Ops.Union) { RepairOnRefusal = true };
+            var p = new SolidBooleanPipeline(new List<DMesh3> { mesh, other }, Ops.Union) { RepairOnRefusal = true, RepairOnRefusalRefuseNotConfirmed = false };
             Assert.True(p.Compute(), p.Status + ": " + p.Error);
             return p;
         }
@@ -51,6 +51,17 @@ namespace geometry3Sharp.Tests
             Assert.Equal(217, ResultChecks.Volume(p.Result), 9);
             Assert.True(p.Report.RepairedInputs.Single().UnclearShellsFilled > 0);
             Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // with the default such a result is refused: the refusal says why
+        [Fact]
+        public void AFilledHollow_IsRefusedByDefault_AndNamed()
+        {
+            var p = new SolidBooleanPipeline(new List<DMesh3> { Stored(2, 3), Cube(8, 9) }, Ops.Union);
+            Assert.False(p.Compute());
+            Assert.True(p.Report.RepairResultRefused);
+            Assert.Equal(217, ResultChecks.Volume(p.Report.UnconfirmedResult), 9);
+            Assert.Contains("may be a hollow space", p.Report.Route.Last(r => r.Name == "RepairOnRefusal").Change);
         }
 
         [Theory]
@@ -74,10 +85,10 @@ namespace geometry3Sharp.Tests
             DMesh3 hollow = Stored(2, 3);
             var inputs = scene == 0 ? new List<DMesh3> { hollow, open } : scene == 1 ? new List<DMesh3> { open, hollow }
                 : scene == 2 ? new List<DMesh3> { hollow, flipped } : new List<DMesh3> { Together(new[] { hollow, new DMesh3(open, true) }), far };
-            var first = new SolidBooleanPipeline(inputs, Ops.Union);
+            var first = new SolidBooleanPipeline(inputs, Ops.Union) { RepairOnRefusal = false };
             Assert.False(first.Compute());
             Assert.NotEqual(SolidBooleanPipeline.PipelineStatus.InsideOutInput, first.Status);
-            var p = new SolidBooleanPipeline(inputs, Ops.Union) { RepairOnRefusal = true };
+            var p = new SolidBooleanPipeline(inputs, Ops.Union) { RepairOnRefusal = true, RepairOnRefusalRefuseNotConfirmed = false };
             Assert.True(p.Compute(), p.Status + ": " + p.Error);
             Assert.True(p.Report.RepairVolumeNotConfirmed);
         }
@@ -91,6 +102,18 @@ namespace geometry3Sharp.Tests
             SolidBooleanPipeline p = Run(Together(new[] { outer, Cube(2, 4) }), Cube(8, 9));
             Assert.Equal(1, p.Report.RepairedInputs.Single().UnclearShellsFilled);
             Assert.False(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // a solid stored several times inside out has no hollow, and an inside-out body with a hollow stored more often has a filled one
+        [Fact]
+        public void AnInsideOutFile_IsMarkedOnlyForAHollow()
+        {
+            for (int copies = 1; copies <= 4; ++copies) {
+                SolidBooleanPipeline p = Run(Together(Enumerable.Range(0, copies).Select(_ => Inverted(Cube(0, 6)))), Cube(8, 9));
+                Assert.Equal(217, ResultChecks.Volume(p.Result), 9);
+                Assert.False(p.Report.RepairVolumeNotConfirmed);
+            }
+            Assert.True(Run(Inverted(Stored(2, 3)), Cube(8, 9)).Report.RepairVolumeNotConfirmed);
         }
 
         // no shell filled: a hollow that the repair keeps, and a hollow body that is inside out as a whole

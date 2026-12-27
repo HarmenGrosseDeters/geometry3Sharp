@@ -5,8 +5,38 @@ using g3;
 
 namespace gs
 {
+    // MarkLostSurface: Losses.EnclosedSpace where a wrap leaves out space that the input encloses (#3494)
+    public partial class MeshRobustRepair
+    {
+        // in the working frame (a share does not depend on it). A cancel ends the mark only: the result is complete
+        void mark_enclosed_space(DMesh3 given)
+        {
+            // (with RefuseWrapMissingVolume the wrap was measured before its simplification)
+            if (double.IsNaN(WrapMissingVolumeShare)) {
+                phase_timer.Restart();
+                WrapMissingVolumeShare = MeshRobustRepairWrapVolume.MissingShare(given, OrientedReference(given) ?? given, Mesh);
+                end_phase("enclosed_space");
+            }
+            // (a wrap of the file as given is no solid of the file anyway, and says so: ThickenedSurface, InputWrapReason)
+            if (InputWrapReason != "" || !(WrapMissingVolumeShare > MeshRobustRepairWrapVolume.MaxMissingShare))
+                return;
+            // (nor are the sheets of a file that is mostly surface without a solid, eg a scanned terrain: what its relief closes in was never a body. A body that stands on it counts)
+            double share = WrapMissingVolumeShare;
+            if (ThickenedSurfaceShare > MeshRobustRepairWrapVolume.MostlySheets) {
+                phase_timer.Restart();
+                DMesh3 rest = MeshRobustRepairThickened.WithoutSheets(given, Mesh, CancelF);
+                if (rest == null)
+                    return;
+                share = MeshRobustRepairWrapVolume.MissingShare(rest, OrientedReference(rest) ?? rest, Mesh);
+                end_phase("enclosed_space");
+            }
+            if (share > MeshRobustRepairWrapVolume.MaxMissingShare)
+                ResultLosses |= Losses.EnclosedSpace;
+        }
+    }
+
     /// <summary>
-    /// The share of an input's solid that an alpha wrap of it leaves out (MeshRobustRepair.RefuseWrapMissingVolume, #3494). A wrap encloses its input, so a
+    /// The share of an input's solid that an alpha wrap of it leaves out (MeshRobustRepair.WrapMissingVolumeShare, #3494). A wrap encloses its input, so a
     /// point inside the input and outside the wrap is lost volume: the ball passed openings wider than alpha, and the wrap covers both sides of the surface.
     ///
     /// Measured along Grid x Grid lines through the bounding box in each of its three axes. The input's surface cuts a line into pieces, longer ones are cut to
@@ -24,8 +54,10 @@ namespace gs
     /// </summary>
     internal static class MeshRobustRepairWrapVolume
     {
-        /// <summary> a wrap that leaves out more than this share is refused </summary>
+        /// <summary> a wrap that leaves out more than this share is marked, or refused with RefuseWrapMissingVolume </summary>
         internal const double MaxMissingShare = 0.05;
+        /// <summary> where more than this share of the input's area is surface without a solid (ThickenedSurfaceShare), its sheets don't count for the mark. Real files: 69 to 97 % for scanned terrain, at most 23 % for solids and rooms </summary>
+        internal const double MostlySheets = 0.5;
         internal const double Winding = 0.6;
         internal const double SureWinding = 0.9;
         internal const double NestedWinding = 1.5;
