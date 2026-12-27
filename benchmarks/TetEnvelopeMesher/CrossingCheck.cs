@@ -25,7 +25,7 @@ namespace TetEnvelopeMesher
         public static void Refuse(string id, DMesh3 mesh)
         {
             double size = mesh.GetBounds().DiagonalLength;
-            foreach (string arm in new[] { "default", "tolerance" }) {
+            foreach (string arm in Environment.GetEnvironmentVariable("REFUSE_DEFAULT_ONLY") == null ? new[] { "default", "tolerance" } : new[] { "default" }) {
                 MeshTetrahedralization make(int k) => new MeshTetrahedralization(mesh) { SurfaceTolerance = arm == "default" ? 0 : 0.001, CheckCrossingInput = k > 0, MeasureDistance = k > 1, RequireSameSolid = k > 2, MaxWholeDistance = k > 3 ? 0.02 : 0 };
                 var t = make(0); if (!t.Compute()) { Console.WriteLine($"{id} | refuse | {arm} | refused {t.Status}"); continue; }
                 string h = Program.Hash(t.Result); var best = new[] { 1e9, 1e9, 1e9, 1e9, 1e9 }; var last = new MeshTetrahedralization[5]; bool same = true;
