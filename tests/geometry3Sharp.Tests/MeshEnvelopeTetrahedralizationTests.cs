@@ -206,14 +206,27 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ABorderOutsideTheTolerance_IsRefused()
         {
-            DMesh3 input = Box(0, 0, 0, 10, 10, 10); double out_by = 0;
-            MeshEnvelopeTetrahedralization t = Tets(input, x => x.ImprovedForTest = m => {
+            DMesh3 input = Box(0, 0, 0, 10, 10, 10); double out_by = 0, eps = 0;
+            MeshEnvelopeTetrahedralization t = Tets(input, x => { x.SimplifiedForTest = (a, b, e) => eps = e; x.ImprovedForTest = m => {
                 int v = Enumerable.Range(0, m.NV).Where(i => m.VT[i].N > 0 && !m.Hull[i] && m.VT[i].A.Take(m.VT[i].N).Any(k => m.Label[k] == 1)).OrderByDescending(i => m.P[i].x + m.P[i].y + m.P[i].z).First();
-                m.P[v] += out_by * new Vector3d(1, 1, 1).Normalized; });
+                m.P[v] += out_by * eps * new Vector3d(1, 1, 1).Normalized; }; });
             Assert.Equal(TetStatus.Success, t.Status);
-            // (the cube's diagonal is between 1 and 2 there, so the tolerance is between 0.001 and 0.002)
-            out_by = 0.0005; Assert.True(t.Compute(), t.Error); out_by = 0.0045; Assert.False(t.Compute());
+            out_by = 0.9; Assert.True(t.Compute(), t.Error); out_by = 1.3; Assert.False(t.Compute());
             Assert.Equal(TetStatus.InputNotFollowed, t.Status); Assert.Contains("not shown to be within the tolerance", t.Error); Assert.DoesNotContain("; ", t.Error); Assert.NotNull(t.Result); Assert.Equal(1, t.Counts["tries"]);
+        }
+
+        // the measures of the angles and of small parts multiply up to eight lengths: at 2^150 a wedge of 2 degrees had a smallest angle of 90
+        [Theory, InlineData(150), InlineData(300), InlineData(-130), InlineData(-300)]
+        public void VeryLargeAndVerySmallInputs_AreJudgedAsAtSizeOne(int exponent)
+        {
+            // (a body and a hollow space of less than 1 % of the diagonal: nothing asks for them, they are counted)
+            DMesh3 input = And(Box(0, 0, 0, 10, 10, 10), Box(11, 5, 5, 11.09, 5.09, 5.09), Turned(Box(5, 5, 5, 5.09, 5.09, 5.09)), Turned(Box(2, 2, 2, 4, 4, 4))), scaled = new DMesh3(input);
+            double s = ExactPoint3.ScaleB(1, exponent); foreach (int v in scaled.VertexIndices()) scaled.SetVertex(v, s * input.GetVertex(v));
+            MeshEnvelopeTetrahedralization a = Tets(input), b = Tets(scaled); AssertGood(a, input); Assert.True(b.Status == TetStatus.Success, b.Status + ": " + b.Error);
+            Assert.Equal(a.Result.Vertices.Select(p => s * p), b.Result.Vertices); Assert.Equal(a.Result.Tets, b.Result.Tets); Assert.Equal(a.Counts, b.Counts);
+            foreach (string k in new[] { "small_parts_input", "small_parts", "small_hollows_input", "small_hollows" }) Assert.Equal(1, a.Counts[k]);
+            Assert.Equal(TetMeshFidelity.TopologyResult.Same, b.Fidelity.SolidTopology); Assert.Equal(a.Fidelity.InputShape.ToString(), b.Fidelity.InputShape.ToString());
+            Assert.Equal(a.Quality.MinDihedral.Worst, b.Quality.MinDihedral.Worst); Assert.Equal(a.Quality.MaxDihedral.Worst, b.Quality.MaxDihedral.Worst); Assert.Equal(a.Quality.RadiusEdge.Worst, b.Quality.RadiusEdge.Worst); Assert.Equal(0, b.Quality.Degenerate);
         }
 
         // in a wall thinner than twice the tolerance every point is near the input, so its rim could move in and no limit would see it

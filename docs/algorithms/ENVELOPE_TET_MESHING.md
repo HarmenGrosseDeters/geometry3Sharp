@@ -35,6 +35,8 @@ check        the same limits on volume, parts, holes and distance as the default
 
 **6. Check.** Every triangle of the finished border is certified within `eps` once more, also those that no step of the improvement made. The tets are then judged by the code of the default mesher: exact volumes, parts, through holes and hollow spaces (on the exact solid where faces cross), and the distance of the whole surfaces both ways. Added to that are the angles: none below 1 degree and at most 1 % of the tets below 5.
 
+The comparison of parts and hollow spaces leaves out what is smaller than 1 % of the diagonal, parts thinner than 0.01 % and hollow spaces thinner than 0.2 %. A body or a bubble of about the tolerance can therefore disappear, and where two bodies touch, a flat bubble of a few tolerances can be left between them. Neither is a failure; `Counts` has the numbers for the input and the result (`small_parts_input`, `small_parts`, `small_hollows_input`, `small_hollows`).
+
 ## What is guaranteed and what is not
 
 **Guaranteed with `Success`:** a valid tet mesh with a closed border without crossings, the border nowhere farther than `UsedTolerance` times the diagonal from the input, the angles of step 6, and the limits that are set. The same tets on every run, with any number of threads, and scaled bit for bit with an input scaled by 2^k. No limit depends on the clock.
@@ -42,6 +44,8 @@ check        the same limits on volume, parts, holes and distance as the default
 **Not guaranteed:**
 
 - **The way back.** From the input to the border the distance is measured (`Fidelity.WholeSurfaceDistance`) and refused above `MaxWholeDistance` (2 %), not held within the tolerance.
+- **Small parts and hollow spaces**, see step 6: they can come and go, and are only counted.
+- **The number of parts and holes where it is not certain.** Where parts of the input touch, or the exact solid cannot be computed, the comparison has no verdict. That counts as a success; `Fidelity.SolidTopology` is then `NotComparable` and `Fidelity.ShapeNote` says why.
 - **Sharp edges** can move by the tolerance, too.
 - **The same tets for a turned or renumbered input.** The result then is another one within the same limits.
 - **A success on every input.** An open surface is refused. A shape limit that is missed twice is refused, with the tets in `Result` and the reason in `Error`.

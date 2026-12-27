@@ -335,6 +335,26 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // up to eight lengths are multiplied: without a common size the wedge had 90 degrees at 2^150, and at 2^-160 it was flat
+        [Theory, InlineData(61), InlineData(150), InlineData(400), InlineData(1020), InlineData(-61), InlineData(-130), InlineData(-160), InlineData(-400), InlineData(-960)]
+        public void TheAnglesOfATet_AreTheSameAtEverySize(int exponent)
+        {
+            var random = new Random(5); double h = 2 * Math.Sin(Math.PI / 180);       // (a wedge of 2 degrees)
+            var tets = new List<Vector3d[]> { new[] { Vector3d.Zero, new Vector3d(1, 0, 0), new Vector3d(1, h, 0), new Vector3d(0, 0, 0.3) } };
+            while (tets.Count < 50) {
+                Vector3d[] p = Enumerable.Range(0, 4).Select(i => new Vector3d(random.Next(-1024, 1025), random.Next(-1024, 1025), random.Next(-1024, 1025) / (double)(1 << random.Next(12))) / 1024).ToArray();
+                if (ExactPredicates.Orient3d(p[0], p[1], p[2], p[3]) > 0) tets.Add(p);
+            }
+            TetMesh3 mesh(int e) { var m = new TetMesh3(); foreach (Vector3d[] p in tets) { int n = m.Vertices.Count; foreach (Vector3d q in p) m.Vertices.Add(new Vector3d(ExactPoint3.ScaleB(q.x, e), ExactPoint3.ScaleB(q.y, e), ExactPoint3.ScaleB(q.z, e))); m.Tets.Add(new Index4i(n, n + 1, n + 2, n + 3)); } return m; }
+            TetMesh3 one = mesh(0), other = mesh(exponent); double cap = 30;
+            foreach (Index4i t in one.Tets) {
+                (bool, double, double, double, double) of(TetMesh3 m) { Vector3d a = m.Vertices[t.a], b = m.Vertices[t.b], c = m.Vertices[t.c], d = m.Vertices[t.d]; bool ok = TetMeshQuality.Measure(a, b, c, d, out double re, out double least, out double most); return (ok, re, least, most, TetMeshQuality.MinDihedralPositive(a, b, c, d, cap, TetMeshQuality.TanCapSq(cap), out bool _)); }
+                Assert.Equal(of(one), of(other));
+            }
+            Assert.InRange(TetMeshQuality.Measure(other).MinDihedral.Worst, 0, 2.0001); Assert.Equal(TetMeshQuality.Measure(one).MinDihedral.Worst, TetMeshQuality.Measure(other).MinDihedral.Worst);
+            TetTargetReport x = TetMeshQuality.CheckTargets(one, 10, 2), y = TetMeshQuality.CheckTargets(other, 10, 2); Assert.Equal(x.TetsBelowMinDihedral, y.TetsBelowMinDihedral); Assert.Equal(x.TetsAboveRadiusEdge, y.TetsAboveRadiusEdge); Assert.True(x.TetsBelowMinDihedral > 0);
+        }
+
         static double NextUp(double x)
         {
             if (double.IsNaN(x) || double.IsPositiveInfinity(x)) return x;
