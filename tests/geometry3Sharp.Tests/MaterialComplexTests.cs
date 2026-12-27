@@ -257,6 +257,34 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void WallsWithGapsAndExtraTriangles_GiveValidMeshes()
+        {
+            // a file can hold anything: walls that do not close, lie on each other or meet in any number at an edge
+            for (int seed = 0; seed < 500; ++seed) {
+                var r = new Random(seed);
+                var mesh = new NTMesh3(false, false, true);
+                int corners = r.Next(3, 9), count = r.Next(1, 30);
+                for (int i = 0; i < corners; ++i)
+                    mesh.AppendVertex(new Vector3d(r.Next(3), r.Next(3), seed % 3 == 0 ? 0 : r.Next(3)));
+                var pairs = new List<Index2i>();
+                for (int i = 0; i < count; ++i) {
+                    int a = r.Next(corners), b = r.Next(corners), c = r.Next(corners), front = r.Next(3);
+                    if (a == b || b == c || c == a) continue;
+                    mesh.AppendTriangle(a, b, c, 0);
+                    pairs.Add(new Index2i(front + 1 + r.Next(2), front));
+                }
+                MaterialComplex read = ReadBack(Written(new MaterialComplex(mesh, pairs.ToArray()), true));
+                foreach (int id in read.MaterialIds()) {
+                    DMesh3 one = read.ExtractMaterial(id);
+                    Assert.True(one.CheckValidity(true, FailMode.ReturnOnly), "seed " + seed);
+                    Assert.True(one.TriangleCount >= pairs.Count(x => x.a == id || x.b == id), "seed " + seed);
+                    foreach (int other in read.NeighborsOf(id).Append(0))
+                        Assert.True(read.ExtractInterface(id, other).CheckValidity(true, FailMode.ReturnOnly), "seed " + seed);
+                }
+            }
+        }
+
+        [Fact]
         public void APairThatIsNone_IsRefusedByTheConstructor()
         {
             MaterialComplex c = TwoTetrahedra();
