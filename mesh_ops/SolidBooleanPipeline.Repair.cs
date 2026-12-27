@@ -37,6 +37,7 @@ namespace gs
             sheetsTwice = 0;
             var clock = Stopwatch.StartNew();
             if (InputRepair == InputRepairModes.ThickenOpenSheet) {
+#pragma warning disable G3EXP005
                 MeshMiteredOffset.SplitClosedAndOpenComponents(input, out DMesh3 closedPart, out DMesh3 openPart, out sheetsTwice);
                 DMesh3 sheetInput = openPart.TriangleCount > 0 ? openPart : input;
                 double halfThick = OpenSheetHalfThickness;
@@ -90,6 +91,7 @@ namespace gs
                 repaired = (openPart.TriangleCount > 0 && closedPart.TriangleCount > 0)
                     ? MeshMiteredOffset.CombinePreservingAll(closedPart, miter.Result)
                     : miter.Result;
+#pragma warning restore G3EXP005
                 return new SolidBooleanInputRepair { Index = i, Copy = repaired, Method = "MeshMiteredOffset", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
             // (cracks wider than the weld distance are closed only in part, and the repair then throws away what it left loose (#3414): a wider weld is tried where the copy is open or lost the solid)
@@ -474,7 +476,9 @@ namespace gs
         // tests: settings of the MeshRobustRepair of the repair (a cheaper grid and wrap than the defaults)
         internal Action<MeshRobustRepair> RobustRepairSetupForTests;
         // for tests (#2978): sees the offset that thickens an open sheet before it runs
+#pragma warning disable G3EXP005
         internal Action<MeshMiteredOffset> SheetOffsetSetupForTests;
+#pragma warning restore G3EXP005
 
         string refusalSuffix()
         {

@@ -14,47 +14,27 @@ namespace geometry3Sharp.Tests
     {
         static readonly Dictionary<Type, string> ExpectedMarkedTypes = new Dictionary<Type, string>
         {
-            // G3EXP001: procedural generators
-            { typeof(Cylinder3Generator), "G3EXP001" },
+            // G3EXP001: point clouds
+            { typeof(PointCloudSurface), "G3EXP001" },
+            { typeof(PointCloudNormals), "G3EXP001" },
 
-            // G3EXP002: 3MF & LAS I/O extensions
-            { typeof(ThreeMFTransform), "G3EXP002" },
-            { typeof(LasReader), "G3EXP002" },
-            { typeof(LasWriter), "G3EXP002" },
-            { typeof(LasReadOptions), "G3EXP002" },
-            { typeof(LasWriteOptions), "G3EXP002" },
-            { typeof(LasPointCloud), "G3EXP002" },
-            { typeof(ILazDecompressor), "G3EXP002" },
+            // G3EXP002: hex meshing
+            { typeof(VolumetricMeshUntangler), "G3EXP002" },
+            { typeof(HexMeshQuality), "G3EXP002" },
+            { typeof(HexQualityStatistics), "G3EXP002" },
 
-            // G3EXP003: face provenance
-            { typeof(SourceMap), "G3EXP003" },
-            { typeof(SourceTracker), "G3EXP003" },
+            // G3EXP003: skin weights
+            { typeof(MeshSkinWeights), "G3EXP003" },
 
-            // G3EXP004: planar cut polygons & spatial/distance queries
-            { typeof(PlanarFacePolygons), "G3EXP004" },
-            { typeof(MeshSheetQuery2d), "G3EXP004" },
-            { typeof(DistSegment3Segment3), "G3EXP004" },
+            // G3EXP004: quad remeshing (plus exclusive option/result enums)
+            { typeof(QuadRemesher), "G3EXP004" },
+            { typeof(QuadRemeshStatus), "G3EXP004" },
+            { typeof(QuadResultCheckMode), "G3EXP004" },
+            { typeof(SizeAdaptationMode), "G3EXP004" },
+            { typeof(PureQuadStatus), "G3EXP004" },
 
-            // G3EXP005: terrain contours, profiles, sections, polygon statistics & CSF
-            { typeof(TerrainContours), "G3EXP005" },
-            { typeof(TerrainProfile), "G3EXP005" },
-            { typeof(PathSection), "G3EXP005" },
-            { typeof(MeshPathSectionResult), "G3EXP005" },
-            { typeof(PathSectionSegment), "G3EXP005" },
-            { typeof(TerrainPolygonStatistics), "G3EXP005" },
-            { typeof(ClothSimulationFilter), "G3EXP005" },
-
-            // G3EXP006: point cloud to surface
-            { typeof(PointCloudSurface), "G3EXP006" },
-            { typeof(PointCloudNormals), "G3EXP006" },
-
-            // G3EXP007: hex meshing & volumetric untangling
-            { typeof(VolumetricMeshUntangler), "G3EXP007" },
-            { typeof(HexMeshQuality), "G3EXP007" },
-            { typeof(HexQualityStatistics), "G3EXP007" },
-
-            // G3EXP008: skinning weights
-            { typeof(MeshSkinWeights), "G3EXP008" },
+            // G3EXP005: mitered offset (nested OffsetModes and OffsetStatus inherit the mark)
+            { typeof(MeshMiteredOffset), "G3EXP005" },
         };
 
         static string GetExperimentalDiagnosticId(MemberInfo member)
@@ -93,12 +73,38 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void ExcludedTypesAndSingleMembers_AreNotMarkedExperimental()
+        public void UnmarkedTypesAndSingleMembers_AreNotMarkedExperimental()
         {
             Type[] mustNotBeMarked = new[]
             {
-                typeof(QuadRemesher),
-                typeof(MeshMiteredOffset),
+                // Removed from previous draft: doc-only experimental labels.
+                typeof(Cylinder3Generator),
+                typeof(ThreeMFTransform),
+                typeof(LasReader),
+                typeof(LasWriter),
+                typeof(LasReadOptions),
+                typeof(LasWriteOptions),
+                typeof(LasPointCloud),
+                typeof(ILazDecompressor),
+                typeof(SourceMap),
+                typeof(SourceTracker),
+                typeof(PlanarFacePolygons),
+                typeof(MeshSheetQuery2d),
+                typeof(DistSegment3Segment3),
+                typeof(TerrainContours),
+                typeof(TerrainProfile),
+                typeof(PathSection),
+                typeof(MeshPathSectionResult),
+                typeof(PathSectionSegment),
+                typeof(TerrainPolygonStatistics),
+                typeof(ClothSimulationFilter),
+                // Explicitly unmarked polyhedral types.
+                typeof(PolyhedralCutCellMesher),
+                typeof(PolyhedralMesh3),
+                // Separate building blocks and supported/upstream types.
+                typeof(CrossField),
+                typeof(PositionField),
+                typeof(IntegrableFrames),
                 typeof(ExactMeshBoolean),
                 typeof(SolidBooleanPipeline),
                 typeof(SolidPlaneCut),

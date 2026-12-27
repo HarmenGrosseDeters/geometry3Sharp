@@ -1,6 +1,5 @@
 #nullable enable
 using System.IO;
-using System.Diagnostics.CodeAnalysis;
 
 namespace g3
 {
@@ -10,7 +9,6 @@ namespace g3
     /// Implementations must leave <c>lazStream</c> open on return and honor
     /// <see cref="LasReadOptions.MaxPoints"/> and <see cref="LasReadOptions.Cancel"/>.
     /// </summary>
-    [Experimental("G3EXP002")]
     public interface ILazDecompressor
     {
         /// <summary>

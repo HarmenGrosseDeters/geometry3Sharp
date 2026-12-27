@@ -153,18 +153,15 @@ Hole filling, `MeshOffset` (slow at small distances), `Remesher` and `Reducer` (
 
 `MeshMiteredOffset`, `QuadRemesher` (can report success on a folded result), hex meshing, point cloud to surface, rotational sweep, `MeshSkinWeights` (can put vertices on a wrong limb), and every other new class without a rate on real data.
 
-New experimental classes that did not exist in upstream 1.0.324 carry `[Experimental("G3EXPxxx")]` (C# 12+ / .NET 8+ turns usage into a compile error until you acknowledge the ID). Diagnostic IDs are grouped by area:
+The classes whose results are not reliable yet (and did not exist in upstream 1.0.324) carry `[Experimental("G3EXPxxx")]` (C# 12+ / .NET 8+ turns usage into a compile error until you acknowledge the ID). Diagnostic IDs are grouped by area:
 
-- `G3EXP001` — procedural generators (`Cylinder3Generator`)
-- `G3EXP002` — 3MF & LAS I/O extensions (`ThreeMFTransform`, `LasReader`, `LasWriter`, `LasReadOptions`, `LasWriteOptions`, `LasPointCloud`, `ILazDecompressor`)
-- `G3EXP003` — face provenance (`SourceMap`, `SourceTracker`)
-- `G3EXP004` — planar cut polygons and spatial/distance queries (`PlanarFacePolygons`, `MeshSheetQuery2d`, `DistSegment3Segment3`)
-- `G3EXP005` — terrain contours, profiles, path sections, polygon statistics, and CSF ground filter (`TerrainContours`, `TerrainProfile`, `PathSection`, `MeshPathSectionResult`, `PathSectionSegment`, `TerrainPolygonStatistics`, `ClothSimulationFilter`)
-- `G3EXP006` — point cloud to surface reconstruction (`PointCloudSurface`, `PointCloudNormals`)
-- `G3EXP007` — hex meshing and volumetric untangling (`VolumetricMeshUntangler`, `HexMeshQuality`, `HexQualityStatistics`)
-- `G3EXP008` — skinning weights (`MeshSkinWeights`)
+- `G3EXP001` — point clouds (`PointCloudSurface`, `PointCloudNormals`)
+- `G3EXP002` — hex meshing (`VolumetricMeshUntangler`, `HexMeshQuality`, `HexQualityStatistics`)
+- `G3EXP003` — skin weights (`MeshSkinWeights`)
+- `G3EXP004` — quad remeshing (`QuadRemesher`, `QuadRemeshStatus`, `QuadResultCheckMode`, `SizeAdaptationMode`, `PureQuadStatus`)
+- `G3EXP005` — mitered offset (`MeshMiteredOffset`, including its nested `OffsetModes` and `OffsetStatus`)
 
-To opt into an experimental area at a call site, wrap it in `#pragma warning disable G3EXPxxx` / `#pragma warning restore G3EXPxxx`, or add the ID to `<NoWarn>` in your project file (for example `<NoWarn>$(NoWarn);G3EXP002</NoWarn>`). Upstream 1.0.324 classes are never marked `[Experimental]`.
+To opt into an experimental area at a call site, wrap it in `#pragma warning disable G3EXPxxx` / `#pragma warning restore G3EXPxxx`, or add the ID to `<NoWarn>` in your project file (for example `<NoWarn>$(NoWarn);G3EXP004</NoWarn>`). Other classes labelled experimental in `docs/OPERATIONS.md` are marked in documentation only (no compile error), and upstream 1.0.324 classes are never marked `[Experimental]`.
 
 ---
 

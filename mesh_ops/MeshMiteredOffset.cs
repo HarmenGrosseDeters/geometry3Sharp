@@ -1,6 +1,7 @@
 // Copyright (c) geometry3Sharp contributors. Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1.0.txt
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using g3;
 
@@ -56,6 +57,7 @@ namespace gs
     /// shared-wall bisector-cap cells with bit-exact wall cancellation replace overlapping prisms,
     /// wedges, and corners before the boolean; open sheets and low-yield meshes stay on the standard path.
     /// </summary>
+    [Experimental("G3EXP005")]
     public partial class MeshMiteredOffset
     {
         /// <summary> Offset direction / shell mode. </summary>

@@ -238,7 +238,9 @@ namespace gs
                         int i = active[k];
                         // (nor one that is closed once its flipped triangles agree, which InputClosed counts as open: the boolean's own verdict,
                         // as above. Orientation decides about it, no repair does. A sheet stored twice is open, though turning one copy closes it)
+#pragma warning disable G3EXP005
                         if (Report.InputClosed[i] || isSheet(i) || (op.ExactWinding != null && op.ExactWinding[k] && MeshMiteredOffset.ClosesByFoldingASheet(given[i]) == false))
+#pragma warning restore G3EXP005
                             continue;
                         DMesh3 repaired;
                         SolidBooleanInputRepair r = repair(i, given[i], out repaired);

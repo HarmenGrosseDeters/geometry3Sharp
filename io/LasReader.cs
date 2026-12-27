@@ -4,7 +4,6 @@ using System.IO;
 using System.Security;
 using System.Text;
 using System.Threading;
-using System.Diagnostics.CodeAnalysis;
 
 namespace g3
 {
@@ -110,7 +109,6 @@ namespace g3
     /// <summary>
     /// Options controlling <see cref="LasReader"/> memory limits and optional classification filtering.
     /// </summary>
-    [Experimental("G3EXP002")]
     public class LasReadOptions
     {
         /// <summary>
@@ -145,7 +143,6 @@ namespace g3
     /// Uncompressed LAS point cloud loaded by <see cref="LasReader"/> or constructed directly for <see cref="LasWriter"/>.
     /// Experimental additive API.
     /// </summary>
-    [Experimental("G3EXP002")]
     public class LasPointCloud
     {
         /// <summary>
@@ -447,10 +444,8 @@ namespace g3
         /// </summary>
         public string Message;
 
-#pragma warning disable G3EXP002
         /// <summary>The loaded point cloud when <see cref="Ok"/> is true; otherwise <c>null</c>.</summary>
         public LasPointCloud Cloud;
-#pragma warning restore G3EXP002
 
         /// <summary>
         /// Number of unexplained bytes remaining after the declared point data (excluding EVLRs and
@@ -474,12 +469,10 @@ namespace g3
             return new LasReadResult { Status = status, Message = message ?? "", Cloud = null, UnexplainedBytes = unexplainedBytes };
         }
 
-#pragma warning disable G3EXP002
         internal static LasReadResult Success(LasPointCloud cloud, string message = "", long unexplainedBytes = 0L)
         {
             return new LasReadResult { Status = LasStatus.Ok, Message = message ?? "", Cloud = cloud, UnexplainedBytes = unexplainedBytes };
         }
-#pragma warning restore G3EXP002
     }
 
     /// <summary>
@@ -491,7 +484,6 @@ namespace g3
     /// <see cref="LasReadResult"/> without throwing on malformed input.
     /// Experimental additive API.
     /// </summary>
-    [Experimental("G3EXP002")]
     public static class LasReader
     {
         const int BaseHeaderSize = 227;

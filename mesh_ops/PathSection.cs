@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using g3;
-using System.Diagnostics.CodeAnalysis;
 
 // PathSection: this file holds the options, Compute(), the prepared mesh and the joining of panel segments. Further parts:
 //   PathSection.Panel.cs: intersecting a triangle with the panel of one path segment
@@ -60,7 +59,6 @@ namespace gs
     /// One section segment (or 0D contact) in station-height coordinates produced by intersecting a single
     /// source triangle with one vertical curtain panel of <see cref="PathSection.Path"/>.
     /// </summary>
-    [Experimental("G3EXP005")]
     public struct PathSectionSegment
     {
         /// <summary>Zero-based index of the path segment <c>Path[k] -&gt; Path[k + 1]</c> that produced this record.</summary>
@@ -116,7 +114,6 @@ namespace gs
     }
 
     /// <summary>Section result for one input mesh, in canonical path order.</summary>
-    [Experimental("G3EXP005")]
     public sealed class MeshPathSectionResult
     {
         /// <summary>Zero-based index of this mesh in <see cref="PathSection.Meshes"/>.</summary>
@@ -161,7 +158,6 @@ namespace gs
     /// Experimental API: additive surface introduced for multi-mesh path sections; details may adjust before stabilisation.
     /// </para>
     /// </summary>
-    [Experimental("G3EXP005")]
     public partial class PathSection
     {
         /// <summary>Input triangle meshes to cut with the vertical curtain (terrain, closed solids, or open sheets).</summary>

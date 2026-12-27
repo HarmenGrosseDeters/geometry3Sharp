@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
-using System.Diagnostics.CodeAnalysis;
 
 namespace g3
 {
@@ -54,7 +53,6 @@ namespace g3
     /// |z| of the exact one.</para>
     /// <para>The mesh is copied: later changes of it are not seen. Concurrent queries with their own lists are safe.</para>
     /// </summary>
-    [Experimental("G3EXP004")]
     public sealed class MeshSheetQuery2d
     {
         const int NoTriangle = -2, NoSheet = -1;

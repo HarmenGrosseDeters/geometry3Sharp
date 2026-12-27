@@ -65,7 +65,9 @@ namespace gs
         /// </summary>
         public bool FreeFrozenEdges = false;
 
+#pragma warning disable G3EXP004
         public PureQuadStatus Status = PureQuadStatus.NotRequested;
+#pragma warning restore G3EXP004
         public int InvertedTriangles, FlippedQuads;
         public DPolyMesh Result;
         /// <summary> the setup and the flow, the subdivision, the greedy moves and the SAT </summary>
@@ -178,6 +180,7 @@ namespace gs
         bool ran;
 
         /// <summary> runs the repair; once per instance (the data of the run stays for inspection) </summary>
+#pragma warning disable G3EXP004
         public PureQuadStatus Run()
         {
             if (ran) throw new InvalidOperationException("QuadFlowRepair.Run can be called once");
@@ -214,6 +217,7 @@ namespace gs
             ExtractSeconds = sw.Elapsed.TotalSeconds;
             return Status;
         }
+#pragma warning restore G3EXP004
 
         // ------------------------------------------------------------------------------------------ step 1: offsets
 
@@ -1158,7 +1162,9 @@ namespace gs
             foreach (var tr in leftover) outMesh.AppendFace(new List<int> { Vid(tr[0]), Vid(tr[1]), Vid(tr[2]) }, 0);
             // the second gate, on the extracted mesh
             Status = CheckExtracted(outMesh, BadTriangles, UnpairedTriangles, FlippedQuads);
+#pragma warning disable G3EXP004
             if (Status == PureQuadStatus.Success) Result = outMesh;
+#pragma warning restore G3EXP004
         }
 
         /// <summary> true if the quad (a, c2, b, c1) faces away from (or is degenerate/non-finite against) sn either before or after projection onto the input; self-scaled by exact powers of two and NaN-safe </summary>
@@ -1209,6 +1215,7 @@ namespace gs
         /// is not a quad, a non-manifold or inconsistently oriented edge or vertex), then FlippedFaces (a quad facing away from the surface);
         /// else Success
         /// </summary>
+#pragma warning disable G3EXP004
         internal static PureQuadStatus CheckExtracted(DPolyMesh mesh, int badTriangles, int unpairedTriangles, int flippedQuads)
         {
             if (mesh == null || mesh.FaceCount == 0 || badTriangles > 0 || unpairedTriangles > 0) return PureQuadStatus.NotManifold;
@@ -1217,5 +1224,6 @@ namespace gs
             if (!m.IsManifold || m.QuadFraction < 1 || m.BoundaryVertices > 0) return PureQuadStatus.NotManifold;   // closed meshes only
             return flippedQuads > 0 ? PureQuadStatus.FlippedFaces : PureQuadStatus.Success;
         }
+#pragma warning restore G3EXP004
     }
 }

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using g3;
 
 // QuadRemesher: this file holds the options, results, Compute() and the stages. Further parts:
@@ -14,6 +15,7 @@ using g3;
 namespace gs
 {
     /// <summary> Result of QuadRemesher.Compute(). </summary>
+    [Experimental("G3EXP004")]
     public enum QuadRemeshStatus
     {
         Success = 0,
@@ -45,6 +47,7 @@ namespace gs
     }
 
     /// <summary> QuadRemesher.ResultCheck: whether the result is checked for folded faces and for its distance to the input (PolyRemeshCheck). </summary>
+    [Experimental("G3EXP004")]
     public enum QuadResultCheckMode
     {
         /// <summary> no check </summary>
@@ -61,6 +64,7 @@ namespace gs
     }
 
     /// <summary> QuadRemesher.SizeAdaptation: what the position field may vary to close up the lattice on a curved surface (IntegrableFrames). </summary>
+    [Experimental("G3EXP004")]
     public enum SizeAdaptationMode
     {
         /// <summary> uniform spacing along the cross field (the default; the output of the stage 2 method) </summary>
@@ -72,6 +76,7 @@ namespace gs
     }
 
     /// <summary> Result of the pure-quad attempt of QuadRemesher (PureQuads): the first check that failed, see PureQuads </summary>
+    [Experimental("G3EXP004")]
     public enum PureQuadStatus
     {
         /// <summary> PureQuads is false (or Compute() failed before the attempt) </summary>
@@ -127,6 +132,7 @@ namespace gs
     /// passes; otherwise Result is the quad-dominant mesh of stage 2 and PureQuadStatus says which check of the first attempt failed
     /// (never silent).
     /// </summary>
+    [Experimental("G3EXP004")]
     public partial class QuadRemesher
     {
         public DMesh3 Mesh;

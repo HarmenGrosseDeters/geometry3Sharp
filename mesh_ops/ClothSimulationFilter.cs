@@ -2,7 +2,6 @@
 using System;
 using System.Collections.Generic;
 using g3;
-using System.Diagnostics.CodeAnalysis;
 
 namespace gs
 {
@@ -25,7 +24,6 @@ namespace gs
     /// 20 m wide with a 1 m cloth) let the cloth sag onto them: raise Rigidness. Low outliers (multipath points below the
     /// ground) hold the cloth up around them: remove them first. Non-finite points are not ground.
     /// </summary>
-    [Experimental("G3EXP005")]
     public class ClothSimulationFilter
     {
         public IList<Vector3d> Points;
@@ -132,10 +130,12 @@ namespace gs
             if (LengthsInPointSpacings) {
                 var finite = new List<Vector3d>(nValid);
                 for (int k = 0; k < n; ++k) if (valid[k]) finite.Add(Points[k]);
+#pragma warning disable G3EXP001
                 unit = PointCloudNormals.EstimateSpacing(finite);
                 if (!(unit > 0) || double.IsInfinity(unit))
                     return fail("LengthsInPointSpacings: the point spacing could not be estimated (fewer than " + (PointCloudNormals.SpacingNeighbour + 1)
                         + " different finite points, or their extent is outside the range of doubles)");
+#pragma warning restore G3EXP001
                 PointSpacing = unit;
             }
             double r = ClothResolution * unit;

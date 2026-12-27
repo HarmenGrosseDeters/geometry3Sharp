@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics.CodeAnalysis;
 
 namespace g3
 {
@@ -10,7 +9,6 @@ namespace g3
     /// Segments within 1e-8 rad count as parallel: a crossing between their ends is then not found, and the distance
     /// can be too large by up to about 1e-8 times the length.
     /// </summary>
-    [Experimental("G3EXP004")]
     public class DistSegment3Segment3
     {
         Segment3d segment0;

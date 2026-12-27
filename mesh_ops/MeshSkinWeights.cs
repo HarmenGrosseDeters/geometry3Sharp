@@ -19,7 +19,7 @@ namespace g3
     /// The mesh is not modified. Experimental: where limbs touch, and on held objects and loose plates, a vertex can follow the wrong limb;
     /// the guide says what to do: docs/guides/remeshing-and-deformation.md.
     /// </summary>
-    [Experimental("G3EXP008")]
+    [Experimental("G3EXP003")]
     public class MeshSkinWeights
     {
         public enum Status

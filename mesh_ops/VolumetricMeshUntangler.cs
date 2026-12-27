@@ -66,7 +66,7 @@ namespace gs
     /// certification in restored world coordinates (plus Verdict's 9th principal-axes check for hexahedra).
     /// Input meshes and vertex arrays are never modified. Unused vertices are skipped during validation and copied verbatim into the output.
     /// </summary>
-    [Experimental("G3EXP007")]
+    [Experimental("G3EXP002")]
     public class VolumetricMeshUntangler
     {
         readonly TetMesh3 _sourceTetMesh;

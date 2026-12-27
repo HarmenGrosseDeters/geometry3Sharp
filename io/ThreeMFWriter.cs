@@ -5,7 +5,6 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Xml;
-using System.Diagnostics.CodeAnalysis;
 
 namespace g3
 {
@@ -13,7 +12,6 @@ namespace g3
     /// Experimental: the struct may change. 3D affine transform (<c>x' = Linear * x + Translation</c>)
     /// written as a 3MF build-item <c>transform</c> attribute by <see cref="ThreeMFWriter"/>.
     /// </summary>
-    [Experimental("G3EXP002")]
     public struct ThreeMFTransform
     {
         /// <summary>Linear 3x3 part (<c>R</c> in <c>x' = R * x + T</c>).</summary>
@@ -119,13 +117,11 @@ namespace g3
         /// </summary>
         public string Unit = "millimeter";
 
-#pragma warning disable G3EXP002
         /// <summary>
         /// Experimental: optional per-mesh build-item transforms (matching the order and count of <c>vMeshes</c>).
         /// Null writes build items without a <c>transform</c> attribute (byte-identical to untransformed output).
         /// </summary>
         public IReadOnlyList<ThreeMFTransform> ItemTransforms;
-#pragma warning restore G3EXP002
 
         /// <summary>
         /// The last-write time of every zip entry of the package: 1980-01-01 00:00:00, the first time a zip (DOS) time stamp can
@@ -144,7 +140,6 @@ namespace g3
             return Write(stream, vMeshes, ItemTransforms, options);
         }
 
-#pragma warning disable G3EXP002
         /// <summary>
         /// Experimental: this overload may change. Write the meshes as a 3MF zip package to <paramref name="stream"/>
         /// with an optional per-part build-item transform (<paramref name="itemTransforms"/>, one entry per mesh in
@@ -199,7 +194,6 @@ namespace g3
             }
             return IOWriteResult.Ok;
         }
-#pragma warning restore G3EXP002
 
 
         static void write_text_entry(ZipArchive zip, string name, string text)
@@ -213,9 +207,7 @@ namespace g3
         }
 
 
-#pragma warning disable G3EXP002
         void write_model(XmlWriter xml, List<WriteMesh> vMeshes, IReadOnlyList<ThreeMFTransform> itemTransforms, WriteOptions options)
-#pragma warning restore G3EXP002
         {
             string ns = ThreeMFReader.CoreNamespace;
             CultureInfo ci = CultureInfo.InvariantCulture;

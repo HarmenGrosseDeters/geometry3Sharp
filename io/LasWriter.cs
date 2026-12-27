@@ -4,7 +4,6 @@ using System.IO;
 using System.Security;
 using System.Text;
 using System.Threading;
-using System.Diagnostics.CodeAnalysis;
 
 namespace g3
 {
@@ -30,7 +29,6 @@ namespace g3
     /// Options controlling <see cref="LasWriter"/> header version, point format, quantization, CRS metadata,
     /// deterministic timestamps, validation, and cancellation.
     /// </summary>
-    [Experimental("G3EXP002")]
     public sealed class LasWriteOptions
     {
         /// <summary>LAS major version number (only <c>1</c> is supported).</summary>
@@ -156,7 +154,6 @@ namespace g3
     /// <c>int32</c> quantization bounds before emitting bytes, and leaves caller-supplied streams open.
     /// Experimental additive API.
     /// </summary>
-    [Experimental("G3EXP002")]
     public static class LasWriter
     {
         const int Las12HeaderSize = 227;
