@@ -357,6 +357,7 @@ namespace g3
             internal class ShellsOf
             {
                 public Vector3d[] Pos;
+                public ExactComplexFans Exact;    // the complex whose points decide what lies in what; null: Pos
                 public List<int> Cells = new List<int>(), Others = new List<int>();
                 public Dictionary<int, List<Index3i>> Tris = new Dictionary<int, List<Index3i>>();
                 public Dictionary<int, CellSize> Size = new Dictionary<int, CellSize>();
@@ -370,12 +371,11 @@ namespace g3
                         var boxes = new Dictionary<int, AxisAlignedBox3d>();
                         foreach (int c in Cells) { net[c] = Size[c]; boxes[c] = box_of(c); }
                         foreach (int z in Others) {
-                            // the smallest cell around it
-                            AxisAlignedBox3d box = box_of(z);
+                            // the innermost cell around it. Of two cells around it one lies in the other (their volumes can be the same double)
+                            boxes[z] = box_of(z);
                             int around = -1;
                             foreach (int c in Cells)
-                                if (box_contains(boxes[c], box.Min) && box_contains(boxes[c], box.Max) && (around < 0 || Size[c].Volume6 < Size[around].Volume6)
-                                    && shell_is_inside_other_exact(Pos, Tris[z], Tris[c], boxes[c])) around = c;
+                                if (is_inside(z, c, boxes) && (around < 0 || is_inside(c, around, boxes))) around = c;
                             if (around < 0) continue;
                             CellSize size = net[around];
                             size.Add(Size[z]);
@@ -383,6 +383,13 @@ namespace g3
                         }
                     }
                     return net[s];
+                }
+
+                // (rounding keeps the order of coordinates, so the boxes of the rounded points say nothing wrong about the exact ones)
+                bool is_inside(int s, int c, Dictionary<int, AxisAlignedBox3d> boxes)
+                {
+                    if (!box_contains(boxes[c], boxes[s].Min) || !box_contains(boxes[c], boxes[s].Max)) return false;
+                    return Exact != null ? Exact.shell_is_inside(Tris[s], Tris[c], Pos) : shell_is_inside_other_exact(Pos, Tris[s], Tris[c], boxes[c]);
                 }
 
                 AxisAlignedBox3d box_of(int s)
@@ -394,10 +401,11 @@ namespace g3
                 }
             }
 
-            // the shells of a material (matTris, shell), and their size at the points given; exact: the sign of their volume at the exact points, else at these
+            // the shells of a material (matTris, shell), and their size at the points given; exact: the sign of their volume and what lies in what at the exact points
+            // (pos: these rounded), else at pos
             internal ShellsOf shells_with_size(List<Index3i> matTris, int[] shell, Vector3d[] pos, double[] bounds, bool exact)
             {
-                var of = new ShellsOf { Pos = pos };
+                var of = new ShellsOf { Pos = pos, Exact = exact ? this : null };
                 var all = new List<int>();
                 for (int i = 0; i < matTris.Count; ++i) {
                     int s = uf_find(shell, i);
@@ -424,6 +432,71 @@ namespace g3
                         used.Add(t[k]);
                     }
                 return exact_shell_volume_sign(points, used, shell[0].a, shell, false);
+            }
+
+            // shell_is_inside_other_exact at the exact points (pos: these rounded). At the rounded ones a corner that is closer to a wall than the rounding can
+            // lie on the other side of it
+            bool shell_is_inside(List<Index3i> inner, List<Index3i> outer, Vector3d[] pos)
+            {
+                var outerVerts = new HashSet<int>();
+                foreach (Index3i t in outer)
+                    for (int k = 0; k < 3; ++k) outerVerts.Add(t[k]);
+                foreach (Index3i t in inner)
+                    for (int k = 0; k < 3; ++k) {
+                        if (outerVerts.Contains(t[k])) continue;
+                        int parity = ray_parity(Point(t[k]), pos[t[k]], pos[t[k]], outer, pos);
+                        if (parity >= 0) return parity == 1;
+                    }
+                // (shells that touch at all corners)
+                foreach (Index3i t in inner) {
+                    ExactPoint3 a = Point(t.a), b = Point(t.b), c = Point(t.c);
+                    BigInteger wa = b.W * c.W, wb = a.W * c.W, wc = a.W * b.W;
+                    ExactPoint3 centre = ExactPoint3.CreateUnreduced(
+                        a.X * wa + b.X * wb + c.X * wc, a.Y * wa + b.Y * wb + c.Y * wc, a.Z * wa + b.Z * wb + c.Z * wc, 3 * a.W * wa);
+                    AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                    for (int k = 0; k < 3; ++k) box.Contain(pos[t[k]]);
+                    int parity = ray_parity(centre, box.Min, box.Max, outer, pos);
+                    if (parity >= 0) return parity == 1;
+                }
+                return false;
+            }
+
+            // the number of walls of a closed shell in the direction (1, 0, 0) from p, modulo 2; -1 if p lies in one. low, high: rounded points around p.
+            // p is taken as (x, y + e^2, z + e) with a very small e > 0, so that the ray meets no edge
+            int ray_parity(ExactPoint3 p, Vector3d low, Vector3d high, List<Index3i> shell, Vector3d[] pos)
+            {
+                int parity = 0;
+                foreach (Index3i t in shell) {
+                    bool a = is_above(t.a, p, low.z, high.z, pos), b = is_above(t.b, p, low.z, high.z, pos), c = is_above(t.c, p, low.z, high.z, pos);
+                    if (a == b && b == c) continue;
+                    if ((a != b && edge_is_beside(t.a, t.b, b, p)) ^ (b != c && edge_is_beside(t.b, t.c, c, p)) ^ (c != a && edge_is_beside(t.c, t.a, a, p))) {
+                        ExactPoint3 pa = Point(t.a), pb = Point(t.b), pc = Point(t.c);
+                        int side = exact_orient3d(pa, pb, pc, p);
+                        if (side == 0) return -1;
+                        if (side != ExactLimbSigns.Orient2(pa, pb, pc, 1, 2)) parity ^= 1;
+                    }
+                }
+                return parity;
+            }
+
+            // whether the vertex v is above p in z (p moved up a little)
+            bool is_above(int v, ExactPoint3 p, double low, double high, Vector3d[] pos)
+            {
+                if (pos[v].z > high) return true;
+                if (pos[v].z < low) return false;
+                ExactPoint3 q = Point(v);
+                return q.Z * p.W > p.Z * q.W;
+            }
+
+            // whether the edge u, v passes p at a larger y, seen along x (up: v is above p and u is not, else the other way round)
+            bool edge_is_beside(int u, int v, bool up, ExactPoint3 p)
+            {
+                ExactPoint3 a = Point(u), b = Point(v);
+                int side = ExactLimbSigns.Orient2(a, b, p, 1, 2);
+                // (p on the edge: moved up in z, and less far in y)
+                if (side == 0) side = (b.Y * a.W).CompareTo(a.Y * b.W);
+                if (side == 0) side = up ? -1 : 1;
+                return (side > 0) == up;
             }
 
             static bool take(int s, Dictionary<int, List<int>> candidates, Dictionary<int, int> taken, HashSet<int> seen)

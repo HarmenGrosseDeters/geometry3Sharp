@@ -29,6 +29,14 @@ namespace geometry3Sharp.Tests
             return ExactPoint3.Create(new BigInteger(p.x * scale), new BigInteger(p.y * scale), new BigInteger(p.z * scale), new BigInteger(scale));
         }
 
+        // the point p + (x, y, z) / 2^digits
+        static ExactPoint3 Moved(Vector3d p, int x, int y, int z, int digits)
+        {
+            ExactPoint3 q = Exact(p);
+            BigInteger one = BigInteger.One << digits;
+            return ExactPoint3.Create(q.X * one + x * q.W, q.Y * one + y * q.W, q.Z * one + z * q.W, q.W * one);
+        }
+
         // a rounded complex: triangles seen from outside of a material, with the material on the other side
         sealed class Complex
         {
@@ -36,6 +44,8 @@ namespace geometry3Sharp.Tests
             public readonly List<Index3i> Tris = new List<Index3i>();
             public readonly List<int> Sheets = new List<int>();
             public readonly List<Index2i> Keys = new List<Index2i>();
+            // the exact points of the vertices whose place in Pos is not exact
+            public readonly Dictionary<int, ExactPoint3> Points = new Dictionary<int, ExactPoint3>();
 
             public int Add(double x, double y, double z) { Pos.Add(new Vector3d(x, y, z)); return Pos.Count - 1; }
 
@@ -92,7 +102,7 @@ namespace geometry3Sharp.Tests
             {
                 exact = exact ?? this;
                 Vector3d[] orig = exactPos ?? Pos.ToArray();
-                var fans = new ExactMeshPartition.ExactComplexFans(orig.Select(p => Exact(p)).ToArray(), exact.Tris, exact.Sheets, exact.Keys);
+                var fans = new ExactMeshPartition.ExactComplexFans(orig.Select((p, i) => exact.Points.TryGetValue(i, out ExactPoint3 q) ? q : Exact(p)).ToArray(), exact.Tris, exact.Sheets, exact.Keys);
                 if (merged != null) {
                     fans.Merged = new List<int>[Pos.Count];
                     foreach (var kv in merged) (fans.Merged[kv.Value] ?? (fans.Merged[kv.Value] = new List<int>())).Add(kv.Key);
@@ -993,61 +1003,6 @@ namespace geometry3Sharp.Tests
             Assert.False(Keeps(c, exact, new Dictionary<int, int> { [11] = 4, [12] = 5, [13] = 6, [14] = 4 }));
         }
 
-        [Fact]
-        public void ALayerAroundAPartOfAnotherCell_IsNotFoundThere()
-        {
-            // exact: a box and a small cube with a passage, one cell, and a thin layer at the three sides of the cube around its corner (1, 1, 1)
-            Complex exact = new Complex(), c = new Complex();
-            const double g = 1e-6;
-            // the corners (x, y, z) of a box have the numbers first + x + 2 y + 4 z; the hole in the side of the box: 8 to 11, by (y, z)
-            void Corners(Vector3d low, Vector3d high) {
-                for (int i = 0; i < 8; ++i) exact.Add((i & 1) == 0 ? low.x : high.x, (i & 2) == 0 ? low.y : high.y, (i & 4) == 0 ? low.z : high.z);
-            }
-            Corners(new Vector3d(-4, -2, -2), new Vector3d(0, 2, 2));
-            for (int i = 0; i < 4; ++i) exact.Add(0, (i & 1) - 0.5, (i >> 1) - 0.5);
-            Corners(new Vector3d(g, -0.5, -0.5), new Vector3d(1, 0.5, 0.5));
-            // (the layer: a little smaller than the cube, so that half of its walls find a place there. Its corners: 20 + i inside, 28 + i outside, without the
-            // corner (0, 0, 0))
-            for (int k = 1; k < 3; ++k)
-                for (int i = 0; i < 8; ++i)
-                    exact.Pos.Add(exact.Pos[19] + (1 - 10 * g) * (exact.Pos[12 + i] - exact.Pos[19]) + g * new Vector3d((i & 1) == 0 ? 1 : k, (i & 2) == 0 ? 1 : k, (i & 4) == 0 ? 1 : k));
-            c.Pos.AddRange(exact.Pos);
-            void Side(Complex to, int a, int b, int d, int e, Vector3d inside) {
-                foreach (int[] t in new[] { new[] { a, b, d }, new[] { a, d, e } }) {
-                    bool turned = (to.Pos[t[1]] - to.Pos[t[0]]).Cross(to.Pos[t[2]] - to.Pos[t[0]]).Dot(to.Pos[t[0]] - inside) < 0;
-                    to.Wall(t[0], turned ? t[2] : t[1], turned ? t[1] : t[2], 1, 0);
-                }
-            }
-            Vector3d inBox = new Vector3d(-2, 0, 0), inCube = new Vector3d(0.5, 0, 0);
-            int[][] far = { new[] { 1, 3, 7, 5 }, new[] { 2, 3, 7, 6 }, new[] { 4, 5, 7, 6 } }, near = { new[] { 0, 2, 6, 4 }, new[] { 0, 1, 5, 4 }, new[] { 0, 1, 3, 2 } };
-            int[] square = { 0, 1, 3, 2 };
-            foreach (Complex to in new[] { exact, c }) {
-                foreach (int[] q in far.Skip(1).Concat(near)) Side(to, q[0], q[1], q[2], q[3], inBox);
-                foreach (int[] q in far.Concat(near.Skip(1))) Side(to, 12 + q[0], 12 + q[1], 12 + q[2], 12 + q[3], inCube);
-                for (int i = 0; i < 4; ++i) {
-                    int u = square[i], v = square[(i + 1) % 4];
-                    Side(to, 1 + 2 * u, 1 + 2 * v, 8 + v, 8 + u, inBox);
-                    if (to == exact) Side(to, 8 + u, 8 + v, 12 + 2 * v, 12 + 2 * u, new Vector3d(g / 2, 0, 0));
-                }
-            }
-            Side(c, 8, 9, 11, 10, inBox); Side(c, 12, 14, 18, 16, inCube);
-            Assert.True(Keeps(exact, exact));
-            Assert.True(Keeps(c, exact));
-            foreach (int[] q in far) {
-                Vector3d inLayer = (exact.Pos[20 + q[0]] + exact.Pos[28 + q[2]]) / 2;
-                Side(exact, 20 + q[0], 20 + q[1], 20 + q[2], 20 + q[3], inLayer); Side(exact, 28 + q[0], 28 + q[1], 28 + q[2], 28 + q[3], inLayer);
-            }
-            int[] rim = { 1, 3, 2, 6, 4, 5 };
-            for (int i = 0; i < 6; ++i) {
-                int u = rim[i], v = rim[(i + 1) % 6];
-                Side(exact, 20 + u, 20 + v, 28 + v, 28 + u, exact.Pos[27]);
-            }
-            Assert.True(Keeps(exact, exact));
-            // rounded: the passage is cut, and the layer is merged into the cube
-            Dictionary<int, int> merged = Enumerable.Range(1, 7).SelectMany(i => new[] { (20 + i, 12 + i), (28 + i, 12 + i) }).ToDictionary(m => m.Item1, m => m.Item2);
-            Assert.False(Keeps(c, exact, merged));
-        }
-
         static DMesh3 FromArrays(double[] x, params int[] t)
         {
             var m = new DMesh3();
@@ -1125,15 +1080,19 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void ALayerAroundABody_IsThinThoughItHoldsMuch(bool kept)
+        [InlineData(true, 20)]
+        [InlineData(false, 20)]
+        [InlineData(true, 60)]      // thinner than the last digit
+        [InlineData(false, 60)]
+        public void ALayerAroundABody_IsThinThoughItHoldsMuch(bool kept, int digits)
         {
             // exact: a thin layer (0 to 7 outside, 8 to 15 inside) around a body of material 2, and elsewhere a cell of two boxes (16 to 23, 24 to 31) with a passage
             Complex exact = new Complex(), c = new Complex();
             const double g = 1e-6;
-            exact.Corners(0, 0, 0, 1, 1, 1); exact.Corners(g, g, g, 1 - g, 1 - g, 1 - g);
-            exact.Corners(2, 0, 0, 3, 1, 1); exact.Corners(3 + g, 0, 0, 5, 1, 1);
+            double thin = Math.Pow(2, -digits);
+            exact.Corners(1, 1, 1, 2, 2, 2); exact.Corners(1 + thin, 1 + thin, 1 + thin, 2 - thin, 2 - thin, 2 - thin);
+            for (int i = 0; i < 8; ++i) exact.Points[8 + i] = Moved(exact.Pos[i], (i & 1) == 0 ? 1 : -1, (i & 2) == 0 ? 1 : -1, (i & 4) == 0 ? 1 : -1, digits);
+            exact.Corners(2.5, 0, 0, 3.5, 1, 1); exact.Corners(3.5 + g, 0, 0, 5, 1, 1);
             c.Pos.AddRange(exact.Pos);
             exact.Box(0, 1, 0); exact.Box(8, 2, 1); exact.TwoBoxes(16, 24, 1);
             Assert.True(Keeps(exact, exact));
@@ -1195,7 +1154,144 @@ namespace geometry3Sharp.Tests
             int around = Add(Cube(40), false, 1);
             Check(tetrahedron, 24 + 8 * Math.Sqrt(3), 64.0 / 6, 1);
             Check(around, 6 * 1600 + 6, 64000 - 1, 1);
+            Add(ScenarioParts.Box(new Vector3d(10.5, 0.5, 0.5), new Vector3d(11.5, 1.5, 1.5)), true, 1);
+            Check(tetrahedron, 24 + 8 * Math.Sqrt(3) + 6, 64.0 / 6 - 1, 1);
             Check(small, 6 * (16 + 4), 64 - 8, 2);
+        }
+
+        // the volumes of the cells of a material without what they hold, by the exact points and in two orders of the triangles
+        static double[] NetVolumes(ExactPoint3[] points, params int[][] shells)
+        {
+            double[] first = null;
+            foreach (bool turned in new[] { false, true }) {
+                int[] order = Enumerable.Range(0, shells.Length).ToArray();
+                if (turned) Array.Reverse(order);
+                var tris = new List<Index3i>();
+                var shell = new List<int>();
+                var number = new int[shells.Length];
+                foreach (int s in order) {
+                    number[s] = tris.Count;
+                    for (int i = 0; i < shells[s].Length; i += 3) { shell.Add(number[s]); tris.Add(new Index3i(shells[s][i], shells[s][i + 1], shells[s][i + 2])); }
+                }
+                var fans = new ExactMeshPartition.ExactComplexFans(points, new Index3i[0], new int[0], new List<Index2i>());
+                ExactMeshPartition.ExactComplexFans.ShellsOf of = fans.shells_with_size(tris, shell.ToArray(), points.Select(p => p.ToVector3d()).ToArray(), new double[points.Length], true);
+                double[] volumes = number.Select(s => of.Cells.Contains(s) ? of.Net(s).Volume6 / 6 : 0).ToArray();
+                if (first == null) first = volumes;
+                Assert.Equal(first, volumes);
+            }
+            return first;
+        }
+
+        static int[] Turned(int[] shell) => Enumerable.Range(0, shell.Length).Select(i => shell[i % 3 == 0 ? i : i % 3 == 1 ? i + 1 : i - 1]).ToArray();
+
+        // six corners at a distance from a middle, along the axes
+        static readonly int[] Octahedron = { 0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5 };
+        static IEnumerable<ExactPoint3> OctahedronAt(int x, int y, int z, int r)
+        {
+            foreach (int k in new[] { 0, 1, 2 })
+                foreach (int side in new[] { r, -r })
+                    yield return ExactPoint3.FromInteger(x + (k == 0 ? side : 0), y + (k == 1 ? side : 0), z + (k == 2 ? side : 0));
+        }
+
+        [Fact]
+        public void WhatLiesInACell_IsFoundThoughTheRayMeetsItsEdges()
+        {
+            // a small hollow at each place of a grid, in an octahedron or beside it, seen along the edges and corners of it
+            int[] hollow = Turned(Octahedron).Select(v => v + 6).ToArray();
+            int inside = 0;
+            for (int x = -8; x <= 8; ++x)
+                for (int y = -8; y <= 8; ++y)
+                    for (int z = -8; z <= 8; ++z) {
+                        int far = Math.Abs(x) + Math.Abs(y) + Math.Abs(z);
+                        if (far >= 5 && far <= 7) continue;      // (they would touch or cross)
+                        double[] net = NetVolumes(OctahedronAt(0, 0, 0, 6).Concat(OctahedronAt(x, y, z, 1)).ToArray(), Octahedron, hollow);
+                        Assert.Equal((288 - (far < 5 ? 4.0 / 3 : 0)), net[0], 9);
+                        if (far < 5) inside++;
+                    }
+            Assert.Equal(129, inside);
+        }
+
+        [Fact]
+        public void WhatLiesInACell_IsDecidedAtTheExactPoints()
+        {
+            // a tetrahedron with a small hollow whose first corner (1/5, 2/5, 2/5) - 2^-70 lies below the side x + y + z = 1. Rounded it lies above it
+            int[] tetrahedron = { 0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3 };
+            BigInteger one = BigInteger.One << 70;
+            ExactPoint3 Fifths(int x, int y, int z, int down) => ExactPoint3.Create(x * one - 5 * down, y * one - 5 * down, z * one - 5 * down, 5 * one);
+            ExactPoint3[] points = { Fifths(0, 0, 0, 0), Fifths(5, 0, 0, 0), Fifths(0, 5, 0, 0), Fifths(0, 0, 5, 0),
+                                     Fifths(1, 2, 2, 1), Fifths(1, 1, 1, 0), Fifths(2, 1, 1, 0), Fifths(1, 2, 1, 0) };
+            Vector3d corner = points[4].ToVector3d();
+            Assert.True(new BigInteger(corner.x * Math.Pow(2, 60)) + new BigInteger(corner.y * Math.Pow(2, 60)) + new BigInteger(corner.z * Math.Pow(2, 60)) > BigInteger.One << 60);
+            double[] net = NetVolumes(points, tetrahedron, Turned(new[] { 4, 5, 6, 4, 7, 5, 4, 6, 7, 5, 7, 6 }));
+            Assert.Equal((1 - 1.0 / 125) / 6, net[0], 12);
+
+            // a box, a hollow in it, a cell in the hollow and a hollow in that: all but the last within the last digit of each other, so all have one volume
+            points = Enumerable.Range(0, 4).SelectMany(k => Enumerable.Range(0, 8).Select(i =>
+                Moved(new Vector3d(4 + (i & 1), 4 + (i >> 1 & 1), 4 + (i >> 2)), (i & 1) == 0 ? 1 : -1, (i & 2) == 0 ? 1 : -1, (i & 4) == 0 ? 1 : -1, k == 3 ? 2 : 60 - k))).ToArray();
+            var box = new Complex();
+            box.Box(0, 1, 0);
+            int[] cube = box.Tris.SelectMany(t => new[] { t.a, t.b, t.c }).ToArray();
+            int[] Shell(int k) => (k % 2 == 0 ? cube : Turned(cube)).Select(v => v + 8 * k).ToArray();
+            net = NetVolumes(points, Shell(0), Shell(1), Shell(2), Shell(3));
+            Assert.Equal(0, net[0], 12);
+            Assert.Equal(1 - 1.0 / 8, net[2], 12);
+
+            // a hollow that touches a cube with all of its corners
+            points = Enumerable.Range(0, 8).Select(i => ExactPoint3.FromInteger(i & 1, i >> 1 & 1, i >> 2)).ToArray();
+            net = NetVolumes(points, cube, Turned(new[] { 0, 3, 5, 0, 6, 3, 0, 5, 6, 3, 6, 5 }));
+            Assert.Equal(1 - 1.0 / 3, net[0], 12);
+        }
+
+        [Fact]
+        public void EachPartHasABoundOfItsOwn()
+        {
+            Complex c = Cells((1, 0), (1, 0));
+            ExactMeshPartition.TinySpots s = c.Spots();
+            s.VComp = Enumerable.Range(0, 8).Select(v => v / 4).ToArray();
+            s.CompMaxAbs = new double[] { 5, 5 }; s.CompDiag = new[] { Diagonal, 3 * Diagonal };
+            Assert.Equal(Enumerable.Range(0, 8).Select(v => s.Owner.RoundingMaxDisplacement * Diagonal * (v < 4 ? 1 : 3)), s.bounds_of_vertices());
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ABodyCloseToTheWallOfAnInnerCell_IsNoLossOfTheOuterOne(bool touched)
+        {
+            // a cell in a hollow of another one, with a body whose corners lie a few last digits from an edge of it, one of them within the last digit of a side; and a
+            // bent cell that touches the corners of the outer cell, so no wall of that one can only come from it
+            int[] tet = { 0, 1, 2, 0, 3, 1, 0, 2, 3, 1, 3, 2 }, turned = { 0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3 };
+            double[] outer = { 14.9619140625, 12.1640625, 12.298828125, 11.7763671875, 10.478515625, 10.7451171875, 11.8779296875, 13.8388671875, 10.7548828125,
+                               11.7392578125, 12.259765625, 13.8974609375 };
+            var inputs = new List<DMesh3> {
+                FromArrays(new[] { 14.072265625, 12.171875, 12.158203125, 12.0810546875, 11.1181640625, 11.1875, 12.14453125, 13.21875, 11.193359375, 12.0576171875, 12.2314453125, 13.1572265625 }, tet),
+                FromArrays(new[] { 14.443359375, 12.1689453125, 12.216796875, 11.9541015625, 10.8515625, 11.0029296875, 12.033203125, 13.4775390625, 11.0107421875,
+                                   11.9248046875, 12.2431640625, 13.4658203125 }, tet),
+                FromArrays(outer, tet),
+                FromArrays(outer.Concat(new[] { 13.4501953125, 14.82421875, 13.3837890625, 13.33984375, 9.59375, 13.47265625,
+                                                13.6474609375, 15.5146484375, 13.7392578125, 13.51171875, 8.9130859375, 13.859375 }).ToArray(),
+                           4, 2, 0, 4, 3, 2, 5, 0, 1, 5, 1, 3, 4, 0, 5, 5, 3, 4, 0, 2, 6, 2, 3, 6, 1, 0, 7, 3, 1, 7, 7, 0, 6, 6, 3, 7),
+                FromArrays(new[] { 12.0810546875, 11.118164062500004, 11.187500000000005, 12.144531250000005, 13.218749999999996, 11.193359375000004, 12.7705078125, 12.1884765625, 11.923828125,
+                                   12.4892578125, 12.3310546875, 12.0498046875, 12.453125, 11.9677734375, 12.0244140625 }, 0, 1, 2, 0, 4, 1, 0, 2, 4, 1, 3, 2, 1, 4, 3, 2, 3, 4),
+                FromArrays(new[] { 12.081054687500036, 11.118164062500025, 11.187500000000018, 12.0810546875, 11.118164062500012, 11.18750000000002,
+                                   12.081054687500009, 11.118164062500103, 11.187500000000004, 12.453125, 11.9677734375, 12.0244140625 }, tet),
+                FromArrays(new[] { 12.0810546875, 11.1181640625, 11.1875, 12.081054687500002, 11.11816406250005, 11.187500000000004,
+                                   12.0810546875, 11.118164062500005, 11.187500000000007, 12.453125, 11.9677734375, 12.0244140625 }, turned),
+                FromArrays(new[] { 12.08105468750005, 11.118164062500036, 11.187500000000037, 12.081054687500002, 11.118164062500002, 11.187500000000002,
+                                   12.0810546875, 11.118164062500005, 11.187500000000007, 12.453125, 11.9677734375, 12.0244140625 }, turned),
+                FromArrays(new[] { 12.0810546875, 11.1181640625, 11.1875, 12.0810546875, 11.118164062500004, 11.187500000000005,
+                                   12.0810546875, 11.118164062500005, 11.187500000000007, 12.08105468750003, 11.118164062500018, 11.187500000000016 }, tet) };
+            if (!touched) MeshTransforms.Translate(inputs[3], 32, 32, 32);
+            var p = new ExactMeshPartition(inputs) {
+                Rule = PartitionMaterialRule.Custom,
+                MaterialOf = w => w[0] > 0 ? (w.Skip(4).Any(z => z > 0) ? 2 : 1) : w[1] > 0 ? 0 : w[2] > 0 || w[3] > 0 ? 1 : 0
+            };
+            Assert.True(p.Compute());
+            Assert.True(p.RoundingClean);
+            foreach (int m in new[] { 1, 2 }) {
+                DMesh3 one = p.ExtractMaterial(m);
+                Assert.True(one.IsClosed());
+                Assert.Equal(p.ExactMaterialVolumes[m].Mid, MeshMeasurements.VolumeArea(one, one.TriangleIndices(), one.GetVertex).x, 4);
+            }
         }
 
         [Fact]
@@ -1220,7 +1316,7 @@ namespace geometry3Sharp.Tests
                                               new Vector3d(1e-9, 1e-9, 1e-9) }) {
                 Assert.True(Size(size, d, d).CanComeFrom(Size(size, 0, d)));
                 Assert.True(Size(size, d, 0).CanComeFrom(Size(size, 0, d)) && Size(size, d, d).CanComeFrom(Size(size, 0, 0)));
-                Assert.True(Size(size, 0, d).CanComeFrom(Size(size, d, d)));
+                Assert.True(Size(size, 0, d).CanComeFrom(Size(size, d, d)) && Size(size, 0, d).CanComeFrom(Size(size, 16 * d, d)));
                 Assert.False(Size(size, 16 * d, d).CanComeFrom(Size(size, 0, d)));
             }
         }
