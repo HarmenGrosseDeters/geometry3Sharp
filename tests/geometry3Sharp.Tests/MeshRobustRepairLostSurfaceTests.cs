@@ -59,7 +59,7 @@ namespace geometry3Sharp.Tests
 
         static MeshRobustRepair Run(DMesh3 mesh, bool option, Action<MeshRobustRepair> configure = null)
         {
-            var r = new MeshRobustRepair(new DMesh3(mesh)) { RepairLostSurface = option, MarkLostSurface = true, WrapRelativeAlpha = 80, WrapRelativeOffset = 1200 };
+            var r = new MeshRobustRepair(new DMesh3(mesh)) { RepairLostSurface = option, MarkLostSurface = true, MaxLostSurfaceShare = 1, WrapRelativeAlpha = 80, WrapRelativeOffset = 1200 };
             configure?.Invoke(r);
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));

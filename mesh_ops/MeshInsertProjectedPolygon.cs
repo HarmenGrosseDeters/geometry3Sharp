@@ -125,7 +125,11 @@ namespace gs
 
         public bool Insert()
         {
+            // (the results of an earlier call)
+            ModifiedRegion = null;
+            InsertedPolygonVerts = null;
             InsertedLoop = null;
+            InteriorTriangles = null;
 
             // the triangles under the polygon, that face the same way as the seed triangle
             MeshFaceSelection faceROI = find_region();

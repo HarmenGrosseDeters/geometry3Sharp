@@ -300,6 +300,7 @@ namespace gs
             qtFace.Add(-1);
             for (int f = 0; f < fEdge.Count; ++f) qt_update(f);
 
+            foreach (var p in StraightPoints) { p.Vertex = kv[toeIndex[p.Toe] + p.Point]; straightCorners.Add(p.Vertex); }
             // lateral limits: the normal rays at the ends of open toes, each through the toe ends that it passes within rounding
             var limits = new List<OwnLimit>();
             Dictionary<int, Vector2d> limitDir;
@@ -522,7 +523,9 @@ namespace gs
                 foreach (Vector3d v in p) far = Math.Max(far, Math.Max(Math.Abs(v.x), Math.Abs(v.y)));
                 if (closed[t]) continue;
                 foreach (int i in new[] { 0, n - 1 }) {
-                    Vector2d d = i == 0 ? p[1].xy - p[0].xy : p[n - 1].xy - p[n - 2].xy, u = d.Normalized;
+                    Vector2d d = i == 0 ? p[1].xy - p[0].xy : p[n - 1].xy - p[n - 2].xy, run;
+                    if (StraightEnds.TryGetValue(new Index2i(t, i), out run)) d = run;
+                    Vector2d u = d.Normalized;
                     int id = toeIndex[t] + i;
                     at[id] = p[i].xy; length[id] = d.Length;
                     dirs[id] = domainSign[t] > 0 ? new Vector2d(-u.y, u.x) : new Vector2d(u.y, -u.x);
@@ -608,7 +611,7 @@ namespace gs
             }
         }
 
-        static bool polygon_ccw(List<Vector3d> p)
+        internal static bool polygon_ccw(List<Vector3d> p)
         {
             int best = 0;
             for (int i = 1; i < p.Count; ++i)
@@ -1255,6 +1258,14 @@ namespace gs
 
         // the toe ends that the end limits of other toes go through (limits_through_ends)
         readonly HashSet<int> straightCorners = new HashSet<int>();
+        /// <summary>
+        /// a point of a toe inside a straight stretch, beside its line by the rounding only: no corner. Pieces: those of the stretch. Within
+        /// Radius their planes meet in a tangle around the point; Realize takes it as the point
+        /// </summary>
+        internal sealed class StraightPoint { public int Toe, Point, Vertex; public HashSet<int> Pieces; public double Drop, Radius; }
+        internal List<StraightPoint> StraightPoints = new List<StraightPoint>();
+        /// <summary> per end (toe, point) of an open toe that a straight stretch of several segments ends at: the stretch, first to last point </summary>
+        internal Dictionary<Index2i, Vector2d> StraightEnds = new Dictionary<Index2i, Vector2d>();
         List<int> comp;
         HashSet<int> cut;
         List<int> ordered;
@@ -1298,7 +1309,7 @@ namespace gs
             if (u == w) return true;
             if (on_one_line(h, x)) return false;
             // (a limit that goes through another toe's end bends there by the rounding only: a ray would leave a sliver beside it)
-            if (hBar[h] >= toeBarriers && hBar[x] >= toeBarriers && straightCorners.Contains(v)) return false;
+            if (hBar[h] >= toeBarriers == hBar[x] >= toeBarriers && straightCorners.Contains(v)) return false;
             return K.Orient(u, v, w) < 0;
         }
 
@@ -1701,8 +1712,9 @@ namespace gs
                                           Dictionary<Vector2d, Vector2d> repOf)
         {
             MergedCount = 0;
+            merge_at_straight_points(labelsAt, barriersAt, repOf);
             if (!(radius > 0)) return;
-            var order = labelsAt.Keys.ToList();
+            var order = labelsAt.Keys.Where(p => repOf.ContainsKey(p) == false).ToList();
             order.Sort((a, b) => {
                 bool ba = barrierPos.Contains(a), bb = barrierPos.Contains(b);
                 if (ba != bb) return ba ? -1 : 1;
@@ -1741,6 +1753,37 @@ namespace gs
                 List<Vector2d> list;
                 if (grid.TryGetValue(k, out list) == false) { list = new List<Vector2d>(); grid[k] = list; }
                 list.Add(p);
+            }
+            foreach (Vector2d p in repOf.Keys.ToList()) { Vector2d q; if (repOf.TryGetValue(repOf[p], out q)) repOf[p] = q; }
+        }
+
+        // the positions around the points inside straight stretches go to them (StraightPoint): only corners of the stretch's own planes and of
+        // planes that the point itself lies on (a facing toe's surface can start on this toe's line), on no other barrier than the two
+        // segments at the point
+        void merge_at_straight_points(Dictionary<Vector2d, List<int>> labelsAt, Dictionary<Vector2d, List<int>> barriersAt, Dictionary<Vector2d, Vector2d> repOf)
+        {
+            var at = new List<KeyValuePair<Vector2d, StraightPoint>>();
+            foreach (var s in StraightPoints) {
+                Vector2d p = K.Rounded(s.Vertex);
+                if (s.Radius > 0 && labelsAt.ContainsKey(p)) at.Add(new KeyValuePair<Vector2d, StraightPoint>(p, s));
+            }
+            if (at.Count == 0) return;
+            at = at.OrderBy(kv => kv.Key.x).ThenBy(kv => kv.Key.y).ToList();
+            double most = at.Max(kv => kv.Value.Radius);
+            var own = at.Select(kv => new HashSet<int>(labelsAt[kv.Key])).ToList();     // (before the merges add to them)
+            List<double> xs = at.Select(kv => kv.Key.x).ToList();
+            foreach (Vector2d p in labelsAt.Keys.OrderBy(p => p.x).ThenBy(p => p.y).ToList()) {
+                int i = xs.BinarySearch(p.x - most);
+                for (i = i < 0 ? ~i : i; i < at.Count && xs[i] <= p.x + most; ++i) {
+                    Vector2d q = at[i].Key;
+                    StraightPoint s = at[i].Value;
+                    if (p == q || p.Distance(q) > s.Radius || labelsAt[p].All(l => s.Pieces.Contains(owner[l]) || own[i].Contains(l)) == false) continue;
+                    List<int> bp, bq;
+                    if (barriersAt.TryGetValue(p, out bp) && (barriersAt.TryGetValue(q, out bq) == false || bp.All(b => bq.Contains(b)) == false)) continue;
+                    repOf[p] = q;
+                    foreach (int l in labelsAt[p]) if (labelsAt[q].Contains(l) == false) labelsAt[q].Add(l);
+                    break;
+                }
             }
         }
 
@@ -2430,6 +2473,8 @@ namespace gs
             // (the rounded positions, a function of the exact corners: Approx depends on the lines that define a vertex and on
             // whether it was rounded before, so the choice would depend on the construction's history)
             var pos = v.Select(K.Rounded).ToList();
+            // (a toe end that a limit bends at by the rounding is a reflex corner, see reflex: a triangle across it is turned over)
+            bool bends = v.Any(straightCorners.Contains);
             // best[i, j]: the best smallest quality of the sub-polygon i..j (j > i + 1), -1 if none
             var best = new double[n, n];
             var choice = new int[n, n];
@@ -2442,6 +2487,7 @@ namespace gs
                         if (left < 0 || right < 0) continue;
                         double q = tri_quality(pos[i], pos[k], pos[j]);
                         if (q <= 0 && K.Orient(v[i], v[k], v[j]) == 0) continue;
+                        if (bends && q < 1e-6 && K.Orient(v[i], v[k], v[j]) < 0) continue;
                         if (q <= 0) q = 1e-300;
                         double m = Math.Min(q, Math.Min(left, right));
                         if (m > best[i, j]) { best[i, j] = m; choice[i, j] = k; }
@@ -2475,7 +2521,7 @@ namespace gs
         {
             var tris = new List<Index3i>();
             var poly = new List<int>(v);
-            Func<int, bool> corner = (i) => K.Orient(poly[(i + poly.Count - 1) % poly.Count], poly[i], poly[(i + 1) % poly.Count]) != 0;
+            Func<int, bool> corner = (i) => K.Orient(poly[(i + poly.Count - 1) % poly.Count], poly[i], poly[(i + 1) % poly.Count]) > 0;
             while (poly.Count > 3) {
                 int n = poly.Count;
                 var isCorner = new bool[n];

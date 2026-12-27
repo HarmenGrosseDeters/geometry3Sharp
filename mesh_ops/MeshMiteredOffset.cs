@@ -662,6 +662,7 @@ namespace gs
             };
             needleRun = false;
             NeedleRuns = 0;
+            NeedleEndsChanged = false;
             hasShortEdges = false;
             bool refusedOk = compute_with_fallbacks(attempt);
             if (refusedOk || Status != OffsetStatus.Failed || !SafeRounding || !hasShortEdges)
@@ -784,6 +785,8 @@ namespace gs
         bool hasShortEdges;
         /// <summary> (tests) 1 when Compute ran again with sub-resolution edges collapsed, else 0 </summary>
         internal int NeedleRuns;
+        /// <summary> (tests) that run kept another vertex somewhere, because the first choice flattened a triangle (#4201) </summary>
+        internal bool NeedleEndsChanged;
         /// <summary> the longest edge that the needle run collapses, as a fraction of the input's diagonal and of d </summary>
         internal const double NeedleEdgeDiagFraction = 1e-7;
         internal const double NeedleEdgeDistanceFraction = 1e-3;
@@ -794,9 +797,35 @@ namespace gs
         /// input stays closed. Null when no edge is that short, or when the collapse would lose surface: each dropped triangle
         /// must end on an edge (or a vertex) of a kept one and no two kept ones may be the same triangle. Then every point of the input is
         /// within tol of the collapsed surface and the reverse, and no thin part (a needle-like spike, strut or shell) vanishes.
+        /// Of three close vertices in a row one pass merges two, and the edge between them and the third can be just as short (#4201), so the passes go on until no short edge is left. If that
+        /// would lose surface, or move a vertex by more than tol from where the input has it, the first pass stands. target: the vertices that moved, and where to.
         /// </summary>
-        internal static List<Index3i> collapse_short_edges(Vector3d[] verts, List<Index3i> tris, double tol)
+        internal static List<Index3i> collapse_short_edges(Vector3d[] verts, List<Index3i> tris, double tol, out Dictionary<int, int> target)
         {
+            List<Index3i> first = collapse_short_edges_once(verts, tris, tol, out target);
+            if (first == null) return null;
+            var movedTo = new Dictionary<int, int>(target);
+            for (List<Index3i> current = first; ;) {
+                List<Index3i> next = collapse_short_edges_once(verts, current, tol, out Dictionary<int, int> step);
+                if (step.Count == 0) {      // no short edge is left
+                    target = movedTo;
+                    return current;
+                }
+                if (next == null) return first;
+                foreach (int v in new List<int>(movedTo.Keys)) {
+                    if (!step.TryGetValue(movedTo[v], out int w)) continue;
+                    if (!((verts[v] - verts[w]).LengthSquared <= tol * tol)) return first;
+                    movedTo[v] = w;
+                }
+                foreach (var kv in step) movedTo[kv.Key] = kv.Value;
+                current = next;
+            }
+        }
+
+        // one pass of collapse_short_edges
+        static List<Index3i> collapse_short_edges_once(Vector3d[] verts, List<Index3i> tris, double tol, out Dictionary<int, int> target)
+        {
+            target = new Dictionary<int, int>();
             double tolSq = tol * tol;
             var shortNbrs = new SortedDictionary<int, List<int>>();
             void add(int a, int b)
@@ -808,14 +837,14 @@ namespace gs
             }
             foreach (Index3i f in tris) { add(f.a, f.b); add(f.b, f.c); add(f.c, f.a); }
             if (shortNbrs.Count == 0) return null;
-            var target = new Dictionary<int, int>();
+            Dictionary<int, int> moved = target;    // (a local function cannot use an out parameter)
             foreach (var kv in shortNbrs) {
                 int best = int.MaxValue;
                 foreach (int a in kv.Value)
                     if (a < best && !target.ContainsKey(a)) best = a;
                 if (best != int.MaxValue) target[kv.Key] = best;
             }
-            int map(int v) => target.TryGetValue(v, out int w) ? w : v;
+            int map(int v) => moved.TryGetValue(v, out int w) ? w : v;
             var result = new List<Index3i>(tris.Count);
             foreach (Index3i f in tris) {
                 var g = new Index3i(map(f.a), map(f.b), map(f.c));
@@ -838,6 +867,52 @@ namespace gs
                 if (other == a ? !keptVerts.Contains(a) : !keptEdges.Contains(edge(a, other))) return null;
             }
             return result;
+        }
+
+        /// <summary>
+        /// The result of collapse_short_edges with another vertex kept where the kept one flattens a triangle (#4201). A long triangle whose height is one of the short edges
+        /// loses its area when its end moves to the point on the line of the other two, and then the offset refuses the input; the other end of the short edge leaves its height. A group
+        /// of merged vertices keeps the first of them (in index order, the one of collapse_short_edges before all) that leaves an area (hasArea) to every triangle at the group and has
+        /// the whole group within tol. Where there is none, and where the first choice flattens nothing, nothing changes.
+        /// </summary>
+        internal static List<Index3i> keep_ends_that_leave_an_area(Vector3d[] verts, List<Index3i> collapsed, Dictionary<int, int> target, double tol, Func<Vector3d, Vector3d, Vector3d, bool> hasArea)
+        {
+            var groups = new SortedDictionary<int, List<int>>();
+            foreach (var kv in target) {
+                if (!groups.TryGetValue(kv.Value, out var l)) groups[kv.Value] = l = new List<int>(2);
+                l.Add(kv.Key);
+            }
+            var at = new Dictionary<int, List<int>>();      // the triangles at each group
+            for (int t = 0; t < collapsed.Count; ++t) {
+                Index3i f = collapsed[t];
+                for (int j = 0; j < 3; ++j) {
+                    if (!groups.ContainsKey(f[j])) continue;
+                    if (!at.TryGetValue(f[j], out var l)) at[f[j]] = l = new List<int>(8);
+                    l.Add(t);
+                }
+            }
+            var kept = new Dictionary<int, int>();
+            int now(int v) => kept.TryGetValue(v, out int w) ? w : v;
+            bool all_have_area(List<int> ts)
+            {
+                foreach (int t in ts)
+                    if (!hasArea(verts[now(collapsed[t].a)], verts[now(collapsed[t].b)], verts[now(collapsed[t].c)])) return false;
+                return true;
+            }
+            foreach (var group in groups) {
+                int first = group.Key;
+                if (!at.TryGetValue(first, out var ts) || all_have_area(ts)) continue;
+                group.Value.Sort();
+                bool found = false;
+                foreach (int other in group.Value) {
+                    if (!group.Value.TrueForAll(v => (verts[v] - verts[other]).LengthSquared <= tol * tol)) continue;
+                    kept[first] = other;
+                    if (found = all_have_area(ts)) break;
+                }
+                if (!found) kept.Remove(first);
+            }
+            if (kept.Count == 0) return collapsed;
+            return collapsed.ConvertAll(f => new Index3i(now(f.a), now(f.b), now(f.c)));
         }
 
         // true in the last run of Compute (#2642): the offset's booleans accept removed slivers up to AcceptThinFraction of d
@@ -1043,11 +1118,14 @@ namespace gs
                 canonicalize_input_order(ref workVerts, ref tris);
             var workBox = new AxisAlignedBox3d(workVerts[0]);
             foreach (Vector3d p in workVerts) workBox.Contain(p);
-            var collapsed = collapse_short_edges(workVerts, tris,
-                Math.Min(NeedleEdgeDiagFraction * workBox.DiagonalLength, NeedleEdgeDistanceFraction * dWork));
+            double shortEdge = Math.Min(NeedleEdgeDiagFraction * workBox.DiagonalLength, NeedleEdgeDistanceFraction * dWork);
+            var collapsed = collapse_short_edges(workVerts, tris, shortEdge, out Dictionary<int, int> target);
             hasShortEdges = collapsed != null;
-            if (needleRun && collapsed != null)
-                tris = collapsed;
+            if (needleRun && collapsed != null) {
+                bool doPos = Mode != OffsetModes.Inward, doNeg = Mode != OffsetModes.Outward;
+                tris = keep_ends_that_leave_an_area(workVerts, collapsed, target, shortEdge, (a, b, c) => offset_face_normal(a, b, c, dWork, doPos, doNeg, out _));
+                NeedleEndsChanged = !ReferenceEquals(tris, collapsed);
+            }
             if (!compute_in_work_frame(workVerts, tris, dWork, resolvedSelfOverlap: false,
                 out DMesh3 res, out bool booleanRoundingClean, out DMesh3 refWorkMesh, out List<(Vector3d a, Vector3d b)> refBoundaryEdges))
                 return false;
