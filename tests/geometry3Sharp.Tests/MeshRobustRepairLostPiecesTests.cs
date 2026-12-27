@@ -92,6 +92,27 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Open, r.ResultLosses);
         }
 
+        // the part of a sheet that is stuck into a solid was never seen, also where a cell of the grid of samples has some outside and some inside
+        [Fact]
+        public void TheFootOfAFin_InsideTheSolid_IsNotFilled()
+        {
+            DMesh3 given = Cube();
+            int a = given.AppendVertex(new Vector3d(0.9, 0.5, 0.05)), b = given.AppendVertex(new Vector3d(2, 0.5, 0.05)), c = given.AppendVertex(new Vector3d(2, 0.5, 0.95)), d = given.AppendVertex(new Vector3d(0.9, 0.5, 0.95));
+            given.AppendTriangle(a, b, c);
+            given.AppendTriangle(a, c, d);
+            double diagonal = Diagonal(given);
+            for (int i = 0; i < 10; ++i) {
+                var by = new Vector3d(0.001 * i * diagonal, 0, 0);
+                DMesh3 moved = new DMesh3(given), result = Cube();
+                MeshTransforms.Translate(moved, by);
+                MeshTransforms.Translate(result, by);
+                MeshRobustRepairLostPieces.Piece gone, filled;
+                Assert.True(MeshRobustRepairLostPieces.Longest(moved, result, () => false, out gone, out filled));
+                Assert.Equal(0.0, filled.Length);
+                Assert.InRange(gone.Length, 0.5, 0.65);
+            }
+        }
+
         [Theory]
         [InlineData(0.08, false)]
         [InlineData(0.105, true)]
