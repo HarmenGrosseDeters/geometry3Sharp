@@ -38,8 +38,9 @@ now be refused or differ.
 
 - `Remesher.SeparateSweeps` is on (off in `RemesherPro`, `RegionRemesher` and `EdgeLoopRemesher`): all splits run first,
   then all collapses, then all flips.
-- The default tet mesher reports `Success` only if the volume is within 5 % of the input (`MaxVolumeError`) and the parts
-  and holes match (`RequireSameTopology`). It tries finer settings first.
+- The default tet mesher reports `Success` only if the volume is within 5 % of the input (`MaxVolumeError`), the parts
+  and holes match (`RequireSameTopology`, `RequireSameSolid`) and the surfaces are at most 2 % of the diagonal apart
+  (`MaxWholeDistance`). It tries finer settings first.
 - `QuadRemesher` checks its result. For a closed input it refuses a result with folded faces (`ResultCheck`) and runs an
   unclean one up to twice more at 0.85 and 0.75 of the edge length, so a result can have up to 1.8 times the faces
   (`RetryNotClean`). An open input is only reported.

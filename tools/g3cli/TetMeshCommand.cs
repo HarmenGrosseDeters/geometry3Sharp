@@ -151,7 +151,7 @@ namespace g3cli
                 if (tm.Status == MeshTetrahedralization.TetStatus.WrapFailed && tm.WrapStatus == MeshAlphaWrap.WrapStatus.InvalidParameters)
                     throw new CommandException(ResultCodes.InvalidArguments, "tet mesh: the alpha wrap has invalid parameters" + (tm.Wrap?.Error != null ? ": " + tm.Wrap.Error : ""), failure);
                 bool usable = tm.Status == MeshTetrahedralization.TetStatus.Success || tm.Status == MeshTetrahedralization.TetStatus.PointLimitReached
-                    || (tm.Status == MeshTetrahedralization.TetStatus.InputNotFollowed && !args.Has("max_volume_error") && !args.Has("max_surface_distance"));
+                    || (tm.Status == MeshTetrahedralization.TetStatus.InputNotFollowed && !args.Has("max_volume_error") && !(args.Has("max_surface_distance") && tm.MaxWholeDistance > 0));
                 if (!usable || tm.Result == null || tm.Result.Tets.Count == 0)
                     throw new CommandException(ResultCodes.OperationFailed, "tet mesh failed: " + tetStatus + (tm.Status == MeshTetrahedralization.TetStatus.WrapFailed ? " (" + wrapStatus + ")" : "")
                         + (tm.Error != null ? ": " + tm.Error.Replace("(FillEnclosedCavities)", "(--fill-enclosed-cavities)") : ""), failure);

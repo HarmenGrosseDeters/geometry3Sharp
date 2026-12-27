@@ -245,7 +245,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Compute_FillsIt_AndTheTetsAreTheSameWithoutIt()
         {
-            DMesh3 input = Grooved(); MeshTetrahedralization make(bool measure) => new MeshTetrahedralization(input) { MeasureDistance = measure };
+            DMesh3 input = Grooved(); MeshTetrahedralization make(bool measure) => new MeshTetrahedralization(input) { MeasureDistance = measure, MaxWholeDistance = 0 };
             Assert.False(new MeshTetrahedralization(input).MeasureDistance);
             MeshTetrahedralization with = make(true), without = make(false); Assert.True(with.Compute()); Assert.True(without.Compute());
             Assert.Equal(without.Result.Vertices, with.Result.Vertices); Assert.Equal(without.Result.Tets, with.Result.Tets); Assert.True(double.IsNaN(without.Fidelity.WholeSurfaceDistance));
@@ -260,11 +260,11 @@ namespace geometry3Sharp.Tests
         public void AFilledHollow_OfCompute_FollowsItsOption()
         {
             DMesh3 input = Together(Box(0, 0, 0, 10, 10, 10), Reversed(Box(3, 3, 3, 7, 7, 7)));
-            var t = new MeshTetrahedralization(input) { FillEnclosedCavities = true, MeasureDistance = true }; Assert.True(t.Compute(), t.Error); Assert.InRange(t.Fidelity.WholeSurfaceDistance, 0.001, 0.3);
+            var t = new MeshTetrahedralization(input) { FillEnclosedCavities = true, MeasureDistance = true, MaxWholeDistance = 0 }; Assert.True(t.Compute(), t.Error); Assert.InRange(t.Fidelity.WholeSurfaceDistance, 0.001, 0.3);
             // a hollow between crossing walls, 3 from its middle to a wall
             input = Together(Box(0, 0, 0, 40, 40, 17), Box(0, 0, 23, 40, 40, 40), Box(0, 0, 10, 17, 40, 30), Box(23, 0, 10, 40, 40, 30), Box(10, 0, 10, 30, 17, 30), Box(10, 23, 10, 30, 40, 30));
             foreach (bool fill in new[] { false, true }) {
-                t = new MeshTetrahedralization(input) { FillEnclosedCavities = fill, MeasureDistance = true }; Assert.True(t.Compute(), t.Error);
+                t = new MeshTetrahedralization(input) { FillEnclosedCavities = fill, MeasureDistance = true, MaxWholeDistance = 0, RequireSameSolid = false }; Assert.True(t.Compute(), t.Error);
                 Assert.InRange(t.Fidelity.WholeSurfaceDistance, fill ? 0.001 : 16.9, fill ? 1 : 18);
             }
         }

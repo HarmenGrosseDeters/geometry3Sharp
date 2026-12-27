@@ -75,9 +75,9 @@ foreach (int vid in loaded.VertexIndices()) {
 | Call Pattern & Format | How Coordinates Are Stored / Read | Bytes (Win / Linux) | Max Error (m) | Closed |
 |---|---|---|---|---|
 | **Classic pattern:** `stl-binary` | Raw `float32` positions (format limit) | `135,084` / `135,084` | `0.198762` | `false` |
-| **Fork route:** `stl-ascii` | Fixed decimal, parsed/welded in `double` (#1803) | `870,687` / `851,785` | `0` | `true` |
+| **Fork route:** `stl-ascii` | Fixed decimal, parsed/welded in `double` (#1803) | `786,383` / `767,481` | `0` | `true` |
 | **Fork route:** `ply-binary` | `double` positions by default | `84,038` / `84,038` | `0` | `true` |
-| **Fork route:** `glb` | Box-center offset in `double` node + `float32` local | `65,600` / `65,600` | `3.41936e-8` | `true` |
+| **Fork route:** `glb` | Box-center offset in `double` node + `float32` local | `65,600` / `65,600` | `3.41029e-8` | `true` |
 | **Fork route:** `3mf` | XML text decimals; reproducible zip timestamp | `27,872` / `28,365` | `0` | `true` |
 
 File byte counts are platform- and runtime-dependent: `stl-ascii` writes CRLF newlines on Windows vs. LF on Linux, and `3mf` zip compression differs across OS/zlib implementations, while `Max Error` and `Closed` match across platforms.

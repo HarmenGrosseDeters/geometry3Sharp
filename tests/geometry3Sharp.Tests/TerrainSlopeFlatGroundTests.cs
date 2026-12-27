@@ -322,6 +322,59 @@ namespace geometry3Sharp.Tests
             Assert.Equal(volumes[1], volumes[0], 1e-3);
         }
 
+        // a toe that starts on level ground at its own height and leaves it where the ground falls, turned, at map coordinates with LocalFrame: the
+        // lowering is above ToeBand there, so the level ground is out of the first band, and only the wider one leaves it alone
+        static TerrainSlopeDesign HalfLevel(double degrees, Similarity s, double length)
+        {
+            double c = Math.Cos(degrees * Math.PI / 180), n = Math.Sin(degrees * Math.PI / 180);
+            Func<double, double, double, Vector3d> place = (x, y, z) => s.Apply(new Vector3d(0.7 * 5712000 + c * x - n * y, 5712000 + n * x + c * y, z));
+            var ground = new DMesh3();
+            for (int x = 0; x <= 24; ++x)
+                for (int y = 0; y <= 24; ++y) ground.AppendVertex(place(x, y, 100 - 0.25 * Math.Max(0, x - 9)));
+            for (int x = 0; x < 24; ++x)
+                for (int y = 0; y < 24; ++y) {
+                    int p = x * 25 + y, q = p + 25;
+                    ground.AppendTriangle(p, q, q + 1); ground.AppendTriangle(p, q + 1, p + 1);
+                }
+            var d = new TerrainSlopeDesign { Terrain = ground, Tolerance = 0.01 * length, BuildComposite = true, LocalFrame = true, Direction = TerrainSlopeDesign.Directions.Fill };
+            d.Toes.Add(SlopeToe.Constant(new List<Vector3d> { place(5, 6, 100), place(19, 6, 100) }, false, SlopeToe.Sides.Right, SlopeSpec.Ratio(0.5)));
+            return d;
+        }
+
+        [Fact]
+        public void HalfLevelGround_CuredByTheWiderBand()
+        {
+            // (the step at the toe is λ less the rounding of a height)
+            Action<TerrainSlopeDesign, double> computes = (x, length) => {
+                Assert.True(x.Compute(), x.Status + " " + x.Message);
+                TerrainSlopeCatchLineTests.AssertComposite(x, true, x.UsedToeLowering - 1e-13 * length);
+            };
+            var plain = HalfLevel(0, Similarity.ByName("identity"), 1);
+            computes(plain, 1);
+            foreach (double degrees in new[] { 9.65, 51.65, 123.65, 225.65, 330.65 }) {
+                var d = HalfLevel(degrees, Similarity.ByName("identity"), 1);
+                computes(d, 1);
+                Assert.Equal(plain.Volume, d.Volume, 1e-3 * plain.Volume);
+                Assert.True(d.UsedToeBand > 1e-9 && d.UsedToeBand >= 2 * d.UsedToeLowering, $"{degrees}: band {d.UsedToeBand:R} lowering {d.UsedToeLowering:R}");     // (ToeBand is 3e-10)
+                Assert.True(d.SnapBudget - d.budget_without_snap() >= 0.99 * d.UsedToeBand);
+                Assert.True(d.CatchLineBandSlack >= d.UsedToeBand);
+
+                double volume = d.Volume, band = d.UsedToeBand;
+                int attempts = d.Attempts;
+                DMesh3 first = d.Composite;
+                computes(d, 1);
+                Assert.Equal(volume, d.Volume); Assert.Equal(band, d.UsedToeBand); Assert.Equal(attempts, d.Attempts);
+                Assert.Equal("", Invariance.Difference(first, d.Composite));
+                foreach (string name in new[] { "scale 2^-10", "scale 2^10" }) {
+                    Similarity s = Similarity.ByName(name);
+                    var e = HalfLevel(degrees, s, s.Scale);
+                    computes(e, s.Scale);
+                    Assert.Equal(volume * s.Scale * s.Scale * s.Scale, e.Volume); Assert.Equal(attempts, e.Attempts);
+                    Assert.Equal("", Invariance.Difference(first, Invariance.MappedBack(e.Composite, s)));
+                }
+            }
+        }
+
         // (that the cases above reach the second run)
         [Fact]
         public void WithoutTheToeBand_Refused()
