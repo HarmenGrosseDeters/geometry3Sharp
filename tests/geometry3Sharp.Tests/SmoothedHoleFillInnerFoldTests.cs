@@ -288,13 +288,33 @@ namespace geometry3Sharp.Tests
         [InlineData("4,0 1,4 -3,2 -3,-2 1,-4 2,-3 4,-1 3,3", "0,1,5 1,2,5 2,3,7 3,4,5 4,0,5 3,5,6 5,2,6 3,6,7 6,2,7")]
         public void AFoldMadeOnTheWay_IsPutRightToo(string corners, string triangles)
         {
-            static int[] Numbers(string x) => x.Split(',').Select(int.Parse).ToArray();
-            var m = new DMesh3();
-            foreach (int[] p in corners.Split(' ').Select(Numbers)) m.AppendVertex(new Vector3d(p[0], p[1], 0));
-            int[] fill = triangles.Split(' ').Select(Numbers).Select(t => m.AppendTriangle(t[0], t[1], t[2])).ToArray();
+            DMesh3 m = Flat(corners, triangles, out int[] fill);
             Assert.True(SharpestBend(m, fill) > 170);
             SmoothedHoleFill.Unfold(m, fill);
             Assert.True(SharpestBend(m, fill) < 1);
+        }
+
+        static DMesh3 Flat(string corners, string triangles, out int[] fill)
+        {
+            static int[] Numbers(string x) => x.Split(',').Select(int.Parse).ToArray();
+            var m = new DMesh3();
+            foreach (int[] p in corners.Split(' ').Select(Numbers)) m.AppendVertex(new Vector3d(p[0], p[1], 0));
+            fill = triangles.Split(' ').Select(Numbers).Select(t => m.AppendTriangle(t[0], t[1], t[2])).ToArray();
+            return m;
+        }
+
+        // three steps mend it, but a triangle stands through the fill: all of them are taken back, the last one first
+        [Fact]
+        public void SeveralSteps_AreTakenBackInTurn()
+        {
+            DMesh3 m = Flat("4,0 1,4 -3,2 -3,-2 1,-4 2,2 3,4 1,-3", "0,1,5 1,2,5 2,3,7 3,4,5 4,0,5 3,5,6 5,2,6 3,6,7 6,2,7", out int[] fill);
+            m.AppendTriangle(m.AppendVertex(new Vector3d(0, -0.2, -1)), m.AppendVertex(new Vector3d(0.1, 0.3, 1)), m.AppendVertex(new Vector3d(-0.2, 0.2, 1)));
+            string[] before = Corners(m);
+            Vector3d[] at = m.Vertices().ToArray();
+            Assert.True(SmoothedHoleFill.Unfold(new DMesh3(m), fill).Count > 1);
+            new SmoothedHoleFill(m, null) { FillTriangles = fill }.unfold_taken_fill();
+            Assert.Equal(before, Corners(m));
+            Assert.Equal(at, m.Vertices());
         }
 
         // a fill that is only taken because it was mended has no fold and no triangle without a real area left
@@ -356,6 +376,32 @@ namespace geometry3Sharp.Tests
             f.unfold_taken_fill();
             Assert.Equal(before, Corners(m));
             Assert.Equal(at, m.Vertices());
+        }
+
+        // the fill that remeshes the surroundings is folded, and mended it would be sound, but it has rounded the sharp edge off: 81 to 91 % of the volume of the
+        // whole wedge were left. The fill inside the hole, which comes next, is the better one
+        [Theory]
+        [InlineData(15, 10, 0.5, 0.91)] [InlineData(21, 12, 0.4, 0.95)] [InlineData(21, 12, 0.5, 0.92)]
+        public void AFoldedFill_IsNotMendedWhereABetterOneFollows(double degrees, int n, double hole, double volume)
+        {
+            DMesh3 m = Wedge(degrees, n, hole);
+            var f = new SmoothedHoleFill(m, Assert.Single(new MeshBoundaryLoops(m))) { TargetEdgeLength = 0.5 / n, KeepSurroundings = false };
+            Assert.True(f.Apply());
+            Assert.True(f.ConstrainedFallbackUsed);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            double whole = 2 * Math.Tan(degrees * Math.PI / 360), left = MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
+            Assert.InRange(left / whole, volume, 1);
+        }
+
+        // without its folds the fill of a very thin wedge still cuts itself: a mended fill is judged again
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void AMendedFillThatCutsItself_IsNotTaken(bool fallBack)
+        {
+            DMesh3 m = Wedge(0.5, 6, 0.3);
+            var f = new SmoothedHoleFill(m, Assert.Single(new MeshBoundaryLoops(m))) { TargetEdgeLength = 0.5 / 6, KeepSurroundings = false, FallBackToConstrained = fallBack };
+            Assert.True(f.Apply() || !fallBack);
+            Assert.Equal(!f.FillTriangles.Any(), MeshRobustRepair.NotCleanReason(m) != "");
         }
 
         // C a thousandth inside of the side A D: the flip leaves a thin triangle there. That is one without a real area where the mesh is very large

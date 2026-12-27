@@ -340,8 +340,9 @@ namespace gs
                 MostTriangles = Math.Max(MostTriangles, FillTriangles.Length);
                 bool is_sound() => (guarded && mendSlivers) ? mend_and_check(FillTriangles) : FillIsSound(Mesh, FillTriangles);
                 bool sound = !blownUp && !torn && is_sound();
-                // (a fill inside the hole that is not sound for a fold gives way to the next one instead, which is often closer to a flat hole)
-                if (!sound && snapshot != null && !blownUp && !torn && unfold_declined_fill()) sound = is_sound();
+                // a fill that is not sound for a fold is mended only if no other one follows: the next one is often closer to the shape (the fill inside the hole next to a flat hole,
+                // and after remeshed surroundings, which had rounded off the edge of a wedge and lost 6 to 12 % of it)
+                if (!sound && snapshot != null && (insideDeclined || !FallBackToConstrained) && !blownUp && !torn && unfold_declined_fill()) sound = is_sound();
                 // the fill inside the hole has no triangle below the degenerate area of NotCleanReason (#3789)
                 bool degenerate = guarded && judge_degenerate && sound && HoleFillDegenerate.Spoils(Mesh, FillTriangles);
                 bool slivers = sound && declineSlivers && HasSliver(Mesh, FillTriangles);
