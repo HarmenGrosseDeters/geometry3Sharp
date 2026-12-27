@@ -215,6 +215,13 @@ namespace g3
         /// <summary>Certified outward-rounded exact unrounded material volume enclosures (recomputed if thin cells are absorbed).</summary>
         public Dictionary<int, MaterialVolumeInterval> ExactMaterialVolumes { get; private set; } = new Dictionary<int, MaterialVolumeInterval>();
 
+        /// <summary>
+        /// The exact volume of the regions that an input goes round the wrong way (winding number below 0), by the index of the input; empty if there are none. Such
+        /// a region counts as outside of that input under every rule but <see cref="PartitionMaterialRule.Custom"/>: a part that is inside out is not in the
+        /// result, nor is a hollow where it sticks out of its solid. <see cref="Status"/> is Success all the same.
+        /// </summary>
+        public Dictionary<int, MaterialVolumeInterval> InsideOutVolumes { get; private set; } = new Dictionary<int, MaterialVolumeInterval>();
+
         /// <summary>Populated when <see cref="Rule"/> is <see cref="PartitionMaterialRule.ExactOccupancyMask"/>: boolean occupancy mask for each material ID.</summary>
         public Dictionary<int, bool[]> OccupancyMaskOfMaterial { get; private set; } = new Dictionary<int, bool[]>();
 
@@ -488,6 +495,7 @@ namespace g3
             ResultProvenance = null;
             MaterialIds = new int[0];
             ExactMaterialVolumes = new Dictionary<int, MaterialVolumeInterval>();
+            InsideOutVolumes = new Dictionary<int, MaterialVolumeInterval>();
             OccupancyMaskOfMaterial = new Dictionary<int, bool[]>();
             return false;
         }
@@ -522,6 +530,7 @@ namespace g3
             InterfaceMaterials = null;
             ResultProvenance = null;
             ExactMaterialVolumes = new Dictionary<int, MaterialVolumeInterval>();
+            InsideOutVolumes = new Dictionary<int, MaterialVolumeInterval>();
             OccupancyMaskOfMaterial = new Dictionary<int, bool[]>();
             Arrangement = null;
             UnroundedPieceBackMat = null;
@@ -677,6 +686,7 @@ namespace g3
             // 3. Evaluate front/back winding vectors and material IDs for every representative piece (§3.2 step 3).
             var repFrontMat = new int[nPieces];
             var repBackMat = new int[nPieces];
+            var insideOut = new List<KeptPiece>[nm];
             for (int i = 0; i < nPieces; ++i) {
                 repFrontMat[i] = -1;
                 repBackMat[i] = -1;
@@ -695,6 +705,7 @@ namespace g3
                     int[] wf = frontW[i];
                     if (wf == null) continue;
                     compute_back_winding(arr, output[i], wf, stacks[i], wBack);
+                    add_inside_out(insideOut, output[i], wf, wBack);
                     bool[] mf = winding_to_mask(wf);
                     bool[] mb = winding_to_mask(wBack);
                     repFrontMasks[i] = mf;
@@ -721,6 +732,7 @@ namespace g3
                     int[] wf = frontW[i];
                     if (wf == null) continue;
                     compute_back_winding(arr, output[i], wf, stacks[i], wBack);
+                    add_inside_out(insideOut, output[i], wf, wBack);
                     int mf = eval_material_direct(wf);
                     int mb = eval_material_direct(wBack);
                     if (mf < 0 || mb < 0)
@@ -732,6 +744,9 @@ namespace g3
 
             if (Cancellation.IsCancellationRequested)
                 return cancelled();
+
+            for (int m = 0; m < nm; ++m)
+                if (insideOut[m] != null) InsideOutVolumes[m] = compute_exact_material_volumes(arr, insideOut[m])[1];
 
             // Record initial unrounded piece classification and extract kept interface pieces (BackMat > FrontMat >= 0).
             var unroundedBack = new int[nPieces];

@@ -29,8 +29,8 @@ class Summary(unittest.TestCase):
         def row(case, kind, a, b, crossings=0, usable=True, **more):
             return dict({"case": case, "kind": kind, "verdict": "ok", "ids": ["1", "2"], "tris": 40000, "usable": usable, "crossings": crossings, "no_solid": 1, "no_solid_accepted": 0, "booleans_s": 0.5,
                          "runs": [{"rule": "ExactOccupancyMask", "verdict": a, "s": 1.0, "drift": 1e-9, "place": 2e-9, "sum_off": 0}, {"rule": "Custom", "verdict": b, "s": 6.0, "drift": 0, "place": 0, "sum_off": 0}]}, **more)
-        rows = [row("0", "overlap", "right", "right"), row("1", "touch", "right", "wrong"), row("2", "nested", "marked", "right", crossings=3), row("3", "parts", "accepted", "accepted", usable=False),
-                {"case": "4", "kind": "pieces", "ids": ["7"], "verdict": "timeout", "error": pt.last_stage(b"stage scene\nstage booleans\n")}, {"case": "5", "kind": "pieces", "ids": ["8"], "verdict": "no scene", "no_solid": 3, "no_solid_accepted": 1}]
+        rows = [row("0", "overlap", "right", "right"), row("1", "touch", "right", "wrong"), row("2", "nested", "marked", "right", crossings=3, inside_out=[1]), row("3", "parts", "accepted", "accepted", usable=False),
+                {"case": "4", "kind": "pieces", "ids": ["7"], "verdict": "timeout", "error": pt.last_stage(b"stage scene\nstage booleans\n")}, {"case": "5", "kind": "pieces", "ids": ["8"], "verdict": "no scene", "no_solid": 3, "no_solid_accepted": 1, "no_solid_closed": 2, "no_solid_named": 1}]
         rows[1]["runs"][1]["bad"] = "walls that cross: 2"
         rows[0]["runs"][0]["planted_missed"] = []
         with tempfile.TemporaryDirectory() as d:
@@ -46,6 +46,8 @@ class Summary(unittest.TestCase):
         self.assertIn("| clean inputs | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0 |", text)
         self.assertIn("| inputs that cross themselves | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |", text)
         self.assertIn("| not usable after all | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 |", text)
+        self.assertIn("| of the usable: an input partly inside out | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |", text)
+        self.assertIn("inside out as a whole: 2, named by the partition: 1.", text)
         self.assertIn("3 of 6 above 10", text)      # 6 s against 0.5 s
         self.assertIn("median 7.00 times", text)
         self.assertIn("- 1 (1+2, 40000 triangles, Custom): wrong  walls that cross: 2", text)
