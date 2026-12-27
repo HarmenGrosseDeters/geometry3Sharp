@@ -91,7 +91,7 @@ namespace g3
             /// <summary> Lists the defects of the complex. True if there are none. </summary>
             internal bool Audit()
             {
-                audit_global(Pos, Tris, Sheets, SheetKeys, VComp, CompDiag, out Degenerate, out Crossing, out Double);
+                audit_global(Pos, Tris, Sheets, SheetKeys, VComp, CompDiag, Owner.crossingMemory, out Degenerate, out Crossing, out Double);
                 Places = new List<(int[] Vertices, bool Shell)>();
                 audit_rounded_orientations(Pos, Tris, Sheets, SheetKeys, Fans, out List<int> inverted, out List<AxisAlignedBox3d> shells,
                     out _, out List<AxisAlignedBox3d> touching, out List<AxisAlignedBox3d> pinches, Places);

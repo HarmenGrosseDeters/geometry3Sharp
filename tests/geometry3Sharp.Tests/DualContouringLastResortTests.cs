@@ -79,7 +79,7 @@ namespace geometry3Sharp.Tests
             };
             try {
                 var sw = Stopwatch.StartNew();
-                var rr = new MeshRobustRepair(input);
+                var rr = new MeshRobustRepair(input) { MaxLostSurfaceShare = 1 };     // (an open patch: most of it is lost)
                 bool ok = rr.Apply();
                 sw.Stop();
 

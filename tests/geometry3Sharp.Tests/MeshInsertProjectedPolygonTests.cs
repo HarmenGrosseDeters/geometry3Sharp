@@ -99,6 +99,25 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Insert_ThatFails_KeepsNothingOfTheInsertBefore()
+        {
+            DMesh3 m = BugHuntMeshes.Grid(12);
+            var insert = new MeshInsertProjectedPolygon(m, rect(3.3, 4.2, 8.7, 7.9), new Frame3f(Vector3d.Zero), seed(m, 3.3, 4.2)) { RemovePolygonInterior = false };
+            Assert.True(insert.Insert());
+            Assert.True(insert.ModifiedRegion != null && insert.InsertedPolygonVerts != null && insert.InsertedLoop != null && insert.InteriorTriangles != null);
+
+            insert.Mesh = BugHuntMeshes.Grid(12);
+            insert.Polygon = rect(9.5, 4.5, 14.5, 6.5);     // leaves the mesh
+            insert.SeedTriangle = seed(insert.Mesh, 9.5, 4.5);
+            Assert.False(insert.Insert());
+
+            Assert.Null(insert.ModifiedRegion);
+            Assert.Null(insert.InsertedPolygonVerts);
+            Assert.Null(insert.InsertedLoop);
+            Assert.Null(insert.InteriorTriangles);
+        }
+
+        [Fact]
         public void Insert_SeedSeenEdgeOn_ReturnsFalse()
         {
             DMesh3 m = BugHuntMeshes.Box(4);
