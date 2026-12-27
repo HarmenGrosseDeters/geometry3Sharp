@@ -20,7 +20,8 @@ namespace geometry3Sharp.Tests
         // a plate 40 x 40 x 10 with a through hole of the given width, and a bar that crosses it
         static DMesh3 Plate(double hole) => Less(Box(0, 0, 0, 40, 40, 10), Box(10, 10, -1, 10 + hole, 10 + hole, 11));
         static DMesh3 Bar => Box(25, 25, -5, 32, 32, 15);
-        static MeshTetrahedralization Tets(DMesh3 m, Action<MeshTetrahedralization> set = null) { var t = new MeshTetrahedralization(m); set?.Invoke(t); t.Compute(); return t; }
+        // (the comparison is what is tested here, so it is only reported unless a test asks for more; the refusal by default: TetShapeLimitsDefaultTests)
+        static MeshTetrahedralization Tets(DMesh3 m, Action<MeshTetrahedralization> set = null) { var t = new MeshTetrahedralization(m) { RequireSameSolid = false, MaxWholeDistance = 0 }; set?.Invoke(t); t.Compute(); return t; }
         static void AssertShape(TetMeshFidelity.ShapeCounts? s, int parts, int holes, int hollows)
         {
             Assert.True(s.HasValue); Assert.Equal((parts, holes, hollows), (s.Value.Parts, s.Value.ThroughHoles, s.Value.Hollows));

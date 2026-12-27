@@ -1178,10 +1178,18 @@ namespace geometry3Sharp.Tests
                     return label + ": Ok with mismatched attribute array lengths";
                 if (c.Rgb != null && c.Rgb.Length != n)
                     return label + ": Ok with mismatched RGB array length";
+                if (c.GpsTime != null && c.GpsTime.Length != n)
+                    return label + ": Ok with mismatched GpsTime array length";
+                if (c.Nir != null && c.Nir.Length != n)
+                    return label + ": Ok with mismatched NIR array length";
                 if (cs.Count != n || cs.CrsWkt != c.CrsWkt || cs.Bounds.Min != c.Bounds.Min || cs.Bounds.Max != c.Bounds.Max)
                     return label + ": seekable and non-seekable cloud metadata differ";
                 if ((c.Rgb == null) != (cs.Rgb == null))
                     return label + ": seekable and non-seekable RGB presence differs";
+                if ((c.GpsTime == null) != (cs.GpsTime == null))
+                    return label + ": seekable and non-seekable GpsTime presence differs";
+                if ((c.Nir == null) != (cs.Nir == null))
+                    return label + ": seekable and non-seekable NIR presence differs";
                 for (int i = 0; i < n; ++i) {
                     Vector3d p = c.Points[i];
                     if (double.IsNaN(p.x) || double.IsInfinity(p.x) || double.IsNaN(p.y) || double.IsInfinity(p.y)
@@ -1190,7 +1198,9 @@ namespace geometry3Sharp.Tests
                     if (p != cs.Points[i] || c.Classification[i] != cs.Classification[i]
                         || c.Intensity[i] != cs.Intensity[i] || c.ReturnNumber[i] != cs.ReturnNumber[i]
                         || c.NumberOfReturns[i] != cs.NumberOfReturns[i] || c.ClassificationFlags[i] != cs.ClassificationFlags[i]
-                        || (c.Rgb != null && c.Rgb[i] != cs.Rgb[i]))
+                        || (c.Rgb != null && c.Rgb[i] != cs.Rgb[i])
+                        || (c.GpsTime != null && BitConverter.DoubleToInt64Bits(c.GpsTime[i]) != BitConverter.DoubleToInt64Bits(cs.GpsTime[i]))
+                        || (c.Nir != null && c.Nir[i] != cs.Nir[i]))
                         return label + ": seekable and non-seekable point " + i + " differ";
                 }
             } else if (r.Ok || rStream.Ok || r.Cloud != null || r.Message == null || rStream.Cloud != null || rStream.Message == null) {
