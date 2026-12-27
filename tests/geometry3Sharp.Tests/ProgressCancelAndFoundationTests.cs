@@ -346,42 +346,50 @@ namespace geometry3Sharp.Tests
                 ProgressCancel pc = ProgressCancel.FromToken(cts.Token, recorder);
                 const int workers = 4;
                 const int iterations = 200;
-                var startGate = new ManualResetEventSlim(false);
-                int postCancelFalseObserved = 0;
-                int cancelledAtEnd = 0;
-
-                Task[] tasks = new Task[workers];
-                for (int w = 0; w < workers; w++)
+                using (var startGate = new ManualResetEventSlim(false))
+                using (var cancelled = new ManualResetEventSlim(false))
                 {
-                    int workerId = w;
-                    tasks[w] = Task.Run(() =>
+                    int postCancelFalseObserved = 0;
+                    int cancelledAtEnd = 0;
+
+                    Task[] tasks = new Task[workers];
+                    for (int w = 0; w < workers; w++)
                     {
-                        startGate.Wait();
-                        bool seenCancel = false;
-                        for (int i = 0; i < iterations; i++)
+                        int workerId = w;
+                        tasks[w] = Task.Run(() =>
                         {
-                            if (workerId == 0 && i == 50)
-                                cts.Cancel();
+                            startGate.Wait();
+                            bool seenCancel = false;
+                            for (int i = 0; i < iterations; i++)
+                            {
+                                if (workerId == 0 && i == 50)
+                                {
+                                    cts.Cancel();
+                                    cancelled.Set();
+                                }
+                                if (i == 100)
+                                    cancelled.Wait();
 
-                            pc.ReportUnits(i, iterations, "work");
-                            bool nowCancelled = pc.Cancelled();
-                            if (seenCancel && !nowCancelled)
-                                Interlocked.Increment(ref postCancelFalseObserved);
-                            if (nowCancelled)
-                                seenCancel = true;
-                        }
-                        if (seenCancel)
-                            Interlocked.Increment(ref cancelledAtEnd);
-                    });
+                                pc.ReportUnits(i, iterations, "work");
+                                bool nowCancelled = pc.Cancelled();
+                                if (seenCancel && !nowCancelled)
+                                    Interlocked.Increment(ref postCancelFalseObserved);
+                                if (nowCancelled)
+                                    seenCancel = true;
+                            }
+                            if (seenCancel)
+                                Interlocked.Increment(ref cancelledAtEnd);
+                        });
+                    }
+
+                    startGate.Set();
+                    await Task.WhenAll(tasks);
+
+                    Assert.Equal(0, postCancelFalseObserved);
+                    Assert.True(pc.Cancelled());
+                    Assert.Equal(workers, cancelledAtEnd);
+                    Assert.Equal(workers * iterations, recorder.Items.Count);
                 }
-
-                startGate.Set();
-                await Task.WhenAll(tasks);
-
-                Assert.Equal(0, postCancelFalseObserved);
-                Assert.True(pc.Cancelled());
-                Assert.Equal(workers, cancelledAtEnd);
-                Assert.Equal(workers * iterations, recorder.Items.Count);
             }
         }
 
