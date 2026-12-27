@@ -174,17 +174,17 @@ namespace g3
 
             // (after the whole file: a face may name a vertex that comes later)
             split_inward_polygons();
-            warn_invalid_attribute_indices();
+            // (one material and faces without any: they are apart too, or they would get that material)
+            bool bByMaterial = UsedMaterials.Count > 1 || HasComplexVertices;
+            for (int k = 0; UsedMaterials.Count == 1 && bByMaterial == false && k < vTriangles.Length; ++k)
+                bByMaterial = vTriangles[k].nMaterialID == Triangle.InvalidMaterialID;
+
+            warn_invalid_attribute_indices(bByMaterial);
             if (m_bOBJHasPerVertexColors && vColors.Length != vPositions.Length)
                 emit_warning("[OBJReader] only some vertices have a color: all colors are dropped");
 
             if (nWarningLevel >= 1)
                 emit_warning("[OBJReader] completed parse. building.");
-
-            // (one material and faces without any: they are apart too, or they would get that material)
-            bool bByMaterial = UsedMaterials.Count > 1 || HasComplexVertices;
-            for (int k = 0; UsedMaterials.Count == 1 && bByMaterial == false && k < vTriangles.Length; ++k)
-                bByMaterial = vTriangles[k].nMaterialID == Triangle.InvalidMaterialID;
 
             var buildResult = 
                 bByMaterial ?
@@ -963,7 +963,7 @@ namespace g3
 
         // A normal or UV index that names no entry of its list is read as if the corner had none. Said once per kind,
         // after the whole file (a face may name an entry that comes later).
-        private void warn_invalid_attribute_indices()
+        private void warn_invalid_attribute_indices(bool bByMaterial)
         {
             int nNormals = vNormals.Length / 3, nUVs = vUVs.Length / 2;
             int badNormals = 0, badUVs = 0, normalLine = 0, uvLine = 0;
@@ -980,7 +980,7 @@ namespace g3
                     uvLine = t.nLine;
             }
             // (by position, a corner that names none still gets the entry of its vertex)
-            bool byPosition = HasComplexVertices == false && UsedMaterials.Count <= 1;
+            bool byPosition = bByMaterial == false;
             if (some_corners_get_default(t => t.vNormals, nNormals, byPosition))
                 emit_warning("[OBJReader] some face corners name no normal: those get a default normal");
             if (some_corners_get_default(t => t.vUVs, nUVs, byPosition))
