@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -54,8 +54,48 @@ namespace g3
             if (SerialOnThisThread)
                 ForEach(Interval1i.Range(count), body);
             else
-                caller_first_range(0, count, body);
+                caller_first_range_count(0, count, body, range_chunk_limit(count));
 #endif
+        }
+
+
+        /// <summary>
+        /// ForIndex(count, body) for cheap items: inline while the loop is short, then lock-free parallel range chunks;
+        /// wraps body exceptions in an AggregateException like ForEachSmall.
+        /// </summary>
+        internal static void ForIndexSmall(int count, Action<int> body)
+        {
+            if (count <= 0)
+                return;
+            if (SerialOnThisThread || SmallLoopBudgetTicksOnThisThread < 0) {
+                ForIndex(count, body);
+                return;
+            }
+            long start = System.Diagnostics.Stopwatch.GetTimestamp();
+            long limit = small_limit(start);
+            int i = 0;
+            for (int chunk = 1; i < count; ) {
+                int end = (chunk >= count - i) ? count : i + chunk;
+                try {
+                    for (; i < end; ++i)
+                        body(i);
+                } catch (Exception x) {
+                    throw new AggregateException(x);
+                }
+                if (i < count) {
+                    long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                    if (now >= limit) {
+                        ++SmallLoopHandovers;
+#if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
+                        ForEach_Sequential<int>(Interval1i.Range(i, count - i), body);
+#else
+                        caller_first_range_count(i, count - i, body, range_chunk_limit(count - i));
+#endif
+                        return;
+                    }
+                    chunk = next_chunk(chunk, i, start, now, limit);
+                }
+            }
         }
 
 
@@ -315,6 +355,76 @@ namespace g3
         {
             if (SerialOnThisThread || SmallLoopBudgetTicksOnThisThread < 0) {
                 ForEach(source, body);
+                return;
+            }
+            if (source is Interval1i range && body is Action<int> intBody) {
+                long span = (long)range.b - range.a + 1;
+                if (span <= 0)
+                    return;
+                if (span <= int.MaxValue) {
+                    int n = (int)span;
+                    int startVal = range.a;
+                    long startI = System.Diagnostics.Stopwatch.GetTimestamp();
+                    long limitI = small_limit(startI);
+                    int k = 0;
+                    for (int chunk = 1; k < n; ) {
+                        int end = (chunk >= n - k) ? n : k + chunk;
+                        try {
+                            for (; k < end; ++k)
+                                intBody(startVal + k);
+                        } catch (Exception x) {
+                            throw new AggregateException(x);
+                        }
+                        if (k < n) {
+                            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                            if (now >= limitI) {
+                                ++SmallLoopHandovers;
+#if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
+                                ForEach_Sequential<int>(Interval1i.Range(startVal + k, n - k), intBody);
+#else
+                                int rem = n - k;
+                                caller_first_range_count(startVal + k, rem, intBody, range_chunk_limit(rem));
+#endif
+                                return;
+                            }
+                            chunk = next_chunk(chunk, k, startI, now, limitI);
+                        }
+                    }
+                    return;
+                }
+            }
+            var list = source as IList<T>;
+            if (list != null) {
+                int n = list.Count;
+                if (n <= 0)
+                    return;
+                long startL = System.Diagnostics.Stopwatch.GetTimestamp();
+                long limitL = small_limit(startL);
+                int k = 0;
+                for (int chunk = 1; k < n; ) {
+                    int end = (chunk >= n - k) ? n : k + chunk;
+                    try {
+                        for (; k < end; ++k)
+                            body(list[k]);
+                    } catch (Exception x) {
+                        throw new AggregateException(x);
+                    }
+                    if (k < n) {
+                        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                        if (now >= limitL) {
+                            ++SmallLoopHandovers;
+#if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
+                            for (; k < n; ++k)
+                                body(list[k]);
+#else
+                            int rem = n - k;
+                            caller_first_range_count(k, rem, (idx) => body(list[idx]), range_chunk_limit(rem));
+#endif
+                            return;
+                        }
+                        chunk = next_chunk(chunk, k, startL, now, limitL);
+                    }
+                }
                 return;
             }
             long start = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -610,6 +720,90 @@ namespace g3
             }
         }
 
+        /// <summary>
+        /// for tests (thread-count determinism): maximum participants (caller plus helpers) for lock-free ForIndex/ForEach range loops
+        /// started on this thread (0: Environment.ProcessorCount; 1: caller only with no helpers; 2 or 4: caller plus up to 1 or 3 helpers)
+        /// </summary>
+        [ThreadStatic] internal static int MaxThreadsOnThisThread;
+
+        sealed class CallerFirstCappedRange : CallerFirstLoop
+        {
+            public int From;
+            public int MaxChunk;
+            public Action<int> Body;
+            public WaitCallback HelpCallback;
+
+            public void StartRange(int n, WaitCallback help, int maxChunk)
+            {
+                Count = n;
+                int maxParticipants = (MaxThreadsOnThisThread > 0) ? MaxThreadsOnThisThread : Environment.ProcessorCount;
+                MaxHelpers = Math.Max(0, Math.Min(maxParticipants - 1, n - 1));
+                Parts = MaxHelpers + 1;
+                MinChunk = Math.Max(1, Math.Min(4096, n / (64 * Parts)));
+                FixedChunk = ChunkForTestsOnThisThread;
+                MaxChunk = maxChunk;
+                if (MaxHelpers > 0) {
+                    Queued = 1;
+                    ThreadPool.QueueUserWorkItem(help);
+                }
+            }
+
+            bool TakeCapped(out int i0, out int i1)
+            {
+                while (true) {
+                    i0 = Volatile.Read(ref Next);
+                    if (i0 >= Count) {
+                        i1 = i0;
+                        return false;
+                    }
+                    int rest = Count - i0;
+                    int take;
+                    if (FixedChunk > 0) {
+                        take = FixedChunk;
+                    } else {
+                        take = Math.Max(MinChunk, rest / (2 * Parts));
+                        if (MaxChunk > 0 && take > MaxChunk)
+                            take = MaxChunk;
+                    }
+                    i1 = i0 + Math.Min(rest, take);
+                    if (Interlocked.CompareExchange(ref Next, i1, i0) == i0)
+                        return true;
+                }
+            }
+
+            public void Help(object unused)
+            {
+                if (!Enter(HelpCallback))
+                    return;
+                try { Run(); } finally { Leave(); }
+            }
+
+            public void Run()
+            {
+                try {
+                    int i0, i1;
+                    while (!Stop && TakeCapped(out i0, out i1)) {
+                        for (int i = i0; i < i1 && !Stop; ++i)
+                            Body(From + i);
+                    }
+                } catch (Exception e) {
+                    Fail(e);
+                }
+            }
+        }
+
+        /// <summary> body(from + i) for every i in [0, count), caller first (no upper-bound overflow when from + count - 1 == int.MaxValue) </summary>
+        static void caller_first_range_count(int from, int count, Action<int> body, int maxChunk = 0)
+        {
+            if (count <= 0)
+                return;
+            var loop = new CallerFirstCappedRange() { From = from, Body = body };
+            loop.HelpCallback = loop.Help;
+            loop.StartRange(count, loop.HelpCallback, maxChunk);
+            loop.Run();
+            loop.Close();
+        }
+
         /// <summary> body(i) for every i in [from, to), caller first </summary>
         static void caller_first_range(int from, int to, Action<int> body)
         {
@@ -647,6 +841,11 @@ namespace g3
             loop.Close();
         }
 
+        static int range_chunk_limit(long count)
+        {
+            return (int)Math.Max(1, Math.Min(64, count / (16L * Environment.ProcessorCount)));
+        }
+
         /// <summary>
         /// the largest number of items that one participant of ForEach takes at once from a source that is not a list. 64 in
         /// general; for a range of indices, whose length is known, at most 1/16 of a participant's share: with a few hundred
@@ -657,16 +856,24 @@ namespace g3
             if (!(source is Interval1i))
                 return 64;
             var range = (Interval1i)source;
-            long count = (long)range.b - range.a + 1;
-            return (int)Math.Max(1, Math.Min(64, count / (16L * Environment.ProcessorCount)));
+            return range_chunk_limit((long)range.b - range.a + 1);
         }
 
-        /// <summary> body(v) for every v of source, caller first (an IList by index, any other source in growing chunks under a lock) </summary>
+        /// <summary> body(v) for every v of source, caller first (an Interval1i or IList by index lock-free, any other source in growing chunks under a lock) </summary>
         static void caller_first_each<T>(IEnumerable<T> source, Action<T> body)
         {
+            if (source is Interval1i range && body is Action<int> intBody) {
+                long span = (long)range.b - range.a + 1;
+                if (span <= 0)
+                    return;
+                if (span <= int.MaxValue) {
+                    caller_first_range_count(range.a, (int)span, intBody, range_chunk_limit(span));
+                    return;
+                }
+            }
             var list = source as IList<T>;
             if (list != null) {
-                caller_first_range(0, list.Count, (i) => body(list[i]));
+                caller_first_range_count(0, list.Count, (i) => body(list[i]), range_chunk_limit(list.Count));
                 return;
             }
             var loop = new CallerFirstLoop();

@@ -572,7 +572,7 @@ namespace gs
 
 
             if (bParallel) {
-                gParallel.ForEachSmall<int>(smooth_vertices(), smooth);
+                smooth_vertices_parallel(smooth);
             } else {
                 foreach (int vID in smooth_vertices())
                     smooth(vID);
@@ -626,7 +626,7 @@ namespace gs
 
 
             if (bParallel) {
-                gParallel.ForEachSmall<int>(project_vertices(), project);
+                project_vertices_parallel(project);
             } else {
                 foreach (int vID in project_vertices())
                     project(vID);
@@ -741,8 +741,13 @@ namespace gs
             };
             
             // compute face-aligned vertex positions
-            gParallel.ForEachSmall(mesh.TriangleIndices(), process_triangle);
-            gParallel.ForEachSmall(mesh.VertexIndices(), (vID) => {
+            gParallel.ForIndexSmall(mesh.MaxTriangleID, (tid) => {
+                if (mesh.IsTriangle(tid))
+                    process_triangle(tid);
+            });
+            gParallel.ForIndexSmall(mesh.MaxVertexID, (vID) => {
+                if (!mesh.IsVertex(vID))
+                    return;
                 Vector3d sum = Vector3d.Zero; double wsum = 0;
                 foreach (int tid in mesh.VtxTrianglesFast(vID)) {
                     Index3i tv = mesh.GetTriangle(tid);
@@ -758,7 +763,9 @@ namespace gs
             // ok now we filter out all the positions we can't change, as well as vertices that
             // did not actually move. We also queue any edges that moved far enough to fall
             // under min/max edge length thresholds
-            gParallel.ForEachSmall(mesh.VertexIndices(), (vID) => {
+            gParallel.ForIndexSmall(mesh.MaxVertexID, (vID) => {
+                if (!mesh.IsVertex(vID))
+                    return;
                 vModifiedV[vID] = false;
                 if (vertex_is_constrained(vID))
                     return;
