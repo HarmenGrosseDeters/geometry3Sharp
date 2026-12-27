@@ -957,15 +957,20 @@ class Quick(unittest.TestCase):
         self.assertIn("GadgetCacheTests", c.quick_tests(["mesh_ops/Widget.cs"], root=self.root, narrow=True)["classes"])
 
     def test_only_the_quick_stage_narrows(self):
-        import subprocess
-        tool = os.path.join(ROOT, "tools", "ci_scope.py")
-        path = "mesh_ops/SolidBooleanPipeline.DoubledParts.cs"
-        run = lambda *a: subprocess.run([sys.executable, tool, *a], input=path + "\n", capture_output=True, text=True, check=True).stdout.splitlines()[0]
-        full, narrow = c.quick_tests([path]), c.quick_tests([path], narrow=True)
-        self.assertLess(set(narrow["classes"]), set(full["classes"]))
-        self.assertEqual("filter=" + c.quick_filter(narrow["classes"], narrow["global"]), run("--quick"))
-        self.assertEqual("filter=" + c.platform_filter(full["classes"], full["global"], full["indirect"]), run("--platform"))
-        self.assertEqual("filter=" + c.net48_filter("pr", full["classes"], full["global"], full["indirect"]), run("--net48", "pr"))
+        # (on what each command asks of quick_tests, not on the live library: which file narrows there changes with every batch)
+        import contextlib, io
+        from unittest import mock
+        asked = []
+
+        def fake(paths, narrow=False):
+            asked.append(narrow)
+            return {"classes": ["ATests"], "global": [], "indirect": [], "broad": False, "notes": []}
+
+        for argv in (["--quick"], ["--platform"], ["--net48", "pr"]):
+            with mock.patch.object(c, "quick_tests", fake), mock.patch.object(sys, "stdin", io.StringIO("mesh_ops/Widget.cs\n")), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(0, c.main(argv))
+        self.assertEqual([True, False, False], asked)
 
     def test_a_widely_used_type_is_broad(self):
         self.write("math/Vector.cs", "namespace g3 { public struct Vector { } }\n")
