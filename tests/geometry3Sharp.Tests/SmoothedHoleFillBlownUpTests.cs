@@ -393,6 +393,265 @@ namespace geometry3Sharp.Tests
             AssertSameBits(old, m);
         }
 
+        // an open tray, L long and 1 wide, with 'fine' short edges around one corner of its rim
+        static DMesh3 Tray(int fine, double round, double L = 20)
+        {
+            var P = new List<Vector2d> { new Vector2d(L, 0), new Vector2d(L, 1), new Vector2d(0, 1) };
+            for (int i = 0; i <= fine; ++i) {
+                double t = Math.PI + 0.5 * Math.PI * i / fine;
+                P.Add(new Vector2d(round + round * Math.Cos(t), round + round * Math.Sin(t)));
+            }
+            var m = new DMesh3();
+            for (int k = 0; k < 2; ++k)
+                foreach (Vector2d q in P) m.AppendVertex(new Vector3d(q.x, q.y, -0.5 * k));
+            int N = P.Count, bottom = m.AppendVertex(new Vector3d(L / 2, 0.5, -0.5));
+            for (int i = 0; i < N; ++i) {
+                int j = (i + 1) % N;
+                m.AppendTriangle(i, N + i, N + j);
+                m.AppendTriangle(i, N + j, j);
+                m.AppendTriangle(bottom, N + j, N + i);
+            }
+            return m;
+        }
+
+        // edges of very different lengths around the hole: its remeshing makes far more triangles than it keeps, and the fill is declined in the end. The flat
+        // triangulation comes next, as after the whole remeshing (#4081)
+        [Theory]
+        [InlineData(400, 0.3, 0, true, false)] [InlineData(400, 0.3, 100000, false, false)] [InlineData(300, 0.1, 0, false, false)]
+        [InlineData(300, 0.1, 15000, true, true)]
+        public void ARemeshingInsideTheHoleThatOvershootsFar_IsStopped(int fine, double round, double limit, bool stopped, bool surroundings)
+        {
+            DMesh3 m = Tray(fine, round);
+            SmoothedHoleFill f = Fill(m);
+            f.ConstrainToHoleInterior = !surroundings;
+            f.TrialTriangles = NoTrial;
+            if (limit > 0) f.OvershootTriangles = limit;
+            Assert.True(f.Apply());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            int rim = fine + 4;
+            Assert.Equal(rim - 2, f.FillTriangles.Length);
+            if (stopped) Assert.InRange(f.MostTriangles, rim - 2, rim);
+            else Assert.True(f.MostTriangles > 15000, $"{f.MostTriangles}");
+        }
+
+        // the coarse trial overshoots too in such a hole. It goes on to its end, as it can't tell that a fill swells into the mesh before: without that, the fill
+        // of a hole with 3,960 edges at its rim made 8 million triangles
+        [Fact]
+        public void ATrialThatOvershoots_IsNotStopped()
+        {
+            SmoothedHoleFill f = Fill(Tray(100, 0.1));
+            f.ConstrainToHoleInterior = true;
+            f.TrialTriangles = f.OvershootTriangles = 100;
+            Assert.True(f.Apply());
+            Assert.True(f.TrialSize > 0);
+        }
+
+        // large sound fills make up to 3.9 times the triangles they need on the way, so less than the limit of 5 times is no reason to stop
+        [Fact]
+        public void ARemeshingInsideTheHoleThatOvershootsLess_GoesOn()
+        {
+            DMesh3 m = Tray(60, 0.1, 5);
+            SmoothedHoleFill f = Fill(m);
+            f.OvershootTriangles = 1000;
+            f.TrialTriangles = NoTrial;
+            f.ConstrainToHoleInterior = true;
+            Assert.True(f.Apply());
+            Assert.True(f.MostTriangles > 5000, $"{f.MostTriangles}");
+        }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void ARemeshingInsideTheHoleThatOvershootsFar_IsStoppedInEveryFrame(string name)
+        {
+            DMesh3 m = Invariance.Transformed(Tray(200, 0.1), Similarity.ByName(name));
+            SmoothedHoleFill f = Fill(m);
+            f.OvershootTriangles = 4000;
+            f.TrialTriangles = NoTrial;
+            f.ConstrainToHoleInterior = true;
+            Assert.True(f.Apply());
+            Assert.Equal(2, f.AttemptCount);
+            Assert.InRange(f.MostTriangles, 202, 204);
+        }
+
+        // an open horn with a small box in its opening, which leaves no flat fill
+        static DMesh3 HornWithBox(double steep, int N)
+        {
+            DMesh3 m = Horn(steep, false, N);
+            new MeshEditor(m).AppendMesh(new TrivialBox3Generator { Box = new Box3d(new Vector3d(0.3, 0.1, 0), 0.02 * Vector3d.One) }.Generate().MakeDMesh());
+            return m;
+        }
+
+        // the trial shows that the fill swells into the mesh, and there is no flat one either. Then no other very large fill inside the hole that swells as far is
+        // remeshed (117,648 triangles before, #4081)
+        [Theory]
+        [InlineData(false, 10000, 5, 12000)] [InlineData(true, 10000, 6, 28000)] [InlineData(false, 0, 5, 70000)]
+        public void AfterTheTrialStruck_AndTheFlatFillWasDeclined_LittleIsTried(bool surroundings, double limit, int attempts, int most)
+        {
+            DMesh3 m = HornWithBox(1.4, Large);
+            var before = new DMesh3(m);
+            SmoothedHoleFill f = Fill(m);
+            f.ConstrainToHoleInterior = !surroundings;
+            if (limit > 0) f.StruckTriangles = limit;
+            Assert.False(f.Apply());
+            Assert.Equal(attempts, f.AttemptCount);
+            Assert.InRange(f.MostTriangles, most / 2, most);
+            AssertSameMesh(before, m);
+        }
+
+        // a horn with a very short edge at its rim, where the flat fill has a sliver, and a box that the smooth fill runs into
+        static DMesh3 HornWithShortEdge(double steep, int N, double part, bool box)
+        {
+            DMesh3 m = Horn(steep, false, N);
+            m.SetVertex(1, Vector3d.Lerp(m.GetVertex(0), m.GetVertex(1), part));
+            if (box) new MeshEditor(m).AppendMesh(new TrivialBox3Generator { Box = new Box3d(new Vector3d(0.1, 0.05, 0.6), new Vector3d(0.3, 0.2, 0.05)) }.Generate().MakeDMesh());
+            return m;
+        }
+
+        // a large fill that is ended early because it cuts the mesh, and a flat one with a sliver: fills with shorter edges have the same shape and are left out (#4081)
+        [Fact]
+        public void AfterAFillThatWasEndedEarly_AndADeclinedFlatOne_NoShorterEdgesAreTried()
+        {
+            DMesh3 m = HornWithShortEdge(1, 170, 3e-6, true);
+            var before = new DMesh3(m);
+            SmoothedHoleFill f = Fill(m);
+            f.ConstrainToHoleInterior = f.declineSlivers = true;
+            Assert.False(f.Apply());
+            Assert.Equal(3, f.AttemptCount);     // (the flat one, and the asked length from both triangulations)
+            AssertSameMesh(before, m);
+        }
+
+        // a large fill that is declined at its end says nothing about shorter edges: here only a shorter one is sound (#4081)
+        [Theory]
+        [InlineData(1.0, 82, 1e-6)] [InlineData(1.1, 80, 1e-6)]
+        public void AfterALargeFillThatWasDeclinedAtItsEnd_ShorterEdgesAreTried(double steep, int N, double part)
+        {
+            DMesh3 m = HornWithShortEdge(steep, N, part, false);
+            SmoothedHoleFill f = Fill(m);
+            f.ConstrainToHoleInterior = f.declineSlivers = true;
+            Assert.True(f.Apply());
+            Assert.True(f.FillTriangles.Length > SmoothedHoleFill.LargeFill);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+        }
+
+        // after a small one they are tried, also where the flat one came first (that small box makes the trial strike, and the lid stops every smooth fill)
+        [Fact]
+        public void AfterASmallFillAndTheFlatOneWereDeclined_ShorterEdgesAreTried()
+        {
+            DMesh3 m = Horn(1.8, true, 40);
+            SmoothedHoleFill f = Fill(m);
+            f.TrialTriangles = 10;
+            m.SetVertex(1, Vector3d.Lerp(m.GetVertex(0), m.GetVertex(1), 3e-6));
+            new MeshEditor(m).AppendMesh(new TrivialBox3Generator { Box = new Box3d(new Vector3d(0.1, 0.05, 0.3), new Vector3d(0.5, 0.5, 0.1)) }.Generate().MakeDMesh());
+            f.ConstrainToHoleInterior = f.declineSlivers = true;
+            Assert.False(f.Apply());
+            Assert.Equal(7, f.AttemptCount);
+        }
+
+        // the coarse fill grows 2.3 times and meets a small box that the fine one passes. That one grows less than 5 times and is made, however many triangles it needs (#4081)
+        [Fact]
+        public void AfterTheTrialStruck_AFillThatSwellsLittle_IsMade()
+        {
+            DMesh3 m = Horn(0.25, false, 150);
+            foreach (Box3d box in new[] { new Box3d(new Vector3d(0.67, 0.1, -0.01), 0.03 * Vector3d.One), new Box3d(new Vector3d(0.1, 0.1, 1.3), new Vector3d(0.02, 0.02, 0.05)) })
+                new MeshEditor(m).AppendMesh(new TrivialBox3Generator { Box = box }.Generate().MakeDMesh());
+            SmoothedHoleFill f = Fill(m);
+            f.TargetEdgeLength *= 0.8;
+            f.ConstrainToHoleInterior = true;
+            f.StruckTriangles = 1000;
+            Assert.True(f.Apply());
+            Assert.Equal(3, f.AttemptCount);     // (the flat one first, as the trial struck: a box stands in its way)
+            Assert.InRange(f.FillTriangles.Length, 25000, 45000);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+        }
+
+        // a balloon of 52,000 triangles, 19 times the area of the hole, that cuts nothing: made, also after the trial struck (#4081)
+        // (With shorter edges a coarse fill is made first and refined at the end: only the coarse one counts for the limit)
+        [Theory]
+        [InlineData(96, 0.8, 0)] [InlineData(96, 0.66, 41000)]
+        public void AfterTheTrialStruck_AFarSwellingFillThatIsNotVeryLarge_IsMade(int N, double length, double limit)
+        {
+            DMesh3 m = Horn(1.2, false, N);
+            new MeshEditor(m).AppendMesh(new TrivialBox3Generator { Box = new Box3d(new Vector3d(0.67, 0.1, -0.01), 0.03 * Vector3d.One) }.Generate().MakeDMesh());
+            SmoothedHoleFill f = Fill(m);
+            f.TargetEdgeLength *= length;
+            if (limit > 0) f.StruckTriangles = limit;
+            Assert.True(f.Apply());
+            Assert.InRange(f.FillTriangles.Length * length * length / N / N, 2.4, 4.5);
+            Assert.True(!(limit > 0) || f.FillTriangles.Length > limit);
+            Assert.False(f.SurroundingsRemeshed);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+        }
+
+        // without a strike of the trial a fill that swells as far is made, whatever its size
+        [Fact]
+        public void WithoutAStrikeOfTheTrial_AFarSwellingLargeFill_IsMade()
+        {
+            DMesh3 m = Horn(1.2, false, 96);
+            SmoothedHoleFill f = Fill(m);
+            f.TargetEdgeLength *= 0.8;
+            f.TrialTriangles = NoTrial;
+            f.StruckTriangles = 10000;
+            Assert.True(f.Apply());
+            Assert.InRange(f.FillTriangles.Length, 45000, 60000);
+        }
+
+        // the trial with the surroundings: above 50,000 triangles, and only if the one inside the hole struck
+        [Theory]
+        [InlineData(2.2, 180, 0, true)] [InlineData(1.4, Large, 0, false)] [InlineData(1.4, Large, 2000, true)]
+        public void TheTrialWithTheSurroundings_IsMadeOnlyWhereItCanSaveMuch(double steep, int N, double limit, bool made)
+        {
+            DMesh3 m = HornWithBox(steep, N);
+            SmoothedHoleFill f = Fill(m);
+            f.StruckTriangles = 10000;
+            if (limit > 0) f.StruckSurroundings = limit;
+            f.Apply();
+            Assert.Equal(6, f.AttemptCount);     // (the surroundings had their turn)
+            Assert.Equal(made, f.SurroundingsTrialSize > 0);
+        }
+
+        // (the lid stops every smooth fill, and a very short edge of the rim the flat one)
+        [Fact]
+        public void TheTrialWithTheSurroundings_IsNotMadeWithoutAStrikeInsideTheHole()
+        {
+            DMesh3 m = Horn(1.4, true, 40);
+            SmoothedHoleFill f = Fill(m);
+            m.SetVertex(1, Vector3d.Lerp(m.GetVertex(0), m.GetVertex(1), 3e-6));
+            f.StruckSurroundings = 100;
+            f.Apply();
+            Assert.Equal(8, f.AttemptCount);     // (the surroundings had their turn)
+            Assert.Equal(0, f.TrialSize);
+            Assert.Equal(0, f.SurroundingsTrialSize);
+        }
+
+        // where the surroundings need very many triangles, a coarse fill with them is made first: this one swells far too (37,566 triangles for nothing before)
+        [Fact]
+        public void AfterTheTrialStruck_LargeSurroundingsWhoseTrialStrikesToo_AreLeftAlone()
+        {
+            DMesh3 m = HornWithBox(2, Large);
+            var before = new DMesh3(m);
+            SmoothedHoleFill f = Fill(m);
+            f.StruckTriangles = 10000;
+            f.StruckSurroundings = 2000;
+            Assert.False(f.Apply());
+            Assert.Equal(6, f.AttemptCount);
+            Assert.InRange(f.MostTriangles, 1, 12000);
+            AssertSameMesh(before, m);
+        }
+
+        // and this one doesn't: the fill with the surroundings is sound, although the trial inside the hole struck
+        [Fact]
+        public void AfterTheTrialStruck_LargeSurroundingsWhoseTrialIsFine_AreRemeshed()
+        {
+            DMesh3 m = HornWithBox(1, 150);
+            SmoothedHoleFill f = Fill(m);
+            f.StruckTriangles = 10000;
+            f.StruckSurroundings = 2000;
+            Assert.True(f.Apply());
+            Assert.True(f.SurroundingsRemeshed);
+            Assert.InRange(f.MostTriangles, 20000, 50000);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+        }
+
         // a fill that cuts the mesh but grew little may come out well in the end: it is made (#4081)
         [Theory]
         [InlineData(0.05)] [InlineData(0.07)]

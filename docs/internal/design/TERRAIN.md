@@ -750,8 +750,13 @@ two old triangles.
        the one of the check after the whole composite (`TerrainSlopeEarlyRegionCheckTests`). Measured
        (TerrainBenchmark, median of 2, every output hash equal): the octagon at UTM 11.5 → 10.3 s (−10 %); in a
        local frame the toe edge 3.1 → 2.7 s (−14 %), the octagon, the L shape and the wavy toe −4 to −5 %.
-     - **What is left** of a failed realization: the realization, the overlay, the slope part and the overlap
-       check, about 4 s of the octagon's 5.5 s (§11).
+     - **What a later realization takes over** (#4308). The terrain under the slope (its triangles counter-clockwise,
+       their tree, the check that it is a height field) depends only on the box of S̃ in XY, which λ does not change,
+       so the next overlay takes it over if the box is the same. The proven bound of the catch lines and the volumes
+       are computed only once the region has passed its check, or the composite has failed for good. Same results bit
+       for bit (`TerrainSlopeRepeatedOverlayTests`).
+     - **What is left** of a failed realization: the realization, the overlay's faces, the slope part and the overlap
+       check (§11).
 5. **The check of all triangles decides.** A needle that no repair may fix stays, fails the check, and the result
    is `SlopeViolation` with its id. Nothing fails silently.
 

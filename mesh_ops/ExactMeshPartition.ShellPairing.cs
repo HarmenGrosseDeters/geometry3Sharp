@@ -243,11 +243,13 @@ namespace g3
             /// Whether every cell of the exact complex, a hollow included (a cell of material 0), still has a shell of its own in the rounded complex, with at
             /// least half of the area of its outer shell in triangles that can come from it, and no rounded shell has a quarter of the walls of two cells in
             /// triangles that can only come from these: then the two were joined, though one of them may have another part that is large enough. A rounded
-            /// shell with a quarter of the walls of one cell is not taken for another cell, nor one that has triangles only of others. A cell that loses less than a quarter to another one counts as
+            /// shell with a quarter of the walls of one cell is not taken for another cell, nor one that has triangles only of others. Without a triangle
+            /// that can only come from this cell it must not have more volume either than the cell can gain within the bounds of its vertices (bounds): a cell
+            /// that is lost was thin, the part of another one it was merged into need not be. A cell that loses less than a quarter to another one counts as
             /// still there. It does not matter what step did it. A shell around something else inside a cell needs no other one: what it holds is a cell
             /// itself, and two of them become one where two solids come to touch.
             /// </summary>
-            internal bool KeepsCells(Vector3d[] pos, Vector3d[] exactPos, IReadOnlyList<Index3i> rounded, IReadOnlyList<int> roundedSheets, List<Index2i> roundedKeys)
+            internal bool KeepsCells(Vector3d[] pos, Vector3d[] exactPos, double[] bounds, IReadOnlyList<Index3i> rounded, IReadOnlyList<int> roundedSheets, List<Index2i> roundedKeys)
             {
                 var materials = new List<int>();
                 foreach (Index2i key in sheetKeys) {
@@ -255,26 +257,26 @@ namespace g3
                     if (key.b >= 0) add_sorted_unique(materials, key.b);
                 }
                 foreach (int m in materials)
-                    if (!keeps_cells(m, pos, exactPos, rounded, roundedSheets, roundedKeys)) return false;
+                    if (!keeps_cells(m, pos, exactPos, bounds, rounded, roundedSheets, roundedKeys)) return false;
                 return true;
             }
 
-            bool keeps_cells(int m, Vector3d[] pos, Vector3d[] exactPos, IReadOnlyList<Index3i> rounded, IReadOnlyList<int> roundedSheets, List<Index2i> roundedKeys)
+            bool keeps_cells(int m, Vector3d[] pos, Vector3d[] exactPos, double[] bounds, IReadOnlyList<Index3i> rounded, IReadOnlyList<int> roundedSheets, List<Index2i> roundedKeys)
             {
                 List<Index3i> exact = triangles_of(m, tris, sheets, sheetKeys);
-                Dictionary<int, double> cells = cells_of(exact, shells(null, this, exact), exactPos, true, out List<int> order);
+                ShellsOf cells = shells_with_size(exact, shells(null, this, exact), exactPos, bounds, true);
                 List<Index3i> now = triangles_of(m, rounded, roundedSheets, roundedKeys);
                 int[] nowShell = shells(pos, null, now);
-                cells_of(now, nowShell, pos, false, out List<int> nowOrder);
+                ShellsOf nowCells = shells_with_size(now, nowShell, pos, bounds, false);
                 var isCell = new HashSet<int>();
-                foreach (int r in nowOrder) isCell.Add(r);
+                foreach (int r in nowCells.Cells) isCell.Add(r);
                 // the area of each rounded cell that can come from each exact one
                 // (only: in triangles that can come from no other one, claimed: the rounded cells with such triangles; met: the rounded cells with an area)
                 var claimed = new HashSet<int>();
                 var met = new Dictionary<int, List<int>>();
                 var from = new Dictionary<int, Dictionary<int, double>>();
                 var only = new Dictionary<int, Dictionary<int, double>>();
-                foreach (int s in order) {
+                foreach (int s in cells.Cells) {
                     met[s] = new List<int>();
                     from[s] = new Dictionary<int, double>();
                     only[s] = new Dictionary<int, double>();
@@ -285,7 +287,7 @@ namespace g3
                     List<int> common = shells_of(m, now[i]);
                     if (common == null) continue;
                     foreach (int s in common) {
-                        if (!cells.ContainsKey(s)) continue;
+                        if (!from.ContainsKey(s)) continue;
                         if (!from[s].TryGetValue(r, out double area)) met[s].Add(r);
                         from[s][r] = area + area_normal(pos, now[i]).Length;
                         if (common.Count > 1) continue;
@@ -296,48 +298,126 @@ namespace g3
                 }
                 // the exact cell that a rounded one has a quarter of the walls of
                 var mostly = new Dictionary<int, int>();
-                foreach (int s in order)
+                foreach (int s in cells.Cells)
                     foreach (int r in met[s]) {
-                        if (!only[s].TryGetValue(r, out double area) || 4 * area < cells[s]) continue;
+                        if (!only[s].TryGetValue(r, out double area) || 4 * area < cells.Size[s].Area2) continue;
                         if (mostly.ContainsKey(r)) return false;
                         mostly[r] = s;
                     }
                 var candidates = new Dictionary<int, List<int>>();
-                foreach (int s in order) {
+                foreach (int s in cells.Cells) {
                     candidates[s] = new List<int>();
                     foreach (int r in met[s])
-                        if (2 * from[s][r] >= cells[s] && (only[s].ContainsKey(r) || !claimed.Contains(r)) && (!mostly.TryGetValue(r, out int o) || o == s))
+                        if (2 * from[s][r] >= cells.Size[s].Area2 && (!mostly.TryGetValue(r, out int o) || o == s)
+                            && (only[s].ContainsKey(r) || (!claimed.Contains(r) && nowCells.Net(r).CanComeFrom(cells.Net(s)))))
                             candidates[s].Add(r);
                 }
                 // a rounded cell for each exact one, by augmenting paths
                 var taken = new Dictionary<int, int>();
-                foreach (int s in order)
+                foreach (int s in cells.Cells)
                     if (!take(s, candidates, taken, new HashSet<int>())) return false;
                 return true;
             }
 
-            // the shells of a material around a cell of it (order), and twice their area at the points given; exact: the sign of their volume at the exact points,
-            // else at these. Not the shells around something else inside a cell: their volume is negative
-            Dictionary<int, double> cells_of(List<Index3i> matTris, int[] shell, Vector3d[] pos, bool exact, out List<int> order)
+            // twice the area of shells, six times their volume, and the largest bound of their vertices
+            internal struct CellSize
             {
-                var parts = new Dictionary<int, List<Index3i>>();
+                public double Area2, Volume6, Bound;
+
+                public static CellSize Of(List<Index3i> shell, Vector3d[] pos, double[] bounds)
+                {
+                    var size = new CellSize();
+                    Vector3d origin = pos[shell[0].a];
+                    foreach (Index3i t in shell) {
+                        Vector3d n = area_normal(pos, t);
+                        size.Area2 += n.Length;
+                        size.Volume6 += n.Dot(pos[t.a] - origin);
+                        for (int k = 0; k < 3; ++k) size.Bound = MathUtil.MaxExact(size.Bound, bounds[t[k]]);
+                    }
+                    return size;
+                }
+
+                public void Add(CellSize o)
+                {
+                    Area2 += o.Area2;
+                    Volume6 += o.Volume6;
+                    Bound = MathUtil.MaxExact(Bound, o.Bound);
+                }
+
+                // whether a cell of the size s can become one of this size if no wall of it moves further than the bound. The volume it gains is at most the bound
+                // times the area on the way; both areas together, and twice that, leave room for walls that grow
+                public bool CanComeFrom(CellSize s)
+                {
+                    return Volume6 - s.Volume6 <= 6 * MathUtil.MaxExact(Bound, s.Bound) * (Area2 + s.Area2);
+                }
+            }
+
+            // the shells of a material, by the number of one of their triangles; Cells: those around a cell of it, in their order. The others are around something else
+            // inside a cell: their volume is negative
+            internal class ShellsOf
+            {
+                public Vector3d[] Pos;
+                public ExactComplexFans Exact;    // the complex whose points decide what lies in what; null: Pos
+                public List<int> Cells = new List<int>(), Others = new List<int>();
+                public Dictionary<int, List<Index3i>> Tris = new Dictionary<int, List<Index3i>>();
+                public Dictionary<int, CellSize> Size = new Dictionary<int, CellSize>();
+                Dictionary<int, CellSize> net;
+
+                // the size of a cell without what it holds
+                public CellSize Net(int s)
+                {
+                    if (net == null) {
+                        net = new Dictionary<int, CellSize>();
+                        var boxes = new Dictionary<int, AxisAlignedBox3d>();
+                        foreach (int c in Cells) { net[c] = Size[c]; boxes[c] = box_of(c); }
+                        foreach (int z in Others) {
+                            // the innermost cell around it. Of two cells around it one lies in the other (their volumes can be the same double)
+                            boxes[z] = box_of(z);
+                            int around = -1;
+                            foreach (int c in Cells)
+                                if (is_inside(z, c, boxes) && (around < 0 || is_inside(c, around, boxes))) around = c;
+                            if (around < 0) continue;
+                            CellSize size = net[around];
+                            size.Add(Size[z]);
+                            net[around] = size;
+                        }
+                    }
+                    return net[s];
+                }
+
+                // (rounding keeps the order of coordinates, so the boxes of the rounded points say nothing wrong about the exact ones)
+                bool is_inside(int s, int c, Dictionary<int, AxisAlignedBox3d> boxes)
+                {
+                    if (!box_contains(boxes[c], boxes[s].Min) || !box_contains(boxes[c], boxes[s].Max)) return false;
+                    return Exact != null ? Exact.shell_is_inside(Tris[s], Tris[c], Pos) : shell_is_inside_other_exact(Pos, Tris[s], Tris[c], boxes[c]);
+                }
+
+                AxisAlignedBox3d box_of(int s)
+                {
+                    AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                    foreach (Index3i t in Tris[s])
+                        for (int k = 0; k < 3; ++k) box.Contain(Pos[t[k]]);
+                    return box;
+                }
+            }
+
+            // the shells of a material (matTris, shell), and their size at the points given; exact: the sign of their volume and what lies in what at the exact points
+            // (pos: these rounded), else at pos
+            internal ShellsOf shells_with_size(List<Index3i> matTris, int[] shell, Vector3d[] pos, double[] bounds, bool exact)
+            {
+                var of = new ShellsOf { Pos = pos, Exact = exact ? this : null };
                 var all = new List<int>();
                 for (int i = 0; i < matTris.Count; ++i) {
                     int s = uf_find(shell, i);
-                    if (!parts.TryGetValue(s, out List<Index3i> part)) { parts[s] = part = new List<Index3i>(); all.Add(s); }
+                    if (!of.Tris.TryGetValue(s, out List<Index3i> part)) { of.Tris[s] = part = new List<Index3i>(); all.Add(s); }
                     part.Add(matTris[i]);
                 }
-                order = new List<int>();
-                var cells = new Dictionary<int, double>();
                 foreach (int s in all) {
-                    int sign = exact ? volume_sign(parts[s]) : exact_volume_sign_of_tris(pos, parts[s], out _);
-                    if (sign <= 0) continue;
-                    order.Add(s);
-                    double area2 = 0;
-                    foreach (Index3i t in parts[s]) area2 += area_normal(pos, t).Length;
-                    cells[s] = area2;
+                    int sign = exact ? volume_sign(of.Tris[s]) : exact_volume_sign_of_tris(pos, of.Tris[s], out _);
+                    (sign > 0 ? of.Cells : of.Others).Add(s);
+                    of.Size[s] = CellSize.Of(of.Tris[s], pos, bounds);
                 }
-                return cells;
+                return of;
             }
 
             // the sign of the volume in a shell of the exact complex
@@ -352,6 +432,68 @@ namespace g3
                         used.Add(t[k]);
                     }
                 return exact_shell_volume_sign(points, used, shell[0].a, shell, false);
+            }
+
+            // shell_is_inside_other_exact at the exact points (pos: these rounded). At the rounded ones a corner that is closer to a wall than the rounding can
+            // lie on the other side of it
+            internal bool shell_is_inside(List<Index3i> inner, List<Index3i> outer, Vector3d[] pos)
+            {
+                var outerVerts = new HashSet<int>();
+                foreach (Index3i t in outer)
+                    for (int k = 0; k < 3; ++k) outerVerts.Add(t[k]);
+                foreach (Index3i t in inner)
+                    for (int k = 0; k < 3; ++k) {
+                        if (outerVerts.Contains(t[k])) continue;
+                        int parity = ray_parity(Point(t[k]), pos[t[k]].z, pos[t[k]].z, outer, pos);
+                        if (parity >= 0) return parity == 1;
+                    }
+                // (shells that touch at all corners)
+                foreach (Index3i t in inner) {
+                    ExactPoint3 a = Point(t.a), b = Point(t.b), c = Point(t.c);
+                    BigInteger wa = b.W * c.W, wb = a.W * c.W, wc = a.W * b.W;
+                    ExactPoint3 centre = ExactPoint3.CreateUnreduced(
+                        a.X * wa + b.X * wb + c.X * wc, a.Y * wa + b.Y * wb + c.Y * wc, a.Z * wa + b.Z * wb + c.Z * wc, 3 * a.W * wa);
+                    int parity = ray_parity(centre, double.NegativeInfinity, double.PositiveInfinity, outer, pos);
+                    if (parity >= 0) return parity == 1;
+                }
+                return false;
+            }
+
+            // the number of walls of a closed shell in the direction (1, 0, 0) from p, modulo 2; low, high: rounded heights (z) with that of p in between.
+            // Where the ray meets an edge, all walls at it lie before p or all behind it, and there is an even number of them. So it does not matter on which side
+            // of the edge the ray goes past, if they all get the same answer. p must not lie on the shell: it gives -1 for most points in a wall that is not
+            // parallel to the ray, but not for all, and none in a parallel one. (In the exact complex a corner of one shell is on another one only if it is
+            // a corner of that one too)
+            int ray_parity(ExactPoint3 p, double low, double high, List<Index3i> shell, Vector3d[] pos)
+            {
+                int parity = 0;
+                foreach (Index3i t in shell) {
+                    bool a = is_above(t.a, p, low, high, pos), b = is_above(t.b, p, low, high, pos), c = is_above(t.c, p, low, high, pos);
+                    if (a == b && b == c) continue;
+                    if ((a != b && edge_is_beside(t.a, t.b, b, p)) ^ (b != c && edge_is_beside(t.b, t.c, c, p)) ^ (c != a && edge_is_beside(t.c, t.a, a, p))) {
+                        ExactPoint3 pa = Point(t.a), pb = Point(t.b), pc = Point(t.c);
+                        int side = exact_orient3d(pa, pb, pc, p);
+                        if (side == 0) return -1;
+                        if (side != ExactLimbSigns.Orient2(pa, pb, pc, 1, 2)) parity ^= 1;
+                    }
+                }
+                return parity;
+            }
+
+            // whether the vertex v is above p in z
+            bool is_above(int v, ExactPoint3 p, double low, double high, Vector3d[] pos)
+            {
+                if (pos[v].z > high) return true;
+                if (pos[v].z < low) return false;
+                ExactPoint3 q = Point(v);
+                return q.Z * p.W > p.Z * q.W;
+            }
+
+            // whether the edge u, v passes p at a larger y, seen along x (up: v is above p and u is not, else the other way round)
+            bool edge_is_beside(int u, int v, bool up, ExactPoint3 p)
+            {
+                int side = ExactLimbSigns.Orient2(Point(u), Point(v), p, 1, 2);
+                return up ? side > 0 : side < 0;
             }
 
             static bool take(int s, Dictionary<int, List<int>> candidates, Dictionary<int, int> taken, HashSet<int> seen)
