@@ -1,4 +1,4 @@
-﻿// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
+// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
@@ -39,7 +39,10 @@ namespace gs
     {
         public DMesh3 Mesh;
 
-        // after initial coarse hole fill, (optionally) offset fill patch in this direction/distance
+        // after initial coarse hole fill, (optionally) offset fill patch in this direction/distance. The steps after it undo most of the offset: on a flat
+        // face, distances of 0.05 and 0.5 times the hole's side end at about the same height, near 0 (#4191). To keep the offset, set
+        // EnableLaplacianSmooth = false and SmoothAlpha = 0, and a TargetEdgeLength of at most about a quarter of the hole's width: with longer edges
+        // a part of the offset is still lost, or all of it, and Apply() returns true
         // (no effect on a hole of three vertices, which gets its one triangle: remeshing and moving so small a fill takes volume from the solid around it)
         public Vector3d OffsetDirection = Vector3d.Zero;
         public double OffsetDistance = 0.0;
@@ -99,7 +102,7 @@ namespace gs
         /// <summary>
         /// When no attempt of the unconstrained fill passes the fold and intersection checks, the hole is filled with ConstrainToHoleInterior = true
         /// instead of returning false (#3208). Default true; false gives the old failure (with KeepSurroundings = false: otherwise that fill was tried first). <see cref="ConstrainedFallbackUsed"/> tells which fill was made.
-        /// A fill with an offset falls back as well, and keeps its offset.
+        /// A fill with an offset falls back as well, with the same offset settings.
         /// </summary>
         public bool FallBackToConstrained = true;
 
@@ -206,10 +209,18 @@ namespace gs
 
         bool apply()
         {
+            FillTriangles = new int[0];
+            FillVertices = new int[0];
             SurroundingsRemeshed = false;
             FlatTriangleCount = 0;
             RefinedAndFaired = false;
             SmoothingFailed = false;
+            AttemptCount = 0;
+            MostTriangles = 0;
+            RestoreIncomplete = false;
+            VolumeGuardRetried = false;
+            ConstrainedFallbackUsed = false;
+            VolumeChange = 0;
             EdgeLoop useLoop = null;
 
             if (FillLoop == null) {
@@ -231,12 +242,6 @@ namespace gs
             // The interior-constrained fill is checked against its surroundings and retried from the original hole with
             // shorter edges if it folds back over the seam or intersects the mesh (#1507)
             bool guarded = ConstrainToHoleInterior && OffsetDistance <= 0 && useLoop.Vertices.Length > 3;
-            AttemptCount = 0;
-            MostTriangles = 0;
-            RestoreIncomplete = false;
-            VolumeGuardRetried = false;
-            ConstrainedFallbackUsed = false;
-            VolumeChange = 0;
             // the fill that leaves the surroundings alone first; it leaves the mesh as it found it where it is declined
             insideDeclined = insideStruck = struck = false;
             if (KeepSurroundings && !ConstrainToHoleInterior && !(OffsetDistance > 0) && useLoop.Vertices.Length > 3) {
@@ -359,6 +364,7 @@ namespace gs
                     if (snapshot != null) {
                         double change = guard_change();
                         if (!double.IsNaN(change)) VolumeChange = change;
+                        if (judge_degenerate && shrunk_to_nothing()) break;     // (a flat part has no volume to lose)
                         bool loss = !double.IsNaN(change) && change < -VolumeGuard;
                         if (insideDeclined) {
                             // the fill inside the hole was not possible, and this one takes a large piece of the part away: none is right
@@ -1290,6 +1296,18 @@ namespace gs
             return part_volume(seeds, out _, out _, out _) / partV0 < 1 - LostShare;
         }
 
+        // The surroundings had no vertex to hold on to, and the smoothing drew the whole part into a point or a short line: a flat sheet of two triangles, whose
+        // rim is all it has. A fill of the rim as it was has at least the area of its area vector. (That is 0 for a slit, and no area is below it)
+        bool shrunk_to_nothing()
+        {
+            if (FillTriangles.Length == 0) return false;        // (the remeshing can leave no triangle of the fill)
+            Vector3d around = Vector3d.Zero;
+            for (int i = 1; i + 1 < rim.Length; ++i) around += (rim[i] - rim[0]).Cross(rim[i + 1] - rim[0]);
+            double area = 0;
+            foreach (int tid in FillTriangles) area += Mesh.GetTriArea(tid);
+            return area < 1e-6 * (0.5 * around.Length);
+        }
+
         // the volume of the parts connected to these triangles over edges. Each other opening is closed by a fan around the mean of its corners
         double part_volume(IEnumerable<int> seeds, out HashSet<int> part, out double area, out bool open)
         {
@@ -1618,6 +1636,14 @@ namespace gs
                 open.Add((Mesh.GetVertex(ev.a), Mesh.GetVertex(ev.b)));
             }
             bool ok = remesh.BackPropropagate();
+            if (ok == false) {
+                // (the new vertices of the triangles that did not fit: they belong to no triangle, so Restore() would not find them)
+                foreach (int vid in remesh.Region.SubMesh.VertexIndices()) {
+                    int base_vid = remesh.ReinsertSubToBaseMapV[vid];
+                    if (Mesh.IsVertex(base_vid) && Mesh.GetVtxEdgeCount(base_vid) == 0)
+                        Mesh.RemoveVertex(base_vid);
+                }
+            }
             foreach (int tid in remesh.CurrentBaseTriangles) {
                 Index3i tri = Mesh.GetTriangle(tid), nbrs = Mesh.GetTriNeighbourTris(tid);
                 for (int j = 0; j < 3; ++j)

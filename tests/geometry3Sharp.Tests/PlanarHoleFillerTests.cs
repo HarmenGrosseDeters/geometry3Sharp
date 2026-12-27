@@ -320,5 +320,55 @@ namespace geometry3Sharp.Tests
             Assert.True(Fill(mesh, new Vector3d(0, 0, 4), Vector3d.AxisZ));
             AssertClosedOriented(mesh);
         }
+
+        /// <summary> without the merge the fill was turned by the sign of the plane's normal (#3930) </summary>
+        [Theory]
+        [MemberData(nameof(Similarities))]
+        public void Fill_WithoutTheMerge_FollowsTheRimToo(string name)
+        {
+            Similarity s = Of(name);
+            foreach (int sign in new[] { 1, -1 })
+                foreach (bool inward in new[] { false, true }) {
+                    DMesh3 mesh = Invariance.Transformed(OpenBox(new Vector3d(4, 4, 4)), s);
+                    if (inward) mesh.ReverseOrientation();
+                    int corners = mesh.VertexCount;
+                    var walls = new HashSet<Vector3d>(mesh.TriangleIndices().Select(mesh.GetTriCentroid));
+                    var filler = new PlanarHoleFiller(mesh) { MergeFillBoundary = false };
+                    filler.AddFillLoop(new MeshBoundaryLoops(mesh)[0]);
+                    filler.SetPlane(s.Apply(new Vector3d(2, 2, 4)), s.ApplyDirection(sign * Vector3d.AxisZ));
+                    Assert.True(filler.Fill());
+                    Assert.False(filler.OutputHasCracks);
+                    Assert.Equal(0, filler.FailedMerges);
+                    Assert.True(mesh.VertexCount >= corners + 4);       // (not merged: the fill has corners of its own)
+                    Vector3d up = s.ApplyDirection(Vector3d.AxisZ) * (inward ? -1 : 1);
+                    int[] fill = mesh.TriangleIndices().Where(t => walls.Contains(mesh.GetTriCentroid(t)) == false).ToArray();
+                    Assert.Equal(2, fill.Length);
+                    Assert.All(fill, t => Assert.True(mesh.GetTriNormal(t).Dot(up) > 0.999));
+                }
+            // a plane beside the rim: nothing is merged, so there is no crack to report
+            DMesh3 open = OpenBox(new Vector3d(4, 4, 4));
+            var beside = new PlanarHoleFiller(open) { MergeFillBoundary = false };
+            beside.AddFillLoop(new MeshBoundaryLoops(open)[0]);
+            beside.SetPlane(new Vector3d(2, 2, 4.2), Vector3d.AxisZ);
+            Assert.True(beside.Fill());
+            Assert.False(beside.OutputHasCracks);
+        }
+
+        /// <summary> a rim that says both ways is a failure only with the merge, which would join a part of it the wrong way </summary>
+        [Fact]
+        public void Fill_WithoutTheMerge_TakesARimThatDisagrees()
+        {
+            foreach (bool merge in new[] { false, true }) {
+                DMesh3 mesh = OpenBox(new Vector3d(4, 4, 4));
+                var rim = new MeshBoundaryLoops(mesh)[0];
+                mesh.ReverseTriOrientation(mesh.GetEdgeT(rim.Edges[0]).a);
+                int walls = mesh.TriangleCount;
+                var filler = new PlanarHoleFiller(mesh) { MergeFillBoundary = merge };
+                filler.AddFillLoop(rim);
+                filler.SetPlane(new Vector3d(0, 0, 4), Vector3d.AxisZ);
+                Assert.Equal(merge == false, filler.Fill());
+                Assert.Equal(walls + 2, mesh.TriangleCount);
+            }
+        }
     }
 }

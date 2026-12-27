@@ -230,8 +230,8 @@ namespace geometry3Sharp.Tests
 
         // turned, so that boxes that touch are a rounding apart: the result is separated at its contacts and rounded once more, and that is asked for again by the next attempt
         [Theory]
-        [InlineData(4)]
-        [InlineData(55)]
+        [InlineData(95)]
+        [InlineData(103)]
         [InlineData(57)]
         public void ARoundingOfASeparatedResult_IsNotRunAgain(int seed)
         {
