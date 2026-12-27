@@ -956,6 +956,65 @@ namespace geometry3Sharp.Tests
             Assert.True(z.Lo <= 0 && z.Hi >= 2 * Math.PI);
         }
 
+        // the fourth powers of the sides overflowed from 2^256 on and underflowed from 2^-256 on: the angle was then the whole [0, 2 pi]
+        [Fact]
+        public void CornerAngle_IsTheSameAtEveryScale()
+        {
+            var r = new Random(4);
+            for (int i = 0; i < 200; ++i) {
+                Vector3d Any() => new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, ExactPoint3.ScaleB(r.NextDouble() - 0.5, -r.Next(60)));
+                Vector3d p = Any(), u = Any(), w = Any();
+                ExactInterval one = ExactMeshGeodesicDistance.CornerAngle(p, p + u, p + w), apart = ExactMeshGeodesicDistance.CornerAngle(Vector3d.Zero, u, w);
+                Assert.True(one.Lo > 0 && one.Hi - one.Lo < 1e-12);
+                foreach (int k in new[] { -900, -300, -10, 10, 300, 900 }) {
+                    ExactInterval at = ExactMeshGeodesicDistance.CornerAngle(Times(p, k), Times(p + u, k), Times(p + w, k));
+                    Assert.Equal((one.Lo, one.Hi), (at.Lo, at.Hi));
+                    // (one side long, the other one short)
+                    at = ExactMeshGeodesicDistance.CornerAngle(Vector3d.Zero, Times(u, k), Times(w, -k));
+                    Assert.Equal((apart.Lo, apart.Hi), (at.Lo, at.Hi));
+                }
+            }
+            // the largest component decides, whichever it is: the others are 0 or lost beside it
+            foreach (int k in new[] { -300, 0, 300 }) {
+                double far = ExactPoint3.ScaleB(1, k), near = ExactPoint3.ScaleB(1, k - 400);
+                foreach (double x in new[] { 0, near }) foreach (var (a, b) in new[] { (new Vector3d(x, far, 0), new Vector3d(x, 0, far)), (new Vector3d(0, x, far), new Vector3d(far, x, 0)), (new Vector3d(far, 0, x), new Vector3d(0, far, x)) }) {
+                    ExactInterval right = ExactMeshGeodesicDistance.CornerAngle(Vector3d.Zero, a, b);
+                    Assert.InRange(right.Lo, 1.57079632679, Math.PI / 2); Assert.InRange(right.Hi, ExactInterval.Up(Math.PI / 2), 1.5707963268);
+                }
+            }
+            // an end that becomes subnormal is rounded outward: 1.5 and 1.25 smallest steps lie in [1, 2] of them
+            ExactInterval lost = ExactMeshGeodesicDistance.Scaled(ExactInterval.Of(ExactPoint3.ScaleB(3, -1000)), -75), below = ExactMeshGeodesicDistance.Scaled(ExactInterval.Of(ExactPoint3.ScaleB(-5, -1000)), -76), above = ExactMeshGeodesicDistance.Scaled(ExactInterval.Of(ExactPoint3.ScaleB(5, -1000)), -76);
+            Assert.True(lost.Lo <= double.Epsilon && lost.Hi >= 2 * double.Epsilon);
+            Assert.True(below.Lo <= -2 * double.Epsilon && below.Hi >= -double.Epsilon && above.Hi >= 2 * double.Epsilon);
+            // 2^-1022 less half a step is rounded up to 2^-1022, a normal number
+            double under = ExactInterval.Down(1), least = ExactPoint3.ScaleB(1, -1022);
+            Assert.True(ExactMeshGeodesicDistance.Scaled(ExactInterval.Of(under), -1022).Lo < least && ExactMeshGeodesicDistance.Scaled(ExactInterval.Of(-under), -1022).Hi > -least);
+        }
+
+        static Vector3d Times(Vector3d v, int k) => new Vector3d(ExactPoint3.ScaleB(v.x, k), ExactPoint3.ScaleB(v.y, k), ExactPoint3.ScaleB(v.z, k));
+
+        // a dome so flat that its angle sums are within 1e-6 of 2 pi: the interval sum decides, not the double one. The vertices are certainly convex at every scale
+        [Theory]
+        [InlineData(-900)]
+        [InlineData(-300)]
+        [InlineData(300)]
+        [InlineData(900)]
+        public void FlatDome_HasTheSameVerticesAndDistancesAtEveryScale(int k)
+        {
+            var m = new DMesh3(); int n = 9; var r = new Random(7);
+            for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) { double x = i - 4 + 0.3 * r.NextDouble(), y = j - 4 + 0.3 * r.NextDouble(); m.AppendVertex(new Vector3d(x, y, -1e-4 * (x * x + y * y))); }
+            for (int j = 0; j + 1 < n; ++j) for (int i = 0; i + 1 < n; ++i) { int a = j * n + i; m.AppendTriangle(a, a + 1, a + n + 1); m.AppendTriangle(a, a + n + 1, a + n); }
+            var scaled = new DMesh3(m); foreach (int v in m.VertexIndices()) scaled.SetVertex(v, Times(m.GetVertex(v), k));
+            int[] kinds = m.VertexIndices().Select(v => Kind(m, v)).ToArray();
+            Assert.True(kinds.Count(x => x == 0) > 40);
+            Assert.Equal(kinds, m.VertexIndices().Select(v => Kind(scaled, v)).ToArray());
+            var one = new PolyhedralGeodesicDistance(m); var other = new PolyhedralGeodesicDistance(scaled);
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, one.Compute(new[] { 12 })); Assert.Equal(PolyhedralGeodesicStatus.Ok, other.Compute(new[] { 12 }));
+            Assert.Equal(one.Windows, other.Windows);
+            Assert.Equal(one.MaxErrorBound, ExactPoint3.ScaleB(other.MaxErrorBound, -k));
+            Assert.Equal(one.Distance, other.Distance.Select(d => ExactPoint3.ScaleB(d, -k)).ToArray());
+        }
+
         // ------------------------------------------------------------------ the width of the enclosure per surface class (#1058)
 
         // domes -k (x^2 + y^2) and saddles k (x^2 - y^2) over [-1, 1]^2, k from exactly flat to curved. On the nearly flat

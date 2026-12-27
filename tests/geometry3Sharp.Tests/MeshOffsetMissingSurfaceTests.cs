@@ -305,8 +305,9 @@ namespace geometry3Sharp.Tests
             MeshOffset one = Run(plain, -1, true, false), o = Run(m, -s.Scale, true, false), serial = Run(m, -s.Scale, true, false, parallel: false);
             Assert.False(o.SurfaceComplete);
             Assert.InRange(o.MissingThinPoints, 0.8 * one.MissingThinPoints, 1.25 * one.MissingThinPoints);
-            // (measured 8,908: a patch is not split further once its centre is a point of the offset surface, up to rounding. Else 30,000 to 530,000)
-            Assert.InRange(one.MissingThinPoints, 101, 15000);
+            // (measured 19,280, about half of them the smallest patches at the rim of the sheet, #3134: a patch is not split further once its centre is a point of the offset
+            // surface, up to rounding. Else many times as many)
+            Assert.InRange(one.MissingThinPoints, 101, 25000);
             Assert.InRange(o.MissingThinDistance / s.Scale, one.MissingThinDistance - 0.3, one.MissingThinDistance + 0.3);
             Assert.Equal(o.MissingThinPoints, serial.MissingThinPoints);
             Assert.Equal(BitConverter.DoubleToInt64Bits(o.MissingThinDistance), BitConverter.DoubleToInt64Bits(serial.MissingThinDistance));
@@ -452,6 +453,66 @@ namespace geometry3Sharp.Tests
             MeshOffset c = Run(m, -Ad, true, false, set: x => { x.AllowCoarserCell = true; x.MaxGridNodes = 100000; x.MaxStoredNodes = 20000; });
             Assert.True(c.CoarserCellUsed);
             Assert.True(c.OffsetPointsChecked > 0);
+        }
+
+        // the result is within the band and only lacks the sheet (the repair is off): half the cell finds it. Before, the finer cell was tried only for triangles off the band
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void FinerCell_IsTriedWhereOnlySurfaceIsMissing(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 plain = BlockWithPlate(0.6), m = Invariance.Transformed(plain, s);
+            Action<MeshOffset> on = x => x.FallbackToFinerCell = true;
+            MeshOffset off = Run(m, -Ad * s.Scale, true, false), o = Run(m, -Ad * s.Scale, true, false, set: on), serial = Run(m, -Ad * s.Scale, true, false, parallel: false, set: on);
+            Assert.False(off.BandCertified);
+            if (name != "utm" && name != "scale 1e-3") Assert.True(off.UncertifiedTriangles == 0 && !off.SurfaceComplete);     // (there the rounding puts nodes into the sheet, and two triangles are off the band)
+            Assert.True(o.FinerCellTried && o.FinerCellUsed);
+            AssertClean(o);
+            Assert.Equal("", Invariance.Difference(o.Result, serial.Result));
+            if (name.StartsWith("scale 2^"))
+                Assert.Equal("", Invariance.Difference(Invariance.Transformed(Run(plain, -Ad, true, false, set: on).Result, s), o.Result));
+            DMesh3 first = o.Result;
+            o.Compute();
+            Assert.Equal("", Invariance.Difference(first, o.Result));
+        }
+
+        // a sheet that half the cell doesn't find either: the first result stays, bit for bit, though the finer one is within the band too
+        [Theory]
+        [InlineData(0.2)]
+        [InlineData(0.03)]
+        public void FinerCell_ThatIsNotCompleteEither_KeepsTheFirstResult(double w)
+        {
+            DMesh3 m = Rotated(BlockWithPlate(w), 25);
+            MeshOffset off = Run(m, -Ad, true, false), o = Run(m, -Ad, true, false, set: x => x.FallbackToFinerCell = true);
+            Assert.True(o.FinerCellTried);
+            Assert.False(o.FinerCellUsed || o.SurfaceComplete);
+            Assert.Equal(MeshOffset.Status.Success, o.FinerCellStatus);
+            Assert.Equal("", Invariance.Difference(off.Result, o.Result));
+            Assert.Equal((off.MissingPoints, off.MissingBound, off.UsedCellSize), (o.MissingPoints, o.MissingBound, o.UsedCellSize));
+        }
+
+        // a result within the band and complete that crosses itself (far from the origin) is no certified one either
+        [Fact]
+        public void FinerCell_IsTriedWhereTheResultCrossesItself()
+        {
+            DMesh3 input = Invariance.Transformed(MeshOffsetFrameVerdictTests.FuzzerInput(300245, out double d), Similarity.Utm);
+            Action<MeshOffset> set = x => { x.RetryAtSuggestedCell = false; x.RelativeCellSize = 0.5; x.MaxAttempts = 1; x.BandTolerance = 0.9 * Math.Abs(d); };
+            MeshOffset off = Run(input, d, true, false, set: set), o = Run(input, d, true, false, set: x => { set(x); x.FallbackToFinerCell = true; });
+            Assert.True(off.SurfaceComplete && off.UncertifiedTriangles == 0 && !off.SelfIntersectionFree);
+            Assert.True(o.FinerCellTried);
+            Assert.Equal(o.FinerCellUsed, o.BandCertified);       // (kept only if it is certified)
+        }
+
+        // without the check nothing is ever certified: a finer cell cannot help, and is not computed
+        [Fact]
+        public void FinerCell_IsNotTriedWithoutTheCheck()
+        {
+            MeshOffset o = Run(BlockWithPlate(0.6), -Ad, false, false, set: x => x.FallbackToFinerCell = true);
+            Assert.False(o.BandCertified || o.FinerCellTried);
+            // within the band, but it crosses itself: the finer result would not be certified either, so it would always be thrown away
+            DMesh3 far = Invariance.Transformed(MeshOffsetFrameVerdictTests.FuzzerInput(300245, out double d), Similarity.Utm);
+            o = Run(far, d, false, false, set: x => { x.RetryAtSuggestedCell = false; x.RelativeCellSize = 0.5; x.MaxAttempts = 1; x.BandTolerance = 0.9 * Math.Abs(d); x.FallbackToFinerCell = true; });
+            Assert.False(o.SelfIntersectionFree || o.UncertifiedTriangles > 0 || o.FinerCellTried);
         }
 
         static DMesh3 Rotated(DMesh3 m, double angle)

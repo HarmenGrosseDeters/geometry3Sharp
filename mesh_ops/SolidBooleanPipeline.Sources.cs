@@ -127,6 +127,16 @@ namespace gs
                         TriangleProvenance best;
                         double distance;
                         bool on = ExactMeshBoolean.best_source(match.Inputs, candidates, corners, match.Tolerance, out best, out distance);
+                        // (a wall thinner than the tolerance: its far side holds the triangle too. If none of the near side holds it,
+                        // the triangle is carried from there and does not lie on the far side)
+                        if (on && match.FacesAway(best, corners)) {
+                            around.Clear();
+                            foreach (TriangleProvenance p in candidates)
+                                if (match.FacesAway(p, corners) == false)
+                                    around.Add(p);
+                            if (around.Count > 0)
+                                on = ExactMeshBoolean.best_source(match.Inputs, around, corners, match.Tolerance, out best, out distance);
+                        }
                         list.Clear();
                         if (on) {
                             kind = SourceKind.On;
@@ -185,6 +195,12 @@ namespace gs
                 for (int k = 0; k < used.Count; ++k)
                     same &= ReferenceEquals(used[k], Inputs[active[k]]);
                 Tolerance = map == null ? bound : map.Tolerance + (same ? 0 : bound);
+            }
+
+            // whether the source, turned as it says, faces the other way than the corners
+            public bool FacesAway(TriangleProvenance p, Vector3d[] c)
+            {
+                return matcher.turned(p, c) != p.Reversed;
             }
 
             // the kind and the input triangles of triangle tid of the boolean's mesh

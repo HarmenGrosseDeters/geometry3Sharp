@@ -154,7 +154,7 @@ namespace geometry3Sharp.Tests
             var treeRef = new DMeshAABBTree3(m, true);
             var treeFlat = new DMeshAABBTree3(m, true) { UseFlatNearest = true };
             int thresh = treeFlat.FlatNearestBuildThreshold;
-            Assert.True(thresh >= 256);
+            Assert.Equal(256 + (m.TriangleCount >> 1), thresh);
 
             // Exact threshold boundary: thresh - 1 queries do not allocate flat arrays
             Vector3d p0 = new Vector3d(1.1, -0.5, 0.7);
@@ -167,11 +167,12 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, treeFlat.FlatNearestMemoryBytes);
             Assert.Equal(0, treeFlat.FlatNearestBuildCount);
 
-            // Next query crosses threshold and triggers a single build
+            // Next query crosses threshold and triggers a single build (boxes-only: 56 B/box + 4 B/tri)
             int crossTid = treeFlat.FindNearestTriangle(p0, out double crossD);
             Assert.Equal(refTid0, crossTid);
             Assert.Equal(BitConverter.DoubleToInt64Bits(refD0), BitConverter.DoubleToInt64Bits(crossD));
-            Assert.True(treeFlat.FlatNearestMemoryBytes > 0);
+            Assert.Equal((long)treeFlat.FlatNearestBoxCount * 56L + (long)treeFlat.FlatNearestTriCount * 4L,
+                treeFlat.FlatNearestMemoryBytes);
             Assert.Equal(1, treeFlat.FlatNearestBuildCount);
 
             // Multi-threaded race across threshold from a fresh tree

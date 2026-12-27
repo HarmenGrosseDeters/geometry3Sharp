@@ -1,6 +1,6 @@
 # FlatNearestBenchmark (#3369)
 
-Measured experiment testing whether flat contiguous box and leaf-ordered triangle corner arrays speed up `DMeshAABBTree3.FindNearestTriangle` (and two whole-run callers: `MeshOffset` and `Remesher` projection) without changing `DMesh3` or `DistPoint3Triangle3`.
+Measured experiment testing whether a flat contiguous box array (`FlatNearestBox[]` + leaf-ordered `int[]` triangle IDs) speeds up `DMeshAABBTree3.FindNearestTriangle` (and whole-run callers `MeshOffset` and `Remesher` projection) without changing `DMesh3` or `DistPoint3Triangle3`.
 
 ## Usage
 
@@ -10,13 +10,14 @@ Supply a temporary directory outside the repository containing `selection.csv` a
 dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- profile <thingi-dir> 4000 5
 dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- bench <thingi-dir> 4000 5
 dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- lazy-short <thingi-dir> 4000 5
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- worst-case <thingi-dir> 4000 5
 dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-offset <thingi-dir> 0 5 0.05 serial 0 10
 dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-offset <thingi-dir> 0 5 0.05 parallel 0,1,2,5,6
 dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-remesh <thingi-dir> 0 5 0 10
 dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-remesh-inline <thingi-dir> 0 5 0,1,2
 ```
 
-## Measured Results (`perf-g7-flat-nearest`, base `270c28cf`)
+## Measured Results (`perf-g7-flat-nearest`, merged `origin/master` `08b45dd3`)
 
 Machine: Linux x86-64, 4-core Intel Xeon @ 2.00 GHz (38.5 MB L3), .NET 10, Release. Sample: 10 distinct Thingi10K models (deduplicated by `Thing ID`, seed `20261227`, stratified across 10k–1M faces: `1207666`, `1432740`, `95663`, `1458678`, `678267`, `368147`, `56630`, `789794`, `308214`, `147463`).
 
@@ -27,28 +28,21 @@ Machine: Linux x86-64, 4-core Intel Xeon @ 2.00 GHz (38.5 MB L3), .NET 10, Relea
 - `boxes + read` combined: **72.7%** warm median, **74.1%** cold median (gate: >= 20%)
 - Distance formula alone (`dist_only`): **22.2%** median; upper bound `1 - dist/total` = **78.2%**
 
-### Step 3 — Bare Query & Build/Memory (10 models, 5 interleaved rounds, 120,000 queries bit-identical)
+### Copy Layout & Threshold Selection (Boxes-Only vs Full, 1T vs MT Copy, `N/32` vs `N/8` vs `N/2`)
 
-| Metric | Median (`OLD -> NEW`) | Range / Detail | `OLD -> OLD` Control |
-|---|---|---|---|
-| 1T warm (`Q=4000`) | **-36.3%** | -52.2% to -27.3% | +0.6% |
-| 1T cold (`Q=512`, 80 MB L3 flush) | **-36.3%** | -45.0% to -26.4% | +1.1% |
-| 2T warm (`Q=4000`, half machine) | **-36.1%** | -45.1% to -26.9% | +0.9% |
-| 2T cold (`Q=512`, 80 MB L3 flush) | **-33.9%** | -44.0% to -17.6% | +0.7% |
-| Flat copy time / `Build()` | **44.9%** | 1.9–46.9 ms (12%–61% of `Build()`) | — |
-| Flat memory | **129.4 B/tri** | 1.29–49.59 MB (56 B/box + 80 B/tri) | — |
-| Payoff queries (1T warm) | **5,669** near / **1,426** inside / **900** far | 365–15,168 near | — |
+| Variant | Memory (B/tri) | Copy Time (ms / % of `Build`) | Bare 1T Warm (30 cells) | Worst-Case Stop-After-Copy (median / max) | `MeshOffset` (5 `Success`, parallel) |
+|---|---:|---:|---:|---:|---:|
+| Full (`boxes + tris`), 1T, `256 + N/32` | 129.4 | 8.9 ms (39.6%) | -36.0% (-43.2%..-25.2%) | +26.1% / **+37.3%** | **-28.3%** (ctrl -1.3%) |
+| Full (`boxes + tris`), 1T, `256 + N/2` | 129.4 | 8.9 ms (39.6%) | -36.0% | +1.9% / **+7.0%** | — |
+| Boxes-only (`boxes + int[]`), 1T, `256 + N/8` | 53.4 (-58.7%) | 4.6 ms (11.3%) | -23.8% (-32.6%..-10.4%) | +2.8% / **+7.6%** | — |
+| Boxes-only (`boxes + int[]`), MT, `256 + N/2` | 53.4 (-58.7%) | 3.8 ms (12.3%) | -23.8% | +2.7% / **+6.1%** | — |
+| **Boxes-only (`boxes + int[]`), 1T, `256 + N/2` (shipped)** | **53.4 (-58.7%)** | **4.6 ms (11.3%)** | **-23.8%** (1T cold -22.9%, 2T warm -24.1%, ctrl +0.4%) | **+0.9% / +3.2%** (5 rounds, ctrl -0.1%) | **-20.1%** (ctrl +0.2%; `1458678` refused -1.6%) |
 
-### Step 4 — Real Users & Lazy Query-Count Gate (`256 + N / 32`, non-blocking `Monitor.TryEnter`)
+Why **boxes-only 1T at `256 + N/2`** was chosen:
 
-| Caller | Median (`OLD -> NEW`) | Range | `OLD -> OLD` Control |
-|---|---|---|---|
-| `MeshOffset` (`d=+0.05*diag`, parallel, 5 `Success` models, lazy gate) | **-25.0%** | -36.3% to -22.0% | -0.6% |
-| `MeshOffset` (5 `InvalidInput` early-refusal models, serial, 9 rounds, lazy gate) | **0.0%** | -1.2% to +0.8% (`1458678`: **-0.9%**, was +5.6%) | -0.5% |
-| Short runs (`Q = 1, 10, 50, 200`, 10 models, fresh tree, lazy gate) | **+1.2%** (`Q=200`) | `0 B` flat memory on all 10 models (`Q=1`: 8–26 us) | +2.5% |
-| Multi-threaded lazy crossover (`2T`, `Q = max(40k, 5*thresh)`, 10 models) | **-26.5%** | -37.6% to +4.8% (1 build/tree, bit-equal) | +0.9% |
-| `Remesher` (`AfterRefinement`, 10 models, default parallel proj) | **-3.65%** | -9.4% to +0.1% | +1.05% |
-| `Remesher` (`Inline`, 3 models `0,1,2`) | **-13.8%** | -16.5% to -8.3% | -0.4% |
+- Eliminating the 80 B/tri corner copy cuts flat memory by **58.7%** (`53.4 B/tri`, 0.54–20.32 MB) and cuts single-threaded copy time to **11.3% of `Build()`** (0.4–12.4 ms with `GC.AllocateUninitializedArray` + `stackalloc` DFS), while keeping **66%** of the bare query gain (`-23.8%` 1T warm, `-22.9%` 1T cold, `-24.1%` 2T warm, all bit-identical) and **71%** of `MeshOffset`'s whole-run gain (`-20.1%` vs `-28.3%`).
+- Multi-threaded copy added `origOfSlot` allocation and threadpool wake-up jitter that worsened the worst-case bound (`+21.7%` at `N/8`, `+6.1%` at `N/2`), whereas single-threaded copy stays strictly below `+3.2%` across all 10 models when runs stop immediately after the copy triggers at `256 + N/2`.
+- Short and early-refusal runs (`1458678`: `-1.6%`) allocate `0 B` of flat arrays.
 
 ### Step 4 — `FindNearestHitTriangle`, `FindAllHitTriangles`, `SegmentParity` (`perf-g7-flat-step4`)
 
@@ -61,7 +55,7 @@ dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-repair 
 
 | Query / Caller | Profile `boxes+read` | Median (`OLD -> NEW`) | Range / Detail | `OLD -> OLD` Control |
 |---|---:|---|---|---|
-| `FindNearestHitTriangle` (1T / 2T) | **77.9%** (`kern=12.3%`) | **-35.4%** / **-34.9%** | -45.7% to -23.2% | +1.8% |
-| `FindAllHitTriangles` (1T / 2T) | **76.2%** (`kern=14.5%`) | **-38.2%** / **-38.6%** | -49.6% to -27.6% | +1.0% |
-| `SegmentParity` (1T / 2T) | **82.8%** (`kern=11.6%`) | **-38.8%** / **-37.8%** | -47.2% to -23.2% | +0.5% |
-| `MeshRobustRepair` (damaged copy, 10 models, bit-equal) | — | **-0.25%** | -19.9% (`1432740`) to +5.0% (`368147`) | -1.1% |
+| `FindNearestHitTriangle` (1T / 2T) | **77.9%** (`kern=12.3%`) | **-31.6%** / **-27.3%** | -42.3% to -17.4% (180k bit-equal) | +1.4% |
+| `FindAllHitTriangles` (1T / 2T) | **76.2%** (`kern=14.5%`) | **-31.0%** / **-28.0%** | -49.5% to -13.3% (180k bit-equal) | 0.0% |
+| `SegmentParity` (1T / 2T) | **82.8%** (`kern=11.6%`) | **-29.1%** / **-30.5%** | -38.3% to -15.9% (180k bit-equal) | +1.9% |
+| `MeshRobustRepair` (damaged copy, 10 models, bit-equal, `256+N/2`) | — | **+0.25%** (no whole-run gain; stays Draft) | -3.2% to +3.6% (`368147`: **+0.9%**, was +5.0%) | -0.9% |

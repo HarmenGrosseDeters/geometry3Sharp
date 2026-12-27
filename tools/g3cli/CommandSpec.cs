@@ -190,13 +190,14 @@ namespace g3cli
             var values = new Dictionary<string, object>();
             foreach (var kv in raw)
                 values[kv.Key] = ConvertText(Find(kv.Key), kv.Value);
-            return Validate(values);
+            return Validate(values, new HashSet<string>(raw.Keys));
         }
 
         /// <summary> Validated arguments from a JSON object (MCP tools/call arguments). </summary>
         public Args ParseJson(JsonElement? arguments)
         {
             var values = new Dictionary<string, object>();
+            var provided = new HashSet<string>();
             if (arguments.HasValue && arguments.Value.ValueKind != JsonValueKind.Null) {
                 if (arguments.Value.ValueKind != JsonValueKind.Object)
                     throw new CommandException(ResultCodes.InvalidArguments, "arguments must be an object");
@@ -207,12 +208,13 @@ namespace g3cli
                     if (prop.Value.ValueKind == JsonValueKind.Null)
                         continue;
                     values[p.Name] = ConvertJson(p, prop.Value);
+                    provided.Add(p.Name);
                 }
             }
-            return Validate(values);
+            return Validate(values, provided);
         }
 
-        Args Validate(Dictionary<string, object> values)
+        Args Validate(Dictionary<string, object> values, HashSet<string> provided)
         {
             foreach (Param p in Params) {
                 if (values.ContainsKey(p.Name) == false) {
@@ -225,12 +227,14 @@ namespace g3cli
                         $"'{p.Name}' must be one of {string.Join(", ", p.Enum)}, got '{values[p.Name]}'");
                 }
             }
-            return new Args(values);
+            return new Args(values, provided);
         }
 
         static bool IsBoolText(string s)
         {
-            return s == "true" || s == "false" || s == "1" || s == "0";
+            return string.Equals(s, "true", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(s, "false", StringComparison.OrdinalIgnoreCase)
+                || s == "1" || s == "0";
         }
 
         static object ConvertText(Param p, string s)
@@ -247,8 +251,8 @@ namespace g3cli
                         return i;
                     break;
                 case ParamType.Boolean:
-                    if (s == "true" || s == "1") return true;
-                    if (s == "false" || s == "0") return false;
+                    if (string.Equals(s, "true", StringComparison.OrdinalIgnoreCase) || s == "1") return true;
+                    if (string.Equals(s, "false", StringComparison.OrdinalIgnoreCase) || s == "0") return false;
                     break;
             }
             throw new CommandException(ResultCodes.InvalidArguments, $"'{p.Name}' expects {TypeName(p.Type)}, got '{s}'");
@@ -289,7 +293,12 @@ namespace g3cli
     public class Args
     {
         readonly Dictionary<string, object> values;
-        public Args(Dictionary<string, object> values) { this.values = values; }
+        readonly HashSet<string> provided;
+        public Args(Dictionary<string, object> values, HashSet<string> provided = null)
+        {
+            this.values = values;
+            this.provided = provided;
+        }
 
         /// <summary> cooperative cancellation token (set by timeout_ms or MCP server default timeout) </summary>
         public CancellationToken Cancellation { get; set; }
@@ -299,6 +308,8 @@ namespace g3cli
         internal TimeProvider Clock { get; set; } = TimeProvider.System;
 
         public bool Has(string name) { return values.ContainsKey(name); }
+        /// <summary> true when the argument was explicitly supplied by the caller (not only filled from Param.Default) </summary>
+        public bool WasProvided(string name) { return provided != null ? provided.Contains(name) : values.ContainsKey(name); }
         public string String(string name) { return Has(name) ? (string)values[name] : null; }
         public double Number(string name) { return Convert.ToDouble(values[name], CultureInfo.InvariantCulture); }
         public int Integer(string name) { return (int)values[name]; }

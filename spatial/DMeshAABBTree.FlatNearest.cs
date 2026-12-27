@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
-// Box tree: opt-in flat-array layout for FindNearestTriangle (#3369 experiment, off by default)
+// Box tree: opt-in flat-box layout for FindNearestTriangle (#3369 experiment, off by default)
 namespace g3
 {
     public partial class DMeshAABBTree3
@@ -16,15 +16,16 @@ namespace g3
 
         /// <summary>
         /// Experiment switch (#3369): when true, <see cref="FindNearestTriangle(Vector3d, double)"/> and
-        /// <see cref="FindNearestTriangle(Vector3d, out double, double)"/> build and query flat box and
-        /// leaf-ordered triangle corner arrays once enough queries have run to amortize the copy. Off by default.
+        /// <see cref="FindNearestTriangle(Vector3d, out double, double)"/> build and query a flat contiguous
+        /// box array plus leaf-ordered triangle ID array once enough queries have run to amortize the copy
+        /// without exceeding 5% worst-case overhead on runs stopping right after the copy. Off by default.
         /// </summary>
         internal bool UseFlatNearest = UseFlatNearestDefault;
 
         // Flat bounding box entry (56 bytes), patterned on FWFlatBox in DMeshAABBTree.FastWinding.cs.
         // Bounds are pre-padded by box_eps using the exact same operations as get_boxd / box_distance_sqr.
         // Children of a 2-child internal node sit at adjacent slots [First] and [First + 1].
-        //   Count >= 0 : leaf node; triangles are flat_nearest_tris[First .. First + Count - 1]
+        //   Count >= 0 : leaf node; triangle IDs are flat_nearest_tri_ids[First .. First + Count - 1]
         //   Count == -1: 1-child internal node; single child is flat_nearest_boxes[First]
         //   Count == -2: 2-child internal node; children are flat_nearest_boxes[First] and flat_nearest_boxes[First + 1]
         struct FlatNearestBox
@@ -34,30 +35,30 @@ namespace g3
             public int Count;
         }
 
-        // Triangle corners in leaf order alongside their mesh triangle ID (80 bytes).
-        struct FlatNearestTri
-        {
-            public Vector3d V0, V1, V2;
-            public int TriID;
-        }
-
         FlatNearestBox[] flat_nearest_boxes;
-        FlatNearestTri[] flat_nearest_tris;
+        int[] flat_nearest_tri_ids;
         int flat_nearest_build_gen;
         volatile int flat_nearest_built_gen = -1;
         int flat_nearest_queries;
         int flat_nearest_build_count;
         readonly object flat_nearest_lock = new object();
 
-        // Query-count threshold before building the flat arrays on demand.
-        // Scales linearly with triangle count (flat copy is O(N), per-query savings are O(log N)):
-        // 256 + N / 32 gives ~580 queries at 10k tris, ~1,981 at 55k tris, ~4,096 at 123k tris,
-        // and ~12,877 at 404k tris — matching the measured break-even query counts (~330–15,168)
-        // so short and early-refused runs allocate 0 bytes and pay no copy time while heavy callers
-        // trigger the flat arrays promptly.
+        // Query-count threshold before building the flat box arrays on demand: 256 + N / 2.
+        // Chosen so that runs stopping immediately after the copy stay below 5% whole-run overhead
+        // across all 10 Thingi10K models while keeping > 70% of MeshOffset's speedup.
         internal static int FlatNearestThreshold(int triangleCount)
         {
-            return 256 + (triangleCount >> 5);
+            return 256 + (triangleCount >> 1);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static T[] alloc_uninit<T>(int length) where T : unmanaged
+        {
+#if NET5_0_OR_GREATER
+            return GC.AllocateUninitializedArray<T>(length);
+#else
+            return new T[length];
+#endif
         }
 
         internal int FlatNearestBuildThreshold => FlatNearestThreshold(mesh.TriangleCount);
@@ -72,12 +73,12 @@ namespace g3
                 flat_nearest_built_gen = -1;
                 flat_nearest_queries = 0;
                 flat_nearest_boxes = null;
-                flat_nearest_tris = null;
+                flat_nearest_tri_ids = null;
             }
         }
 
         /// <summary>
-        /// Explicitly build (or rebuild if stale) the flat nearest arrays for the current built tree,
+        /// Explicitly build (or rebuild if stale) the flat box arrays for the current built tree,
         /// bypassing the lazy query-count threshold. Used by benchmarks and tests.
         /// </summary>
         internal void EnsureFlatNearestBuilt()
@@ -95,80 +96,89 @@ namespace g3
             }
         }
 
-        /// <summary> Exact byte size of the flat box + triangle arrays currently allocated on this tree (0 if not built). </summary>
+        /// <summary> Exact byte size of the flat box + triangle-ID arrays currently allocated on this tree (0 if not built). </summary>
         internal long FlatNearestMemoryBytes {
             get {
                 FlatNearestBox[] boxes = flat_nearest_boxes;
-                FlatNearestTri[] tris = flat_nearest_tris;
-                if (boxes == null || tris == null) return 0;
+                int[] triIds = flat_nearest_tri_ids;
+                if (boxes == null || triIds == null)
+                    return 0;
                 unsafe {
-                    return (long)boxes.Length * sizeof(FlatNearestBox) + (long)tris.Length * sizeof(FlatNearestTri);
+                    return (long)boxes.Length * sizeof(FlatNearestBox)
+                         + (long)triIds.Length * sizeof(int);
                 }
             }
         }
 
         internal int FlatNearestBoxCount => flat_nearest_boxes?.Length ?? 0;
-        internal int FlatNearestTriCount => flat_nearest_tris?.Length ?? 0;
+        internal int FlatNearestTriCount => flat_nearest_tri_ids?.Length ?? 0;
 
-        void build_flat_nearest()
+        unsafe void build_flat_nearest()
         {
             int nOrig = box_centers.size;
-            if (mesh.TriangleCount == 0 || nOrig == 0 || root_index < 0) {
+            int meshTris = mesh.TriangleCount;
+            if (meshTris == 0 || nOrig == 0 || root_index < 0) {
                 flat_nearest_boxes = null;
-                flat_nearest_tris = null;
+                flat_nearest_tri_ids = null;
                 return;
             }
 
-            int totalTris = 0;
-            for (int i = 0; i < nOrig; ++i) {
-                int idx = box_to_index[i];
-                if (idx < triangles_end)
-                    totalTris += index_list[idx];
-            }
-
-            var boxes = new FlatNearestBox[nOrig];
-            var tris = new FlatNearestTri[totalTris];
+            var boxes = alloc_uninit<FlatNearestBox>(nOrig);
+            var triIds = alloc_uninit<int>(meshTris);
             int maxBoxes = Math.Max(4 * nOrig, nOrig + 16);
+            int maxTris = Math.Max(4 * Math.Max(meshTris, 1), meshTris + 16);
 
-            var stack = new Stack<(int origBox, int dstSlot)>(128);
+            const int StackCap = 256;
+            int* stOrig = stackalloc int[StackCap];
+            int* stSlot = stackalloc int[StackCap];
+            Stack<(int origBox, int dstSlot)> overflow = null;
+
+            int sp = 0;
+            stOrig[sp] = root_index;
+            stSlot[sp] = 0;
+            sp++;
             int nextBox = 1;
             int nextTri = 0;
-            stack.Push((root_index, 0));
+            double eps = box_eps;
 
-            while (stack.Count > 0) {
-                var (orig, slot) = stack.Pop();
+            while (sp > 0 || (overflow != null && overflow.Count > 0)) {
+                int orig, slot;
+                if (overflow != null && overflow.Count > 0) {
+                    (orig, slot) = overflow.Pop();
+                } else {
+                    sp--;
+                    orig = stOrig[sp];
+                    slot = stSlot[sp];
+                }
 
                 Vector3d c = box_centers[orig];
                 Vector3d e = box_extents[orig];
-                double ex = e.x + box_eps;
-                double ey = e.y + box_eps;
-                double ez = e.z + box_eps;
-                boxes[slot].MinX = c.x - ex;
-                boxes[slot].MinY = c.y - ey;
-                boxes[slot].MinZ = c.z - ez;
-                boxes[slot].MaxX = c.x + ex;
-                boxes[slot].MaxY = c.y + ey;
-                boxes[slot].MaxZ = c.z + ez;
+                double ex = e.x + eps;
+                double ey = e.y + eps;
+                double ez = e.z + eps;
+                ref FlatNearestBox b = ref boxes[slot];
+                b.MinX = c.x - ex;
+                b.MinY = c.y - ey;
+                b.MinZ = c.z - ez;
+                b.MaxX = c.x + ex;
+                b.MaxY = c.y + ey;
+                b.MaxZ = c.z + ez;
 
                 int idx = box_to_index[orig];
                 if (idx < triangles_end) {
                     int n = index_list[idx];
-                    if (nextTri + n > tris.Length) {
-                        if (nextTri + n > Math.Max(4 * Math.Max(totalTris, 1), totalTris + 16)) {
+                    if (nextTri + n > triIds.Length) {
+                        if (nextTri + n > maxTris) {
                             flat_nearest_boxes = null;
-                            flat_nearest_tris = null;
+                            flat_nearest_tri_ids = null;
                             return;
                         }
-                        Array.Resize(ref tris, Math.Max(tris.Length * 2, nextTri + n));
+                        Array.Resize(ref triIds, Math.Max(triIds.Length * 2, nextTri + n));
                     }
-                    boxes[slot].First = nextTri;
-                    boxes[slot].Count = n;
-                    for (int i = 1; i <= n; ++i) {
-                        int ti = index_list[idx + i];
-                        ref FlatNearestTri ft = ref tris[nextTri++];
-                        mesh.GetTriVertices(ti, ref ft.V0, ref ft.V1, ref ft.V2);
-                        ft.TriID = ti;
-                    }
+                    b.First = nextTri;
+                    b.Count = n;
+                    for (int i = 1; i <= n; ++i)
+                        triIds[nextTri++] = index_list[idx + i];
                 } else {
                     int iChild1 = index_list[idx];
                     if (iChild1 < 0) {
@@ -176,43 +186,55 @@ namespace g3
                         if (nextBox + 1 > boxes.Length) {
                             if (nextBox + 1 > maxBoxes) {
                                 flat_nearest_boxes = null;
-                                flat_nearest_tris = null;
+                                flat_nearest_tri_ids = null;
                                 return;
                             }
                             Array.Resize(ref boxes, Math.Max(boxes.Length * 2, nextBox + 1));
+                            b = ref boxes[slot];
                         }
                         int s1 = nextBox++;
-                        boxes[slot].First = s1;
-                        boxes[slot].Count = -1;
-                        stack.Push((c1, s1));
+                        b.First = s1;
+                        b.Count = -1;
+                        if (sp < StackCap) {
+                            stOrig[sp] = c1; stSlot[sp] = s1; sp++;
+                        } else {
+                            if (overflow == null) overflow = new Stack<(int, int)>(64);
+                            overflow.Push((c1, s1));
+                        }
                     } else {
                         int c1 = iChild1 - 1;
                         int c2 = index_list[idx + 1] - 1;
                         if (nextBox + 2 > boxes.Length) {
                             if (nextBox + 2 > maxBoxes) {
                                 flat_nearest_boxes = null;
-                                flat_nearest_tris = null;
+                                flat_nearest_tri_ids = null;
                                 return;
                             }
                             Array.Resize(ref boxes, Math.Max(boxes.Length * 2, nextBox + 2));
+                            b = ref boxes[slot];
                         }
                         int s1 = nextBox;
                         nextBox += 2;
-                        boxes[slot].First = s1;
-                        boxes[slot].Count = -2;
-                        // Push second child first so child 1's subtree and leaves are laid out contiguously first.
-                        stack.Push((c2, s1 + 1));
-                        stack.Push((c1, s1));
+                        b.First = s1;
+                        b.Count = -2;
+                        if (sp + 2 <= StackCap) {
+                            stOrig[sp] = c2; stSlot[sp] = s1 + 1; sp++;
+                            stOrig[sp] = c1; stSlot[sp] = s1; sp++;
+                        } else {
+                            if (overflow == null) overflow = new Stack<(int, int)>(64);
+                            overflow.Push((c2, s1 + 1));
+                            overflow.Push((c1, s1));
+                        }
                     }
                 }
             }
 
             if (nextBox != boxes.Length)
                 Array.Resize(ref boxes, nextBox);
-            if (nextTri != tris.Length)
-                Array.Resize(ref tris, nextTri);
+            if (nextTri != triIds.Length)
+                Array.Resize(ref triIds, nextTri);
 
-            flat_nearest_tris = tris;
+            flat_nearest_tri_ids = triIds;
             flat_nearest_boxes = boxes;
             Interlocked.Increment(ref flat_nearest_build_count);
         }
@@ -227,23 +249,23 @@ namespace g3
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        bool try_get_flat_nearest(out FlatNearestBox[] boxes, out FlatNearestTri[] tris)
+        bool try_get_flat_nearest(out FlatNearestBox[] boxes, out int[] triIds)
         {
             // Volatile read of flat_nearest_built_gen establishes acquire ordering before reading arrays.
             int gen = flat_nearest_build_gen;
             if (flat_nearest_built_gen == gen) {
                 boxes = flat_nearest_boxes;
-                tris = flat_nearest_tris;
+                triIds = flat_nearest_tri_ids;
                 return boxes != null;
             }
-            return try_build_flat_nearest_slow(gen, out boxes, out tris);
+            return try_build_flat_nearest_slow(gen, out boxes, out triIds);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        bool try_build_flat_nearest_slow(int gen, out FlatNearestBox[] boxes, out FlatNearestTri[] tris)
+        bool try_build_flat_nearest_slow(int gen, out FlatNearestBox[] boxes, out int[] triIds)
         {
             boxes = null;
-            tris = null;
+            triIds = null;
             if (mesh.TriangleCount == 0 || root_index < 0 || box_centers.size == 0)
                 return false;
 
@@ -268,7 +290,7 @@ namespace g3
                     Monitor.Exit(flat_nearest_lock);
                 }
                 boxes = flat_nearest_boxes;
-                tris = flat_nearest_tris;
+                triIds = flat_nearest_tri_ids;
                 return boxes != null;
             }
             return false;
@@ -277,23 +299,23 @@ namespace g3
         int find_nearest_tri_flat_entry(Vector3d p, ref double fNearestSqr)
         {
             int tNearID = DMesh3.InvalidID;
-            if (!try_get_flat_nearest(out FlatNearestBox[] boxes, out FlatNearestTri[] tris)) {
+            if (!try_get_flat_nearest(out FlatNearestBox[] boxes, out int[] triIds)) {
                 find_nearest_tri(root_index, p, ref fNearestSqr, ref tNearID);
                 return tNearID;
             }
 
             Func<int, bool> filter = TriangleFilterF;
             if (filter == null)
-                find_nearest_flat(boxes, tris, 0, ref p, ref fNearestSqr, ref tNearID);
+                find_nearest_flat(mesh, boxes, triIds, 0, ref p, ref fNearestSqr, ref tNearID);
             else
-                find_nearest_flat_filtered(boxes, tris, 0, ref p, ref fNearestSqr, ref tNearID, filter);
+                find_nearest_flat_filtered(mesh, boxes, triIds, 0, ref p, ref fNearestSqr, ref tNearID, filter);
             return tNearID;
         }
 
         // Exact iterative mirror of find_nearest_tri (unfiltered) with stackalloc LIFO stack.
         // Visits boxes and leaf triangles in the identical order and applies identical comparisons
         // (<= for 1-child, < for 2-child, d1 < d2 -> child 1 first else child 2 first).
-        static unsafe void find_nearest_flat(FlatNearestBox[] boxes, FlatNearestTri[] tris, int startSlot,
+        static unsafe void find_nearest_flat(DMesh3 mesh, FlatNearestBox[] boxes, int[] triIds, int startSlot,
             ref Vector3d p, ref double fNearestSqr, ref int tID)
         {
             const int StackCap = 128;
@@ -304,6 +326,7 @@ namespace g3
             double nearSqr = fNearestSqr;
             int nearID = tID;
             int slot = startSlot;
+            Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
 
             while (true) {
                 ref FlatNearestBox node = ref boxes[slot];
@@ -313,11 +336,12 @@ namespace g3
                 if (count >= 0) {
                     int end = first + count;
                     for (int i = first; i < end; ++i) {
-                        ref FlatNearestTri tri = ref tris[i];
-                        double dSqr = MeshQueries.TriDistanceSqr(ref tri.V0, ref tri.V1, ref tri.V2, ref p);
+                        int ti = triIds[i];
+                        mesh.GetTriVertices(ti, ref v0, ref v1, ref v2);
+                        double dSqr = MeshQueries.TriDistanceSqr(ref v0, ref v1, ref v2, ref p);
                         if (dSqr < nearSqr) {
                             nearSqr = dSqr;
-                            nearID = tri.TriID;
+                            nearID = ti;
                         }
                     }
                 } else if (count == -2) {
@@ -335,7 +359,7 @@ namespace g3
                                     slot = c1;
                                     continue;
                                 }
-                                find_nearest_flat(boxes, tris, c1, ref p, ref nearSqr, ref nearID);
+                                find_nearest_flat(mesh, boxes, triIds, c1, ref p, ref nearSqr, ref nearID);
                                 if (d2 < nearSqr) {
                                     slot = c2;
                                     continue;
@@ -355,7 +379,7 @@ namespace g3
                                     slot = c2;
                                     continue;
                                 }
-                                find_nearest_flat(boxes, tris, c2, ref p, ref nearSqr, ref nearID);
+                                find_nearest_flat(mesh, boxes, triIds, c2, ref p, ref nearSqr, ref nearID);
                                 if (d1 < nearSqr) {
                                     slot = c1;
                                     continue;
@@ -393,7 +417,7 @@ namespace g3
             tID = nearID;
         }
 
-        static unsafe void find_nearest_flat_filtered(FlatNearestBox[] boxes, FlatNearestTri[] tris, int startSlot,
+        static unsafe void find_nearest_flat_filtered(DMesh3 mesh, FlatNearestBox[] boxes, int[] triIds, int startSlot,
             ref Vector3d p, ref double fNearestSqr, ref int tID, Func<int, bool> filter)
         {
             const int StackCap = 128;
@@ -404,6 +428,7 @@ namespace g3
             double nearSqr = fNearestSqr;
             int nearID = tID;
             int slot = startSlot;
+            Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
 
             while (true) {
                 ref FlatNearestBox node = ref boxes[slot];
@@ -413,13 +438,14 @@ namespace g3
                 if (count >= 0) {
                     int end = first + count;
                     for (int i = first; i < end; ++i) {
-                        ref FlatNearestTri tri = ref tris[i];
-                        if (filter(tri.TriID) == false)
+                        int ti = triIds[i];
+                        if (filter(ti) == false)
                             continue;
-                        double dSqr = MeshQueries.TriDistanceSqr(ref tri.V0, ref tri.V1, ref tri.V2, ref p);
+                        mesh.GetTriVertices(ti, ref v0, ref v1, ref v2);
+                        double dSqr = MeshQueries.TriDistanceSqr(ref v0, ref v1, ref v2, ref p);
                         if (dSqr < nearSqr) {
                             nearSqr = dSqr;
-                            nearID = tri.TriID;
+                            nearID = ti;
                         }
                     }
                 } else if (count == -2) {
@@ -437,7 +463,7 @@ namespace g3
                                     slot = c1;
                                     continue;
                                 }
-                                find_nearest_flat_filtered(boxes, tris, c1, ref p, ref nearSqr, ref nearID, filter);
+                                find_nearest_flat_filtered(mesh, boxes, triIds, c1, ref p, ref nearSqr, ref nearID, filter);
                                 if (d2 < nearSqr) {
                                     slot = c2;
                                     continue;
@@ -457,7 +483,7 @@ namespace g3
                                     slot = c2;
                                     continue;
                                 }
-                                find_nearest_flat_filtered(boxes, tris, c2, ref p, ref nearSqr, ref nearID, filter);
+                                find_nearest_flat_filtered(mesh, boxes, triIds, c2, ref p, ref nearSqr, ref nearID, filter);
                                 if (d1 < nearSqr) {
                                     slot = c1;
                                     continue;
@@ -551,19 +577,19 @@ namespace g3
         int find_hit_triangle_flat_entry(ref Ray3d ray, ref Vector3d lineDirection, ref double fNearestT)
         {
             int tNearID = DMesh3.InvalidID;
-            if (!try_get_flat_nearest(out FlatNearestBox[] boxes, out FlatNearestTri[] tris)) {
+            if (!try_get_flat_nearest(out FlatNearestBox[] boxes, out int[] triIds)) {
                 find_hit_triangle(root_index, ref ray, ref lineDirection, ref fNearestT, ref tNearID);
                 return tNearID;
             }
             Func<int, bool> filter = TriangleFilterF;
             if (filter == null)
-                find_hit_triangle_flat(boxes, tris, 0, ref ray, ref lineDirection, ref fNearestT, ref tNearID);
+                find_hit_triangle_flat(mesh, boxes, triIds, 0, ref ray, ref lineDirection, ref fNearestT, ref tNearID);
             else
-                find_hit_triangle_flat_filtered(boxes, tris, 0, ref ray, ref lineDirection, ref fNearestT, ref tNearID, filter);
+                find_hit_triangle_flat_filtered(mesh, boxes, triIds, 0, ref ray, ref lineDirection, ref fNearestT, ref tNearID, filter);
             return tNearID;
         }
 
-        static unsafe void find_hit_triangle_flat(FlatNearestBox[] boxes, FlatNearestTri[] tris, int startSlot,
+        static unsafe void find_hit_triangle_flat(DMesh3 mesh, FlatNearestBox[] boxes, int[] triIds, int startSlot,
             ref Ray3d ray, ref Vector3d lineDirection, ref double fNearestT, ref int tID)
         {
             const int StackCap = 128;
@@ -575,6 +601,7 @@ namespace g3
             double nearT = fNearestT;
             int nearID = tID;
             int slot = startSlot;
+            Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
 
             while (true) {
                 ref FlatNearestBox node = ref boxes[slot];
@@ -584,11 +611,12 @@ namespace g3
                 if (count >= 0) {
                     int end = first + count;
                     for (int i = first; i < end; ++i) {
-                        ref FlatNearestTri tri = ref tris[i];
-                        if (IntrRay3Triangle3.Intersects(ref ray, ref lineDirection, ref tri.V0, ref tri.V1, ref tri.V2, out double rayt)) {
-                            if (rayt < nearT || (rayt == nearT && tri.TriID < nearID)) {
+                        int ti = triIds[i];
+                        mesh.GetTriVertices(ti, ref v0, ref v1, ref v2);
+                        if (IntrRay3Triangle3.Intersects(ref ray, ref lineDirection, ref v0, ref v1, ref v2, out double rayt)) {
+                            if (rayt < nearT || (rayt == nearT && ti < nearID)) {
                                 nearT = rayt;
-                                nearID = tri.TriID;
+                                nearID = ti;
                             }
                         }
                     }
@@ -608,7 +636,7 @@ namespace g3
                                     slot = c1;
                                     continue;
                                 }
-                                find_hit_triangle_flat(boxes, tris, c1, ref ray, ref lineDirection, ref nearT, ref nearID);
+                                find_hit_triangle_flat(mesh, boxes, triIds, c1, ref ray, ref lineDirection, ref nearT, ref nearID);
                                 if (t2 <= nearT + e) {
                                     slot = c2;
                                     continue;
@@ -628,7 +656,7 @@ namespace g3
                                     slot = c2;
                                     continue;
                                 }
-                                find_hit_triangle_flat(boxes, tris, c2, ref ray, ref lineDirection, ref nearT, ref nearID);
+                                find_hit_triangle_flat(mesh, boxes, triIds, c2, ref ray, ref lineDirection, ref nearT, ref nearID);
                                 if (t1 <= nearT + e) {
                                     slot = c1;
                                     continue;
@@ -665,7 +693,7 @@ namespace g3
             tID = nearID;
         }
 
-        static unsafe void find_hit_triangle_flat_filtered(FlatNearestBox[] boxes, FlatNearestTri[] tris, int startSlot,
+        static unsafe void find_hit_triangle_flat_filtered(DMesh3 mesh, FlatNearestBox[] boxes, int[] triIds, int startSlot,
             ref Ray3d ray, ref Vector3d lineDirection, ref double fNearestT, ref int tID, Func<int, bool> filter)
         {
             const int StackCap = 128;
@@ -677,6 +705,7 @@ namespace g3
             double nearT = fNearestT;
             int nearID = tID;
             int slot = startSlot;
+            Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
 
             while (true) {
                 ref FlatNearestBox node = ref boxes[slot];
@@ -686,13 +715,14 @@ namespace g3
                 if (count >= 0) {
                     int end = first + count;
                     for (int i = first; i < end; ++i) {
-                        ref FlatNearestTri tri = ref tris[i];
-                        if (filter(tri.TriID) == false)
+                        int ti = triIds[i];
+                        if (filter(ti) == false)
                             continue;
-                        if (IntrRay3Triangle3.Intersects(ref ray, ref lineDirection, ref tri.V0, ref tri.V1, ref tri.V2, out double rayt)) {
-                            if (rayt < nearT || (rayt == nearT && tri.TriID < nearID)) {
+                        mesh.GetTriVertices(ti, ref v0, ref v1, ref v2);
+                        if (IntrRay3Triangle3.Intersects(ref ray, ref lineDirection, ref v0, ref v1, ref v2, out double rayt)) {
+                            if (rayt < nearT || (rayt == nearT && ti < nearID)) {
                                 nearT = rayt;
-                                nearID = tri.TriID;
+                                nearID = ti;
                             }
                         }
                     }
@@ -712,7 +742,7 @@ namespace g3
                                     slot = c1;
                                     continue;
                                 }
-                                find_hit_triangle_flat_filtered(boxes, tris, c1, ref ray, ref lineDirection, ref nearT, ref nearID, filter);
+                                find_hit_triangle_flat_filtered(mesh, boxes, triIds, c1, ref ray, ref lineDirection, ref nearT, ref nearID, filter);
                                 if (t2 <= nearT + e) {
                                     slot = c2;
                                     continue;
@@ -732,7 +762,7 @@ namespace g3
                                     slot = c2;
                                     continue;
                                 }
-                                find_hit_triangle_flat_filtered(boxes, tris, c2, ref ray, ref lineDirection, ref nearT, ref nearID, filter);
+                                find_hit_triangle_flat_filtered(mesh, boxes, triIds, c2, ref ray, ref lineDirection, ref nearT, ref nearID, filter);
                                 if (t1 <= nearT + e) {
                                     slot = c1;
                                     continue;
@@ -771,13 +801,13 @@ namespace g3
 
         int find_all_hit_triangles_flat_entry(List<int> hitTriangles, ref Ray3d ray, ref Vector3d lineDirection, double fMaxDist, bool perturbed)
         {
-            if (!try_get_flat_nearest(out FlatNearestBox[] boxes, out FlatNearestTri[] tris))
+            if (!try_get_flat_nearest(out FlatNearestBox[] boxes, out int[] triIds))
                 return find_all_hit_triangles(root_index, hitTriangles, ref ray, ref lineDirection, fMaxDist, perturbed);
-            return find_all_hit_triangles_flat(boxes, tris, 0, hitTriangles, ref ray, ref lineDirection, fMaxDist, perturbed, TriangleFilterF);
+            return find_all_hit_triangles_flat(mesh, boxes, triIds, 0, hitTriangles, ref ray, ref lineDirection, fMaxDist, perturbed, TriangleFilterF);
         }
 
         // Exact iterative DFS mirror of find_all_hit_triangles (preserves child1-before-child2 hitTriangles list order).
-        static unsafe int find_all_hit_triangles_flat(FlatNearestBox[] boxes, FlatNearestTri[] tris, int startSlot,
+        static unsafe int find_all_hit_triangles_flat(DMesh3 mesh, FlatNearestBox[] boxes, int[] triIds, int startSlot,
             List<int> hitTriangles, ref Ray3d ray, ref Vector3d lineDirection, double fMaxDist, bool perturbed, Func<int, bool> filter)
         {
             const int StackCap = 128;
@@ -787,6 +817,7 @@ namespace g3
             double lim = fMaxDist + MathUtil.ZeroTolerancef;
             int hitCount = 0;
             int slot = startSlot;
+            Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
 
             while (true) {
                 ref FlatNearestBox node = ref boxes[slot];
@@ -797,24 +828,26 @@ namespace g3
                     int end = first + count;
                     if (perturbed) {
                         for (int i = first; i < end; ++i) {
-                            ref FlatNearestTri tri = ref tris[i];
-                            if (filter != null && filter(tri.TriID) == false)
+                            int ti = triIds[i];
+                            if (filter != null && filter(ti) == false)
                                 continue;
-                            if (ExactRayTriangle.RayHitPerturbedDirection(ray.Origin, lineDirection, tri.V0, tri.V1, tri.V2) != ExactRayTriangle.Miss) {
+                            mesh.GetTriVertices(ti, ref v0, ref v1, ref v2);
+                            if (ExactRayTriangle.RayHitPerturbedDirection(ray.Origin, lineDirection, v0, v1, v2) != ExactRayTriangle.Miss) {
                                 if (hitTriangles != null)
-                                    hitTriangles.Add(tri.TriID);
+                                    hitTriangles.Add(ti);
                                 hitCount++;
                             }
                         }
                     } else {
                         for (int i = first; i < end; ++i) {
-                            ref FlatNearestTri tri = ref tris[i];
-                            if (filter != null && filter(tri.TriID) == false)
+                            int ti = triIds[i];
+                            if (filter != null && filter(ti) == false)
                                 continue;
-                            if (IntrRay3Triangle3.Intersects(ref ray, ref lineDirection, ref tri.V0, ref tri.V1, ref tri.V2, out double rayt)) {
+                            mesh.GetTriVertices(ti, ref v0, ref v1, ref v2);
+                            if (IntrRay3Triangle3.Intersects(ref ray, ref lineDirection, ref v0, ref v1, ref v2, out double rayt)) {
                                 if (rayt < fMaxDist) {
                                     if (hitTriangles != null)
-                                        hitTriangles.Add(tri.TriID);
+                                        hitTriangles.Add(ti);
                                     hitCount++;
                                 }
                             }
@@ -832,7 +865,7 @@ namespace g3
                                 slot = c1;
                                 continue;
                             }
-                            hitCount += find_all_hit_triangles_flat(boxes, tris, c1, hitTriangles, ref ray, ref lineDirection, fMaxDist, perturbed, filter);
+                            hitCount += find_all_hit_triangles_flat(mesh, boxes, triIds, c1, hitTriangles, ref ray, ref lineDirection, fMaxDist, perturbed, filter);
                             slot = c2;
                             continue;
                         }
@@ -860,16 +893,16 @@ namespace g3
 
         int segment_parity_flat_entry(ref Ray3d ray, ref Vector3d lineDirection, double length)
         {
-            if (!try_get_flat_nearest(out FlatNearestBox[] boxes, out FlatNearestTri[] tris)) {
+            if (!try_get_flat_nearest(out FlatNearestBox[] boxes, out int[] triIds)) {
                 int refHits = segment_crossings(root_index, ref ray, ref lineDirection, length);
                 return refHits < 0 ? -1 : refHits & 1;
             }
-            int hits = segment_crossings_flat(boxes, tris, 0, ref ray, ref lineDirection, length);
+            int hits = segment_crossings_flat(mesh, boxes, triIds, 0, ref ray, ref lineDirection, length);
             return hits < 0 ? -1 : hits & 1;
         }
 
         // Exact iterative DFS mirror of segment_crossings (TriangleFilterF is not asked, matching SegmentParity).
-        static unsafe int segment_crossings_flat(FlatNearestBox[] boxes, FlatNearestTri[] tris, int startSlot,
+        static unsafe int segment_crossings_flat(DMesh3 mesh, FlatNearestBox[] boxes, int[] triIds, int startSlot,
             ref Ray3d ray, ref Vector3d lineDirection, double length)
         {
             const int StackCap = 128;
@@ -879,6 +912,7 @@ namespace g3
             double reach = length + MathUtil.ZeroTolerancef;
             int totalHits = 0;
             int slot = startSlot;
+            Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
 
             while (true) {
                 ref FlatNearestBox node = ref boxes[slot];
@@ -888,14 +922,14 @@ namespace g3
                 if (count >= 0) {
                     int end = first + count;
                     for (int i = first; i < end; ++i) {
-                        ref FlatNearestTri tri = ref tris[i];
-                        if (ExactRayTriangle.RayHitPerturbedDirection(ray.Origin, lineDirection, tri.V0, tri.V1, tri.V2) == ExactRayTriangle.Miss)
+                        mesh.GetTriVertices(triIds[i], ref v0, ref v1, ref v2);
+                        if (ExactRayTriangle.RayHitPerturbedDirection(ray.Origin, lineDirection, v0, v1, v2) == ExactRayTriangle.Miss)
                             continue;
-                        Vector3d n = (tri.V1 - tri.V0).Cross(tri.V2 - tri.V0);
+                        Vector3d n = (v1 - v0).Cross(v2 - v0);
                         double along = n.Dot(ray.Direction);
                         if (!(Math.Abs(along) > 1e-4 * n.Length))
                             return -1;
-                        if (n.Dot(tri.V0 - ray.Origin) / along < length)
+                        if (n.Dot(v0 - ray.Origin) / along < length)
                             totalHits++;
                     }
                 } else if (count == -2) {
@@ -910,7 +944,7 @@ namespace g3
                                 slot = c1;
                                 continue;
                             }
-                            int sub = segment_crossings_flat(boxes, tris, c1, ref ray, ref lineDirection, length);
+                            int sub = segment_crossings_flat(mesh, boxes, triIds, c1, ref ray, ref lineDirection, length);
                             if (sub < 0)
                                 return -1;
                             totalHits += sub;

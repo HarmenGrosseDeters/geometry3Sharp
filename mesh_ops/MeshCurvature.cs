@@ -31,6 +31,9 @@ namespace gs
     ///   - boundary vertices get one-sided values: the deficit against pi (the geodesic curvature of the boundary,
     ///     0 at a straight boundary of a plane) and the normal part of grad A / A_M over their fan; bowtie
     ///     vertices (several fans) the values over all fans. Both are computed, but not Valid;
+    ///   - a vertex whose angle weighted normals cancel within the rounding of the computation (the rim of a sheet of zero thickness, two triangles
+    ///     back to back; also the tip of a needle more than some 1e7 times as long as wide) has H = 0 and is not Valid; its K needs no normal
+    ///     and is kept. Two sides that are triangulated differently and far from the origin are apart by the rounding of their coordinates and count as a body;
     ///   - a vertex without area (no triangles, or only degenerate ones) gets 0 and is not Valid; no output is NaN
     ///     or infinite (a value that would overflow is set to 0 and the vertex is not Valid; the Voronoi areas are
     ///     formed from the cotangents, so they do not overflow before the area does).
@@ -49,7 +52,7 @@ namespace gs
         public Vector3d[] MeanCurvatureNormal;
         /// <summary> per vertex id: the angle deficit (2 pi, or pi at the boundary, minus the angle sum) </summary>
         public double[] AngleDeficit;
-        /// <summary> per vertex id: interior, manifold (one fan), with area and finite values, not at a degenerate triangle </summary>
+        /// <summary> per vertex id: interior, manifold (one fan), with area, a normal and finite values, not at a degenerate triangle </summary>
         public bool[] Valid;
         /// <summary> number of Valid vertices, of boundary and bowtie vertices, and of degenerate triangles (see the class) </summary>
         public int ValidVertices, BoundaryVertices, BowtieVertices, DegenerateTriangles;
@@ -69,6 +72,7 @@ namespace gs
             var angleSum = new double[nv];
             var gradient = new Vector3d[nv];
             var normal = new Vector3d[nv];
+            var normalError = new double[nv];
             var atDegenerate = new bool[nv];
             var p = new Vector3d[3];
             var angle = new double[3];
@@ -123,11 +127,13 @@ namespace gs
                 }
                 Vector3d n = cross / dblArea;
                 double area = 0.5 * dblArea;
+                double unitError = MeshAnalysisNormals.UnitNormalError(lmax2, dblArea);
                 bool obtuse = dot[0] < 0 || dot[1] < 0 || dot[2] < 0;
                 for (int j = 0; j < 3; ++j) {
                     int j1 = (j + 1) % 3, j2 = (j + 2) % 3;
                     gradient[t[j]] += 0.5 * n.Cross(p[j2] - p[j1]);
                     normal[t[j]] += angle[j] * n;
+                    normalError[t[j]] += angle[j] * unitError;
                     double a;
                     if (obtuse == false) {
                         // cot(angle at k) = dot_k / (2 area), formed first (the products of lengths and dots overflow far sooner)
@@ -149,7 +155,7 @@ namespace gs
                 if (!(am > 0))
                     continue;
                 Vector3d kn = gradient[vid] / am;
-                Vector3d nrm = MeshAnalysisNormals.Unit(normal[vid]);
+                Vector3d nrm = MeshAnalysisNormals.CancelledUnit(normal[vid], normalError[vid]);
                 double h = 0.5 * kn.Dot(nrm), k = deficit / am;
                 if (kn.IsFinite == false || double.IsInfinity(h) || double.IsNaN(h) || double.IsInfinity(k) || double.IsNaN(k))
                     continue;
