@@ -374,6 +374,8 @@ namespace gs
                             VolumeGuardRetried = guard_refill(useLoop, snapshot);
                         else if (FallBackToConstrained && snapshot.Covers(FillTriangles) && !whole_fill_is_sound(snapshot))
                             ConstrainedFallbackUsed = guard_refill(useLoop, snapshot);
+                        // no other fill was possible, and what this one moved around the hole cuts the mesh now: none is right
+                        if (!VolumeGuardRetried && !ConstrainedFallbackUsed && moved_mesh_crosses(useLoop, snapshot)) break;
                         SurroundingsRemeshed = !VolumeGuardRetried && !ConstrainedFallbackUsed;
                     }
                     if (guarded && RefineAndFair && FillVertices.Length > 0)
@@ -437,6 +439,20 @@ namespace gs
             if (CountSlivers(Mesh, changed.ToArray()) > 0) return false;
             HashSet<int> judged = new HashSet<int>(FillTriangles);
             return changed.TrueForAll(judged.Contains) || !FillIntersectsMesh(Mesh, changed);
+        }
+
+        // true if a triangle that the fill added or moved intersects the mesh, and the triangles that were there before did not. FillIsSound looks at FillTriangles only:
+        // around the sharp edge of a thin wedge that region can vanish, while the edge beside it is pulled through the other side
+        bool moved_mesh_crosses(EdgeLoop useLoop, RegionSnapshot snapshot)
+        {
+            if (!snapshot.Covers(FillTriangles)) return false;
+            List<int> changed = snapshot.Changed();
+            HashSet<int> judged = new HashSet<int>(FillTriangles);
+            if (changed.TrueForAll(judged.Contains) || !FillIntersectsMesh(Mesh, changed)) return false;
+            RegionSnapshot filled = snapshot.OfTheFill(FillTriangles);
+            bool before = snapshot.Restore(useLoop, FillTriangles) && FillIntersectsMesh(Mesh, snapshot.Recorded());
+            if (!filled.Restore(useLoop, null)) RestoreIncomplete = true;
+            return !before;
         }
 
         // The unconstrained fill lost volume: undo it and try the constrained fill. If that one is declined, the unconstrained fill is put back from a record of it,
@@ -908,6 +924,9 @@ namespace gs
                 sorted.Sort();
                 return sorted;
             }
+
+            /// <summary> the triangles of the input that were recorded </summary>
+            public IEnumerable<int> Recorded() => triangles.Keys;
 
             /// <summary> true if Restore() would find everything the fill changed recorded (nothing is changed) </summary>
             public bool Covers(int[] fillTriangles)
