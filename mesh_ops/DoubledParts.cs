@@ -498,7 +498,6 @@ namespace gs
             readonly List<Vector3d> points;
             readonly int[] face;
             readonly Dictionary<int, int> of;
-            readonly double height;
             // the edges of the lines that were looked at
             readonly HashSet<Index2i> done = new HashSet<Index2i>();
             // of each patch: is there a wall in it, and beside which wall lies it if there is none
@@ -508,15 +507,13 @@ namespace gs
             /// <summary> some triangles are lines </summary>
             public bool Lines;
 
-            // height: of the triangles that are on the line, as a share of their length
-            public AroundEdge(DoubledPartChambers chambers, List<Group> groups, Dictionary<Index2i, List<int>> edges, List<Vector3d> points, int[] face, Dictionary<int, int> patches, double height)
+            public AroundEdge(DoubledPartChambers chambers, List<Group> groups, Dictionary<Index2i, List<int>> edges, List<Vector3d> points, int[] face, Dictionary<int, int> patches)
             {
                 this.chambers = chambers;
                 this.groups = groups;
                 this.edges = edges;
                 this.points = points;
                 this.face = face;
-                this.height = height;
                 of = patches;
             }
 
@@ -596,7 +593,7 @@ namespace gs
                     }
             }
 
-            bool IsWall(int t) { return IsLine(groups[t].Corners, points, height) == false; }
+            bool IsWall(int t) { return IsLine(groups[t].Corners, points) == false; }
 
             // the triangles that leave the line a-b at its edge e
             List<DoubledPartChambers.Wall> WallsAt(Index2i e, Vector3d a, Vector3d b)
@@ -636,24 +633,18 @@ namespace gs
         // a triangle that closes a T-junction can be so high, as a share of its length (corners in single precision are off by so much)
         const double Low = 1e-7;
 
-        // is the triangle a line up to this height, with one corner between the two others? The walls of a thin layer can be as low, but two of their corners are close to each other
-        static bool IsLine(Index3i t, List<Vector3d> points, double height)
+        // is the triangle a line up to this, with one corner between the two others? The walls of a thin layer can be as low, but two of their corners are close to each other
+        static bool IsLine(Index3i t, List<Vector3d> points)
         {
             Vector3d a = points[t.a], b = points[t.b], c = points[t.c];
             for (int k = 0; k < 2 && (a.DistanceSquared(b) < b.DistanceSquared(c) || a.DistanceSquared(b) < c.DistanceSquared(a)); ++k)
                 (a, b, c) = (b, c, a);
             double off = MeshAnalysisNormals.Unit(b - a).Cross(c - a).Length;
-            return DoubledPartChambers.OffLine(c, a, b, height) == false && (off < 0.01 * Math.Min(a.Distance(c), b.Distance(c)) || DoubledPartChambers.OffLine(c, a, b, 0) == false);
+            return DoubledPartChambers.OffLine(c, a, b, Low) == false && (off < 0.01 * Math.Min(a.Distance(c), b.Distance(c)) || DoubledPartChambers.OffLine(c, a, b, 0) == false);
         }
 
         // the chambers between the patches of a body, null if the order of the triangles around an edge is not clear or a patch has no two sides
         static DoubledPartChambers ChambersOf(List<Patch> body, List<Group> groups, Dictionary<Index2i, List<int>> edges, List<Vector3d> points, int[] face, List<Patch> noWalls)
-        {
-            // (the walls of a thin layer can have such corners too. Then they have no order as lines)
-            return ChambersOf(body, groups, edges, points, face, noWalls, Low) ?? ChambersOf(body, groups, edges, points, face, noWalls, 0);
-        }
-
-        static DoubledPartChambers ChambersOf(List<Patch> body, List<Group> groups, Dictionary<Index2i, List<int>> edges, List<Vector3d> points, int[] face, List<Patch> noWalls, double height)
         {
             var of = new Dictionary<int, int>();
             var chambers = new DoubledPartChambers(body.Count);
@@ -664,7 +655,7 @@ namespace gs
                     of[t] = k;
             }
             var seen = new HashSet<Index2i>();
-            var around = new AroundEdge(chambers, groups, edges, points, face, of, height);
+            var around = new AroundEdge(chambers, groups, edges, points, face, of);
             foreach (Patch p in body)
                 foreach (int t in p.Triangles)
                     for (int j = 0; j < 3; ++j) {
@@ -870,7 +861,7 @@ namespace gs
                 bool any = false;
                 for (int k = 0; k < part.Triangles.Count; ++k) {
                     int i = part.Triangles[k];
-                    if (groups[i].Both == false || IsLine(groups[i].Corners, points, Low) != line)
+                    if (groups[i].Both == false || IsLine(groups[i].Corners, points) != line)
                         continue;
                     any = true;
                     // (inside the part. Where the copies cancel, the other side is the same)
