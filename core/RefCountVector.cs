@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -236,32 +236,30 @@ namespace g3
         }
 
 
+        internal void Reserve(int minCapacity)
+        {
+            ref_counts.Reserve(minCapacity);
+        }
+
         public void trim(int maxIndex)
         {
             free_indices = new DVector<int>();
             ref_counts.resize(maxIndex);
             int valid = maxIndex;
-            int blockSize = ref_counts.BlockCount;
-            int fullBlocks = maxIndex / blockSize;
-            int rem = maxIndex - fullBlocks * blockSize;
-            for (int b = 0; b <= fullBlocks; ++b) {
-                int n = (b < fullBlocks) ? blockSize : rem;
-                if (n == 0)
-                    break;
-                short[] data = ref_counts.RawBlock(b);
-                int baseIdx = b * blockSize;
+            if (maxIndex > 0) {
+                short[] data = ref_counts.RawBuffer;
                 int k = 0;
 #if NET8_0_OR_GREATER
                 if (Vector256.IsHardwareAccelerated) {
                     Vector256<short> zero = Vector256<short>.Zero;
-                    int vecEnd = n - Vector256<short>.Count;
+                    int vecEnd = maxIndex - Vector256<short>.Count;
                     ref short r0 = ref MemoryMarshal.GetArrayDataReference(data);
                     for (; k <= vecEnd; k += Vector256<short>.Count) {
                         Vector256<short> v = Vector256.LoadUnsafe(ref Unsafe.Add(ref r0, k));
                         if (Vector256.LessThanOrEqualAny(v, zero)) {
                             for (int j = 0; j < Vector256<short>.Count; ++j) {
                                 if (data[k + j] <= 0) {
-                                    free_indices.Add(baseIdx + k + j);
+                                    free_indices.Add(k + j);
                                     valid--;
                                 }
                             }
@@ -269,9 +267,9 @@ namespace g3
                     }
                 }
 #endif
-                for (; k < n; ++k) {
+                for (; k < maxIndex; ++k) {
                     if (data[k] <= 0) {
-                        free_indices.Add(baseIdx + k);
+                        free_indices.Add(k);
                         valid--;
                     }
                 }

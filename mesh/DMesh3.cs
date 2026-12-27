@@ -256,6 +256,43 @@ namespace g3
         }
 
 
+        internal void ReserveCapacity(int vertexCap, int triangleCap, int edgeCap = -1)
+        {
+            if (vertexCap > 0) {
+                long v3 = (long)vertexCap * 3;
+                if (v3 <= DVector<double>.MaxArrayLength) {
+                    vertices.Reserve((int)v3);
+                    if (normals != null) normals.Reserve((int)v3);
+                    if (colors != null) colors.Reserve((int)v3);
+                }
+                long v2 = (long)vertexCap * 2;
+                if (uv != null && v2 <= DVector<float>.MaxArrayLength)
+                    uv.Reserve((int)v2);
+                vertices_refcount.Reserve(vertexCap);
+                vertex_edges.Reserve(vertexCap);
+            }
+            if (triangleCap > 0) {
+                long t3 = (long)triangleCap * 3;
+                if (t3 <= DVector<int>.MaxArrayLength) {
+                    triangles.Reserve((int)t3);
+                    triangle_edges.Reserve((int)t3);
+                }
+                triangles_refcount.Reserve(triangleCap);
+                if (triangle_groups != null)
+                    triangle_groups.Reserve(triangleCap);
+            }
+            if (edgeCap < 0 && triangleCap > 0) {
+                long est = ((long)triangleCap * 3 + 1) / 2 + 16;
+                edgeCap = (int)Math.Min(DVector<int>.MaxArrayLength / 4, est);
+            }
+            if (edgeCap > 0) {
+                long e4 = (long)edgeCap * 4;
+                if (e4 <= DVector<int>.MaxArrayLength)
+                    edges.Reserve((int)e4);
+                edges_refcount.Reserve(edgeCap);
+            }
+        }
+
         /// <summary>
         /// Copy IMesh into this mesh. Currently always compacts.
         /// [TODO] if we get dense hint, we could be smarter w/ vertex map, etc
@@ -283,6 +320,7 @@ namespace g3
             uv = (bUVs && copy.HasVertexUVs) ? new DVector<float>() : null;
             triangle_groups = (copy.HasTriangleGroups) ? new DVector<int>() : null;
 
+            ReserveCapacity(copy.VertexCount, copy.TriangleCount, copy is DMesh3 dm ? dm.EdgeCount : -1);
 
             // [TODO] if we knew some of these were dense we could copy directly...
 

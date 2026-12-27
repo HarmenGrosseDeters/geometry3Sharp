@@ -274,6 +274,19 @@ namespace g3
                 doubleVertices.Clear();
 
                 DVector<short> tri_attribs = new DVector<short>();
+                Stream baseStream = reader.BaseStream;
+                int safeTris = totalTris;
+                if (baseStream.CanSeek) {
+                    long maxFromStream = Math.Max(0L, (baseStream.Length - baseStream.Position) / 50L);
+                    if (safeTris > maxFromStream)
+                        safeTris = (int)Math.Min(int.MaxValue / 3, maxFromStream);
+                } else if (safeTris > 1000000) {
+                    safeTris = 1000000;
+                }
+                if (safeTris > 0) {
+                    Objects[0].Vertices.Reserve(safeTris * 3);
+                    tri_attribs.Reserve(safeTris);
+                }
 
                 int nRead = 0;
                 try {
@@ -406,6 +419,26 @@ namespace g3
                 Objects = new List<STLSolid>();
                 doubleVertices.Clear();
 
+                int estAsciiTris = 0;
+                if (reader is StreamReader sr && sr.BaseStream.CanSeek) {
+                    long remBytes = Math.Max(0L, sr.BaseStream.Length - sr.BaseStream.Position);
+                    long est = remBytes / 240L;
+                    if (activeLimits != null && activeLimits.HasTrianglesLimit && est > activeLimits.EffectiveTrianglesCap)
+                        est = activeLimits.EffectiveTrianglesCap;
+                    if (est > 10000000L)
+                        est = 10000000L;
+                    estAsciiTris = (int)est;
+                }
+                Action<STLSolid> addSolid = (STLSolid s) => {
+                    if (Objects.Count == 0 && estAsciiTris > 0) {
+                        s.Vertices.Reserve(estAsciiTris * 3);
+                        var d = new DVectorArray3d();
+                        d.Reserve(estAsciiTris * 3);
+                        doubleVertices[s] = d;
+                    }
+                    Objects.Add(s);
+                };
+
                 int nLines = 0;
                 while (reader.Peek() >= 0) {
                     if (activeLimits != null && (nLines & 63) == 0 && activeLimits.Cancel.IsCancellationRequested)
@@ -439,7 +472,7 @@ namespace g3
                         if (ReadOptions.RejectsPosition(options, x, y, z))
                             return ReadOptions.NonFinitePosition(x, y, z);
                         if (Objects.Count == 0) {       // handle bad STL: a vertex before any solid / facet
-                            Objects.Add(new STLSolid() { Name = "unknown_solid" });
+                            addSolid(new STLSolid() { Name = "unknown_solid" });
                             in_solid = true;
                         }
                         append_vertex(x, y, z);
@@ -455,7 +488,7 @@ namespace g3
 
                     } else if (tokens[0].Equals("facet", StringComparison.OrdinalIgnoreCase)) {
                         if ( in_solid == false ) {      // handle bad STL
-                            Objects.Add(new STLSolid() { Name = "unknown_solid" });
+                            addSolid(new STLSolid() { Name = "unknown_solid" });
                             in_solid = true;
                         }
                         if (in_facet && vertices_in_facet != 3)
@@ -485,7 +518,7 @@ namespace g3
                             newObj.Name = tokens[1];
                         else
                             newObj.Name = "object_" + Objects.Count;
-                        Objects.Add(newObj);
+                        addSolid(newObj);
                         in_solid = true;
 
 
@@ -600,7 +633,7 @@ namespace g3
         {
             if (sources == null)
                 return fileAttributes;
-            var result = new DVector<short>();
+            var result = new DVector<short>(sources.Count);
             foreach (int ti in sources)
                 result.Add(fileAttributes[ti]);
             return result;
@@ -610,6 +643,8 @@ namespace g3
         protected virtual void BuildMesh_NoMerge(STLSolid solid, IMeshBuilder builder)
         {
             /*int meshID = */builder.AppendNewMesh(false, false, false, false);
+            if (builder is DMesh3Builder dmb)
+                dmb.ReserveActiveMesh(solid.Vertices.Count, solid.Vertices.Count / 3, solid.Vertices.Count);
 
             DVectorArray3d dv = double_vertices(solid);
             if (dv != null) {
@@ -727,8 +762,10 @@ namespace g3
             DVectorArray3d dv = double_vertices(solid);
             if (dv != null) {
                 int ND = dv.Count;
+                int nTrisD = ND / 3;
                 int[] mapD = new int[ND];
-                var uniqueD = new Dictionary<Vector3d, int>();
+                var uniqueD = new Dictionary<Vector3d, int>(nTrisD / 2 + 16);
+                var uniquePosD = new List<Vector3d>(nTrisD / 2 + 16);
                 long uniqueCount = 0;
                 for (int vi = 0; vi < ND; ++vi) {
                     if (activeLimits != null && (vi & 255) == 0) check_cancel();
@@ -741,10 +778,16 @@ namespace g3
                             uniqueCount++;
                             check_vertex_cap(uniqueCount);
                         }
-                        int vid = builder.AppendVertex(v.x, v.y, v.z);
+                        int vid = uniquePosD.Count;
+                        uniquePosD.Add(v);
                         uniqueD[v] = vid;
                         mapD[vi] = vid;
                     }
+                }
+                builder.ReserveActiveMesh(uniquePosD.Count, nTrisD);
+                for (int i = 0; i < uniquePosD.Count; ++i) {
+                    Vector3d v = uniquePosD[i];
+                    builder.AppendVertex(v.x, v.y, v.z);
                 }
                 append_mapped_triangles(solid, builder, mapD);
                 return builder.Meshes[0];
@@ -752,9 +795,11 @@ namespace g3
 
             DVectorArray3f vertices = solid.Vertices;
             int N = vertices.Count;
+            int nTris = N / 3;
             int[] mapV = new int[N];
 
-            Dictionary<Vector3f, int> uniqueV = new Dictionary<Vector3f, int>();
+            Dictionary<Vector3f, int> uniqueV = new Dictionary<Vector3f, int>(nTris / 2 + 16);
+            var uniquePosF = new List<Vector3f>(nTris / 2 + 16);
             long uniqueCountF = 0;
             for (int vi = 0; vi < N; ++vi) {
                 if (activeLimits != null && (vi & 255) == 0) check_cancel();
@@ -767,10 +812,16 @@ namespace g3
                         uniqueCountF++;
                         check_vertex_cap(uniqueCountF);
                     }
-                    int vid = builder.AppendVertex(v.x, v.y, v.z);
+                    int vid = uniquePosF.Count;
+                    uniquePosF.Add(v);
                     uniqueV[v] = vid;
                     mapV[vi] = vid;
                 }
+            }
+            builder.ReserveActiveMesh(uniquePosF.Count, nTris);
+            for (int i = 0; i < uniquePosF.Count; ++i) {
+                Vector3f v = uniquePosF[i];
+                builder.AppendVertex(v.x, v.y, v.z);
             }
 
             append_mapped_triangles(solid, builder, mapV);
@@ -784,6 +835,8 @@ namespace g3
         {
             DMesh3Builder builder = new DMesh3Builder();
             builder.AppendNewMesh(false, false, false, false);
+            int nTrisEst = solid.Vertices.Count / 3;
+            builder.ReserveActiveMesh(nTrisEst / 2 + 16, nTrisEst);
 
             DVectorArray3d dv = double_vertices(solid);
             if (dv != null) {

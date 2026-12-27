@@ -51,6 +51,8 @@ namespace g3
             uv = (bUVs && copy.uv != null) ? new DVector<float>() : null;
             triangle_groups = (copy.triangle_groups != null) ? new DVector<int>() : null;
 
+            ReserveCapacity(copy.VertexCount, copy.TriangleCount, copy.EdgeCount);
+
             // [TODO] if we knew some of these were dense we could copy directly...
 
             NewVertexInfo vinfo = new NewVertexInfo();

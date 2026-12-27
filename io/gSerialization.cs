@@ -712,7 +712,7 @@ namespace g3
             byte[] bytes = read_bytes(reader, N * sizeof(double), limits);
             double[] buffer = new double[N];
             Buffer.BlockCopy(bytes, 0, buffer, 0, bytes.Length);
-            vec.Initialize(buffer);
+            vec.AdoptExact(buffer);
         }
 
         public static void Store(DVector<float> vec, BinaryWriter writer)
@@ -737,7 +737,7 @@ namespace g3
             byte[] bytes = read_bytes(reader, N * sizeof(float), limits);
             float[] buffer = new float[N];
             Buffer.BlockCopy(bytes, 0, buffer, 0, bytes.Length);
-            vec.Initialize(buffer);
+            vec.AdoptExact(buffer);
         }
 
         public static void Store(DVector<int> vec, BinaryWriter writer)
@@ -762,7 +762,7 @@ namespace g3
             byte[] bytes = read_bytes(reader, N * sizeof(int), limits);
             int[] buffer = new int[N];
             Buffer.BlockCopy(bytes, 0, buffer, 0, bytes.Length);
-            vec.Initialize(buffer);
+            vec.AdoptExact(buffer);
         }
 
         public static void Store(DVector<short> vec, BinaryWriter writer)
@@ -787,7 +787,7 @@ namespace g3
             byte[] bytes = read_bytes(reader, N * sizeof(short), limits);
             short[] buffer = new short[N];
             Buffer.BlockCopy(bytes, 0, buffer, 0, bytes.Length);
-            vec.Initialize(buffer);
+            vec.AdoptExact(buffer);
         }
 
 

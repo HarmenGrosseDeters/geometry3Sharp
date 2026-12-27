@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections;
 using System.Diagnostics;
@@ -282,9 +282,9 @@ namespace g3 {
         protected virtual void InitializeVertexBufferForPass()
         {
             if (vBufferV.size < mesh.MaxVertexID)
-                vBufferV.resize(mesh.MaxVertexID + mesh.MaxVertexID / 5);
+                vBufferV.resize(mesh.MaxVertexID);
             if (vModifiedV.Length < mesh.MaxVertexID) {
-                vModifiedV = new bool[2 * mesh.MaxVertexID];
+                vModifiedV = new bool[mesh.MaxVertexID];
             } else {
                 Array.Clear(vModifiedV, 0, vModifiedV.Length);
             }

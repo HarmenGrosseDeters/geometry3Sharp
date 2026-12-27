@@ -902,93 +902,59 @@ namespace g3
 
         static void CopyDVectorDouble(DVector<double> verts, int count, Span<double> dst, Vector3d offset, bool hasOffset)
         {
-            int blockSize = verts.BlockCount;
-            int done = 0;
+            if (count <= 0)
+                return;
+            double[] src = verts.RawBuffer;
             if (!hasOffset) {
-                for (int b = 0; done < count; ++b) {
-                    int n = Math.Min(blockSize, count - done);
-                    verts.RawBlock(b).AsSpan(0, n).CopyTo(dst.Slice(done, n));
-                    done += n;
-                }
+                src.AsSpan(0, count).CopyTo(dst);
                 return;
             }
             double ox = offset.x, oy = offset.y, oz = offset.z;
-            for (int b = 0; done < count; ++b) {
-                int n = Math.Min(blockSize, count - done);
-                double[] block = verts.RawBlock(b);
-                int k = 0;
-                int phase = done % 3;
-                if (phase == 1) {
-                    if (k < n) dst[done + k] = block[k++] - oy;
-                    if (k < n) dst[done + k] = block[k++] - oz;
-                } else if (phase == 2) {
-                    if (k < n) dst[done + k] = block[k++] - oz;
-                }
-                while (k + 3 <= n) {
-                    dst[done + k] = block[k] - ox;
-                    dst[done + k + 1] = block[k + 1] - oy;
-                    dst[done + k + 2] = block[k + 2] - oz;
-                    k += 3;
-                }
-                if (k < n) {
-                    dst[done + k] = block[k++] - ox;
-                    if (k < n) dst[done + k] = block[k++] - oy;
-                }
-                done += n;
+            int k = 0;
+            while (k + 3 <= count) {
+                dst[k] = src[k] - ox;
+                dst[k + 1] = src[k + 1] - oy;
+                dst[k + 2] = src[k + 2] - oz;
+                k += 3;
+            }
+            if (k < count) {
+                dst[k] = src[k++] - ox;
+                if (k < count) dst[k] = src[k++] - oy;
             }
         }
 
         static void CopyDVectorFloat(DVector<double> verts, int count, Span<float> dst, Vector3d offset, bool hasOffset)
         {
-            int blockSize = verts.BlockCount;
-            int done = 0;
+            if (count <= 0)
+                return;
+            double[] src = verts.RawBuffer;
             if (!hasOffset) {
-                for (int b = 0; done < count; ++b) {
-                    int n = Math.Min(blockSize, count - done);
-                    double[] block = verts.RawBlock(b);
-                    for (int k = 0; k < n; ++k)
-                        dst[done + k] = (float)block[k];
-                    done += n;
-                }
+                for (int k = 0; k < count; ++k)
+                    dst[k] = (float)src[k];
                 return;
             }
             double ox = offset.x, oy = offset.y, oz = offset.z;
-            for (int b = 0; done < count; ++b) {
-                int n = Math.Min(blockSize, count - done);
-                double[] block = verts.RawBlock(b);
-                int k = 0;
-                int phase = done % 3;
-                if (phase == 1) {
-                    if (k < n) dst[done + k] = (float)(block[k++] - oy);
-                    if (k < n) dst[done + k] = (float)(block[k++] - oz);
-                } else if (phase == 2) {
-                    if (k < n) dst[done + k] = (float)(block[k++] - oz);
-                }
-                while (k + 3 <= n) {
-                    dst[done + k] = (float)(block[k] - ox);
-                    dst[done + k + 1] = (float)(block[k + 1] - oy);
-                    dst[done + k + 2] = (float)(block[k + 2] - oz);
-                    k += 3;
-                }
-                if (k < n) {
-                    dst[done + k] = (float)(block[k++] - ox);
-                    if (k < n) dst[done + k] = (float)(block[k++] - oy);
-                }
-                done += n;
+            int k2 = 0;
+            while (k2 + 3 <= count) {
+                dst[k2] = (float)(src[k2] - ox);
+                dst[k2 + 1] = (float)(src[k2 + 1] - oy);
+                dst[k2 + 2] = (float)(src[k2 + 2] - oz);
+                k2 += 3;
+            }
+            if (k2 < count) {
+                dst[k2] = (float)(src[k2++] - ox);
+                if (k2 < count) dst[k2] = (float)(src[k2++] - oy);
             }
         }
 
         static void CopyDVectorTriangles(DVector<int> tris, int nt, Span<int> dst, bool flip)
         {
             int count = nt * 3;
-            int blockSize = tris.BlockCount;
-            int done = 0;
+            if (count <= 0)
+                return;
+            int[] src = tris.RawBuffer;
             if (!flip) {
-                for (int b = 0; done < count; ++b) {
-                    int n = Math.Min(blockSize, count - done);
-                    tris.RawBlock(b).AsSpan(0, n).CopyTo(dst.Slice(done, n));
-                    done += n;
-                }
+                src.AsSpan(0, count).CopyTo(dst);
                 return;
             }
 
@@ -1644,12 +1610,8 @@ namespace g3
 
         static void SetFirstSpan<T>(DVector<T> dst, ReadOnlySpan<T> src, int count)
         {
-            for (int done = 0, block = 0; done < count; ++block) {
-                T[] target = dst.RawBlock(block);
-                int n = Math.Min(target.Length, count - done);
-                src.Slice(done, n).CopyTo(target);
-                done += n;
-            }
+            if (count > 0)
+                src.Slice(0, count).CopyTo(dst.RawBuffer);
         }
 
         static void AttachAttributeSpans(
@@ -2907,101 +2869,67 @@ namespace g3
 
         static void CopyDVectorToDoubleArray(DVector<double> src, int count, double[] dst, Vector3d offset, bool hasOffset)
         {
-            int blockSize = src.BlockCount;
-            int done = 0;
+            if (count <= 0)
+                return;
+            double[] buf = src.RawBuffer;
             if (!hasOffset) {
-                for (int b = 0; done < count; ++b) {
-                    int n = Math.Min(blockSize, count - done);
-                    Array.Copy(src.RawBlock(b), 0, dst, done, n);
-                    done += n;
-                }
+                Array.Copy(buf, 0, dst, 0, count);
                 return;
             }
             double ox = offset.x, oy = offset.y, oz = offset.z;
-            for (int b = 0; done < count; ++b) {
-                int n = Math.Min(blockSize, count - done);
-                double[] block = src.RawBlock(b);
-                int k = 0;
-                int phase = done % 3;
-                if (phase == 1) {
-                    if (k < n) dst[done + k] = block[k++] - oy;
-                    if (k < n) dst[done + k] = block[k++] - oz;
-                } else if (phase == 2) {
-                    if (k < n) dst[done + k] = block[k++] - oz;
-                }
-                while (k + 3 <= n) {
-                    dst[done + k] = block[k] - ox;
-                    dst[done + k + 1] = block[k + 1] - oy;
-                    dst[done + k + 2] = block[k + 2] - oz;
-                    k += 3;
-                }
-                if (k < n) {
-                    dst[done + k] = block[k++] - ox;
-                    if (k < n) dst[done + k] = block[k++] - oy;
-                }
-                done += n;
+            int k = 0;
+            while (k + 3 <= count) {
+                dst[k] = buf[k] - ox;
+                dst[k + 1] = buf[k + 1] - oy;
+                dst[k + 2] = buf[k + 2] - oz;
+                k += 3;
+            }
+            if (k < count) {
+                dst[k] = buf[k++] - ox;
+                if (k < count) dst[k] = buf[k++] - oy;
             }
         }
 
         static void CopyDVectorToFloatArray(DVector<double> src, int count, float[] dst, Vector3d offset, bool hasOffset)
         {
-            int blockSize = src.BlockCount;
-            int done = 0;
+            if (count <= 0)
+                return;
+            double[] buf = src.RawBuffer;
             if (!hasOffset) {
-                for (int b = 0; done < count; ++b) {
-                    int n = Math.Min(blockSize, count - done);
-                    double[] block = src.RawBlock(b);
-                    for (int k = 0; k < n; ++k)
-                        dst[done + k] = (float)block[k];
-                    done += n;
-                }
+                for (int k = 0; k < count; ++k)
+                    dst[k] = (float)buf[k];
                 return;
             }
             double ox = offset.x, oy = offset.y, oz = offset.z;
-            for (int b = 0; done < count; ++b) {
-                int n = Math.Min(blockSize, count - done);
-                double[] block = src.RawBlock(b);
-                int k = 0;
-                int phase = done % 3;
-                if (phase == 1) {
-                    if (k < n) dst[done + k] = (float)(block[k++] - oy);
-                    if (k < n) dst[done + k] = (float)(block[k++] - oz);
-                } else if (phase == 2) {
-                    if (k < n) dst[done + k] = (float)(block[k++] - oz);
-                }
-                while (k + 3 <= n) {
-                    dst[done + k] = (float)(block[k] - ox);
-                    dst[done + k + 1] = (float)(block[k + 1] - oy);
-                    dst[done + k + 2] = (float)(block[k + 2] - oz);
-                    k += 3;
-                }
-                if (k < n) {
-                    dst[done + k] = (float)(block[k++] - ox);
-                    if (k < n) dst[done + k] = (float)(block[k++] - oy);
-                }
-                done += n;
+            int k2 = 0;
+            while (k2 + 3 <= count) {
+                dst[k2] = (float)(buf[k2] - ox);
+                dst[k2 + 1] = (float)(buf[k2 + 1] - oy);
+                dst[k2 + 2] = (float)(buf[k2 + 2] - oz);
+                k2 += 3;
+            }
+            if (k2 < count) {
+                dst[k2] = (float)(buf[k2++] - ox);
+                if (k2 < count) dst[k2] = (float)(buf[k2++] - oy);
             }
         }
 
         static void CopyDVectorTrianglesToArray(DVector<int> tris, int nt, int[] dst, bool flip)
         {
             int count = nt * 3;
-            int blockSize = tris.BlockCount;
-            int done = 0;
+            if (count <= 0)
+                return;
+            int[] buf = tris.RawBuffer;
             if (!flip) {
-                for (int b = 0; done < count; ++b) {
-                    int n = Math.Min(blockSize, count - done);
-                    Array.Copy(tris.RawBlock(b), 0, dst, done, n);
-                    done += n;
-                }
+                Array.Copy(buf, 0, dst, 0, count);
                 return;
             }
 
             for (int t = 0; t < nt; ++t) {
                 int si = 3 * t;
-                dst[si] = tris[si];
-                dst[si + 1] = tris[si + 2];
-                dst[si + 2] = tris[si + 1];
+                dst[si] = buf[si];
+                dst[si + 1] = buf[si + 2];
+                dst[si + 2] = buf[si + 1];
             }
         }
 
@@ -3010,13 +2938,7 @@ namespace g3
             if (count == 0)
                 return Array.Empty<float>();
             float[] dst = new float[count];
-            int blockSize = src.BlockCount;
-            int done = 0;
-            for (int b = 0; done < count; ++b) {
-                int n = Math.Min(blockSize, count - done);
-                Array.Copy(src.RawBlock(b), 0, dst, done, n);
-                done += n;
-            }
+            Array.Copy(src.RawBuffer, 0, dst, 0, count);
             return dst;
         }
 
@@ -3025,13 +2947,7 @@ namespace g3
             if (count == 0)
                 return Array.Empty<int>();
             int[] dst = new int[count];
-            int blockSize = src.BlockCount;
-            int done = 0;
-            for (int b = 0; done < count; ++b) {
-                int n = Math.Min(blockSize, count - done);
-                Array.Copy(src.RawBlock(b), 0, dst, done, n);
-                done += n;
-            }
+            Array.Copy(src.RawBuffer, 0, dst, 0, count);
             return dst;
         }
     }

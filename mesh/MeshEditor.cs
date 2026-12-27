@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -916,6 +916,7 @@ namespace g3
         /// <summary> as AppendMesh(appendMesh, appendGID); mapV maps appendMesh vertex ids to new ids in Mesh </summary>
         public bool AppendMesh(IMesh appendMesh, out int[] mapV, int appendGID = -1)
         {
+            Mesh.ReserveCapacity(Mesh.VertexCount + appendMesh.VertexCount, Mesh.TriangleCount + appendMesh.TriangleCount);
             mapV = new int[appendMesh.MaxVertexID];
             foreach (int vid in appendMesh.VertexIndices() ) {
                 
@@ -943,6 +944,13 @@ namespace g3
         public static DMesh3 Combine(params IMesh[] appendMeshes )
         {
             DMesh3 m = new DMesh3(bWantTriGroups: true);
+            long totalV = 0, totalT = 0;
+            foreach (var mesh in appendMeshes) {
+                totalV += mesh.VertexCount;
+                totalT += mesh.TriangleCount;
+            }
+            if (totalV <= int.MaxValue && totalT <= int.MaxValue)
+                m.ReserveCapacity((int)totalV, (int)totalT);
             MeshEditor editor = new MeshEditor(m);
             var lacking = new List<Interval1i>();      // vertex ids of the meshes without normals
             foreach ( var mesh in appendMeshes ) {

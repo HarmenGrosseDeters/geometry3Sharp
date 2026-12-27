@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -38,6 +38,10 @@ namespace g3
 
         public void Resize(int count) {
             vector.resize(3 * count);
+        }
+
+        internal void Reserve(int count) {
+            vector.Reserve(3 * count);
         }
 
         public void Set(int i, T a, T b, T c) {
