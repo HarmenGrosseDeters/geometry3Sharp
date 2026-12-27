@@ -155,16 +155,33 @@ namespace geometry3Sharp.Tests
             Assert.Equal(!judged, r.ScriptAccepted[0]);
         }
 
-        static MeshRoundingRepair Apply(DMesh3 mesh, Edit edit, bool allow)
+        // #4338: that a part is too large is remembered, but only until an edit: here one takes the part down to the limit, and then it is judged
+        [Theory]
+        [InlineData(1001, false)] [InlineData(1002, true)]
+        public void APartThatShrinksToTheLimitIsJudgedAgain(int vertices, bool stillTooLarge)
         {
-            var r = new MeshRoundingRepair(mesh) { MaxDisplacement = 2, RemoveTinyComponents = false, Script = new List<Edit> { edit } };
+            DMesh3 m = DentedWithBall(vertices);
+            Vector3d dent = m.GetVertex(5);
+            // (an edge of the ball away from its split one)
+            int a = m.VertexIndices().Last(v => v < 700 && m.GetVertex(v).z < -0.7), b = m.VtxVerticesItr(a).Max();
+            var flatten = new Edit { Kind = Kind.Move, A = 5, P = Vector3d.Zero };
+            MeshRoundingRepair r = Apply(m, false, flatten, new Edit { Kind = Kind.Move, A = 5, P = dent },
+                new Edit { Kind = Kind.Collapse, A = a, B = b, P = (m.GetVertex(a) + m.GetVertex(b)) / 2 }, flatten);
+            Assert.Equal(new[] { true, true, true, stillTooLarge }, r.ScriptAccepted);
+        }
+
+        static MeshRoundingRepair Apply(DMesh3 mesh, Edit edit, bool allow) { return Apply(mesh, allow, edit); }
+
+        static MeshRoundingRepair Apply(DMesh3 mesh, bool allow, params Edit[] edits)
+        {
+            var r = new MeshRoundingRepair(mesh) { MaxDisplacement = 2, RemoveTinyComponents = false, Script = edits.ToList() };
             MeshRoundingRepair.AllowPartJumpsOnThisThread = allow;
             try {
                 r.Apply();
             } finally {
                 MeshRoundingRepair.AllowPartJumpsOnThisThread = false;
             }
-            Assert.Single(r.ScriptAccepted);
+            Assert.Equal(edits.Length, r.ScriptAccepted.Count);
             return r;
         }
 
