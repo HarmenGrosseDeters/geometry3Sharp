@@ -26,7 +26,7 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 concurrency:
-  group: tet-sample-envelope${{ inputs.mode == 'windows' && '-windows' || '' }}
+  group: tet-sample-envelope${{ (inputs.mode == 'windows' || inputs.mode == 'parts-count') && inputs.mode || '' }}
   cancel-in-progress: false
 
 permissions:
@@ -107,7 +107,7 @@ jobs:
           SHARDS: ${{ inputs.shards }}
         run: |
           echo "commit $(git rev-parse HEAD), $(nproc) cores, $(lscpu | grep 'Model name')" | tee rows.txt
-          if [ "$MODE" = parts-count ]; then git clone -q --depth 1 --filter=blob:none --no-checkout https://github.com/FreeCAD/FreeCAD-library.git "$RUNNER_TEMP/parts" && python3 -I benchmarks/TetEnvelopeMesher/parts_library.py count "$RUNNER_TEMP/parts" | tee -a rows.txt; exit; fi
+          if [ "$MODE" = parts-count ]; then git clone -q --depth 1 --no-checkout https://github.com/FreeCAD/FreeCAD-library.git "$RUNNER_TEMP/parts" && python3 -I benchmarks/TetEnvelopeMesher/parts_library.py count "$RUNNER_TEMP/parts" | tee -a rows.txt; exit; fi
           S=run_shard.sh; [ "$MODE" = other-pilot ] && { MODE=abc-pilot; [ "${{ matrix.shard }}" = 1 ] && MODE=web-pilot; }       # (two shards: five closed ones of each source)
           case "$MODE" in web*|abc*) S=run_other.sh;; esac; case "$MODE" in abc*) sudo apt-get update -q && sudo apt-get install -y -q p7zip-full;; esac
           bash benchmarks/TetEnvelopeMesher/$S "$MODE" ${{ matrix.shard }} "$SHARDS" benchmarks/TetEnvelopeMesher/bin/Release/net10.0/TetEnvelopeMesher.dll rows.txt
