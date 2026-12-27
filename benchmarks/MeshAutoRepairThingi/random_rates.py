@@ -31,7 +31,7 @@ BASES = {"thingi": f"{ra.THINGI_BASE}/resolve/main/", "web": "https://huggingfac
 SHARES = ("LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare")     # (of the driver's answer)
 REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
 # The paired comparison (#4098): the same file through this version of the library and through an older one, on the same machine
-OLD_SHA = "17862d490ead5e94a75c58d562a0041444b33b94"
+OLD_SHA = "20265431ae0c893e32abb371f79fe5ba83f27897"      # (the version of 22 December)
 OLD_DLL = os.path.join(tempfile.gettempdir(), "g3_old_library", "benchmarks", "MeshAutoRepairThingi", "bin", "Release", "net10.0", "MeshAutoRepairThingi.dll")
 PAIR = ("robust", "robust_old")
 CLEAN_BIN = os.path.join(ra.BENCH_DIR, "bin", "Release", "clean_reference")      # built here on first use: the input without repeated triangles, neighbours turned to agree
@@ -42,6 +42,7 @@ JUDGE_TIMEOUT_S = 300.0
 MAX_LOST = 0.001            # share of the surface seen from outside that may be missing (farther than 1 % of the diagonal), as PrintPrep
 MAX_ADDED = 0.001           # share of the result's surface that may be new and close no opening
 CANARY = "canary-boxes"     # two overlapping unit boxes, union volume 1.5
+CLEAR_POINTS = 20           # so many points must have a clear winding number before they decide about the solid
 SOLID_SHARE = 0.5           # a file counts as a solid if at most this share of the seen surface is seen from both sides
 
 LOOK = ("look_lid", "look_sheets", "look_hollow")       # the judge cannot decide these; they are listed, never counted as right, and somebody looks at each
@@ -100,6 +101,17 @@ def classify_robust(drv, j):
     if j["vis_lost_two"] > MAX_LOST:
         return "lost_open_surface", f"vis_lost_two={j['vis_lost_two']:.4f}"
     return "right", "ok"
+
+
+def classify_open(drv, j):
+    """The verdict without two faults of the measures on files with openings (#4098): a wall that lies inside the solid and is only seen through a hole of the file is no loss, and
+    where the winding number doesn't say what is solid (0.2 to 0.8) it can't show another solid. Every other limit stays."""
+    if not isinstance(j, dict) or not all(ra._is_finite_number(j.get(k)) for k in ("vis_lost_one_open", "wn_iou_clear", "wn_clear_union", "wn_guess", "lost_comp_area_frac_clear")):
+        return "not_judged", "missing_judge_key"
+    j = dict(j, vis_lost_one=j["vis_lost_one_open"])
+    if j["wn_iou_valid"] and j["wn_clear_union"] >= CLEAR_POINTS and j["wn_guess"] <= 1.0 - ra.WN_IOU_MIN:
+        j = dict(j, wn_iou=max(j["wn_iou"], j["wn_iou_clear"]), lost_comp_area_frac=min(j["lost_comp_area_frac"], j["lost_comp_area_frac_clear"]))
+    return classify_robust(drv, j)
 
 
 def classify(mode, drv, j, **kw):
@@ -165,6 +177,10 @@ def repair_and_judge(in_g3ar, mode, td, paired=False, clean=None):
             again, _, jl, jc, _ = ra._run_subprocess_json([ra.JUDGE_BIN, clean, out], JUDGE_TIMEOUT_S)
             row["again"] = "not_judged" if jl or jc or not again else verdict_without_marks(drv, again)
             row["again_iou"], row["plain_iou"] = (again or {}).get("wn_iou"), j.get("wn_iou")
+        if isinstance(drv, dict) and isinstance(j, dict) and not late and not crashed and not failed:
+            for k, m in (("open", j), ("again_open", row.get("again") and again)):       # (the same two judgements without the faults on files with openings)
+                if m:
+                    row[k] = classify_open(dict(drv, marks="ThickenedSurface"), dict(m, out_si_capped=False))[0]
         row["plain"] = verdict_without_marks(drv, j) if isinstance(drv, dict) and isinstance(j, dict) and not late and not crashed and not failed else verdict
     if isinstance(drv, dict):
         row["library"] = str(drv.get("library"))[-40:]
@@ -410,7 +426,7 @@ def main(argv=None):
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--source", choices=sorted(LISTS), required=True); p.add_argument("--first", type=int, default=0)
     p.add_argument("--count", type=int, default=5); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
-    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default="robust")
+    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default=",".join(PAIR))
     p = sp.add_parser("summary"); p.add_argument("rows", nargs="+"); p.add_argument("--planned", type=int, default=0)
     p.add_argument("--shards", type=int, default=0); p.add_argument("--without", default="", help="ids to leave out, separated by commas")
     a = ap.parse_args(argv)

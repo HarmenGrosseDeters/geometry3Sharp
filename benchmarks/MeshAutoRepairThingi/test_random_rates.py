@@ -47,6 +47,58 @@ class Judge(unittest.TestCase):
         self.assertEqual(rr.classify_robust(OK, j)[0], "right")
         self.assertEqual(self.verdict(two, two), "wrong_self_intersection")     # (the input had the crossing too: no excuse here)
 
+    def both(self, given, result, drv=OK):
+        j = judged(*given, *result)
+        return rr.classify_robust(drv, j)[0], rr.classify_open(drv, j)[0]
+
+    def test_a_body_inside_a_solid_seen_through_a_hole_may_go(self):
+        v, t = self.big
+        holed = (v, [f for f in t if not all(v[i][2] == 10 for i in f)])          # (no lid)
+        inner, turned = box(3, 3, 3, 7, 7, 7), (box(3, 3, 3, 7, 7, 7)[0], [(a, c, b) for a, b, c in box(3, 3, 3, 7, 7, 7)[1]])
+        self.assertEqual(self.both(merge(*holed, *inner), self.big), ("lost_surface", "right"))
+        self.assertEqual(self.both(merge(*holed, *turned), self.big), ("lost_surface", "lost_surface"))         # a hollow that was filled stays a loss
+        fin = merge(*box(10.5, 4, 2, 13, 4.5, 6), *holed)
+        self.assertNotEqual(self.both(merge(*holed, *inner), merge(*self.big, *box(4, 4, 11, 6, 6, 13)))[1], "right")
+        self.assertEqual(self.both(fin, self.big)[1], "lost_surface")
+
+    def hood(self, w):
+        """A flat open box over a room: a sheet (w = 0) or its walls of thickness w."""
+        def open_box(d):
+            v, t = box(-2 + d, -2 + d, 6, 12 - d, 12 - d, 7 - d)
+            return v, [f for f in t if not all(v[i][2] == 6 for i in f)]
+        outer = open_box(0)
+        if w == 0:
+            return outer
+        inner = open_box(w)
+        low = lambda m, x, y: next(i for i, p in enumerate(m[0]) if p[2] == 6 and (p[0] > 5) == x and (p[1] > 5) == y)
+        v, t = merge(*outer, inner[0], [(a, c, b) for a, b, c in inner[1]])
+        ring, n = [(False, False), (True, False), (True, True), (False, True)], len(outer[0])
+        for k in range(4):
+            (p, q), (r, u) = [[low(m, *ring[(k + d) % 4]) + (0 if m is outer else n) for d in (0, 1)] for m in (outer, inner)]
+            t += [(p, u, q), (p, r, u)]
+        return v, t
+
+    def test_a_room_under_a_sheet_is_no_solid(self):
+        block = box(16, 0, 0, 27, 11, 11)
+        posts = merge(*merge(*box(1, 1, 0, 2, 9, 5), *box(8, 1, 0, 9, 9, 5)), *block)
+        given, good = merge(*posts, *self.hood(0)), merge(*posts, *self.hood(0.05))
+        marked = dict(OK, marks="ThickenedSurface")
+        self.assertEqual(self.both(given, good, marked), ("other_solid", "right"))
+        self.assertNotEqual(self.both(given, merge(*good, *box(3, 2, 0.5, 7, 8, 4)), marked)[1], "right")       # a solid in the room
+        self.assertEqual(self.both(given, merge(*merge(*box(1, 1, 0, 2, 9, 5), *block), *self.hood(0.05)), marked)[1], "lost_surface")  # a post is gone
+        self.assertNotEqual(self.both(given, merge(*posts, *self.hood(0)), marked)[1], "right")
+        v, t = box(16.3, 0.3, 0.3, 26.7, 10.7, 10.7)
+        self.assertEqual(self.both(given, merge(*good, v, [(a, c, b) for a, b, c in t]), marked)[1], "other_solid")     # the block is only a shell
+        self.assertEqual(self.both(merge(*given, *box(17, 1, 11.05, 26, 10, 11.25)), good, marked)[1], "lost_body")     # a plate close to the block is gone
+
+    def test_a_room_whose_walls_face_both_ways_is_a_guess(self):
+        v, t = box(16, 0, 0, 22, 6, 6)
+        walls = ([], [])
+        for k in range(6):
+            f = t[2 * k:2 * k + 2]
+            walls = merge(*walls, [v[i] for g in f for i in g], [(0, 2, 1), (3, 5, 4)] if k in (0, 1) else [(0, 1, 2), (3, 4, 5)])
+        self.assertEqual(self.both(merge(*self.big, *walls), merge(*self.big, v, t)), ("other_solid", "other_solid"))
+
     def test_lost_fin(self):
         fin = merge(*self.big, *box(10, 4, 4, 13, 4.05, 6))
         self.assertEqual(self.verdict(fin, self.big), "lost_surface")
@@ -136,6 +188,10 @@ class Judge(unittest.TestCase):
         self.assertEqual(self.verdict(self.big, (self.big[0], self.big[1][1:])), "open_unrepaired")
 
     def test_missing_measure_is_never_right(self):
+        j = judged(*self.big, *self.big)
+        self.assertEqual(rr.classify_open(OK, j)[0], "right")
+        for k in ("vis_lost_one_open", "wn_iou_clear", "wn_clear_union", "wn_guess", "lost_comp_area_frac_clear"):
+            self.assertEqual(rr.classify_open(OK, {a: b for a, b in j.items() if a != k})[0], "not_judged", k)
         j = judged(*self.big, *self.big)
         for k in ("vis_lost_one", "vis_lost_two", "vis_samples", "vis_two_sided"):
             self.assertEqual(rr.classify_robust(OK, {**j, k: None})[0], "not_judged")

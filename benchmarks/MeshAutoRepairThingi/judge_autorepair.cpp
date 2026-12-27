@@ -1397,6 +1397,10 @@ struct ShapeReport {
     double hd_sym_rel = 0.0;
     bool wn_iou_valid = false;
     double wn_iou = 0.0;
+    double wn_iou_clear = 0.0;      // the same over the points where the input says clearly what is solid (winding number below 0.2 or above 0.8)
+    int wn_clear_union = 0;
+    double lost_comp_area_frac_clear = 0.0;     // lost_comp_area_frac, only from points with a winding number of the input above 0.8
+    double wn_guess = 0.0;          // share of the solid points that lie where the input is not clear, farther than 1 % of the diagonal from its surface
     int wn_in_inside = 0;
     int wn_out_inside = 0;
     int wn_intersection = 0;
@@ -1414,6 +1418,7 @@ struct ShapeReport {
     double vis_two_sided = 0.0;     // of the seen ones: seen from both sides, eg an open sheet or the inside of a bowl; such surface bounds no solid
     double vis_lost_one = 0.0;      // of the seen ones: one-sided and farther than 1 % of the diagonal from the output
     double vis_lost_two = 0.0;      // the same for the two-sided ones
+    double vis_lost_one_open = 0.0; // of vis_lost_one: the input is not solid on both sides there (a wall inside a solid that is only seen through a hole of the file may go)
     double vis_lost_one_fine = 0.0; // one-sided and farther than 0.2 % of the diagonal
     double hollow_filled = 0.0;     // share of all samples: seen from no side, and 1 % of the diagonal beside it the input is empty and the output solid (at least 0.5 % deep)
     double add_far = 0.0;           // share of the output's area farther than 2 % of the diagonal from the input (measured only if hd_out_to_in is above that)
@@ -1438,6 +1443,7 @@ static void visible_surface(const Mesh& In, const MeshReport& ri, const Mesh& Ou
     SplitMix64 rng(0x5649534942454c45ULL);
     const int N = 4000;
     const double eps = 1e-6 * ri.diag;
+    std::vector<Vec3> gone;     // 0.3 % of the diagonal to both sides of the one-sided lost samples
     std::vector<Vec3> beside;   // 1 % of the diagonal to both sides of the first 500 unseen samples
     int unseen = 0;
     int seen = 0, two = 0, lost1 = 0, lost2 = 0, fine1 = 0;
@@ -1477,7 +1483,11 @@ static void visible_surface(const Mesh& In, const MeshReport& ri, const Mesh& Ou
             two++;
             if (dist > 0.01 * ri.diag) lost2++;
         } else {
-            if (dist > 0.01 * ri.diag) lost1++;
+            if (dist > 0.01 * ri.diag) {
+                lost1++;
+                gone.push_back(p + n * (0.003 * ri.diag));
+                gone.push_back(p + n * (-0.003 * ri.diag));
+            }
             if (dist > 0.002 * ri.diag) fine1++;
         }
     }
@@ -1498,6 +1508,11 @@ static void visible_surface(const Mesh& In, const MeshReport& ri, const Mesh& Ou
     sr.vis_two_sided = two / static_cast<double>(seen);
     sr.vis_lost_one = lost1 / static_cast<double>(seen);
     sr.vis_lost_two = lost2 / static_cast<double>(seen);
+    std::vector<char> solid(gone.size(), 0);
+    parallel_for(gone.size(), 4, [&](size_t i, int) { solid[i] = std::fabs(mesh_winding_number(In, gone[i])) > 0.5; });
+    int open1 = 0;
+    for (size_t i = 0; i < solid.size(); i += 2) open1 += !(solid[i] && solid[i + 1]);
+    sr.vis_lost_one_open = open1 / static_cast<double>(seen);
     sr.vis_lost_one_fine = fine1 / static_cast<double>(seen);
 }
 
@@ -1632,6 +1647,7 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
         w_in[i] = mesh_winding_number(In, pts[i]);
         w_out[i] = mesh_winding_number(Out, pts[i]);
     });
+    int clear_both = 0, guess = 0;
     for (size_t i = 0; i < pts.size(); ++i) {
         double wi = w_in[i], wo = w_out[i];
         bool in_inside = (std::fabs(wi) > 0.5);
@@ -1640,8 +1656,17 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
         if (out_inside) sr.wn_out_inside++;
         if (in_inside && out_inside) sr.wn_intersection++;
         if (in_inside || out_inside) sr.wn_union++;
+        double ai = std::fabs(wi);
+        if (ai < 0.2 || ai > 0.8) {
+            clear_both += ai > 0.8 && out_inside;
+            sr.wn_clear_union += ai > 0.8 || out_inside;
+        } else if (out_inside && bvh_in.nearest_dist2(pts[i]) > 0.01 * 0.01 * ri.diag * ri.diag) {
+            guess++;
+        }
     }
 
+    sr.wn_iou_clear = sr.wn_clear_union > 0 ? clear_both / static_cast<double>(sr.wn_clear_union) : 0.0;
+    sr.wn_guess = sr.wn_out_inside > 0 ? guess / static_cast<double>(sr.wn_out_inside) : 0.0;
     double inc_frac = (ri.total_interior_edges > 0)
         ? (static_cast<double>(ri.inconsistent_edges) / static_cast<double>(ri.total_interior_edges))
         : 0.0;
@@ -1653,7 +1678,7 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
     // Per-component solid correspondence check (catches lost small/thin parts and invented extra bodies
     // regardless of mesh tessellation density). Up to 64 largest components by area per side.
     auto check_components = [&](const Mesh& Src, const MeshReport& rs, bool src_is_in,
-                                int& miss_count, double& miss_area_frac) {
+                                int& miss_count, double& miss_area_frac, double* miss_clear) {
         miss_count = 0;
         miss_area_frac = 0.0;
         if (!sr.wn_iou_valid || rs.comp_count <= 0 || rs.area <= 0.0) return;
@@ -1670,7 +1695,7 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
         });
 
         int checked = 0;
-        double miss_area = 0.0;
+        double miss_area = 0.0, clear_area = 0.0;
         for (int c : order) {
             if (checked >= 64) break;
             if (rs.comp_area[c] < 1e-5 * rs.area || comp_tris[c].empty()) continue;
@@ -1690,6 +1715,7 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
             double min_dim = min_positive_box_extent(rs.comp_box[c], cdiag);
             int src_inside = 0;
             int both_inside = 0;
+            int clear_inside = 0, clear_both = 0;
             std::vector<Vec3> qs;
             // 12 area-weighted samples per component: 6 along +n, 6 along -n
             // Half use ultra-near scale (handles tilted thin bars/plates), half use component min-extent scale.
@@ -1724,6 +1750,10 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
             for (size_t i = 0; i < qs.size(); ++i) {
                 bool in_in = (std::fabs(qi[i]) > 0.5);
                 bool out_in = (qo[i] > 0.5);
+                if (std::fabs(qi[i]) > 0.8) {
+                    clear_inside++;
+                    clear_both += out_in;
+                }
                 if (src_is_in) {
                     if (in_in) {
                         src_inside++;
@@ -1736,16 +1766,18 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
                     }
                 }
             }
+            if (clear_inside >= 3 && 4 * clear_both < clear_inside) clear_area += rs.comp_area[c];
             if (src_inside >= 3 && (4 * both_inside < src_inside)) {
                 miss_count++;
                 miss_area += rs.comp_area[c];
             }
         }
         miss_area_frac = miss_area / rs.area;
+        if (miss_clear) *miss_clear = clear_area / rs.area;
     };
 
-    check_components(In, ri, true, sr.lost_comp_count, sr.lost_comp_area_frac);
-    check_components(Out, ro, false, sr.invented_comp_count, sr.invented_comp_area_frac);
+    check_components(In, ri, true, sr.lost_comp_count, sr.lost_comp_area_frac, &sr.lost_comp_area_frac_clear);
+    check_components(Out, ro, false, sr.invented_comp_count, sr.invented_comp_area_frac, nullptr);
     return sr;
 }
 
@@ -1958,6 +1990,10 @@ int main(int argc, char** argv) {
     print_double_json("hd_sym_rel", sr.hd_sym_rel, true);
     std::printf("\"wn_iou_valid\":%s,", sr.wn_iou_valid ? "true" : "false");
     print_double_json("wn_iou", sr.wn_iou, true);
+    print_double_json("wn_iou_clear", sr.wn_iou_clear, true);
+    std::printf("\"wn_clear_union\":%d,", sr.wn_clear_union);
+    print_double_json("wn_guess", sr.wn_guess, true);
+    print_double_json("lost_comp_area_frac_clear", sr.lost_comp_area_frac_clear, true);
     std::printf("\"wn_in_inside\":%d,\"wn_out_inside\":%d,\"wn_intersection\":%d,\"wn_union\":%d,",
                 sr.wn_in_inside, sr.wn_out_inside, sr.wn_intersection, sr.wn_union);
     std::printf("\"lost_comp_count\":%d,", sr.lost_comp_count);
@@ -1968,6 +2004,7 @@ int main(int argc, char** argv) {
     print_double_json("vis_share", sr.vis_share, true);
     print_double_json("vis_two_sided", sr.vis_two_sided, true);
     print_double_json("vis_lost_one", sr.vis_lost_one, true);
+    print_double_json("vis_lost_one_open", sr.vis_lost_one_open, true);
     print_double_json("vis_lost_two", sr.vis_lost_two, true);
     print_double_json("vis_lost_one_fine", sr.vis_lost_one_fine, true);
     print_double_json("hollow_filled", sr.hollow_filled, true);
