@@ -131,7 +131,8 @@ static class Program
 
         bool applyOk = false;
         string exceptionStr = null;
-        string path = null, marks = null, reason = null;   // (robust only)
+        double lostPiece = double.NaN, filledPiece = double.NaN;
+        string path = null, marks = null, marksBefore = null, reason = null;   // (robust only)
         double effRepairTol = 0.0;
         double effMinEdge = 0.0;
         bool outIsClosed = false;
@@ -144,6 +145,9 @@ static class Program
                 mesh = robust.Mesh;
                 path = robust.ResultPath.ToString();
                 marks = robust.ResultLosses.ToString();
+                marksBefore = robust.MarksBefore.ToString();
+                lostPiece = robust.LostPieceLength;
+                filledPiece = robust.FilledPieceLength;
                 reason = Sanitize(robust.ResultReason);
                 if (mesh != null)
                     outIsClosed = mesh.IsClosed();
@@ -188,6 +192,9 @@ static class Program
             ("eff_min_edge", FmtDouble(effMinEdge)),
             ("path", JsonStr(path)),
             ("marks", JsonStr(marks)),
+            ("marks_before", JsonStr(marksBefore)),
+            ("lost_piece", double.IsNaN(lostPiece) ? "null" : FmtDouble(lostPiece)),
+            ("filled_piece", double.IsNaN(filledPiece) ? "null" : FmtDouble(filledPiece)),
             ("reason", JsonStr(reason)),
             ("exception", exceptionStr == null ? "null" : JsonStr(exceptionStr))
         }));

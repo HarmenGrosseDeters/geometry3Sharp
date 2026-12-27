@@ -21,6 +21,8 @@ namespace gs
 
         // ResultLosses without what mark_lost_pieces adds
         Losses lossesOfAll;
+        // (probe only)
+        public Losses MarksBefore { get { return lossesOfAll; } }
 
         // in the working frame (a share does not depend on it). After everything that asks ResultLosses for a decision: it only describes the result. A cancel ends the mark only
         void mark_lost_pieces(DMesh3 given)
