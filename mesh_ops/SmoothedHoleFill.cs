@@ -347,6 +347,7 @@ namespace gs
                     if (snapshot != null) {
                         double change = guard_change();
                         if (!double.IsNaN(change)) VolumeChange = change;
+                        if (judge_degenerate && shrunk_to_a_point()) break;     // (a flat part has no volume to lose)
                         bool loss = !double.IsNaN(change) && change < -VolumeGuard;
                         if (insideDeclined) {
                             // the fill inside the hole was not possible, and this one takes a large piece of the part away: none is right
@@ -1195,6 +1196,20 @@ namespace gs
             var seeds = new List<int>(FillTriangles);
             foreach (int tid in guardTris) if (partTris.Contains(tid)) seeds.Add(tid);
             return part_volume(seeds, out _, out _, out _) / partV0 < 1 - LostShare;
+        }
+
+        // The surroundings had no vertex to hold on to, and the smoothing drew the whole part into one point: a flat sheet of two triangles, whose rim is all it has
+        bool shrunk_to_a_point()
+        {
+            if (FillTriangles.Length == 0) return false;
+            double size = 0, left = 0;
+            foreach (Vector3d p in rim) size = Math.Max(size, (p - rim[0]).MaxAbs);
+            Vector3d first = Mesh.GetVertex(Mesh.GetTriangle(FillTriangles[0]).a);
+            foreach (int tid in FillTriangles) {
+                Index3i t = Mesh.GetTriangle(tid);
+                for (int k = 0; k < 3; ++k) left = Math.Max(left, (Mesh.GetVertex(t[k]) - first).MaxAbs);
+            }
+            return left <= 1e-6 * size;
         }
 
         // the volume of the parts connected to these triangles over edges. Each other opening is closed by a fan around the mean of its corners
