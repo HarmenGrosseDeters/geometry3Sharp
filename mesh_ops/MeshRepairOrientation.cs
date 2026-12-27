@@ -81,7 +81,9 @@ namespace gs
 			public double inFacing;
 		}
 		List<Component> Components = new List<Component>();
-		DMesh3 componentsOf;        // the mesh of Components: triangle ids mean nothing on another one
+		DMesh3 componentsOf;        // the mesh of Components and its ShapeTimestamp then: they say nothing about another mesh or a changed one
+		int componentsStamp;
+		internal int partSearches;          // (how often OrientComponents ran; for tests)
 
 
 
@@ -106,11 +108,16 @@ namespace gs
 		/// </summary>
 		public void OrientComponents()
 		{
-			componentsOf = Mesh;
-			if (KeepShortSeams == false) {
+			if (KeepShortSeams)
+				orient_patches();
+			else
 				orient_depth_first();
-				return;
-			}
+			componentsOf = Mesh; componentsStamp = Mesh.ShapeTimestamp;
+			++partSearches;
+		}
+
+		void orient_patches()
+		{
 			Components = new List<Component>();
 
 			// patches: union over consistently oriented interior edges
@@ -334,8 +341,8 @@ namespace gs
 
 		/// <summary>
 		/// For each component found by OrientComponents(), sum the area of triangles hit from the front and
-		/// from the back by rays from far outside (used by SolveGlobalOrientation). If Mesh was set to another mesh since
-		/// OrientComponents(), that is called for it first.
+		/// from the back by rays from far outside (used by SolveGlobalOrientation). If Mesh was changed or set to another
+		/// mesh since OrientComponents(), that is called again first.
 		/// </summary>
 		public void ComputeStatistics()
 		{
@@ -344,7 +351,7 @@ namespace gs
 		// stopWhenCertain: a component's sums can end as soon as no triangle left could change which one is larger
 		void compute_statistics(bool stopWhenCertain)
 		{
-			if (componentsOf != null && componentsOf != Mesh)
+			if (componentsOf != null && (componentsOf != Mesh || componentsStamp != Mesh.ShapeTimestamp))
 				OrientComponents();
 			if (Components.Count <= 1)
 				{ var s = this.Spatial; }  // make sure this exists (one component: its rays go through the tree of the mesh; else through a tree of the component, below)
@@ -625,8 +632,8 @@ namespace gs
 
 		/// <summary>
 		/// Reverse each component (from OrientComponents) that is hit from outside on its back side more than
-		/// on its front side (area weighted). Does nothing if OrientComponents() was not called; if Mesh was set to another
-		/// mesh since, that is called for it first.
+		/// on its front side (area weighted). Does nothing if OrientComponents() was not called; if Mesh was changed or
+		/// set to another mesh since, that is called again first.
 		/// </summary>
 		public void SolveGlobalOrientation()
 		{
@@ -637,6 +644,7 @@ namespace gs
 					editor.ReverseTriangles(c.triangles);
 				}
 			}
+			componentsStamp = Mesh.ShapeTimestamp;      // (the parts are still the same)
 		}
 
 

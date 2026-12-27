@@ -80,20 +80,76 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary> the parts found by OrientComponents are triangle ids of the mesh it ran on: another mesh gets its own </summary>
-        [Fact]
-        public void AnotherMesh_WithoutOrientComponents_GetsItsOwnParts()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AnotherMesh_WithoutOrientComponents_GetsItsOwnParts(bool sameStamp)
         {
             DMesh3 first = Sphere(Vector3d.Zero, 1, false), second = new DMesh3();
             // (the part inside out has the ids that the first mesh doesn't have)
             MeshEditor.Append(second, Sphere(new Vector3d(5, 0, 0), 1, false));
             MeshEditor.Append(second, Sphere(new Vector3d(9, 0, 0), 1, true));
+            while (sameStamp && first.ShapeTimestamp != second.ShapeTimestamp) {
+                DMesh3 older = first.ShapeTimestamp < second.ShapeTimestamp ? first : second;
+                older.SetVertex(0, older.GetVertex(0));
+            }
             var repair = new MeshRepairOrientation(first) { SplitLongTriangles = false };
             Solve(repair);
+            Assert.Equal(sameStamp, first.ShapeTimestamp == second.ShapeTimestamp);
             repair.Mesh = second;
             repair.SolveGlobalOrientation();
             DMesh3[] parts = MeshConnectedComponents.Separate(second);
             Assert.Equal(2, parts.Length);
             Assert.All(parts, p => Assert.True(Volume(p) > 0));
+        }
+
+        /// <summary> a part added, or a part taken away, after OrientComponents: the parts are found again </summary>
+        [Theory]
+        [InlineData(true, true)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(false, false)]
+        public void SameMesh_ChangedAfterOrientComponents(bool keepShortSeams, bool solvedBefore)
+        {
+            DMesh3 m = Sphere(Vector3d.Zero, 1, true);
+            var repair = new MeshRepairOrientation(m) { SplitLongTriangles = false, KeepShortSeams = keepShortSeams };
+            repair.OrientComponents();
+            if (solvedBefore) repair.SolveGlobalOrientation();
+            MeshEditor.Append(m, Sphere(new Vector3d(5, 0, 0), 1, true));
+            repair.SolveGlobalOrientation();
+            DMesh3[] parts = MeshConnectedComponents.Separate(m);
+            Assert.Equal(2, parts.Length);
+            Assert.All(parts, p => Assert.True(Volume(p) > 0));
+
+            // (the first sphere goes: the ids of its part are no triangles any more)
+            int first = m.TriangleCount / 2;
+            for (int t = 0; t < first; ++t) m.RemoveTriangle(t);
+            repair.SolveGlobalOrientation();
+            Assert.True(m.IsClosed() && Volume(m) > 0);
+        }
+
+        /// <summary> turning the parts is no change that makes them stale: they are not searched again </summary>
+        [Fact]
+        public void SolveGlobalOrientation_KeepsItsParts()
+        {
+            DMesh3 m = Sphere(Vector3d.Zero, 1, true);
+            var repair = new MeshRepairOrientation(m) { SplitLongTriangles = false };
+            Solve(repair);
+            repair.SolveGlobalOrientation(); repair.ComputeStatistics();
+            Assert.Equal(1, repair.partSearches);
+            Assert.True(Volume(m) > 0);
+        }
+
+        /// <summary> the largest patch keeps its orientation; without KeepShortSeams the first triangle does </summary>
+        [Fact]
+        public void OrientComponents_FollowsKeepShortSeams()
+        {
+            foreach (bool keepShortSeams in new[] { true, false }) {
+                DMesh3 m = Sphere(Vector3d.Zero, 1, false);
+                m.ReverseTriOrientation(m.TriangleIndices().First());
+                new MeshRepairOrientation(m) { SplitLongTriangles = false, KeepShortSeams = keepShortSeams }.OrientComponents();
+                Assert.Equal(keepShortSeams, Volume(m) > 0);
+            }
         }
 
         /// <summary> as documented: nothing happens before the first OrientComponents </summary>
