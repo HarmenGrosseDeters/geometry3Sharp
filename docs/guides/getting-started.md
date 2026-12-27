@@ -99,6 +99,19 @@ The library does part of this itself. `TerrainSlopeDesign.LocalFrame` computes i
 
 ---
 
+## High-Level Facade (`SolidOps` & `MeshOps`)
+
+For everyday workflows where you want non-mutating calls with upfront validation and clean result checking, use `g3.SolidOps` (closed solids) and `g3.MeshOps` (general or open meshes):
+
+- **Never mutates inputs:** every method validates null, empty, and non-finite coordinates first and operates on defensive `DMesh3` copies.
+- **Explicit results:** methods return `GeometryResult<T>` (`IsSuccess`, `Status`, `Value`, `Error`, `Warnings`) instead of throwing on geometric failures.
+- **Safe defaults:** `SolidOps` booleans, `Repair`, `Simplify` (`PreventSelfIntersections = true`), `Remesh` (`GuardedRemesh`), `Offset`, and `PlaneCut` verify cleanliness and report contacts, fallbacks, or repair losses in `Warnings`.
+- **General meshes:** `MeshOps` provides `Repair`, `Simplify`, scale-safe `ComputeNormals`, and read-only `Measure` returning `MeshSummary`.
+
+Compiled example: [SolidOpsFacadeExample.cs](../examples/SolidOpsFacadeExample.cs).
+
+---
+
 ## Building Meshes Programmatically
 
 You can construct a `DMesh3` directly with `AppendVertex` / `AppendTriangle`, or use procedural mesh generators (`TrivialBox3Generator`, `GridBox3Generator`, `Sphere3Generator_NormalizedCube`, `CappedCylinderGenerator`, `ConeGenerator`, `TubeGenerator`):

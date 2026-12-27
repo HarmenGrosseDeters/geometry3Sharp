@@ -1,0 +1,723 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// Tests for the safe-by-default <see cref="GeometryResult{T}"/>, <see cref="SolidOps"/>, and <see cref="MeshOps"/> facade:
+    /// input immutability, refusal of invalid/unclean inputs, verified success paths, warning surfacing,
+    /// Similarity.All() invariance, cancellation, and determinism.
+    /// </summary>
+    public class SolidOpsFacadeTests
+    {
+        private sealed class MeshSnapshot
+        {
+            public readonly int VertexCount;
+            public readonly int TriangleCount;
+            public readonly int MaxVertexId;
+            public readonly int MaxTriangleId;
+            public readonly bool HasNormals;
+            public readonly Dictionary<int, long[]> Vertices = new Dictionary<int, long[]>();
+            public readonly Dictionary<int, Index3i> Triangles = new Dictionary<int, Index3i>();
+            public readonly Dictionary<int, int[]> Normals = new Dictionary<int, int[]>();
+
+            private MeshSnapshot(DMesh3 m)
+            {
+                VertexCount = m.VertexCount;
+                TriangleCount = m.TriangleCount;
+                MaxVertexId = m.MaxVertexID;
+                MaxTriangleId = m.MaxTriangleID;
+                HasNormals = m.HasVertexNormals;
+                foreach (int v in m.VertexIndices())
+                {
+                    Vector3d p = m.GetVertex(v);
+                    Vertices[v] = new[]
+                    {
+                        BitConverter.DoubleToInt64Bits(p.x),
+                        BitConverter.DoubleToInt64Bits(p.y),
+                        BitConverter.DoubleToInt64Bits(p.z)
+                    };
+                    if (HasNormals)
+                    {
+                        Vector3f n = m.GetVertexNormal(v);
+                        Normals[v] = new[]
+                        {
+                            FloatBits(n.x),
+                            FloatBits(n.y),
+                            FloatBits(n.z)
+                        };
+                    }
+                }
+                foreach (int t in m.TriangleIndices())
+                    Triangles[t] = m.GetTriangle(t);
+            }
+
+            public static MeshSnapshot Capture(DMesh3 m) => new MeshSnapshot(m);
+
+            public void AssertMatches(DMesh3 m, string context)
+            {
+                Assert.True(VertexCount == m.VertexCount, context + ": VertexCount changed");
+                Assert.True(TriangleCount == m.TriangleCount, context + ": TriangleCount changed");
+                Assert.True(MaxVertexId == m.MaxVertexID, context + ": MaxVertexID changed");
+                Assert.True(MaxTriangleId == m.MaxTriangleID, context + ": MaxTriangleID changed");
+                Assert.True(HasNormals == m.HasVertexNormals, context + ": HasVertexNormals changed");
+                foreach (var kv in Vertices)
+                {
+                    Assert.True(m.IsVertex(kv.Key), context + ": missing vertex " + kv.Key);
+                    Vector3d p = m.GetVertex(kv.Key);
+                    Assert.Equal(kv.Value[0], BitConverter.DoubleToInt64Bits(p.x));
+                    Assert.Equal(kv.Value[1], BitConverter.DoubleToInt64Bits(p.y));
+                    Assert.Equal(kv.Value[2], BitConverter.DoubleToInt64Bits(p.z));
+                }
+                foreach (var kv in Triangles)
+                {
+                    Assert.True(m.IsTriangle(kv.Key), context + ": missing triangle " + kv.Key);
+                    Assert.Equal(kv.Value, m.GetTriangle(kv.Key));
+                }
+                if (HasNormals)
+                {
+                    foreach (var kv in Normals)
+                    {
+                        Vector3f n = m.GetVertexNormal(kv.Key);
+                        Assert.Equal(kv.Value[0], FloatBits(n.x));
+                        Assert.Equal(kv.Value[1], FloatBits(n.y));
+                        Assert.Equal(kv.Value[2], FloatBits(n.z));
+                    }
+                }
+            }
+
+            private static int FloatBits(float f) => BitConverter.ToInt32(BitConverter.GetBytes(f), 0);
+        }
+
+        private static DMesh3 Box(Vector3d center, double half, int edgeVertices = 3)
+        {
+            return new GridBox3Generator
+            {
+                Box = new Box3d(center, new Vector3d(half, half, half)),
+                EdgeVertices = edgeVertices
+            }.Generate().MakeDMesh();
+        }
+
+        private static DMesh3 Sphere(Vector3d center, double radius, int edgeVertices = 5)
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube
+            {
+                Radius = radius,
+                EdgeVertices = edgeVertices
+            }.Generate().MakeDMesh();
+            MeshTransforms.Translate(m, center);
+            return m;
+        }
+
+        private static DMesh3 OpenBox(Vector3d center, double half)
+        {
+            DMesh3 m = Box(center, half, 2);
+            int firstTri = -1;
+            foreach (int t in m.TriangleIndices()) { firstTri = t; break; }
+            m.RemoveTriangle(firstTri);
+            return m;
+        }
+
+        private static DMesh3 InconsistentBox(Vector3d center, double half)
+        {
+            DMesh3 m = Box(center, half, 2);
+            int firstTri = -1;
+            foreach (int t in m.TriangleIndices()) { firstTri = t; break; }
+            Index3i tv = m.GetTriangle(firstTri);
+            m.RemoveTriangle(firstTri, bRemoveIsolatedVertices: false);
+            m.AppendTriangle(tv.a, tv.c, tv.b);
+            return m;
+        }
+
+        private static DMesh3 InsideOutBox(Vector3d center, double half)
+        {
+            DMesh3 m = Box(center, half, 2);
+            m.ReverseOrientation(false);
+            return m;
+        }
+
+        private static DMesh3 NonFiniteBox(double badValue)
+        {
+            DMesh3 m = Box(Vector3d.Zero, 1, 2);
+            int v0 = -1;
+            foreach (int v in m.VertexIndices()) { v0 = v; break; }
+            Vector3d p = m.GetVertex(v0);
+            m.SetVertex(v0, new Vector3d(badValue, p.y, p.z));
+            return m;
+        }
+
+        private static DMesh3 FlatGrid(int n, double size)
+        {
+            var mesh = new DMesh3();
+            for (int j = 0; j <= n; ++j)
+                for (int i = 0; i <= n; ++i)
+                    mesh.AppendVertex(new Vector3d(size * i / n, size * j / n, 0));
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i)
+                {
+                    int a = j * (n + 1) + i, b = a + 1, c = a + n + 1, d = c + 1;
+                    mesh.AppendTriangle(a, b, d);
+                    mesh.AppendTriangle(a, d, c);
+                }
+            return mesh;
+        }
+
+        private static void AssertCleanSolid(GeometryResult<DMesh3> result, string label = "")
+        {
+            Assert.True(result.IsSuccess, label + " failed: " + result.Status + " / " + result.Error);
+            Assert.NotNull(result.Value);
+            Assert.True(result.Value.TriangleCount > 0, label + " returned empty mesh");
+            Assert.True(Invariance.AllFinite(result.Value), label + " has non-finite vertices");
+            Assert.True(result.Value.IsClosed(), label + " is not closed");
+            Assert.True(result.Value.CheckValidity(false, FailMode.ReturnOnly), label + " failed CheckValidity");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(result.Value, checkSelfIntersections: true));
+        }
+
+        private static bool NormalsBitEqual(DMesh3 a, DMesh3 b)
+        {
+            if (a.MaxVertexID != b.MaxVertexID || a.HasVertexNormals != b.HasVertexNormals)
+                return false;
+            for (int v = 0; v < a.MaxVertexID; ++v)
+            {
+                if (a.IsVertex(v) != b.IsVertex(v))
+                    return false;
+                if (a.IsVertex(v))
+                {
+                    Vector3f na = a.GetVertexNormal(v);
+                    Vector3f nb = b.GetVertexNormal(v);
+                    if (BitConverter.ToInt32(BitConverter.GetBytes(na.x), 0) != BitConverter.ToInt32(BitConverter.GetBytes(nb.x), 0) ||
+                        BitConverter.ToInt32(BitConverter.GetBytes(na.y), 0) != BitConverter.ToInt32(BitConverter.GetBytes(nb.y), 0) ||
+                        BitConverter.ToInt32(BitConverter.GetBytes(na.z), 0) != BitConverter.ToInt32(BitConverter.GetBytes(nb.z), 0))
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        [Fact]
+        public void GeometryResult_FactoriesAndValidation()
+        {
+            var ok = GeometryResult<int>.Ok(42);
+            Assert.True(ok.IsSuccess);
+            Assert.Equal(GeometryStatus.Success, ok.Status);
+            Assert.Equal(42, ok.Value);
+            Assert.Equal("", ok.Error);
+            Assert.Empty(ok.Warnings);
+
+            var list = new List<string> { "w1" };
+            var warned = GeometryResult<int>.OkWithWarnings(7, list);
+            list[0] = "mutated";
+            Assert.True(warned.IsSuccess);
+            Assert.Equal(GeometryStatus.SuccessWithWarnings, warned.Status);
+            Assert.Equal("w1", warned.Warnings[0]);
+
+            var noWarn = GeometryResult<int>.OkWithWarnings(7, new string[0]);
+            Assert.Equal(GeometryStatus.Success, noWarn.Status);
+
+            var fail = GeometryResult<string>.Fail(GeometryStatus.InvalidInput, "bad", new[] { "note" });
+            Assert.False(fail.IsSuccess);
+            Assert.Equal(GeometryStatus.InvalidInput, fail.Status);
+            Assert.Null(fail.Value);
+            Assert.Equal("bad", fail.Error);
+            Assert.Single(fail.Warnings);
+
+            Assert.Throws<ArgumentException>(() => GeometryResult<int>.Fail(GeometryStatus.Success, "nope"));
+            Assert.Throws<ArgumentException>(() => GeometryResult<int>.Fail(GeometryStatus.SuccessWithWarnings, "nope"));
+        }
+
+        [Fact]
+        public void AllFacadeMethods_DoNotMutateInputs()
+        {
+            DMesh3 a = Box(Vector3d.Zero, 1, 3);
+            DMesh3 b = Box(new Vector3d(1, 0, 0), 1, 3);
+            DMesh3 c = Box(new Vector3d(0.5, 1, 0), 0.75, 2);
+            DMesh3 s = Sphere(Vector3d.Zero, 1, 5);
+            DMesh3 broken = InsideOutBox(Vector3d.Zero, 1);
+            DMesh3 grid = FlatGrid(4, 2);
+
+            var snapA = MeshSnapshot.Capture(a);
+            var snapB = MeshSnapshot.Capture(b);
+            var snapC = MeshSnapshot.Capture(c);
+            var snapS = MeshSnapshot.Capture(s);
+            var snapBroken = MeshSnapshot.Capture(broken);
+            var snapGrid = MeshSnapshot.Capture(grid);
+
+            AssertCleanSolid(SolidOps.Union(a, b), "Union");
+            AssertCleanSolid(SolidOps.Difference(a, b), "Difference");
+            AssertCleanSolid(SolidOps.Intersection(a, b), "Intersection");
+            AssertCleanSolid(SolidOps.UnionAll(new[] { a, b, c }), "UnionAll");
+            AssertCleanSolid(SolidOps.UnionAll(new[] { a }), "UnionAll(single)");
+            AssertCleanSolid(SolidOps.Repair(broken, new SolidRepairFacadeOptions { CheckInsideOut = true }), "Repair");
+            AssertCleanSolid(SolidOps.Simplify(s, new SolidSimplifyFacadeOptions { TargetTriangleCount = 60 }), "Simplify");
+            AssertCleanSolid(SolidOps.Remesh(s, new SolidRemeshFacadeOptions { TargetEdgeLength = 0.5, Passes = 3 }), "Remesh");
+            AssertCleanSolid(SolidOps.Offset(a, 0.25, new SolidOffsetFacadeOptions { RelativeCellSize = 0.5 }), "Offset");
+            AssertCleanSolid(SolidOps.Offset(a, 0.0), "Offset(0)");
+            AssertCleanSolid(SolidOps.PlaneCut(a, Vector3d.Zero, Vector3d.AxisX), "PlaneCut");
+
+            AssertCleanSolid(MeshOps.Repair(broken, new SolidRepairFacadeOptions { CheckInsideOut = true }), "MeshOps.Repair");
+            GeometryResult<DMesh3> openSimp = MeshOps.Simplify(grid, new SolidSimplifyFacadeOptions { TargetTriangleCount = 16 });
+            Assert.True(openSimp.IsSuccess, openSimp.Error);
+            GeometryResult<DMesh3> normals = MeshOps.ComputeNormals(grid);
+            Assert.True(normals.IsSuccess, normals.Error);
+            Assert.NotSame(grid, normals.Value);
+            GeometryResult<MeshSummary> summary = MeshOps.Measure(a);
+            Assert.True(summary.IsSuccess, summary.Error);
+
+            snapA.AssertMatches(a, "a");
+            snapB.AssertMatches(b, "b");
+            snapC.AssertMatches(c, "c");
+            snapS.AssertMatches(s, "s");
+            snapBroken.AssertMatches(broken, "broken");
+            snapGrid.AssertMatches(grid, "grid");
+        }
+
+        [Fact]
+        public void InvalidInputs_RefusedSafely()
+        {
+            DMesh3 valid = Box(Vector3d.Zero, 1, 2);
+            DMesh3 empty = new DMesh3();
+            DMesh3 nan = NonFiniteBox(double.NaN);
+            DMesh3 posInf = NonFiniteBox(double.PositiveInfinity);
+            DMesh3 negInf = NonFiniteBox(double.NegativeInfinity);
+
+            // Null meshes / lists / options
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Union(null, valid).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Union(valid, null).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Difference(null, valid).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Intersection(valid, null).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.UnionAll(null).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.UnionAll(new DMesh3[0]).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.UnionAll(new DMesh3[] { valid, null }).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Repair(null).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Simplify(null, new SolidSimplifyFacadeOptions { TargetTriangleCount = 12 }).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Simplify(valid, null).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Remesh(null, new SolidRemeshFacadeOptions { TargetEdgeLength = 0.5 }).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Remesh(valid, null).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Offset(null, 0.2).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.PlaneCut(null, Vector3d.Zero, Vector3d.AxisX).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, MeshOps.Repair(null).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, MeshOps.Simplify(null, new SolidSimplifyFacadeOptions { TargetTriangleCount = 8 }).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, MeshOps.ComputeNormals(null).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, MeshOps.Measure(null).Status);
+
+            // Empty meshes
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Union(empty, valid).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Repair(empty).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Simplify(empty, new SolidSimplifyFacadeOptions { TargetTriangleCount = 12 }).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Remesh(empty, new SolidRemeshFacadeOptions { TargetEdgeLength = 0.5 }).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Offset(empty, 0.2).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.PlaneCut(empty, Vector3d.Zero, Vector3d.AxisX).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, MeshOps.Simplify(empty, new SolidSimplifyFacadeOptions { TargetTriangleCount = 8 }).Status);
+
+            // Non-finite vertices
+            foreach (DMesh3 bad in new[] { nan, posInf, negInf })
+            {
+                Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Union(bad, valid).Status);
+                Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Repair(bad).Status);
+                Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Simplify(bad, new SolidSimplifyFacadeOptions { TargetTriangleCount = 12 }).Status);
+                Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Remesh(bad, new SolidRemeshFacadeOptions { TargetEdgeLength = 0.5 }).Status);
+                Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Offset(bad, 0.2).Status);
+                Assert.Equal(GeometryStatus.InvalidInput, SolidOps.PlaneCut(bad, Vector3d.Zero, Vector3d.AxisX).Status);
+                Assert.Equal(GeometryStatus.InvalidInput, MeshOps.ComputeNormals(bad).Status);
+                Assert.Equal(GeometryStatus.InvalidInput, MeshOps.Measure(bad).Status);
+            }
+
+            // Invalid scalar/option parameters
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Offset(valid, double.NaN).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Offset(valid, double.PositiveInfinity).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Offset(valid, 0.2, new SolidOffsetFacadeOptions { CellSize = 0.5 }).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Offset(valid, 0.2, new SolidOffsetFacadeOptions { RelativeCellSize = 0.8 }).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.PlaneCut(valid, new Vector3d(double.NaN, 0, 0), Vector3d.AxisX).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.PlaneCut(valid, Vector3d.Zero, Vector3d.Zero).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.PlaneCut(valid, Vector3d.Zero, new Vector3d(double.PositiveInfinity, 0, 0)).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Simplify(valid, new SolidSimplifyFacadeOptions()).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Simplify(valid, new SolidSimplifyFacadeOptions { TargetTriangleCount = 12, TargetEdgeLength = 0.5 }).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Simplify(valid, new SolidSimplifyFacadeOptions { TargetTriangleCount = 0 }).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Simplify(valid, new SolidSimplifyFacadeOptions { MaxDeviationTwoSided = true }).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Remesh(valid, new SolidRemeshFacadeOptions { TargetEdgeLength = 0 }).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Remesh(valid, new SolidRemeshFacadeOptions { TargetEdgeLength = 0.5, Passes = 0 }).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Repair(valid, new SolidRepairFacadeOptions { SolidifyResolution = 0 }).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Repair(valid, new SolidRepairFacadeOptions { MinVolumeIoU = 1.5 }).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Union(valid, valid, new SolidBooleanFacadeOptions { InputGrid = -1 }).Status);
+            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Union(valid, valid, new SolidBooleanFacadeOptions { SeparateSelfContacts = double.NaN }).Status);
+        }
+
+        [Fact]
+        public void SolidOps_RefusesOpenInconsistentAndInsideOutMeshes()
+        {
+            DMesh3 valid = Box(Vector3d.Zero, 1, 2);
+            DMesh3 open = OpenBox(Vector3d.Zero, 1);
+            DMesh3 inconsistent = InconsistentBox(Vector3d.Zero, 1);
+            DMesh3 insideOut = InsideOutBox(Vector3d.Zero, 1);
+
+            foreach (DMesh3 bad in new[] { open, inconsistent, insideOut })
+            {
+                Assert.Equal(GeometryStatus.NotClean, SolidOps.Union(bad, valid).Status);
+                Assert.Equal(GeometryStatus.NotClean, SolidOps.Difference(valid, bad).Status);
+                Assert.Equal(GeometryStatus.NotClean, SolidOps.Intersection(bad, valid).Status);
+                Assert.Equal(GeometryStatus.NotClean, SolidOps.UnionAll(new[] { valid, bad }).Status);
+                Assert.Equal(GeometryStatus.NotClean, SolidOps.Simplify(bad, new SolidSimplifyFacadeOptions { TargetTriangleCount = 12 }).Status);
+                Assert.Equal(GeometryStatus.NotClean, SolidOps.Remesh(bad, new SolidRemeshFacadeOptions { TargetEdgeLength = 0.5, Passes = 2 }).Status);
+                Assert.Equal(GeometryStatus.NotClean, SolidOps.Offset(bad, 0.2).Status);
+                Assert.Equal(GeometryStatus.NotClean, SolidOps.PlaneCut(bad, Vector3d.Zero, Vector3d.AxisX).Status);
+            }
+        }
+
+        [Fact]
+        public void Booleans_VolumesContactsAndEmptyResults()
+        {
+            DMesh3 a = Box(new Vector3d(0, 0, 0), 1, 3);
+            DMesh3 b = Box(new Vector3d(1, 0, 0), 1, 3);
+            DMesh3 c = Box(new Vector3d(2, 0, 0), 1, 3);
+
+            GeometryResult<DMesh3> u = SolidOps.Union(a, b);
+            AssertCleanSolid(u, "Union");
+            Assert.Equal(12.0, Invariance.Volume(u.Value), 6);
+
+            GeometryResult<DMesh3> d = SolidOps.Difference(a, b);
+            AssertCleanSolid(d, "Difference");
+            Assert.Equal(4.0, Invariance.Volume(d.Value), 6);
+
+            GeometryResult<DMesh3> i = SolidOps.Intersection(a, b);
+            AssertCleanSolid(i, "Intersection");
+            Assert.Equal(4.0, Invariance.Volume(i.Value), 6);
+
+            GeometryResult<DMesh3> ua = SolidOps.UnionAll(new[] { a, b, c });
+            AssertCleanSolid(ua, "UnionAll");
+            Assert.Equal(16.0, Invariance.Volume(ua.Value), 6);
+
+            // Disjoint intersection yields empty success result.
+            DMesh3 far = Box(new Vector3d(10, 0, 0), 1, 2);
+            GeometryResult<DMesh3> emptyInter = SolidOps.Intersection(a, far);
+            Assert.True(emptyInter.IsSuccess);
+            Assert.NotNull(emptyInter.Value);
+            Assert.Equal(0, emptyInter.Value.TriangleCount);
+
+            // Edge-touching solids yield contacts warning when allowed, NotClean when rejected.
+            DMesh3 touch = Box(new Vector3d(2, 2, 0), 1, 2);
+            GeometryResult<DMesh3> touchAllowed = SolidOps.Union(a, touch, new SolidBooleanFacadeOptions { AllowContacts = true });
+            Assert.True(touchAllowed.IsSuccess, touchAllowed.Error);
+            Assert.Equal(GeometryStatus.SuccessWithWarnings, touchAllowed.Status);
+            Assert.NotEmpty(touchAllowed.Warnings);
+
+            GeometryResult<DMesh3> touchRejected = SolidOps.Union(a, touch, new SolidBooleanFacadeOptions { AllowContacts = false });
+            Assert.Equal(GeometryStatus.NotClean, touchRejected.Status);
+            Assert.Null(touchRejected.Value);
+        }
+
+        [Fact]
+        public void Repair_FixesBrokenMeshAndSurfacesWarnings()
+        {
+            // Inside-out box with CheckInsideOut = true must succeed with warning and produce outward clean solid.
+            DMesh3 insideOut = InsideOutBox(Vector3d.Zero, 1);
+            GeometryResult<DMesh3> fixedReversed = SolidOps.Repair(insideOut, new SolidRepairFacadeOptions { CheckInsideOut = true });
+            Assert.Equal(GeometryStatus.SuccessWithWarnings, fixedReversed.Status);
+            Assert.NotEmpty(fixedReversed.Warnings);
+            AssertCleanSolid(fixedReversed, "Repair(insideOut)");
+            Assert.Equal(8.0, Invariance.Volume(fixedReversed.Value), 6);
+
+            // Open box with a missing triangle is closed cleanly.
+            DMesh3 open = OpenBox(Vector3d.Zero, 1);
+            GeometryResult<DMesh3> fixedOpen = SolidOps.Repair(open);
+            AssertCleanSolid(fixedOpen, "Repair(open)");
+            Assert.Equal(8.0, Invariance.Volume(fixedOpen.Value), 5);
+
+            // Self-overlapping two boxes in one mesh must resolve or solidify cleanly and remain manifold.
+            DMesh3 overlap = new DMesh3(Box(Vector3d.Zero, 1, 2));
+            DMesh3 second = Box(new Vector3d(0.5, 0, 0), 1, 2);
+            MeshEditor.Append(overlap, second);
+            GeometryResult<DMesh3> fixedOverlap = SolidOps.Repair(overlap, new SolidRepairFacadeOptions { SolidifyResolution = 32 });
+            AssertCleanSolid(fixedOverlap, "Repair(overlap)");
+            Assert.True(Invariance.Volume(fixedOverlap.Value) > 8.0);
+        }
+
+        [Fact]
+        public void SimplifyAndRemesh_KeepResultClean()
+        {
+            DMesh3 sphere = Sphere(Vector3d.Zero, 1, 6);
+            int origTris = sphere.TriangleCount;
+
+            GeometryResult<DMesh3> simpCount = SolidOps.Simplify(
+                sphere,
+                new SolidSimplifyFacadeOptions { TargetTriangleCount = origTris / 2, PreventSelfIntersections = true });
+            AssertCleanSolid(simpCount, "Simplify(count)");
+            Assert.True(simpCount.Value.TriangleCount < origTris);
+
+            GeometryResult<DMesh3> simpDev = SolidOps.Simplify(
+                sphere,
+                new SolidSimplifyFacadeOptions { MaxDeviation = 0.05, MaxDeviationTwoSided = true, PreventSelfIntersections = true });
+            AssertCleanSolid(simpDev, "Simplify(dev)");
+            Assert.True(simpDev.Value.TriangleCount < origTris);
+
+            GeometryResult<DMesh3> simpEdge = SolidOps.Simplify(
+                sphere,
+                new SolidSimplifyFacadeOptions { TargetEdgeLength = 0.5, PreventSelfIntersections = true });
+            AssertCleanSolid(simpEdge, "Simplify(edge)");
+
+            // Open grid simplified with MeshOps stays valid and open with reduced triangles.
+            DMesh3 grid = FlatGrid(8, 4);
+            GeometryResult<DMesh3> openSimp = MeshOps.Simplify(grid, new SolidSimplifyFacadeOptions { TargetTriangleCount = 40 });
+            Assert.True(openSimp.IsSuccess, openSimp.Error);
+            Assert.NotNull(openSimp.Value);
+            Assert.True(openSimp.Value.TriangleCount < grid.TriangleCount);
+            Assert.False(openSimp.Value.IsClosed());
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(openSimp.Value));
+
+            // Guarded remesh keeps sphere closed, manifold, finite, and near original volume.
+            GeometryResult<DMesh3> remeshed = SolidOps.Remesh(
+                sphere,
+                new SolidRemeshFacadeOptions { TargetEdgeLength = 0.4, Passes = 5, ProjectToInput = true });
+            AssertCleanSolid(remeshed, "Remesh");
+            double volRatio = Invariance.Volume(remeshed.Value) / Invariance.Volume(sphere);
+            Assert.InRange(volRatio, 0.9, 1.1);
+        }
+
+        [Fact]
+        public void OffsetAndPlaneCut_ProduceValidSolids()
+        {
+            DMesh3 box = Box(Vector3d.Zero, 1, 2);
+
+            GeometryResult<DMesh3> zero = SolidOps.Offset(box, 0.0);
+            AssertCleanSolid(zero, "Offset(0)");
+            Assert.Equal(8.0, Invariance.Volume(zero.Value), 12);
+
+            GeometryResult<DMesh3> grow = SolidOps.Offset(box, 0.5, new SolidOffsetFacadeOptions { RelativeCellSize = 0.5 });
+            AssertCleanSolid(grow, "Offset(+0.5)");
+            Assert.True(Invariance.Volume(grow.Value) > 8.0);
+
+            GeometryResult<DMesh3> shrink = SolidOps.Offset(box, -0.25, new SolidOffsetFacadeOptions { RelativeCellSize = 0.5 });
+            AssertCleanSolid(shrink, "Offset(-0.25)");
+            Assert.True(Invariance.Volume(shrink.Value) < 8.0);
+
+            GeometryResult<DMesh3> gone = SolidOps.Offset(box, -2.0, new SolidOffsetFacadeOptions { RelativeCellSize = 0.5 });
+            Assert.Equal(GeometryStatus.SuccessWithWarnings, gone.Status);
+            Assert.NotNull(gone.Value);
+            Assert.Equal(0, gone.Value.TriangleCount);
+
+            GeometryResult<DMesh3> cut = SolidOps.PlaneCut(box, Vector3d.Zero, Vector3d.AxisX, new SolidPlaneCutFacadeOptions { TagCutFaces = true });
+            AssertCleanSolid(cut, "PlaneCut");
+            Assert.Equal(4.0, Invariance.Volume(cut.Value), 6);
+            Assert.True(cut.Value.HasTriangleGroups);
+
+            GeometryResult<DMesh3> emptyCut = SolidOps.PlaneCut(box, new Vector3d(-5, 0, 0), Vector3d.AxisX);
+            Assert.True(emptyCut.IsSuccess, emptyCut.Error);
+            Assert.NotNull(emptyCut.Value);
+            Assert.Equal(0, emptyCut.Value.TriangleCount);
+        }
+
+        [Fact]
+        public void MeshOps_MeasureAndComputeNormals_ScaleSafe()
+        {
+            DMesh3 box = Box(Vector3d.Zero, 1, 2);
+            // Add an unused far vertex: Measure.Bounds must ignore it.
+            box.AppendVertex(new Vector3d(1e6, -1e6, 1e6));
+
+            GeometryResult<MeshSummary> m = MeshOps.Measure(box);
+            Assert.True(m.IsSuccess, m.Error);
+            Assert.True(m.Value.IsClosed);
+            Assert.Equal(0, m.Value.BoundaryEdgeCount);
+            Assert.Equal(8.0, m.Value.Volume, 12);
+            Assert.Equal(24.0, m.Value.SurfaceArea, 12);
+            Assert.True(m.Value.Bounds.DiagonalLength < 4.0);
+            Assert.Equal("", m.Value.NotCleanReason);
+
+            GeometryResult<MeshSummary> empty = MeshOps.Measure(new DMesh3());
+            Assert.True(empty.IsSuccess);
+            Assert.Equal(0, empty.Value.TriangleCount);
+            Assert.False(empty.Value.IsClosed);
+            Assert.Equal(0.0, empty.Value.Volume);
+            Assert.Equal("empty", empty.Value.NotCleanReason);
+
+            DMesh3 grid = FlatGrid(3, 2);
+            GeometryResult<MeshSummary> open = MeshOps.Measure(grid);
+            Assert.True(open.IsSuccess);
+            Assert.False(open.Value.IsClosed);
+            Assert.Equal(12, open.Value.BoundaryEdgeCount);
+            Assert.True(double.IsNaN(open.Value.Volume));
+            Assert.Equal(4.0, open.Value.SurfaceArea, 12);
+            Assert.Equal("not closed", open.Value.NotCleanReason);
+
+            // Extreme scales: 2^-550 and 2^550 must produce unit normals matching scale 1 bit for bit.
+            DMesh3 baseSphere = Sphere(Vector3d.Zero, 1, 4);
+            baseSphere.DiscardVertexNormals();
+            GeometryResult<DMesh3> nBase = MeshOps.ComputeNormals(baseSphere);
+            Assert.True(nBase.IsSuccess);
+            Assert.False(baseSphere.HasVertexNormals);
+            Assert.True(nBase.Value.HasVertexNormals);
+            foreach (int v in nBase.Value.VertexIndices())
+            {
+                Vector3f nv = nBase.Value.GetVertexNormal(v);
+                Assert.InRange((double)nv.Length, 0.999, 1.001);
+                Assert.True(nv.Dot((Vector3f)baseSphere.GetVertex(v)) > 0.9f);
+            }
+
+            foreach (double factor in new[] { Math.Pow(2.0, -550), Math.Pow(2.0, 550) })
+            {
+                DMesh3 scaled = new DMesh3(baseSphere);
+                MeshTransforms.Scale(scaled, factor);
+                GeometryResult<DMesh3> nScaled = MeshOps.ComputeNormals(scaled);
+                Assert.True(nScaled.IsSuccess);
+                Assert.True(NormalsBitEqual(nBase.Value, nScaled.Value), "Normals differed at scale " + factor);
+            }
+        }
+
+        [Fact]
+        public void SimilarityAll_Invariance_UnionPlaneCutMeasureNormals()
+        {
+            DMesh3 baseA = Box(new Vector3d(0, 0, 0), 1, 2);
+            DMesh3 baseB = Box(new Vector3d(1, 0, 0), 1, 2);
+            GeometryResult<DMesh3> refUnion = SolidOps.Union(baseA, baseB);
+            AssertCleanSolid(refUnion, "refUnion");
+            double refUnionVol = Invariance.Volume(refUnion.Value);
+
+            GeometryResult<DMesh3> refCut = SolidOps.PlaneCut(baseA, Vector3d.Zero, Vector3d.AxisX);
+            AssertCleanSolid(refCut, "refCut");
+            double refCutVol = Invariance.Volume(refCut.Value);
+
+            GeometryResult<MeshSummary> refMeasure = MeshOps.Measure(baseA);
+            Assert.True(refMeasure.IsSuccess);
+            GeometryResult<DMesh3> refNormals = MeshOps.ComputeNormals(baseA);
+            Assert.True(refNormals.IsSuccess);
+
+            foreach (Similarity s in Similarity.All())
+            {
+                DMesh3 a = Invariance.Transformed(baseA, s);
+                DMesh3 b = Invariance.Transformed(baseB, s);
+
+                // Union
+                GeometryResult<DMesh3> u = SolidOps.Union(a, b);
+                AssertCleanSolid(u, "Union " + s.Name);
+                DMesh3 uBack = Invariance.MappedBack(u.Value, s);
+                double uVol = Invariance.Volume(uBack);
+                Assert.InRange(uVol / refUnionVol, 0.999999, 1.000001);
+                if (s.IsExact)
+                    Assert.Equal("", Invariance.Difference(refUnion.Value, uBack));
+
+                // PlaneCut
+                GeometryResult<DMesh3> cut = SolidOps.PlaneCut(a, s.Apply(Vector3d.Zero), s.ApplyDirection(Vector3d.AxisX));
+                AssertCleanSolid(cut, "PlaneCut " + s.Name);
+                DMesh3 cutBack = Invariance.MappedBack(cut.Value, s);
+                double cutVol = Invariance.Volume(cutBack);
+                Assert.InRange(cutVol / refCutVol, 0.999999, 1.000001);
+                if (s.IsExact)
+                    Assert.Equal("", Invariance.Difference(refCut.Value, cutBack));
+
+                // Measure
+                GeometryResult<MeshSummary> m = MeshOps.Measure(a);
+                Assert.True(m.IsSuccess, s.Name);
+                Assert.Equal(refMeasure.Value.VertexCount, m.Value.VertexCount);
+                Assert.Equal(refMeasure.Value.TriangleCount, m.Value.TriangleCount);
+                Assert.Equal(refMeasure.Value.BoundaryEdgeCount, m.Value.BoundaryEdgeCount);
+                Assert.Equal(refMeasure.Value.IsClosed, m.Value.IsClosed);
+                Assert.Equal(refMeasure.Value.NotCleanReason, m.Value.NotCleanReason);
+                double invScale2 = 1.0 / (s.Scale * s.Scale);
+                double invScale3 = invScale2 / s.Scale;
+                if (s.IsExact)
+                {
+                    Assert.Equal(refMeasure.Value.SurfaceArea, m.Value.SurfaceArea * invScale2);
+                    Assert.Equal(refMeasure.Value.Volume, m.Value.Volume * invScale3);
+                }
+                else
+                {
+                    Assert.InRange((m.Value.SurfaceArea * invScale2) / refMeasure.Value.SurfaceArea, 0.999999, 1.000001);
+                    Assert.InRange((m.Value.Volume * invScale3) / refMeasure.Value.Volume, 0.999999, 1.000001);
+                }
+
+                // ComputeNormals
+                GeometryResult<DMesh3> n = MeshOps.ComputeNormals(a);
+                Assert.True(n.IsSuccess, s.Name);
+                if (s.IsExact)
+                {
+                    Assert.True(NormalsBitEqual(refNormals.Value, n.Value), "Normals not bit-identical for " + s.Name);
+                }
+                else
+                {
+                    foreach (int v in refNormals.Value.VertexIndices())
+                    {
+                        Vector3d expected = s.ApplyDirection(refNormals.Value.GetVertexNormal(v));
+                        Vector3d actual = n.Value.GetVertexNormal(v);
+                        Assert.True(expected.Dot(actual) > 0.9999, s.Name + " normal mismatch at " + v);
+                    }
+                }
+            }
+        }
+
+        [Fact]
+        public void Cancellation_PreCancelledAndMidRun()
+        {
+            DMesh3 a = Box(Vector3d.Zero, 1, 2);
+            DMesh3 b = Box(new Vector3d(1, 0, 0), 1, 2);
+            using var pre = new CancellationTokenSource();
+            pre.Cancel();
+
+            Assert.Equal(GeometryStatus.Cancelled, SolidOps.Union(a, b, cancel: pre.Token).Status);
+            Assert.Equal(GeometryStatus.Cancelled, SolidOps.Difference(a, b, cancel: pre.Token).Status);
+            Assert.Equal(GeometryStatus.Cancelled, SolidOps.Intersection(a, b, cancel: pre.Token).Status);
+            Assert.Equal(GeometryStatus.Cancelled, SolidOps.UnionAll(new[] { a, b }, cancel: pre.Token).Status);
+            Assert.Equal(GeometryStatus.Cancelled, SolidOps.Repair(a, cancel: pre.Token).Status);
+            Assert.Equal(GeometryStatus.Cancelled, SolidOps.Simplify(a, new SolidSimplifyFacadeOptions { TargetTriangleCount = 12 }, pre.Token).Status);
+            Assert.Equal(GeometryStatus.Cancelled, SolidOps.Remesh(a, new SolidRemeshFacadeOptions { TargetEdgeLength = 0.5, Passes = 2 }, pre.Token).Status);
+            Assert.Equal(GeometryStatus.Cancelled, SolidOps.Offset(a, 0.2, cancel: pre.Token).Status);
+            Assert.Equal(GeometryStatus.Cancelled, SolidOps.PlaneCut(a, Vector3d.Zero, Vector3d.AxisX, cancel: pre.Token).Status);
+            Assert.Equal(GeometryStatus.Cancelled, MeshOps.ComputeNormals(a, pre.Token).Status);
+
+            // Mid-run cancellation on a dense simplification with PreventSelfIntersections enabled.
+            DMesh3 dense = Sphere(Vector3d.Zero, 1, 20);
+            using var mid = new CancellationTokenSource();
+            mid.CancelAfter(10);
+            GeometryResult<DMesh3> midResult = SolidOps.Simplify(
+                dense,
+                new SolidSimplifyFacadeOptions { TargetTriangleCount = 12, PreventSelfIntersections = true },
+                mid.Token);
+            Assert.Equal(GeometryStatus.Cancelled, midResult.Status);
+            Assert.Null(midResult.Value);
+        }
+
+        [Fact]
+        public void Determinism_RepeatedRunsAreBitIdentical()
+        {
+            DMesh3 a = Box(Vector3d.Zero, 1, 3);
+            DMesh3 b = Box(new Vector3d(1, 0, 0), 1, 3);
+            DMesh3 s = Sphere(Vector3d.Zero, 1, 5);
+
+            var u1 = SolidOps.Union(a, b);
+            var u2 = SolidOps.Union(a, b);
+            AssertCleanSolid(u1, "u1");
+            AssertCleanSolid(u2, "u2");
+            Assert.Equal("", Invariance.Difference(u1.Value, u2.Value));
+
+            var c1 = SolidOps.PlaneCut(a, Vector3d.Zero, new Vector3d(1, 0.5, 0));
+            var c2 = SolidOps.PlaneCut(a, Vector3d.Zero, new Vector3d(1, 0.5, 0));
+            AssertCleanSolid(c1, "c1");
+            AssertCleanSolid(c2, "c2");
+            Assert.Equal("", Invariance.Difference(c1.Value, c2.Value));
+
+            var r1 = SolidOps.Simplify(s, new SolidSimplifyFacadeOptions { TargetTriangleCount = 80 });
+            var r2 = SolidOps.Simplify(s, new SolidSimplifyFacadeOptions { TargetTriangleCount = 80 });
+            AssertCleanSolid(r1, "r1");
+            AssertCleanSolid(r2, "r2");
+            Assert.Equal("", Invariance.Difference(r1.Value, r2.Value));
+
+            var rm1 = SolidOps.Remesh(s, new SolidRemeshFacadeOptions { TargetEdgeLength = 0.5, Passes = 3 });
+            var rm2 = SolidOps.Remesh(s, new SolidRemeshFacadeOptions { TargetEdgeLength = 0.5, Passes = 3 });
+            AssertCleanSolid(rm1, "rm1");
+            AssertCleanSolid(rm2, "rm2");
+            Assert.Equal("", Invariance.Difference(rm1.Value, rm2.Value));
+
+            var o1 = SolidOps.Offset(a, 0.25, new SolidOffsetFacadeOptions { RelativeCellSize = 0.5, UseParallel = true });
+            var o2 = SolidOps.Offset(a, 0.25, new SolidOffsetFacadeOptions { RelativeCellSize = 0.5, UseParallel = false });
+            AssertCleanSolid(o1, "o1");
+            AssertCleanSolid(o2, "o2");
+            Assert.Equal("", Invariance.Difference(o1.Value, o2.Value));
+
+            var n1 = MeshOps.ComputeNormals(s);
+            var n2 = MeshOps.ComputeNormals(s);
+            Assert.True(n1.IsSuccess && n2.IsSuccess);
+            Assert.True(NormalsBitEqual(n1.Value, n2.Value));
+        }
+    }
+}
