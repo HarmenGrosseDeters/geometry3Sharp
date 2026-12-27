@@ -377,7 +377,7 @@ namespace gs
                         RefinedAndFaired = refine_and_fair(useLoop, savedNormals);
                     if (RefinedAndFaired) SmoothingFailed = false;     // (another surface)
                     else if (refine) refine_to_length(useLoop);
-                    if (!ZzOld) unfold_taken_fill();               // (not before the refinement, which would start from another fill then)
+                    if (!ZzOld) unfold_taken_fill();       // (not before the refinement, which would start from another fill then)
                     FlatTriangleCount = CountSlivers(Mesh, FillTriangles);
                     return true;
                 }
@@ -528,9 +528,7 @@ namespace gs
                     fine = edge <= ClearlyCoarser * TargetEdgeLength;
                     return !DeclineRefinedForTests && (fine || (way == 0 && edge < coarseEdge)) && mend_and_check(FillTriangles) && (without_tiny(FillTriangles) || flip_tiny(FillTriangles));
                 }
-                bool good = placed && is_good();
-                if (good) { if (!ZzOld) unfold_taken_fill(); }
-                else if (!ZzOld && placed && Unfold(Mesh, FillTriangles).Count > 0) good = is_good();
+                bool good = placed && (is_good() || (!ZzOld && Unfold(Mesh, FillTriangles).Count > 0 && is_good()));
                 finer |= good && !fine;
                 if (good && (fine || k == RefineWays)) {
                     MeshVertexSelection inner = new MeshVertexSelection(Mesh);
