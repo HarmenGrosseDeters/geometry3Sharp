@@ -43,13 +43,13 @@ namespace gs
 
     /// <summary>
     /// The connected pieces of an input's surface that one can see from outside and that a repair result lacks (MeshRobustRepair.LostPieceLength). The input is sampled about every Spacing; a sample is lost where the result is Far or more
-    /// away, a piece where that is Deep or more somewhere, and seen where a ray from it leaves the input without a hit. Lost samples closer than about Joined belong to one piece. All lengths are shares of the diagonal of the input's bounds
+    /// away, a piece where that is Deep or more somewhere, and seen where a ray from it leaves the input without a hit. Lost samples closer than about twice that belong to one piece. All lengths are shares of the diagonal of the input's bounds
     /// </summary>
     internal static class MeshRobustRepairLostPieces
     {
-        internal const double Spacing = 0.005, Joined = 0.01, Far = 0.002, Deep = 0.005;
-        // (samples of one triangle, along an edge: enough for one that spans the bounds)
-        const int MaxSubdivisions = 200;
+        internal const double Spacing = 0.005, Far = 0.002, Deep = 0.005;
+        // (more only for very many large triangles over each other: all of them are then sampled coarser)
+        internal const double MaxSamples = 2e6;
         const double Step = 1e-5;
 
         internal struct Piece
@@ -69,7 +69,7 @@ namespace gs
             var points = new List<Vector3d>();
             var normals = new List<Vector3d>();
             var areas = new List<double>();
-            sample(given, new MeshRobustRepairLostArea.Unchanged(given, result).Of(given), diagonal, points, normals, areas);
+            double spacing = sample(given, new MeshRobustRepairLostArea.Unchanged(given, result).Of(given), diagonal, points, normals, areas);
             if (points.Count == 0)
                 return cancelF() == false;
             var made = new DMeshAABBTree3(result, true);
@@ -81,62 +81,124 @@ namespace gs
             var lost = new sbyte[points.Count];     // 1 gone, 2 filled
             var solid = new bool[points.Count];
             var deep = new bool[points.Count];
-            Action<int> ask = (i) => {
-                if ((i & 255) == 0 && cancelF())
-                    return;
-                double d2;
-                if (made.FindNearestTriangle(points[i], out d2, Far * diagonal) != DMesh3.InvalidID || seen(tree, points[i], normals[i], rays, diagonal) == false)
-                    return;
-                Vector3d step = Step * diagonal * normals[i];
-                bool behind = Math.Abs(tree.FastWindingNumber(points[i] - step)) > MeshRobustRepairLostArea.SolidWinding, before = Math.Abs(tree.FastWindingNumber(points[i] + step)) > MeshRobustRepairLostArea.SolidWinding;
-                solid[i] = behind || before;
-                deep[i] = made.FindNearestTriangle(points[i], out d2, Deep * diagonal) == DMesh3.InvalidID;
-                lost[i] = Math.Abs(made.FastWindingNumber(points[i])) > MeshRobustRepairLostArea.SolidWinding ? (sbyte)2 : (sbyte)1;
+            Func<int, Action<int>, bool> all = (n, f) => {
+                Action<int> one = (i) => {
+                    if ((i & 255) != 0 || cancelF() == false)
+                        f(i);
+                };
+                if (parallel)
+                    gParallel.ForEach(Interval1i.Range(n), one);
+                else
+                    for (int i = 0; i < n; ++i)
+                        one(i);
+                return cancelF() == false;
             };
-            if (parallel)
-                gParallel.ForEach(Interval1i.Range(points.Count), ask);
-            else
-                for (int i = 0; i < points.Count; ++i)
-                    ask(i);
-            if (cancelF())
+            if (all(points.Count, i => { lost[i] = (sbyte)(made.FindNearestTriangle(points[i], out _, Far * diagonal) == DMesh3.InvalidID ? 1 : 0); }) == false)
                 return false;
-            gone = longest(points, areas, lost, 1, solid, deep, diagonal);
-            filled = longest(points, areas, lost, 2, solid, deep, diagonal);
+            // (rays are most of the cost, and many samples lie inside other bodies: a few of each cell are asked for all of it)
+            List<List<int>> cells = cells_of(points, lost, 2 * spacing);
+            bool done = all(cells.Count, k => {
+                List<int> cell = cells[k];
+                bool visible = false;
+                for (int a = 0; a < Asked && a < cell.Count && visible == false; ++a) {
+                    int i = cell[cell.Count <= Asked ? a : a * (cell.Count - 1) / (Asked - 1)];
+                    visible = seen(tree, points[i], normals[i], rays, diagonal);
+                }
+                foreach (int i in cell) {
+                    lost[i] = 0;
+                    if (visible == false)
+                        continue;
+                    Vector3d step = Step * diagonal * normals[i];
+                    solid[i] = Math.Abs(tree.FastWindingNumber(points[i] - step)) > MeshRobustRepairLostArea.SolidWinding || Math.Abs(tree.FastWindingNumber(points[i] + step)) > MeshRobustRepairLostArea.SolidWinding;
+                    deep[i] = made.FindNearestTriangle(points[i], out _, Deep * diagonal) == DMesh3.InvalidID;
+                    lost[i] = Math.Abs(made.FastWindingNumber(points[i])) > MeshRobustRepairLostArea.SolidWinding ? (sbyte)2 : (sbyte)1;
+                }
+            });
+            if (done == false)
+                return false;
+            gone = longest(points, areas, lost, 1, solid, deep, spacing, diagonal);
+            filled = longest(points, areas, lost, 2, solid, deep, spacing, diagonal);
             return true;
         }
+        const int Asked = 3;
 
-        // (a triangle that the result has too is not lost)
-        static void sample(DMesh3 given, bool[] unchanged, double diagonal, List<Vector3d> points, List<Vector3d> normals, List<double> areas)
+        static Vector3i cell_at(Vector3d p, double cell) { return new Vector3i((int)Math.Floor(p.x / cell), (int)Math.Floor(p.y / cell), (int)Math.Floor(p.z / cell)); }
+
+        static List<List<int>> cells_of(List<Vector3d> points, sbyte[] lost, double cell)
         {
+            var grid = new Dictionary<Vector3i, List<int>>();
+            var cells = new List<List<int>>();
+            for (int i = 0; i < lost.Length; ++i) {
+                if (lost[i] == 0)
+                    continue;
+                Vector3i at = cell_at(points[i], cell);
+                List<int> list;
+                if (grid.TryGetValue(at, out list) == false) {
+                    grid[at] = list = new List<int>();
+                    cells.Add(list);
+                }
+                list.Add(i);
+            }
+            return cells;
+        }
+
+        // Halves each triangle at its longest edge until that is at most spacing long, and takes the centres: a long thin triangle has a row of samples without gaps. A triangle that the result has too is not lost
+        static double sample(DMesh3 given, bool[] unchanged, double diagonal, List<Vector3d> points, List<Vector3d> normals, List<double> areas)
+        {
+            double spacing = Spacing * diagonal, area2 = 0, length2 = 0;
+            foreach (int t in given.TriangleIndices()) {
+                if (unchanged[t])
+                    continue;
+                Vector3d a = Vector3d.Zero, b = a, c = a;
+                given.GetTriVertices(t, ref a, ref b, ref c);
+                area2 += 2 * given.GetTriArea(t);
+                length2 += 2 * Math.Sqrt(Math.Max(a.DistanceSquared(b), Math.Max(b.DistanceSquared(c), c.DistanceSquared(a))));
+            }
+            while ((area2 / spacing + length2) / spacing > MaxSamples)
+                spacing *= 1.5;
+            var parts = new Stack<Triangle3d>();
             foreach (int t in given.TriangleIndices()) {
                 double area = given.GetTriArea(t);
                 if (!(area > 0) || unchanged[t])
                     continue;
-                int k = (int)Math.Min(MaxSubdivisions, Math.Ceiling(Math.Sqrt(area) / (Spacing * diagonal)));
-                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
-                given.GetTriVertices(t, ref a, ref b, ref c);
-                var of = new Vector3d[k * k];
-                MeshRobustRepairLostArea.Samples(a, b, c, k, of, 0);
                 Vector3d n = given.GetTriNormal(t);
-                foreach (Vector3d q in of) {
-                    points.Add(q);
-                    normals.Add(n);
-                    areas.Add(area / of.Length);
+                var tri = new Triangle3d();
+                given.GetTriVertices(t, ref tri.V0, ref tri.V1, ref tri.V2);
+                int first = points.Count;
+                parts.Push(tri);
+                while (parts.Count > 0) {
+                    Triangle3d p = parts.Pop();
+                    double a = p.V0.DistanceSquared(p.V1), b = p.V1.DistanceSquared(p.V2), c = p.V2.DistanceSquared(p.V0);
+                    // (the longest edge first)
+                    if (b > a && b >= c)
+                        p = new Triangle3d(p.V1, p.V2, p.V0);
+                    else if (c > a && c > b)
+                        p = new Triangle3d(p.V2, p.V0, p.V1);
+                    if (Math.Max(a, Math.Max(b, c)) <= spacing * spacing) {
+                        points.Add((p.V0 + p.V1 + p.V2) / 3);
+                        normals.Add(n);
+                        continue;
+                    }
+                    Vector3d half = 0.5 * (p.V0 + p.V1);
+                    parts.Push(new Triangle3d(p.V0, half, p.V2));
+                    parts.Push(new Triangle3d(half, p.V1, p.V2));
                 }
+                for (int i = first; i < points.Count; ++i)
+                    areas.Add(area / (points.Count - first));
             }
+            return spacing;
         }
 
         // samples in neighbouring cells of a grid belong together
-        static Piece longest(List<Vector3d> points, List<double> areas, sbyte[] lost, int kind, bool[] solid, bool[] deep, double diagonal)
+        static Piece longest(List<Vector3d> points, List<double> areas, sbyte[] lost, int kind, bool[] solid, bool[] deep, double spacing, double diagonal)
         {
-            double cell = 0.5 * Joined * diagonal;
+            double cell = spacing;
             var grid = new Dictionary<Vector3i, List<int>>();
             var order = new List<Vector3i>();
             for (int i = 0; i < lost.Length; ++i) {
                 if (lost[i] != kind)
                     continue;
-                Vector3d p = points[i] / cell;
-                var at = new Vector3i((int)Math.Floor(p.x), (int)Math.Floor(p.y), (int)Math.Floor(p.z));
+                Vector3i at = cell_at(points[i], cell);
                 List<int> list;
                 if (grid.TryGetValue(at, out list) == false) {
                     grid[at] = list = new List<int>();

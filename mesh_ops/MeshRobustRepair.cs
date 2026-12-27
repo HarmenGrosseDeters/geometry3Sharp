@@ -554,7 +554,7 @@ namespace gs
         /// the input's largest part (components whose boxes meet, so that empty space between parts does not hide a lost wall). The measure of LostOutsideShare, but with one tolerance for every path: the derived tolerance of MeasureLostArea is 2 grid cells after a
         /// Solidify (1.6 % of the diagonal), so a wall thinner than that which the grid lost reads as present there. Independent of MeasureLostArea and its outputs.
         /// It says that surface is gone, not what is right, and does not make Apply() false. An open sheet or a fin that a
-        /// solid cannot keep has a flag of its own, Losses.OpenSurface. It does not see a loss below LostSurfaceMarkShare, a filled hollow, nor added volume. Costs a
+        /// solid cannot keep has a flag of its own, Losses.OpenSurface. A single piece that can be seen and is long enough counts too, however small its share (LostPieceLength, FilledPieceLength). It does not see smaller losses, a filled hollow, nor added volume. Costs a
         /// copy of the input and a report of its own, for the input's triangles that are not in the result unchanged.
         /// Cancelling (CancelF) during it ends the mark only: Apply() keeps its value, LostSurfaceShare is NaN
         /// </summary>
@@ -571,18 +571,20 @@ namespace gs
             None = 0,
             // (1 and 2 are reserved for filled hollow spaces, #3248)
             /// <summary>
-            /// surface of a solid is gone on the outside of the result, eg a thin wall (only with MarkLostSurface; its share is LostSurfaceShare - LostOpenSurfaceShare)
+            /// surface of a solid is gone on the outside of the result, eg a thin wall (only with MarkLostSurface; its share is LostSurfaceShare - LostOpenSurfaceShare), or one connected piece of it that is long enough,
+            /// eg the flap of a pocket (LostPieceLength)
             /// </summary>
             OuterSurface = 4,
             // (8 is reserved for an orientation that is not settled, #3248)
             /// <summary>
             /// surface is gone that bounded no solid of the input, eg an open sheet or a fin: no closed result can keep it as it is (only with MarkLostSurface; its
-            /// share is LostOpenSurfaceShare). The input's winding number decides, so in a file with contradictory orientations a solid's surface can count here
+            /// share is LostOpenSurfaceShare), or one connected piece of it that is long enough (LostPieceLength). The input's winding number decides, so in a file with contradictory orientations a solid's surface can count here
             /// </summary>
             OpenSurface = 16,
             /// <summary>
             /// narrow space of the input is filled: more than LostSurfaceMarkShare of its surface had empty space beside it and lies inside the result's solid, eg the gap between two walls
-            /// that an alpha wrap closes (only for a result that RepairLostSurface took; LostSurfaceShare does not include it)
+            /// that an alpha wrap closes (only for a result that RepairLostSurface took; LostSurfaceShare does not include it). With MarkLostSurface for every result: one connected piece of the input's surface that is long
+            /// enough lies inside the result's solid, eg the wall of a ring that became a plug (FilledPieceLength)
             /// </summary>
             NarrowSpace = 32,
             /// <summary> a closed body of the input is gone (more than half of its solid) and could not be put back (BodiesLost), however small it is </summary>
@@ -749,7 +751,7 @@ namespace gs
         /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap), "solidify.finish" (post-processing a solidify that was
         /// stopped on self-intersections, if the wrap failed) and "clusters" (per-cluster repair in apply_checked_whole, #1930, when it runs). After the stages (#2432): "rest" (from the stages' last phase to their end),
         /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "completion" (SolidifyResolved, LostPartsPutBack: the final checks once more with that step), "result_iou" (ResultVolumeIoU), "nesting" (the check of
-        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface" and "thickened_surface" (MarkLostSurface) and "surface.share", ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
+        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface", "thickened_surface" and "lost_pieces" (MarkLostSurface) and "surface.share", ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
         /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
         /// "wrap." names, follow each other, so with the time from Apply()'s start to its first phase counted in that phase they add up to
         /// the whole Apply(), up to a millisecond per phase (the "exact." and the solidify's own phases are parts of "exact" and "solidify";
