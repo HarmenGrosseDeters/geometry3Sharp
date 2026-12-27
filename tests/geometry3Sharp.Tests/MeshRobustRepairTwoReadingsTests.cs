@@ -403,9 +403,9 @@ namespace geometry3Sharp.Tests
         }
 
         // a box with a square hole from the top, its inner surface stored the wrong way round: it has the winding number 2 in the hole, but it meets the outer surface at the rim, so the hole is one
-        // (887959 of Thingi10K). Only the rim says so, and the full reading may not empty what the plain one has solid (two bodies that overlap look the same from inside): it stays as today. A second box touches it, so that three and more triangles meet at some edges
+        // (887959 of Thingi10K). MeshAutoRepair turns the loose triangles until they agree across the rim, and the hole stays one (before, it was filled: 128). A second box touches it, so that three and more triangles meet at some edges
         [Fact]
-        public void ACupWithItsInsideTurned_StaysAsToday()
+        public void ACupWithItsInsideTurned_KeepsItsHole()
         {
             var cut = new ExactMeshBoolean(Box(Vector3d.Zero, 2), Box(new Vector3d(0, 0, 2), 1), ExactMeshBoolean.Operations.Difference);
             Assert.True(cut.Compute());
@@ -420,9 +420,7 @@ namespace geometry3Sharp.Tests
                 DMesh3 input = Soup(body, seed, turned: inside);
                 Assert.InRange(new DMeshAABBTree3(input, true).WindingNumber(new Vector3d(0.1, 0.2, 1.2)), 1.2, 2.1);
                 foreach (DMesh3 m in new[] { input, Reversed(input) }) {
-                    MeshRobustRepair plain = Repaired(m, true), r = Repaired(m);
-                    Assert.False(r.UsedFullReading);
-                    Assert.Equal("", Invariance.Difference(plain.Mesh, r.Mesh));
+                    AssertRight(Repaired(m), 60 + 64);
                 }
             }
         }

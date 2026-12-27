@@ -150,6 +150,35 @@ namespace g3
 
 
 
+        /// <summary> the ids i in [0, count) with f(i), in ascending order. Large ranges are asked in blocks in parallel, so f must only read </summary>
+        internal static List<int> where(int count, Func<int, bool> f)
+        {
+            const int Block = 8192;
+            var found = new List<int>();
+            if (count <= 2 * Block) {
+                for (int i = 0; i < count; ++i)
+                    if (f(i)) found.Add(i);
+                return found;
+            }
+            var parts = new List<int>[(count + Block - 1) / Block];
+            gParallel.ForRange(parts.Length, (b) => {
+                List<int> part = null;
+                for (int i = b * Block, end = Math.Min(count, i + Block); i < end; ++i)
+                    if (f(i)) (part = part ?? new List<int>()).Add(i);
+                parts[b] = part;
+            });
+            foreach (List<int> part in parts)
+                if (part != null) found.AddRange(part);
+            return found;
+        }
+
+        /// <summary> BowtieVertices(mesh) as a list, large meshes in parallel </summary>
+        internal static List<int> bowtie_vertices(DMesh3 mesh)
+        {
+            return where(mesh.MaxVertexID, (vid) => mesh.IsVertex(vid) && mesh.IsBowtieVertex(vid));
+        }
+
+
         public static IEnumerable<int> BowtieVertices(DMesh3 mesh)
         {
             int N = mesh.MaxVertexID;
