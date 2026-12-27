@@ -320,6 +320,25 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Theory]
+        [InlineData(-28)]       // (the areas are below 2e-16, where Vector3d.Normalized gives zero)
+        [InlineData(-40)]
+        public void ThePipeline_GivesTheSameShare_ForATinyModel(int power)
+        {
+            double share(int k)
+            {
+                var s = new Similarity("2^" + k, Math.Pow(2, k), Matrix3d.Identity, Vector3d.Zero);
+                var p = new SolidBooleanPipeline(Invariance.Transformed(Notch(true, 4, false), s), Invariance.Transformed(Box(-0.5, -0.5, -0.5, 0.6, 0.6, 0.6), s), Ops.Union) {
+                    RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, RobustRepairSetupForTests = r => r.SolidifyResolution = Resolution
+                };
+                Assert.True(p.Compute(), s.Name + ": " + p.Status + " " + p.Error);
+                return p.Report.DividedSpaceVolumeShare;
+            }
+            double want = share(0);
+            Assert.True(want > 0.005, want.ToString());
+            Assert.Equal(want, share(power));
+        }
+
         [Fact]
         public void ThePipeline_LeavesARepairedOpeningAlone()
         {
