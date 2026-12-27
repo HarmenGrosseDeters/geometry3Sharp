@@ -27,6 +27,9 @@ namespace geometry3Sharp.Tests
             ["cube"] = (() => Box(0, 0, 0, 10, 10, 10), 1000, 1, 2),
             ["plate"] = (() => Box(0, 0, 0, 40, 30, 0.6), 720, 1, 2),
             ["plate with a hole"] = (() => Less(Box(0, 0, 0, 20, 20, 4), Box(8, 8, -1, 11, 11, 5)), 1564, 1, 0),
+            // (the hole and the rod are 1.5 and 1.8 tolerances wide: the border could close or break them without leaving the tolerance)
+            ["plate with a narrow hole"] = (() => Less(Box(0, 0, 0, 10, 10, 2), Box(5, 5, -1, 5.022, 5.022, 3)), 200, 1, 0),
+            ["two joined by a thin rod"] = (() => And(Box(0, 0, 0, 10, 10, 10), Box(9.9, 5, 5, 20.1, 5.06, 5.06), Box(20, 0, 0, 30, 10, 10)), 2000, 1, 2),
             ["hollow box"] = (() => And(Box(0, 0, 0, 10, 10, 10), Turned(Box(3, 3, 3, 7, 7, 7))), 936, 2, 4),
             ["two apart"] = (() => And(Box(0, 0, 0, 10, 10, 10), Box(11, 0, 0, 15, 10, 10)), 1400, 2, 4),
             ["two that cross"] = (() => And(Box(0, 0, 0, 10, 10, 10), Box(5, 3, 4, 16, 7, 8)), 1096, 1, 2),
@@ -234,13 +237,23 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < n; ++i) { quad(top[i, 0], bottom[i, 0], bottom[i + 1, 0], top[i + 1, 0]); quad(top[i, k], top[i + 1, k], bottom[i + 1, k], bottom[i, k]); }
             Assert.True(m.IsClosed()); return m;
         }
-        // a sharp edge can move far along its flat sides at a small error of the quadrics, and nothing after the simplification would see it: the border would still be near the input
-        [Theory, InlineData(24), InlineData(74)]
-        public void TheSimplifiedSurface_IsWithinTheTolerance_BothWays(int n)
+        // at the sharp edge an edge 590 tubes long could not be cut where the tube of the border repair ends, and the flat tet at it became a spike of 10 % of the diagonal
+        [Fact]
+        public void TheBorderRepair_MakesNoSpike()
         {
-            DMesh3 input = Wedge(12, 10, 0.4, n, n + 2); double most = double.MaxValue; int left = 0; bool stop = false; Assert.Equal(n > 50, input.TriangleCount > 20000);
-            MeshEnvelopeTetrahedralization t = Tets(input, x => { x.SimplifiedForTest = (a, b, eps) => { most = Math.Max(Farthest(a, b, 2), Farthest(b, a, 6)) / eps; left = b.TriangleCount; stop = true; }; x.CancelF = () => stop; });
-            Assert.Equal(TetStatus.Cancelled, t.Status); Assert.InRange(most, 0, 0.85); Assert.InRange(left, 8, 1000);
+            int left = -1; bool stop = false; MeshEnvelopeTetrahedralization t = Tets(Wedge(12, 10, 0.4, 24, 24), x => { x.RepairedForTest = i => { left = i.NotCertified(); stop = true; }; x.CancelF = () => stop; });
+            Assert.Equal(TetStatus.Cancelled, t.Status); Assert.Equal(0, left);
+        }
+
+        // both stages of the simplification, the first one (above 20,000 triangles) also with a fault in it: a vertex 5 tolerances off its place, as quadrics gave at the rim of a thin wall (331745)
+        [Theory, InlineData(24, false), InlineData(74, false), InlineData(74, true)]
+        public void TheSimplifiedSurface_IsWithinTheTolerance_BothWays(int n, bool fault)
+        {
+            DMesh3 input = Wedge(12, 10, 0.4, n, n + 2); double most = double.MaxValue; int left = 0, runs = 0; bool stop = false; Assert.Equal(n > 50, input.TriangleCount > 20000);
+            MeshEnvelopeTetrahedralization t = Tets(input, x => {
+                x.QuadricsForTest = (m, eps) => { if (fault && runs == 0) { int v = m.VertexIndices().OrderByDescending(i => m.GetVertex(i).x).First(); m.SetVertex(v, m.GetVertex(v) + new Vector3d(5 * eps, 0, 0)); } ++runs; };
+                x.SimplifiedForTest = (a, b, eps) => { most = Math.Max(Farthest(a, b, 2), Farthest(b, a, 6)) / eps; left = b.TriangleCount; stop = true; }; x.CancelF = () => stop; });
+            Assert.Equal(TetStatus.Cancelled, t.Status); Assert.InRange(most, 0, 0.85); Assert.InRange(left, 8, 1500); Assert.Equal(n < 50 ? 0 : fault ? 2 : 1, runs);
         }
 
         // above 20,000 triangles the surface is simplified in two stages

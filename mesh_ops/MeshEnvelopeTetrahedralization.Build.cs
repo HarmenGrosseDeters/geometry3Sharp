@@ -77,7 +77,7 @@ namespace gs
             for (int run = 0; run < 4; ++run) {
                 var s = new DMesh3(input, true); var r = new Reducer(s) { EdgeFlipTolerance = -1, AreaWeightedQuadrics = false, PreventSelfIntersections = noNewCrossings, Progress = new ProgressCancel(CancelF) };
                 if (fixedAt.Count > 0) { var c = new MeshConstraints(); foreach (int v in fixedAt) c.SetOrUpdateVertexConstraint(v, VertexConstraint.Pinned); r.SetExternalConstraints(c); }
-                r.ReduceToMaxQuadricError(0.04 * eps * eps); work.Ask(); s = new DMesh3(s, true);
+                r.ReduceToMaxQuadricError(0.04 * eps * eps); work.Ask(); s = new DMesh3(s, true); QuadricsForTest?.Invoke(s, eps);
                 var far = new HashSet<int>(); FarTriangles(input, s, far, false); FarTriangles(s, input, far, true); if (far.Count == 0) return s;
                 foreach (int t in far) { Index3i i = input.GetTriangle(t); for (int k = 0; k < 3; ++k) { fixedAt.Add(i[k]); foreach (int v in input.VtxVerticesItr(i[k])) fixedAt.Add(v); } }
             }
