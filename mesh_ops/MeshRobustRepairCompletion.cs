@@ -257,7 +257,7 @@ namespace gs
         }
 
         // one exact resolve; its rounding can leave crossings again. null if there are too many of them, if it fails, or for a cancel
-        DMesh3 resolved(DMesh3 m)
+        internal DMesh3 resolved(DMesh3 m)
         {
             if (CancelF() || (ExactResolveMaxPairs > 0 && MeshRepairMetrics.SelfIntersectionPairsAtMost(m, ExactResolveMaxPairs).Count > ExactResolveMaxPairs))
                 return null;
@@ -270,7 +270,7 @@ namespace gs
             if (resolve.Compute() == false || resolve.Result.TriangleCount == 0)
                 return null;
             // (sheets that only touch have vertices at the same place after the resolve: moved apart, as after the exact resolve of the input)
-            SeparateTouchingVertices(resolve.Result, SeparateFraction);
+            SeparateTouchingVertices(resolve.Result, SeparateFraction, null, remember_contact);
             return resolve.Result;
         }
 

@@ -41,7 +41,7 @@ namespace geometry3Sharp.Tests
 
         static SolidBooleanPipeline Run(DMesh3 a, DMesh3 b, ExactMeshBoolean.Operations op, Action<SolidBooleanPipeline> set = null)
         {
-            var p = new SolidBooleanPipeline(a, b, op);
+            var p = new SolidBooleanPipeline(a, b, op) { RepairOnRefusal = false };
             if (set != null)
                 set(p);
             p.Compute();
@@ -60,7 +60,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void BeforeCompute_AndAfterAFailedRun_TheKindIsNone()
         {
-            var p = new SolidBooleanPipeline(Box(0, 0, 0, 1), Box(0.5, 0, 0, 1), U);
+            var p = new SolidBooleanPipeline(Box(0, 0, 0, 1), Box(0.5, 0, 0, 1), U) { RepairOnRefusal = false };
             Assert.Equal(SolidBooleanResultKind.None, p.Report.ResultKind);
             Assert.Empty(p.Report.InputsWithWindingOutsideZeroOne);
             // an open input is refused (Status OpenInput): no result
@@ -153,7 +153,7 @@ namespace geometry3Sharp.Tests
             var p = new SolidBooleanPipeline(new[] {
                 Grid(Vector3d.Zero, new Vector3d(2, 0.3, 0.3), 8), Grid(Vector3d.Zero, new Vector3d(0.3, 2, 0.3), 8),
                 Grid(Vector3d.Zero, new Vector3d(0.3, 0.3, 2), 8), Grid(new Vector3d(1.7, 1.7, 0), new Vector3d(0.3, 0.3, 0.3), 4) }, U) {
-                TargetTriangleCount = 80, PreventSelfIntersections = false, MinTriangleQuality = 0
+                RepairOnRefusal = false, TargetTriangleCount = 80, PreventSelfIntersections = false, MinTriangleQuality = 0
             };
             p.Compute();
             return p;
@@ -195,7 +195,7 @@ namespace geometry3Sharp.Tests
         {
             // A - thin - big, big contains A: the Difference is empty with or without the thin tool
             var p = new SolidBooleanPipeline(new List<DMesh3> { Box(0, 0, 0, 0.5), Grid(new Vector3d(0, 0, 0), new Vector3d(1, 1, 0.01)), Box(0, 0, 0, 2) }, D) {
-                MinThickness = 0.1, ThinInputs = SolidBooleanPipeline.ThinInputModes.TreatAsEmpty
+                RepairOnRefusal = false, MinThickness = 0.1, ThinInputs = SolidBooleanPipeline.ThinInputModes.TreatAsEmpty
             };
             Assert.True(p.Compute(), p.Error);
             Assert.Equal(0, p.Result.TriangleCount);
@@ -203,7 +203,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(SolidBooleanResultKind.EmptyExact, p.Report.ResultKind);
             // the first operand thin: its removal does shrink the result
             var first = new SolidBooleanPipeline(new List<DMesh3> { Grid(Vector3d.Zero, new Vector3d(1, 1, 0.01)), Box(5, 0, 0, 1) }, D) {
-                MinThickness = 0.1, ThinInputs = SolidBooleanPipeline.ThinInputModes.TreatAsEmpty
+                RepairOnRefusal = false, MinThickness = 0.1, ThinInputs = SolidBooleanPipeline.ThinInputModes.TreatAsEmpty
             };
             Assert.True(first.Compute(), first.Error);
             Assert.Equal(0, first.Result.TriangleCount);
@@ -276,7 +276,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Reuse_TheKindAndTheWarningFollowTheLastCompute()
         {
-            var p = new SolidBooleanPipeline(ReproA(), ReproB(), I);
+            var p = new SolidBooleanPipeline(ReproA(), ReproB(), I) { RepairOnRefusal = false };
             Assert.True(p.Compute());
             Assert.Equal(SolidBooleanResultKind.EmptyExact, p.Report.ResultKind);
             Assert.True(p.Compute());
@@ -463,7 +463,7 @@ namespace geometry3Sharp.Tests
         {
             // input 0 is thinner than MinThickness and treated as empty: the boolean gets inputs 1 and 2, the flagged one is input 2
             var p = new SolidBooleanPipeline(new List<DMesh3> { Grid(new Vector3d(9, 9, 9), new Vector3d(1, 1, 0.001), 3), Box(0, 0, 0, 0.5), TwoOverlapping(0.5) }, U) {
-                MinThickness = 0.1, ThinInputs = SolidBooleanPipeline.ThinInputModes.TreatAsEmpty
+                RepairOnRefusal = false, MinThickness = 0.1, ThinInputs = SolidBooleanPipeline.ThinInputModes.TreatAsEmpty
             };
             Assert.True(p.Compute(), p.Error);
             Assert.Equal(0, p.Report.ThinInputs[0].Index);
