@@ -44,9 +44,9 @@ namespace TetEnvelopeMesher
         /// <summary> what refusing costs, every status and every result judged (#2964): without checks, marked, shape refused, shape and distance refused, once each after a warm-up. The same tets as the marked ones are not judged twice </summary>
         public static void RefuseAll(string id, DMesh3 mesh)
         {
-            double size = mesh.GetBounds().DiagonalLength; var names = new[] { "off", "marked", "shape refused", "all refused" };
+            double size = mesh.GetBounds().DiagonalLength; var names = new[] { "off", "marked", "shape refused", "all refused" };       // (the last one sets nothing: what the library does by default)
             foreach (string arm in new[] { "default", "tolerance" }) {
-                MeshTetrahedralization make(int k) => new MeshTetrahedralization(mesh) { SurfaceTolerance = arm == "default" ? 0 : 0.001, CheckCrossingInput = k > 0, MeasureDistance = k > 0, RequireSameSolid = k > 1, MaxWholeDistance = k > 2 ? 0.02 : 0 };
+                MeshTetrahedralization make(int k) => k == 3 ? new MeshTetrahedralization(mesh) { SurfaceTolerance = arm == "default" ? 0 : 0.001 } : new MeshTetrahedralization(mesh) { SurfaceTolerance = arm == "default" ? 0 : 0.001, CheckCrossingInput = k > 0, MeasureDistance = k > 0, RequireSameSolid = k > 1, MaxWholeDistance = 0 };
                 make(0).Compute(); string marked = null, line = null;
                 for (int k = 0; k < 4; ++k) {
                     var sw = Stopwatch.StartNew(); MeshTetrahedralization t = make(k); t.Compute(); double s = sw.Elapsed.TotalSeconds; bool passed = t.Status == MeshTetrahedralization.TetStatus.Success; TetMeshFidelity f = t.Fidelity;
