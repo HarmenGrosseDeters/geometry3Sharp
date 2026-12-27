@@ -979,18 +979,15 @@ namespace gs
             }
         }
 
-        // p lies within m of a boundary edge of the surface (exact)
-        static bool at_border(SurfaceIndex s, RPoint p, double m, List<int> buffer)
+        // p, in none of the surface's triangles, lies within m of one of them, so of its outer edge (exact)
+        static bool beside(SurfaceIndex s, RPoint p, double m, List<int> buffer)
         {
             AxisAlignedBox2d box = p.Box;
             box.Expand(ExactInterval.Up(m));
             foreach (int t in s.In(box, buffer)) {
-                Index3i te = s.M.GetTriEdges(t);
-                foreach (int e in new[] { te.a, te.b, te.c }) {
-                    if (s.M.IsBoundaryEdge(e) == false) continue;
-                    Index2i ev = s.M.GetEdgeV(e);
-                    if (within_of_segment(s.M.GetVertex(ev.a).xy, s.M.GetVertex(ev.b).xy, m, p)) return true;
-                }
+                Vector2d[] v = s.XY(t);
+                for (int i = 0; i < 3; ++i)
+                    if (within_of_segment(v[i], v[(i + 1) % 3], m, p)) return true;
             }
             return false;
         }
@@ -1160,7 +1157,7 @@ namespace gs
                     if (w == null || w.Containing(w.In(x.Box, buffer), x, out terr) == false) {
                         // (a point that the rounding or the moves put across the terrain's outer edge: no corner of a cell
                         // of t, the crossings of t's edges with that edge are; farther out t covers no terrain)
-                        if (at_border(w ?? terrain, x, step, buffer)) continue;
+                        if (beside(terrain, x, step, buffer)) continue;
                         return double.PositiveInfinity;
                     }
                 }
