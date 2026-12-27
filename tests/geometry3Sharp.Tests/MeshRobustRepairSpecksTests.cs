@@ -253,6 +253,64 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        /// <summary>
+        /// a piece in the corner of a closed box: the three sides that it lies on all face within a right angle of their mean direction, as one side of a sheet does. The file has solid there (or, with the
+        /// box as a hollow space, nothing), so it is no speck. Just outside the corner it is one
+        /// </summary>
+        [Fact]
+        public void ACornerOfAClosedPart_Stays()
+        {
+            Func<double, bool, DMesh3> corner = (x, outward) => Box(new Vector3d(x, x, x), new Vector3d(0.03, 0.03, 0.03), 2, outward);
+            DMesh3 large = Box(new Vector3d(-0.07, -0.07, -0.07), new Vector3d(0.93, 0.93, 0.93)), closed = Box(Vector3d.Zero, Vector3d.One, 4), open = new DMesh3(closed);
+            foreach (int t in open.TriangleIndices().Where(t => open.GetTriNormal(t).x < -0.9 && Math.Abs(open.GetTriCentroid(t).y) < 0.5 && Math.Abs(open.GetTriCentroid(t).z) < 0.5).ToList())
+                open.RemoveTriangle(t);
+            DMesh3 room = Joined(Box(Vector3d.Zero, new Vector3d(1.5, 1.5, 1.5), 4), Box(Vector3d.Zero, Vector3d.One, 4, false)), twice = Joined(closed, closed);
+            // (an open sheet that runs the other way, across the corner: the file is unclear there, the box by itself is not)
+            var sheet = new DMesh3();
+            sheet.AppendTriangle(sheet.AppendVertex(new Vector3d(-6, -6, 1.3)), sheet.AppendVertex(new Vector3d(1.2, 7, 1.3)), sheet.AppendVertex(new Vector3d(7, 1.2, 1.3)));
+            DMesh3 covered = Joined(closed, sheet);
+            Assert.InRange(new DMeshAABBTree3(covered, true).FastWindingNumber(new Vector3d(0.96, 0.96, 0.96)), 0.5, 0.74);
+            foreach (Similarity sim in Similarity.All()) {
+                Func<DMesh3, DMesh3, bool> dropped = (body, input) => {
+                    DMesh3 result = Invariance.Transformed(Joined(body, large), sim);
+                    return MeshRobustRepairSpecks.Drop(result, Invariance.Transformed(input, sim), Cell * sim.Scale, () => false) == 1;
+                };
+                foreach (DMesh3 input in new[] { closed, open, twice, covered }) {
+                    Assert.False(dropped(corner(0.96, true), input), sim.Name);
+                    Assert.True(dropped(corner(1.04, true), input), sim.Name);
+                    Assert.True(dropped(corner(0.96, false), input), sim.Name + ", a hollow space where the file has solid");
+                }
+                Assert.False(dropped(corner(0.96, false), room), sim.Name + ", the corner of a hollow space");
+                Assert.True(dropped(corner(0.96, true), room), sim.Name + ", solid where the file has a hollow space");
+            }
+        }
+
+        /// <summary> it is asked at points in the body, and most of them decide: a body across a face goes by its larger part, and one that lies around an edge does not count as solid for what the edge has between its arms </summary>
+        [Fact]
+        public void MostOfTheBodyDecides()
+        {
+            DMesh3 closed = Box(Vector3d.Zero, Vector3d.One, 4), large = Box(new Vector3d(-0.07, -0.07, -0.07), new Vector3d(0.93, 0.93, 0.93));
+            Func<DMesh3, bool> dropped = body => MeshRobustRepairSpecks.Drop(Joined(body, large), closed, Cell, () => false) == 1;
+            Assert.False(dropped(Box(new Vector3d(0, 0, 0.99), new Vector3d(0.03, 0.03, 0.03))));
+            Assert.True(dropped(Box(new Vector3d(0, 0, 1.01), new Vector3d(0.03, 0.03, 0.03))));
+            // an angle on the outside of the edge, a prism over the outline
+            var outline = new[] { new Vector2d(1.01, 0.4), new Vector2d(1.05, 0.4), new Vector2d(1.05, 1.05), new Vector2d(0.4, 1.05), new Vector2d(0.4, 1.01), new Vector2d(1.01, 1.01) };
+            var angle = new DMesh3();
+            foreach (double z in new[] { -0.05, 0.05 })
+                foreach (Vector2d v in outline)
+                    angle.AppendVertex(new Vector3d(v.x, v.y, z));
+            foreach (var (i, j, k) in new[] { (0, 1, 2), (0, 2, 5), (5, 2, 3), (5, 3, 4) }) {
+                angle.AppendTriangle(i, k, j);
+                angle.AppendTriangle(6 + i, 6 + j, 6 + k);
+            }
+            for (int i = 0; i < 6; ++i) {
+                angle.AppendTriangle(i, (i + 1) % 6, 6 + (i + 1) % 6);
+                angle.AppendTriangle(i, 6 + (i + 1) % 6, 6 + i);
+            }
+            Assert.True(angle.IsClosed() && Invariance.Volume(angle) > 0);
+            Assert.True(dropped(angle));
+        }
+
         /// <summary> a sharp edge: the surface beside the body turns by more than a right angle from its mean direction </summary>
         [Fact]
         public void ABodyAtASharpEdge_Stays()

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using g3;
 
 namespace gs
@@ -13,17 +14,22 @@ namespace gs
     /// - the input's surface that it lies on (the triangles nearest to its vertices and to the centres of its triangles, within a cell) is one side of a sheet: all of it faces the same way, to
     ///   less than a right angle from its mean direction. A piece of something solid, eg of a thin wire or plate that the grid broke up, has surface that faces the other way as well;
     /// - none of that surface belongs to a separate part of the input that is not larger than the body by more than two cells;
+    /// - the winding number in it, of the input or of a part that the body lies on, is not clear: below 1 - Clear (for a small hollow space: the input's, more than Clear from 0). Specks stand where it
+    ///   crosses 1/2; where the input clearly has solid the body is a piece of that solid, eg a corner of a closed part that the grid broke off, whose sides all face within a right angle of their mean
+    ///   direction;
     /// - the bodies that are no candidates (the largest one and those above MaxCells) show each of these parts: at least half of its area has one of them within two cells. What lies on another
     ///   part is what the grid kept of it, eg the flat body that it closes over a shallow open piece of the file.
     ///
-    /// The other triangles are not touched. Serial; sums, products and nearest-triangle queries only, so the decision is the same for an input scaled by 2^k.
+    /// The other triangles are not touched. Serial; sums, products, winding numbers and nearest-triangle queries only, so the decision is the same for an input scaled by 2^k.
     /// </summary>
     internal static class MeshRobustRepairSpecks
     {
         /// <summary> the diagonal in cells up to which a body can be a speck (seen: up to 11) </summary>
         internal const double MaxCells = 16;
-        // a triangle of the input is asked at up to MaxSplit * MaxSplit points
-        const int MaxSplit = 8;
+        /// <summary> a point is clearly solid in the input from a winding number of 1 - Clear on, and clearly empty up to Clear from 0 </summary>
+        internal const double Clear = 0.25;
+        // a body is asked at up to 2 * MaxPoints points, a triangle of the input at up to MaxSplit * MaxSplit points
+        const int MaxSplit = 8, MaxPoints = 32;
 
         /// <summary> removes the specks of result, which the grid made from input with the given cell size, and returns how many. Cancelled: those found until then </summary>
         internal static int Drop(DMesh3 result, DMesh3 input, double cell, Func<bool> cancelF)
@@ -55,6 +61,7 @@ namespace gs
             var tree = new DMeshAABBTree3(input, true);
             DMeshAABBTree3 kept = null;             // (of the bodies that are no candidates)
             var shown = new Dictionary<int, bool>();
+            var alone = new Dictionary<int, DMeshAABBTree3>();
             int count = 0;
             foreach (int b in order) {
                 if (cancelF())
@@ -87,6 +94,8 @@ namespace gs
                     if (n != Vector3d.Zero && !(n.Dot(mean) > 0))
                         return false;
                 }
+                if (is_in_the_input(triangles, on))
+                    return false;
                 foreach (int t in on) {
                     if (shown.TryGetValue(part[t], out bool isShown) == false)
                         shown[part[t]] = isShown = is_shown(parts[part[t]]);
@@ -94,6 +103,49 @@ namespace gs
                         return false;
                 }
                 return true;
+            }
+
+            // does the input, or for a solid body one of the parts that it lies on (another, open one can cover it up), clearly have it: solid where it is solid and empty where it is a hollow space, at
+            // more than half of the points in it that are asked, its centre and those halfway from there to its triangles?
+            bool is_in_the_input(int[] triangles, HashSet<int> on)
+            {
+                Vector3d centre = Vector3d.Zero;
+                foreach (int t in triangles)
+                    centre += result.GetTriCentroid(t);
+                centre /= triangles.Length;
+                var own = new DMeshAABBTree3(new DSubmesh3(result, triangles).SubMesh, true);
+                int step = Math.Max(1, triangles.Length / MaxPoints);
+                var points = new List<Vector3d>();
+                double inside = 0;
+                ask(centre);
+                for (int i = 0; i < triangles.Length; i += step)
+                    ask(0.5 * (centre + result.GetTriCentroid(triangles[i])));
+                if (inside <= 0)
+                    return most(p => Math.Abs(tree.FastWindingNumber(p)) <= Clear);
+                if (most(p => tree.FastWindingNumber(p) >= 1 - Clear))
+                    return true;
+                if (parts.Count == 1)
+                    return false;
+                foreach (int k in new SortedSet<int>(on.Select(t => part[t]))) {
+                    if (alone.TryGetValue(k, out DMeshAABBTree3 its) == false)
+                        alone[k] = its = new DMeshAABBTree3(new DSubmesh3(input, parts[k]).SubMesh, true);
+                    if (most(p => its.FastWindingNumber(p) >= 1 - Clear))
+                        return true;
+                }
+                return false;
+
+                void ask(Vector3d p)
+                {
+                    double w = own.FastWindingNumber(p);
+                    if (Math.Abs(w) < 0.5)
+                        return;
+                    points.Add(p);
+                    inside += w;
+                }
+                bool most(Func<Vector3d, bool> yes)
+                {
+                    return 2 * points.Count(yes) > points.Count;
+                }
             }
 
             // do the bodies that are no candidates have at least half of the area of these triangles of the input within two cells?
