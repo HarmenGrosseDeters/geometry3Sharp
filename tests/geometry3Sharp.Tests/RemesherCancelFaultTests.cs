@@ -1,5 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
+using System.Reflection;
 using g3;
 using gs;
 using Xunit;
@@ -324,6 +325,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, r.InvertingPartsHeld);
             Assert.Equal(other.TriangleCount, m.TriangleCount);
             Assert.Equal(other.VertexCount, m.VertexCount);
+        }
+
+        // a cancel during the repeat that holds a part leaves the count of repeats above 0: the next pass starts again at 0, as a new object
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void PassAfterACancelledRepeat_HoldsThePartAsANewObject(bool pro)
+        {
+            var (m, _) = HeldBall(x => true, null);
+            Remesher r = pro ? new RemesherPro(m) : new Remesher(m);
+            r.SmoothSpeedT = 0.5; r.MinTriangleQuality = 0; r.PreventNormalFlips = false; r.EnableParallelSmooth = r.EnableParallelProjection = false;
+            r.CustomSmoothF = (mesh, v, t) => { Vector3d p = mesh.GetVertex(v); return p.x > 15 ? new Vector3d(p.x, p.y, -p.z) : MeshUtil.UniformSmooth(mesh, v, t); };
+            r.SetTargetEdgeLength(0.5);
+            // (what a cancel in the fifth repeat leaves)
+            typeof(Remesher).GetField("holdAttempts", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(r, 5);
+            if (r is RemesherPro p2) p2.RemeshIteration(); else r.BasicRemeshPass();
+            Assert.Equal(1, r.InvertingPartsHeld);
+            Assert.Equal(0, r.InvertingPassesRejected);
         }
     }
 }

@@ -186,6 +186,7 @@ namespace g3 {
             if (checked_pass())
                 return;
 
+            holdAttempts = 0;       // (a cancelled repeat leaves it above 0)
             while (basic_pass()) { }        // (RejectInvertingPasses: again without the parts that it turned inside out)
         }
 

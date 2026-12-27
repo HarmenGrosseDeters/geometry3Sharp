@@ -423,6 +423,7 @@ namespace gs
             if (has_non_finite_vertices())
                 return;
 
+            holdAttempts = 0;       // (a cancelled repeat leaves it above 0)
             while (remesh_iteration()) { }      // (RejectInvertingPasses: again without the parts that it turned inside out)
         }
 

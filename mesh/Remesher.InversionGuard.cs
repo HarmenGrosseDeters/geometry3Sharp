@@ -158,7 +158,7 @@ namespace g3 {
         // a pass is repeated at most this often: each attempt visits the edges in another order (the ids of the new vertices differ), so another part can turn
         // inside out in it. The parts found so far stay held in the next pass
         const int MaxHoldAttempts = 5;
-        int holdAttempts;
+        private protected int holdAttempts;
         private protected bool repeatPass;      // the pass that end_inversion_guard undid has to be repeated, with more parts held
 
         // heldVertices is valid while the mesh is as the last guarded pass left it, and for the edge lengths of that pass
