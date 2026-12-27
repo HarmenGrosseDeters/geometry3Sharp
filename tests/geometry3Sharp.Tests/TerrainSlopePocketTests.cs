@@ -110,6 +110,29 @@ namespace geometry3Sharp.Tests
             Assert.True(Design(new double[] { 1, 0.5, 0.002, 0.6, 0.7, -1 }).Volume > Design(new double[] { 1, 0.5, -0.002, 0.6, 0.7, -1 }).Volume + 10);
         }
 
+        // hollows that are joined to each other before one of them is joined to the slope: each has the height of the highest ridge on its way
+        [Fact]
+        public void SeveralHollowsInARow_EachHasTheHighestRidgeOnItsWay()
+        {
+            foreach (var (ridges, strips) in new[] {
+                (new[] { 0.03, 0.01, 0.02 }, new[] { 0.03, 0.03, 0.03 }), (new[] { 0.01, 0.03, 0.02 }, new[] { 0.01, 0.03, 0.03 }),
+                (new[] { 0.02, 0.01, 0.03 }, new[] { 0.02, 0.02, 0.03 }), (new[] { 0.02, 0.02, 0.02 }, new[] { 0.02, 0.02, 0.02 }), (new[] { 0.01, 0.06, 0.02 }, new[] { 0.01 }) }) {
+                TerrainSlopeDesign d = Design(new double[] { 1, 0.5, -ridges[0], 0.6, -ridges[1], 0.7, -ridges[2], 0.8, -1 });
+                Good(d, string.Join(" ", ridges));
+                double[] found = d.TerrainPockets.OrderBy(p => p.Point.x).Select(p => p.StripHeight).ToArray();
+                Assert.True(found.Length == strips.Length && found.Zip(strips, (f, e) => Math.Abs(f - e)).Max() < 1e-4, $"{string.Join(" ", ridges)}: {string.Join(" ", found)}");
+            }
+        }
+
+        [Fact]
+        public void TheMessageHasTheVolumeOfAllPockets()
+        {
+            TerrainSlopeDesign d = Design(new double[] { 1, 0.5, -0.01, 0.6, -0.01, 0.7, -1 });
+            Good(d, "two pockets");
+            Assert.Equal(2, d.TerrainPockets.Count);
+            Assert.Contains(FormattableString.Invariant($"2 pockets of terrain beyond the slope (volume {d.TerrainPockets.Sum(p => p.Volume):G3})"), d.Message);
+        }
+
         [Fact]
         public void APartialDesignNamesItsPocketOnce()
         {

@@ -621,22 +621,30 @@ namespace gs
                     foreach (long k in new[] { oe.P, oe.Q })
                         if (Sign[k] < 0) joined[id(k)] = true;
             }
-            var start = new int[parts.Count];
-            for (int i = 0; i < parts.Count; ++i)
-                start[i] = id(parts[i].FurthestKey);
+            // the parts that are not joined to the region yet, at their root: a part is looked at when its tree is joined, not at every height
+            var waiting = new List<int>[height.Count];
             var strip = new double[parts.Count];
-            for (int i = 0; i < parts.Count; ++i) strip[i] = -1;
+            for (int i = 0; i < parts.Count; ++i) {
+                int k = id(parts[i].FurthestKey);
+                strip[i] = joined[k] ? 0 : -1;
+                if (joined[k] == false) (waiting[k] = waiting[k] ?? new List<int>()).Add(i);
+            }
             ways.Sort((a, b) => a.height.CompareTo(b.height));
-            for (int w = 0; w < ways.Count; ) {
-                double h = ways[w].height;
-                for (; w < ways.Count && ways[w].height == h; ++w) {
-                    int p = root(ways[w].p), q = root(ways[w].q);
-                    if (p == q) continue;
-                    parent[q] = p;
-                    joined[p] |= joined[q];
+            foreach (var way in ways) {
+                int p = root(way.p), q = root(way.q);
+                if (p == q) continue;
+                if (joined[p] != joined[q]) {
+                    int late = joined[p] ? q : p;
+                    if (waiting[late] != null)
+                        foreach (int i in waiting[late]) strip[i] = way.height;
+                    waiting[late] = null;
                 }
-                for (int i = 0; i < parts.Count; ++i)
-                    if (strip[i] < 0 && joined[root(start[i])]) strip[i] = h;
+                List<int> a = waiting[p], b = waiting[q];
+                if (a == null || (b != null && b.Count > a.Count)) { a = waiting[q]; b = waiting[p]; }
+                if (b != null) a.AddRange(b);
+                parent[q] = p;
+                joined[p] |= joined[q];
+                waiting[p] = a; waiting[q] = null;
             }
 
             Vector2d o = box_center();
