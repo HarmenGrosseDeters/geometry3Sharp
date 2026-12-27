@@ -234,7 +234,7 @@ namespace gs
                 }
                 shells[k].Outward = 2 * hollowOutward > hollow;
                 // (one across several bodies that reaches out of them is a part that crosses them, as in MeshPostRepairCleanup.OrientationFlips)
-                if (k >= inOne && outside > 0)
+                if (k >= inOne && (outside > 0 || reaches_out(own, tree)))
                     return;
                 if (hollow >= MinPoints && 4 * outside <= hollow && solidAsGiven <= hollow)
                     shells[k].Kind = 2 * hollowFilled > hollow ? Kinds.HollowFilled : Kinds.HollowKept;
@@ -257,6 +257,20 @@ namespace gs
                     shells[k].Kind = Kinds.None;
             mark_thin(shells, reading, result);
             return shells;
+        }
+
+        // does more than a hundredth of the shell (which runs inward) lie outside the other shells? The points in its box can miss a corner
+        static bool reaches_out(DMeshAABBTree3 shell, DMeshAABBTree3 tree)
+        {
+            DMesh3 m = shell.Mesh;
+            double all = 0, outside = 0;
+            foreach (var (area, p) in MeshPostRepairCleanup.spread_points(m, m.TriangleIndices().ToArray(), true, 1e-4 * MeshRobustRepairLostParts.diagonal(m.CachedBounds))) {
+                all += area;
+                double w = shell.FastWindingNumber(p);
+                if (w < -0.5 && tree.FastWindingNumber(p) - w < 0.5)
+                    outside += area;
+            }
+            return outside > 0.01 * all;
         }
 
         // is the result solid all around the shell (which runs inward): just outside it, at up to 2 * Points of its triangles, nine of ten?

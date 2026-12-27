@@ -814,6 +814,9 @@ namespace gs
             };
             // (the box of a first: no tree is built for a shell that cannot hold half of b's surface)
             Func<int, int, bool> mutual = (a, b) => box_share(pointsOf(b), boxes[a]) > 0.5 + 1e-6 && mostly_inside(pointsOf(b), treeOf(a));
+            // (across_joints, for a shell of few triangles again with the finer points: the centres of 12 triangles do not see that a corner lies outside)
+            Func<int, List<int>, Predicate<int>, bool> inSeveral = (k, near, inThis) => MeshRobustRepairHollows.Off(1) == false && across_joints(boxes, near, pointsOf(k), treeOf, inThis)
+                && (closed[k].Length >= SpreadPoints || across_joints(boxes, near, spread_points(mesh, closed[k], inverted[k], depthOf(k)), treeOf, inThis));
             var sampleLists = new List<Vector3d>[closed.Count];
             Func<int, List<Vector3d>> samplesOf = k => sampleLists[k] ?? (sampleLists[k] = interior_samples(mesh, closed[k], inverted[k], depthOf(k)));
             var insideVotes = new NestingVotes(mesh, closed, containers, samplesOf);
@@ -861,13 +864,13 @@ namespace gs
                         foreach (int j in nestedIn)
                             around += signs[j];
                     // (no shell encloses it by itself, but several bodies of the other orientation do together, eg a hollow across the joint of two that touch)
-                    if (MeshRobustRepairHollows.Off(1) == false && nestedIn == null && across_joints(boxes, overlaps[i], pts_i ?? (pts_i = pointsOf(i)), treeOf, j => mutual(i, j)))
+                    if (nestedIn == null && inSeveral(i, overlaps[i], j => mutual(i, j)))
                         around = -signs[i];
                     // (the same for what lies in such a hollow, eg a body standing in it: the bodies around the hollow are around it too, but not
                     // the hollows that a body around it has inside)
-                    else if (MeshRobustRepairHollows.Off(1) == false && nestedIn != null) {
-                        int j = nestedIn.FindIndex(k => across_joints(boxes, overlaps[k].FindAll(l => l != i && boxes[l].Intersects(boxes[i]) && nestedIn.Contains(l) == false),
-                            pts_i ?? (pts_i = pointsOf(i)), treeOf, l => mutual(i, l) || (signs[k] != signs[i] && mutual(k, l))));
+                    else if (nestedIn != null) {
+                        int j = nestedIn.FindIndex(k => inSeveral(i, overlaps[k].FindAll(l => l != i && boxes[l].Intersects(boxes[i]) && nestedIn.Contains(l) == false),
+                            l => mutual(i, l) || (signs[k] != signs[i] && mutual(k, l))));
                         if (j >= 0)
                             around -= signs[nestedIn[j]];
                     }
@@ -1585,6 +1588,31 @@ namespace gs
                 if (!(area > 0) || nrm.IsNormalized == false)
                     continue;
                 pts.Add((area, c + (inverted ? depth : -depth) * nrm));
+            }
+            return pts;
+        }
+
+        // as share_points, but at least SpreadPoints of them: each triangle of a coarse mesh is divided into equal parts (the same ones in every order of its corners), with a point beside the centre of each
+        internal const int SpreadPoints = 256;
+        internal static List<(double area, Vector3d p)> spread_points(DMesh3 mesh, int[] tris, bool inverted, double depth)
+        {
+            if (tris.Length >= SpreadPoints)
+                return share_points(mesh, tris, inverted, depth);
+            int n = (int)Math.Ceiling(Math.Sqrt(SpreadPoints / (double)tris.Length));
+            var pts = new List<(double, Vector3d)>(tris.Length * n * n);
+            foreach (int t in tris) {
+                mesh.GetTriInfo(t, out Vector3d nrm, out double area, out _);
+                if (!(area > 0) || nrm.IsNormalized == false)
+                    continue;
+                Index3i tv = mesh.GetTriangle(t);
+                Vector3d a = mesh.GetVertex(tv.a), b = mesh.GetVertex(tv.b), c = mesh.GetVertex(tv.c), beside = (inverted ? depth : -depth) * nrm;
+                // (in thirds of a part's side: the parts that stand like the triangle, then those between them)
+                for (int turned = 0; turned < 2; ++turned)
+                    for (int i = 0; i + turned < n; ++i)
+                        for (int j = 0; i + j + turned < n; ++j) {
+                            int u = 3 * i + 1 + turned, v = 3 * j + 1 + turned;
+                            pts.Add((area, (u * a + v * b + (3 * n - u - v) * c) / (3 * n) + beside));
+                        }
             }
             return pts;
         }
