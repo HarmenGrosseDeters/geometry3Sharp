@@ -27,7 +27,7 @@ Always reference **`geometry3Sharp_netstandard.csproj`**:
 
 ## Namespaces (`g3` vs. `gs`)
 
-Core types live in `g3`, while many higher-level mesh-processing operations live in `gs` (repair, alpha wrap, solidify, hole filling, wall thickness, deviation, Hausdorff and geodesic distances, intrinsic triangulations, offset, terrain). Include both in files that process meshes:
+Core types live in `g3`, while many higher-level mesh-processing operations live in `gs` (repair, alpha wrap, solidify, hole filling, wall thickness, deviation, Hausdorff and geodesic distances, intrinsic triangulations, offset, terrain; some, eg `PolyhedralGeodesicDistance`, `PlanarHoleFiller` and `ExactMeshBoolean`, are in `g3`). Include both in files that process meshes:
 
 ```csharp
 using g3;
