@@ -33,7 +33,8 @@ namespace gs
             if (MeshRobustRepairLostPieces.Longest(given, Mesh, CancelF, out gone, out filled, grid_cell(), moved == false)) {
                 LostPieceLength = gone.Length;
                 FilledPieceLength = filled.Length;
-                if (gone.Length >= LostPieceMarkLength && (ResultLosses & (Losses.OuterSurface | Losses.OpenSurface)) == 0)
+                // (a lost sheet says nothing about a lost piece of a solid; a sheet beside a solid that lost surface adds nothing)
+                if (gone.Length >= LostPieceMarkLength && (gone.OfSolid || (ResultLosses & Losses.OuterSurface) == 0))
                     ResultLosses |= gone.OfSolid ? Losses.OuterSurface : Losses.OpenSurface;
                 if (filled.Length >= LostPieceMarkLength)
                     ResultLosses |= Losses.NarrowSpace;
@@ -80,7 +81,6 @@ namespace gs
             tree.FastWindingNumber(points[0]);
             Vector3d[] rays = MeshRobustRepairWrapVolume.directions();
             var lost = new sbyte[points.Count];     // 1 gone, 2 filled
-            var solid = new bool[points.Count];
             var deep = new bool[points.Count];
             Func<int, Action<int>, bool> all = (n, f) => {
                 Action<int> one = (i) => {
@@ -96,37 +96,79 @@ namespace gs
             };
             if (all(points.Count, i => { lost[i] = (sbyte)(made.FindNearestTriangle(points[i], out _, Far * diagonal) == DMesh3.InvalidID ? 1 : 0); }) == false)
                 return false;
-            // (rays are most of the cost, and many samples lie inside other bodies: a few of each cell are asked for all of it)
-            List<List<int>> cells = cells_of(points, lost, 2 * spacing);
+            Func<int, sbyte> kind = (i) => {
+                if (Math.Abs(made.FastWindingNumber(points[i])) <= MeshRobustRepairLostArea.SolidWinding)
+                    return 1;
+                // (a sheet that bounds no solid lies in the middle of a plate that was made of it: ThickenedSurfaceShare. Where two bodies overlap, both sides were solid before: nothing was filled)
+                return (sbyte)(askFilled && solid_beside(tree, points[i], normals[i], diagonal) == 1 ? 2 : 0);
+            };
+            // (winding numbers and rays are most of the cost, and nearly all of these samples lie inside other bodies: a first look at a few samples of each larger cell leaves out what has nothing to name around it)
+            List<List<int>> cells = cells_of(points, lost, 4 * spacing);
+            var found = new bool[cells.Count];
+            if (all(cells.Count, k => {
+                for (int a = 0; a < Asked && a < cells[k].Count && found[k] == false; ++a)
+                    found[k] = kind(one_of(cells[k], a)) != 0;
+            }) == false)
+                return false;
+            var near = new HashSet<Vector3i>();
+            for (int k = 0; k < cells.Count; ++k)
+                if (found[k]) {
+                    Vector3i u = cell_at(points[cells[k][0]], 4 * spacing);
+                    for (int x = -1; x <= 1; ++x)
+                        for (int y = -1; y <= 1; ++y)
+                            for (int z = -1; z <= 1; ++z)
+                                near.Add(new Vector3i(u.x + x, u.y + y, u.z + z));
+                }
+            foreach (List<int> cell in cells)
+                if (near.Contains(cell_at(points[cell[0]], 4 * spacing)) == false)
+                    foreach (int i in cell)
+                        lost[i] = 0;
+            // (a few samples of each cell stand for all of it: a file can have hundreds of surfaces over each other)
+            cells = cells_of(points, lost, 2 * spacing);
             bool done = all(cells.Count, k => {
                 List<int> cell = cells[k];
-                bool visible = false;
+                bool any = false, visible = false;
                 for (int a = 0; a < Asked && a < cell.Count && visible == false; ++a) {
-                    int i = cell[cell.Count <= Asked ? a : a * (cell.Count - 1) / (Asked - 1)];
-                    visible = seen(tree, points[i], normals[i], rays, diagonal);
+                    int i = one_of(cell, a);
+                    any = any || kind(i) != 0;
+                    visible = any && seen(tree, points[i], normals[i], rays, diagonal);
                 }
-                foreach (int i in cell) {
-                    lost[i] = 0;
-                    if (visible == false)
-                        continue;
-                    Vector3d step = Step * diagonal * normals[i];
-                    solid[i] = Math.Abs(tree.FastWindingNumber(points[i] - step)) > MeshRobustRepairLostArea.SolidWinding || Math.Abs(tree.FastWindingNumber(points[i] + step)) > MeshRobustRepairLostArea.SolidWinding;
-                    deep[i] = made.FindNearestTriangle(points[i], out _, Math.Max(Deep * diagonal, atLeast)) == DMesh3.InvalidID;
-                    if (Math.Abs(made.FastWindingNumber(points[i])) <= MeshRobustRepairLostArea.SolidWinding)
-                        lost[i] = 1;
-                    // (a sheet that bounds no solid lies in the middle of a plate that was made of it: ThickenedSurfaceShare)
-                    // (each of its samples is asked: a cell at the foot of a fin has samples outside, and others inside the solid that no one saw)
-                    else if (solid[i] && askFilled && seen(tree, points[i], normals[i], rays, diagonal))
-                        lost[i] = 2;
+                int every = 1 + (cell.Count - 1) / AskedOfCell;
+                for (int a = 0; a < cell.Count; ++a) {
+                    int i = cell[a];
+                    lost[i] = visible && a % every == 0 ? kind(i) : (sbyte)0;
+                    // (each sample of a filled piece is asked: a cell at the foot of a fin has samples outside, and others inside the solid that no one saw)
+                    if (lost[i] == 2 && seen(tree, points[i], normals[i], rays, diagonal) == false)
+                        lost[i] = 0;
+                    deep[i] = lost[i] != 0 && made.FindNearestTriangle(points[i], out _, Math.Max(Deep * diagonal, atLeast)) == DMesh3.InvalidID;
                 }
             });
             if (done == false)
                 return false;
-            gone = longest(points, areas, lost, 1, solid, deep, spacing, diagonal);
-            filled = longest(points, areas, lost, 2, solid, deep, spacing, diagonal);
-            return true;
+            List<int> piece;
+            gone = longest(points, lost, 1, deep, spacing, diagonal, out piece);
+            filled = longest(points, lost, 2, deep, spacing, diagonal, out _);
+            // (the winding numbers beside the surface of a file with many parts over each other are the slowest question: only for some samples of the piece that is named)
+            double allArea = 0, ofSolid = 0;
+            for (int a = 0; a < Math.Min(AskedForSolid, piece.Count); ++a) {
+                int i = piece[(int)((long)a * piece.Count / Math.Min(AskedForSolid, piece.Count))];
+                allArea += areas[i];
+                ofSolid += solid_beside(tree, points[i], normals[i], diagonal) > 0 ? areas[i] : 0;
+            }
+            gone.OfSolid = ofSolid > 0.5 * allArea;
+            filled.OfSolid = filled.Length > 0;
+            return cancelF() == false;
         }
-        const int Asked = 3;
+        // the first Asked of a cell, spread over it
+        static int one_of(List<int> cell, int a) { return cell[cell.Count <= Asked ? a : a * (cell.Count - 1) / (Asked - 1)]; }
+        const int Asked = 5, AskedOfCell = 64, AskedForSolid = 1000;
+
+        // on how many sides of the surface there the input is solid
+        static int solid_beside(DMeshAABBTree3 tree, Vector3d p, Vector3d n, double diagonal)
+        {
+            Vector3d step = Step * diagonal * n;
+            return (Math.Abs(tree.FastWindingNumber(p - step)) > MeshRobustRepairLostArea.SolidWinding ? 1 : 0) + (Math.Abs(tree.FastWindingNumber(p + step)) > MeshRobustRepairLostArea.SolidWinding ? 1 : 0);
+        }
 
         static Vector3i cell_at(Vector3d p, double cell) { return new Vector3i((int)Math.Floor(p.x / cell), (int)Math.Floor(p.y / cell), (int)Math.Floor(p.z / cell)); }
 
@@ -196,7 +238,7 @@ namespace gs
         }
 
         // samples in neighbouring cells of a grid belong together
-        static Piece longest(List<Vector3d> points, List<double> areas, sbyte[] lost, int kind, bool[] solid, bool[] deep, double spacing, double diagonal)
+        static Piece longest(List<Vector3d> points, sbyte[] lost, int kind, bool[] deep, double spacing, double diagonal, out List<int> samples)
         {
             double cell = spacing;
             var grid = new Dictionary<Vector3i, List<int>>();
@@ -213,22 +255,22 @@ namespace gs
                 list.Add(i);
             }
             var best = new Piece();
+            samples = new List<int>();
             var done = new HashSet<Vector3i>();
             var next = new Queue<Vector3i>();
             foreach (Vector3i first in order) {
                 if (done.Add(first) == false)
                     continue;
                 AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
-                double all = 0, ofSolid = 0;
+                var of = new List<int>();
                 bool isDeep = false;
                 next.Enqueue(first);
                 while (next.Count > 0) {
                     Vector3i u = next.Dequeue();
                     foreach (int i in grid[u]) {
                         box.Contain(points[i]);
-                        all += areas[i];
+                        of.Add(i);
                         isDeep |= deep[i];
-                        ofSolid += solid[i] ? areas[i] : 0;
                     }
                     for (int x = -1; x <= 1; ++x)
                         for (int y = -1; y <= 1; ++y)
@@ -239,8 +281,10 @@ namespace gs
                             }
                 }
                 double length = box.DiagonalLength / diagonal;
-                if (isDeep && length > best.Length)
-                    best = new Piece() { Length = length, OfSolid = ofSolid > 0.5 * all };
+                if (isDeep && length > best.Length) {
+                    best = new Piece() { Length = length };
+                    samples = of;
+                }
             }
             return best;
         }

@@ -169,6 +169,69 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Outer, r.ResultLosses);
         }
 
+        // a large sheet decides the mark for the area; the longest piece is one of a solid, and is named too
+        [Fact]
+        public void APieceOfASolid_IsNamedBesideALostSheet()
+        {
+            DMesh3 sheet = new DMesh3();
+            int a = sheet.AppendVertex(new Vector3d(0.1, 0.1, 1.3)), b = sheet.AppendVertex(new Vector3d(0.5, 0.1, 1.3)), c = sheet.AppendVertex(new Vector3d(0.5, 0.5, 1.3)), d = sheet.AppendVertex(new Vector3d(0.1, 0.5, 1.3));
+            sheet.AppendTriangle(a, b, c);
+            sheet.AppendTriangle(a, c, d);
+            Assert.Equal(Open, Run(Join(Cube(), sheet), Cube()).ResultLosses);
+            Assert.Equal(Open | Outer, Run(Join(Cube(), sheet, Bar(0.9, 0.05, 0.7)), Cube()).ResultLosses);
+        }
+
+        // a box with a hole in its bottom and a second one through its side, which one sees through the hole: the union closes the hole, and nothing was filled where both boxes were solid. (A space that was filled: AFilledGap_IsNarrowSpace)
+        [Theory]
+        [InlineData(0.2)]
+        [InlineData(0.35)]
+        public void WhereTwoBodiesOverlap_NothingIsFilled(double half)
+        {
+            DMesh3 box = Holed(half), second = Box(0.7, 0.3, 0.2, 1.3, 0.7, 0.7);
+            var r = new MeshRobustRepair(Join(box, second));
+            Assert.True(r.Apply());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            Assert.InRange(Invariance.Volume(r.Mesh), 1.0599, 1.0601);
+            Assert.Equal(None, r.ResultLosses);
+            Assert.Equal(0, r.FilledPieceLength);
+        }
+        // the unit cube on a grid, without the triangles of its bottom that lie within half of its middle
+        static DMesh3 Holed(double half)
+        {
+            DMesh3 m = new GridBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)), EdgeVertices = 21, NoSharedVertices = false }.Generate().MakeDMesh();
+            foreach (int t in new System.Collections.Generic.List<int>(m.TriangleIndices())) {
+                Vector3d c = m.GetTriCentroid(t);
+                if (c.z < 1e-9 && Math.Abs(c.x - 0.5) < half && Math.Abs(c.y - 0.5) < half)
+                    m.RemoveTriangle(t);
+            }
+            return m;
+        }
+
+        /// <summary>
+        /// a file whose lost surface is nearly all inside other bodies: winding numbers and rays are asked for a few samples of each place first. Asked for each sample, the mark took 4 to 5 times as
+        /// long as the whole repair before it; now about half as long (the best of three runs)
+        /// </summary>
+        [Fact]
+        public void OverlappingBodies_TakeLittleTime()
+        {
+            var parts = new DMesh3[12];
+            var random = new Random(7);
+            for (int i = 0; i < parts.Length; ++i) {
+                parts[i] = new Sphere3Generator_NormalizedCube() { Radius = 0.3 + 0.1 * random.NextDouble(), EdgeVertices = 12 }.Generate().MakeDMesh();
+                MeshTransforms.Translate(parts[i], random.NextDouble(), random.NextDouble(), random.NextDouble());
+            }
+            double best = double.PositiveInfinity;
+            for (int run = 0; run < 3; ++run) {
+                var r = new MeshRobustRepair(Join(parts));
+                var time = System.Diagnostics.Stopwatch.StartNew();
+                Assert.True(r.Apply());
+                Assert.Equal(None, r.ResultLosses);
+                double mark = r.PhaseMilliseconds["lost_pieces"];
+                best = Math.Min(best, mark / (time.Elapsed.TotalMilliseconds - mark));
+            }
+            Assert.True(best < 1.8, "the mark takes " + best + " times as long as the repair");
+        }
+
         [Fact]
         public void TheLengthsOfTheLastInput_AreNotKept()
         {
