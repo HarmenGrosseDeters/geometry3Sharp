@@ -180,7 +180,7 @@ namespace g3
                         anyMoved = true;
                 }
 
-                audit_global(workPos, tris, sheets, sheetKeys, vComp, r2FloorDiag ?? compDiag, out degenTris, out crossingPairs, out sharedThreeHits);
+                audit_global(workPos, tris, sheets, sheetKeys, vComp, r2FloorDiag ?? compDiag, crossingMemory, out degenTris, out crossingPairs, out sharedThreeHits);
                 if (degenTris.Count == 0 && crossingPairs.Count == 0)
                     return;
                 if (!anyMoved)

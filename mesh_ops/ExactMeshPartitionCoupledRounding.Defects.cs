@@ -693,24 +693,13 @@ namespace g3
 
         // S2: Exact rational barycentre c = (pos[t.a] + pos[t.b] + pos[t.c]) / 3 +X perturbed ray-parity test
         // against shell triangles using exact BigInteger arithmetic (zero double rounding of the sample point).
-        static bool try_exact_barycentre_ray_parity(Vector3d[] pos, Index3i sampleTri, List<Index3i> shell, out int hits)
+        static bool try_exact_barycentre_ray_parity(Vector3d[] pos, Index3i sampleTri, ShellWalls shell, out int hits)
         {
             hits = 0;
             Vector3d pa = pos[sampleTri.a], pb = pos[sampleTri.b], pc = pos[sampleTri.c];
-            double sMinX = MathUtil.MinExact(pa.x, MathUtil.MinExact(pb.x, pc.x));
-            double sMinY = MathUtil.MinExact(pa.y, MathUtil.MinExact(pb.y, pc.y));
-            double sMaxY = MathUtil.MaxExact(pa.y, MathUtil.MaxExact(pb.y, pc.y));
-            double sMinZ = MathUtil.MinExact(pa.z, MathUtil.MinExact(pb.z, pc.z));
-            double sMaxZ = MathUtil.MaxExact(pa.z, MathUtil.MaxExact(pb.z, pc.z));
-
-            for (int i = 0; i < shell.Count; ++i) {
-                Index3i qt = shell[i];
+            foreach (int i in shell.AheadOf(box_of(sampleTri, pos))) {
+                Index3i qt = shell.Tris[i];
                 Vector3d qa = pos[qt.a], qb = pos[qt.b], qc = pos[qt.c];
-                if (MathUtil.MaxExact(qa.x, MathUtil.MaxExact(qb.x, qc.x)) < sMinX) continue;
-                if (MathUtil.MaxExact(qa.y, MathUtil.MaxExact(qb.y, qc.y)) < sMinY ||
-                    MathUtil.MinExact(qa.y, MathUtil.MinExact(qb.y, qc.y)) > sMaxY) continue;
-                if (MathUtil.MaxExact(qa.z, MathUtil.MaxExact(qb.z, qc.z)) < sMinZ ||
-                    MathUtil.MinExact(qa.z, MathUtil.MinExact(qb.z, qc.z)) > sMaxZ) continue;
 
                 int minExp = 0;
                 bool any = false;
@@ -795,13 +784,13 @@ namespace g3
             var matToIdx = new Dictionary<int, int>(nm);
             var matTris = new List<Index3i>[nm];
             var matOtherMat = new List<int>[nm];
-            var matVerts = new HashSet<int>[nm];
+            var matWalls = new ShellWalls[nm];
             var matBoxes = new AxisAlignedBox3d[nm];
             for (int mi = 0; mi < nm; ++mi) {
                 matToIdx[matList[mi]] = mi;
                 matTris[mi] = new List<Index3i>();
                 matOtherMat[mi] = new List<int>();
-                matVerts[mi] = new HashSet<int>();
+                matWalls[mi] = new ShellWalls(pos, matTris[mi]);
                 matBoxes[mi] = AxisAlignedBox3d.Empty;
             }
             for (int ti = 0; ti < tris.Length; ++ti) {
@@ -810,13 +799,11 @@ namespace g3
                 if (sk.a > 0) {
                     int mi = matToIdx[sk.a];
                     matTris[mi].Add(t); matOtherMat[mi].Add(sk.b);
-                    matVerts[mi].Add(t.a); matVerts[mi].Add(t.b); matVerts[mi].Add(t.c);
                     matBoxes[mi].Contain(pos[t.a]); matBoxes[mi].Contain(pos[t.b]); matBoxes[mi].Contain(pos[t.c]);
                 }
                 if (sk.b > 0) {
                     int mi = matToIdx[sk.b];
                     matTris[mi].Add(new Index3i(t.a, t.c, t.b)); matOtherMat[mi].Add(sk.a);
-                    matVerts[mi].Add(t.a); matVerts[mi].Add(t.b); matVerts[mi].Add(t.c);
                     matBoxes[mi].Contain(pos[t.a]); matBoxes[mi].Contain(pos[t.b]); matBoxes[mi].Contain(pos[t.c]);
                 }
             }
@@ -881,12 +868,12 @@ namespace g3
                             Index3i t = m1Tris[sTris[k]];
                             for (int corner = 0; corner < 3; ++corner) {
                                 int gv = corner == 0 ? t.a : (corner == 1 ? t.b : t.c);
-                                if (!seen.Add(gv) || matVerts[m2i].Contains(gv)) continue;
+                                if (!seen.Add(gv) || matWalls[m2i].Corners.Contains(gv)) continue;
                                 hasOffBoundaryGeometry = true;
                                 Vector3d p = pos[gv];
                                 if (!box_contains(matBoxes[m2i], p)) { tested = true; break; }
                                 int hits;
-                                if (try_exact_ray_parity(pos, p, matTris[m2i], out hits)) {
+                                if (try_exact_ray_parity(pos, p, matWalls[m2i], out hits)) {
                                     if ((hits & 1) == 1) return false;
                                     tested = true;
                                     break;
@@ -902,7 +889,7 @@ namespace g3
                                 hasOffBoundaryGeometry = true;
                                 Index3i t = m1Tris[idx];
                                 int hits;
-                                if (try_exact_barycentre_ray_parity(pos, t, matTris[m2i], out hits)) {
+                                if (try_exact_barycentre_ray_parity(pos, t, matWalls[m2i], out hits)) {
                                     if ((hits & 1) == 1) return false;
                                     tested = true;
                                     break;

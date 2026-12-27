@@ -261,6 +261,8 @@ namespace g3
         // #3219: the area floor of Policy R2's degeneracy test per component, set for its retry only (null: the component's diagonal);
         // the displacement bounds always use the component's own
         double[] r2FloorDiag;
+        // the crossings that the last audit_global of this Compute found
+        CrossingMemory crossingMemory;
         List<AxisAlignedBox3d> lastInvertedShellBoxes;
         // #2203: cavities that touch their encloser at a vertex of the complex (valid output, #2205), offered to thin-cell absorption only
         List<int> lastTouchingCandidateMaterials;
@@ -495,6 +497,7 @@ namespace g3
             Status = PartitionStatus.NotComputed;
             Error = null;
             RoundingClean = false;
+            crossingMemory = new CrossingMemory();
             MaterialIds = new int[0];
             AbsorbedCells = new int[0];
             SharedThreeWitnesses = new SharedThreeWitness[0];

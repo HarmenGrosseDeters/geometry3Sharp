@@ -101,7 +101,7 @@ namespace g3
         }
 
         static void audit_global(
-            Vector3d[] pos, Index3i[] tris, int[] sheets, List<Index2i> sheetKeys, int[] vComp, double[] compDiag,
+            Vector3d[] pos, Index3i[] tris, int[] sheets, List<Index2i> sheetKeys, int[] vComp, double[] compDiag, CrossingMemory memory,
             out List<int> degenTris, out List<Index2i> crossingPairs, out List<SharedThreeHit> sharedThreeHits)
         {
             int nT = tris.Length;
@@ -151,8 +151,9 @@ namespace g3
             // O(F log F) TriangleBoxTree exact crossing audit.
             TriangleBoxTree tree = build_tri_tree(pos, tris);
             var cands = new List<int>(32);
+            bool[] test = memory?.TrianglesToTest(pos, tris, triples, isExactDegen, tree, cands);
             for (int i = 0; i < nT; ++i) {
-                if (isExactDegen[i]) continue;
+                if (isExactDegen[i] || (test != null && !test[i])) continue;
                 Index3i ti = tris[i];
                 var triA = new Triangle3d(pos[ti.a], pos[ti.b], pos[ti.c]);
                 var box = new AxisAlignedBox3d(triA.V0);
@@ -170,6 +171,78 @@ namespace g3
                     if (TriangleTriangleFilter.IntersectsBeyondShared(ti, ref triA, tj, ref triB))
                         crossingPairs.Add(new Index2i(i, j));
                 }
+            }
+            memory?.Keep(pos, tris, triples, crossingPairs);
+        }
+
+        /// <summary>
+        /// What the last audit_global found, so that the next one tests only the pairs with a triangle that has changed. Whether two triangles cross depends on
+        /// their corners alone: two that both were there in the last audit, with the same corners at the same places, have the same answer.
+        /// </summary>
+        sealed class CrossingMemory
+        {
+            Vector3d[] pos;
+            Index3i[] tris;
+            TriTripleEntry[] triples;
+            bool[] crosses;
+
+            /// <summary>
+            /// The triangles whose pairs with later ones (in the order of tris) must be tested: the changed ones, the ones that crossed another one, and all whose
+            /// boxes meet a changed one. No other pair can cross. null: all (no audit before, or much has changed)
+            /// </summary>
+            public bool[] TrianglesToTest(Vector3d[] pos, Index3i[] tris, TriTripleEntry[] triples, bool[] isExactDegen, TriangleBoxTree tree, List<int> near)
+            {
+                if (this.tris == null) return null;
+                var test = new bool[tris.Length];
+                var changed = new List<int>();
+                // both lists are in the order of the sorted corners
+                int first = 0;
+                for (int i = 0; i < triples.Length; ++i) {
+                    while (first < this.triples.Length && compare_corners(this.triples[first], triples[i]) < 0) first++;
+                    int t = triples[i].TriIdx;
+                    bool same = false;
+                    for (int k = first; k < this.triples.Length && compare_corners(this.triples[k], triples[i]) == 0; ++k) {
+                        int old = this.triples[k].TriIdx;
+                        test[t] |= crosses[old];
+                        same |= this.tris[old].a == tris[t].a && this.tris[old].b == tris[t].b
+                            && is_at_same_place(tris[t].a, pos) && is_at_same_place(tris[t].b, pos) && is_at_same_place(tris[t].c, pos);
+                    }
+                    if (!same) changed.Add(t);
+                }
+                if (changed.Count > tris.Length / 4) return null;
+                foreach (int t in changed) {
+                    test[t] = true;
+                    if (isExactDegen[t]) continue;
+                    var box = new AxisAlignedBox3d(pos[tris[t].a]);
+                    box.Contain(pos[tris[t].b]);
+                    box.Contain(pos[tris[t].c]);
+                    near.Clear();
+                    tree.Query(box, near);
+                    foreach (int n in near) test[n] = true;
+                }
+                return test;
+            }
+
+            bool is_at_same_place(int v, Vector3d[] now)
+            {
+                return v < pos.Length && pos[v] == now[v];
+            }
+
+            static int compare_corners(TriTripleEntry a, TriTripleEntry b)
+            {
+                int c = a.A.CompareTo(b.A);
+                if (c == 0) c = a.B.CompareTo(b.B);
+                return c != 0 ? c : a.C.CompareTo(b.C);
+            }
+
+            public void Keep(Vector3d[] pos, Index3i[] tris, TriTripleEntry[] triples, List<Index2i> crossingPairs)
+            {
+                // (the callers change their arrays in place)
+                this.pos = (Vector3d[])pos.Clone();
+                this.tris = (Index3i[])tris.Clone();
+                this.triples = triples;
+                crosses = new bool[tris.Length];
+                foreach (Index2i pair in crossingPairs) crosses[pair.a] = crosses[pair.b] = true;
             }
         }
 
@@ -280,6 +353,7 @@ namespace g3
                     }
                 } else {
                     List<(int Shell, List<int> Enclosers)> cavities = null;
+                    var walls = new ShellWalls[nShells];
                     for (int s = 0; s < nShells; ++s) {
                         if (shellSigns[s] == 0) {
                             matHasDefect = true;
@@ -292,7 +366,7 @@ namespace g3
                         for (int o = 0; o < nShells; ++o) {
                             if (o == s) continue;
                             if (!boxes_intersect(shellBoxes[o], shellBoxes[s])) continue;
-                            if (shell_is_inside_other_exact(pos, shellList[s], shellList[o], shellBoxes[o])) {
+                            if (shell_is_inside_other_exact(pos, shellList[s], walls[o] ?? (walls[o] = new ShellWalls(pos, shellList[o])), shellBoxes[o])) {
                                 depth++;
                                 (enclosers ?? (enclosers = new List<int>())).Add(o);
                             }

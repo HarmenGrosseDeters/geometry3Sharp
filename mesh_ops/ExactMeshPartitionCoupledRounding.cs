@@ -231,7 +231,7 @@ namespace g3
 
             List<int> degenTris;
             List<Index2i> crossingPairs;
-            audit_global(state.Pos, state.Tris, state.Sheets, sheetKeys, state.VComp, state.AreaDiag,
+            audit_global(state.Pos, state.Tris, state.Sheets, sheetKeys, state.VComp, state.AreaDiag, crossingMemory,
                 out degenTris, out crossingPairs, out sharedThreeHits);
             List<int> invShells = find_inverted_shells(state);
 
@@ -247,7 +247,7 @@ namespace g3
 
             // Phase C: Full-audit residual resolution (1V/2V discrete coupled moves followed by collapse drain).
             // Across all 952 DevSet276 + BlindSet200 runs, 0/139 escalated solves required a second outer iteration.
-            audit_global(state.Pos, state.Tris, state.Sheets, sheetKeys, state.VComp, state.AreaDiag,
+            audit_global(state.Pos, state.Tris, state.Sheets, sheetKeys, state.VComp, state.AreaDiag, crossingMemory,
                 out degenTris, out crossingPairs, out sharedThreeHits);
             invShells = find_inverted_shells(state);
             if (degenTris.Count > 0 || crossingPairs.Count > 0 || sharedThreeHits.Count > 0 || invShells.Count > 0) {
@@ -290,7 +290,7 @@ namespace g3
         {
             List<int> degenTris;
             List<Index2i> crossingPairs;
-            audit_global(state.Pos, state.Tris, state.Sheets, sheetKeys, state.VComp, state.AreaDiag,
+            audit_global(state.Pos, state.Tris, state.Sheets, sheetKeys, state.VComp, state.AreaDiag, crossingMemory,
                 out degenTris, out crossingPairs, out sharedThreeHits);
             audit_rounded_orientations(state.Pos, state.Tris, state.Sheets, sheetKeys, state.ExactFans,
                 out lastInvertedMaterials, out lastInvertedShellBoxes, out _, out _, out lastPinchBoxes);
@@ -376,7 +376,7 @@ namespace g3
                 if (is_coupled_cancelled()) return anyChangedOverall;
 
                 List<int> degenTris; List<Index2i> crossingPairs; List<SharedThreeHit> s3Hits;
-                audit_global(state.Pos, state.Tris, state.Sheets, state.SheetKeys, state.VComp, state.AreaDiag,
+                audit_global(state.Pos, state.Tris, state.Sheets, state.SheetKeys, state.VComp, state.AreaDiag, crossingMemory,
                     out degenTris, out crossingPairs, out s3Hits);
                 List<int> invShells = find_inverted_shells(state);
 
@@ -430,7 +430,7 @@ namespace g3
                 if ((!anyMovedThisPass || pass >= 1) && coupledRoundsUsed < 3
                     && state.TotalJointEvals < CoupledComplexState.MaxTotalJointEvals
                     && state.TotalJointProbes < CoupledComplexState.MaxTotalJointProbes) {
-                    audit_global(state.Pos, state.Tris, state.Sheets, state.SheetKeys, state.VComp, state.AreaDiag,
+                    audit_global(state.Pos, state.Tris, state.Sheets, state.SheetKeys, state.VComp, state.AreaDiag, crossingMemory,
                         out degenTris, out crossingPairs, out s3Hits);
                     invShells = find_inverted_shells(state);
                     activeDegens.Clear();

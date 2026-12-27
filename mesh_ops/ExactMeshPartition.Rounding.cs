@@ -429,7 +429,7 @@ namespace g3
             TriangleProvenance[] stage1Prov = stage1Pos != null && provArr != null ? (TriangleProvenance[])provArr.Clone() : null;
             List<int> degenTris;
             List<Index2i> crossingPairs;
-            audit_global(workPos, trisArr, sheetsArr, sheetKeys, vComp, compDiag, out degenTris, out crossingPairs, out sharedThreeHits);
+            audit_global(workPos, trisArr, sheetsArr, sheetKeys, vComp, compDiag, crossingMemory, out degenTris, out crossingPairs, out sharedThreeHits);
             stageClock.Lap("audit");
             add_phase_ms("audit", phaseLapMs["audit"]);
             // If Stage 1 could not run (OutsideRange / ScaleNotFinite), never report clean or run Policy R2 on out-of-range coordinates.
@@ -465,7 +465,7 @@ namespace g3
                 && below_area_floor(workPos, trisArr, sheetsArr, vComp, compDiag, sheetFloor)) {
                 floorViolated = true;
                 if (stage1Pos != null) {
-                    audit_global(stage1Pos, stage1Tris, stage1Sheets, sheetKeys, vComp, areaDiag,
+                    audit_global(stage1Pos, stage1Tris, stage1Sheets, sheetKeys, vComp, areaDiag, crossingMemory,
                         out List<int> retryDegen, out List<Index2i> retryCrossing, out List<SharedThreeHit> retryShared);
                     Index3i[] retryTris = stage1Tris;
                     int[] retrySheets = stage1Sheets;
@@ -483,7 +483,7 @@ namespace g3
                         return cancelled();
                     // (judged by the component floors and the per-sheet floor, not by the component floors that Policy R2 worked with:
                     // those are stricter for a sheet that is in no large mesh)
-                    audit_global(stage1Pos, retryTris, retrySheets, sheetKeys, vComp, compDiag,
+                    audit_global(stage1Pos, retryTris, retrySheets, sheetKeys, vComp, compDiag, crossingMemory,
                         out retryDegen, out retryCrossing, out retryShared);
                     if (retryDegen.Count == 0 && retryCrossing.Count == 0 && retryShared.Count == 0
                         && !below_area_floor(stage1Pos, retryTris, retrySheets, vComp, compDiag, sheetFloor)) {
