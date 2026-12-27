@@ -291,6 +291,7 @@ namespace gs
             BodiesPutBack = c.BodiesPutBack;
             BodiesLost = c.BodiesLost;
             HollowSpacesAcrossBodies = c.HollowSpacesAcrossBodies;
+            WallsUnderAHole = c.WallsUnderAHole;
         }
 
         // false if cancelled

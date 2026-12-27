@@ -423,32 +423,45 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(0.75, 0.06)]
-        [InlineData(0.75, 0.2)]
-        [InlineData(0.5, 0.03)]
-        public void AHollowSpaceUnderAHole_IsKept(double hole, double depth)
+        [InlineData(0.75, 0.06, true)]
+        [InlineData(0.75, 0.2, true)]
+        [InlineData(0.5, 0.03, false)]
+        public void AWallUnderAHole_HasAMark_EitherWay(double hole, double depth, bool solid)
         {
+            // (it can be the wall of a hollow space, or a body stored inside out in front of an open surface: the triangles are the same)
             MeshRobustRepair r = Repaired(UnderAHole(hole, depth));
-            Assert.Equal(7.6, Invariance.Volume(r.Mesh), 6);
+            Assert.Equal(solid, new DMeshAABBTree3(r.Mesh, true).FastWindingNumber(new Vector3d(0, 0, 0.8 - depth)) > 0.5);
+            Assert.Equal(1, r.WallsUnderAHole);
+            Assert.True(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.UnclearHollowSpace));
+            // (used again with a file where the hollow space is clear: under a small hole)
+            var again = new MeshRobustRepair(UnderAHole(hole, depth));
+            Assert.True(again.Apply(), again.ResultReason);
+            again.Mesh = UnderAHole(0.2, 0.4);
+            Assert.True(again.Apply(), again.ResultReason);
+            Assert.Equal(7.6, Invariance.Volume(again.Mesh), 6);
+            Assert.Equal(0, again.WallsUnderAHole);
+            Assert.False(again.ResultLosses.HasFlag(MeshRobustRepair.Losses.UnclearHollowSpace));
         }
 
         [Fact]
-        public void AWallUnderAHole_IsAHollowSpace_IfTheResultHasItInItsSolid()
+        public void AWallUnderAHole_IsCounted_IfTheResultHasSolidAroundIt()
         {
             DMesh3 body = Box(Vector3d.Zero, new Vector3d(1, 1, 1)), input = UnderAHole(0.75, 0.06), outward = UnderAHole(0.75, 0.06, false);
             // (closed below the wall: a body by itself above a lower one)
             DMesh3 low = Joined(Box(new Vector3d(0, 0, -0.4), new Vector3d(1, 1, 0.6)), Box(new Vector3d(0, 0, 0.74), new Vector3d(0.5, 0.5, 0.2)));
             // (closed below the top of the wall: most of the space is solid, but only half of the wall lies in it)
             DMesh3 half = Box(new Vector3d(0, 0, -0.1), new Vector3d(1, 1, 0.9));
+            // (closed far below: the wall and what it encloses are gone)
+            DMesh3 open = Box(new Vector3d(0, 0, -0.4), new Vector3d(1, 1, 0.6));
             foreach (Similarity sim in Similarity.All()) {
                 Func<DMesh3, DMesh3, string> count = (m, result) => {
                     DMesh3 given = Invariance.Transformed(m, sim);
-                    return MeshRobustRepairHollows.Count(given, given, Invariance.Transformed(result, sim)).Filled + "";
+                    MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(given, given, Invariance.Transformed(result, sim));
+                    Assert.Equal(0, counts.Filled);
+                    return counts.UnderHole + "";
                 };
-                // (a wrap has solid around every wall)
-                Assert.Equal(0, MeshRobustRepairHollows.Count(Invariance.Transformed(input, sim), Invariance.Transformed(input, sim), Invariance.Transformed(body, sim), wrap: true).Filled);
-                Assert.Equal(sim.Name + ": 1 0 0 0 0", sim.Name + ": " + count(input, body) + " " + count(input, Joined(body, Box(new Vector3d(0, 0, 0.74), new Vector3d(0.5, 0.5, 0.2), false)))
-                    + " " + count(input, low) + " " + count(outward, body) + " " + count(input, half));
+                Assert.Equal(sim.Name + ": 1 1 0 0 0 1", sim.Name + ": " + count(input, body) + " " + count(input, Joined(body, Box(new Vector3d(0, 0, 0.74), new Vector3d(0.5, 0.5, 0.2), false)))
+                    + " " + count(input, low) + " " + count(outward, body) + " " + count(input, half) + " " + count(input, open));
             }
         }
 

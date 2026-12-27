@@ -405,6 +405,7 @@ namespace g3cli
                     o["thin_hollow_spaces_filled"] = repair.ThinHollowSpacesFilled;
                     o["unclear_shells_filled"] = repair.UnclearShellsFilled;
                     o["hollow_spaces_across_bodies"] = repair.HollowSpacesAcrossBodies;
+                    o["walls_under_a_hole"] = repair.WallsUnderAHole;
                     // (what completed a result that would have been refused)
                     o["solidify_resolved"] = repair.SolidifyResolved;
                     o["lost_parts_put_back"] = repair.LostPartsPutBack;
@@ -517,7 +518,11 @@ namespace g3cli
             string lost = SurfaceWarning(repair);
             if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.UnclearHollowSpace) == false)
                 return lost;
-            return (lost == "" ? "" : lost + "; ") + "a wall in several bodies together was read as a hollow space, it can also be a body stored inside out: " + repair.HollowSpacesAcrossBodies;
+            if (repair.HollowSpacesAcrossBodies > 0)
+                lost += (lost == "" ? "" : "; ") + "a wall in several bodies together was read as a hollow space, it can also be a body stored inside out: " + repair.HollowSpacesAcrossBodies;
+            if (repair.WallsUnderAHole > 0)
+                lost += (lost == "" ? "" : "; ") + "a closed wall that runs inward under a hole of the surface around it is that of a hollow space or a body stored inside out, and the result has one of the two: " + repair.WallsUnderAHole;
+            return lost;
         }
 
         static string SurfaceWarning(MeshRobustRepair repair)

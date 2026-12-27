@@ -144,7 +144,7 @@ namespace gs
             if (ok && RefuseOpenSurfaces == false && lost_too_much(given))
                 ok = false;
             // (last: a mark for the reader, no step asks for it)
-            if (HollowSpacesAcrossBodies > 0)
+            if (HollowSpacesAcrossBodies > 0 || WallsUnderAHole > 0)
                 ResultLosses |= Losses.UnclearHollowSpace;
             resultTree = null;
             check_read_copy();

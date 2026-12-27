@@ -167,7 +167,7 @@ namespace gs
                 return false;
             // (what the wrap cannot reach is solid in it: the hollow space of another body, which the grid keeps. It lies in the solid, so no mark for lost surface sees it)
             if (MeshRobustRepairHollows.HasInnerShell(reading)) {
-                MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, given, wrap.Mesh, wrap: true);
+                MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, given, wrap.Mesh);
                 if (counts.Filled - counts.Thin > HollowSpacesFilled - ThinHollowSpacesFilled)
                     return false;
             }
@@ -271,7 +271,7 @@ namespace gs
             take_attempt(wrap);
             // (what describes the replaced repair and is not in take_attempt)
             AcceptedAsGiven = ResolvedOpenInput = HollowSpacesPutBack = TopologyChanged = false;
-            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = HollowSpacesAcrossBodies = 0;
+            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = HollowSpacesAcrossBodies = WallsUnderAHole = 0;
             ThinComponentsRemoved = 0;
             ThinComponentsArea = 0;
             GenusBefore = GenusAfter = double.NaN;
