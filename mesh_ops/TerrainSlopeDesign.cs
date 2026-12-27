@@ -1032,7 +1032,7 @@ namespace gs
             // reserved Tolerance / 4 for it
             {
                 double budget = MathUtil.MaxExact(c.SnapBudget, f.SnapBudget);
-                double dev = comp.SnapDeviation();
+                double dev = comp.SnapDeviation(Tolerance - budget - comp.MaxJoin);
                 // (and the heights joined at the toe crossings)
                 if (comp.MaxJoin > 0) dev = ExactInterval.Up(dev + comp.MaxJoin);
                 CatchMove = CatchLineMove(comp);
@@ -2559,7 +2559,7 @@ namespace gs
                 // the snap certificate (TERRAIN.md 5.5): the budget of the realized surface (its sum rounded up), plus the exact bound
                 // of the deviation that the catch points' moves made, within Tolerance; else a larger margin δ, whose
                 // smaller MinFeatureSize moves them less
-                double dev = comp.SnapDeviation();
+                double dev = comp.SnapDeviation(Tolerance - SnapBudget);
                 CatchMove = CatchLineMove(comp);
                 SnapCertificate = dev; SnapTriangles = comp.SnapTriangles; SnapTriangleBounds = comp.SnapTriangleBounds; SnapStep = comp.SnapStep; SnapMoves = comp.SnapMoves;
                 phase("certificate");
