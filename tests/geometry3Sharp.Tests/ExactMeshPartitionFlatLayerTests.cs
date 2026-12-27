@@ -199,26 +199,41 @@ namespace geometry3Sharp.Tests
             }
 
             // if the round after it is not clean, the result is the one without the last step, in all it says
-            ExactMeshPartition Marked(bool without)
+            ExactMeshPartition Marked(DMesh3[] of, bool without)
             {
-                var q = new ExactMeshPartition(inputs) {
+                var q = new ExactMeshPartition(of) {
                     Rule = rule, TrackFaceProvenance = true, WithoutTinySpotsForTest = without, ForceNotCleanAfterLostAbsorptionForTest = !without
                 };
                 Assert.True(q.Compute(), q.Error);
                 Assert.False(q.RoundingClean);
                 return q;
             }
-            ExactMeshPartition before = Marked(true), after = Marked(false);
+            ExactMeshPartition before = Marked(inputs, true), after = Marked(inputs, false);
+            AssertSame(before, after);
+            Assert.Single(after.AbsorbedCells);
+            Assert.NotEqual(p.UnroundedPieceBackMat, after.UnroundedPieceBackMat);
+            if (rule == PartitionMaterialRule.HighestIndexWins) Assert.NotEqual(p.UnroundedPieceFlipped, after.UnroundedPieceFlipped);
+
+            // and beside other bodies with two shells turned over
+            DMesh3[] turned = Boxes(new[] { -4, -3, 2, -1,  2, 0, -1, 3, 4, 2,  -2, 4, -3, 2, 6, 2,  -1, 1, 3, 3, 2, 5,  4, 0, 3, 6, 3, 4,  1, 1, 2, 5, 5, 5,  0, -2, -2, 3, 4, 6,  -1, 3, -4, 0, 6, -1 });
+            foreach (DMesh3 m in turned) MeshTransforms.Translate(m, new Vector3d(1e5, -1e5, 1e5 / 3));
+            foreach (DMesh3 m in inputs) MeshTransforms.Translate(m, new Vector3d(32, 0, 0));
+            if (rule == PartitionMaterialRule.HighestIndexWins) Array.Reverse(turned);
+            inputs = inputs.Concat(turned).ToArray();
+            before = Marked(inputs, true);
+            Assert.True(before.Counts["partition_inverted_shells"] > 0);
+            AssertSame(before, Marked(inputs, false));
+        }
+
+        static void AssertSame(ExactMeshPartition before, ExactMeshPartition after)
+        {
             Assert.Equal(Triangles(before), Triangles(after));
             Assert.Equal(before.AbsorbedCells, after.AbsorbedCells);
-            Assert.Single(after.AbsorbedCells);
             Assert.Equal(before.UnroundedPieceBackMat, after.UnroundedPieceBackMat);
             Assert.Equal(before.UnroundedPieceFrontMat, after.UnroundedPieceFrontMat);
             Assert.Equal(before.UnroundedPieceFlipped, after.UnroundedPieceFlipped);
-            Assert.NotEqual(p.UnroundedPieceBackMat, after.UnroundedPieceBackMat);
-            if (rule == PartitionMaterialRule.HighestIndexWins) Assert.NotEqual(p.UnroundedPieceFlipped, after.UnroundedPieceFlipped);
             Assert.Equal(before.MaxRoundingBound, after.MaxRoundingBound);
-            Assert.Null(after.Error);
+            Assert.Equal(before.Error, after.Error);
             Assert.Equal(before.SharedThreeWitnesses.Count, after.SharedThreeWitnesses.Count);
             foreach (int m in before.MaterialIds)
                 Assert.Equal((before.ExactMaterialVolumes[m].Lo, before.ExactMaterialVolumes[m].Hi), (after.ExactMaterialVolumes[m].Lo, after.ExactMaterialVolumes[m].Hi));

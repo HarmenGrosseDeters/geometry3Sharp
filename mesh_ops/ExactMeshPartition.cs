@@ -833,7 +833,7 @@ namespace g3
                 if (lostTaken && ForceNotCleanAfterLostAbsorptionForTest) {
                     clean = false; lastSpots = null; lastEscSnap = null;
                     MaxRoundingBound = double.PositiveInfinity;
-                    sharedThreeHits = new List<SharedThreeHit> { new SharedThreeHit { Tri1 = 0, Tri2 = 0 } };
+                    sharedThreeHits = new List<SharedThreeHit> { default(SharedThreeHit), default(SharedThreeHit), default(SharedThreeHit) };
                     lastInvertedMaterials = new List<int> { 1 };
                     lastInvertedShellBoxes = new List<AxisAlignedBox3d> { default(AxisAlignedBox3d) };
                     lastPinchBoxes = new List<AxisAlignedBox3d> { default(AxisAlignedBox3d) };
