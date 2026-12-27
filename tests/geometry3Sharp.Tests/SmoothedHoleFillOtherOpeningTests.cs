@@ -247,22 +247,29 @@ namespace geometry3Sharp.Tests
             Assert.DoesNotContain(m.VertexIndices(), v => m.GetVtxEdgeCount(v) == 0);
         }
 
-        // where the remeshed surroundings give no sound fill, an offset fill is made inside the hole like any other
+        // where the remeshed surroundings give no sound fill, an offset fill is made inside the hole like any other. (They rise into a small box at x, z.
+        // The fill was refused for a fold before, without the box: #4329)
         [Theory]
-        [InlineData(0, true)]
-        [InlineData(1, true)]
-        [InlineData(0, false)]
-        [InlineData(1, false)]
-        public void AnOffsetFill_FallsBackToTheInsideOfTheHole(int rings, bool smooth)
+        [InlineData(0, true, 1.5, 1.012)]
+        [InlineData(1, true, 1.5, 1.03)]
+        [InlineData(0, false, 0.85, 1.06)]
+        [InlineData(1, false, 0.8, 1.1)]
+        public void AnOffsetFill_FallsBackToTheInsideOfTheHole(int rings, bool smooth, double x, double z)
         {
+            DMesh3 WithBox(out EdgeLoop loop)
+            {
+                DMesh3 part = Part(rings, false, out loop);
+                new MeshEditor(part).AppendMesh(new TrivialBox3Generator { Box = new Box3d(new Vector3d(x, 1.5, z), new Vector3d(0.05, 0.05, 0.004)) }.Generate().MakeDMesh());
+                return part;
+            }
             EdgeLoop hole;
-            DMesh3 m = Part(rings, false, out hole), before = new DMesh3(m);
+            DMesh3 m = WithBox(out hole), before = new DMesh3(m);
             // (without the fallback on a mesh of its own: a second attempt on the same mesh gets other free ids, so another fill)
-            DMesh3 n = Part(rings, false, out EdgeLoop holeN);
+            DMesh3 n = WithBox(out EdgeLoop holeN);
             SmoothedHoleFill f = Fill(m, hole, "offset, small triangles"), none = Fill(n, holeN, "offset, small triangles");
             none.FallBackToConstrained = false;
-            foreach (SmoothedHoleFill x in new[] { f, none })
-                if (smooth == false) { x.EnableLaplacianSmooth = false; x.OffsetDistance = rings == 0 ? 0.3 : 0.5; }
+            foreach (SmoothedHoleFill fill in new[] { f, none })
+                if (smooth == false) { fill.EnableLaplacianSmooth = false; fill.OffsetDistance = rings == 0 ? 0.3 : 0.5; }
             Assert.False(none.Apply());
             Assert.Equal(Print(before), Print(n));
             Assert.True(f.Apply());
