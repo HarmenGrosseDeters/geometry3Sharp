@@ -2496,5 +2496,26 @@ namespace geometry3Sharp.Tests
             Assert.False(raised.LinesAgree);
             Assert.All(raised.LineHeightGap, g => Assert.True(g > 0.8));
         }
+
+        [Fact]
+        public void EdgeBevelExample_ChamferFilletAndBooleanSeam()
+        {
+            var output = EdgeBevelExample.Run();
+            Assert.Equal(MeshEdgeBevelStatus.Success, output.ChamferBox.Status);
+            Assert.Equal("", output.ChamferBox.NotCleanReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(output.ChamferBox.Mesh, true));
+            Assert.Equal(1.0 - 6.0 * 0.01 + (16.0 / 3.0) * 0.001, ResultChecks.Volume(output.ChamferBox.Mesh), 12);
+
+            Assert.Equal(MeshEdgeBevelStatus.Success, output.FilletBox.Status);
+            Assert.Equal("", output.FilletBox.NotCleanReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(output.FilletBox.Mesh, true));
+            Assert.True(ResultChecks.Volume(output.FilletBox.Mesh) > ResultChecks.Volume(output.ChamferBox.Mesh));
+
+            Assert.NotNull(output.BooleanSeamBevel);
+            Assert.True(output.BooleanSeamBevel.Status == MeshEdgeBevelStatus.Success ||
+                        output.BooleanSeamBevel.Status == MeshEdgeBevelStatus.SuccessClamped);
+            Assert.Equal("", output.BooleanSeamBevel.NotCleanReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(output.BooleanSeamBevel.Mesh, true));
+        }
     }
 }

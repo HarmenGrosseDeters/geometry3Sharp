@@ -698,3 +698,15 @@ Implemented from published papers only; **no external code read or ported**. Reu
 |---|---|
 | Centre lines from level curves of the surface distance from each end | F. Lazarus, A. Verroust, *Level set diagrams of polyhedral objects*, Solid Modeling 1999 (idea; no code) |
 | Body segment lengths as shares of the height | R. Drillis, R. Contini, *Body segment parameters*, 1966 |
+
+## Local edge bevel and fillet (`MeshEdgeBevel`, `SourceMap.FindTransitionEdges`)
+
+Clean-room implementation from published computational geometry and polyhedral blending literature only; **no GPL/LGPL source code (including Blender BMesh, CGAL, or Triangle) was read or ported**.
+
+| Part | Source |
+|---|---|
+| Constant-radius polyhedral edge blending definitions | J. R. Rossignac, A. A. G. Requicha, *Offsetting operations in solid modelling*, CAGD 3(2), 1986; A. Rockwood, J. Owen, *Blending surfaces in solid modeling*, Geometric Modeling: Algorithms and New Trends, SIAM, 1987 |
+| Three-sided transfinite corner blending (valence 3) | G. M. Nielson, *The side-vertex method for interpolation in triangles*, J. Approx. Theory 25(4), 1979; H. Chiyokura, F. Kimura, *Design of solids with free-form surfaces*, SIGGRAPH 1983 |
+| Multi-sided corner patch background and mean-value coordinate lifting (valence >= 4) | C. Loop, T. DeRose, *A multisided generalization of Bezier surfaces*, ACM TOG 8(3), 1989; J. Zheng, A. A. Ball, *Control point surfaces over non-four-sided areas*, CAGD 14(9), 1997; M. S. Floater, *Mean value coordinates*, CAGD 20(1), 2003 |
+| Exact orientation predicates and locked-boundary CDT / Delaunay refinement (reused) | J. R. Shewchuk, *Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric Predicates*, DCG 18(3), 1997; J. R. Shewchuk, *Delaunay Refinement Algorithms for Triangular Mesh Generation*, CGTA 22(1-3), 2002 |
+| Exact error-free per-axis centering (`TwoDiff`, Sterbenz lemma) | D. E. Knuth, *The Art of Computer Programming*, Vol. 2, 1969; P. H. Sterbenz, *Floating-Point Computation*, 1974 |

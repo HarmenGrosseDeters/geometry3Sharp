@@ -425,6 +425,17 @@ To cut a solid into pieces that fit together, or that are joined again later, cu
 
 ---
 
+## Local Edge Bevel & Fillet (`MeshEdgeBevel`)
+
+- **Namespace & class:** `g3.MeshEdgeBevel` (with `BevelProfile`, `BevelWidthMode`, `BevelFaceGroup`, `MeshEdgeBevelOptions`, `MeshEdgeBevelResult`, `MeshEdgeBevelStatus`).
+- **Input / mutability:** Read-only `DMesh3` input; allocates a fresh output mesh on `Success` or `SuccessClamped` and returns `null` otherwise. Safe to reuse an instance across calls, including after failures or cancellation.
+- **Profiles & widths:** `Flat` (`Segments = 1`), `CircularArc` (exact rolling ball), and `SuperEllipse` (`p` in `[0.5, 16.0]`), interpreted as either `FaceSlideWidth` (`d = w`) or `RollingBallRadius` (`d = r * cot(psi / 2)`). `MeshEdgeBevel.FindSharpEdges` and `SourceMap.FindTransitionEdges` select sharp creases or boolean seams in ascending ID order.
+- **Safety & verification:** Normalizes to an exact power-of-two working frame with exact origin centering (`w_minWorld = 1024 * ulp(maxCoord)`), evaluates half-angle ratios via `||nL - nR|| / ||nL + nR||`, clamps overlaps proportionally (`ClampOverlap = true`), and checks `MeshRobustRepair.NotCleanReason` (closed) or the 7-clause open-mesh gate (open) before reporting success.
+- **Known limits (v1):** Rejects boundary, non-manifold, coplanar, and 180-degree selected edges and meshes with bowtie vertices; keeps shared vertices watertight (no split face-corner UV/normal wedges); writes `FaceGroup` tags (`Original`, `BevelStrip`, `CornerPatch`, or offset above `maxG` when `PreserveOriginalGroups = true`).
+- **Example:** [EdgeBevelExample.cs](../examples/EdgeBevelExample.cs).
+
+---
+
 ## End-to-End Showcase
 
 - [Showcase B: Lightweight Bracket with Gyroid Infill & Certified LOD](showcases/lightweight-part.md) combines parametric `ExactMesh` CSG, inward `MeshMiteredOffset` shell construction, Gyroid `TpmsLattice` infill, `MeshTetrahedralization`, crease-preserving `QuadRemesher` (`PolyMeshIO` OBJ/PLY), and `Reducer` decimation certified with `MeshHausdorffDistance` and `MeshEnvelope`.
