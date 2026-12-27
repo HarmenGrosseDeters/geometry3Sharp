@@ -52,11 +52,11 @@ namespace g3
             Result = o.Result; Status = o.Status; Error = o.Error; ExecutionPath = o.ExecutionPath; RoundingClean = o.RoundingClean;
             ExactInputsToUnion = o.ExactInputsToUnion; HasSingleExactVolume = o.HasSingleExactVolume;
             MaxInputSumRoundingError = o.MaxInputSumRoundingError; MaxRoundingDrift = o.MaxRoundingDrift;
-            ExactVolumeNumerator = o.ExactVolumeNumerator; ExactVolumeDenominator = o.ExactVolumeDenominator; ExactVolume = o.ExactVolume;
+            exactVolume = o.exactVolume; ExactVolume = o.ExactVolume;
             RoundedVolumeNumerator = o.RoundedVolumeNumerator; RoundedVolumeDenominator = o.RoundedVolumeDenominator; RoundedVolume = o.RoundedVolume;
             RoundingVolumeDifference = o.RoundingVolumeDifference; RoundingVolumeRelativeDifference = o.RoundingVolumeRelativeDifference;
             ResultExactVertices = o.ResultExactVertices; PreRoundingTopology = o.PreRoundingTopology;
-            ExactVolumeRational = o.ExactVolumeRational; RoundedVolumeRational = o.RoundedVolumeRational;
+            RoundedVolumeRational = o.RoundedVolumeRational;
             Counts = o.Counts; PhaseMilliseconds = o.PhaseMilliseconds;
             ExactOrient3dCalls = o.ExactOrient3dCalls; BigIntOrient3dCalls = o.BigIntOrient3dCalls;
         }
