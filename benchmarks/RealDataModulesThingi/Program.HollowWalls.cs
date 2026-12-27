@@ -59,14 +59,14 @@ static partial class Program
         var keep = new MeshAutoRepair(new DMesh3(mesh)); bool okKeep = keep.Apply();
         row["s_keep"] = Math.Round(clock.Elapsed.TotalSeconds, 3);
         row["ok"] = okKeep; row["ok_fill"] = okFill;
-        row["kept"] = keep.KeptHollowSpaces; row["unclear"] = keep.UnclearHollowSpaces;
+        row["kept"] = keep.KeptHollowSpaces; row["unclear"] = keep.UnclearHollowSpaces; row["doubtful"] = keep.DoubtfulHollowSpaces;
         double d3 = diag * diag * diag;
         row["vol_keep"] = SignedVolume(keep.Mesh) / d3; row["vol_fill"] = SignedVolume(fill.Mesh) / d3;
         bool same = keep.Mesh.TriangleCount == fill.Mesh.TriangleCount && keep.Mesh.VertexCount == fill.Mesh.VertexCount;
         row["same_triangles"] = same;
         // (nothing but the direction of the kept walls may differ)
         if (okKeep != okFill || !same || (keep.KeptHollowSpaces == 0) != keep.Mesh.IsSameMesh(fill.Mesh, true)) Defect("differs-otherwise", 1);
-        if (keep.KeptHollowSpaces > 0 && n[1] > 0) Defect("kept-beside-free-inward-part", keep.KeptHollowSpaces);
+        if (keep.DoubtfulHollowSpaces > 0) Defect("doubtful", keep.KeptHollowSpaces);
     }
 
     static DMesh3 HollowCanary()

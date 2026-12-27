@@ -275,6 +275,11 @@ namespace gs
         /// <summary> output (KeepHollowSpaces): the components of the result that were turned back because they are walls of hollow spaces in the mesh as given </summary>
         public int KeptHollowSpaces { get; private set; }
         /// <summary>
+        /// output (KeepHollowSpaces): of KeptHollowSpaces those that may be solids that are only turned wrong: parts of the mesh as given that lie in no other part run both ways, outward and inward, so its
+        /// directions are not reliable. All of KeptHollowSpaces or 0
+        /// </summary>
+        public int DoubtfulHollowSpaces { get; private set; }
+        /// <summary>
         /// output (KeepHollowSpaces): the components that may be walls of hollow spaces, but of which the repair kept half or less, so that the mesh as given does not say what they are. They stay outward: the space is filled
         /// </summary>
         public int UnclearHollowSpaces { get; private set; }
@@ -312,7 +317,7 @@ namespace gs
         {
             ResultSelfIntersects = null;
             MeasuredVolumeIoU = ResultVolumeMissing = ResultVolumeExtra = double.NaN;
-            KeptHollowSpaces = UnclearHollowSpaces = 0;
+            KeptHollowSpaces = DoubtfulHollowSpaces = UnclearHollowSpaces = 0;
             DMesh3 given = (ResultVolumeSamples > 0 || KeepHollowSpaces) && Mesh != null ? new DMesh3(Mesh, false, MeshComponents.None) : null;
             if (repair(given) == false)
                 return false;
@@ -353,7 +358,8 @@ namespace gs
             }
             if (given.TriangleCount == 0 || triangles_finite(Mesh) == false)
                 return;
-            KeptHollowSpaces = SolidBooleanPipeline.TurnCavitiesBack(given, Mesh, out int unclear);
+            KeptHollowSpaces = SolidBooleanPipeline.TurnCavitiesBack(given, Mesh, out int unclear, out bool mixed);
+            DoubtfulHollowSpaces = mixed ? KeptHollowSpaces : 0;
             UnclearHollowSpaces = unclear;
         }
 
