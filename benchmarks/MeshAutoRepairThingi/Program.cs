@@ -20,7 +20,7 @@ static class Program
 {
     static readonly HashSet<string> ValidModes = new HashSet<string>
     {
-        "default", "cleanup", "cleanup_liepa", "robust", "robust_zip", "robust_fills", "robust_full"
+        "default", "cleanup", "cleanup_liepa", "robust", "robust_zip", "robust_fills", "robust_full", "robust_all"
     };
 
     static readonly HashSet<string> ValidTransforms = new HashSet<string>
@@ -364,10 +364,10 @@ static class Program
             if (modeName.StartsWith("robust")) {
                 var given = new DMesh3(mesh);
                 RepairProbe.On = true;
-                RepairProbe.Zip = modeName == "robust_zip";
-                RepairProbe.Fills = modeName == "robust_fills";
+                RepairProbe.Zip = modeName == "robust_zip" || modeName == "robust_all";
+                RepairProbe.Fills = modeName == "robust_fills" || modeName == "robust_all";
                 var robust = new MeshRobustRepair(mesh);   // (else library defaults)
-                if (modeName == "robust_full") {
+                if (modeName == "robust_full" || modeName == "robust_all") {
                     const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
                     if (typeof(MeshRobustRepair).GetProperty("FullReading", any) is PropertyInfo full) full.SetValue(robust, true);
                     else typeof(MeshRobustRepair).GetField("FullReading", any).SetValue(robust, true);

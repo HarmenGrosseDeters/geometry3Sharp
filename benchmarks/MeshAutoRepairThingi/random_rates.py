@@ -36,8 +36,9 @@ OLD_DLL = os.path.join(tempfile.gettempdir(), "g3_old_library", "benchmarks", "M
 PAIR = ("robust", "robust_old")
 STOP_S, REPEAT_S = 200.0, (100.0, 144.0)    # a paired repair is stopped later than its limit, and one that ends near the limit is made three times: the median decides, not the machine
 CURES = {"robust_zip": "cause_overlaps", "robust_fills": "cause_cutting_fills", "robust_full": "cause_mixed_copies"}      # (each repair without one cause runs only on files that have it)
+TOGETHER = "robust_all"      # (a file with two or more of them is repeated once, without all of them)
 CAUSES = (*CURES.values(), "cause_open_edges", "copies_dropped", "out_bodies", "out_inward", "specks", "speck_hollows", "specks_area", "specks_volume", "specks_size")
-MODES = [*PAIR, *CURES] + ra.MODES
+MODES = [*PAIR, *CURES, TOGETHER] + ra.MODES
 JUDGE_TIMEOUT_S = 300.0
 MAX_LOST = 0.001            # share of the surface seen from outside that may be missing (farther than 1 % of the diagonal), as PrintPrep
 MAX_ADDED = 0.001           # share of the result's surface that may be new and close no opening
@@ -105,11 +106,11 @@ def classify_robust(drv, j):
 def classify(mode, drv, j, **kw):
     # (the count of crossings stops at a limit: where only one of the two meshes reaches it, the comparison is still certain)
     if isinstance(j, dict) and isinstance(j.get("in_si_capped"), bool) and isinstance(j.get("out_si_capped"), bool):
-        if mode in PAIR or mode in CURES:
+        if mode in PAIR or mode in CURES or mode == TOGETHER:
             j = dict(j, out_si_capped=False)        # (any crossing in the result is a fault)
         elif j["in_si_capped"] != j["out_si_capped"]:
             j = dict(j, in_si_capped=False, out_si_capped=False)
-    mode = "robust" if mode in PAIR or mode in CURES else mode
+    mode = "robust" if mode in PAIR or mode in CURES or mode == TOGETHER else mode
     if any(kw.values()) or not isinstance(drv, dict) or not isinstance(j, dict) or mode != "robust":
         return ra.classify_autorepair_verdict(drv, j, **kw)
     return classify_robust(drv, j)
@@ -238,9 +239,9 @@ def run(cases, out, data, modes):
                 measured = measured or bool(row.get("vis_samples"))
                 emit(w, {**head, "tris": load["tris"], **row, **damage})
             if modes == ["robust"]:
-                for m, cause in CURES.items():
-                    if row.get(cause):
-                        emit(w, {**head, "tris": load["tris"], **repair_and_judge(src, m, td), **damage})
+                without = [m for m, cause in CURES.items() if row.get(cause)]
+                for m in without if len(without) < 2 else [TOGETHER]:
+                    emit(w, {**head, "tris": load["tris"], **repair_and_judge(src, m, td), **damage})
             if not measured:        # (no result to judge: the file is measured against itself, so that it is not missing among the solids)
                 j, ms, late, crashed, _ = ra._run_subprocess_json([ra.JUDGE_BIN, src, src], JUDGE_TIMEOUT_S)
                 emit(w, {**head, "tris": load["tris"], "mode": "input", "verdict": "measured" if j and not late and not crashed else "not_measured", "ms": round(ms), **(j if j and not late and not crashed else {})})
