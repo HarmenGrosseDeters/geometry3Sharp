@@ -58,7 +58,7 @@ namespace gs
         /// <summary>
         /// The input without the sheets that make up most of it, turned as given; null if cancelled. The largest one goes first and the others are read again without it:
         /// a ground below an open body takes up to 1/2 from its winding number, and the body reads as a sheet too.
-        /// So only a part goes that is a sheet without the others as well (a ground in tiles has none that is larger than the body). Until sheets are at most MostlySheets of the rest; after Rounds all that are left go at once
+        /// So only a part goes that is a sheet without the others as well (a ground in tiles has none that is larger than the body). Until sheets are at most MostlySheets of the rest; after Rounds all that are sheets alone go at once
         /// </summary>
         internal static DMesh3 WithoutSheets(DMesh3 given, DMesh3 result, Func<bool> cancelF, bool parallel = true)
         {

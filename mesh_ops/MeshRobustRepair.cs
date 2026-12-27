@@ -610,12 +610,18 @@ namespace gs
             /// </summary>
             ThickenedSurface = 256,
             /// <summary>
+            /// a space that the input closes on all sides is partly solid in the result, a shape that the input has under no reading: a notch that has its own walls and, over it, the faces of the whole block. The
+            /// surface contradicts itself there (its winding number is near one half), and the repair cut through the space where the number passes one half. More than LostSurfaceMarkShare of the result's volume is
+            /// wrong, whether the space is meant solid or empty (with MarkLostSurface, DividedSpaceShare)
+            /// </summary>
+            DividedSpace = 512,
+            /// <summary>
             /// space that the input's surface encloses is empty in the result: more than 5 % of the space that reads as solid lies outside the alpha wrap that made the result (with MarkLostSurface, WrapMissingVolumeShare). Either the wrap went
             /// in through openings wider than alpha and the solid is gone, or the space was air, eg in a lampshade or under a roof on walls, and the result is right: the file does not say which. RefuseWrapMissingVolume refuses such a wrap.
             /// On real files it was air each time (5 marks on 16 wraps), so read it as a question. Not set for a wrap of the file as given (InputWrapReason): that is a skin around the surfaces in any case.
             /// Where more than half of the input is surface without a solid (ThickenedSurfaceShare), eg a scanned terrain, its large sheets don't count: only what the other connected parts enclose is asked
             /// </summary>
-            EnclosedSpace = 512
+            EnclosedSpace = 1024
         }
         /// <summary> KeepExactOnLoss: the share of the result's solid above which ResultLosses has OpenSpaceFilled </summary>
         public const double OpenSpaceMarkShare = 0.1;
@@ -1742,7 +1748,7 @@ namespace gs
             UsedLostAreaTolerance = LostArea = LostAreaShare = LostAreaMaxDistance = LostOutsideArea = LostOutsideShare = double.NaN;
             if (LostTriangleIds == null || LostTriangleIds.Count > 0)
                 LostTriangleIds = new List<int>();
-            ThickenedSurfaceShare = double.NaN;
+            ThickenedSurfaceShare = DividedSpaceShare = double.NaN;
             LostSurfaceShare = LostOpenSurfaceShare = AddedSurfaceShare = FilledSpaceShare = double.NaN;
             LostSurfaceAttempt = LostSurfaceAttempts.None;
             SurfaceInputSolidShare = double.NaN;

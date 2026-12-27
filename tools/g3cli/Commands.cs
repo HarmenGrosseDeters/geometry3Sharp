@@ -469,11 +469,11 @@ namespace g3cli
         }
 
         /// <summary> what a repair lost, from MeshRobustRepair or from a repaired input of SolidBooleanPipeline (Bodies: -1 if the number is not known) </summary>
-        internal readonly record struct RepairLosses(MeshRobustRepair.Losses Flags, double Surface, double OpenSurface, double Thickened, double MissingVolume, int Bodies);
+        internal readonly record struct RepairLosses(MeshRobustRepair.Losses Flags, double Surface, double OpenSurface, double Thickened, double MissingVolume, double Divided, int Bodies);
 
-        static RepairLosses LossesOf(MeshRobustRepair r) => new(r.ResultLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.BodiesLost);
+        static RepairLosses LossesOf(MeshRobustRepair r) => new(r.ResultLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, r.BodiesLost);
 
-        internal static RepairLosses LossesOf(SolidBooleanInputRepair r) => new(r.RepairLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare,
+        internal static RepairLosses LossesOf(SolidBooleanInputRepair r) => new(r.RepairLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare,
             r.RepairLosses.HasFlag(MeshRobustRepair.Losses.Body) ? -1 : 0);
 
         internal static void AddLosses(JsonObject o, RepairLosses repair)
@@ -487,6 +487,7 @@ namespace g3cli
             o["lost_surface_share"] = MeshReport.Num(repair.Surface);
             o["lost_open_surface_share"] = MeshReport.Num(repair.OpenSurface);
             o["thickened_surface_share"] = MeshReport.Num(repair.Thickened);
+            o["divided_space_share"] = MeshReport.Num(repair.Divided);
         }
 
         /// <summary> the warning for a result that is a wrap of the file as given (MeshRobustRepair.WrapInput) </summary>
@@ -495,12 +496,15 @@ namespace g3cli
             return "the result is a solid with some thickness around the surfaces of the file, not its repair: " + repair.InputWrapReason;
         }
 
-        /// <summary> the warning for a result that lost surface of the input or made plates of it, "" if none is known </summary>
+        /// <summary> the warning for a result that lost surface of the input, made plates of it or filled a part of a closed space, "" if none is known </summary>
         internal static string LossWarning(MeshRobustRepair repair) => LossWarning(LossesOf(repair));
 
         internal static string LossWarning(RepairLosses repair)
         {
             string lost = LostWarning(repair);
+            if (repair.Flags.HasFlag(MeshRobustRepair.Losses.DividedSpace))
+                lost += (lost == "" ? "" : "; ") + "the repair filled a part of a space that the file closes on all sides (eg a notch with its own walls and faces over it): at least " +
+                    (100 * repair.Divided).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of the volume is wrong";
             if (repair.Flags.HasFlag(MeshRobustRepair.Losses.EnclosedSpace))
                 lost += (lost == "" ? "" : "; ") + "space that the input's surface encloses is empty in the result: " +
                     (100 * repair.MissingVolume).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) +

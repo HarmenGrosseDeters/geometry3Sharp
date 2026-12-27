@@ -124,13 +124,13 @@ namespace gs
         /// </summary>
         public double AddedSurfaceShare = double.NaN;
         /// <summary>
-        /// with MeshRobustRepair: what the repaired copy is known to have lost of the input or changed (MeshRobustRepair.ResultLosses), eg surface of a thin wall, a sheet that became a plate, or a wrap that
-        /// left out space that the input encloses. A hint about the copy, not about the result: the operation may not need what is gone. Changes neither the result nor Report.RepairVolumeNotConfirmed.
+        /// with MeshRobustRepair: what the repaired copy is known to have lost of the input or changed (MeshRobustRepair.ResultLosses), eg surface of a thin wall, a sheet that became a plate, a wrap that
+        /// left out space that the input encloses, or a closed space that it filled partly (see also SolidBooleanReport.DividedSpaceVolumeShare). A hint about the copy, not about the result: the operation may not need what is gone. Changes neither the result nor Report.RepairVolumeNotConfirmed.
         /// None: nothing known, always for the other methods
         /// </summary>
         public MeshRobustRepair.Losses RepairLosses = MeshRobustRepair.Losses.None;
         /// <summary> the shares behind RepairLosses: the fields of these names of MeshRobustRepair, NaN if not measured </summary>
-        public double LostSurfaceShare = double.NaN, LostOpenSurfaceShare = double.NaN, ThickenedSurfaceShare = double.NaN, WrapMissingVolumeShare = double.NaN;
+        public double LostSurfaceShare = double.NaN, LostOpenSurfaceShare = double.NaN, ThickenedSurfaceShare = double.NaN, WrapMissingVolumeShare = double.NaN, DividedSpaceShare = double.NaN;
         internal void SetLosses(LossesOfRepair x)
         {
             RepairLosses = x.Losses;
@@ -138,12 +138,13 @@ namespace gs
             LostOpenSurfaceShare = x.LostOpenSurface;
             ThickenedSurfaceShare = x.ThickenedSurface;
             WrapMissingVolumeShare = x.WrapMissingVolume;
+            DividedSpaceShare = x.DividedSpace;
         }
         // the marks of a finished repair, also kept with its copy (SolidBooleanRepairCache)
         internal readonly struct LossesOfRepair
         {
             public readonly MeshRobustRepair.Losses Losses;
-            public readonly double LostSurface, LostOpenSurface, ThickenedSurface, WrapMissingVolume;
+            public readonly double LostSurface, LostOpenSurface, ThickenedSurface, WrapMissingVolume, DividedSpace;
             public LossesOfRepair(MeshRobustRepair repair)
             {
                 Losses = repair.ResultLosses;
@@ -151,6 +152,7 @@ namespace gs
                 LostOpenSurface = repair.LostOpenSurfaceShare;
                 ThickenedSurface = repair.ThickenedSurfaceShare;
                 WrapMissingVolume = repair.WrapMissingVolumeShare;
+                DividedSpace = repair.DividedSpaceShare;
             }
         }
         /// <summary> with RepairOnRefusal: the copy was kept by an earlier run (RepairOnRefusalCache, RepairOnRefusalRemember), no repair ran </summary>
@@ -459,6 +461,11 @@ namespace gs
         /// an estimate; PositiveInfinity where the result is empty. Above SolidBooleanPipeline.RepairOnRefusalMaxResultError the result is marked (RepairVolumeNotConfirmed)
         /// </summary>
         public double LeftOutVolumeShare;
+        /// <summary>
+        /// for a result made from repaired copies: how much of it is wrong at least because a repair divided a space that an input closes on all sides without saying whether it is solid
+        /// (MeshRobustRepair.Losses.DividedSpace), relative to the volume of the result. Above SolidBooleanPipeline.RepairOnRefusalMaxResultError the result is marked (RepairVolumeNotConfirmed)
+        /// </summary>
+        public double DividedSpaceVolumeShare;
         /// <summary>
         /// for a result made from repaired copies: how much the shape of the closed openings can matter. Nobody knows whether the missing surface was flat or curved; a half ball over a round opening of area A and width d has the volume
         /// A d / 3, and this is the sum of that over the pieces of added surface, relative to the volume of the result (PositiveInfinity where the result is empty). The added area is in SolidBooleanInputRepair.AddedSurfaceShare
