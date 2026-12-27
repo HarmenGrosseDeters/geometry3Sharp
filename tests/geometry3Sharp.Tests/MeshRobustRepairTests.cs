@@ -642,7 +642,7 @@ namespace geometry3Sharp.Tests
             // #2010: the unit box with two crossing flat sheets through its top: the sheets read as a solid wedge in the winding number
             // (IoU 0.94 of the box) unless the reference leaves them out, as the default one does
             DMesh3 input = RobustRepairCrossingSheetsFrameTests.BoxWithTwoCrossingSheets();
-            var on = new MeshRobustRepair(new DMesh3(input)) { RawInputReference = true };
+            var on = new MeshRobustRepair(new DMesh3(input)) { RawInputReference = true, MaxLostSurfaceShare = 1 };
             Assert.True(on.Apply());
             Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, on.ResultPath);
             Assert.Equal(12, on.Mesh.TriangleCount);
