@@ -223,6 +223,8 @@ namespace geometry3Sharp.Tests
             DMesh3 given = new DMesh3(m);
             Assert.Equal(0, MeshRobustRepairRepeats.DropMistakes(m));
             Assert.Equal("", Invariance.Difference(given, m));
+            // (the reading that takes every surface with both sides as one, for the exact step, still drops them, and leaves the whole wall)
+            Assert.Equal(some.TriangleCount / 3, MeshRobustRepairRepeats.Drop(m));
             // copies of the same direction still go, as they do without any other
             var same = new DMesh3(clean);
             for (int t = 0; t < some.TriangleCount; t += 3)
