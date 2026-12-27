@@ -629,6 +629,7 @@ namespace gs
                     e.Path = robust.ResultPath;
                     e.VolumeIoU = robust.ResultVolumeIoU;
                     e.UnclearShellsFilled = robust.UnclearShellsFilled;
+                    e.HollowSpacesAcrossBodies = robust.HollowSpacesAcrossBodies;
                     e.HollowSpacesPutBack = robust.HollowSpacesPutBack;
                     e.Difference = CopyDifference.Find(given[i], robust.Mesh, e.Path == MeshRobustRepair.ResultPaths.Solidify || e.Path == MeshRobustRepair.ResultPaths.AlphaWrap, () => Cancellation.IsCancellationRequested);
                     if (e.Difference == null)
@@ -647,7 +648,7 @@ namespace gs
             // (a solid with a repeated triangle is clean once that one is gone: the copy is another mesh then)
             if (e.Path == MeshRobustRepair.ResultPaths.PassThrough && e.Repaired.TriangleCount == given[i].TriangleCount)
                 return true;
-            var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, UnclearShellsFilled = e.UnclearShellsFilled, HollowSpacesPutBack = e.HollowSpacesPutBack, OpenPartsLost = e.OpenPartsLost, OpenPartsLostAreaShare = e.OpenPartsLostAreaShare, ClosedSurface = surface, OpenShare = OpenShare(given[i]), Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
+            var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, UnclearShellsFilled = e.UnclearShellsFilled, HollowSpacesAcrossBodies = e.HollowSpacesAcrossBodies, HollowSpacesPutBack = e.HollowSpacesPutBack, OpenPartsLost = e.OpenPartsLost, OpenPartsLostAreaShare = e.OpenPartsLostAreaShare, ClosedSurface = surface, OpenShare = OpenShare(given[i]), Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
             r.Difference = e.Difference;
             r.Copy = e.Repaired;
             MeasureInput(given[i], out r.VolumeBefore, out r.AreaBefore);
@@ -685,7 +686,8 @@ namespace gs
         // what the repair did with shells inside the solid, "" if nothing
         static string innerShellsText(SolidBooleanInputRepair r)
         {
-            return (r.HollowSpacesPutBack ? ", hollow spaces put back" : "") + (r.UnclearShellsFilled > 0 ? ", inner shells of the same orientation taken for solid: " + r.UnclearShellsFilled : "");
+            return (r.HollowSpacesPutBack ? ", hollow spaces put back" : "") + (r.UnclearShellsFilled > 0 ? ", inner shells of the same orientation taken for solid: " + r.UnclearShellsFilled : "")
+                + (r.HollowSpacesAcrossBodies > 0 ? ", shells in several bodies together taken for hollow spaces: " + r.HollowSpacesAcrossBodies : "");
         }
     }
 }
