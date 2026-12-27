@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Numerics;
 using System.Threading;
 using ExactInt3 = g3.ConvexHull3.ExactInt3;
@@ -90,6 +91,12 @@ namespace g3
         /// with the side that faces out of each such part, as SolidBooleanPipeline.DoubledPartsMode does. false: the mesh as given
         /// </summary>
         public bool ReadOneSide = true;
+        /// <summary>
+        /// a closed part of MeshA or MeshB that is inside out beside the others is no solid by the winding number, but its walls would be swept: the sum had a hollow box there (#3930). true (default):
+        /// the operation uses a copy with each such part turned, if every one of the operand is clear, as SolidBooleanPipeline does (the walls of hollow spaces stay). false: the mesh as given. If such
+        /// a part stays, and the sum has a hollow in it, the sum is refused with <see cref="MinkowskiStatus.InconsistentOrientation"/>
+        /// </summary>
+        public bool TurnInsideOutParts = true;
 
         /// <summary>Run exact-predicate rounding repair (<see cref="MeshRoundingRepair"/>) when rounding introduces defects.</summary>
         public bool SafeRounding = true;
@@ -116,6 +123,10 @@ namespace g3
         public gs.SolidBooleanDoubledInput DoubledInputA { get; private set; }
         /// <summary> the parts of MeshB that are stored with both sides, or null if there are none. With UnclearSides look at the result: a solid may be missing in it; with NestedParts a hollow space may be filled </summary>
         public gs.SolidBooleanDoubledInput DoubledInputB { get; private set; }
+        /// <summary> the parts of MeshA that <see cref="TurnInsideOutParts"/> turned, or that it left because one is not clear; null if there are none </summary>
+        public gs.SolidBooleanTurnedInput TurnedInputA { get; private set; }
+        /// <summary> the parts of MeshB that <see cref="TurnInsideOutParts"/> turned, or that it left because one is not clear; null if there are none </summary>
+        public gs.SolidBooleanTurnedInput TurnedInputB { get; private set; }
         /// <summary>Computed rounded Minkowski sum mesh, or <c>null</c> on failure.</summary>
         public DMesh3 Result { get; private set; }
         /// <summary>Status of the last <see cref="Compute()"/> call.</summary>
@@ -188,6 +199,7 @@ namespace g3
         void reset()
         {
             Result = null;
+            TurnedInputA = TurnedInputB = null;
             Status = MinkowskiStatus.NotComputed;
             Error = null;
             ExecutionPath = ExecutionPaths.None;
@@ -259,6 +271,14 @@ namespace g3
             if (!AllVerticesFinite(MeshA) || !AllVerticesFinite(MeshB))
                 return fail(MinkowskiStatus.InvalidInput, "input mesh contains non-finite vertex coordinates");
 
+            if (TurnInsideOutParts) {
+                // (Compute puts the given meshes back)
+                MeshA = Turned(MeshA, out gs.SolidBooleanTurnedInput turnedA);
+                MeshB = Turned(MeshB, out gs.SolidBooleanTurnedInput turnedB);
+                TurnedInputA = turnedA;
+                TurnedInputB = turnedB;
+            }
+
             CommonGrid grid = BuildCommonGrid(MeshA, MeshB);
             CommonScaleExp = grid.ScaleExp;
             TotalCenterShift = grid.CenterA + grid.CenterB;
@@ -311,6 +331,9 @@ namespace g3
                     ok = ComputeBoundaryPatchSweep(opA, grid.MeshA, grid.CenterA, hullB, grid.CenterB, grid.ScaleExp, sw);
                 else
                     ok = ComputeBoundaryPatchSweep(opB, grid.MeshB, grid.CenterB, hullA, grid.CenterA, grid.ScaleExp, sw);
+                if (ok && HollowInInvertedPart(Result, convexB ? MeshA : MeshB, (convexB ? opA : opB).Outward, convexB ? MeshB : MeshA))
+                    return fail(MinkowskiStatus.InconsistentOrientation, (convexB ? "MeshA" : "MeshB") +
+                        " has an inverted part (not the wall of a hollow space: no other part is around it), and the sum is hollow there");
             } else {
                 ok = fail(MinkowskiStatus.NonConvexOperands,
                     "neither operand is convex; ExactMeshMinkowskiSum supports convex ⊕ convex and general closed ⊕ convex only");
@@ -549,6 +572,7 @@ namespace g3
         internal sealed class OperandData
         {
             public MinkowskiStatus ErrorStatus = MinkowskiStatus.Success;
+            public DMesh3 Outward;      // the parts that face outward, if another faces inward. Else null
             public string ErrorMessage;
             public ExactInt3[] LocalVertices;
             public Index3i[] Triangles;
@@ -638,12 +662,84 @@ namespace g3
                     ErrorMessage = name + " is inverted (negative exact volume)"
                 };
             }
-
             return new OperandData {
+                Outward = OutwardParts(gm),
                 LocalVertices = gm.UniqueLocalVertices,
                 Triangles = gm.Triangles,
                 Volume6 = v6
             };
+        }
+
+        static DMesh3 Turned(DMesh3 mesh, out gs.SolidBooleanTurnedInput turned)
+        {
+            turned = null;
+            List<List<int>> parts = gs.SolidBooleanPipeline.TurnedParts.Find(mesh, out double volume, out int unclear, out int between);
+            if (parts == null && unclear == 0)
+                return mesh;
+            turned = new gs.SolidBooleanTurnedInput { UnclearParts = unclear, PartsBetween = between };
+            if (parts == null)
+                return mesh;
+            turned.Parts = parts.Count;
+            turned.Volume = volume;
+            foreach (List<int> part in parts)
+                turned.Triangles += part.Count;
+            return gs.SolidBooleanPipeline.TurnedParts.Turned(mesh, parts);
+        }
+
+        // The walls of a part that is inside out are swept, its inside is not. If the part is smaller than the tool the walls fill it, and the sum is that of the part as a solid. Else
+        // a hollow is left, right for no reading of the operand. Its surface lies in the part, moved by any point of the tool: does a vertex of the sum? (A hollow lies off the walls by
+        // the tool's depth at its center, so doubles decide.) The winding number is negative also where hollow spaces overlap or lie in each other: there an outward part is around, and
+        // the hollow of the sum is right
+        static bool HollowInInvertedPart(DMesh3 sum, DMesh3 solid, DMesh3 outward, DMesh3 tool)
+        {
+            if (outward == null)
+                return false;
+            Vector3d center = Vector3d.Zero;
+            foreach (int v in tool.VertexIndices())
+                center += tool.GetVertex(v) / tool.VertexCount;
+            var all = new DMeshAABBTree3(solid, true);
+            DMeshAABBTree3 around = null;
+            foreach (int v in sum.VertexIndices()) {
+                Vector3d p = sum.GetVertex(v) - center;
+                if (all.FastWindingNumber(p) < -0.5 && (around ?? (around = new DMeshAABBTree3(outward, true))).FastWindingNumber(p) < 0.5)
+                    return true;
+            }
+            return false;
+        }
+
+        // the edge-connected parts of positive exact volume, in the coordinates of the operand. null if no other part has a negative one
+        static DMesh3 OutwardParts(GridMesh gm)
+        {
+            Index3i[] tris = gm.Triangles;
+            var part = new int[tris.Length];
+            for (int i = 0; i < part.Length; ++i) part[i] = i;
+            Func<int, int> root = i => { while (part[i] != i) i = part[i] = part[part[i]]; return i; };
+            var atEdge = new Dictionary<long, int>(EdgeKeyComparer.Instance);
+            for (int i = 0; i < tris.Length; ++i)
+                for (int j = 0; j < 3; ++j) {
+                    long key = ExactMeshArrangement.EdgeKey(tris[i][j], tris[i][(j + 1) % 3]);
+                    if (atEdge.TryGetValue(key, out int other)) part[root(i)] = root(other);
+                    else atEdge[key] = i;
+                }
+            var parts = new SortedDictionary<int, List<Index3i>>();
+            for (int i = 0; i < tris.Length; ++i) {
+                int k = root(i);
+                if (!parts.TryGetValue(k, out List<Index3i> own)) parts[k] = own = new List<Index3i>();
+                own.Add(tris[i]);
+            }
+            if (parts.Count == 1)
+                return null;
+            List<List<Index3i>> outward = parts.Values.Where(own => ComputeVolume6(gm.UniqueLocalVertices, own.ToArray()).Sign > 0).ToList();
+            if (outward.Count == parts.Count)
+                return null;
+            var at = new Vector3d[gm.UniqueLocalVertices.Length];
+            foreach (int vid in gm.VertexLocalByVid.Keys)
+                at[gm.VertexToUnique[vid]] = gm.Source.GetVertex(vid);
+            var m = new DMesh3();
+            foreach (List<Index3i> own in outward)
+                foreach (Index3i t in own)
+                    m.AppendTriangle(m.AppendVertex(at[t.a]), m.AppendVertex(at[t.b]), m.AppendVertex(at[t.c]));
+            return m;
         }
 
         static void AddHalfEdge(Dictionary<long, Index2i> counts, int u, int v)
