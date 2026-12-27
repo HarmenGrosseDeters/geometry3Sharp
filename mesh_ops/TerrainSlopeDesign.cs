@@ -120,6 +120,19 @@ namespace gs
         }
     }
 
+    /// <summary> a part of the terrain beyond the slope that a design leaves as it is (TerrainSlopeDesign.TerrainPockets) </summary>
+    public class TerrainPocket
+    {
+        /// <summary> a hollow below the fill's slope; false: a rise above the cut's slope </summary>
+        public bool Fill;
+        /// <summary> on the terrain, where it is furthest beyond the slope </summary>
+        public Vector3d Point;
+        /// <summary> between the slope surface and the terrain, and its area in plan (approximate) </summary>
+        public double Volume, PlanArea;
+        /// <summary> how far the terrain between the pocket and the design's work is short of the slope, at the best place (0 to Tolerance) </summary>
+        public double StripHeight;
+    }
+
     /// <summary>
     /// A toe piece: the stable reference of the slope triangles that it supports (the group id of a triangle in
     /// TerrainSlopeDesign.SlopeSurface is the index of its piece).
@@ -397,6 +410,13 @@ namespace gs
         /// </summary>
         public List<Vector3d> TerrainLeftAtToe = new List<Vector3d>();
         /// <summary>
+        /// with Terrain: hollows (fill) and rises (cut) further out that the design leaves as they are, although only a strip of terrain
+        /// at most Tolerance short of the slope separates them from its work, eg a hollow behind a ridge some mm above the slope. The slope
+        /// ends where it first meets the terrain, so the result is right, but a slope moved by its own Tolerance would work them. Only
+        /// pockets more than Tolerance beyond the slope, without those in TerrainLeftAtToe. Message says so too
+        /// </summary>
+        public List<TerrainPocket> TerrainPockets = new List<TerrainPocket>();
+        /// <summary>
         /// several toes: (a, b) where the slope of toe a runs across the open toe b onto its design side; Message names them too.
         /// An open toe does not say how far its design side goes, so the slope is built there as if toe b were not there. (A closed
         /// toe stops every slope.) With Terrain only where that slope is worked, else wherever it lies
@@ -523,7 +543,7 @@ namespace gs
             MaxSlopeRatio = 0; UsedSlopeMargin = UsedToeLowering = UsedMinFeatureSize = FacetAngle = 0; FanTolerance = 0;
             CatchMove = 0; CatchLineBandSlack = 0;
             Volume = PlanArea = SlopeArea = 0; CutVolume = FillVolume = CutArea = FillArea = 0;
-            lastOverlay = null; lastPieces = null; TerrainReuses = Measured = 0; TerrainLeftAtToe = new List<Vector3d>(); SlopesAcrossToes = new List<Index2i>(); TargetHeightLines = new List<TargetHeightLine>(); AutoCut = AutoFill = null;
+            lastOverlay = null; lastPieces = null; TerrainReuses = Measured = 0; TerrainLeftAtToe = new List<Vector3d>(); TerrainPockets = new List<TerrainPocket>(); SlopesAcrossToes = new List<Index2i>(); TargetHeightLines = new List<TargetHeightLine>(); AutoCut = AutoFill = null;
             PhaseSeconds = new Dictionary<string, double>(); Attempts = 0; Realizations = 0; PredicateCalls = ExactFallbacks = ExactConstructions = 0;
             MergedPositions = 0; MergeLambdaRequired = 0; NeedleFlips = 0; LastRealized = null; realizationMode = 0; crackAfterStrict = false;
             MaxMergeDistance = 0; BandMerges = 0; RegionNeedles = RegionNeedleHits = 0; SkippedTerrainCopies = 0; CompositeBuilds = 0; UsedMergeRadius = UsedBandMergeRadius = 0; AttemptProblemAltitudes = new List<List<double>>();
@@ -603,6 +623,15 @@ namespace gs
             if (TerrainLeftAtToe.Count > 0 && runOfAuto == false && (Status == Statuses.Success || Status == Statuses.NoDaylight || Status == Statuses.CompositeFailed))
                 Message = (Message.Length > 0 ? Message + "; " : "") + "terrain next to the toe is beyond the slope and was left as it is at " + TerrainLeftAtToe.Count
                     + (TerrainLeftAtToe.Count == 1 ? " place" : " places") + " (TerrainLeftAtToe): there is a step steeper than specified";
+            // (of the results that stay, so once and at the end)
+            if (runOfAuto == false && (Status == Statuses.Success || Status == Statuses.NoDaylight || Status == Statuses.CompositeFailed)) {
+                foreach (TerrainSlopeDesign run in Direction == Directions.Auto ? new[] { AutoCut, AutoFill } : new[] { this })
+                    if (run != null && run.lastOverlay != null) TerrainPockets.AddRange(run.lastOverlay.LeftBehindStrip(Tolerance));
+                if (TerrainPockets.Count > 0) {
+                    double left = TerrainPockets.Sum(p => p.Volume);
+                    Message = (Message.Length > 0 ? Message + "; " : "") + FormattableString.Invariant($"{TerrainPockets.Count} {(TerrainPockets.Count == 1 ? "pocket" : "pockets")} of terrain beyond the slope (volume {left:G3}) {(TerrainPockets.Count == 1 ? "is" : "are")} left as found, behind a strip within Tolerance of the slope (TerrainPockets)");
+                }
+            }
 
             if (TargetHeights != null && (Status == Statuses.Success || Status == Statuses.NoDaylight || Status == Statuses.CompositeFailed)) {
                 DMesh3 m = SlopeRegion ?? SlopeSurface;

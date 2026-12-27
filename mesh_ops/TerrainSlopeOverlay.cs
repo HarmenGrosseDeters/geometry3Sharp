@@ -573,35 +573,132 @@ namespace gs
         public List<Vector3d> LeftNearToe(double distance)
         {
             var found = new List<Vector3d>();
-            // per part outside the region: its faces, and its vertex furthest beyond the slope
-            var parts = new Dictionary<int, List<Face>>();
-            var order = new List<int>();
-            var worst = new Dictionary<int, (double excess, Vector3d at)>();
+            foreach (Outside part in outside(distance))
+                if (part.NearToe) found.Add(part.Furthest);
+            return found;
+        }
+
+        /// <summary>
+        /// the connected parts of the terrain with D &lt; 0 that are not part of the region, although the terrain between them and the region
+        /// is at most distance short of the slope: a slope surface moved by distance would join them. Only parts that are more than
+        /// distance beyond the slope somewhere, without those that LeftNearToe names
+        /// </summary>
+        public List<TerrainPocket> LeftBehindStrip(double distance)
+        {
+            var found = new List<TerrainPocket>();
+            List<Outside> parts = outside(distance);
+            parts.RemoveAll(p => p.NearToe);
+            if (parts.Count == 0) return found;
+
+            // the least height that a way from the region to the part has to climb. D is linear on the faces, so the ways along their edges
+            // are enough: the edges in the order of their height, until the part and the region are joined
+            var idOf = new Dictionary<long, int>(EdgeKeyComparer.Instance);
+            var height = new List<double>();                // max(0, D) of a vertex
+            var ways = new List<(double height, int p, int q)>();
+            Func<long, int> id = (k) => {
+                int i;
+                if (idOf.TryGetValue(k, out i)) return i;
+                double zs, zt;
+                Heights(k, out zs, out zt);
+                idOf[k] = i = height.Count;
+                height.Add(Sign[k] < 0 ? 0 : MathUtil.MaxExact(0, dir * (zs - zt)));
+                return i;
+            };
+            foreach (var kv in EdgeFaces)
+                foreach (OEdge oe in Faces[kv.Value.a].Edges) {
+                    if (oe.Key != kv.Key) continue;
+                    int p = id(oe.P), q = id(oe.Q);
+                    double h = MathUtil.MaxExact(height[p], height[q]);
+                    if (h <= distance) ways.Add((h, p, q));
+                }
+            var parent = new int[height.Count];
+            var joined = new bool[height.Count];            // of a root: the region is in it
+            for (int i = 0; i < parent.Length; ++i) parent[i] = i;
+            Func<int, int> root = (i) => { while (parent[i] != i) i = parent[i] = parent[parent[i]]; return i; };
+            foreach (Face f in Faces) {
+                if (f.Region == false) continue;
+                foreach (OEdge oe in f.Edges)
+                    foreach (long k in new[] { oe.P, oe.Q })
+                        if (Sign[k] < 0) joined[id(k)] = true;
+            }
+            // the parts that are not joined to the region yet, at their root: a part is looked at when its tree is joined, not at every height
+            var waiting = new List<int>[height.Count];
+            var strip = new double[parts.Count];
+            for (int i = 0; i < parts.Count; ++i) {
+                int k = id(parts[i].FurthestKey);
+                strip[i] = joined[k] ? 0 : -1;
+                if (joined[k] == false) (waiting[k] = waiting[k] ?? new List<int>()).Add(i);
+            }
+            ways.Sort((a, b) => a.height.CompareTo(b.height));
+            foreach (var way in ways) {
+                int p = root(way.p), q = root(way.q);
+                if (p == q) continue;
+                if (joined[p] != joined[q]) {
+                    int late = joined[p] ? q : p;
+                    if (waiting[late] != null)
+                        foreach (int i in waiting[late]) strip[i] = way.height;
+                    waiting[late] = null;
+                }
+                List<int> a = waiting[p], b = waiting[q];
+                if (a == null || (b != null && b.Count > a.Count)) { a = waiting[q]; b = waiting[p]; }
+                if (b != null) a.AddRange(b);
+                parent[q] = p;
+                joined[p] |= joined[q];
+                waiting[p] = a; waiting[q] = null;
+            }
+
+            Vector2d o = box_center();
+            for (int i = 0; i < parts.Count; ++i) {
+                if (strip[i] < 0) continue;
+                double volume = 0, area = 0;
+                foreach (Face f in parts[i].Faces) {
+                    double v, a, steep;
+                    if (integrate(f, o, out v, out a, out steep) == false) continue;
+                    volume += v; area += a;
+                }
+                found.Add(new TerrainPocket() { Fill = dir < 0, Point = parts[i].Furthest, Volume = volume, PlanArea = area, StripHeight = strip[i] });
+            }
+            return found;
+        }
+
+        // a connected part of the terrain beyond the slope that is not part of the region
+        sealed class Outside
+        {
+            public readonly List<Face> Faces = new List<Face>();
+            public double Excess;                           // of the vertex furthest beyond the slope
+            public long FurthestKey = -1;
+            public Vector3d Furthest;                       // the terrain there
+            public bool NearToe;                            // it comes within distance of a toe edge in XY
+        }
+
+        // the parts that are more than distance beyond the slope somewhere, in the order of their first faces
+        List<Outside> outside(double distance)
+        {
+            var parts = new Dictionary<int, Outside>();
+            var order = new List<Outside>();
             foreach (Face f in Faces) {
                 if (f.Negative == false || f.Region) continue;
-                List<Face> l;
-                if (parts.TryGetValue(f.Component, out l) == false) { l = new List<Face>(); parts[f.Component] = l; order.Add(f.Component); worst[f.Component] = (0, Vector3d.Zero); }
-                l.Add(f);
+                Outside part;
+                if (parts.TryGetValue(f.Component, out part) == false) { parts[f.Component] = part = new Outside(); order.Add(part); }
+                part.Faces.Add(f);
                 foreach (OEdge oe in f.Edges) {
                     if (Sign[oe.P] > 0) continue;
                     double zs, zt;
                     Heights(oe.P, out zs, out zt);
                     double excess = dir * (zt - zs);
-                    if (excess > worst[f.Component].excess) { Vector2d p = VertexXY(oe.P); worst[f.Component] = (excess, new Vector3d(p.x, p.y, zt)); }
+                    if (excess > part.Excess) { Vector2d p = VertexXY(oe.P); part.Excess = excess; part.FurthestKey = oe.P; part.Furthest = new Vector3d(p.x, p.y, zt); }
                 }
             }
-            if (order.Count == 0) return found;
+            order.RemoveAll(p => !(p.Excess > distance));
+            if (order.Count == 0) return order;
             var toe = new List<Segment2d>();
             foreach (int e in A.EdgeIndices()) {
                 if (BoundaryKind(e) != KindToe) continue;
                 Index2i ev = A.GetEdgeV(e);
                 toe.Add(new Segment2d(A.GetVertex(ev.a).xy, A.GetVertex(ev.b).xy));
             }
-            foreach (int c in order) {
-                if (!(worst[c].excess > distance)) continue;
-                if (parts[c].Any(f => near(f, toe, distance))) found.Add(worst[c].at);
-            }
-            return found;
+            foreach (Outside part in order) part.NearToe = part.Faces.Any(f => near(f, toe, distance));
+            return order;
         }
 
         // does the part of a face with D < 0 come within distance of a toe segment in XY? (its negative vertices, and its
@@ -755,45 +852,62 @@ namespace gs
         public void Integrate(int pieces, out double[] volume, out double[] planArea, out double[] slopeArea)
         {
             volume = new double[pieces]; planArea = new double[pieces]; slopeArea = new double[pieces];
-            var box = AxisAlignedBox2d.Empty;
-            foreach (Vector3d v in A.Vertices()) box.Contain(v.xy);
-            Vector2d o = box.Center;
-            var ta = new Vector2d[3]; var tb = new Vector2d[3];
+            Vector2d o = box_center();
             foreach (Face f in Faces) {
                 if (f.Region == false) continue;
                 int piece = A.GetTriangleGroup(f.TA);
                 if (piece < 0 || piece >= pieces) continue;
-                Index3i av = A.GetTriangle(f.TA), bv = B.GetTriangle(f.TB);
-                Vector3d a0 = A.GetVertex(av.a), a1 = A.GetVertex(av.b), a2 = A.GetVertex(av.c);
-                Vector3d b0 = B.GetVertex(bv.a), b1 = B.GetVertex(bv.b), b2 = B.GetVertex(bv.c);
-                LinearZ s, t;
-                if (LinearZ.Of(a0, a1, a2, o, out s) == false || LinearZ.Of(b0, b1, b2, o, out t) == false) continue;
-                ta[0] = a0.xy - o; ta[1] = a1.xy - o; ta[2] = a2.xy - o;
-                tb[0] = b0.xy - o; tb[1] = b1.xy - o; tb[2] = b2.xy - o;
-                List<Vector2d> poly = clip_convex(ccw(ta), ccw(tb));
-                if (poly.Count < 3) continue;
-                // the region side: dir (T - S) > 0
-                var d = new List<double>(poly.Count);
-                foreach (Vector2d p in poly) d.Add(dir * (t.Z(p) - s.Z(p)));
-                var part = new List<Vector2d>(); var pd = new List<double>();
-                for (int i = 0; i < poly.Count; ++i) {
-                    int j = (i + 1) % poly.Count;
-                    if (d[i] >= 0) { part.Add(poly[i]); pd.Add(d[i]); }
-                    if ((d[i] > 0 && d[j] < 0) || (d[i] < 0 && d[j] > 0)) {
-                        double u = d[i] / (d[i] - d[j]);
-                        part.Add(poly[i] + u * (poly[j] - poly[i])); pd.Add(0);
-                    }
-                }
-                double ar = 0, integral = 0;
-                for (int i = 1; i + 1 < part.Count; ++i) {
-                    double tri = 0.5 * ((part[i].x - part[0].x) * (part[i + 1].y - part[0].y) - (part[i].y - part[0].y) * (part[i + 1].x - part[0].x));
-                    ar += tri;
-                    integral += tri * (pd[0] + pd[i] + pd[i + 1]) / 3;
-                }
+                double integral, ar, steep;
+                if (integrate(f, o, out integral, out ar, out steep) == false) continue;
                 volume[piece] += integral;
                 planArea[piece] += ar;
-                slopeArea[piece] += ar * Math.Sqrt(1 + s.Cx * s.Cx + s.Cy * s.Cy);
+                slopeArea[piece] += ar * steep;
             }
+        }
+
+        Vector2d box_center()
+        {
+            var box = AxisAlignedBox2d.Empty;
+            foreach (Vector3d v in A.Vertices()) box.Contain(v.xy);
+            return box.Center;
+        }
+
+        // the part of a face beyond the slope: its volume, its plan area and the slope's area per plan area. In coordinates from o
+        bool integrate(Face f, Vector2d o, out double volume, out double planArea, out double steep)
+        {
+            volume = planArea = steep = 0;
+            var ta = new Vector2d[3]; var tb = new Vector2d[3];
+            Index3i av = A.GetTriangle(f.TA), bv = B.GetTriangle(f.TB);
+            Vector3d a0 = A.GetVertex(av.a), a1 = A.GetVertex(av.b), a2 = A.GetVertex(av.c);
+            Vector3d b0 = B.GetVertex(bv.a), b1 = B.GetVertex(bv.b), b2 = B.GetVertex(bv.c);
+            LinearZ s, t;
+            if (LinearZ.Of(a0, a1, a2, o, out s) == false || LinearZ.Of(b0, b1, b2, o, out t) == false) return false;
+            ta[0] = a0.xy - o; ta[1] = a1.xy - o; ta[2] = a2.xy - o;
+            tb[0] = b0.xy - o; tb[1] = b1.xy - o; tb[2] = b2.xy - o;
+            List<Vector2d> poly = clip_convex(ccw(ta), ccw(tb));
+            if (poly.Count < 3) return false;
+            // the region side: dir (T - S) > 0
+            var d = new List<double>(poly.Count);
+            foreach (Vector2d p in poly) d.Add(dir * (t.Z(p) - s.Z(p)));
+            var part = new List<Vector2d>(); var pd = new List<double>();
+            for (int i = 0; i < poly.Count; ++i) {
+                int j = (i + 1) % poly.Count;
+                if (d[i] >= 0) { part.Add(poly[i]); pd.Add(d[i]); }
+                if ((d[i] > 0 && d[j] < 0) || (d[i] < 0 && d[j] > 0)) {
+                    double u = d[i] / (d[i] - d[j]);
+                    part.Add(poly[i] + u * (poly[j] - poly[i])); pd.Add(0);
+                }
+            }
+            double ar = 0, integral = 0;
+            for (int i = 1; i + 1 < part.Count; ++i) {
+                double tri = 0.5 * ((part[i].x - part[0].x) * (part[i + 1].y - part[0].y) - (part[i].y - part[0].y) * (part[i + 1].x - part[0].x));
+                ar += tri;
+                integral += tri * (pd[0] + pd[i] + pd[i + 1]) / 3;
+            }
+            volume = integral;
+            planArea = ar;
+            steep = Math.Sqrt(1 + s.Cx * s.Cx + s.Cy * s.Cy);
+            return true;
         }
 
         /// <summary>
