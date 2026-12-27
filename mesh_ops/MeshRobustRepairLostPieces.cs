@@ -111,7 +111,11 @@ namespace gs
                     Vector3d step = Step * diagonal * normals[i];
                     solid[i] = Math.Abs(tree.FastWindingNumber(points[i] - step)) > MeshRobustRepairLostArea.SolidWinding || Math.Abs(tree.FastWindingNumber(points[i] + step)) > MeshRobustRepairLostArea.SolidWinding;
                     deep[i] = made.FindNearestTriangle(points[i], out _, Deep * diagonal) == DMesh3.InvalidID;
-                    lost[i] = Math.Abs(made.FastWindingNumber(points[i])) > MeshRobustRepairLostArea.SolidWinding ? (sbyte)2 : (sbyte)1;
+                    if (Math.Abs(made.FastWindingNumber(points[i])) <= MeshRobustRepairLostArea.SolidWinding)
+                        lost[i] = 1;
+                    // (a sheet in the middle of a plate that was made of it is there: ThickenedSurfaceShare)
+                    else if (solid[i] || MeshRobustRepairThickened.in_plate(made, points[i], normals[i], diagonal, out _, out _) == false)
+                        lost[i] = 2;
                 }
             });
             if (done == false)

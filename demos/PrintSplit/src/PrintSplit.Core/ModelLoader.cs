@@ -213,6 +213,8 @@ public static class ModelLoader
                 return Fail(st, $"Input is not a valid solid ({reason}).", "MeshRobustRepair.Apply", warnings, loadMs, swRepair.Elapsed.TotalMilliseconds, working);
             }
 
+            if (repair.LostPieceLength >= MeshRobustRepair.LostPieceMarkLength || repair.FilledPieceLength >= MeshRobustRepair.LostPieceMarkLength)
+                warnings.Add($"MeshRobustRepair lost or filled a piece of the surface ({100 * Math.Max(repair.LostPieceLength, repair.FilledPieceLength):0.#} % of the model's diagonal long).");
             if (repair.HollowSpacesFilled > 0)
                 warnings.Add($"MeshRobustRepair filled {repair.HollowSpacesFilled} hollow space(s).");
 
