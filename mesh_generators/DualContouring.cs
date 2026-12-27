@@ -476,6 +476,8 @@ namespace g3
             DegenerateSplitsAvoided = 0;
             FaceVertices = ClampedFaceVertices = 0;
             CertificateRun = null;
+            if (Implicit == null && CandidateCells == null)     // (a dense grid samples it)
+                throw new ArgumentException("DualContouring needs Implicit, or CandidateCells with NodeValueF and HermiteF");
             if (simplify_applies()) generate_simplified();
             else generate_uniform();
         }
@@ -533,6 +535,8 @@ namespace g3
 
             // Hermite data per crossing
             int NC = crossings.Count;
+            if (NC > 0 && Implicit == null && HermiteF == null && HermiteLazyF == null)     // (the normals come from it)
+                throw new ArgumentException("DualContouring needs Implicit or HermiteF for the normals, also with CandidateCells");
             Vector3d[] hpoints = new Vector3d[NC];
             Vector3d[] hnormals = new Vector3d[NC];
             Vector3d[] edgePoints = new Vector3d[NC];
