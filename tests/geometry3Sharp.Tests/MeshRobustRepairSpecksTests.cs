@@ -153,6 +153,34 @@ namespace geometry3Sharp.Tests
             Assert.Single(Bodies(Repaired(Invariance.Permuted(input, 3)).Mesh));
         }
 
+        /// <summary> the repair lost a part of a box, and the grid closes a small piece of the box beside the rim: the winding number is unclear there in what the grid got, but the file has solid </summary>
+        [Fact]
+        public void APieceThatIsSolidInTheFile_Stays()
+        {
+            DMesh3 ring = WithHole(Torus(0.29, 20, 11), 401, 0.34), box = Box(Vector3d.Zero, new Vector3d(0.25, 0.23, 0.08), 4);
+            MeshTransforms.Rotate(box, Vector3d.Zero, new Quaterniond(new Vector3d(0.35, 0.92, 0.2).Normalized, 245));
+            MeshTransforms.Translate(box, new Vector3d(0.32, 1.03, 0.12));
+            DMesh3 file = Joined(ring, box), torn = new DMesh3(file);
+            foreach (int t in file.TriangleIndices().Where(t => t >= ring.TriangleCount && file.GetTriCentroid(t).Distance(new Vector3d(0.22, 1.01, 0.05)) < 0.31).ToList())
+                torn.RemoveTriangle(t);
+            Func<bool, MeshRobustRepair> repaired = keep => {
+                var r = new MeshRobustRepair(new DMesh3(file)) { SolidifyResolution = 48, AlphaWrapFallback = false, KeepSpecksForTests = keep, RepairF = x => new DMesh3(torn, true) };
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
+                Assert.Equal(MeshRobustRepair.ResultPaths.Solidify + " False", r.ResultPath + " " + r.UsedInput);
+                return r;
+            };
+            MeshRobustRepair with = repaired(false), all = repaired(true);
+            var inFile = new DMeshAABBTree3(file, true);
+            var inTorn = new DMeshAABBTree3(new DMesh3(torn, true), true);
+            Func<DMesh3, List<double>> small = m => Bodies(m).Take(Bodies(m).Count - 1).Select(b => inFile.FastWindingNumber(new DSubmesh3(m, b).SubMesh.GetBounds().Center)).ToList();
+            Assert.InRange(small(all.Mesh).Count, 3, 8);
+            Assert.Single(small(all.Mesh), w => w > 0.95);
+            Assert.InRange(Assert.Single(small(with.Mesh)), 0.95, 1.05);
+            Assert.InRange(inTorn.FastWindingNumber(new DSubmesh3(with.Mesh, Bodies(with.Mesh)[0]).SubMesh.GetBounds().Center), 0.4, 0.74);
+            Assert.Equal(small(all.Mesh).Count - 1, with.SpecksDropped);
+        }
+
         static bool Center(Vector3d p) => p.x * p.x + p.y * p.y < 0.45;
         /// <summary> a wire that is thinner than a cell comes back in pieces, beside a body with a hole: the pieces are real, the specks of the body are not </summary>
         [Fact]
@@ -204,7 +232,7 @@ namespace geometry3Sharp.Tests
         {
             large = large ?? Box(new Vector3d(-0.5, -0.5, 0), new Vector3d(1.4, 1.4, 1));
             DMesh3 result = Joined(body, large);
-            int dropped = MeshRobustRepairSpecks.Drop(result, input, cell, cancelF ?? (() => false));
+            int dropped = MeshRobustRepairSpecks.Drop(result, input, new DMesh3[0], cell, cancelF ?? (() => false));
             Assert.Equal(dropped, 2 - Bodies(result).Count);
             Assert.Equal(large.TriangleCount, Bodies(result).Last().Length);
             return dropped == 1;
@@ -265,21 +293,40 @@ namespace geometry3Sharp.Tests
             foreach (int t in open.TriangleIndices().Where(t => open.GetTriNormal(t).x < -0.9 && Math.Abs(open.GetTriCentroid(t).y) < 0.5 && Math.Abs(open.GetTriCentroid(t).z) < 0.5).ToList())
                 open.RemoveTriangle(t);
             DMesh3 room = Joined(Box(Vector3d.Zero, new Vector3d(1.5, 1.5, 1.5), 4), Box(Vector3d.Zero, Vector3d.One, 4, false)), twice = Joined(closed, closed);
+            Func<DMesh3, DMesh3> tear = m => {
+                var left = new DMesh3(m);
+                foreach (int t in left.TriangleIndices().Where(t => Math.Abs(left.GetTriNormal(t).z) > 0.9 || left.GetTriCentroid(t).x + left.GetTriCentroid(t).y < 0.9).ToList())
+                    left.RemoveTriangle(t);
+                return left;
+            };
+            DMesh3 torn = tear(closed), tornRoom = Joined(Box(Vector3d.Zero, new Vector3d(1.5, 1.5, 1.5), 4), tear(Box(Vector3d.Zero, Vector3d.One, 4, false)));
+            Assert.InRange(new DMeshAABBTree3(torn, true).FastWindingNumber(new Vector3d(0.96, 0.96, 0.96)), 0.5, 0.74);
+            Assert.InRange(new DMeshAABBTree3(tornRoom, true).FastWindingNumber(new Vector3d(0.96, 0.96, 0.96)), 0.26, 0.5);
             // (an open sheet that runs the other way, across the corner: the file is unclear there, the box by itself is not)
             var sheet = new DMesh3();
             sheet.AppendTriangle(sheet.AppendVertex(new Vector3d(-6, -6, 1.3)), sheet.AppendVertex(new Vector3d(1.2, 7, 1.3)), sheet.AppendVertex(new Vector3d(7, 1.2, 1.3)));
             DMesh3 covered = Joined(closed, sheet);
             Assert.InRange(new DMeshAABBTree3(covered, true).FastWindingNumber(new Vector3d(0.96, 0.96, 0.96)), 0.5, 0.74);
             foreach (Similarity sim in Similarity.All()) {
-                Func<DMesh3, DMesh3, bool> dropped = (body, input) => {
+                Func<DMesh3, DMesh3, DMesh3, bool> droppedWith = (body, input, file) => {
                     DMesh3 result = Invariance.Transformed(Joined(body, large), sim);
-                    return MeshRobustRepairSpecks.Drop(result, Invariance.Transformed(input, sim), Cell * sim.Scale, () => false) == 1;
+                    return MeshRobustRepairSpecks.Drop(result, Invariance.Transformed(input, sim), file == null ? new DMesh3[0] : new[] { new DMesh3(), Invariance.Transformed(file, sim) }, Cell * sim.Scale, () => false) == 1;
                 };
+                Func<DMesh3, DMesh3, bool> dropped = (body, input) => droppedWith(body, input, null);
                 foreach (DMesh3 input in new[] { closed, open, twice, covered }) {
                     Assert.False(dropped(corner(0.96, true), input), sim.Name);
                     Assert.True(dropped(corner(1.04, true), input), sim.Name);
                     Assert.True(dropped(corner(0.96, false), input), sim.Name + ", a hollow space where the file has solid");
                 }
+                // (a repair lost most of the sides of the box, or of the room, before the grid: the file still has them)
+                Assert.True(dropped(corner(0.96, true), torn), sim.Name);
+                Assert.False(droppedWith(corner(0.96, true), torn, closed), sim.Name + ", solid in the file");
+                Assert.False(droppedWith(corner(0.96, true), closed, torn), sim.Name + ", solid in what the grid got");
+                Assert.True(droppedWith(corner(1.04, true), torn, closed), sim.Name);
+                Assert.True(droppedWith(corner(0.96, false), torn, closed), sim.Name);
+                Assert.True(dropped(corner(0.96, false), tornRoom), sim.Name);
+                Assert.False(droppedWith(corner(0.96, false), tornRoom, room), sim.Name + ", empty in the file");
+                Assert.True(droppedWith(corner(0.96, true), tornRoom, room), sim.Name);
                 Assert.False(dropped(corner(0.96, false), room), sim.Name + ", the corner of a hollow space");
                 Assert.True(dropped(corner(0.96, true), room), sim.Name + ", solid where the file has a hollow space");
             }
@@ -290,7 +337,7 @@ namespace geometry3Sharp.Tests
         public void MostOfTheBodyDecides()
         {
             DMesh3 closed = Box(Vector3d.Zero, Vector3d.One, 4), large = Box(new Vector3d(-0.07, -0.07, -0.07), new Vector3d(0.93, 0.93, 0.93));
-            Func<DMesh3, bool> dropped = body => MeshRobustRepairSpecks.Drop(Joined(body, large), closed, Cell, () => false) == 1;
+            Func<DMesh3, bool> dropped = body => MeshRobustRepairSpecks.Drop(Joined(body, large), closed, new DMesh3[0], Cell, () => false) == 1;
             Assert.False(dropped(Box(new Vector3d(0, 0, 0.99), new Vector3d(0.03, 0.03, 0.03))));
             Assert.True(dropped(Box(new Vector3d(0, 0, 1.01), new Vector3d(0.03, 0.03, 0.03))));
             // an angle on the outside of the edge, a prism over the outline
@@ -336,13 +383,13 @@ namespace geometry3Sharp.Tests
             foreach (double cell in new[] { 0, -1, double.NaN, double.PositiveInfinity })
                 Assert.False(Dropped(speck, walls, cell));
             Assert.False(Dropped(speck, new DMesh3()));
-            Assert.Equal(0, MeshRobustRepairSpecks.Drop(new DMesh3(), walls, Cell, () => false));
+            Assert.Equal(0, MeshRobustRepairSpecks.Drop(new DMesh3(), walls, new DMesh3[0], Cell, () => false));
             // a single body is the result, however small, and of several the largest stays
-            Assert.Equal(0, MeshRobustRepairSpecks.Drop(speck, walls, Cell, () => false));
+            Assert.Equal(0, MeshRobustRepairSpecks.Drop(speck, walls, new DMesh3[0], Cell, () => false));
             DMesh3 two = Joined(Box(new Vector3d(1.01, 0.3, 0.3), new Vector3d(0.03, 0.03, 0.03)), Box(new Vector3d(1.01, 0.5, 0.3), new Vector3d(0.03, 0.03, 0.04)));
             DMesh3 piece = new DMesh3();
             piece.AppendTriangle(piece.AppendVertex(new Vector3d(1, 0.25, 0.1)), piece.AppendVertex(new Vector3d(1, 0.65, 0.3)), piece.AppendVertex(new Vector3d(1, 0.25, 0.5)));
-            Assert.Equal(1, MeshRobustRepairSpecks.Drop(two, piece, Cell, () => false));
+            Assert.Equal(1, MeshRobustRepairSpecks.Drop(two, piece, new DMesh3[0], Cell, () => false));
             Assert.InRange(Invariance.Volume(two), 0.06 * 0.06 * 0.08 * 0.999, 0.06 * 0.06 * 0.08 * 1.001);
         }
 

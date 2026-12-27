@@ -403,7 +403,7 @@ namespace gs
             }
             Mesh = Solidify.Result;
             if (KeepSpecksForTests == false && MinVolumeIoU > 0) {
-                SpecksDropped = MeshRobustRepairSpecks.Drop(Mesh, solidifyFrom, Solidify.UsedCellSize, CancelF);
+                SpecksDropped = MeshRobustRepairSpecks.Drop(Mesh, solidifyFrom, new[] { reference, input }, Solidify.UsedCellSize, CancelF);
                 end_phase("solidify.specks");
                 if (CancelF())
                     return false;

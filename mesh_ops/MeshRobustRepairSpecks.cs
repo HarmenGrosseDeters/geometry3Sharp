@@ -14,7 +14,7 @@ namespace gs
     /// - the input's surface that it lies on (the triangles nearest to its vertices and to the centres of its triangles, within a cell) is one side of a sheet: all of it faces the same way, to
     ///   less than a right angle from its mean direction. A piece of something solid, eg of a thin wire or plate that the grid broke up, has surface that faces the other way as well;
     /// - none of that surface belongs to a separate part of the input that is not larger than the body by more than two cells;
-    /// - the winding number in it, of the input or of a part that the body lies on, is not clear: below 1 - Clear (for a small hollow space: the input's, more than Clear from 0). Specks stand where it
+    /// - the winding number in it, of the input, of a file that it was made from or of a part that the body lies on, is not clear: below 1 - Clear (for a small hollow space: that of the input and of the files, more than Clear from 0). Specks stand where it
     ///   crosses 1/2; where the input clearly has solid the body is a piece of that solid, eg a corner of a closed part that the grid broke off, whose sides all face within a right angle of their mean
     ///   direction;
     /// - the bodies that are no candidates (the largest one and those above MaxCells) show each of these parts: at least half of its area has one of them within two cells. What lies on another
@@ -31,8 +31,9 @@ namespace gs
         // a body is asked at up to 2 * MaxPoints points, a triangle of the input at up to MaxSplit * MaxSplit points
         const int MaxSplit = 8, MaxPoints = 32;
 
-        /// <summary> removes the specks of result, which the grid made from input with the given cell size, and returns how many. Cancelled: those found until then </summary>
-        internal static int Drop(DMesh3 result, DMesh3 input, double cell, Func<bool> cancelF)
+        /// <summary> removes the specks of result, which the grid made from input with the given cell size, and returns how many. files: the readings of the file that input was made from. A repair can have lost
+        /// a side of a part, or a reading turned one, and the grid closes only pieces of it then. Cancelled: those found until then </summary>
+        internal static int Drop(DMesh3 result, DMesh3 input, DMesh3[] files, double cell, Func<bool> cancelF)
         {
             if (!(cell > 0) || double.IsInfinity(cell) || result.TriangleCount == 0 || input.TriangleCount == 0)
                 return 0;
@@ -59,6 +60,7 @@ namespace gs
 
             int[] part = Parts(input, out List<List<int>> parts, out double[] partSize);
             var tree = new DMeshAABBTree3(input, true);
+            var trees = new List<DMeshAABBTree3> { tree };      // (of the input and of the files, made when they are asked)
             DMeshAABBTree3 kept = null;             // (of the bodies that are no candidates)
             var shown = new Dictionary<int, bool>();
             var alone = new Dictionary<int, DMeshAABBTree3>();
@@ -120,10 +122,15 @@ namespace gs
                 ask(centre);
                 for (int i = 0; i < triangles.Length; i += step)
                     ask(0.5 * (centre + result.GetTriCentroid(triangles[i])));
+                for (int k = 0; k <= files.Length; ++k) {
+                    if (k == trees.Count)
+                        trees.Add(new DMeshAABBTree3(files[k - 1], true));
+                    DMeshAABBTree3 its = trees[k];
+                    if (its.Mesh.TriangleCount > 0 && (inside > 0 ? most(p => its.FastWindingNumber(p) >= 1 - Clear) : most(p => Math.Abs(its.FastWindingNumber(p)) <= Clear)))
+                        return true;
+                }
                 if (inside <= 0)
-                    return most(p => Math.Abs(tree.FastWindingNumber(p)) <= Clear);
-                if (most(p => tree.FastWindingNumber(p) >= 1 - Clear))
-                    return true;
+                    return false;
                 if (parts.Count == 1)
                     return false;
                 foreach (int k in new SortedSet<int>(on.Select(t => part[t]))) {
