@@ -146,10 +146,11 @@ namespace g3
         /// <summary>Maximum vertex drift introduced by <see cref="MeshRoundingRepair"/> (zero if no repair edits ran).</summary>
         public double MaxRoundingDrift { get; private set; }
 
-        /// <summary>Reduced numerator of the exact pre-rounding rational volume.</summary>
-        public BigInteger ExactVolumeNumerator { get; private set; }
+        /// <summary>Reduced numerator of the exact pre-rounding rational volume. Computed when it or the denominator is read first, which takes seconds for a large sum (millions of digits);
+        /// <see cref="ExactVolume"/> is the same number correctly rounded and ready.</summary>
+        public BigInteger ExactVolumeNumerator => ExactVolumeRational.Num;
         /// <summary>Reduced positive denominator of the exact pre-rounding rational volume.</summary>
-        public BigInteger ExactVolumeDenominator { get; private set; } = BigInteger.One;
+        public BigInteger ExactVolumeDenominator => ExactVolumeRational.Den;
         /// <summary>Correctly rounded double value of the exact pre-rounding volume.</summary>
         public double ExactVolume { get; private set; }
 
@@ -174,7 +175,6 @@ namespace g3
         // tests: the comparer of PhaseMilliseconds in the next Compute (as in ExactMeshBoolean)
         internal IEqualityComparer<string> PhaseNamesForTests;
 
-        internal ExactRational ExactVolumeRational { get; private set; } = ExactRational.Zero;
         internal ExactRational RoundedVolumeRational { get; private set; } = ExactRational.Zero;
         internal DMesh3 PreRoundingTopology { get; private set; }
         internal int CommonScaleExp { get; private set; }
@@ -208,9 +208,7 @@ namespace g3
             HasSingleExactVolume = false;
             MaxInputSumRoundingError = 0.0;
             MaxRoundingDrift = 0.0;
-            ExactVolumeNumerator = BigInteger.Zero;
-            ExactVolumeDenominator = BigInteger.One;
-            ExactVolume = 0.0;
+            SetExactVolume(ExactRational.Zero);
             RoundedVolumeNumerator = BigInteger.Zero;
             RoundedVolumeDenominator = BigInteger.One;
             RoundedVolume = 0.0;
@@ -218,7 +216,6 @@ namespace g3
             RoundingVolumeRelativeDifference = 0.0;
             ResultExactVertices = null;
             PreRoundingTopology = null;
-            ExactVolumeRational = ExactRational.Zero;
             RoundedVolumeRational = ExactRational.Zero;
             Counts = new Dictionary<string, long>();
             PhaseMilliseconds = new Dictionary<string, long>(PhaseNamesForTests);
@@ -455,35 +452,6 @@ namespace g3
             if (mesh == null || mesh.TriangleCount == 0)
                 return false;
             return gs.MeshRobustRepair.NotCleanReason(mesh, true).Length == 0;
-        }
-
-        void SetExactVolume(ExactRational v)
-        {
-            ExactVolumeRational = v;
-            ExactVolumeNumerator = v.Num;
-            ExactVolumeDenominator = v.Den;
-            ExactVolume = v.ToDouble(0);
-        }
-
-        void SetRoundedVolume(ExactRational v)
-        {
-            RoundedVolumeRational = v;
-            RoundedVolumeNumerator = v.Num;
-            RoundedVolumeDenominator = v.Den;
-            RoundedVolume = v.ToDouble(0);
-            ExactRational diff = v - ExactVolumeRational;
-            if (diff.Sign < 0)
-                diff = ExactRational.Create(-diff.Num, diff.Den);
-            RoundingVolumeDifference = diff.ToDouble(0);
-            if (!ExactVolumeRational.Num.IsZero) {
-                ExactRational absExact = ExactVolumeRational.Sign < 0
-                    ? ExactRational.Create(-ExactVolumeRational.Num, ExactVolumeRational.Den)
-                    : ExactVolumeRational;
-                ExactRational rel = ExactRational.Create(diff.Num * absExact.Den, diff.Den * absExact.Num);
-                RoundingVolumeRelativeDifference = rel.ToDouble(0);
-            } else {
-                RoundingVolumeRelativeDifference = 0.0;
-            }
         }
 
         // Exact check that (x, y, z) equals (w * 2^scaleExp) bit-for-bit, otherwise update max coordinate error.
@@ -1046,57 +1014,6 @@ namespace g3
             if (v6.IsZero)
                 return ExactRational.Zero;
             return ScaleRationalByPow2(ExactRational.Create(v6, 6), 3 * eMin);
-        }
-
-        /// <summary>Exact rational volume of a closed mesh given pre-rounding exact homogeneous vertex coordinates.</summary>
-        internal static ExactRational ComputeExactVolumeFromPoints(DMesh3 topo, ExactPoint3[] exactVerts)
-        {
-            if (topo == null || topo.TriangleCount == 0 || exactVerts == null)
-                return ExactRational.Zero;
-            int originId = -1;
-            foreach (int tid in topo.TriangleIndices()) {
-                originId = topo.GetTriangle(tid).a;
-                break;
-            }
-            if (originId < 0 || originId >= exactVerts.Length)
-                return ExactRational.Zero;
-
-            ExactPoint3 origin = exactVerts[originId];
-            var diffCache = new Dictionary<int, (BigInteger dx, BigInteger dy, BigInteger dz, BigInteger den)>();
-
-            (BigInteger dx, BigInteger dy, BigInteger dz, BigInteger den) GetDiff(int vid)
-            {
-                if (diffCache.TryGetValue(vid, out var cached))
-                    return cached;
-                ExactPoint3 p = exactVerts[vid];
-                (BigInteger dx, BigInteger dy, BigInteger dz, BigInteger den) d;
-                if (p.W == origin.W) {
-                    d = (p.X - origin.X, p.Y - origin.Y, p.Z - origin.Z, p.W);
-                } else {
-                    BigInteger w0 = origin.W, w1 = p.W;
-                    d = (p.X * w0 - origin.X * w1, p.Y * w0 - origin.Y * w1, p.Z * w0 - origin.Z * w1, w0 * w1);
-                }
-                diffCache[vid] = d;
-                return d;
-            }
-
-            var terms = new List<ExactRational>(topo.TriangleCount);
-            foreach (int tid in topo.TriangleIndices()) {
-                Index3i f = topo.GetTriangle(tid);
-                var d0 = GetDiff(f.a);
-                var d1 = GetDiff(f.b);
-                var d2 = GetDiff(f.c);
-                BigInteger tNum = ExactPoint3.Det3(
-                    d0.dx, d0.dy, d0.dz,
-                    d1.dx, d1.dy, d1.dz,
-                    d2.dx, d2.dy, d2.dz);
-                if (!tNum.IsZero)
-                    terms.Add(ExactRational.Create(tNum, d0.den * d1.den * d2.den));
-            }
-            ExactRational v6 = ExactRational.Sum(terms);
-            if (v6.Num.IsZero)
-                return ExactRational.Zero;
-            return ExactRational.Create(v6.Num, v6.Den * 6);
         }
 
         internal static BigInteger ComputeVolume6(ExactInt3[] localVerts, Index3i[] tris)
