@@ -141,6 +141,19 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Convert_AsManyNormalsAsVertices_ServeTheCornersThatNameNone()
+        {
+            using var dir = new TestMeshes();
+            // vertex 4 is named by no face corner, and still gets the fourth normal of the file
+            string input = dir.Path_("byposition.obj"), output = dir.Path_("out.obj");
+            File.WriteAllText(input, "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvn 0 0 1\nvn 0 0 1\nvn 0 0 1\nvn 1 0 0\nf 1//1 2//2 3//3\nf 1 3 4\n");
+            var (exit, r) = Run("convert", input, output);
+            AssertOk(exit, r);
+            Assert.DoesNotContain("face corners", r.ToJsonString());
+            Assert.Contains(File.ReadAllLines(output), l => l.StartsWith("vn 1"));
+        }
+
+        [Fact]
         public void Convert_LinePartAndBarePrimitive_WarnOnlyForWhatIsMadeUp()
         {
             using var dir = new TestMeshes();
