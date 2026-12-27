@@ -113,11 +113,15 @@ namespace geometry3Sharp.Tests
 
         // what is no solid stays as it was: a sheet, a sheet in two layers, a box without its large sides or without one of them
         [Theory]
-        [InlineData("sheet")]
-        [InlineData("two layers")]
-        [InlineData("open box")]
-        [InlineData("no lid")]
-        public void ASmallPartThatIsNoSolid_StaysAsItWas(string kind)
+        [InlineData("sheet", 2e-6)]
+        [InlineData("two layers", 0)]
+        [InlineData("open box", 2e-6)]
+        [InlineData("open box", 1e-5)]
+        [InlineData("no lid", 2e-6)]
+        [InlineData("no lid", 1e-5)]
+        [InlineData("no end", 2e-6)]
+        [InlineData("no end", 1e-5)]
+        public void ASmallPartThatIsNoSolid_StaysAsItWas(string kind, double crack)
         {
             for (int seed = 0; seed < 5; ++seed) {
                 DMesh3[] made = { null, null };
@@ -129,12 +133,14 @@ namespace geometry3Sharp.Tests
                     else if (kind == "two layers")
                         foreach (int v in part.VertexIndices())
                             part.SetVertex(v, part.GetVertex(v) * new Vector3d(1, 1, 0));
+                    else if (kind == "no end")
+                        MeshEditor.RemoveTriangles(part, part.TriangleIndices().Where(t => part.GetTriNormal(t).x > 0.5).ToList());
                     else
                         MeshEditor.RemoveTriangles(part, part.TriangleIndices().Where(t => part.GetTriNormal(t).z > 0.5 || (kind == "open box" && part.GetTriNormal(t).z < -0.5)).ToList());
                     var m = new DMesh3();
                     var rnd = new Random(seed);
                     AppendCracked(m, Box(2), 1, Vector3d.Zero, 1e-6, rnd);
-                    AppendCracked(m, part, 0.05, new Vector3d(100, 0, 0), kind == "two layers" ? 0 : 2e-6, rnd);
+                    AppendCracked(m, part, 0.05, new Vector3d(100, 0, 0), crack, rnd);
                     var repair = new MeshRobustRepair(m) { NoFlatPartsReplaced = k == 1 };
                     reasons[k] = repair.Apply() + repair.ResultReason;
                     Assert.Equal(0, repair.LostPartsPutBack);
@@ -158,6 +164,22 @@ namespace geometry3Sharp.Tests
             Assert.Contains("part of the input is lost", repair.ResultReason);
             Assert.Equal(0, repair.LostPartsPutBack);
             Assert.Equal(24, repair.Mesh.TriangleCount);
+        }
+
+        // a small hole besides the cracks
+        [Fact]
+        public void ASmallPartWithAHole_ComesBackClosed()
+        {
+            for (int seed = 0; seed < 5; ++seed) {
+                DMesh3 part = Box(5), m = new DMesh3();
+                MeshEditor.RemoveTriangles(part, part.TriangleIndices().Where(t => part.GetTriNormal(t).z > 0.5).Take(6).ToList());
+                var rnd = new Random(seed);
+                AppendCracked(m, Box(2), 1, Vector3d.Zero, 1e-6, rnd);
+                AppendCracked(m, part, 0.05, new Vector3d(100, 0, 0), 2e-6, rnd);
+                var repair = new MeshRobustRepair(m);
+                Assert.True(repair.Apply(), repair.ResultReason);
+                AssertBothBoxes(repair, 100, 0.05);
+            }
         }
 
         // the part repaired by itself must have the solid of the part, stay in its place, and be clean with the rest
