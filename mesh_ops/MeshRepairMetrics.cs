@@ -1022,9 +1022,10 @@ namespace gs
         internal const double MaxCutShare = 0.03;
 
         /// <summary>
-        /// Is the wall of the space that result has otherwise than the reading (solid for empty or empty for solid, where the reading decides) given with mixed directions: at least a tenth of the
+        /// Is a wall (a connected component of the reading) of the space that result has otherwise than the reading (solid for empty or empty for solid, where the reading decides) given with mixed directions: at least a tenth of the
         /// points' nearest triangles of the reading run as in asGiven, and at least a tenth the other way? The input as given then says nothing about that space: its winding number is the sum of
-        /// walls that contradict each other, and that it is above 1/2 there is chance. A part that the reading has turned as a whole is not mixed
+        /// walls that contradict each other, and that it is above 1/2 there is chance. A part that the reading has turned as a whole is not mixed,
+        /// nor are several parts of which each runs one way
         /// </summary>
         internal static bool DiffersAtAMixedWall(SolidReference reading, SolidReference asGiven, SolidReference result, int seed = 1)
         {
@@ -1033,8 +1034,14 @@ namespace gs
                 return false;
             AxisAlignedBox3d box = TriangleBounds(reading.Mesh);
             var rnd = new Random(seed);
-            int as_given = 0, turned = 0;
-            for (int tries = 0; tries < 8192 && as_given + turned < 256; ++tries) {
+            var comps = new MeshConnectedComponents(reading.Mesh);
+            comps.FindConnectedT();
+            var component = new int[reading.Mesh.MaxTriangleID];
+            for (int k = 0; k < comps.Count; ++k)
+                foreach (int t in comps[k].Indices)
+                    component[t] = k;
+            int[] as_given = new int[comps.Count], turned = new int[comps.Count];
+            for (int tries = 0, found = 0; tries < 8192 && found < 256; ++tries) {
                 var p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
                 double w = Math.Abs(tree.FastWindingNumber(p));
                 if ((w > DecidedOutside && w < DecidedInside) || result.Inside(p) == (w >= DecidedInside))
@@ -1042,10 +1049,15 @@ namespace gs
                 int t = tree.FindNearestTriangle(p);
                 int g = given.FindNearestTriangle(reading.Mesh.GetTriCentroid(t));
                 double along = reading.Mesh.GetTriNormal(t).Dot(asGiven.Mesh.GetTriNormal(g));
-                if (along > 0.9) ++as_given;
-                else if (along < -0.9) ++turned;
+                if (along > 0.9) ++as_given[component[t]];
+                else if (along < -0.9) ++turned[component[t]];
+                else continue;
+                ++found;
             }
-            return as_given + turned >= 32 && 10 * Math.Min(as_given, turned) >= as_given + turned;
+            for (int k = 0; k < comps.Count; ++k)
+                if (as_given[k] + turned[k] >= 32 && 10 * Math.Min(as_given[k], turned[k]) >= as_given[k] + turned[k])
+                    return true;
+            return false;
         }
 
         /// <summary>

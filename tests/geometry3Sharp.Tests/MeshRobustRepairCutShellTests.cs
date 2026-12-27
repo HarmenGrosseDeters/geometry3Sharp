@@ -194,7 +194,9 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AWallIsMixed_WhereATenthOfItRunsTheOtherWay()
         {
+            // (joined, as the repair reads it: the wall is one part)
             DMesh3 reading = BoxWithPocket(i => false, false, out _);
+            new MergeCoincidentEdges(reading).Apply();
             var solid = MeshRepairMetrics.SolidReference.Unoriented(reading);
             bool Mixed(Func<int, bool> turned, DMesh3 result)
             {
@@ -209,6 +211,55 @@ namespace geometry3Sharp.Tests
             Assert.False(Mixed(i => true, filled));
             // no space in dispute
             Assert.False(Mixed(i => i % 4 != 0, reading));
+        }
+
+        // many parts that each run one way are no wall of mixed directions, however many of them the reading has turned
+        [Fact]
+        public void SeveralWallsThatEachRunOneWay_AreNotMixed()
+        {
+            DMesh3 Both(Func<int, bool> first, Func<int, bool> second, bool joined)
+            {
+                DMesh3 a = BoxWithPocket(first, false, out _), b = BoxWithPocket(second, false, out _);
+                MeshTransforms.Translate(b, new Vector3d(3, 0, 0));
+                if (joined) {
+                    new MergeCoincidentEdges(a).Apply();
+                    new MergeCoincidentEdges(b).Apply();
+                }
+                return Together(a, b);
+            }
+            DMesh3 filled = Together(Box(1, 1), Box(1, 1));
+            foreach (int v in filled.VertexIndices().Where(v => v >= filled.VertexCount / 2).ToArray())
+                filled.SetVertex(v, filled.GetVertex(v) + new Vector3d(3, 0, 0));
+            var reading = MeshRepairMetrics.SolidReference.Unoriented(Both(i => false, i => false, true));
+            bool Mixed(Func<int, bool> first, Func<int, bool> second) =>
+                MeshRepairMetrics.DiffersAtAMixedWall(reading, MeshRepairMetrics.SolidReference.Unoriented(Both(first, second, false)), MeshRepairMetrics.SolidReference.Unoriented(filled));
+            Assert.False(Mixed(i => false, i => true));
+            Assert.True(Mixed(i => false, i => i % 4 != 0));
+        }
+
+        // a small inside-out body that reaches out of a shell cut into pieces is no hollow in it, also where most of it lies inside
+        [Theory, MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void AnInsideOutPinThatReachesOutOfACutShell_IsNoHollow(string frame)
+        {
+            Similarity sim = Similarity.ByName(frame);
+            // (a loose sheet far above, so that the box of the pieces holds the pin in any case)
+            var sheet = new DMesh3();
+            sheet.AppendTriangle(sheet.AppendVertex(new Vector3d(0, 0, 9)), sheet.AppendVertex(new Vector3d(1, 0, 9)), sheet.AppendVertex(new Vector3d(0, 1, 9)));
+            foreach (double top in new[] { 0.95, 1.02, 1.1 }) {
+                DMesh3 pin = Box(0.2, 1, true);
+                MeshTransforms.Translate(pin, new Vector3d(0, 0, top - 0.2));
+                DMesh3 m = Together(Halves(1e-3), pin, sheet);
+                MeshTransforms.PerVertexTransform(m, sim.Apply);
+                var comps = new MeshConnectedComponents(m);
+                comps.FindConnectedT();
+                List<int[]> parts = comps.Components.Select(c => c.Indices).ToList();
+                AxisAlignedBox3d[] boxes = parts.Select(part => {
+                    AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                    foreach (int t in part) box.Contain(m.GetTriBounds(t));
+                    return box;
+                }).ToArray();
+                Assert.Equal(top < 1 ? 1 : 0, MeshPostRepairCleanup.enclosed_by_open_together(m, parts, boxes).Count);
+            }
         }
     }
 }

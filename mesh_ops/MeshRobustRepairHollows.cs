@@ -26,7 +26,7 @@ namespace gs
             return mesh.TriangleCount > 0 && inner_shells(mesh, out _, out _, out _).Count > 0;
         }
 
-        // (inOne: the first so many lie in the box of one other, the rest are those of across_others)
+        // (inOne: the first so many lie in the box of one other, the rest in that of several: in a shell cut into open pieces, or those of across_others)
         static List<int> inner_shells(DMesh3 mesh, out MeshConnectedComponents comps, out AxisAlignedBox3d[] boxes, out int inOne)
         {
             comps = new MeshConnectedComponents(mesh);
@@ -40,11 +40,10 @@ namespace gs
             List<int> found = inside_another(boxes);
             // (and those in a shell that is cut into open pieces, none of which has them in its box)
             List<int> inPieces = MeshPostRepairCleanup.enclosed_by_open_together(mesh, comps.Components.Select(c => c.Indices).ToList(), boxes);
-            if (inPieces.Count > 0) {
-                found = found.Union(inPieces).ToList();
-                larger_first(found, boxes);
-            }
+            inPieces = inPieces.Except(found).ToList();
+            larger_first(inPieces, boxes);
             inOne = found.Count;
+            found.AddRange(inPieces);
             found.AddRange(across_others(mesh, comps, boxes, found));
             if (found.Count > MaxShells)
                 found.RemoveRange(MaxShells, found.Count - MaxShells);

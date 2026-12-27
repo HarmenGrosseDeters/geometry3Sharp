@@ -1862,7 +1862,7 @@ namespace gs
             }
 
             // those that enclose it, by the same test. Where none does alone, all open ones together count as one more (its index is the number of them): a shell that
-            // is cut into pieces, eg two halves with a crack between them, encloses a hollow that no piece of it encloses
+            // is cut into pieces, eg two halves with a crack between them, encloses a hollow that no piece of it encloses. Such a hollow must lie in them at every sample: loose parts of a file that a small inside-out body reaches out of are no shell around it
             public List<int> Enclosing(int[] comp, double vol, double area, bool inverted = true, double minWinding = 0.75, bool outwardOnly = false)
             {
                 var enclosing = new List<int>();
@@ -1896,11 +1896,11 @@ namespace gs
                 foreach (AxisAlignedBox3d b in boxes) all.Contain(b);
                 if (all.Contains(box) == false)
                     return enclosing;
-                if (samples == null)
-                    samples = interior_samples(mesh, comp, inverted, Math.Min(1e-4 * box.DiagonalLength, 0.25 * Math.Abs(vol) / area));
+                // (more of them than for a majority: a part that reaches out by one of its sides only is to be seen)
+                samples = interior_samples(mesh, comp, inverted, Math.Min(1e-4 * box.DiagonalLength, 0.25 * Math.Abs(vol) / area), 32);
                 if (together == null)
                     together = new DMeshAABBTree3(new DSubmesh3(mesh, open.SelectMany(c => c).ToArray()).SubMesh, true);
-                if (2 * samples.Count(p => { double w = together.FastWindingNumber(p); return (outwardOnly ? w : Math.Abs(w)) > minWinding; }) > samples.Count)
+                if (samples.Count > 0 && samples.All(p => { double w = together.FastWindingNumber(p); return (outwardOnly ? w : Math.Abs(w)) > minWinding; }))
                     enclosing.Add(open.Count);
                 return enclosing;
             }
@@ -1915,9 +1915,9 @@ namespace gs
         /// do not depend on the unit. inverted: the component has negative volume, its normals point inwards.
         /// If no candidate is a proper triangle, the plain centroids are returned.
         /// </summary>
-        internal static List<Vector3d> interior_samples(DMesh3 mesh, int[] tris, bool inverted, double maxOffset)
+        internal static List<Vector3d> interior_samples(DMesh3 mesh, int[] tris, bool inverted, double maxOffset, int nSamples = 9)
         {
-            const int nSamples = 9, nCandidates = 4 * nSamples;
+            int nCandidates = 4 * nSamples;
             int n = Math.Min(nCandidates, tris.Length);
             var cands = new List<(double r, Vector3d c, Vector3d nrm)>(n);
             Vector3d va = Vector3d.Zero, vb = Vector3d.Zero, vc = Vector3d.Zero;
