@@ -519,7 +519,7 @@ namespace gs
             bool small = area < OthersFirst * MathUtil.SqrtThree / 4 * TargetEdgeLength * TargetEdgeLength;
             // Where the smoothing gave no sound coarse fill, that is the bare triangulation of the rim, with edges up to hundreds of times too long. Split down to
             // the asked length at once, a large one stays a bundle of needles: 1.5 million triangles where 150,000 are enough. So there the first way is
-            // made in steps first, with longer edges before the asked ones
+            // made in steps first, with longer edges before the asked ones. (Also for a smooth coarse fill, where the asked length is that short)
             bool needles = coarseEdge > FirstStep * TargetEdgeLength && area > NeedleTriangles * triangle_area(TargetEdgeLength);
             int[] ways = small ? new[] { 1, 2, 3, 0, 1, 2, 3, 0 } : needles ? new[] { InSteps, 0, 1, 2, 3, 0 } : new[] { 0, 1, 2, 3, 0 };
             bool finer = false;

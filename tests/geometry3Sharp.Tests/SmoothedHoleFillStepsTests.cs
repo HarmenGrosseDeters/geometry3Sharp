@@ -87,9 +87,9 @@ namespace geometry3Sharp.Tests
             AssertSameBits(at_once, m);
         }
 
-        // a smooth coarse fill has no needles: it is refined at once, however large the fill gets
+        // edges twice too long are no needles: such a fill is refined at once, however large it gets (a smooth one with edges more than 8 times too long takes the steps)
         [Fact]
-        public void ASmoothCoarseFill_IsRefinedAtOnce()
+        public void ACoarseFill_IsRefinedAtOnceToHalfItsLength()
         {
             DMesh3 m = Cup(64, 0.02), at_once = Cup(64, 0.02);
             SmoothedHoleFill f = Fill(m, 0.5, 2000), g = Fill(at_once, 0.5, Never);
@@ -97,6 +97,40 @@ namespace geometry3Sharp.Tests
             Assert.True(g.Apply());
             Assert.True(f.FillTriangles.Length > 2500, $"{f.FillTriangles.Length}");
             AssertSameBits(at_once, m);
+        }
+
+        // with the longer edges too, the edges grow from the short ones of the rim: with 8 times the length right beside the rim many triangles stay flat there
+        [Fact]
+        public void TheSteps_LeaveFewFlatTrianglesAtTheRim()
+        {
+            DMesh3 m = Cup(24, 2, true);
+            SmoothedHoleFill f = Fill(m, 0.1, 2000);
+            Assert.True(f.Apply());
+            AssertGood(m, f);
+            int flat = f.FillTriangles.Count(t => {
+                Vector3d a = m.GetTriVertex(t, 0), b = m.GetTriVertex(t, 1), c = m.GetTriVertex(t, 2);
+                return 2 * Math.Sqrt(3) * (b - a).Cross(c - a).Length < 0.2 * (a.DistanceSquared(b) + b.DistanceSquared(c) + c.DistanceSquared(a));
+            });
+            Assert.True(flat < 0.01 * f.FillTriangles.Length, $"{flat} of {f.FillTriangles.Length}");
+        }
+
+        // the rim is a wave, so the bare triangulation has creases: long edges must not cut them off
+        [Fact]
+        public void TheSteps_StayOnTheCoarseFill()
+        {
+            DMesh3 m = Cup(10, 2, true);
+            for (int i = 0; i < 10; ++i) {
+                Vector3d v = m.GetVertex(i);
+                m.SetVertex(i, new Vector3d(v.x, v.y, 0.15 * Math.Sin(4 * Math.PI * i / 10 + 0.5)));
+            }
+            var at_once = new DMesh3(m);
+            SmoothedHoleFill f = Fill(m, 0.06, 1000), g = Fill(at_once, 0.06, Never);
+            Assert.True(f.Apply());
+            Assert.True(g.Apply());
+            Assert.NotEqual(f.RemeshWork, g.RemeshWork);
+            var tree = new DMeshAABBTree3(at_once, true);
+            double far = f.FillVertices.Max(v => MeshQueries.NearestPointDistance(at_once, tree, m.GetVertex(v)));
+            Assert.True(far < 0.015, $"{far}");
         }
 
         public static IEnumerable<object[]> Frames() => Similarity.Names();
