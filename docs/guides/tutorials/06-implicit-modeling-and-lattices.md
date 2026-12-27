@@ -142,7 +142,7 @@ if (branch.Status != ContourLoftStackStatus.Success || branch.Mesh == null)
 | Loft Case | Status | Triangles | Volume | Clean & Grouping |
 |---|---|---|---|---|
 | `ContourLoft` frustum (`r1 = 2, r2 = 1, h = 2`) | `Success` | `92` | `14.493867` | Clean (`2.451e-14 %` volume error) |
-| `ContourLoftStack` (`LoweredSaddle = true`) | `Success` | `196` | `23.305183` | Clean, `0` SI, `3` slab loft groups |
+| `ContourLoftStack` (`LoweredSaddle = true`) | `Success` | `206` | `23.226542` | Clean, `0` SI, `3` slab loft groups |
 
 ![Comparison of MarchingCubes sub-cell shattering, TwoLevelMarchingTetrahedra thin bowl, graded Gyroid TPMS, and branching ContourLoftStack](assets/t06-implicit-thin-shells-and-tpms.png)
 

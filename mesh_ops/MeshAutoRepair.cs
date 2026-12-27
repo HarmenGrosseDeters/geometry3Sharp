@@ -1,4 +1,4 @@
-﻿// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
+// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
@@ -16,8 +16,8 @@ namespace gs
     /// component orientation (MeshRepairOrientation; triangles that are not joined agree with their neighbours), crack closing (MergeCoincidentEdges), collapse of tiny
     /// boundary edges, hole filling (SimpleHoleFiller / MinimalHoleFill / SmoothedHoleFill), bowtie
     /// disconnection, and as a last resort repeated erosion of boundary triangles (ErosionIterations) before
-    /// filling again. Finally tiny edges are collapsed (MinEdgeLengthTol), the global orientation is solved and
-    /// optionally MeshPostRepairCleanup runs.
+    /// filling again. Finally tiny edges are collapsed (MinEdgeLengthTol), the global orientation is solved (walls of
+    /// hollow spaces stay turned inward, see KeepHollowSpaces) and optionally MeshPostRepairCleanup runs.
     ///
     /// Behaviour: the input mesh is modified in place, and at the end <see cref="Mesh"/> is replaced by a new,
     /// compacted copy with vertex normals, so always read the result from <see cref="Mesh"/>.
@@ -275,8 +275,8 @@ namespace gs
         /// <summary> output (KeepHollowSpaces): the components of the result that were turned back because they are walls of hollow spaces in the mesh as given </summary>
         public int KeptHollowSpaces { get; private set; }
         /// <summary>
-        /// output (KeepHollowSpaces): of KeptHollowSpaces those that may be solids that are only turned wrong: parts of the mesh as given that lie in no other part run both ways, outward and inward, so its
-        /// directions are not reliable. All of KeptHollowSpaces or 0
+        /// output (KeepHollowSpaces): of KeptHollowSpaces those that may be solids that are only turned wrong. All of them if parts of the mesh as given that lie in no other part run both ways, outward and inward: its
+        /// directions are not reliable. Else those that reach out of the solid around them (more than a hundredth of their area): a hole modelled as a part of its own, or a solid that sticks out
         /// </summary>
         public int DoubtfulHollowSpaces { get; private set; }
         /// <summary>
@@ -358,8 +358,8 @@ namespace gs
             }
             if (given.TriangleCount == 0 || triangles_finite(Mesh) == false)
                 return;
-            KeptHollowSpaces = SolidBooleanPipeline.TurnCavitiesBack(given, Mesh, out int unclear, out bool mixed);
-            DoubtfulHollowSpaces = mixed ? KeptHollowSpaces : 0;
+            KeptHollowSpaces = SolidBooleanPipeline.TurnCavitiesBack(given, Mesh, out int unclear, out bool mixed, out int reaching);
+            DoubtfulHollowSpaces = mixed ? KeptHollowSpaces : reaching;
             UnclearHollowSpaces = unclear;
         }
 
@@ -377,6 +377,7 @@ namespace gs
             UnsmoothedFillCount = 0;
 
 			if ( do_checks ) Mesh.CheckValidity();
+                if (Cancelled()) return false;
 
             // (joined to the mesh, a copy of a triangle takes the edges of the triangle's real neighbours, #3654)
             MeshRobustRepairRepeats.DropMistakes(Mesh);
@@ -416,8 +417,8 @@ namespace gs
              */
 
             repair_cracks(true, EffectiveRepairTolerance); stage("cracks_unique");
-                if (Mesh.IsClosed()) goto all_done;
                 if (Cancelled()) return false;
+                if (Mesh.IsClosed()) goto all_done;
 
             /*
              * Collapse tiny edges and then try easy cases again, and

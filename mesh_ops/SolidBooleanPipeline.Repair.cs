@@ -260,11 +260,13 @@ namespace gs
         /// more than 3/4 of its area is kept, or more than half and it is no sliver. Returns the number of components turned; left: those that run against the solid around them in the input, enclose
         /// something, and stay outward although they may be hollow spaces
         /// </summary>
-        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, out int left) => TurnCavitiesBack(given, repaired, out left, out _);
+        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, out int left) => TurnCavitiesBack(given, repaired, out left, out _, out _);
 
         // mixed: components that nothing is around run both ways in the input, so some of them are turned wrong there, and a part inside another one may be too. Asked only if something is turned
-        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, out int left, out bool mixed)
+        // reaching: those of the turned ones of which more than a hundredth of the area lies outside the solid around them: a hollow space open to the outside, or a solid turned wrong that sticks out
+        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, out int left, out bool mixed, out int reaching)
         {
+            reaching = 0;
             left = 0;
             mixed = false;
             var parts = new MeshConnectedComponents(repaired);
@@ -424,6 +426,9 @@ namespace gs
             }
             mixed = outward && inward;
             foreach (int k in turn)
+                if (reachesOut(k, parts[k].Indices, repaired, way, box, trees, Math.Min(1e-4 * box[k].DiagonalLength, round[k] * Math.Sqrt(area[k]) / 24)))
+                    reaching++;
+            foreach (int k in turn)
                 foreach (int t in parts[k].Indices)
                     repaired.ReverseTriOrientation(t);
             return turn.Count;
@@ -475,6 +480,41 @@ namespace gs
                 if (x.Value > 0.5 * all)
                     return x.Key;
             return 0;
+        }
+
+        // more than a hundredth of the area of component k lies where the others enclose nothing that it could be cut out of (by the centroids of up to 64 triangles, moved in by depth: a wall on the skin of another one does not reach out)
+        static bool reachesOut(int k, int[] triangles, DMesh3 mesh, double[] way, AxisAlignedBox3d[] box, DMeshAABBTree3[] trees, double depth)
+        {
+            double all = 0, outside = 0;
+            var near = new List<int>();
+            for (int j = 0; j < trees.Length; ++j)
+                if (j != k && way[j] != 0 && trees[j] != null && box[j].Intersects(box[k]))
+                    near.Add(j);
+            int step = Math.Max(1, triangles.Length / 64);
+            for (int i = 0; i < triangles.Length; i += step) {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                mesh.GetTriVertices(triangles[i], ref a, ref b, ref c);
+                Vector3d p = (a + b + c) / 3 - depth * mesh.GetTriNormal(triangles[i]);
+                int around = 0;
+                bool on = false;
+                foreach (int j in near) {
+                    if (on)
+                        break;
+                    if (!box[j].Contains(p))
+                        continue;
+                    double w = trees[j].WindingNumber(p);
+                    int here = (int)Math.Round(w);
+                    on = Math.Abs(w - here) > 0.25;
+                    around += Math.Sign(way[j]) * here;
+                }
+                if (on)
+                    continue;
+                double area = mesh.GetTriArea(triangles[i]);
+                all += area;
+                if (Math.Abs(around + Math.Sign(way[k])) >= Math.Abs(around))
+                    outside += area;
+            }
+            return outside > 0.01 * all;
         }
 
         // the corners of a triangle in their cyclic order, the least first

@@ -1,4 +1,5 @@
 """run_usgs.py without the network: the grid of a patch and the draw's independence. Needs numpy."""
+import io
 import json
 import os
 import sys
@@ -103,6 +104,13 @@ class Draw(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "nothing in 600 draws"):
                 U.draw(["a"], 7, "random", 0)
             self.assertEqual(600, len(calls))
+
+    def test_an_empty_list_of_files_is_a_drop(self):
+        for empty in ("null", "{}"):
+            answers = {"ept.json": '{"bounds": [0, 0, 0, 1, 1, 1]}', "0-0-0-0.json": empty}
+            U.urllib.request.urlopen = lambda url, timeout: io.BytesIO(answers[url.rsplit("/", 1)[1]].encode())
+            with self.assertRaisesRegex(U.Dropped, "no list of files"):
+                U.Cloud("a")
 
 
 class Rates(unittest.TestCase):

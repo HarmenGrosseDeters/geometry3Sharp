@@ -59,7 +59,7 @@ static partial class Program
         var keep = new MeshAutoRepair(new DMesh3(mesh)); bool okKeep = keep.Apply();
         row["s_keep"] = Math.Round(clock.Elapsed.TotalSeconds, 3);
         row["ok"] = okKeep; row["ok_fill"] = okFill;
-        row["kept"] = keep.KeptHollowSpaces; row["unclear"] = keep.UnclearHollowSpaces; row["doubtful"] = keep.DoubtfulHollowSpaces;
+        row["kept"] = keep.KeptHollowSpaces; row["unclear"] = keep.UnclearHollowSpaces; row["doubtful"] = keep.DoubtfulHollowSpaces; row["doubtful_all"] = keep.DoubtfulHollowSpaces == keep.KeptHollowSpaces;
         double d3 = diag * diag * diag;
         if (keep.KeptHollowSpaces > 0) {
             // how much of the area of each kept wall lies near the other parts, against the size of the wall, and its volume against that of the result; thin: 4 V / (A sqrt(A))
@@ -88,7 +88,7 @@ static partial class Program
         row["same_triangles"] = same;
         // (nothing but the direction of the kept walls may differ)
         if (okKeep != okFill || !same || (keep.KeptHollowSpaces == 0) != keep.Mesh.IsSameMesh(fill.Mesh, true)) Defect("differs-otherwise", 1);
-        if (keep.DoubtfulHollowSpaces > 0) Defect("doubtful", keep.KeptHollowSpaces);
+        if (keep.DoubtfulHollowSpaces > 0) Defect("doubtful", keep.DoubtfulHollowSpaces);
     }
 
     static void Sections(string file)

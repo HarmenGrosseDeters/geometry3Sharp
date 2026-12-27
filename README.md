@@ -100,7 +100,7 @@ problem: ''
 ```
 
 Operations report failure through their return value and status fields, so check them before you use a result.
-`SolidBooleanPipeline` refuses open, inconsistently oriented and inside-out input instead of guessing; closed input that
+`SolidBooleanPipeline` refuses open (except cutting sheets of a Difference), inconsistently oriented and inside-out input instead of guessing; closed input that
 crosses itself is united. Models from files often are like that: the next step is to repair them with `MeshRobustRepair` and to check the
 repaired shape, because a repair can lose thin walls. More on
 the conventions: [getting started](docs/guides/getting-started.md). Longer walk-throughs: [tutorials](docs/guides/tutorials/README.md).
