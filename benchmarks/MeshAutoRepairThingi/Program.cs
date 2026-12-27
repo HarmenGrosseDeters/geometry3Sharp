@@ -20,7 +20,7 @@ static class Program
 {
     static readonly HashSet<string> ValidModes = new HashSet<string>
     {
-        "default", "cleanup", "cleanup_liepa", "robust"
+        "default", "cleanup", "cleanup_liepa", "robust", "robust_zip", "robust_fills", "robust_full"
     };
 
     static readonly HashSet<string> ValidTransforms = new HashSet<string>
@@ -46,6 +46,8 @@ static class Program
                     return RunLoad(args);
                 case "repair":
                     return RunRepair(args);
+                case "plant":
+                    return RunPlant(args);
                 case "damage":
                     return RunDamage(args);
                 default:
@@ -154,6 +156,126 @@ static class Program
         return 0;
     }
 
+    // copies that DropMistakes leaves and Drop would take
+    static int MixedCopies(DMesh3 mesh)
+    {
+        Type t = typeof(MeshRobustRepair).Assembly.GetType("gs.MeshRobustRepairRepeats", true);
+        int call(string name) => (int)t.GetMethod(name, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).Invoke(null, new object[] { new DMesh3(mesh) });
+        return call("DropMistakes") > 0 ? 0 : call("Drop");
+    }
+
+    // for each triangle of the input the size of the part it belongs to (parts joined at corners of equal position)
+    static Dictionary<int, double> PartSizes(DMesh3 mesh)
+    {
+        var ids = new Dictionary<Vector3d, int>();
+        var of = new List<int>();
+        int root(int v) { while (of[v] != v) v = of[v] = of[of[v]]; return v; }
+        int id(int vid) {
+            Vector3d p = mesh.GetVertex(vid) + Vector3d.Zero;
+            if (ids.TryGetValue(p, out int i) == false) { ids[p] = i = of.Count; of.Add(i); }
+            return i;
+        }
+        var first = new Dictionary<int, int>();
+        foreach (int tid in mesh.TriangleIndices()) {
+            Index3i t = mesh.GetTriangle(tid);
+            int a = id(t.a), b = id(t.b), c = id(t.c);
+            of[root(b)] = root(a);
+            of[root(c)] = root(a);
+            first[tid] = a;
+        }
+        var boxes = new Dictionary<int, AxisAlignedBox3d>();
+        foreach (var kv in first) {
+            int r = root(kv.Value);
+            if (boxes.TryGetValue(r, out AxisAlignedBox3d box) == false) box = AxisAlignedBox3d.Empty;
+            for (int j = 0; j < 3; ++j) box.Contain(mesh.GetVertex(mesh.GetTriangle(kv.Key)[j]));
+            boxes[r] = box;
+        }
+        return first.ToDictionary(kv => kv.Key, kv => boxes[root(kv.Value)].DiagonalLength);
+    }
+
+    // the closed parts of a result: outward and inward ones, and specks: parts, outward or inward, that are less than half as large as every part of the input near them (by their boxes), so no body or hollow of the file
+    static IEnumerable<(string, string)> Bodies(DMesh3 input, DMesh3 result)
+    {
+        var parts = new MeshConnectedComponents(result);
+        parts.FindConnectedT();
+        double diagonal = input.CachedBounds.DiagonalLength, all = 0, islandArea = 0, islandSize = 0, islandVolume = 0, volumes = 0;
+        int outward = 0, inward = 0, islands = 0, hollows = 0;
+        Dictionary<int, double> sizes = PartSizes(input);
+        var tree = new DMeshAABBTree3(input, true);
+        foreach (var part in parts) {
+            double volume = 0, area = 0;
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            foreach (int tid in part.Indices) {
+                Vector3d a = Vector3d.Zero, b = a, c = a;
+                result.GetTriVertices(tid, ref a, ref b, ref c);
+                Vector3d n = (b - a).Cross(c - a), o = result.GetVertex(result.GetTriangle(part.Indices[0]).a);
+                area += 0.5 * n.Length;
+                volume += (a - o).Dot(n) / 6;
+                box.Contain(a); box.Contain(b); box.Contain(c);
+            }
+            all += area;
+            volumes += Math.Abs(volume);
+            if (volume < 0) ++inward; else ++outward;
+            if (parts.Count == 1)
+                continue;
+            double least = double.PositiveInfinity;
+            int step = Math.Max(1, part.Indices.Length / 60);
+            for (int i = 0; i < part.Indices.Length && least > 2 * box.DiagonalLength; i += step)
+                least = Math.Min(least, sizes[tree.FindNearestTriangle(result.GetTriCentroid(part.Indices[i]))]);
+            if (least > 2 * box.DiagonalLength) {
+                if (volume < 0) ++hollows; else ++islands;
+                islandArea += area;
+                islandVolume += Math.Abs(volume);
+                islandSize = Math.Max(islandSize, box.DiagonalLength);
+            }
+        }
+        yield return ("out_bodies", outward.ToString(CultureInfo.InvariantCulture));
+        yield return ("out_inward", inward.ToString(CultureInfo.InvariantCulture));
+        yield return ("specks", islands.ToString(CultureInfo.InvariantCulture));
+        yield return ("speck_hollows", hollows.ToString(CultureInfo.InvariantCulture));
+        yield return ("specks_volume", FmtDouble(volumes > 0 ? islandVolume / volumes : 0));
+        yield return ("specks_area", FmtDouble(all > 0 ? islandArea / all : 0));
+        yield return ("specks_size", FmtDouble(diagonal > 0 ? islandSize / diagonal : 0));
+    }
+
+    // damage put into a clean solid on purpose, to see whether the count finds it: plant <in> <tjunctions|copies|patch> <share of the triangles> <seed> <out>
+    static int RunPlant(string[] args)
+    {
+        DMesh3 m = ReadG3ar(args[1], out int _);
+        double share = double.Parse(args[3], CultureInfo.InvariantCulture);
+        var random = new Random(int.Parse(args[4], CultureInfo.InvariantCulture));
+        var to = new DMesh3();
+        foreach (int v in m.VertexIndices()) to.AppendVertex(m.GetVertex(v));
+        int[] tris = m.TriangleIndices().ToArray();
+        var chosen = new HashSet<int>();
+        if (args[2] == "patch") {
+            var next = new Queue<int>(); int first = tris[random.Next(tris.Length)]; next.Enqueue(first); chosen.Add(first);
+            while (next.Count > 0 && chosen.Count < share * tris.Length) {
+                Index3i n = m.GetTriNeighbourTris(next.Dequeue());
+                for (int j = 0; j < 3; ++j) if (n[j] >= 0 && chosen.Add(n[j])) next.Enqueue(n[j]);
+            }
+        } else
+            while (chosen.Count < share * tris.Length) chosen.Add(tris[random.Next(tris.Length)]);
+        int half(Vector3d a, Vector3d b) { Vector3f p = (Vector3f)((a + b) * 0.5); return to.AppendVertex(new Vector3d(p.x, p.y, p.z)); }
+        foreach (int tid in tris) {
+            Index3i t = m.GetTriangle(tid);
+            if (chosen.Contains(tid) == false) { to.AppendTriangle(t); continue; }
+            if (args[2] == "patch") continue;
+            if (args[2] == "copies") {
+                to.AppendTriangle(t);
+                Index3i c = new Index3i(to.AppendVertex(m.GetVertex(t.a)), to.AppendVertex(m.GetVertex(t.b)), to.AppendVertex(m.GetVertex(t.c)));
+                to.AppendTriangle(random.Next(2) == 0 ? c : new Index3i(c.a, c.c, c.b));
+                continue;
+            }
+            Vector3d A = m.GetVertex(t.a), B = m.GetVertex(t.b), C = m.GetVertex(t.c);
+            int ab = half(A, B), bc = half(B, C), ca = half(C, A);
+            to.AppendTriangle(t.a, ab, ca); to.AppendTriangle(ab, t.b, bc); to.AppendTriangle(ca, bc, t.c); to.AppendTriangle(ab, bc, ca);
+        }
+        WriteG3ar(args[5], to);
+        Console.WriteLine("{}");
+        return 0;
+    }
+
     static int RunLoad(string[] args)
     {
         if (args.Length != 4) {
@@ -239,8 +361,17 @@ static class Program
 
         var sw = Stopwatch.StartNew();
         try {
-            if (modeName == "robust") {
-                var robust = new MeshRobustRepair(mesh);   // (library defaults)
+            if (modeName.StartsWith("robust")) {
+                var given = new DMesh3(mesh);
+                RepairProbe.On = true;
+                RepairProbe.Zip = modeName == "robust_zip";
+                RepairProbe.Fills = modeName == "robust_fills";
+                var robust = new MeshRobustRepair(mesh);   // (else library defaults)
+                if (modeName == "robust_full") {
+                    const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                    if (typeof(MeshRobustRepair).GetProperty("FullReading", any) is PropertyInfo full) full.SetValue(robust, true);
+                    else typeof(MeshRobustRepair).GetField("FullReading", any).SetValue(robust, true);
+                }
                 applyOk = robust.Apply();
                 mesh = robust.Mesh;
                 // (this driver is also built against older versions of the library, which lack some of these)
@@ -252,6 +383,14 @@ static class Program
                 reason = Sanitize(robust.ResultReason);
                 if (mesh != null)
                     outIsClosed = mesh.IsClosed();
+                sw.Stop();
+                shares.Add(("cause_overlaps", RepairProbe.Overlaps.ToString(CultureInfo.InvariantCulture)));
+                shares.Add(("cause_open_edges", RepairProbe.OpenEdges.ToString(CultureInfo.InvariantCulture)));
+                shares.Add(("cause_cutting_fills", RepairProbe.CuttingFills.ToString(CultureInfo.InvariantCulture)));
+                shares.Add(("cause_mixed_copies", MixedCopies(given).ToString(CultureInfo.InvariantCulture)));
+                shares.Add(("copies_dropped", robust.RepeatedTrianglesDropped.ToString(CultureInfo.InvariantCulture)));
+                if (mesh != null)
+                    shares.AddRange(Bodies(given, mesh));
             } else {
                 var repair = new MeshAutoRepair(mesh);
                 if (modeName == "default") {

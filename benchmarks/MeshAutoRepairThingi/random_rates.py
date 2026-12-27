@@ -35,7 +35,9 @@ OLD_SHA = "17862d490ead5e94a75c58d562a0041444b33b94"
 OLD_DLL = os.path.join(tempfile.gettempdir(), "g3_old_library", "benchmarks", "MeshAutoRepairThingi", "bin", "Release", "net10.0", "MeshAutoRepairThingi.dll")
 PAIR = ("robust", "robust_old")
 STOP_S, REPEAT_S = 200.0, (100.0, 144.0)    # a paired repair is stopped later than its limit, and one that ends near the limit is made three times: the median decides, not the machine
-MODES = [*PAIR] + ra.MODES
+CURES = {"robust_zip": "cause_overlaps", "robust_fills": "cause_cutting_fills", "robust_full": "cause_mixed_copies"}      # (each repair without one cause runs only on files that have it)
+CAUSES = (*CURES.values(), "cause_open_edges", "copies_dropped", "out_bodies", "out_inward", "specks", "speck_hollows", "specks_area", "specks_volume", "specks_size")
+MODES = [*PAIR, *CURES] + ra.MODES
 JUDGE_TIMEOUT_S = 300.0
 MAX_LOST = 0.001            # share of the surface seen from outside that may be missing (farther than 1 % of the diagonal), as PrintPrep
 MAX_ADDED = 0.001           # share of the result's surface that may be new and close no opening
@@ -103,11 +105,11 @@ def classify_robust(drv, j):
 def classify(mode, drv, j, **kw):
     # (the count of crossings stops at a limit: where only one of the two meshes reaches it, the comparison is still certain)
     if isinstance(j, dict) and isinstance(j.get("in_si_capped"), bool) and isinstance(j.get("out_si_capped"), bool):
-        if mode in PAIR:
+        if mode in PAIR or mode in CURES:
             j = dict(j, out_si_capped=False)        # (any crossing in the result is a fault)
         elif j["in_si_capped"] != j["out_si_capped"]:
             j = dict(j, in_si_capped=False, out_si_capped=False)
-    mode = "robust" if mode in PAIR else mode
+    mode = "robust" if mode in PAIR or mode in CURES else mode
     if any(kw.values()) or not isinstance(drv, dict) or not isinstance(j, dict) or mode != "robust":
         return ra.classify_autorepair_verdict(drv, j, **kw)
     return classify_robust(drv, j)
@@ -154,7 +156,7 @@ def repair_and_judge(in_g3ar, mode, td, paired=False):
         row["plain"] = verdict_without_marks(drv, j) if isinstance(drv, dict) and isinstance(j, dict) and not late and not crashed and not failed else verdict
     if isinstance(drv, dict):
         row["library"] = str(drv.get("library"))[-40:]
-        row.update({k: drv.get(k) for k in ("path", "marks", "reason", *SHARES) if drv.get(k) is not None})
+        row.update({k: drv.get(k) for k in ("path", "marks", "reason", *SHARES, *CAUSES) if drv.get(k) is not None})
         if crashed:
             row["error"] = str(drv.get("exception") or drv.get("crash")).split(":")[0]     # (the type only: a message could quote the file)
     if isinstance(j, dict):
@@ -235,6 +237,10 @@ def run(cases, out, data, modes):
                 row = repair_and_judge(src, m, td, paired)
                 measured = measured or bool(row.get("vis_samples"))
                 emit(w, {**head, "tris": load["tris"], **row, **damage})
+            if modes == ["robust"]:
+                for m, cause in CURES.items():
+                    if row.get(cause) or row["verdict"] == "timeout":
+                        emit(w, {**head, "tris": load["tris"], **repair_and_judge(src, m, td), **damage})
             if not measured:        # (no result to judge: the file is measured against itself, so that it is not missing among the solids)
                 j, ms, late, crashed, _ = ra._run_subprocess_json([ra.JUDGE_BIN, src, src], JUDGE_TIMEOUT_S)
                 emit(w, {**head, "tris": load["tris"], "mode": "input", "verdict": "measured" if j and not late and not crashed else "not_measured", "ms": round(ms), **(j if j and not late and not crashed else {})})
@@ -380,7 +386,7 @@ def main(argv=None):
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--source", choices=sorted(LISTS), required=True); p.add_argument("--first", type=int, default=0)
     p.add_argument("--count", type=int, default=5); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
-    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default=",".join(PAIR))
+    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default="robust")
     p = sp.add_parser("summary"); p.add_argument("rows", nargs="+"); p.add_argument("--planned", type=int, default=0)
     p.add_argument("--shards", type=int, default=0); p.add_argument("--without", default="", help="ids to leave out, separated by commas")
     a = ap.parse_args(argv)

@@ -36,6 +36,13 @@ namespace gs
     ///       - this is tricky, in many CAD meshes these faces can't just be collapsed. But can often remove via flipping...?
     /// 
     /// </summary>
+    /// <summary> (measurement #4098, not for merging) what MeshAutoRepair counts and cures inside MeshRobustRepair </summary>
+    public static class RepairProbe
+    {
+        public static bool On, Zip, Fills;
+        public static int Overlaps, OpenEdges, CuttingFills;
+    }
+
     public class MeshAutoRepair
     {
         /// <summary>
@@ -400,6 +407,13 @@ namespace gs
                 if (Cancelled()) return false;
                 if (Mesh.IsClosed()) goto all_done;
 
+            // (measurement #4098: cracks whose two sides are split at other places)
+            if (KeepIntersectingFills && RepairProbe.On && split_open_edges(RepairProbe.Zip) > 0 && RepairProbe.Zip) {
+                repair_cracks(true, 2 * EffectiveRepairTolerance);
+                repair_cracks(false, 2 * EffectiveRepairTolerance);
+                if (Mesh.IsClosed()) goto all_done;
+            }
+
             /*
              * Possibly we have joined regions with different orientation (is it?), fix that
              * TODO: mobius strips again
@@ -657,6 +671,104 @@ namespace gs
         // zip_flat_loops is off for them too)
         internal bool KeepIntersectingFills = false;
 
+        // the open edges that run along another open edge without sharing both ends; split: each is cut at the corners of the other
+        int split_open_edges(bool split)
+        {
+            var open = new List<int>();
+            var corners = new Dictionary<int, List<int>>();      // (vertex: the other ends of its open edges)
+            double magnitude = 0, length = 0;
+            foreach (int eid in Mesh.EdgeIndices()) {
+                if (Mesh.IsBoundaryEdge(eid) == false)
+                    continue;
+                open.Add(eid);
+                Index2i ev = Mesh.GetEdgeV(eid);
+                for (int k = 0; k < 2; ++k) {
+                    if (corners.TryGetValue(ev[k], out List<int> ends) == false)
+                        corners[ev[k]] = ends = new List<int>(2);
+                    ends.Add(ev[1 - k]);
+                    magnitude = Math.Max(magnitude, Mesh.GetVertex(ev[k]).MaxAbs);
+                }
+                length += Mesh.GetVertex(ev.a).Distance(Mesh.GetVertex(ev.b));
+            }
+            if (open.Count < 2 || !(length > 0) || MathUtil.IsFinite(length) == false)
+                return 0;
+            // (corners in single precision are off their line by about 1e-7 of the coordinate)
+            double tol = Math.Max(EffectiveRepairTolerance, 2.5e-7 * magnitude), cell = Math.Max(length / open.Count, 4 * tol);
+            Vector3i at(Vector3d p) => new Vector3i((int)Math.Floor(p.x / cell), (int)Math.Floor(p.y / cell), (int)Math.Floor(p.z / cell));
+            if (magnitude / cell > 1e9)
+                return 0;
+            var grid = new Dictionary<Vector3i, List<int>>();
+            foreach (int vid in corners.Keys) {
+                Vector3i c = at(Mesh.GetVertex(vid));
+                if (grid.TryGetValue(c, out List<int> l) == false)
+                    grid[c] = l = new List<int>();
+                l.Add(vid);
+            }
+            int found = 0;
+            var cuts = new List<(int eid, List<(double t, Vector3d p)> on)>();
+            var near = new HashSet<int>();
+            foreach (int eid in open) {
+                if (Cancelled()) return found;
+                Index2i ev = Mesh.GetEdgeV(eid);
+                Vector3d a = Mesh.GetVertex(ev.a), b = Mesh.GetVertex(ev.b), d = b - a;
+                double len = d.Length;
+                if (len <= 4 * tol)
+                    continue;
+                d /= len;
+                double off(Vector3d p) => (p - a - d * (p - a).Dot(d)).Length;
+                if (off(Mesh.GetVertex(Mesh.GetEdgeOpposingV(eid).a)) <= tol)
+                    continue;       // (no area: such a triangle closes a crack, or is none)
+                near.Clear();
+                int steps = (int)Math.Ceiling(len / cell);
+                for (int k = 0; k <= steps; ++k) {
+                    Vector3i c = at(a + d * (len * k / steps));
+                    for (int x = -1; x <= 1; ++x) for (int y = -1; y <= 1; ++y) for (int z = -1; z <= 1; ++z)
+                        if (grid.TryGetValue(new Vector3i(c.x + x, c.y + y, c.z + z), out List<int> l))
+                            near.UnionWith(l);
+                }
+                List<(double t, Vector3d p)> on = null;
+                foreach (int w in near) {
+                    if (w == ev.a || w == ev.b)
+                        continue;
+                    Vector3d p = Mesh.GetVertex(w);
+                    double t = (p - a).Dot(d);
+                    if (t <= 2 * tol || t >= len - 2 * tol || off(p) > tol)
+                        continue;
+                    // (an open edge of that corner runs along this one, too)
+                    if (corners[w].Exists(x => off(Mesh.GetVertex(x)) <= tol && Mesh.GetVertex(x).Distance(p) > 2 * tol) == false)
+                        continue;
+                    (on ??= new List<(double, Vector3d)>()).Add((t, p));
+                }
+                if (on != null) {
+                    ++found;
+                    on.Sort((x, y) => x.t.CompareTo(y.t));
+                    cuts.Add((eid, on));
+                }
+            }
+            System.Threading.Interlocked.Add(ref RepairProbe.Overlaps, found);
+            System.Threading.Interlocked.Add(ref RepairProbe.OpenEdges, open.Count);
+            if (split == false)
+                return found;
+            foreach (var cut in cuts) {
+                Index2i ev = Mesh.GetEdgeV(cut.eid);
+                int from = ev.a, to = ev.b;
+                double done = 0, len = Mesh.GetVertex(from).Distance(Mesh.GetVertex(to));
+                foreach (var (t, p) in cut.on) {
+                    if (t - done <= 2 * tol)
+                        continue;
+                    int eid = Mesh.FindEdge(from, to);
+                    if (eid == DMesh3.InvalidID)
+                        break;
+                    if (Mesh.SplitEdge(eid, out DMesh3.EdgeSplitInfo info, 0.5) != MeshResult.Ok)
+                        break;
+                    Mesh.SetVertex(info.vNew, p);
+                    from = info.vNew;
+                    done = t;
+                }
+            }
+            return found;
+        }
+
         readonly List<(EdgeLoop loop, MinimalHoleFill filler)> minimalFills = new List<(EdgeLoop, MinimalHoleFill)>();
 
         // MinimalHoleFill runs unchecked here, so that every hole is closed (#2657). Its chords can cut through the surface: where a
@@ -666,9 +778,16 @@ namespace gs
         {
             var fills = new List<(EdgeLoop loop, MinimalHoleFill filler)>(minimalFills);
             minimalFills.Clear();
-            if (KeepIntersectingFills || fills.Count == 0 || Cancelled())
+            if ((KeepIntersectingFills && RepairProbe.On == false) || fills.Count == 0 || Cancelled())
                 return;
             HashSet<int> meeting = intersecting_fill_triangles(fills);
+            if (KeepIntersectingFills) {
+                foreach (var fill in fills)
+                    if (Array.Exists(fill.filler.FillTriangles, meeting.Contains))
+                        System.Threading.Interlocked.Increment(ref RepairProbe.CuttingFills);
+                if (RepairProbe.Fills == false)
+                    return;
+            }
             if (meeting.Count == 0)
                 return;
             List<int>[] near = triangles_at_loops(fills, meeting, out Action<int> add);
