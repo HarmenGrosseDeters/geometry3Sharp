@@ -269,7 +269,7 @@ namespace g3
             return includeAreaFloor && is_area_degenerate_tri(a, b, c, state.AreaDiag[state.VComp[t.a]]);
         }
 
-        struct NearTrisCache
+        internal struct NearTrisCache
         {
             public List<int> Ids;
             public List<Index3i> Idx;
@@ -301,7 +301,7 @@ namespace g3
 
         // Unified local defect evaluator: supports both full witness collection (hasTarget == false) and lossless
         // lexicographic early-abort against beatTarget (hasTarget == true) using precomputed nearby triangles.
-        static DefectTuple evaluate_local_defects(
+        internal static DefectTuple evaluate_local_defects(
             CoupledComplexState state, bool includeAreaFloor,
             List<int> inc, List<int> shellsToCheck, NearTrisCache near,
             Triangle3d[] incTri, AxisAlignedBox3d[] incBox, bool[] incExactDeg,

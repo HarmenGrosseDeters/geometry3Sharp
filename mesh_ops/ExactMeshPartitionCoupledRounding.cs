@@ -111,7 +111,7 @@ namespace g3
 
         // ==================== Lexicographic Defect Tuple & Shell Data Model ====================
 
-        struct DefectTuple
+        internal struct DefectTuple
         {
             public int InvShells;
             public int Shared3;

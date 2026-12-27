@@ -108,6 +108,93 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the coupled phase: what it remembers of earlier positions must not change which position is better, nor the defects of a better one
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        [InlineData(4)]
+        public void CoupledDefects_WithRememberedCrossings_CompareTheSame(int seed)
+        {
+            var r = new Random(seed);
+            Vector3d P() => new Vector3d(r.Next(-3, 4), r.Next(-3, 4), r.Next(-3, 4));
+            var state = new ExactMeshPartition.CoupledComplexState();
+            int better = 0, set = 0, doubled = 0;
+            foreach (bool two in new[] { false, true, false }) {
+                const int ring = 9;
+                var pos = new List<Vector3d>();
+                for (int i = 0; i <= ring; ++i) pos.Add(P());
+                var tris = new List<Index3i>();
+                for (int i = 0; i < ring; ++i) tris.Add(i % 2 == 0 ? new Index3i(0, 1 + i, 1 + (i + 1) % ring) : new Index3i(1 + (i + 1) % ring, 0, 1 + i));
+                if (two) tris.Add(new Index3i(4, 1, 6));           // (the second vertex that moves is 1)
+                tris.Add(new Index3i(2, 0, 1));                    // a double face
+                var near = new ExactMeshPartition.NearTrisCache {
+                    Ids = new List<int>(), Idx = new List<Index3i>(), Tri = new List<Triangle3d>(), Box = new List<AxisAlignedBox3d>(), Exempt = new List<bool>()
+                };
+                while (near.Ids.Count < 25) {
+                    var t = new Triangle3d(P(), P(), P());
+                    if (ExactTriangleIntersection.IsDegenerate(ref t)) continue;
+                    near.Ids.Add(100 + near.Ids.Count);
+                    near.Idx.Add(new Index3i(pos.Count, pos.Count + 1, pos.Count + 2));
+                    for (int k = 0; k < 3; ++k) pos.Add(t[k]);
+                    near.Tri.Add(t);
+                    var box = new AxisAlignedBox3d(t.V0);
+                    box.Contain(t.V1); box.Contain(t.V2);
+                    near.Box.Add(box);
+                }
+                state.Pos = pos.ToArray();
+                state.Tris = tris.ToArray();
+                var inc = new List<int>();
+                for (int k = 0; k < tris.Count; ++k) inc.Add(k);
+                var incTri = new Triangle3d[inc.Count];
+                var incBox = new AxisAlignedBox3d[inc.Count];
+                var incDeg = new bool[inc.Count];
+                ExactMeshPartition.DefectTuple Defects(ExactMeshPartition.CoupledComplexState of, bool hasTarget, ExactMeshPartition.DefectTuple target, List<Index2i> crossings)
+                    => ExactMeshPartition.evaluate_local_defects(of, false, inc, new List<int>(), near, incTri, incBox, incDeg, hasTarget, target, crossings);
+
+                state.Pairs.Reset(inc.Count, inc.Count + near.Ids.Count);
+                for (int step = 0; step < 150; ++step) {
+                    state.Pos[0] = P();
+                    if (two) state.Pos[1] = P();
+                    var fresh = new ExactMeshPartition.CoupledComplexState { Pos = state.Pos, Tris = state.Tris };
+                    fresh.Pairs.Reset(inc.Count, inc.Count + near.Ids.Count);
+                    var crossings = new List<Index2i>();
+                    ExactMeshPartition.DefectTuple all = Defects(fresh, false, default, crossings);
+                    Assert.Equal(all.Crossings, crossings.Count);
+                    // each pair on its own: the crossings, the double faces and the triangles without area
+                    int count = 0, faces = 0, flat = 0;
+                    for (int k = 0; k < inc.Count; ++k) {
+                        Index3i a = state.Tris[k];
+                        var own = new Triangle3d(state.Pos[a.a], state.Pos[a.b], state.Pos[a.c]);
+                        bool isFlat = ExactTriangleIntersection.IsDegenerate(ref own);
+                        if (isFlat) ++flat;
+                        for (int b = k + 1; b < inc.Count + near.Ids.Count; ++b) {
+                            bool isNear = b >= inc.Count;
+                            Index3i c = isNear ? near.Idx[b - inc.Count] : state.Tris[b];
+                            var other = new Triangle3d(state.Pos[c.a], state.Pos[c.b], state.Pos[c.c]);
+                            if (new HashSet<int> { a.a, a.b, a.c, c.a, c.b, c.c }.Count == 3) ++faces;
+                            else if (!isFlat && !ExactTriangleIntersection.IsDegenerate(ref other) && ExactTriangleIntersection.IntersectsBeyondShared(a, ref own, c, ref other)) ++count;
+                        }
+                    }
+                    Assert.Equal((count, faces, flat), (all.Crossings, all.Shared3, all.Degen));
+                    doubled += faces;
+
+                    var target = new ExactMeshPartition.DefectTuple { Shared3 = r.Next(4) == 0 ? r.Next(3) : faces, Crossings = Math.Max(0, count + r.Next(-2, 3)), Degen = Math.Max(0, flat + r.Next(-1, 2)) };
+                    ExactMeshPartition.DefectTuple with = Defects(state, true, target, null);
+                    Assert.Equal(all.IsStrictlyBetterThan(target), with.IsStrictlyBetterThan(target));
+                    if (all.IsStrictlyBetterThan(target)) {
+                        ++better;
+                        Assert.Equal((all.Crossings, all.Shared3, all.Degen), (with.Crossings, with.Shared3, with.Degen));
+                    }
+                    if (step == 30 || step == 60) {
+                        state.Pairs.SetAsideFixed(0, two ? 1 : -1, inc, state.Tris, state.Pos, near.Idx, near.Tri);
+                        set += state.Pairs.Fixed.Count;
+                    }
+                }
+            }
+            Assert.True(better > 50 && set > 5 && doubled > 0, better + " better, " + set + " set aside, " + doubled + " double faces");
+        }
+
         // two vertices of one edge move: the crossings set aside are those of triangles with one of them only, by the side that stays
         [Theory]
         [InlineData(1)]
