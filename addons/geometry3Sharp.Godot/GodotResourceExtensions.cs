@@ -78,6 +78,8 @@ namespace g3
         /// <summary>
         /// Clear all existing surfaces on <paramref name="target"/> and repopulate it in place from
         /// <paramref name="mesh"/> without allocating a new <see cref="ArrayMesh"/> resource.
+        /// Note that <c>ClearSurfaces()</c> clears surface materials stored on the <see cref="ArrayMesh"/>;
+        /// attach persistent materials via <c>MeshInstance3D.SetSurfaceOverrideMaterial</c>.
         /// </summary>
         public static void UpdateArrayMesh(this ArrayMesh target, DMesh3 mesh, GodotMeshExportOptions? options = null)
         {
@@ -87,6 +89,20 @@ namespace g3
                 throw new ArgumentNullException(nameof(mesh));
 
             target.UpdateArrayMesh(GodotMeshData.FromDMesh3(mesh, options));
+        }
+
+        /// <summary>
+        /// Clear all existing surfaces on <paramref name="target"/> and repopulate it in place from
+        /// <paramref name="polyMesh"/> without allocating a new <see cref="ArrayMesh"/> resource.
+        /// </summary>
+        public static void UpdateArrayMesh(this ArrayMesh target, DPolyMesh polyMesh, GodotMeshExportOptions? options = null)
+        {
+            if (target == null)
+                throw new ArgumentNullException(nameof(target));
+            if (polyMesh == null)
+                throw new ArgumentNullException(nameof(polyMesh));
+
+            target.UpdateArrayMesh(GodotMeshData.FromDPolyMesh(polyMesh, options));
         }
 
         /// <summary>Export a <see cref="DMesh3"/> directly to a Godot <see cref="ArrayMesh"/>.</summary>

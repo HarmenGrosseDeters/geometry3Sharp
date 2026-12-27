@@ -34,6 +34,91 @@ DMesh3 roundTrip = data.ToDMesh3(new GodotMeshImportOptions { OriginOffset = off
 Vector3[] soup = GodotCollisionData.ToConcaveTriangleSoup(mesh, flipWinding: true, originOffset: offset);
 ```
 
+## Example: Cut a Hole with `SolidBooleanPipeline`
+
+Cut a through-hole out of a block with `SolidBooleanPipeline`, inspect both `Compute()` / `Status` and `Report.ResultKind`, update an existing `ArrayMesh` in place without allocating a new resource, and keep the previous mesh untouched when the pipeline refuses an invalid input:
+
+```csharp
+using g3;
+using Godot;
+using gs;
+
+// 1. Build a solid wall block (2 x 2 x 2) and a closed through-hole cutter cylinder.
+DMesh3 block = new TrivialBox3Generator
+{
+    Box = new Box3d(Vector3d.Zero, new Vector3d(1.0, 1.0, 1.0))
+}.Generate().MakeDMesh();
+
+DMesh3 cutter = new CappedCylinderGenerator
+{
+    BaseRadius = 0.4f,
+    TopRadius = 0.4f,
+    Height = 3.0f,
+    Slices = 32,
+    NoSharedVertices = false // closed, welded cylinder
+}.Generate().MakeDMesh();
+MeshTransforms.Translate(cutter, new Vector3d(0.0, -1.5, 0.0));
+
+// Reuse one ArrayMesh on the MeshInstance3D across repeated cuts.
+if (meshInstance.Mesh is not ArrayMesh targetMesh)
+{
+    targetMesh = block.ToArrayMesh();
+    meshInstance.Mesh = targetMesh;
+}
+
+bool TryCutAndDisplay(DMesh3 solid, DMesh3 tool, ArrayMesh target, CollisionShape3D? collider = null)
+{
+    var pipeline = new SolidBooleanPipeline(solid, tool, ExactMeshBoolean.Operations.Difference);
+
+    // Always check Compute() first. On refusal (for example OpenInput, InsideOutInput,
+    // InconsistentOrientation, InvalidInput, BooleanFailed, or VerificationFailed),
+    // pipeline.Result is null and Report.ResultKind is SolidBooleanResultKind.None:
+    // keep the previous ArrayMesh unchanged instead of replacing it with empty or broken geometry.
+    if (!pipeline.Compute())
+    {
+        GD.PushWarning($"Boolean refused ({pipeline.Status}): {pipeline.Error}");
+        return false;
+    }
+
+    // Even when Compute() returns true (Status == Success), inspect Report.ResultKind.
+    switch (pipeline.Report.ResultKind)
+    {
+        case SolidBooleanResultKind.Solid:
+        case SolidBooleanResultKind.SolidWithContacts:
+            target.UpdateArrayMesh(pipeline.Result);
+            if (collider != null)
+                collider.Shape = pipeline.Result.ToConcavePolygonShape();
+            return true;
+
+        case SolidBooleanResultKind.EmptyExact:
+            // The cutter removed the entire solid; UpdateArrayMesh clears all surfaces cleanly.
+            target.UpdateArrayMesh(pipeline.Result);
+            return true;
+
+        case SolidBooleanResultKind.EmptyAfterRounding:
+        case SolidBooleanResultKind.SolidNotClean:
+        default:
+            GD.PushWarning($"Boolean result not used ({pipeline.Report.ResultKind}): {pipeline.Report.NotCleanReason}");
+            return false;
+    }
+}
+
+// Success path: cuts the hole and updates targetMesh in place.
+bool ok = TryCutAndDisplay(block, cutter, targetMesh, collisionShape);
+
+// Refusal path: an open cutter (e.g. a box missing one face whose rim stops inside the block)
+// is refused by default (InputRepairModes.Refuse): Compute() returns false, Status is OpenInput,
+// Result is null, and targetMesh still shows the previous valid solid.
+DMesh3 openCutter = new TrivialBox3Generator
+{
+    Box = new Box3d(Vector3d.Zero, new Vector3d(0.4, 0.4, 0.4))
+}.Generate().MakeDMesh();
+openCutter.RemoveTriangle(0); // open shell inside the block -> refused
+bool refused = !TryCutAndDisplay(block, openCutter, targetMesh, collisionShape);
+```
+
+> **Materials on `UpdateArrayMesh`:** `UpdateArrayMesh` calls `ClearSurfaces()`, which clears per-surface materials stored on the `ArrayMesh`. Assign persistent materials via `MeshInstance3D.SetSurfaceOverrideMaterial(surfaceIndex, material)` (or reapply `ArrayMesh.SurfaceSetMaterial` after updating).
+
 ## Headless Testing
 
 `GodotMathInterop`, `GodotMeshData`, `GodotCollisionData`, and `GodotPolygon2dInterop` use only managed structs from `GodotSharp` and run without a Godot engine process (`dotnet test tests/geometry3Sharp.Godot.Tests -c Release`).

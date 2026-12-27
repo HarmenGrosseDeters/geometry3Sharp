@@ -634,5 +634,58 @@ namespace geometry3Sharp.Godot.Tests
             Assert.Equal(new[] { 10, 20, 30 }, new[] { nmData.Surfaces[0].FaceGroupId, nmData.Surfaces[1].FaceGroupId, nmData.Surfaces[2].FaceGroupId });
             Assert.Equal(3, nmData.TotalTriangleCount);
         }
+
+        [Fact]
+        public void SolidBooleanPipeline_CutHoleAndRefusal_MatchesGuideExample()
+        {
+            DMesh3 block = new TrivialBox3Generator
+            {
+                Box = new Box3d(Vector3d.Zero, new Vector3d(1.0, 1.0, 1.0))
+            }.Generate().MakeDMesh();
+
+            DMesh3 cutter = new CappedCylinderGenerator
+            {
+                BaseRadius = 0.4f,
+                TopRadius = 0.4f,
+                Height = 3.0f,
+                Slices = 32,
+                NoSharedVertices = false
+            }.Generate().MakeDMesh();
+            MeshTransforms.Translate(cutter, new Vector3d(0.0, -1.5, 0.0));
+
+            var okPipe = new SolidBooleanPipeline(block, cutter, ExactMeshBoolean.Operations.Difference);
+            Assert.True(okPipe.Compute());
+            Assert.Equal(SolidBooleanPipeline.PipelineStatus.Success, okPipe.Status);
+            Assert.Equal(SolidBooleanResultKind.Solid, okPipe.Report.ResultKind);
+            Assert.NotNull(okPipe.Result);
+
+            GodotMeshData cutData = okPipe.Result.ToGodotMeshData();
+            Assert.Single(cutData.Surfaces);
+            Assert.True(cutData.TotalTriangleCount > 0);
+            Assert.NotNull(cutData.Surfaces[0].Normals);
+
+            // Round-trip through GodotMeshData stays closed, manifold, finite, and preserves the cut volume.
+            DMesh3 roundTrip = cutData.ToDMesh3();
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(roundTrip, checkSelfIntersections: true));
+            double expectedVol = 8.0 - 2.0 * (32 * 0.5 * 0.4 * 0.4 * Math.Sin(2.0 * Math.PI / 32));
+            Assert.InRange(Math.Abs(SignedVolume(roundTrip, Vector3d.Zero) - expectedVol), 0.0, 1e-4);
+
+            Vector3[] colliderSoup = GodotCollisionData.ToConcaveTriangleSoup(okPipe.Result);
+            Assert.Equal(3 * okPipe.Result.TriangleCount, colliderSoup.Length);
+
+            // Refusal case: open cutter inside the block refuses cleanly without returning a mesh.
+            DMesh3 openCutter = new TrivialBox3Generator
+            {
+                Box = new Box3d(Vector3d.Zero, new Vector3d(0.4, 0.4, 0.4))
+            }.Generate().MakeDMesh();
+            openCutter.RemoveTriangle(0);
+
+            var badPipe = new SolidBooleanPipeline(block, openCutter, ExactMeshBoolean.Operations.Difference);
+            Assert.False(badPipe.Compute());
+            Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, badPipe.Status);
+            Assert.Equal(SolidBooleanResultKind.None, badPipe.Report.ResultKind);
+            Assert.Null(badPipe.Result);
+            Assert.False(string.IsNullOrWhiteSpace(badPipe.Error));
+        }
     }
 }
