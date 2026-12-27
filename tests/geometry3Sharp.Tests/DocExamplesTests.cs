@@ -1890,6 +1890,20 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ExactMeshPartitionExample_SavesAndLoadsAllMaterials()
+        {
+            string dir = MeshFormatTestUtil.TempDir();
+            try {
+                MaterialComplex loaded = ExactMeshPartitionExample.SaveAndLoad(System.IO.Path.Combine(dir, "walls.ply"));
+                Assert.Equal(new[] { 1, 2 }, loaded.MaterialIds());
+                Assert.Equal(new[] { 3.0, 24.0 }, loaded.MaterialIds().Select(loaded.ExtractMaterial).Select(x => Math.Round(MeshMeasurements.VolumeArea(x, x.TriangleIndices(), x.GetVertex).x, 12)));
+                Assert.Null(ExactMeshPartitionExample.SaveAndLoad(System.IO.Path.Combine(dir, "none", "walls.ply")));
+            } finally {
+                System.IO.Directory.Delete(dir, true);
+            }
+        }
+
+        [Fact]
         public void ToleranceBandBooleanExample_ComputesCleanEnclosuresAndMeshes()
         {
             ToleranceBandBoolean explicitOp = ToleranceBandBooleanExample.EvaluateWithExplicitEnvelopes(0.1);

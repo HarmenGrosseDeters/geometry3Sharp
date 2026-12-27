@@ -26,6 +26,12 @@ namespace g3
 
         Dictionary<string, int> warningCount = new Dictionary<string, int>();
 
+        // Number properties of the faces that the caller wants too, and their values per face in the order of the names. FaceValuesFound says which names
+        // each face element of the file has, not counting empty ones (the value is NaN where one lacks it). Both are null for a file without a face element.
+        internal string[] FaceValueNames;
+        internal List<double[]> FaceValues;
+        internal bool[] FaceValuesFound;
+
 
         enum PlyFormat { Ascii, BinaryLittleEndian, BinaryBigEndian }
 
@@ -312,14 +318,29 @@ namespace g3
                     if (iIndices < 0)
                         return new IOReadResult(IOCode.FileParsingError, "PLY face element has no vertex_indices list");
                     int iGroup = elem.Properties.FindIndex((p) => p.IsList == false && p.Name == "face_group");
+                    int[] iValues = FaceValueNames == null ? new int[0] : Array.ConvertAll(FaceValueNames, (name) => elem.Properties.FindIndex((p) => p.IsList == false && p.Name == name));
+                    if (iValues.Length > 0 && FaceValues == null)
+                        FaceValues = new List<double[]>();
+                    if (iValues.Length > 0 && FaceValues.Count == 0)
+                        FaceValuesFound = Array.ConvertAll(iValues, (i) => i >= 0);
+                    else if (elem.Count > 0) {
+                        for (int k = 0; k < iValues.Length; ++k)
+                            FaceValuesFound[k] &= iValues[k] >= 0;
+                    }
                     for (int fi = 0; fi < elem.Count; ++fi) {
                         int group = 0;
+                        double[] faceValues = iValues.Length > 0 ? new double[iValues.Length] : null;
+                        for (int k = 0; k < iValues.Length; ++k)
+                            faceValues[k] = double.NaN;
                         for (int pi = 0; pi < elem.Properties.Count; ++pi) {
                             PlyProperty p = elem.Properties[pi];
                             if (p.IsList == false) {
                                 double scalar = readValue(p.Type);
                                 if (pi == iGroup && scalar == Math.Floor(scalar) && scalar >= int.MinValue && scalar <= int.MaxValue)
                                     group = (int)scalar;
+                                int wanted = Array.IndexOf(iValues, pi);
+                                if (wanted >= 0)
+                                    faceValues[wanted] = scalar;
                                 continue;
                             }
                             int n = list_length(readValue(p.CountType));
@@ -338,6 +359,8 @@ namespace g3
                         if (polygon.Count < 3)
                             return new IOReadResult(IOCode.FileParsingError, string.Format("PLY face {0} has {1} vertices, a face needs at least 3", fi, polygon.Count));
                         faces.Add(new KeyValuePair<int[], int>(polygon.ToArray(), group));
+                        if (faceValues != null)
+                            FaceValues.Add(faceValues);
                     }
 
                 } else {

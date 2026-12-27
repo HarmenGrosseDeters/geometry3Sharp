@@ -79,11 +79,29 @@ if (readRes.code == IOCode.Ok)
 | Domain | Classes | Formats | Notes |
 |---|---|---|---|
 | Quad / polygon meshes | `g3.PolyMeshIO` | `.obj`, `.ply` (ASCII & binary) | Preserves whole quads and n-gons (`DPolyMesh`); used by `QuadRemesher` |
+| Several materials with shared walls (experimental) | `g3.MaterialComplexIO` | `.ply` (ASCII & binary) | Each wall once, with the material on both sides ([below](#several-materials-in-one-file-materialcomplexio)); result of `ExactMeshPartition` |
 | Tetrahedral meshes | `gs.TetMeshWriter`, `gs.TetMeshReader` | `.mesh` (Medit), `.msh` (Gmsh 4.1 / 2.2; the reader also takes 4.2), `.vtk` (legacy ASCII) | Read & write ASCII with boundary patch markers & region refs; reader uses status results and bounded allocations |
 | Height grids (DGM / DTM) | `g3.HeightGridReader`, `g3.GeoTiffReader`, `g3.HeightGridWriter`, `g3.GeoTiffWriter` | `.xyz` (regular lattice), `.asc` (ESRI ASCII Grid), `.tif` / `.tiff` (single-band float32/float64 GeoTIFF: read uncompressed/LZW/Deflate, write uncompressed/Deflate; stripped or tiled) | Status-based error reporting, no-data gaps; feeds `TerrainGridTin`; reader bounds compressed chunks (`MaxNodes`, expansion ratio, 64 MiB/chunk) |
 | Laser scans (experimental) | `g3.LasReader`, `g3.LasWriter`, `g3.LasPointCloud`, `g3.ILazDecompressor` | `.las` (read 1.0–1.5; write 1.2 & 1.4) | Status-based, double coords, GPS/RGB/NIR/flags, WKT CRS, deterministic output; [LasReaderExample.cs](../examples/LasReaderExample.cs), [LasWriterExample.cs](../examples/LasWriterExample.cs) |
 | 2D vector export | `g3.SVGWriter` | `.svg` | Exports 2D curves, polygons, and polylines (ellipses and splines as sampled lines) |
 | Triangle 2D meshes (CLI) | `g3cli mesh2d` | `.poly`, `.node`, `.ele` | Exchange format for 2D constrained/quality meshing ([g3cli README](../../tools/g3cli/README.md)) |
+
+### Several materials in one file (`MaterialComplexIO`)
+
+`MaterialComplex` is one mesh of the walls between materials that fill space side by side, such as the result of [`ExactMeshPartition`](booleans-and-imprint.md#exact-multi-material-partition-exactmeshpartition).
+Neighbours share each wall once, with the same corners. `MaterialComplexIO` stores it as a PLY mesh of triangles with three integers per face:
+
+| Face property | Meaning |
+|---|---|
+| `material_back`, `material_front` | The materials behind and in front of the triangle: its normal points from back to front. 0 is the outside. The writer puts the larger number behind |
+| `face_group` | The triangle group (optional) |
+
+- **Reading** gives the same mesh back bit for bit, or a status that is not `Ok` and says which face is wrong: more than three corners, a negative or fractional material, or the same material on both sides. The two material properties can have any number type and order. A PLY file without one of them fails with `FormatNotSupportedError`. Normals and colors of the vertices are not stored.
+- **Not checked:** whether the walls close each material. `ExtractMaterial(id).IsClosed()` says so.
+- **Other programs** read the file as a plain triangle mesh, and those that keep face properties also show the materials. As a mesh it is not manifold: where three materials meet, an edge has three triangles. `StandardMeshReader` opens such edges, so use `MaterialComplexIO` for it.
+- **Example:** `SaveAndLoad` in [ExactMeshPartitionExample.cs](../examples/ExactMeshPartitionExample.cs)
+
+### Notes on the other formats
 
 `TetMeshReader` reads 4-node tetrahedra and 3-node triangles and leaves out points and lines. A file with another surface or
 volume element (quadrilateral, prism, pyramid, hexahedron, second-order element) fails with `UnsupportedFormat`, because the mesh

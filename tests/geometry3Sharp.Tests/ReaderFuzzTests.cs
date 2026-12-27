@@ -138,6 +138,8 @@ namespace geometry3Sharp.Tests
                 return WriteObjGroupsMtl();
             if (IsPoly(extension))
                 return WritePoly(extension, binary);
+            if (extension == "materials-ply")
+                return MaterialComplexTests.Written(MaterialComplexTests.TwoTetrahedra(), binary);
             DMesh3 mesh = MeshFormatTestUtil.AttributeSphere(new Vector3d(1, 2, 3));
             if (extension == "xyz-points") {
                 DMesh3 plain = new DMesh3();
@@ -185,6 +187,8 @@ namespace geometry3Sharp.Tests
             yield return new object[] { "poly-obj-continued", false };
             yield return new object[] { "poly-ply", false };
             yield return new object[] { "poly-ply", true };
+            yield return new object[] { "materials-ply", false };
+            yield return new object[] { "materials-ply", true };
         }
 
         /// <summary>One mutation of the input, described for the failure message.</summary>
@@ -271,6 +275,7 @@ namespace geometry3Sharp.Tests
             IOReadResult result = default(IOReadResult);
             DMesh3Builder builder = new DMesh3Builder();
             DPolyMesh poly = null;
+            MaterialComplex materials = null;
             long allocated = 0;
             Exception thrown = null;
             bool finished = Timed.Finishes(() => {
@@ -285,6 +290,8 @@ namespace geometry3Sharp.Tests
                         PolygonFont2d.ReadFont(new MemoryStream(data, false));      // (no IOReadResult: it returns or throws)
                     else if (extension.StartsWith("poly-obj"))
                         result = PolyMeshIO.ReadOBJ(new StreamReader(new MemoryStream(data, false), Encoding.UTF8), ReadOptions.Defaults, out poly);
+                    else if (extension == "materials-ply")
+                        result = MaterialComplexIO.ReadPLY(new BinaryReader(new MemoryStream(data, false)), ReadOptions.Defaults, out materials);
                     else if (extension == "poly-ply")
                         result = PolyMeshIO.ReadPLY(new BinaryReader(new MemoryStream(data, false)), ReadOptions.Defaults, out poly);
                     else
@@ -321,6 +328,14 @@ namespace geometry3Sharp.Tests
                     return "Ok with non-finite coordinates";
                 if (poly.FaceOffsets.Count != poly.FaceCount + 1 || poly.FaceOffsets[poly.FaceCount] != poly.FaceIndices.Count)
                     return "inconsistent face offsets";
+            }
+            if (extension == "materials-ply") {
+                if (materials == null) return "Ok without a complex";
+                if (materials.Mesh.VertexCount > data.Length || materials.Mesh.TriangleCount > data.Length)
+                    return $"Ok with {materials.Mesh.VertexCount} vertices / {materials.Mesh.TriangleCount} triangles from {data.Length} bytes";
+                foreach (int t in materials.Mesh.TriangleIndices())
+                    if (materials.Materials[t].b < 0 || materials.Materials[t].a <= materials.Materials[t].b) return "Ok with invalid materials at triangle " + t;
+                if (requireFinite && materials.Mesh.Vertices().Any(v => !v.IsFinite)) return "Ok with non-finite coordinates";
             }
             foreach (DMesh3 mesh in builder.Meshes) {
                 if (mesh.VertexCount > data.Length || mesh.TriangleCount > data.Length)
