@@ -427,26 +427,61 @@ def oriented(V, F, W, G, tol=1e-6):
     return triangles(V, F, 0), triangles(W, G, len(V))
 
 def import_check(d, cases):
-    """does the library read what is in the file? Against libigl's readers (trimesh for glb, there with the winding): distinct triangles that one of the two does not
-    have, and their share of the area"""
-    import igl, numpy as np
-    names = {f.split(".")[0]: os.path.join(d, "meshes", f) for f in os.listdir(os.path.join(d, "meshes"))}
-    n = Counter()
-    for k in sorted({r[x] for r in load(cases) for x in "ab"}):
-        w = tempfile.mkdtemp(prefix="read"); o = os.path.join(w, "o.off"); r = {"id": k, "ext": names[k].rsplit(".", 1)[-1]}
+    """(run branch only) the default repair of each file by the library of this branch and by that of its base on master: what differs"""
+    base = "5127d2c210e78b3b80d9c2980507ef6729d6f92c"; tree = os.path.join(tempfile.mkdtemp(prefix="base"), "g3"); root = os.path.dirname(os.path.dirname(HERE)); do = lambda *c: subprocess.run(c, check=True, stdout=subprocess.DEVNULL)
+    BASE = os.environ.get("E2E_BASE")
+    if BASE is None:
+        do("git", "-C", root, "fetch", "-q", "--depth", "1", "origin", base); do("git", "-C", root, "worktree", "add", "-q", "--detach", tree, base)
+        shutil.copy(os.path.join(HERE, "Program.cs"), os.path.join(tree, "benchmarks/EndToEndBoolean/Program.cs"))
+        do("dotnet", "build", os.path.join(tree, "benchmarks/EndToEndBoolean/EndToEndBoolean.csproj"), "-c", "Release", "-v", "q"); BASE = os.path.join(tree, "benchmarks/EndToEndBoolean/bin/Release/net10.0/EndToEndBoolean.dll")
+    print("library", subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(), "base", base, flush=True)
+    names = {f.split(".")[0]: os.path.join(d, "meshes", f) for f in os.listdir(os.path.join(d, "meshes"))} if d else {}
+    n = Counter(); t0 = time.time()
+    def one(k, f):
+        w = tempfile.mkdtemp(prefix="read"); r = {"id": k}
         try:
-            q = subprocess.run(["dotnet", TOOL, "read", names[k], o], capture_output=True, text=True, timeout=300); r.update(json.loads(q.stdout.strip().splitlines()[-1]))
-            if r["ext"] == "glb":
-                V, F = read_glb(names[k]); r["raw"] = len(F); A, B = oriented(V, F, *read_off(o))
-            else:
-                x = igl.read_triangle_mesh(names[k]); V, F = np.asarray(x[0], float), np.asarray(x[1]); r["raw"] = len(F); A, B = distinct(V, F), distinct(*read_off(o))
-            total = sum(A.values()) or 1.0
-            r.update(distinct_raw=len(A), distinct=len(B), missing=len(A.keys() - B.keys()), missing_area=round(sum(A[t] for t in A.keys() - B.keys()) / total, 6), extra=len(B.keys() - A.keys()), extra_area=round(sum(B[t] for t in B.keys() - A.keys()) / total, 6))
-            n["same" if r["missing"] == r["extra"] == 0 else "differs"] += 1
-        except Exception as e: r["error"] = repr(e)[:200]; n["error"] += 1
-        shutil.rmtree(w, ignore_errors=True)
-        if r.get("missing", 1) or r.get("extra", 1) or r["raw"] != r["tris"]: print("import| " + json.dumps(r), flush=True)
-    print("import check:", dict(n))
+            for arm, tool in (("new", TOOL), ("base", BASE)):
+                q = subprocess.run(["dotnet", tool, "repairone", f, os.path.join(w, arm + ".off")], capture_output=True, text=True, timeout=400); r[arm] = json.loads(q.stdout.strip().splitlines()[-1])
+                if "slow" in r[arm] or "none" in r[arm]: break
+            if r.get("new", {}).get("hash") != r.get("base", {}).get("hash") and "hash" in r.get("base", {}):
+                q = subprocess.run(["dotnet", TOOL, "compare", f, os.path.join(w, "new.off"), os.path.join(w, "base.off")], capture_output=True, text=True, timeout=400); r["points"] = json.loads(q.stdout.strip().splitlines()[-1])
+        except Exception as e: r["error"] = repr(e)[:200]
+        shutil.rmtree(w, ignore_errors=True); return r
+    # canary: a hollow space across two bodies and one in a shell cut in two (both differ), and a hollow box as it should be (the same)
+    c = tempfile.mkdtemp(prefix="canary")
+    def join(*boxes):
+        V, F = [], []
+        for lo, hi, inward, leave in boxes:
+            P, T = box(lo, hi); T = [t for t in T if leave is None or not all(abs(P[v][leave[0]] - leave[1]) < 1e-12 for v in t)]
+            F += [[v + len(V) for v in (reversed(t) if inward else t)] for t in T]; V += [list(p) for p in P]
+        return V, F
+    def faces(wall_mesh, gap=0.01, m=4):
+        V, F = [list(p) for p in wall_mesh[0]], list(wall_mesh[1])
+        for k in range(3):
+            for s in (-1, 1):
+                o = len(V)
+                for i in range(m + 1):
+                    for j in range(m + 1):
+                        p = [0, 0, 0]; p[k] = s * (1 + gap); p[(k + 1) % 3] = 2 * i / m - 1; p[(k + 2) % 3] = 2 * j / m - 1; V.append(p)
+                for i in range(m):
+                    for j in range(m):
+                        a, b, c, e = (o + (i + x) * (m + 1) + j + y for x, y in ((0, 0), (1, 0), (1, 1), (0, 1)))
+                        F += [t if s > 0 else t[::-1] for t in ([a, b, c], [a, c, e])]
+        return V, F
+    wall = ((-0.7, -0.6, -0.6), (0.7, 0.6, 0.6), True, None)
+    for name, G, want in (("across", join(((-1, -1, -1), (0, 1, 1), False, None), ((0, -1, -1), (1, 1, 1), False, None), wall), True),
+                          ("cut", faces(join(((-0.3, -0.3, -0.3), (0.3, 0.3, 0.3), True, None))), True), ("whole", join(((-1, -1, -1), (1, 1, 1), False, None), wall), False)):
+        write_off(os.path.join(c, "c.off"), *G); r = one(name, os.path.join(c, "c.off")); print("canary| " + json.dumps(r), flush=True)
+        if ("points" in r and r["points"]["differ"] > 0) != want or "error" in r: sys.exit("canary failed")
+    if not d: return
+    with tp.ThreadPoolExecutor(4) as ex:
+        for r in ex.map(lambda k: one(k, names[k]), sorted({r[x] for r in load(cases) for x in "ab"})):
+            a, b = r.get("new", {}), r.get("base", {}); n["files"] += 1; n["error"] += "error" in r; n["empty"] += "none" in a; n["slow"] += "slow" in a or "slow" in b
+            if "hash" in a and "hash" in b:
+                n["compared"] += 1; n["accepted new"] += a["ok"]; n["accepted base"] += b["ok"]; n["mesh differs"] += a["hash"] != b["hash"]; n["newly refused"] += b["ok"] and not a["ok"]; n["newly accepted"] += a["ok"] and not b["ok"]
+                n["marks differ"] += a["losses"] != b["losses"]; n["across"] += (a["across"] or 0) > 0; n["ms new"] += a["ms"]; n["ms base"] += b["ms"]
+            if a != b and any(a.get(x) != b.get(x) for x in ("hash", "ok", "losses", "reason", "slow")) or "error" in r or "slow" in a: print("differs| " + json.dumps(r), flush=True)
+    print("census:", dict(n), round(time.time() - t0), "s")
 
 def box(lo, hi):
     import itertools

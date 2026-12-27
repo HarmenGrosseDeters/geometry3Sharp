@@ -26,6 +26,8 @@ static class Program
                 if (all != null) WriteOff(all, a[2]);
                 Console.WriteLine(all == null ? "{\"meshes\":0}" : "{\"meshes\":" + meshes + ",\"tris\":" + all.TriangleCount + "}");
                 return 0;
+            case "repairone": return RepairOne(a[1], a[2]);
+            case "compare": return Compare(a[1], a[2], a[3]);
             case "trace": return Trace(a[1], a[2]);
             case "check": foreach (string f in a.Skip(1)) Check(f); return 0;
         }
@@ -120,6 +122,47 @@ static class Program
             info["defects_" + n] = MeshRobustRepair.NotCleanReasons(m[i]);
         }
         Console.WriteLine(JsonSerializer.Serialize(info));
+        return 0;
+    }
+
+    // (run branch only) the default repair of one file, as a row. Built against two versions of the library, so only fields that both have, the others by name
+    static DMesh3 Sized(string file)
+    {
+        DMesh3 m = ReadAll(file, out int meshes); if (m == null) return null;
+        double size = m.GetBounds().MaxDim; if (!(size > 0)) return null;
+        MeshTransforms.Translate(m, -m.GetBounds().Center); MeshTransforms.Scale(m, 1 / size); return m;
+    }
+    static double? N(double x, int d) => double.IsNaN(x) || double.IsInfinity(x) ? null : Math.Round(x, d);
+    static int RepairOne(string file, string to)
+    {
+        DMesh3 m = Sized(file); if (m == null) { Console.WriteLine("{\"none\":1}"); return 0; }
+        double limit = double.Parse(Environment.GetEnvironmentVariable("REPAIR_S") ?? "120");
+        var w = Stopwatch.StartNew(); var r = new MeshRobustRepair(new DMesh3(m)) { MeasureResultVolumeIoU = true, CancelF = () => w.Elapsed.TotalSeconds > limit };
+        bool ok = r.Apply(); if (w.Elapsed.TotalSeconds > limit) { Console.WriteLine("{\"slow\":1}"); return 0; }
+        // (the set of triangles by their corners' bits, in any order)
+        ulong hash = 0; foreach (int t in r.Mesh.TriangleIndices()) { Vector3d A = Vector3d.Zero, B = A, C = A; r.Mesh.GetTriVertices(t, ref A, ref B, ref C); ulong h = Bits(A) * 3 + Bits(B) * 3 + Bits(C) * 3 + (ulong)BitConverter.DoubleToInt64Bits((B - A).Cross(C - A).Dot(new Vector3d(1, 2.5, 7.25))) ; hash += Mix(h); }
+        WriteOff(r.Mesh, to);
+        Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["ok"] = ok, ["reason"] = r.ResultReason, ["losses"] = r.ResultLosses.ToString(), ["lost"] = N(r.LostSurfaceShare, 5), ["iou"] = N(r.ResultVolumeIoU, 5), ["path"] = r.ResultPath.ToString(),
+            ["tris"] = r.Mesh.TriangleCount, ["hash"] = hash.ToString("x"), ["across"] = typeof(MeshRobustRepair).GetProperty("HollowSpacesAcrossBodies")?.GetValue(r), ["ms"] = w.ElapsedMilliseconds }));
+        return 0;
+    }
+    static ulong Mix(ulong x) { x ^= x >> 31; x *= 0x9E3779B97F4A7C15UL; x ^= x >> 29; x *= 0xBF58476D1CE4E5B9UL; return x ^ (x >> 32); }
+    static ulong Bits(Vector3d v) => Mix((ulong)BitConverter.DoubleToInt64Bits(v.x) + Mix((ulong)BitConverter.DoubleToInt64Bits(v.y) + Mix((ulong)BitConverter.DoubleToInt64Bits(v.z))));
+
+    // (run branch only) where two repairs of a file differ: at how many of 40,000 points of its box, and which of the two is as the file's own winding number there (above 1/2 = solid)
+    static int Compare(string file, string a, string b)
+    {
+        DMesh3 m = Sized(file); DMesh3 A = ReadAll(a, out int na), B = ReadAll(b, out int nb);
+        DMeshAABBTree3 tm = new DMeshAABBTree3(m, true), ta = A == null || A.TriangleCount == 0 ? null : new DMeshAABBTree3(A, true), tb = B == null || B.TriangleCount == 0 ? null : new DMeshAABBTree3(B, true);
+        var box = m.GetBounds(); var rnd = new Random(7); int solid = 0, inA = 0, inB = 0, differ = 0, aRight = 0, bRight = 0, unclear = 0; double sum = 0;
+        for (int i = 0; i < 40000; ++i) {
+            var p = new Vector3d(box.Min.x + rnd.NextDouble() * box.Width, box.Min.y + rnd.NextDouble() * box.Height, box.Min.z + rnd.NextDouble() * box.Depth);
+            bool ia = ta != null && ta.FastWindingNumber(p) > 0.5, ib = tb != null && tb.FastWindingNumber(p) > 0.5; if (ia) ++inA; if (ib) ++inB;
+            double w = tm.FastWindingNumber(p); if (w > 0.5) ++solid;
+            if (ia == ib) continue;
+            ++differ; sum += w; if (Math.Abs(w - 0.5) < 0.2) ++unclear; else if ((w > 0.5) == ia) ++aRight; else ++bRight;
+        }
+        Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["solid"] = solid, ["in_new"] = inA, ["in_base"] = inB, ["differ"] = differ, ["new_as_file"] = aRight, ["base_as_file"] = bRight, ["unclear"] = unclear, ["mean_winding"] = N(differ > 0 ? sum / differ : 0, 3) }));
         return 0;
     }
 
