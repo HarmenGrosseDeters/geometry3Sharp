@@ -115,6 +115,7 @@ namespace g3
                         incTriBuf, incBoxBuf, incExactDegBuf, floorDiag, int.MaxValue, blockers);
                     if (curDef <= defectFloor)
                         continue;
+                    blockers.SetAsideFixed(v, -1, incident, tris, workPos, nearbyIdxBuf, nearbyTriBuf);
 
                     double maxAbsCoord = MathUtil.MaxExact(Math.Abs(oPos.x), MathUtil.MaxExact(Math.Abs(oPos.y), Math.Abs(oPos.z)));
                     double baseStep = ulp_exact(maxAbsCoord);
@@ -180,7 +181,7 @@ namespace g3
                         anyMoved = true;
                 }
 
-                audit_global(workPos, tris, sheets, sheetKeys, vComp, r2FloorDiag ?? compDiag, out degenTris, out crossingPairs, out sharedThreeHits);
+                audit_global(workPos, tris, sheets, sheetKeys, vComp, r2FloorDiag ?? compDiag, crossingMemory, out degenTris, out crossingPairs, out sharedThreeHits);
                 if (degenTris.Count == 0 && crossingPairs.Count == 0)
                     return;
                 if (!anyMoved)
@@ -267,11 +268,19 @@ namespace g3
                 incExactDegBuf.Add(exactDeg);
             }
 
+            // the pairs that are defects wherever the vertex is
+            if (blockers.Fixed.Count > 0) {
+                for (int k = 0; k < incCount; ++k)
+                    if (!incExactDegBuf[k]) defects += blockers.FixedOf[k];
+                if (defects >= abortAt) return defects;
+            }
+
             // the pairs that were defects at an earlier position first: a position that is no better is rejected
             // after about abortAt tests. The count does not depend on the order.
             for (int h = 0; h < blockers.Found.Count; ++h) {
                 Index2i pair = blockers.Found[h];
                 if (is_defect_pair(pair.a, pair.b, incident, tris, nearbyIdx, nearbyTri, nearbyBox, incTriBuf, incBoxBuf, incExactDegBuf)) {
+                    blockers.MoveForward(h);
                     defects++;
                     if (defects >= abortAt) return defects;
                 }
@@ -332,10 +341,14 @@ namespace g3
             }
         }
 
-        // the defect pairs found at the earlier positions of one vertex, in the order found
+        // the defect pairs found at the earlier positions of one vertex, or of two that move together: those that were found again often are ahead
         internal sealed class PairOrder
         {
             public readonly List<Index2i> Found = new List<Index2i>(64);
+            /// <summary> pairs set aside from Found: defects at every position of the vertex at which their incident triangle is not degenerate </summary>
+            public readonly List<Index2i> Fixed = new List<Index2i>(64);
+            /// <summary> the number of them per incident triangle </summary>
+            public int[] FixedOf = new int[16];
             // above this many pairs (a vertex with thousands of triangles beside a very fine mesh) none is remembered: the table
             // would take gigabytes or overflow, and the count is right without it
             internal const long MaxPairs = 1 << 26;
@@ -343,15 +356,61 @@ namespace g3
             int stride;
             bool remember;
 
+            /// <summary> for tests: remember nothing, as with too many pairs </summary>
+            internal bool ForgetForTest;
+
             public void Reset(int countA, int countB)
             {
                 for (int i = 0; i < Found.Count; ++i)
                     seen[Found[i].a * stride + Found[i].b] = false;
+                for (int i = 0; i < Fixed.Count; ++i)
+                    seen[Fixed[i].a * stride + Fixed[i].b] = false;
+                for (int i = 0; i < Fixed.Count; ++i)
+                    FixedOf[Fixed[i].a] = 0;
                 Found.Clear();
+                Fixed.Clear();
+                if (FixedOf.Length < countA) FixedOf = new int[2 * countA];
                 stride = countB;
-                remember = (long)countA * countB <= MaxPairs;
+                remember = (long)countA * countB <= MaxPairs && !ForgetForTest;
                 if (remember && countA * countB > seen.Length)
                     seen = new bool[countA * countB];
+            }
+
+            /// <summary>
+            /// Sets the found pairs aside whose incident triangle crosses the other one with its side opposite v already: this side stays where it is when v moves.
+            /// w: a second vertex that moves, or -1 (a triangle with both has no side that stays).
+            /// </summary>
+            public void SetAsideFixed(int v, int w, List<int> incident, Index3i[] tris, Vector3d[] pos, List<Index3i> nearbyIdx, List<Triangle3d> nearbyTri)
+            {
+                int kept = 0;
+                for (int h = 0; h < Found.Count; ++h) {
+                    Index2i pair = Found[h];
+                    if (pair.b >= incident.Count) {
+                        Index3i t = tris[incident[pair.a]], near = nearbyIdx[pair.b - incident.Count];
+                        int moved = has_corner(t, v) ? v : w;
+                        if (moved == v && w >= 0 && has_corner(t, w)) { Found[kept++] = pair; continue; }
+                        int p = t.a == moved ? t.b : t.a, q = t.c == moved ? t.b : t.c;
+                        Triangle3d other = nearbyTri[pair.b - incident.Count];
+                        if (!has_corner(near, p) && !has_corner(near, q) && ExactTriangleIntersection.SegmentIntersectsTriangle(pos[p], pos[q], ref other)) {
+                            Fixed.Add(pair);
+                            FixedOf[pair.a]++;
+                            continue;
+                        }
+                    }
+                    Found[kept++] = pair;
+                }
+                Found.RemoveRange(kept, Found.Count - kept);
+            }
+
+            static bool has_corner(Index3i t, int v) { return t.a == v || t.b == v || t.c == v; }
+
+            /// <summary> one place forward in Found for a pair that is a defect again, so that the frequent ones come first </summary>
+            public void MoveForward(int h)
+            {
+                if (h == 0) return;
+                Index2i pair = Found[h];
+                Found[h] = Found[h - 1];
+                Found[h - 1] = pair;
             }
 
             public bool Contains(int a, int b) { return remember && seen[a * stride + b]; }

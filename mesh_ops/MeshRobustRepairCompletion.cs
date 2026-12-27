@@ -64,7 +64,7 @@ namespace gs
                 if (CancelF())
                     return false;
                 if ((ResultLosses & (Losses.OpenSurface | Losses.ThickenedSurface)) == 0 && has_part_without_thickness(Mesh) == false)
-                    return true;
+                    return lost_too_much(given) == false;
                 ResultReason = OpenSurfaceLost;
                 return false;
             } finally {
@@ -131,6 +131,12 @@ namespace gs
             if (measureFilled && ResultPath != ResultPaths.None && CancelF() == false) {
                 FilledSpaceShare = double.IsNaN(filledShare) ? filled_space_share(given, Mesh, grid_cell(), givenTree) : filledShare;
             }
+            // (with RefuseOpenSurfaces its reasons come first)
+            if (ok && RefuseOpenSurfaces == false && lost_too_much(given))
+                ok = false;
+            // (last: a mark for the reader, no step asks for it)
+            if (HollowSpacesAcrossBodies > 0)
+                ResultLosses |= Losses.UnclearHollowSpace;
             resultTree = null;
             check_read_copy();
             return ok;
