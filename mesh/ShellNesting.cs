@@ -214,7 +214,7 @@ namespace g3
             return s != 0 ? s : v.z != u.z ? (v.z < u.z ? 1 : -1) : v.y.CompareTo(u.y);
         }
 
-        static bool is_closed(DMesh3 mesh, int[] triangles)
+        internal static bool is_closed(DMesh3 mesh, int[] triangles)
         {
             foreach (int t in triangles) {
                 Index3i n = mesh.GetTriNeighbourTris(t);

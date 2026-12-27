@@ -96,6 +96,17 @@ namespace geometry3Sharp.Tests
                 }
                 // (the projection still runs on the rest)
                 Assert.True(boundary > 0 && projected > 0, s.Name);
+
+                // (without the option the boundary is projected, as before)
+                var free = new DMesh3(before);
+                var loose = new Reducer(free) { PreserveBoundaryShape = false };
+                loose.SetProjectionTarget(MeshProjectionTarget.Auto(target));
+                loose.ReduceToTriangleCount(dome.TriangleCount / 2);
+                int left = 0;
+                foreach (int v in free.VertexIndices())
+                    if (free.IsBoundaryVertex(v) && free.GetVertex(v).Distance(before.GetVertex(v)) > s.ApplyLength(0.5))
+                        ++left;
+                Assert.True(left > 0, s.Name);
             }
         }
     }
