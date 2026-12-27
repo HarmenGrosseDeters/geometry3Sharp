@@ -18,6 +18,8 @@ namespace gs
         internal LargeCellContour LargerMaker;  // (tests) of the last run
         internal int LargerJoined, LargerWholeAgain, LargerMadeSmall;      // (tests) contours with small cells around a missing place: only the part that changes, or the whole
         internal bool LargerWholeForTests;
+        internal Action<LargeCellContour> LargerMakerForTests;
+        internal Action<LargeCellContour.Stage> LargerFirstForTests;      // changes the first contour
         internal double MaxLargerShare = 0.7;   // of the cells of a grid of one size. Real models have 0.2 to 0.56 where larger cells pay, 0.8 where they don't
         bool largerPath;
         const int SmallRings = 10;              // cells around a missing place that become small: the join needs LocalContoured + 1, and the refined ones grow by a few
@@ -39,8 +41,10 @@ namespace gs
             if (CheckMissingSurface && RepairsMissing && !suppressRefine && !suppressMissing && !LargerDespiteThinParts && LeavesThinParts(mesh, tree, d, h, UseParallel)) { LargerReason = "thin parts"; return false; }
             var maker = new LargeCellContour { UseParallel = UseParallel, CancelF = CancelF, MaxStoredNodes = MaxStoredNodes, MaxBandSplitDepth = MaxBandSplitDepth, MaxCellShare = MaxLargerShare };
             LargerMaker = maker;
+            LargerMakerForTests?.Invoke(maker);
             var stage = maker.ContourStage(mesh, tree, d, h, origin, nx, ny, nz, tol, near, phase);
             if (stage == null) { LargerReason = maker.CellShare > MaxLargerShare ? "too few larger cells" : "contour"; return false; }
+            LargerFirstForTests?.Invoke(stage);
             if (!maker.CertifyStage(stage, mesh, tree, d, tol, near, phase)) return false;
             if (RefineUncertified && !suppressRefine && stage.Uncertified > 0) { LargerReason = "uncertified"; return false; }      // (its repair needs the grid of one size)
             bool check = CheckMissingSurface;
@@ -80,6 +84,9 @@ namespace gs
                         return true;
                     };
                     var places = cover.Missing.Concat(cover.Open).Select(y => cell_at(y, origin, h)).ToList();
+                    // (and around the triangles without a certificate, else the few that stay give the whole result away at the end)
+                    foreach (int t in stage.Bad)
+                        for (int k = 0; k < 3; ++k) places.Add(cell_at(stage.Mesh.GetTriVertex(t, k), origin, h));
                     if (!smaller(places)) return false;
                     foreach (Vector3i c in places)
                         for (int l = -reach; l <= reach; ++l) for (int j = -reach; j <= reach; ++j) for (int i = -reach; i <= reach; ++i) around.Add(new Vector3i(c.x + i, c.y + j, c.z + l));
@@ -115,10 +122,10 @@ namespace gs
             // (cells made small for the repair can miss a thin part that the larger ones had, and the repair then follows it from ring to ring until its limit. The grid of one size can be complete there:
             // what it completes must not be lost)
             if (check && RepairsMissing && !suppressRefine && !suppressMissing && RefineRejectReason != Cut && !(unc == 0 && cover.Bound + wayBack <= tol)) { LargerReason = "incomplete"; return false; }
-            // (thin parts that the first mesh had and the changed one has not)
-            var named = new HashSet<Vector3d>(first.Thin.Select(t => t.At));
-            first.Thin.AddRange(later.Where(t => named.Add(t.At)));
-            if (check) set_cover(cover, first.Thin, result, h, wayBack, tol, sInv);
+            // (thin parts that an earlier mesh showed: each is measured against the result, as in MeshOffset)
+            cover.AddThin(first);
+            cover.AddThin(new Cover { Thin = later });
+            if (check) set_cover(cover, cover.Thin, result, h, wayBack, tol, sInv);
             wayBackBroke = false;
             way_back(result, dev, unc, wayBack, tol, refPt, sInv, recentred, phase);
             if (wayBackBroke) { wayBackBroke = false; LargerReason = "way back"; return false; }
@@ -127,7 +134,7 @@ namespace gs
         }
 
         // the deviation of the triangles of a later contour that are also in the first one (-1: not in it, or not certified), and the cells that touch the triangles that are not in the later one
-        static double[] known_deviations(LargeCellContour.Stage first, DMesh3 later, Vector3d origin, double h, HashSet<Vector3i> changed)
+        internal static double[] known_deviations(LargeCellContour.Stage first, DMesh3 later, Vector3d origin, double h, HashSet<Vector3i> changed)
         {
             var known = new double[later.MaxTriangleID];
             for (int t = 0; t < known.Length; ++t) known[t] = -1;

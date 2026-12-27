@@ -131,6 +131,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TERRAIN_DISTANCE_METRICS.md](TERRAIN_DISTANCE_METRICS.md) | Honest terrain distance metrics |
 | [SLOPE_ENVELOPE_CANONICAL.md](SLOPE_ENVELOPE_CANONICAL.md) | A canonical slope envelope, independent of the construction (stage 1 design) |
 | [POINT_CLOUD_RECONSTRUCTION.md](POINT_CLOUD_RECONSTRUCTION.md) | Point cloud normals (`PointCloudNormals`) & surface (`PointCloudSurface`) |
+| [LAZ_DECOMPRESSION.md](LAZ_DECOMPRESSION.md) | Tier L Stage 0 license matrix, wire spec, memory caps, and mutant matrix for pure-C# chunked LAZ decoding (`ILazDecompressor` hook) |
 
 ---
 
@@ -148,6 +149,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [MESH_OFFSET_ALGORITHM.md](../../algorithms/MESH_OFFSET_ALGORITHM.md) | Short paper on `MeshOffset`: the problem, the steps, what is proven and what is not, limits, measured results |
 | [MESH_OFFSET_NOTES.md](MESH_OFFSET_NOTES.md) | For maintainers of `MeshOffset`: traps, dead ends and open items |
 | [MESH_OFFSET_ENCLOSURE.md](MESH_OFFSET_ENCLOSURE.md) | Distance-field enclosure proof for offset topology certification |
+| [MESH_OFFSET_LARGER_CELLS.md](MESH_OFFSET_LARGER_CELLS.md) | Proofs behind the larger cells of `MeshOffset` (`LargeCellContour`): cells without surface, the slab rule, sizes side by side, the check for missing surface |
 | [CONTOUR_LOFT.md](CONTOUR_LOFT.md) | `ContourLoft` (stage 1) & `ContourLoftStack` (stage 2) specification |
 | [TUNNEL_DIGGER_GAME.md](TUNNEL_DIGGER_GAME.md) | Tunnel digger game idea: library search, dig-latency spike (native, browser AOT and interpreted; bits match), chunking plan and risks |
 | [CIVIL_CORRIDOR_DEMO.md](CIVIL_CORRIDOR_DEMO.md) | Civil engineering demo: road corridor earthworks (built), long profile (planned; the tunnel step was removed) |

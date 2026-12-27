@@ -26,6 +26,9 @@ namespace gs
     /// K1 - K2 says how well defined it is. Boundary vertices use their incident triangles only. Per vertex id
     /// (MaxVertexID entries); a vertex that has no valid triangle (degenerate, normals that differ by more than
     /// 120 degrees, a fold, or a corner whose angle weighted normals cancel, eg two triangles back to back) gets zeros and Valid = false.
+    /// Normals cancel if what is left of their sum is within the rounding of the computation. Two sides of a flat sheet that are triangulated
+    /// differently and far from the origin leave more than that (their coordinates are rounded), and the tip of a needle more than some
+    /// 1e7 times as long as wide leaves less.
     ///
     /// Scale: K1, K2 scale with 1 / s; scaling by a power of two gives the scaled values bit for bit, a rotation or
     /// translation the same values up to rounding. Parallel and deterministic (same bits as serial), O(n).
@@ -60,28 +63,35 @@ namespace gs
             // writes its own three slots) and added to the vertices serially in triangle order, so the sums are the serial ones
             int[] tids = mesh.TriangleIndices().ToArray();
             var cornerNormal = new Vector3d[3 * tids.Length];
+            var cornerError = new double[3 * tids.Length];
             gParallel.ForRange(tids.Length, ti => {
                 Index3i t = mesh.GetTriangle(tids[ti]);
                 Vector3d p0 = mesh.GetVertex(t.a), p1 = mesh.GetVertex(t.b), p2 = mesh.GetVertex(t.c);
                 Vector3d n = (p1 - p0).Cross(p2 - p0);
                 double nl = n.Length;
-                if (!(nl > 0) || double.IsInfinity(nl)) return;
+                // (a triangle without area is not used below either: its normal is noise, with an angle of pi at the middle corner of a T-junction)
+                double longest = Math.Max(p0.DistanceSquared(p1), Math.Max(p1.DistanceSquared(p2), p2.DistanceSquared(p0)));
+                if (!(nl > 1e-12 * longest) || double.IsInfinity(nl)) return;
                 n /= nl;
+                double unitError = MeshAnalysisNormals.UnitNormalError(longest, nl);
                 for (int k = 0; k < 3; ++k) {
                     Vector3d a = mesh.GetVertex(t[(k + 1) % 3]) - mesh.GetVertex(t[k]);
                     Vector3d b = mesh.GetVertex(t[(k + 2) % 3]) - mesh.GetVertex(t[k]);
                     double ang = CoreMath.Atan2(a.Cross(b).Length, a.Dot(b));
                     cornerNormal[3 * ti + k] = ang * n;
+                    cornerError[3 * ti + k] = ang * unitError;
                 }
             });
+            var normalError = new double[nv];
             for (int ti = 0; ti < tids.Length; ++ti) {
                 Index3i t = mesh.GetTriangle(tids[ti]);
-                for (int k = 0; k < 3; ++k) c.Normal[t[k]] += cornerNormal[3 * ti + k];
+                for (int k = 0; k < 3; ++k) {
+                    c.Normal[t[k]] += cornerNormal[3 * ti + k];
+                    normalError[t[k]] += cornerError[3 * ti + k];
+                }
             }
-            foreach (int v in mesh.VertexIndices()) {
-                double l = c.Normal[v].Length;
-                c.Normal[v] = l > 0 ? c.Normal[v] / l : Vector3d.Zero;
-            }
+            foreach (int v in mesh.VertexIndices())
+                c.Normal[v] = MeshAnalysisNormals.CancelledUnit(c.Normal[v], normalError[v]);
             // a tangent basis per vertex: the axis least aligned with the normal, projected (deterministic)
             var bu = new Vector3d[nv]; var bv = new Vector3d[nv];
             foreach (int v in mesh.VertexIndices()) {

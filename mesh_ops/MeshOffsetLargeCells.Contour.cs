@@ -105,8 +105,11 @@ namespace gs
         static void UnionSet(int[] parent, int a, int b) => parent[FindRoot(parent, a)] = FindRoot(parent, b);
 
         // =========================================================================
-        // Stage 2: Multi-Level 2:1-Balanced Octree Dual Contouring
+        // Dual contouring of the octree (MESH_OFFSET_LARGER_CELLS.md, section 3)
         // =========================================================================
+        internal Func<int, int, int, int, bool> NoFitForTests;                      // (the node and the level of an edge) its polygon counts as one that did not fit
+        internal readonly List<Vector3i> NotManifoldAt = new List<Vector3i>();      // (of the last contour) the grid nodes at the edges whose polygon did not fit into the mesh
+
         DMesh3 ContourOctree(
             DMesh3 inputMesh, SlabAABBTree tree, AdaptiveOctree octree,
             double d, double ad, double h, double tauSlab,
@@ -115,10 +118,10 @@ namespace gs
         {
             // blocks: only the crossings of cells in these are contoured, so the mesh is open and wrong at their rim
             Func<OctreeLeaf, bool> within = (leaf) => blocks == null || blocks.Contains(new Vector3i((leaf.I << leaf.Level) >> BlockLevel, (leaf.J << leaf.Level) >> BlockLevel, (leaf.L << leaf.Level) >> BlockLevel));
-            if (blocks != null) foreach (OctreeLeaf leaf in octree.AllLeaves()) leaf.DenseIdx = -1;
+            if (blocks != null || SmallCells != null) foreach (OctreeLeaf leaf in octree.AllLeaves()) leaf.DenseIdx = -1;      // (that of the contour before)
             var metaList = new List<TriCertMeta>();
             triMeta = metaList;
-            nonManifoldTriangles = 0;
+            nonManifoldTriangles = 0; NotManifoldAt.Clear();
             selfIntersectionFree = false;
             double sideWant = d > 0 ? 1.0 : -1.0;
             double cap = ad + 2.0 * h;
@@ -555,7 +558,7 @@ namespace gs
                 Vector3d b = a; b[e.Axis] += h * span;
                 p = a;
                 double lo = a[e.Axis], hi = b[e.Axis];
-                // Killer 2 fix: margin relative to h (NOT H!) so coarse edges don't clamp 0.08h off flat walls!
+                // (the margin goes by the smallest cell: with that of a large one, points would be moved off flat walls)
                 double margin = Math.Min(0.01 * h, 0.01 * (hi - lo));
                 p[e.Axis] = (double.IsNaN(t) || double.IsInfinity(t)) ? 0.5 * (lo + hi) : MathUtil.Clamp(t, lo + margin, hi - margin);
                 if (!(p[e.Axis] > lo && p[e.Axis] < hi)) p[e.Axis] = 0.5 * (lo + hi);
@@ -680,7 +683,7 @@ namespace gs
                     if (Allowed(p)) return true;
                 }
 
-                // 4. Repeat without slab constraint (Stage 3 will safely fallback to band_deviation if outside slab)
+                // 4. Repeat without slab constraint (what is outside of it gets its certificate from band_deviation)
                 if (pts2.Count == 2) {
                     Vector3d mp = Vector3d.Zero; mp[normal] = plane;
                     mp[a1] = MathUtil.Clamp(0.5 * (pts2[0].x + pts2[1].x), c[0][a1] + m1, c[2][a1] - m1);
@@ -911,7 +914,7 @@ namespace gs
                     }
 
                     if (anyFace || distinctQ.Count == 3) {
-                        // Emit Ju-Udeshi fan around edge vertex on e (covered iff Theorem 2 conditions hold, matching DualContouring.cs)
+                        // the fan around a point on e: crosses nothing if each cell has one vertex, strictly inside
                         int n = cycleVerts.Count;
                         bool onEdge = EdgePoint(e, EdgeSurfaceT(e, hPoints[ci], hNormals[ci]), out Vector3d ve);
                         if (onEdge) {
@@ -928,7 +931,7 @@ namespace gs
                             if (!okFan) {
                                 for (int r = 0; r < tris.Count; ++r) mesh.RemoveTriangle(tris[r], false, false);
                                 mesh.RemoveVertex(center, false, false);
-                                nonManifoldTriangles += n;
+                                nonManifoldTriangles += n; NotManifoldAt.Add(new Vector3i(e.Fx, e.Fy, e.Fz));
                             } else if (fanCovered) {
                                 for (int r = 0; r < tris.Count; ++r) coveredTriangles.Add(tris[r]);
                             }
@@ -937,7 +940,7 @@ namespace gs
                             for (int i = 0; i < n; ++i) ord[i] = e.StartInside ? cycleVerts[i] : cycleVerts[n - 1 - i];
                             for (int i = 1; i + 1 < n; ++i) {
                                 int t = mesh.AppendTriangle(ord[0], ord[i], ord[i + 1]);
-                                if (t < 0) nonManifoldTriangles++;
+                                if (t < 0) { nonManifoldTriangles++; NotManifoldAt.Add(new Vector3i(e.Fx, e.Fy, e.Fz)); }
                                 else RecordTriMeta(t, new TriCertMeta { LeafCount = 0 });
                             }
                         }
@@ -970,11 +973,12 @@ namespace gs
                 }
 
                 int beforeTri = mesh.MaxTriangleID;
-                bool okQuad = EmitSameLevelQuad(
+                bool covered = false;
+                bool okQuad = !(NoFitForTests != null && NoFitForTests(e.Fx, e.Fy, e.Fz, e.Level)) && EmitSameLevelQuad(
                     mesh, e, ci, envelope, forcedVert, poly, hPoints, hNormals, quadMeta, polyLeaves[0],
-                    EdgePoint, EdgeSurfaceT, AppendAuxVertex, AppendQuad, TrySplitQuad, RecordTriMeta, out bool covered);
+                    EdgePoint, EdgeSurfaceT, AppendAuxVertex, AppendQuad, TrySplitQuad, RecordTriMeta, out covered);
                 if (!okQuad) {
-                    nonManifoldTriangles += 2;
+                    nonManifoldTriangles += 2; NotManifoldAt.Add(new Vector3i(e.Fx, e.Fy, e.Fz));
                 } else if (covered) {
                     for (int t = beforeTri; t < mesh.MaxTriangleID; ++t)
                         if (mesh.IsTriangle(t)) coveredTriangles.Add(t);
@@ -1008,7 +1012,7 @@ namespace gs
             return mesh;
         }
 
-        // Fixed Killer 4: slab-bracketed Hermite with |n.(p1-p0)| guard and fallback to standard regula falsi!
+        // The crossing of an edge with the surface, looked for within the slab first; an edge along the slab takes the search without it
         static bool RunSlabBracketedHermite(
             SlabAABBTree tree, double d, double ad, double sideWant, double cap,
             Vector3d p0, Vector3d p1, bool startInside,

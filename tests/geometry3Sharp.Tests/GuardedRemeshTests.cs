@@ -327,6 +327,48 @@ namespace geometry3Sharp.Tests
             Assert.True(works[1] < second / 2);
         }
 
+        // (#4250 review) a region run without crossings can have taken a small part through a wall. "good": the second run is right
+        [Theory]
+        [InlineData(true, true)]
+        [InlineData(false, true)]
+        [InlineData(false, false)]
+        public void RegionRerun_WithAMovedPart_GuardsTheSmallParts(bool good, bool unguardedMoved)
+        {
+            // the folded tube (crossing after a plain remesh), and apart from it a sphere with a small box just inside its wall
+            var sphere = new Sphere3Generator_NormalizedCube { Radius = 1.5, EdgeVertices = 10 };
+            sphere.Generate();
+            DMesh3 wall = sphere.MakeDMesh();
+            MeshTransforms.Translate(wall, new Vector3d(10, 0, 0));
+            var small = new GridBox3Generator { Box = new Box3d(new Vector3d(11.3, 0, 0), 0.05 * Vector3d.One), EdgeVertices = 2 };
+            small.Generate();
+            DMesh3 box = small.MakeDMesh();
+            var outside = new DMesh3(box);
+            MeshTransforms.Translate(outside, new Vector3d(0.4, 0, 0));
+            DMesh3 Scene(DMesh3 tube, DMesh3 part)
+            {
+                var m = new DMesh3(tube);
+                var editor = new MeshEditor(m);
+                editor.AppendMesh(wall);
+                editor.AppendMesh(part);
+                return m;
+            }
+            DMesh3 input = Scene(FoldedTube(), box);
+            DMesh3 unguarded = Scene(Plain(FoldedTube(), 0.8, false), unguardedMoved ? outside : box);
+            var boxes = new List<int>();
+            Action<Remesher> run = r => {
+                boxes.Add(r.GuardBoxes.Count);
+                r.Mesh.Copy(Scene(FoldedTube(), good && boxes.Count > 1 ? box : outside));
+            };
+            var mesh = new DMesh3(unguarded);
+            Remesher last = null;
+            bool kept = GuardedRemesh.RegionRerun(mesh, input, Make(input, 0.8), run, long.MaxValue, Edge, ref last);
+            Assert.Equal(2, boxes.Count);
+            Assert.Equal(boxes[0] + 1, boxes[1]);       // (the small box; the sphere and the tube are too large)
+            Assert.Equal(good || unguardedMoved, kept);
+            DMesh3 expected = good ? input : unguardedMoved ? Scene(FoldedTube(), outside) : unguarded;
+            Assert.Equal("", Invariance.Difference(expected, mesh));
+        }
+
         [Fact]
         public void RegionRerun_IsNotTriedForTooManyCrossingPairs()
         {

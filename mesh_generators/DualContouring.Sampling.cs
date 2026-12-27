@@ -121,8 +121,13 @@ namespace g3
             return g;
         }
 
+        volatile bool gradientWithoutImplicit;
         Vector3d gradient(Vector3d p)
         {
+            if (Implicit == null) {
+                gradientWithoutImplicit = true;
+                return Vector3d.AxisZ;
+            }
             double h = CellSize * 0.25;
             Vector3d g = Vector3d.Zero;
             for (int c = 0; c < 3; ++c) {

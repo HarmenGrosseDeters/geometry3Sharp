@@ -175,7 +175,8 @@ namespace geometry3Sharp.Tests
         static DMesh3 Slab() => Box(new Vector3d(3000, 3000, 35));
         static MeshTetrahedralization Run(DMesh3 m, double limit, Action<MeshTetrahedralization> set = null)
         {
-            var tm = new MeshTetrahedralization(m) { MaxVolumeError = limit, RequireSameTopology = false }; set?.Invoke(tm);
+            // (the volume and the topology are what is tested here: no limit on the distance)
+            var tm = new MeshTetrahedralization(m) { MaxVolumeError = limit, RequireSameTopology = false, MaxWholeDistance = 0 }; set?.Invoke(tm);
             bool ok = tm.Compute(); Assert.Equal(tm.Status == MeshTetrahedralization.TetStatus.Success, ok);
             return tm;
         }

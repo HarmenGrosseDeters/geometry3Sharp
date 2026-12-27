@@ -2,7 +2,7 @@
 # branch, so that the workflow mesh-offset-thingi.yml (plan, guard, fetch, artifacts) can be used as it is.
 import json, os, statistics, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
-MASTER = "270c28cf8fcaa8b17e9ce4a576d55779aae7307c"
+MASTER = "5127d2c210e78b3b80d9c2980507ef6729d6f92c"
 ROUNDS = 3
 CANARY = ("42606", "Outward", 1531680)
 

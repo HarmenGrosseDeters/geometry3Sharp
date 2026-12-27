@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using g3;
 using gs;
@@ -225,6 +226,56 @@ namespace geometry3Sharp.Tests
         }
 
         // the points on the edges of the grid leave nearly no thin triangles
+        // a triangle of large cells without a certificate, far from the missing sheet: the cells there become small as well, and the grid of one size is not needed
+        [Theory]
+        [InlineData(false)] [InlineData(true)]
+        public void ATriangleWithoutACertificate_IsMadeAgainWithSmallCells(bool whole)
+        {
+            DMesh3 m = BlockWithPlate(0.4);
+            int moved = -1;
+            MeshOffset o = Run(m, -Ad, true, x => {
+                x.LargerWholeForTests = whole;
+                x.LargerFirstForTests = first => {
+                    // (a vertex on the side of the block away from the plate, along its normal by one cell)
+                    var normals = new MeshNormals(first.Mesh);
+                    normals.Compute();
+                    Vector3d away = Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 25) * new Vector3d(-1, -0.1, -0.2);
+                    moved = first.Mesh.VertexIndices().OrderByDescending(v => first.Mesh.GetVertex(v).Dot(away)).First();
+                    first.Mesh.SetVertex(moved, first.Mesh.GetVertex(moved) + H * (Vector3d)normals[moved]);
+                };
+            });
+            Assert.True(moved >= 0);
+            AssertGood(o);
+            Assert.Equal("", o.LargerReason);
+        }
+
+        // a polygon between large cells that does not fit into the mesh: contoured once more with small cells there, and not given up
+        [Theory]
+        [InlineData(Ad)] [InlineData(-Ad)]
+        public void APolygonThatDoesNotFit_IsMadeAgainWithSmallCells(double d)
+        {
+            DMesh3 m = BlockWithPlate(4);
+            Vector3i at = new Vector3i(-1, -1, -1);
+            MeshOffset without = Run(m, d, true), o = Run(m, d, true, x => {
+                x.LargerMakerForTests = maker => maker.NoFitForTests = (i, j, l, level) => {
+                    if (level == 0) return false;
+                    if (at.x < 0) at = new Vector3i(i, j, l);
+                    return at == new Vector3i(i, j, l);
+                };
+            });
+            Assert.True(at.x >= 0);
+            Assert.Equal(1, o.LargerMaker.ContouredAgain);
+            Assert.Equal(0, without.LargerMaker.ContouredAgain);
+            AssertGood(o);
+            Assert.InRange(o.Result.TriangleCount, without.Result.TriangleCount + 1, 1.5 * without.Result.TriangleCount);
+
+            // (one that never fits: the grid of one size)
+            MeshOffset never = Run(m, d, true, x => x.LargerMakerForTests = maker => maker.NoFitForTests = (i, j, l, level) => i == at.x && j == at.y && l == at.z);
+            Assert.False(never.UsedLargerCells);
+            Assert.Equal("contour", never.LargerReason);
+            Assert.Equal("", Invariance.Difference(Run(m, d, false).Result, never.Result));
+        }
+
         [Fact]
         public void ThinTriangles_AreRare()
         {
@@ -260,6 +311,54 @@ namespace geometry3Sharp.Tests
                 o.CancelF = () => --left < 0;
                 o.Compute();
                 Assert.True(o.ResultStatus == MeshOffset.Status.Cancelled || (o.Result != null && o.RefineRejectReason == "cancelled"), $"{k}: {o.ResultStatus} {o.RefineRejectReason}");
+            }
+        }
+
+        // two meshes with the same vertices, but some quads around the border of the new part split along the other diagonal: the parts taken from the two fit together
+        [Theory]
+        [InlineData(2, 0.3)] [InlineData(4, 0.5)] [InlineData(3, 0.5)]
+        public void QuadsSplitTheOtherWay_AtTheSeam_StillGiveAClosedMesh(int seed, double share)
+        {
+            const double h = 0.05;
+            DMesh3 old = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1.5, 1.5, 0.5)), EdgeVertices = 61, NoSharedVertices = false }.Generate().MakeDMesh();
+            var fresh = new DMesh3(old);
+            var random = new Random(seed);
+            foreach (int e in fresh.EdgeIndices().ToList()) {
+                Index2i t = fresh.GetEdgeT(e), v = fresh.GetEdgeV(e);
+                Vector3d along = fresh.GetVertex(v.a) - fresh.GetVertex(v.b);
+                bool diagonal = Math.Abs(along.x) > 1e-9 && Math.Abs(along.y) > 1e-9 && Math.Abs(along.z) < 1e-9;
+                DMesh3.EdgeFlipInfo info;
+                if (diagonal && random.NextDouble() < share) Assert.Equal(MeshResult.Ok, fresh.FlipEdge(e, out info));
+            }
+            var middle = new Vector3d(0, 0, 0.5);
+            Func<Vector3d, int, bool> within = (p, rings) => p.Distance(middle) <= rings * h;
+            var drop = new bool[old.MaxVertexID];
+            foreach (int v in old.VertexIndices()) drop[v] = within(old.GetVertex(v), MeshOffset.LocalReplace);
+            int[] twin; bool[] keep, take;
+            var o = new MeshOffset(old, 0.1);
+            Assert.True(o.match_seam(old, fresh, drop, within, new Vector3d(-2, -2, -1), h, new List<Vector3i>(), out twin, out keep, out take));
+            var joined = new DMesh3();
+            foreach (int v in old.VertexIndices()) Assert.Equal(v, joined.AppendVertex(old.GetVertex(v)));
+            foreach (int t in old.TriangleIndices()) if (keep[t]) Assert.True(joined.AppendTriangle(old.GetTriangle(t)) >= 0);
+            foreach (int t in fresh.TriangleIndices()) {
+                Index3i v = fresh.GetTriangle(t);
+                if (take[t]) Assert.True(joined.AppendTriangle(twin[v.a], twin[v.b], twin[v.c]) >= 0);
+            }
+            Assert.True(joined.IsClosed());
+            Assert.Equal(Invariance.Volume(old), Invariance.Volume(joined), 9);
+            Assert.True(o.SeamMatched > 0);
+        }
+
+        [Fact]
+        public void ACrossingAtTheSeam_IsFound()
+        {
+            const double h = 0.05;
+            DMesh3 m = new TrivialBox3Generator { NoSharedVertices = false, Box = new Box3d(Vector3d.Zero, 0.1 * Vector3d.One) }.Generate().MakeDMesh();
+            foreach (double x in new[] { 0.3, 0.1 }) {
+                DMesh3 other = new TrivialBox3Generator { NoSharedVertices = false, Box = new Box3d(new Vector3d(x, 0.03, 0.02), 0.1 * Vector3d.One) }.Generate().MakeDMesh(), both = new DMesh3(m);
+                MeshEditor.Append(both, other);
+                var at = new Vector3d(0.35, 0, 0);
+                Assert.Equal(x < 0.2, MeshOffset.crosses_at_seam(both, (p, rings) => p.Distance(at) <= rings * h, h));
             }
         }
     }
