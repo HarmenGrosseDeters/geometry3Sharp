@@ -70,7 +70,7 @@ namespace geometry3Sharp.Tests
                 AssertProven(g, m, v => (flat[v] - flat[s]).Length, $"source {s}");
                 Assert.All(m.VertexIndices(), v => Assert.Equal(s, g.NearestSource[v]));
                 Assert.Equal(0, g.UnreachedVertices);
-                Assert.Equal(PolyhedralGeodesicPathStatus.NotComputed, g.TracePath(m.MaxVertexID - 1).Status);
+                PolyhedralGeodesicPathTests.AssertValidPath(m, g, g.TracePath(m.MaxVertexID - 1), new[] { s }, m.CachedBounds.MaxDim);
             }
             Assert.True(second > 0);
         }

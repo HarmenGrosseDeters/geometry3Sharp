@@ -217,6 +217,7 @@ namespace gs
             SmoothingFailed = false;
             AttemptCount = 0;
             MostTriangles = 0;
+            RemeshWork = 0;
             RestoreIncomplete = false;
             VolumeGuardRetried = false;
             ConstrainedFallbackUsed = false;
@@ -252,6 +253,7 @@ namespace gs
                 }
                 AttemptCount = inside.AttemptCount;
                 MostTriangles = inside.MostTriangles;
+                RemeshWork = inside.RemeshWork;
                 insideDeclined = true;
                 insideStruck = inside.struck;
                 // no triangulation of the loop without a degenerate triangle (#3789): remeshing the surroundings is no way to fill
@@ -338,7 +340,10 @@ namespace gs
                     return true;
                 }
                 MostTriangles = Math.Max(MostTriangles, FillTriangles.Length);
-                bool sound = !blownUp && !torn && ((guarded && mendSlivers) ? mend_and_check(FillTriangles) : FillIsSound(Mesh, FillTriangles));
+                bool is_sound() => (guarded && mendSlivers) ? mend_and_check(FillTriangles) : FillIsSound(Mesh, FillTriangles);
+                bool sound = !blownUp && !torn && is_sound();
+                // (a fill inside the hole that is not sound for a fold gives way to the next one instead, which is often closer to a flat hole)
+                if (!sound && snapshot != null && !blownUp && !torn && unfold_declined_fill()) sound = is_sound();
                 // the fill inside the hole has no triangle below the degenerate area of NotCleanReason (#3789)
                 bool degenerate = guarded && judge_degenerate && sound && HoleFillDegenerate.Spoils(Mesh, FillTriangles);
                 bool slivers = sound && declineSlivers && HasSliver(Mesh, FillTriangles);
@@ -380,6 +385,7 @@ namespace gs
                         RefinedAndFaired = refine_and_fair(useLoop, savedNormals);
                     if (RefinedAndFaired) SmoothingFailed = false;     // (another surface)
                     else if (refine) refine_to_length(useLoop);
+                    unfold_taken_fill();       // (not before the refinement, which would start from another fill then)
                     FlatTriangleCount = CountSlivers(Mesh, FillTriangles);
                     return true;
                 }
@@ -420,6 +426,7 @@ namespace gs
         void take_outputs(SmoothedHoleFill c)
         {
             MostTriangles = Math.Max(MostTriangles, c.MostTriangles);
+            RemeshWork += c.RemeshWork;
             AttemptCount += c.AttemptCount;
             FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
             FlatTriangleCount = c.FlatTriangleCount;
@@ -529,6 +536,7 @@ namespace gs
                     remesh.SetTargetEdgeLength(step * TargetEdgeLength);
                     for (int pass = 0; pass < (steps ? StepPasses : RefinePasses) && ok; ++pass) {
                         remesh.BasicRemeshPass();
+                        RemeshWork += remesh.Mesh.TriangleCount;
                         ok = !runs_away(remesh.Mesh, TargetEdgeLength, needles ? OvershootTriangles : BlownUpTriangles, needles ? OvershootArea : BlownUpArea);
                     }
                 }
@@ -536,9 +544,14 @@ namespace gs
                 bool placed = remesh.BackPropropagate();
                 FillTriangles = remesh.CurrentBaseTriangles;
                 MostTriangles = Math.Max(MostTriangles, FillTriangles.Length);
-                double edge = mean_inner_edge(FillTriangles);
-                bool fine = edge <= ClearlyCoarser * TargetEdgeLength;
-                bool good = placed && !DeclineRefinedForTests && (fine || (way == 0 && !steps && edge < coarseEdge)) && mend_and_check(FillTriangles) && (without_tiny(FillTriangles) || (ZzFlip() && flip_tiny(FillTriangles)));
+                bool fine = false;
+                bool is_good()
+                {
+                    double edge = mean_inner_edge(FillTriangles);
+                    fine = edge <= ClearlyCoarser * TargetEdgeLength;
+                    return !DeclineRefinedForTests && (fine || (way == 0 && !steps && edge < coarseEdge)) && mend_and_check(FillTriangles) && (without_tiny(FillTriangles) || (ZzFlip() && flip_tiny(FillTriangles)));
+                }
+                bool good = placed && (is_good() || (unfold_declined_fill() && is_good()));
                 finer |= good && !fine;
                 if (small && k < 3) good = good && !has_flat(FillTriangles);
                 if (good && (fine || k + 1 == ways.Length)) {
@@ -838,11 +851,117 @@ namespace gs
             return sound || FillIsSound(Mesh, tris);
         }
 
-        public static bool ZzOld, ZzFirst = true; public static double ZzDev, ZzMean; public static DMesh3 ZzCoarse; public static string ZzLog = "", ZzTrial = "T- 0 0";
-        static double ZQ(Vector3d a, Vector3d b, Vector3d c) { double l = (b - a).LengthSquared + (c - b).LengthSquared + (a - c).LengthSquared; return l > 0 ? 4 * Math.Sqrt(3) * 0.5 * (b - a).Cross(c - a).Length / l : 0; }
-        bool ZzFlip() { ZzLog += " flip"; return true; }
-        string ZzPoor(int[] ts) { int a = 0, b = 0; foreach (int x in ts) { var q = Mesh.GetTriangle(x); double z = ZQ(Mesh.GetVertex(q.a), Mesh.GetVertex(q.b), Mesh.GetVertex(q.c)); if (z < 0.01) a++; if (z < 0.2) b++; } return $"{100.0 * a / ts.Length:F2},{100.0 * b / ts.Length:F2}"; }
-        static double ZD(DMeshAABBTree3 t, Vector3d p) { int id = t.FindNearestTriangle(p); return Math.Sqrt(MeshQueries.TriangleDistance(t.Mesh, id, p).DistanceSquared); }
+        // The remeshing can leave a triangle folded over its neighbours inside the fill. The crossing test sees that only where the last digits of the corners
+        // let the two cross, so such a fill was returned or refused by chance (#4329). A flip of the folded edge puts the triangle back where the corner opposite
+        // to the edge lies in the other triangle. Where no flip does, a corner inside the fill lies beyond its neighbours, so it goes to their average.
+        // Either is kept only if the changed triangles have an area and fewer folds then. (Guards in the remeshing itself leave 4 of 10 folds and take a quarter longer.)
+        // Only edges that bend by more than the given angle are put right. Returns how to undo the changes, the last one first
+        internal static Stack<Action> Unfold(DMesh3 mesh, int[] tris, double from = MaxSeamAngleDeg)
+        {
+            var fill = new HashSet<int>(tris);
+            var work = new SortedSet<int>();
+            foreach (int tid in tris)
+                if (mesh.IsTriangle(tid)) add_folds(mesh, tid, fill, work, from);
+            var undo = new Stack<Action>();
+            while (work.Count > 0) {
+                int before = undo.Count;
+                foreach (int eid in work.ToArray())
+                    if (bend(mesh, eid) > from) try_unfold_by_flip(mesh, eid, fill, work, undo, from);
+                if (undo.Count == before)
+                    foreach (int eid in work.ToArray())
+                        if (bend(mesh, eid) > from) try_unfold_by_move(mesh, eid, fill, work, undo, from);
+                if (undo.Count == before) break;
+                work.RemoveWhere(eid => !(bend(mesh, eid) > from));
+            }
+            return undo;
+        }
+
+        static bool try_unfold_by_flip(DMesh3 mesh, int eid, HashSet<int> fill, SortedSet<int> work, Stack<Action> undo, double from)
+        {
+            Index2i et = mesh.GetEdgeT(eid);
+            int[] changed = { et.a, et.b };
+            int before = count_folds(mesh, changed);
+            if (mesh.FlipEdge(eid, out _) != MeshResult.Ok) return false;
+            if (count_folds(mesh, changed) < before) {
+                foreach (int tid in changed) add_folds(mesh, tid, fill, work, from);
+                undo.Push(() => mesh.FlipEdge(eid, out _));
+                return true;
+            }
+            mesh.FlipEdge(eid, out _);
+            return false;
+        }
+
+        static bool try_unfold_by_move(DMesh3 mesh, int eid, HashSet<int> fill, SortedSet<int> work, Stack<Action> undo, double from)
+        {
+            Index2i ends = mesh.GetEdgeV(eid), opposite = mesh.GetEdgeOpposingV(eid);
+            foreach (int vid in new[] { ends.a, ends.b, opposite.a, opposite.b }) {
+                int[] around = mesh.VtxTrianglesItr(vid).ToArray();
+                if (mesh.IsBoundaryVertex(vid) || !around.All(fill.Contains)) continue;
+                int before = count_folds(mesh, around), nbrs = 0;
+                Vector3d old = mesh.GetVertex(vid), sum = Vector3d.Zero;
+                foreach (int nbr in mesh.VtxVerticesItr(vid)) { sum += mesh.GetVertex(nbr) - old; ++nbrs; }
+                mesh.SetVertex(vid, old + sum / nbrs);
+                if (count_folds(mesh, around) < before) {
+                    foreach (int tid in around) add_folds(mesh, tid, fill, work, from);
+                    undo.Push(() => mesh.SetVertex(vid, old));
+                    return true;
+                }
+                mesh.SetVertex(vid, old);
+            }
+            return false;
+        }
+
+        // a fill that is not taken as it is: true if folds are put right, none folded flat is left, and no triangle of the fill is degenerate
+        internal bool unfold_declined_fill()
+        {
+            if (Unfold(Mesh, FillTriangles).Count == 0) return false;
+            var fill = new HashSet<int>(FillTriangles);
+            var folds = new SortedSet<int>();
+            foreach (int tid in FillTriangles) add_folds(Mesh, tid, fill, folds, FlatFoldDeg);
+            return folds.Count == 0 && !(judge_degenerate && HoleFillDegenerate.Spoils(Mesh, FillTriangles));
+        }
+
+        // the sharp edge of a thin wedge bends by less, unless its two sides are closer than 1 degree
+        internal const double FlatFoldDeg = 179;
+
+        // in a fill that is taken: folds are put right, or left where that would spoil it. (After the judgement, so that none is lost for it.) Only those
+        // folded flat: the sharp edge of a thin wedge of 2 to 8 degrees was taken for a fold at MaxSeamAngleDeg, and the wedge lost a part of its tip
+        internal void unfold_taken_fill()
+        {
+            Stack<Action> undo = Unfold(Mesh, FillTriangles, FlatFoldDeg);
+            if (undo.Count == 0 || (FillIsSound(Mesh, FillTriangles) && !(judge_degenerate && HoleFillDegenerate.Spoils(Mesh, FillTriangles)))) return;
+            foreach (Action step in undo) step();
+        }
+
+        static void add_folds(DMesh3 mesh, int tid, HashSet<int> fill, SortedSet<int> folds, double from)
+        {
+            Index3i edges = mesh.GetTriEdges(tid);
+            for (int j = 0; j < 3; ++j) {
+                Index2i et = mesh.GetEdgeT(edges[j]);
+                if (fill.Contains(et.a) && fill.Contains(et.b) && bend(mesh, edges[j]) > from) folds.Add(edges[j]);
+            }
+        }
+
+        // the folded edges of the triangles; more than any other number if one of them has no area
+        static int count_folds(DMesh3 mesh, int[] tris)
+        {
+            var folds = new HashSet<int>();
+            foreach (int tid in tris) {
+                Index3i t = mesh.GetTriangle(tid), edges = mesh.GetTriEdges(tid);
+                if (!(flatness(mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c), out _) >= FlatLimit)) return int.MaxValue;
+                for (int j = 0; j < 3; ++j)
+                    if (bend(mesh, edges[j]) > MaxSeamAngleDeg) folds.Add(edges[j]);
+            }
+            return folds.Count;
+        }
+
+        // by how many degrees the surface bends at the edge (0 at a border)
+        static double bend(DMesh3 mesh, int eid)
+        {
+            Index2i et = mesh.GetEdgeT(eid);
+            return et.b == DMesh3.InvalidID ? 0 : LiepaHoleFill.NormalAngleR(LiepaHoleFill.UnitTriNormal(mesh, et.a), LiepaHoleFill.UnitTriNormal(mesh, et.b)) * MathUtil.Rad2Deg;
+        }
+
         bool without_tiny(int[] tris) { return !HasSliver(Mesh, tris) && !HoleFillDegenerate.Spoils(Mesh, tris); }
 
         // A sound fine fill of up to 472,000 triangles was thrown away for one or a few triangles without a real area, and made again for nothing (#4081): tiny ones where
@@ -1204,10 +1323,7 @@ namespace gs
                 remesh.SmoothSpeedT = SmoothAlpha;
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh, true);
-                bool inSteps = !ZzOld && ZzFirst && ConstrainToHoleInterior && !isTrial && ends_early && area_of(tris) > NeedleTriangles * triangle_area(targetEdgeLength);
-                if (inSteps) ZzLog += $" FIRST{area_of(tris) / triangle_area(targetEdgeLength):F0}";
                 for (int k = 0; k < InitialRemeshPasses; ++k) {
-                    if (inSteps) remesh.SetTargetEdgeLength(targetEdgeLength * Math.Max(1, FirstStep >> (k / StepPasses)));
                     remesh.BasicRemeshPass();
                     // (not the trial inside the hole, which has to get to its end to tell anything: without it the fill itself made 8 million triangles)
                     if (!(isTrial && ConstrainToHoleInterior) && ends_early && runs_away(remesh.Mesh, targetEdgeLength, ConstrainToHoleInterior ? OvershootTriangles : BlownUpTriangles, ConstrainToHoleInterior ? OvershootArea : BlownUpArea)) {
@@ -1403,7 +1519,7 @@ namespace gs
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
                 ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true, mendSlivers = mendSlivers, AllowDegenerate = AllowDegenerate,
-                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, SmallFill = SmallFill, OthersFirst = OthersFirst, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles, StruckTriangles = StruckTriangles
+                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, SmallFill = SmallFill, OthersFirst = OthersFirst, NeedleTriangles = NeedleTriangles, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles, StruckTriangles = StruckTriangles
             };
         }
 
@@ -1574,6 +1690,12 @@ namespace gs
 
         // the most triangles that a fill checked by the last Apply() had (for tests of the cost)
         internal int MostTriangles;
+        public static bool ZzOld, ZzFirst = false; public static double ZzDev, ZzMean; public static DMesh3 ZzCoarse; public static string ZzLog = "", ZzTrial = "T- 0 0";
+        static double ZQ(Vector3d a, Vector3d b, Vector3d c) { double l = (b - a).LengthSquared + (c - b).LengthSquared + (a - c).LengthSquared; return l > 0 ? 4 * Math.Sqrt(3) * 0.5 * (b - a).Cross(c - a).Length / l : 0; }
+        bool ZzFlip() { ZzLog += " flip"; return true; }
+        string ZzPoor(int[] ts) { int a = 0, b = 0; foreach (int x in ts) { var q = Mesh.GetTriangle(x); double z = ZQ(Mesh.GetVertex(q.a), Mesh.GetVertex(q.b), Mesh.GetVertex(q.c)); if (z < 0.01) a++; if (z < 0.2) b++; } return $"{100.0 * a / ts.Length:F2},{100.0 * b / ts.Length:F2}"; }
+        static double ZD(DMeshAABBTree3 t, Vector3d p) { int id = t.FindNearestTriangle(p); return Math.Sqrt(MeshQueries.TriangleDistance(t.Mesh, id, p).DistanceSquared); }
+        internal long RemeshWork;           // (and the sum of the triangles of all passes of its refinements)
         // the smoothing of this attempt blew the fill up, or its remeshing ran away or would need far too many triangles: declined at once
         bool blownUp;
         // it was declined only because it has LargeFill triangles and cuts the mesh: a fill of fewer triangles can still be sound
