@@ -7,8 +7,8 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    // #4081: a large fill starts from needles across the hole. Split to the asked length at once they stay needles: 1.5 million triangles where 150,000 are
-    // enough, and more than 15 minutes for one hole. So it is remeshed with longer edges first
+    // #4081: where no smooth fill is sound, the bare triangulation is refined: needles across the hole. Split to the asked length at once they stay needles, 1.5 million
+    // triangles where 150,000 are enough, and more than 15 minutes for one hole. So a large one is refined with longer edges first
     public class SmoothedHoleFillStepsTests
     {
         const double Never = 1e300;
@@ -59,22 +59,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal(a.VertexIndices().Select(v => (v, scale * a.GetVertex(v))), b.VertexIndices().Select(v => (v, b.GetVertex(v))));
         }
 
-        // the first remeshing, before the smoothing
-        [Fact]
-        public void ALargeSmoothFill_TakesLessThanHalfOfTheWork()
-        {
-            DMesh3 m = Cup(240, 0.02), at_once = Cup(240, 0.02);
-            SmoothedHoleFill f = Fill(m, 1, 5000), g = Fill(at_once, 1, Never);
-            Assert.True(f.Apply());
-            Assert.True(g.Apply());
-            Assert.Equal(1, f.AttemptCount);
-            AssertGood(m, f);
-            AssertGood(at_once, g);
-            Assert.InRange(f.FillTriangles.Length, 0.9 * g.FillTriangles.Length, 1.1 * g.FillTriangles.Length);
-            Assert.Equal(g.FillTriangles.Sum(t => at_once.GetTriArea(t)), f.FillTriangles.Sum(t => m.GetTriArea(t)), 0.05);
-            Assert.True(f.RemeshWork < 0.5 * g.RemeshWork, $"{f.RemeshWork} against {g.RemeshWork}");
-        }
-
         // the refinement of the bare triangulation, where no smooth fill is sound
         [Fact]
         public void TheBareTriangulation_IsRefinedWithLessWork_InItsPlane()
@@ -115,15 +99,15 @@ namespace geometry3Sharp.Tests
             AssertSameBits(at_once, m);
         }
 
-        public static IEnumerable<object[]> Frames() => Similarity.Names().SelectMany(n => new[] { new object[] { n[0], 1.0, 0.02, false }, new object[] { n[0], 0.5, 2.0, true } });
+        public static IEnumerable<object[]> Frames() => Similarity.Names();
 
         [Theory]
         [MemberData(nameof(Frames))]
-        public void InEveryFrame(string name, double factor, double steep, bool lid)
+        public void InEveryFrame(string name)
         {
             Similarity s = Similarity.ByName(name);
-            DMesh3 plain = Cup(64, steep, lid), m = Invariance.Transformed(plain, s);
-            SmoothedHoleFill f = Fill(plain, factor, 500), g = Fill(m, factor, 500);
+            DMesh3 plain = Cup(64, 2, true), m = Invariance.Transformed(plain, s);
+            SmoothedHoleFill f = Fill(plain, 0.5, 500), g = Fill(m, 0.5, 500);
             Assert.True(f.Apply());
             Assert.True(g.Apply());
             AssertGood(m, g);
@@ -131,23 +115,21 @@ namespace geometry3Sharp.Tests
             Assert.InRange(g.RemeshWork, 0.9 * f.RemeshWork, 1.1 * f.RemeshWork);
         }
 
-        [Theory]
-        [InlineData(0.02, false, 1)] [InlineData(2, true, 0.5)]
-        public void ScaledByAPowerOfTwo_ItIsTheSameFill(double steep, bool lid, double factor)
+        [Fact]
+        public void ScaledByAPowerOfTwo_ItIsTheSameFill()
         {
-            DMesh3 plain = Cup(64, steep, lid), big = Cup(64, steep, lid);
+            DMesh3 plain = Cup(64, 2, true), big = Cup(64, 2, true);
             MeshTransforms.Scale(big, 1024);
-            Assert.True(Fill(plain, factor, 500).Apply());
-            Assert.True(Fill(big, factor, 500).Apply());
+            Assert.True(Fill(plain, 0.5, 500).Apply());
+            Assert.True(Fill(big, 0.5, 500).Apply());
             AssertSameBits(plain, big, 1024);
         }
 
-        [Theory]
-        [InlineData(0.02, false, 1)] [InlineData(2, true, 0.5)]
-        public void TheSameInstance_Twice(double steep, bool lid, double factor)
+        [Fact]
+        public void TheSameInstance_Twice()
         {
-            DMesh3 a = Cup(64, steep, lid), b = Cup(64, steep, lid);
-            SmoothedHoleFill f = Fill(a, factor, 500);
+            DMesh3 a = Cup(64, 2, true), b = Cup(64, 2, true);
+            SmoothedHoleFill f = Fill(a, 0.5, 500);
             Assert.True(f.Apply());
             long work = f.RemeshWork;
             f.Mesh = b;
@@ -157,29 +139,25 @@ namespace geometry3Sharp.Tests
             AssertSameBits(a, b);
         }
 
-        // too few passes for the steps: all of them at the asked length
+        // where the refinement in steps gives no sound fill, the ways without steps follow (a rim with random notches)
         [Fact]
-        public void WithFewPasses_NoneIsSpentOnLongerEdges()
+        public void WhereTheStepsFail_TheOtherWaysFollow()
         {
-            DMesh3 m = Cup(64, 0.02), at_once = Cup(64, 0.02);
-            SmoothedHoleFill f = Fill(m, 1, 500), g = Fill(at_once, 1, Never);
-            f.InitialRemeshPasses = g.InitialRemeshPasses = 19;
+            const int N = 111;
+            DMesh3 m = Cup(N, 2, true);
+            var random = new Random(19);
+            var along = new double[N];
+            for (int i = 1; i < N; ++i) along[i] = along[i - 1] + 8 + 7 * Math.Cos(2 * Math.PI * (i - 1) / N);
+            double all = along[N - 1] + 8 + 7 * Math.Cos(2 * Math.PI * (N - 1) / N);
+            for (int i = 0; i < N; ++i) {
+                double t = 2 * Math.PI * along[i] / all, r = 1 + 0.2 * Math.Cos(3 * t) + 0.049 * (random.NextDouble() - 0.5), z = 0.049 * (random.NextDouble() - 0.5);
+                for (int k = 0; k < 4; ++k)
+                    m.SetVertex(k * N + i, new Vector3d((r + 0.02 * k) * Math.Cos(t), (r + 0.02 * k) * Math.Sin(t), k == 0 ? z : -2 * k));
+            }
+            SmoothedHoleFill f = Fill(m, 0.32, 500);
             Assert.True(f.Apply());
-            Assert.True(g.Apply());
-            AssertSameBits(at_once, m);
+            AssertGood(m, f);
         }
 
-        // a caller who sets up the remeshing keeps the length they asked for
-        [Fact]
-        public void WithAnOwnRemesher_TheirLengthStays()
-        {
-            DMesh3 m = Cup(64, 0.02), at_once = Cup(64, 0.02);
-            SmoothedHoleFill f = Fill(m, 1, 500), g = Fill(at_once, 1, Never);
-            f.ConfigureRemesherF = (r, first) => r.SetTargetEdgeLength(0.7 * f.TargetEdgeLength);
-            g.ConfigureRemesherF = (r, first) => r.SetTargetEdgeLength(0.7 * g.TargetEdgeLength);
-            Assert.True(f.Apply());
-            Assert.True(g.Apply());
-            AssertSameBits(at_once, m);
-        }
     }
 }

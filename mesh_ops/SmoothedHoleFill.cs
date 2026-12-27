@@ -1320,12 +1320,8 @@ namespace gs
                 remesh.SmoothSpeedT = SmoothAlpha;
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh, true);
-                // (a large fill in steps, see refine_to_length: its first triangles are needles across the hole)
-                bool steps = ConstrainToHoleInterior && !isTrial && ends_early && InitialRemeshPasses >= 4 * StepPasses && area_of(tris) > NeedleTriangles * triangle_area(targetEdgeLength);
                 for (int k = 0; k < InitialRemeshPasses; ++k) {
-                    if (steps) remesh.SetTargetEdgeLength(Math.Max(1, FirstStep >> (k / StepPasses)) * targetEdgeLength);
                     remesh.BasicRemeshPass();
-                    RemeshWork += remesh.Mesh.TriangleCount;
                     // (not the trial inside the hole, which has to get to its end to tell anything: without it the fill itself made 8 million triangles)
                     if (!(isTrial && ConstrainToHoleInterior) && ends_early && runs_away(remesh.Mesh, targetEdgeLength, ConstrainToHoleInterior ? OvershootTriangles : BlownUpTriangles, ConstrainToHoleInterior ? OvershootArea : BlownUpArea)) {
                         blownUp = true;
@@ -1691,7 +1687,7 @@ namespace gs
 
         // the most triangles that a fill checked by the last Apply() had (for tests of the cost)
         internal int MostTriangles;
-        internal long RemeshWork;           // (and the sum of the triangles of all passes of its remeshings, except those after the smoothing)
+        internal long RemeshWork;           // (and the sum of the triangles of all passes of its refinements)
         // the smoothing of this attempt blew the fill up, or its remeshing ran away or would need far too many triangles: declined at once
         bool blownUp;
         // it was declined only because it has LargeFill triangles and cuts the mesh: a fill of fewer triangles can still be sound
