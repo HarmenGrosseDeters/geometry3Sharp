@@ -615,6 +615,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Coordinates(rest), Coordinates(serial));
             Assert.Equal(0, MeshRobustRepairThickened.WithoutSheets(sheets, sheets, null).TriangleCount);
             Assert.Null(MeshRobustRepairThickened.WithoutSheets(m, m, () => true));
+            // (more sheets than rounds: the last round takes all that are left)
+            for (int i = 0; i < 4; ++i)
+                MeshEditor.Append(sheets, Sheet(new Vector3d(0, 4 + 2.8 * i, 0), 2.7));
+            Assert.Equal(0, MeshRobustRepairThickened.WithoutSheets(sheets, sheets, null).TriangleCount);
         }
 
         /// <summary> parts repaired one by one: the share is the largest of theirs, not that of the attempt as a whole </summary>
