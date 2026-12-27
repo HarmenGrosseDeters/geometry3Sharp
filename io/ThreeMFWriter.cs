@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text;
 using System.Xml;
+using g3.CoreMathPort;
 
 namespace g3
 {
@@ -277,6 +278,12 @@ namespace g3
                     return new IOWriteResult(IOCode.WriterError, "ThreeMFWriter: property group " + kv.Key + " has invalid Kind " + kv.Value.Kind);
                 if (kv.Value.Count <= 0)
                     return new IOWriteResult(IOCode.WriterError, "ThreeMFWriter: property group " + kv.Key + " must contain at least one entry");
+                if (kv.Value.Kind == ThreeMFPropertyGroupKind.BaseMaterials) {
+                    for (int mi = 0; mi < kv.Value.BaseMaterials.Count; ++mi) {
+                        if (kv.Value.BaseMaterials[mi] == null)
+                            return new IOWriteResult(IOCode.WriterError, "ThreeMFWriter: property group " + kv.Key + " contains a null base material entry at index " + mi);
+                    }
+                }
             }
 
             if (extensions.MeshExtensions != null && extensions.MeshExtensions.Count != vMeshes.Count)
@@ -290,7 +297,7 @@ namespace g3
                     return new IOWriteResult(IOCode.WriterError, "ThreeMFWriter: mesh " + i + " is null without a BeamLattice");
 
                 int triCount = mesh != null ? mesh.TriangleCount : 0;
-                bool wantGroupSets = extensions.WriteTriangleSetsFromGroups || (me != null && me.WriteTriangleSetsFromGroups);
+                bool wantGroupSets = (me == null || me.TriangleSets == null) && (extensions.WriteTriangleSetsFromGroups || (me != null && me.WriteTriangleSetsFromGroups));
                 if (wantGroupSets && mesh != null && mesh.HasTriangleGroups && triCount > 0)
                     anyPerMeshExt = true;
 
@@ -388,11 +395,13 @@ namespace g3
                     IMesh mesh = vMeshes[i].Mesh;
                     if (me != null && me.BeamLattice != null)
                         needBeamLatticeNs = true;
-                    if (me != null && me.TriangleSets != null && me.TriangleSets.Count > 0)
+                    if (me != null && me.TriangleSets != null) {
+                        if (me.TriangleSets.Count > 0)
+                            needTriangleSetsNs = true;
+                    } else if ((extensions.WriteTriangleSetsFromGroups || (me != null && me.WriteTriangleSetsFromGroups))
+                               && mesh != null && mesh.HasTriangleGroups && mesh.TriangleCount > 0) {
                         needTriangleSetsNs = true;
-                    else if ((extensions.WriteTriangleSetsFromGroups || (me != null && me.WriteTriangleSetsFromGroups))
-                             && mesh != null && mesh.HasTriangleGroups && mesh.TriangleCount > 0)
-                        needTriangleSetsNs = true;
+                    }
                 }
             }
 
@@ -552,15 +561,16 @@ namespace g3
 
                 if (extensions != null) {
                     IMesh singleMesh = meshes[0].Mesh;
-                    if (me != null && me.TriangleSets != null && me.TriangleSets.Count > 0) {
-                        write_triangle_sets(xml, me.TriangleSets, ci);
+                    if (me != null && me.TriangleSets != null) {
+                        if (me.TriangleSets.Count > 0)
+                            write_triangle_sets(xml, me.TriangleSets, extensions.WriteTriangleSetRanges, ci);
                     } else if ((extensions.WriteTriangleSetsFromGroups || (me != null && me.WriteTriangleSetsFromGroups))
                                && singleMesh != null && singleMesh.HasTriangleGroups && singleMesh.TriangleCount > 0) {
                         Func<int, string> nameFn = (me != null && me.TriangleSetNameFunc != null) ? me.TriangleSetNameFunc : extensions.TriangleSetNameFunc;
                         Func<int, string> idFn = (me != null && me.TriangleSetIdentifierFunc != null) ? me.TriangleSetIdentifierFunc : extensions.TriangleSetIdentifierFunc;
                         List<ThreeMFTriangleSet> groupSets = build_triangle_sets_from_groups(singleMesh, nameFn, idFn, ci);
                         if (groupSets.Count > 0)
-                            write_triangle_sets(xml, groupSets, ci);
+                            write_triangle_sets(xml, groupSets, extensions.WriteTriangleSetRanges, ci);
                     }
 
                     if (me != null && me.BeamLattice != null)
@@ -612,7 +622,7 @@ namespace g3
         }
 
 
-        static void write_triangle_sets(XmlWriter xml, IReadOnlyList<ThreeMFTriangleSet> sets, CultureInfo ci)
+        static void write_triangle_sets(XmlWriter xml, IReadOnlyList<ThreeMFTriangleSet> sets, bool useRanges, CultureInfo ci)
         {
             string tns = ThreeMFExtensions.TriangleSetsNamespace;
             xml.WriteStartElement("t", "trianglesets", tns);
@@ -625,23 +635,36 @@ namespace g3
                 if (ts.TriangleIndices.Count > 0) {
                     List<int> sorted = new List<int>(ts.TriangleIndices);
                     sorted.Sort();
-                    int pos = 0;
-                    while (pos < sorted.Count) {
-                        int start = sorted[pos];
-                        int end = start;
-                        pos++;
-                        while (pos < sorted.Count && (sorted[pos] == end || sorted[pos] == end + 1)) {
-                            end = sorted[pos];
+                    if (useRanges) {
+                        int pos = 0;
+                        while (pos < sorted.Count) {
+                            int start = sorted[pos];
+                            int end = start;
                             pos++;
+                            while (pos < sorted.Count && (sorted[pos] == end || sorted[pos] == end + 1)) {
+                                end = sorted[pos];
+                                pos++;
+                            }
+                            if (end > start) {
+                                xml.WriteStartElement("t", "refrange", tns);
+                                xml.WriteAttributeString("startindex", start.ToString(ci));
+                                xml.WriteAttributeString("endindex", end.ToString(ci));
+                                xml.WriteEndElement();
+                            } else {
+                                xml.WriteStartElement("t", "ref", tns);
+                                xml.WriteAttributeString("index", start.ToString(ci));
+                                xml.WriteEndElement();
+                            }
                         }
-                        if (end > start) {
-                            xml.WriteStartElement("t", "refrange", tns);
-                            xml.WriteAttributeString("startindex", start.ToString(ci));
-                            xml.WriteAttributeString("endindex", end.ToString(ci));
-                            xml.WriteEndElement();
-                        } else {
+                    } else {
+                        int prev = -1;
+                        for (int pos = 0; pos < sorted.Count; ++pos) {
+                            int idx = sorted[pos];
+                            if (pos > 0 && idx == prev)
+                                continue;
+                            prev = idx;
                             xml.WriteStartElement("t", "ref", tns);
-                            xml.WriteAttributeString("index", start.ToString(ci));
+                            xml.WriteAttributeString("index", idx.ToString(ci));
                             xml.WriteEndElement();
                         }
                     }
@@ -649,6 +672,34 @@ namespace g3
                 xml.WriteEndElement();
             }
             xml.WriteEndElement();
+        }
+
+
+        static double beam_length_scale_safe(Vector3d p1, Vector3d p2)
+        {
+            int preShift = 0;
+            double dx = p2.x - p1.x;
+            double dy = p2.y - p1.y;
+            double dz = p2.z - p1.z;
+            if (!MathUtil.IsFinite(dx) || !MathUtil.IsFinite(dy) || !MathUtil.IsFinite(dz)) {
+                double mCoord = Math.Max(
+                    Math.Max(Math.Abs(p1.x), Math.Max(Math.Abs(p1.y), Math.Abs(p1.z))),
+                    Math.Max(Math.Abs(p2.x), Math.Max(Math.Abs(p2.y), Math.Abs(p2.z))));
+                if (mCoord == 0.0 || !MathUtil.IsFinite(mCoord))
+                    return 0.0;
+                preShift = BeamLattice3.BinaryExponent(mCoord);
+                dx = CoreMath.Ldexp(p2.x, -preShift) - CoreMath.Ldexp(p1.x, -preShift);
+                dy = CoreMath.Ldexp(p2.y, -preShift) - CoreMath.Ldexp(p1.y, -preShift);
+                dz = CoreMath.Ldexp(p2.z, -preShift) - CoreMath.Ldexp(p1.z, -preShift);
+            }
+            double m = Math.Max(Math.Abs(dx), Math.Max(Math.Abs(dy), Math.Abs(dz)));
+            if (m == 0.0)
+                return 0.0;
+            int e = BeamLattice3.BinaryExponent(m);
+            double x = CoreMath.Ldexp(dx, -e);
+            double y = CoreMath.Ldexp(dy, -e);
+            double z = CoreMath.Ldexp(dz, -e);
+            return CoreMath.Ldexp(Math.Sqrt(x * x + y * y + z * z), e + preShift);
         }
 
 
@@ -662,13 +713,16 @@ namespace g3
                     BeamLatticeBeam b = lattice.Beams[i];
                     Vector3d p1 = lattice.Nodes[b.V1];
                     Vector3d p2 = lattice.Nodes[b.V2];
-                    double len = (p2 - p1).Length;
+                    double len = beam_length_scale_safe(p1, p2);
                     if (len > 0.0 && MathUtil.IsFinite(len) && len < shortestBeam)
                         shortestBeam = len;
                 }
-                minLength = MathUtil.IsFinite(shortestBeam) ? Math.Min(0.0001, 0.5 * shortestBeam) : 0.0001;
-                if (minLength < 1e-9)
-                    minLength = 1e-9;
+                if (MathUtil.IsFinite(shortestBeam)) {
+                    double half = 0.5 * shortestBeam;
+                    minLength = Math.Min(0.0001, half > 0.0 ? half : shortestBeam);
+                } else {
+                    minLength = 0.0001;
+                }
             }
             xml.WriteStartElement("b", "beamlattice", bns);
             xml.WriteAttributeString("minlength", MeshIOUtil.FormatDouble(minLength));

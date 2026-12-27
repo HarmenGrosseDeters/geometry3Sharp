@@ -24,8 +24,11 @@ namespace g3
     /// optionally tessellated when <see cref="TessellateBeamLattices"/> is true). Per-vertex color transfer is opt-in
     /// via <see cref="TransferColorsToVertices"/>. Damaged extra data (colors, properties, duplicate resource ids,
     /// invalid triangle-set refs/ranges, and beam-lattice metadata/beams) emits a warning and drops only the damaged
-    /// item while keeping the mesh. Other extensions (slices, textures, ...) are skipped with a warning if listed in
-    /// <c>requiredextensions</c>. ReadOptions.AllowNonFiniteCoordinates is honored.
+    /// item while keeping the mesh; on objects with triangles, non-budget beam-lattice transform/scaling/tessellation
+    /// failures also warn and drop only the beam lattice (or offending beam), whereas standalone beam-lattice-only
+    /// objects return <see cref="IOCode.FileParsingError"/> on singular or invalid transforms. Other extensions
+    /// (slices, textures, ...) are skipped with a warning if listed in <c>requiredextensions</c>.
+    /// ReadOptions.AllowNonFiniteCoordinates is honored.
     /// The namespace of the 3MF 0.93 drafts (<see cref="LegacyNamespace"/>) is read like the core namespace. A model part
     /// whose root is not a model of one of the two is an error; an unknown unit, an object without triangles or beams, a repeated
     /// object id and a required extension that may carry geometry give a warning.
@@ -132,6 +135,8 @@ namespace g3
         long nParsed, nAppended;
         long nParsedVertices, nParsedTriangles, nParsedBeams, nTriSetRefs, nValidatedSetSpan;
         long nAppendedVertices, nAppendedTriangles, nAppendedBeams;
+        int nextFreePropertyGroupId;
+        int expandWarned, expandSuppressed;
         ZipChecksums checksums;
         ThreeMFExtensions.ByteCounter decompressedBytes;
         const int MaxDetailedWarningsPerPart = 25;
@@ -261,11 +266,18 @@ namespace g3
                 throw new OperationCanceledException("3MF read cancelled", Cancel);
         }
 
+        void emit_expand_warning(string message)
+        {
+            emit_part_warning(ref expandWarned, ref expandSuppressed, message);
+        }
+
         IOReadResult read(Stream stream, IMeshBuilder builder)
         {
             nParsed = nAppended = 0;
             nParsedVertices = nParsedTriangles = nParsedBeams = nTriSetRefs = nValidatedSetSpan = nParsedProps = 0;
             nAppendedVertices = nAppendedTriangles = nAppendedBeams = 0;
+            nextFreePropertyGroupId = 1;
+            expandWarned = expandSuppressed = 0;
             Extensions = new ThreeMFExtensionData();
             ThreeMFExtensionData pendingExtensions = new ThreeMFExtensionData();
 
@@ -290,6 +302,10 @@ namespace g3
             ZipArchive zip = null;
             try {
                 zip = new ZipArchive(stream, ZipArchiveMode.Read, true);
+                if (MaxEntries > 0 && zip.Entries.Count > MaxEntries) {
+                    zip.Dispose();
+                    return cap_exceeded("MaxEntries", MaxEntries);
+                }
                 checksums = new ZipChecksums(stream, zip);
             } catch (Exception e) {
                 if (zip != null)
@@ -298,8 +314,6 @@ namespace g3
             }
 
             using (zip) {
-                if (MaxEntries > 0 && zip.Entries.Count > MaxEntries)
-                    return cap_exceeded("MaxEntries", MaxEntries);
                 if (checksums.Known == false)
                     emit_warning("the checksums of the 3MF package are not readable: damaged data is not noticed");
                 if (Cancel.IsCancellationRequested)
@@ -359,6 +373,8 @@ namespace g3
                 }
                 if (nMeshes == 0)
                     emit_warning("3MF file has no build items");
+                if (expandSuppressed > 0)
+                    emit_warning("3MF expansion had " + expandSuppressed + " additional warnings (suppressed)");
             }
             Extensions = pendingExtensions;
             return IOReadResult.Ok;
@@ -489,6 +505,7 @@ namespace g3
                 IgnoreComments = true,
                 IgnoreWhitespace = true,
                 DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null,
                 MaxCharactersInDocument = 0
             };
             using (Stream s = open_checked_xml(entry))
@@ -940,7 +957,9 @@ namespace g3
                 return validation;
             if (partSuppressed > 0)
                 emit_warning("3MF part " + path + " had " + partSuppressed + " additional extension warnings (suppressed)");
-            register_property_groups(part, pendingExtensions);
+            IOReadResult regResult = register_property_groups(part, pendingExtensions);
+            if (regResult.code != IOCode.Ok)
+                return regResult;
             return IOReadResult.Ok;
         }
 
@@ -1218,7 +1237,7 @@ namespace g3
         }
 
 
-        static void register_property_groups(ModelPart3MF part, ThreeMFExtensionData pendingExtensions)
+        IOReadResult register_property_groups(ModelPart3MF part, ThreeMFExtensionData pendingExtensions)
         {
             foreach (KeyValuePair<int, ThreeMFPropertyGroup> kv in part.PropertyGroups) {
                 if (kv.Value.Count == 0)
@@ -1226,11 +1245,13 @@ namespace g3
                 int localId = kv.Key;
                 int exposedId = localId;
                 if (pendingExtensions.PropertyGroups.ContainsKey(exposedId)) {
-                    exposedId = 1;
-                    foreach (int existing in pendingExtensions.PropertyGroups.Keys) {
-                        if (existing >= exposedId)
-                            exposedId = existing + 1;
-                    }
+                    while (nextFreePropertyGroupId < int.MaxValue && pendingExtensions.PropertyGroups.ContainsKey(nextFreePropertyGroupId))
+                        nextFreePropertyGroupId++;
+                    if (nextFreePropertyGroupId == int.MaxValue && pendingExtensions.PropertyGroups.ContainsKey(int.MaxValue))
+                        return new IOReadResult(IOCode.FileParsingError, "3MF file exhausted positive property group resource IDs");
+                    exposedId = nextFreePropertyGroupId;
+                    if (nextFreePropertyGroupId < int.MaxValue)
+                        nextFreePropertyGroupId++;
                 }
                 part.ExposedPropertyGroupIds[localId] = exposedId;
                 if (exposedId == localId) {
@@ -1241,6 +1262,7 @@ namespace g3
                     pendingExtensions.PropertyGroups[exposedId] = ThreeMFPropertyGroup.CreateColorGroup(exposedId, kv.Value.Colors);
                 }
             }
+            return IOReadResult.Ok;
         }
 
 
@@ -1399,9 +1421,13 @@ namespace g3
         }
 
 
-        IOReadResult transform_beam_lattice(BeamLattice3 src, Matrix4x3 transform, double scale, out BeamLattice3 dst)
+        IOReadResult transform_beam_lattice(BeamLattice3 src, Matrix4x3 transform, double scale, bool dropOffendingBeams, out bool isPositionError, out BeamLattice3 dst)
         {
+            isPositionError = false;
             dst = null;
+            if (!transform.R.Row0.IsFinite || !transform.R.Row1.IsFinite || !transform.R.Row2.IsFinite)
+                return new IOReadResult(IOCode.FileParsingError, "3MF beam lattice transform contains non-finite entries");
+
             double detSign = ExactPredicates.Orient3d(Vector3d.Zero, transform.R.Row0, transform.R.Row1, transform.R.Row2);
             if (detSign == 0.0)
                 return new IOReadResult(IOCode.FileParsingError, "3MF beam lattice transform is singular (determinant 0)");
@@ -1436,7 +1462,7 @@ namespace g3
                 double rMin = Math.Min(r0, Math.Min(r1, r2));
                 double rMax = Math.Max(r0, Math.Max(r1, r2));
                 if ((rMax / rMin) > (1.0 + 1e-6) || Math.Abs(unitDet - 1.0) > 1e-6)
-                    emit_warning("3MF beam lattice uses non-uniform or shear transform; radii are scaled by |det|^(1/3)");
+                    emit_expand_warning("3MF beam lattice uses non-uniform or shear transform; radii are scaled by |det|^(1/3)");
                 // Compute |det(R)|^(1/3) = (normDet * 2^(e0+e1+e2))^(1/3) in exponent-split form without overflow/underflow.
                 int sumE = e0 + e1 + e2;
                 int q = sumE >= 0 ? sumE / 3 : (sumE - 2) / 3;
@@ -1464,8 +1490,10 @@ namespace g3
                 if ((i & 4095) == 0)
                     throw_if_cancelled();
                 Vector3d p = scale * transform.Apply(src.Nodes[i]);
-                if (ReadOptions.RejectsPosition(readOptions, p.x, p.y, p.z))
+                if (ReadOptions.RejectsPosition(readOptions, p.x, p.y, p.z)) {
+                    isPositionError = true;
                     return ReadOptions.NonFinitePosition(p.x, p.y, p.z);
+                }
                 result.Nodes.Add(p);
             }
             result.Beams.Capacity = src.Beams.Count;
@@ -1475,8 +1503,13 @@ namespace g3
                 BeamLatticeBeam b = src.Beams[i];
                 double br1 = (totalScale == 1.0) ? b.R1 : b.R1 * totalScale;
                 double br2 = (totalScale == 1.0) ? b.R2 : b.R2 * totalScale;
-                if (!MathUtil.IsFinite(br1) || br1 <= 0.0 || !MathUtil.IsFinite(br2) || br2 <= 0.0)
+                if (!MathUtil.IsFinite(br1) || br1 <= 0.0 || !MathUtil.IsFinite(br2) || br2 <= 0.0) {
+                    if (dropOffendingBeams) {
+                        emit_expand_warning("3MF beam lattice beam " + i + " scaled radius is not finite or positive; skipping beam");
+                        continue;
+                    }
                     return new IOReadResult(IOCode.FileParsingError, "3MF beam lattice scaled beam radius is not finite or positive");
+                }
                 result.Beams.Add(new BeamLatticeBeam(b.V1, b.V2, br1, br2, b.Cap1, b.Cap2));
             }
             dst = result;
@@ -1498,9 +1531,12 @@ namespace g3
             long setElemCost = 0;
             if (obj.Mesh != null && obj.Mesh.TriangleSets != null) {
                 setElemCost = obj.Mesh.TriangleSets.Count;
+                int setCostOps = 0;
                 for (int si = 0; si < obj.Mesh.TriangleSets.Count; ++si) {
                     RawTriangleSet rts = obj.Mesh.TriangleSets[si];
                     for (int ri = 0; ri < rts.Ranges.Count; ++ri) {
+                        if ((setCostOps++ & 4095) == 0)
+                            throw_if_cancelled();
                         long span = (long)rts.Ranges[ri].End - rts.Ranges[ri].Start + 1;
                         if (span > MaxElements - setElemCost)
                             return too_large();
@@ -1525,11 +1561,12 @@ namespace g3
 
             bool hasBeams = obj.Mesh != null && obj.Mesh.BeamLattice != null && obj.Mesh.BeamLattice.Beams.Count > 0;
             if (obj.Components.Count == 0 && (obj.Mesh == null || (obj.Mesh.Triangles.Count == 0 && !hasBeams)))
-                emit_warning("3MF object " + (obj.Name ?? "without name") + " in " + path + " has no triangles");
+                emit_expand_warning("3MF object " + (obj.Name ?? "without name") + " in " + path + " has no triangles");
 
             if (obj.Mesh != null) {
                 Mesh3MF mesh = obj.Mesh;
-                bool skipRawVertices = TessellateBeamLattices && mesh.BeamLattice != null && mesh.Triangles.Count == 0;
+                bool hasTriangles = mesh.Triangles.Count > 0;
+                bool skipRawVertices = TessellateBeamLattices && mesh.BeamLattice != null && mesh.BeamLattice.Beams.Count > 0 && !hasTriangles;
 
                 if (!skipRawVertices) {
                     // Optional deterministic integer-accumulated per-vertex color transfer (canonical triangle order, double divide).
@@ -1584,10 +1621,14 @@ namespace g3
                         if (wantGroups)
                             triGroups = new int[mesh.Triangles.Count];
                         triIdMap = new int[mesh.Triangles.Count];
-                        for (int ti = 0; ti < triIdMap.Length; ++ti)
+                        for (int ti = 0; ti < triIdMap.Length; ++ti) {
+                            if ((ti & 4095) == 0)
+                                throw_if_cancelled();
                             triIdMap[ti] = -1;
+                        }
                         localSets = new List<ThreeMFTriangleSet>(mesh.TriangleSets.Count);
                         bool warnedOverlap = false;
+                        int rangeOp = 0;
                         for (int si = 0; si < mesh.TriangleSets.Count; ++si) {
                             RawTriangleSet rts = mesh.TriangleSets[si];
                             int gid = wantGroups ? nextGroupId++ : 0;
@@ -1596,9 +1637,11 @@ namespace g3
                                 for (int ri = 0; ri < rts.Ranges.Count; ++ri) {
                                     RawRefRange range = rts.Ranges[ri];
                                     for (int idx = range.Start; idx <= range.End; ++idx) {
+                                        if ((rangeOp++ & 4095) == 0)
+                                            throw_if_cancelled();
                                         if (triGroups[idx] != 0 && triGroups[idx] != gid && !warnedOverlap) {
                                             warnedOverlap = true;
-                                            emit_warning("3MF overlapping triangle sets overwrite earlier triangle group assignments");
+                                            emit_expand_warning("3MF overlapping triangle sets overwrite earlier triangle group assignments");
                                         }
                                         triGroups[idx] = gid;
                                     }
@@ -1651,6 +1694,7 @@ namespace g3
                     }
 
                     if (localSets != null && triIdMap != null) {
+                        int rangeOp = 0;
                         for (int si = 0; si < mesh.TriangleSets.Count; ++si) {
                             RawTriangleSet rts = mesh.TriangleSets[si];
                             ThreeMFTriangleSet outSet = localSets[si];
@@ -1659,6 +1703,8 @@ namespace g3
                                 for (int ri = 0; ri < rts.Ranges.Count; ++ri) {
                                     RawRefRange range = rts.Ranges[ri];
                                     for (int idx = range.Start; idx <= range.End; ++idx) {
+                                        if ((rangeOp++ & 4095) == 0)
+                                            throw_if_cancelled();
                                         int emittedTid = triIdMap[idx];
                                         if (emittedTid >= 0 && seen.Add(emittedTid))
                                             outSet.TriangleIndices.Add(emittedTid);
@@ -1670,52 +1716,93 @@ namespace g3
                     }
 
                     if (nInvalid > 0)
-                        emit_warning(string.Format("skipped {0} invalid 3MF triangles", nInvalid));
+                        emit_expand_warning(string.Format("skipped {0} invalid 3MF triangles", nInvalid));
                 }
 
                 if (mesh.BeamLattice != null) {
+                    bool isPosErr;
                     BeamLattice3 transformed;
-                    IOReadResult beamRes = transform_beam_lattice(mesh.BeamLattice, transform, scale, out transformed);
-                    if (beamRes.code != IOCode.Ok)
-                        return beamRes;
-                    meshExt.BeamLattices.Add(transformed);
-                    pendingExtensions.BeamLattices.Add(transformed);
+                    IOReadResult beamRes = transform_beam_lattice(mesh.BeamLattice, transform, scale, hasTriangles, out isPosErr, out transformed);
+                    if (beamRes.code != IOCode.Ok) {
+                        if (hasTriangles && !isPosErr) {
+                            emit_expand_warning(beamRes.message + "; skipping beam lattice");
+                            transformed = null;
+                        } else {
+                            return beamRes;
+                        }
+                    }
+                    if (transformed != null && (transformed.Beams.Count > 0 || mesh.BeamLattice.Beams.Count == 0)) {
+                        meshExt.BeamLattices.Add(transformed);
+                        pendingExtensions.BeamLattices.Add(transformed);
 
-                    if (TessellateBeamLattices && transformed.Beams.Count > 0) {
-                        long remTri = MaxTriangles > 0
-                            ? Math.Min(BeamLattice3.MaxTessellatedTriangles, MaxTriangles - nAppendedTriangles)
-                            : BeamLattice3.MaxTessellatedTriangles;
-                        long remVert = MaxVertices > 0 ? MaxVertices - nAppendedVertices : long.MaxValue;
-                        long remElem = MaxElements - nAppended;
-                        if (remTri <= 0)
-                            return cap_exceeded("MaxTriangles", MaxTriangles);
-                        if (remVert <= 0)
-                            return cap_exceeded("MaxVertices", MaxVertices);
-                        if (remElem <= 0)
-                            return too_large();
+                        if (TessellateBeamLattices && transformed.Beams.Count > 0) {
+                            long remTri = MaxTriangles > 0
+                                ? Math.Min(BeamLattice3.MaxTessellatedTriangles, MaxTriangles - nAppendedTriangles)
+                                : BeamLattice3.MaxTessellatedTriangles;
+                            long remVert = MaxVertices > 0 ? MaxVertices - nAppendedVertices : long.MaxValue;
+                            long remElem = MaxElements - nAppended;
+                            if (remTri <= 0)
+                                return cap_exceeded("MaxTriangles", MaxTriangles);
+                            if (remVert <= 0)
+                                return cap_exceeded("MaxVertices", MaxVertices);
+                            if (remElem <= 0)
+                                return too_large();
 
-                        DMesh3 latMesh;
-                        string tessErr;
-                        ProgressCancel cancelBridge = Cancel.CanBeCanceled ? new ProgressCancel(() => Cancel.IsCancellationRequested) : null;
-                        if (!transformed.TryToDMesh3(BeamLatticeRadialSegments, remTri, remVert, remElem, cancelBridge, out latMesh, out tessErr))
-                            return new IOReadResult(IOCode.FileParsingError, tessErr);
+                            DMesh3 latMesh = null;
+                            string tessErr = string.Empty;
+                            bool tessOk = false;
+                            bool tessThrew = false;
+                            ProgressCancel cancelBridge = Cancel.CanBeCanceled ? new ProgressCancel(() => Cancel.IsCancellationRequested) : null;
+                            try {
+                                tessOk = transformed.TryToDMesh3(BeamLatticeRadialSegments, remTri, remVert, remElem, cancelBridge, out latMesh, out tessErr);
+                            } catch (InvalidOperationException ex) {
+                                tessThrew = true;
+                                tessErr = ex.Message;
+                            }
+                            if (!tessOk) {
+                                if (tessThrew) {
+                                    bool isNonFinite = tessErr.IndexOf("non-finite", StringComparison.OrdinalIgnoreCase) >= 0;
+                                    if (hasTriangles && (!isNonFinite || (readOptions != null && readOptions.AllowNonFiniteCoordinates))) {
+                                        emit_expand_warning(tessErr + "; skipping beam lattice tessellation");
+                                        latMesh = null;
+                                    } else {
+                                        return new IOReadResult(IOCode.FileParsingError, tessErr);
+                                    }
+                                } else if (tessErr.Contains("MaxTriangles")) {
+                                    return MaxTriangles > 0 ? cap_exceeded("MaxTriangles", MaxTriangles) : new IOReadResult(IOCode.FileParsingError, tessErr);
+                                } else if (tessErr.Contains("MaxVertices")) {
+                                    return cap_exceeded("MaxVertices", MaxVertices);
+                                } else if (tessErr.Contains("MaxElements")) {
+                                    return too_large();
+                                } else if (tessErr.Contains("MaxTessellatedTriangles")) {
+                                    return new IOReadResult(IOCode.FileParsingError, tessErr);
+                                } else if (hasTriangles) {
+                                    emit_expand_warning(tessErr + "; skipping beam lattice tessellation");
+                                    latMesh = null;
+                                } else {
+                                    return new IOReadResult(IOCode.FileParsingError, tessErr);
+                                }
+                            }
 
-                        nAppendedVertices += latMesh.VertexCount;
-                        nAppendedTriangles += latMesh.TriangleCount;
-                        if (add_appended((long)latMesh.VertexCount + latMesh.TriangleCount) == false)
-                            return too_large();
+                            if (latMesh != null) {
+                                nAppendedVertices += latMesh.VertexCount;
+                                nAppendedTriangles += latMesh.TriangleCount;
+                                if (add_appended((long)latMesh.VertexCount + latMesh.TriangleCount) == false)
+                                    return too_large();
 
-                        int[] lmap = new int[latMesh.MaxVertexID];
-                        foreach (int vid in latMesh.VertexIndices())
-                            lmap[vid] = builder.AppendVertex(new NewVertexInfo(latMesh.GetVertex(vid)));
-                        foreach (int tid in latMesh.TriangleIndices()) {
-                            Index3i t = latMesh.GetTriangle(tid);
-                            int outTid = wantGroups
-                                ? builder.AppendTriangle(lmap[t.a], lmap[t.b], lmap[t.c], 0)
-                                : builder.AppendTriangle(lmap[t.a], lmap[t.b], lmap[t.c]);
-                            if (outTid >= 0 && hasAnyProps) {
-                                meshExt.TriangleProperties.Add(ThreeMFTriangleProperty.None);
-                                meshExt.TriangleColors.Add(null);
+                                int[] lmap = new int[latMesh.MaxVertexID];
+                                foreach (int vid in latMesh.VertexIndices())
+                                    lmap[vid] = builder.AppendVertex(new NewVertexInfo(latMesh.GetVertex(vid)));
+                                foreach (int tid in latMesh.TriangleIndices()) {
+                                    Index3i t = latMesh.GetTriangle(tid);
+                                    int outTid = wantGroups
+                                        ? builder.AppendTriangle(lmap[t.a], lmap[t.b], lmap[t.c], 0)
+                                        : builder.AppendTriangle(lmap[t.a], lmap[t.b], lmap[t.c]);
+                                    if (outTid >= 0 && hasAnyProps) {
+                                        meshExt.TriangleProperties.Add(ThreeMFTriangleProperty.None);
+                                        meshExt.TriangleColors.Add(null);
+                                    }
+                                }
                             }
                         }
                     }

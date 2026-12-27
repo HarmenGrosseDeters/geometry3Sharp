@@ -309,14 +309,16 @@ namespace g3
         public IReadOnlyList<ThreeMFTriangleProperty>? TriangleProperties { get; set; }
         /// <summary>
         /// When true and the mesh has triangle groups (<c>IMesh.HasTriangleGroups</c>), emit <c>t:trianglesets</c>
-        /// with one set per distinct group ID (in ascending order), collapsing contiguous runs into <c>t:refrange</c>.
+        /// with one set per distinct group ID (in ascending order). Emits sorted, deduplicated <c>t:ref</c> elements
+        /// by default; set <see cref="ThreeMFWriteExtensions.WriteTriangleSetRanges"/> to true to collapse contiguous
+        /// runs into <c>t:refrange</c>.
         /// </summary>
         public bool WriteTriangleSetsFromGroups { get; set; }
         /// <summary>Optional callback mapping a triangle group ID to <c>t:triangleset/@name</c>.</summary>
         public Func<int, string>? TriangleSetNameFunc { get; set; }
         /// <summary>Optional callback mapping a triangle group ID to <c>t:triangleset/@identifier</c>.</summary>
         public Func<int, string>? TriangleSetIdentifierFunc { get; set; }
-        /// <summary>Optional explicit triangle sets (takes precedence over <see cref="WriteTriangleSetsFromGroups"/>).</summary>
+        /// <summary>Optional explicit triangle sets (takes precedence over <see cref="WriteTriangleSetsFromGroups"/>, including when empty).</summary>
         public IReadOnlyList<ThreeMFTriangleSet>? TriangleSets { get; set; }
         /// <summary>
         /// Optional beam lattice (<c>b:beamlattice</c>) written inside this object's <c>mesh</c>.
@@ -345,6 +347,13 @@ namespace g3
         /// that does not supply explicit <see cref="ThreeMFMeshWriteExtensions.TriangleSets"/>.
         /// </summary>
         public bool WriteTriangleSetsFromGroups { get; set; }
+
+        /// <summary>
+        /// When false (default), <c>t:trianglesets</c> emits sorted, deduplicated <c>t:ref</c> elements so
+        /// <c>lib3mf 2.5.0</c> strict mode loads them with zero warnings. When true, contiguous runs are collapsed
+        /// into <c>t:refrange</c> elements (3MF Core Specification 1.3/1.4 section 5.3).
+        /// </summary>
+        public bool WriteTriangleSetRanges { get; set; }
 
         /// <summary>Optional default callback mapping a triangle group ID to <c>t:triangleset/@name</c>.</summary>
         public Func<int, string>? TriangleSetNameFunc { get; set; }

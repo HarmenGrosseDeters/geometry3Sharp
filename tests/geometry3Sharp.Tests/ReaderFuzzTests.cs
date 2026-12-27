@@ -454,6 +454,70 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void MutatedFiles_OkMeansFiniteCoordinates_G3Mesh() => AssertMutatedFilesReadSafely("g3mesh", true, true);
 
+        [Fact]
+        public void MutatedFiles_ReadSafely_ThreeMFExt_AllOptionsEnabled()
+        {
+            byte[] valid = WriteThreeMFExt();
+            Assert.Equal("", CheckThreeMFExtAllOptions(valid));
+            var failures = new List<string>();
+            for (int seed = 0; seed < CasesPerFormat; ++seed) {
+                var rand = new Random(seed * 7919 + 9341);
+                byte[] data = Mutate(valid, false, rand, out string what);
+                string failure = CheckThreeMFExtAllOptions(data);
+                if (failure != "")
+                    failures.Add($"3mf-ext-allopts seed {seed} ({what}): {failure}");
+                if (failure.StartsWith("no result"))
+                    break;
+            }
+            Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
+        }
+
+        static string CheckThreeMFExtAllOptions(byte[] data)
+        {
+            IOReadResult result = default(IOReadResult);
+            DMesh3Builder builder = new DMesh3Builder();
+            long allocated = 0;
+            Exception thrown = null;
+            bool finished = Timed.Finishes(() => {
+                try {
+#if NETCOREAPP
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+#endif
+                    System.Threading.Thread.CurrentThread.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+                    var reader = new ThreeMFReader {
+                        ApplyTriangleSetsToGroups = true,
+                        TransferColorsToVertices = true,
+                        TessellateBeamLattices = true
+                    };
+                    result = reader.Read(new MemoryStream(data, false), ReadOptions.Defaults, builder);
+#if NETCOREAPP
+                    allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+#endif
+                } catch (Exception e) {
+                    thrown = e;
+                }
+            }, TimeBudget);
+            if (!finished)
+                return $"no result after {TimeBudget.TotalSeconds} s";
+            if (thrown != null && ParseErrorTypes.Contains(thrown.GetType()) == false)
+                return "threw " + thrown.GetType().Name + ": " + thrown.Message + " at " + string.Join(" < ", (thrown.StackTrace ?? "").Split('\n').Select(l => l.Trim()).Where(l => l.Contains("g3.")).Take(2));
+            long budget = 64L * 1024 * 1024 + 4000L * data.Length;
+            if (allocated > budget)
+                return $"allocated {allocated / (1024 * 1024)} MB for {data.Length} bytes of input ({result.code})";
+            if (result.code != IOCode.Ok)
+                return "";
+            foreach (DMesh3 mesh in builder.Meshes) {
+                if (mesh.VertexCount > data.Length || mesh.TriangleCount > data.Length)
+                    return $"Ok with {mesh.VertexCount} vertices / {mesh.TriangleCount} triangles from {data.Length} bytes";
+                string problem = StructureProblem(mesh);
+                if (problem != "")
+                    return "Ok with an invalid mesh: " + problem;
+                if (mesh.Vertices().All(v => v.IsFinite) == false)
+                    return "Ok with non-finite coordinates";
+            }
+            return "";
+        }
+
         // ---- Triangle's .node / .poly / .ele (g3cli TrianglePolyFormat, also used by Meshing2Benchmark): text, read from strings ----
 
         static string ValidTriangleFile(string kind)
