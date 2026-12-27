@@ -10,8 +10,8 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// The first mesh of MeshOffset with LargerCells: an octree with cells of h to 4 h, larger where the offset surface is proven to be nearly flat, contoured with fans between the sizes,
-    /// with its certificate and its check for missing surface. MeshOffset repairs the rest and reports (MeshOffsetLarger.cs)
+    /// The offset surface on an octree with cells of h to 4 h, larger where the surface is proven to be nearly flat, contoured with fans between the sizes, with its certificate and its check for
+    /// missing surface (#3201; the first mesh of an option of MeshOffset). It works on a model of size about 1 near the origin, where MeshOffset brings its input: its margins for rounding are absolute
     /// </summary>
     internal partial class LargeCellContour
     {
@@ -20,19 +20,6 @@ namespace gs
         public int MoreDepthForBigCells = 2;
         public int MaxCoarseLevel = 2;
         internal HashSet<long>[] SmallCells;        // per level
-        // (besides those that are)
-        internal void KeepSmall(IEnumerable<Vector3i> cells, int rings)
-        {
-            var at = new HashSet<Vector3i>(cells);
-            if (SmallCells == null) SmallCells = new HashSet<long>[MaxCoarseLevel + 1];
-            for (int k = 1; k <= MaxCoarseLevel; ++k) {
-                var set = SmallCells[k] = SmallCells[k] ?? new HashSet<long>(EdgeKeyComparer.Instance);
-                foreach (Vector3i c in at) {
-                    int x0 = Math.Max(0, c.x - rings) >> k, y0 = Math.Max(0, c.y - rings) >> k, z0 = Math.Max(0, c.z - rings) >> k;
-                    for (int l = z0; l <= (c.z + rings) >> k; ++l) for (int j = y0; j <= (c.y + rings) >> k; ++j) for (int i = x0; i <= (c.x + rings) >> k; ++i) set.Add(OctreeKey.Pack3(i, j, l));
-                }
-            }
-        }
         public long MaxStoredNodes = 10000000;
         public bool UseParallel = true;
         public Func<bool> CancelF = () => false;
@@ -60,7 +47,7 @@ namespace gs
             public bool SlabValidForCert = true;
             public int SeedTriId;
 
-            // Populated during Stage 2 contouring
+            // set by the contouring
             public byte CornerMask;
             public int DenseIdx = -1;
             public int SingleVertexId = -1;
@@ -622,7 +609,7 @@ namespace gs
         }
 
         // =========================================================================
-        // Stage 1: Parallel Top-Down Certified Two-Sided Slab Octree
+        // The octree, from large to small cells (docs/internal/design/MESH_OFFSET_LARGER_CELLS.md: the numbers of sections below are those of this note)
         // =========================================================================
         AdaptiveOctree BuildCertifiedOctree(
             DMesh3 mesh, SlabAABBTree tree, double d, double ad, double h,
@@ -665,7 +652,7 @@ namespace gs
                 var keep = new bool[count];
                 var needClearSide = new bool[count];
 
-                // 1. Parallel center distance queries & Rule E1 Lipschitz pruning
+                // 1. The distance at the centres; the distance rule (section 1)
                 Action<int> evalCenter = (q) => {
                     PendingCell cell = curCells[q];
                     Vector3d c = octree.CellCenter(k, cell.I, cell.J, cell.L);
@@ -684,7 +671,7 @@ namespace gs
                 if (UseParallel && count >= 64) gParallel.ForIndex(count, evalCenter);
                 else for (int q = 0; q < count; ++q) evalCenter(q);
 
-                // 2. Fixed Rule E2: connected-component clear-cell wrong-side pruning (u(c1) + u(c2) > H + 2*clearMargin)
+                // 2. The side rule for groups of cells (section 1)
                 var clearIdx = new List<int>();
                 var clearMap = new Dictionary<long, int>(EdgeKeyComparer.Instance);
                 for (int q = 0; q < count; ++q) {
@@ -735,7 +722,7 @@ namespace gs
                         keep[q] = false;
                 }
 
-                // 3. Parallel Certified Two-Sided Slab Leaf test (1 <= k <= kStop)
+                // 3. The slab rule (section 2), for the levels 1 to kStop
                 byte[] outcomes = null;
                 OctreeLeaf[] acceptedArr = null;
                 var grazingCornerRecords = (k >= 1 && k <= kStop) ? new List<(long key, sbyte sign, double field)>[count] : null;
@@ -773,7 +760,7 @@ namespace gs
                     if (!keep[q]) continue;
                     PendingCell cell = curCells[q];
                     if (outcomes != null) {
-                        if (outcomes[q] == 1) continue; // Proven Empty (Rule E3 or E4)
+                        if (outcomes[q] == 1) continue; // proven to be empty
                         if (outcomes[q] == 2) {
                             octree.AddLeaf(acceptedArr[q]);
                             if (grazingCornerRecords[q] != null) {
@@ -848,7 +835,7 @@ namespace gs
                 return ns.Sign;
             }
 
-            // Step 1b: 2:1 Balancing + iterative 1-level refinement of non-single-patch children
+            // 2:1 balancing + iterative 1-level refinement of non-single-patch children
             var needRefineQueue = new Queue<OctreeLeaf>();
             var chCorners = new Vector3d[8];
             Action<OctreeLeaf, List<OctreeLeaf>> splitOne = (parent, outChildren) => {
@@ -922,12 +909,12 @@ namespace gs
             DrainNeedRefine(octree, needRefineQueue, splitOne);
             PhaseMilliseconds["o_bal"] = oSw.ElapsedMilliseconds; oSw.Restart();
 
-            // Step 1c: Evaluate all level-0 Fine corners in parallel (reusing SlabLeaf P+/P- proven signs!)
+            // the corners of the smallest cells (where a slab decides the sign no distance is needed)
             EvaluateFineCorners(tree, octree, d, ad, h, cap, nodeSigns, nodeFields, ref maxInsideU, out tooLarge);
             PhaseMilliseconds["o_fine"] = oSw.ElapsedMilliseconds; oSw.Restart();
             if (tooLarge || CancelF()) return;
 
-            // Step 1d: Transition Consistency Pass (Theorem 3 / Attack C Killer 1):
+            // Signs at a change of size (section 3):
             // Ensure every subdivided coarse edge and face of every SlabLeaf matches the fine sign topology.
             var badTransition = new List<OctreeLeaf>();
             var tmpChildren = new List<OctreeLeaf>(8);
@@ -1309,8 +1296,8 @@ namespace gs
         }
 
         // =========================================================================
-        // Certified Two-Sided Slab Leaf Test (Theorem 1 + Theorem 2 + Rules E3/E4)
-        // Returns: 0 = Subdivide, 1 = Empty (Rule E3 or E4), 2 = Accepted SlabLeaf.
+        // The slab rule for one cell (section 2), with the two triangle rule (section 1)
+        // Returns: 0 = split it, 1 = empty, 2 = a leaf.
         // =========================================================================
         static int TryAcceptSlabLeaf(
             DMesh3 mesh, SlabAABBTree tree, TriNormCache triCache, AxisAlignedBox3d B,
@@ -1376,7 +1363,7 @@ namespace gs
 
                 if (!triCache.Ok[t]) return 0;
                 Vector3d nt = triCache.Normal[t];
-                if (nt.Dot(n0) <= 0.25) return 0; // Attack C Serious Hole 3: limit height-lift slope <= 4x
+                if (nt.Dot(n0) <= 0.25) return 0; // (75 degrees: the heights change by at most four times the way along the cell)
 
                 sc.PatchTris.Add(t);
                 weightedN += areaClip * nt;
@@ -1461,7 +1448,7 @@ namespace gs
                 nOut = n0;
             }
 
-            // Centered plane and strict Killer-1 separation: etaMax = deltaB - 0.02*tauSlab < deltaB
+            // the plane in the middle; etaMax (E of the note) is strictly below deltaB (D)
             double alpha = 0.5 * (hMin + hMax) + d;
             double deltaWall = 0.5 * (hMax - hMin) + liftErr;
             double deltaB = Math.Min(maxDeltaB, Math.Max(deltaWall + 0.04 * tauSlab, 0.08 * tauSlab));
@@ -1479,11 +1466,11 @@ namespace gs
                 if (sv >= -deltaB) allInPMinus = false;
             }
 
-            // Rule E4 wall-band shortcut (0 AABB queries -> Empty!)
+            // all of B on the side of the input, and not too deep: no surface
             if (d > 0 && allInPMinus && bMinN >= alpha - 2.0 * ad + deltaB + slack) return 1;
             if (d < 0 && allInPPlus && bMaxN <= alpha + 2.0 * ad - deltaB - slack) return 1;
 
-            // Step 4: Certified AABB Query #1 on directional extrusion B_ext (guarantees Corollary 1A for x+ = x + (deltaB+etaMax)*sideWant*nOut!)
+            // condition 3: B stretched by D + E along the normal
             double rhoB = deltaB + etaMax + slack;
             Vector3d extDir = (sideWant * rhoB) * nOut;
             AxisAlignedBox3d Bext = new AxisAlignedBox3d(
@@ -1514,9 +1501,9 @@ namespace gs
                     }
                 }
             }
-            if ((d > 0 && allInPPlus) || (d < 0 && allInPMinus)) return 1; // Rule E4 clear-side Empty!
+            if ((d > 0 && allInPPlus) || (d < 0 && allInPMinus)) return 1; // all of B on the clear side
 
-            // Step 5: Certified AABB Query #2 (ONLY if P_deep (outward) or P_outer (inward) is non-empty!)
+            // condition 4, if B reaches that far
             bool needDeep = d > 0 ? (bMinN < alpha - 2.0 * ad + deltaB + slack) : (bMaxN > alpha + 2.0 * ad - deltaB - slack);
             if (needDeep) {
                 double deepCut = d > 0 ? (alpha - 2.0 * ad + deltaB + slack) : (alpha + 2.0 * ad - deltaB - slack);
@@ -1533,10 +1520,10 @@ namespace gs
                     if (d < 0 && insDeep) return 0;
                 }
             }
-            // If all 8 corners are on the wall/deep side and Step 5 passed, entire box has constant sign -> Empty!
+            // all of B on the side of the input
             if ((d > 0 && allInPMinus) || (d < 0 && allInPPlus)) return 1;
 
-            // Step 6: Evaluate any slab-grazing corners & verify single-patch sign change on B's 8 corners
+            // the signs at the corners: one piece of surface
             int mask = 0;
             int span = 1 << k;
             int fx0 = cellI << k, fy0 = cellJ << k, fz0 = cellL << k;
@@ -1572,7 +1559,7 @@ namespace gs
             return 2;
         }
 
-        // Fixed Rule E3: 8-corner convex combination using CertifiedTriangleBounds.PointTriangleUpper
+        // The two triangle rule (section 1), with proven upper bounds of the distances
         static bool RuleE3Prunes(DMesh3 mesh, int t1, int t2, Vector3d c, Vector3d[] corners, double ad, double slack)
         {
             var d1 = MeshQueries.TriangleDistance(mesh, t1, c);
@@ -1603,7 +1590,7 @@ namespace gs
         }
 
         // =========================================================================
-        // Stage 3: Fast Certified Band Proof (O(1) Corollary 1A + band_deviation)
+        // The certificate: the band of a triangle (section 2), else band_deviation
         // =========================================================================
         internal struct TriCertMeta
         {
@@ -1666,7 +1653,7 @@ namespace gs
                     if (perTriangle != null) perTriangle[tid] = slabDevs[tid];
                     continue;
                 }
-                // Downgrade any SlabLeaf whose emitted triangle failed Corollary 1A so Stage 4 checks it completely!
+                // (a leaf with a triangle that its slab does not prove is not asked again, eg in a later contour that keeps it)
                 if (tid < triMeta.Count) {
                     TriCertMeta meta = triMeta[tid];
                     if (meta.L0 != null && meta.L0.Level > 0) meta.L0.SlabValidForCert = false;

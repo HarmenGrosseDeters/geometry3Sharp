@@ -105,7 +105,7 @@ namespace gs
         static void UnionSet(int[] parent, int a, int b) => parent[FindRoot(parent, a)] = FindRoot(parent, b);
 
         // =========================================================================
-        // Stage 2: Multi-Level 2:1-Balanced Octree Dual Contouring
+        // Dual contouring of the octree (MESH_OFFSET_LARGER_CELLS.md, section 3)
         // =========================================================================
         DMesh3 ContourOctree(
             DMesh3 inputMesh, SlabAABBTree tree, AdaptiveOctree octree,
@@ -555,7 +555,7 @@ namespace gs
                 Vector3d b = a; b[e.Axis] += h * span;
                 p = a;
                 double lo = a[e.Axis], hi = b[e.Axis];
-                // Killer 2 fix: margin relative to h (NOT H!) so coarse edges don't clamp 0.08h off flat walls!
+                // (the margin goes by the smallest cell: with that of a large one, points would be moved off flat walls)
                 double margin = Math.Min(0.01 * h, 0.01 * (hi - lo));
                 p[e.Axis] = (double.IsNaN(t) || double.IsInfinity(t)) ? 0.5 * (lo + hi) : MathUtil.Clamp(t, lo + margin, hi - margin);
                 if (!(p[e.Axis] > lo && p[e.Axis] < hi)) p[e.Axis] = 0.5 * (lo + hi);
@@ -680,7 +680,7 @@ namespace gs
                     if (Allowed(p)) return true;
                 }
 
-                // 4. Repeat without slab constraint (Stage 3 will safely fallback to band_deviation if outside slab)
+                // 4. Repeat without slab constraint (what is outside of it gets its certificate from band_deviation)
                 if (pts2.Count == 2) {
                     Vector3d mp = Vector3d.Zero; mp[normal] = plane;
                     mp[a1] = MathUtil.Clamp(0.5 * (pts2[0].x + pts2[1].x), c[0][a1] + m1, c[2][a1] - m1);
@@ -911,7 +911,7 @@ namespace gs
                     }
 
                     if (anyFace || distinctQ.Count == 3) {
-                        // Emit Ju-Udeshi fan around edge vertex on e (covered iff Theorem 2 conditions hold, matching DualContouring.cs)
+                        // the fan around a point on e: crosses nothing if each cell has one vertex, strictly inside
                         int n = cycleVerts.Count;
                         bool onEdge = EdgePoint(e, EdgeSurfaceT(e, hPoints[ci], hNormals[ci]), out Vector3d ve);
                         if (onEdge) {
@@ -1008,7 +1008,7 @@ namespace gs
             return mesh;
         }
 
-        // Fixed Killer 4: slab-bracketed Hermite with |n.(p1-p0)| guard and fallback to standard regula falsi!
+        // The crossing of an edge with the surface, looked for within the slab first; an edge along the slab takes the search without it
         static bool RunSlabBracketedHermite(
             SlabAABBTree tree, double d, double ad, double sideWant, double cap,
             Vector3d p0, Vector3d p1, bool startInside,

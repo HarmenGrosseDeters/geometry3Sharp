@@ -653,9 +653,8 @@ namespace gs
         {
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
             input.GetTriVertices(tid, ref a, ref b, ref c);
-            double side = 0.5 * h;
             double longest = Math.Max((b - a).Length, Math.Max((c - b).Length, (a - c).Length)), area2 = (b - a).Cross(c - a).Length;
-            rows = longest > 0 ? Math.Max(1, Math.Ceiling(area2 / longest / side)) : 1; cols = Math.Max(1, Math.Ceiling(longest / side));
+            rows = longest > 0 ? Math.Max(1, Math.Ceiling(area2 / longest / (0.5 * h))) : 1; cols = Math.Max(1, Math.Ceiling(longest / (0.5 * h)));
         }
         // the rows along an edge; cols: at most this many patches around it
         static void edge_rows(DMesh3 input, int eid, double h, out double rows, out double cols)
@@ -681,7 +680,6 @@ namespace gs
             double rows, cols;
             face_rows(input, tid, h, out rows, out cols);
             Vector3d sn = sign * n;
-            double slack = 1e-11 * (1 + ad);
             if (search.Crossing == null) {
                 for (double r = from; r < to; ++r) {
                     double y0 = height * r / rows, y1 = height * (r + 1) / rows, left = y0 / height * foot, right = lab - y0 / height * (lab - foot);

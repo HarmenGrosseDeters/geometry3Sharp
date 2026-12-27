@@ -1,0 +1,287 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// LargeCellContour (#3201): the offset surface on a grid with cells of one to four times the size, its certificate and its check for missing surface. The option of MeshOffset that uses it
+    /// comes after it; here the parts are called one after the other.
+    /// </summary>
+    [Collection("LargeCellContour switches")]     // (its statics)
+    public class LargeCellContourTests
+    {
+        const double Ad = 0.1, H = 0.025, Tol = 0.5 * H;
+
+        sealed class Made
+        {
+            public DMesh3 Input; public LargeCellContour Maker; public LargeCellContour.SlabAABBTree Tree; public LargeCellContour.Stage Stage; public double D, H;
+            public DMesh3 Mesh { get { return Stage.Mesh; } }
+            public bool Certified { get { return Stage.Uncertified == 0 && Stage.Deviation <= 0.5 * H; } }
+            public bool Complete { get { return Stage.Cover.Bound <= 0.5 * H; } }
+        }
+
+        // (the grid as MeshOffset makes it: the box of the input, the offset and two cells, shifted by a part of a cell)
+        static Made Make(DMesh3 m, double d, double h = H, bool parallel = true, Action<LargeCellContour> set = null, LargeCellContour maker = null)
+        {
+            maker = maker ?? new LargeCellContour();
+            maker.UseParallel = parallel;
+            set?.Invoke(maker);
+            var made = new Made { Input = m, Maker = maker, Tree = new LargeCellContour.SlabAABBTree(m, true), D = d, H = h };
+            AxisAlignedBox3d box = m.CachedBounds;
+            Vector3d margin = (Math.Max(d, 0) + 2 * h) * Vector3d.One, origin = box.Min - margin - h * new Vector3d(0.3719, 0.1931, 0.4507), size = (box.Max + margin - origin) / h;
+            Action<string> phase = name => { };
+            made.Stage = maker.ContourStage(m, made.Tree, d, h, origin, (int)Math.Ceiling(size.x) + 1, (int)Math.Ceiling(size.y) + 1, (int)Math.Ceiling(size.z) + 1, 0.5 * h, 0.5 * h, phase);
+            if (made.Stage != null) {
+                Assert.True(maker.CertifyStage(made.Stage, m, made.Tree, d, 0.5 * h, 0.5 * h, phase));
+                Assert.True(maker.CheckStage(made.Stage, m, made.Tree, d, h, 0.5 * h, phase));
+            }
+            return made;
+        }
+
+        static DMesh3 Box(Vector3d min, Vector3d max)
+        {
+            return new TrivialBox3Generator { NoSharedVertices = false, Box = new Box3d(0.5 * (min + max), 0.5 * (max - min)) }.Generate().MakeDMesh();
+        }
+
+        static DMesh3 Turned(DMesh3 m, double degrees = 25)
+        {
+            MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, degrees));
+            return m;
+        }
+
+        // a block with a plate that is 2 |d| + cells cells thick: inwards a sheet of that many cells is left of the plate
+        static DMesh3 BlockWithPlate(double cells)
+        {
+            double half = Ad + 0.5 * cells * H;
+            var u = new ExactMeshBoolean(Box(Vector3d.Zero, 1.4 * Vector3d.One), Box(new Vector3d(1.2, 0.4, 0.7 - half), new Vector3d(2.3, 1, 0.7 + half)), ExactMeshBoolean.Operations.Union);
+            Assert.True(u.Compute());
+            return Turned(u.Result);
+        }
+
+        // a ball with waves on a thin plate, turned: cells of several sizes, saddles, long triangles
+        static DMesh3 WavyBallOnPlate()
+        {
+            var ball = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 14 }.Generate().MakeDMesh();
+            foreach (int v in ball.VertexIndices()) { Vector3d p = ball.GetVertex(v); ball.SetVertex(v, (1 + 0.12 * Math.Sin(7 * p.x) * Math.Cos(6 * p.y)) * p); }
+            DMesh3 m = Box(new Vector3d(-3, -2, -2.4), new Vector3d(3, 2, -1.6));
+            MeshEditor.Append(m, ball);
+            return Turned(m);
+        }
+
+        static void AssertClean(Made o)
+        {
+            Assert.True(o.Maker.SelfIntersectionFree && o.Maker.NonManifoldTriangles == 0);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Mesh, checkSelfIntersections: true) ?? "");
+        }
+
+        // the farthest that points of the result are off the distance, by a search over all triangles of the input (nothing of the certificate); the side by the winding number
+        static double WorstDeviation(Made o, int each)
+        {
+            double worst = 0;
+            foreach (int t in o.Mesh.TriangleIndices()) {
+                if (t % each != 0) continue;
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                o.Mesh.GetTriVertices(t, ref a, ref b, ref c);
+                foreach (Vector3d p in new[] { a, 0.5 * (a + b), 0.5 * (b + c), (a + b + c) / 3 }) {
+                    double sq = double.MaxValue;
+                    foreach (int k in o.Input.TriangleIndices()) {
+                        Vector3d x = Vector3d.Zero, y = Vector3d.Zero, z = Vector3d.Zero;
+                        o.Input.GetTriVertices(k, ref x, ref y, ref z);
+                        sq = Math.Min(sq, new DistPoint3Triangle3(p, new Triangle3d(x, y, z)).GetSquared());
+                    }
+                    worst = Math.Max(worst, Math.Abs(Math.Sqrt(sq) - Math.Abs(o.D)));
+                    Assert.Equal(o.D < 0, o.Input.WindingNumber(p) > 0.5);
+                }
+            }
+            return worst;
+        }
+
+        [Theory]
+        [InlineData(Ad)] [InlineData(-Ad)]
+        public void FlatParts_GetLargerCells_AndACertificateThatHolds(double d)
+        {
+            Made o = Make(BlockWithPlate(4), d);
+            AssertClean(o);
+            Assert.True(o.Certified && o.Complete, $"{o.Stage.Uncertified} uncertified, deviation {o.Stage.Deviation / H} cells, bound {o.Stage.Cover.Bound / H} cells");
+            Assert.InRange(WorstDeviation(o, 7), 0, o.Stage.Deviation * (1 + 1e-9));
+            var one = new MeshOffset(o.Input, d) { RelativeCellSize = 0.25 };
+            Assert.True(one.Compute() && one.BandCertified);
+            Assert.True(o.Stage.Grid.ByLevel[2].Count > 0 && o.Maker.CellShare < 0.7, $"{o.Maker.CellShare}");
+            Assert.True(1.5 * o.Mesh.TriangleCount < one.Result.TriangleCount, $"{o.Mesh.TriangleCount} of {one.Result.TriangleCount}");
+            Assert.Equal(Invariance.Volume(one.Result), Invariance.Volume(o.Mesh), 2);
+        }
+
+        [Theory]
+        [InlineData(0.15)] [InlineData(-0.12)]
+        public void CurvedParts_AreWithinTheBand(double d)
+        {
+            Made o = Make(WavyBallOnPlate(), d, 0.5 * Math.Abs(d));
+            AssertClean(o);
+            Assert.InRange(o.Maker.CellShare, 0.01, 0.99);
+            Assert.True(o.Stage.Grid.ByLevel[0].Count > 0);
+            // (the triangles that are not certified are named one by one)
+            Assert.Equal(o.Stage.Uncertified, o.Stage.Bad.Count);
+            var bad = new HashSet<int>(o.Stage.Bad);
+            double tol = 0.25 * Math.Abs(d);
+            foreach (int t in o.Mesh.TriangleIndices())
+                Assert.Equal(!bad.Contains(t), o.Stage.PerTriangle[t] <= tol);
+            if (bad.Count == 0) Assert.InRange(WorstDeviation(o, 97), 0, tol);
+        }
+
+        // what the grid cannot hold is found missing, whether the pieces are proven at once from the certificate or one by one
+        [Theory]
+        [InlineData(0.2)] [InlineData(0.4)]
+        public void AThinSheet_IsNamedMissing(double cells)
+        {
+            Made o = Make(BlockWithPlate(cells), -Ad);
+            Assert.True(o.Certified);
+            Assert.False(o.Complete);
+            Assert.NotEmpty(o.Stage.Cover.Missing);
+            AssertCheckAgrees(o);
+        }
+
+        static void AssertCheckAgrees(Made o)
+        {
+            MeshOffset.Cover oneByOne = MeshOffset.cover_offset(o.Input, new DMeshAABBTree3(o.Input, true), o.Mesh, o.D, o.H, 0.5 * o.H, true, () => false);
+            Assert.Equal(oneByOne.Bound <= 0.5 * o.H, o.Complete);
+            Assert.InRange(o.Stage.Cover.Largest, 0.9 * oneByOne.Largest, 1.1 * oneByOne.Largest + 1e-9);
+        }
+
+        // a part of the result is taken away: the certificate of what is left still holds, and the check, which builds on it, has to see the gap
+        [Theory]
+        [InlineData(Ad)] [InlineData(-Ad)]
+        public void APartTakenAway_IsFound(double d)
+        {
+            DMesh3 m = Box(Vector3d.Zero, Vector3d.One);
+            MeshEditor.Append(m, Box(new Vector3d(1.6, 0, 0), new Vector3d(2.1, 0.5, 0.5)));
+            Made o = Make(Turned(m), d);
+            Assert.True(o.Certified && o.Complete);
+            AssertCheckAgrees(o);
+            var parts = new MeshConnectedComponents(o.Mesh);
+            parts.FindConnectedT();
+            Assert.Equal(2, parts.Count);
+            MeshEditor.RemoveTriangles(o.Mesh, parts.Components.OrderBy(c => c.Indices.Length).First().Indices);
+            Assert.True(o.Maker.CheckStage(o.Stage, m, o.Tree, d, H, Tol, name => { }));
+            Assert.False(o.Complete);
+            Assert.InRange(o.Stage.Cover.Largest, 0.5, 3);
+            AssertCheckAgrees(o);
+        }
+
+        [Fact]
+        public void AMovedVertex_LosesTheCertificate()
+        {
+            Made o = Make(BlockWithPlate(4), Ad);
+            Assert.True(o.Certified);
+            var normals = new MeshNormals(o.Mesh);
+            normals.Compute();
+            foreach (int v in new[] { 0, o.Mesh.MaxVertexID / 2, o.Mesh.MaxVertexID - 1 }) {
+                Vector3d p = o.Mesh.GetVertex(v), up = normals[v];
+                o.Mesh.SetVertex(v, p + 1.5 * H * up);
+                o.Stage.Bad.Clear();
+                Assert.True(o.Maker.CertifyStage(o.Stage, o.Input, o.Tree, o.D, Tol, Tol, name => { }));
+                Assert.True(o.Stage.Uncertified > 0);
+                Assert.Contains(o.Stage.Bad, t => { Index3i i = o.Mesh.GetTriangle(t); return i.a == v || i.b == v || i.c == v; });
+                o.Mesh.SetVertex(v, p);
+            }
+        }
+
+        [Theory]
+        [InlineData(4, Ad)] [InlineData(0.4, -Ad)]
+        public void EveryRun_GivesTheSame(double cells, double d)
+        {
+            DMesh3 m = BlockWithPlate(cells);
+            Made o = Make(m, d);
+            foreach (Made other in new[] { Make(m, d, parallel: false), Make(m, d), Make(m, d, maker: o.Maker) }) {
+                Assert.Equal("", Invariance.Difference(o.Mesh, other.Mesh));
+                Assert.Equal((o.Stage.Deviation, o.Stage.Uncertified, o.Stage.Cover.Bound, o.Stage.Cover.Patches), (other.Stage.Deviation, other.Stage.Uncertified, other.Stage.Cover.Bound, other.Stage.Cover.Patches));
+            }
+        }
+
+        // (sizes near 1 at the origin, where MeshOffset brings its input before it makes a grid: the margins for rounding are absolute there)
+        [Theory]
+        [InlineData(1, 0)] [InlineData(1, 70)] [InlineData(0.7, 110)] [InlineData(1.9, 200)] [InlineData(4, 25)]
+        public void EveryFrame_IsCertified(double scale, double degrees)
+        {
+            DMesh3 m = Turned(BlockWithPlate(4), degrees);
+            MeshTransforms.Scale(m, scale);
+            foreach (int side in new[] { -1, 1 }) {
+                Made o = Make(m, side * scale * Ad, scale * H);
+                AssertClean(o);
+                Assert.True(o.Certified && o.Complete, $"{o.Stage.Uncertified} uncertified, bound {o.Stage.Cover.Bound / o.H} cells");
+            }
+        }
+
+        [Fact]
+        public void TooFewLargerCells_GiveNoMesh()
+        {
+            DMesh3 m = BlockWithPlate(4);
+            double share = Make(m, Ad).Maker.CellShare;
+            Assert.Null(Make(m, Ad, set: c => c.MaxCellShare = 0.99 * share).Stage);
+            Assert.NotNull(Make(m, Ad, set: c => c.MaxCellShare = 1.01 * share).Stage);
+        }
+
+        [Fact]
+        public void TooManyNodes_GiveNoMesh()
+        {
+            Assert.Null(Make(BlockWithPlate(4), Ad, set: c => c.MaxStoredNodes = 1000).Stage);
+        }
+
+        [Fact]
+        public void Cancelled_GivesNoMesh()
+        {
+            DMesh3 m = BlockWithPlate(4);
+            int all = 0;
+            Assert.NotNull(Make(m, Ad, parallel: false, set: c => c.CancelF = () => { ++all; return false; }).Stage);
+            var tree = new LargeCellContour.SlabAABBTree(m, true);
+            foreach (int stop in new[] { 0, 1, all / 8, all / 4 }) {
+                int asked = 0;
+                var maker = new LargeCellContour { UseParallel = false, CancelF = () => asked++ >= stop };
+                Assert.Null(maker.ContourStage(m, tree, Ad, H, m.CachedBounds.Min - (Ad + 2.4 * H) * Vector3d.One, 120, 120, 120, Tol, Tol, name => { }));
+            }
+        }
+
+        // the quads are worked out ahead on several threads: the mesh and its ids must be those of the way one by one
+        [Theory]
+        [InlineData(0.15)] [InlineData(-0.12)]
+        public void PlannedQuads_GiveTheMeshOfTheOnesMadeOneByOne(double d)
+        {
+            DMesh3 m = WavyBallOnPlate();
+            Made serial = Make(m, d, 0.5 * Math.Abs(d), parallel: false);
+            Assert.True(serial.Mesh.TriangleCount > 4 * LargeCellContour.PlanLeast, serial.Mesh.TriangleCount + " triangles");
+            int leastBefore = LargeCellContour.PlanLeast, batchBefore = LargeCellContour.PlanBatch;
+            try {
+                foreach (int batch in new[] { 0, batchBefore, 1000, 4097 }) {
+                    LargeCellContour.PlanLeast = batch == 0 ? int.MaxValue : leastBefore;      // (0: none is planned)
+                    LargeCellContour.PlanBatch = batch == 0 ? batchBefore : batch;
+                    Made planned = Make(m, d, 0.5 * Math.Abs(d));
+                    Assert.Equal("", Invariance.Difference(serial.Mesh, planned.Mesh));
+                    Assert.Equal(serial.Stage.Deviation, planned.Stage.Deviation);
+                }
+            } finally { LargeCellContour.PlanLeast = leastBefore; LargeCellContour.PlanBatch = batchBefore; }
+        }
+
+        // Triangles below the area floor go away in place, also where the surface cuts only a corner of a large cell, so that the vertex of the cell has nowhere to go but inwards
+        [Fact]
+        public void Needles_AreRemovedInPlace()
+        {
+            int found = 0;
+            double before = LargeCellContour.AreaFloorFactor;
+            LargeCellContour.AreaFloorFactor = 1e4;
+            try {
+                for (int k = 0; k < 12; ++k) {
+                    Made o = Make(Turned(Box(new Vector3d(-3, -2, -0.3), new Vector3d(3, 2, 0.3)), 20 + 5 * k), 0.2, 0.05);
+                    if (o.Maker.NeedlesFound == 0) continue;
+                    ++found;
+                    Assert.True(o.Maker.NeedlesRemoved, k + ": " + o.Maker.NeedlesFound + " needles stay");
+                    Assert.True(o.Certified && o.Complete);
+                    AssertClean(o);
+                }
+            } finally { LargeCellContour.AreaFloorFactor = before; }
+            Assert.True(found >= 3, found + " cases with needles");
+        }
+    }
+}
