@@ -164,6 +164,22 @@ namespace geometry3Sharp.Tests
             Assert.True(Run(m, -Ad, true, x => { x.LargerDespiteThinParts = false; x.RefineMissingSurface = false; }).UsedLargerCells);
         }
 
+        // an offset inwards that leaves nothing of the solid: the grid of one size at once, and not after the larger cells have found nothing either
+        [Theory]
+        [InlineData(-0.5, false)] [InlineData(-4, false)] [InlineData(-0.5, true)]
+        public void WhereNothingIsLeft_TheGridOfOneSizeIsTakenAtOnce(double cells, bool withBlock)
+        {
+            DMesh3 m = DegenerateFamilies.Box(Vector3d.Zero, new Vector3d(1.5, 1.2, 2 * Ad + cells * H));
+            if (withBlock) MeshEditor.Append(m, DegenerateFamilies.Box(new Vector3d(2, 0, 0), new Vector3d(2.5, 0.5, 0.5)));      // (of this part something is left)
+            Assert.Equal(!withBlock, MeshOffset.LeavesThinParts(m, new DMeshAABBTree3(m, true), -Ad, H, true));
+            Assert.False(MeshOffset.LeavesThinParts(m, new DMeshAABBTree3(m, true), Ad, H, true));
+            var o = new MeshOffset(m, -Ad) { RelativeCellSize = 0.25, LargerCells = true };
+            Assert.Equal(withBlock, o.Compute());
+            Assert.Equal(withBlock ? MeshOffset.Status.Success : MeshOffset.Status.Empty, o.ResultStatus);
+            Assert.Equal(withBlock, o.UsedLargerCells);
+            if (!withBlock) Assert.Equal("thin parts", o.LargerReason);
+        }
+
         // two walls with a gap: outwards the gap leaves the thin part, and a wall that is thinner than twice the distance leaves nothing
         [Theory]
         [InlineData(0.5, true)] [InlineData(3, false)] [InlineData(-0.5, false)]
@@ -289,7 +305,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ATriangleNearALargerCell_MayGetACertificateOnTheOrdinaryGrid()
         {
-            int near = 0, far = 0;
+            int near = 0;
+            var held = new List<List<KeyValuePair<long, LargeCellContour.OctreeLeaf>>>();
             Run(BlockWithPlate(4), Ad, true, x => x.LargerFirstForTests = first => {
                 var maker = new LargeCellContour();
                 int bad = first.Uncertified;
@@ -304,13 +321,24 @@ namespace geometry3Sharp.Tests
                             if (leaf.Kind != LargeCellContour.LeafKind.Empty) least = Math.Min(least, first.Grid.CellBox(k, leaf.I, leaf.J, leaf.L).Distance(p));
                     bool same = MeshOffset.BadAsInTheOrdinaryGrid(maker, first, first.Grid.Origin, H);
                     if (least <= 5 * H) { ++near; Assert.False(same); }
-                    if (least > 9 * Math.Sqrt(3) * H) { ++far; Assert.True(same); }
+                    if (least > 9 * Math.Sqrt(3) * H) Assert.True(same);
                     first.Uncertified = 2;       // (one of them is not known)
                     Assert.False(MeshOffset.BadAsInTheOrdinaryGrid(maker, first, first.Grid.Origin, H));
                 }
+                // without any larger cell all of it is as on the ordinary grid, if the triangles are known
+                foreach (int k in new[] { 1, 2 }) {
+                    var level = first.Grid.ByLevel[k].ToList();
+                    held.Add(level);
+                    first.Grid.ByLevel[k].Clear();
+                }
+                first.Uncertified = 1;
+                Assert.True(MeshOffset.BadAsInTheOrdinaryGrid(maker, first, first.Grid.Origin, H));
+                first.Uncertified = 2;
+                Assert.False(MeshOffset.BadAsInTheOrdinaryGrid(maker, first, first.Grid.Origin, H));
+                foreach (int k in new[] { 1, 2 }) foreach (var leaf in held[k - 1]) first.Grid.ByLevel[k].Add(leaf.Key, leaf.Value);
                 first.Bad.Clear(); first.Uncertified = 0;
             });
-            Assert.True(near > 100, near + " near, " + far + " far");
+            Assert.True(near > 100, near + " near");
         }
 
         // a polygon between large cells that does not fit into the mesh: contoured once more with small cells there, and not given up

@@ -13,7 +13,7 @@ namespace gs
 
         /// <summary>
         /// Whether the offset is likely to have parts (or gaps) thinner than two cells, which the grid misses and the repair brings back. A wall (or, outwards, a gap) of the input between 2 |d| and that plus two
-        /// cells leaves one. Rays from points spread evenly over the surface, along the normal. A guess, that only decides on the grid: a wrong one costs time
+        /// cells leaves one. Nor are larger cells for an offset inwards that leaves nothing: the grid of one size has to show that in any case. Rays from points spread evenly over the surface, along the normal. A guess, that only decides on the grid: a wrong one costs time
         /// </summary>
         internal static bool LeavesThinParts(DMesh3 mesh, DMeshAABBTree3 tree, double d, double h, bool parallel)
         {
@@ -27,6 +27,7 @@ namespace gs
             }
             if (tris.Count == 0) return false;
             var thin = new bool[ChoiceSamples];
+            var left = new bool[ChoiceSamples];     // the point of the offset over it is not nearer to another part of the surface
             Action<int> one = (i) => {
                 int k = upTo.BinarySearch((i + 0.5) / ChoiceSamples * area);
                 k = Math.Min(k < 0 ? ~k : k, tris.Count - 1);
@@ -36,15 +37,17 @@ namespace gs
                 Vector3d a = mesh.GetTriVertex(tris[k], 0), n = mesh.GetTriNormal(tris[k]), dir = d > 0 ? n : -n;
                 var ray = new Ray3d(a + u * (mesh.GetTriVertex(tris[k], 1) - a) + v * (mesh.GetTriVertex(tris[k], 2) - a) + 1e-7 * ad * dir, dir);
                 int hit = tree.FindNearestHitTriangle(ray, 2 * ad + ChoiceReach * h);
+                if (d < 0) left[i] = tree.FindNearestTriangle(ray.PointAt(ad), ad * (1 - 1e-6)) == DMesh3.InvalidID;
                 if (hit == DMesh3.InvalidID || !(n.Dot(mesh.GetTriNormal(hit)) < ChoiceOpposite)) return;
                 double wall = MeshQueries.TriangleIntersection(mesh, hit, ray).RayParameter;
                 thin[i] = wall >= 2 * ad * (1 - 1e-6) && wall <= 2 * ad + ChoiceReach * h;
             };
             if (parallel) gParallel.ForEach(Interval1i.Range(ChoiceSamples), one);
             else for (int i = 0; i < ChoiceSamples; ++i) one(i);
-            int found = 0;
+            int found = 0, stay = 0;
             foreach (bool b in thin) if (b) ++found;
-            return found >= ChoiceFinds;
+            foreach (bool b in left) if (b) ++stay;
+            return found >= ChoiceFinds || (d < 0 && stay < ChoiceFinds);
         }
     }
 }
