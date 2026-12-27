@@ -45,6 +45,7 @@ namespace g3
             InitializeQueue();
             if (Cancelled())
                 return;
+            begin_surface_loss();
             end_setup();
 
             begin_ops();
@@ -73,11 +74,10 @@ namespace g3
                 int eid = EdgeQueue.Dequeue();
                 if (!mesh.IsEdge(eid))
                     continue;
-                if (TrialLoss != 0) {
-                    float cost = priority(true_cost(eid));
+                if (vertLoss != null) {
+                    float cost = priority(cost_with_surface_loss(eid));
                     if (cost > queuedPriority && EdgeQueue.Count > 0 && cost > EdgeQueue.FirstPriority) {
                         EdgeQueue.Insert(eid, cost);
-                        TrialRequeued++;
                         continue;
                     }
                 }
@@ -93,6 +93,8 @@ namespace g3
                     enforceQuadricBudget = false;
                 }
                 if (result == ProcessResult.Ok_Collapsed) {
+                    if (vertLoss != null)
+                        add_surface_loss(eid, vKept);
                     if (pairKept2 >= 0) {
                         // an edge and its twin edge: each kept vertex gets the quadrics of its own sheet
                         vertQuadrics[vKept] = new QuadricError(ref vertQuadrics[vKept], ref vertQuadrics[pairRemoved1]);
