@@ -192,7 +192,7 @@ namespace gs
         public bool SelfIntersectionFree;
         /// <summary>
         /// Result and the offset surface are within BandTolerance of each other, proven both ways: BandDeviation &lt;= BandTolerance (Result is near the offset) and
-        /// SurfaceComplete (no part of the offset is missing in Result); and Result does not cross itself (SelfIntersectionFree). If false on a Success, turn on RefineUncertified and FallbackToFinerCell (off by default; RefineMissingSurface is on)
+        /// SurfaceComplete (no part of the offset is missing in Result, except as MissingThinPoints says); and Result does not cross itself (SelfIntersectionFree). If false on a Success, turn on RefineUncertified and FallbackToFinerCell (off by default; RefineMissingSurface is on)
         /// </summary>
         public bool BandCertified;
         /// <summary> proven: |sd(x) - Distance| &lt;= BandDeviation for every point x of Result, in mesh units </summary>
