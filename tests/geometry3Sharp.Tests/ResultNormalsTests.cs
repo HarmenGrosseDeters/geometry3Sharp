@@ -168,6 +168,39 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void AGeneratorWhoseNormalsAreNotWantedClaimsNone()
+        {
+            var generator = new TrivialBox3Generator() { WantNormals = false };
+            Assert.False(generator.Generate().MakeDMesh().HasVertexNormals);
+            generator.WantNormals = true;
+            Assert.True(generator.Generate().MakeDMesh().HasVertexNormals);
+        }
+
+        [Fact]
+        public void PlyKeepsTheNormalsOfAMeshBesideOneWithout()
+        {
+            DMesh3 with = Box(5, 0, 0, true), without = Union();
+            var options = WriteOptions.Defaults;
+            options.bPerVertexNormals = true;
+            var text = new StringWriter();
+            var result = new PLYWriter().Write(text, new List<WriteMesh>() { new WriteMesh(without), new WriteMesh(with) }, options);
+            Assert.Equal(IOCode.Ok, result.code);
+            Assert.Contains("computed", result.message);
+            string[] lines = text.ToString().Split('\n');
+            Assert.Contains("property float nx", lines);
+            int first = Array.IndexOf(lines, "end_header") + 1;
+            Vector3d normal(int i) {
+                double[] f = lines[first + i].Split(' ').Select(s => double.Parse(s, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+                return new Vector3d(f[3], f[4], f[5]);
+            }
+            int[] ids = without.VertexIndices().ToArray();
+            for (int i = 0; i < ids.Length; ++i)
+                Assert.True(normal(i).Distance(MeshNormals.QuickCompute(without, ids[i])) < 1e-5);
+            for (int i = 0; i < with.VertexCount; ++i)
+                Assert.True(normal(ids.Length + i).Distance(with.GetVertexNormal(i)) < 1e-5);
+        }
+
+        [Fact]
         public void ObjOfABooleanResultStoresNoNormals()
         {
             var text = new StringWriter();

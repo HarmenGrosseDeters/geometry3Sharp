@@ -104,6 +104,8 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 |---|---|---|
 | Results of booleans, offsets, wraps, repair and contouring (#4360) | `HasVertexNormals` true, every normal (0, 1, 0) | No vertex normals unless real ones were carried over (`GetVertexNormal` still gives (0, 1, 0)). `SetVertexNormal` and appending a mesh with normals keep nothing until you call `EnableVertexNormals` or `MeshNormals.QuickCompute`. Surface frames and face extrusion on such a result follow the faces |
 | `ArapMeshDeformer`, `BiharmonicMeshDeformer`, `MeshSkinWeights.Deform` (#4360) | Recomputed vertex normals if the input had them | Also for a result that has none for the reason above; a mesh whose normals you discarded stays without |
+| `MeshGenerator.MakeDMesh` with `WantNormals` false (#4360) | `HasVertexNormals` true, every normal (0, 1, 0) | No vertex normals |
+| `PLYWriter` with normals on, a result without normals beside a mesh with them (#4360) | Both stored, the result's all (0, 1, 0) | Both stored, the result's computed from its triangles, with a message |
 | `DMesh3.FindEdge(v, v)`, `NTMesh3.FindEdge(v, v)` | Returned some edge of `v`, so `EdgeSpan.FromVertices` and `EdgeLoop` accepted a repeated vertex | `InvalidID` |
 | `EdgeSpan.CheckValidity` of one vertex | Valid also after the vertex was removed | Invalid then |
 | `MeshVertexSelection.FloodFill` | Stopped at vertices that were selected before | Goes through them; only the filter stops it |

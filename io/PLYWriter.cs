@@ -14,9 +14,11 @@ namespace g3
     /// (StandardMeshWriter picks one from options.bWriteBinary).
     /// PLY only stores one mesh, so all input meshes are combined.
     /// Positions are written as double if options.RealPrecisionDigits &gt; 7, otherwise as float.
-    /// Normals, colors (uchar) and UVs (s,t) are written if enabled in the options and all meshes have them.
+    /// Normals, colors (uchar) and UVs (s,t) are written if enabled in the options; colors and UVs only if all meshes have them.
+    /// A result of this library that has no normals does not take away those of another mesh: its own are then computed from its
+    /// triangles (area weighted; zero for a vertex of none).
     /// options.AsciiHeaderFunc lines are written as header comments. Meshes without triangles are written as point sets.
-    /// WriteMesh names, materials and UV layers are ignored. Returns Ok, with a message where vertex attributes are left out because not all meshes have them; exceptions are not caught here.
+    /// WriteMesh names, materials and UV layers are ignored. Returns Ok, with a message where vertex attributes are left out or computed because not all meshes have them; exceptions are not caught here.
     /// </summary>
     public class PLYWriter : IMeshWriter
     {
@@ -42,6 +44,7 @@ namespace g3
                 IMesh mesh = vMeshes[mi].Mesh;
                 if (options.ProgressFunc != null)
                     options.ProgressFunc(mi, 2 * vMeshes.Count);
+                Vector3f[] computed = computed_normals(mesh, layout);
                 foreach (int vid in mesh.VertexIndices()) {
                     line.Clear();
                     Vector3d v = mesh.GetVertex(vid);
@@ -50,7 +53,7 @@ namespace g3
                     else
                         line.Append(MeshIOUtil.FormatFloat((float)v.x)).Append(' ').Append(MeshIOUtil.FormatFloat((float)v.y)).Append(' ').Append(MeshIOUtil.FormatFloat((float)v.z));
                     if (layout.bNormals) {
-                        Vector3f n = mesh.GetVertexNormal(vid);
+                        Vector3f n = computed == null ? mesh.GetVertexNormal(vid) : computed[vid];
                         line.Append(' ').Append(MeshIOUtil.FormatFloat(n.x)).Append(' ').Append(MeshIOUtil.FormatFloat(n.y)).Append(' ').Append(MeshIOUtil.FormatFloat(n.z));
                     }
                     if (layout.bColors) {
@@ -93,6 +96,7 @@ namespace g3
                 IMesh mesh = vMeshes[mi].Mesh;
                 if (options.ProgressFunc != null)
                     options.ProgressFunc(mi, 2 * vMeshes.Count);
+                Vector3f[] computed = computed_normals(mesh, layout);
                 foreach (int vid in mesh.VertexIndices()) {
                     Vector3d v = mesh.GetVertex(vid);
                     if (layout.bDouble) {
@@ -101,7 +105,7 @@ namespace g3
                         writer.Write((float)v.x); writer.Write((float)v.y); writer.Write((float)v.z);
                     }
                     if (layout.bNormals) {
-                        Vector3f n = mesh.GetVertexNormal(vid);
+                        Vector3f n = computed == null ? mesh.GetVertexNormal(vid) : computed[vid];
                         writer.Write(n.x); writer.Write(n.y); writer.Write(n.z);
                     }
                     if (layout.bColors) {
@@ -141,14 +145,16 @@ namespace g3
                 bUVs = options.bPerVertexUVs,
                 Result = IOWriteResult.Ok
             };
+            layout.bNormals = layout.bNormals && vMeshes.Exists((wm) => wm.Mesh.HasVertexNormals);
             foreach (WriteMesh wm in vMeshes) {
-                layout.bNormals = layout.bNormals && wm.Mesh.HasVertexNormals;
+                layout.bNormals = layout.bNormals && (wm.Mesh.HasVertexNormals || (wm.Mesh as DMesh3)?.NormalsLeftOut == true);
                 layout.bColors = layout.bColors && wm.Mesh.HasVertexColors;
                 layout.bUVs = layout.bUVs && wm.Mesh.HasVertexUVs;
                 layout.nVertices += wm.Mesh.VertexCount;
                 layout.nTriangles += wm.Mesh.TriangleCount;
             }
-            // one vertex element for all meshes: an attribute that only some of them have is left out, and the result says so
+            // one vertex element for all meshes: an attribute that only some of them have is left out, and the result says so. Not the
+            // normals of the others beside a result without (#4360): that one's are computed, and the result says so
             var left = new List<string>();
             if (options.bPerVertexNormals && !layout.bNormals && vMeshes.Exists((wm) => wm.Mesh.HasVertexNormals))
                 left.Add("normals");
@@ -158,9 +164,30 @@ namespace g3
                 left.Add("UVs");
             if (left.Count > 0)
                 layout.Result = new IOWriteResult(IOCode.Ok, "PLY vertex " + string.Join(", ", left) + " are not written: not all meshes have them");
+            if (layout.bNormals && vMeshes.Exists((wm) => !wm.Mesh.HasVertexNormals))
+                layout.Result = new IOWriteResult(IOCode.Ok, (layout.Result.message.Length > 0 ? layout.Result.message + "; " : "") + "PLY vertex normals of the meshes without them are computed from their triangles");
             return layout;
         }
 
+
+        // the normals of a mesh that has none, where the file has normals; null if the mesh's own are written
+        static Vector3f[] computed_normals(IMesh mesh, Layout layout)
+        {
+            if (!layout.bNormals || mesh.HasVertexNormals)
+                return null;
+            var sum = new Vector3d[mesh.MaxVertexID];
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i t = mesh.GetTriangle(tid);
+                Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
+                double area;
+                Vector3d n = MathUtil.FastNormalArea(ref a, ref b, ref c, out area);
+                sum[t.a] += area * n; sum[t.b] += area * n; sum[t.c] += area * n;
+            }
+            var normals = new Vector3f[mesh.MaxVertexID];
+            foreach (int vid in mesh.VertexIndices())
+                normals[vid] = (Vector3f)sum[vid].Normalized;
+            return normals;
+        }
 
         static string make_header(Layout layout, string format, WriteOptions options)
         {
