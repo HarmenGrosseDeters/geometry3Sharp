@@ -19,6 +19,7 @@ namespace gs
         /// <summary>
         /// Separate parts of the input that were missing in the result (eg small ones that the grid of the solidify does not see) and were put back, each repaired by itself (#1786).
         /// Solids only: a loose sheet or the wall of a hollow space is not put back here, and refuses the result as before
+        /// Also those of which the result had only a flat remnant, which they replace (#4386)
         /// </summary>
         public int LostPartsPutBack { get; private set; }
 
