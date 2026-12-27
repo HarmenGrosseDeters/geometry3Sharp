@@ -312,6 +312,69 @@ namespace geometry3Sharp.Tests
                 }
         }
 
+        [Theory]
+        // below the middle of the wall that is not split a block lies on one side of it, above it another block on the other side: the wall faces both ways
+        [InlineData("20000000", "00112222", "0")]
+        [InlineData("00000011", "01111100", "6")]
+        [InlineData("23333220", "00000002", "07")]
+        // two such blocks of the same size: read as one surface they hold nothing
+        [InlineData("00022200", "22200000", "3")]
+        // the triangle on the axis is a patch of its own
+        [InlineData("11111100", "00000011", "06")]
+        [InlineData("22200000", "00011111", "03")]
+        public void AWallThatFacesBothWays_IsRefused(string low, string high, string unsplit)
+        {
+            foreach (Similarity s in Similarity.All())
+                for (int order = 0; order < 4; ++order) {
+                    DMesh3 m = Sectors(new[] { low, high }, new[] { unsplit }, p => s.Apply(p), order, 0);
+                    Assert.True(DoubledParts.Find(m, 0.45).Unclear, s.Name);
+                    var o = new SolidBooleanPipeline(m, Sectors(new[] { "11110000", "00000000" }, new[] { "" }, p => s.Apply(p + new Vector3d(-20, 0, 0)), 0, 0), ExactMeshBoolean.Operations.Union);
+                    Assert.False(o.Compute(), $"{s.Name}, order {order}");
+                    Assert.Contains(o.Status, new[] { SolidBooleanPipeline.PipelineStatus.OpenInput, SolidBooleanPipeline.PipelineStatus.InconsistentOrientation });
+                }
+        }
+
+        [Theory]
+        // beside the wall that is not split the block is thinner on the upper level than the step to the point that is asked
+        [InlineData("11000000", "10000000", 0.50001)]
+        // or the gap before the wall is, on the lower one
+        [InlineData("01111111", "00000001", 4)]
+        public void AWallBesideAThinBlockOrGap_FacesOneWay(string low, string high, double volume)
+        {
+            DMesh3 far = new TrivialBox3Generator { Box = new Box3d(-20 * Vector3d.One, 0.5 * Vector3d.One) }.Generate().MakeDMesh();
+            for (int order = 0; order < 12; ++order) {
+                // (the first sector is 1e-5 wide)
+                DMesh3 m = Sectors(new[] { low, high }, new[] { "0" }, p => p.x == 1 && p.y == 1 ? new Vector3d(1, 1e-5, p.z) : p, order, 0);
+                Assert.False(DoubledParts.Find(m, 0.45).Unclear);
+                var o = new SolidBooleanPipeline(m, far, ExactMeshBoolean.Operations.Union);
+                Assert.True(o.Compute(), $"order {order}: {o.Status}");
+                Assert.InRange(Invariance.Volume(o.Result) - 1, volume - 1e-6, volume + 1e-6);
+            }
+        }
+
+        [Theory]
+        // the block of one sector above that ends at the middle of the wall has an opening of half its walls
+        [InlineData("00001110", "11121111", "4", 5.5)]
+        [InlineData("00111112", "00011110", "7", 5)]
+        public void ABlockWithALargeOpening_IsMissing_AndTheReadingSaysSo(string low, string high, string unsplit, double volume)
+        {
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = Sectors(new[] { low, high }, new[] { unsplit }, p => s.Apply(p), 0, 0);
+                DoubledParts found = DoubledParts.Find(m, 0.45);
+                double scale = s.Apply(new Vector3d(0, 0, 1)).Distance(s.Apply(Vector3d.Zero));
+                Assert.InRange(found.Volume / (scale * scale * scale), 1, volume - 0.4);
+                Assert.True(found.Unclear, s.Name);
+            }
+            // (without a solid beside it a sheet with such a triangle is no sign of a missing one)
+            var sheet = new DMesh3();
+            foreach (Vector3d[] t in new[] { new[] { new Vector3d(0, 0, 0), new Vector3d(2, 0, 0), new Vector3d(0, 1, 0) }, new[] { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(2, 0, 0) },
+                new[] { new Vector3d(1, 0, 0), new Vector3d(0, 0, 0), new Vector3d(0, -1, 0) } }) {
+                sheet.AppendTriangle(sheet.AppendVertex(t[0]), sheet.AppendVertex(t[1]), sheet.AppendVertex(t[2]));
+                sheet.AppendTriangle(sheet.AppendVertex(t[1]), sheet.AppendVertex(t[0]), sheet.AppendVertex(t[2]));
+            }
+            Assert.Null(DoubledParts.Find(sheet, 0.45));
+        }
+
         [Fact]
         public void TouchingCubesStoredOnce_WithATJunction_StayAsTheyAre()
         {

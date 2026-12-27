@@ -14,7 +14,7 @@ namespace gs
     /// that fills its hole cancels with the wall of the hole. Where walls meet in an edge of more than two triangles, their order around the edge gives the chambers between them
     /// (DoubledPartChambers): a wall between two filled chambers keeps both sides. One side of a part with an opening, or of one that cannot be oriented, is an ordinary defective input afterwards: refused or repaired as such.
     /// </summary>
-    internal sealed class DoubledParts
+    internal sealed partial class DoubledParts
     {
         /// <summary> parts read by one side, those of them that are open (OpenShare up to the limit), and those that cannot be oriented </summary>
         public int Parts, Open, NotOriented;
@@ -29,7 +29,8 @@ namespace gs
         public int Nested;
         /// <summary>
         /// a part with an opening was read whose walls meet in edges of more than two triangles: the side of each wall is a guess then. Or a space whose walls are stored with both sides
-        /// in part only, or that hangs together with such ones, was left empty: it may be a solid
+        /// in part only, or that hangs together with such ones, was left empty: it may be a solid. Or, at a triangle without area, a wall would have to face
+        /// both ways (its edges are left open), or a block with a large opening was left out
         /// </summary>
         public bool Unclear;
 
@@ -111,6 +112,7 @@ namespace gs
             var rooms = new List<Patch>();
             var noWalls = new List<Patch>();
             foreach (List<Patch> body in Bodies(patches, groups, edges)) {
+                int before = solids.Count;
                 List<Patch> open = body.FindAll(p => Cancels(p, groups));
                 // (a solid with both sides that fills a hollow space, and a hollow space that is stored three times, are the same triangles, and nothing cancels. The space stays as the file has it,
                 // and is marked)
@@ -171,7 +173,7 @@ namespace gs
                 foreach (Patch p in open) {
                     if (p.Oriented && p.Closed == false)
                         rest.Add(p);
-                    else if (p.Oriented == false || Encloses(p.Volume, new List<Patch> { p }, groups, points))
+                    else if (p.Oriented == false || Encloses(p.Volume, new List<Patch> { p }, groups, points) || HoldsNothingByHalves(p, groups, edges, points, face))
                         read.Add(p);
                 }
                 // a patch that is open by itself can be one wall of a solid with an opening. So all the open patches that hang together are looked at first, then each by itself
@@ -196,8 +198,13 @@ namespace gs
                     solids.Add(p);
                     found.Unclear |= body.Count > 1 && (p.Closed == false || p.Oriented == false);
                 }
+                // (beside a solid and a triangle without area such a patch can be a block whose floor ends at the middle of a wall: it is missing if its opening is too large)
+                found.Unclear |= solids.Count > before && rest.Exists(p => read.Contains(p) == false && p.Triangles.Exists(i => IsLine(groups[i].Corners, points) == false))
+                    && body.Exists(p => p.Triangles.Exists(i => IsLine(groups[i].Corners, points)));
             }
+            var twisted = new HashSet<int>();
             foreach (Patch p in solids) {
+                twisted.UnionWith(TwistedWalls(p, groups, edges, points, face));
                 found.Parts++;
                 found.Open += p.Closed ? 0 : 1;
                 found.NotOriented += p.Oriented ? 0 : 1;
@@ -228,9 +235,15 @@ namespace gs
             }
             if (noWalls.Count > 0)
                 CloseEdges(noWalls, groups, edges, face, behind, stay, changed);
+            // (one copy more or less of such a wall leaves its edges open, so the solid is refused)
+            foreach (int i in twisted) {
+                stay[i] = stay[i] != 0 ? 0 : groups[i].Net < 0 ? -1 : 1;
+                changed[i] = true;
+            }
             for (int i = 0; i < groups.Count; ++i)
                 if (changed[i])
                     found.KeepCopies(groups[i], stay[i]);
+            found.Unclear |= twisted.Count > 0;
             found.Drop.Sort();
             if (solids.Count > 0) {
                 List<Patch> around = Surfaces(groups, edges, points);
@@ -491,7 +504,7 @@ namespace gs
         // each part between two corners is looked at by itself
         sealed class AroundEdge
         {
-            const double Touches = 1e-9;
+            public const double Touches = 1e-9;
             readonly DoubledPartChambers chambers;
             readonly List<Group> groups;
             readonly Dictionary<Index2i, List<int>> edges;
@@ -533,12 +546,10 @@ namespace gs
                     return chambers.Join(a, b, WallsAt(e, a, b));
                 Lines = true;
                 var between = new List<int>();
-                List<Index2i> line = OnLine(e, between);
-                foreach (Index2i f in line)
-                    if (points[f.a].DistanceSquared(points[f.b]) > a.DistanceSquared(b)) {
-                        a = points[f.a];
-                        b = points[f.b];
-                    }
+                List<Index2i> line = OnLine(e, groups, edges, points, between);
+                Index2i along = Longest(line, points);
+                a = points[along.a];
+                b = points[along.b];
                 var spans = new List<Span>();
                 var ends = new List<double>();
                 double at(int p) => (points[p] - a).Dot(b - a) / a.DistanceSquared(b);
@@ -607,25 +618,25 @@ namespace gs
                     }
                 return at;
             }
+        }
 
-            // the edges that hang together with e over triangles that are lines (between)
-            List<Index2i> OnLine(Index2i e, List<int> between)
-            {
-                var line = new List<Index2i> { e };
-                var seen = new HashSet<Index2i> { e };
-                var taken = new HashSet<int>();
-                for (int k = 0; k < line.Count; ++k)
-                    foreach (int t in edges[line[k]])
-                        if (IsWall(t) == false && taken.Add(t)) {
-                            between.Add(t);
-                            for (int j = 0; j < 3; ++j) {
-                                Index2i f = MeshRobustRepairRepeats.Edge(groups[t].Corners, j);
-                                if (seen.Add(f))
-                                    line.Add(f);
-                            }
+        // the edges that hang together with e over triangles that are lines (between)
+        static List<Index2i> OnLine(Index2i e, List<Group> groups, Dictionary<Index2i, List<int>> edges, List<Vector3d> points, List<int> between)
+        {
+            var line = new List<Index2i> { e };
+            var seen = new HashSet<Index2i> { e };
+            var taken = new HashSet<int>();
+            for (int k = 0; k < line.Count; ++k)
+                foreach (int t in edges[line[k]])
+                    if (IsLine(groups[t].Corners, points) && taken.Add(t)) {
+                        between.Add(t);
+                        for (int j = 0; j < 3; ++j) {
+                            Index2i f = MeshRobustRepairRepeats.Edge(groups[t].Corners, j);
+                            if (seen.Add(f))
+                                line.Add(f);
                         }
-                return line;
-            }
+                    }
+            return line;
         }
 
         static int ThirdCorner(Index3i t, Index2i e) { return t.a != e.a && t.a != e.b ? t.a : t.b != e.a && t.b != e.b ? t.b : t.c; }
@@ -843,9 +854,11 @@ namespace gs
         }
 
         // a point close to the middle of a triangle, on the side of its normal (side 1) or on the other one (-1)
-        static Vector3d Beside(Index3i t, List<Vector3d> points, int side)
+        static Vector3d Beside(Index3i t, List<Vector3d> points, int side) { return Beside(points[t.a], points[t.b], points[t.c], side); }
+
+        static Vector3d Beside(Vector3d a, Vector3d b, Vector3d c, int side)
         {
-            Vector3d normal = (points[t.b] - points[t.a]).Cross(points[t.c] - points[t.a]), p = (points[t.a] + points[t.b] + points[t.c]) / 3;
+            Vector3d normal = (b - a).Cross(c - a), p = (a + b + c) / 3;
             double twice = normal.Length;
             return twice > 0 ? p + normal * (side * 1e-4 / Math.Sqrt(twice)) : p;
         }
