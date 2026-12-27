@@ -457,6 +457,7 @@ def import_check(d, cases):
             s = r.get("specks") or {}; a, b = s.get("drop"), s.get("keep")
             n["files"] += 1; n["error"] += "error" in r; n["slow"] += "slow" in s; n["grid"] += bool(s.get("grid")); n["with specks"] += s.get("dropped", 0) > 0; n["specks"] += s.get("dropped", 0)
             if a and b: n["newly refused"] += b[0] and not a[0]; n["now accepted"] += a[0] and not b[0]; n["mark changed"] += a[2] != b[2]; n["lost more"] += (a[3] or 0) > (b[3] or 0) + 0.0005
+            if a: print("added| " + json.dumps([r["id"], s.get("path"), a[0], s.get("added"), a[2], a[3], a[4], a[7]]), flush=True)
             if s.get("dropped", 0) > 0 or "error" in r: print("specks| " + json.dumps(r), flush=True)
     print("census:", dict(n), round(time.time() - t0), "s")
 

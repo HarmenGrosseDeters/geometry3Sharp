@@ -123,6 +123,7 @@ static class Program
         return 0;
     }
 
+    static double? N(double x, int d) => double.IsNaN(x) || double.IsInfinity(x) ? null : Math.Round(x, d);
     // (run branch only) the repair of one file with the tiny bodies of the grid step dropped, and where some were, the repair that keeps them
     static object Specks(DMesh3 m)
     {
@@ -130,11 +131,11 @@ static class Program
         MeshTransforms.Translate(m, -m.GetBounds().Center); MeshTransforms.Scale(m, 1 / size);
         var o = new Dictionary<string, object>(); MeshRobustRepair first = null;
         foreach (bool keep in new[] { false, true }) {
-            var w = Stopwatch.StartNew(); var r = new MeshRobustRepair(new DMesh3(m)) { KeepSpecksForTests = keep, MeasureResultVolumeIoU = true, CancelF = () => w.Elapsed.TotalSeconds > 120 };
+            var w = Stopwatch.StartNew(); var r = new MeshRobustRepair(new DMesh3(m)) { KeepSpecksForTests = keep, MeasureResultVolumeIoU = true, MeasureAddedSurface = keep == false, CancelF = () => w.Elapsed.TotalSeconds > 120 };
             bool ok = r.Apply(); if (w.Elapsed.TotalSeconds > 120) { o["slow"] = keep ? 2 : 1; return o; }
             var bodies = new MeshConnectedComponents(r.Mesh); bodies.FindConnectedT(); string arm = keep ? "keep" : "drop";
-            o["path"] = r.ResultPath.ToString(); if (keep == false) { o["dropped"] = r.SpecksDropped; o["grid"] = r.UsedSolidify; first = r; }
-            o[arm] = new object[] { ok, r.ResultReason, r.ResultLosses.ToString(), Math.Round(r.LostSurfaceShare, 5), Math.Round(r.ResultVolumeIoU, 5), bodies.Count, r.Mesh.TriangleCount, w.ElapsedMilliseconds };
+            o["path"] = r.ResultPath.ToString(); if (keep == false) { o["dropped"] = r.SpecksDropped; o["grid"] = r.UsedSolidify; o["added"] = N(r.AddedSurfaceShare, 4); first = r; }
+            o[arm] = new object[] { ok, r.ResultReason, r.ResultLosses.ToString(), N(r.LostSurfaceShare, 5), N(r.ResultVolumeIoU, 5), bodies.Count, r.Mesh.TriangleCount, w.ElapsedMilliseconds };
             if (keep == false && r.SpecksDropped == 0) return o;
             if (keep) {
                 // the bodies that only this result has: how large (cells), the winding number of the file in them, and how many of the file's triangles face the other way than most beside them
@@ -145,7 +146,7 @@ static class Program
                     double v = MeshMeasurements.VolumeArea(r.Mesh, c.Indices, x => r.Mesh.GetVertex(x) - b.Center).x;
                     gone.Add(new[] { c.Indices.Length, Math.Round(b.DiagonalLength, 5), Math.Round(tree.WindingNumber(b.Center), 2), v });
                 }
-                o["gone"] = gone; o["cell"] = cell;
+                o["gone"] = gone; o["cell"] = N(cell, 9);
             }
         }
         return o;
