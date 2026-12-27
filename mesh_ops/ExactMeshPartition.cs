@@ -790,6 +790,8 @@ namespace g3
 
             int maxAbsorbIter = Math.Max(1, keptPieces.Count);
             TouchingAbsorptionSnapshot touchSnap = null;
+            // whether cells that the last step could not keep were taken: once only, each more round costs as much as all before
+            bool lostTaken = false;
             for (int absorbIter = 0; ; ++absorbIter) {
                 if (Cancellation.IsCancellationRequested)
                     return cancelled();
@@ -865,6 +867,26 @@ namespace g3
                     return true;
                 }
 
+                // the partition after an absorption, for the next round
+                void take_over(List<KeptPiece> kept)
+                {
+                    currentKept = kept;
+                    // Synchronize ExactMaterialVolumes on the updated unrounded partition (§3.2 step 4, §3.3 req 5).
+                    ExactMaterialVolumes = compute_exact_material_volumes(arr, currentKept);
+                    // Also refresh unrounded piece tracking to stay synchronized with absorbed cells.
+                    for (int i = 0; i < nPieces; ++i) {
+                        unroundedBack[i] = -1;
+                        unroundedFront[i] = -1;
+                        unroundedFlip[i] = false;
+                    }
+                    for (int k = 0; k < currentKept.Count; ++k) {
+                        var kp = currentKept[k];
+                        unroundedBack[kp.OrigPieceIdx] = kp.BackMat;
+                        unroundedFront[kp.OrigPieceIdx] = kp.FrontMat;
+                        unroundedFlip[kp.OrigPieceIdx] = kp.Flipped;
+                    }
+                }
+
                 // #2203: a cavity that touches its encloser at a vertex is valid output (#2205). With AbsorbThinCells a thin one is
                 // offered to the certified absorption below first; if nothing is absorbed, the clean result stands.
                 bool absorbTouching = clean && AbsorbThinCells && (lastStage1FailureReason is null) && absorbIter < maxAbsorbIter
@@ -923,21 +945,7 @@ namespace g3
                                 touchSnap.Flip[i] = unroundedFlip[i];
                             }
                         }
-                        currentKept = nextKept;
-                        // Synchronize ExactMaterialVolumes on the updated unrounded partition (§3.2 step 4, §3.3 req 5).
-                        ExactMaterialVolumes = compute_exact_material_volumes(arr, currentKept);
-                        // Also refresh unrounded piece tracking to stay synchronized with absorbed cells.
-                        for (int i = 0; i < nPieces; ++i) {
-                            unroundedBack[i] = -1;
-                            unroundedFront[i] = -1;
-                            unroundedFlip[i] = false;
-                        }
-                        for (int k = 0; k < currentKept.Count; ++k) {
-                            var kp = currentKept[k];
-                            unroundedBack[kp.OrigPieceIdx] = kp.BackMat;
-                            unroundedFront[kp.OrigPieceIdx] = kp.FrontMat;
-                            unroundedFlip[kp.OrigPieceIdx] = kp.Flipped;
-                        }
+                        take_over(nextKept);
                         absorbClock.Lap("absorption");
                         add_phase_ms("absorption", lapMs["absorption"]);
                         continue;
@@ -1027,6 +1035,18 @@ namespace g3
                         Counts["partition_filled_pieces"] = spots.FilledPieces;
                         Counts["partition_touching_cavities"] = spots.TouchingCavities;
                         return finish_clean(spots.SheetKeys.Count, true);
+                    }
+                    // Cells that would go with what is left. The certified absorption above takes the thin ones (and lists them), and the rounding runs once
+                    // more without them
+                    if (AbsorbThinCells && !lostTaken && spots.Lost.Boxes.Count > 0 && unroundedCells != null && absorbIter < maxAbsorbIter) {
+                        bool taken = try_absorb_thin_defect_cells(
+                            arr, keptPieces, unroundedCells, unroundedCellMat, finalPos,
+                            new List<SharedThreeHit>(), spots.Lost.Materials, spots.Lost.Boxes, new List<DefectSheetBox>(),
+                            absorbedList, out List<KeptPiece> keptNow);
+                        if (taken) take_over(keptNow);
+                        spotClock.Lap("absorption");
+                        add_phase_ms("absorption", lapMs["absorption"]);
+                        if (taken) { lostTaken = true; continue; }
                     }
                 }
 

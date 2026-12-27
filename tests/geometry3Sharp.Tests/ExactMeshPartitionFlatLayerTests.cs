@@ -36,7 +36,22 @@ namespace geometry3Sharp.Tests
             // a cell that the rounding turned over
             ["two boxes, turned cell"] = new[] { 0, -3, 1, 1,  -4, -4, -1, -2, -2, 7,  -4, -4, -1, 0, 2, 7 },
             // a cut that makes more contacts than the defects it removes, then a second round for them
-            ["three boxes, two rounds"] = new[] { -3, 0, 2, 2,  0, -2, -3, 2, 4, 3,  0, -3, -2, 6, -1, 6,  0, -5, -4, 4, 3, -2 }
+            ["three boxes, two rounds"] = new[] { -3, 0, 2, 2,  0, -2, -3, 2, 4, 3,  0, -3, -2, 6, -1, 6,  0, -5, -4, 4, 3, -2 },
+            // the steps that lose no vertex, tried only if those above do not make the result clean
+            ["far boxes"] = new[] { 2, 4, 4, 4,  -1, -2, -1, 2, 3, 0,  2, -3, -1, 4, 4, 3,  -3, 1, -2, 2, 2, 0,  0, -1, 2, 3, 1, 3 },
+            ["two boxes, the same corners"] = new[] { -3, -1, 1, 4,  0, 1, -6, 6, 3, 0,  0, -1, -6, 2, 5, 0 },
+            ["six boxes 1"] = new[] { -3, 1, 0, -3,  -4, 0, 3, 1, 3, 5,  -1, 1, 2, 2, 5, 5,  2, -1, -2, 5, 0, 2,  3, 4, 4, 4, 5, 5,  -3, 3, -5, 2, 4, 1,  4, -5, -2, 5, 5, 1 },
+            ["four boxes 1"] = new[] { 0, 1, -4, 1,  -3, 0, -5, -1, 4, -2,  -4, 0, -2, 3, 5, 0,  -4, 4, -5, 2, 5, 3,  1, 1, 3, 4, 5, 4 },
+            ["five boxes 1"] = new[] { -4, -2, -3, -3,  -5, -3, -3, 4, 3, 4,  -2, -2, 0, -1, 2, 3,  -5, 1, -1, 3, 4, 0,  -5, -3, -4, 3, 3, 0,  -1, 3, 3, 1, 4, 5 },
+            ["six boxes 2"] = new[] { 1, 0, 4, -1,  -1, 1, -1, 4, 2, 1,  -5, -5, -3, 3, 5, -2,  -1, 2, 1, 2, 3, 3,  -4, -2, -5, -3, 1, -4,  2, -4, -3, 3, 3, 3,  1, -1, 3, 2, 5, 5 },
+            ["six boxes 3"] = new[] { 2, 0, -1, -1,  -2, -3, 1, 1, 4, 5,  -2, 1, 2, 1, 2, 5,  -5, 2, 0, 4, 3, 5,  3, 1, 0, 4, 4, 3,  -1, 3, -2, 2, 4, 3,  3, 0, 2, 4, 1, 3 },
+            ["four boxes 2"] = new[] { -2, -1, -1, -4,  1, 1, -5, 5, 3, 5,  0, 1, 3, 4, 4, 5,  -3, 3, 4, 3, 4, 5,  -2, 4, -4, 1, 5, 0 },
+            ["six boxes 4"] = new[] { -3, -1, -2, 1,  -2, -3, -4, 4, 4, -1,  -5, -2, 2, 5, 1, 4,  -1, -3, -3, 1, 4, 3,  -3, 1, 2, 0, 3, 5,  4, -3, -1, 5, 3, 0,  3, -4, -4, 4, 3, 1 },
+            ["four boxes 3"] = new[] { 0, -2, 2, -1,  3, 3, 1, 5, 4, 2,  -2, 4, -2, 4, 5, -1,  -1, 2, 3, 5, 5, 4,  -1, 4, -2, 2, 5, 1 },
+            ["four boxes 4"] = new[] { 2, -2, -4, 0,  1, -1, 3, 3, 5, 5,  1, 0, 3, 3, 2, 5,  -5, 2, 3, -1, 5, 5,  -4, -3, 3, 2, 4, 5 },
+            // a side led through a corner gives a triangle that lies on another one
+            ["six boxes 5"] = new[] { -1, 0, 0, -1,  1, -5, -4, 2, 1, 2,  3, 0, 2, 4, 5, 3,  4, 1, 1, 5, 5, 2,  -1, 4, 0, 5, 5, 3,  4, 0, -5, 5, 5, 4,  -1, -2, -5, 5, 4, 5 },
+            ["six boxes 6"] = new[] { 2, 4, -1, 1,  -3, 1, -3, 3, 2, 0,  3, -3, -3, 4, 5, 0,  -1, -2, -2, 1, -1, 5,  -1, -3, -2, 4, 3, 3,  3, 0, -2, 5, 5, 0,  -3, 2, -2, 2, 5, 0 }
         };
 
         public static IEnumerable<object[]> SceneNames() =>
@@ -110,7 +125,7 @@ namespace geometry3Sharp.Tests
             Dictionary<int, int> cells = CellsOfSets(name);
             Dictionary<int, int> expected = cells;
             if (p.Rule == PartitionMaterialRule.LowestIndexWins)
-                expected = cells.GroupBy(c => (c.Key & 1) != 0 ? 1 : (c.Key & 2) != 0 ? 2 : 3).ToDictionary(g => g.Key, g => g.Sum(c => c.Value));
+                expected = cells.GroupBy(c => 1 + Enumerable.Range(0, 31).First(i => (c.Key & 1 << i) != 0)).ToDictionary(g => g.Key, g => g.Sum(c => c.Value));
             var found = new HashSet<int>();
             foreach (int id in p.MaterialIds) {
                 int key = id;
@@ -149,6 +164,19 @@ namespace geometry3Sharp.Tests
         {
             DMesh3[] inputs = Inputs(name);
             Check(Clean(inputs, rule), inputs, name, 1);
+        }
+
+        [Fact]
+        public void AThinCellThatTheStepsWouldLose_IsAbsorbed()
+        {
+            // far from the origin, where the layers are thicker. The last step refuses to lose a cell of a few ulp: the certified absorption takes it
+            const string name = "far boxes";
+            DMesh3[] inputs = Inputs(name);
+            foreach (DMesh3 m in inputs) MeshTransforms.Translate(m, new Vector3d(1e5, -1e5, 1e5 / 3));
+            ExactMeshPartition p = Clean(inputs, PartitionMaterialRule.LowestIndexWins);
+            // (the absorption takes one before the last step)
+            Assert.Equal(2, p.AbsorbedCells.Count);
+            Check(p, inputs, name, 1);
         }
 
         // scenes of other tests that the escalation leaves marked
@@ -207,10 +235,27 @@ namespace geometry3Sharp.Tests
         public void CleanInEveryFrame(string frame)
         {
             Similarity sim = Similarity.ByName(frame);
-            foreach (string name in new[] { "two boxes, cut and pieces", "three boxes, all steps" }) {
+            foreach (string name in new[] { "two boxes, cut and pieces", "three boxes, all steps", "far boxes" }) {
                 DMesh3[] inputs = Inputs(name, sim);
                 ExactMeshPartition p = Clean(inputs, PartitionMaterialRule.ExactOccupancyMask);
                 Check(p, inputs, name, sim.Scale);
+                if (sim.IsExact)
+                    ExactMeshPartitionCavityGateTests.AssertBitIdentical(Clean(Inputs(name), PartitionMaterialRule.ExactOccupancyMask), p, name, sim.Scale);
+            }
+        }
+
+        // in a frame with other rounded corners a scene has other layers and is a new one: the steps may leave it marked, but a clean result must be right
+        [Theory]
+        [MemberData(nameof(SimilarityNames))]
+        public void MoreSteps_InEveryFrame(string frame)
+        {
+            Similarity sim = Similarity.ByName(frame);
+            foreach (string name in new[] { "two boxes, the same corners", "four boxes 3", "five boxes 1" }) {
+                DMesh3[] inputs = Inputs(name, sim);
+                var p = new ExactMeshPartition(inputs) { Rule = PartitionMaterialRule.ExactOccupancyMask, TrackFaceProvenance = true };
+                Assert.True(p.Compute(), p.Error);
+                Assert.True(p.RoundingClean || !sim.IsExact);
+                if (p.RoundingClean) Check(p, inputs, name, sim.Scale);
                 if (sim.IsExact)
                     ExactMeshPartitionCavityGateTests.AssertBitIdentical(Clean(Inputs(name), PartitionMaterialRule.ExactOccupancyMask), p, name, sim.Scale);
             }

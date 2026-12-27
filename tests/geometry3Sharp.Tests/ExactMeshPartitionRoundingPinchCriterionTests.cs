@@ -310,6 +310,127 @@ namespace geometry3Sharp.Tests
             Assert.False(EdgePinchAccepts(new[] { 2 }, new[] { 1, 7 }));
         }
 
+        // four tets at 0: C = {1, 2, 3} has no vertex of its own, as A, B and D have one of it each
+        static ExactMeshPartition.ExactComplexFans FourFans(int vertices)
+        {
+            int[][] at = {
+                new[] { 0, 0, 0 }, new[] { 1, 0, 0 }, new[] { 0, 1, 0 }, new[] { 0, 0, 1 }, new[] { 1, -1, 0 }, new[] { 1, -1, -1 },
+                new[] { 0, 1, -1 }, new[] { -1, 1, -1 }, new[] { -1, 0, 1 }, new[] { -1, -1, 1 }
+            };
+            ExactPoint3[] pts = at.Select(p => ExactPoint3.FromInteger(p[0], p[1], p[2])).ToArray();
+            var tris = new List<Index3i>();
+            foreach (var (b, c, d) in new[] { (1, 2, 3), (1, 4, 5), (2, 6, 7), (3, 8, 9) }) {
+                bool up = ExactMeshPartition.exact_orient3d(pts[0], pts[b], pts[c], pts[d]) > 0;
+                foreach (Index3i t in new[] { new Index3i(0, c, b), new Index3i(0, b, d), new Index3i(b, c, d), new Index3i(c, 0, d) })
+                    tris.Add(up ? t : new Index3i(t.a, t.c, t.b));
+            }
+            var fans = new ExactMeshPartition.ExactComplexFans(pts, tris, new int[tris.Count], new List<Index2i> { new Index2i(1, 0) }) { Merged = new List<int>[vertices] };
+            Assert.Equal(new[] { "1,2,3", "1,4,5", "2,6,7", "3,8,9" }, fans.Of(1)[0].Select(f => string.Join(",", f)).OrderBy(x => x));
+            return fans;
+        }
+
+        // the last step takes a contact at 1 apart: the walls of one part have the new vertex 11 there. The fans at 0 are those of the exact complex still
+        [Fact]
+        public void AVertexThatStandsForAnother_IsThatOneInAFan()
+        {
+            bool Accepts(ExactMeshPartition.ExactComplexFans fans, params int[][] rounded) => fans.IsExactPinch(1, 0, rounded.ToList());
+            int[] b = { 2, 6, 7 }, d = { 3, 8, 9 };
+            foreach (bool merged in new[] { false, true }) {
+                // (merged: 1 went into 10 before that)
+                ExactMeshPartition.ExactComplexFans fans = FourFans(12);
+                int one = merged ? 10 : 1;
+                if (merged) fans.Merged[10] = new List<int> { 1 };
+                fans.Merged[11] = merged ? new List<int> { 10, 1 } : new List<int> { 1 };
+                fans.CopyOf = new Dictionary<int, int> { [11] = one };
+                Assert.True(Accepts(fans, new[] { 2, 3, 11 }, new[] { 4, 5, one }, b, d));
+                Assert.True(Accepts(fans, new[] { 2, 3, one }, new[] { 4, 5, 11 }, b, d));
+                // both parts in one fan: the vertex and what stands for it count as one
+                Assert.True(Accepts(fans, new[] { 2, 3, one, 11 }, new[] { 4, 5, one }, b, d));
+                // the new vertex stands for 1, not for 2
+                Assert.False(Accepts(fans, new[] { 3, one, 11 }, new[] { 4, 5, one }, b, d));
+                // the contact that the exact complex does not have
+                Assert.False(Accepts(fans, new[] { 2, 3, 11 }, new[] { 4, one }, new[] { 5, one }, b, d));
+                fans.CopyOf = null;
+                fans.Merged[11] = null;
+                Assert.False(Accepts(fans, new[] { 2, 3, 11 }, new[] { 4, 5, one }, b, d));
+            }
+        }
+
+        // the two bodies of EdgePinchFans, each with one more tet away from 0: 8 is on the body of A = {1, 2, 7} alone, 9 on that of B = {5, 6, 7}.
+        // joined: a tube between the outer sides makes them one body. touching: a third tet of A's body goes to 5
+        static ExactMeshPartition.ExactComplexFans BodiesAtAnEdge(bool joined = false, bool touching = false)
+        {
+            var at = new (int X, int Y, int Z)[] { (0, 0, 0), (1, 0, 0), (1, 1, 0), (9, 9, 9), (9, 9, 8), (-1, 0, 0), (-1, -1, 0), (0, 0, 1), (3, 1, -1), (-2, -1, 1), (3, 3, 3), (4, 4, 4) };
+            ExactPoint3[] pts = at.Select(p => ExactPoint3.FromInteger(p.X, p.Y, p.Z)).ToArray();
+            var tris = new List<Index3i>();
+            foreach (var (a, b, c, d) in new[] { (0, 7, 1, 2), (7, 1, 2, 8), (0, 7, 5, 6), (7, 5, 6, 9), (1, 2, 8, 5) }) {
+                if (d == 5 && !touching) continue;
+                bool up = ExactMeshPartition.exact_orient3d(pts[a], pts[b], pts[c], pts[d]) > 0;
+                foreach (Index3i t in new[] { new Index3i(a, c, b), new Index3i(a, b, d), new Index3i(b, c, d), new Index3i(c, a, d) })
+                    tris.Add(up ? t : new Index3i(t.a, t.c, t.b));
+            }
+            string Corners(Index3i t) => string.Join(",", new[] { t.a, t.b, t.c }.OrderBy(v => v));
+            // (without the sides between two tets)
+            tris = tris.GroupBy(Corners).Where(g => g.Count() == 1).Select(g => g.Single()).ToList();
+            Assert.Equal(touching ? 14 : 12, tris.Count);
+            if (joined) {
+                Index3i x = tris.Single(t => Corners(t) == "1,2,8"), y = tris.Single(t => Corners(t) == "5,6,9");
+                tris.Remove(x); tris.Remove(y);
+                int[] from = { x.a, x.b, x.c }, to = { y.a, y.c, y.b };
+                for (int k = 0; k < 3; ++k) {
+                    int next = (k + 1) % 3;
+                    tris.Add(new Index3i(from[k], from[next], to[next]));
+                    tris.Add(new Index3i(from[k], to[next], to[k]));
+                }
+            }
+            var fans = new ExactMeshPartition.ExactComplexFans(pts, tris, new int[tris.Count], new List<Index2i> { new Index2i(1, 0) }) { Merged = new List<int>[pts.Length] };
+            Assert.Equal(new[] { "1,2,7", "5,6,7" }, fans.Of(1)[0].Select(f => string.Join(",", f)).OrderBy(x => x));
+            return fans;
+        }
+
+        // the repair of a sheet replaced the vertices that only A had at 0. The fan still comes from A if it has another vertex of A's body
+        [Fact]
+        public void AFanWithoutAVertexOfItsOwn_IsKnownByItsCell()
+        {
+            bool Accepts(bool byCell, int[][] rounded, bool joined = false, int merged = -1)
+            {
+                ExactMeshPartition.ExactComplexFans fans = BodiesAtAnEdge(joined);
+                fans.KnowFansByCell = byCell;
+                if (merged >= 0) fans.Merged[0] = new List<int> { merged };
+                bool all = fans.IsExactPinch(1, 0, rounded.ToList());
+                // the order of the fans does not matter
+                Assert.Equal(all, fans.IsExactPinch(1, 0, Enumerable.Reverse(rounded).ToList()));
+                return all;
+            }
+            int[] a = { 1, 2, 7 }, b = { 5, 6, 7 };
+            // (10 and 11: vertices that the material does not have in the exact complex)
+            foreach (int[] fan in new[] { new[] { 7, 8 }, new[] { 7, 8, 10 }, new[] { 8, 10, 11 } }) {
+                Assert.True(Accepts(true, new[] { fan, b }));
+                Assert.False(Accepts(false, new[] { fan, b }));
+                // it is A's, and A has one already
+                Assert.False(Accepts(true, new[] { fan, a }));
+                Assert.False(Accepts(true, new[] { a, fan, b }));
+                // the other fan comes from none
+                Assert.False(Accepts(true, new[] { fan, new[] { 7, 10 } }));
+                // a fan of the same body could have come from a vertex that was merged into 0
+                Assert.False(Accepts(true, new[] { fan, b }, merged: 11));
+                // both fans at 0 are on one body
+                Assert.False(Accepts(true, new[] { fan, b }, joined: true));
+                Assert.False(Accepts(true, new[] { fan, a }, joined: true));
+            }
+            Assert.True(Accepts(true, new[] { new[] { 7, 8 }, new[] { 7, 9 } }));
+            // vertices of both bodies: glued together
+            Assert.False(Accepts(true, new[] { new[] { 7, 8, 9 }, b }));
+            Assert.False(Accepts(true, new[] { new[] { 7, 8, 9 }, a }));
+            Assert.False(Accepts(true, new[] { new[] { 1, 5, 8 }, new[] { 6, 7 } }));
+            ExactMeshPartition.ExactComplexFans touch = BodiesAtAnEdge(touching: true);
+            touch.KnowFansByCell = true;
+            Assert.True(touch.IsExactPinch(1, 0, new List<int[]> { new[] { 7, 8 }, b }));
+            Assert.False(touch.IsExactPinch(1, 0, new List<int[]> { new[] { 1, 5, 8 }, new[] { 6, 7 } }));
+            // 7 alone is on both
+            Assert.False(Accepts(true, new[] { new[] { 7 }, b }));
+        }
+
         // exact_orient3d has the sign convention of ExactPredicates.Orient3d
         [Fact]
         public void ExactOrient3d_MatchesExactPredicates()

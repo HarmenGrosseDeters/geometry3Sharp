@@ -17,20 +17,20 @@ namespace geometry3Sharp.Tests
     {
         const double Diagonal = 10;
         // how far the rounding may move a vertex here
-        static readonly double Bound = new ExactMeshPartition(new[] { new DMesh3() }).RoundingMaxDisplacement * Diagonal;
+        internal static readonly double Bound = new ExactMeshPartition(new[] { new DMesh3() }).RoundingMaxDisplacement * Diagonal;
 
         // the unit in the last digit of the coordinates here (CompMaxAbs), and a layer that is thin enough for the step at any shape
-        static readonly double Ulp = Math.Pow(2, -50);
-        static readonly double Thin = 4 * Ulp;
+        internal static readonly double Ulp = Math.Pow(2, -50);
+        internal static readonly double Thin = 4 * Ulp;
 
-        static ExactPoint3 Exact(Vector3d p)
+        internal static ExactPoint3 Exact(Vector3d p)
         {
             double scale = Math.Pow(2, 60);
             return ExactPoint3.Create(new BigInteger(p.x * scale), new BigInteger(p.y * scale), new BigInteger(p.z * scale), new BigInteger(scale));
         }
 
         // the point p + (x, y, z) / 2^digits
-        static ExactPoint3 Moved(Vector3d p, int x, int y, int z, int digits)
+        internal static ExactPoint3 Moved(Vector3d p, int x, int y, int z, int digits)
         {
             ExactPoint3 q = Exact(p);
             BigInteger one = BigInteger.One << digits;
@@ -38,7 +38,7 @@ namespace geometry3Sharp.Tests
         }
 
         // a rounded complex: triangles seen from outside of a material, with the material on the other side
-        sealed class Complex
+        internal sealed class Complex
         {
             public readonly List<Vector3d> Pos = new List<Vector3d>();
             public readonly List<Index3i> Tris = new List<Index3i>();
@@ -97,8 +97,19 @@ namespace geometry3Sharp.Tests
                 Wall(a, c, d, material, around);
             }
 
-            /// <summary> exact: the triangles of the exact complex (default: the same); merged: the exact vertices that the rounding merged into others </summary>
-            public ExactMeshPartition.TinySpots Spots(Complex exact = null, Dictionary<int, int> merged = null, Vector3d[] exactPos = null)
+            // an input with the triangles of the complex, each with corners of its own
+            DMesh3 Faces(Vector3d[] at)
+            {
+                var m = new DMesh3();
+                foreach (Index3i t in Tris) m.AppendTriangle(m.AppendVertex(at[t.a]), m.AppendVertex(at[t.b]), m.AppendVertex(at[t.c]));
+                return m;
+            }
+
+            /// <summary>
+            /// exact: the triangles of the exact complex (default: the same); merged: the exact vertices that the rounding merged into others; more: with the steps
+            /// of ExactMeshPartitionMoreStepsTests, which come after the ones tested here
+            /// </summary>
+            public ExactMeshPartition.TinySpots Spots(Complex exact = null, Dictionary<int, int> merged = null, Vector3d[] exactPos = null, bool more = false)
             {
                 exact = exact ?? this;
                 Vector3d[] orig = exactPos ?? Pos.ToArray();
@@ -108,7 +119,7 @@ namespace geometry3Sharp.Tests
                     foreach (var kv in merged) (fans.Merged[kv.Value] ?? (fans.Merged[kv.Value] = new List<int>())).Add(kv.Key);
                 }
                 var spots = new ExactMeshPartition.TinySpots {
-                    Owner = new ExactMeshPartition(new[] { new DMesh3() }), Pos = Pos.ToArray(), OrigPos = orig, VComp = new int[Pos.Count],
+                    WithoutMoreStepsForTest = !more, Owner = new ExactMeshPartition(new[] { Faces(orig) }), Pos = Pos.ToArray(), OrigPos = orig, VComp = new int[Pos.Count],
                     CompMaxAbs = new double[] { 5 }, CompDiag = new[] { Diagonal }, Fans = fans,
                     Tris = Tris.ToArray(), Sheets = Sheets.ToArray(), SheetKeys = Keys,
                     Prov = Enumerable.Range(0, Tris.Count).Select(i => new TriangleProvenance { MeshIndex = 0, SourceTriangle = i }).ToArray()
@@ -119,7 +130,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the walls of a result: the corners with the smallest one first, the material behind them and the one before them
-        static HashSet<(int, int, int, int, int)> Walls(ExactMeshPartition.TinySpots s)
+        internal static HashSet<(int, int, int, int, int)> Walls(ExactMeshPartition.TinySpots s)
         {
             var walls = new HashSet<(int, int, int, int, int)>();
             for (int i = 0; i < s.Tris.Length; ++i) {
@@ -203,7 +214,7 @@ namespace geometry3Sharp.Tests
             return c;
         }
 
-        static ExactMeshPartition.SpotCollapse Collapse(ExactMeshPartition.TinySpots s)
+        internal static ExactMeshPartition.SpotCollapse Collapse(ExactMeshPartition.TinySpots s)
         {
             s.Fans.Merged = s.Fans.Merged ?? new List<int>[s.Pos.Length];
             var spots = new ExactMeshPartition.SpotCollapse {
@@ -359,7 +370,7 @@ namespace geometry3Sharp.Tests
         }
 
         // a large tetrahedron of material 1, and a flat one of the same material (this thick) that touches it at the vertex 0 only
-        static Complex Hanging(double thickness)
+        internal static Complex Hanging(double thickness)
         {
             var c = new Complex();
             c.Add(0, 0, 0); c.Add(2, 0, 0); c.Add(0, 2, 0); c.Add(0, 0, 2);
@@ -370,7 +381,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the exact complex around the vertex 0 if both are parts of one material that went round the vertex in one fan
-        static Complex OneFan()
+        internal static Complex OneFan()
         {
             var c = new Complex();
             int[] ring = { 1, 2, 3, 4, 5, 6 };
@@ -773,7 +784,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the exact complex around the vertex 0: the layer and the tetrahedron in one fan
-        static Complex OneFan(int vertices)
+        internal static Complex OneFan(int vertices)
         {
             var c = new Complex();
             for (int i = 1; i < vertices; ++i) c.Wall(0, i, i % (vertices - 1) + 1, 1, 0);
@@ -1399,7 +1410,12 @@ namespace geometry3Sharp.Tests
             c.Tetrahedron(4, 5, 6, 7, 1);
             var fans = new ExactMeshPartition.ExactComplexFans(exact.ToArray(), c.Tris, c.Sheets, c.Keys);
             Vector3d[] pos = c.Pos.ToArray();
-            Assert.False(fans.KeepsCells(pos, pos, new double[pos.Length], c.Tris.GetRange(4, 4), c.Sheets.GetRange(4, 4), c.Keys));
+            var lost = new ExactMeshPartition.LostCells();
+            Assert.False(fans.KeepsCells(pos, pos, new double[pos.Length], c.Tris.GetRange(4, 4), c.Sheets.GetRange(4, 4), c.Keys, lost));
+            // it is named, for the certified absorption
+            Assert.Equal(1, Assert.Single(lost.Materials));
+            AxisAlignedBox3d box = Assert.Single(lost.Boxes);
+            Assert.Equal((new Vector3d(1, 1, 1), new Vector3d(2, 2, 1)), (box.Min, box.Max));
         }
 
         [Theory]
@@ -1770,8 +1786,8 @@ namespace geometry3Sharp.Tests
             ExactMeshPartitionCavityGateTests.AssertBitIdentical(before, failed, "a result that cannot be built");
             Assert.Equal(before.SharedThreeWitnesses.Count, failed.SharedThreeWitnesses.Count);
 
-            // two boxes that the step does not make clean
-            int[] left = { -3, -1, 1, 4,  0, 1, -6, 6, 3, 0,  0, -1, -6, 2, 5, 0 };
+            // boxes that the step does not make clean
+            int[] left = { -2, -4, 0, 1,  -4, -1, 3, 3, 3, 5,  -4, 1, -5, -3, 2, 3,  -3, 0, -2, 4, 2, 4,  -4, -4, -1, 4, 3, 2,  3, 4, -2, 5, 5, -1 };
             ExactMeshPartition marked = Run(left);
             Assert.False(marked.RoundingClean);
             ExactMeshPartitionCavityGateTests.AssertBitIdentical(Run(left, without: true), marked, "a result that stays marked");

@@ -137,6 +137,32 @@ The weight of a defect in the comparison of a step is 4, that of a pinch 1: a cu
 
 **Order.** The step must run last. Before the escalation it changed results that the escalation makes clean without it (4 clean scenes became marked, 38 other ones changed).
 
+### 6.1 The steps that lose no vertex
+
+On a run over 440 random scenes of real models, most results that stayed marked had one of these causes: walls of two inputs with nearly the same place whose edges the repair of the sheets flipped differently, so that flat triangles cross; triangles without an area (caps) along a side where several walls meet; a contact that the rounding made; and a thin cell that the repair turned over. Drawing the place together does not help there, for the vertices are farther apart than the bound or belong to different cells.
+
+If the steps above do not make the result clean, `TryClean` starts again from the complex before them, now with these steps too. So a result that the steps above make clean stays bit for bit as it was. For each defect the first step that leaves fewer defects is taken, in this order: `TryCut`, then the ones below, then `TryDraw`; caps come before all other defects.
+
+- `TryNet`: walls with the same three corners become the wall between the outer two materials.
+- `TryFlip`: a side of one of two triangles that cross is flipped. Both triangles of the flip are of one sheet, and the two diagonals cross when seen along their common normal. (Up to three flips in a row before the count of defects was looked at cured no more of the 640 generated scenes or the 18 real ones.)
+- `TryJoin`: a corner that lies on the wrong side of a side or a triangle of another wall, closer than the bound. All triangles at that side (or with those corners) are split at the corner.
+- `TrySplit`: for a cap, a flip of its long side; else the corner moves off the side by a small part of the bound; else the side is led through the corner as in `TryJoin`.
+- `TryPart`: a material touches itself where the exact complex does not. One of the parts gets a vertex of its own, at the exact place of a vertex that was merged into this one, or a small part of the bound beside it. Where the part has a side in common with other walls, a triangle between the two vertices closes the gap.
+- `TryRestore`: the vertices of a cell that is turned over, or of a contact, go back to their exact places. `TryTurn`: one corner of a tetrahedron that is turned over goes to the other side of its opposite face.
+
+**Why the result is right.** The argument is that of section 6; what is new:
+
+- *Closed.* A split replaces a triangle by triangles with the same boundary once every triangle at the side is split, and a flip keeps the boundary of the two. In `TryPart` the boundary of each material in the part runs along a side `v-w` some number of times more in one direction; the triangles `(v, v', w)` take exactly this number (`gaps_beside`), so nothing stays open.
+- *Close.* A flip moves a wall by at most the distance of the two diagonals, a split by at most the distance of the corner from the side. Both are added to `Shift` of the vertices there, and a step is refused if the sum of the way of a vertex and its `Shift` passes the bound (`stays_within`).
+- *No cell is lost, clean:* the same checks at the end (`KeepsCells`, all audits). A new vertex counts as the one that it stands for (`CopyOf`).
+- *The origin of a triangle.* The two triangles after a flip share out what both covered, and one of them can lie on the face of the other. A triangle farther from the plane of its face than the bound takes the closest face among the triangles of the step (`renew_source`).
+
+- *A contact of the exact complex.* The criterion of #2205 knows a rounded fan by a vertex that only one exact fan has at the contact. The repair of a sheet can replace this vertex by a flip next to the contact, and a contact that the exact complex has was marked. In this step a fan is also known by its cell (`fan_of_cell`): it has a vertex of the exact complex that lies on one shell of the material alone, all of its exact vertices lie on that shell, exactly one exact fan at the contact is on the shell, and nothing was merged into the contact. If two exact fans there are on one shell, or the fan has new vertices only, it stays a defect.
+
+**Cells that would be lost.** A step that `loses_shell` refuses, `KeepsCells` or a cell that stays turned over names the cell (`LostCells`). With `AbsorbThinCells`, `try_absorb_thin_defect_cells` then gets these cells, with its own certificate of 4 ulp and its list `AbsorbedCells`, and the rounding runs once more without them. A thicker cell is never taken, and the result stays marked.
+
+**What stays marked.** Many thin layers folded on each other, rows of caps beside another layer, and cells thinner than the displacement bound but thicker than 4 ulp that no step can keep.
+
 ## 7. What the repeated checks keep (#3982)
 
 `audit_global` runs again after each repair pass, about ten times in a hard scene, though few triangles change in between.
