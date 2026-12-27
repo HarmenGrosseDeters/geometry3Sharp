@@ -5,7 +5,10 @@ using System.Text;
 
 namespace g3
 {
-    // radially-symmetric 3D arrow
+    /// <summary>
+    /// Radially symmetric 3D arrow along +Y: stick, flat step, head. With TipRadius 0 (the default) the triangles of the last
+    /// ring and of the tip cap have no area; their vertices' normals are the head's slope and +Y, which no such triangle shows.
+    /// </summary>
     public class Radial3DArrowGenerator : VerticalGeneralizedCylinderGenerator
     {
         public float StickRadius = 0.5f;

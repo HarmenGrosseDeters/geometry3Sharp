@@ -53,6 +53,7 @@ classes (distance, curve, 2D graph utilities, parameterization helpers, I/O) and
 | MeshCurvature | MeshCurvature | bit | Y | Y | Y | none found |
 | MeshDeviation | MeshDeviation, ExactWindingAdoptionInvariance | bit | Y | Y | Y | PR #1820 open |
 | MeshEnvelope | MeshEnvelope | bit | Y | Y | Y | none found |
+| MeshEnvelopeTetrahedralization | MeshEnvelopeTetrahedralization | bit | Y | Y | Y | none found |
 | MeshFidelityMetrics | MeshFidelityMetrics, ResultVolumeIoU | bit | Y | Y | Y | none found |
 | MeshGeodesicBezier | MeshGeodesicBezier | bit | Y | Y | Y | none found |
 | MeshGeodesicDistance | ExactMeshGeodesicDistance, GeodesicsIssueCases, CholeskyDefaultOrdering | bit | Y | Y | Y | none found |

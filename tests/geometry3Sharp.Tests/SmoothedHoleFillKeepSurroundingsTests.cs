@@ -134,8 +134,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void NeitherWay_TheInnerFillIsTriedOnce()
         {
-            DMesh3 a = SmoothedHoleFillUnevenHoleTests.UnevenBox(235, out EdgeLoop la), b = SmoothedHoleFillUnevenHoleTests.UnevenBox(235, out EdgeLoop lb);
-            DMesh3 c = SmoothedHoleFillUnevenHoleTests.UnevenBox(235, out EdgeLoop lc);
+            DMesh3 a = SmoothedHoleFillUnevenHoleTests.UnevenBox(367, out EdgeLoop la), b = SmoothedHoleFillUnevenHoleTests.UnevenBox(367, out EdgeLoop lb);
+            DMesh3 c = SmoothedHoleFillUnevenHoleTests.UnevenBox(367, out EdgeLoop lc);
             var before = new DMesh3(a);
             SmoothedHoleFill f = Fill(a, la), inside = Fill(b, lb), old = Fill(c, lc);
             inside.ConstrainToHoleInterior = true; inside.declineSlivers = true;

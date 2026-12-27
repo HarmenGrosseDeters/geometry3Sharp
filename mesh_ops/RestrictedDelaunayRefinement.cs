@@ -386,7 +386,7 @@ namespace g3
         // the restricted facets, oriented like the triangle of S whose clipping made their point (DetSitesNormal, never 0 there)
         DMesh3 build_output()
         {
-            var m = new DMesh3();
+            var m = DMesh3.WithoutNormals();
             var map = new Dictionary<int, int>();
             int n = dt.VertexCount;
             var tris = new List<long>();
