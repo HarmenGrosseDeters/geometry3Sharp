@@ -280,6 +280,8 @@ namespace g3
             for (int h = 0; h < blockers.Found.Count; ++h) {
                 Index2i pair = blockers.Found[h];
                 if (is_defect_pair(pair.a, pair.b, incident, tris, nearbyIdx, nearbyTri, nearbyBox, incTriBuf, incBoxBuf, incExactDegBuf)) {
+                    // (one place forward, so that the pairs that are defects at most positions come first)
+                    if (h > 0) { blockers.Found[h] = blockers.Found[h - 1]; blockers.Found[h - 1] = pair; }
                     defects++;
                     if (defects >= abortAt) return defects;
                 }
@@ -361,8 +363,11 @@ namespace g3
                     seen[Found[i].a * stride + Found[i].b] = false;
                 for (int i = 0; i < Fixed.Count; ++i)
                     seen[Fixed[i].a * stride + Fixed[i].b] = false;
+                for (int i = 0; i < Fixed.Count; ++i)
+                    FixedOf[Fixed[i].a] = 0;
                 Found.Clear();
                 Fixed.Clear();
+                if (FixedOf.Length < countA) FixedOf = new int[2 * countA];
                 stride = countB;
                 remember = (long)countA * countB <= MaxPairs;
                 if (remember && countA * countB > seen.Length)
@@ -374,8 +379,6 @@ namespace g3
             /// </summary>
             public void SetAsideFixed(int v, List<int> incident, Index3i[] tris, Vector3d[] pos, List<Index3i> nearbyIdx, List<Triangle3d> nearbyTri)
             {
-                if (FixedOf.Length < incident.Count) FixedOf = new int[2 * incident.Count];
-                for (int k = 0; k < incident.Count; ++k) FixedOf[k] = 0;
                 int kept = 0;
                 for (int h = 0; h < Found.Count; ++h) {
                     Index2i pair = Found[h];

@@ -100,7 +100,7 @@ namespace g3
             return is_area_degenerate_tri(a, b, c, compDiag);
         }
 
-        static void audit_global(
+        internal static void audit_global(
             Vector3d[] pos, Index3i[] tris, int[] sheets, List<Index2i> sheetKeys, int[] vComp, double[] compDiag, CrossingMemory memory,
             out List<int> degenTris, out List<Index2i> crossingPairs, out List<SharedThreeHit> sharedThreeHits)
         {
@@ -152,8 +152,10 @@ namespace g3
             TriangleBoxTree tree = build_tri_tree(pos, tris);
             var cands = new List<int>(32);
             bool[] test = memory?.TrianglesToTest(pos, tris, triples, isExactDegen, tree, cands);
+            int tested = 0;
             for (int i = 0; i < nT; ++i) {
                 if (isExactDegen[i] || (test != null && !test[i])) continue;
+                ++tested;
                 Index3i ti = tris[i];
                 var triA = new Triangle3d(pos[ti.a], pos[ti.b], pos[ti.c]);
                 var box = new AxisAlignedBox3d(triA.V0);
@@ -172,19 +174,22 @@ namespace g3
                         crossingPairs.Add(new Index2i(i, j));
                 }
             }
-            memory?.Keep(pos, tris, triples, crossingPairs);
+            memory?.Keep(pos, tris, triples, crossingPairs, tested);
         }
 
         /// <summary>
         /// What the last audit_global found, so that the next one tests only the pairs with a triangle that has changed. Whether two triangles cross depends on
         /// their corners alone: two that both were there in the last audit, with the same corners at the same places, have the same answer.
         /// </summary>
-        sealed class CrossingMemory
+        internal sealed class CrossingMemory
         {
             Vector3d[] pos;
             Index3i[] tris;
             TriTripleEntry[] triples;
             bool[] crosses;
+
+            /// <summary> the number of triangles whose pairs the last audit tested </summary>
+            internal int Tested;
 
             /// <summary>
             /// The triangles whose pairs with later ones (in the order of tris) must be tested: the changed ones, the ones that crossed another one, and all whose
@@ -235,12 +240,13 @@ namespace g3
                 return c != 0 ? c : a.C.CompareTo(b.C);
             }
 
-            public void Keep(Vector3d[] pos, Index3i[] tris, TriTripleEntry[] triples, List<Index2i> crossingPairs)
+            public void Keep(Vector3d[] pos, Index3i[] tris, TriTripleEntry[] triples, List<Index2i> crossingPairs, int tested)
             {
                 // (the callers change their arrays in place)
                 this.pos = (Vector3d[])pos.Clone();
                 this.tris = (Index3i[])tris.Clone();
                 this.triples = triples;
+                Tested = tested;
                 crosses = new bool[tris.Length];
                 foreach (Index2i pair in crossingPairs) crosses[pair.a] = crosses[pair.b] = true;
             }

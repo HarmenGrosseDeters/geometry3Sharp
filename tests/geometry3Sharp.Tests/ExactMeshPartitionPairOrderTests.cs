@@ -56,16 +56,20 @@ namespace geometry3Sharp.Tests
                 for (int i = 0; i < ring; ++i) pos.Add(P());
                 for (int i = 0; i < ring; ++i) {
                     incident.Add(tris.Count);
-                    tris.Add(new Index3i(0, 1 + i, 1 + (i + 1) % ring));
+                    int a = 1 + i, b = 1 + (i + 1) % ring;
+                    tris.Add(i % 3 == 0 ? new Index3i(0, a, b) : i % 3 == 1 ? new Index3i(b, 0, a) : new Index3i(a, b, 0));
                 }
                 var nearbyIdx = new List<Index3i>();
                 var nearbyTri = new List<Triangle3d>();
                 var nearbyBox = new List<AxisAlignedBox3d>();
                 while (nearbyIdx.Count < 30) {
-                    var t = new Triangle3d(P(), P(), P());
-                    if (ExactTriangleIntersection.IsDegenerate(ref t)) continue;
-                    nearbyIdx.Add(new Index3i(pos.Count, pos.Count + 1, pos.Count + 2));
-                    pos.Add(t.V0); pos.Add(t.V1); pos.Add(t.V2);
+                    // some with corners of the ring
+                    var ids = new Index3i(r.Next(3) == 0 ? 1 + r.Next(ring) : -1, r.Next(3) == 0 ? 1 + r.Next(ring) : -1, -1);
+                    var t = new Triangle3d(ids.a > 0 ? pos[ids.a] : P(), ids.b > 0 ? pos[ids.b] : P(), P());
+                    if (ExactTriangleIntersection.IsDegenerate(ref t) || ids.a > 0 && ids.a == ids.b) continue;
+                    for (int k = 0; k < 3; ++k)
+                        if (ids[k] < 0) { ids[k] = pos.Count; pos.Add(t[k]); }
+                    nearbyIdx.Add(ids);
                     var box = new AxisAlignedBox3d(t.V0);
                     box.Contain(t.V1); box.Contain(t.V2);
                     nearbyTri.Add(t); nearbyBox.Add(box);
@@ -92,6 +96,13 @@ namespace geometry3Sharp.Tests
                     else
                         Assert.True(limited >= abortAt, limited + " below " + abortAt);
                     Assert.Equal(all, Count(reused, int.MaxValue));
+                    if (step == 20 || step == 40) {
+                        // (the crossings of the sides that stay are counted once: they need no test at the next positions)
+                        int found = reused.Found.Count, set = reused.Fixed.Count;
+                        reused.SetAsideFixed(0, incident, tr, p, nearbyIdx, nearbyTri);
+                        Assert.Equal(found + set, reused.Found.Count + reused.Fixed.Count);
+                        Assert.True(step == 40 || reused.Fixed.Count > 0);
+                    }
                 }
                 Assert.NotEmpty(reused.Found);
             }

@@ -837,6 +837,8 @@ namespace g3
             TriangleBoxTree tree;
             int scans;
 
+            internal bool HasTree => tree != null;
+
             public ShellWalls(Vector3d[] pos, List<Index3i> tris)
             {
                 this.pos = pos;

@@ -306,7 +306,7 @@ namespace g3
             public ExactInterval Dot(ExactInterval3 b) => X * b.X + Y * b.Y + Z * b.Z;
         }
 
-        struct TriTripleEntry : IComparable<TriTripleEntry>
+        internal struct TriTripleEntry : IComparable<TriTripleEntry>
         {
             public int A, B, C;
             public int TriIdx;
