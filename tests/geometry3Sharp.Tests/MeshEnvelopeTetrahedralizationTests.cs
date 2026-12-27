@@ -1,0 +1,217 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+using static gs.MeshTetrahedralization;
+
+namespace geometry3Sharp.Tests
+{
+    // tets without a wrap, within a tolerance of a closed surface (#2964)
+    public class MeshEnvelopeTetrahedralizationTests
+    {
+        static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1) => new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(x0, y0, z0, x1, y1, z1)) }.Generate().MakeDMesh();
+        static DMesh3 Less(DMesh3 a, DMesh3 b) { var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Difference); Assert.True(op.Compute()); return op.Result; }
+        static DMesh3 And(params DMesh3[] parts) { var m = new DMesh3(); foreach (DMesh3 p in parts) MeshEditor.Append(m, p); return m; }
+        static DMesh3 Turned(DMesh3 m) { var r = new DMesh3(m); r.ReverseOrientation(); return r; }
+        static DMesh3 Ball(double r, int n = 12) => new Sphere3Generator_NormalizedCube { Radius = r, EdgeVertices = n }.Generate().MakeDMesh();
+        // one side of the box with its two triangles turned the other way, still closed
+        static DMesh3 OneSideTurned() { var m = new DMesh3(Box(0, 0, 0, 10, 10, 10)); foreach (int t in m.TriangleIndices().Where(t => m.GetTriBounds(t).Max.x == 0).ToArray()) { Index3i i = m.GetTriangle(t); m.RemoveTriangle(t, false); m.AppendTriangle(i.a, i.c, i.b); } return new DMesh3(m, true); }
+
+        // shape, its volume, parts, through holes of the solid
+        static readonly Dictionary<string, (Func<DMesh3> mesh, double volume, int shells, int euler)> Shapes = new Dictionary<string, (Func<DMesh3>, double, int, int)> {
+            ["cube"] = (() => Box(0, 0, 0, 10, 10, 10), 1000, 1, 2),
+            ["plate"] = (() => Box(0, 0, 0, 40, 30, 0.6), 720, 1, 2),
+            ["plate with a hole"] = (() => Less(Box(0, 0, 0, 20, 20, 4), Box(8, 8, -1, 11, 11, 5)), 1564, 1, 0),
+            ["hollow box"] = (() => And(Box(0, 0, 0, 10, 10, 10), Turned(Box(3, 3, 3, 7, 7, 7))), 936, 2, 4),
+            ["two apart"] = (() => And(Box(0, 0, 0, 10, 10, 10), Box(11, 0, 0, 15, 10, 10)), 1400, 2, 4),
+            ["two that cross"] = (() => And(Box(0, 0, 0, 10, 10, 10), Box(5, 3, 4, 16, 7, 8)), 1096, 1, 2),
+            ["two that touch along a face"] = (() => And(Box(0, 0, 0, 10, 10, 10), Box(10, 2, 2, 18, 8, 8)), 1288, 1, 2),
+            ["one side turned"] = (OneSideTurned, 1000, 1, 2),
+            ["inside out"] = (() => Turned(Box(0, 0, 0, 10, 10, 10)), 1000, 1, 2),
+        };
+        public static IEnumerable<object[]> ShapeNames() => Shapes.Keys.Select(k => new object[] { k });
+
+        // (coarse edges, for the time of the tests)
+        static MeshEnvelopeTetrahedralization Tets(DMesh3 m, Action<MeshEnvelopeTetrahedralization> set = null) { var t = new MeshEnvelopeTetrahedralization(m) { EdgeLength = 0.15 }; set?.Invoke(t); t.Compute(); return t; }
+        static void AssertSame(TetMesh3 a, TetMesh3 b) { Assert.Equal(a.Vertices, b.Vertices); Assert.Equal(a.Tets, b.Tets); Assert.Equal(a.BoundaryTriangles, b.BoundaryTriangles); }
+        static double Volume(TetMesh3 t) => t.Tets.Sum(i => (t.Vertices[i.b] - t.Vertices[i.a]).Cross(t.Vertices[i.c] - t.Vertices[i.a]).Dot(t.Vertices[i.d] - t.Vertices[i.a])) / 6;
+        // the largest distance from points spread over one surface to the other
+        static double Farthest(DMesh3 from, DMesh3 to, int n)
+        {
+            double most = 0; Vector3d a = Vector3d.Zero, b = a, c = a; var tree = new DMeshAABBTree3(to, true);
+            foreach (int t in from.TriangleIndices()) {
+                from.GetTriVertices(t, ref a, ref b, ref c);
+                for (int i = 0; i <= n; ++i) for (int j = 0; i + j <= n; ++j) { Vector3d p = a + (i / (double)n) * (b - a) + (j / (double)n) * (c - a); most = Math.Max(most, MeshQueries.TriangleDistance(to, tree.FindNearestTriangle(p), p).DistanceSquared); }
+            }
+            return Math.Sqrt(most);
+        }
+        static void AssertGood(MeshEnvelopeTetrahedralization t, DMesh3 input)
+        {
+            Assert.True(t.Status == TetStatus.Success, t.Status + ": " + t.Error); Assert.Null(t.Error); Assert.Null(TetMeshQuality.NotValidReason(t.Result));
+            DMesh3 border = t.Result.ToSurfaceMesh(); Assert.True(border.IsClosed()); double size = input.GetBounds().DiagonalLength;
+            Assert.InRange(Farthest(border, input, 4) / size, 0, 1.0001 * t.UsedTolerance);
+            TetQualityStatistics q = TetMeshQuality.Measure(t.Result); Assert.True(q.MinDihedral.Worst >= 1 && q.MinDihedral.Worst1Percent >= 5, q.MinDihedral.Worst + " " + q.MinDihedral.Worst1Percent);
+        }
+
+        [Theory, MemberData(nameof(ShapeNames))]
+        public void TheTetsFillTheSolid_WithinTheTolerance(string name)
+        {
+            var (mesh, volume, shells, euler) = Shapes[name]; DMesh3 input = mesh(); MeshEnvelopeTetrahedralization t = Tets(input, x => { x.InsertedForTest = m => Assert.Null(m.Check(true)); x.ImprovedForTest = m => Assert.Null(m.Check(false)); });
+            AssertGood(t, input); Assert.InRange(Volume(t.Result) / volume, 0.97, 1.03);
+            DMesh3 border = t.Result.ToSurfaceMesh(); var parts = new MeshConnectedComponents(border); parts.FindConnectedT();
+            Assert.Equal(shells, parts.Count); Assert.Equal(euler, border.VertexCount - border.EdgeCount + border.TriangleCount);
+            Assert.Equal(name == "one side turned" ? 2 : 0, t.Counts.TryGetValue("triangles_turned", out long turned) ? turned : 0);
+        }
+
+        [Fact]
+        public void ACurvedSurface_IsFollowedWithinTheTolerance()
+        {
+            DMesh3 ball = Ball(5, 10); MeshEnvelopeTetrahedralization t = Tets(ball), finer = Tets(ball, x => x.Tolerance = 0.0003);
+            AssertGood(t, ball); AssertGood(finer, ball); Assert.True(finer.Fidelity.VolumeError < t.Fidelity.VolumeError); Assert.InRange(t.Fidelity.VolumeError, 1e-4, 0.02);
+        }
+
+        [Fact]
+        public void WhatCannotBeMeshed_IsRefusedWithTheReason()
+        {
+            void refused(DMesh3 m, string why, Action<MeshEnvelopeTetrahedralization> set = null)
+            {
+                MeshEnvelopeTetrahedralization t = Tets(m, set); Assert.Equal(TetStatus.InputNotSupported, t.Status); Assert.Contains(why, t.Error); Assert.Null(t.Result); Assert.Null(t.Fidelity); Assert.Null(t.Quality); Assert.Equal(0, t.UsedTolerance);
+            }
+            refused(null, "no triangles"); refused(new DMesh3(), "no triangles");
+            var open = new DMesh3(Box(0, 0, 0, 1, 1, 1)); open.RemoveTriangle(0); refused(open, "open (3 edges");
+            foreach (double bad in new[] { double.NaN, double.PositiveInfinity }) { var m = Box(0, 0, 0, 1, 1, 1); m.SetVertex(0, new Vector3d(bad, 0, 0)); refused(m, "not finite"); }
+            var point = Box(0, 0, 0, 1, 1, 1); foreach (int v in point.VertexIndices()) point.SetVertex(v, Vector3d.One); refused(point, "no size");
+            // closed, and nothing inside
+            refused(Box(0, 0, 0, 4, 3, 0), "encloses no volume");
+            DMesh3 box = Box(0, 0, 0, 1, 1, 1);
+            foreach (double x in new[] { 0, -1, double.NaN, 0.2 }) refused(box, "Tolerance", t => t.Tolerance = x);
+            foreach (double x in new[] { 0, 0.0005, double.NaN, 2 }) refused(box, "EdgeLength", t => t.EdgeLength = x);
+        }
+
+        // edges stored twice are joined: a triangle soup is closed
+        [Fact]
+        public void ATriangleSoupOfAClosedSurface_GivesTets()
+        {
+            DMesh3 box = Box(0, 0, 0, 10, 10, 10); var soup = new DMesh3(); foreach (int t in box.TriangleIndices()) { Index3i i = box.GetTriangle(t); soup.AppendTriangle(soup.AppendVertex(box.GetVertex(i.a)), soup.AppendVertex(box.GetVertex(i.b)), soup.AppendVertex(box.GetVertex(i.c))); }
+            Assert.False(soup.IsClosed()); int triangles = soup.TriangleCount, vertices = soup.VertexCount; MeshEnvelopeTetrahedralization r = Tets(soup); AssertGood(r, box); Assert.Equal(TetMeshFidelity.TopologyResult.Same, r.Fidelity.Topology);
+            Assert.Equal((triangles, vertices), (soup.TriangleCount, soup.VertexCount));       // (the input is not changed)
+        }
+
+        [Fact]
+        public void TheAnswerIsThatOfTheScaledAndTurnedInput()
+        {
+            DMesh3 input = Shapes["two that cross"].mesh(); TetMesh3 first = Tets(input).Result;
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 moved = Invariance.Transformed(input, s); MeshEnvelopeTetrahedralization t = Tets(moved); Assert.True(t.Status == TetStatus.Success, s.Name + " " + t.Error); Assert.Null(TetMeshQuality.NotValidReason(t.Result));
+                Assert.InRange(Volume(t.Result) / (s.Scale * s.Scale * s.Scale) / 1096, 0.98, 1.02);
+                if (s != Similarity.Pow2Small && s != Similarity.Pow2Large) continue;
+                Assert.Equal(first.Tets, t.Result.Tets); Assert.Equal(first.Vertices.Select(p => s.Scale * p), t.Result.Vertices);
+            }
+        }
+
+        [Fact]
+        public void TheSameTets_OnEveryRun_OnOneInstance_AndWithAnyNumberOfThreads()
+        {
+            DMesh3 input = And(Ball(5, 6), Box(2, -2, -2, 12, 2, 2)); MeshEnvelopeTetrahedralization t = Tets(input, x => x.MaxThreads = 1); AssertGood(t, input); TetMesh3 one = t.Result; long work = t.Counts["work"];
+            foreach (int threads in new[] { 1, 2, 7, 0 }) { t.MaxThreads = threads; Assert.True(t.Compute()); Assert.NotSame(one, t.Result); AssertSame(one, t.Result); Assert.Equal(work, t.Counts["work"]); }
+            // after a refusal, and with another input, nothing is left of the run before
+            t.Mesh = null; Assert.False(t.Compute()); Assert.Null(t.Result); t.Mesh = Box(0, 0, 0, 1, 1, 1); Assert.True(t.Compute()); AssertSame(Tets(t.Mesh).Result, t.Result); t.Mesh = input; Assert.True(t.Compute()); AssertSame(one, t.Result);
+        }
+
+        [Fact]
+        public void ACancelInAnyStage_LeavesNothing_AndTheNextRunIsWhole()
+        {
+            DMesh3 input = Shapes["two that cross"].mesh(); int calls = 0; bool marks = false; MeshEnvelopeTetrahedralization whole = Tets(input), t = Tets(input, x => { x.CancelF = () => { System.Threading.Interlocked.Increment(ref calls); return false; }; });
+            AssertSame(whole.Result, t.Result); Assert.True(calls > 30, calls + " calls");
+            // (the booleans ask by a timer too, so the number of calls differs from run to run)
+            foreach (double part in new[] { 0, 0.02, 0.1, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9 }) {
+                int n = 0, at = (int)(part * calls); marks = false; t.CancelF = () => { if (System.Threading.Interlocked.Increment(ref n) <= at) return false; marks = true; return true; };
+                Assert.False(t.Compute()); Assert.True(marks); Assert.Equal(TetStatus.Cancelled, t.Status); Assert.Equal("cancelled", t.Error); Assert.Null(t.Result); Assert.Null(t.Fidelity); Assert.Null(t.Quality);
+            }
+            // while the finished tets are judged
+            bool judged = false; t.TamperForTest = r => { judged = true; return r; }; t.CancelF = () => judged; Assert.False(t.Compute()); Assert.Equal(TetStatus.Cancelled, t.Status); Assert.Null(t.Result);
+            t.TamperForTest = null; t.CancelF = () => false; Assert.True(t.Compute()); AssertSame(whole.Result, t.Result);
+        }
+
+        [Fact]
+        public void TheLimitsOnWorkAndTets_EndTheRun()
+        {
+            DMesh3 input = Ball(5, 8); MeshEnvelopeTetrahedralization free = Tets(input, x => { x.MaxWork = 0; }), t = Tets(input, x => { x.MaxWork = free.Counts["work"] / 2; x.MaxWorkPerTriangle = 0; });
+            Assert.Equal(TetStatus.Success, free.Status); Assert.Equal(TetStatus.WorkLimitReached, t.Status); Assert.Contains("MaxWork", t.Error); Assert.Null(t.Result); Assert.InRange(t.Counts["work"], free.Counts["work"] / 2, free.Counts["work"] / 2 + 100000);
+            t.MaxWork = 1; t.MaxWorkPerTriangle = free.Counts["work"] / input.TriangleCount + 1; Assert.True(t.Compute()); AssertSame(free.Result, t.Result);
+            // (while the surface is cut in, and while the tets are improved)
+            t = Tets(input, x => x.MaxTets = 1000); Assert.Equal(TetStatus.WorkLimitReached, t.Status); Assert.Contains("MaxTets allows while the surface was inserted", t.Error); Assert.Null(t.Result);
+        }
+
+        // the error of a curved shell is nearly proportional to the tolerance, so a limit between that of the first and of the second try is met by the second
+        [Fact]
+        public void AMissedVolume_IsTriedAgainWithHalfTheTolerance_IfThatCanHelp()
+        {
+            DMesh3 shell = And(Ball(5, 8), Turned(Ball(4.5, 8))); MeshEnvelopeTetrahedralization whole = Tets(shell, x => { x.MaxVolumeError = 0; x.Tolerance = 0.002; }), half = Tets(shell, x => { x.MaxVolumeError = 0; x.Tolerance = 0.001; });
+            Assert.True(whole.Status == TetStatus.Success, whole.Error); double first = Error(whole, shell), second = Error(half, shell); Assert.True(second < 0.8 * first, first + " " + second);
+            MeshEnvelopeTetrahedralization t = Tets(shell, x => { x.MaxVolumeError = 0.5 * (first + second); x.Tolerance = 0.002; }); AssertGood(t, shell); Assert.Equal(0.001, t.UsedTolerance); Assert.Equal(2, t.Counts["tries"]); AssertSame(half.Result, t.Result);
+            t.RetryFiner = false; Assert.False(t.Compute()); Assert.Equal(TetStatus.InputNotFollowed, t.Status); Assert.Contains("MaxVolumeError", t.Error); Assert.Equal(1, t.Counts["tries"]); Assert.Equal(0.002, t.UsedTolerance); AssertSame(whole.Result, t.Result);
+            // out of reach: not tried, and tried in vain: the first tets with their reason
+            t.RetryFiner = true; t.MaxVolumeError = 0.4 * first; Assert.False(t.Compute()); Assert.Equal(1, t.Counts["tries"]); AssertSame(whole.Result, t.Result);
+            t.MaxVolumeError = Math.Max(0.51 * first, 0.0) < second ? 0.51 * first : 0.99 * second; Assert.False(t.Compute()); if (t.MaxVolumeError > 0.5 * first) Assert.Equal(2, t.Counts["tries"]); AssertSame(whole.Result, t.Result); Assert.Equal(0.002, t.UsedTolerance);
+        }
+        static double Error(MeshEnvelopeTetrahedralization t, DMesh3 input) { var f = new TetMeshFidelity(); Assert.True(f.MeasureVolumesExactly(t.Result, input)); return f.VolumeError; }
+
+        // wrong tets in place of the result: each limit sees its own fault and can be switched off
+        [Fact]
+        public void PlantedFaults_AreRefused_WithTheTetsAndTheReason()
+        {
+            TetMesh3 tets(DMesh3 m) { MeshEnvelopeTetrahedralization t = Tets(m); Assert.True(t.Status == TetStatus.Success, t.Error); return t.Result; }
+            // only the limit under test is on, then none is
+            void planted(DMesh3 input, TetMesh3 wrong, string why, Action<MeshEnvelopeTetrahedralization> on, bool again)
+            {
+                void off(MeshEnvelopeTetrahedralization x) { x.MaxVolumeError = x.MaxWholeDistance = 0; x.RequireSameTopology = x.RequireSameSolid = false; }
+                MeshEnvelopeTetrahedralization t = Tets(input, x => { off(x); on(x); x.TamperForTest = _ => wrong; }); Assert.Equal(TetStatus.InputNotFollowed, t.Status); Assert.Contains(why, t.Error); Assert.DoesNotContain("; ", t.Error);
+                Assert.Same(wrong, t.Result); Assert.NotNull(t.Fidelity); Assert.Equal(again ? 2 : 1, t.Counts["tries"]);
+                off(t); Assert.True(t.Compute(), t.Error); Assert.Same(wrong, t.Result);
+                Assert.Equal(TetStatus.InputNotFollowed, Tets(input, x => x.TamperForTest = _ => wrong).Status);       // (by the defaults too)
+            }
+            DMesh3 block = Box(0, 0, 0, 20, 20, 10);
+            planted(Less(block, Box(9, 9, -1, 10, 10, 11)), tets(block), "(RequireSameTopology)", t => t.RequireSameTopology = true, true);
+            DMesh3 bar = Box(18, 5, 3, 24, 9, 7); planted(And(Less(block, Box(9, 9, -1, 10, 10, 11)), bar), tets(And(block, bar)), "(RequireSameSolid)", t => t.RequireSameSolid = true, true);
+            // a rib 4 % of the diagonal high is gone: too thin for the volume; half the tolerance would not bring it back
+            planted(And(block, Box(4, 4, 9, 5, 16, 11.2)), tets(block), "(MaxWholeDistance", t => t.MaxWholeDistance = 0.02, false);
+            // moved by 3 % of the length of a plate: the volume is the same, and 6 % of it lies elsewhere
+            DMesh3 plate = Box(0, 0, 0, 10, 10, 10); TetMesh3 moved = tets(plate); for (int v = 0; v < moved.Vertices.Count; ++v) moved.Vertices[v] += new Vector3d(0.3, 0, 0);
+            planted(plate, moved, "the volume is off by 6 %", t => t.MaxVolumeError = 0.05, true);
+        }
+
+        [Fact]
+        public void FlatTets_HaveTheirOwnStatus()
+        {
+            // a vertex of the inside is moved close to a face of its tets
+            DMesh3 input = Box(0, 0, 0, 10, 10, 10); MeshEnvelopeTetrahedralization t = Tets(input, x => x.TamperForTest = r => {
+                var border = new HashSet<int>(r.BoundaryTriangles.SelectMany(b => new[] { b.a, b.b, b.c })); int v = Enumerable.Range(0, r.Vertices.Count).First(i => !border.Contains(i)); int tet = r.Tets.FindIndex(i => i.a == v || i.b == v || i.c == v || i.d == v);
+                Index4i c = r.Tets[tet]; Vector3d middle = Vector3d.Zero; for (int k = 0; k < 4; ++k) if (c[k] != v) middle += r.Vertices[c[k]] / 3; r.Vertices[v] = Vector3d.Lerp(middle, r.Vertices[v], 0.003); return r; });
+            Assert.Equal(TetStatus.TetsTooFlat, t.Status); Assert.Contains("smallest dihedral angle 0.", t.Error); Assert.NotNull(t.Result); Assert.True(t.Quality.MinDihedral.Worst < 1); Assert.Equal(1, t.Counts["tries"]);
+            t.TamperForTest = r => new TetMesh3 { Vertices = r.Vertices, Tets = r.Tets.Select(i => new Index4i(i.b, i.a, i.c, i.d)).ToList(), BoundaryTriangles = r.BoundaryTriangles }; Assert.False(t.Compute()); Assert.Equal(TetStatus.SurfaceNotKept, t.Status); Assert.Contains("not valid", t.Error); Assert.Null(t.Result);
+        }
+
+        [Fact]
+        public void TheQueue_GivesTheSmallestKeyThenTheSmallestOrder_HoweverItWasFilled()
+        {
+            var random = new Random(5); var q = new EnvelopeQueue(); var left = new List<(double key, int order, int item)>();
+            for (int i = 0; i < 4000; ++i) {
+                if (left.Count == 0 || random.Next(5) > 1) { var e = ((double)random.Next(60), i, random.Next()); left.Add(e); q.Enqueue(e.Item3, e.Item1, e.Item2); }
+                else { var least = left.OrderBy(e => e.key).ThenBy(e => e.order).First(); left.Remove(least); Assert.True(q.TryDequeue(out int item, out double key)); Assert.Equal((least.item, least.key), (item, key)); }
+            }
+            foreach (var e in left.OrderBy(e => e.key).ThenBy(e => e.order)) { Assert.True(q.TryDequeue(out int item, out _)); Assert.Equal(e.item, item); }
+            Assert.False(q.TryDequeue(out _, out _));
+        }
+
+        [Fact]
+        public void TheCubeRootAndTheEnergy_AreRight()
+        {
+            var random = new Random(7); for (int i = 0; i < 2000; ++i) { double x = Math.Pow(10, 600 * random.NextDouble() - 299); Assert.InRange(EnvelopeTetImprover.Cbrt(x) / Math.Pow(x, 1.0 / 3), 1 - 1e-13, 1 + 1e-13); }
+            Vector3d a = new Vector3d(1, 1, 1), b = new Vector3d(1, -1, -1), c = new Vector3d(-1, 1, -1), d = new Vector3d(-1, -1, 1); if (EnvelopeTetComplex.Vol6(a, b, c, d) < 0) (a, b) = (b, a);
+            Assert.Equal(3, EnvelopeTetImprover.Energy(a, b, c, d), 12); Assert.True(EnvelopeTetImprover.Energy(2 * a, b, c, d) > 3.1); Assert.Equal(1e100, EnvelopeTetImprover.Energy(b, a, c, d));
+        }
+    }
+}

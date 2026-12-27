@@ -214,7 +214,7 @@ namespace gs
         static bool one_shell(DMesh3 m) { var parts = new MeshConnectedComponents(m); parts.FindConnectedT(); return parts.Count == 1; }
 
         // the least and the most parts, hollow spaces and through holes of the solid if every vertex of the input moves along its normal, outward or inward, by 0.001 or 0.01 % of the diagonal. false: cancelled
-        static bool counts_if_moved(DMesh3 input, double size, Func<bool> cancel, ref Shells least, ref Shells most)
+        internal static bool counts_if_moved(DMesh3 input, double size, Func<bool> cancel, ref Shells least, ref Shells most)
         {
             DMesh3 closed = welded(input);
             foreach (double by in new[] { 0.1 * ThinPart, -0.1 * ThinPart, ThinPart, -ThinPart }) {
