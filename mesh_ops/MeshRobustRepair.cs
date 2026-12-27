@@ -2464,7 +2464,7 @@ namespace gs
         public int ThinHollowSpacesFilled { get; private set; }
         /// <summary>
         /// the number of tiny bodies that the grid step (UsedSolidify) made beside the rim of an opening and that were dropped from its result: at most 16 cells across, on one side of a surface of the
-        /// input and no separate part of it. 0 if the grid step made no such body, and with MinVolumeIoU 0
+        /// input, no separate part of it, and not where its winding number clearly says solid. 0 if the grid step made no such body, and with MinVolumeIoU 0
         /// </summary>
         public int SpecksDropped { get; private set; }
         /// <summary> (tests, benchmarks) the specks stay in the result </summary>
