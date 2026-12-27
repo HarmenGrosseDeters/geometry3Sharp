@@ -24,7 +24,7 @@ static class Program
             case "read":
                 DMesh3 all = ReadAll(a[1], out int meshes);
                 if (all != null) WriteOff(all, a[2]);
-                Console.WriteLine(all == null ? "{\"meshes\":0}" : "{\"meshes\":" + meshes + ",\"tris\":" + all.TriangleCount + "}");
+                Console.WriteLine(all == null ? "{\"meshes\":0}" : "{\"meshes\":" + meshes + ",\"tris\":" + all.TriangleCount + ",\"specks\":" + JsonSerializer.Serialize(Specks(all)) + "}");
                 return 0;
             case "trace": return Trace(a[1], a[2]);
             case "check": foreach (string f in a.Skip(1)) Check(f); return 0;
@@ -121,6 +121,34 @@ static class Program
         }
         Console.WriteLine(JsonSerializer.Serialize(info));
         return 0;
+    }
+
+    // (run branch only) the repair of one file with the tiny bodies of the grid step dropped, and where some were, the repair that keeps them
+    static object Specks(DMesh3 m)
+    {
+        double size = m.GetBounds().MaxDim; if (!(size > 0)) return null;
+        MeshTransforms.Translate(m, -m.GetBounds().Center); MeshTransforms.Scale(m, 1 / size);
+        var o = new Dictionary<string, object>(); MeshRobustRepair first = null;
+        foreach (bool keep in new[] { false, true }) {
+            var w = Stopwatch.StartNew(); var r = new MeshRobustRepair(new DMesh3(m)) { KeepSpecksForTests = keep, MeasureResultVolumeIoU = true, CancelF = () => w.Elapsed.TotalSeconds > 120 };
+            bool ok = r.Apply(); if (w.Elapsed.TotalSeconds > 120) { o["slow"] = keep ? 2 : 1; return o; }
+            var bodies = new MeshConnectedComponents(r.Mesh); bodies.FindConnectedT(); string arm = keep ? "keep" : "drop";
+            o["path"] = r.ResultPath.ToString(); if (keep == false) { o["dropped"] = r.SpecksDropped; o["grid"] = r.UsedSolidify; first = r; }
+            o[arm] = new object[] { ok, r.ResultReason, r.ResultLosses.ToString(), Math.Round(r.LostSurfaceShare, 5), Math.Round(r.ResultVolumeIoU, 5), bodies.Count, r.Mesh.TriangleCount, w.ElapsedMilliseconds };
+            if (keep == false && r.SpecksDropped == 0) return o;
+            if (keep) {
+                // the bodies that only this result has: how large (cells), the winding number of the file in them, and how many of the file's triangles face the other way than most beside them
+                double cell = r.Solidify == null ? double.NaN : r.Solidify.UsedCellSize / (r.Solidify.UsedCellSize > 0 ? 1 : 1); var tree = new DMeshAABBTree3(m, true); var have = new HashSet<Vector3d>(first.Mesh.TriangleIndices().Select(t => first.Mesh.GetTriCentroid(t)));
+                var gone = new List<double[]>();
+                foreach (var c in bodies.Components.Where(c => c.Indices.All(t => have.Contains(r.Mesh.GetTriCentroid(t)) == false)).OrderByDescending(c => c.Indices.Length).Take(40)) {
+                    var b = AxisAlignedBox3d.Empty; foreach (int t in c.Indices) b.Contain(r.Mesh.GetTriBounds(t));
+                    double v = MeshMeasurements.VolumeArea(r.Mesh, c.Indices, x => r.Mesh.GetVertex(x) - b.Center).x;
+                    gone.Add(new[] { c.Indices.Length, Math.Round(b.DiagonalLength, 5), Math.Round(tree.WindingNumber(b.Center), 2), v });
+                }
+                o["gone"] = gone; o["cell"] = cell;
+            }
+        }
+        return o;
     }
 
     static int Run(string dir, string path)
