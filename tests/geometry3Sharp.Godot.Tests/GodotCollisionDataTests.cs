@@ -175,5 +175,72 @@ namespace geometry3Sharp.Godot.Tests
             Assert.Throws<ArgumentException>(() => GodotCollisionData.ToConcaveTriangleSoup(bad));
             Assert.Throws<ArgumentException>(() => GodotCollisionData.FromConvexMeshes(new[] { bad }));
         }
+
+        [Fact]
+        public void FromConvexDecomposition_StatusValidation()
+        {
+            // InvalidInput (empty mesh)
+            var invalid = new MeshConvexDecomposition(new DMesh3());
+            Assert.False(invalid.Compute());
+            Assert.Equal(ConvexDecompositionStatus.InvalidInput, invalid.Status);
+            var exInv = Assert.Throws<InvalidOperationException>(() => GodotCollisionData.FromConvexDecomposition(invalid));
+            Assert.Contains("InvalidInput", exInv.Message);
+
+            // NotCleanInput (single open triangle)
+            var open = new DMesh3();
+            int v0 = open.AppendVertex(Vector3d.Zero);
+            int v1 = open.AppendVertex(Vector3d.AxisX);
+            int v2 = open.AppendVertex(Vector3d.AxisY);
+            open.AppendTriangle(v0, v1, v2);
+            var notClean = new MeshConvexDecomposition(open);
+            Assert.False(notClean.Compute());
+            Assert.Equal(ConvexDecompositionStatus.NotCleanInput, notClean.Status);
+            var exNc = Assert.Throws<InvalidOperationException>(() => GodotCollisionData.FromConvexDecomposition(notClean));
+            Assert.Contains("NotCleanInput", exNc.Message);
+
+            // Cancelled (pre-cancelled token)
+            using (var cts = new System.Threading.CancellationTokenSource())
+            {
+                cts.Cancel();
+                var cancelled = new MeshConvexDecomposition(MakeLShapeSolid()) { Cancellation = cts.Token };
+                Assert.False(cancelled.Compute());
+                Assert.Equal(ConvexDecompositionStatus.Cancelled, cancelled.Status);
+                var exCan = Assert.Throws<InvalidOperationException>(() => GodotCollisionData.FromConvexDecomposition(cancelled));
+                Assert.Contains("Cancelled", exCan.Message);
+            }
+
+            // CutFailed (two disjoint unit spheres whose simplified 8-vertex hulls overlap)
+            var sphereGen = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 4 };
+            DMesh3 sA = sphereGen.Generate().MakeDMesh();
+            DMesh3 sB = sphereGen.Generate().MakeDMesh();
+            MeshTransforms.Translate(sB, new Vector3d(1.44, 1.44, 0.0));
+            MeshEditor.Append(sA, sB);
+            var cutFailed = new MeshConvexDecomposition(sA)
+            {
+                ConcavityThreshold = 0.9,
+                MaxVerticesPerHull = 8,
+                PreventHullOverlap = true,
+                MergeHulls = false,
+                CertifyConcavity = false,
+                MaxThreads = 1
+            };
+            Assert.False(cutFailed.Compute());
+            Assert.Equal(ConvexDecompositionStatus.CutFailed, cutFailed.Status);
+            var exCut = Assert.Throws<InvalidOperationException>(() => GodotCollisionData.FromConvexDecomposition(cutFailed));
+            Assert.Contains("CutFailed", exCut.Message);
+
+            // BudgetExceeded (MaxHulls = 1 on concave L-shape): allowed best-effort hulls.
+            var budget = new MeshConvexDecomposition(MakeLShapeSolid())
+            {
+                ConcavityThreshold = 0.01,
+                MaxHulls = 1,
+                MaxThreads = 1
+            };
+            Assert.False(budget.Compute());
+            Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, budget.Status);
+            Vector3[][] bestEffort = GodotCollisionData.FromConvexDecomposition(budget);
+            Assert.Single(bestEffort);
+            Assert.True(bestEffort[0].Length >= 4);
+        }
     }
 }

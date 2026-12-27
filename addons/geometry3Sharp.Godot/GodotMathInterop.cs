@@ -143,10 +143,12 @@ namespace g3
 
         /// <summary>
         /// Convert a Godot <see cref="Transform3D"/> to a rigid <see cref="Frame3f"/>.
-        /// Orthonormalizes the basis before extracting the quaternion so uniform scale or minor float drift is tolerated.
+        /// Non-uniform scale or shear is orthonormalized before extracting the rotation quaternion.
+        /// Throws <see cref="ArgumentException"/> if any entry is non-finite or the basis is singular or reflecting (<c>det &lt;= 0</c>).
         /// </summary>
         public static Frame3f ToFrame3f(this Transform3D t)
         {
+            ValidatePositiveBasis(t.Basis, t.Origin);
             Basis ortho = t.Basis.Orthonormalized();
             return new Frame3f(t.Origin.ToG3f(), ortho.GetRotationQuaternion().ToG3f());
         }
@@ -154,12 +156,33 @@ namespace g3
         /// <summary>
         /// Convert a Godot <see cref="Transform3D"/> to a rigid <see cref="Frame3d"/>, optionally adding
         /// <paramref name="originOffset"/> to <see cref="Transform3D.Origin"/> in <c>double</c> precision.
-        /// Orthonormalizes the basis before extracting the quaternion.
+        /// Non-uniform scale or shear is orthonormalized before extracting the rotation quaternion.
+        /// Throws <see cref="ArgumentException"/> if any entry or offset is non-finite or the basis is singular or reflecting (<c>det &lt;= 0</c>).
         /// </summary>
         public static Frame3d ToFrame3d(this Transform3D t, Vector3d originOffset = default)
         {
+            if (!originOffset.IsFinite)
+                throw new ArgumentException($"originOffset must be finite, got {originOffset}.", nameof(originOffset));
+            ValidatePositiveBasis(t.Basis, t.Origin);
+            Vector3d worldOrigin = t.Origin.ToG3d(originOffset);
+            if (!worldOrigin.IsFinite)
+                throw new ArgumentException("Transform3D origin overflows double when adding originOffset.", nameof(originOffset));
             Basis ortho = t.Basis.Orthonormalized();
-            return new Frame3d(t.Origin.ToG3d(originOffset), ortho.GetRotationQuaternion().ToG3d());
+            return new Frame3d(worldOrigin, ortho.GetRotationQuaternion().ToG3d());
+        }
+
+        static void ValidatePositiveBasis(Basis b, Vector3 origin)
+        {
+            if (!float.IsFinite(origin.X) || !float.IsFinite(origin.Y) || !float.IsFinite(origin.Z))
+                throw new ArgumentException("Transform3D origin must be finite.");
+            Vector3d c0 = b.Column0.ToG3d();
+            Vector3d c1 = b.Column1.ToG3d();
+            Vector3d c2 = b.Column2.ToG3d();
+            if (!c0.IsFinite || !c1.IsFinite || !c2.IsFinite)
+                throw new ArgumentException("Transform3D basis must have finite entries.");
+            double det = c0.Dot(c1.Cross(c2));
+            if (!double.IsFinite(det) || det <= 0.0)
+                throw new ArgumentException($"Transform3D basis must be finite, non-singular, and right-handed (det > 0), got det={det}.");
         }
 
         // --- AxisAlignedBox2 / Rect2 ---
@@ -167,28 +190,42 @@ namespace g3
         /// <summary>
         /// Convert an <see cref="AxisAlignedBox2f"/> to a Godot <see cref="Rect2"/>.
         /// Returns <c>default</c> (zero rect at origin) if the box is empty (<c>Max &lt; Min</c> on either axis).
+        /// Throws <see cref="ArgumentException"/> if the box contains <c>NaN</c> or its bounds/extent overflow <c>float</c>.
         /// </summary>
         public static Rect2 ToGodot(this AxisAlignedBox2f box)
         {
+            if (float.IsNaN(box.Min.x) || float.IsNaN(box.Min.y) || float.IsNaN(box.Max.x) || float.IsNaN(box.Max.y))
+                throw new ArgumentException("AxisAlignedBox2f contains NaN.", nameof(box));
             if (box.Max.x < box.Min.x || box.Max.y < box.Min.y)
                 return default;
-            return new Rect2(box.Min.x, box.Min.y, box.Max.x - box.Min.x, box.Max.y - box.Min.y);
+            float w = box.Max.x - box.Min.x;
+            float h = box.Max.y - box.Min.y;
+            if (!float.IsFinite(box.Min.x) || !float.IsFinite(box.Min.y) || !float.IsFinite(w) || !float.IsFinite(h))
+                throw new ArgumentException("AxisAlignedBox2f bounds or size are non-finite.", nameof(box));
+            return new Rect2(box.Min.x, box.Min.y, w, h);
         }
 
         /// <summary>
         /// Convert an <see cref="AxisAlignedBox2d"/> to a Godot <see cref="Rect2"/>, subtracting
         /// <paramref name="originOffset"/> and computing size in <c>double</c> before narrowing to <c>float</c>.
         /// Returns <c>default</c> (zero rect at origin) if the box is empty (<c>Max &lt; Min</c> on either axis).
+        /// Throws <see cref="ArgumentException"/> if the box contains <c>NaN</c> or the shifted bounds/extent overflow <c>float</c>.
         /// </summary>
         public static Rect2 ToGodot(this AxisAlignedBox2d box, Vector2d originOffset = default, bool flipY = false)
         {
+            if (double.IsNaN(box.Min.x) || double.IsNaN(box.Min.y) || double.IsNaN(box.Max.x) || double.IsNaN(box.Max.y))
+                throw new ArgumentException("AxisAlignedBox2d contains NaN.", nameof(box));
             if (box.Max.x < box.Min.x || box.Max.y < box.Min.y)
                 return default;
-            double minX = box.Min.x - originOffset.x;
-            double width = box.Max.x - box.Min.x;
-            double height = box.Max.y - box.Min.y;
-            double minY = flipY ? -(box.Max.y - originOffset.y) : (box.Min.y - originOffset.y);
-            return new Rect2((float)minX, (float)minY, (float)width, (float)height);
+            if (!originOffset.IsFinite)
+                throw new ArgumentException($"originOffset must be finite, got {originOffset}.", nameof(originOffset));
+            float minX = (float)(box.Min.x - originOffset.x);
+            float width = (float)(box.Max.x - box.Min.x);
+            float height = (float)(box.Max.y - box.Min.y);
+            float minY = (float)(flipY ? -(box.Max.y - originOffset.y) : (box.Min.y - originOffset.y));
+            if (!float.IsFinite(minX) || !float.IsFinite(minY) || !float.IsFinite(width) || !float.IsFinite(height))
+                throw new ArgumentException("AxisAlignedBox2d bounds or size overflow float.", nameof(box));
+            return new Rect2(minX, minY, width, height);
         }
 
         /// <summary>Convert a Godot <see cref="Rect2"/> to <see cref="AxisAlignedBox2f"/> (handling negative sizes via min/max ordering).</summary>
@@ -196,13 +233,18 @@ namespace g3
             => new AxisAlignedBox2f(r.Position.ToG3f(), r.End.ToG3f());
 
         /// <summary>
-        /// Convert a Godot <see cref="Rect2"/> to <see cref="AxisAlignedBox2d"/>, optionally un-flipping Y
-        /// and adding <paramref name="originOffset"/> in <c>double</c> precision.
+        /// Convert a Godot <see cref="Rect2"/> to <see cref="AxisAlignedBox2d"/>, computing <c>Position + Size</c>,
+        /// optionally un-flipping Y, and adding <paramref name="originOffset"/> in <c>double</c> precision so large
+        /// positions with small sizes do not lose precision through float <see cref="Rect2.End"/>.
         /// </summary>
         public static AxisAlignedBox2d ToG3d(this Rect2 r, Vector2d originOffset = default, bool flipY = false)
         {
-            Vector2d p0 = r.Position.ToG3d(originOffset, flipY);
-            Vector2d p1 = r.End.ToG3d(originOffset, flipY);
+            double x0 = (double)r.Position.X;
+            double x1 = x0 + (double)r.Size.X;
+            double y0 = (double)r.Position.Y;
+            double y1 = y0 + (double)r.Size.Y;
+            var p0 = new Vector2d(x0 + originOffset.x, (flipY ? -y0 : y0) + originOffset.y);
+            var p1 = new Vector2d(x1 + originOffset.x, (flipY ? -y1 : y1) + originOffset.y);
             return new AxisAlignedBox2d(p0, p1);
         }
 
@@ -211,28 +253,46 @@ namespace g3
         /// <summary>
         /// Convert an <see cref="AxisAlignedBox3f"/> to a Godot <see cref="Aabb"/>.
         /// Returns <c>default</c> (zero box at origin) if the box is empty (<c>Max &lt; Min</c> on any axis).
+        /// Throws <see cref="ArgumentException"/> if the box contains <c>NaN</c> or its bounds/extent overflow <c>float</c>.
         /// </summary>
         public static Aabb ToGodot(this AxisAlignedBox3f box)
         {
+            if (float.IsNaN(box.Min.x) || float.IsNaN(box.Min.y) || float.IsNaN(box.Min.z) ||
+                float.IsNaN(box.Max.x) || float.IsNaN(box.Max.y) || float.IsNaN(box.Max.z))
+                throw new ArgumentException("AxisAlignedBox3f contains NaN.", nameof(box));
             if (box.Max.x < box.Min.x || box.Max.y < box.Min.y || box.Max.z < box.Min.z)
                 return default;
-            return new Aabb(box.Min.ToGodot(), (box.Max - box.Min).ToGodot());
+            Vector3 pos = box.Min.ToGodot();
+            Vector3 size = (box.Max - box.Min).ToGodot();
+            if (!float.IsFinite(pos.X) || !float.IsFinite(pos.Y) || !float.IsFinite(pos.Z) ||
+                !float.IsFinite(size.X) || !float.IsFinite(size.Y) || !float.IsFinite(size.Z))
+                throw new ArgumentException("AxisAlignedBox3f bounds or size are non-finite.", nameof(box));
+            return new Aabb(pos, size);
         }
 
         /// <summary>
         /// Convert an <see cref="AxisAlignedBox3d"/> to a Godot <see cref="Aabb"/>, subtracting
         /// <paramref name="originOffset"/> and computing size in <c>double</c> before narrowing to <c>float</c>.
         /// Returns <c>default</c> (zero box at origin) if the box is empty (<c>Max &lt; Min</c> on any axis).
+        /// Throws <see cref="ArgumentException"/> if the box contains <c>NaN</c> or the shifted bounds/extent overflow <c>float</c>.
         /// </summary>
         public static Aabb ToGodot(this AxisAlignedBox3d box, Vector3d originOffset = default)
         {
+            if (double.IsNaN(box.Min.x) || double.IsNaN(box.Min.y) || double.IsNaN(box.Min.z) ||
+                double.IsNaN(box.Max.x) || double.IsNaN(box.Max.y) || double.IsNaN(box.Max.z))
+                throw new ArgumentException("AxisAlignedBox3d contains NaN.", nameof(box));
             if (box.Max.x < box.Min.x || box.Max.y < box.Min.y || box.Max.z < box.Min.z)
                 return default;
+            if (!originOffset.IsFinite)
+                throw new ArgumentException($"originOffset must be finite, got {originOffset}.", nameof(originOffset));
             Vector3 pos = box.Min.ToGodot(originOffset);
             Vector3 size = new Vector3(
                 (float)(box.Max.x - box.Min.x),
                 (float)(box.Max.y - box.Min.y),
                 (float)(box.Max.z - box.Min.z));
+            if (!float.IsFinite(pos.X) || !float.IsFinite(pos.Y) || !float.IsFinite(pos.Z) ||
+                !float.IsFinite(size.X) || !float.IsFinite(size.Y) || !float.IsFinite(size.Z))
+                throw new ArgumentException("AxisAlignedBox3d bounds or size overflow float.", nameof(box));
             return new Aabb(pos, size);
         }
 
@@ -241,11 +301,19 @@ namespace g3
             => new AxisAlignedBox3f(box.Position.ToG3f(), box.End.ToG3f());
 
         /// <summary>
-        /// Convert a Godot <see cref="Aabb"/> to <see cref="AxisAlignedBox3d"/>, optionally adding
-        /// <paramref name="originOffset"/> in <c>double</c> precision.
+        /// Convert a Godot <see cref="Aabb"/> to <see cref="AxisAlignedBox3d"/>, computing <c>Position + Size</c>
+        /// and adding <paramref name="originOffset"/> in <c>double</c> precision so large positions with small sizes
+        /// do not lose precision through float <see cref="Aabb.End"/>.
         /// </summary>
         public static AxisAlignedBox3d ToG3d(this Aabb box, Vector3d originOffset = default)
-            => new AxisAlignedBox3d(box.Position.ToG3d(originOffset), box.End.ToG3d(originOffset));
+        {
+            double x0 = (double)box.Position.X;
+            double y0 = (double)box.Position.Y;
+            double z0 = (double)box.Position.Z;
+            var p0 = new Vector3d(x0 + originOffset.x, y0 + originOffset.y, z0 + originOffset.z);
+            var p1 = new Vector3d((x0 + (double)box.Size.X) + originOffset.x, (y0 + (double)box.Size.Y) + originOffset.y, (z0 + (double)box.Size.Z) + originOffset.z);
+            return new AxisAlignedBox3d(p0, p1);
+        }
 
         // --- Plane3 / Plane ---
 

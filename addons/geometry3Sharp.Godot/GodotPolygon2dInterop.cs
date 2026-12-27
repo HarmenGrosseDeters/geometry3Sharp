@@ -66,7 +66,10 @@ namespace g3
             int holeCount = polygon.Holes.Count;
             var holes = holeCount == 0 ? Array.Empty<Vector2[]>() : new Vector2[holeCount][];
             for (int i = 0; i < holeCount; ++i)
-                holes[i] = polygon.Holes[i].ToGodot(flipY, originOffset);
+            {
+                Polygon2d hole = polygon.Holes[i] ?? throw new ArgumentException($"GeneralPolygon2d.Holes[{i}] is null.", nameof(polygon));
+                holes[i] = hole.ToGodot(flipY, originOffset);
+            }
             return new GodotPolygonWithHoles(outer, holes);
         }
 

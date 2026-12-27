@@ -12,8 +12,9 @@ namespace g3
     public static class GodotResourceExtensions
     {
         /// <summary>
-        /// Build a Godot <see cref="ArrayMesh"/> from all surfaces in <paramref name="data"/>.
-        /// Each <see cref="GodotSurfaceData"/> becomes one triangle surface in order.
+        /// Build a Godot <see cref="ArrayMesh"/> from all non-empty surfaces in <paramref name="data"/>.
+        /// Each non-empty <see cref="GodotSurfaceData"/> becomes one triangle surface in order; empty surfaces
+        /// (<c>Vertices.Length == 0</c> or <c>Indices.Length == 0</c>) are skipped.
         /// </summary>
         public static ArrayMesh ToArrayMesh(this GodotMeshData data)
         {
@@ -24,6 +25,8 @@ namespace g3
             for (int i = 0; i < data.Surfaces.Count; ++i)
             {
                 GodotSurfaceData s = data.Surfaces[i];
+                if (s.Vertices.Length == 0 || s.Indices.Length == 0)
+                    continue;
                 var arrays = new Godot.Collections.Array();
                 arrays.Resize((int)Mesh.ArrayType.Max);
                 arrays[(int)Mesh.ArrayType.Vertex] = s.Vertices;
@@ -51,6 +54,8 @@ namespace g3
 
         /// <summary>
         /// Extract pure managed <see cref="GodotMeshData"/> from a triangle <see cref="ArrayMesh"/>.
+        /// Reads <c>Vertex</c>, <c>Normal</c>, <c>Tangent</c>, <c>TexUV</c>, <c>Color</c>, and <c>Index</c> arrays
+        /// (omitting <c>TexUV2</c>, bones/weights, custom channels, and materials).
         /// Surface index is stored in <see cref="GodotSurfaceData.FaceGroupId"/>. Non-indexed surfaces are
         /// assigned sequential indices <c>0, 1, ..., VertexCount - 1</c>. Throws
         /// <see cref="NotSupportedException"/> if any surface uses a non-triangle primitive type.
@@ -111,7 +116,10 @@ namespace g3
         public static DMesh3 ToDMesh3(this ArrayMesh mesh, GodotMeshImportOptions? options = null)
             => mesh.ToGodotMeshData().ToDMesh3(options);
 
-        /// <summary>Create one <see cref="ConvexPolygonShape3D"/> per hull point array.</summary>
+        /// <summary>
+        /// Create one <see cref="ConvexPolygonShape3D"/> per hull point array.
+        /// Godot physics expects at least 4 non-coplanar points per 3D convex collision shape.
+        /// </summary>
         public static ConvexPolygonShape3D[] ToConvexPolygonShapes(this Vector3[][] hulls)
         {
             if (hulls == null)
@@ -126,7 +134,10 @@ namespace g3
             return shapes;
         }
 
-        /// <summary>Create a single <see cref="ConvexPolygonShape3D"/> from a hull point array.</summary>
+        /// <summary>
+        /// Create a single <see cref="ConvexPolygonShape3D"/> from a hull point array.
+        /// Godot physics expects at least 4 non-coplanar points for a 3D convex collision shape.
+        /// </summary>
         public static ConvexPolygonShape3D ToConvexPolygonShape(this Vector3[] hullPoints)
         {
             if (hullPoints == null)

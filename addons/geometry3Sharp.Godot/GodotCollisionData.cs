@@ -63,16 +63,21 @@ namespace g3
         }
 
         /// <summary>
-        /// Extract per-piece convex hull point arrays from <see cref="MeshConvexDecomposition.Pieces"/>
-        /// (works for both <see cref="ConvexDecompositionStatus.Success"/> and best-effort
-        /// <see cref="ConvexDecompositionStatus.BudgetExceeded"/> results that populate <c>Pieces</c>).
+        /// Extract per-piece convex hull point arrays from <see cref="MeshConvexDecomposition.Pieces"/>.
+        /// Accepts <see cref="ConvexDecompositionStatus.Success"/> and best-effort
+        /// <see cref="ConvexDecompositionStatus.BudgetExceeded"/> results; throws <see cref="InvalidOperationException"/>
+        /// for all other statuses (<c>NotComputed</c>, <c>InvalidInput</c>, <c>NotCleanInput</c>, <c>CutFailed</c>, <c>Cancelled</c>).
         /// </summary>
         public static Vector3[][] FromConvexDecomposition(MeshConvexDecomposition decomposition, Vector3d originOffset = default)
         {
             if (decomposition == null)
                 throw new ArgumentNullException(nameof(decomposition));
-            if (decomposition.Status == ConvexDecompositionStatus.NotComputed)
-                throw new InvalidOperationException("MeshConvexDecomposition.Compute() has not been called.");
+            if (decomposition.Status != ConvexDecompositionStatus.Success &&
+                decomposition.Status != ConvexDecompositionStatus.BudgetExceeded)
+            {
+                throw new InvalidOperationException(
+                    $"MeshConvexDecomposition did not succeed (Status={decomposition.Status}): {decomposition.Error}");
+            }
             return FromConvexDecomposition(decomposition.Pieces, originOffset);
         }
 

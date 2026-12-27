@@ -437,5 +437,157 @@ namespace geometry3Sharp.Godot.Tests
             Assert.Throws<ArgumentException>(() => empty.ToDMesh3(new GodotMeshImportOptions { OriginOffset = new Vector3d(double.NaN, 0, 0) }));
             Assert.Throws<ArgumentException>(() => new DMesh3().ToGodotMeshData(new GodotMeshExportOptions { OriginOffset = new Vector3d(0, double.PositiveInfinity, 0) }));
         }
+
+        [Fact]
+        public void Welding_HigherIndexSmallerX_AndGridRoundingGap_Regressions()
+        {
+            // Finding 1 regression: X-sorted sweep when higher-index vertex (1) has smaller X than vertex (0).
+            var sweepVerts = new[]
+            {
+                new Vector3(1.0f, 0.0f, 0.0f),   // idx 0
+                new Vector3(0.2f, 0.0f, 0.0f),   // idx 1 (smaller X, within tol=1.0 of idx 0!)
+                new Vector3(1e16f, 0.0f, 0.0f),  // idx 2 (forces X-sorted sweep: maxExtent/tol = 1e16 > 1e13)
+                new Vector3(1.0f, 5.0f, 0.0f),
+                new Vector3(0.2f, 5.0f, 0.0f),
+                new Vector3(1e16f, 5.0f, 0.0f),
+            };
+            var sweepData = new GodotMeshData(new[] { new GodotSurfaceData(sweepVerts, new[] { 0, 3, 2, 1, 5, 4 }) });
+            DMesh3 sweepWelded = sweepData.ToDMesh3(new GodotMeshImportOptions { WeldVertices = true, WeldTolerance = 1.0, FlipWinding = true });
+            Assert.Equal(4, sweepWelded.VertexCount);
+            Assert.Equal(2, sweepWelded.TriangleCount);
+
+            // Finding 2 regression: minP.x = -10_000_000.0f, p = (0,0,0), q = (1e-7,0,0), tol = 1.0000000116861103e-07.
+            double tol = 1.0000000116861103e-07;
+            var gapVerts = new[]
+            {
+                new Vector3(0.0f, 0.0f, 0.0f),
+                new Vector3(1e-7f, 0.0f, 0.0f),
+                new Vector3(0.0f, 1.0f, 0.0f),
+                new Vector3(-10_000_000.0f, 0.0f, 0.0f),
+                new Vector3(-10_000_000.0f, 1.0f, 0.0f),
+                new Vector3(1e-7f, -1.0f, 0.0f),
+            };
+            var gapData = new GodotMeshData(new[] { new GodotSurfaceData(gapVerts, new[] { 0, 2, 3, 1, 5, 4 }) });
+            DMesh3 gapWelded = gapData.ToDMesh3(new GodotMeshImportOptions { WeldVertices = true, WeldTolerance = tol, FlipWinding = true });
+            Assert.Equal(5, gapWelded.VertexCount);
+            Assert.Equal(2, gapWelded.TriangleCount);
+
+            // Huge tolerance (> double.MaxValue / 2) shares cell 0 safely without overflow.
+            var hugeData = new GodotMeshData(new[] { new GodotSurfaceData(
+                new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0) },
+                new[] { 0, 2, 1 }) });
+            DMesh3 hugeWelded = hugeData.ToDMesh3(new GodotMeshImportOptions { WeldVertices = true, WeldTolerance = double.MaxValue });
+            Assert.Equal(1, hugeWelded.VertexCount);
+            Assert.Equal(0, hugeWelded.TriangleCount);
+        }
+
+        [Fact]
+        public void Welding_NonManifoldCollapse_Throws_AndMixedAttributes_PreferRealValues()
+        {
+            // Three separate triangles whose vertices weld onto the same edge (0, 1) cause AppendTriangle NonManifoldID.
+            var verts = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0),
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, -1, 0),
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 0, 1),
+            };
+            var nmWeld = new GodotMeshData(new[] { new GodotSurfaceData(verts, new[] { 0, 2, 1, 3, 5, 4, 6, 8, 7 }) });
+            Assert.Throws<InvalidOperationException>(() => nmWeld.ToDMesh3(new GodotMeshImportOptions { WeldVertices = true, WeldTolerance = 0.0 }));
+
+            // Mixed-attribute surfaces: surface 0 has no normals/UVs/colors; surface 1 has real attributes at shared vertex positions.
+            var s0 = new GodotSurfaceData(
+                new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0) },
+                new[] { 0, 2, 1 },
+                faceGroupId: 0);
+            var s1 = new GodotSurfaceData(
+                new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, -1, 0) },
+                new[] { 0, 1, 2 },
+                faceGroupId: 1,
+                normals: new[] { new Vector3(0, 0, 1), new Vector3(1, 0, 0), new Vector3(0, -1, 0) },
+                uvs: new[] { new Vector2(0.25f, 0.75f), new Vector2(0.5f, 0.5f), new Vector2(0.1f, 0.2f) },
+                colors: new[] { new Color(0.2f, 0.4f, 0.6f, 1.0f), Colors.Red, Colors.Blue });
+            DMesh3 mixed = new GodotMeshData(new[] { s0, s1 }).ToDMesh3(new GodotMeshImportOptions { WeldVertices = true, WeldTolerance = 0.0 });
+            Assert.Equal(4, mixed.VertexCount);
+            Assert.Equal(2, mixed.TriangleCount);
+            Assert.Equal(new Vector3f(0, 0, 1), mixed.GetVertexNormal(0));
+            Assert.Equal(new Vector2f(0.25f, 0.75f), mixed.GetVertexUV(0));
+            Assert.Equal(new Vector3f(0.2f, 0.4f, 0.6f), mixed.GetVertexColor(0));
+        }
+
+        [Fact]
+        public void NegativeFaceGroupIds_AndRejectNonFiniteFalse()
+        {
+            var sA = new GodotSurfaceData(
+                new[] { Vector3.Zero, Vector3.Right, Vector3.Up },
+                new[] { 0, 2, 1 },
+                faceGroupId: 5);
+            var sB = new GodotSurfaceData(
+                new[] { new Vector3(2, 0, 0), new Vector3(3, 0, 0), new Vector3(2, 1, 0) },
+                new[] { 0, 2, 1 },
+                faceGroupId: -100);
+            var sC = new GodotSurfaceData(
+                new[] { new Vector3(4, 0, 0), new Vector3(5, 0, 0), new Vector3(4, 1, 0) },
+                new[] { 0, 2, 1 },
+                faceGroupId: -1);
+
+            DMesh3 imported = new GodotMeshData(new[] { sA, sB, sC }).ToDMesh3(new GodotMeshImportOptions { PreserveFaceGroups = true });
+            GodotMeshData reexported = imported.ToGodotMeshData();
+            Assert.Equal(new[] { -100, -1, 5 }, new[] { reexported.Surfaces[0].FaceGroupId, reexported.Surfaces[1].FaceGroupId, reexported.Surfaces[2].FaceGroupId });
+
+            // RejectNonFinite = false permits NaN through export and import without throwing.
+            var nanMesh = new DMesh3();
+            int n0 = nanMesh.AppendVertex(new Vector3d(double.NaN, 0, 0));
+            int n1 = nanMesh.AppendVertex(new Vector3d(1, 0, 0));
+            int n2 = nanMesh.AppendVertex(new Vector3d(0, 1, 0));
+            nanMesh.AppendTriangle(n0, n1, n2);
+            GodotMeshData nanData = nanMesh.ToGodotMeshData(new GodotMeshExportOptions { RejectNonFinite = false, ComputeNormalsIfMissing = false });
+            Assert.True(float.IsNaN(nanData.Surfaces[0].Vertices[0].X));
+            DMesh3 nanBack = nanData.ToDMesh3(new GodotMeshImportOptions { RejectNonFinite = false });
+            Assert.Equal(1, nanBack.TriangleCount);
+        }
+
+        [Fact]
+        public void DPolyMesh_MixedExtremeScales_UniformExtremeScales_AndDegenerateFace()
+        {
+            // Finding 3 regression: Face 0 at 2^-520 (normal +Z) vs Face 1 at 2^-400 (normal +Y) sharing (0, 0, 0).
+            double tiny = Math.Pow(2.0, -520);
+            double bigger = Math.Pow(2.0, -400);
+            var mixed = new DPolyMesh();
+            mixed.AppendVertex(0, 0, 0);              // 0 (shared)
+            mixed.AppendVertex(tiny, 0, 0);           // 1
+            mixed.AppendVertex(0, tiny, 0);           // 2
+            mixed.AppendVertex(0, 0, bigger);         // 3
+            mixed.AppendVertex(bigger, 0, 0);         // 4
+            mixed.AppendTriangle(0, 1, 2);            // normal (0, 0, +1)
+            mixed.AppendTriangle(0, 3, 4);            // normal (0, +1, 0), 2^240x larger area!
+            GodotMeshData mixedData = mixed.ToGodotMeshData(new GodotMeshExportOptions { FlipWinding = false });
+            Vector3 n0 = mixedData.Surfaces[0].Normals![0];
+            Assert.Equal(0.0f, n0.X);
+            Assert.Equal(1.0f, n0.Y);
+            Assert.Equal(0.0f, n0.Z);
+
+            // Uniform 2^-540 and 2^+540 (RejectNonFinite=false for 2^540 since positions overflow float).
+            foreach (double scale in new[] { Math.Pow(2.0, -540), Math.Pow(2.0, 540) })
+            {
+                var p = new DPolyMesh();
+                p.AppendVertex(0, 0, 0);
+                p.AppendVertex(0, 0, scale);
+                p.AppendVertex(scale, 0, 0);
+                p.AppendTriangle(0, 1, 2); // normal (0, +1, 0)
+                GodotMeshData d = p.ToGodotMeshData(new GodotMeshExportOptions { FlipWinding = false, RejectNonFinite = false });
+                Vector3 n = d.Surfaces[0].Normals![0];
+                Assert.True(float.IsFinite(n.X) && float.IsFinite(n.Y) && float.IsFinite(n.Z));
+                Assert.Equal(new Vector3(0, 1, 0), n);
+            }
+
+            // Degenerate / collinear face yields finite zero normal without NaN/Inf.
+            var col = new DPolyMesh();
+            col.AppendVertex(0, 0, 0);
+            col.AppendVertex(1, 0, 0);
+            col.AppendVertex(2, 0, 0);
+            col.AppendTriangle(0, 1, 2);
+            GodotMeshData colData = col.ToGodotMeshData();
+            Assert.All(colData.Surfaces[0].Normals!, n => Assert.Equal(Vector3.Zero, n));
+        }
     }
 }

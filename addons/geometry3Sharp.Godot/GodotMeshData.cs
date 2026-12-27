@@ -289,7 +289,7 @@ namespace g3
 
         /// <summary>
         /// Export a <see cref="DPolyMesh"/> using <see cref="DPolyMesh.TriangulateFace(int, List{Index3i})"/>
-        /// (ear-clipping / fan / CDT for large faces), preserving face groups sorted ascending by
+        /// (ear-clipping with fan fallback for degenerate or large faces), preserving face groups sorted ascending by
         /// <see cref="GodotSurfaceData.FaceGroupId"/>. Throws <see cref="ArgumentException"/> for invalid faces
         /// (and non-finite vertices when <see cref="GodotMeshExportOptions.RejectNonFinite"/> is <c>true</c>).
         /// </summary>
@@ -319,7 +319,6 @@ namespace g3
             var triGroups = new List<int>(polyMesh.FaceCount);
             var faceTris = new List<Index3i>();
             bool includeNormals = opt.IncludeNormals && opt.ComputeNormalsIfMissing;
-            Vector3d[]? accumNormals = includeNormals ? new Vector3d[polyMesh.VertexCount] : null;
             bool splitGroups = opt.SplitByFaceGroups;
             bool flipWinding = opt.FlipWinding;
 
@@ -332,27 +331,54 @@ namespace g3
                 int gid = splitGroups ? polyMesh.GetFaceGroup(f) : 0;
                 for (int k = 0; k < faceTris.Count; ++k)
                 {
-                    Index3i t = faceTris[k];
-                    allTris.Add(t);
+                    allTris.Add(faceTris[k]);
                     triGroups.Add(gid);
-                    if (accumNormals != null)
-                    {
-                        Vector3d p0 = polyMesh.GetVertex(t.a) - offset;
-                        Vector3d p1 = polyMesh.GetVertex(t.b) - offset;
-                        Vector3d p2 = polyMesh.GetVertex(t.c) - offset;
-                        Vector3d fn = SafeAreaNormal(p0, p1, p2);
-                        accumNormals[t.a] += fn;
-                        accumNormals[t.b] += fn;
-                        accumNormals[t.c] += fn;
-                    }
                 }
             }
 
             Vector3[]? vertexNormals = null;
-            if (accumNormals != null)
+            if (includeNormals)
             {
-                vertexNormals = new Vector3[accumNormals.Length];
-                for (int i = 0; i < accumNormals.Length; ++i)
+                int nv = polyMesh.VertexCount;
+                int[] maxExp = new int[nv];
+                Array.Fill(maxExp, int.MinValue);
+
+                // Pass 1: find a single uniform power-of-two scale per vertex across all incident triangles so mixed
+                // extreme scales keep exact relative area weighting and cannot overflow accumNormals.
+                for (int i = 0; i < allTris.Count; ++i)
+                {
+                    Index3i t = allTris[i];
+                    Vector3d p0 = polyMesh.GetVertex(t.a) - offset;
+                    Vector3d p1 = polyMesh.GetVertex(t.b) - offset;
+                    Vector3d p2 = polyMesh.GetVertex(t.c) - offset;
+                    if (!TryMaxEdgeExponent(p0, p1, p2, out int exp))
+                        continue;
+                    if (exp > maxExp[t.a]) maxExp[t.a] = exp;
+                    if (exp > maxExp[t.b]) maxExp[t.b] = exp;
+                    if (exp > maxExp[t.c]) maxExp[t.c] = exp;
+                }
+
+                var scales = new double[nv];
+                for (int i = 0; i < nv; ++i)
+                {
+                    if (maxExp[i] != int.MinValue)
+                        scales[i] = BitConverter.Int64BitsToDouble((long)Math.Clamp(2046 - maxExp[i], 1, 2046) << 52);
+                }
+
+                var accumNormals = new Vector3d[nv];
+                for (int i = 0; i < allTris.Count; ++i)
+                {
+                    Index3i t = allTris[i];
+                    Vector3d p0 = polyMesh.GetVertex(t.a) - offset;
+                    Vector3d p1 = polyMesh.GetVertex(t.b) - offset;
+                    Vector3d p2 = polyMesh.GetVertex(t.c) - offset;
+                    if (maxExp[t.a] != int.MinValue) accumNormals[t.a] += ScaledCross(p0, p1, p2, scales[t.a]);
+                    if (maxExp[t.b] != int.MinValue) accumNormals[t.b] += ScaledCross(p0, p1, p2, scales[t.b]);
+                    if (maxExp[t.c] != int.MinValue) accumNormals[t.c] += ScaledCross(p0, p1, p2, scales[t.c]);
+                }
+
+                vertexNormals = new Vector3[nv];
+                for (int i = 0; i < nv; ++i)
                 {
                     Vector3d n = SafeNormalize(accumNormals[i]);
                     Vector3 nf = new Vector3((float)n.x, (float)n.y, (float)n.z);
@@ -437,6 +463,7 @@ namespace g3
                 welder = new VertexWelder(Surfaces, opt.WeldTolerance);
 
             int[][] surfaceVertexMaps = new int[Surfaces.Count][];
+            List<byte>? realAttrFlags = (weld && (hasAnyNormals || hasAnyColors || hasAnyUVs)) ? new List<byte>() : null;
             int globalLocalIndex = 0;
             for (int si = 0; si < Surfaces.Count; ++si)
             {
@@ -452,6 +479,28 @@ namespace g3
                     if (welder != null && welder.TryGetExistingMeshId(flatIdx, out int existingVid))
                     {
                         vmap[vi] = existingVid;
+                        if (realAttrFlags != null)
+                        {
+                            byte flags = realAttrFlags[existingVid];
+                            if (hasAnyNormals && s.Normals != null && (flags & 1) == 0)
+                            {
+                                mesh.SetVertexNormal(existingVid, s.Normals[vi].ToG3f());
+                                flags |= 1;
+                            }
+                            if (hasAnyColors && s.Colors != null && (flags & 2) == 0)
+                            {
+                                Color col = s.Colors[vi];
+                                mesh.SetVertexColor(existingVid, new Vector3f(col.R, col.G, col.B));
+                                flags |= 2;
+                            }
+                            if (hasAnyUVs && s.UVs != null && (flags & 4) == 0)
+                            {
+                                Vector2 uv = s.UVs[vi];
+                                mesh.SetVertexUV(existingVid, new Vector2f(uv.X, flipV ? 1.0f - uv.Y : uv.Y));
+                                flags |= 4;
+                            }
+                            realAttrFlags[existingVid] = flags;
+                        }
                         continue;
                     }
 
@@ -459,16 +508,33 @@ namespace g3
                     if (reject && !worldPos.IsFinite)
                         throw new ArgumentException($"Surface {si} vertex {vi} overflows double when adding OriginOffset.", nameof(options));
 
+                    byte newFlags = 0;
                     var info = new NewVertexInfo(worldPos);
                     if (hasAnyNormals)
                     {
                         info.bHaveN = true;
-                        info.n = s.Normals != null ? s.Normals[vi].ToG3f() : Vector3f.AxisY;
+                        if (s.Normals != null)
+                        {
+                            info.n = s.Normals[vi].ToG3f();
+                            newFlags |= 1;
+                        }
+                        else
+                        {
+                            info.n = Vector3f.AxisY;
+                        }
                     }
                     if (hasAnyColors)
                     {
                         info.bHaveC = true;
-                        info.c = s.Colors != null ? new Vector3f(s.Colors[vi].R, s.Colors[vi].G, s.Colors[vi].B) : Vector3f.One;
+                        if (s.Colors != null)
+                        {
+                            info.c = new Vector3f(s.Colors[vi].R, s.Colors[vi].G, s.Colors[vi].B);
+                            newFlags |= 2;
+                        }
+                        else
+                        {
+                            info.c = Vector3f.One;
+                        }
                     }
                     if (hasAnyUVs)
                     {
@@ -477,6 +543,7 @@ namespace g3
                         {
                             Vector2 uv = s.UVs[vi];
                             info.uv = new Vector2f(uv.X, flipV ? 1.0f - uv.Y : uv.Y);
+                            newFlags |= 4;
                         }
                         else
                         {
@@ -486,6 +553,12 @@ namespace g3
 
                     int vid = mesh.AppendVertex(info);
                     vmap[vi] = vid;
+                    if (realAttrFlags != null)
+                    {
+                        while (realAttrFlags.Count <= vid)
+                            realAttrFlags.Add(0);
+                        realAttrFlags[vid] = newFlags;
+                    }
                     welder?.RegisterMeshId(flatIdx, vid);
                 }
             }
@@ -699,29 +772,43 @@ namespace g3
                 throw new ArgumentException($"{name} must be finite, got {v}.", name);
         }
 
-        // Scale coordinates by an exact power of two so cross products neither underflow nor overflow at extreme scales.
-        static Vector3d SafeAreaNormal(Vector3d p0, Vector3d p1, Vector3d p2)
+        static bool TryMaxEdgeExponent(Vector3d p0, Vector3d p1, Vector3d p2, out int biasedExp)
         {
             Vector3d e1 = p1 - p0;
             Vector3d e2 = p2 - p0;
+            int extraShift = 0;
+            if (!e1.IsFinite || !e2.IsFinite)
+            {
+                if (!p0.IsFinite || !p1.IsFinite || !p2.IsFinite)
+                {
+                    biasedExp = 0;
+                    return false;
+                }
+                e1 = (p1 * 0.25) - (p0 * 0.25);
+                e2 = (p2 * 0.25) - (p0 * 0.25);
+                extraShift = 2;
+            }
             double m = Math.Max(
                 Math.Max(Math.Max(Math.Abs(e1.x), Math.Abs(e1.y)), Math.Abs(e1.z)),
                 Math.Max(Math.Max(Math.Abs(e2.x), Math.Abs(e2.y)), Math.Abs(e2.z)));
             if (m == 0.0 || !double.IsFinite(m))
-                return Vector3d.Zero;
-            double s = InversePowerOfTwo(m);
-            Vector3d c = (e1 * s).Cross(e2 * s);
-            if (c.x == 0.0 && c.y == 0.0 && c.z == 0.0)
-                return Vector3d.Zero;
-            // Undo scaling squared only if representable; otherwise preserve direction for vertex accumulation.
-            double invS2 = 1.0 / (s * s);
-            if (double.IsFinite(invS2) && invS2 != 0.0)
             {
-                Vector3d unscaled = c * invS2;
-                if (unscaled.IsFinite && (unscaled.x != 0.0 || unscaled.y != 0.0 || unscaled.z != 0.0))
-                    return unscaled;
+                biasedExp = 0;
+                return false;
             }
-            return c;
+            biasedExp = (int)((BitConverter.DoubleToInt64Bits(m) >> 52) & 0x7ff) + extraShift;
+            return true;
+        }
+
+        static Vector3d ScaledCross(Vector3d p0, Vector3d p1, Vector3d p2, double scale)
+        {
+            Vector3d e1 = p1 - p0;
+            Vector3d e2 = p2 - p0;
+            if (e1.IsFinite && e2.IsFinite)
+                return (e1 * scale).Cross(e2 * scale);
+            if (!p0.IsFinite || !p1.IsFinite || !p2.IsFinite)
+                return Vector3d.Zero;
+            return ((p1 * scale) - (p0 * scale)).Cross((p2 * scale) - (p0 * scale));
         }
 
         static Vector3d SafeNormalize(Vector3d v)
@@ -853,16 +940,18 @@ namespace g3
                 }
 
                 double maxExtent = Math.Max(maxP.x - minP.x, Math.Max(maxP.y - minP.y, maxP.z - minP.z));
-                bool canUseGrid = double.IsFinite(maxExtent) && (maxExtent == 0.0 || maxExtent / tol <= 1e14);
+                bool hugeTol = tol > double.MaxValue * 0.5;
+                double cell = hugeTol ? double.PositiveInfinity : tol * 1.01;
+                bool canUseGrid = double.IsFinite(maxExtent) && (hugeTol || maxExtent == 0.0 || maxExtent / tol <= 1e13);
                 if (canUseGrid)
                 {
                     var grid = new Dictionary<(long, long, long), List<int>>(total);
                     for (int i = 0; i < total; ++i)
                     {
                         Vector3d p = pts[i];
-                        long cx = (long)Math.Floor((p.x - minP.x) / tol);
-                        long cy = (long)Math.Floor((p.y - minP.y) / tol);
-                        long cz = (long)Math.Floor((p.z - minP.z) / tol);
+                        long cx = hugeTol ? 0L : (long)Math.Floor((p.x - minP.x) / cell);
+                        long cy = hugeTol ? 0L : (long)Math.Floor((p.y - minP.y) / cell);
+                        long cz = hugeTol ? 0L : (long)Math.Floor((p.z - minP.z) / cell);
 
                         int best = int.MaxValue;
                         for (long dx = -1; dx <= 1; ++dx)
@@ -898,7 +987,9 @@ namespace g3
                     return;
                 }
 
-                // Fallback for extreme aspect/extent-to-tolerance ratios: deterministic X-sorted sweep (no grid integer overflow).
+                // Fallback for extreme extent-to-tolerance ratios (or non-finite extents when RejectNonFinite=false):
+                // keep an X-sorted index array and query [x - tol, x + tol] in ascending original-index order so
+                // canonicalFlat[i] <= i always holds and pairs where a higher-index vertex has smaller X are never missed.
                 int[] order = new int[total];
                 for (int i = 0; i < total; ++i)
                     order[i] = i;
@@ -912,24 +1003,40 @@ namespace g3
                     return c != 0 ? c : a.CompareTo(b);
                 });
 
-                var reps = new List<int>(total);
-                for (int oi = 0; oi < total; ++oi)
+                double[] sortedX = new double[total];
+                for (int sk = 0; sk < total; ++sk)
+                    sortedX[sk] = pts[order[sk]].x;
+
+                double searchPad = tol <= double.MaxValue * 0.5 ? tol * 1.01 : double.PositiveInfinity;
+                for (int i = 0; i < total; ++i)
                 {
-                    int i = order[oi];
                     Vector3d p = pts[i];
                     int best = i;
-                    for (int ri = reps.Count - 1; ri >= 0; --ri)
+                    if (double.IsFinite(p.x))
                     {
-                        int cand = reps[ri];
-                        double dx = p.x - pts[cand].x;
-                        if (dx > tol)
-                            break;
-                        if (cand < best && WithinTolerance(p, pts[cand], tol))
-                            best = cand;
+                        double xLo = double.IsInfinity(searchPad) ? double.NegativeInfinity : Math.BitDecrement(p.x - searchPad);
+                        double xHi = double.IsInfinity(searchPad) ? double.PositiveInfinity : Math.BitIncrement(p.x + searchPad);
+                        if (double.IsNaN(xLo)) xLo = double.NegativeInfinity;
+                        if (double.IsNaN(xHi)) xHi = double.PositiveInfinity;
+
+                        int lo = 0, hi = total;
+                        while (lo < hi)
+                        {
+                            int mid = lo + ((hi - lo) >> 1);
+                            if (double.IsNaN(sortedX[mid]) || sortedX[mid] < xLo)
+                                lo = mid + 1;
+                            else
+                                hi = mid;
+                        }
+
+                        for (int sk = lo; sk < total && sortedX[sk] <= xHi; ++sk)
+                        {
+                            int cand = order[sk];
+                            if (cand < i && canonicalFlat[cand] == cand && cand < best && WithinTolerance(p, pts[cand], tol))
+                                best = cand;
+                        }
                     }
                     canonicalFlat[i] = best;
-                    if (best == i)
-                        reps.Add(i);
                 }
             }
 

@@ -148,6 +148,74 @@ namespace geometry3Sharp.Godot.Tests
 
             Assert.Throws<ArgumentException>(() => new[] { new Vector2(float.PositiveInfinity, 0) }.ToPolygon2d());
             Assert.Throws<ArgumentException>(() => new[] { new Vector2(0, 0) }.ToPolyLine2d(originOffset: new Vector2d(double.NaN, 0)));
+
+            var gpNullHole = new GeneralPolygon2d(Rect(0, 0, 10, 10));
+            gpNullHole.AddHole(null!, bCheckContainment: false, bCheckOrientation: false);
+            Assert.Throws<ArgumentException>(() => gpNullHole.ToGodot());
+        }
+
+        [Fact]
+        public void MultiHole_EyeOnWall_NoPath_StartOutside_AndOriginOffsets()
+        {
+            // Multi-hole GeneralPolygon2d with two disjoint CW holes.
+            var outer = Rect(0, 0, 20, 10);
+            var h1 = Rect(2, 2, 6, 8);
+            var h2 = Rect(12, 2, 18, 8);
+            h1.Reverse();
+            h2.Reverse();
+            var multi = new GeneralPolygon2d(outer);
+            multi.AddHole(h1, bCheckContainment: true, bCheckOrientation: true);
+            multi.AddHole(h2, bCheckContainment: true, bCheckOrientation: true);
+
+            GodotPolygonWithHoles packed = multi.ToGodot(flipY: true);
+            Assert.Equal(2, packed.Holes.Length);
+            GeneralPolygon2d back = packed.ToGeneralPolygon2d(flipY: true, checkContainment: true, checkOrientation: true);
+            Assert.Equal(multi.Area, back.Area, 12);
+            Assert.Equal(2, back.Holes.Count);
+
+            // Visibility2d EyeOnWall & originOffset.
+            ConstrainedMesh2 room = MakeRoomWithHole();
+            var vis = new Visibility2d(room);
+            Visibility2dResult onWall = vis.Compute(new Vector2d(0, 10));
+            Assert.Equal(Visibility2dStatus.EyeOnWall, onWall.Status);
+            Assert.Throws<InvalidOperationException>(() => onWall.ToGodot());
+
+            var offset = new Vector2d(2.0, 4.0);
+            Visibility2dResult visOk = vis.Compute(new Vector2d(3, 10));
+            Assert.True(visOk.Ok);
+            Vector2[] visShifted = visOk.ToGodot(flipY: true, originOffset: offset);
+            Assert.Equal(visOk.Polygon.Vertices.Count, visShifted.Length);
+            Assert.Equal(visOk.Polygon.Vertices[0].ToGodot(offset, flipY: true), visShifted[0]);
+
+            // NavMeshPath2d StartOutside, originOffset, and NoPath across disconnected outer rings.
+            var nav = new NavMeshPath2d(room);
+            NavPathResult startOut = nav.Find(new Vector2d(-5, 10), new Vector2d(18, 10));
+            Assert.Equal(NavPathStatus.StartOutside, startOut.Status);
+            Assert.Throws<InvalidOperationException>(() => startOut.ToGodot());
+
+            NavPathResult navOk = nav.Find(new Vector2d(2, 10), new Vector2d(18, 10));
+            Vector2[] navShifted = navOk.ToGodot(flipY: true, originOffset: offset);
+            Assert.Equal(new Vector2(0.0f, -6.0f), navShifted[0]);
+            Assert.Equal(new Vector2(16.0f, -6.0f), navShifted[navShifted.Length - 1]);
+
+            var twoRoomsInput = new ConstrainedMesh2Input();
+            void AddOuter(Polygon2d r)
+            {
+                var ids = new int[r.VertexCount];
+                for (int i = 0; i < ids.Length; ++i)
+                {
+                    ids[i] = twoRoomsInput.Points.Count;
+                    twoRoomsInput.Points.Add(r[i]);
+                }
+                twoRoomsInput.Rings.Add(new Mesh2Ring(ids, false));
+            }
+            AddOuter(Rect(0, 0, 5, 5));
+            AddOuter(Rect(10, 0, 15, 5));
+            var twoRoomsRes = new ConstrainedDelaunayMesh2().Compute(twoRoomsInput);
+            Assert.Equal(Triangulation2Status.Success, twoRoomsRes.Status);
+            NavPathResult noPath = new NavMeshPath2d(twoRoomsRes.Mesh).Find(new Vector2d(2, 2), new Vector2d(12, 2));
+            Assert.Equal(NavPathStatus.NoPath, noPath.Status);
+            Assert.Throws<InvalidOperationException>(() => noPath.ToGodot());
         }
     }
 }

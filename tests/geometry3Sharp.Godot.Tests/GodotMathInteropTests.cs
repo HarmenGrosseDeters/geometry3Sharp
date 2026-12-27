@@ -206,6 +206,62 @@ namespace geometry3Sharp.Godot.Tests
             Assert.Equal(cb.a, cbBack.a);
         }
 
+        [Fact]
+        public void ObliqueUtmPlane_TransformValidation_AndBoxOverflowPrecision()
+        {
+            // Oblique non-dyadic UTM plane: normal (1, 2, 2)/3.
+            var utmOffset = new Vector3d(632117.25, 5712043.5, 113.75);
+            var n = new Vector3d(1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0);
+            var anchor = utmOffset + new Vector3d(3.0, 6.0, -3.0);
+            var pd = new Plane3d(n, anchor);
+            Plane localPlane = pd.ToGodot(utmOffset);
+            Vector3 probeLocal = new Vector3(3.0f, 6.0f, -3.0f) + localPlane.Normal * 4.5f;
+            Assert.InRange(Math.Abs(localPlane.DistanceTo(probeLocal) - 4.5f), 0.0f, 1e-4f);
+            Plane3d roundTrip = localPlane.ToG3d(utmOffset);
+            Assert.InRange(Math.Abs(roundTrip.DistanceTo(anchor)), 0.0, 1e-4);
+
+            // Transform3D.ToFrame3f / ToFrame3d reject singular, reflecting, and non-finite bases; accept uniform scale.
+            var singular = new Transform3D(new Basis(Vector3.Right, Vector3.Up, Vector3.Zero), Vector3.Zero);
+            var reflected = new Transform3D(new Basis(-Vector3.Right, Vector3.Up, Vector3.Back), Vector3.Zero);
+            var nanOrigin = new Transform3D(Basis.Identity, new Vector3(float.NaN, 0, 0));
+            Assert.Throws<ArgumentException>(() => singular.ToFrame3f());
+            Assert.Throws<ArgumentException>(() => singular.ToFrame3d());
+            Assert.Throws<ArgumentException>(() => reflected.ToFrame3f());
+            Assert.Throws<ArgumentException>(() => reflected.ToFrame3d());
+            Assert.Throws<ArgumentException>(() => nanOrigin.ToFrame3f());
+            Assert.Throws<ArgumentException>(() => nanOrigin.ToFrame3d());
+            Assert.Throws<ArgumentException>(() => Transform3D.Identity.ToFrame3d(new Vector3d(double.PositiveInfinity, 0, 0)));
+
+            var scaled = new Transform3D(Basis.Identity.Scaled(new Vector3(2.0f, 2.0f, 2.0f)), new Vector3(1, 2, 3));
+            Frame3f sf = scaled.ToFrame3f();
+            AssertClose(new Vector3f(1, 2, 3), sf.Origin, 1e-6f);
+            AssertClose(Vector3f.AxisX, sf.X, 1e-6f);
+
+            // Box NaN / Infinite overflow guards.
+            Assert.Throws<ArgumentException>(() => AxisAlignedBox2f.Infinite.ToGodot());
+            Assert.Throws<ArgumentException>(() => AxisAlignedBox2d.Infinite.ToGodot());
+            Assert.Throws<ArgumentException>(() => AxisAlignedBox3f.Infinite.ToGodot());
+            Assert.Throws<ArgumentException>(() => AxisAlignedBox3d.Infinite.ToGodot());
+            Assert.Throws<ArgumentException>(() => new AxisAlignedBox2f(float.NaN, 0, 1, 1).ToGodot());
+            Assert.Throws<ArgumentException>(() => new AxisAlignedBox2d(double.NaN, 0, 1, 1).ToGodot());
+            Assert.Throws<ArgumentException>(() => new AxisAlignedBox3f(0, float.NaN, 0, 1, 1, 1).ToGodot());
+            Assert.Throws<ArgumentException>(() => new AxisAlignedBox3d(0, 0, double.NaN, 1, 1, 1).ToGodot());
+
+            // Rect2 / Aabb ToG3d preserve small sizes at large float positions (float End would collapse width to 0).
+            var bigRect = new Rect2(1e8f, 0.0f, 1.0f, 2.0f);
+            Assert.Equal(bigRect.Position.X, bigRect.End.X); // confirms float End collapses
+            AxisAlignedBox2d b2 = bigRect.ToG3d();
+            Assert.Equal(1.0, b2.Width);
+            Assert.Equal(2.0, b2.Height);
+
+            var bigAabb = new Aabb(new Vector3(1e8f, 0.0f, 0.0f), new Vector3(1.0f, 2.0f, 3.0f));
+            Assert.Equal(bigAabb.Position.X, bigAabb.End.X);
+            AxisAlignedBox3d b3 = bigAabb.ToG3d();
+            Assert.Equal(1.0, b3.Width);
+            Assert.Equal(2.0, b3.Height);
+            Assert.Equal(3.0, b3.Depth);
+        }
+
         static void AssertClose(Vector3f expected, Vector3f actual, float tol)
         {
             Assert.InRange(Math.Abs(expected.x - actual.x), 0.0f, tol);
