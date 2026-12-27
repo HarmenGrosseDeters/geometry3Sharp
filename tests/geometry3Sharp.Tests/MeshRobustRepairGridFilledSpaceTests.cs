@@ -241,6 +241,7 @@ namespace geometry3Sharp.Tests
             DMesh3 sheet = ground ? Sheet(new Vector3d(6, -4, -0.3), new Vector3d(12, 0, 0), new Vector3d(0, 12, 0)) : Sheet(new Vector3d(15, -4, -1), new Vector3d(0, 0, 8), new Vector3d(0, 12, 0));
             DMesh3 m = Join(Attic(), Cracked(Box(10, 0, 0, 14, 4, 4), 0.9), sheet);
             MeshRobustRepair off = Grid(m, MeshRobustRepair.InputWraps.None), on = Grid(m, MeshRobustRepair.InputWraps.GridFilledSpaces);
+            off.MaxLostSurfaceShare = on.MaxLostSurfaceShare = 1;      // (the sheet is lost)
             Assert.True(off.Apply(), off.ResultReason);
             Assert.True(on.Apply(), on.ResultReason);
             Assert.True(Solid(off.Mesh, 12, 2, 2) && Solid(on.Mesh, 12, 2, 2), "the box is solid");

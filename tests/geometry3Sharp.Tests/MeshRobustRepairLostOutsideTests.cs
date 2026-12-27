@@ -96,7 +96,7 @@ namespace geometry3Sharp.Tests
         public void FinOutside_IsLostOutside_Whole()
         {
             DMesh3 given = BoxWithFin();
-            var r = Run(given);
+            var r = Run(given, (x) => x.MaxLostSurfaceShare = 1);
             Assert.Equal(1.0, r.LostArea, 9);
             Assert.Equal(r.LostArea, r.LostOutsideArea);
             Assert.Equal(1.0 / 7.0, r.LostOutsideShare, 9);
