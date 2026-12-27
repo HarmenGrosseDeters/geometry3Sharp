@@ -573,14 +573,15 @@ namespace gs
         /// <summary> MarkLostSurface: the share of the input's area above which ResultLosses has OuterSurface </summary>
         public const double LostSurfaceMarkShare = 0.01;
         /// <summary>
-        /// A result that lacks more of the input's surface than this share of its area is refused (default 0.1): Apply() is false, ResultReason is SurfaceLost, and the clean result stays in Mesh with its marks, for a
+        /// A result that lacks more of the input's surface than this share is refused (default 0.1): Apply() is false, ResultReason is SurfaceLost, and the clean result stays in Mesh with its marks, for a
         /// caller that wants to look at it. GoneSurfaceShare is compared. Asked is only a result that would be a success, after every attempt that may replace it (RepairLostSurface, WrapInput), and only where
         /// MarkLostSurface has measured. 1: never refused. From 0 to 1, else Apply() throws
         /// </summary>
         public double MaxLostSurfaceShare = 0.1;
         /// <summary>
-        /// MaxLostSurfaceShare: the share of the input's area that is gone: as LostSurfaceShare, but at GoneSurfaceTolerance, so that surface that the repair moved a little does not count (where the winding number of the
-        /// input decides nothing, LostSurfaceShare counts it). It is at most LostSurfaceShare, and only measured where that is above MaxLostSurfaceShare: NaN otherwise, or if a cancel ended it (nothing is refused then)
+        /// MaxLostSurfaceShare: the share of the input's surface that is gone, as a share of what the result could show of it. Unlike LostSurfaceShare it counts triangles with the same three corners once (sheets stored with both
+        /// sides, bodies stored several times), leaves out surface deep in the result's solid (a body inside another one), and asks at GoneSurfaceTolerance, so that surface that the repair moved a little does not count. It can
+        /// be more or less than LostSurfaceShare. Only measured where that is above LostSurfaceMarkShare (or above MaxLostSurfaceShare, if that is less) and MaxLostSurfaceShare is below 1: NaN otherwise, or if a cancel ended it (nothing is refused then)
         /// </summary>
         public double GoneSurfaceShare { get; private set; } = double.NaN;
         /// <summary> GoneSurfaceShare: the distance from the result beyond which surface is gone, relative to the diagonal of the input's largest part; at least a cell of the grid that made the result </summary>

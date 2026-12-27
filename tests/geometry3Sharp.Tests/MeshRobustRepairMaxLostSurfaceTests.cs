@@ -47,8 +47,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshRobustRepair.SurfaceLost, r.ResultReason);
             Assert.Equal(0.1, r.MaxLostSurfaceShare);
             // the sheet of 1 x 2 beyond the box, of 6 + 2.1. (samples within 1 % of the diagonal of the face count as there)
-            Assert.InRange(r.GoneSurfaceShare, 0.23, 2 / 8.1);
-            Assert.True(r.GoneSurfaceShare <= r.LostSurfaceShare);
+            Assert.InRange(r.GoneSurfaceShare, 0.23, 2 / 8.0);
             // the result is what a success would give: the clean box, with the marks
             Assert.Equal(MeshRobustRepair.Losses.OpenSurface, r.ResultLosses);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
@@ -68,11 +67,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheLimitIsOnTheShareOfTheWholeSurface()
         {
-            // 0.6 of 6.7 is below a tenth, 0.8 of 6.9 above
+            // 0.6 of 6.6 is below a tenth, 0.8 of 6.8 above. (what lies in the box is no part of it)
             var small = new MeshRobustRepair(BoxWithFin(0.6));
             Assert.True(small.Apply(), small.ResultReason);
             Assert.InRange(small.LostSurfaceShare, 0.08, 0.1);
-            Assert.True(double.IsNaN(small.GoneSurfaceShare));          // (what is gone is at most what is lost: not measured)
+            Assert.InRange(small.GoneSurfaceShare, 0.075, 0.6 / 6.6);
             var large = new MeshRobustRepair(BoxWithFin(0.8));
             Assert.False(large.Apply());
             Assert.Equal(MeshRobustRepair.SurfaceLost, large.ResultReason);
@@ -81,10 +80,42 @@ namespace geometry3Sharp.Tests
             Assert.True(allowed.Apply(), allowed.ResultReason);
             var strict = new MeshRobustRepair(BoxWithFin(0.6)) { MaxLostSurfaceShare = 0.05 };
             Assert.False(strict.Apply());
-            Assert.InRange(strict.GoneSurfaceShare, 0.05, small.LostSurfaceShare);
+            Assert.Equal(small.GoneSurfaceShare, strict.GoneSurfaceShare);
             // with 0 no surface may be gone. A clean box lacks none
             var none = new MeshRobustRepair(Box(Vector3d.Zero, Vector3d.One)) { MaxLostSurfaceShare = 0 };
             Assert.True(none.Apply(), none.ResultReason);
+        }
+
+        /// <summary> the share is that of the sheet in what one sees, however often the box or the sheet is stored and whatever lies in the box </summary>
+        [Theory]
+        [InlineData("the sheet with both sides", 0.4, false)]
+        [InlineData("the sheet four times", 0.4, false)]
+        [InlineData("the box four times", 1, true)]
+        [InlineData("boxes in the box", 1, true)]
+        [InlineData("the sheet once", 0.4, false)]
+        [InlineData("the sheet once", 1, true)]
+        public void CopiesAndHiddenSurface_DoNotCount(string kind, double length, bool refused)
+        {
+            DMesh3 box = Box(Vector3d.Zero, Vector3d.One), sheet = new DMesh3(BoxWithFin(length)), input = new DMesh3(sheet);
+            foreach (int t in new List<int>(sheet.TriangleIndices()).Take(box.TriangleCount))
+                sheet.RemoveTriangle(t);
+            var turned = new DMesh3(sheet);
+            turned.ReverseOrientation();
+            foreach (int v in turned.VertexIndices())
+                if (turned.GetVertex(v).z == 0)
+                    turned.SetVertex(v, new Vector3d(turned.GetVertex(v).x, turned.GetVertex(v).y, -0.0));       // (the same place)
+            if (kind == "the sheet with both sides")
+                input = Joined(input, turned);
+            else if (kind == "the sheet four times")
+                input = Joined(input, sheet, turned, sheet);
+            else if (kind == "the box four times")
+                input = Joined(input, box, box, box);
+            else if (kind == "boxes in the box")
+                input = Joined(input, Box(new Vector3d(0.05, 0.05, 0.05), new Vector3d(0.95, 0.4, 0.95)), Box(new Vector3d(0.05, 0.6, 0.05), new Vector3d(0.95, 0.95, 0.95)), Box(new Vector3d(0.1, 0.1, 0.1), new Vector3d(0.85, 0.35, 0.9)));
+            var r = With(input, box, c => c.NoLostPartCheck = true);
+            Assert.Equal(refused, r.Apply() == false);
+            Assert.Equal(refused ? MeshRobustRepair.SurfaceLost : "", r.ResultReason);
+            Assert.InRange(r.GoneSurfaceShare, 0.87 * length / (6 + length), length / (6 + length));
         }
 
         [Theory]
@@ -234,7 +265,7 @@ namespace geometry3Sharp.Tests
                 if (s.IsExact)
                     Assert.Equal(BitConverter.DoubleToInt64Bits(b.GoneSurfaceShare), BitConverter.DoubleToInt64Bits(r.GoneSurfaceShare));
                 else if (length > 0.7)
-                    Assert.Equal(b.GoneSurfaceShare, r.GoneSurfaceShare, 3);
+                    Assert.InRange(r.GoneSurfaceShare - b.GoneSurfaceShare, -0.003, 0.003);     // (a few samples at the foot of the sheet lie on the edge of the tolerance)
             }
         }
     }
