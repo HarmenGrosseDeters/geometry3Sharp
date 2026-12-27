@@ -28,7 +28,7 @@ namespace geometry3Sharp.Tests
             => Triangles(new[] { new Vector3d(x0, y0, z), new Vector3d(x1, y0, z), new Vector3d(x1, y1, z), new Vector3d(x0, y1, z) }, 0, 1, 2, 0, 2, 3);
 
         // a cut that is closed and clean, with this volume (of the part above the sheet)
-        static void AssertCut(DMesh3 sheet, DMesh3 workpiece, double volume, double tolerance = 1e-9)
+        static MeshSheetExtension AssertCut(DMesh3 sheet, DMesh3 workpiece, double volume, double tolerance = 1e-9)
         {
             var op = new MeshSheetExtension { Sheet = sheet, Workpiece = workpiece };
             Assert.True(op.Compute(), op.Status + " " + op.Error);
@@ -36,6 +36,7 @@ namespace geometry3Sharp.Tests
             Assert.True(op.Report.NewTriangles > 0);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Report.Cut));
             Assert.InRange(Math.Abs(SheetRunner.Volume(op.Report.Cut)) / volume, 1 - tolerance, 1 + tolerance);
+            return op;
         }
 
         // the frames that keep the sides of the sheet exactly in the faces of the box: no rotation
@@ -156,7 +157,7 @@ namespace geometry3Sharp.Tests
             // at map coordinates the normals of the row are turned by rounding: by any angle at 1e-9, by some 1e-3 at 1e-6. The strip continues the triangles behind it
             var offset = new Vector3d(500000.3, 5000000.7, 100.1);
             int turned = 0;
-            foreach (double angle in new double[] { 10, 28, 50 })
+            foreach (double angle in new double[] { 10, 28, 50, 77, 120, 163 })
                 foreach (double low in new[] { 1e-9, 2e-9, 5e-9, 2e-8, 1e-7, 1e-6, 1e-5 }) {
                     var turn = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, angle);
                     Func<Vector3d, Vector3d> place = p => turn * p + offset;
@@ -165,9 +166,26 @@ namespace geometry3Sharp.Tests
                         box.SetVertex(vid, place(box.GetVertex(vid)));
                     foreach (int tid in sheet.TriangleIndices())
                         turned += sheet.GetTriNormal(tid).Dot(turn * Vector3d.AxisZ) < 0.9999 ? 1 : 0;
-                    AssertCut(sheet, box, 60 * 100 * 25, 1e-7);
+                    MeshSheetExtension op = AssertCut(sheet, box, 60 * 100 * 25, 1e-7);
+                    Assert.InRange(op.Report.Runs.Single().MaxDelta, op.DeltaMin - 1e-6, op.DeltaMin + 1e-3);      // a flat sheet: no curvature
                 }
             Assert.True(turned > 0);
+        }
+
+        [Fact]
+        public void ARowOfVeryLowTrianglesAtTheRim_OfASheetWithARidge_ContinuesTheFaceBehindEachOfThem()
+        {
+            // the two faces of the sheet rise by 0.05 to the ridge at x = 30
+            var offset = new Vector3d(500000.3, 5000000.7, 100.1);
+            foreach (double angle in new double[] { 10, 28, 50 })
+                foreach (double low in new[] { 1e-9, 1e-8, 1e-7 }) {
+                    var turn = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, angle);
+                    Func<Vector3d, Vector3d> place = p => turn * p + offset;
+                    DMesh3 sheet = LowRow(low, 0, 2, p => place(p + 0.05 * (35 - Math.Abs(p.x - 30)) * Vector3d.AxisZ)), box = SheetGeometry.Box(0, 0, 0, 60, 100, 40);
+                    foreach (int vid in box.VertexIndices().ToList())
+                        box.SetVertex(vid, place(box.GetVertex(vid)));
+                    AssertCut(sheet, box, 100 * (60 * 25 - 0.05 * (60 * 35 - 30 * 30)), 1e-7);
+                }
         }
 
         [Fact]
