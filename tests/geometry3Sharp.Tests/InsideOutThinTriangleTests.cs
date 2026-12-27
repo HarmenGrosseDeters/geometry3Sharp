@@ -58,6 +58,37 @@ namespace geometry3Sharp.Tests
         static ExactMeshBoolean Union(DMesh3 prism, DMesh3 box) =>
             new ExactMeshBoolean(prism, box, ExactMeshBoolean.Operations.Union) { CountInsideOutCells = true };
 
+        // coordinates as a file has them: float (digits 0) or some digits after the point. The triangle on the axis is then up to a thousandth of its length wide
+        static Func<Vector3d, Vector3d> Written(int digits, Func<Vector3d, Vector3d> place, double shift)
+        {
+            Func<double, double> write = x => digits == 0 ? (float)(x + shift) : Math.Round(x + shift, digits);
+            return p => { Vector3d q = place(p); return new Vector3d(write(q.x), write(q.y), write(q.z)); };
+        }
+
+        [Theory]
+        [InlineData(0, 0)]
+        [InlineData(0, 1000)]
+        [InlineData(4, 0)]
+        [InlineData(4, 1000)]
+        [InlineData(3, 0)]
+        [InlineData(3, 1000)]
+        public void ATurnedPrismWithRoundedCoordinates_IsReadTheRightWay(int digits, double shift)
+        {
+            var wrong = new List<string>();
+            foreach (bool inverted in new[] { false, true })
+                for (int height = 2; height <= 3; ++height)
+                    for (int degrees = 0; degrees < 360; degrees += 4) {
+                        DMesh3 prism = Prism(height, Written(digits, Place(degrees, 2), shift), inverted);
+                        Assert.True(prism.IsClosed());
+                        ExactMeshBoolean op = Union(prism, FarBox(p => p - 100 * Vector3d.One));
+                        op.Compute();
+                        // (what is refused later, because it crosses itself after the rounding, is not used either)
+                        if (op.InsideOutCells != (inverted ? 1 : 0))
+                            wrong.Add(inverted + " " + height + " " + degrees + ": " + op.InsideOutCells);
+                    }
+            Assert.Equal("", string.Join("; ", wrong));
+        }
+
         [Theory]
         [InlineData(2, 1)]
         [InlineData(2, 2)]
