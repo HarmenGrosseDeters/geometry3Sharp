@@ -473,6 +473,7 @@ namespace g3cli
             o["lost_surface_share"] = MeshReport.Num(repair.LostSurfaceShare);
             o["lost_open_surface_share"] = MeshReport.Num(repair.LostOpenSurfaceShare);
             o["thickened_surface_share"] = MeshReport.Num(repair.ThickenedSurfaceShare);
+            o["divided_space_share"] = MeshReport.Num(repair.DividedSpaceShare);
             o["input_wrap_reason"] = repair.InputWrapReason == "" ? null : repair.InputWrapReason;
         }
 
@@ -482,10 +483,13 @@ namespace g3cli
             return "the result is a solid with some thickness around the surfaces of the file, not its repair: " + repair.InputWrapReason;
         }
 
-        /// <summary> the warning for a result that lost surface of the input or made plates of it, "" if none is known </summary>
+        /// <summary> the warning for a result that lost surface of the input, made plates of it or filled a part of a closed space, "" if none is known </summary>
         internal static string LossWarning(MeshRobustRepair repair)
         {
             string lost = LostWarning(repair);
+            if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.DividedSpace))
+                lost += (lost == "" ? "" : "; ") + "the repair filled a part of a space that the file closes on all sides (eg a notch with its own walls and faces over it): at least " +
+                    (100 * repair.DividedSpaceShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of the volume is wrong";
             if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.ThickenedSurface) == false || double.IsNaN(repair.ThickenedSurfaceShare))
                 return lost;
             return (lost == "" ? "" : lost + "; ") + "the repair made thin plates of surface without thickness (eg a flat sheet): " +
