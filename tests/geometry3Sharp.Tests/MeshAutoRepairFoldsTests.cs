@@ -128,12 +128,25 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // the end of a thin leg is missing: its fill has a front and a back close to each other and 7 times the least area, but it encloses the leg, and stays
+        // two slits that meet at a corner need such triangles: another way would span the opening between them
         [Fact]
-        public void TheEndOfAThinLeg_IsNoFold()
+        public void Slits_AreClosedWithTrianglesWithoutArea()
         {
-            var p = new[] { new Vector3d(0.054, 0.199, 0.943), new Vector3d(1.893, -0.388, 1.091), new Vector3d(0, 0, 0), new Vector3d(-0.027, 0.154, 0.948), new Vector3d(0.531, 2.052, 0.654),
-                new Vector3d(2.370, 1.466, 0.803), new Vector3d(0.575, 1.973, 0.669) };
+            var p = new[] { new Vector3d(0, 0, 0), new Vector3d(10, 0, 0), new Vector3d(20, 0, 0), new Vector3d(20, 10, 0), new Vector3d(20, 0, 0), new Vector3d(10, 0, 0) };
+            var m = new DMesh3();
+            foreach (Vector3d q in p)
+                m.AppendVertex(q);
+            List<Index3i> fill = new MeshAutoRepair(m).least_area_fill(new[] { 0, 1, 2, 3, 4, 5 }, p, new HashSet<int>(), out double least);
+            Assert.Equal(4, fill.Count);
+            Assert.Equal(0, least);
+        }
+
+        // a fill of several times the least area whose layers lie apart: it encloses something, and stays
+        [Fact]
+        public void AFillThatEnclosesSomething_IsNoFold()
+        {
+            var p = new[] { new Vector3d(0.135, 0.244, 0.938), new Vector3d(1.893, -0.388, 1.091), new Vector3d(0, 0, 0), new Vector3d(-0.027, 0.154, 0.948), new Vector3d(0.531, 2.052, 0.654),
+                new Vector3d(2.370, 1.466, 0.803), new Vector3d(0.619, 1.894, 0.684) };
             foreach (int turn in new[] { 0, 1 }) {
                 var m = new DMesh3();
                 foreach (double f in new[] { 1.0, 1.5 })
@@ -175,16 +188,20 @@ namespace geometry3Sharp.Tests
         {
             var p = new[] { new Vector3d(0, 0, 0), new Vector3d(4, 0, 0), new Vector3d(4, 4, 0), new Vector3d(1, 1, 0.5) };
             var loop = new[] { 0, 1, 2, 3 };
-            foreach (bool edge in new[] { false, true }) {
+            foreach (string edge in new[] { "none", "of the old fill", "of the mesh" }) {
                 var m = new DMesh3();
                 foreach (Vector3d q in p)
                     m.AppendVertex(q);
                 int side = m.AppendVertex(new Vector3d(2, 0, -3));
-                if (edge)
-                    m.AppendTriangle(1, 3, side);
-                List<Index3i> fill = new MeshAutoRepair(m).least_area_fill(loop, p, new HashSet<int>(), out _);
+                var own = new HashSet<int>();
+                if (edge != "none") {
+                    int t = m.AppendTriangle(1, 3, side);
+                    if (edge == "of the old fill")
+                        own.Add(t);
+                }
+                List<Index3i> fill = new MeshAutoRepair(m).least_area_fill(loop, p, own, out _);
                 Assert.Equal(2, fill.Count);
-                Assert.Equal(edge == false, fill.TrueForAll(t => t.array.Contains(1) && t.array.Contains(3)));
+                Assert.Equal(edge != "of the mesh", fill.TrueForAll(t => t.array.Contains(1) && t.array.Contains(3)));
             }
         }
     }
