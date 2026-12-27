@@ -115,6 +115,7 @@ namespace g3
                         incTriBuf, incBoxBuf, incExactDegBuf, floorDiag, int.MaxValue, blockers);
                     if (curDef <= defectFloor)
                         continue;
+                    blockers.SetAsideFixed(v, incident, tris, workPos, nearbyIdxBuf, nearbyTriBuf);
 
                     double maxAbsCoord = MathUtil.MaxExact(Math.Abs(oPos.x), MathUtil.MaxExact(Math.Abs(oPos.y), Math.Abs(oPos.z)));
                     double baseStep = ulp_exact(maxAbsCoord);
@@ -267,6 +268,13 @@ namespace g3
                 incExactDegBuf.Add(exactDeg);
             }
 
+            // the pairs that are defects wherever the vertex is
+            if (blockers.Fixed.Count > 0) {
+                for (int k = 0; k < incCount; ++k)
+                    if (!incExactDegBuf[k]) defects += blockers.FixedOf[k];
+                if (defects >= abortAt) return defects;
+            }
+
             // the pairs that were defects at an earlier position first: a position that is no better is rejected
             // after about abortAt tests. The count does not depend on the order.
             for (int h = 0; h < blockers.Found.Count; ++h) {
@@ -336,6 +344,10 @@ namespace g3
         internal sealed class PairOrder
         {
             public readonly List<Index2i> Found = new List<Index2i>(64);
+            /// <summary> pairs set aside from Found: defects at every position of the vertex at which their incident triangle is not degenerate </summary>
+            public readonly List<Index2i> Fixed = new List<Index2i>(64);
+            /// <summary> the number of them per incident triangle </summary>
+            public int[] FixedOf = new int[16];
             // above this many pairs (a vertex with thousands of triangles beside a very fine mesh) none is remembered: the table
             // would take gigabytes or overflow, and the count is right without it
             internal const long MaxPairs = 1 << 26;
@@ -347,12 +359,42 @@ namespace g3
             {
                 for (int i = 0; i < Found.Count; ++i)
                     seen[Found[i].a * stride + Found[i].b] = false;
+                for (int i = 0; i < Fixed.Count; ++i)
+                    seen[Fixed[i].a * stride + Fixed[i].b] = false;
                 Found.Clear();
+                Fixed.Clear();
                 stride = countB;
                 remember = (long)countA * countB <= MaxPairs;
                 if (remember && countA * countB > seen.Length)
                     seen = new bool[countA * countB];
             }
+
+            /// <summary>
+            /// Sets the found pairs aside whose incident triangle crosses the other one with its side opposite v already: this side stays where it is when v moves.
+            /// </summary>
+            public void SetAsideFixed(int v, List<int> incident, Index3i[] tris, Vector3d[] pos, List<Index3i> nearbyIdx, List<Triangle3d> nearbyTri)
+            {
+                if (FixedOf.Length < incident.Count) FixedOf = new int[2 * incident.Count];
+                for (int k = 0; k < incident.Count; ++k) FixedOf[k] = 0;
+                int kept = 0;
+                for (int h = 0; h < Found.Count; ++h) {
+                    Index2i pair = Found[h];
+                    if (pair.b >= incident.Count) {
+                        Index3i t = tris[incident[pair.a]], near = nearbyIdx[pair.b - incident.Count];
+                        int p = t.a == v ? t.b : t.a, q = t.c == v ? t.b : t.c;
+                        Triangle3d other = nearbyTri[pair.b - incident.Count];
+                        if (!has_corner(near, p) && !has_corner(near, q) && ExactTriangleIntersection.SegmentIntersectsTriangle(pos[p], pos[q], ref other)) {
+                            Fixed.Add(pair);
+                            FixedOf[pair.a]++;
+                            continue;
+                        }
+                    }
+                    Found[kept++] = pair;
+                }
+                Found.RemoveRange(kept, Found.Count - kept);
+            }
+
+            static bool has_corner(Index3i t, int v) { return t.a == v || t.b == v || t.c == v; }
 
             public bool Contains(int a, int b) { return remember && seen[a * stride + b]; }
 
