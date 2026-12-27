@@ -72,7 +72,7 @@ namespace g3
         static public IOWriteResult WriteMeshes(string sFilename, List<DMesh3> vMeshes, WriteOptions options)
         {
             List<WriteMesh> meshes = new List<g3.WriteMesh>();
-            foreach (var m in vMeshes)
+            foreach (var m in vMeshes ?? new List<DMesh3>() { null })
                 meshes.Add(new WriteMesh(m));
             StandardMeshWriter writer = new StandardMeshWriter();
             return writer.Write(sFilename, meshes, options);
@@ -105,6 +105,11 @@ namespace g3
         public IOWriteResult Write(string sFilename, List<WriteMesh> vMeshes, WriteOptions options)
         {
             Func<string, List<WriteMesh>, WriteOptions, IOWriteResult> writeFunc = null;
+
+            if (sFilename == null)
+                return new IOWriteResult(IOCode.InvalidFilenameError, "no file name");
+            if (vMeshes == null || vMeshes.Exists(m => m.Mesh == null))
+                return new IOWriteResult(IOCode.WriterError, "no mesh to write");
 
             string sExtension = Path.GetExtension(sFilename);
             if (sExtension.Equals(".obj", StringComparison.OrdinalIgnoreCase))
