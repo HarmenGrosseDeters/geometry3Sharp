@@ -39,9 +39,10 @@ namespace geometry3Sharp.Tests
         }
         static readonly Vector3d InLarge = new Vector3d(1.5, 1.4, 0.05), InSmall = new Vector3d(-1.2, 1.4, 0.05), Outside = new Vector3d(0.05, 1.4, 0.8);
 
+        // (half of the body is lost without the option: such a result is refused by default)
         static MeshRobustRepair Repair(DMesh3 m, bool on)
         {
-            return new MeshRobustRepair(new DMesh3(m)) { ResolveLostParts = on };
+            return new MeshRobustRepair(new DMesh3(m)) { ResolveLostParts = on, MaxLostSurfaceShare = 1 };
         }
         static double Winding(DMesh3 m, Vector3d p) { return new DMeshAABBTree3(m, true).WindingNumber(p); }
         static void AssertBothHalves(MeshRobustRepair r)
@@ -66,6 +67,10 @@ namespace geometry3Sharp.Tests
             Assert.False(off.ResolvedOpenInput);
             Assert.True((off.ResultLosses & MeshRobustRepair.Losses.OuterSurface) != 0, off.ResultPath + " " + off.ResultLosses);
             Assert.InRange(Winding(off.Mesh, InSmall), -0.01, 0.01);
+            var refuses = new MeshRobustRepair(new DMesh3(input)) { ResolveLostParts = false };
+            Assert.False(refuses.Apply());
+            Assert.Equal(MeshRobustRepair.SurfaceLost, refuses.ResultReason);
+            Assert.Equal("", Invariance.Difference(off.Mesh, refuses.Mesh));
 
             // (twice on one instance)
             MeshRobustRepair on = Repair(input, true);

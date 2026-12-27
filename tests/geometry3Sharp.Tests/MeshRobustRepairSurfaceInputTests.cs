@@ -128,7 +128,7 @@ namespace geometry3Sharp.Tests
             Assert.InRange(r.LostSurfaceShare, 0, 1e-9);
             AssertAround(sheet, r);
             // without the option the grid keeps places where the sheet happens to be read as a solid
-            var off = Run(sheet, false);
+            var off = Run(sheet, false, (x) => x.MaxLostSurfaceShare = 1);
             Assert.True(off.LostSurfaceShare > 0.2);
             Assert.True(Thickened(off) && off.ThickenedSurfaceShare > 0.01);       // (what it keeps are plates)
             Assert.Equal("", off.InputWrapReason);
