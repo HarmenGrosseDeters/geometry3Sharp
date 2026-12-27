@@ -2659,5 +2659,21 @@ namespace geometry3Sharp.Tests
             Assert.True(latticeMesh.IsClosed());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(latticeMesh, checkSelfIntersections: true));
         }
+
+        [Fact]
+        public void SolidOpsFacadeExample_RunsSafeSolidAndMeshFacade()
+        {
+            var (result, summary) = SolidOpsFacadeExample.RunSolidWorkflow();
+            Assert.NotNull(result);
+            Assert.NotNull(summary);
+            Assert.True(summary.IsClosed);
+            Assert.Equal(0, summary.BoundaryEdgeCount);
+            Assert.True(result.HasVertexNormals);
+            Assert.True(result.TriangleCount <= 48);
+            Assert.True(Invariance.AllFinite(result));
+            Assert.Equal("", summary.NotCleanReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(result, checkSelfIntersections: true));
+            Assert.Equal(10.0, summary.Volume, 6);
+        }
     }
 }
