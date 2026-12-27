@@ -705,6 +705,7 @@ namespace g3
         {
             ExactInterval ux = I(A.x) - I(P.x), uy = I(A.y) - I(P.y), uz = I(A.z) - I(P.z);
             ExactInterval wx = I(B.x) - I(P.x), wy = I(B.y) - I(P.y), wz = I(B.z) - I(P.z);
+            ToUnit(ref ux, ref uy, ref uz); ToUnit(ref wx, ref wy, ref wz);
             ExactInterval cx = uy * wz - uz * wy, cy = uz * wx - ux * wz, cz = ux * wy - uy * wx;
             ExactInterval y = Sqrt(Sq(cx) + Sq(cy) + Sq(cz)), x = ux * wx + uy * wy + uz * wz;
             if (!(y.Lo > 0)) return new ExactInterval(0, Math.PI * 2);
@@ -715,6 +716,24 @@ namespace g3
                 }
             return new ExactInterval(ExactInterval.Down(ExactInterval.Down(mn)), ExactInterval.Up(ExactInterval.Up(mx)));
         }
+
+        // the vector times the power of two that brings its largest component into [1, 2): the angle stays, and the fourth powers of
+        // the lengths in the sums above stay in range at every scale (at 2^300 they overflowed, and a convex vertex became a pseudo-source)
+        static void ToUnit(ref ExactInterval x, ref ExactInterval y, ref ExactInterval z)
+        {
+            double m = Math.Max(Math.Max(Mag(x), Mag(y)), Mag(z));
+            if (!(m > 0) || double.IsInfinity(m)) return;
+            int e = -gs.IntrinsicTriangulation.binary_exponent(m);
+            x = Scaled(x, e); y = Scaled(y, e); z = Scaled(z, e);
+        }
+        static double Mag(ExactInterval a) => Math.Max(Math.Abs(a.Lo), Math.Abs(a.Hi));
+        // exact, except where an end becomes subnormal (or is rounded up from there to 2^-1022): that one is rounded, then moved outward
+        internal static ExactInterval Scaled(ExactInterval a, int e)
+        {
+            double lo = ExactPoint3.ScaleB(a.Lo, e), hi = ExactPoint3.ScaleB(a.Hi, e);
+            return new ExactInterval(a.Lo != 0 && Math.Abs(lo) <= MinNormal ? ExactInterval.Down(lo) : lo, a.Hi != 0 && Math.Abs(hi) <= MinNormal ? ExactInterval.Up(hi) : hi);
+        }
+        const double MinNormal = 2.2250738585072014E-308;      // 2^-1022
 
         void Classify()
         {
