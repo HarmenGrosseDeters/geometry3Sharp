@@ -406,6 +406,87 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // as on the grid of one size: a time limit that ends in the repair gives the result so far with its own marks, that of the last round that was kept or the one before the repair
+        [Theory]
+        [InlineData(0.4, false)] [InlineData(0.4, true)] [InlineData(4, true)]
+        public void ACancelDuringTheRepair_GivesTheResultSoFar(double cells, bool badTriangle)
+        {
+            DMesh3 m = BlockWithPlate(cells);
+            Action<MeshOffset> set = x => {
+                x.UseParallel = false;
+                if (badTriangle) x.LargerFirstForTests = first => {
+                    int v = first.Mesh.VertexIndices().OrderByDescending(i => first.Mesh.GetVertex(i).Dot(Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 25) * new Vector3d(-1, -0.1, -0.2))).First();
+                    first.Mesh.SetVertex(v, first.Mesh.GetVertex(v) * (1 + H / first.Mesh.GetVertex(v).Length));
+                };
+            };
+            int asked = 0;
+            MeshOffset whole = Run(new DMesh3(m), -Ad, true, x => { set(x); x.CancelF = () => { if (x.PhaseMilliseconds.ContainsKey("missing")) ++asked; return false; }; });
+            AssertGood(whole);
+            Assert.True(asked > 20, asked + " calls");
+            MeshOffset start = null;
+            int before = 0, later = 0;
+            for (int k = 0; k < 8; ++k) {
+                int stop = 2 + (int)((asked - 2) * (long)k / 7), seen = 0;      // (the first is that of the check itself)
+                MeshOffset o = Run(new DMesh3(m), -Ad, true, x => { set(x); x.CancelF = () => x.PhaseMilliseconds.ContainsKey("missing") && ++seen >= stop; });
+                string at = $"call {stop} of {asked}";
+                Assert.True(o.UsedLargerCells && o.SelfIntersectionFree && o.Result.IsClosed(), at + ": " + o.LargerReason);
+                Assert.True(o.RefineRejectReason == "cancelled", at + ": " + o.RefineRejectReason);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, true) ?? "");
+                if (o.MissingRefineFactor == 1) {
+                    // (before the repair: the marks say what is wrong with it)
+                    ++before;
+                    if (start == null) start = o;
+                    Assert.True(o.Result.IsSameMesh(start.Result, true), at);
+                    Assert.Equal((start.BandDeviation, start.UncertifiedTriangles, start.MissingBound, start.MissingPoints, start.OffsetPointsChecked), (o.BandDeviation, o.UncertifiedTriangles, o.MissingBound, o.MissingPoints, o.OffsetPointsChecked));
+                    if (cells < 1) Assert.False(o.SurfaceComplete);
+                    Assert.Equal(badTriangle, o.UncertifiedTriangles > 0);
+                    Assert.False(o.BandCertified);
+                } else {
+                    ++later;
+                    Assert.False(o.Result.IsSameMesh(start.Result, true), at);
+                    Assert.True(o.MissingBound < start.MissingBound && (o.Result.IsSameMesh(whole.Result, true) || !o.SurfaceComplete), at);
+                }
+            }
+            Assert.True(before > 1 && later + (cells > 1 ? 1 : 0) > 0, $"{before} before, {later} later");
+            if (badTriangle) return;
+            MeshOffset without = Run(new DMesh3(m), -Ad, true, x => x.RefineMissingSurface = false);
+            Assert.True(start.Result.IsSameMesh(without.Result, true));
+            Assert.Equal((without.BandDeviation, without.MissingBound), (start.BandDeviation, start.MissingBound));
+        }
+
+        // without the check for missing surface nothing is said about it, and the certificate is that of the grid of one size
+        [Theory]
+        [InlineData(4)] [InlineData(0.4)]
+        public void WithoutTheCheckForMissingSurface_TheRestIsAsWithIt(double cells)
+        {
+            DMesh3 m = BlockWithPlate(cells);
+            MeshOffset one = Run(m, -Ad, false, x => x.CheckMissingSurface = false), larger = Run(m, -Ad, true, x => x.CheckMissingSurface = false);
+            Assert.True(larger.UsedLargerCells, larger.LargerReason);
+            Assert.True(one.UncertifiedTriangles == 0 && larger.UncertifiedTriangles == 0 && larger.SelfIntersectionFree);
+            Assert.Equal(one.SurfaceComplete, larger.SurfaceComplete);
+            Assert.Equal(one.BandCertified, larger.BandCertified);
+            Assert.Equal(0, larger.OffsetPointsChecked);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(larger.Result, true) ?? "");
+        }
+
+        // where nothing cures a triangle without a certificate, the grid of one size does it: it has none
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void WithoutTheRepair_ATriangleWithoutACertificate_GivesTheGridOfOneSize(bool check)
+        {
+            MeshOffset o = Run(BlockWithPlate(4), -Ad, true, x => {
+                x.CheckMissingSurface = check; x.RefineMissingSurface = false;
+                x.LargerFirstForTests = first => {
+                    int t = first.Grid.ByLevel[2].Count > 0 ? first.Mesh.TriangleIndices().OrderByDescending(i => first.Mesh.GetTriArea(i)).First() : -1;
+                    int v = first.Mesh.GetTriangle(t).a;
+                    first.Mesh.SetVertex(v, first.Mesh.GetVertex(v) * (1 + H / first.Mesh.GetVertex(v).Length));
+                };
+            });
+            Assert.False(o.UsedLargerCells);
+            Assert.Equal("uncertified", o.LargerReason);
+            Assert.Equal(0, o.UncertifiedTriangles);
+        }
+
         // two meshes with the same vertices, but some quads around the border of the new part split along the other diagonal: the parts taken from the two fit together
         [Theory]
         [InlineData(2, 0.3)] [InlineData(4, 0.5)] [InlineData(3, 0.5)]

@@ -87,13 +87,14 @@ namespace gs
                     // (and around the triangles without a certificate, else the few that stay give the whole result away at the end)
                     foreach (int t in stage.Bad)
                         for (int k = 0; k < 3; ++k) places.Add(cell_at(stage.Mesh.GetTriVertex(t, k), origin, h));
-                    if (!smaller(places)) return false;
+                    var start = stage;
+                    bool made = smaller(places);
+                    if (!made && !CancelF()) return false;
+                    if (!made) stage = start;      // (cancelled in between)
                     foreach (Vector3i c in places)
                         for (int l = -reach; l <= reach; ++l) for (int j = -reach; j <= reach; ++j) for (int i = -reach; i <= reach; ++i) around.Add(new Vector3i(c.x + i, c.y + j, c.z + l));
                     // (most of what is missing is brought back by the first round, which checks it then: so what changed here is checked after that round, with it)
-                    bool paid = false;
                     local.Owed = (now, done) => {
-                        paid = true;
                         Cover c = cover_offset(mesh, tree, now, d, h, near, UseParallel, CancelF, (y) => around.Contains(cell_at(y, origin, h)) && (done == null || !done(y)));
                         later.AddRange(c.Thin);
                         return c;
@@ -113,14 +114,15 @@ namespace gs
                     };
                     List<Vector3i> region = null;
                     bool lacks = cover.Bound > near;
-                    if (!lacks) {      // (only triangles without a certificate: the small cells around them can miss what the larger ones had)
+                    if (!lacks && made) {      // (only triangles without a certificate: the small cells around them can miss what the larger ones had)
                         cover = local.Owed(result, null);
                         local.Unchecked = false;
                     }
                     repair_missing(null, local, value, origin, h, contour, tree, mesh, d, h, tol, near, ref result, ref cover, ref region, ref dev, ref unc, lacks);
-                    if (!paid && CancelF()) return false;
-                    if (RefineRejectReason == "seam" || (SeamsRejected > 0 && cover.Bound > near)) { LargerReason = "join"; return false; }
-                    if (CancelF()) RefineRejectReason = Cut;
+                    if (CancelF()) {      // (as on the ordinary grid: the result so far, that of the last round that was kept, or the first contour with its check)
+                        if (MissingRefineFactor <= 1) { result = start.Mesh; dev = start.Deviation; unc = start.Uncertified; cover = first; NonManifoldTriangles = 0; SelfIntersectionFree = true; }
+                        RefineRejectReason = Cut;
+                    } else if (RefineRejectReason == "seam" || (SeamsRejected > 0 && cover.Bound > near)) { LargerReason = "join"; return false; }
                     phase("refinemissing");
                 }
             } finally { largerPath = false; }
@@ -128,12 +130,14 @@ namespace gs
             // what it completes must not be lost)
             if (check && RepairsMissing && !suppressRefine && !suppressMissing && RefineRejectReason != Cut) {
                 if (!(cover.Bound + wayBack <= tol)) { LargerReason = "incomplete"; return false; }
-                if (unc > 0 && (ExtraCertifyDepth > 0 || !BadAsInTheOrdinaryGrid(maker, stage, origin, h))) { LargerReason = "uncertified"; return false; }
             }
+            if (unc > 0 && RefineRejectReason != Cut && (ExtraCertifyDepth > 0 || !BadAsInTheOrdinaryGrid(maker, stage, origin, h))) { LargerReason = "uncertified"; return false; }
             // (thin parts that an earlier mesh showed: each is measured against the result, as in MeshOffset)
-            cover.AddThin(first);
-            cover.AddThin(new Cover { Thin = later });
-            if (check) set_cover(cover, cover.Thin, result, h, wayBack, tol, sInv);
+            if (check) {
+                cover.AddThin(first);
+                cover.AddThin(new Cover { Thin = later });
+                set_cover(cover, cover.Thin, result, h, wayBack, tol, sInv);
+            }
             wayBackBroke = false;
             way_back(result, dev, unc, wayBack, tol, refPt, sInv, recentred, phase);
             if (wayBackBroke) { wayBackBroke = false; LargerReason = "way back"; return false; }
