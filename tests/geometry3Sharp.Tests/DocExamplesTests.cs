@@ -1194,7 +1194,7 @@ namespace geometry3Sharp.Tests
             // a failed run says why and has no kind
             DMesh3 open = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0, 0), new Vector3d(0.5, 0.5, 0.5)) }.Generate().MakeDMesh();
             open.RemoveTriangle(0);
-            var failing = new SolidBooleanPipeline(a, open, ExactMeshBoolean.Operations.Union);
+            var failing = new SolidBooleanPipeline(a, open, ExactMeshBoolean.Operations.Union) { RepairOnRefusal = false };
             Assert.StartsWith("OpenInput: ", SolidBooleanPipelineExample.ReadTheResultKind(failing));
             Assert.Equal(SolidBooleanResultKind.None, failing.Report.ResultKind);
         }
@@ -2615,6 +2615,32 @@ namespace geometry3Sharp.Tests
                 System.Math.Abs(s.FrameTransformedByMatrix4x4.Z - s.FrameTransformedByG3.z) < 1e-5);
             Assert.Equal(new Vector3f(14f, 25f, 36f), s.SpanMutatedVertex);
 #endif
+        }
+
+        [Fact]
+        public void BoundedMeshIOExample_LeavesStreamOpenAndEnforcesLimits()
+        {
+            MeshReadDiagnostics diag = BoundedMeshIOExample.RoundTripAndGuard(
+                out bool openAfterWrite,
+                out bool openAfterRead,
+                out MeshReadDiagnostics capped);
+
+            Assert.True(openAfterWrite);
+            Assert.True(openAfterRead);
+            Assert.True(diag.Ok, diag.Error);
+            Assert.Equal(IOCode.Ok, diag.Result.code);
+            Assert.False(diag.Cancelled);
+            Assert.False(diag.LimitExceeded);
+            Assert.True(diag.BytesRead > 0);
+            Assert.Single(diag.Meshes);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(diag.Meshes[0], true));
+
+            Assert.False(capped.Ok);
+            Assert.True(capped.LimitExceeded);
+            Assert.False(capped.Cancelled);
+            Assert.Equal(IOCode.FileParsingError, capped.Result.code);
+            Assert.Contains("MaxTriangles", capped.Error);
+            Assert.Empty(capped.Meshes);
         }
 
         [Fact]

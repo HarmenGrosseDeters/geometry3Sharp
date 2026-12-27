@@ -339,8 +339,7 @@ namespace g3
                 return fail(MinkowskiStatus.InvalidInput, "pre-rounding certificate vertex ID exceeds exact vertex table");
 
             HasSingleExactVolume = ExactInputsToUnion && unionCalls == 1;
-            ExactRational preVol = ComputeExactVolumeFromPoints(rootOp.CertificateAssembled, rootOp.ResultExactVertices);
-            SetExactVolume(preVol);
+            SetExactVolume(rootOp.CertificateAssembled, rootOp.ResultExactVertices);
             PreRoundingTopology = rootOp.CertificateAssembled;
             ResultExactVertices = rootOp.ResultExactVertices;
 
