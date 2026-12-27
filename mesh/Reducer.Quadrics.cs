@@ -182,10 +182,10 @@ namespace g3
         protected virtual void add_boundary_and_feature_quadrics(double[] triAreas)
         {
             bool doBoundary = PreserveBoundaryShape && BoundaryQuadricWeight > 0;
-            bool doFeatures = FeatureAngle > 0 && FeatureQuadricWeight > 0;
+            bool doFeatures = FeatureAngle > 0 && FeatureQuadricWeight > 0 || TrialPerpendicularPlanes;
             if (doBoundary == false && doFeatures == false)
                 return;
-            double featureDot = Math.Cos(FeatureAngle * MathUtil.Deg2Rad);
+            double featureDot = Math.Cos((TrialPerpendicularPlanes ? 30 : FeatureAngle) * MathUtil.Deg2Rad);
             foreach (int eid in mesh.EdgeIndices()) {
                 Index2i et = mesh.GetEdgeT(eid);
                 Index2i ev = mesh.GetEdgeV(eid);
@@ -208,6 +208,17 @@ namespace g3
                     Vector3d n0 = tri_normal(et.a), n1 = tri_normal(et.b);
                     if (n0.Dot(n1) >= featureDot)
                         continue;
+                    if (TrialPerpendicularPlanes) {
+                        Vector3d fe = (b - a) * quadricScale;
+                        foreach (Vector3d n in new[] { n0, n1 }) {
+                            Vector3d m = fe.Cross(n);
+                            if (unit_direction(ref m, MathUtil.Epsilon * fe.Length) == 0) continue;
+                            QuadricError qp = plane_quadric(m, a);
+                            vertQuadrics[ev.a].Add(w, ref qp);
+                            vertQuadrics[ev.b].Add(w, ref qp);
+                        }
+                        continue;
+                    }
                     QuadricError q0 = plane_quadric(n0, a);
                     QuadricError q1 = plane_quadric(n1, a);
                     vertQuadrics[ev.a].Add(FeatureQuadricWeight * w, ref q0);

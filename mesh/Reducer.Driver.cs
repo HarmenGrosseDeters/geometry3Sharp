@@ -69,9 +69,18 @@ namespace g3
                 }
 
                 COUNT_ITERATIONS++;
+                float queuedPriority = EdgeQueue.FirstPriority;
                 int eid = EdgeQueue.Dequeue();
                 if (!mesh.IsEdge(eid))
                     continue;
+                if (TrialLoss != 0) {
+                    float cost = priority(true_cost(eid));
+                    if (cost > queuedPriority && EdgeQueue.Count > 0 && cost > EdgeQueue.FirstPriority) {
+                        EdgeQueue.Insert(eid, cost);
+                        TrialRequeued++;
+                        continue;
+                    }
+                }
                 if (Cancelled())
                     return;
 
