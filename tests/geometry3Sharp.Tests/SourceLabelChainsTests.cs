@@ -157,6 +157,55 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, oppositeOrientationCount);
         }
 
+        // thin plates with bumps, joined to a block, cut by one or cut out of one, and reduced: a source holds its triangle and faces the same way
+        [Fact]
+        public void Pipeline_SourcesOfThinPlates_HoldTheirTrianglesAndFaceTheSameWay()
+        {
+            int reversed = 0, carried = 0;
+            for (int seed = 0; seed < 120; ++seed) {
+                var random = new Random(seed);
+                double thickness = new[] { 0.002, 0.01, 0.02, 0.1, 1 }[random.Next(5)];
+                DMesh3 plate = Grid(Vector3d.Zero, new Vector3d(10, 10, thickness), random.Next(1, 6));
+                foreach (int v in plate.VertexIndices().ToArray()) {
+                    Vector3d p = plate.GetVertex(v);
+                    if (p.x > 0 && p.x < 10 && p.y > 0 && p.y < 10 && p.z > thickness / 2 && random.Next(3) == 0)
+                        plate.SetVertex(v, p + new Vector3d(0, 0, thickness * 0.3 * random.NextDouble()));
+                }
+                DMesh3 block = Grid(new Vector3d(-2, 0, -2), new Vector3d(random.Next(0, 4), 10 - random.Next(0, 3), 2), random.Next(1, 4));
+                Quaterniond q = Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 17.0);
+                MeshTransforms.Rotate(plate, Vector3d.Zero, q);
+                MeshTransforms.Rotate(block, Vector3d.Zero, q);
+                DMesh3[] inputs = seed % 2 == 0 ? new[] { plate, block } : new[] { block, plate };
+                var operation = new[] { ExactMeshBoolean.Operations.Union, ExactMeshBoolean.Operations.Difference, ExactMeshBoolean.Operations.Intersection }[random.Next(3)];
+                var pipeline = new SolidBooleanPipeline(inputs[0], inputs[1], operation) { TrackSources = true, InputGrid = 1.0 / 32.0, TargetFraction = 0.3 + 0.5 * random.NextDouble() };
+                if (pipeline.Compute() == false || pipeline.Result == null)
+                    continue;
+                foreach (int tid in pipeline.Result.TriangleIndices()) {
+                    SourceKind kind = pipeline.Sources.Kind(tid);
+                    Assert.NotEqual(SourceKind.Unknown, kind);
+                    carried += kind == SourceKind.Carried ? 1 : 0;
+                    if (kind != SourceKind.On || pipeline.Sources.SourceCount(tid) != 1)
+                        continue;
+                    TriangleProvenance p = pipeline.Sources.Primary(tid);
+                    reversed += p.Reversed ? 1 : 0;
+                    for (int j = 0; j < 3; ++j)
+                        Assert.True(MeshQueries.TriDistanceSqr(inputs[p.MeshIndex], p.SourceTriangle, pipeline.Result.GetTriVertex(tid, j))
+                            <= pipeline.Sources.Tolerance * pipeline.Sources.Tolerance * 1.01, $"seed {seed} triangle {tid}: not on its source");
+                    // (tiny triangles can be turned over by the rounding of their corners)
+                    double facing = TriNormal(inputs[p.MeshIndex], p.SourceTriangle).Dot(TriNormal(pipeline.Result, tid)) * (p.Reversed ? -1 : 1);
+                    Assert.True(facing > -0.5 || pipeline.Result.GetTriArea(tid) < 1e-4, $"seed {seed} triangle {tid}: on the far side");
+                }
+            }
+            Assert.True(reversed > 100 && carried > 100, reversed + " reversed, " + carried + " carried");
+        }
+
+        static DMesh3 Grid(Vector3d min, Vector3d max, int divisions)
+        {
+            var g = new GridBox3Generator { Box = new Box3d(0.5 * (min + max), 0.5 * (max - min)), EdgeVertices = divisions + 1 };
+            g.Generate();
+            return g.MakeDMesh();
+        }
+
         [Fact]
         public void Pipeline_BatchedCoplanarPlates_GroupOfTheLowestInput()
         {
