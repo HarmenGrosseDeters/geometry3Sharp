@@ -144,7 +144,11 @@ static class Program
                 foreach (var c in bodies.Components.Where(c => c.Indices.All(t => have.Contains(r.Mesh.GetTriCentroid(t)) == false)).OrderByDescending(c => c.Indices.Length).Take(40)) {
                     var b = AxisAlignedBox3d.Empty; foreach (int t in c.Indices) b.Contain(r.Mesh.GetTriBounds(t));
                     double v = MeshMeasurements.VolumeArea(r.Mesh, c.Indices, x => r.Mesh.GetVertex(x) - b.Center).x;
-                    gone.Add(new[] { c.Indices.Length, Math.Round(b.DiagonalLength, 5), Math.Round(tree.WindingNumber(b.Center), 2), v });
+                    // (the median of the file's winding number at up to 60 random points in the body: -99 if hardly one was found)
+                    var own = new DMeshAABBTree3(new DSubmesh3(r.Mesh, c.Indices).SubMesh, true); var rnd = new Random(5); var ws = new List<double>();
+                    for (int i = 0; i < 1000 && ws.Count < 60; ++i) { var p = new Vector3d(b.Min.x + rnd.NextDouble() * b.Width, b.Min.y + rnd.NextDouble() * b.Height, b.Min.z + rnd.NextDouble() * b.Depth); if (Math.Abs(own.FastWindingNumber(p)) > 0.5) ws.Add(tree.FastWindingNumber(p)); }
+                    ws.Sort();
+                    gone.Add(new[] { c.Indices.Length, Math.Round(b.DiagonalLength, 5), Math.Round(tree.WindingNumber(b.Center), 2), v, ws.Count < 5 ? -99 : Math.Round(ws[ws.Count / 2], 3) });
                 }
                 o["gone"] = gone; o["cell"] = N(cell, 9);
             }
