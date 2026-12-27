@@ -1199,7 +1199,7 @@ namespace gs
         }
 
         // The surroundings had no vertex to hold on to, and the smoothing drew the whole part into a point or a short line: a flat sheet of two triangles, whose
-        // rim is all it has. No triangulation of the rim as it was has less area than its area vector (an area that a slit doesn't have: never less than nothing)
+        // rim is all it has. A fill of the rim as it was has at least the area of its area vector. (That is 0 for a slit, and no area is below it)
         bool shrunk_to_nothing()
         {
             if (FillTriangles.Length == 0) return false;        // (the remeshing can leave no triangle of the fill)
