@@ -131,6 +131,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TERRAIN_DISTANCE_METRICS.md](TERRAIN_DISTANCE_METRICS.md) | Honest terrain distance metrics |
 | [SLOPE_ENVELOPE_CANONICAL.md](SLOPE_ENVELOPE_CANONICAL.md) | A canonical slope envelope, independent of the construction (stage 1 design) |
 | [POINT_CLOUD_RECONSTRUCTION.md](POINT_CLOUD_RECONSTRUCTION.md) | Point cloud normals (`PointCloudNormals`) & surface (`PointCloudSurface`) |
+| [SCAN_RECONSTRUCTION_STUDY.md](SCAN_RECONSTRUCTION_STUDY.md) | Stage 0 study (no code): `PointCloudSurface` failure modes (`#3426`) and A/B decision note for Dipole / GCNO orientation vs. Screened Poisson (`#887`) |
 
 ---
 

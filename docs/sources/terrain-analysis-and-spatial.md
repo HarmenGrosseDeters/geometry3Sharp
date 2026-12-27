@@ -262,6 +262,19 @@ Implemented from the papers below; no code of any of them was read.
 | Blending the winding number field into the signed distance of the alpha wrap where there is no data | own construction (smoothstep over half the data radius), measured in the design note |
 | Marching cubes | the library's `MarchingCubes` |
 
+## Point cloud registration (`PointCloudRegistration`)
+
+Clean-room implementation from the published papers below; no third-party registration code was read or ported.
+
+| Part | Source |
+|---|---|
+| 33-bin Fast Point Feature Histograms (FPFH) and Darboux-frame SPFH weighting | R. B. Rusu, N. Blodow, M. Beetz, *Fast Point Feature Histograms (FPFH) for 3D Registration*, Proc. IEEE ICRA 2009, pp. 3212–3217 |
+| Fast Global Registration (tuple compatibility test and GNC-IRLS with Geman-McClure line process) | Q.-Y. Zhou, J. Park, V. Koltun, *Fast Global Registration*, Proc. ECCV 2016, LNCS 9906, pp. 766–782 |
+| Symmetric point-to-plane ICP objective and half-rotation linearization | S. Rusinkiewicz, *A Symmetric Objective Function for ICP*, ACM TOG (SIGGRAPH) 38(4), Article 85, 2019 |
+| 3-point rigid hypothesis solver inside global seeding | Existing `g3.RigidAlignment` (B. K. P. Horn, JOSA A 4(4), 1987) |
+| MST normal consistency propagation and crease-sign heuristic | H. Hoppe et al., SIGGRAPH 1992 (above), extended with convex/concave crease sign check; own implementation |
+| Cross-platform transcendental functions | Existing `g3.CoreMathPort.CoreMath` (`Sin`, `Cos`, `Atan2`, `Ldexp`) |
+
 ## 2D polygon booleans and offsets (`addons/geometry3Sharp.Clipper2`: `Clipper2Polygons`, `ClipperFrame`)
 
 An optional package on top of Clipper2, whose C# 2.0.0 sources it carries (vendored, internal; since 2026-11-12, row below). The licence notices ship in the package as `THIRD-PARTY-NOTICES.txt`.

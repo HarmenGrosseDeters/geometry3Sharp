@@ -2496,5 +2496,18 @@ namespace geometry3Sharp.Tests
             Assert.False(raised.LinesAgree);
             Assert.All(raised.LineHeightGap, g => Assert.True(g > 0.8));
         }
+
+        [Fact]
+        public void PointCloudRegistrationExample_AlignsRotatedLBracket()
+        {
+            PointCloudRegistrationResult res = PointCloudRegistrationExample.Run(out Matrix3d rTrue, out Vector3d tTrue, out double diag);
+            Assert.True(res.IsSuccess, $"{res.Status}: {res.Message}");
+            Assert.True(MathUtil.IsFinite(res.Rmse) && res.Rmse < 1e-4 * diag);
+            Assert.True(res.InlierRatio > 0.98);
+            Assert.True((res.Translation - tTrue).Length < 1e-4 * diag);
+            Matrix3d diff = rTrue.Transpose() * res.Rotation;
+            double cosA = Math.Max(-1.0, Math.Min(1.0, 0.5 * (diff[0, 0] + diff[1, 1] + diff[2, 2] - 1.0)));
+            Assert.True(Math.Acos(cosA) * (180.0 / Math.PI) < 0.05);
+        }
     }
 }
