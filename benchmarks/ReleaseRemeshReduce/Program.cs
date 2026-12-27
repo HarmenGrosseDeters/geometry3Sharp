@@ -179,7 +179,10 @@ static class Program
         var f = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
         void Set(string name, double v) => typeof(Reducer).GetField(name, f).SetValue(null, v);
         double w = 10, gross = 1, boost = 1;
-        if (arm.StartsWith("W")) w = double.Parse(arm.Substring(1));
+        double mem = 1, ends = 1, fold = 0.25;
+        if (arm.Contains('m')) mem = 0; if (arm.Contains('h')) mem = 0.5; if (arm.Contains('e')) ends = 0; if (arm.Contains('f')) fold = 0;
+        Set("SurfaceLossMemory", mem); Set("SurfaceLossEnds", ends); Set("SurfaceLossFold", fold);
+        if (arm.StartsWith("W")) w = double.Parse(arm.Substring(1).TrimEnd('m', 'h', 'e', 'f'));
         if (arm.StartsWith("G")) { w = 3; gross = double.Parse(arm.Substring(1)); boost = 10.0 / 3; }
         Set("SurfaceLossWeight", w); Set("SurfaceLossGross", gross); Set("SurfaceLossBoost", boost);
     }

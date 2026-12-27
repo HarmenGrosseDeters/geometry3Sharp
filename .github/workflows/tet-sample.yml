@@ -44,7 +44,7 @@ jobs:
           G_QUESTION: ${{ inputs.question }}
           G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
           G_FULL_REASON: ${{ inputs.full_reason }}
-          G_MODELS: '181'
+          G_MODELS: '318'
           G_SHARDS: '5'
           G_SEC_PER_CASE: '60'
           GH_TOKEN: ${{ github.token }}
@@ -65,15 +65,16 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Canary, then today's Reducer (A) and the new cost with weight 10 (N), 3 and 6 on the models of run 52084334524, used up (#4153)
+      - name: Canary, then today's Reducer (A) and the new cost only where the surface is turned by over 90 degrees (weights 3, 6, 10), on the used-up models of runs 52082076590 and 52084334524 (#4153)
         env:
           PART: ${{ matrix.part }}
-          ARMS: A,N,W3,W6
+          ARMS: A,W3f,W6f,W10f
           RATIOS: r50,r25,r10
         run: |
           echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
           dotnet build benchmarks/ReleaseRemeshReduce -c Release
           python3 -I benchmarks/ReleaseRemeshReduce/run.py --out "$RUNNER_TEMP/run" --tool "$PWD/benchmarks/ReleaseRemeshReduce/bin/Release/net10.0/ReleaseRemeshReduce.dll" --shard "$PART" --shards 5 --fresh 60 --timeout 2700
+          python3 -I benchmarks/ReleaseRemeshReduce/run.py --out "$RUNNER_TEMP/run2" --tool "$PWD/benchmarks/ReleaseRemeshReduce/bin/Release/net10.0/ReleaseRemeshReduce.dll" --shard "$PART" --shards 5 --ids benchmarks/ReleaseRemeshReduce/ids_place.txt --timeout 2700
       - uses: actions/upload-artifact@v4
         if: always()
         with:
