@@ -354,6 +354,7 @@ namespace geometry3Sharp.Tests
                 Assert.True(op.Counts["patch_count"] < op.Counts["coplanar_patch_count"]);
                 Assert.NotNull(op.Result);
                 Assert.Equal(0L, op.Counts["leftover_cure"]);
+                Assert.Equal(1, op.CuresForTests);         // (seconds each: not in the second try too)
             }
         }
 

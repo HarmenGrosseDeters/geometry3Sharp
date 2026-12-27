@@ -34,6 +34,7 @@ namespace g3
                 MaxConvexPointPairs = MaxConvexPointPairs, MaxPatchHulls = MaxPatchHulls, MaxArrangementPieces = MaxArrangementPieces, Cancellation = Cancellation
             };
             bool clean = other.Compute() && other.RoundingClean;
+            CuresForTests += other.CuresForTests;
             if (other.Status == MinkowskiStatus.Cancelled)
                 return fail(MinkowskiStatus.Cancelled, other.Error);
             if (clean) {

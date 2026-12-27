@@ -245,6 +245,7 @@ namespace g3
             double maxDrift = 0.0;
             lostInTree = LostInTreeForTests;
             RepairsForTests = null;
+            CuresForTests = 0;
             bool hullsUnionCertified = false;
 
             DMesh3 hullsUnion;
@@ -350,6 +351,7 @@ namespace g3
                 Counts["contacts_separated"] = repair != null ? 1 : 0;
                 if (repair == null && LeftoverCure) {
                     // the costly cure (seconds, if it fails) starts from the exact result, so the last union runs once more: only for the sums that nothing else cures
+                    ++CuresForTests;
                     ExactMeshBoolean cured = RunBooleanUnion(
                         g0, hullsUnion, captureExact: false, forceSafeRounding: false, maxPieces: rootPieceCap,
                         certifiedLeft: false, certifiedRight: hullsUnionCertified, leftoverCure: true);
@@ -408,6 +410,7 @@ namespace g3
         internal bool LostInTreeForTests;
         // the repair of the last union and the second one, if that one made the sum clean
         internal MeshRoundingRepair[] RepairsForTests;
+        internal int CuresForTests;        // (with those of the second try)
 
         // at most one costly cure per sum: the second try with single patches does without
         internal bool LeftoverCure = true;

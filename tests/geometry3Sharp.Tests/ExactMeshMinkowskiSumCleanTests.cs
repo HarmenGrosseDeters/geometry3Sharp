@@ -77,6 +77,7 @@ namespace geometry3Sharp.Tests
         [InlineData(0.22, 25, true)]
         [InlineData(0.22, 71.9, true)]
         [InlineData(0.22, 71.9, false)]
+        [InlineData(0.22, 330, true)]     // the second repair needs the conflict search
         [InlineData(0.22, 10, true)]      // these need the cure for what is left (seconds: only where nothing else helps)
         [InlineData(0.22, 250, true)]
         [InlineData(0.22, 250, false)]
