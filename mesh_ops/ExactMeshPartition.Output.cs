@@ -92,21 +92,25 @@ namespace g3
         public DMesh3 ExtractMaterial(int materialId)
         {
             if (Status != PartitionStatus.Success || Complex == null || InterfaceMaterials == null || materialId <= 0)
-                return new DMesh3();
+                return DMesh3.WithoutNormals();
+            return extract_material(Complex, InterfaceMaterials, materialId);
+        }
 
+        internal static DMesh3 extract_material(NTMesh3 complex, Index2i[] materials, int materialId)
+        {
             var matTris = new List<Index3i>();
-            int maxCT = Complex.MaxTriangleID;
+            int maxCT = complex.MaxTriangleID;
             for (int tid = 0; tid < maxCT; ++tid) {
-                if (!Complex.IsTriangle(tid)) continue;
-                Index2i im = InterfaceMaterials[tid];
+                if (!complex.IsTriangle(tid)) continue;
+                Index2i im = materials[tid];
                 if (im.a == materialId) {
-                    matTris.Add(Complex.GetTriangle(tid));
+                    matTris.Add(complex.GetTriangle(tid));
                 } else if (im.b == materialId) {
-                    Index3i t = Complex.GetTriangle(tid);
+                    Index3i t = complex.GetTriangle(tid);
                     matTris.Add(new Index3i(t.a, t.c, t.b));
                 }
             }
-            return build_manifold(Complex, matTris);
+            return build_manifold(complex, matTris);
         }
 
         // triangles with corners in complex as a mesh of their own, separated where they touch themselves (also for ToleranceBandBoolean). A closed surface
@@ -115,7 +119,7 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         internal static DMesh3 build_manifold(NTMesh3 complex, List<Index3i> matTris, bool onePass = false)
         {
-            var result = new DMesh3();
+            var result = DMesh3.WithoutNormals();
             if (matTris.Count == 0)
                 return result;
 

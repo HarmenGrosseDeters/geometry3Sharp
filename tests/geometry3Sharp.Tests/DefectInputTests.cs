@@ -125,6 +125,13 @@ namespace geometry3Sharp.Tests
             // reason that says so: "nested and tiny" is such an input)
             // (#2609: the nonzero rule reads the sphere inside another as part of the union; "nested and tiny" is counted and not refused, its inner
             // sphere is a small part of the volume)
+            // (no closed result can keep a sheet)
+            if (name == "open sheet") {
+                Assert.False(ok);
+                Assert.Equal(MeshRobustRepair.SurfaceLost, r.ResultReason);
+                AssertValid(r.Mesh, name);
+                return;
+            }
             bool nesting = ok == false && r.ResultReason.StartsWith("nesting ambiguous");
             Assert.True(ok, $"{name}: Apply failed ({r.ResultReason})");
             Assert.False(nesting, $"{name}: nesting ambiguous: {nesting}");

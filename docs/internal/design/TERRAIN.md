@@ -1170,6 +1170,14 @@ specified there, so `TerrainLeftAtToe` names every connected part with D < 0 out
 Tolerance of a toe edge in XY and is more than Tolerance beyond the slope. Status and geometry are unchanged; cutting
 such a wall, with nothing beyond the slope between it and the toe, would change the region rule (#3870).
 
+**Terrain pockets.** Whether a part further out is joined to the region is a jump: a ridge of 1 mm decides over a hollow of any size, while
+the slope surface itself is off by up to Tolerance (its facets lie up to about 1 cm above the cone). `TerrainPockets` names the parts with D < 0
+outside the region that are more than Tolerance beyond the slope and that a strip with D <= Tolerance joins to the region, without those of
+`TerrainLeftAtToe`. The height of the strip is the least climb of a way from the region to the part. D is linear on the convex overlay faces, so the ways along
+overlay edges are enough: the edges in the order of max(0, D) of their higher end are joined (Kruskal) until the part and the region are one. It is made once, of the
+result, in doubles; it changes no geometry. The cap does not cut a pocket: it is above all terrain within the reach of the slope surface.
+On 246 designs on USGS lidar, 18 name a pocket, mostly of some ten litres, one of 8 m³ behind less than 1 mm.
+
 **The nudge along the terrain edge (#3817).** A terrain node on a boundary edge of the slope is moved off the slope
 side by ulps in both coordinates. On a terrain edge along y = 0 the first step of y is the ulp of the coordinates'
 scale, and it can pass the next crossing at that vertex, so the region's outline crosses itself. A composite that

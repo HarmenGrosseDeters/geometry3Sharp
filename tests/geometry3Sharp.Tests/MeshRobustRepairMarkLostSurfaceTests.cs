@@ -66,7 +66,8 @@ namespace geometry3Sharp.Tests
 
         static MeshRobustRepair Run(DMesh3 mesh, Action<MeshRobustRepair> configure = null, bool mark = true)
         {
-            var r = new MeshRobustRepair(mesh) { MarkLostSurface = mark };
+            // (the marks of large losses are looked at here: what MaxLostSurfaceShare refuses is in MeshRobustRepairMaxLostSurfaceTests)
+            var r = new MeshRobustRepair(mesh) { MarkLostSurface = mark, MaxLostSurfaceShare = 1 };
             configure?.Invoke(r);
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
@@ -156,7 +157,9 @@ namespace geometry3Sharp.Tests
             DMesh3 result = Box(new Vector3d(0.5, 0.5, 0.495), new Vector3d(.5, .5, .495));
             var r = Run(m, c => { GridOnly(c); c.RepairF = x => result; });
             Assert.InRange(r.LostSurfaceShare, 0.004, 0.006);
-            Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+            // (the rod has the mark by its length alone)
+            Assert.InRange(r.LostPieceLength, 0.9, 1);
+            Assert.Equal(MeshRobustRepair.Losses.OuterSurface, r.ResultLosses);
         }
 
         [Fact]
@@ -232,16 +235,16 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void OnByDefault_ALostWallAndALostSheetAreMarked_TheRepairStaysASuccess()
+        public void OnByDefault_ALostWallAndALostSheetAreMarked()
         {
-            var wall = new MeshRobustRepair(BoxWithThinPlate());
+            var wall = new MeshRobustRepair(BoxWithThinPlate()) { MaxLostSurfaceShare = 1 };
             GridOnly(wall);
             wall.SolidifyResolution = 48;
             Assert.True(wall.Apply(), wall.ResultReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(wall.Mesh));
             Assert.Equal(MeshRobustRepair.Losses.OuterSurface, wall.ResultLosses);
             Assert.InRange(wall.LostSurfaceShare, 0.24, 0.27);
-            var sheet = new MeshRobustRepair(BoxWithFin(1));
+            var sheet = new MeshRobustRepair(BoxWithFin(1)) { MaxLostSurfaceShare = 1 };
             Assert.True(sheet.Apply(), sheet.ResultReason);
             Assert.Equal(MeshRobustRepair.Losses.OpenSurface, sheet.ResultLosses);
             // a clean input is passed through: measured, nothing lost
@@ -302,7 +305,7 @@ namespace geometry3Sharp.Tests
             Assert.True(double.IsNaN(empty.LostSurfaceShare));
 
             // (ResultPath is set just before the mark; every stage before it runs to its end)
-            var r = new MeshRobustRepair(BoxWithFin(1)) { MarkLostSurface = true };
+            var r = new MeshRobustRepair(BoxWithFin(1)) { MarkLostSurface = true, MaxLostSurfaceShare = 1 };
             r.CancelF = () => r.ResultPath != MeshRobustRepair.ResultPaths.None;
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal("", r.ResultReason);

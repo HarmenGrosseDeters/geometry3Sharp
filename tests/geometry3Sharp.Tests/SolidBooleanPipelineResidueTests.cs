@@ -61,11 +61,12 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ALostSplinter_IsAccepted_AndListed()
         {
-            var p = new SolidBooleanPipeline(Workpiece(), CornerSlab(Tip), Ops.Difference);
+            var p = new SolidBooleanPipeline(Workpiece(), CornerSlab(Tip), Ops.Difference) { RepairOnRefusal = false };
             Assert.False(p.Compute());
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, p.BooleanStatus);
             string refusal = p.Error;
-            p.RepairOnRefusal = true;
+            p.RepairOnRefusal = p.RepairOnRefusalNewSurface = true;
+            p.RepairOnRefusalRefuseNotConfirmed = false;
             Assert.True(p.Compute(), p.Error);
             Assert.Equal("Residue", Names(p).Last());
             Assert.Equal(refusal, p.Report.Route.Last().Reason);
@@ -83,9 +84,9 @@ namespace geometry3Sharp.Tests
         public void ALostSplinter_Invariant(string frame)
         {
             Similarity s = Similarity.ByName(frame);
-            var p0 = new SolidBooleanPipeline(Workpiece(), CornerSlab(Tip), Ops.Difference) { RepairOnRefusal = true };
+            var p0 = new SolidBooleanPipeline(Workpiece(), CornerSlab(Tip), Ops.Difference) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false };
             Assert.True(p0.Compute(), p0.Error);
-            var p = new SolidBooleanPipeline(Invariance.Transformed(Workpiece(), s), Invariance.Transformed(CornerSlab(Tip), s), Ops.Difference) { RepairOnRefusal = true };
+            var p = new SolidBooleanPipeline(Invariance.Transformed(Workpiece(), s), Invariance.Transformed(CornerSlab(Tip), s), Ops.Difference) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false };
             Assert.True(p.Compute(), p.Error);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result));
             double k = Math.Pow(s.Scale, 3);
@@ -105,7 +106,7 @@ namespace geometry3Sharp.Tests
             DMesh3 big = Box(0, 0, 0, 1024, 1024, 1024), cube = Box(1100, 0, 0, 1100 + length * e, e, e);
             if (op == Ops.Difference)
                 MeshEditor.Append(big, cube);
-            var p = new SolidBooleanPipeline(big, op == Ops.Union ? cube : Box(-100, -100, -100, 100, 100, 100), op) { RepairOnRefusal = true };
+            var p = new SolidBooleanPipeline(big, op == Ops.Union ? cube : Box(-100, -100, -100, 100, 100, 100), op) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false };
             // (the repair of the inputs is not the subject)
             p.RobustRepairSetupForTests = r => r.RepairF = m => m;
             bool ok = p.Compute();
@@ -123,7 +124,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 flipped = Workpiece();
             flipped.ReverseTriOrientation(0);
-            var p = new SolidBooleanPipeline(flipped, CornerSlab(Tip), Ops.Difference) { RepairOnRefusal = true };
+            var p = new SolidBooleanPipeline(flipped, CornerSlab(Tip), Ops.Difference) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false };
             Assert.True(p.Compute(), p.Error);
             Assert.Equal(new[] { "RepairOnRefusal", "Residue" }, Names(p).Where(n => n == "RepairOnRefusal" || n == "Residue"));
             Assert.Equal(0, p.Report.RepairedInputs[0].Index);
@@ -160,7 +161,7 @@ namespace geometry3Sharp.Tests
             // (the repaired copy is given by the cache: the repair itself takes care not to make or lose such a part)
             var cache = new SolidBooleanRepairCache();
             cache.Add(new SolidBooleanRepairCache.Entry(input) { Repaired = withCube, RepairedTimestamp = withCube.Timestamp, Path = MeshRobustRepair.ResultPaths.ExactResolve, VolumeIoU = 1 });
-            var p = new SolidBooleanPipeline(input, Box(-100, -100, -100, 100, 100, 100), Ops.Difference) { RepairOnRefusal = true, RepairOnRefusalCache = cache };
+            var p = new SolidBooleanPipeline(input, Box(-100, -100, -100, 100, 100, 100), Ops.Difference) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, RepairOnRefusalCache = cache };
             Assert.True(p.Compute(), string.Join(" | ", p.Report.Route.Select(s => s.Name + " " + s.Change)));
             Assert.Contains(p.Report.Route, s => s.Name == "RepairOnRefusal");
             Assert.Equal("Residue", Names(p).Last());
@@ -223,7 +224,7 @@ namespace geometry3Sharp.Tests
             double e = 4e-6;
             DMesh3 a = Box(0, 0, 0, 4, 4, 4);
             MeshEditor.Append(a, Box(1, 1, 5, 1 + length, 1 + e, 5 + e));
-            var p = new SolidBooleanPipeline(a, Box(1 + .45 * length, 0, 4.5, 1 + .55 * length, 2, 6), Ops.Difference) { RepairOnRefusal = true };
+            var p = new SolidBooleanPipeline(a, Box(1 + .45 * length, 0, 4.5, 1 + .55 * length, 2, 6), Ops.Difference) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false };
             if (kind == "flip")
                 a.ReverseTriOrientation(0);
             if (kind == "soup") {
@@ -243,7 +244,7 @@ namespace geometry3Sharp.Tests
         {
             var meshes = new List<DMesh3> { Workpiece(), CornerSlab(Tip) };
             var active = new List<int> { 0, 1 };
-            var p = new SolidBooleanPipeline(meshes, Ops.Difference) { residueRun = true };
+            var p = new SolidBooleanPipeline(meshes, Ops.Difference) { RepairOnRefusal = false, residueRun = true };
             ExactMeshBoolean op = p.runBoolean(meshes, active);
             Assert.True(op.AcceptInputDegenerates);
             Assert.InRange(op.AcceptThinRemovedThickness, 6e-6, 2e-5);
@@ -289,11 +290,12 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 b = WithTinyTriangles(2e-11);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(b));
-            var p = new SolidBooleanPipeline(Workpiece(), b, Ops.Union) { ConfigureBoolean = NoEdits };
+            var p = new SolidBooleanPipeline(Workpiece(), b, Ops.Union) { RepairOnRefusal = false, ConfigureBoolean = NoEdits };
             Assert.False(p.Compute());
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, p.BooleanStatus);
             Assert.Equal(0, p.Report.InputDegenerateKept);
-            p.RepairOnRefusal = true;
+            p.RepairOnRefusal = p.RepairOnRefusalNewSurface = true;
+            p.RepairOnRefusalRefuseNotConfirmed = false;
             for (int run = 0; run < 2; ++run) {
                 Assert.True(p.Compute(), p.Error);
                 Assert.Equal("Residue", Names(p).Last());

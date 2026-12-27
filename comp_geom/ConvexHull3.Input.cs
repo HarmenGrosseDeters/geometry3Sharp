@@ -484,7 +484,7 @@ namespace g3
 
         static DMesh3 buildMeshFromArrays(Vector3d[] verts, Index3i[] tris)
         {
-            var mesh = new DMesh3();
+            var mesh = DMesh3.WithoutNormals();
             for (int i = 0; i < verts.Length; ++i)
                 mesh.AppendVertex(verts[i]);
             for (int i = 0; i < tris.Length; ++i) {

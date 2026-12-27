@@ -280,6 +280,17 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a wall at the start and one at the end: both are named as left at the toe, neither as a pocket too
+        [Fact]
+        public void WallsLeftAtBothToeEnds_AreNoPockets()
+        {
+            var terrain = Grid(41, 0, 0, (i, j) => i < 10 || i > 30 ? ToeZ + 3 : ToeZ - 1e-3);
+            var d = Design(terrain, new[] { new Vector3d(10, 10, ToeZ), new Vector3d(16, 16, ToeZ), new Vector3d(24, 16, ToeZ), new Vector3d(30, 10, ToeZ) }, SlopeToe.Sides.Left, TerrainSlopeDesign.Directions.Cut, Similarity.Identity);
+            d.Compute();
+            Assert.True(d.TerrainLeftAtToe.Count == 2, $"{d.Status} {d.TerrainLeftAtToe.Count} {d.Message}");
+            Assert.Empty(d.TerrainPockets);
+        }
+
         // a toe that starts at the foot of one wall and ends under another one too high for the terrain's size (no daylight): the message says both, each once
         [Theory]
         [InlineData(TerrainSlopeDesign.Directions.Cut)]

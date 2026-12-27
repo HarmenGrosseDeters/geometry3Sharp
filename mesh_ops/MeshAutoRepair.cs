@@ -16,8 +16,8 @@ namespace gs
     /// component orientation (MeshRepairOrientation; triangles that are not joined agree with their neighbours), crack closing (MergeCoincidentEdges), collapse of tiny
     /// boundary edges, hole filling (SimpleHoleFiller / MinimalHoleFill / SmoothedHoleFill), bowtie
     /// disconnection, and as a last resort repeated erosion of boundary triangles (ErosionIterations) before
-    /// filling again. Finally tiny edges are collapsed (MinEdgeLengthTol), the global orientation is solved and
-    /// optionally MeshPostRepairCleanup runs.
+    /// filling again. Finally tiny edges are collapsed (MinEdgeLengthTol), the global orientation is solved (walls of
+    /// hollow spaces stay turned inward, see KeepHollowSpaces) and optionally MeshPostRepairCleanup runs.
     ///
     /// Behaviour: the input mesh is modified in place, and at the end <see cref="Mesh"/> is replaced by a new,
     /// compacted copy with vertex normals, so always read the result from <see cref="Mesh"/>.
@@ -280,6 +280,23 @@ namespace gs
         /// </summary>
         public int UnsmoothedFillCount { get; private set; }
 
+        /// <summary>
+        /// The last step turns every component outward, so the wall of a hollow space would become a second solid inside the first and the space would be filled. true (default): a wall that runs against
+        /// the solid around it in the mesh as given is turned back (the solid is that of the input by the nonzero rule, as in <see cref="SolidBooleanPipeline.InputRepair"/>). false: every component stays outward
+        /// </summary>
+        public bool KeepHollowSpaces = true;
+        /// <summary> output (KeepHollowSpaces): the components of the result that were turned back because they are walls of hollow spaces in the mesh as given </summary>
+        public int KeptHollowSpaces { get; private set; }
+        /// <summary>
+        /// output (KeepHollowSpaces): of KeptHollowSpaces those that may be solids that are only turned wrong. All of them if parts of the mesh as given that lie in no other part run both ways, outward and inward: its
+        /// directions are not reliable. Else those that reach out of the solid around them (more than a hundredth of their area): a hole modelled as a part of its own, or a solid that sticks out
+        /// </summary>
+        public int DoubtfulHollowSpaces { get; private set; }
+        /// <summary>
+        /// output (KeepHollowSpaces): the components that may be walls of hollow spaces, but of which the repair kept half or less, so that the mesh as given does not say what they are. They stay outward: the space is filled
+        /// </summary>
+        public int UnclearHollowSpaces { get; private set; }
+
         /// <summary> (tests) runs inside each step whose exception is collected </summary>
         internal Action StageHook;
 
@@ -313,12 +330,13 @@ namespace gs
         {
             ResultSelfIntersects = null;
             MeasuredVolumeIoU = ResultVolumeMissing = ResultVolumeExtra = double.NaN;
-            DMesh3 given = ResultVolumeSamples > 0 && Mesh != null ? new DMesh3(Mesh, false, MeshComponents.None) : null;
-            if (repair() == false)
+            KeptHollowSpaces = DoubtfulHollowSpaces = UnclearHollowSpaces = 0;
+            DMesh3 given = (ResultVolumeSamples > 0 || KeepHollowSpaces) && Mesh != null ? new DMesh3(Mesh, false, MeshComponents.None) : null;
+            if (repair(given) == false)
                 return false;
             if (CheckSelfIntersections && triangles_finite(Mesh))
                 ResultSelfIntersects = MeshRepairMetrics.HasSelfIntersections(Mesh);
-            if (given != null && triangles_finite(Mesh)) {
+            if (ResultVolumeSamples > 0 && triangles_finite(Mesh)) {
                 // (a triangle with a corner that is not finite encloses nothing)
                 foreach (int tid in given.TriangleIndices().Where(t => corners_finite(given, given.GetTriangle(t)) == false).ToList())
                     given.RemoveTriangle(tid);
@@ -343,7 +361,22 @@ namespace gs
             return mesh.GetVertex(t.a).IsFinite && mesh.GetVertex(t.b).IsFinite && mesh.GetVertex(t.c).IsFinite;
         }
 
-        bool repair()
+        // the walls of hollow spaces inward again, as in the mesh as given
+        void turn_hollow_spaces_back(DMesh3 given)
+        {
+            if (triangles_finite(given) == false) {
+                given = new DMesh3(given, false, MeshComponents.None);
+                foreach (int tid in given.TriangleIndices().Where(t => corners_finite(given, given.GetTriangle(t)) == false).ToList())
+                    given.RemoveTriangle(tid);
+            }
+            if (given.TriangleCount == 0 || triangles_finite(Mesh) == false)
+                return;
+            KeptHollowSpaces = SolidBooleanPipeline.TurnCavitiesBack(given, Mesh, out int unclear, out bool mixed, out int reaching);
+            DoubtfulHollowSpaces = mixed ? KeptHollowSpaces : reaching;
+            UnclearHollowSpaces = unclear;
+        }
+
+        bool repair(DMesh3 given)
 		{
             minimalFills.Clear();
             EffectiveRepairTolerance = 0;
@@ -562,6 +595,10 @@ namespace gs
              * finally do global orientation
              */
             repair_orientation(true); stage("orient_global");
+            if (KeepHollowSpaces) {
+                if (Cancelled()) return false;
+                turn_hollow_spaces_back(given); stage("hollow_spaces");
+            }
                 if (Cancelled()) return false;
 
             bool seedCleanAfterCompact = false;
@@ -765,7 +802,7 @@ namespace gs
             tris.Sort();
             var map = new Dictionary<int, int>();
             var back = new List<int>();
-            var local = new DMesh3();
+            var local = DMesh3.WithoutNormals();
             Func<int, int> v = (vid) => {
                 if (map.TryGetValue(vid, out int n) == false) {
                     map[vid] = n = local.AppendVertex(Mesh.GetVertex(vid));

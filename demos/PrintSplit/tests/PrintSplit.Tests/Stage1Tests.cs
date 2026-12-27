@@ -206,6 +206,21 @@ public sealed class Stage1Tests
         _output.WriteLine($"OpenHalfShell refusal: {openShell.Status} — {openShell.Message}");
     }
 
+    // a small fin on a solid is lost, which the repair names: a warning, no surface model
+    [Fact]
+    public void ASolidWithASmallFin_IsSplit_WithAWarning()
+    {
+        DMesh3 m = ProceduralParts.Box(280, 90, 70);
+        double top = m.CachedBounds.Max.z;
+        Vector3d c = m.CachedBounds.Center;
+        int i = m.AppendVertex(new Vector3d(c.x, c.y, top - 5)), j = m.AppendVertex(new Vector3d(c.x + 30, c.y, top - 5)), k = m.AppendVertex(new Vector3d(c.x + 30, c.y, top + 3)), l = m.AppendVertex(new Vector3d(c.x, c.y, top + 3));
+        m.AppendTriangle(i, j, k);
+        m.AppendTriangle(i, k, l);
+        SplitResult r = new PrintSplitPipeline { Options = DefaultOptions() }.RunMesh(m, label: "fin");
+        Assert.True(r.Status == SplitStatus.Success, r.Status + " " + r.Message);
+        Assert.Contains(r.Warnings, w => w.Contains("lost or filled a piece"));
+    }
+
     [Fact]
     public void Invariance_OriginalPose_PassesAllIndependentChecks()
     {

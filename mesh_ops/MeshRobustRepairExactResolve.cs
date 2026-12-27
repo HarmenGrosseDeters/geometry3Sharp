@@ -133,7 +133,7 @@ namespace gs
                 if (CancelF())
                     return null;
                 timer.Restart();
-                var resolve = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+                var resolve = new ExactMeshBoolean(m, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                     SafeRounding = SafeRounding, RoundingMaxDisplacement = RoundingMaxDisplacement, RoundingUlpFactor = RoundingUlpFactor,
                     RoundingAbsoluteTolerance = RoundingAbsoluteTolerance, StrictRounding = StrictRounding,
                     RoundingMaxPairTests = RoundingMaxPairTests, RoundingPairTestsDefectScale = RoundingPairTestsDefectScale,
@@ -231,7 +231,7 @@ namespace gs
                 // where solids touch (at a vertex or along an edge) Resolve gives manifold sheets with duplicated
                 // vertices, which touch: separate them minimally
                 var separated = new List<int>();
-                SeparateTouchingVertices(res, SeparateFraction, separated);
+                SeparateTouchingVertices(res, SeparateFraction, separated, remember_contact);
                 // (the separation can make new slivers and intersections: repaired again; without moves the safe
                 // rounding's counts hold, there were no touching vertices)
                 int si = -1;

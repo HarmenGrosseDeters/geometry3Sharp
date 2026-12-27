@@ -1,9 +1,10 @@
-﻿using System;
+using System;
 using System.Globalization;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.IO;
+using System.Threading;
 
 namespace g3
 {
@@ -50,6 +51,102 @@ namespace g3
 
 
     /// <summary>
+    /// Optional resource limits, cancellation token, and read counters attached to <see cref="ReadOptions.Limits"/>.
+    /// Limits of 0 or less mean unlimited. When <see cref="ReadOptions.Limits"/> is null (the default), readers
+    /// perform no extra checks.
+    /// </summary>
+    public sealed class MeshReadLimits
+    {
+        /// <summary> Maximum raw/compressed input bytes allowed (0 or less means unlimited). </summary>
+        public long MaxFileBytes = 0;          // <= 0 unlimited
+        /// <summary> Maximum total decompressed bytes allowed across ZIP entries such as 3MF (0 or less means unlimited). </summary>
+        public long MaxDecompressedBytes = 0;  // <= 0 unlimited (3MF ZIP entries)
+        /// <summary> Maximum ZIP entry count allowed, eg in 3MF packages (0 or less means unlimited). </summary>
+        public int MaxEntries = 0;             // <= 0 unlimited (3MF ZIP entry count)
+        /// <summary>
+        /// Maximum total vertices allowed (0 or less means unlimited).
+        /// For <c>.g3mesh</c> files this counts stored vertex buffer slots (including gaps left by deleted vertices).
+        /// </summary>
+        public long MaxVertices = 0;           // <= 0 unlimited
+        /// <summary>
+        /// Maximum total triangles allowed (0 or less means unlimited).
+        /// For <c>.g3mesh</c> files this counts stored triangle buffer slots (including gaps left by deleted triangles).
+        /// </summary>
+        public long MaxTriangles = 0;          // <= 0 unlimited
+        /// <summary> Maximum total elements allowed (0 or less means unlimited). </summary>
+        public long MaxElements = 0;           // <= 0 unlimited
+        /// <summary> Cancellation token checked during reading. </summary>
+        public CancellationToken Cancel = CancellationToken.None;
+        /// <summary> Input bytes read and charged against <see cref="MaxFileBytes"/>. </summary>
+        public long BytesRead { get; internal set; }
+        /// <summary> True when any configured cap was exceeded during the read. </summary>
+        public bool LimitExceeded { get; internal set; }
+        /// <summary> True when the read was cancelled via <see cref="Cancel"/>. </summary>
+        public bool Cancelled { get; internal set; }
+
+        internal string LimitMessage;
+        internal bool StrictZeroFileBytes;
+        internal bool StrictZeroDecompressedBytes;
+        internal bool StrictZeroEntries;
+        internal bool StrictZeroVertices;
+        internal bool StrictZeroTriangles;
+        internal int ActiveDepth;
+
+        internal bool HasFileBytesLimit => StrictZeroFileBytes || MaxFileBytes > 0;
+        internal long EffectiveFileBytesCap => StrictZeroFileBytes ? 0 : MaxFileBytes;
+        internal bool HasDecompressedBytesLimit => StrictZeroDecompressedBytes || MaxDecompressedBytes > 0;
+        internal long EffectiveDecompressedBytesCap => StrictZeroDecompressedBytes ? 0 : MaxDecompressedBytes;
+        internal bool HasEntriesLimit => StrictZeroEntries || MaxEntries > 0;
+        internal int EffectiveEntriesCap => StrictZeroEntries ? 0 : MaxEntries;
+        internal bool HasVerticesLimit => StrictZeroVertices || MaxVertices > 0;
+        internal long EffectiveVerticesCap => StrictZeroVertices ? 0 : MaxVertices;
+        internal bool HasTrianglesLimit => StrictZeroTriangles || MaxTriangles > 0;
+        internal long EffectiveTrianglesCap => StrictZeroTriangles ? 0 : MaxTriangles;
+
+        internal void BeginRead()
+        {
+            if (ActiveDepth++ == 0)
+                Reset();
+        }
+
+        internal void EndRead()
+        {
+            if (ActiveDepth > 0)
+                ActiveDepth--;
+        }
+
+        internal void Reset()
+        {
+            BytesRead = 0;
+            LimitExceeded = false;
+            Cancelled = false;
+            LimitMessage = null;
+        }
+
+        internal void AddBytes(long delta)
+        {
+            if (delta <= 0)
+                return;
+            BytesRead = (BytesRead > long.MaxValue - delta) ? long.MaxValue : BytesRead + delta;
+        }
+
+        internal IOReadResult Exceed(string format, params object[] args)
+        {
+            LimitExceeded = true;
+            LimitMessage = string.Format(CultureInfo.InvariantCulture, format, args);
+            return new IOReadResult(IOCode.FileParsingError, LimitMessage);
+        }
+
+        internal IOReadResult CancelRead()
+        {
+            Cancelled = true;
+            return new IOReadResult(IOCode.GenericReaderError, "Read cancelled.");
+        }
+    }
+
+
+
+    /// <summary>
     /// Options passed to mesh readers. Use <see cref="Defaults"/> or a new instance.
     /// Most readers ignore these options; format-specific settings are fields on the
     /// format reader classes (eg <see cref="ThreeMFReader.ConvertToMillimeters"/>, <see cref="STLReader.RebuildStrategy"/>).
@@ -74,6 +171,11 @@ namespace g3
         /// keeps such vertices, as geometry3Sharp 1.0.324 did. Normals, colors and UVs are not checked.
         /// </summary>
         public bool AllowNonFiniteCoordinates = false;
+
+        /// <summary>
+        /// Optional resource limits and cancellation for mesh reads. Default null (no extra checks or overhead).
+        /// </summary>
+        public MeshReadLimits Limits = null;
 
         /// <summary> true if options reject the position (x, y, z): a coordinate is NaN or infinite and options (or the defaults) do not allow it </summary>
         internal static bool RejectsPosition(ReadOptions options, double x, double y, double z)

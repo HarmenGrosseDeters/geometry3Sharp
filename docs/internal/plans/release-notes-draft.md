@@ -38,8 +38,9 @@ now be refused or differ.
 
 - `Remesher.SeparateSweeps` is on (off in `RemesherPro`, `RegionRemesher` and `EdgeLoopRemesher`): all splits run first,
   then all collapses, then all flips.
-- The default tet mesher reports `Success` only if the volume is within 5 % of the input (`MaxVolumeError`) and the parts
-  and holes match (`RequireSameTopology`). It tries finer settings first.
+- The default tet mesher reports `Success` only if the volume is within 5 % of the input (`MaxVolumeError`), the parts
+  and holes match (`RequireSameTopology`, `RequireSameSolid`) and the surfaces are at most 2 % of the diagonal apart
+  (`MaxWholeDistance`). It tries finer settings first.
 - `QuadRemesher` checks its result. For a closed input it refuses a result with folded faces (`ResultCheck`) and runs an
   unclean one up to twice more at 0.85 and 0.75 of the edge length, so a result can have up to 1.8 times the faces
   (`RetryNotClean`). An open input is only reported.
@@ -48,7 +49,7 @@ now be refused or differ.
   (`SecondAttempt`).
 - `MeshAlphaWrap` does not enter a space through a gap narrower than the ball
   (`GuardNarrowPassages`).
-- `MeshRobustRepair` notes lost surface in `ResultLosses` (`MarkLostSurface`); mesh and status are not changed by it.
+- `MeshRobustRepair` notes lost surface in `ResultLosses` (`MarkLostSurface`). A result that lacks more than 10 % of the surface is refused, with the mesh and the reason (`MaxLostSurfaceShare`).
 - `Remesher.KeepNarrowGaps` is on (off in `RemesherPro`, `RegionRemesher` and `EdgeLoopRemesher`).
 - `MeshRobustRepair` repairs a result that lost an inside-out part once more (`ResolveLostParts`).
 - `SmoothedHoleFill` fills inside the hole and leaves the surrounding triangles alone where it can (`KeepSurroundings`).
@@ -64,7 +65,8 @@ Cases where the library reports success and the result can be wrong:
 - `MeshRobustRepair`: its solidify step can fill narrow gaps and close an open shell with a false lid, without a mark in
   `ResultLosses` ([#3719](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3719)).
 - `MeshRobustRepair` can end in the alpha wrap with only a thin skin around the surface and most of the solid missing.
-  `RefuseWrapMissingVolume` (off by default) refuses such a result ([#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494)).
+  The result is marked `EnclosedSpace` in `ResultLosses`, as are right results around enclosed air, eg a lampshade;
+  `RefuseWrapMissingVolume` (off by default) refuses both ([#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494)).
 - `MeshRobustRepair` and `MeshAutoRepair`: in a file that has triangles stored twice and also gaps or turned triangles, an
   edge of the surface can be turned.
 - `MeshRobustRepair`, when it falls back to its grid: a body with walls thinner than a grid cell can lose walls. Such
@@ -78,7 +80,7 @@ Cases where the library reports success and the result can be wrong:
   ([#2623](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2623)).
 - `PointCloudNormals`: two thin slabs with a narrow gap, or a wall sampled much more sparsely on one side, can give
   confident normals that point the wrong way. This is a limit of the method (see the point cloud guide).
-- `MeshRobustRepair` can remove thin walls of web and game models and still report success. `ResultLosses` and
+- `MeshRobustRepair` can remove thin walls of web and game models (up to 10 % of the surface) and still report success. `ResultLosses` and
   `LostSurfaceShare` say so.
 - `ExactMeshBoolean` expects closed, outward-oriented solids. An inside-out input returns `Success` with a wrong solid. Use
   `SolidBooleanPipeline`, which refuses it.

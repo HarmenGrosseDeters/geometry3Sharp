@@ -222,6 +222,7 @@ namespace g3cli
             c.Params.Add(new Param("reject_topology_change", ParamType.Boolean, "robust: reject an exact resolve whose genus differs from the mesh it resolved (the fallbacks run instead)") { Default = false });
             c.Params.Add(new Param("refuse_filled_hollows", ParamType.Boolean, "robust: refuse a result that fills a hollow space of the input whose wall could not be put back (false: only count it in hollow_spaces_filled, " +
                 "eg for a print where only the outside counts)") { Default = true });
+            c.Params.Add(new Param("max_lost_surface_share", ParamType.Number, "robust: refuse a result that lost more than this share of the input's surface (MeshRobustRepair.MaxLostSurfaceShare; 1: never)") { Default = 0.1 });
             c.Params.Add(SelfIntersections());
             c.Params.Add(Binary());
             c.Run = args => {
@@ -255,6 +256,8 @@ namespace g3cli
                 double separate = args.Number("separate_fraction");
                 if (!(separate > 0 && separate < 1))
                     throw new CommandException(ResultCodes.InvalidArguments, "'separate_fraction' must be in (0, 1)");
+                if (!(args.Number("max_lost_surface_share") >= 0 && args.Number("max_lost_surface_share") <= 1))
+                    throw new CommandException(ResultCodes.InvalidArguments, "'max_lost_surface_share' must be in 0..1");
 
                 var warnings = new List<string>();
                 DMesh3 mesh = MeshFiles.Read(args.String("input"), warnings);
@@ -281,6 +284,14 @@ namespace g3cli
                     if (repair.Apply() == false && repair.Mesh.TriangleCount > 0)
                         throw new CommandException(ResultCodes.OperationFailed, "MeshAutoRepair failed");
                     result = repair.Mesh;
+                    // (additive: the walls of hollow spaces that stay hollow, those of them that may be solids turned wrong, and those that are filled because too little of the wall was left)
+                    o["hollow_spaces_kept"] = repair.KeptHollowSpaces;
+                    o["hollow_spaces_doubtful"] = repair.DoubtfulHollowSpaces;
+                    o["hollow_spaces_unclear"] = repair.UnclearHollowSpaces;
+                    if (repair.DoubtfulHollowSpaces > 0)
+                        warnings.Add(repair.DoubtfulHollowSpaces + " hollow space(s) may be solid parts that are only turned wrong in the input: other parts of it are turned both ways, or the wall reaches out of the solid around it");
+                    if (repair.UnclearHollowSpaces > 0)
+                        warnings.Add(repair.UnclearHollowSpaces + " part(s) may be walls of hollow spaces, but too little of them is left to say so: they are filled");
                 } else {
                     var repair = new MeshRobustRepair(new DMesh3(mesh)) {
                         ExactResolveRounds = resolveRounds,
@@ -306,24 +317,27 @@ namespace g3cli
                         CheckLostComponents = args.Bool("check_lost_components"),
                         RejectTopologyChange = args.Bool("reject_topology_change"),
                         RefuseFilledHollows = args.Bool("refuse_filled_hollows"),
+                        MaxLostSurfaceShare = args.Number("max_lost_surface_share"),
                         RoundingMaxDisplacement = rounding.MaxDisplacement, RoundingUlpFactor = rounding.UlpFactor,
                         RoundingAbsoluteTolerance = rounding.AbsoluteTolerance, StrictRounding = rounding.Strict,
                         RoundingMaxPairTests = rounding.MaxPairTests, RoundingPairTestsDefectScale = rounding.DefectScale,
                         RoundingPairTestsMaxGrowth = rounding.MaxGrowth,
                         ConfigureRepair = args.Has("tolerance") ? configure : null,       // (a configure that sets nothing would keep a clean input from being passed through, #1337)
                     };
-                    if (repair.Apply() == false)
+                    if (repair.Apply() == false) {
+                        var refused = new JsonObject() {
+                            // (additive, #3499: the parts of the input that the refused result lacks)
+                            ["lost_parts"] = LostPartsJson(repair), ["lost_part_count"] = repair.LostPartsSearched ? repair.LostParts.Count : null,
+                            ["result_reason"] = repair.ResultReason == "" ? null : repair.ResultReason, ["result_code"] = ReasonCode(repair.ResultReason),
+                            ["fallback_reason"] = repair.FallbackReason == "" ? null : repair.FallbackReason,
+                            ["exact_resolve_reason"] = repair.ExactResolveReason == "" ? null : repair.ExactResolveReason,
+                            ["exact_resolve_code"] = ReasonCode(repair.ExactResolveReason),
+                        };
+                        AddLosses(refused, repair);
                         throw new CommandException(ResultCodes.OperationFailed,
                             "MeshRobustRepair failed" + (repair.ResultReason != "" && repair.ResultReason != "not repaired" ? ": " + repair.ResultReason
-                                : repair.FallbackReason != "" ? " (repair result: " + repair.FallbackReason + ", solidify gave no surface)" : "") + LostPartsText(repair),
-                            new JsonObject() {
-                                // (additive, #3499: the parts of the input that the refused result lacks)
-                                ["lost_parts"] = LostPartsJson(repair), ["lost_part_count"] = repair.LostPartsSearched ? repair.LostParts.Count : null,
-                                ["result_reason"] = repair.ResultReason == "" ? null : repair.ResultReason, ["result_code"] = ReasonCode(repair.ResultReason),
-                                ["fallback_reason"] = repair.FallbackReason == "" ? null : repair.FallbackReason,
-                                ["exact_resolve_reason"] = repair.ExactResolveReason == "" ? null : repair.ExactResolveReason,
-                                ["exact_resolve_code"] = ReasonCode(repair.ExactResolveReason),
-                            });
+                                : repair.FallbackReason != "" ? " (repair result: " + repair.FallbackReason + ", solidify gave no surface)" : "") + LostPartsText(repair) + LostSurfaceText(repair), refused);
+                    }
                     result = repair.Mesh;
                     o["used_exact_resolve"] = repair.UsedExactResolve;
                     // genus of the mesh the exact stage resolved and of its result (null without the exact stage or where
@@ -482,7 +496,11 @@ namespace g3cli
             o["result_losses"] = losses;
             o["lost_surface_share"] = MeshReport.Num(repair.LostSurfaceShare);
             o["lost_open_surface_share"] = MeshReport.Num(repair.LostOpenSurfaceShare);
+            o["lost_piece_length"] = MeshReport.Num(repair.LostPieceLength);
+            o["filled_piece_length"] = MeshReport.Num(repair.FilledPieceLength);
+            o["gone_surface_share"] = MeshReport.Num(repair.GoneSurfaceShare);
             o["thickened_surface_share"] = MeshReport.Num(repair.ThickenedSurfaceShare);
+            o["divided_space_share"] = MeshReport.Num(repair.DividedSpaceShare);
             o["input_wrap_reason"] = repair.InputWrapReason == "" ? null : repair.InputWrapReason;
         }
 
@@ -492,10 +510,17 @@ namespace g3cli
             return "the result is a solid with some thickness around the surfaces of the file, not its repair: " + repair.InputWrapReason;
         }
 
-        /// <summary> the warning for a result that lost surface of the input or made plates of it, "" if none is known </summary>
+        /// <summary> the warning for a result that lost surface of the input, made plates of it or filled a part of a closed space, "" if none is known </summary>
         internal static string LossWarning(MeshRobustRepair repair)
         {
             string lost = LostWarning(repair);
+            if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.DividedSpace))
+                lost += (lost == "" ? "" : "; ") + "the repair filled a part of a space that the file closes on all sides (eg a notch with its own walls and faces over it): at least " +
+                    (100 * repair.DividedSpaceShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of the volume is wrong";
+            if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace))
+                lost += (lost == "" ? "" : "; ") + "space that the input's surface encloses is empty in the result: " +
+                    (100 * repair.WrapMissingVolumeShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) +
+                    " % of what reads as its solid. Mostly this space was air (eg in a lampshade, in a room under a roof) and the result is right; else the alpha wrap went in through openings and the solid is gone: look at it";
             if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.ThickenedSurface) == false || double.IsNaN(repair.ThickenedSurfaceShare))
                 return lost;
             return (lost == "" ? "" : lost + "; ") + "the repair made thin plates of surface without thickness (eg a flat sheet): " +
@@ -506,10 +531,25 @@ namespace g3cli
         {
             bool wall = repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OuterSurface), open = repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OpenSurface);
             string bodies = repair.BodiesLost == 0 ? "" : "the repair lost " + repair.BodiesLost + (repair.BodiesLost == 1 ? " closed body" : " closed bodies") + " of the input";
-            if (!wall && !open)
-                return bodies;
-            return (bodies == "" ? "" : bodies + "; ") + "the repair lost " + (wall && open ? "surface of a solid (eg a thin wall) and open surface" : wall ? "surface of a solid (eg a thin wall)" : "open surface (eg a sheet)") +
-                " of the input: " + (100 * repair.LostSurfaceShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of its area";
+            string percent(double share) { return (100 * share).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " %"; }
+            var parts = new List<string>();
+            if (bodies != "")
+                parts.Add(bodies);
+            if (wall || open)
+                parts.Add("the repair lost " + (wall && open ? "surface of a solid (eg a thin wall) and open surface" : wall ? "surface of a solid (eg a thin wall)" : "open surface (eg a sheet)") +
+                " of the input: " + percent(repair.LostSurfaceShare) + " of its area" + (repair.LostSurfaceShare <= MeshRobustRepair.LostSurfaceMarkShare && repair.LostPieceLength > 0 ? ", the longest piece " + percent(repair.LostPieceLength) + " of its diagonal" : ""));
+            if (repair.FilledPieceLength >= MeshRobustRepair.LostPieceMarkLength)
+                parts.Add("the repair filled space of the input (eg a bore or a narrow gap), the longest piece " + percent(repair.FilledPieceLength) + " of its diagonal");
+            return string.Join("; ", parts);
+        }
+
+        /// <summary> how much surface a result lacks that was refused for it, for the message; "" for another reason </summary>
+        static string LostSurfaceText(MeshRobustRepair repair)
+        {
+            if (repair.ResultReason != MeshRobustRepair.SurfaceLost)
+                return "";
+            string percent(double share) { return (100 * share).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " %"; }
+            return ": " + percent(repair.GoneSurfaceShare) + ", at most " + percent(repair.MaxLostSurfaceShare) + " is accepted (--max-lost-surface-share; 1 writes the result in any case)";
         }
 
         const int MaxLostPartsListed = 20;
@@ -554,6 +594,7 @@ namespace g3cli
             if (reason.Contains(MeshRobustRepair.LostFarOpenPart)) return "lost_far_open_part";
             if (reason.Contains(MeshRobustRepair.LostSeparatePart)) return "lost_separate_part";
             if (reason.Contains(MeshRobustRepair.HollowFilled)) return "hollow_filled";
+            if (reason == MeshRobustRepair.SurfaceLost) return "surface_lost";
             if (reason.Contains(MeshRobustRepair.LostHollowSpace)) return "lost_hollow_space";
             if (reason.Contains(MeshRobustRepair.WrapTooCoarse)) return "wrap_too_coarse";
             if (reason.Contains(MeshRobustRepair.NestingAmbiguous)) return "nesting_ambiguous";

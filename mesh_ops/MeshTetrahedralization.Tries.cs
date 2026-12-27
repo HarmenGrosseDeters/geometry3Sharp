@@ -80,7 +80,8 @@ namespace gs
                 Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared);
             if (Fidelity == null || Mesh.TriangleCount == 0) return ok;
             if (!LimitsOnTheInput) return ok && ImproveFinalAngle();
-            if (!Judge()) { Status = TetStatus.Cancelled; return false; }       // (Result stays, as in a finer try)
+            // (Result stays, as in a finer try; that of KeepInputSurface does not, as in its other stages)
+            if (!Judge()) { if (KeepInputSurface) { Result = null; Targets = null; } Status = TetStatus.Cancelled; return false; }
             return ok && FollowInput() && ImproveFinalAngle();        // (PointLimitReached keeps its status; Fidelity has the numbers)
         }
         // ComputeCanonical for the given try (0 = the first); a try that is certainly too far off (FarTries) gives false and no Result
@@ -165,11 +166,27 @@ namespace gs
             }
             return true;
         }
+        // the same checks for tets of another method (MeshEnvelopeTetrahedralization): Fidelity, and what they miss of the limits, distance among them. false: cancelled
+        internal bool JudgeOther(TetMesh3 tets, TetInputStructures structures, out List<string> misses, out bool distance)
+        {
+            misses = null; distance = false; shared = structures;
+            try {
+                Result = tets; Fidelity = TetMeshFidelity.Measure(tets, Mesh, shared);
+                // (tets that can lie inside the input as well as outside of it: the drift would let one cancel the other)
+                var volumes = new TetMeshFidelity(); if (LimitOn(MaxVolumeError) && !volumes.MeasureVolumesExactly(tets, Mesh, cancel_or_null()) || !Judge()) return false;
+                if (!double.IsNaN(volumes.VolumeError)) Fidelity.TakeVolumes(volumes);
+                misses = Misses(Fidelity, smallOnesCount: false); distance = LimitOn(MaxWholeDistance) && !(Fidelity.WholeSurfaceDistance <= MaxWholeDistance * Mesh.GetBounds().DiagonalLength);
+                return true;
+            }
+            finally { Result = null; shared = null; }
+        }
         bool LimitsOnTheInput { get { return LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || LimitOn(MaxWholeDistance) || RequireSameTopology || RequireSameSolid; } }
         static bool LimitOn(double limit) { return limit > 0 && !double.IsInfinity(limit); }
 
-        // what the result misses of the limits, in words (whole: false: without RequireSameSolid and MaxWholeDistance)
-        List<string> Misses(TetMeshFidelity f, bool whole = true)
+        static bool same_counts(TetMeshFidelity f) { return f.SolidTopology == TetMeshFidelity.TopologyResult.Same && f.InputShape.HasValue && f.InputShape.Value.ToString() == f.ResultShape.ToString(); }
+        // what the result misses of the limits, in words (whole: false: without RequireSameSolid and MaxWholeDistance; smallOnesCount: false: RequireSameTopology goes by the parts, holes and hollow spaces of SolidTopology
+        // where those are the same, one by one (SolidTopology is Same too with one part fewer for each two that nearly touch, whichever part is gone): Topology knows no smallest size, so it refused two bubbles of which one was lost, and accepted it if both were)
+        List<string> Misses(TetMeshFidelity f, bool whole = true, bool smallOnesCount = true)
         {
             string percent(double x) { return (100 * x).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " %"; }
             var misses = new List<string>(); double diagonal = Mesh.GetBounds().DiagonalLength;
@@ -178,7 +195,7 @@ namespace gs
                 misses.Add("the surfaces are up to " + percent(f.SurfaceDistance / diagonal) + " of the diagonal apart (MaxRelativeDistance = " + percent(MaxRelativeDistance) + ")");
             if (whole && LimitOn(MaxWholeDistance) && !(f.WholeSurfaceDistance <= MaxWholeDistance * diagonal))
                 misses.Add((double.IsNaN(f.WholeSurfaceDistance) ? "the distance of the surfaces cannot be measured" : "the surfaces are up to " + percent(f.WholeSurfaceDistance / diagonal) + " of the diagonal apart") + " (MaxWholeDistance = " + percent(MaxWholeDistance) + ")");
-            if (RequireSameTopology && f.Topology == TetMeshFidelity.TopologyResult.Different) misses.Add("a hole of the input is filled, parts are joined or a narrow gap is bridged in places (RequireSameTopology)");
+            if (RequireSameTopology && f.Topology == TetMeshFidelity.TopologyResult.Different && (smallOnesCount || !same_counts(f))) misses.Add("a hole of the input is filled, parts are joined or a narrow gap is bridged in places (RequireSameTopology)");
             else if (whole && RequireSameSolid && f.SolidTopology == TetMeshFidelity.TopologyResult.Different) misses.Add("the tets have " + f.ShapeNote + " (RequireSameSolid)");
             return misses;
         }

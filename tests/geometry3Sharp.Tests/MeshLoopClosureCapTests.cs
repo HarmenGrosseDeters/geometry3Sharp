@@ -118,8 +118,37 @@ namespace geometry3Sharp.Tests
                 m = Tube(Circle(n), i => 0, 4, (int)Math.Round(4 / (2 * Math.PI / n)));
             }
             double area = OpeningArea(m), mean = m.EdgeIndices().Average(e => m.GetEdgePoint(e, 0).Distance(m.GetEdgePoint(e, 1)));
+            DMesh3 noGroups = new DMesh3(m);
+            noGroups.DiscardTriangleGroups();
             Assert.True(Closure(m, -depth, length * mean).Close());
             AssertCap(m, -depth, area, shape == "sheet" ? 0 : 1);
+            // the same mesh without triangle groups gets the same closure, and still has none
+            Assert.True(Closure(noGroups, -depth, length * mean).Close());
+            Assert.False(noGroups.HasTriangleGroups);
+            m.DiscardTriangleGroups();
+            Assert.Equal("", Invariance.Difference(m, noGroups));
+        }
+
+        [Fact]
+        public void WithoutGroups_CloseFlatIsTheSame_AndARefusedMeshGetsNone()
+        {
+            DMesh3 m = Tube(LShape(8), i => 0, 6, 24), noGroups = new DMesh3(m);
+            noGroups.DiscardTriangleGroups();
+            Closure(m, -1, 0).Close_Flat();
+            AssertCap(m, -1, 7, 1);
+            Closure(noGroups, -1, 0).Close_Flat();
+            Assert.False(noGroups.HasTriangleGroups);
+            m.DiscardTriangleGroups();
+            Assert.Equal("", Invariance.Difference(m, noGroups));
+
+            // (as TriangleReachingBelowASlantedOpening_IsRefused)
+            DMesh3 refused = Tube(Square, i => 3 + 0.5 * Square[i].x, 9, 8);
+            refused.SetVertex(4, new Vector3d(refused.GetVertex(4).x + 1, 3.2, 0));
+            refused.DiscardTriangleGroups();
+            DMesh3 before = new DMesh3(refused);
+            Assert.False(Closure(refused, -2, 0).Close());
+            Assert.False(refused.HasTriangleGroups);
+            Assert.Equal("", Invariance.Difference(before, refused));
         }
 
         [Theory]

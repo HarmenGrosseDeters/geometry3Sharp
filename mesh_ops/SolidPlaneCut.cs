@@ -504,7 +504,7 @@ namespace gs
 
         DMesh3 empty_half()
         {
-            var empty = new DMesh3();
+            var empty = DMesh3.WithoutNormals();
             if (CutGroupID >= 0)
                 empty.EnableTriangleGroups();
             return empty;
@@ -597,7 +597,7 @@ namespace gs
                 return null;
             }
             // (compute() has read Mesh already, and the checks below compare with it)
-            var op = new SolidBooleanPipeline(Mesh, box, ExactMeshBoolean.Operations.Intersection) { DoubledPartsMode = SolidBooleanPipeline.DoubledPartsModes.Report };
+            var op = new SolidBooleanPipeline(Mesh, box, ExactMeshBoolean.Operations.Intersection) { DoubledPartsMode = SolidBooleanPipeline.DoubledPartsModes.Report, RepairOnRefusal = false };
             if (CutGroupID >= 0) {
                 op.PreserveTriangleGroups = true;
                 op.GroupOffsets = new int[] { 0, CutGroupID };
@@ -685,7 +685,7 @@ namespace gs
             Vector3d.ComputeOrthogonalComplement(1, n, ref x, ref y);
             double half = 2 * d, depth = 4 * d;
             int axis = axis_of(n);
-            var box = new DMesh3();
+            var box = DMesh3.WithoutNormals();
             if (CutGroupID >= 0)
                 box.EnableTriangleGroups();
             for (int k = 0; k < 2; ++k) {

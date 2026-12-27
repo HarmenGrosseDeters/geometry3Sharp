@@ -129,6 +129,13 @@ namespace gs
             public long Patches, ThinPatches;
             public int CappedBlocks;            // searched after MaxCoverPatches were used
             public List<ThinPatch> Thin = new List<ThinPatch>();        // points of parts thinner than MissingMinDepth that are not in this result
+            // the points that an earlier check found as well: the check after a round only looks around the refined cells, and only there it sees the thin end of a part that was missing as a whole before
+            // (each is measured against the result in the end, see thin_missing)
+            public void AddThin(Cover earlier)
+            {
+                var at = new HashSet<Vector3d>(Thin.Select(t => t.At));
+                foreach (ThinPatch t in earlier.Thin) if (at.Add(t.At)) Thin.Add(t);
+            }
             // a lower bound, or (the farthest part still missing) about the same with fewer patches left
             public bool BetterThan(Cover o, double h)
             {
@@ -936,7 +943,7 @@ namespace gs
             }
             if (flat >= 0) return false;
             // the triangles near the moved ones, with these in their new place: nothing may cross there
-            var part = new DMesh3();
+            var part = DMesh3.WithoutNormals();
             var map = new Dictionary<int, int>();
             foreach (int t in near.Find(box).Union(mesh.VtxTrianglesItr(gone)).ToList()) {
                 Index3i v = mesh.GetTriangle(t);

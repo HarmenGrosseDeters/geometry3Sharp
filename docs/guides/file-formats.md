@@ -52,7 +52,7 @@ if (readRes.code == IOCode.Ok)
 | `.g3mesh` | yes | yes | Packed binary `DMesh3` (`gSerialization`); validates counts and topology on restore, rejects non-finite coordinates (unless `AllowNonFiniteCoordinates`) |
 | `.xyz` | yes | yes | ASCII point cloud (`x y z` or `x y z nx ny nz`), vertex-only `DMesh3` |
 | `.ply` | yes | yes | ASCII & binary (LE/BE read, LE write); normals, colors, UVs, point sets |
-| `.3mf` | yes | yes | Core spec; build items, components, transforms; converts to mm by default |
+| `.3mf` | yes | yes | Core spec + `basematerials`, `m:colorgroup`, `t:trianglesets`, `b:beamlattice` (`BeamLattice3`); converts to mm by default |
 | `.glb` / `.gltf` | yes | yes | glTF 2.0; node transforms applied, primitives as face groups, normals/colors/UVs; on an error nothing is appended to the builder (#1786); indices must be unsigned integer accessors |
 
 ### Precision, Units & Large Coordinates (UTM)
@@ -70,7 +70,20 @@ if (readRes.code == IOCode.Ok)
 - **glTF / GLB (`GLTFReader` / `GLTFWriter`):** glTF stores `float32` vertex positions. To preserve precision at large coordinates (such as UTM), `GLTFWriter` writes vertices relative to each mesh's bounding-box center and stores the center in the node translation. `GLTFReader` applies the node transform in `double`. Coordinates are not axis-converted (glTF is Y-up in meters). Materials, Draco, and meshopt are not supported.
 - **3MF (`ThreeMFReader` / `ThreeMFWriter`):** `ThreeMFReader.ConvertToMillimeters` is `true` by default. A mirroring item or component transform turns the triangles, so the volume keeps its sign. A model part that does not match its checksum in the zip file is `FileParsingError`. `ThreeMFWriter` writes coordinates unscaled in its configured `Unit` (millimeter by default). The package is byte-reproducible (output change, owner 2026-11-22): every zip entry carries the fixed time 1980-01-01 00:00:00 instead of the time of the write, so two writes of the same meshes with the same options give the same bytes on one runtime and operating system.
 - **3MF per-part transforms (`ThreeMFTransform`):** **Experimental:** the struct and overload may change. Pass per-mesh build-item transforms (`ThreeMFTransform.FromTranslation`, `FromFrame`, `FromRotationTranslation`, or general 3x3 + translation) via `ThreeMFWriter.ItemTransforms` or `ThreeMFWriter.Write(stream, meshes, itemTransforms, options)`. Identity transforms omit the XML attribute, keeping untransformed output byte-identical.
+- **3MF manufacturing extensions (`ThreeMFExtensions`, `BeamLattice3`):** `ThreeMFReader` reads `basematerials`, `m:colorgroup`, `t:trianglesets` (`t:ref` and `t:refrange`), and `b:beamlattice` into `Extensions`. Limits keep `MaxElements = 50000000`; `MaxVertices`, `MaxTriangles`, `MaxBeams`, `MaxDecompressedBytes`, and `MaxEntries` default to `0` (off), and `Cancel` cancels cleanly. Damaged extra data warns and drops only that item while keeping triangles (`IOCode.Ok`). `ApplyTriangleSetsToGroups`, `TransferColorsToVertices`, and `TessellateBeamLattices` default to `false`.
+- **3MF extension writing & `BeamLattice3`:** pass `ThreeMFWriteExtensions` via `ThreeMFWriter.Extensions` or the 5-argument `Write` overload (null keeps core-only bytes unchanged), or call `WriteBeamLattice` (when `MinLength <= 0`, a strictly positive `minlength` below the shortest beam is written).
+- **3MF triangle sets and beam meshes:** `t:trianglesets` emits sorted, deduplicated `<t:ref>` elements by default for `lib3mf 2.5.0` strict compatibility; set `WriteTriangleSetRanges = true` for `<t:refrange>`. `BeamLattice3.ToDMesh3` clamps `radialSegments` to `[3, 128]` and emits closed per-beam meshes; joined beams cross at nodes/joints, so run `SolidBooleanPipeline` before treating a lattice as one solid. See [ThreeMFExtensionsExample.cs](../examples/ThreeMFExtensionsExample.cs).
 - **XYZ (`StandardMeshReader` / `XYZWriter`):** reads `x y z` or `x y z nx ny nz` per line into a vertex-only `DMesh3`; `XYZWriter` writes round-trip exact decimal values.
+
+### Bounded I/O & Diagnostics (`BoundedMeshIO`)
+
+- **Direct reader limits (`ReadOptions.Limits`):** Pass a `MeshReadLimits` instance (`MaxFileBytes`, `MaxDecompressedBytes`, `MaxEntries`, `MaxVertices`, `MaxTriangles`, `MaxElements`, `Cancel`; values `<= 0` mean unlimited) on `ReadOptions.Limits` to `StandardMeshReader` or any individual reader. Leaving `Limits` `null` (the default) adds no checks or overhead. Limit errors return `IOCode.FileParsingError` naming the violated limit and set `LimitExceeded = true`; cancellation sets `Cancelled = true`. For `.g3mesh` files, `MaxVertices` and `MaxTriangles` count stored buffer slots (including gaps left by deleted vertices or triangles) to bound allocation before restoring the mesh.
+- **Unified `ThreeMFReader` fields:** `ThreeMFReader` keeps `MaxElements` (default 50,000,000) and adds `MaxVertices`, `MaxTriangles`, `MaxBeams`, `MaxDecompressedBytes`, `MaxEntries` (all default `0`, unlimited) and `Cancel` (`CancellationToken.None`). When `ReadOptions.Limits` is also set, the stricter positive cap wins and both cancellation tokens are checked. `MaxDecompressedBytes` covers `_rels/.rels`, `*.rels` (capped at 4 MiB when active), and `*.model`. 3MF vertex, triangle, and element limits also count objects stored in the file that no build item references.
+- **Thin wrapper & leave-open streams (`BoundedMeshIO`):** `BoundedMeshIO` supports `.obj`, `.stl`, `.off`, `.ply`, `.g3mesh`, `.3mf`, `.glb`, `.gltf`, and `.xyz`. `ReadMeshesWithDiagnostics`, `ReadMergedMeshWithDiagnostics`, and `WriteMeshToStream` delegate to `StandardMeshReader` / `StandardMeshWriter` without closing or disposing caller streams (`CanRead`/`CanWrite`/`CanSeek` remain unchanged).
+- **Single-stream writes:** `WriteMeshToStream` accepts only single-stream output; options requiring secondary files on disk (such as `WriteOptions.bWriteMaterials = true`) are refused with `IOCode.WriterError`.
+- **Strict caps & external files:** `BoundedIOOptions` defaults are `MaxFileBytes = 256 MiB`, `MaxDecompressedBytes = 256 MiB`, `MaxEntries = 10,000`, `MaxVertices = 50M`, and `MaxTriangles = 100M` (0 allows zero). Seekable re-reads cap at `max(4 * MaxFileBytes, MaxFileBytes + 65536)`. Path-mode glTF `.bin` and OBJ `mtllib` references are confined to the input directory (rooted paths and `../` are never opened; glTF returns `IOCode.FileAccessError`, while OBJ emits a warning and keeps the mesh, matching unlimited reads), read incrementally, and charged on every occurrence. Symbolic links inside that directory are not resolved.
+- **Structured diagnostics:** `MeshReadDiagnostics` exposes `Result`, `Meshes`, `Warnings` (capped at `BoundedMeshIO.MaxWarnings` = 1000), `Cancelled`, `LimitExceeded`, `BytesRead`, and `Error` without throwing on corrupt or truncated inputs.
+- **Example:** [BoundedMeshIOExample.cs](../examples/BoundedMeshIOExample.cs)
 
 ---
 
@@ -79,11 +92,29 @@ if (readRes.code == IOCode.Ok)
 | Domain | Classes | Formats | Notes |
 |---|---|---|---|
 | Quad / polygon meshes | `g3.PolyMeshIO` | `.obj`, `.ply` (ASCII & binary) | Preserves whole quads and n-gons (`DPolyMesh`); used by `QuadRemesher` |
+| Several materials with shared walls (experimental) | `g3.MaterialComplexIO` | `.ply` (ASCII & binary) | Each wall once, with the material on both sides ([below](#several-materials-in-one-file-materialcomplexio)); result of `ExactMeshPartition` |
 | Tetrahedral meshes | `gs.TetMeshWriter`, `gs.TetMeshReader` | `.mesh` (Medit), `.msh` (Gmsh 4.1 / 2.2; the reader also takes 4.2), `.vtk` (legacy ASCII) | Read & write ASCII with boundary patch markers & region refs; reader uses status results and bounded allocations |
 | Height grids (DGM / DTM) | `g3.HeightGridReader`, `g3.GeoTiffReader`, `g3.HeightGridWriter`, `g3.GeoTiffWriter` | `.xyz` (regular lattice), `.asc` (ESRI ASCII Grid), `.tif` / `.tiff` (single-band float32/float64 GeoTIFF: read uncompressed/LZW/Deflate, write uncompressed/Deflate; stripped or tiled) | Status-based error reporting, no-data gaps; feeds `TerrainGridTin`; reader bounds compressed chunks (`MaxNodes`, expansion ratio, 64 MiB/chunk) |
-| Laser scans (experimental) | `g3.LasReader`, `g3.LasPointCloud`, `g3.LasReadOptions` | `.las` (uncompressed ASPRS LAS 1.0–1.5, formats 0–10; 1.5 formats 6–10) | Status-based (`LasStatus`, LAZ returns `Compressed`), double coordinates, classification/flags/RGB, raw WKT CRS, class filter, non-seekable streams; [LasReaderExample.cs](../examples/LasReaderExample.cs) |
+| Laser scans (experimental) | `g3.LasReader`, `g3.LasWriter`, `g3.LasPointCloud`, `g3.ILazDecompressor` | `.las` (read 1.0–1.5; write 1.2 & 1.4) | Status-based, double coords, GPS/RGB/NIR/flags, WKT CRS, deterministic output; [LasReaderExample.cs](../examples/LasReaderExample.cs), [LasWriterExample.cs](../examples/LasWriterExample.cs) |
 | 2D vector export | `g3.SVGWriter` | `.svg` | Exports 2D curves, polygons, and polylines (ellipses and splines as sampled lines) |
 | Triangle 2D meshes (CLI) | `g3cli mesh2d` | `.poly`, `.node`, `.ele` | Exchange format for 2D constrained/quality meshing ([g3cli README](../../tools/g3cli/README.md)) |
+
+### Several materials in one file (`MaterialComplexIO`)
+
+`MaterialComplex` is one mesh of the walls between materials that fill space side by side, such as the result of [`ExactMeshPartition`](booleans-and-imprint.md#exact-multi-material-partition-exactmeshpartition).
+Neighbours share each wall once, with the same corners. `MaterialComplexIO` stores it as a PLY mesh of triangles with three integers per face:
+
+| Face property | Meaning |
+|---|---|
+| `material_back`, `material_front` | The materials behind and in front of the triangle: its normal points from back to front. 0 is the outside. The writer puts the larger number behind |
+| `face_group` | The triangle group (optional) |
+
+- **Reading** gives the same mesh back bit for bit, or a status that is not `Ok` and says which face is wrong: more than three corners, a negative or fractional material, or the same material on both sides. The two material properties can have any number type and order. A PLY file without one of them fails with `FormatNotSupportedError`. Normals and colors of the vertices are not stored.
+- **Not checked:** whether the walls close each material. `ExtractMaterial(id).IsClosed()` says so.
+- **Other programs** read the file as a plain triangle mesh, and those that keep face properties also show the materials. As a mesh it is not manifold: where three materials meet, an edge has three triangles. `StandardMeshReader` opens such edges, so use `MaterialComplexIO` for it.
+- **Example:** `SaveAndLoad` in [ExactMeshPartitionExample.cs](../examples/ExactMeshPartitionExample.cs)
+
+### Notes on the other formats
 
 `TetMeshReader` reads 4-node tetrahedra and 3-node triangles and leaves out points and lines. A file with another surface or
 volume element (quadrilateral, prism, pyramid, hexahedron, second-order element) fails with `UnsupportedFormat`, because the mesh
@@ -101,9 +132,33 @@ square within `GridTolerance` (0.001 cells) up to the far end of the grid, in XY
 `LasReader` is not registered in `StandardMeshReader` because a mesh drops per-point classification and return metadata.
 `LasPointCloud.Points` (`Vector3d[]`) passes directly to `ClothSimulationFilter`; pass `LasReadOptions.Classes` to keep
 only selected ASPRS classes (such as `{ 2 }` for ground) and `MaxPoints` (default 50,000,000; hard cap 80,000,000; WKT
-EVLR cap 1 MiB) to bound memory before allocation. LAZ files (high bit set on the point format byte or a `laszip encoded`
-VLR) return `LasStatus.Compressed`. Writing LAS, waveform payloads, GeoTIFF CRS key parsing, and reprojection are out of
-scope.
+EVLR cap 1 MiB) to bound memory before allocation. `LasPointCloud` also exposes optional `GpsTime` (`double[]`, +8 B/pt)
+and `Nir` (`ushort[]`, +2 B/pt) arrays alongside `Rgb`, increasing peak memory by up to +10 B/pt on formats that carry them.
+
+`LasWriter` writes uncompressed, deterministic ASPRS LAS 1.2 (formats 0–3) and LAS 1.4 R15 (formats 0–3, 6–8) files or
+streams (leaving caller streams open). The kind of GPS time (`GpsTimeIsAdjustedStandard`) is kept, and Global Encoding
+bit 4 (WKT) is always set for formats 6–8 even when no CRS is written. By default (`PointDataRecordFormat == null`), the
+point format is the smallest that holds the cloud (`6–8` on LAS 1.4, `0–3` on LAS 1.2); a chosen format that cannot hold
+`GpsTime`, `Rgb`, or `Nir` leaves them out and names them in `LasWriteResult.Omitted`. When `ScaleFactor` and `Offset`
+are both omitted, a cloud read by `LasReader` keeps its file `Scale` and `Offset` whenever they reproduce every point
+exactly within the safe `int32` range; otherwise `LasWriter` centers offsets in `double` and picks a power-of-two scale
+per axis guaranteeing `int32` safety (even at UTM `1e8` coordinates).
+
+`LasReader` does not keep scan angle, point source ID, user data, scan direction, edge-of-flight-line flag, scanner
+channel, extra bytes, waveforms, GeoTIFF CRS keys, or WKT records under the `liblas` user ID, so reading a file and
+writing it back loses them.
+
+Validation rejects non-finite inputs, incompatible version/format pairs, invalid `CreationDayOfYear` (`1..366`),
+out-of-range attributes or undefined flag bits, and explicit scale/offset overflows with 0 bytes written. If writing fails
+mid-stream (`Cancelled`, `IOError`, or concurrent-mutation overflow), partial bytes may remain (`BytesWritten` reports how
+many bytes were emitted). `WktCoordinateSystem` (falling back to `LasPointCloud.CrsWkt`; pass `""` to omit) writes a
+`LASF_Projection` record ID `2112` EVLR on LAS 1.4 (setting Global Encoding bit 4) or VLR on LAS 1.2 (max 65,535 bytes).
+
+LAZ files (high bit set on the point format byte or a `laszip encoded` VLR/EVLR with record ID 22204) return
+`LasStatus.Compressed` unless `LasReadOptions.LazDecompressor` is supplied; on seekable streams, `LasReader` rewinds to
+`initialPos` and delegates to `ILazDecompressor.Decompress` with `options` (including `MaxPoints` and `Cancel`). Built-in
+LAZ decompression (see [LAZ_DECOMPRESSION.md](../internal/design/LAZ_DECOMPRESSION.md)), waveform payloads, GeoTIFF CRS key
+parsing, and reprojection are out of scope.
 
 When bytes remain after the declared point data that neither EVLRs (1.4+) nor internal waveform packet data (1.3+)
 explain, and they hold at least one point record, `LasReadResult.UnexplainedBytes` and `LasReadResult.Message` report
