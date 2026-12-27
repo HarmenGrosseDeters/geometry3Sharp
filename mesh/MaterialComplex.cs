@@ -50,7 +50,7 @@ namespace g3
         /// <summary>One material as a mesh of its own, as <see cref="ExactMeshPartition.ExtractMaterial"/>: closed if the walls around it are complete. Empty for a material without a wall.</summary>
         public DMesh3 ExtractMaterial(int materialId)
         {
-            return materialId <= 0 ? new DMesh3() : ExactMeshPartition.extract_material(Mesh, Materials, materialId);
+            return materialId <= 0 ? DMesh3.WithoutNormals() : ExactMeshPartition.extract_material(Mesh, Materials, materialId);
         }
 
         /// <summary>The common wall of two materials (either can be 0, the outside), as <see cref="ExactMeshPartition.ExtractInterface"/>.</summary>
