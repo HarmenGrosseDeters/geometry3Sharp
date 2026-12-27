@@ -125,7 +125,8 @@ namespace gs
                 for (int i = 0; i < n; ++i) {
                     // (a surface has no volume: it is not thin. Only by a stated role: an open tool that the route would try as a sheet is
                     // measured as before the route, so MinThickness and ThinInputs keep their meaning for it)
-                    if (statedSheet(i))
+                    // (an input without triangles has no thickness to judge: it is the empty solid, not a thin one)
+                    if (statedSheet(i) || Inputs[i].TriangleCount == 0)
                         continue;
                     double v, a;
                     MeasureInput(given[i], out v, out a);

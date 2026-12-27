@@ -1612,7 +1612,7 @@ namespace gs
                     droppedAsThin = new bool[n];
                 int activeCount = n;
                 for (int i = 0; i < n; ++i) {
-                    if (statedSheet(i))
+                    if (statedSheet(i) || Inputs[i].TriangleCount == 0)
                         continue;
                     SolidBooleanInputDiagnosis diag = Report.InputDiagnostics[i];
                     double t = diag.VolumeThickness;
