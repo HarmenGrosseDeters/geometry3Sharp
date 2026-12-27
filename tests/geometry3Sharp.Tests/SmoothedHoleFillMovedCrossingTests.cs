@@ -107,20 +107,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
         }
 
-        // a body that stands through the wedge beside the hole from the start: the crossing is no fault of the fill, so the fill is kept as before
-        [Fact]
-        public void WhereTheMeshCrossedBefore_TheFillIsKept()
+        // a body that stands through the wedge from the start. Beside the hole that crossing is no fault of the fill, so the fill is kept as before. At (0.1, 0.1) only
+        // triangles that the fill takes away meet the body, and at (0.1, 0.9) none that it touches: there the crossing that the fill makes is a new one
+        [Theory]
+        [InlineData(1, 0.55, true)]
+        [InlineData(0.1, 0.1, true)]
+        [InlineData(0.1, 0.9, false)]
+        public void WhereTheMeshCrossedBefore_TheFillIsKept(double x, double y, bool kept)
         {
             DMesh3 m = Wedge(0.7, 8, 9, 1, 0.39, 70);
-            var g = new TrivialBox3Generator { Box = new Box3d(new Vector3d(1, 0.55, 0), new Vector3d(0.01, 0.01, 0.1)), NoSharedVertices = false };
+            var g = new TrivialBox3Generator { Box = new Box3d(new Vector3d(x, y, 0), new Vector3d(0.01, 0.01, 0.1)), NoSharedVertices = false };
             g.Generate();
             new MeshEditor(m).AppendMesh(g.MakeDMesh());
             Assert.True(MeshRepairMetrics.HasSelfIntersections(m));
+            DMesh3 before = new DMesh3(m);
             SmoothedHoleFill f = Fill(m, 3.0 / 8, true);
-            Assert.True(f.Apply());
-            Assert.False(f.FillCrossedMesh);
-            Assert.True(m.IsClosed());
-            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal(kept, f.Apply());
+            Assert.Equal(!kept, f.FillCrossedMesh);
+            if (kept) Assert.True(m.IsClosed());
+            else AssertFilledOrAsBefore(before, m, false);
+            Assert.True(m.CheckValidity(!kept, FailMode.ReturnOnly));
         }
     }
 }
