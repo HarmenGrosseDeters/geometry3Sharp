@@ -239,7 +239,7 @@ namespace gs
             var drop = new bool[coarse.MaxVertexID];
             foreach (int v in coarse.VertexIndices()) drop[v] = within(coarse.GetVertex(v), LocalReplace);
             Func<Index3i, bool> dropped = (t) => drop[t.a] || drop[t.b] || drop[t.c];
-            var result = new DMesh3();
+            var result = DMesh3.WithoutNormals();
             int[] twin = null; bool[] keep = null, take = null;
             if (largerPath && !match_seam(coarse, fresh, drop, within, origin, h, b.Misfit, out twin, out keep, out take)) return null;
             var map = new int[coarse.MaxVertexID];
@@ -307,7 +307,7 @@ namespace gs
             if (largerPath && crosses_at_seam(result, within, h)) return null;
 
             // the band: the kept triangles are those certified before, except the ones that were not
-            var added = new DMesh3();
+            var added = DMesh3.WithoutNormals();
             var addedAs = new List<int>();
             for (int t = joinedFrom; t < result.MaxTriangleID; ++t)
                 if (result.IsTriangle(t)) {
@@ -333,7 +333,7 @@ namespace gs
             add_corners(added, bad, badCorners);
             for (int i = 0; i < devs.Length; ++i) round.Dev[addedAs[i]] = devs[i];
             foreach (int t in bad) round.Bad.Add(addedAs[t]);
-            var kept = new DMesh3();
+            var kept = DMesh3.WithoutNormals();
             var keptAs = new List<int>();
             for (int i = 0; i < stayed.Count; ++i) {
                 if (!again.Contains(stayed[i])) { round.Dev[i] = b.CoarseDev[stayed[i]]; dev = Math.Max(dev, round.Dev[i]); continue; }

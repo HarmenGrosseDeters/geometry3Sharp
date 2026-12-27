@@ -40,7 +40,7 @@ namespace gs
                 wayBack = Math.Sqrt(3) * Pow2(Exponent(m) - 52);
             }
             double near = Math.Max(0.5 * tol, tol - wayBack);
-            if (CheckMissingSurface && RepairsMissing && !suppressRefine && !suppressMissing && !LargerDespiteThinParts && LeavesThinParts(mesh, tree, d, h, UseParallel)) { LargerReason = "thin parts"; return false; }
+            if (CheckMissingSurface && !LargerDespiteThinParts && LeavesThinParts(mesh, tree, d, h, UseParallel)) { LargerReason = "thin parts"; return false; }
             var maker = new LargeCellContour { UseParallel = UseParallel, CancelF = CancelF, MaxStoredNodes = MaxStoredNodes, MaxBandSplitDepth = MaxBandSplitDepth, MaxCellShare = MaxLargerShare };
             LargerMaker = maker;
             LargerMakerForTests?.Invoke(maker);
@@ -127,9 +127,7 @@ namespace gs
             } finally { largerPath = false; }
             // (cells made small for the repair can miss a thin part that the larger ones had, and the repair then follows it from ring to ring until its limit. The grid of one size can be complete there:
             // what it completes must not be lost)
-            if (check && RepairsMissing && !suppressRefine && !suppressMissing && RefineRejectReason != Cut) {
-                if (!(cover.Bound + wayBack <= tol)) { LargerReason = "incomplete"; return false; }
-            }
+            if (check && RefineRejectReason != Cut && !(cover.Bound + wayBack <= tol)) { LargerReason = "incomplete"; return false; }
             if (unc > 0 && RefineRejectReason != Cut && ((RefineUncertified && !suppressRefine) || ExtraCertifyDepth > 0 || !BadAsInTheOrdinaryGrid(maker, stage, origin, h))) { LargerReason = "uncertified"; return false; }
             // (thin parts that an earlier mesh showed: each is measured against the result, as in MeshOffset)
             if (check) {

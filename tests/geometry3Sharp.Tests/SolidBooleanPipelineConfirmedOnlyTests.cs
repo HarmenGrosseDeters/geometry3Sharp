@@ -55,7 +55,7 @@ namespace geometry3Sharp.Tests
         // the first refusal, as without RepairOnRefusal
         static void Refused(SolidBooleanPipeline p, bool byMark)
         {
-            var off = new SolidBooleanPipeline(p.Inputs[0], p.Inputs[1], p.Operation);
+            var off = new SolidBooleanPipeline(p.Inputs[0], p.Inputs[1], p.Operation) { RepairOnRefusal = false };
             Assert.False(off.Compute());
             Assert.Equal((off.Status, off.Error), (p.Status, p.Error));
             Assert.Null(p.Result);
@@ -152,7 +152,7 @@ namespace geometry3Sharp.Tests
         {
             // (the default limits of the openness; no top and no bottom: the caps have 8 of 32)
             DMesh3 open = Without(Tool(), n => Math.Abs(n.x) > 0.5 || n.z > 0.5);
-            var p = new SolidBooleanPipeline(Workpiece(), open, Ops.Union) { RepairOnRefusal = true };
+            var p = new SolidBooleanPipeline(Workpiece(), open, Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false };
             Assert.True(p.Compute() && p.Report.RepairVolumeNotConfirmed, p.Error);
             p.RepairOnRefusalRefuseNotConfirmed = true;
             Assert.False(p.Compute());
@@ -210,7 +210,7 @@ namespace geometry3Sharp.Tests
             // no face at x = 1, x = 3 and z = 6: caps of 20 for 20, so the limits are raised; the rim of the opening lies in the workpiece, which refuses it as a cutting surface
             foreach (bool holed in new[] { false, true }) {
                 DMesh3 a = holed ? Holed(Workpiece()) : Workpiece(), open = Without(Tool(), n => Math.Abs(n.x) > 0.5 || n.z > 0.5);
-                var p = new SolidBooleanPipeline(a, open, Ops.Difference) { RepairOnRefusal = true, RepairOnRefusalMaxOpenShare = 10 };
+                var p = new SolidBooleanPipeline(a, open, Ops.Difference) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, RepairOnRefusalMaxOpenShare = 10 };
                 Assert.True(p.Compute() && p.Report.RepairedInputs.Exists(r => r.ClosedSurface) && p.Report.RepairVolumeNotConfirmed, p.Error + Route(p));
                 p.RepairOnRefusalRefuseNotConfirmed = true;
                 int repaired = 0;
@@ -290,10 +290,11 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void TheDefaults_AreAsBefore()
+        public void TheDefaults_RepairExactly_AndRefuseWhatIsUnsure()
         {
             var p = new SolidBooleanPipeline(Workpiece(), Tool(), Ops.Union);
-            Assert.True(!p.RepairOnRefusal && p.RepairOnRefusalNewSurface && !p.RepairOnRefusalRefuseNotConfirmed && new MeshRobustRepair(new DMesh3()).NewSurfaceFallback);
+            // (the owner's decision of 2026-12-25, #1786. A repair by itself makes a new surface as before)
+            Assert.True(p.RepairOnRefusal && !p.RepairOnRefusalNewSurface && p.RepairOnRefusalRefuseNotConfirmed && new MeshRobustRepair(new DMesh3()).NewSurfaceFallback);
         }
     }
 }

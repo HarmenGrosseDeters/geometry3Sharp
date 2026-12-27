@@ -1194,7 +1194,7 @@ namespace geometry3Sharp.Tests
             // a failed run says why and has no kind
             DMesh3 open = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0, 0), new Vector3d(0.5, 0.5, 0.5)) }.Generate().MakeDMesh();
             open.RemoveTriangle(0);
-            var failing = new SolidBooleanPipeline(a, open, ExactMeshBoolean.Operations.Union);
+            var failing = new SolidBooleanPipeline(a, open, ExactMeshBoolean.Operations.Union) { RepairOnRefusal = false };
             Assert.StartsWith("OpenInput: ", SolidBooleanPipelineExample.ReadTheResultKind(failing));
             Assert.Equal(SolidBooleanResultKind.None, failing.Report.ResultKind);
         }
@@ -1890,6 +1890,20 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ExactMeshPartitionExample_SavesAndLoadsAllMaterials()
+        {
+            string dir = MeshFormatTestUtil.TempDir();
+            try {
+                MaterialComplex loaded = ExactMeshPartitionExample.SaveAndLoad(System.IO.Path.Combine(dir, "walls.ply"));
+                Assert.Equal(new[] { 1, 2 }, loaded.MaterialIds());
+                Assert.Equal(new[] { 3.0, 24.0 }, loaded.MaterialIds().Select(loaded.ExtractMaterial).Select(x => Math.Round(MeshMeasurements.VolumeArea(x, x.TriangleIndices(), x.GetVertex).x, 12)));
+                Assert.Null(ExactMeshPartitionExample.SaveAndLoad(System.IO.Path.Combine(dir, "none", "walls.ply")));
+            } finally {
+                System.IO.Directory.Delete(dir, true);
+            }
+        }
+
+        [Fact]
         public void ToleranceBandBooleanExample_ComputesCleanEnclosuresAndMeshes()
         {
             ToleranceBandBoolean explicitOp = ToleranceBandBooleanExample.EvaluateWithExplicitEnvelopes(0.1);
@@ -2530,6 +2544,34 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void RailSweepExample_HollowChannelAndClosedLoopAreClean()
+        {
+            RailSweepResult hollow = RailSweepExample.SweepHollowChannel();
+            Assert.Equal(RailSweepStatus.Success, hollow.Status);
+            Assert.True(hollow.CleanlinessVerified);
+            Assert.NotNull(hollow.Mesh);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(hollow.Mesh));
+            Assert.True(Invariance.Volume(hollow.Mesh) > 0.0);
+            for (int i = 1; i < hollow.Frames.Count; ++i)
+                Assert.True(hollow.Frames[i - 1].Normal.Dot(hollow.Frames[i].Normal) > 0.9);
+            var groups = new HashSet<int>();
+            foreach (int tid in hollow.Mesh.TriangleIndices())
+                groups.Add(hollow.Mesh.GetTriangleGroup(tid));
+            Assert.Contains(RailSweepGenerator.WallGroupId, groups);
+            Assert.Contains(RailSweepGenerator.HoleWallGroupId, groups);
+            Assert.Contains(RailSweepGenerator.StartCapGroupId, groups);
+            Assert.Contains(RailSweepGenerator.EndCapGroupId, groups);
+
+            RailSweepResult loop = RailSweepExample.SweepClosedNurbsLoop();
+            Assert.Equal(RailSweepStatus.Success, loop.Status);
+            Assert.True(loop.CleanlinessVerified);
+            Assert.NotNull(loop.Mesh);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(loop.Mesh));
+            Assert.True(Invariance.Volume(loop.Mesh) > 0.0);
+            Assert.True(loop.Frames[loop.Frames.Count - 1].Normal.Dot(loop.Frames[0].Normal) > 0.9);
+        }
+
+        [Fact]
         public void MeshBuffersExample_RoundTripsWindingOffsetGroupsAndPolyMesh()
         {
             var (original, roundTripped) = MeshBuffersExample.RoundTripWithWindingAndOffset();
@@ -2573,6 +2615,65 @@ namespace geometry3Sharp.Tests
                 System.Math.Abs(s.FrameTransformedByMatrix4x4.Z - s.FrameTransformedByG3.z) < 1e-5);
             Assert.Equal(new Vector3f(14f, 25f, 36f), s.SpanMutatedVertex);
 #endif
+        }
+
+        [Fact]
+        public void BoundedMeshIOExample_LeavesStreamOpenAndEnforcesLimits()
+        {
+            MeshReadDiagnostics diag = BoundedMeshIOExample.RoundTripAndGuard(
+                out bool openAfterWrite,
+                out bool openAfterRead,
+                out MeshReadDiagnostics capped);
+
+            Assert.True(openAfterWrite);
+            Assert.True(openAfterRead);
+            Assert.True(diag.Ok, diag.Error);
+            Assert.Equal(IOCode.Ok, diag.Result.code);
+            Assert.False(diag.Cancelled);
+            Assert.False(diag.LimitExceeded);
+            Assert.True(diag.BytesRead > 0);
+            Assert.Single(diag.Meshes);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(diag.Meshes[0], true));
+
+            Assert.False(capped.Ok);
+            Assert.True(capped.LimitExceeded);
+            Assert.False(capped.Cancelled);
+            Assert.Equal(IOCode.FileParsingError, capped.Result.code);
+            Assert.Contains("MaxTriangles", capped.Error);
+            Assert.Empty(capped.Meshes);
+        }
+
+        [Fact]
+        public void ThreeMFExtensionsExample_RoundTripsExtensionsAndCleanBeamLattice()
+        {
+            List<DMesh3> meshes;
+            DMesh3 latticeMesh;
+            ThreeMFExtensionData ext = ThreeMFExtensionsExample.RoundTripManufacturingPackage(out meshes, out latticeMesh);
+            Assert.Equal(2, meshes.Count);
+            Assert.True(meshes[0].HasTriangleGroups);
+            Assert.Equal(2, ext.PropertyGroups.Count);
+            Assert.Equal(2, ext.Meshes[0].TriangleSets.Count);
+            Assert.Equal("Shell", ext.Meshes[0].TriangleSets[0].Name);
+            Assert.Equal("Core", ext.Meshes[0].TriangleSets[1].Name);
+            Assert.Single(ext.BeamLattices);
+            Assert.True(latticeMesh.IsClosed());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(latticeMesh, checkSelfIntersections: true));
+        }
+
+        [Fact]
+        public void SolidOpsFacadeExample_RunsSafeSolidAndMeshFacade()
+        {
+            var (result, summary) = SolidOpsFacadeExample.RunSolidWorkflow();
+            Assert.NotNull(result);
+            Assert.NotNull(summary);
+            Assert.True(summary.IsClosed);
+            Assert.Equal(0, summary.BoundaryEdgeCount);
+            Assert.True(result.HasVertexNormals);
+            Assert.True(result.TriangleCount <= 48);
+            Assert.True(Invariance.AllFinite(result));
+            Assert.Equal("", summary.NotCleanReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(result, checkSelfIntersections: true));
+            Assert.Equal(10.0, summary.Volume, 6);
         }
     }
 }

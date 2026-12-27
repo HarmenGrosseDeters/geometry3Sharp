@@ -160,8 +160,8 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("thin parts", o.LargerReason);
                 Assert.Equal("", Invariance.Difference(Run(m, -Ad, false).Result, o.Result));
             }
-            // (without the repair there is nothing to save it from)
-            Assert.True(Run(m, -Ad, true, x => { x.LargerDespiteThinParts = false; x.RefineMissingSurface = false; }).UsedLargerCells);
+            // (also without the repair: an incomplete result would be made again on the grid of one size)
+            Assert.Equal(thin == false, Run(m, -Ad, true, x => { x.LargerDespiteThinParts = false; x.RefineMissingSurface = false; }).UsedLargerCells);
         }
 
         // an offset inwards that leaves nothing of the solid: the grid of one size at once, and not after the larger cells have found nothing either
@@ -449,9 +449,15 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(before > 1 && later + (cells > 1 ? 1 : 0) > 0, $"{before} before, {later} later");
             if (badTriangle) return;
-            MeshOffset without = Run(new DMesh3(m), -Ad, true, x => x.RefineMissingSurface = false);
-            Assert.True(start.Result.IsSameMesh(without.Result, true));
-            Assert.Equal((without.BandDeviation, without.MissingBound), (start.BandDeviation, start.MissingBound));
+            // (that of the first contour)
+            LargeCellContour.Stage first = null;
+            int triangles = 0;
+            double size = 0;
+            Run(new DMesh3(m), -Ad, true, x => x.LargerFirstForTests = stage => { first = stage; triangles = stage.Mesh.TriangleCount; size = stage.Mesh.CachedBounds.DiagonalLength; });
+            double scale = start.Result.CachedBounds.DiagonalLength / size;
+            Assert.Equal(triangles, start.Result.TriangleCount);
+            Assert.Equal(first.Deviation * scale, start.BandDeviation, 12);
+            Assert.Equal(first.Cover.Bound * scale, start.MissingBound, 12);
         }
 
         // without the check for missing surface nothing is said about it, and the certificate is that of the grid of one size
@@ -469,6 +475,17 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(larger.Result, true) ?? "");
         }
 
+        // without the repair the larger cells can miss surface that the grid of one size has: then that one is used
+        [Fact]
+        public void WithoutTheRepair_MissingSurface_GivesTheGridOfOneSize()
+        {
+            Action<MeshOffset> set = x => x.RefineMissingSurface = false;
+            MeshOffset one = Run(BlockWithPlate(4), -Ad, false, set), o = Run(BlockWithPlate(4), -Ad, true, x => { set(x); x.LargerFirstForTests = first => MoveFlat(first.Mesh, 1.5 * H); });
+            Assert.Equal("incomplete", o.LargerReason);
+            Assert.True(one.SurfaceComplete && o.SurfaceComplete && o.BandCertified && !o.UsedLargerCells);
+            Assert.True(o.Result.IsSameMesh(one.Result, true));
+        }
+
         // where nothing cures a triangle without a certificate, the grid of one size does it: it has none
         [Theory]
         [InlineData(true)] [InlineData(false)]
@@ -477,9 +494,8 @@ namespace geometry3Sharp.Tests
             MeshOffset o = Run(BlockWithPlate(4), -Ad, true, x => {
                 x.CheckMissingSurface = check; x.RefineMissingSurface = false;
                 x.LargerFirstForTests = first => {
-                    int t = first.Grid.ByLevel[2].Count > 0 ? first.Mesh.TriangleIndices().OrderByDescending(i => first.Mesh.GetTriArea(i)).First() : -1;
-                    int v = first.Mesh.GetTriangle(t).a;
-                    first.Mesh.SetVertex(v, first.Mesh.GetVertex(v) * (1 + H / first.Mesh.GetVertex(v).Length));
+                    // (so little that no surface is missing by it)
+                    Assert.True(MoveFlat(first.Mesh, 0.52 * H));
                 };
             });
             Assert.False(o.UsedLargerCells);

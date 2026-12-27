@@ -72,13 +72,16 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData("whole", 0, 0)]
         [InlineData("hole", 0, 0)]
-        [InlineData("hollow", 0, 1 / 7.0)]      // (the space is filled: every part is turned outward)
-        public void SaysHowMuchVolumeWasLostAndAdded(string name, double missing, double extra)
+        [InlineData("hollow", 0, 0)]
+        [InlineData("hollow", 0, 1 / 7.0, false)]      // (the space is filled: every part is turned outward)
+        public void SaysHowMuchVolumeWasLostAndAdded(string name, double missing, double extra, bool keepHollowSpaces = true)
         {
             MeshAutoRepair unscaled = Repair(Scene(name));
+            unscaled.KeepHollowSpaces = keepHollowSpaces;
             Assert.True(unscaled.Apply());
             foreach (Similarity s in Similarity.All()) {
                 MeshAutoRepair r = Repair(Invariance.Transformed(Scene(name), s));
+                r.KeepHollowSpaces = keepHollowSpaces;
                 Assert.True(r.Apply(), s.Name);
                 Assert.InRange(r.ResultVolumeMissing, missing - 0.01, missing + 0.01);
                 Assert.InRange(r.ResultVolumeExtra, extra - 0.01, extra + 0.01);
@@ -154,6 +157,7 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Apply());
             Assert.True(r.ResultSelfIntersects);
             r.Mesh = Scene("hollow");
+            r.KeepHollowSpaces = false;
             Assert.True(r.Apply());
             Assert.False(r.ResultSelfIntersects);
             Assert.InRange(r.ResultVolumeExtra, 0.13, 0.16);
