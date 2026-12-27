@@ -444,7 +444,7 @@ namespace g3
                 foreach (Index3i t in inner)
                     for (int k = 0; k < 3; ++k) {
                         if (outerVerts.Contains(t[k])) continue;
-                        int parity = ray_parity(Point(t[k]), pos[t[k]], pos[t[k]], outer, pos);
+                        int parity = ray_parity(Point(t[k]), pos[t[k]].z, pos[t[k]].z, outer, pos);
                         if (parity >= 0) return parity == 1;
                     }
                 // (shells that touch at all corners)
@@ -453,22 +453,20 @@ namespace g3
                     BigInteger wa = b.W * c.W, wb = a.W * c.W, wc = a.W * b.W;
                     ExactPoint3 centre = ExactPoint3.CreateUnreduced(
                         a.X * wa + b.X * wb + c.X * wc, a.Y * wa + b.Y * wb + c.Y * wc, a.Z * wa + b.Z * wb + c.Z * wc, 3 * a.W * wa);
-                    AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
-                    for (int k = 0; k < 3; ++k) box.Contain(pos[t[k]]);
-                    int parity = ray_parity(centre, box.Min, box.Max, outer, pos);
+                    int parity = ray_parity(centre, double.NegativeInfinity, double.PositiveInfinity, outer, pos);
                     if (parity >= 0) return parity == 1;
                 }
                 return false;
             }
 
-            // the number of walls of a closed shell in the direction (1, 0, 0) from p, modulo 2; -1 if p lies in one. low, high: rounded points around p.
+            // the number of walls of a closed shell in the direction (1, 0, 0) from p, modulo 2; -1 if p lies in one. low, high: rounded heights (z) with that of p in between.
             // Where the ray meets an edge, all walls at it lie before p or all behind it, and there is an even number of them. So it does not matter on which side
             // of the edge the ray goes past, if they all get the same answer
-            int ray_parity(ExactPoint3 p, Vector3d low, Vector3d high, List<Index3i> shell, Vector3d[] pos)
+            int ray_parity(ExactPoint3 p, double low, double high, List<Index3i> shell, Vector3d[] pos)
             {
                 int parity = 0;
                 foreach (Index3i t in shell) {
-                    bool a = is_above(t.a, p, low.z, high.z, pos), b = is_above(t.b, p, low.z, high.z, pos), c = is_above(t.c, p, low.z, high.z, pos);
+                    bool a = is_above(t.a, p, low, high, pos), b = is_above(t.b, p, low, high, pos), c = is_above(t.c, p, low, high, pos);
                     if (a == b && b == c) continue;
                     if ((a != b && edge_is_beside(t.a, t.b, b, p)) ^ (b != c && edge_is_beside(t.b, t.c, c, p)) ^ (c != a && edge_is_beside(t.c, t.a, a, p))) {
                         ExactPoint3 pa = Point(t.a), pb = Point(t.b), pc = Point(t.c);

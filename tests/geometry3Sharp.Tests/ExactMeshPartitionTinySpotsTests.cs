@@ -1184,6 +1184,9 @@ namespace geometry3Sharp.Tests
 
         static int[] Turned(int[] shell) => Enumerable.Range(0, shell.Length).Select(i => shell[i % 3 == 0 ? i : i % 3 == 1 ? i + 1 : i - 1]).ToArray();
 
+        // the same triangles from another corner on
+        static int[] Started(int[] shell, int corner) => Enumerable.Range(0, shell.Length).Select(i => shell[i - i % 3 + (i + corner) % 3]).ToArray();
+
         // six corners at a distance from a middle, along the axes
         static readonly int[] Octahedron = { 0, 2, 4, 2, 1, 4, 1, 3, 4, 3, 0, 4, 2, 0, 5, 1, 2, 5, 3, 1, 5, 0, 3, 5 };
         static IEnumerable<ExactPoint3> OctahedronAt(int x, int y, int z, int r)
@@ -1204,7 +1207,7 @@ namespace geometry3Sharp.Tests
                     for (int z = -8; z <= 8; ++z) {
                         int far = Math.Abs(x) + Math.Abs(y) + Math.Abs(z);
                         if (far >= 5 && far <= 7) continue;      // (they would touch or cross)
-                        double[] net = NetVolumes(OctahedronAt(0, 0, 0, 6).Concat(OctahedronAt(x, y, z, 1)).ToArray(), Octahedron, hollow);
+                        double[] net = NetVolumes(OctahedronAt(0, 0, 0, 6).Concat(OctahedronAt(x, y, z, 1)).ToArray(), Started(Octahedron, inside % 3), Started(hollow, far % 3));
                         Assert.Equal((288 - (far < 5 ? 4.0 / 3 : 0)), net[0], 9);
                         if (far < 5) inside++;
                     }
@@ -1239,8 +1242,10 @@ namespace geometry3Sharp.Tests
             // a hollow that touches a turned block with all of its corners, and one with a corner in a wall of it, that is no corner of the wall
             ExactPoint3 Block(int x, int y, int z) => ExactPoint3.FromInteger(10 + x, 20 + y, 30 + 10 * z + 3 * x + y);
             points = Enumerable.Range(0, 8).Select(i => Block(i & 1, i >> 1 & 1, i >> 2)).ToArray();
-            net = NetVolumes(points, cube, Turned(new[] { 0, 3, 5, 0, 6, 3, 0, 5, 6, 3, 6, 5 }));
-            Assert.Equal(10 - 10.0 / 3, net[0], 12);
+            int[] touching = Turned(new[] { 0, 3, 5, 0, 6, 3, 0, 5, 6, 3, 6, 5 });
+            for (int first = 0; first < 4; ++first)
+                for (int from = 0; from < 3; ++from)
+                    Assert.Equal(10 - 10.0 / 3, NetVolumes(points, Started(cube, from), Started(touching.Skip(3 * first).Concat(touching.Take(3 * first)).ToArray(), from))[0], 12);
             points = Enumerable.Range(0, 8).Select(i => Block(7 * (i & 1), 7 * (i >> 1 & 1), 7 * (i >> 2))).Concat(new[] { Block(0, 2, 3), Block(1, 2, 3), Block(1, 3, 3), Block(1, 2, 4) }).ToArray();
             net = NetVolumes(points, cube, Turned(new[] { 8, 10, 9, 8, 9, 11, 8, 11, 10, 9, 10, 11 }));
             Assert.Equal(3430 - 10.0 / 6, net[0], 9);
