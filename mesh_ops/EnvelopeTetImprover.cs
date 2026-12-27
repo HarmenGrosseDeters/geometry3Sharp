@@ -38,7 +38,7 @@ namespace gs
         }
         void grow()
         {
-            if (size.Length < M.P.Length) { int n = M.P.Length; Array.Resize(ref size, n); Array.Resize(ref changed, n); Array.Resize(ref mark, n); Array.Resize(ref mark2, n); }
+            if (size.Length < M.P.Length) { int n = M.P.Length; Array.Resize(ref size, n); Array.Resize(ref changed, n); Array.Resize(ref mark, n); Array.Resize(ref mark2, n); Array.Resize(ref starMost, n); Array.Resize(ref starInside, n); }
             if (energy.Length < M.Label.Length) Array.Resize(ref energy, M.Label.Length);
         }
 
@@ -59,7 +59,19 @@ namespace gs
             double e = s / Cbrt(2 * v * v); return e < 1e100 ? e : 1e100;
         }
         double weighted(double e, byte label) => label == 1 ? e : OutsideWeight * e;
-        void set_energy(int t) { int o = 4 * t; energy[t] = weighted(Energy(M.P[M.V[o]], M.P[M.V[o + 1]], M.P[M.V[o + 2]], M.P[M.V[o + 3]]), M.Label[t]); }
+        void set_energy(int t) { int o = 4 * t; energy[t] = weighted(Energy(M.P[M.V[o]], M.P[M.V[o + 1]], M.P[M.V[o + 2]], M.P[M.V[o + 3]]), M.Label[t]); forget(o); }
+        // the largest energies of the tets at a vertex, kept until one of them changes: outside a fine wall a few vertices have thousands of tets, and every short edge at them asks
+        double[] starMost = new double[1024], starInside = new double[1024];       // (below 0: not known)
+        void forget(int o) { for (int i = 0; i < 4; ++i) starMost[M.V[o + i]] = -1; }
+        void star_energy(int u, out double most, out double inside)
+        {
+            if (starMost[u] < 0) {
+                double a = 0, b = 0; Work.Add(M.VT[u].N, "the tets were improved");
+                foreach (int t in M.VT[u].Span) { a = Math.Max(a, energy[t]); if (M.Label[t] == 1) b = Math.Max(b, energy[t]); }
+                starMost[u] = a; starInside[u] = b;
+            }
+            most = starMost[u]; inside = starInside[u];
+        }
         static bool positive(in Vector3d a, in Vector3d b, in Vector3d c, in Vector3d d) => ExactPredicates.Orient3d(a, b, c, d) > 0;
 
         int add(int a, int b, int c, int d, byte label)
@@ -67,7 +79,7 @@ namespace gs
             int t = M.AddTet(a, b, c, d, label); grow(); set_energy(t);
             changed[a] = changed[b] = changed[c] = changed[d] = round; return t;
         }
-        void remove(int t) { int o = 4 * t; changed[M.V[o]] = changed[M.V[o + 1]] = changed[M.V[o + 2]] = changed[M.V[o + 3]] = round; M.RemoveTet(t); }
+        void remove(int t) { int o = 4 * t; changed[M.V[o]] = changed[M.V[o + 1]] = changed[M.V[o + 2]] = changed[M.V[o + 3]] = round; forget(o); M.RemoveTet(t); }
         void touch(int v) { foreach (int t in M.VT[v].Span) { int o = 4 * t; for (int i = 0; i < 4; ++i) changed[M.V[o + i]] = round; } }
 
         // ---- the border at a vertex: its faces as pairs of the two other corners, ordered so that (v, x, y) is outward from the inside
@@ -121,12 +133,10 @@ namespace gs
         {
             if (M.Hull[u]) return false;
             // cheap first: the energy and the orientation
-            Work.Add(M.VT[u].N, "the tets were improved");
-            double before = 0, insideBefore = KeepBelow; Vector3d pv = M.P[v];
-            foreach (int t in M.VT[u].Span) { before = Math.Max(before, energy[t]); if (M.Label[t] == 1) insideBefore = Math.Max(insideBefore, energy[t]); }
+            star_energy(u, out double before, out double insideBefore); insideBefore = Math.Max(KeepBelow, insideBefore); Vector3d pv = M.P[v];
             // (the first tet that breaks the rule decides: most collapses are refused)
             foreach (int t in M.VT[u].Span) {
-                if (M.Has(t, v)) continue;
+                Work.Add(1, "the tets were improved"); if (M.Has(t, v)) continue;
                 int o = 4 * t; int a = M.V[o], b = M.V[o + 1], c = M.V[o + 2], d = M.V[o + 3];
                 double e = weighted(Energy(a == u ? pv : M.P[a], b == u ? pv : M.P[b], c == u ? pv : M.P[c], d == u ? pv : M.P[d]), M.Label[t]);
                 if (M.Label[t] == 1 && e > insideBefore) return false;      // (a bad outside is no reason to spoil the inside)
@@ -167,6 +177,18 @@ namespace gs
             Collapses++; return true;
         }
 
+        // the tets with the edge (p, q), in the order of p's list. Found in the shorter list: outside a fine wall a few vertices have ten thousand tets, and this is asked for every edge at them
+        void tets_around(int p, int q)
+        {
+            around.Clear(); int np = M.VT[p].N, nq = M.VT[q].N; Work.Add(Math.Min(np, nq), "the tets were improved");
+            if (np <= 4 * nq) { foreach (int t in M.VT[p].Span) if (M.Has(t, q)) around.Add(t); return; }
+            foreach (int t in M.VT[q].Span) if (M.Has(t, p)) around.Add(t);
+            if (around.Count > MaxRing && around.Count > np / 64) { around.Clear(); foreach (int t in M.VT[p].Span) if (M.Has(t, q)) around.Add(t); return; }
+            int[] all = M.VT[p].A; places.Clear(); foreach (int t in around) places.Add(Array.IndexOf(all, t, 0, np));
+            places.Sort(); around.Clear(); foreach (int i in places) around.Add(all[i]);
+        }
+        readonly List<int> places = new List<int>();
+
         // ---- split at the middle
         bool split(int p, int q)
         {
@@ -174,7 +196,7 @@ namespace gs
         }
         int split_at(int p, int q, Vector3d m)
         {
-            around.Clear(); foreach (int t in M.VT[p].Span) if (M.Has(t, q)) around.Add(t);
+            tets_around(p, q);
             bool hull = false;
             foreach (int t in around) {
                 int o = 4 * t, a = M.V[o], b = M.V[o + 1], c = M.V[o + 2], d = M.V[o + 3];
@@ -190,7 +212,7 @@ namespace gs
                 remove(t);
                 add(a == p ? w : a, b == p ? w : b, c == p ? w : c, d == p ? w : d, label); add(a == q ? w : a, b == q ? w : b, c == q ? w : c, d == q ? w : d, label);
             }
-            Work.Add(around.Count, "the tets were improved"); Splits++; return w;
+            Splits++; return w;
         }
 
         // ---- edge swap: the tets around (p, q) are replaced by a triangulation of the ring of their other corners, joined to p and to q
@@ -200,9 +222,8 @@ namespace gs
         bool swap(int p, int q)
         {
             // the ring r[0], r[1], ... : tet i is (p, q, r[i], r[i+1]) and positive, up to an even permutation
-            around.Clear(); double before = 0, insideBefore = KeepBelow;
-            foreach (int t in M.VT[p].Span) if (M.Has(t, q)) { around.Add(t); before = Math.Max(before, energy[t]); if (M.Label[t] == 1) insideBefore = Math.Max(insideBefore, energy[t]); }
-            Work.Add(M.VT[p].N, "the tets were improved"); int n = around.Count; if (n < 3 || n > MaxRing) return false;
+            tets_around(p, q); double before = 0, insideBefore = KeepBelow; int n = around.Count; if (n < 3 || n > MaxRing) return false;
+            foreach (int t in around) { before = Math.Max(before, energy[t]); if (M.Label[t] == 1) insideBefore = Math.Max(insideBefore, energy[t]); }
             int[] from = ringFrom, to = ringTo, r = ringAt; byte[] lab = ringOf, ringLab = ringLabel;
             for (int i = 0; i < n; ++i) {
                 int o = 4 * around[i], x = -1, y = -1, ip = -1, iq = -1, ix = -1, iy = -1;
@@ -401,7 +422,7 @@ namespace gs
             var l = edges((p, q, len) => len > 4.0 / 3 * length_of(p, q) && has_inside(p, q), true);
             foreach (var (_, p, q) in l.OrderByDescending(e => e.len).ThenBy(e => e.p).ThenBy(e => e.q)) if (is_edge(p, q)) split(p, q);
         }
-        bool has_inside(int p, int q) { foreach (int t in M.VT[p].Span) if (M.Label[t] == 1 && M.Has(t, q)) return true; return false; }
+        bool has_inside(int p, int q) { if (M.VT[p].N > M.VT[q].N) (p, q) = (q, p); foreach (int t in M.VT[p].Span) if (M.Label[t] == 1 && M.Has(t, q)) return true; return false; }
         void collapse_pass()
         {
             for (int again = 0; again < 10; ++again) {
@@ -490,6 +511,22 @@ namespace gs
                 if (Rounds >= 20 && Rounds % 10 == 0) { int n = close_gaps(); if (n > 0) { Filled += n; Repair(0.2 * Eps); } }
             }
             coarsen();
+        }
+        /// <summary>
+        /// the border faces that are not certified within Eps of the input. The steps above ask for every face they make, but not every face is made by them: those that stay as they were inserted lie on the
+        /// simplified surface (whose first stage is only sampled, on large inputs), and the tubes of Repair are made by their distance from a point
+        /// </summary>
+        public int NotCertified()
+        {
+            int n = 0;
+            for (int t = 0; t < M.NT; ++t) {
+                if (!M.Alive(t) || M.Label[t] != 1) continue;
+                for (int f = 0; f < 4; ++f) {
+                    int nb = M.Neighbour(t, f); if (nb >= 0 && M.Label[nb] == 1) continue;
+                    Work.Add(1, "the border was checked"); if (!within(M.V[4 * t + EnvelopeTetComplex.F[3 * f]], M.V[4 * t + EnvelopeTetComplex.F[3 * f + 1]], M.V[4 * t + EnvelopeTetComplex.F[3 * f + 2]])) n++;
+                }
+            }
+            return n;
         }
         // where the edges had to be small on the way, they may be long again as long as the energy stays below KeepBelow
         void coarsen()

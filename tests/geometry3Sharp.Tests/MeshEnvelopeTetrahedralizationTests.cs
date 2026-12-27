@@ -183,6 +183,39 @@ namespace geometry3Sharp.Tests
             planted(plate, moved, "the volume is off by 6 %", t => t.MaxVolumeError = 0.05, true);
         }
 
+        // the tolerance is checked on every face of the finished border, also on those that no step of the improvement made
+        [Fact]
+        public void ABorderOutsideTheTolerance_IsRefused()
+        {
+            DMesh3 input = Box(0, 0, 0, 10, 10, 10); double out_by = 0;
+            MeshEnvelopeTetrahedralization t = Tets(input, x => x.ImprovedForTest = m => {
+                int v = Enumerable.Range(0, m.NV).Where(i => m.VT[i].N > 0 && !m.Hull[i] && m.VT[i].A.Take(m.VT[i].N).Any(k => m.Label[k] == 1)).OrderByDescending(i => m.P[i].x + m.P[i].y + m.P[i].z).First();
+                m.P[v] += out_by * new Vector3d(1, 1, 1).Normalized; });
+            Assert.Equal(TetStatus.Success, t.Status);
+            // (the cube's diagonal is between 1 and 2 there, so the tolerance is between 0.001 and 0.002)
+            out_by = 0.0005; Assert.True(t.Compute(), t.Error); out_by = 0.0045; Assert.False(t.Compute());
+            Assert.Equal(TetStatus.InputNotFollowed, t.Status); Assert.Contains("not shown to be within the tolerance", t.Error); Assert.DoesNotContain("; ", t.Error); Assert.NotNull(t.Result); Assert.Equal(1, t.Counts["tries"]);
+        }
+
+        // in a wall thinner than twice the tolerance every point is near the input, so its rim could move in and no limit would see it
+        [Fact]
+        public void TheRimOfAVeryThinFin_StaysWhereItIs()
+        {
+            DMesh3 input = And(Box(0, 0, 0, 10, 10, 10), Box(9, 3, 4.985, 14, 5, 5.015)); MeshEnvelopeTetrahedralization t = Tets(input); AssertGood(t, input); Assert.Equal(0, t.Counts["thin_places_lost"]);
+            var tree = new DMeshAABBTree3(t.Result.ToSurfaceMesh(), true); double size = input.GetBounds().DiagonalLength;
+            for (int i = 0; i <= 20; ++i) foreach (Vector3d p in new[] { new Vector3d(14, 3 + 0.1 * i, 5), new Vector3d(10 + 0.2 * i, 3, 5), new Vector3d(10 + 0.2 * i, 5, 5) }) { tree.FindNearestTriangle(p, out double d2); Assert.InRange(Math.Sqrt(d2) / size, 0, 0.0015); }
+            // outside the fin a few vertices have very many tets; asking all of them for every short edge took 94 million steps in place of 13
+            Assert.InRange(t.Counts["work"], 1, 30000000);
+        }
+
+        // above 20,000 triangles the surface is simplified in two stages
+        [Fact]
+        public void ALargeInput_IsSimplifiedInTwoStages_AndStaysWithinTheTolerance()
+        {
+            DMesh3 input = And(Ball(5, 45), Box(4, -0.05, -3, 9, 0.05, 3)); Assert.True(input.TriangleCount > 20000); MeshEnvelopeTetrahedralization t = Tets(input); AssertGood(t, input);
+            Assert.InRange(t.Counts["surface_triangles"], 100, 6000); Assert.InRange(t.Result.Tets.Count, 1000, 30000); Assert.Equal(TetMeshFidelity.TopologyResult.Same, t.Fidelity.SolidTopology);
+        }
+
         [Fact]
         public void FlatTets_HaveTheirOwnStatus()
         {
