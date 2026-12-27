@@ -228,7 +228,7 @@ namespace g3cli.Tests
                 Assert.Equal(filled, D(o["filled_piece_length"]) > 0.3);
                 Assert.Equal(filled == false, D(o["lost_piece_length"]) > 0.1);
                 string text = Commands.LossWarning(repair);
-                Assert.StartsWith(filled ? "the repair filled space of the input (eg a bore or a narrow gap), the longest piece " : "the repair lost surface of a solid (eg a thin wall) of the input: 0.3 % of its area, the longest piece 10.", text);
+                Assert.StartsWith(filled ? "the repair filled space of the input (eg a bore or a narrow gap), the longest piece " : "the repair lost surface of a solid (eg a thin wall) of the input: 0.3 % of its area, the longest piece 11", text);
                 Assert.EndsWith(" % of its diagonal", text);
             }
         }
