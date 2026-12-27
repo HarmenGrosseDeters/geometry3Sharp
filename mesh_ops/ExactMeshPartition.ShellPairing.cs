@@ -362,6 +362,7 @@ namespace g3
                 public Dictionary<int, List<Index3i>> Tris = new Dictionary<int, List<Index3i>>();
                 public Dictionary<int, CellSize> Size = new Dictionary<int, CellSize>();
                 Dictionary<int, CellSize> net;
+                readonly Dictionary<int, ShellWalls> walls = new Dictionary<int, ShellWalls>();
 
                 // the size of a cell without what it holds
                 public CellSize Net(int s)
@@ -389,7 +390,8 @@ namespace g3
                 bool is_inside(int s, int c, Dictionary<int, AxisAlignedBox3d> boxes)
                 {
                     if (!box_contains(boxes[c], boxes[s].Min) || !box_contains(boxes[c], boxes[s].Max)) return false;
-                    return Exact != null ? Exact.shell_is_inside(Tris[s], Tris[c], Pos) : shell_is_inside_other_exact(Pos, Tris[s], Tris[c], boxes[c]);
+                    if (!walls.TryGetValue(c, out ShellWalls of)) walls[c] = of = new ShellWalls(Pos, Tris[c]);
+                    return Exact != null ? Exact.shell_is_inside(Tris[s], of, Pos) : shell_is_inside_other_exact(Pos, Tris[s], of, boxes[c]);
                 }
 
                 AxisAlignedBox3d box_of(int s)
@@ -436,15 +438,12 @@ namespace g3
 
             // shell_is_inside_other_exact at the exact points (pos: these rounded). At the rounded ones a corner that is closer to a wall than the rounding can
             // lie on the other side of it
-            internal bool shell_is_inside(List<Index3i> inner, List<Index3i> outer, Vector3d[] pos)
+            internal bool shell_is_inside(List<Index3i> inner, ShellWalls outer, Vector3d[] pos)
             {
-                var outerVerts = new HashSet<int>();
-                foreach (Index3i t in outer)
-                    for (int k = 0; k < 3; ++k) outerVerts.Add(t[k]);
                 foreach (Index3i t in inner)
                     for (int k = 0; k < 3; ++k) {
-                        if (outerVerts.Contains(t[k])) continue;
-                        int parity = ray_parity(Point(t[k]), pos[t[k]].z, pos[t[k]].z, outer, pos);
+                        if (outer.Corners.Contains(t[k])) continue;
+                        int parity = ray_parity(Point(t[k]), new AxisAlignedBox3d(pos[t[k]]), outer, pos);
                         if (parity >= 0) return parity == 1;
                     }
                 // (shells that touch at all corners)
@@ -453,21 +452,24 @@ namespace g3
                     BigInteger wa = b.W * c.W, wb = a.W * c.W, wc = a.W * b.W;
                     ExactPoint3 centre = ExactPoint3.CreateUnreduced(
                         a.X * wa + b.X * wb + c.X * wc, a.Y * wa + b.Y * wb + c.Y * wc, a.Z * wa + b.Z * wb + c.Z * wc, 3 * a.W * wa);
-                    int parity = ray_parity(centre, double.NegativeInfinity, double.PositiveInfinity, outer, pos);
+                    int parity = ray_parity(centre, box_of(t, pos), outer, pos);
                     if (parity >= 0) return parity == 1;
                 }
                 return false;
             }
 
-            // the number of walls of a closed shell in the direction (1, 0, 0) from p, modulo 2; low, high: rounded heights (z) with that of p in between.
+            // the number of walls of a closed shell in the direction (1, 0, 0) from p, modulo 2; about: a box with p rounded in it.
+            // (rounding keeps the order of coordinates: the ray misses all walls whose rounded boxes lie beside about, or before it)
             // Where the ray meets an edge, all walls at it lie before p or all behind it, and there is an even number of them. So it does not matter on which side
             // of the edge the ray goes past, if they all get the same answer. p must not lie on the shell: it gives -1 for most points in a wall that is not
             // parallel to the ray, but not for all, and none in a parallel one. (In the exact complex a corner of one shell is on another one only if it is
             // a corner of that one too)
-            int ray_parity(ExactPoint3 p, double low, double high, List<Index3i> shell, Vector3d[] pos)
+            int ray_parity(ExactPoint3 p, AxisAlignedBox3d about, ShellWalls shell, Vector3d[] pos)
             {
                 int parity = 0;
-                foreach (Index3i t in shell) {
+                double low = about.Min.z, high = about.Max.z;
+                foreach (int i in shell.AheadOf(about)) {
+                    Index3i t = shell.Tris[i];
                     bool a = is_above(t.a, p, low, high, pos), b = is_above(t.b, p, low, high, pos), c = is_above(t.c, p, low, high, pos);
                     if (a == b && b == c) continue;
                     if ((a != b && edge_is_beside(t.a, t.b, b, p)) ^ (b != c && edge_is_beside(t.b, t.c, c, p)) ^ (c != a && edge_is_beside(t.c, t.a, a, p))) {
@@ -792,21 +794,15 @@ namespace g3
 
         // Exact nesting test: tests whether closed shell inner lies strictly inside closed shell outer using
         // ExactRayTriangle.RayHitPerturbedDirection from a vertex of inner that is not one of outer, or the exact barycentre of a triangle of inner.
-        internal static bool shell_is_inside_other_exact(Vector3d[] pos, List<Index3i> inner, List<Index3i> outer, AxisAlignedBox3d outerBox)
+        internal static bool shell_is_inside_other_exact(Vector3d[] pos, List<Index3i> inner, ShellWalls outer, AxisAlignedBox3d outerBox)
         {
-            var outerVerts = new HashSet<int>();
-            for (int i = 0; i < outer.Count; ++i) {
-                Index3i t = outer[i];
-                outerVerts.Add(t.a); outerVerts.Add(t.b); outerVerts.Add(t.c);
-            }
-
             // First try a vertex of inner not in outer; fallback to triangle centroids if all vertices of inner touch outer.
             var seen = new HashSet<int>();
             for (int i = 0; i < inner.Count; ++i) {
                 Index3i t = inner[i];
                 for (int k = 0; k < 3; ++k) {
                     int gv = k == 0 ? t.a : (k == 1 ? t.b : t.c);
-                    if (!seen.Add(gv) || outerVerts.Contains(gv)) continue;
+                    if (!seen.Add(gv) || outer.Corners.Contains(gv)) continue;
                     Vector3d p = pos[gv];
                     if (!box_contains(outerBox, p))
                         return false;
@@ -826,12 +822,78 @@ namespace g3
             return false;
         }
 
-        static bool try_exact_ray_parity(Vector3d[] pos, Vector3d origin, List<Index3i> shell, out int hits)
+        /// <summary>
+        /// The triangles of a closed shell or a material, for many questions whether something lies inside: what all of them need is made once.
+        /// </summary>
+        internal sealed class ShellWalls
+        {
+            // building the tree takes about as long as this many scans of all triangles
+            const int ScansBeforeTree = 100;
+
+            readonly Vector3d[] pos;
+            public readonly List<Index3i> Tris;
+            readonly List<int> ahead = new List<int>();
+            HashSet<int> corners;
+            TriangleBoxTree tree;
+            int scans;
+
+            internal bool HasTree => tree != null;
+
+            public ShellWalls(Vector3d[] pos, List<Index3i> tris)
+            {
+                this.pos = pos;
+                Tris = tris;
+            }
+
+            public HashSet<int> Corners {
+                get {
+                    if (corners == null) {
+                        corners = new HashSet<int>();
+                        foreach (Index3i t in Tris)
+                            for (int k = 0; k < 3; ++k) corners.Add(t[k]);
+                    }
+                    return corners;
+                }
+            }
+
+            /// <summary>
+            /// The triangles (indices into Tris) whose boxes meet about, or lie behind it seen along x: a ray in the direction (1, 0, 0) from a point in about misses
+            /// all others. The list is used again by the next call.
+            /// </summary>
+            public List<int> AheadOf(AxisAlignedBox3d about)
+            {
+                ahead.Clear();
+                if (tree == null && scans++ == ScansBeforeTree) tree = build_tri_tree(pos, Tris.ToArray());
+                if (tree != null) {
+                    about.Max.x = double.PositiveInfinity;
+                    tree.Query(about, ahead);
+                    return ahead;
+                }
+                for (int i = 0; i < Tris.Count; ++i) {
+                    Vector3d a = pos[Tris[i].a], b = pos[Tris[i].b], c = pos[Tris[i].c];
+                    if (!((a.y < about.Min.y && b.y < about.Min.y && c.y < about.Min.y) || (a.y > about.Max.y && b.y > about.Max.y && c.y > about.Max.y)
+                            || (a.z < about.Min.z && b.z < about.Min.z && c.z < about.Min.z) || (a.z > about.Max.z && b.z > about.Max.z && c.z > about.Max.z)
+                            || (a.x < about.Min.x && b.x < about.Min.x && c.x < about.Min.x)))
+                        ahead.Add(i);
+                }
+                return ahead;
+            }
+        }
+
+        static AxisAlignedBox3d box_of(Index3i t, Vector3d[] pos)
+        {
+            var box = new AxisAlignedBox3d(pos[t.a]);
+            box.Contain(pos[t.b]);
+            box.Contain(pos[t.c]);
+            return box;
+        }
+
+        static bool try_exact_ray_parity(Vector3d[] pos, Vector3d origin, ShellWalls shell, out int hits)
         {
             Vector3d dir = new Vector3d(1, 0, 0);
             hits = 0;
-            for (int i = 0; i < shell.Count; ++i) {
-                Index3i t = shell[i];
+            foreach (int i in shell.AheadOf(new AxisAlignedBox3d(origin))) {
+                Index3i t = shell.Tris[i];
                 int r = ExactRayTriangle.RayHitPerturbedDirection(origin, dir, pos[t.a], pos[t.b], pos[t.c]);
                 if (r == ExactRayTriangle.AtOrigin)
                     return false;
