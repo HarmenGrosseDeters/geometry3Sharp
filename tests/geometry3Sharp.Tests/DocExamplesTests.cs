@@ -2524,5 +2524,34 @@ namespace geometry3Sharp.Tests
             Assert.True(Invariance.Volume(loop.Mesh) > 0.0);
             Assert.True(loop.Frames[loop.Frames.Count - 1].Normal.Dot(loop.Frames[0].Normal) > 0.9);
         }
+
+        [Fact]
+        public void MeshBuffersExample_RoundTripsWindingOffsetGroupsAndPolyMesh()
+        {
+            var (original, roundTripped) = MeshBuffersExample.RoundTripWithWindingAndOffset();
+            Assert.NotNull(roundTripped);
+            Assert.Equal(original.VertexCount, roundTripped.VertexCount);
+            Assert.Equal(original.TriangleCount, roundTripped.TriangleCount);
+            Assert.True(roundTripped.IsClosed());
+            Assert.True(roundTripped.CheckValidity(false, FailMode.ReturnOnly));
+            double maxErr = 0;
+            foreach (int vid in original.VertexIndices())
+                maxErr = Math.Max(maxErr, original.GetVertex(vid).Distance(roundTripped.GetVertex(vid)));
+            Assert.True(maxErr < 1e-5, $"UTM local float round-trip error {maxErr}");
+
+            IReadOnlyList<SurfaceMeshBuffersFloat> surfaces = MeshBuffersExample.SplitByFaceGroup();
+            Assert.Equal(2, surfaces.Count);
+            Assert.Equal(10, surfaces[0].GroupId);
+            Assert.Equal(20, surfaces[1].GroupId);
+            Assert.Equal(12, surfaces[0].Buffers.TriangleCount + surfaces[1].Buffers.TriangleCount);
+
+            float[] soup = MeshBuffersExample.ExportTriangleSoup(original);
+            Assert.Equal(9 * original.TriangleCount, soup.Length);
+
+            var (poly, triBuf) = MeshBuffersExample.PolygonMeshBuffers();
+            Assert.Equal(5, poly.VertexCount);
+            Assert.Equal(2, poly.FaceCount);
+            Assert.Equal(3, triBuf.TriangleCount);
+        }
     }
 }

@@ -73,11 +73,19 @@ namespace g3
                     FilledPieces += filled;
                     spots.Compact(out Tris, out Sheets, out Prov);
                     if (Audit())
-                        return Fans.KeepsCells(Pos, OrigPos, Tris, Sheets, SheetKeys)
+                        return Fans.KeepsCells(Pos, OrigPos, bounds_of_vertices(), Tris, Sheets, SheetKeys)
                             && audit_cross_material_nesting(Pos, Tris, Sheets, SheetKeys)
                             && (SheetFloor == null || !below_area_floor(Pos, Tris, Sheets, VComp, CompDiag, floors_of_added_sheets(SheetFloor, SheetKeys)));
                 }
                 return false;
+            }
+
+            // how far each vertex may be from its exact place
+            internal double[] bounds_of_vertices()
+            {
+                var bounds = new double[Pos.Length];
+                for (int v = 0; v < bounds.Length; ++v) bounds[v] = Owner.vert_d2_bound(v, VComp, CompMaxAbs, CompDiag);
+                return bounds;
             }
 
             /// <summary> Lists the defects of the complex. True if there are none. </summary>

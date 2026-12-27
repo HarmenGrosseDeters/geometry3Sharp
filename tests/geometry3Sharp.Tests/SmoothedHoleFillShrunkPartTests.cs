@@ -68,6 +68,7 @@ namespace geometry3Sharp.Tests
         }
 
         // a tube of n sides with 'rows' rows of corners, open at the top (and at the bottom), with a box on its rim
+        // (12 sides with edges of 0.2 are no case for a test: the last digit of the sines, which differs between platforms, decides whether that fill is sound)
         static DMesh3 Tube(int n, int rows, double step, bool bottomOpen)
         {
             var m = new DMesh3();
@@ -93,8 +94,8 @@ namespace geometry3Sharp.Tests
         // the guard and no reason to refuse it. A short one loses the same and is refused, as that is more than a quarter. The
         // last one, of 6 sides and longer triangles, loses 6 percent of the part, but half the cube of the diameter
         [Theory]
-        [InlineData(12, 40, 0.5, 0.2, true)] [InlineData(12, 8, 0.5, 0.2, true)] [InlineData(12, 5, 0.5, 0.2, true)] [InlineData(12, 4, 0.5, 0.2, false)]
-        [InlineData(12, 4, 0.5, 0.1, false)] [InlineData(12, 3, 0.5, 0.2, false)] [InlineData(6, 40, 2, 0.4, false)]
+        [InlineData(16, 40, 0.5, 0.25, true)] [InlineData(16, 8, 0.5, 0.25, true)] [InlineData(16, 5, 0.5, 0.25, true)] [InlineData(16, 4, 0.5, 0.25, false)]
+        [InlineData(12, 4, 0.5, 0.1, false)] [InlineData(16, 3, 0.5, 0.25, false)] [InlineData(6, 40, 2, 0.4, false)]
         public void ASmallLossOfALongPart_IsNoReasonToRefuse(int n, int rows, double step, double edge, bool filled)
         {
             DMesh3 m = Tube(n, rows, step, false);
@@ -104,10 +105,27 @@ namespace geometry3Sharp.Tests
             if (filled) Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
         }
 
+        // the verdicts do not hang on the last digits of the corners
+        [Theory]
+        [InlineData(16, 8, 0.5, 0.25, true, true)] [InlineData(16, 6, 0.5, 0.25, true, true)] [InlineData(16, 5, 0.5, 0.25, false, true)]
+        [InlineData(16, 5, 0.5, 0.25, true, false)] [InlineData(16, 4, 0.5, 0.25, false, false)]
+        public void TheLastDigitsOfTheCorners_DoNotDecide(int n, int rows, double step, double edge, bool bottomOpen, bool filled)
+        {
+            for (int seed = 0; seed < 6; ++seed) {
+                DMesh3 m = Tube(n, rows, step, bottomOpen);
+                var random = new Random(seed);
+                foreach (int v in m.VertexIndices()) {
+                    Vector3d p = m.GetVertex(v);
+                    m.SetVertex(v, new Vector3d(p.x * (1 + random.Next(-1, 2) * 2.3e-16), p.y * (1 + random.Next(-1, 2) * 2.3e-16), p.z));
+                }
+                Assert.Equal(filled, FillTop(m, edge).Apply());
+            }
+        }
+
         // a part that has another opening: that is taken as closed by a fan. The same losses as those of the closed tube, but with 5 rows
         // the remeshing reaches the lower rim and leaves 0.76 of a volume of 6
         [Theory]
-        [InlineData(12, 8, 0.5, 0.2, true)] [InlineData(12, 6, 0.5, 0.2, true)] [InlineData(12, 5, 0.5, 0.2, false)] [InlineData(12, 4, 0.5, 0.2, false)] [InlineData(6, 40, 2, 0.4, false)]
+        [InlineData(16, 8, 0.5, 0.25, true)] [InlineData(16, 6, 0.5, 0.25, true)] [InlineData(16, 5, 0.5, 0.25, false)] [InlineData(16, 4, 0.5, 0.25, false)] [InlineData(6, 40, 2, 0.4, false)]
         public void WithAnotherOpening_ThatOneCountsAsClosed(int n, int rows, double step, double edge, bool filled)
         {
             DMesh3 m = Tube(n, rows, step, true), before = new DMesh3(m);
@@ -117,8 +135,8 @@ namespace geometry3Sharp.Tests
 
         // the same verdicts where the triangles face the other way, as those of a hollow do
         [Theory]
-        [InlineData(12, 5, 0.5, 0.2, false, true)] [InlineData(12, 4, 0.5, 0.2, false, false)] [InlineData(6, 40, 2, 0.4, false, false)]
-        [InlineData(12, 6, 0.5, 0.2, true, true)] [InlineData(12, 4, 0.5, 0.2, true, false)] [InlineData(6, 40, 2, 0.4, true, false)]
+        [InlineData(16, 5, 0.5, 0.25, false, true)] [InlineData(16, 4, 0.5, 0.25, false, false)] [InlineData(6, 40, 2, 0.4, false, false)]
+        [InlineData(16, 6, 0.5, 0.25, true, true)] [InlineData(16, 4, 0.5, 0.25, true, false)] [InlineData(6, 40, 2, 0.4, true, false)]
         public void TurnedInsideOut(int n, int rows, double step, double edge, bool bottomOpen, bool filled)
         {
             DMesh3 m = Tube(n, rows, step, bottomOpen);

@@ -631,6 +631,22 @@ namespace geometry3Sharp.Tests
             Assert.Contains(name + " is damaged", result.message);
         }
 
+        // packed data that cannot be unpacked: the error names the part too (the runtime's own message does not)
+        [Theory]
+        [InlineData(0, "_rels/.rels")]
+        [InlineData(1, "3D/model.model")]
+        [InlineData(2, "3D/other.model")]
+        public void Read_BrokenPackedData_IsAnErrorNamingThePart(int part, string name)
+        {
+            byte[] package = ThreePartPackage(CompressionLevel.Optimal);
+            int local = BitConverter.ToInt32(package, DirectoryRecords(package)[part] + 42);
+            int data = local + 30 + BitConverter.ToUInt16(package, local + 26) + BitConverter.ToUInt16(package, local + 28);
+            package[data] = 0x07;       // a deflate block of the reserved type
+            Read(package, out IOReadResult result);
+            Assert.Equal(IOCode.FileParsingError, result.code);
+            Assert.Contains(name + " is damaged", result.message);
+        }
+
         // a stream that cannot seek (a download, eg): the same meshes and the same errors
         sealed class ForwardStream : MemoryStream
         {
