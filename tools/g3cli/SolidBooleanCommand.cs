@@ -274,6 +274,7 @@ namespace g3cli
             args.Cancellation.ThrowIfCancellationRequested();
 
             var pipe = new SolidBooleanPipeline(meshes, op) {
+                RepairOnRefusal = false,      // (the command repairs only what input_repair asks for: its default refuses)
                 InputRoles = roles,
                 UncutSide = ParseEnumSnake<ExactMeshBoolean.SheetUncutSides>(args.String("uncut_side"), "uncut_side"),
                 InputRepair = ParseEnumSnake<SolidBooleanPipeline.InputRepairModes>(args.String("input_repair"), "input_repair"),

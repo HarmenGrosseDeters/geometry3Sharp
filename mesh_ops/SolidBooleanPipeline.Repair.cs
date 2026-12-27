@@ -109,7 +109,7 @@ namespace gs
                 auto.Apply();
                 if (auto.Mesh.TriangleCount == 0 || !ExactMeshBoolean.IsWindingClosed(auto.Mesh))
                     continue;
-                TurnCavitiesBack(input, auto.Mesh, out int filled);
+                int filled = auto.UnclearHollowSpaces;
                 ResultCheck check = ResultCheck.Run(new List<DMesh3> { input }, ExactMeshBoolean.Operations.Union, auto.Mesh, RepairOnRefusalMaxResultError, Cancellation, shareOnly: true);
                 if (check == null)
                     return null;
@@ -247,6 +247,7 @@ namespace gs
                 robustRefusal = robust.ResultReason != "" ? robust.ResultReason : "Apply() returned false";
                 return null;
             }
+            robust.CloseContacts();       // (as for RepairOnRefusal: what touches in the solid touches in the copy)
             if (ExactMeshBoolean.IsWindingClosed(robust.Mesh) && robust.Mesh.TriangleCount > 0) {
                 repaired = robust.Mesh;
                 return new SolidBooleanInputRepair { Index = i, Copy = repaired, Method = "MeshRobustRepair", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds, ResultReason = robust.ResultReason, UnclearShellsFilled = robust.UnclearShellsFilled, HollowSpacesPutBack = robust.HollowSpacesPutBack };
@@ -255,16 +256,22 @@ namespace gs
         }
 
         /// <summary>
-        /// MeshAutoRepair orients every component outward, so the wall of a hollow space becomes a second solid inside the first and the space is filled (nonzero rule). This turns components back
+        /// MeshAutoRepair (KeepHollowSpaces) orients every component outward first, so the wall of a hollow space becomes a second solid inside the first and the space is filled (nonzero rule). This turns components back
         /// so that the winding number is the absolute value of the one of the input as given: the same solid by the nonzero rule, and never negative where components do not cross. Which way a
         /// component runs in the input is taken from its triangles that the repair kept, by position or (moved by a weld) within KeptDistance of the diagonal; one without such triangles stays outward
         /// and does not count for those inside it. A component that crosses or touches another one is in it if most of its area is. Turned is only a component that is one of the input:
         /// more than 3/4 of its area is kept, or more than half and it is no sliver. Returns the number of components turned; left: those that run against the solid around them in the input, enclose
         /// something, and stay outward although they may be hollow spaces
         /// </summary>
-        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, out int left)
+        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, out int left) => TurnCavitiesBack(given, repaired, out left, out _, out _);
+
+        // mixed: components that nothing is around run both ways in the input, so some of them are turned wrong there, and a part inside another one may be too. Asked only if something is turned
+        // reaching: those of the turned ones of which more than a hundredth of the area lies outside the solid around them: a hollow space open to the outside, or a solid turned wrong that sticks out
+        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, out int left, out bool mixed, out int reaching)
         {
+            reaching = 0;
             left = 0;
+            mixed = false;
             var parts = new MeshConnectedComponents(repaired);
             parts.FindConnectedT();
             if (parts.Count < 2)
@@ -390,17 +397,19 @@ namespace gs
             var trees = new DMeshAABBTree3[count];
             var places = new Dictionary<(Vector3d, Vector3d, Vector3d), int>[count];
             var turn = new List<int>();
+            Func<int, int, int> aroundBy = (k, j) => {
+                if (j == k || way[j] == 0 || !box[j].Intersects(box[k]))
+                    return 0;
+                if (trees[j] == null) {
+                    trees[j] = new DMeshAABBTree3(new DSubmesh3(repaired, parts[j].Indices).SubMesh, true);
+                    places[j] = trianglesByPosition(trees[j].Mesh);
+                }
+                return timesAround(trees[j], places[j], repaired, parts[k].Indices, way[j] > 0 == way[k] > 0);
+            };
             for (int k = 0; k < count; ++k) {
                 int around = 0;     // the winding number of the input in front of component k
-                for (int j = 0; j < count && (hollow[k] || unclear[k]); ++j) {
-                    if (j == k || way[j] == 0 || !box[j].Intersects(box[k]))
-                        continue;
-                    if (trees[j] == null) {
-                        trees[j] = new DMeshAABBTree3(new DSubmesh3(repaired, parts[j].Indices).SubMesh, true);
-                        places[j] = trianglesByPosition(trees[j].Mesh);
-                    }
-                    around += Math.Sign(way[j]) * timesAround(trees[j], places[j], repaired, parts[k].Indices, way[j] > 0 == way[k] > 0);
-                }
+                for (int j = 0; j < count && (hollow[k] || unclear[k]); ++j)
+                    around += Math.Sign(way[j]) * aroundBy(k, j);
                 if (Math.Abs(around + Math.Sign(way[k])) >= Math.Abs(around))
                     continue;
                 if (hollow[k])
@@ -408,6 +417,20 @@ namespace gs
                 else
                     left++;
             }
+            bool outward = false, inward = false;
+            for (int k = 0; k < count && turn.Count > 0 && !(outward && inward); ++k) {
+                if (!hollow[k] || round[k] <= 1e-4 || (way[k] > 0 ? outward : inward))
+                    continue;
+                bool free = true;
+                for (int j = 0; j < count && free; ++j)
+                    free = aroundBy(k, j) == 0;
+                outward |= free && way[k] > 0;
+                inward |= free && way[k] < 0;
+            }
+            mixed = outward && inward;
+            foreach (int k in turn)
+                if (reachesOut(k, parts[k].Indices, repaired, way, box, trees, Math.Min(1e-4 * box[k].DiagonalLength, round[k] * Math.Sqrt(area[k]) / 24)))
+                    reaching++;
             foreach (int k in turn)
                 foreach (int t in parts[k].Indices)
                     repaired.ReverseTriOrientation(t);
@@ -460,6 +483,41 @@ namespace gs
                 if (x.Value > 0.5 * all)
                     return x.Key;
             return 0;
+        }
+
+        // more than a hundredth of the area of component k lies where the others enclose nothing that it could be cut out of (by the centroids of up to 64 triangles, moved in by depth: a wall on the skin of another one does not reach out)
+        static bool reachesOut(int k, int[] triangles, DMesh3 mesh, double[] way, AxisAlignedBox3d[] box, DMeshAABBTree3[] trees, double depth)
+        {
+            double all = 0, outside = 0;
+            var near = new List<int>();
+            for (int j = 0; j < trees.Length; ++j)
+                if (j != k && way[j] != 0 && trees[j] != null && box[j].Intersects(box[k]))
+                    near.Add(j);
+            int step = Math.Max(1, triangles.Length / 64);
+            for (int i = 0; i < triangles.Length; i += step) {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                mesh.GetTriVertices(triangles[i], ref a, ref b, ref c);
+                Vector3d p = (a + b + c) / 3 - depth * mesh.GetTriNormal(triangles[i]);
+                int around = 0;
+                bool on = false;
+                foreach (int j in near) {
+                    if (on)
+                        break;
+                    if (!box[j].Contains(p))
+                        continue;
+                    double w = trees[j].WindingNumber(p);
+                    int here = (int)Math.Round(w);
+                    on = Math.Abs(w - here) > 0.25;
+                    around += Math.Sign(way[j]) * here;
+                }
+                if (on)
+                    continue;
+                double area = mesh.GetTriArea(triangles[i]);
+                all += area;
+                if (Math.Abs(around + Math.Sign(way[k])) >= Math.Abs(around))
+                    outside += area;
+            }
+            return outside > 0.01 * all;
         }
 
         // the corners of a triangle in their cyclic order, the least first
@@ -688,9 +746,10 @@ namespace gs
             report.OnlyContacts = false;
             if (countCrossings && report.NotCleanReason == "self-intersections") {
                 if (MeshRepairMetrics.SelfIntersectionsAtMost(mesh, pairCap) > pairCap) {
-                    // (more intersecting pairs than the cap: not counted, so that a heavily self-intersecting result does not make the check
-                    // expensive; it cannot be told that they are contacts only)
-                    report.SelfIntersectingTriangles = -1;
+                    // (more intersecting pairs than the cap: crossings are not counted, so that a heavily self-intersecting result does not make the check expensive. Whether there is
+                    // one at all is still asked, with the vertices at one position as one, as below: it stops at the first. A solid of many parts that touch has that many pairs too)
+                    report.OnlyContacts = report.ContactsResult > 0 && MeshRepairMetrics.SelfIntersectionsByPosition(mesh, 0) == 0;
+                    report.SelfIntersectingTriangles = report.OnlyContacts ? 0 : -1;
                     return;
                 }
                 report.SelfIntersectingTriangles = CrossingTrianglesOfAll(mesh).Count;

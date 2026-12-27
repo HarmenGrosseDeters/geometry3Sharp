@@ -181,7 +181,7 @@ namespace geometry3Sharp.Tests
         public void OpenInput_IsRefusedByDefault()
         {
             // the default is Refuse: an open input fails with OpenInput, nothing is repaired
-            var p = new SolidBooleanPipeline(HoledSphere(), Soup(Sphere(new Vector3d(1.2, 0, 0), 1, 10)), U);
+            var p = new SolidBooleanPipeline(HoledSphere(), Soup(Sphere(new Vector3d(1.2, 0, 0), 1, 10)), U) { RepairOnRefusal = false };
             Assert.Equal(SolidBooleanPipeline.InputRepairModes.Refuse, p.InputRepair);
             Assert.False(p.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
@@ -283,16 +283,16 @@ namespace geometry3Sharp.Tests
         public void SheetRoute_ABucketWhoseRimIsOutside_CutsLikeItsClosedBox_AndWithTheRimInsideFallsBackToTheRepair()
         {
             // the bucket [1,3]^2 x [1,5], open at the top, above the cube [0,4]^3: as a sheet it removes what the closed box removes
-            var open = new SolidBooleanPipeline(new List<DMesh3> { RouteCube(4), RouteBox(1, 3, 1, 5, false) }, D);
+            var open = new SolidBooleanPipeline(new List<DMesh3> { RouteCube(4), RouteBox(1, 3, 1, 5, false) }, D) { RepairOnRefusal = false };
             open.Compute();
             AssertCleanSolid(open, 64 - 12, "bucket, rim outside");
             Assert.Empty(open.Report.RepairedInputs);
-            var closed = new SolidBooleanPipeline(new List<DMesh3> { RouteCube(4), RouteBox(1, 3, 1, 5, true) }, D);
+            var closed = new SolidBooleanPipeline(new List<DMesh3> { RouteCube(4), RouteBox(1, 3, 1, 5, true) }, D) { RepairOnRefusal = false };
             closed.Compute();
             AssertCleanSolid(closed, 64 - 12, "closed box");
             // the bucket [1,3]^3 with its rim inside the cube: the sheet role refuses (a free edge inside), and by default the run fails as before,
             // with the sheet's refusal in the error
-            var inside = new SolidBooleanPipeline(new List<DMesh3> { RouteCube(4), RouteBox(1, 3, 1, 3, false) }, D);
+            var inside = new SolidBooleanPipeline(new List<DMesh3> { RouteCube(4), RouteBox(1, 3, 1, 3, false) }, D) { RepairOnRefusal = false };
             Assert.False(inside.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, inside.Status);
             Assert.Equal(ExactMeshBoolean.BooleanStatus.OpenInput, inside.BooleanStatus);
@@ -300,7 +300,7 @@ namespace geometry3Sharp.Tests
             Assert.Contains("not closed", inside.Error);
             Assert.Contains("RimInsideWorkpiece", inside.Error);
             // with AutoRepair the fallback closes the bucket (its top) and the closed box is removed: a cavity
-            var repaired = new SolidBooleanPipeline(new List<DMesh3> { RouteCube(4), RouteBox(1, 3, 1, 3, false) }, D) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair };
+            var repaired = new SolidBooleanPipeline(new List<DMesh3> { RouteCube(4), RouteBox(1, 3, 1, 3, false) }, D) { RepairOnRefusal = false, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair };
             repaired.Compute();
             AssertCleanSolid(repaired, 64 - 8, "bucket, rim inside, AutoRepair");
             Assert.Single(repaired.Report.RepairedInputs);
@@ -314,24 +314,24 @@ namespace geometry3Sharp.Tests
             DMesh3 cube = RouteCube(4), sheet = RouteSheet(2, -1, 5);
             // a Union and an Intersection with an open input: refused as open, as before
             foreach (var operation in new[] { U, I }) {
-                var p = new SolidBooleanPipeline(new List<DMesh3> { cube, sheet }, operation);
+                var p = new SolidBooleanPipeline(new List<DMesh3> { cube, sheet }, operation) { RepairOnRefusal = false };
                 Assert.False(p.Compute());
                 Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
                 Assert.DoesNotContain("as a sheet", p.Error);
             }
             // an open first input (the workpiece) with a closed tool: refused as open, as before
-            var first = new SolidBooleanPipeline(new List<DMesh3> { RouteBox(0, 4, 0, 4, false), RouteBox(1, 3, 1, 5, true) }, D);
+            var first = new SolidBooleanPipeline(new List<DMesh3> { RouteBox(0, 4, 0, 4, false), RouteBox(1, 3, 1, 5, true) }, D) { RepairOnRefusal = false };
             Assert.False(first.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, first.Status);
             Assert.DoesNotContain("as a sheet", first.Error);
             // an open workpiece and an open tool: the sheet role needs a closed first input, so the run falls back and is refused as open
-            var both = new SolidBooleanPipeline(new List<DMesh3> { RouteBox(0, 4, 0, 4, false), sheet }, D);
+            var both = new SolidBooleanPipeline(new List<DMesh3> { RouteBox(0, 4, 0, 4, false), sheet }, D) { RepairOnRefusal = false };
             Assert.False(both.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, both.Status);
             Assert.Contains("WorkpieceNotClosed", both.Error);
             // closed inputs: nothing changes (the same result with and without stated roles)
-            var plain = new SolidBooleanPipeline(new List<DMesh3> { cube, RouteBox(1, 3, 1, 5, true) }, D);
-            var stated = new SolidBooleanPipeline(new List<DMesh3> { cube, RouteBox(1, 3, 1, 5, true) }, D) { InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Solid } };
+            var plain = new SolidBooleanPipeline(new List<DMesh3> { cube, RouteBox(1, 3, 1, 5, true) }, D) { RepairOnRefusal = false };
+            var stated = new SolidBooleanPipeline(new List<DMesh3> { cube, RouteBox(1, 3, 1, 5, true) }, D) { RepairOnRefusal = false, InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Solid } };
             Assert.True(plain.Compute() && stated.Compute());
             Assert.Equal("", Invariance.Difference(plain.Result, stated.Result));
         }
@@ -340,10 +340,10 @@ namespace geometry3Sharp.Tests
         public void SheetRoute_InvariantOverTheSimilarities_PowersOfTwoBitForBit()
         {
             DMesh3 cube = RouteCube(4), bucket = RouteBox(1, 3, 1, 5, false);
-            var p0 = new SolidBooleanPipeline(new List<DMesh3> { cube, bucket }, D);
+            var p0 = new SolidBooleanPipeline(new List<DMesh3> { cube, bucket }, D) { RepairOnRefusal = false };
             Assert.True(p0.Compute(), p0.Error);
             foreach (Similarity s in Similarity.All()) {
-                var p = new SolidBooleanPipeline(new List<DMesh3> { Invariance.Transformed(cube, s), Invariance.Transformed(bucket, s) }, D);
+                var p = new SolidBooleanPipeline(new List<DMesh3> { Invariance.Transformed(cube, s), Invariance.Transformed(bucket, s) }, D) { RepairOnRefusal = false };
                 Assert.True(p.Compute(), s.Name + ": " + p.Status + " " + p.Error);
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result));
                 Assert.Empty(p.Report.RepairedInputs);
@@ -354,7 +354,7 @@ namespace geometry3Sharp.Tests
                     Assert.True(Math.Abs(Invariance.Volume(p.Result) - expected) <= 1e-4 * expected, s.Name + ": the volume");
                 }
                 // the fallback is the same in every frame: the rim inside is refused
-                var refused = new SolidBooleanPipeline(new List<DMesh3> { Invariance.Transformed(cube, s), Invariance.Transformed(RouteBox(1, 3, 1, 3, false), s) }, D);
+                var refused = new SolidBooleanPipeline(new List<DMesh3> { Invariance.Transformed(cube, s), Invariance.Transformed(RouteBox(1, 3, 1, 3, false), s) }, D) { RepairOnRefusal = false };
                 Assert.False(refused.Compute());
                 Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, refused.Status);
                 Assert.Contains("RimInsideWorkpiece", refused.Error);
@@ -364,7 +364,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SheetRoute_Reuse_AndParallelEqualsSerial()
         {
-            var p = new SolidBooleanPipeline(new List<DMesh3> { RouteCube(4), RouteBox(1, 3, 1, 5, false) }, D);
+            var p = new SolidBooleanPipeline(new List<DMesh3> { RouteCube(4), RouteBox(1, 3, 1, 5, false) }, D) { RepairOnRefusal = false };
             Assert.True(p.Compute(), p.Error);
             DMesh3 first = new DMesh3(p.Result);
             Assert.True(p.Compute(), p.Error);
@@ -381,14 +381,14 @@ namespace geometry3Sharp.Tests
             // serial and parallel, repeated
             gParallel.SerialOnThisThread = true;
             try {
-                var serial = new SolidBooleanPipeline(new List<DMesh3> { RouteCube(4), RouteBox(1, 3, 1, 5, false) }, D);
+                var serial = new SolidBooleanPipeline(new List<DMesh3> { RouteCube(4), RouteBox(1, 3, 1, 5, false) }, D) { RepairOnRefusal = false };
                 Assert.True(serial.Compute(), serial.Error);
                 Assert.Equal("", Invariance.Difference(first, serial.Result));
             } finally {
                 gParallel.SerialOnThisThread = false;
             }
             for (int run = 0; run < 3; ++run) {
-                var again = new SolidBooleanPipeline(new List<DMesh3> { RouteCube(4), RouteBox(1, 3, 1, 5, false) }, D);
+                var again = new SolidBooleanPipeline(new List<DMesh3> { RouteCube(4), RouteBox(1, 3, 1, 5, false) }, D) { RepairOnRefusal = false };
                 Assert.True(again.Compute(), again.Error);
                 Assert.Equal("", Invariance.Difference(first, again.Result));
             }
@@ -399,7 +399,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 holed = HoledSphere();
             int triangles = holed.TriangleCount;
-            var p = new SolidBooleanPipeline(holed, Soup(Sphere(new Vector3d(1.2, 0, 0), 1, 10)), U) { InputRepair = SolidBooleanPipeline.InputRepairModes.Refuse };
+            var p = new SolidBooleanPipeline(holed, Soup(Sphere(new Vector3d(1.2, 0, 0), 1, 10)), U) { RepairOnRefusal = false, InputRepair = SolidBooleanPipeline.InputRepairModes.Refuse };
             Assert.False(p.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
             Assert.Null(p.Result);
@@ -486,7 +486,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 holed = HoledSphere();
             var p = new SolidBooleanPipeline(holed, Soup(Sphere(new Vector3d(1.2, 0, 0), 1, 10)), U) {
-                InputRepair = SolidBooleanPipeline.InputRepairModes.Refuse,
+                RepairOnRefusal = false, InputRepair = SolidBooleanPipeline.InputRepairModes.Refuse,
                 ConfigureBoolean = op => { op.AllowOpenMeshes = true; op.StrictRounding = false; }
             };
             Assert.False(p.Compute());
@@ -739,7 +739,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void BooleanStatus_IsSetAfterABooleanFailure()
         {
-            var p = new SolidBooleanPipeline(HoledSphere(), Sphere(new Vector3d(1.2, 0, 0), 1, 10), U) { InputRepair = SolidBooleanPipeline.InputRepairModes.Refuse };
+            var p = new SolidBooleanPipeline(HoledSphere(), Sphere(new Vector3d(1.2, 0, 0), 1, 10), U) { RepairOnRefusal = false, InputRepair = SolidBooleanPipeline.InputRepairModes.Refuse };
             Assert.False(p.Compute());
             Assert.Equal(ExactMeshBoolean.BooleanStatus.OpenInput, p.BooleanStatus);
         }

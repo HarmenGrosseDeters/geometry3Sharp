@@ -33,8 +33,8 @@ namespace gs
                 tris[i] = new List<int>();
             foreach (int t in input.TriangleIndices())
                 tris[componentOf[input.GetTriangle(t).a]].Add(t);
-            var passedMesh = new DMesh3();
-            var restMesh = new DMesh3();
+            var passedMesh = DMesh3.WithoutNormals();
+            var restMesh = DMesh3.WithoutNormals();
             var boxesOut = new List<AxisAlignedBox3d>();
             for (int i = 0; i < boxes.Count; ++i) {
                 bool alone = true;
@@ -47,10 +47,10 @@ namespace gs
                         part = null;
                 }
                 if (part != null) {
-                    MeshEditor.Append(passedMesh, part);
+                    MeshEditor.AppendKeepingNormals(passedMesh, part);
                     boxesOut.Add(boxes[i]);
                 } else {
-                    MeshEditor.Append(restMesh, new DSubmesh3(input, tris[i]).SubMesh);
+                    MeshEditor.AppendKeepingNormals(restMesh, new DSubmesh3(input, tris[i]).SubMesh);
                 }
             }
             if (boxesOut.Count == 0)

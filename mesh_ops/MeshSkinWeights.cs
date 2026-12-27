@@ -521,7 +521,7 @@ namespace g3
                 }
                 result.SetVertex(v, q);
             }
-            if (result.HasVertexNormals) MeshNormals.QuickCompute(result);
+            if (result.HasVertexNormals || result.NormalsLeftOut) MeshNormals.QuickCompute(result);
             return result;
         }
     }

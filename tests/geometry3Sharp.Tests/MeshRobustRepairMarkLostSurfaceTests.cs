@@ -157,7 +157,9 @@ namespace geometry3Sharp.Tests
             DMesh3 result = Box(new Vector3d(0.5, 0.5, 0.495), new Vector3d(.5, .5, .495));
             var r = Run(m, c => { GridOnly(c); c.RepairF = x => result; });
             Assert.InRange(r.LostSurfaceShare, 0.004, 0.006);
-            Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+            // (the rod has the mark by its length alone)
+            Assert.InRange(r.LostPieceLength, 0.9, 1);
+            Assert.Equal(MeshRobustRepair.Losses.OuterSurface, r.ResultLosses);
         }
 
         [Fact]

@@ -1135,7 +1135,7 @@ namespace gs
 
             if (res == null || res.TriangleCount == 0) {
                 if (Mode == OffsetModes.Inward) {
-                    Result = new DMesh3();
+                    Result = DMesh3.WithoutNormals();
                     Status = OffsetStatus.Empty;
                     RoundingClean = SafeRounding && booleanRoundingClean;
                     return true;
@@ -1229,7 +1229,7 @@ namespace gs
 
                     if (res.TriangleCount == 0) {
                         if (Mode == OffsetModes.Inward && worldRepairOk) {
-                            Result = new DMesh3();
+                            Result = DMesh3.WithoutNormals();
                             Status = OffsetStatus.Empty;
                             RoundingClean = booleanRoundingClean;       // (as the other Empty path; it was true whatever the boolean's rounding, #1786)
                             return true;
