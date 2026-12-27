@@ -49,6 +49,7 @@ namespace geometry3Sharp.Tests
                 case "xyz": return new XYZFormatReader();
                 case "xyz-points": return new XYZFormatReader();       // positions only
                 case "3mf": return new ThreeMFFormatReader();
+                case "3mf-ext": return new ThreeMFFormatReader();   // basematerials, m:colorgroup, t:trianglesets, and b:beamlattice
                 case "glb": return new GLTFFormatReader();
                 case "gltf": return new GLTFFormatReader();       // the text container, buffers embedded as data URIs
                 case "g3mesh": return new BinaryG3FormatReader();
@@ -127,10 +128,47 @@ namespace geometry3Sharp.Tests
             return ms.ToArray();
         }
 
+        static byte[] WriteThreeMFExt()
+        {
+            DMesh3 mesh = MeshFormatTestUtil.AttributeSphere(new Vector3d(1, 2, 3));
+            mesh.EnableTriangleGroups();
+            var triProps = new List<ThreeMFTriangleProperty>(mesh.TriangleCount);
+            int k = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                mesh.SetTriangleGroup(tid, (k % 2) + 1);
+                triProps.Add((k % 2 == 0) ? new ThreeMFTriangleProperty(1, k % 2) : new ThreeMFTriangleProperty(2, 0, 1, 0));
+                k++;
+            }
+            var lattice = new BeamLattice3 { DefaultRadius = 0.2, DefaultCapMode = BeamLatticeCapMode.Sphere };
+            lattice.Nodes.Add(new Vector3d(5, 0, 0));
+            lattice.Nodes.Add(new Vector3d(7, 0, 0));
+            lattice.Beams.Add(new BeamLatticeBeam(0, 1, 0.2, 0.15, BeamLatticeCapMode.Hemisphere, BeamLatticeCapMode.Butt));
+            var ext = new ThreeMFWriteExtensions { WriteTriangleSetsFromGroups = true };
+            ext.PropertyGroups[1] = ThreeMFPropertyGroup.CreateBaseMaterials(1, new[] {
+                new ThreeMFBaseMaterial("A", new Colorb(255, 0, 0, 255)),
+                new ThreeMFBaseMaterial("B", new Colorb(0, 0, 255, 200))
+            });
+            ext.PropertyGroups[2] = ThreeMFPropertyGroup.CreateColorGroup(2, new[] {
+                new Colorb(0, 255, 0, 255),
+                new Colorb(255, 255, 0, 128)
+            });
+            ext.MeshExtensions = new List<ThreeMFMeshWriteExtensions> {
+                new ThreeMFMeshWriteExtensions { ObjectPropertyGroupId = 1, ObjectPropertyIndex = 0, TriangleProperties = triProps },
+                new ThreeMFMeshWriteExtensions { BeamLattice = lattice }
+            };
+            using (var ms = new MemoryStream()) {
+                var meshes = new List<WriteMesh> { new WriteMesh(mesh, "sphere"), new WriteMesh(null, "lattice") };
+                Assert.Equal(IOCode.Ok, new ThreeMFWriter().Write(ms, meshes, null, WriteOptions.Defaults, ext).code);
+                return ms.ToArray();
+            }
+        }
+
         static byte[] Write(string extension, bool binary)
         {
             if (extension == "font")
                 return WriteFont();
+            if (extension == "3mf-ext")
+                return WriteThreeMFExt();
             if (extension.EndsWith("obj-continued"))
                 return Encoding.UTF8.GetBytes(System.Text.RegularExpressions.Regex.Replace(
                     Encoding.UTF8.GetString(Write(extension.Replace("-continued", ""), binary)), @"(?m)^((?:v\w?|f) \S+) ", "$1 \\\n"));
@@ -138,6 +176,8 @@ namespace geometry3Sharp.Tests
                 return WriteObjGroupsMtl();
             if (IsPoly(extension))
                 return WritePoly(extension, binary);
+            if (extension == "materials-ply")
+                return MaterialComplexTests.Written(MaterialComplexTests.TwoTetrahedra(), binary);
             DMesh3 mesh = MeshFormatTestUtil.AttributeSphere(new Vector3d(1, 2, 3));
             if (extension == "xyz-points") {
                 DMesh3 plain = new DMesh3();
@@ -169,6 +209,7 @@ namespace geometry3Sharp.Tests
             yield return new object[] { "stl", false };
             yield return new object[] { "stl", true };
             yield return new object[] { "3mf", true };
+            yield return new object[] { "3mf-ext", true };
             yield return new object[] { "glb", true };
             yield return new object[] { "gltf", false };
             yield return new object[] { "obj", false };
@@ -185,6 +226,8 @@ namespace geometry3Sharp.Tests
             yield return new object[] { "poly-obj-continued", false };
             yield return new object[] { "poly-ply", false };
             yield return new object[] { "poly-ply", true };
+            yield return new object[] { "materials-ply", false };
+            yield return new object[] { "materials-ply", true };
         }
 
         /// <summary>One mutation of the input, described for the failure message.</summary>
@@ -271,6 +314,7 @@ namespace geometry3Sharp.Tests
             IOReadResult result = default(IOReadResult);
             DMesh3Builder builder = new DMesh3Builder();
             DPolyMesh poly = null;
+            MaterialComplex materials = null;
             long allocated = 0;
             Exception thrown = null;
             bool finished = Timed.Finishes(() => {
@@ -285,6 +329,8 @@ namespace geometry3Sharp.Tests
                         PolygonFont2d.ReadFont(new MemoryStream(data, false));      // (no IOReadResult: it returns or throws)
                     else if (extension.StartsWith("poly-obj"))
                         result = PolyMeshIO.ReadOBJ(new StreamReader(new MemoryStream(data, false), Encoding.UTF8), ReadOptions.Defaults, out poly);
+                    else if (extension == "materials-ply")
+                        result = MaterialComplexIO.ReadPLY(new BinaryReader(new MemoryStream(data, false)), ReadOptions.Defaults, out materials);
                     else if (extension == "poly-ply")
                         result = PolyMeshIO.ReadPLY(new BinaryReader(new MemoryStream(data, false)), ReadOptions.Defaults, out poly);
                     else
@@ -321,6 +367,14 @@ namespace geometry3Sharp.Tests
                     return "Ok with non-finite coordinates";
                 if (poly.FaceOffsets.Count != poly.FaceCount + 1 || poly.FaceOffsets[poly.FaceCount] != poly.FaceIndices.Count)
                     return "inconsistent face offsets";
+            }
+            if (extension == "materials-ply") {
+                if (materials == null) return "Ok without a complex";
+                if (materials.Mesh.VertexCount > data.Length || materials.Mesh.TriangleCount > data.Length)
+                    return $"Ok with {materials.Mesh.VertexCount} vertices / {materials.Mesh.TriangleCount} triangles from {data.Length} bytes";
+                foreach (int t in materials.Mesh.TriangleIndices())
+                    if (materials.Materials[t].b < 0 || materials.Materials[t].a <= materials.Materials[t].b) return "Ok with invalid materials at triangle " + t;
+                if (requireFinite && materials.Mesh.Vertices().Any(v => !v.IsFinite)) return "Ok with non-finite coordinates";
             }
             foreach (DMesh3 mesh in builder.Meshes) {
                 if (mesh.VertexCount > data.Length || mesh.TriangleCount > data.Length)
@@ -414,6 +468,70 @@ namespace geometry3Sharp.Tests
         // .g3mesh: an Ok result has finite coordinates (the reader rejects a stored NaN or infinity)
         [Fact]
         public void MutatedFiles_OkMeansFiniteCoordinates_G3Mesh() => AssertMutatedFilesReadSafely("g3mesh", true, true);
+
+        [Fact]
+        public void MutatedFiles_ReadSafely_ThreeMFExt_AllOptionsEnabled()
+        {
+            byte[] valid = WriteThreeMFExt();
+            Assert.Equal("", CheckThreeMFExtAllOptions(valid));
+            var failures = new List<string>();
+            for (int seed = 0; seed < CasesPerFormat; ++seed) {
+                var rand = new Random(seed * 7919 + 9341);
+                byte[] data = Mutate(valid, false, rand, out string what);
+                string failure = CheckThreeMFExtAllOptions(data);
+                if (failure != "")
+                    failures.Add($"3mf-ext-allopts seed {seed} ({what}): {failure}");
+                if (failure.StartsWith("no result"))
+                    break;
+            }
+            Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
+        }
+
+        static string CheckThreeMFExtAllOptions(byte[] data)
+        {
+            IOReadResult result = default(IOReadResult);
+            DMesh3Builder builder = new DMesh3Builder();
+            long allocated = 0;
+            Exception thrown = null;
+            bool finished = Timed.Finishes(() => {
+                try {
+#if NETCOREAPP
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+#endif
+                    System.Threading.Thread.CurrentThread.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+                    var reader = new ThreeMFReader {
+                        ApplyTriangleSetsToGroups = true,
+                        TransferColorsToVertices = true,
+                        TessellateBeamLattices = true
+                    };
+                    result = reader.Read(new MemoryStream(data, false), ReadOptions.Defaults, builder);
+#if NETCOREAPP
+                    allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+#endif
+                } catch (Exception e) {
+                    thrown = e;
+                }
+            }, TimeBudget);
+            if (!finished)
+                return $"no result after {TimeBudget.TotalSeconds} s";
+            if (thrown != null && ParseErrorTypes.Contains(thrown.GetType()) == false)
+                return "threw " + thrown.GetType().Name + ": " + thrown.Message + " at " + string.Join(" < ", (thrown.StackTrace ?? "").Split('\n').Select(l => l.Trim()).Where(l => l.Contains("g3.")).Take(2));
+            long budget = 64L * 1024 * 1024 + 4000L * data.Length;
+            if (allocated > budget)
+                return $"allocated {allocated / (1024 * 1024)} MB for {data.Length} bytes of input ({result.code})";
+            if (result.code != IOCode.Ok)
+                return "";
+            foreach (DMesh3 mesh in builder.Meshes) {
+                if (mesh.VertexCount > data.Length || mesh.TriangleCount > data.Length)
+                    return $"Ok with {mesh.VertexCount} vertices / {mesh.TriangleCount} triangles from {data.Length} bytes";
+                string problem = StructureProblem(mesh);
+                if (problem != "")
+                    return "Ok with an invalid mesh: " + problem;
+                if (mesh.Vertices().All(v => v.IsFinite) == false)
+                    return "Ok with non-finite coordinates";
+            }
+            return "";
+        }
 
         // ---- Triangle's .node / .poly / .ele (g3cli TrianglePolyFormat, also used by Meshing2Benchmark): text, read from strings ----
 

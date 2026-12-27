@@ -34,16 +34,20 @@ namespace g3
         /// <returns>The walls; empty without a successful <see cref="Compute"/>.</returns>
         public MaterialInterface[] Interfaces()
         {
-            if (Complex == null)
-                return new MaterialInterface[0];
+            return Complex == null ? new MaterialInterface[0] : interfaces_of(Complex, InterfaceMaterials);
+        }
+
+        // Interfaces, NeighborsOf, ExtractInterface and ExtractMaterial of a complex with the two materials of each triangle (also for MaterialComplex)
+        internal static MaterialInterface[] interfaces_of(NTMesh3 complex, Index2i[] materials)
+        {
             var walls = new SortedDictionary<(int, int), (double area, int count)>();
-            int maxT = Complex.MaxTriangleID;
+            int maxT = complex.MaxTriangleID;
             for (int tid = 0; tid < maxT; ++tid) {
-                if (!Complex.IsTriangle(tid)) continue;
-                Index2i im = InterfaceMaterials[tid];
+                if (!complex.IsTriangle(tid)) continue;
+                Index2i im = materials[tid];
                 walls.TryGetValue((im.a, im.b), out (double area, int count) sum);
-                Index3i t = Complex.GetTriangle(tid);
-                walls[(im.a, im.b)] = (sum.area + MathUtil.Area(Complex.GetVertex(t.a), Complex.GetVertex(t.b), Complex.GetVertex(t.c)), sum.count + 1);
+                Index3i t = complex.GetTriangle(tid);
+                walls[(im.a, im.b)] = (sum.area + MathUtil.Area(complex.GetVertex(t.a), complex.GetVertex(t.b), complex.GetVertex(t.c)), sum.count + 1);
             }
             var result = new List<MaterialInterface>(walls.Count);
             foreach (var w in walls)
@@ -55,13 +59,16 @@ namespace g3
         /// <returns>Material IDs; empty when the material does not exist or without a successful <see cref="Compute"/>.</returns>
         public int[] NeighborsOf(int materialId)
         {
+            return Complex == null ? new int[0] : neighbors_of(Complex, InterfaceMaterials, materialId);
+        }
+
+        internal static int[] neighbors_of(NTMesh3 complex, Index2i[] materials, int materialId)
+        {
             var result = new List<int>();
-            if (Complex == null)
-                return result.ToArray();
-            int maxT = Complex.MaxTriangleID;
+            int maxT = complex.MaxTriangleID;
             for (int tid = 0; tid < maxT; ++tid) {
-                if (!Complex.IsTriangle(tid)) continue;
-                Index2i im = InterfaceMaterials[tid];
+                if (!complex.IsTriangle(tid)) continue;
+                Index2i im = materials[tid];
                 int other = im.a == materialId ? im.b : (im.b == materialId ? im.a : 0);
                 if (other > 0)
                     add_sorted_unique(result, other);
@@ -78,21 +85,24 @@ namespace g3
         /// <returns>The wall; empty when there is none or without a successful <see cref="Compute"/>.</returns>
         public DMesh3 ExtractInterface(int materialId, int otherId)
         {
+            return Complex == null ? new DMesh3() : extract_interface(Complex, InterfaceMaterials, materialId, otherId);
+        }
+
+        internal static DMesh3 extract_interface(NTMesh3 complex, Index2i[] materials, int materialId, int otherId)
+        {
             var tris = new List<Index3i>();
-            if (Complex != null) {
-                int maxT = Complex.MaxTriangleID;
-                for (int tid = 0; tid < maxT; ++tid) {
-                    if (!Complex.IsTriangle(tid)) continue;
-                    Index2i im = InterfaceMaterials[tid];
-                    Index3i t = Complex.GetTriangle(tid);
-                    // (the normals of Complex point from im.a to im.b)
-                    if (im.a == materialId && im.b == otherId)
-                        tris.Add(t);
-                    else if (im.b == materialId && im.a == otherId)
-                        tris.Add(new Index3i(t.a, t.c, t.b));
-                }
+            int maxT = complex.MaxTriangleID;
+            for (int tid = 0; tid < maxT; ++tid) {
+                if (!complex.IsTriangle(tid)) continue;
+                Index2i im = materials[tid];
+                Index3i t = complex.GetTriangle(tid);
+                // (the normals of the complex point from im.a to im.b)
+                if (im.a == materialId && im.b == otherId)
+                    tris.Add(t);
+                else if (im.b == materialId && im.a == otherId)
+                    tris.Add(new Index3i(t.a, t.c, t.b));
             }
-            return build_manifold(Complex, tris);
+            return build_manifold(complex, tris);
         }
     }
 }
