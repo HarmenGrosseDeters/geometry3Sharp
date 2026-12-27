@@ -199,6 +199,7 @@ reducer.ReduceToTriangleCount(1000);
 ### Deviation Bounds, Guards & Modes
 
 - **`MaxDeviation` (one-sided certified bound):** Guarantees every point of the reduced mesh lies within `MaxDeviation` of the input using certified bounds (`TriangleDeviationBounds`). Thin input spikes or open rims can still be clipped.
+- **Strong reductions of thin walls:** without a bound a wall can lose a large piece, because the order of the collapses does not see how much of the old surface stays behind. On 180 models, 60 of them picked for thin walls, the largest distance was over 5 % of the diagonal on none at half of the triangles, on 7 at a quarter and on 34 at a tenth. Where that matters set `MaxDeviation` and `MaxDeviationTwoSided = true`: the reduction then stops above the target instead.
 - **`MaxDeviationTwoSided` (opt-in):** Also keeps every point of the input within `MaxDeviation` of the result, certifying the two-sided Hausdorff distance. Applies to `FastCollapsePass` as well (cannot be combined with post-reduction projection, custom `SetDeviationReference`, or external mesh edits between passes).
 - **`FastCollapseEndpointFallback` (opt-in, `FastCollapsePass` only):** When a midpoint collapse fails a guard (flip, fold-over, `MaxDeviation`, `PreventSelfIntersections`), retries collapsing onto the sharper endpoint while enforcing all bounds and constraints.
 - **`ReduceToMaxQuadricError(maxError)`:** Checks the final constrained collapse position's double-precision quadric error against `maxError` (note: quadric error is not a Hausdorff bound and does not cover `AfterRefinement` projection).
@@ -422,6 +423,35 @@ To cut a solid into pieces that fit together, or that are joined again later, cu
 - **Other failure statuses:** A split whose ranked planes and offset nudges use up the cap of 64 exact-cut attempts returns `CutFailed`. The final concavity guard returns `BudgetExceeded` when `MaxConcavity` is non-finite or above the threshold, also without a cap hit.
 - **Example:** [ConvexDecompositionExample.cs](../examples/ConvexDecompositionExample.cs)
 - **Design & pre-registration:** [CONVEX_DECOMPOSITION.md](../internal/design/CONVEX_DECOMPOSITION.md), issue [#3084](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3084).
+
+---
+
+## 3D Parametric Splines and Rail Sweeps
+
+- **Namespace & classes:** `g3.NURBSCurve3`, `g3.CatmullRomCurve3` (`CatmullRomParameterization`), `g3.RailSweepGenerator` (`RailFrameMode`, `RailSweepStatus`, `RailSweepResult`, `RailFrame`).
+- **3D NURBS (`NURBSCurve3`):** Arbitrary degree >= 1, positive weights, explicit knots, clamped open uniform (`CreateOpenUniform`), C^(p-1) periodic closed loops (`CreatePeriodicClosed`), exact rational circular arcs and circles (`CreateCircularArc`, `CreateCircle`), Boehm knot insertion (`InsertKnot`; sets `IsPeriodic = false` while keeping `IsClosed = true` on periodic loops), adaptive chord/angle tessellation (`SampleAdaptive`), and closest-point projection (`ClosestParameter`).
+- **`SampleAdaptive` margin:** Because `SampleAdaptive` checks three interior points per span (midpoint and quarter points), the true curve can exceed `maxChordError` slightly (up to ~5 %).
+- **Scale & precision:** Evaluation uses shifted, power-of-two scaled homogeneous 4D coordinates (Cox-de Boor / Piegl & Tiller) with per-span active weight scaling; positions, derivatives up to third order, tangents, curvature, and torsion remain finite across `2^-540`, `2^540`, and `1e8`. Read-only evaluation is thread-safe. `ArcLength` and `SampleArcLength` use adaptive 8-point Gauss-Legendre quadrature per span, subdividing until the two halves agree with the whole so strongly weighted rational curves stay accurate.
+- **3D Catmull-Rom (`CatmullRomCurve3`):** Supports `Uniform`, `Centripetal` (default, cusp-free), and `Chordal` knot spacing over open curves and closed loops (including 2-point loops). Uses Barry-Goldman pyramidal evaluation in local relative edge deltas with exponent tracking (no absolute phantom-point synthesis), avoiding overflow at `1e308` and chord ratios of `1e-160:1e160`.
+- **Rail sweeps (`RailSweepGenerator`):** Sweeps any `GeneralPolygon2d` (non-convex outer ring and optional holes) or `Polygon2d` along a `PolyLine3d`, `NURBSCurve3`, `CatmullRomCurve3`, or `IReadOnlyList<Vector3d>` rail. Default framing uses double-reflection Rotation Minimizing Frames (Wang et al. 2008) with zero 180-degree Frenet flips through inflection points.
+- **Modes & laws:** Supports `RotationMinimizing`, `FixedUpVector`, and `GuideCurve` modes, closed-loop twist closure (`CloseLoopTwist`), `InitialNormal` (overrides station 0 across all modes), and callbacks `TwistRadiansF`, `ScaleF`, and `Scale2DF`. On a closed loop (`ClosedLoop = true`), `TwistRadiansF(1) - TwistRadiansF(0)` must be an integer multiple of `2 * Math.PI` and combined scale at `s = 1` must match `s = 0` so the closing segment does not unwind or pinch (otherwise `Compute()` returns `InvalidInput`).
+- **Corner mitering:** `MiterLimit` (default `2.0`, at least `1`; `1.0` disables widening) matches `TubeGenerator.MiterLimit`: corner rings widen by `1 / cos(turn/2)` in the bend plane, capped by `MiterLimit` and half the shorter adjacent segment, falling back to unwidened bisector or chord rings where a segment would fold. Corners that could not be widened to `1 / cos(turn/2)` (locally narrowing the cross-section) are counted in `RailSweepResult.ClampedMiterCornerCount`.
+- **Caps & groups:** Open rails receive watertight locked-boundary end caps via `ConstrainedDelaunayMesh2` with exact 1-to-1 wall-to-cap vertex matching and no Steiner points. Face groups are `WallGroupId = 1`, `HoleWallGroupId = 2`, `StartCapGroupId = 3`, and `EndCapGroupId = 4`. Normalized `[0, 1]` UVs avoid `float` overflow; closed rings/loops share seam vertices without duplication, wrapping back to 0 across the closing quad.
+- **Verification & limits:** `SmoothNormals = false` omits vertex normals rather than splitting seams, preserving watertight topology. `VerifyClean` defaults to `true`: closed sweeps (`ClosedLoop` or `Capped`) run `MeshRobustRepair.NotCleanReason`, while uncapped open sweeps (`!ClosedLoop && !Capped`) run `MeshRobustRepair.FindDefects` excluding `NotClosed` so clean open tubes return `Success` while self-intersections, degenerates, bowties, and orientation defects return `NotClean`. Setting `VerifyClean = false` returns `SuccessUnverified` (`CleanlinessVerified = false`). Supports `ProgressCancel` and instance reuse.
+- **Sharp corners on finely sampled rails:** Where rail segments near a sharp corner are short relative to the profile radius (for example, a right angle with segments of `0.25` and a profile of radius `1`), the swept wall self-intersects and `Compute()` refuses it with `RailSweepStatus.NotClean`. Use fewer points around the corner or a smaller profile.
+- **Example:** [RailSweepExample.cs](../examples/RailSweepExample.cs)
+
+### `RailSweepGenerator` vs `TubeGenerator`
+
+| Feature | `TubeGenerator` (upstream `MeshGenerator`) | `RailSweepGenerator` |
+|---|---|---|
+| Profile | Single `Polygon2d` outer ring | `GeneralPolygon2d` (non-convex outer ring + optional holes) or `Polygon2d` |
+| End caps | Fan around `CapCenter` (foldovers on non-convex profiles) | Locked-boundary `ConstrainedDelaunayMesh2` (watertight, no Steiner points) |
+| Frames & laws | `Frame3f` parallel alignment (float); loop twist spread | Double-precision double-reflection RMF, `FixedUpVector`, `GuideCurve`, `TwistRadiansF`, `ScaleF`, `Scale2DF` |
+| Corner mitering | `MiterLimit` (default `2.0`, `>= 1`) | Same `MiterLimit` rule and default (`2.0`, `>= 1`), scaled in `2^-railExp` space, reporting `ClampedMiterCornerCount` |
+| Errors & checks | Throws on bad count/limit; no self-intersection check | Typed `RailSweepResult`; `VerifyClean = true` default (`NotClean` / `SuccessUnverified`), `ProgressCancel` |
+| Precision & seam | Float `Frame3f` (`ROBUSTNESS_SWEEP` S10); duplicates seam by default (`NoSharedVertices = true`) | Shifted double precision (`2^-540`, `2^540`, `1e8`); shared seam vertices, `[0, 1]` UVs |
+| When to pick | Simple convex tube on moderate coordinates using `MeshGenerator` API | Non-convex/hole profiles, spline rails, twist/scale laws, extreme scales, or verified-clean solids |
 
 ---
 

@@ -28,11 +28,13 @@ namespace g3
             var sw = Stopwatch.StartNew();
             var other = new ExactMeshMinkowskiSum(MeshA, MeshB) {
                 ReadOneSide = false,       // (they are read already)
+                LeftoverCure = false,
                 JoinConvexPatches = false, TreeGroupSize = Math.Max(TreeGroupSize, SinglePatchGroupSize), SafeRounding = SafeRounding, StrictRounding = StrictRounding,
                 RoundingMaxDisplacement = RoundingMaxDisplacement, UnionMode = UnionMode, SingleArrangementPatchLimit = SingleArrangementPatchLimit,
                 MaxConvexPointPairs = MaxConvexPointPairs, MaxPatchHulls = MaxPatchHulls, MaxArrangementPieces = MaxArrangementPieces, Cancellation = Cancellation
             };
             bool clean = other.Compute() && other.RoundingClean;
+            CuresForTests += other.CuresForTests;
             if (other.Status == MinkowskiStatus.Cancelled)
                 return fail(MinkowskiStatus.Cancelled, other.Error);
             if (clean) {

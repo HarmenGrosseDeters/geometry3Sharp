@@ -74,5 +74,24 @@ namespace g3.Examples
             wallOfCore = partition.ExtractInterface(1, 2);
             return partition.Interfaces();
         }
+
+        /// <summary>
+        /// Saves all materials of a partition in one PLY file, each wall once with the materials on both of its sides, and reads it back:
+        /// every material can be taken out of the file as a closed mesh. Returns null if a step fails.
+        /// </summary>
+        public static MaterialComplex SaveAndLoad(string path)
+        {
+            DMesh3 core = Box(new Vector3d(1, 1, 0), new Vector3d(2, 2, 3));
+            DMesh3 block = Box(new Vector3d(0, 0, 0), new Vector3d(3, 3, 3));
+            var partition = new ExactMeshPartition(new[] { core, block }) { StrictRounding = true };
+            if (!partition.Compute())
+                return null;
+
+            var walls = new MaterialComplex(partition.Complex, partition.InterfaceMaterials);
+            if (MaterialComplexIO.WriteFile(path, walls).code != IOCode.Ok)
+                return null;
+            IOReadResult read = MaterialComplexIO.ReadFile(path, ReadOptions.Defaults, out MaterialComplex loaded);
+            return read.code == IOCode.Ok ? loaded : null;      // loaded.ExtractMaterial(1) is the core
+        }
     }
 }
