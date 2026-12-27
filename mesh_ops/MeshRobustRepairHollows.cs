@@ -256,7 +256,7 @@ namespace gs
                 foreach (int t in comps[i].Indices)
                     component[t] = i;
             for (int k = 0; k < shells.Length; ++k)
-                if ((shells[k].Kind == Kinds.HollowFilled || shells[k].Kind == Kinds.HollowKept) && (lies_on_others(tree, component, shells[k]) || (shells[k].Outward && in_an_inward_shell(reading, shells, k))))
+                if ((shells[k].Kind == Kinds.HollowFilled || shells[k].Kind == Kinds.HollowKept) && (lies_on_others(tree, component, shells[k]) || (shells[k].Outward && in_an_inward_shell(reading, shells, k, inOne))))
                     shells[k].Kind = Kinds.None;
             mark_thin(shells, reading, result);
             return shells;
@@ -379,13 +379,14 @@ namespace gs
             return 2 * other > all;
         }
 
+        // (from inOne on: shells across several others. In a file that is inside out the bodies between others are among them, and what lies in a body is in no hollow space)
         // is shell k in the space of another shell? If k runs outward it is then a body in that space, also where a body around both with large holes does not reach with its winding number
-        static bool in_an_inward_shell(DMesh3 m, Shell[] shells, int k)
+        static bool in_an_inward_shell(DMesh3 m, Shell[] shells, int k, int inOne)
         {
             int[] own = shells[k].Triangles;
             int n = Math.Min(16, own.Length);
             for (int j = 0; j < shells.Length; ++j) {
-                if (j == k || shells[j].Box.Contains(shells[k].Box) == false)
+                if (j == k || (j >= inOne && shells[j].Kind != Kinds.HollowFilled && shells[j].Kind != Kinds.HollowKept) || shells[j].Box.Contains(shells[k].Box) == false)
                     continue;
                 var tree = new DMeshAABBTree3(new DSubmesh3(m, shells[j].Triangles).SubMesh, true);
                 int inside = 0;
