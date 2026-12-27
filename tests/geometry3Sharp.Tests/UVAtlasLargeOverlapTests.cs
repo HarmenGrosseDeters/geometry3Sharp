@@ -126,5 +126,41 @@ namespace geometry3Sharp.Tests
             Assert.False(g.splitByDistanceInstead(5001, 10, 1, 255));       // a small budget
             Assert.True(g.splitByDistanceInstead(5001, 10, 1, 256));
         }
+
+        // a flat plate of 60 x 60 cells with a hole and a flap that rises from one side of the hole at 30 degrees and is
+        // longer than the hole is wide: unfolded it lies on the plate
+        static DMesh3 PlateWithFlap()
+        {
+            const int n = 60, length = 10;
+            var m = new DMesh3();
+            var at = new int[n + 1, n + 1];
+            for (int x = 0; x <= n; ++x)
+                for (int y = 0; y <= n; ++y)
+                    at[x, y] = m.AppendVertex(new Vector3d(x, y, 0));
+            Action<int, int, int, int> quad = (a, b, c, d) => { m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d); };
+            for (int x = 0; x < n; ++x)
+                for (int y = 0; y < n; ++y)
+                    if (!(x >= 25 && x < 30 && y >= 25 && y < 35))
+                        quad(at[x, y], at[x + 1, y], at[x + 1, y + 1], at[x, y + 1]);
+            var row = new int[7];
+            for (int j = 0; j < 7; ++j) row[j] = at[25, 27 + j];
+            for (int i = 1; i <= length; ++i) {
+                var next = new int[7];
+                for (int j = 0; j < 7; ++j)
+                    next[j] = m.AppendVertex(new Vector3d(25 + Math.Sqrt(0.75) * i, 27 + j, 0.5 * i));
+                for (int j = 0; j < 6; ++j)
+                    quad(row[j], next[j], next[j + 1], row[j + 1]);
+                row = next;
+            }
+            return m;
+        }
+
+        [Fact]
+        public void SplitThatCuresTheOverlap_IsKept()
+        {
+            UVAtlasGenerator g = ByDistance(PlateWithFlap());
+            Assert.Equal(0, g.DistanceSplits);
+            Assert.Equal(2, g.ChartCount);
+        }
     }
 }
