@@ -26,6 +26,7 @@ static class Program
                 if (all != null) WriteOff(all, a[2]);
                 Console.WriteLine(all == null ? "{\"meshes\":0}" : "{\"meshes\":" + meshes + ",\"tris\":" + all.TriangleCount + "}");
                 return 0;
+            case "limits": return HollowCanary();
             case "trace": return Trace(a[1], a[2]);
             case "check": foreach (string f in a.Skip(1)) Check(f); return 0;
         }
@@ -123,6 +124,35 @@ static class Program
         return 0;
     }
 
+    static System.Reflection.FieldInfo Hollows(string field) => typeof(MeshRobustRepair).Assembly.GetType("gs.MeshRobustRepairHollows").GetField(field, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+    static int Between(int next) { int n = (int)Hollows("Between").GetValue(null); Hollows("Between").SetValue(null, next); return n; }
+
+    static object OldLimit(DMesh3 mesh, MeshRobustRepair now, bool nowOk)
+    {
+        Hollows("PartIsEnough").SetValue(null, false);
+        var old = new MeshRobustRepair(new DMesh3(mesh)) { MeasureResultVolumeIoU = true };
+        bool ok = old.Apply();
+        Hollows("PartIsEnough").SetValue(null, true); Between(0);
+        string say(MeshRobustRepair r, bool k) => (k ? "" : "refused: " + r.ResultReason + " ") + r.ResultPath + " tris " + r.Mesh.TriangleCount + " vol " + MeshMeasurements.VolumeArea(r.Mesh, r.Mesh.TriangleIndices(), r.Mesh.GetVertex).x.ToString("G9", System.Globalization.CultureInfo.InvariantCulture) + " filled " + r.HollowSpacesFilled + " back " + r.HollowSpacesPutBack + " losses " + r.ResultLosses;
+        string a = say(old, ok), b = say(now, nowOk);
+        return new Dictionary<string, object> { ["same"] = a == b, ["old"] = a, ["new"] = b };
+    }
+
+    // a hollow ball that the surface over the hole of its box crosses: a success with the limit of 4297, refused with that of 4331
+    static int HollowCanary()
+    {
+        DMesh3 m = new DMesh3(new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(Vector3d.Zero, 10 * Vector3d.One)) }.Generate().MakeDMesh(), false, MeshComponents.None);
+        m.RemoveTriangle(0); m.RemoveTriangle(5);
+        var ball = new DMesh3(new Sphere3Generator_NormalizedCube { Radius = 2, EdgeVertices = 4 }.Generate().MakeDMesh(), true, false, false, false);
+        if (MeshMeasurements.VolumeArea(ball, ball.TriangleIndices(), ball.GetVertex).x > 0) ball.ReverseOrientation();
+        MeshTransforms.Translate(ball, new Vector3d(2.6, 5, 2.6));
+        MeshEditor.Append(m, ball);
+        var r = new MeshRobustRepair(new DMesh3(m)); bool ok = r.Apply(); int between = Between(0);
+        var o = (Dictionary<string, object>)OldLimit(m, r, ok);
+        Console.WriteLine("canary limits " + between + " " + JsonSerializer.Serialize(o));
+        return between > 0 && !ok && !((string)o["old"]).StartsWith("refused") ? 0 : 1;
+    }
+
     static int Run(string dir, string path)
     {
         // (the JIT of a cold process is part of the time of the first operation only: one small boolean first)
@@ -141,6 +171,9 @@ static class Program
                 try { ok = rep.Apply(); } catch (Exception e) { row["exception"] = e.GetType().Name; }
                 row["repair_" + "AB"[i]] = ok ? rep.ResultPath.ToString() : "refused: " + rep.ResultReason;
                 if (ok) r[i] = rep.Mesh;
+                int between = Between(0);       // (run branch: a wall for which the limits of PRs 4297 and 4331 say different things; then the repair with the limit of 4297 too)
+                row["between_" + "AB"[i]] = between;
+                if (between > 0) row["old_limit_" + "AB"[i]] = OldLimit(i == 0 ? A : B, rep, ok);
                 if (rep.ResultLosses != MeshRobustRepair.Losses.None) row["losses_" + "AB"[i]] = rep.ResultLosses.ToString();      // (what the repair says it lost)
                 if (ok && !double.IsNaN(rep.ResultVolumeIoU)) row["iou_" + "AB"[i]] = Math.Round(rep.ResultVolumeIoU, 5);      // (what the repair itself could say about its result)
             }

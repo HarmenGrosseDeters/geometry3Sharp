@@ -557,6 +557,7 @@ def canary(fix=None):
         print("canary check", f, j)
         if ("self-intersections" not in j["defects"]) or (j["crossing"] == 0) != (f == "edge"): bad.append(f"touch or crossing: {j}")
     bad += canary_judge(d, join, clean) + canary_summary(d)
+    if subprocess.run(["dotnet", TOOL, "limits"]).returncode: bad.append("limits of 4297 and 4331")
     print("CANARY", "FAILED " + "; ".join(bad) if bad else "ok")
     shutil.rmtree(d, ignore_errors=True)
     return 1 if bad else 0
