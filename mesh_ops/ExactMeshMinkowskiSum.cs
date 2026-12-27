@@ -381,7 +381,7 @@ namespace g3
             bool exactInputs = true;
             double maxInputErr = 0.0;
 
-            var mesh = new DMesh3();
+            var mesh = DMesh3.WithoutNormals();
             var exactVerts = new ExactPoint3[sumHull.LocalVertices.Length];
             for (int i = 0; i < sumHull.LocalVertices.Length; ++i) {
                 ExactInt3 w = sumHull.LocalVertices[i] + totalShift;
@@ -703,7 +703,7 @@ namespace g3
             var at = new Vector3d[gm.UniqueLocalVertices.Length];
             foreach (int vid in gm.VertexLocalByVid.Keys)
                 at[gm.VertexToUnique[vid]] = gm.Source.GetVertex(vid);
-            var m = new DMesh3();
+            var m = DMesh3.WithoutNormals();
             foreach (List<Index3i> own in outward)
                 foreach (Index3i t in own)
                     m.AppendTriangle(m.AppendVertex(at[t.a]), m.AppendVertex(at[t.b]), m.AppendVertex(at[t.c]));

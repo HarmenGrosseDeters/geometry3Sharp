@@ -943,7 +943,7 @@ namespace gs
             }
             if (flat >= 0) return false;
             // the triangles near the moved ones, with these in their new place: nothing may cross there
-            var part = new DMesh3();
+            var part = DMesh3.WithoutNormals();
             var map = new Dictionary<int, int>();
             foreach (int t in near.Find(box).Union(mesh.VtxTrianglesItr(gone)).ToList()) {
                 Index3i v = mesh.GetTriangle(t);

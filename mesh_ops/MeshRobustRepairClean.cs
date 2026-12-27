@@ -108,11 +108,16 @@ namespace gs
                 else if (both > 0.5 * total && inner < 0.25 * total && outer < 0.25 * total)
                     flip[ci] = MeshMeasurements.VolumeArea(m, tris, m.GetVertex).x < 0;
             });
+            var turned = new HashSet<int>();        // vertices of turned parts: their normals turn with them
             for (int ci = 0; ci < closedComps.Count; ++ci) {
                 if (flip[ci] == false)
                     continue;
-                foreach (int tid in closedComps[ci])
+                foreach (int tid in closedComps[ci]) {
                     m.ReverseTriOrientation(tid);
+                    foreach (int v in m.GetTriangle(tid).array)
+                        if (m.HasVertexNormals && turned.Add(v))
+                            m.SetVertexNormal(v, -m.GetVertexNormal(v));
+                }
                 flipped++;
             }
             return m;
