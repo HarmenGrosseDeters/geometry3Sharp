@@ -700,8 +700,7 @@ namespace gs
 					filled = fallback.Fill();
 				}
 			}
-			replace_folded_fills();
-			replace_intersecting_fills();
+			replace_folded_fills(replace_intersecting_fills());
 		}
 
 
@@ -713,23 +712,27 @@ namespace gs
 
         // MinimalHoleFill runs unchecked here, so that every hole is closed (#2657). Its chords can cut through the surface: where a
         // fill meets the mesh and LiepaHoleFill (checked) has one that does not, that one is taken instead (#3810). All fills of a
-        // pass are judged in one query
-        void replace_intersecting_fills()
+        // pass are judged in one query. The fills that stay are returned
+        List<(EdgeLoop loop, MinimalHoleFill filler)> replace_intersecting_fills()
         {
             var fills = new List<(EdgeLoop loop, MinimalHoleFill filler)>(minimalFills);
             minimalFills.Clear();
             if (KeepIntersectingFills || fills.Count == 0 || Cancelled())
-                return;
+                return fills;
             HashSet<int> meeting = intersecting_fill_triangles(fills);
             if (meeting.Count == 0)
-                return;
+                return fills;
+            var stay = new List<(EdgeLoop loop, MinimalHoleFill filler)>();
             List<int>[] near = triangles_at_loops(fills, meeting, out Action<int> add);
             for (int k = 0; k < fills.Count; ++k) {
                 var (loop, filler) = fills[k];
-                if (Cancelled()) break;
+                if (Cancelled())
+                    return new List<(EdgeLoop loop, MinimalHoleFill filler)>();
                 int[] old = filler.FillTriangles;
-                if (Array.Exists(old, meeting.Contains) == false)
+                if (Array.Exists(old, meeting.Contains) == false) {
+                    stay.Add(fills[k]);
                     continue;
+                }
                 var removed = new List<(int tid, Index3i tv, int gid)>();
                 foreach (int tid in old) {
                     removed.Add((tid, Mesh.GetTriangle(tid), Mesh.HasTriangleGroups ? Mesh.GetTriangleGroup(tid) : -1));
@@ -749,8 +752,10 @@ namespace gs
                 if (ok == false) {
                     foreach (var r in removed)
                         Mesh.InsertTriangle(r.tid, r.tv, r.gid);
+                    stay.Add(fills[k]);
                 }
             }
+            return stay;
         }
 
         // for each fill that meets the mesh, the triangles that touch the box of its loop (one pass over the mesh for all); add: puts a new triangle into these lists

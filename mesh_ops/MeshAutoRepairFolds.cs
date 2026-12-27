@@ -10,9 +10,10 @@ namespace gs
         const int MaxFoldedLoop = 500;      // (the least-area triangulation is cubic in the loop's vertices)
         const double MinFoldedArea = 0.05;  // of the squared size of the loop: both layers over an opening that is 1/40 as wide as long
         const double MinFold = 2;           // a folded fill has this many times the least area
-        // Only where the least fill is flat, it is the right one. A fill of many times the least area that is not flat can be right, eg between boxes that share faces, or where the end of
-        // a thin leg is missing, whose front and back lie close to each other
-        const double Flat = 1.1;
+        // Where the least fill is flat, it is the right one. Elsewhere a fill of many times the least area can be right too, eg between boxes that share faces, or where the end of a thin leg
+        // is missing, whose front and back lie close to each other. But then they enclose the leg. A folded fill encloses nothing: the space between it and the least one, over the area that it
+        // has more, is thinner than this share of the loop's size (rims of door frames in a web model: up to 1.2e-4; ends of legs: from 8e-4)
+        const double Flat = 1.1, MaxFoldThickness = 3e-4, MaxFlatFoldThickness = 5e-3;
         internal int FoldedFillsForTests;
 
         sealed class FoldedFill
@@ -23,11 +24,12 @@ namespace gs
         }
 
         // MinimalHoleFill can close a long narrow hole that runs around an opening (the rim of a door frame) with a surface that covers the opening twice, there and
-        // back. A fill of much more than the least area that the loop needs is replaced by the triangulation of least area, but not by one that meets the mesh where the old one did not
-        void replace_folded_fills()
+        // back. A fill of much more than the least area that the loop needs is replaced by the triangulation of least area, but not by one that meets the mesh where the old one did not.
+        // After replace_intersecting_fills: where the old one meets the mesh, the fill of LiepaHoleFill is the better one
+        void replace_folded_fills(List<(EdgeLoop loop, MinimalHoleFill filler)> fills)
         {
             var folded = new List<FoldedFill>();
-            foreach (var (loop, filler) in minimalFills) {
+            foreach (var (loop, filler) in fills) {
                 if (Cancelled())
                     return;
                 List<Index3i> fill = unfolded_fill(loop, filler);
@@ -48,11 +50,8 @@ namespace gs
                 back.RemoveAll(f => Array.Exists(f.Added, meeting.Contains) && exchange(f, f.New));
             }
             foreach (FoldedFill f in folded) {
-                if (back.Contains(f)) {
-                    f.Filler.FillTriangles = f.Added;
+                if (back.Contains(f))
                     continue;
-                }
-                minimalFills.RemoveAll(x => x.filler == f.Filler);
                 foreach (int v in f.Filler.FillVertices)
                     if (Mesh.IsVertex(v) && Mesh.GetVtxEdgeCount(v) == 0)
                         Mesh.RemoveVertex(v);
@@ -109,7 +108,9 @@ namespace gs
             if (!(area > MinFold * vector.Length && area > MinFoldedArea * box.Diagonal.LengthSquared))
                 return null;
             List<Index3i> fill = least_area_fill(loop.Vertices, p, new HashSet<int>(filler.FillTriangles), out double least);
-            return fill != null && least <= Flat * vector.Length && area > MinFold * least ? fill : null;
+            if (fill == null || !(area > MinFold * least))
+                return null;
+            return space_between(filler.FillTriangles, fill) <= (least <= Flat * vector.Length ? MaxFlatFoldThickness : MaxFoldThickness) * box.Diagonal.Length * (area - least) ? fill : null;
         }
 
         /// <summary> a triangle with less than this share of its longest side squared is none: three corners on a straight edge cost no area, but leave a triangle without any </summary>
@@ -158,6 +159,18 @@ namespace gs
                 todo.Push(new Index2i(m, e.b));
             }
             return fill;
+        }
+
+        double space_between(int[] fill, List<Index3i> other)
+        {
+            Vector3d o = Mesh.GetVertex(other[0].a);
+            Func<Index3i, double> volume = t => (Mesh.GetVertex(t.a) - o).Dot((Mesh.GetVertex(t.b) - o).Cross(Mesh.GetVertex(t.c) - o));
+            double sum = 0;
+            foreach (int t in fill)
+                sum += volume(Mesh.GetTriangle(t));
+            foreach (Index3i t in other)
+                sum -= volume(t);
+            return Math.Abs(sum) / 6;
         }
 
         bool other_edge(int a, int b, HashSet<int> own)

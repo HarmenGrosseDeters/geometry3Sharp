@@ -99,10 +99,74 @@ namespace geometry3Sharp.Tests
                 m.AppendTriangle(i, j, p.Length + j);
                 m.AppendTriangle(i, p.Length + j, p.Length + i);
             }
-            var repair = new MeshAutoRepair(m);
+            var repair = new MeshAutoRepair(m) { KeepIntersectingFills = true };      // (as in MeshRobustRepair; else the fill of LiepaHoleFill is taken first)
             Assert.True(repair.Apply());
             Assert.True(repair.Mesh.IsClosed());
             Assert.Equal(replaced, repair.FoldedFillsForTests);
+        }
+
+        // three corners in a row on a straight edge cost no area, but the triangle between them has none: it would make a clean result unclean
+        [Fact]
+        public void CornersOnAStraightEdge_GiveNoTriangleWithoutArea()
+        {
+            var rnd = new Random(3);
+            for (int round = 0; round < 50; ++round) {
+                var c = new[] { new Vector3d(0, 0, 0), new Vector3d(4, 0, 0), new Vector3d(4, 3, 0), new Vector3d(0, 3, 0) };
+                var p = new List<Vector3d>();
+                for (int side = 0; side < 4; ++side)
+                    for (int k = 0, n = rnd.Next(1, 5); k < n; ++k)
+                        p.Add(Vector3d.Lerp(c[side], c[(side + 1) % 4], k / (double)n));
+                var m = new DMesh3();
+                foreach (Vector3d q in p)
+                    m.AppendVertex(q);
+                List<Index3i> fill = new MeshAutoRepair(m).least_area_fill(Enumerable.Range(0, p.Count).ToArray(), p.ToArray(), new HashSet<int>(), out double least);
+                if (p.Count == 4)
+                    continue;
+                Assert.Equal(p.Count - 2, fill.Count);
+                Assert.Equal(12, least, 9);
+                Assert.True(fill.TrueForAll(t => MathUtil.Area(p[t.a], p[t.b], p[t.c]) > 0.01));
+            }
+        }
+
+        // the end of a thin leg is missing: its fill has a front and a back close to each other and 7 times the least area, but it encloses the leg, and stays
+        [Fact]
+        public void TheEndOfAThinLeg_IsNoFold()
+        {
+            var p = new[] { new Vector3d(0.054, 0.199, 0.943), new Vector3d(1.893, -0.388, 1.091), new Vector3d(0, 0, 0), new Vector3d(-0.027, 0.154, 0.948), new Vector3d(0.531, 2.052, 0.654),
+                new Vector3d(2.370, 1.466, 0.803), new Vector3d(0.575, 1.973, 0.669) };
+            foreach (int turn in new[] { 0, 1 }) {
+                var m = new DMesh3();
+                foreach (double f in new[] { 1.0, 1.5 })
+                    foreach (Vector3d q in p)
+                        m.AppendVertex(new Vector3d(1, 0.8, 0.8) + f * (q - new Vector3d(1, 0.8, 0.8)));
+                for (int i = 0; i < p.Length; ++i) {
+                    int j = (i + 1) % p.Length;
+                    m.AppendTriangle(turn == 0 ? new Index3i(i, j, p.Length + j) : new Index3i(j, i, p.Length + j));
+                    m.AppendTriangle(turn == 0 ? new Index3i(i, p.Length + j, p.Length + i) : new Index3i(p.Length + j, i, p.Length + i));
+                }
+                var repair = new MeshAutoRepair(m) { KeepIntersectingFills = true };
+                repair.Apply();
+                Assert.Equal(0, repair.FoldedFillsForTests);
+            }
+        }
+
+        // something small stands where the least fill would run, beside the folded one, which stays
+        [Fact]
+        public void AFillThatMeetsTheMesh_DoesNotReplaceOneThatDoesNot()
+        {
+            foreach (double z in new[] { 0.0124, -3 }) {
+                DMesh3 m = Frame(0.5, 2, 0.05);
+                var c = new Vector3d(6.4246, 0.2864, z);
+                int a = m.AppendVertex(c), b = m.AppendVertex(c + 0.02 * Vector3d.AxisX), d = m.AppendVertex(c + 0.02 * Vector3d.AxisY), e = m.AppendVertex(c + 0.02 * Vector3d.AxisZ);
+                m.AppendTriangle(a, d, b);
+                m.AppendTriangle(a, b, e);
+                m.AppendTriangle(b, d, e);
+                m.AppendTriangle(d, a, e);
+                var repair = new MeshAutoRepair(m) { RemoveMode = MeshAutoRepair.RemoveModes.None };
+                Assert.True(repair.Apply());
+                Assert.Equal(z > 0 ? 0 : 1, repair.FoldedFillsForTests);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh, true));
+            }
         }
 
         // the smallest triangulation of a dented square runs from the dent to the opposite corner; where the mesh has that edge already it takes another way
