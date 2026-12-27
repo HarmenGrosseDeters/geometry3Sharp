@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
 """The FreeCAD parts library (github.com/FreeCAD/FreeCAD-library, its README: every part CC BY 3.0) as a source of closed CAD exports for #2964. Files are fetched on the runner, used and deleted.
-  parts_library.py count <clone without files>      licence texts, the STL files and their families: numbers and folder names only
+  parts_library.py count <clone>                    licence texts, the STL files and their families: numbers and folder names only
+  parts_library.py select <clone> <out.txt>         one random file of each family in random order, at most PER_FOLDER of one group of folders: id, path
 A family is a folder and a file name without its numbers, so the sizes of one screw are one family."""
 import collections
+import hashlib
 import os
+import random
 import re
 import subprocess
 import sys
 
 BYTES = (5_000, 50_000_000)
 LICENCE = re.compile(r"licen[cs]e|copying|copyright|cc[- ]by|creative ?commons|gpl|public domain|non-?commercial|all rights reserved", re.I)
+SEED = 2026122705
+PER_FOLDER = 8
+# folders whose own note names another licence than CC BY or none that is clear: LGPL, CC BY-SA, "cc", a text of their own
+OTHER_LICENCE = ("Mechanical Parts/Fasteners/Bolt Clearance Hole Cylinders/", "Mechanical Parts/Mountings/Gantry_plate/", "Medical Parts/Surgical mask strap/", "Medical Parts/01 Biomedical/")
 
 
 def files(clone):
@@ -53,5 +60,24 @@ def count(clone):
             print("LICENCE", p[:150], n, hits)
 
 
+def select(clone, out):
+    fam = collections.defaultdict(list)
+    for p, n in files(clone):
+        if p.lower().endswith(".stl") and BYTES[0] <= n <= BYTES[1] and not p.startswith(OTHER_LICENCE) and "\n" not in p:
+            fam[family(p)].append(p)
+    r, group, chosen = random.Random(SEED), collections.Counter(), []
+    for k in r.sample(sorted(fam), len(fam)):
+        p, g = r.choice(sorted(fam[k])), "/".join(k.split("|")[0].split("/")[:2])
+        if group[g] < PER_FOLDER:
+            group[g] += 1
+            chosen.append(p)
+    with open(out, "w") as f:
+        f.write("".join(f"{int(hashlib.sha256(p.encode()).hexdigest()[:8], 16):010d}\t{p}\n" for p in chosen))
+    print(f"{len(fam)} families, {len(chosen)} files chosen from {len(group)} groups of folders")
+
+
 if __name__ == "__main__":
-    count(sys.argv[2])
+    if sys.argv[1] == "select":
+        select(sys.argv[2], sys.argv[3])
+    else:
+        count(sys.argv[2])

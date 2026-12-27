@@ -55,7 +55,7 @@ jobs:
           G_QUESTION: ${{ inputs.question }}
           G_FULL_REASON: ${{ inputs.full_reason }}
           G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
-          G_MODELS: ${{ (inputs.mode == 'web' || inputs.mode == 'abc') && '103' || inputs.mode == 'fourth' && '241' || inputs.mode == 'library' && '330' || inputs.mode == 'all' && '230' || (inputs.mode == 'third' || inputs.mode == 'sides') && '101' || (inputs.mode == 'new' || inputs.mode == 'full' || inputs.mode == 'xfull') && '96' || inputs.mode == 'near' && '130' || inputs.mode == 'cures' && '30' || inputs.mode == 'known' && '21' || '6' }}
+          G_MODELS: ${{ (inputs.mode == 'web' || inputs.mode == 'abc' || inputs.mode == 'parts') && '103' || inputs.mode == 'fourth' && '241' || inputs.mode == 'library' && '330' || inputs.mode == 'all' && '230' || (inputs.mode == 'third' || inputs.mode == 'sides') && '101' || (inputs.mode == 'new' || inputs.mode == 'full' || inputs.mode == 'xfull') && '96' || inputs.mode == 'near' && '130' || inputs.mode == 'cures' && '30' || inputs.mode == 'known' && '21' || '6' }}
           G_VARIANTS: envelope,finished,tolerance,default
           G_SEC_PER_CASE: '70'
           G_SHARDS: ${{ inputs.shards }}
@@ -109,7 +109,7 @@ jobs:
           echo "commit $(git rev-parse HEAD), $(nproc) cores, $(lscpu | grep 'Model name')" | tee rows.txt
           if [ "$MODE" = parts-count ]; then git clone -q --depth 1 --no-checkout https://github.com/FreeCAD/FreeCAD-library.git "$RUNNER_TEMP/parts" && python3 -I benchmarks/TetEnvelopeMesher/parts_library.py count "$RUNNER_TEMP/parts" | tee -a rows.txt; exit; fi
           S=run_shard.sh; [ "$MODE" = other-pilot ] && { MODE=abc-pilot; [ "${{ matrix.shard }}" = 1 ] && MODE=web-pilot; }       # (two shards: five closed ones of each source)
-          case "$MODE" in web*|abc*) S=run_other.sh;; esac; case "$MODE" in abc*) sudo apt-get update -q && sudo apt-get install -y -q p7zip-full;; esac
+          case "$MODE" in web*|abc*|parts*) S=run_other.sh;; esac; case "$MODE" in abc*) sudo apt-get update -q && sudo apt-get install -y -q p7zip-full;; esac
           bash benchmarks/TetEnvelopeMesher/$S "$MODE" ${{ matrix.shard }} "$SHARDS" benchmarks/TetEnvelopeMesher/bin/Release/net10.0/TetEnvelopeMesher.dll rows.txt
       - uses: actions/upload-artifact@v4
         if: always()

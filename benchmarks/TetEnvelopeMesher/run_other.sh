@@ -1,13 +1,14 @@
 #!/bin/bash
-# One shard of the runs on closed web models and closed CAD exports (#2964, the test after `fourth`). Usage: run_other.sh <web | web-pilot | abc | abc-pilot> <shard> <shards> <TetEnvelopeMesher dll> <out file>
+# One shard of the runs on closed web models and closed CAD exports (#2964, the test after `fourth`). Usage: run_other.sh <web | web-pilot | abc | abc-pilot | parts | parts-pilot> <shard> <shards> <TetEnvelopeMesher dll> <out file>
 # web: Objaverse (CC BY and CC0 only), the committed random list benchmarks/RealDataModulesThingi/objaverse_all_shards.csv from row 4001 on (pilot: from row 3001 on). abc: a seeded sample of one chunk of
 # the ABC dataset per shard. Each shard takes its files in order and stops after WANT closed ones; open files are only counted. Every method reads the same file, which InputFacts.cs wrote.
+# parts: the FreeCAD parts library (CC BY 3.0) at a fixed commit, one file per family of parts (parts_library.py); the pilot takes the list from its end.
 # Models are fetched here, used and deleted. Always with the canary 218730 in shard 0. One process at a time, all methods of a model on the same machine.
 set -u
 MODE=$1; SHARD=$2; SHARDS=$3; DLL=$4; OUT=$5; HERE=$(cd "$(dirname "$0")" && pwd); START=$(date +%s)
 DIR=$(mktemp -d) || exit 1
 CHUNKS="0026 0051 0093 0096"      # (four of 0001 to 0099 without 0007 and 0050, which earlier work used: random.Random(2026122704).sample)
-case "$MODE" in web) WANT=17;; web-pilot) WANT=5;; abc) WANT=25;; abc-pilot) WANT=5;; *) echo "unknown mode"; exit 2;; esac
+case "$MODE" in web) WANT=17;; web-pilot) WANT=5;; parts) WANT=25;; parts-pilot) WANT=5;; abc) WANT=25;; abc-pilot) WANT=5;; *) echo "unknown mode"; exit 2;; esac
 say() { cut -c1-900 | tee -a "$OUT"; }
 methods() {     # <id> <file>
   local arm sides rc
@@ -34,6 +35,13 @@ if [ "${MODE%-pilot}" = web ]; then
     curl -fsSL --retry 4 --retry-delay 20 --max-filesize 300000000 -m 600 -o "$DIR/$uid.glb" "https://huggingface.co/datasets/allenai/objaverse/resolve/556637099bf4fa79ea7b239d0d9c328b8a2e9ac8/glbs/$part/$uid.glb" < /dev/null || { echo "$uid | facts | MISSING" | say; continue; }
     model "$uid" "$DIR/$uid.glb" < /dev/null || break
   done < <(tail -n +2 "$HERE/../RealDataModulesThingi/objaverse_all_shards.csv" | tr -d '\r' | sed -n "${FIRST},${LAST}p" | awk -v s="$SHARD" -v n="$SHARDS" '(NR - 1) % n == s % n')
+elif [ "${MODE%-pilot}" = parts ]; then
+  C="$DIR/library"; git init -q "$C" && git -C "$C" fetch -q --depth 1 https://github.com/FreeCAD/FreeCAD-library.git 398e28462638aa1ce4d234d187b169a271d557bf && git -C "$C" update-ref HEAD FETCH_HEAD || exit 1
+  python3 -I "$HERE/parts_library.py" select "$C" "$DIR/chosen.txt" | say; [ "$MODE" = parts-pilot ] && { tac "$DIR/chosen.txt" > "$DIR/back.txt"; mv "$DIR/back.txt" "$DIR/chosen.txt"; }
+  while IFS=$'\t' read -r id p; do
+    git -C "$C" show "HEAD:$p" > "$DIR/$id.stl" < /dev/null || { echo "$id | facts | MISSING" | say; continue; }
+    model "$id" "$DIR/$id.stl" < /dev/null || break
+  done < <(awk -v s="$SHARD" -v n="$SHARDS" '(NR - 1) % n == s % n' "$DIR/chosen.txt")
 else
   CHUNK=$(echo $CHUNKS | cut -d' ' -f$((SHARD % 4 + 1))); [ "$MODE" = abc-pilot ] && CHUNK=0000
   BOX=/mnt/abc; sudo mkdir -p $BOX && sudo chown "$USER" $BOX || exit 1
