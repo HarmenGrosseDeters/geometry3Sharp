@@ -140,6 +140,12 @@ namespace gs
                         otherSide = runs_the_other_way(reading, shells[k].Triangles, givenTree) ? 1 : 0;
                     return otherSide == 1;
                 };
+                int around = -1;
+                Func<bool> inwardAround = () => {
+                    if (around < 0)
+                        around = lies_in_an_inward_body(reading, shells[k].Triangles, givenTree) ? 1 : 0;
+                    return around == 1;
+                };
                 Action<Vector3d> look = (p) => {
                     double w = own.FastWindingNumber(p);
                     if (Math.Abs(w) < 0.75)
@@ -152,10 +158,11 @@ namespace gs
                         return;
                     }
                     // (what the file as given has solid is no hollow space: the weld can keep only one of two sides)
-                    // (nor is a shell that runs outward there: it is a body, and the reading has turned the open pieces around it inside out)
+                    // (nor is a shell that runs outward there: it is a body, and the reading has turned the open pieces around it inside out. Unless the body around it is inside out
+                    // in the file too: then it is a hollow space whose wall is stored twice)
                     // (a file that says solid twice where the reading says empty has a body in a body, or a wall that runs the wrong way, which the weld has turned: it does not say which)
                     bool twiceAsGiven = Math.Abs(all) <= 0.25 && Math.Abs(asGiven) >= 1.5;
-                    if (twiceAsGiven == false && (emptyAsGiven || (Math.Abs(all) <= 0.25 && (asGiven < 0.5 || (w < 0 && twoSides() == false))))) {
+                    if (twiceAsGiven == false && (emptyAsGiven || (Math.Abs(all) <= 0.25 && (asGiven < 0.5 || ((w < 0 || inwardAround()) && twoSides() == false))))) {
                         ++hollow;
                         if (4 * outside <= Points && solid(p)) ++hollowFilled;
                         if (w > 0) ++hollowOutward;
@@ -299,6 +306,18 @@ namespace gs
                     other += area;
             }
             return 2 * other > all;
+        }
+
+        // does the file as given have an inside-out body just outside of these triangles of the reading, a shell that runs outward? At more than half of up to 16 of them
+        static bool lies_in_an_inward_body(DMesh3 reading, int[] triangles, DMeshAABBTree3 givenTree)
+        {
+            int n = Math.Min(16, triangles.Length), inward = 0;
+            for (int i = 0; i < n; ++i) {
+                int t = triangles[(int)((long)i * triangles.Length / n)];
+                if (givenTree.FastWindingNumber(reading.GetTriCentroid(t) + 1e-3 * Math.Sqrt(reading.GetTriArea(t)) * reading.GetTriNormal(t)) < -0.5)
+                    ++inward;
+            }
+            return 2 * inward > n;
         }
 
         // is shell k in the space of another shell? If k runs outward it is then a body in that space, also where a body around both with large holes does not reach with its winding number
