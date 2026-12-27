@@ -206,6 +206,42 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        private static DMesh3 ClosedBowtie()
+        {
+            var m = new DMesh3();
+            int v0 = m.AppendVertex(Vector3d.Zero);
+            int v1 = m.AppendVertex(new Vector3d(1, 0, 0));
+            int v2 = m.AppendVertex(new Vector3d(0, 1, 0));
+            int v3 = m.AppendVertex(new Vector3d(0, 0, 1));
+            m.AppendTriangle(v0, v2, v1);
+            m.AppendTriangle(v0, v1, v3);
+            m.AppendTriangle(v1, v2, v3);
+            m.AppendTriangle(v2, v0, v3);
+
+            int v4 = m.AppendVertex(new Vector3d(-1, 0, 0));
+            int v5 = m.AppendVertex(new Vector3d(0, -1, 0));
+            int v6 = m.AppendVertex(new Vector3d(0, 0, -1));
+            m.AppendTriangle(v0, v4, v5);
+            m.AppendTriangle(v0, v5, v6);
+            m.AppendTriangle(v5, v4, v6);
+            m.AppendTriangle(v4, v0, v6);
+            return m;
+        }
+
+        private static DMesh3 ClosedDegenerate()
+        {
+            DMesh3 m = Box(new Vector3d(5, 0, 0), 1, 2);
+            int v0 = m.AppendVertex(new Vector3d(0, 0, 0));
+            int v1 = m.AppendVertex(new Vector3d(2, 0, 0));
+            int v2 = m.AppendVertex(new Vector3d(0, 2, 0));
+            int v3 = m.AppendVertex(new Vector3d(1, 0, 0)); // exact midpoint of v0..v1 -> collinear zero-area face
+            m.AppendTriangle(v0, v2, v1);
+            m.AppendTriangle(v0, v1, v3);
+            m.AppendTriangle(v1, v2, v3);
+            m.AppendTriangle(v2, v0, v3);
+            return m;
+        }
+
         private static DMesh3 NonFiniteBox(double badValue)
         {
             DMesh3 m = Box(Vector3d.Zero, 1, 2);
@@ -440,38 +476,52 @@ namespace geometry3Sharp.Tests
         public void SolidOps_NonBooleanOps_RefuseDefectiveInputsAndNameRepair()
         {
             DMesh3 open = OpenBox(Vector3d.Zero, 1);
+            DMesh3 bowtie = ClosedBowtie();
+            DMesh3 degenerate = ClosedDegenerate();
             DMesh3 inconsistent = InconsistentBox(Vector3d.Zero, 1);
             DMesh3 insideOut = InsideOutBox(Vector3d.Zero, 1);
             DMesh3 selfIntersecting = SelfIntersectingBoxes();
 
-            var cases = new (string Name, DMesh3 Mesh)[]
+            Assert.True(bowtie.IsClosed());
+            Assert.True(bowtie.IsBowtieVertex(0));
+            Assert.True(degenerate.IsClosed());
+            Assert.True(MeshRobustRepair.HasDegenerateTriangles(degenerate));
+
+            var cases = new (string Name, DMesh3 Mesh, string ExpectedToken)[]
             {
-                ("open", open),
-                ("inconsistent", inconsistent),
-                ("insideOut", insideOut),
-                ("selfIntersecting", selfIntersecting)
+                ("open", open, "not closed"),
+                ("bowtie", bowtie, "bowtie"),
+                ("degenerate", degenerate, "degenerate"),
+                ("inconsistent", inconsistent, "inconsistent"),
+                ("insideOut", insideOut, "inside-out"),
+                ("selfIntersecting", selfIntersecting, "self-intersections")
             };
 
             foreach (var c in cases)
             {
                 GeometryResult<DMesh3> simp = SolidOps.Simplify(c.Mesh, new SolidSimplifyFacadeOptions { TargetTriangleCount = 12 });
                 Assert.Equal(GeometryStatus.NotClean, simp.Status);
+                Assert.Contains(c.ExpectedToken, simp.Error);
                 Assert.Contains("SolidOps.Repair", simp.Error);
 
                 GeometryResult<DMesh3> remesh = SolidOps.Remesh(c.Mesh, new SolidRemeshFacadeOptions { TargetEdgeLength = 0.5, Passes = 2 });
                 Assert.Equal(GeometryStatus.NotClean, remesh.Status);
+                Assert.Contains(c.ExpectedToken, remesh.Error);
                 Assert.Contains("SolidOps.Repair", remesh.Error);
 
                 GeometryResult<DMesh3> offset = SolidOps.Offset(c.Mesh, 0.2);
                 Assert.Equal(GeometryStatus.NotClean, offset.Status);
+                Assert.Contains(c.ExpectedToken, offset.Error);
                 Assert.Contains("SolidOps.Repair", offset.Error);
 
                 GeometryResult<DMesh3> offsetZero = SolidOps.Offset(c.Mesh, 0.0);
                 Assert.Equal(GeometryStatus.NotClean, offsetZero.Status);
+                Assert.Contains(c.ExpectedToken, offsetZero.Error);
                 Assert.Contains("SolidOps.Repair", offsetZero.Error);
 
                 GeometryResult<DMesh3> cut = SolidOps.PlaneCut(c.Mesh, Vector3d.Zero, Vector3d.AxisX);
                 Assert.Equal(GeometryStatus.NotClean, cut.Status);
+                Assert.Contains(c.ExpectedToken, cut.Error);
                 Assert.Contains("SolidOps.Repair", cut.Error);
             }
         }
@@ -514,6 +564,20 @@ namespace geometry3Sharp.Tests
             SolidOps.ApplySimplifyOptions(reducer, new SolidSimplifyFacadeOptions());
             Assert.True(reducer.PreventSelfIntersections);
             AssertPublicMembersUnchanged(reducerBefore, reducer, "Reducer", "PreventSelfIntersections");
+
+            var remesher = new Remesher(box);
+            var remesherBefore = SnapshotPublicMembers(remesher);
+            SolidOps.ApplyRemeshOptions(remesher, new SolidRemeshFacadeOptions { TargetEdgeLength = 0.5 });
+            AssertPublicMembersUnchanged(remesherBefore, remesher, "Remesher");
+
+            // Explicit MaxDeviation = 0.0 is forwarded faithfully rather than silently ignored (N4).
+            reducer.MaxDeviation = 1.0;
+            SolidOps.ApplySimplifyOptions(reducer, new SolidSimplifyFacadeOptions { MaxDeviation = 0.0 });
+            Assert.Equal(0.0, reducer.MaxDeviation);
+
+            remesher.MaxDeviation = 1.0;
+            SolidOps.ApplyRemeshOptions(remesher, new SolidRemeshFacadeOptions { TargetEdgeLength = 0.5, MaxDeviation = 0.0 });
+            Assert.Equal(0.0, remesher.MaxDeviation);
         }
 
         [Theory]
@@ -594,10 +658,21 @@ namespace geometry3Sharp.Tests
             AssertCleanSolid(holeUnion, "Union(hole, RepairOnRefusal=true)");
             Assert.Contains(holeUnion.Warnings, w => w.Contains("Input 0") && w.Contains("repaired"));
 
-            GeometryResult<DMesh3> insideOutUnion = SolidOps.Union(InsideOutBox(Vector3d.Zero, 1), valid, opts);
+            DMesh3 insideOut = InsideOutBox(Vector3d.Zero, 1);
+            var pipe = new SolidBooleanPipeline(new DMesh3(insideOut), new DMesh3(valid), ExactMeshBoolean.Operations.Union)
+            {
+                RepairOnRefusal = true
+            };
+            Assert.True(pipe.Compute());
+            Assert.True(pipe.Report.TurnedInputs.Count > 0 || pipe.Report.RepairedInputs.Count > 0);
+
+            GeometryResult<DMesh3> insideOutUnion = SolidOps.Union(insideOut, valid, opts);
             Assert.Equal(GeometryStatus.SuccessWithWarnings, insideOutUnion.Status);
             AssertCleanSolid(insideOutUnion, "Union(insideOut, RepairOnRefusal=true)");
-            Assert.Contains(insideOutUnion.Warnings, w => w.Contains("Input 0"));
+            if (pipe.Report.TurnedInputs.Count > 0)
+                Assert.Contains(insideOutUnion.Warnings, w => w.Contains("Input 0") && w.Contains("inside-out") && w.Contains("turned outward"));
+            else
+                Assert.Contains(insideOutUnion.Warnings, w => w.Contains("Input 0") && w.Contains("repaired via"));
         }
 
         [Fact]
@@ -607,7 +682,7 @@ namespace geometry3Sharp.Tests
             DMesh3 b = Box(new Vector3d(1, 0, 0), 1, 2);
             var opts = new SolidBooleanFacadeOptions();
 
-            // RepairedInputs + TurnedInputs + RepairVolumeNotConfirmed -> SuccessWithWarnings naming each.
+            // RepairedInputs + TurnedInputs + RepairVolumeNotConfirmed + N5 diagnostics -> SuccessWithWarnings naming each.
             var okPipe = new SolidBooleanPipeline(a, b, ExactMeshBoolean.Operations.Union)
             {
                 Status = SolidBooleanPipeline.PipelineStatus.Success,
@@ -626,12 +701,28 @@ namespace geometry3Sharp.Tests
                 Parts = 1
             });
             okPipe.Report.RepairVolumeNotConfirmed = true;
+            okPipe.Report.RepairResultRefused = true;
+            okPipe.Report.ThinComponentsKept = 2;
+            okPipe.Report.SelfContactMovesRevertedAsWorse = true;
 
             GeometryResult<DMesh3> okRes = SolidOps.BuildBooleanResult(okPipe, opts, ok: true);
             Assert.Equal(GeometryStatus.SuccessWithWarnings, okRes.Status);
             Assert.Contains(okRes.Warnings, w => w.Contains("Input 0") && w.Contains("MeshRobustRepair") && w.Contains("ExactResolve"));
             Assert.Contains(okRes.Warnings, w => w.Contains("Input 1") && w.Contains("inside-out"));
             Assert.Contains(okRes.Warnings, w => w.Contains("not confirmed"));
+            Assert.Contains(okRes.Warnings, w => w.Contains("repaired result was refused"));
+            Assert.Contains(okRes.Warnings, w => w.Contains("2 thin component(s)"));
+            Assert.Contains(okRes.Warnings, w => w.Contains("reverted"));
+
+            // Repair TopologyChanged warning (N5).
+            var repairProbe = new MeshRobustRepair(a)
+            {
+                TopologyChanged = true,
+                GenusBefore = 0,
+                GenusAfter = 1
+            };
+            List<string> repairWarnings = SolidOps.CollectRepairWarnings(repairProbe);
+            Assert.Contains(repairWarnings, w => w.Contains("topology") && w.Contains("0") && w.Contains("1"));
 
             // Ambiguous TurnedInput with Parts == 0 still emits a warning naming the input.
             var ambPipe = new SolidBooleanPipeline(a, b, ExactMeshBoolean.Operations.Union)
@@ -650,7 +741,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(GeometryStatus.SuccessWithWarnings, ambRes.Status);
             Assert.Contains(ambRes.Warnings, w => w.Contains("Input 0") && w.Contains("ambiguous"));
 
-            // Refused pipeline run with Report.UnconfirmedResult != null names Report.UnconfirmedResult in Error.
+            // Refused pipeline run with Report.UnconfirmedResult != null hints to re-run with SolidBooleanPipeline directly (N6).
             var refusedPipe = new SolidBooleanPipeline(a, b, ExactMeshBoolean.Operations.Union)
             {
                 Status = SolidBooleanPipeline.PipelineStatus.OpenInput,
@@ -660,9 +751,11 @@ namespace geometry3Sharp.Tests
             GeometryResult<DMesh3> refusedRes = SolidOps.BuildBooleanResult(refusedPipe, opts, ok: false);
             Assert.Equal(GeometryStatus.NotClean, refusedRes.Status);
             Assert.Null(refusedRes.Value);
-            Assert.Contains("SolidBooleanPipeline.Report.UnconfirmedResult", refusedRes.Error);
+            Assert.Contains("re-run", refusedRes.Error);
+            Assert.Contains("SolidBooleanPipeline", refusedRes.Error);
+            Assert.Contains("Report.UnconfirmedResult", refusedRes.Error);
 
-            // SolidNotClean refusal with Report.UnconfirmedResult != null also names Report.UnconfirmedResult in Error.
+            // SolidNotClean refusal with Report.UnconfirmedResult != null also hints to re-run with SolidBooleanPipeline directly.
             var notCleanPipe = new SolidBooleanPipeline(a, b, ExactMeshBoolean.Operations.Union)
             {
                 Status = SolidBooleanPipeline.PipelineStatus.Success,
@@ -673,7 +766,9 @@ namespace geometry3Sharp.Tests
             notCleanPipe.Report.UnconfirmedResult = a;
             GeometryResult<DMesh3> notCleanRes = SolidOps.BuildBooleanResult(notCleanPipe, opts, ok: true);
             Assert.Equal(GeometryStatus.NotClean, notCleanRes.Status);
-            Assert.Contains("SolidBooleanPipeline.Report.UnconfirmedResult", notCleanRes.Error);
+            Assert.Contains("re-run", notCleanRes.Error);
+            Assert.Contains("SolidBooleanPipeline", notCleanRes.Error);
+            Assert.Contains("Report.UnconfirmedResult", notCleanRes.Error);
         }
 
         private static void AssertAllNullablePropertiesNull(object options)
@@ -838,7 +933,11 @@ namespace geometry3Sharp.Tests
                             : GeometryStatus.OperationFailed;
                 Assert.Equal(expectedStatus, res.Status);
                 if (report.UnconfirmedResult != null)
-                    Assert.Contains("SolidBooleanPipeline.Report.UnconfirmedResult", res.Error);
+                {
+                    Assert.Contains("re-run", res.Error);
+                    Assert.Contains("SolidBooleanPipeline", res.Error);
+                    Assert.Contains("Report.UnconfirmedResult", res.Error);
+                }
                 return;
             }
 
@@ -847,7 +946,11 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(GeometryStatus.NotClean, res.Status);
                 Assert.Null(res.Value);
                 if (report.UnconfirmedResult != null)
-                    Assert.Contains("SolidBooleanPipeline.Report.UnconfirmedResult", res.Error);
+                {
+                    Assert.Contains("re-run", res.Error);
+                    Assert.Contains("SolidBooleanPipeline", res.Error);
+                    Assert.Contains("Report.UnconfirmedResult", res.Error);
+                }
                 return;
             }
 
@@ -874,6 +977,9 @@ namespace geometry3Sharp.Tests
                 report.InputsWithWindingOutsideZeroOne.Count > 0 ||
                 report.InputsWithFilledHollows.Count > 0 ||
                 report.RepairVolumeNotConfirmed ||
+                report.RepairResultRefused ||
+                report.ThinComponentsKept > 0 ||
+                report.SelfContactMovesRevertedAsWorse ||
                 report.ClosedOpeningNotConfirmed ||
                 (report.DoubledInputs != null && report.DoubledInputs.Exists(d => d.Parts > 0 || d.UnclearSides || d.NestedParts > 0));
 

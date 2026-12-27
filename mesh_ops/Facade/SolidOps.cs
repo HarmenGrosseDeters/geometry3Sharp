@@ -453,10 +453,7 @@ namespace g3
                         r.SetTargetEdgeLength(options.TargetEdgeLength);
                         if (options.ProjectToInput)
                             r.SetProjectionTarget(MeshProjectionTarget.Auto(m));
-                        if (options.MinTriangleQuality.HasValue)
-                            r.MinTriangleQuality = options.MinTriangleQuality.Value;
-                        if (options.MaxDeviation.HasValue && options.MaxDeviation.Value > 0)
-                            r.MaxDeviation = options.MaxDeviation.Value;
+                        ApplyRemeshOptions(r, options);
                         if (options.PreserveBoundary)
                             MeshConstraintUtil.FixAllBoundaryEdges(r);
                         r.Progress = new ProgressCancel(() => cancel.IsCancellationRequested);
@@ -592,6 +589,7 @@ namespace g3
                 switch (offset.ResultStatus)
                 {
                     case MeshOffset.Status.InvalidInput:
+                        return GeometryResult<DMesh3>.Fail(GeometryStatus.InvalidInput, "Offset failed: " + offset.ResultStatus + ". Call SolidOps.Repair first.");
                     case MeshOffset.Status.InvalidParameters:
                         return GeometryResult<DMesh3>.Fail(GeometryStatus.InvalidInput, "Offset failed: " + offset.ResultStatus);
                     case MeshOffset.Status.NotClosed:
@@ -878,16 +876,51 @@ namespace g3
             DMesh3 copy = general.Value;
             if (!copy.IsClosed())
                 return GeometryResult<DMesh3>.Fail(GeometryStatus.NotClean, "Solid (" + label + ") is not closed. Call SolidOps.Repair first.");
+
+            int checkedVerts = 0;
+            foreach (int vid in copy.VertexIndices())
+            {
+                if ((checkedVerts++ & 4095) == 0 && cancel.IsCancellationRequested)
+                    return GeometryResult<DMesh3>.Fail(GeometryStatus.Cancelled, "Operation was cancelled.");
+                if (copy.IsBowtieVertex(vid))
+                {
+                    return GeometryResult<DMesh3>.Fail(
+                        GeometryStatus.NotClean,
+                        "Solid (" + label + ") has bowtie vertex " + vid.ToString(CultureInfo.InvariantCulture) + ". Call SolidOps.Repair first.");
+                }
+            }
+
+            if (cancel.IsCancellationRequested)
+                return GeometryResult<DMesh3>.Fail(GeometryStatus.Cancelled, "Operation was cancelled.");
+            if (MeshRobustRepair.HasDegenerateTriangles(copy))
+                return GeometryResult<DMesh3>.Fail(GeometryStatus.NotClean, "Solid (" + label + ") has degenerate triangles. Call SolidOps.Repair first.");
+            if (cancel.IsCancellationRequested)
+                return GeometryResult<DMesh3>.Fail(GeometryStatus.Cancelled, "Operation was cancelled.");
             if (MeshRepairMetrics.InconsistentlyOrientedEdges(copy) > 0)
                 return GeometryResult<DMesh3>.Fail(GeometryStatus.NotClean, "Solid (" + label + ") has inconsistent triangle orientation. Call SolidOps.Repair first.");
             if (MeshPostRepairCleanup.OrientationFlips(copy, null).Count > 0)
                 return GeometryResult<DMesh3>.Fail(GeometryStatus.NotClean, "Solid (" + label + ") has inside-out component(s). Call SolidOps.Repair first.");
             if (cancel.IsCancellationRequested)
                 return GeometryResult<DMesh3>.Fail(GeometryStatus.Cancelled, "Operation was cancelled.");
-            if (SolidBooleanPipeline.CrossingTrianglesOfAll(copy).Count > 0)
-                return GeometryResult<DMesh3>.Fail(GeometryStatus.NotClean, "Solid (" + label + ") has self-intersections. Call SolidOps.Repair first.");
+
+            int pairCap = SolidBooleanPipeline.FinalCheckPairCap;
+            int siCount = MeshRepairMetrics.SelfIntersectionsAtMost(copy, pairCap);
             if (cancel.IsCancellationRequested)
                 return GeometryResult<DMesh3>.Fail(GeometryStatus.Cancelled, "Operation was cancelled.");
+            if (siCount > pairCap)
+            {
+                return GeometryResult<DMesh3>.Fail(
+                    GeometryStatus.NotClean,
+                    "Solid (" + label + ") has self-intersections (exceeds " + pairCap.ToString(CultureInfo.InvariantCulture) + " intersecting triangle pairs). Call SolidOps.Repair first.");
+            }
+            if (siCount > 0)
+            {
+                bool hasCrossing = SolidBooleanPipeline.CrossingTrianglesOfAll(copy).Count > 0;
+                if (cancel.IsCancellationRequested)
+                    return GeometryResult<DMesh3>.Fail(GeometryStatus.Cancelled, "Operation was cancelled.");
+                if (hasCrossing)
+                    return GeometryResult<DMesh3>.Fail(GeometryStatus.NotClean, "Solid (" + label + ") has self-intersections. Call SolidOps.Repair first.");
+            }
 
             return general;
         }
@@ -955,10 +988,20 @@ namespace g3
                 reducer.MinCollapseTriangleQuality = opts.MinTriangleQuality.Value;
             if (opts.MaxDeviationTwoSided.HasValue)
                 reducer.MaxDeviationTwoSided = opts.MaxDeviationTwoSided.Value;
-            if (opts.MaxDeviation.HasValue && opts.MaxDeviation.Value > 0)
+            if (opts.MaxDeviation.HasValue)
                 reducer.MaxDeviation = opts.MaxDeviation.Value;
             if (opts.FeatureAngle.HasValue)
                 reducer.FeatureAngle = opts.FeatureAngle.Value;
+        }
+
+        internal static void ApplyRemeshOptions(Remesher remesher, SolidRemeshFacadeOptions? opts)
+        {
+            if (opts == null)
+                return;
+            if (opts.MinTriangleQuality.HasValue)
+                remesher.MinTriangleQuality = opts.MinTriangleQuality.Value;
+            if (opts.MaxDeviation.HasValue)
+                remesher.MaxDeviation = opts.MaxDeviation.Value;
         }
 
         internal static void ApplyOffsetOptions(MeshOffset offset, SolidOffsetFacadeOptions opts)
@@ -1117,7 +1160,7 @@ namespace g3
         private static string AppendUnconfirmedResultNote(string error, SolidBooleanReport? report)
         {
             if (report != null && report.UnconfirmedResult != null)
-                return error + " An unconfirmed repaired result exists (SolidBooleanPipeline.Report.UnconfirmedResult).";
+                return error + " An unconfirmed repaired result exists; re-run with SolidBooleanPipeline directly to inspect Report.UnconfirmedResult.";
             return error;
         }
 
@@ -1359,6 +1402,12 @@ namespace g3
             }
             if (report.RepairVolumeNotConfirmed)
                 warnings.Add("Repair volume was not confirmed against the raw inputs.");
+            if (report.RepairResultRefused)
+                warnings.Add("A repaired result was refused because it could not be confirmed against the raw inputs.");
+            if (report.ThinComponentsKept > 0)
+                warnings.Add("Kept " + report.ThinComponentsKept.ToString(CultureInfo.InvariantCulture) + " thin component(s) below the strict rounding bound.");
+            if (report.SelfContactMovesRevertedAsWorse)
+                warnings.Add("Self-contact separation moves were reverted because they made the result worse.");
             if (report.ClosedOpeningNotConfirmed)
                 warnings.Add("Result volume depends on how an opening was closed.");
             if (!verifyClean && report.ResultKind == SolidBooleanResultKind.SolidNotClean && report.NotCleanReason.Length > 0)
@@ -1367,7 +1416,7 @@ namespace g3
             return warnings;
         }
 
-        private static List<string> CollectRepairWarnings(MeshRobustRepair repair)
+        internal static List<string> CollectRepairWarnings(MeshRobustRepair repair)
         {
             var warnings = new List<string>();
             if (repair.ResultLosses != MeshRobustRepair.Losses.None)
@@ -1390,6 +1439,13 @@ namespace g3
                 warnings.Add("Exact resolve result matched the raw input rather than the normalized reading.");
             if (repair.ResolvedOpenInput)
                 warnings.Add("Exact resolve used the nonzero rule for an open or self-crossing input.");
+            if (repair.TopologyChanged)
+            {
+                string detail = "Exact resolve changed the mesh topology";
+                if (MathUtil.IsFinite(repair.GenusBefore) && MathUtil.IsFinite(repair.GenusAfter))
+                    detail += " (genus " + repair.GenusBefore.ToString("G6", CultureInfo.InvariantCulture) + " -> " + repair.GenusAfter.ToString("G6", CultureInfo.InvariantCulture) + ")";
+                warnings.Add(detail + ".");
+            }
             if (repair.InputReversedAsAWhole)
                 warnings.Add("Input was inside-out as a whole and was reversed before repair.");
             if (repair.UnclearShellsFilled > 0)
