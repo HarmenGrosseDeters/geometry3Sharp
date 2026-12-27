@@ -112,7 +112,7 @@ g3cli geodesic part.ply --through 12,800,3401 --closed
 g3cli geodesic scan.ply --sources 0 --intrinsic-refine --refine-min-angle 25 --trace-from 4711
 ```
 
-A path between disconnected components fails with `operation_failed` and `path_status: "no_path"`. In polyhedral mode, heat-only flags (`--intrinsic-delaunay`, `--time-factor`, `--intrinsic-refine`, `--refine-min-angle`, `--refine-max-insertions`, `--split-obtuse-boundary-edges`, `--trace-from`) are refused with `invalid_arguments`, `--max-windows` is only accepted in distance mode with `--method polyhedral`, `partially_reached` and unreached vertices emit `warnings`, and other non-`ok` statuses fail with `operation_failed` and `geodesic_status`.
+A path between disconnected components fails with `operation_failed` and `path_status: "no_path"`. Paths (`--from`, `--through`) refuse `--method` and the other options of distances. In polyhedral mode, heat-only flags (`--intrinsic-delaunay`, `--time-factor`, `--intrinsic-refine`, `--refine-min-angle`, `--refine-max-insertions`, `--split-obtuse-boundary-edges`, `--trace-from`) are refused with `invalid_arguments`, `--max-windows` is only accepted in distance mode with `--method polyhedral`, `partially_reached` and unreached vertices emit `warnings`, and other non-`ok` statuses fail with `operation_failed` and `geodesic_status`.
 
 ### `query3d` (`MeshBatchQueries`, `DMeshAABBTree3`)
 

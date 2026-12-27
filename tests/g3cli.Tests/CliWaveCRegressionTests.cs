@@ -1,4 +1,4 @@
-// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+﻿// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -89,6 +89,57 @@ namespace g3cli.Tests
                     mesh.AppendTriangle(v[ix, iy], v[ix + 1, iy + 1], v[ix, iy + 1]);
                 }
             return mesh;
+        }
+
+        [Fact]
+        public void Convert_PartWithoutAttributes_LeavesThemOutInsteadOfMakingThemUp()
+        {
+            using var dir = new TestMeshes();
+            DMesh3 full = MakeAttributedBox(0, 0, 0, 1, 1, 1, 0);
+            DMesh3 bare = MakeBox(3, 0, 0, 4, 1, 1);
+            bare.DiscardVertexNormals();
+            bare.DiscardVertexUVs();
+            bare.DiscardVertexColors();
+            string input = dir.Path_("two.glb"), output = dir.Path_("out.obj");
+            var options = WriteOptions.Defaults;
+            options.bPerVertexNormals = options.bPerVertexColors = options.bPerVertexUVs = true;
+            var parts = new List<WriteMesh> { new WriteMesh(full), new WriteMesh(bare) };
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteFile(input, parts, options).code);
+
+            var (exit, r) = Run("convert", input, output);
+            AssertOk(exit, r);
+            string[] lines = File.ReadAllLines(output);
+            Assert.DoesNotContain(lines, l => l.StartsWith("vn ") || l.StartsWith("vt "));
+            Assert.All(lines.Where(l => l.StartsWith("v ")), l => Assert.Equal(4, l.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length));
+            Assert.Contains("only some parts of the file have vertex normals", r["warnings"].ToJsonString());
+        }
+
+        [Fact]
+        public void Convert_CornersWithoutNormalOrUV_AreNamed()
+        {
+            using var dir = new TestMeshes();
+            string input = dir.Path_("mixed.obj");
+            File.WriteAllText(input, "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvn 0 0 1\nvt 0 0\nf 1/1/1 2/1/1 3/1/1\nf 1 3 4\n");
+            var (exit, r) = Run("convert", input, dir.Path_("out.obj"));
+            AssertOk(exit, r);
+            string warnings = r["warnings"].ToJsonString();
+            Assert.Contains("name a normal and others none", warnings);
+            Assert.Contains("name a UV and others none", warnings);
+        }
+
+        [Theory]
+        [InlineData("obj")]
+        [InlineData("ply")]
+        [InlineData("glb")]
+        public void Convert_AttributeThatIsNotFinite_IsLeftOutAndTheGeometryWritten(string format)
+        {
+            using var dir = new TestMeshes();
+            string input = dir.Path_("nan.obj");
+            File.WriteAllText(input, "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt nan 0\nf 1/1 2/1 3/1\n");
+            var (exit, r) = Run("convert", input, dir.Path_("out." + format));
+            AssertOk(exit, r);
+            Assert.Equal(1, (int)r["triangles"]);
+            Assert.Contains("vertex UVs are not finite", r["warnings"].ToJsonString());
         }
 
         [Fact]

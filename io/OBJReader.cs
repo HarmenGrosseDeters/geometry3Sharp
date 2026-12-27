@@ -979,12 +979,33 @@ namespace g3
                 if (bUV && badUVs++ == 0)
                     uvLine = t.nLine;
             }
+            // (read by position, as many normals or UVs as positions also serve the corners that name none)
+            bool byPosition = HasComplexVertices == false && UsedMaterials.Count <= 1;
+            if ((byPosition == false || nNormals != vPositions.Length / 3) && some_corners_name(t => t.vNormals))
+                emit_warning("[OBJReader] some face corners name a normal and others none: those get a default normal");
+            if ((byPosition == false || nUVs != vPositions.Length / 3) && some_corners_name(t => t.vUVs))
+                emit_warning("[OBJReader] some face corners name a UV and others none: those get a default UV");
             if (badNormals > 0)
                 emit_warning("[OBJReader] invalid normal index in " + badNormals + " triangles (first: line " + normalLine + "; the file has "
                     + nNormals + " normals): those corners get no normal of the file");
             if (badUVs > 0)
                 emit_warning("[OBJReader] invalid UV index in " + badUVs + " triangles (first: line " + uvLine + "; the file has "
                     + nUVs + " UVs): those corners get no UV of the file");
+        }
+
+
+        // at least one corner of a face names an entry, and at least one names none
+        private bool some_corners_name(Func<Triangle, Index3i> indices)
+        {
+            bool named = false, unnamed = false;
+            for (int k = 0; k < vTriangles.Length && !(named && unnamed); ++k) {
+                Index3i i = indices(vTriangles[k]);
+                for (int j = 0; j < 3; ++j) {
+                    named |= i[j] != -1;
+                    unnamed |= i[j] == -1;
+                }
+            }
+            return named && unnamed;
         }
 
 

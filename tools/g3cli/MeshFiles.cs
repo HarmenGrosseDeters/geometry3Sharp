@@ -69,12 +69,20 @@ namespace g3cli
             if (builder.Meshes.Count == 1) {
                 mesh = builder.Meshes[0];
             } else {
+                // a vertex attribute is kept only if every part has it: the others would get made-up values
                 MeshComponents comps = MeshComponents.None;
-                foreach (DMesh3 m in builder.Meshes) {
-                    if (m.HasVertexNormals) comps |= MeshComponents.VertexNormals;
-                    if (m.HasVertexColors) comps |= MeshComponents.VertexColors;
-                    if (m.HasVertexUVs) comps |= MeshComponents.VertexUVs;
-                    if (m.HasTriangleGroups) comps |= MeshComponents.FaceGroups;
+                Func<Func<DMesh3, bool>, string, bool> everyPart = (has, name) => {
+                    if (builder.Meshes.All(has))
+                        return true;
+                    if (builder.Meshes.Any(has))
+                        warnings?.Add($"only some parts of the file have {name}: left out");
+                    return false;
+                };
+                if (builder.Meshes.Count > 0) {
+                    if (everyPart(m => m.HasVertexNormals, "vertex normals")) comps |= MeshComponents.VertexNormals;
+                    if (everyPart(m => m.HasVertexColors, "vertex colors")) comps |= MeshComponents.VertexColors;
+                    if (everyPart(m => m.HasVertexUVs, "vertex UVs")) comps |= MeshComponents.VertexUVs;
+                    if (builder.Meshes.Any(m => m.HasTriangleGroups)) comps |= MeshComponents.FaceGroups;
                 }
                 mesh = new DMesh3(comps);
                 var editor = new MeshEditor(mesh);
@@ -122,9 +130,14 @@ namespace g3cli
             DMesh3 compact = mesh.IsCompact ? mesh : new DMesh3(mesh, true);
             WriteOptions options = WriteOptions.Defaults;
             options.bWriteBinary = binary;
-            options.bPerVertexNormals = normals && compact.HasVertexNormals;
-            options.bPerVertexColors = colors && compact.HasVertexColors;
-            options.bPerVertexUVs = uvs && compact.HasVertexUVs;
+            // the text and glTF writers refuse values that are not finite; the geometry is written without that attribute
+            bool mayBeNotFinite = Extension(path) == "g3mesh";
+            options.bPerVertexNormals = normals && compact.HasVertexNormals &&
+                (mayBeNotFinite || Finite(compact, "vertex normals", v => IsFinite((Vector3d)compact.GetVertexNormal(v)), warnings));
+            options.bPerVertexColors = colors && compact.HasVertexColors &&
+                (mayBeNotFinite || Finite(compact, "vertex colors", v => IsFinite((Vector3d)compact.GetVertexColor(v)), warnings));
+            options.bPerVertexUVs = uvs && compact.HasVertexUVs &&
+                (mayBeNotFinite || Finite(compact, "vertex UVs", v => { Vector2f uv = compact.GetVertexUV(v); return float.IsFinite(uv.x) && float.IsFinite(uv.y); }, warnings));
             options.bWriteGroups = groups && compact.HasTriangleGroups;
             IOWriteResult result;
             try {
@@ -149,6 +162,14 @@ namespace g3cli
                     warnings?.Add("the written " + text);
                 }
             }
+        }
+
+        static bool Finite(DMesh3 mesh, string name, Func<int, bool> finite, List<string> warnings)
+        {
+            if (mesh.VertexIndices().All(finite))
+                return true;
+            warnings?.Add($"some {name} are not finite: left out");
+            return false;
         }
 
         /// <summary> relative change of the area or the volume above which the float32 rounding of a binary STL is reported </summary>
