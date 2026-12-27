@@ -100,16 +100,28 @@ namespace g3
                     continue;
                 for (int i = 0; i < mats.Count; ++i) {
                     if (mats[i] is PbrMaterial pm) {
-                        if (!pm.BaseColorFactor.IsFinite) {
-                            error = new IOWriteResult(IOCode.WriterError, "PbrMaterial BaseColorFactor is not finite (mesh " + mi + ", material " + i + ")");
+                        if (!pm.BaseColorFactor.IsFinite
+                            || pm.BaseColorFactor.x < 0.0f || pm.BaseColorFactor.x > 1.0f
+                            || pm.BaseColorFactor.y < 0.0f || pm.BaseColorFactor.y > 1.0f
+                            || pm.BaseColorFactor.z < 0.0f || pm.BaseColorFactor.z > 1.0f
+                            || pm.BaseColorFactor.w < 0.0f || pm.BaseColorFactor.w > 1.0f) {
+                            error = new IOWriteResult(IOCode.WriterError, "PbrMaterial BaseColorFactor must be finite and in [0, 1] (mesh " + mi + ", material " + i + ")");
                             return false;
                         }
-                        if (!MathUtil.IsFinite(pm.MetallicFactor) || !MathUtil.IsFinite(pm.RoughnessFactor)) {
-                            error = new IOWriteResult(IOCode.WriterError, "PbrMaterial MetallicFactor/RoughnessFactor is not finite (mesh " + mi + ", material " + i + ")");
+                        if (!MathUtil.IsFinite(pm.MetallicFactor) || pm.MetallicFactor < 0.0f || pm.MetallicFactor > 1.0f
+                            || !MathUtil.IsFinite(pm.RoughnessFactor) || pm.RoughnessFactor < 0.0f || pm.RoughnessFactor > 1.0f) {
+                            error = new IOWriteResult(IOCode.WriterError, "PbrMaterial MetallicFactor/RoughnessFactor must be finite and in [0, 1] (mesh " + mi + ", material " + i + ")");
                             return false;
                         }
-                        if (!pm.EmissiveFactor.IsFinite) {
-                            error = new IOWriteResult(IOCode.WriterError, "PbrMaterial EmissiveFactor is not finite (mesh " + mi + ", material " + i + ")");
+                        if (!pm.EmissiveFactor.IsFinite
+                            || pm.EmissiveFactor.x < 0.0f || pm.EmissiveFactor.x > 1.0f
+                            || pm.EmissiveFactor.y < 0.0f || pm.EmissiveFactor.y > 1.0f
+                            || pm.EmissiveFactor.z < 0.0f || pm.EmissiveFactor.z > 1.0f) {
+                            error = new IOWriteResult(IOCode.WriterError, "PbrMaterial EmissiveFactor must be finite and in [0, 1] (mesh " + mi + ", material " + i + ")");
+                            return false;
+                        }
+                        if (pm.AlphaMode != PbrAlphaMode.Opaque && pm.AlphaMode != PbrAlphaMode.Mask && pm.AlphaMode != PbrAlphaMode.Blend) {
+                            error = new IOWriteResult(IOCode.WriterError, "PbrMaterial AlphaMode is invalid (mesh " + mi + ", material " + i + ")");
                             return false;
                         }
                         if (!MathUtil.IsFinite(pm.AlphaCutoff) || pm.AlphaCutoff < 0.0f) {

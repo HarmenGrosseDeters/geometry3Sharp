@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Text;
 using g3;
 using g3.SharpGLTF;
 using SharpGLTF.Schema2;
@@ -287,13 +288,37 @@ namespace geometry3Sharp.SharpGLTF.Tests
         public void FlipV_RoundTrips_UVs()
         {
             DMesh3 box = MakeUnitBoxWithAttributes();
+            int idx = 0;
+            foreach (int vid in box.VertexIndices())
+            {
+                float u = 0.1f + 0.05f * (idx % 7);
+                float v = 0.13f + 0.09f * (idx % 8); // never 0.5 (closest is 0.49 vs 0.51)
+                box.SetVertexUV(vid, new Vector2f(u, v));
+                idx++;
+            }
+
             GltfMeshScene scene = new GltfMeshScene(new[] { new GltfSceneNode("uv_box", Frame3d.Identity, box) });
             using MemoryStream ms = new MemoryStream();
             GltfSceneBridge.WriteGlbToStream(scene, ms, new GltfSceneExportOptions { FlipV = true });
-            ms.Position = 0;
 
-            GltfMeshScene unflipped = GltfSceneBridge.LoadFromStream(ms, new GltfSceneLoadOptions { FlipV = true });
             int[] ev = box.VertexIndices().ToArray();
+
+            // Loading with FlipV = false must expose flipped V = 1 - orig.y (kills ignore-FlipV mutants)
+            ms.Position = 0;
+            GltfMeshScene rawFlipped = GltfSceneBridge.LoadFromStream(ms, new GltfSceneLoadOptions { FlipV = false });
+            int[] rv = rawFlipped.Nodes[0].Mesh.VertexIndices().ToArray();
+            for (int i = 0; i < ev.Length; ++i)
+            {
+                Vector2f orig = box.GetVertexUV(ev[i]);
+                Vector2f actual = rawFlipped.Nodes[0].Mesh.GetVertexUV(rv[i]);
+                Assert.True(Math.Abs(actual.x - orig.x) < 1e-6f);
+                Assert.True(Math.Abs(actual.y - (1.0f - orig.y)) < 1e-6f);
+                Assert.True(Math.Abs(actual.y - orig.y) > 0.01f);
+            }
+
+            // Loading with FlipV = true restores original UVs
+            ms.Position = 0;
+            GltfMeshScene unflipped = GltfSceneBridge.LoadFromStream(ms, new GltfSceneLoadOptions { FlipV = true });
             int[] av = unflipped.Nodes[0].Mesh.VertexIndices().ToArray();
             for (int i = 0; i < ev.Length; ++i)
                 Assert.True(box.GetVertexUV(ev[i]).Distance(unflipped.Nodes[0].Mesh.GetVertexUV(av[i])) < 1e-6);
@@ -302,7 +327,13 @@ namespace geometry3Sharp.SharpGLTF.Tests
         [Fact]
         public void TransferSceneAttributes_CarriesUVsAndTriangleGroups()
         {
-            DMesh3 source = MakeUnitBoxWithAttributes(assignTwoGroups: true);
+            DMesh3 source = MakeUnitBoxWithAttributes();
+            source.EnableTriangleGroups(2);
+            int half = source.TriangleCount / 2;
+            int gIdx = 0;
+            foreach (int tid in source.TriangleIndices())
+                source.SetTriangleGroup(tid, gIdx++ < half ? 2 : 5); // neither group is 0 so fallback group 0 is unmistakable
+
             DMesh3 modified = new DMesh3(source, false, MeshComponents.None);
             modified.DiscardTriangleGroups();
             // Note: modified starts without normals, UVs, colors, or triangle groups
@@ -311,10 +342,21 @@ namespace geometry3Sharp.SharpGLTF.Tests
 
             int splits = GltfSceneBridge.TransferSceneAttributes(source, modified);
             Assert.Equal(0, splits);
+            Assert.True(modified.CheckValidity(false, FailMode.ReturnOnly));
             Assert.True(modified.HasVertexUVs);
             Assert.True(modified.HasVertexNormals);
             Assert.True(modified.HasVertexColors);
             Assert.True(modified.HasTriangleGroups);
+
+            int[] sv = source.VertexIndices().ToArray();
+            int[] mv = modified.VertexIndices().ToArray();
+            Assert.Equal(sv.Length, mv.Length);
+            for (int i = 0; i < sv.Length; ++i)
+            {
+                Assert.True(source.GetVertexUV(sv[i]).Distance(modified.GetVertexUV(mv[i])) < 1e-5f);
+                Assert.True(source.GetVertexNormal(sv[i]).Distance(modified.GetVertexNormal(mv[i])) < 1e-5f);
+                Assert.True(source.GetVertexColor(sv[i]).Distance(modified.GetVertexColor(mv[i])) < 1e-5f);
+            }
 
             int[] st = source.TriangleIndices().ToArray();
             int[] mt = modified.TriangleIndices().ToArray();
@@ -322,7 +364,7 @@ namespace geometry3Sharp.SharpGLTF.Tests
             for (int i = 0; i < st.Length; ++i)
                 Assert.Equal(source.GetTriangleGroup(st[i]), modified.GetTriangleGroup(mt[i]));
 
-            // Explicit SourceMap with SplitAttributeSeams enabled
+            // Explicit SourceMap with SplitAttributeSeams enabled preserves group IDs and corner attributes
             SourceMap map = SourceMap.Identity(source);
             DMesh3 splitTarget = new DMesh3(modified);
             int groupSplits = GltfSceneBridge.TransferSceneAttributes(
@@ -331,6 +373,52 @@ namespace geometry3Sharp.SharpGLTF.Tests
                 map,
                 new AttributeTransferOptions { SplitAttributeSeams = true, SplitGroupSeams = true });
             Assert.True(groupSplits > 0);
+            Assert.True(splitTarget.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal(source.TriangleCount, splitTarget.TriangleCount);
+            int[] spt = splitTarget.TriangleIndices().ToArray();
+            for (int i = 0; i < st.Length; ++i)
+            {
+                Assert.Equal(source.GetTriangleGroup(st[i]), splitTarget.GetTriangleGroup(spt[i]));
+                Index3i srcTri = source.GetTriangle(st[i]);
+                Index3i dstTri = splitTarget.GetTriangle(spt[i]);
+                int[] srcV = { srcTri.a, srcTri.b, srcTri.c };
+                int[] dstV = { dstTri.a, dstTri.b, dstTri.c };
+                for (int c = 0; c < 3; ++c)
+                {
+                    Assert.True(splitTarget.GetVertex(dstV[c]).IsFinite);
+                    Assert.True(source.GetVertexUV(srcV[c]).Distance(splitTarget.GetVertexUV(dstV[c])) < 1e-5f);
+                    Assert.True(source.GetVertexNormal(srcV[c]).Distance(splitTarget.GetVertexNormal(dstV[c])) < 1e-5f);
+                    Assert.True(source.GetVertexColor(srcV[c]).Distance(splitTarget.GetVertexColor(dstV[c])) < 1e-5f);
+                }
+            }
+
+            // Non-identical edit with sourceMap == null exercises SourceTracker: unmatched triangle (SourceKind.Unknown) gets group 0
+            DMesh3 editedAuto = new DMesh3(source, false, MeshComponents.None);
+            editedAuto.DiscardTriangleGroups();
+            int nv0 = editedAuto.AppendVertex(new Vector3d(10, 10, 10));
+            int nv1 = editedAuto.AppendVertex(new Vector3d(11, 10, 10));
+            int nv2 = editedAuto.AppendVertex(new Vector3d(10, 11, 10));
+            int extraTid = editedAuto.AppendTriangle(nv0, nv1, nv2);
+            GltfSceneBridge.TransferSceneAttributes(source, editedAuto);
+            Assert.True(editedAuto.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal(0, editedAuto.GetTriangleGroup(extraTid));
+            for (int i = 0; i < st.Length; ++i)
+                Assert.Equal(source.GetTriangleGroup(st[i]), editedAuto.GetTriangleGroup(mt[i]));
+
+            // Non-identical edit with explicit SourceKind.New gets group 0 while original triangles retain groups 2/5
+            DMesh3 editedNew = new DMesh3(source, false, MeshComponents.None);
+            editedNew.DiscardTriangleGroups();
+            int ev0 = editedNew.AppendVertex(new Vector3d(10, 10, 10));
+            int ev1 = editedNew.AppendVertex(new Vector3d(11, 10, 10));
+            int ev2 = editedNew.AppendVertex(new Vector3d(10, 11, 10));
+            int newTid = editedNew.AppendTriangle(ev0, ev1, ev2);
+            SourceMap explicitMap = new SourceTracker(source).Trace(editedNew, new[] { newTid });
+            Assert.Equal(SourceKind.New, explicitMap.Kind(newTid));
+            GltfSceneBridge.TransferSceneAttributes(source, editedNew, explicitMap);
+            Assert.True(editedNew.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal(0, editedNew.GetTriangleGroup(newTid));
+            for (int i = 0; i < st.Length; ++i)
+                Assert.Equal(source.GetTriangleGroup(st[i]), editedNew.GetTriangleGroup(mt[i]));
         }
 
         [Fact]
@@ -414,6 +502,316 @@ namespace geometry3Sharp.SharpGLTF.Tests
             GltfMeshScene l2 = GltfSceneBridge.LoadFromStream(new MemoryStream(glb2));
             Assert.Equal(l1.Nodes[0].Mesh.VertexCount, l2.Nodes[0].Mesh.VertexCount);
             Assert.Equal(l1.Textures[0].GetBytes(), l2.Textures[0].GetBytes());
+        }
+
+        private static DMesh3 MakeSingleTriangleWithNormal(Vector3d a, Vector3d b, Vector3d c, Vector3f normal)
+        {
+            DMesh3 m = new DMesh3();
+            m.EnableVertexNormals(Vector3f.AxisY);
+            int ia = m.AppendVertex(a);
+            int ib = m.AppendVertex(b);
+            int ic = m.AppendVertex(c);
+            m.SetVertexNormal(ia, normal);
+            m.SetVertexNormal(ib, normal);
+            m.SetVertexNormal(ic, normal);
+            m.AppendTriangle(ia, ib, ic);
+            return m;
+        }
+
+        private static DMesh3 LoadWithLocalMatrix(DMesh3 mesh, Matrix4x4 localMatrix)
+        {
+            GltfMeshScene seed = new GltfMeshScene(new[] { new GltfSceneNode("mat_node", Frame3d.Identity, mesh) });
+            ModelRoot model = GltfSceneBridge.ExportToModelRoot(seed);
+            model.DefaultScene!.VisualChildren.First().LocalMatrix = localMatrix;
+            GltfMeshScene loaded = GltfSceneBridge.Load(model);
+            return Assert.Single(loaded.Nodes).Mesh;
+        }
+
+        private static byte[] PatchOriginOffsetJson(byte[] glb, string replacementJsonValue)
+        {
+            int jsonLen = BitConverter.ToInt32(glb, 12);
+            string json = Encoding.UTF8.GetString(glb, 20, jsonLen);
+            const string key = "\"g3OriginOffset\":";
+            int keyIdx = json.IndexOf(key, StringComparison.Ordinal);
+            Assert.True(keyIdx >= 0, "Expected g3OriginOffset in exported GLB JSON.");
+            int valStart = keyIdx + key.Length;
+            int valEnd = json.IndexOf(']', valStart);
+            Assert.True(valEnd > valStart, "Expected closing bracket for g3OriginOffset array.");
+            string patchedJson = json.Substring(0, valStart) + replacementJsonValue + json.Substring(valEnd + 1);
+
+            byte[] rawJson = Encoding.UTF8.GetBytes(patchedJson);
+            int paddedJsonLen = (rawJson.Length + 3) & ~3;
+            byte[] paddedJson = new byte[paddedJsonLen];
+            System.Buffer.BlockCopy(rawJson, 0, paddedJson, 0, rawJson.Length);
+            for (int i = rawJson.Length; i < paddedJsonLen; ++i)
+                paddedJson[i] = 0x20; // ASCII space padding required by GLB spec
+
+            int binOffset = 20 + jsonLen;
+            int binLen = glb.Length - binOffset;
+            int totalLen = 20 + paddedJsonLen + binLen;
+            byte[] result = new byte[totalLen];
+            System.Buffer.BlockCopy(glb, 0, result, 0, 12);
+            System.Buffer.BlockCopy(BitConverter.GetBytes(totalLen), 0, result, 8, 4);
+            System.Buffer.BlockCopy(BitConverter.GetBytes(paddedJsonLen), 0, result, 12, 4);
+            System.Buffer.BlockCopy(glb, 16, result, 16, 4); // JSON chunk type
+            System.Buffer.BlockCopy(paddedJson, 0, result, 20, paddedJsonLen);
+            if (binLen > 0)
+                System.Buffer.BlockCopy(glb, binOffset, result, 20 + paddedJsonLen, binLen);
+            return result;
+        }
+
+        [Fact]
+        public void ExtremeNormals_1e20_And_1eMinus20_NormalizeCleanly()
+        {
+            DMesh3 box = MakeUnitBoxWithAttributes();
+            int[] vids = box.VertexIndices().ToArray();
+            foreach (int vid in vids)
+                box.SetVertexNormal(vid, Vector3f.AxisY);
+            box.SetVertexNormal(vids[0], new Vector3f(1e20f, 0.0f, 0.0f));
+            box.SetVertexNormal(vids[1], new Vector3f(0.0f, 1e-20f, 0.0f));
+            box.SetVertexNormal(vids[2], new Vector3f(0.0f, 0.0f, -1e-20f));
+
+            using MemoryStream ms = new MemoryStream();
+            GltfSceneBridge.WriteGlbToStream(new GltfMeshScene(new[] { new GltfSceneNode("ext_n", Frame3d.Identity, box) }), ms);
+            ms.Position = 0;
+
+            DMesh3 loaded = Assert.Single(GltfSceneBridge.LoadFromStream(ms).Nodes).Mesh;
+            int[] lv = loaded.VertexIndices().ToArray();
+            foreach (int vid in lv)
+            {
+                Vector3f n = loaded.GetVertexNormal(vid);
+                Assert.True(n.IsFinite);
+                Assert.True(Math.Abs(n.Length - 1.0f) < 1e-5f);
+            }
+            Assert.True(loaded.GetVertexNormal(lv[0]).Distance(Vector3f.AxisX) < 1e-5f);
+            Assert.True(loaded.GetVertexNormal(lv[1]).Distance(Vector3f.AxisY) < 1e-5f);
+            Assert.True(loaded.GetVertexNormal(lv[2]).Distance(-Vector3f.AxisZ) < 1e-5f);
+        }
+
+        [Fact]
+        public void NodeMatrix_RigidTolerance_NonUniformScale_Shear_ThinScale_And_Reflection()
+        {
+            // Uniform scale 1.00004 must be baked (not dropped by old 1e-4 rigid tolerance)
+            DMesh3 scaledTiny = LoadWithLocalMatrix(
+                MakeSingleTriangleWithNormal(Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, Vector3f.AxisZ),
+                Matrix4x4.CreateScale(1.00004f));
+            Assert.True(Math.Abs(scaledTiny.GetVertex(1).x - 1.00004) < 1e-6);
+            Assert.True(Math.Abs(scaledTiny.GetVertex(1).x - 1.0) > 3e-5);
+
+            // Non-uniform scale (1, 1, 4): normal (1,0,1)/sqrt(2) -> (1,0,0.25) normalized
+            Vector3f slopedXZ = new Vector3f(1, 0, 1).Normalized;
+            DMesh3 nonUniform = LoadWithLocalMatrix(
+                MakeSingleTriangleWithNormal(Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisZ, slopedXZ),
+                Matrix4x4.CreateScale(1.0f, 1.0f, 4.0f));
+            Assert.True(Math.Abs(nonUniform.GetVertex(2).z - 4.0) < 1e-5);
+            Vector3d expNonUniformN = new Vector3d(1.0, 0.0, 0.25).Normalized;
+            Assert.True(((Vector3d)nonUniform.GetVertexNormal(0)).Distance(expNonUniformN) < 1e-5);
+
+            // Small shear M21 = 5e-5 (row-vector convention: (x,y,z) -> (x + 5e-5*y, y, z))
+            Matrix4x4 shear = new Matrix4x4(
+                1.0f, 0.0f, 0.0f, 0.0f,
+                5e-5f, 1.0f, 0.0f, 0.0f,
+                0.0f, 0.0f, 1.0f, 0.0f,
+                0.0f, 0.0f, 0.0f, 1.0f);
+            DMesh3 sheared = LoadWithLocalMatrix(
+                MakeSingleTriangleWithNormal(Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, Vector3f.AxisX),
+                shear);
+            Assert.True(Math.Abs(sheared.GetVertex(2).x - 5e-5) < 1e-6);
+            Assert.True(sheared.GetVertex(2).x > 4e-5);
+            Vector3d expShearN = new Vector3d(1.0, -5e-5, 0.0).Normalized;
+            Assert.True(((Vector3d)sheared.GetVertexNormal(0)).Distance(expShearN) < 1e-6);
+
+            // Thin anisotropic scale (1e-5, 1e-5, 1): column scaling prevents det=1e-10 collapse to identity
+            DMesh3 thin = LoadWithLocalMatrix(
+                MakeSingleTriangleWithNormal(Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisZ, slopedXZ),
+                Matrix4x4.CreateScale(1e-5f, 1e-5f, 1.0f));
+            Assert.True(Math.Abs(thin.GetVertex(1).x - 1e-5) < 1e-7);
+            Vector3d expThinN = new Vector3d(1e5, 0.0, 1.0).Normalized;
+            Assert.True(((Vector3d)thin.GetVertexNormal(0)).Distance(expThinN) < 1e-5);
+
+            // Negative non-uniform scale (-1, 2, 1): flips winding and transforms normal direction accurately
+            Vector3f slopedXY = new Vector3f(1, 1, 0).Normalized;
+            DMesh3 reflected = LoadWithLocalMatrix(
+                MakeSingleTriangleWithNormal(new Vector3d(1, 0, 0), new Vector3d(1, 1, 0), new Vector3d(1, 0, 1), slopedXY),
+                Matrix4x4.CreateScale(-1.0f, 2.0f, 1.0f));
+            Assert.True(reflected.GetVertex(0).Distance(new Vector3d(-1, 0, 0)) < 1e-5);
+            Assert.True(reflected.GetVertex(1).Distance(new Vector3d(-1, 2, 0)) < 1e-5);
+            Assert.Equal(new Index3i(0, 2, 1), reflected.GetTriangle(0));
+            Vector3d expReflN = new Vector3d(-1.0, 0.5, 0.0).Normalized;
+            Assert.True(((Vector3d)reflected.GetVertexNormal(0)).Distance(expReflN) < 1e-5);
+        }
+
+        [Fact]
+        public void OriginDelta_Overflow_ThrowsInvalidDataException()
+        {
+            Vector3d bigOffset = new Vector3d(1e308, 0, 0);
+            GltfMeshScene scene = new GltfMeshScene(new[] { new GltfSceneNode("box", Frame3d.Identity, MakeUnitBoxWithAttributes()) }, bigOffset);
+            using MemoryStream ms = new MemoryStream();
+            GltfSceneBridge.WriteGlbToStream(scene, ms, new GltfSceneExportOptions { OriginOffset = bigOffset });
+            ms.Position = 0;
+
+            InvalidDataException ex = Assert.Throws<InvalidDataException>(() => GltfSceneBridge.LoadFromStream(ms, new GltfSceneLoadOptions
+            {
+                OriginOffset = new Vector3d(-1e308, 0, 0)
+            }));
+            Assert.Contains("Origin offset delta", ex.Message);
+        }
+
+        [Fact]
+        public void Quaternion_Invalid_And_ExtremeScales_HandledCleanly()
+        {
+            DMesh3 box = MakeUnitBoxWithAttributes();
+            MeshTransforms.Translate(box, new Vector3d(5, 0, 0));
+
+            GltfMeshScene nanQuat = new GltfMeshScene(new[]
+            {
+                new GltfSceneNode("nan_q", new Frame3d(Vector3d.Zero, new Quaterniond(double.NaN, 0, 0, 1)), box)
+            });
+            Assert.Throws<InvalidDataException>(() => GltfSceneBridge.ExportToModelRoot(nanQuat));
+
+            GltfMeshScene zeroQuat = new GltfMeshScene(new[]
+            {
+                new GltfSceneNode("zero_q", new Frame3d(Vector3d.Zero, new Quaterniond(0, 0, 0, 0)), box)
+            });
+            Assert.Throws<InvalidDataException>(() => GltfSceneBridge.ExportToModelRoot(zeroQuat));
+
+            Quaterniond unitQ = new Quaterniond(Vector3d.AxisY, 90.0);
+            GltfMeshScene unitScene = new GltfMeshScene(new[] { new GltfSceneNode("u", new Frame3d(Vector3d.Zero, unitQ), box) });
+            ModelRoot unitModel = GltfSceneBridge.ExportToModelRoot(unitScene, new GltfSceneExportOptions { AutoCenterOrigin = true }, out Vector3d appliedUnit);
+            GltfMeshScene unitLoaded = GltfSceneBridge.Load(unitModel);
+
+            double[] scales = { Math.Pow(2.0, 540), Math.Pow(2.0, -540) };
+            foreach (double s in scales)
+            {
+                Quaterniond scaledQ = new Quaterniond(unitQ.x * s, unitQ.y * s, unitQ.z * s, unitQ.w * s);
+                GltfMeshScene scaledScene = new GltfMeshScene(new[] { new GltfSceneNode("s", new Frame3d(Vector3d.Zero, scaledQ), box) });
+                ModelRoot scaledModel = GltfSceneBridge.ExportToModelRoot(scaledScene, new GltfSceneExportOptions { AutoCenterOrigin = true }, out Vector3d appliedScaled);
+                Assert.True(appliedScaled.Distance(appliedUnit) < 1e-6);
+                GltfMeshScene scaledLoaded = GltfSceneBridge.Load(scaledModel);
+                Assert.True(MaxWorldVertexDistance(unitLoaded.Nodes[0], unitLoaded.OriginOffset, scaledLoaded.Nodes[0], scaledLoaded.OriginOffset) < 1e-5);
+            }
+        }
+
+        [Theory]
+        [InlineData("\"bad\"")]
+        [InlineData("[1,2]")]
+        [InlineData("[1,\"x\",3]")]
+        [InlineData("[1,null,3]")]
+        public void Malformed_OriginOffsetExtra_ThrowsWhenRejectNonFinite(string badJsonValue)
+        {
+            GltfMeshScene scene = new GltfMeshScene(new[] { new GltfSceneNode("box", Frame3d.Identity, MakeUnitBoxWithAttributes()) });
+            byte[] glb;
+            using (MemoryStream ms = new MemoryStream())
+            {
+                GltfSceneBridge.WriteGlbToStream(scene, ms, new GltfSceneExportOptions { OriginOffset = new Vector3d(10, 20, 30) });
+                glb = ms.ToArray();
+            }
+
+            byte[] patched = PatchOriginOffsetJson(glb, badJsonValue);
+            Assert.Throws<InvalidDataException>(() => GltfSceneBridge.LoadFromStream(new MemoryStream(patched)));
+
+            GltfMeshScene permissive = GltfSceneBridge.LoadFromStream(new MemoryStream(patched), new GltfSceneLoadOptions { RejectNonFinite = false });
+            Assert.Equal(Vector3d.Zero, permissive.OriginOffset);
+        }
+
+        [Fact]
+        public void InvalidPbrMaterial_OutOfRange_And_InvalidAlphaMode_ThrowOnExport()
+        {
+            DMesh3 box = MakeUnitBoxWithAttributes();
+            PbrMaterial[] badMaterials =
+            {
+                new PbrMaterial { MetallicFactor = 1.5f },
+                new PbrMaterial { RoughnessFactor = -0.01f },
+                new PbrMaterial { BaseColorFactor = new Vector4f(-0.1f, 0.5f, 0.5f, 1.0f) },
+                new PbrMaterial { EmissiveFactor = new Vector3f(0.0f, 0.0f, 2.0f) },
+                new PbrMaterial { AlphaMode = (PbrAlphaMode)99 },
+                new PbrMaterial { AlphaCutoff = -0.1f }
+            };
+
+            foreach (PbrMaterial bad in badMaterials)
+            {
+                GltfMeshScene scene = new GltfMeshScene(new[] { new GltfSceneNode("bm", Frame3d.Identity, box, bad) });
+                Assert.Throws<InvalidDataException>(() => GltfSceneBridge.ExportToModelRoot(scene));
+            }
+        }
+
+        [Fact]
+        public void MaxStreamBytes_And_MaxNodeDepth_Boundaries()
+        {
+            GltfMeshScene scene = new GltfMeshScene(new[] { new GltfSceneNode("box", Frame3d.Identity, MakeUnitBoxWithAttributes()) });
+            byte[] glb;
+            using (MemoryStream ms = new MemoryStream())
+            {
+                GltfSceneBridge.WriteGlbToStream(scene, ms);
+                glb = ms.ToArray();
+            }
+
+            GltfMeshScene ok = GltfSceneBridge.LoadFromStream(new MemoryStream(glb), new GltfSceneLoadOptions { MaxStreamBytes = glb.Length });
+            Assert.Single(ok.Nodes);
+            Assert.Throws<InvalidDataException>(() => GltfSceneBridge.LoadFromStream(new MemoryStream(glb), new GltfSceneLoadOptions { MaxStreamBytes = glb.Length - 1 }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => GltfSceneBridge.LoadFromStream(new MemoryStream(glb), new GltfSceneLoadOptions { MaxStreamBytes = -1 }));
+
+            // Build a hierarchy reaching exactly depth 256 (allowed), then extend to depth 257 (rejected)
+            ModelRoot model = ModelRoot.ParseGLB(new ArraySegment<byte>(glb));
+            Mesh boxMesh = model.LogicalMeshes[0];
+            Node root = model.DefaultScene!.VisualChildren.First();
+            root.Mesh = null;
+            Node current = root;
+            for (int depth = 1; depth <= 256; ++depth)
+                current = current.CreateNode("n" + depth);
+            current.Mesh = boxMesh;
+
+            GltfMeshScene atDepthCap = GltfSceneBridge.Load(model);
+            Assert.Single(atDepthCap.Nodes);
+
+            Node tooDeep = current.CreateNode("n257");
+            tooDeep.Mesh = boxMesh;
+            Assert.Throws<InvalidDataException>(() => GltfSceneBridge.Load(model));
+        }
+
+        [Fact]
+        public void UnusedOutlierVertex_DoesNotSkew_AutoCenterOrigin()
+        {
+            DMesh3 box = MakeUnitBoxWithAttributes();
+            Vector3d center = new Vector3d(10, 20, 30);
+            MeshTransforms.Translate(box, center);
+            box.AppendVertex(new Vector3d(1e12, 0, 0)); // unreferenced by any triangle
+
+            GltfMeshScene scene = new GltfMeshScene(new[] { new GltfSceneNode("outlier", Frame3d.Identity, box) });
+            GltfSceneBridge.ExportToModelRoot(scene, new GltfSceneExportOptions { AutoCenterOrigin = true }, out Vector3d applied);
+            Assert.True(applied.Distance(center) < 1e-5, "Expected center near " + center + ", got " + applied);
+        }
+
+        [Fact]
+        public void TextureNamed_Embedded1_DoesNotShadow_TextureIndex1()
+        {
+            GltfTextureAsset tex0 = new GltfTextureAsset("embedded:1", "image/png", RedPng1x1);
+            GltfTextureAsset tex1 = new GltfTextureAsset("second.png", "image/png", NormalPng1x1);
+            PbrMaterial mat = new PbrMaterial
+            {
+                name = "shadow_check",
+                BaseColorTextureUri = "embedded:0",
+                NormalTextureUri = "embedded:1"
+            };
+            GltfMeshScene scene = new GltfMeshScene(
+                new[] { new GltfSceneNode("box", Frame3d.Identity, MakeUnitBoxWithAttributes(), mat) },
+                Vector3d.Zero,
+                new[] { mat },
+                new[] { tex0, tex1 });
+
+            ModelRoot model = GltfSceneBridge.ExportToModelRoot(scene);
+            Material exportedMat = Assert.Single(model.LogicalMaterials);
+            Assert.Equal(RedPng1x1, exportedMat.FindChannel("BaseColor")!.Value.Texture!.PrimaryImage!.Content.Content.ToArray());
+            Assert.Equal(NormalPng1x1, exportedMat.FindChannel("Normal")!.Value.Texture!.PrimaryImage!.Content.Content.ToArray());
+
+            using MemoryStream ms = new MemoryStream();
+            GltfSceneBridge.WriteGlbToStream(scene, ms);
+            ms.Position = 0;
+            GltfMeshScene loaded = GltfSceneBridge.LoadFromStream(ms);
+            Assert.Equal(RedPng1x1, loaded.Textures[0].GetBytes());
+            Assert.Equal(NormalPng1x1, loaded.Textures[1].GetBytes());
+            Assert.Equal("embedded:0", loaded.Materials[0].BaseColorTextureUri);
+            Assert.Equal("embedded:1", loaded.Materials[0].NormalTextureUri);
         }
     }
 }

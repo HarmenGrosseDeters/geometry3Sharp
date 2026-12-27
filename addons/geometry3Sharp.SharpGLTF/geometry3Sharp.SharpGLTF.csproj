@@ -34,6 +34,11 @@
     <ProjectReference Include="..\..\geometry3Sharp_netstandard.csproj" />
   </ItemGroup>
 
+  <!-- Override SharpGLTF.Core 1.0.7's vulnerable transitive System.Text.Json 10.0.12 on netstandard2.0 (GHSA-jhxf-6qff-p2jg, GHSA-mr7c-36pq-2g89) -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="geometry3Sharp.SharpGLTF.Tests" />
   </ItemGroup>

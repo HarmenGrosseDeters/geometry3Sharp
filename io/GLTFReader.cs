@@ -887,11 +887,14 @@ namespace g3
                 builder.AppendMetaData("name", name);
             if (builderMaterialIds != null) {
                 int firstMat = -1;
+                bool hasUnassigned = false;
                 bool multiDistinct = false;
                 for (int pi = 0; pi < prims.Count; ++pi) {
                     int m = prims[pi].MaterialIndex;
-                    if (m < 0)
+                    if (m < 0) {
+                        hasUnassigned = true;
                         continue;
+                    }
                     if (firstMat < 0)
                         firstMat = m;
                     else if (m != firstMat)
@@ -899,7 +902,7 @@ namespace g3
                 }
                 if (firstMat >= 0 && firstMat < builderMaterialIds.Length && builderMaterialIds[firstMat] >= 0)
                     builder.AssignMaterial(builderMaterialIds[firstMat], meshID);
-                if (multiDistinct)
+                if (multiDistinct || (firstMat >= 0 && hasUnassigned))
                     emit_warning("glTF mesh has primitives with multiple distinct materials; IMeshBuilder stores one material per mesh (use geometry3Sharp.SharpGLTF for per-group materials)");
             }
 
@@ -948,14 +951,23 @@ namespace g3
         }
 
 
+        static List<object> get_required_array_if_present(Dictionary<string, object> d, string key)
+        {
+            if (d == null || !d.TryGetValue(key, out object raw))
+                return EmptyList;
+            if (raw is List<object> list)
+                return list;
+            throw new FormatException("glTF '" + key + "' must be an array");
+        }
+
         List<PbrMaterial> read_materials()
         {
-            List<object> mats = get_list(root, "materials");
+            List<object> mats = get_required_array_if_present(root, "materials");
             List<PbrMaterial> result = new List<PbrMaterial>(mats.Count);
             if (mats.Count == 0)
                 return result;
-            List<object> textures = get_list(root, "textures");
-            List<object> images = get_list(root, "images");
+            List<object> textures = get_required_array_if_present(root, "textures");
+            List<object> images = get_required_array_if_present(root, "images");
             for (int mi = 0; mi < mats.Count; ++mi) {
                 Dictionary<string, object> mObj = mats[mi] as Dictionary<string, object>;
                 if (mObj == null)
@@ -963,7 +975,12 @@ namespace g3
                 PbrMaterial mat = new PbrMaterial();
                 mat.id = mi;
                 mat.name = get_string(mObj, "name", string.Empty);
-                mat.DoubleSided = get_bool(mObj, "doubleSided", false);
+                if (mObj.TryGetValue("doubleSided", out object dsRaw)) {
+                    if (dsRaw is bool ds)
+                        mat.DoubleSided = ds;
+                    else
+                        throw new FormatException("material " + mi + " doubleSided must be a boolean");
+                }
                 if (mObj.ContainsKey("alphaMode")) {
                     object amRaw = mObj["alphaMode"];
                     string am = amRaw as string;

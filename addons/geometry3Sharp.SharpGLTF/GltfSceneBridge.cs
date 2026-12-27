@@ -82,6 +82,7 @@ namespace g3.SharpGLTF
 
         /// <summary>
         /// Optional map from <see cref="DMesh3.GetTriangleGroup(int)"/> ID to PBR material for multi-material meshes.
+        /// Requires <see cref="DMesh3.HasTriangleGroups"/> to be true on <see cref="Mesh"/>; otherwise <see cref="Material"/> is used.
         /// </summary>
         public IReadOnlyDictionary<int, PbrMaterial>? GroupMaterials { get; set; }
 
@@ -118,12 +119,15 @@ namespace g3.SharpGLTF
         /// </summary>
         public Vector3d OriginOffset { get; }
 
-        /// <summary> Unique PBR materials present in the scene. </summary>
+        /// <summary>
+        /// PBR materials present in the scene. On export, materials are deduplicated by reference identity.
+        /// </summary>
         public IReadOnlyList<PbrMaterial> Materials { get; }
 
         /// <summary>
         /// Embedded texture images present in the scene. Material texture URIs produced on load use the
-        /// <c>"embedded:&lt;index&gt;"</c> convention referencing this list.
+        /// <c>"embedded:&lt;index&gt;"</c> convention referencing this list. On export, URIs that do not match an
+        /// <c>"embedded:&lt;index&gt;"</c> entry or texture name are omitted rather than resolved externally.
         /// </summary>
         public IReadOnlyList<GltfTextureAsset> Textures { get; }
 
@@ -167,6 +171,9 @@ namespace g3.SharpGLTF
 
         /// <summary> Maximum total triangles allowed across the loaded scene before aborting allocation. </summary>
         public int MaxTriangles { get; set; } = 20_000_000;
+
+        /// <summary> Maximum byte count allowed when reading from a stream in <see cref="GltfSceneBridge.LoadFromStream"/> (default 256 MiB). </summary>
+        public long MaxStreamBytes { get; set; } = 256L * 1024 * 1024;
 
         /// <summary> If true (default), reject non-finite vertex attributes, transforms, and material factors. </summary>
         public bool RejectNonFinite { get; set; } = true;
@@ -224,6 +231,7 @@ namespace g3.SharpGLTF
 
         /// <summary>
         /// Convert a loaded SharpGLTF <see cref="ModelRoot"/> into a <see cref="GltfMeshScene"/>.
+        /// Non-triangle primitives (points and lines) are omitted.
         /// </summary>
         public static GltfMeshScene Load(ModelRoot model, GltfSceneLoadOptions? options = null)
         {
@@ -234,6 +242,8 @@ namespace g3.SharpGLTF
                 throw new ArgumentOutOfRangeException(nameof(options), "MaxVertices must be non-negative.");
             if (options.MaxTriangles < 0)
                 throw new ArgumentOutOfRangeException(nameof(options), "MaxTriangles must be non-negative.");
+            if (options.MaxStreamBytes < 0)
+                throw new ArgumentOutOfRangeException(nameof(options), "MaxStreamBytes must be non-negative.");
             if (options.RejectNonFinite && !options.OriginOffset.IsFinite)
                 throw new InvalidDataException("OriginOffset must be finite.");
 
@@ -267,6 +277,8 @@ namespace g3.SharpGLTF
             Vector3d fileOriginOffset = ReadOriginOffsetExtra(defaultScene, options.RejectNonFinite);
             Vector3d sceneOriginOffset = options.OriginOffset != Vector3d.Zero ? options.OriginOffset : fileOriginOffset;
             Vector3d originDelta = fileOriginOffset - sceneOriginOffset;
+            if (options.RejectNonFinite && !originDelta.IsFinite)
+                throw new InvalidDataException("Origin offset delta overflows double precision.");
 
             // Gather scene nodes with meshes in deterministic depth-first order
             List<Node> meshNodes = new List<Node>();
@@ -329,6 +341,8 @@ namespace g3.SharpGLTF
                     throw new InvalidDataException("glTF node '" + (srcNode.Name ?? string.Empty) + "' has a non-finite transform matrix.");
 
                 DecomposeNodeMatrix(wm, originDelta, out Frame3d frame, out Matrix3d bakeLinear, out bool hasBakeLinear);
+                if (options.RejectNonFinite && !frame.Origin.IsFinite)
+                    throw new InvalidDataException("glTF node '" + (srcNode.Name ?? string.Empty) + "' has a non-finite translated origin.");
                 string nodeName = !string.IsNullOrEmpty(srcNode.Name) ? srcNode.Name : (srcMesh.Name ?? string.Empty);
 
                 List<MeshPrimitive> triPrims = new List<MeshPrimitive>();
@@ -361,7 +375,7 @@ namespace g3.SharpGLTF
 
         /// <summary>
         /// Load a GLB or self-contained glTF 2.0 stream (no external file references) into a <see cref="GltfMeshScene"/>.
-        /// The caller retains ownership of <paramref name="stream"/>.
+        /// Enforces <see cref="GltfSceneLoadOptions.MaxStreamBytes"/> before decoding. The caller retains ownership of <paramref name="stream"/>.
         /// </summary>
         public static GltfMeshScene LoadFromStream(Stream stream, GltfSceneLoadOptions? options = null)
         {
@@ -369,10 +383,11 @@ namespace g3.SharpGLTF
                 throw new ArgumentNullException(nameof(stream));
             if (!stream.CanRead)
                 throw new ArgumentException("Stream must be readable.", nameof(stream));
+            options ??= new GltfSceneLoadOptions();
+            if (options.MaxStreamBytes < 0)
+                throw new ArgumentOutOfRangeException(nameof(options), "MaxStreamBytes must be non-negative.");
 
-            using MemoryStream ms = new MemoryStream();
-            stream.CopyTo(ms);
-            byte[] data = ms.ToArray();
+            byte[] data = ReadStreamBounded(stream, options.MaxStreamBytes);
             if (data.Length < 4)
                 throw new InvalidDataException("glTF stream is too short.");
 
@@ -396,8 +411,25 @@ namespace g3.SharpGLTF
             return Load(model, options);
         }
 
+        private static byte[] ReadStreamBounded(Stream stream, long maxBytes)
+        {
+            using MemoryStream ms = new MemoryStream();
+            byte[] buffer = new byte[81920];
+            long total = 0;
+            int read;
+            while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                total += read;
+                if (total > maxBytes)
+                    throw new InvalidDataException("glTF stream exceeds MaxStreamBytes limit (" + maxBytes + ").");
+                ms.Write(buffer, 0, read);
+            }
+            return ms.ToArray();
+        }
+
         /// <summary>
         /// Export a <see cref="GltfMeshScene"/> to a SharpGLTF <see cref="ModelRoot"/>.
+        /// Nodes with zero vertices or zero triangles are exported as transform-only nodes (point sets are omitted).
         /// </summary>
         public static ModelRoot ExportToModelRoot(GltfMeshScene scene, GltfSceneExportOptions? options = null)
         {
@@ -407,6 +439,7 @@ namespace g3.SharpGLTF
         /// <summary>
         /// Export a <see cref="GltfMeshScene"/> to a SharpGLTF <see cref="ModelRoot"/> and report the exact
         /// double-precision origin offset applied to keep glTF 32-bit float positions accurate.
+        /// Nodes with zero vertices or zero triangles are exported as transform-only nodes (point sets are omitted).
         /// </summary>
         public static ModelRoot ExportToModelRoot(GltfMeshScene scene, GltfSceneExportOptions? options, out Vector3d appliedOriginOffset)
         {
@@ -418,6 +451,18 @@ namespace g3.SharpGLTF
             if (!scene.OriginOffset.IsFinite)
                 throw new ArgumentException("Scene OriginOffset must be finite.", nameof(scene));
 
+            // Validate node transforms and cache normalized quaternions so ComputeWorldBounds and export agree bit-for-bit
+            Quaterniond[] unitRotations = new Quaterniond[scene.Nodes.Count];
+            for (int ni = 0; ni < scene.Nodes.Count; ++ni)
+            {
+                GltfSceneNode? sn = scene.Nodes[ni];
+                if (sn == null)
+                    throw new ArgumentException("Scene Nodes contains a null entry at index " + ni + ".", nameof(scene));
+                if (!sn.Transform.Origin.IsFinite)
+                    throw new InvalidDataException("Node '" + sn.Name + "' has a non-finite transform origin.");
+                unitRotations[ni] = ValidateAndNormalizeQuaternion(sn.Transform.Rotation, sn.Name);
+            }
+
             // Validate and determine effective origin offset in double precision
             if (options.OriginOffset != Vector3d.Zero)
             {
@@ -425,7 +470,7 @@ namespace g3.SharpGLTF
             }
             else if (options.AutoCenterOrigin)
             {
-                AxisAlignedBox3d worldBounds = ComputeWorldBounds(scene);
+                AxisAlignedBox3d worldBounds = ComputeWorldBounds(scene, unitRotations);
                 appliedOriginOffset = worldBounds.Max.x >= worldBounds.Min.x ? worldBounds.Center : scene.OriginOffset;
             }
             else
@@ -451,17 +496,25 @@ namespace g3.SharpGLTF
                 };
             }
 
-            // Register embedded textures
+            // Register embedded textures: bind all "embedded:<i>" keys first so a texture named "embedded:<j>" cannot shadow index j
+            Image[] createdImages = new Image[scene.Textures.Count];
             Dictionary<string, Image> imageLookup = new Dictionary<string, Image>(StringComparer.Ordinal);
             for (int i = 0; i < scene.Textures.Count; ++i)
             {
-                GltfTextureAsset tex = scene.Textures[i];
+                GltfTextureAsset? tex = scene.Textures[i];
+                if (tex == null)
+                    throw new ArgumentException("Scene Textures contains a null entry at index " + i + ".", nameof(scene));
                 byte[] bytes = tex.GetBytes();
                 Image img = model.CreateImage(string.IsNullOrEmpty(tex.Name) ? "texture_" + i : tex.Name);
                 img.Content = new MemoryImage(bytes);
+                createdImages[i] = img;
                 imageLookup[EmbeddedUriPrefix + i] = img;
-                if (!string.IsNullOrEmpty(tex.Name) && !imageLookup.ContainsKey(tex.Name))
-                    imageLookup[tex.Name] = img;
+            }
+            for (int i = 0; i < scene.Textures.Count; ++i)
+            {
+                string texName = scene.Textures[i].Name;
+                if (!string.IsNullOrEmpty(texName) && !imageLookup.ContainsKey(texName))
+                    imageLookup[texName] = createdImages[i];
             }
 
             // Register materials deterministically by reference identity
@@ -487,25 +540,12 @@ namespace g3.SharpGLTF
                 GltfSceneNode sceneNode = scene.Nodes[ni];
                 DMesh3 mesh = sceneNode.Mesh;
                 Node gltfNode = gltfScene.CreateNode(string.IsNullOrEmpty(sceneNode.Name) ? null : sceneNode.Name);
-
-                Quaterniond q = sceneNode.Transform.Rotation;
-                double qLen = q.Length;
-                if (!MathUtil.IsFinite(qLen) || qLen <= 0.0)
-                    q = Quaterniond.Identity;
-                else
-                    q = q * (1.0 / qLen);
+                Quaterniond q = unitRotations[ni];
 
                 Vector3d localCenter = Vector3d.Zero;
-                if (useLocalShift && mesh.VertexCount > 0)
+                if (useLocalShift && mesh.TriangleCount > 0)
                 {
-                    AxisAlignedBox3d localBounds = AxisAlignedBox3d.Empty;
-                    foreach (int vid in mesh.VertexIndices())
-                    {
-                        Vector3d p = mesh.GetVertex(vid);
-                        if (!p.IsFinite)
-                            throw new InvalidDataException("Mesh node '" + sceneNode.Name + "' contains a non-finite vertex position.");
-                        localBounds.Contain(p);
-                    }
+                    AxisAlignedBox3d localBounds = ComputeUsedLocalBounds(mesh, sceneNode.Name);
                     if (localBounds.Max.x >= localBounds.Min.x)
                         localCenter = localBounds.Center;
                 }
@@ -558,6 +598,8 @@ namespace g3.SharpGLTF
         /// Transfer UVs, normals, colors, and triangle material groups from <paramref name="source"/> onto
         /// <paramref name="modified"/> using <see cref="MeshAttributeTransfer"/>. When <paramref name="sourceMap"/>
         /// is null, correspondence is computed automatically with <see cref="SourceTracker"/>.
+        /// Triangles classified as <see cref="SourceKind.New"/> or <see cref="SourceKind.Unknown"/> receive group <c>0</c>
+        /// when triangle groups are newly enabled on <paramref name="modified"/>.
         /// Returns the number of vertices split along seams (0 when <see cref="AttributeTransferOptions.SplitAttributeSeams"/> is false).
         /// </summary>
         public static int TransferSceneAttributes(
@@ -574,6 +616,8 @@ namespace g3.SharpGLTF
             SourceMap map = sourceMap ?? new SourceTracker(source).Trace(modified);
             int maxTid = modified.MaxTriangleID;
             TriangleProvenance[] prov = new TriangleProvenance[maxTid];
+            for (int i = 0; i < maxTid; ++i)
+                prov[i] = TriangleProvenance.None;
             foreach (int tid in modified.TriangleIndices())
             {
                 if (tid >= map.MaxTriangleID)
@@ -679,13 +723,21 @@ namespace g3.SharpGLTF
         private static Material CreateSharpGltfMaterial(ModelRoot model, PbrMaterial pm, Dictionary<string, Image> imageLookup)
         {
             if (!pm.BaseColorFactor.IsFinite
-                || !MathUtil.IsFinite(pm.MetallicFactor)
-                || !MathUtil.IsFinite(pm.RoughnessFactor)
+                || pm.BaseColorFactor.x < 0.0f || pm.BaseColorFactor.x > 1.0f
+                || pm.BaseColorFactor.y < 0.0f || pm.BaseColorFactor.y > 1.0f
+                || pm.BaseColorFactor.z < 0.0f || pm.BaseColorFactor.z > 1.0f
+                || pm.BaseColorFactor.w < 0.0f || pm.BaseColorFactor.w > 1.0f
+                || !MathUtil.IsFinite(pm.MetallicFactor) || pm.MetallicFactor < 0.0f || pm.MetallicFactor > 1.0f
+                || !MathUtil.IsFinite(pm.RoughnessFactor) || pm.RoughnessFactor < 0.0f || pm.RoughnessFactor > 1.0f
                 || !pm.EmissiveFactor.IsFinite
+                || pm.EmissiveFactor.x < 0.0f || pm.EmissiveFactor.x > 1.0f
+                || pm.EmissiveFactor.y < 0.0f || pm.EmissiveFactor.y > 1.0f
+                || pm.EmissiveFactor.z < 0.0f || pm.EmissiveFactor.z > 1.0f
+                || (pm.AlphaMode != PbrAlphaMode.Opaque && pm.AlphaMode != PbrAlphaMode.Mask && pm.AlphaMode != PbrAlphaMode.Blend)
                 || !MathUtil.IsFinite(pm.AlphaCutoff)
                 || pm.AlphaCutoff < 0.0f)
             {
-                throw new InvalidDataException("PbrMaterial '" + pm.name + "' contains invalid or non-finite parameters.");
+                throw new InvalidDataException("PbrMaterial '" + pm.name + "' contains invalid, out-of-range, or non-finite parameters.");
             }
 
             Material mat = model.CreateMaterial(string.IsNullOrEmpty(pm.name) ? null : pm.name);
@@ -701,15 +753,15 @@ namespace g3.SharpGLTF
 
             MaterialChannel baseCh = mat.FindChannel("BaseColor")!.Value;
             baseCh.Color = new SysVec4(
-                MathUtil.Clamp(pm.BaseColorFactor.x, 0.0f, 1.0f),
-                MathUtil.Clamp(pm.BaseColorFactor.y, 0.0f, 1.0f),
-                MathUtil.Clamp(pm.BaseColorFactor.z, 0.0f, 1.0f),
-                MathUtil.Clamp(pm.BaseColorFactor.w, 0.0f, 1.0f));
+                pm.BaseColorFactor.x,
+                pm.BaseColorFactor.y,
+                pm.BaseColorFactor.z,
+                pm.BaseColorFactor.w);
             BindTextureIfPresent(baseCh, pm.BaseColorTextureUri, imageLookup);
 
             MaterialChannel mrCh = mat.FindChannel("MetallicRoughness")!.Value;
-            mrCh.SetFactor("MetallicFactor", MathUtil.Clamp(pm.MetallicFactor, 0.0f, 1.0f));
-            mrCh.SetFactor("RoughnessFactor", MathUtil.Clamp(pm.RoughnessFactor, 0.0f, 1.0f));
+            mrCh.SetFactor("MetallicFactor", pm.MetallicFactor);
+            mrCh.SetFactor("RoughnessFactor", pm.RoughnessFactor);
             BindTextureIfPresent(mrCh, pm.MetallicRoughnessTextureUri, imageLookup);
 
             if (!string.IsNullOrEmpty(pm.NormalTextureUri))
@@ -727,9 +779,9 @@ namespace g3.SharpGLTF
             {
                 MaterialChannel emCh = mat.FindChannel("Emissive")!.Value;
                 emCh.Color = new SysVec4(
-                    MathUtil.Clamp(pm.EmissiveFactor.x, 0.0f, 1.0f),
-                    MathUtil.Clamp(pm.EmissiveFactor.y, 0.0f, 1.0f),
-                    MathUtil.Clamp(pm.EmissiveFactor.z, 0.0f, 1.0f),
+                    pm.EmissiveFactor.x,
+                    pm.EmissiveFactor.y,
+                    pm.EmissiveFactor.z,
                     1.0f);
                 BindTextureIfPresent(emCh, pm.EmissiveTextureUri, imageLookup);
             }
@@ -746,6 +798,32 @@ namespace g3.SharpGLTF
                 channel.SetTexture(0, img);
         }
 
+        private static int CheckedByteLength(int count, int bytesPerItem, string label)
+        {
+            try
+            {
+                return checked(count * bytesPerItem);
+            }
+            catch (OverflowException ex)
+            {
+                throw new InvalidDataException(label + " byte length overflows 32-bit integer range.", ex);
+            }
+        }
+
+        private static Vector3f NormalizeSafe(double x, double y, double z)
+        {
+            double maxAbs = Math.Max(Math.Abs(x), Math.Max(Math.Abs(y), Math.Abs(z)));
+            if (maxAbs == 0.0 || !MathUtil.IsFinite(maxAbs))
+                return Vector3f.AxisY;
+            double sx = x / maxAbs;
+            double sy = y / maxAbs;
+            double sz = z / maxAbs;
+            double len = Math.Sqrt(sx * sx + sy * sy + sz * sz);
+            if (len <= 0.0 || !MathUtil.IsFinite(len))
+                return Vector3f.AxisY;
+            return new Vector3f((float)(sx / len), (float)(sy / len), (float)(sz / len));
+        }
+
         private static Mesh BuildSharpGltfMesh(
             ModelRoot model,
             GltfSceneNode sceneNode,
@@ -760,10 +838,10 @@ namespace g3.SharpGLTF
 
             int[] map = new int[mesh.MaxVertexID];
             int nv = mesh.VertexCount;
-            byte[] posBytes = new byte[nv * 12];
-            byte[]? normBytes = hasNormals ? new byte[nv * 12] : null;
-            byte[]? uvBytes = hasUVs ? new byte[nv * 8] : null;
-            byte[]? colBytes = hasColors ? new byte[nv * 12] : null;
+            byte[] posBytes = new byte[CheckedByteLength(nv, 12, "POSITION")];
+            byte[]? normBytes = hasNormals ? new byte[CheckedByteLength(nv, 12, "NORMAL")] : null;
+            byte[]? uvBytes = hasUVs ? new byte[CheckedByteLength(nv, 8, "TEXCOORD_0")] : null;
+            byte[]? colBytes = hasColors ? new byte[CheckedByteLength(nv, 12, "COLOR_0")] : null;
 
             using MemoryStream posMs = new MemoryStream(posBytes);
             using BinaryWriter posBw = new BinaryWriter(posMs);
@@ -793,10 +871,7 @@ namespace g3.SharpGLTF
                     Vector3f n = mesh.GetVertexNormal(vid);
                     if (!n.IsFinite)
                         throw new InvalidDataException("Mesh node '" + sceneNode.Name + "' has a non-finite vertex normal.");
-                    if (n.LengthSquared > 0.0f)
-                        n.Normalize();
-                    else
-                        n = Vector3f.AxisY;
+                    n = NormalizeSafe(n.x, n.y, n.z);
                     normBw.Write(n.x);
                     normBw.Write(n.y);
                     normBw.Write(n.z);
@@ -886,7 +961,8 @@ namespace g3.SharpGLTF
             Accessor? colAcc,
             Material? material)
         {
-            byte[] idxBytes = new byte[triIds.Count * 12];
+            byte[] idxBytes = new byte[CheckedByteLength(triIds.Count, 12, "INDEX")];
+            int indexCount = CheckedByteLength(triIds.Count, 3, "INDEX_COUNT");
             using MemoryStream idxMs = new MemoryStream(idxBytes);
             using BinaryWriter idxBw = new BinaryWriter(idxMs);
             for (int i = 0; i < triIds.Count; ++i)
@@ -899,7 +975,7 @@ namespace g3.SharpGLTF
 
             BufferView idxBv = model.UseBufferView(idxBytes, 0, idxBytes.Length, 0, BufferMode.ELEMENT_ARRAY_BUFFER);
             Accessor idxAcc = model.CreateAccessor();
-            idxAcc.SetIndexData(idxBv, 0, triIds.Count * 3, IndexEncodingType.UNSIGNED_INT);
+            idxAcc.SetIndexData(idxBv, 0, indexCount, IndexEncodingType.UNSIGNED_INT);
 
             MeshPrimitive prim = gltfMesh.CreatePrimitive();
             prim.DrawPrimitiveType = PrimitiveType.TRIANGLES;
@@ -1025,8 +1101,7 @@ namespace g3.SharpGLTF
                             throw new InvalidDataException("glTF primitive contains a non-finite vertex normal.");
                         if (hasBakeLinear)
                             nd = normalMat * nd;
-                        double len = nd.Length;
-                        info.n = (len > 0.0 && MathUtil.IsFinite(len)) ? new Vector3f(nd.x / len, nd.y / len, nd.z / len) : Vector3f.AxisY;
+                        info.n = NormalizeSafe(nd.x, nd.y, nd.z);
                     }
                     else
                     {
@@ -1125,19 +1200,72 @@ namespace g3.SharpGLTF
             };
         }
 
-        private static AxisAlignedBox3d ComputeWorldBounds(GltfMeshScene scene)
+        private static Quaterniond ValidateAndNormalizeQuaternion(Quaterniond q, string nodeName)
+        {
+            if (!MathUtil.IsFinite(q.x) || !MathUtil.IsFinite(q.y) || !MathUtil.IsFinite(q.z) || !MathUtil.IsFinite(q.w))
+                throw new InvalidDataException("Node '" + nodeName + "' has a non-finite rotation quaternion.");
+            double maxAbs = Math.Max(Math.Max(Math.Abs(q.x), Math.Abs(q.y)), Math.Max(Math.Abs(q.z), Math.Abs(q.w)));
+            if (maxAbs == 0.0)
+                throw new InvalidDataException("Node '" + nodeName + "' has a zero rotation quaternion.");
+            double sx = q.x / maxAbs;
+            double sy = q.y / maxAbs;
+            double sz = q.z / maxAbs;
+            double sw = q.w / maxAbs;
+            double len = Math.Sqrt(sx * sx + sy * sy + sz * sz + sw * sw);
+            if (len <= 0.0 || !MathUtil.IsFinite(len))
+                throw new InvalidDataException("Node '" + nodeName + "' has an invalid rotation quaternion.");
+            return new Quaterniond(sx / len, sy / len, sz / len, sw / len);
+        }
+
+        private static AxisAlignedBox3d ComputeUsedLocalBounds(DMesh3 mesh, string nodeName)
+        {
+            AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
+            bool[] used = new bool[mesh.MaxVertexID];
+            foreach (int tid in mesh.TriangleIndices())
+            {
+                Index3i t = mesh.GetTriangle(tid);
+                used[t.a] = true;
+                used[t.b] = true;
+                used[t.c] = true;
+            }
+            foreach (int vid in mesh.VertexIndices())
+            {
+                if (!used[vid])
+                    continue;
+                Vector3d p = mesh.GetVertex(vid);
+                if (!p.IsFinite)
+                    throw new InvalidDataException("Mesh node '" + nodeName + "' contains a non-finite vertex position.");
+                bounds.Contain(p);
+            }
+            return bounds;
+        }
+
+        private static AxisAlignedBox3d ComputeWorldBounds(GltfMeshScene scene, Quaterniond[] unitRotations)
         {
             AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
             for (int i = 0; i < scene.Nodes.Count; ++i)
             {
                 GltfSceneNode node = scene.Nodes[i];
                 DMesh3 mesh = node.Mesh;
+                if (mesh.TriangleCount == 0)
+                    continue;
+                Frame3d frame = new Frame3d(node.Transform.Origin, unitRotations[i]);
+                bool[] used = new bool[mesh.MaxVertexID];
+                foreach (int tid in mesh.TriangleIndices())
+                {
+                    Index3i t = mesh.GetTriangle(tid);
+                    used[t.a] = true;
+                    used[t.b] = true;
+                    used[t.c] = true;
+                }
                 foreach (int vid in mesh.VertexIndices())
                 {
+                    if (!used[vid])
+                        continue;
                     Vector3d p = mesh.GetVertex(vid);
                     if (!p.IsFinite)
                         throw new InvalidDataException("Mesh node '" + node.Name + "' contains a non-finite vertex position.");
-                    Vector3d wp = node.Transform.FromFrameP(p) + scene.OriginOffset;
+                    Vector3d wp = frame.FromFrameP(p) + scene.OriginOffset;
                     if (!wp.IsFinite)
                         throw new InvalidDataException("Mesh node '" + node.Name + "' transformed vertex position is not finite.");
                     bounds.Contain(wp);
@@ -1151,10 +1279,22 @@ namespace g3.SharpGLTF
             if (scene?.Extras is not JsonObject obj)
                 return Vector3d.Zero;
             JsonNode? node;
-            if (!obj.TryGetPropertyValue(OriginOffsetExtraKey, out node) || node is not JsonArray arr || arr.Count != 3)
+            if (!obj.TryGetPropertyValue(OriginOffsetExtraKey, out node))
                 return Vector3d.Zero;
+            if (node is not JsonArray arr || arr.Count != 3)
+            {
+                if (rejectNonFinite)
+                    throw new InvalidDataException("g3OriginOffset extra must be an array of 3 numbers.");
+                return Vector3d.Zero;
+            }
             try
             {
+                if (arr[0] == null || arr[1] == null || arr[2] == null)
+                {
+                    if (rejectNonFinite)
+                        throw new InvalidDataException("g3OriginOffset extra contains null entries.");
+                    return Vector3d.Zero;
+                }
                 double x = arr[0]!.GetValue<double>();
                 double y = arr[1]!.GetValue<double>();
                 double z = arr[2]!.GetValue<double>();
@@ -1190,13 +1330,15 @@ namespace g3.SharpGLTF
                 col0.z, col1.z, col2.z);
 
             double det = linear.Determinant;
+            const double rigidTol = 1e-6;
             bool isRigid = det > 0.0
-                && Math.Abs(col0.LengthSquared - 1.0) < 1e-4
-                && Math.Abs(col1.LengthSquared - 1.0) < 1e-4
-                && Math.Abs(col2.LengthSquared - 1.0) < 1e-4
-                && Math.Abs(col0.Dot(col1)) < 1e-4
-                && Math.Abs(col0.Dot(col2)) < 1e-4
-                && Math.Abs(col1.Dot(col2)) < 1e-4;
+                && Math.Abs(det - 1.0) <= rigidTol
+                && Math.Abs(col0.LengthSquared - 1.0) <= rigidTol
+                && Math.Abs(col1.LengthSquared - 1.0) <= rigidTol
+                && Math.Abs(col2.LengthSquared - 1.0) <= rigidTol
+                && Math.Abs(col0.Dot(col1)) <= rigidTol
+                && Math.Abs(col0.Dot(col2)) <= rigidTol
+                && Math.Abs(col1.Dot(col2)) <= rigidTol;
 
             if (isRigid)
             {
@@ -1215,17 +1357,29 @@ namespace g3.SharpGLTF
 
         private static Matrix3d CofactorNormalMatrix(Matrix3d linear)
         {
-            double lmax = Math.Max(Math.Max(Math.Abs(linear.Row0.MaxAbs), Math.Abs(linear.Row1.MaxAbs)), Math.Abs(linear.Row2.MaxAbs));
-            if (lmax > 0.0 && MathUtil.IsFinite(lmax))
+            // Factor linear = U * diag(c0, c1, c2) by scaling each column by its max-abs entry so
+            // anisotropic scales (eg (1e-5, 1e-5, 1) or (1e-10, 1, 1)) stay well-conditioned:
+            // linear^-T = (1 / det(U)) * cofactor(U) * diag(1/c0, 1/c1, 1/c2), scaled by sign(det(U)) * cMin.
+            Vector3d col0 = new Vector3d(linear.Row0.x, linear.Row1.x, linear.Row2.x);
+            Vector3d col1 = new Vector3d(linear.Row0.y, linear.Row1.y, linear.Row2.y);
+            Vector3d col2 = new Vector3d(linear.Row0.z, linear.Row1.z, linear.Row2.z);
+            double c0 = Math.Max(Math.Abs(col0.x), Math.Max(Math.Abs(col0.y), Math.Abs(col0.z)));
+            double c1 = Math.Max(Math.Abs(col1.x), Math.Max(Math.Abs(col1.y), Math.Abs(col1.z)));
+            double c2 = Math.Max(Math.Abs(col2.x), Math.Max(Math.Abs(col2.y), Math.Abs(col2.z)));
+            if (c0 > 0.0 && c1 > 0.0 && c2 > 0.0 && MathUtil.IsFinite(c0) && MathUtil.IsFinite(c1) && MathUtil.IsFinite(c2))
             {
-                Vector3d r0 = linear.Row0 / lmax;
-                Vector3d r1 = linear.Row1 / lmax;
-                Vector3d r2 = linear.Row2 / lmax;
-                double det = r0.Dot(r1.Cross(r2));
-                if (Math.Abs(det) > MathUtil.ZeroTolerance)
+                Vector3d u0 = col0 / c0;
+                Vector3d u1 = col1 / c1;
+                Vector3d u2 = col2 / c2;
+                double detU = u0.Dot(u1.Cross(u2));
+                if (Math.Abs(detU) > MathUtil.ZeroTolerance && MathUtil.IsFinite(detU))
                 {
-                    double sign = det < 0.0 ? -1.0 : 1.0;
-                    return new Matrix3d(sign * r1.Cross(r2), sign * r2.Cross(r0), sign * r0.Cross(r1), true);
+                    double sign = detU < 0.0 ? -1.0 : 1.0;
+                    double cMin = Math.Min(c0, Math.Min(c1, c2));
+                    Vector3d n0 = u1.Cross(u2) * (sign * (cMin / c0));
+                    Vector3d n1 = u2.Cross(u0) * (sign * (cMin / c1));
+                    Vector3d n2 = u0.Cross(u1) * (sign * (cMin / c2));
+                    return new Matrix3d(n0, n1, n2, false);
                 }
             }
             return Matrix3d.Identity;

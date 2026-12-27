@@ -132,6 +132,18 @@ namespace geometry3Sharp.Tests
             uint jsonLen = BitConverter.ToUInt32(plainGlb, 12);
             string json = Encoding.UTF8.GetString(plainGlb, 20, (int)jsonLen);
             Assert.DoesNotContain("\"materials\"", json);
+
+            StringWriter plainSw = new StringWriter();
+            Assert.Equal(IOCode.Ok, new GLTFWriter().WriteGLTF(plainSw, new List<WriteMesh> { new WriteMesh(sphere, "s") }, AllAttributes(false)).code);
+            StringWriter withMatSw = new StringWriter();
+            WriteMesh wmGltf = new WriteMesh(sphere, "s")
+            {
+                Materials = new List<GenericMaterial> { MakeSampleOpaque("ignored") }
+            };
+            Assert.Equal(IOCode.Ok, new GLTFWriter().WriteGLTF(withMatSw, new List<WriteMesh> { wmGltf }, AllAttributes(false)).code);
+            string plainText = plainSw.ToString();
+            Assert.Equal(plainText, withMatSw.ToString());
+            Assert.DoesNotContain("\"materials\"", plainText);
         }
 
         [Fact]
@@ -316,6 +328,12 @@ namespace geometry3Sharp.Tests
         [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"alphaCutoff\":-0.1}]")]
         [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"pbrMetallicRoughness\":{\"metallicFactor\":\"bad\"}}]")]
         [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"normalTexture\":{\"index\":3}}]")]
+        [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],\"materials\":{}")]
+        [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"name\":\"ok\"}],\"textures\":{}")]
+        [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"name\":\"ok\"}],\"images\":{}")]
+        [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"doubleSided\":\"true\"}]")]
+        [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"alphaMode\":1}]")]
+        [InlineData("\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0}}}],\"textures\":[{\"source\":5}],\"images\":[]")]
         public void GLTFReader_CorruptPbrMaterials_ReturnError_AndLeaveBuilderEmpty(string snippet)
         {
             string json = SingleTriangleGltf(snippet);
@@ -325,6 +343,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(IOCode.FileParsingError, res.code);
             Assert.Empty(builder.Meshes);
             Assert.Empty(builder.Materials);
+        }
+
+        [Fact]
+        public void GLTFReader_MixedAssignedAndUnassignedPrimitiveMaterials_Warns()
+        {
+            string snippet = "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0},{\"attributes\":{\"POSITION\":0}}]}],"
+                + "\"materials\":[{\"name\":\"assigned\"}]";
+            string json = SingleTriangleGltf(snippet);
+            List<string> warnings = new List<string>();
+            GLTFReader reader = new GLTFReader { ReadMaterials = true };
+            reader.warningEvent += (msg, _) => warnings.Add(msg);
+            DMesh3Builder builder = new DMesh3Builder();
+            IOReadResult res = reader.Read(new MemoryStream(Encoding.UTF8.GetBytes(json)), ReadOptions.Defaults, builder);
+            Assert.Equal(IOCode.Ok, res.code);
+            Assert.Equal(0, builder.MaterialAssignment[0]);
+            Assert.Contains(warnings, w => w.Contains("multiple distinct materials"));
         }
 
         [Fact]
@@ -352,9 +386,15 @@ namespace geometry3Sharp.Tests
             PbrMaterial[] invalid = new[]
             {
                 new PbrMaterial { BaseColorFactor = new Vector4f(float.NaN, 1, 1, 1) },
+                new PbrMaterial { BaseColorFactor = new Vector4f(-0.1f, 1, 1, 1) },
+                new PbrMaterial { BaseColorFactor = new Vector4f(1, 1.2f, 1, 1) },
                 new PbrMaterial { MetallicFactor = float.PositiveInfinity },
+                new PbrMaterial { MetallicFactor = 1.5f },
                 new PbrMaterial { RoughnessFactor = float.NaN },
+                new PbrMaterial { RoughnessFactor = -0.1f },
                 new PbrMaterial { EmissiveFactor = new Vector3f(0, float.NegativeInfinity, 0) },
+                new PbrMaterial { EmissiveFactor = new Vector3f(0, 2.0f, 0) },
+                new PbrMaterial { AlphaMode = (PbrAlphaMode)99 },
                 new PbrMaterial { AlphaCutoff = -0.5f },
                 new PbrMaterial { AlphaCutoff = float.NaN }
             };
