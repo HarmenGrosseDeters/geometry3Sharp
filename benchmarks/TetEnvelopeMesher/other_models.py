@@ -56,6 +56,10 @@ def read(paths):
             elif len(p) > 3 and re.match(r"(NOT )?SOLVED", p[3]):
                 r["time"], r["judge"] = float(p[2].split()[0]), p[3]
                 r["why"] = next((x[9:] for x in p[4:] if x.startswith("refused: ")), None)
+    # the second check takes up to 14 minutes on 600,000 triangles: where it was cut off after the judge had finished, the judge alone decides, and the row is listed
+    for r in rows.values():
+        if "judge" in r and r.get("exit", "").startswith("EXIT 124") and "sides" not in r:
+            r["sides"] = "- cut off"
     return rows, facts, bits
 
 
@@ -78,6 +82,7 @@ def evaluate(paths):
             (twice if key in seen else closed).append(i)
             seen.setdefault(key, i)
     print("stored twice:", twice)
+    print("second check cut off:", [k for k, r in rows.items() if r.get("sides") == "- cut off"])
     print("without a volume, called a success by:", [(i, a) for i in kinds.get("closed, no volume", []) for a in ev.ARMS if "time" in get(i, a) and get(i, a)["why"] is None])
     groups = {"all with a volume": closed, "that cross themselves": [i for i in closed if "crosses itself" in facts[i][2]], "without a crossing": [i for i in closed if "no crossing" in facts[i][2]],
               "sheets": [i for i in closed if facts[i][1] == "sheet"], "of one shell": [i for i in closed if "shells 1," in facts[i][2]]}

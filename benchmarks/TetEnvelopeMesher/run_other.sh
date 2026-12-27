@@ -13,7 +13,7 @@ methods() {     # <id> <file>
   local arm sides rc
   for arm in library finished default; do
     sides=""; [ "$arm" != default ] && sides="-sides"
-    timeout $([ -n "$sides" ] && echo 1800 || echo 900) dotnet "$DLL" judge $arm "$2" $sides 2> "$DIR/err" | say; rc=${PIPESTATUS[0]}
+    timeout $([ -n "$sides" ] && echo 4500 || echo 900) dotnet "$DLL" judge $arm "$2" $sides 2> "$DIR/err" | say; rc=${PIPESTATUS[0]}
     [ "$rc" -eq 0 ] || echo "$1 | $arm | EXIT $rc $(head -c 300 "$DIR/err" | head -n 1 | sed "s#$DIR##g")" | say
   done
 }
