@@ -352,6 +352,12 @@ namespace g3cli.Tests
             (exit, r) = run("0.02"); Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.True(I(r["steps"]["fidelity_retries"]) > 0); Assert.DoesNotContain(r["warnings"].AsArray(), w => S(w).Contains("of the diagonal apart"));
             File.Delete(output); (exit, r) = run("0.0001"); AssertError(exit, r, ResultCodes.OperationFailed); Assert.False(File.Exists(output));
             (exit, r) = run("-1"); AssertError(exit, r, ResultCodes.InvalidArguments);
+            // 0 asks for less, not for more: a result that misses the volume is still written, as without the option
+            var slab = m.Path_("slab.obj"); Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteFile(slab, new System.Collections.Generic.List<WriteMesh> { new WriteMesh(box(0, 0, 0, 100, 100, 2)) }, WriteOptions.Defaults).code);
+            foreach (string[] more in new[] { new string[0], new[] { "--max-surface-distance", "0" } }) {
+                (exit, r) = Run(new[] { "tetmesh", slab, output, "--compact", "--no-improve", "--target-tet-count", "300" }.Concat(more).ToArray());
+                Assert.Equal(0, exit); Assert.Equal("input_not_followed", S(r["tet_status"])); Assert.True(File.Exists(output)); File.Delete(output);
+            }
         }
 
         [Fact]

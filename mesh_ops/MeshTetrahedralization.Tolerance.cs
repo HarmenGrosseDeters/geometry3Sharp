@@ -155,9 +155,15 @@ namespace gs
                 scaled.Tets.AddRange(tets.Tets); scaled.BoundaryTriangles.AddRange(tets.BoundaryTriangles);
                 Result = scaled; Targets = inner.Targets; Counts = inner.Counts;
                 Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared);
-                if (!Judge()) return false;
-                Fidelity.TakeVolumes(volumes);
-                List<string> misses = Misses(Fidelity);
+                // (a MaxWholeDistance that is not set does not overrule the tolerance that is: it allows twice the tolerance, below)
+                double? set = whole_distance; List<string> misses;
+                if (set == null && LimitOn(MaxWholeDistance)) whole_distance = Math.Max(MaxWholeDistance, SurfaceToleranceMaxFactor * SurfaceTolerance);
+                try {
+                    if (!Judge()) return false;
+                    Fidelity.TakeVolumes(volumes);
+                    misses = Misses(Fidelity);
+                }
+                finally { whole_distance = set; }
                 if (misses.Count > 0) why = "the tets do not follow the input: " + string.Join("; ", misses);
                 // always, whatever limits are set: the steps before are checked against the joined surface, this against the input as given
                 else if (!(Fidelity.SurfaceDistance <= SurfaceToleranceMaxFactor * SurfaceTolerance * diagonal)) why = "a part of the input is more than twice the tolerance away from the tets";

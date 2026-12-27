@@ -67,6 +67,19 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a block with four bumps 3.1 % of the diagonal high: within a tolerance of 4 % they may go, and the limit that is not set by hand does not take that back
+        [Fact]
+        public void ATolerance_IsNotOverruledByTheLimitThatIsNotSet()
+        {
+            DMesh3 input = Box(0, 0, 0, 20, 20, 10); double size;
+            for (int i = 0; i < 4; ++i) { var op = new ExactMeshBoolean(input, Box(2 + 4 * i, 3 + 2 * i, 9, 3 + 4 * i, 4 + 2 * i, 10.95), ExactMeshBoolean.Operations.Union); Assert.True(op.Compute()); input = op.Result; }
+            size = input.GetBounds().DiagonalLength;
+            MeshTetrahedralization t = Tets(input, x => x.SurfaceTolerance = 0.04); Assert.True(t.Status == TetStatus.Success, t.Error); Assert.Null(t.SurfaceToleranceRefusal); Assert.InRange(t.Fidelity.WholeSurfaceDistance / size, 0.03, 0.08);
+            Assert.Equal(0.02, t.MaxWholeDistance); Assert.Null(TetMeshQuality.NotValidReason(t.Result));
+            // set by hand it counts, and the wrap runs
+            t = Tets(input, x => { Coarse(x); x.SurfaceTolerance = 0.04; x.MaxWholeDistance = 0.02; x.FidelityRetries = 0; }); Assert.Contains("MaxWholeDistance", t.SurfaceToleranceRefusal);
+        }
+
         // scaled by 2^k the same tets, turned or moved the same answer
         [Fact]
         public void TheAnswerIsThatOfTheScaledAndTurnedInput()

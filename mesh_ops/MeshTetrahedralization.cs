@@ -377,7 +377,8 @@ namespace gs
         /// <summary>
         /// the largest distance between the whole surfaces of a Success over the input's bounding box diagonal (0.02 = 2 %), between their vertices too (TetMeshFidelity.WholeSurfaceDistance); 0, a negative value, NaN or
         /// infinity = no limit. It sees a groove or a gap that the wrap fills although no vertex is far away. Finer tries and status as for MaxVolumeError. A larger value lets more pass.
-        /// Until it is set it is 0.02 (owner 2026-12-27, #2964), or 0 if neither MaxVolumeError, MaxRelativeDistance nor RequireSameTopology is on: who has turned the limits off gets the first try as it is
+        /// Until it is set it is 0.02 (owner 2026-12-27, #2964), or 0 if neither MaxVolumeError, MaxRelativeDistance nor RequireSameTopology is on: who has turned the limits off gets the first try as it is.
+        /// Until it is set, tets of SurfaceTolerance may be up to twice that tolerance away, if this is more
         /// </summary>
         public double MaxWholeDistance { get { return whole_distance ?? (LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || RequireSameTopology ? 0.02 : 0); } set { whole_distance = value; } }
         double? whole_distance;
