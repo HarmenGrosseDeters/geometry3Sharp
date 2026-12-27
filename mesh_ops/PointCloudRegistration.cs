@@ -12,20 +12,22 @@ namespace gs
     /// </summary>
     public enum PointCloudRegistrationStatus
     {
-        /// <summary>Registration completed within tolerances and met minimum correspondence checks.</summary>
+        /// <summary>Registration completed within tolerances, without budget truncation, and met minimum correspondence checks.</summary>
         Success = 0,
-        /// <summary>Null input, mismatched normal count, non-finite value, or invalid option.</summary>
+        /// <summary>Null input, mismatched normal count, non-finite value, out-of-range scaled option, or invalid option.</summary>
         InvalidInput = 1,
         /// <summary>Source or target cloud contains fewer than the minimum required points.</summary>
         TooFewPoints = 2,
-        /// <summary>Input geometry is degenerate (zero extent or too few non-degenerate normals).</summary>
+        /// <summary>Input geometry is degenerate (zero extent, too few non-degenerate normals, or too few valid FPFH descriptors).</summary>
         DegenerateInput = 3,
         /// <summary>Insufficient feature matches, compatible tuples, or inliers to solve a rigid motion.</summary>
         InsufficientCorrespondences = 4,
         /// <summary>Fine ICP reached <see cref="PointCloudRegistrationOptions.FineMaxIterations"/> without converging.</summary>
         NotConverged = 5,
         /// <summary>Operation stopped because the supplied <see cref="CancellationToken"/> was cancelled.</summary>
-        Cancelled = 6
+        Cancelled = 6,
+        /// <summary>Global FGR compatibility search exhausted <see cref="PointCloudRegistrationOptions.MaxTupleEvaluations"/> before finishing.</summary>
+        BudgetExceeded = 7
     }
 
     /// <summary>
@@ -72,13 +74,13 @@ namespace gs
         /// <summary>Neighborhood radius for PCA normal estimation when normals are absent (0 = auto).</summary>
         public double NormalRadius { get; set; } = 0.0;
 
-        /// <summary>Neighbor count for PCA normal estimation (fallback when radius yields too few points, or when NormalRadius is 0).</summary>
+        /// <summary>Neighbor count in [4, 256] for PCA normal estimation (fallback when radius yields too few points, or when NormalRadius is 0).</summary>
         public int NormalNeighbors { get; set; } = 16;
 
-        /// <summary>Maximum correspondence distance for fine ICP (0 = auto from voxel size or cloud span).</summary>
+        /// <summary>Maximum correspondence distance for fine ICP and metric evaluation (0 = auto from voxel size or cloud span).</summary>
         public double MaxCorrespondenceDistance { get; set; } = 0.0;
 
-        /// <summary>Maximum angle in degrees between transformed source and target normals in ICP (180 disables angle filtering).</summary>
+        /// <summary>Maximum angle in degrees between transformed source and target normals in [0, 180] (180 disables angle filtering).</summary>
         public double MaxNormalAngleDeg { get; set; } = 60.0;
 
         /// <summary>Edge-length ratio threshold in (0, 1] for FGR tuple compatibility filtering (Zhou et al. 2016).</summary>
@@ -102,13 +104,18 @@ namespace gs
         /// <summary>Huber delta or Tukey cutoff in input units (0 = auto from residual MAD).</summary>
         public double LossScale { get; set; } = 0.0;
 
-        /// <summary>Minimum number of correspondences required by the global stage.</summary>
+        /// <summary>Minimum number of correspondences required by the global stage (at least 3).</summary>
         public int MinCorrespondences { get; set; } = 6;
 
-        /// <summary>Maximum downsampled points per cloud retained for global FPFH/FGR (deterministically coarsens voxel size when exceeded).</summary>
+        /// <summary>Maximum downsampled points per cloud retained for global FPFH/FGR in [10, 50000].</summary>
         public int MaxGlobalPoints { get; set; } = 1200;
 
-        /// <summary>Global cap on pair and tuple compatibility evaluations in FGR (0 = default 200000).</summary>
+        /// <summary>
+        /// Global cap on FGR compatibility evaluations (0 = default 200000).
+        /// Charge unit (class B): 1 per unordered correspondence pair tested in the compatibility graph,
+        /// plus 1 per mutually compatible 3-correspondence tuple enumerated.
+        /// Exhaustion stops global search and returns <see cref="PointCloudRegistrationStatus.BudgetExceeded"/>.
+        /// </summary>
         public int MaxTupleEvaluations { get; set; } = 200000;
 
         /// <summary>Allows deterministic parallel execution via <see cref="gParallel"/>; false runs serially with bit-identical output.</summary>
@@ -120,10 +127,22 @@ namespace gs
         /// <summary>Initial rigid translation applied with <see cref="InitialRotation"/>.</summary>
         public Vector3d InitialTranslation { get; set; } = Vector3d.Zero;
 
-        /// <summary>Sets <see cref="InitialRotation"/> and <see cref="InitialTranslation"/> from a <see cref="Frame3d"/>.</summary>
+        /// <summary>
+        /// Sets <see cref="InitialRotation"/> and <see cref="InitialTranslation"/> from a valid rigid <see cref="Frame3d"/>.
+        /// Throws <see cref="ArgumentException"/> if the frame origin is non-finite or the rotation quaternion is not unit-length.
+        /// </summary>
         public void SetInitialTransform(Frame3d frame)
         {
-            InitialRotation = frame.Rotation.ToRotationMatrix();
+            if (!frame.Origin.IsFinite)
+                throw new ArgumentException("Frame origin must be finite.", nameof(frame));
+            Quaterniond q = frame.Rotation;
+            if (!MathUtil.IsFinite(q.x) || !MathUtil.IsFinite(q.y) || !MathUtil.IsFinite(q.z) || !MathUtil.IsFinite(q.w))
+                throw new ArgumentException("Frame rotation must be finite.", nameof(frame));
+            double lenSq = q.LengthSquared;
+            if (!MathUtil.IsFinite(lenSq) || Math.Abs(lenSq - 1.0) > 1e-6)
+                throw new ArgumentException("Frame rotation must be a unit quaternion.", nameof(frame));
+
+            InitialRotation = q.ToRotationMatrix();
             InitialTranslation = frame.Origin;
         }
     }
@@ -185,8 +204,11 @@ namespace gs
         /// <summary>Number of compatible 3-correspondence tuples accepted in FGR.</summary>
         public int TupleCount { get; internal set; } = 0;
 
-        /// <summary>Total pair and tuple compatibility evaluations consumed in FGR.</summary>
+        /// <summary>Total FGR compatibility evaluations consumed (pairwise checks + enumerated compatible tuples).</summary>
         public int TupleEvaluations { get; internal set; } = 0;
+
+        /// <summary>True when global tuple search stopped early because <see cref="PointCloudRegistrationOptions.MaxTupleEvaluations"/> was reached.</summary>
+        public bool TupleBudgetExhausted { get; internal set; } = false;
 
         /// <summary>Effective voxel size used in the global stage (input units).</summary>
         public double UsedVoxelSize { get; internal set; } = 0.0;
@@ -235,8 +257,11 @@ namespace gs
         const int FpfhBinsPerFeature = 11;
         const int FpfhDim = 33;
         const int DefaultMaxTupleEvaluations = 200000;
+        const int MaxAllowedGlobalPoints = 50000;
         const int MaxTuplePoolSize = 320;
+        const int MaxTriplePoolSize = 64;
         const int MaxFinePoints = 2500;
+        const int MaxFeatureNeighbors = 64;
         const int MaxGlobalHypotheses = 24;
         const int MaxRefinedHypotheses = 5;
         const int VerifySampleLimit = 120;
@@ -248,6 +273,9 @@ namespace gs
 
         /// <summary>Result of the most recent <see cref="Compute"/> call.</summary>
         public PointCloudRegistrationResult Result { get; private set; } = new PointCloudRegistrationResult();
+
+        /// <summary>Internal checkpoint hook for deterministic mid-run cancellation tests.</summary>
+        internal Action<string>? PhaseHook { get; set; }
 
         /// <summary>
         /// Convenience static entry point that registers <paramref name="sourcePoints"/> onto <paramref name="targetPoints"/>
@@ -293,7 +321,6 @@ namespace gs
             if (srcCount < 3 || dstCount < 3)
                 return Fail(result, PointCloudRegistrationStatus.TooFewPoints, "At least 3 points are required in both source and target clouds.");
 
-            // Copy and validate caller points/normals without mutating caller collections.
             var srcRaw = new Vector3d[srcCount];
             var dstRaw = new Vector3d[dstCount];
             Vector3d[]? srcRawN = sourceNormals != null ? new Vector3d[srcCount] : null;
@@ -311,10 +338,10 @@ namespace gs
                     ? Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.")
                     : Fail(result, PointCloudRegistrationStatus.InvalidInput, copyError);
 
-            if (cancellationToken.IsCancellationRequested)
+            if (Checkpoint("normalized", cancellationToken))
                 return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
 
-            // Overflow-safe midpoint computation and exact power-of-two scale normalization.
+            // Overflow-safe midpoint computation and exact power-of-two scale normalization (supports subnormals and +-1e308).
             ComputeBoundsAndMidpoint(srcRaw, out Vector3d srcMid, out double srcHalfSpan);
             ComputeBoundsAndMidpoint(dstRaw, out Vector3d dstMid, out double dstHalfSpan);
             if (!(srcHalfSpan > 0.0) || !(dstHalfSpan > 0.0))
@@ -325,39 +352,38 @@ namespace gs
                 return Fail(result, PointCloudRegistrationStatus.DegenerateInput, "Cloud extent is outside supported finite range.");
 
             int scaleExp = Exponent(maxHalfSpan);
-            double toNorm = ScalePow2(1.0, -scaleExp);
-            double fromNorm = ScalePow2(1.0, scaleExp);
-            if (!MathUtil.IsFinite(toNorm) || toNorm == 0.0 || !MathUtil.IsFinite(fromNorm) || fromNorm == 0.0)
-                return Fail(result, PointCloudRegistrationStatus.DegenerateInput, "Cloud scale exponent is outside supported range.");
-
             var srcNorm = new Vector3d[srcCount];
             var dstNorm = new Vector3d[dstCount];
-            for (int i = 0; i < srcCount; ++i)
-                srcNorm[i] = new Vector3d((srcRaw[i].x - srcMid.x) * toNorm, (srcRaw[i].y - srcMid.y) * toNorm, (srcRaw[i].z - srcMid.z) * toNorm);
-            for (int i = 0; i < dstCount; ++i)
-                dstNorm[i] = new Vector3d((dstRaw[i].x - dstMid.x) * toNorm, (dstRaw[i].y - dstMid.y) * toNorm, (dstRaw[i].z - dstMid.z) * toNorm);
+            for (int i = 0; i < srcCount; ++i) {
+                srcNorm[i] = new Vector3d(
+                    ScalePow2(srcRaw[i].x - srcMid.x, -scaleExp),
+                    ScalePow2(srcRaw[i].y - srcMid.y, -scaleExp),
+                    ScalePow2(srcRaw[i].z - srcMid.z, -scaleExp));
+            }
+            for (int i = 0; i < dstCount; ++i) {
+                dstNorm[i] = new Vector3d(
+                    ScalePow2(dstRaw[i].x - dstMid.x, -scaleExp),
+                    ScalePow2(dstRaw[i].y - dstMid.y, -scaleExp),
+                    ScalePow2(dstRaw[i].z - dstMid.z, -scaleExp));
+            }
 
-            // Normalized span of the larger cloud in [1, 2) (full box width ~2 * maxHalfSpan * toNorm in [2, 4)).
-            double normRadiusSpan = maxHalfSpan * toNorm;
+            double normRadiusSpan = ScalePow2(maxHalfSpan, -scaleExp);
             double normDiag = 2.0 * Math.Sqrt(3.0) * normRadiusSpan;
 
-            // Validate initial rotation (if given) and convert initial translation into the normalized frame.
             Matrix3d rInit = Options.InitialRotation ?? Matrix3d.Identity;
             Vector3d tInitNorm = WorldTranslationToNorm(rInit, Options.InitialTranslation, srcMid, dstMid, scaleExp);
             if (!tInitNorm.IsFinite)
                 return Fail(result, PointCloudRegistrationStatus.InvalidInput, "Initial translation overflows in the normalized frame.");
 
-            if (cancellationToken.IsCancellationRequested)
-                return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
+            if (!ScalePositiveOption(Options.VoxelSize, scaleExp, "VoxelSize", out double optVoxelNorm, out string? optErr) ||
+                !ScalePositiveOption(Options.FeatureRadius, scaleExp, "FeatureRadius", out double optFeatureNorm, out optErr) ||
+                !ScalePositiveOption(Options.NormalRadius, scaleExp, "NormalRadius", out double optNormalNorm, out optErr) ||
+                !ScalePositiveOption(Options.MaxCorrespondenceDistance, scaleExp, "MaxCorrespondenceDistance", out double optMaxCorrNorm, out optErr) ||
+                !ScalePositiveOption(Options.LossScale, scaleExp, "LossScale", out double optLossScaleNorm, out optErr)) {
+                return Fail(result, PointCloudRegistrationStatus.InvalidInput, optErr ?? "Option is out of range relative to cloud scale.");
+            }
 
             bool allowParallel = Options.AllowParallel;
-            double optVoxelNorm = Options.VoxelSize * toNorm;
-            double optFeatureNorm = Options.FeatureRadius * toNorm;
-            double optNormalNorm = Options.NormalRadius * toNorm;
-            double optMaxCorrNorm = Options.MaxCorrespondenceDistance * toNorm;
-            double optLossScaleNorm = Options.LossScale * toNorm;
-
-            // Estimate spacing deterministically when voxel size or fine correspondence distance is auto.
             double usedVoxelNorm = optVoxelNorm;
             if (usedVoxelNorm <= 0.0) {
                 double spS = EstimateSpacing(srcNorm, allowParallel, cancellationToken);
@@ -381,10 +407,14 @@ namespace gs
                 usedMaxCorrNorm = Math.Max(3.0 * usedVoxelNorm, 0.16 * normRadiusSpan);
             }
 
-            result.UsedVoxelSize = usedVoxelNorm * fromNorm;
-            result.UsedFeatureRadius = usedFeatureRadiusNorm * fromNorm;
-            result.UsedNormalRadius = usedNormalRadiusNorm * fromNorm;
-            result.UsedMaxCorrespondenceDistance = usedMaxCorrNorm * fromNorm;
+            result.UsedVoxelSize = ScalePow2(usedVoxelNorm, scaleExp);
+            result.UsedFeatureRadius = ScalePow2(usedFeatureRadiusNorm, scaleExp);
+            result.UsedNormalRadius = ScalePow2(usedNormalRadiusNorm, scaleExp);
+            result.UsedMaxCorrespondenceDistance = ScalePow2(usedMaxCorrNorm, scaleExp);
+
+            double cosMaxAngle = Options.MaxNormalAngleDeg >= 180.0
+                ? -2.0
+                : CoreMath.Cos(Options.MaxNormalAngleDeg * (Math.PI / 180.0));
 
             Matrix3d rCur = ProjectSO3(rInit);
             Vector3d tCurNorm = tInitNorm;
@@ -398,18 +428,12 @@ namespace gs
                     return Fail(result, PointCloudRegistrationStatus.TooFewPoints,
                         "Global registration requires at least " + minGlobal + " points in each cloud.");
 
-                Vector3d[] srcGlobPts;
-                Vector3d[]? srcGlobNrm;
-                Vector3d[] dstGlobPts;
-                Vector3d[]? dstGlobNrm;
                 double globalVs = usedVoxelNorm;
-
-                DownsampleCapped(srcNorm, srcRawN, ref globalVs, Options.MaxGlobalPoints, out srcGlobPts, out srcGlobNrm, cancellationToken);
-                DownsampleCapped(dstNorm, dstRawN, ref globalVs, Options.MaxGlobalPoints, out dstGlobPts, out dstGlobNrm, cancellationToken);
+                DownsampleCapped(srcNorm, srcRawN, ref globalVs, Options.MaxGlobalPoints, out Vector3d[] srcGlobPts, out Vector3d[]? srcGlobNrm, cancellationToken);
+                DownsampleCapped(dstNorm, dstRawN, ref globalVs, Options.MaxGlobalPoints, out Vector3d[] dstGlobPts, out Vector3d[]? dstGlobNrm, cancellationToken);
                 if (cancellationToken.IsCancellationRequested)
                     return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
 
-                // If auto voxelization became slightly too aggressive on a small cloud, retry directly on raw normalized points.
                 if ((srcGlobPts.Length < minGlobal || dstGlobPts.Length < minGlobal) && optVoxelNorm <= 0.0) {
                     globalVs = usedVoxelNorm;
                     srcGlobPts = CanonicalSortCloud(srcNorm, srcRawN, out srcGlobNrm);
@@ -424,41 +448,37 @@ namespace gs
                     return Fail(result, PointCloudRegistrationStatus.TooFewPoints,
                         "Too few points remain after voxel downsampling for global registration.");
 
-                // Keep feature radius proportional if voxel size had to be coarsened to enforce MaxGlobalPoints.
                 double effectiveFeatureR = optFeatureNorm > 0.0 ? optFeatureNorm : 5.0 * globalVs;
-                double effectiveNormalR = usedNormalRadiusNorm;
-                result.UsedVoxelSize = globalVs * fromNorm;
-                result.UsedFeatureRadius = effectiveFeatureR * fromNorm;
+                result.UsedVoxelSize = ScalePow2(globalVs, scaleExp);
+                result.UsedFeatureRadius = ScalePow2(effectiveFeatureR, scaleExp);
                 if (optMaxCorrNorm <= 0.0 && globalVs > usedVoxelNorm) {
                     usedMaxCorrNorm = Math.Max(3.0 * globalVs, 0.16 * normRadiusSpan);
-                    result.UsedMaxCorrespondenceDistance = usedMaxCorrNorm * fromNorm;
+                    result.UsedMaxCorrespondenceDistance = ScalePow2(usedMaxCorrNorm, scaleExp);
                 }
 
                 var srcGlobTree = new KdTree3d(srcGlobPts);
                 var dstGlobTree = new KdTree3d(dstGlobPts);
 
-                bool[] srcGlobValid;
-                bool[] dstGlobValid;
-                Vector3d[] srcN = EnsureNormals(srcGlobPts, srcGlobNrm, srcGlobTree, effectiveNormalR, Options.NormalNeighbors, allowParallel, out srcGlobValid, cancellationToken);
-                Vector3d[] dstN = EnsureNormals(dstGlobPts, dstGlobNrm, dstGlobTree, effectiveNormalR, Options.NormalNeighbors, allowParallel, out dstGlobValid, cancellationToken);
-                if (cancellationToken.IsCancellationRequested)
+                Vector3d[] srcN = EnsureNormals(srcGlobPts, srcGlobNrm, srcGlobTree, usedNormalRadiusNorm, Options.NormalNeighbors, allowParallel, out bool[] srcGlobValid, cancellationToken);
+                Vector3d[] dstN = EnsureNormals(dstGlobPts, dstGlobNrm, dstGlobTree, usedNormalRadiusNorm, Options.NormalNeighbors, allowParallel, out bool[] dstGlobValid, cancellationToken);
+                if (Checkpoint("fpfh", cancellationToken))
                     return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
 
-                int srcValidCount = CountTrue(srcGlobValid);
-                int dstValidCount = CountTrue(dstGlobValid);
-                if (srcValidCount < minGlobal || dstValidCount < minGlobal)
+                if (CountTrue(srcGlobValid) < minGlobal || CountTrue(dstGlobValid) < minGlobal)
                     return Fail(result, PointCloudRegistrationStatus.DegenerateInput, "Too few non-degenerate normals for FPFH descriptor computation.");
 
-                double[] srcFpfh = ComputeFpfh(srcGlobPts, srcN, srcGlobValid, srcGlobTree, effectiveFeatureR, allowParallel, cancellationToken);
-                double[] dstFpfh = ComputeFpfh(dstGlobPts, dstN, dstGlobValid, dstGlobTree, effectiveFeatureR, allowParallel, cancellationToken);
+                double[] srcFpfh = ComputeFpfh(srcGlobPts, srcN, srcGlobValid, srcGlobTree, effectiveFeatureR, allowParallel, out bool[] srcHasFpfh, cancellationToken);
+                double[] dstFpfh = ComputeFpfh(dstGlobPts, dstN, dstGlobValid, dstGlobTree, effectiveFeatureR, allowParallel, out bool[] dstHasFpfh, cancellationToken);
                 if (cancellationToken.IsCancellationRequested)
                     return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
 
-                int[] srcValidIdx = CollectValidIndices(srcGlobValid);
-                int[] dstValidIdx = CollectValidIndices(dstGlobValid);
+                int[] srcValidIdx = CollectValidIndices(srcGlobValid, srcHasFpfh);
+                int[] dstValidIdx = CollectValidIndices(dstGlobValid, dstHasFpfh);
+                if (srcValidIdx.Length < minGlobal || dstValidIdx.Length < minGlobal)
+                    return Fail(result, PointCloudRegistrationStatus.DegenerateInput, "Too few valid FPFH descriptors for global registration.");
 
                 Correspondence[] corrs = MatchFpfh(srcFpfh, dstFpfh, srcValidIdx, dstValidIdx, minGlobal, allowParallel, cancellationToken);
-                if (cancellationToken.IsCancellationRequested)
+                if (Checkpoint("fgr", cancellationToken))
                     return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
 
                 result.CorrespondenceCount = corrs.Length;
@@ -469,18 +489,26 @@ namespace gs
                 int maxTupleEvals = Options.MaxTupleEvaluations > 0 ? Options.MaxTupleEvaluations : DefaultMaxTupleEvaluations;
                 bool okGlobal = RunFastGlobalRegistration(
                     srcGlobPts, srcN, dstGlobPts, dstN, dstGlobTree, corrs,
-                    globalVs, normDiag, Options.TupleScale, Options.GlobalMaxIterations,
+                    globalVs, normDiag, Options.TupleScale, cosMaxAngle, Options.GlobalMaxIterations,
                     minGlobal, maxTupleEvals, rInit, tInitNorm,
                     out rCoarse, out tCoarseNorm,
-                    out int tupleCount, out int tupleEvals, out int globalIters,
-                    cancellationToken);
+                    out int tupleCount, out int tupleEvals, out bool budgetExhausted, out int globalIters,
+                    cancellationToken, PhaseHook);
 
                 result.TupleCount = tupleCount;
                 result.TupleEvaluations = tupleEvals;
+                result.TupleBudgetExhausted = budgetExhausted;
                 result.GlobalIterations = globalIters;
 
                 if (cancellationToken.IsCancellationRequested)
                     return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
+
+                if (budgetExhausted) {
+                    result.Status = PointCloudRegistrationStatus.BudgetExceeded;
+                    result.Message = "Global tuple search exhausted MaxTupleEvaluations (" + maxTupleEvals + ").";
+                    SetFinalTransforms(result, rCoarse, tCoarseNorm, rCoarse, tCoarseNorm, srcMid, dstMid, scaleExp);
+                    return result;
+                }
 
                 if (!okGlobal)
                     return Fail(result, PointCloudRegistrationStatus.InsufficientCorrespondences,
@@ -490,11 +518,8 @@ namespace gs
                 tCurNorm = tCoarseNorm;
 
                 if (Options.Mode == PointCloudRegistrationMode.GlobalOnly) {
-                    double cosMaxAngleGlobal = Options.MaxNormalAngleDeg >= 180.0
-                        ? -2.0
-                        : CoreMath.Cos(Options.MaxNormalAngleDeg * (Math.PI / 180.0));
                     EvaluateMetrics(srcGlobPts, srcN, srcGlobValid, dstGlobPts, dstN, dstGlobValid, dstGlobTree,
-                        rCur, tCurNorm, usedMaxCorrNorm, cosMaxAngleGlobal, fromNorm,
+                        rCur, tCurNorm, usedMaxCorrNorm, cosMaxAngle, scaleExp,
                         out int inliersG, out int totalG, out double rmseG, out double p2pRmseG);
 
                     result.InlierCount = inliersG;
@@ -508,6 +533,9 @@ namespace gs
                     if (inliersG < 3)
                         return Fail(result, PointCloudRegistrationStatus.InsufficientCorrespondences,
                             "Global registration produced fewer than 3 inlier correspondences.");
+
+                    if (!MathUtil.IsFinite(rmseG) || !MathUtil.IsFinite(p2pRmseG))
+                        return Fail(result, PointCloudRegistrationStatus.InvalidInput, "Computed global RMSE is not finite.");
 
                     result.Status = PointCloudRegistrationStatus.Success;
                     return result;
@@ -536,25 +564,20 @@ namespace gs
                 DownsampleCapped(dstNorm, dstRawN, ref fineVs, MaxFinePoints, out dstFinePts, out dstFineNrm, cancellationToken);
             }
 
-            if (cancellationToken.IsCancellationRequested)
+            if (Checkpoint("icp", cancellationToken))
                 return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
 
             var srcFineTree = new KdTree3d(srcFinePts);
             var dstFineTree = new KdTree3d(dstFinePts);
 
-            bool[] srcFineValid;
-            bool[] dstFineValid;
-            Vector3d[] srcFineN = EnsureNormals(srcFinePts, srcFineNrm, srcFineTree, usedNormalRadiusNorm, Options.NormalNeighbors, allowParallel, out srcFineValid, cancellationToken);
-            Vector3d[] dstFineN = EnsureNormals(dstFinePts, dstFineNrm, dstFineTree, usedNormalRadiusNorm, Options.NormalNeighbors, allowParallel, out dstFineValid, cancellationToken);
+            Vector3d[] srcFineN = EnsureNormals(srcFinePts, srcFineNrm, srcFineTree, usedNormalRadiusNorm, Options.NormalNeighbors, allowParallel, out bool[] srcFineValid, cancellationToken);
+            Vector3d[] dstFineN = EnsureNormals(dstFinePts, dstFineNrm, dstFineTree, usedNormalRadiusNorm, Options.NormalNeighbors, allowParallel, out bool[] dstFineValid, cancellationToken);
             if (cancellationToken.IsCancellationRequested)
                 return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
 
             if (CountTrue(srcFineValid) < 3 || CountTrue(dstFineValid) < 3)
                 return Fail(result, PointCloudRegistrationStatus.DegenerateInput, "Too few non-degenerate normals for symmetric point-to-plane ICP.");
 
-            double cosMaxAngle = Options.MaxNormalAngleDeg >= 180.0
-                ? -2.0
-                : CoreMath.Cos(Options.MaxNormalAngleDeg * (Math.PI / 180.0));
             bool converged = RunSymmetricIcp(
                 srcFinePts, srcFineN, srcFineValid,
                 dstFinePts, dstFineN, dstFineValid, dstFineTree,
@@ -565,7 +588,7 @@ namespace gs
                 Options.RelativeRotationTolerance, Options.RelativeTranslationTolerance,
                 allowParallel,
                 out int icpIters, out bool insufficientInliers,
-                cancellationToken);
+                cancellationToken, PhaseHook);
 
             result.Iterations = icpIters;
 
@@ -573,7 +596,7 @@ namespace gs
                 return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
 
             EvaluateMetrics(srcFinePts, srcFineN, srcFineValid, dstFinePts, dstFineN, dstFineValid, dstFineTree,
-                rCur, tCurNorm, usedMaxCorrNorm, cosMaxAngle, fromNorm,
+                rCur, tCurNorm, usedMaxCorrNorm, cosMaxAngle, scaleExp,
                 out int inliers, out int totalEval, out double rmse, out double planeRmse);
 
             result.InlierCount = inliers;
@@ -588,6 +611,9 @@ namespace gs
                 return Fail(result, PointCloudRegistrationStatus.InsufficientCorrespondences,
                     "Symmetric ICP found fewer than 3 valid correspondences.");
 
+            if (!MathUtil.IsFinite(rmse) || !MathUtil.IsFinite(planeRmse))
+                return Fail(result, PointCloudRegistrationStatus.InvalidInput, "Computed ICP RMSE is not finite.");
+
             if (!converged) {
                 result.Status = PointCloudRegistrationStatus.NotConverged;
                 result.Message = "Symmetric point-to-plane ICP reached maximum iterations (" + Options.FineMaxIterations + ") before converging.";
@@ -596,6 +622,12 @@ namespace gs
 
             result.Status = PointCloudRegistrationStatus.Success;
             return result;
+        }
+
+        bool Checkpoint(string name, CancellationToken ct)
+        {
+            PhaseHook?.Invoke(name);
+            return ct.IsCancellationRequested;
         }
 
         // ---- Validation & Normalization ----
@@ -614,6 +646,7 @@ namespace gs
             result.PointToPlaneRmse = double.NaN;
             result.InlierCount = 0;
             result.InlierRatio = 0.0;
+            result.TupleBudgetExhausted = false;
             return result;
         }
 
@@ -643,8 +676,8 @@ namespace gs
                 return "FeatureRadius must be finite and non-negative.";
             if (!MathUtil.IsFinite(options.NormalRadius) || options.NormalRadius < 0.0)
                 return "NormalRadius must be finite and non-negative.";
-            if (options.NormalNeighbors < 3 || options.NormalNeighbors > 256)
-                return "NormalNeighbors must be in [3, 256].";
+            if (options.NormalNeighbors < 4 || options.NormalNeighbors > 256)
+                return "NormalNeighbors must be in [4, 256].";
             if (!MathUtil.IsFinite(options.MaxCorrespondenceDistance) || options.MaxCorrespondenceDistance < 0.0)
                 return "MaxCorrespondenceDistance must be finite and non-negative.";
             if (!MathUtil.IsFinite(options.MaxNormalAngleDeg) || options.MaxNormalAngleDeg < 0.0 || options.MaxNormalAngleDeg > 180.0)
@@ -663,8 +696,8 @@ namespace gs
                 return "LossScale must be finite and non-negative.";
             if (options.MinCorrespondences < 3)
                 return "MinCorrespondences must be at least 3.";
-            if (options.MaxGlobalPoints < 10)
-                return "MaxGlobalPoints must be at least 10.";
+            if (options.MaxGlobalPoints < 10 || options.MaxGlobalPoints > MaxAllowedGlobalPoints)
+                return "MaxGlobalPoints must be in [10, " + MaxAllowedGlobalPoints + "].";
             if (options.MaxTupleEvaluations < 0)
                 return "MaxTupleEvaluations must be non-negative.";
             if (!options.InitialTranslation.IsFinite)
@@ -673,6 +706,21 @@ namespace gs
                 return "InitialRotation must be a finite orthonormal matrix with determinant +1.";
 
             return null;
+        }
+
+        static bool ScalePositiveOption(double value, int scaleExp, string name, out double scaled, out string? error)
+        {
+            error = null;
+            if (value == 0.0) {
+                scaled = 0.0;
+                return true;
+            }
+            scaled = ScalePow2(value, -scaleExp);
+            if (!MathUtil.IsFinite(scaled) || !(scaled > 0.0)) {
+                error = name + " is outside the representable range relative to cloud scale.";
+                return false;
+            }
+            return true;
         }
 
         static string? CopyAndValidateCloud(
@@ -684,7 +732,7 @@ namespace gs
             CancellationToken ct)
         {
             for (int i = 0; i < pts.Count; ++i) {
-                if ((i & 1023) == 0 && ct.IsCancellationRequested)
+                if (ct.IsCancellationRequested)
                     return "cancelled";
                 Vector3d p = pts[i];
                 if (!p.IsFinite)
@@ -716,7 +764,6 @@ namespace gs
                 if (p.z < minZ) minZ = p.z;
                 if (p.z > maxZ) maxZ = p.z;
             }
-            // Scaling by 0.5 avoids overflow even when min and max span the full finite double range.
             mid = new Vector3d(
                 0.5 * minX + 0.5 * maxX,
                 0.5 * minY + 0.5 * maxY,
@@ -733,10 +780,9 @@ namespace gs
             if (maxMag == 0.0)
                 return Vector3d.Zero;
             int shiftExp = Exponent(maxMag);
-            double down = ScalePow2(1.0, -shiftExp);
-            Vector3d sS = new Vector3d(srcMid.x * down, srcMid.y * down, srcMid.z * down);
-            Vector3d dS = new Vector3d(dstMid.x * down, dstMid.y * down, dstMid.z * down);
-            Vector3d tS = new Vector3d(tWorld.x * down, tWorld.y * down, tWorld.z * down);
+            var sS = new Vector3d(ScalePow2(srcMid.x, -shiftExp), ScalePow2(srcMid.y, -shiftExp), ScalePow2(srcMid.z, -shiftExp));
+            var dS = new Vector3d(ScalePow2(dstMid.x, -shiftExp), ScalePow2(dstMid.y, -shiftExp), ScalePow2(dstMid.z, -shiftExp));
+            var tS = new Vector3d(ScalePow2(tWorld.x, -shiftExp), ScalePow2(tWorld.y, -shiftExp), ScalePow2(tWorld.z, -shiftExp));
             Vector3d res = (r * sS - dS) + tS;
             return new Vector3d(
                 ScalePow2(res.x, shiftExp - scaleExp),
@@ -746,7 +792,7 @@ namespace gs
 
         static bool NormTranslationToWorld(Matrix3d r, Vector3d tNorm, Vector3d srcMid, Vector3d dstMid, int scaleExp, out Vector3d tWorld)
         {
-            Vector3d tScaled = new Vector3d(
+            var tScaled = new Vector3d(
                 ScalePow2(tNorm.x, scaleExp),
                 ScalePow2(tNorm.y, scaleExp),
                 ScalePow2(tNorm.z, scaleExp));
@@ -760,10 +806,9 @@ namespace gs
                 return false;
             }
             int shiftExp = Exponent(maxMag);
-            double down = ScalePow2(1.0, -shiftExp);
-            Vector3d sS = new Vector3d(srcMid.x * down, srcMid.y * down, srcMid.z * down);
-            Vector3d dS = new Vector3d(dstMid.x * down, dstMid.y * down, dstMid.z * down);
-            Vector3d tS = new Vector3d(tScaled.x * down, tScaled.y * down, tScaled.z * down);
+            var sS = new Vector3d(ScalePow2(srcMid.x, -shiftExp), ScalePow2(srcMid.y, -shiftExp), ScalePow2(srcMid.z, -shiftExp));
+            var dS = new Vector3d(ScalePow2(dstMid.x, -shiftExp), ScalePow2(dstMid.y, -shiftExp), ScalePow2(dstMid.z, -shiftExp));
+            var tS = new Vector3d(ScalePow2(tScaled.x, -shiftExp), ScalePow2(tScaled.y, -shiftExp), ScalePow2(tScaled.z, -shiftExp));
             Vector3d res = (dS - r * sS) + tS;
             tWorld = new Vector3d(
                 ScalePow2(res.x, shiftExp),
@@ -780,7 +825,6 @@ namespace gs
         {
             if (!IsMatrixFinite(rCoarse) || !IsMatrixFinite(rFinal))
                 return false;
-
             if (!NormTranslationToWorld(rCoarse, tCoarseNorm, srcMid, dstMid, scaleExp, out Vector3d tCoarseWorld))
                 return false;
             if (!NormTranslationToWorld(rFinal, tFinalNorm, srcMid, dstMid, scaleExp, out Vector3d tFinalWorld))
@@ -806,40 +850,33 @@ namespace gs
         {
             int n = pts.Length;
             int k = Math.Min(n, 7);
-            if (k < 2)
-                return 0.0;
+            if (k < 2) return 0.0;
 
             var tree = new KdTree3d(pts);
             int sampleCount = Math.Min(n, 256);
             var d6 = new double[sampleCount];
 
             Action<int, NeighborWork> body = (s, work) => {
-                if (ct.IsCancellationRequested)
-                    return;
+                if (ct.IsCancellationRequested) return;
                 int idx = sampleCount == n ? s : (int)((long)s * n / sampleCount);
                 int found = tree.FindKNearest(pts[idx], k, work.Indices, work.DistSq);
                 d6[s] = found >= 2 ? Math.Sqrt(work.DistSq[found - 1]) : 0.0;
             };
 
-            if (allowParallel && sampleCount >= 64) {
+            if (allowParallel && sampleCount >= 64)
                 gParallel.ForRange(sampleCount, () => new NeighborWork(k), body);
-            } else {
+            else {
                 var work = new NeighborWork(k);
-                for (int s = 0; s < sampleCount; ++s)
-                    body(s, work);
+                for (int s = 0; s < sampleCount; ++s) body(s, work);
             }
 
-            if (ct.IsCancellationRequested)
-                return 0.0;
+            if (ct.IsCancellationRequested) return 0.0;
 
             int valid = 0;
             var nonzero = new double[sampleCount];
-            for (int i = 0; i < sampleCount; ++i) {
-                if (d6[i] > 0.0)
-                    nonzero[valid++] = d6[i];
-            }
-            if (valid == 0)
-                return 0.0;
+            for (int i = 0; i < sampleCount; ++i)
+                if (d6[i] > 0.0) nonzero[valid++] = d6[i];
+            if (valid == 0) return 0.0;
             return Median(nonzero, valid) / Math.Sqrt(6.0 / Math.PI);
         }
 
@@ -859,8 +896,7 @@ namespace gs
                 c = Iy.CompareTo(other.Iy);
                 if (c != 0) return c;
                 c = Iz.CompareTo(other.Iz);
-                if (c != 0) return c;
-                return Index.CompareTo(other.Index);
+                return c != 0 ? c : Index.CompareTo(other.Index);
             }
         }
 
@@ -884,7 +920,6 @@ namespace gs
                 vs *= Math.Max(1.25, ratio);
             }
 
-            // Final hard deterministic stride cap if voxel coarsening still exceeded maxPoints.
             VoxelDownsample(pts, nrm, vs, out Vector3d[] tmpPts, out Vector3d[]? tmpNrm, ct);
             if (tmpPts.Length > maxPoints) {
                 var cappedPts = new Vector3d[maxPoints];
@@ -892,8 +927,7 @@ namespace gs
                 for (int i = 0; i < maxPoints; ++i) {
                     int idx = (int)((long)i * tmpPts.Length / maxPoints);
                     cappedPts[i] = tmpPts[idx];
-                    if (tmpNrm != null && cappedNrm != null)
-                        cappedNrm[i] = tmpNrm[idx];
+                    if (tmpNrm != null && cappedNrm != null) cappedNrm[i] = tmpNrm[idx];
                 }
                 outPts = cappedPts;
                 outNrm = cappedNrm;
@@ -921,8 +955,7 @@ namespace gs
             outNrm = nrm != null ? new Vector3d[n] : null;
             for (int i = 0; i < n; ++i) {
                 sortedPts[i] = pts[order[i]];
-                if (nrm != null && outNrm != null)
-                    outNrm[i] = nrm[order[i]];
+                if (nrm != null && outNrm != null) outNrm[i] = nrm[order[i]];
             }
             return sortedPts;
         }
@@ -1011,7 +1044,7 @@ namespace gs
             outNrm = resNrm?.ToArray();
         }
 
-        // ---- Deterministic PCA Normal Estimation & MST Orientation ----
+        // ---- Deterministic PCA Normal Estimation & O(n k log n) MST Orientation ----
 
         sealed class NeighborWork
         {
@@ -1055,13 +1088,12 @@ namespace gs
             }
 
             var normals = new Vector3d[n];
-            var localValid = valid;
+            bool[] localValid = valid;
             int k = Math.Min(n, Math.Max(4, normalNeighbors));
             double rSq = normalRadius > 0.0 ? normalRadius * normalRadius : 0.0;
 
             Action<int, PcaWork> body = (i, work) => {
-                if (ct.IsCancellationRequested)
-                    return;
+                if (ct.IsCancellationRequested) return;
 
                 int[] nbrIdx;
                 int nbrCount;
@@ -1071,12 +1103,13 @@ namespace gs
                     if (work.RadiusList.Count >= 4) {
                         work.RadiusList.Sort();
                         nbrCount = work.RadiusList.Count;
-                        if (nbrCount > 64) {
-                            // Keep closest 64 deterministically by k-NN.
-                            nbrCount = tree.FindKNearest(pts[i], Math.Min(n, 64), work.Indices, work.DistSq);
+                        if (nbrCount > MaxFeatureNeighbors) {
+                            nbrCount = tree.FindKNearest(pts[i], Math.Min(n, MaxFeatureNeighbors), work.Indices, work.DistSq);
                             nbrIdx = work.Indices;
                         } else {
-                            nbrIdx = work.RadiusList.ToArray();
+                            for (int r = 0; r < nbrCount; ++r)
+                                work.Indices[r] = work.RadiusList[r];
+                            nbrIdx = work.Indices;
                         }
                     } else {
                         nbrCount = tree.FindKNearest(pts[i], k, work.Indices, work.DistSq);
@@ -1087,8 +1120,7 @@ namespace gs
                     nbrIdx = work.Indices;
                 }
 
-                if (nbrCount < 3)
-                    return;
+                if (nbrCount < 3) return;
 
                 double mx = 0.0, my = 0.0, mz = 0.0;
                 for (int j = 0; j < nbrCount; ++j) {
@@ -1107,8 +1139,7 @@ namespace gs
                 }
 
                 double trace = xx + yy + zz;
-                if (!(trace > 0.0) || !MathUtil.IsFinite(trace))
-                    return;
+                if (!(trace > 0.0) || !MathUtil.IsFinite(trace)) return;
 
                 double invTrace = 1.0 / trace;
                 double[] cov = work.Cov;
@@ -1121,32 +1152,93 @@ namespace gs
 
                 double e1 = work.Solver.GetEigenvalue(1);
                 double e2 = work.Solver.GetEigenvalue(2);
-                if (!(e1 > MinEigenRatio * e2))
-                    return;
+                if (!(e1 > MinEigenRatio * e2)) return;
 
                 work.Solver.GetEigenvector(0, work.EigVec);
-                var rawAxis = new Vector3d(work.EigVec[0], work.EigVec[1], work.EigVec[2]);
-                if (!SafeNormalize(rawAxis, out Vector3d unitAxis))
+                if (!SafeNormalize(new Vector3d(work.EigVec[0], work.EigVec[1], work.EigVec[2]), out Vector3d unitAxis))
                     return;
 
                 normals[i] = unitAxis;
                 localValid[i] = true;
             };
 
-            int workK = Math.Max(k, rSq > 0.0 ? Math.Min(n, 64) : k);
-            if (allowParallel && n >= 128) {
+            int workK = Math.Max(k, rSq > 0.0 ? Math.Min(n, MaxFeatureNeighbors) : k);
+            if (allowParallel && n >= 128)
                 gParallel.ForRange(n, () => new PcaWork(workK), body);
-            } else {
+            else {
                 var work = new PcaWork(workK);
-                for (int i = 0; i < n; ++i)
-                    body(i, work);
+                for (int i = 0; i < n; ++i) body(i, work);
             }
 
-            if (ct.IsCancellationRequested)
-                return normals;
+            if (ct.IsCancellationRequested) return normals;
 
             OrientNormalsDeterministically(pts, normals, valid, tree, ct);
             return normals;
+        }
+
+        // Binary min-heap keyed by (weight, node) for O(n k log n) deterministic Prim's MST.
+        sealed class MinHeap
+        {
+            int[] nodes;
+            double[] weights;
+            int count;
+
+            public MinHeap(int capacity)
+            {
+                nodes = new int[Math.Max(16, capacity)];
+                weights = new double[nodes.Length];
+            }
+
+            public int Count => count;
+            public void Clear() { count = 0; }
+
+            public void Push(int node, double weight)
+            {
+                if (count == nodes.Length) {
+                    int newLen = nodes.Length * 2;
+                    Array.Resize(ref nodes, newLen);
+                    Array.Resize(ref weights, newLen);
+                }
+                int i = count++;
+                while (i > 0) {
+                    int p = (i - 1) >> 1;
+                    if (weights[p] < weight || (weights[p] == weight && nodes[p] <= node))
+                        break;
+                    nodes[i] = nodes[p];
+                    weights[i] = weights[p];
+                    i = p;
+                }
+                nodes[i] = node;
+                weights[i] = weight;
+            }
+
+            public int Pop(out double weight)
+            {
+                int topNode = nodes[0];
+                weight = weights[0];
+                int last = --count;
+                if (last > 0) {
+                    int node = nodes[last];
+                    double w = weights[last];
+                    int i = 0;
+                    while (true) {
+                        int left = (i << 1) + 1;
+                        if (left >= last) break;
+                        int right = left + 1;
+                        int best = left;
+                        if (right < last && (weights[right] < weights[left] || (weights[right] == weights[left] && nodes[right] < nodes[left])))
+                            best = right;
+                        if (w < weights[best] || (w == weights[best] && node <= nodes[best]))
+                            break;
+                        nodes[i] = nodes[best];
+                        weights[i] = weights[best];
+                        i = best;
+                    }
+                    nodes[i] = node;
+                    weights[i] = w;
+                }
+                return topNode;
+            }
         }
 
         static void OrientNormalsDeterministically(Vector3d[] pts, Vector3d[] normals, bool[] valid, KdTree3d tree, CancellationToken ct)
@@ -1159,43 +1251,51 @@ namespace gs
                 cx += pts[i].x; cy += pts[i].y; cz += pts[i].z;
                 ++validCount;
             }
-            if (validCount == 0)
-                return;
+            if (validCount == 0) return;
             var centroid = new Vector3d(cx / validCount, cy / validCount, cz / validCount);
 
-            // Build symmetric k-NN adjacency graph for Hoppe-style MST propagation with sharp-corner consistency.
             int k = Math.Min(n, 12);
             var adj = new List<int>[n];
-            for (int i = 0; i < n; ++i)
-                adj[i] = new List<int>(k);
+            for (int i = 0; i < n; ++i) adj[i] = new List<int>(k);
 
             var idxBuf = new int[k];
             var distBuf = new double[k];
             for (int i = 0; i < n; ++i) {
+                if (ct.IsCancellationRequested) return;
                 if (!valid[i]) continue;
                 int found = tree.FindKNearest(pts[i], k, idxBuf, distBuf);
                 for (int t = 0; t < found; ++t) {
                     int j = idxBuf[t];
                     if (j == i || !valid[j]) continue;
-                    if (!adj[i].Contains(j)) adj[i].Add(j);
-                    if (!adj[j].Contains(i)) adj[j].Add(i);
+                    adj[i].Add(j);
+                    adj[j].Add(i);
                 }
             }
-            for (int i = 0; i < n; ++i)
-                adj[i].Sort();
+            for (int i = 0; i < n; ++i) {
+                List<int> list = adj[i];
+                if (list.Count <= 1) continue;
+                list.Sort();
+                int write = 1;
+                for (int read = 1; read < list.Count; ++read)
+                    if (list[read] != list[write - 1])
+                        list[write++] = list[read];
+                if (write < list.Count)
+                    list.RemoveRange(write, list.Count - write);
+            }
 
             var visited = new bool[n];
-            var inActive = new bool[n];
-            var key = new double[n];
+            var bestKey = new double[n];
             var parent = new int[n];
+            for (int i = 0; i < n; ++i) {
+                bestKey[i] = double.PositiveInfinity;
+                parent[i] = -1;
+            }
             var component = new List<int>();
-            var active = new List<int>();
+            var heap = new MinHeap(n);
 
             while (true) {
-                if (ct.IsCancellationRequested)
-                    return;
+                if (ct.IsCancellationRequested) return;
 
-                // Pick unvisited valid point farthest from centroid (ties broken by smallest index).
                 int seed = -1;
                 double bestDistSq = -1.0;
                 for (int i = 0; i < n; ++i) {
@@ -1206,35 +1306,17 @@ namespace gs
                         seed = i;
                     }
                 }
-                if (seed < 0)
-                    break;
+                if (seed < 0) break;
 
                 component.Clear();
-                active.Clear();
-                key[seed] = -1.0;
+                heap.Clear();
+                bestKey[seed] = -1.0;
                 parent[seed] = -1;
-                active.Add(seed);
-                inActive[seed] = true;
+                heap.Push(seed, -1.0);
 
-                // Deterministic Prim's MST over the component with canonical (weight, index) tie-breaking.
-                while (active.Count > 0) {
-                    int bestPos = 0;
-                    int u = active[0];
-                    double bestW = key[u];
-                    for (int a = 1; a < active.Count; ++a) {
-                        int cand = active[a];
-                        double w = key[cand];
-                        if (w < bestW || (w == bestW && cand < u)) {
-                            bestW = w;
-                            u = cand;
-                            bestPos = a;
-                        }
-                    }
-                    active.RemoveAt(bestPos);
-                    inActive[u] = false;
-                    if (visited[u])
-                        continue;
-
+                while (heap.Count > 0) {
+                    int u = heap.Pop(out double uw);
+                    if (visited[u] || uw != bestKey[u]) continue;
                     visited[u] = true;
                     component.Add(u);
 
@@ -1247,19 +1329,14 @@ namespace gs
                         int v = nbrs[t];
                         if (visited[v]) continue;
                         double w = 1.0 - Math.Abs(normals[u].Dot(normals[v]));
-                        if (!inActive[v]) {
-                            key[v] = w;
+                        if (w < bestKey[v] || (w == bestKey[v] && u < parent[v])) {
+                            bestKey[v] = w;
                             parent[v] = u;
-                            active.Add(v);
-                            inActive[v] = true;
-                        } else if (w < key[v] || (w == key[v] && u < parent[v])) {
-                            key[v] = w;
-                            parent[v] = u;
+                            heap.Push(v, w);
                         }
                     }
                 }
 
-                // Orient component outward via divergence vote relative to the cloud centroid.
                 double vote = 0.0;
                 for (int c = 0; c < component.Count; ++c) {
                     int idx = component[c];
@@ -1278,13 +1355,10 @@ namespace gs
         {
             double dDot = nFrom.Dot(nTo);
             if (Math.Abs(dDot) >= 0.3) {
-                if (dDot < 0.0)
-                    nTo = -nTo;
+                if (dDot < 0.0) nTo = -nTo;
                 return;
             }
 
-            // At sharp ~90-degree corners (convex or concave), outward normals satisfy:
-            // sign(n_from . (p_to - p_from)) == sign(n_to . (p_from - p_to)).
             Vector3d delta = pTo - pFrom;
             double dLen = delta.Length;
             if (dLen > 0.0) {
@@ -1292,14 +1366,12 @@ namespace gs
                 double s2 = nTo.Dot(-delta);
                 double eps = 1e-3 * dLen;
                 if (Math.Abs(s1) > eps && Math.Abs(s2) > eps) {
-                    if ((s1 > 0.0) != (s2 > 0.0))
-                        nTo = -nTo;
+                    if ((s1 > 0.0) != (s2 > 0.0)) nTo = -nTo;
                     return;
                 }
             }
 
-            if (dDot < 0.0)
-                nTo = -nTo;
+            if (dDot < 0.0) nTo = -nTo;
         }
 
         // ---- FPFH (33-bin) Descriptor Computation (Rusu, Blodow & Beetz 2009) ----
@@ -1307,8 +1379,9 @@ namespace gs
         sealed class FpfhWork
         {
             public readonly List<int> RadiusList = new List<int>();
-            public readonly int[] FallbackIndices = new int[16];
-            public readonly double[] FallbackDistSq = new double[16];
+            public readonly int[] Buffer = new int[MaxFeatureNeighbors];
+            public readonly double[] DistSq = new double[MaxFeatureNeighbors];
+            public readonly double[] Accum = new double[FpfhDim];
         }
 
         static double[] ComputeFpfh(
@@ -1318,6 +1391,7 @@ namespace gs
             KdTree3d tree,
             double featureRadius,
             bool allowParallel,
+            out bool[] hasDescriptor,
             CancellationToken ct)
         {
             int n = pts.Length;
@@ -1325,17 +1399,14 @@ namespace gs
             double minDistFloor = Math.Max(1e-12, 1e-6 * featureRadius);
             var spfh = new double[n * FpfhDim];
             var fpfh = new double[n * FpfhDim];
-            var hasSpfh = new bool[n];
+            var localHas = new bool[n];
+            hasDescriptor = localHas;
 
-            // Pass 1: compute SPFH for each valid point independently.
             Action<int, FpfhWork> pass1 = (i, work) => {
-                if (ct.IsCancellationRequested || !valid[i])
-                    return;
+                if (ct.IsCancellationRequested || !valid[i]) return;
 
-                int[] nbrs;
-                int count = GatherFeatureNeighbors(pts[i], i, tree, rSq, n, work, out nbrs);
-                if (count == 0)
-                    return;
+                int count = GatherFeatureNeighbors(pts[i], tree, rSq, n, work);
+                if (count == 0) return;
 
                 int baseOff = i * FpfhDim;
                 Vector3d pi = pts[i];
@@ -1343,26 +1414,24 @@ namespace gs
                 int pairCount = 0;
 
                 for (int t = 0; t < count; ++t) {
-                    int j = nbrs[t];
+                    int j = work.Buffer[t];
                     if (j == i || !valid[j]) continue;
-                    Vector3d pj = pts[j];
-                    Vector3d nj = normals[j];
-                    Vector3d d = pj - pi;
+                    Vector3d d = pts[j] - pi;
                     double len = d.Length;
                     if (!(len > minDistFloor)) continue;
 
+                    Vector3d nj = normals[j];
                     Vector3d dir = d / len;
-                    Vector3d ps, ns, pt, nt;
-                    Vector3d edgeDir;
-                    // Symmetric pair orientation rule (Rusu et al. 2009): choose base frame with smaller angle to the edge.
+                    Vector3d ns, nt, edgeDir;
+                    // Symmetric pair orientation rule (Rusu et al. 2009): base frame has smaller angle to edge.
                     if (ni.Dot(dir) >= nj.Dot(-dir)) {
-                        ps = pi; ns = ni; pt = pj; nt = nj; edgeDir = dir;
+                        ns = ni; nt = nj; edgeDir = dir;
                     } else {
-                        ps = pj; ns = nj; pt = pi; nt = ni; edgeDir = -dir;
+                        ns = nj; nt = ni; edgeDir = -dir;
                     }
 
                     Vector3d u = ns;
-                    Vector3d vRaw = edgeDir.Cross(u);
+                    Vector3d vRaw = u.Cross(edgeDir);
                     double vLen = vRaw.Length;
                     if (vLen <= 1e-12) continue;
 
@@ -1383,39 +1452,34 @@ namespace gs
                     double inv = 1.0 / pairCount;
                     for (int b = 0; b < FpfhDim; ++b)
                         spfh[baseOff + b] *= inv;
-                    hasSpfh[i] = true;
+                    localHas[i] = true;
                 }
             };
 
-            if (allowParallel && n >= 64) {
+            if (allowParallel && n >= 64)
                 gParallel.ForRange(n, () => new FpfhWork(), pass1);
-            } else {
+            else {
                 var work = new FpfhWork();
-                for (int i = 0; i < n; ++i)
-                    pass1(i, work);
+                for (int i = 0; i < n; ++i) pass1(i, work);
             }
 
-            if (ct.IsCancellationRequested)
-                return fpfh;
+            if (ct.IsCancellationRequested) return fpfh;
 
-            // Pass 2: inverse-distance weighted neighborhood SPFH aggregation into FPFH.
             Action<int, FpfhWork> pass2 = (i, work) => {
-                if (ct.IsCancellationRequested || !valid[i] || !hasSpfh[i])
-                    return;
+                if (ct.IsCancellationRequested || !valid[i] || !localHas[i]) return;
 
-                int[] nbrs;
-                int count = GatherFeatureNeighbors(pts[i], i, tree, rSq, n, work, out nbrs);
+                int count = GatherFeatureNeighbors(pts[i], tree, rSq, n, work);
                 int baseOff = i * FpfhDim;
-
                 for (int b = 0; b < FpfhDim; ++b)
                     fpfh[baseOff + b] = spfh[baseOff + b];
 
+                double[] accum = work.Accum;
+                Array.Clear(accum, 0, FpfhDim);
                 double wSum = 0.0;
-                var accum = new double[FpfhDim];
                 Vector3d pi = pts[i];
                 for (int t = 0; t < count; ++t) {
-                    int j = nbrs[t];
-                    if (j == i || !hasSpfh[j]) continue;
+                    int j = work.Buffer[t];
+                    if (j == i || !localHas[j]) continue;
                     double dist = (pts[j] - pi).Length;
                     if (!(dist > minDistFloor)) continue;
                     double weight = 1.0 / dist;
@@ -1431,7 +1495,6 @@ namespace gs
                         fpfh[baseOff + b] += accum[b] * invW;
                 }
 
-                // Normalize each 11-bin sub-histogram to sum to 1.0.
                 for (int s = 0; s < 3; ++s) {
                     int off = baseOff + s * FpfhBinsPerFeature;
                     double sum = 0.0;
@@ -1445,30 +1508,29 @@ namespace gs
                 }
             };
 
-            if (allowParallel && n >= 64) {
+            if (allowParallel && n >= 64)
                 gParallel.ForRange(n, () => new FpfhWork(), pass2);
-            } else {
+            else {
                 var work = new FpfhWork();
-                for (int i = 0; i < n; ++i)
-                    pass2(i, work);
+                for (int i = 0; i < n; ++i) pass2(i, work);
             }
 
             return fpfh;
         }
 
-        static int GatherFeatureNeighbors(Vector3d q, int selfIndex, KdTree3d tree, double rSq, int n, FpfhWork work, out int[] nbrs)
+        static int GatherFeatureNeighbors(Vector3d q, KdTree3d tree, double rSq, int n, FpfhWork work)
         {
             work.RadiusList.Clear();
             tree.FindInRadius(q, rSq, work.RadiusList);
             if (work.RadiusList.Count >= 5) {
+                if (work.RadiusList.Count > MaxFeatureNeighbors)
+                    return tree.FindKNearest(q, Math.Min(n, MaxFeatureNeighbors), work.Buffer, work.DistSq);
                 work.RadiusList.Sort();
-                nbrs = work.RadiusList.ToArray();
-                return nbrs.Length;
+                int cnt = work.RadiusList.Count;
+                for (int i = 0; i < cnt; ++i) work.Buffer[i] = work.RadiusList[i];
+                return cnt;
             }
-            int k = Math.Min(n, 11);
-            int found = tree.FindKNearest(q, k, work.FallbackIndices, work.FallbackDistSq);
-            nbrs = work.FallbackIndices;
-            return found;
+            return tree.FindKNearest(q, Math.Min(n, 11), work.Buffer, work.DistSq);
         }
 
         static void AddSoftLinearBin(double[] hist, int off, double valueInMinus1To1)
@@ -1527,63 +1589,45 @@ namespace gs
             var t2sIdx = new int[nT];
 
             Action<int> matchS2T = (si) => {
-                if (ct.IsCancellationRequested)
-                    return;
+                if (ct.IsCancellationRequested) return;
                 int sOff = srcValid[si] * FpfhDim;
                 double bestD = double.PositiveInfinity;
                 int bestJ = -1;
                 for (int tj = 0; tj < nT; ++tj) {
                     int tOff = dstValid[tj] * FpfhDim;
                     double d = FeatureDistSq(srcFpfh, sOff, dstFpfh, tOff, bestD);
-                    if (d < bestD) {
-                        bestD = d;
-                        bestJ = tj;
-                    }
+                    if (d < bestD) { bestD = d; bestJ = tj; }
                 }
                 s2tIdx[si] = bestJ;
                 s2tDist[si] = bestD;
             };
 
             Action<int> matchT2S = (tj) => {
-                if (ct.IsCancellationRequested)
-                    return;
+                if (ct.IsCancellationRequested) return;
                 int tOff = dstValid[tj] * FpfhDim;
                 double bestD = double.PositiveInfinity;
                 int bestI = -1;
                 for (int si = 0; si < nS; ++si) {
                     int sOff = srcValid[si] * FpfhDim;
                     double d = FeatureDistSq(dstFpfh, tOff, srcFpfh, sOff, bestD);
-                    if (d < bestD) {
-                        bestD = d;
-                        bestI = si;
-                    }
+                    if (d < bestD) { bestD = d; bestI = si; }
                 }
                 t2sIdx[tj] = bestI;
             };
 
-            if (allowParallel && nS >= 64)
-                gParallel.ForRange(nS, matchS2T);
-            else
-                for (int si = 0; si < nS; ++si) matchS2T(si);
+            if (allowParallel && nS >= 64) gParallel.ForRange(nS, matchS2T);
+            else for (int si = 0; si < nS; ++si) matchS2T(si);
 
-            if (allowParallel && nT >= 64)
-                gParallel.ForRange(nT, matchT2S);
-            else
-                for (int tj = 0; tj < nT; ++tj) matchT2S(tj);
+            if (allowParallel && nT >= 64) gParallel.ForRange(nT, matchT2S);
+            else for (int tj = 0; tj < nT; ++tj) matchT2S(tj);
 
-            if (ct.IsCancellationRequested)
-                return Array.Empty<Correspondence>();
+            if (ct.IsCancellationRequested) return Array.Empty<Correspondence>();
 
             var mutual = new List<Correspondence>();
             for (int si = 0; si < nS; ++si) {
                 int tj = s2tIdx[si];
-                if (tj >= 0 && t2sIdx[tj] == si) {
-                    mutual.Add(new Correspondence {
-                        Src = srcValid[si],
-                        Dst = dstValid[tj],
-                        DistSq = s2tDist[si]
-                    });
-                }
+                if (tj >= 0 && t2sIdx[tj] == si)
+                    mutual.Add(new Correspondence { Src = srcValid[si], Dst = dstValid[tj], DistSq = s2tDist[si] });
             }
 
             if (mutual.Count >= Math.Max(minCorrespondences * 2, 12)) {
@@ -1592,17 +1636,11 @@ namespace gs
                 return arr;
             }
 
-            // Fallback to one-way S->T matches when mutual reciprocity leaves too few candidates (e.g. symmetric flat faces).
             var oneWay = new List<Correspondence>(nS);
             for (int si = 0; si < nS; ++si) {
                 int tj = s2tIdx[si];
-                if (tj >= 0) {
-                    oneWay.Add(new Correspondence {
-                        Src = srcValid[si],
-                        Dst = dstValid[tj],
-                        DistSq = s2tDist[si]
-                    });
-                }
+                if (tj >= 0)
+                    oneWay.Add(new Correspondence { Src = srcValid[si], Dst = dstValid[tj], DistSq = s2tDist[si] });
             }
             var res = oneWay.ToArray();
             Array.Sort(res);
@@ -1615,8 +1653,7 @@ namespace gs
             for (int d = 0; d < FpfhDim; ++d) {
                 double diff = a[aOff + d] - b[bOff + d];
                 sum += diff * diff;
-                if (sum >= cutoff)
-                    return sum;
+                if (sum >= cutoff) return sum;
             }
             return sum;
         }
@@ -1642,6 +1679,7 @@ namespace gs
             double voxelSize,
             double normDiag,
             double tupleScale,
+            double cosMaxAngle,
             int maxIterations,
             int minCorrespondences,
             int maxTupleEvals,
@@ -1651,18 +1689,20 @@ namespace gs
             out Vector3d bestT,
             out int validTupleCount,
             out int tupleEvals,
+            out bool budgetExhausted,
             out int bestGlobalIters,
-            CancellationToken ct)
+            CancellationToken ct,
+            Action<string>? phaseHook)
         {
             bestR = rInit;
             bestT = tInit;
             validTupleCount = 0;
             tupleEvals = 0;
+            budgetExhausted = false;
             bestGlobalIters = 0;
 
             int pool = Math.Min(corrs.Length, MaxTuplePoolSize);
-            if (pool < 3)
-                return false;
+            if (pool < 3) return false;
 
             int words = (pool + 63) >> 6;
             var compat = new ulong[pool * words];
@@ -1671,20 +1711,20 @@ namespace gs
             double minEdgeLen = 0.5 * voxelSize;
             double minEdgeSq = minEdgeLen * minEdgeLen;
 
-            // Deterministic pairwise edge-length compatibility graph (all attempts charged to maxTupleEvals).
+            // Phase 1: pairwise edge-length compatibility checks (class-B charge: 1 per pair tested).
             for (int a = 0; a < pool; ++a) {
-                if ((a & 31) == 0 && ct.IsCancellationRequested)
-                    return false;
+                if ((a & 31) == 0 && ct.IsCancellationRequested) return false;
                 Vector3d pa = srcPts[corrs[a].Src];
                 Vector3d qa = dstPts[corrs[a].Dst];
                 for (int b = a + 1; b < pool; ++b) {
-                    if (tupleEvals >= maxTupleEvals)
-                        break;
+                    if (tupleEvals >= maxTupleEvals) {
+                        budgetExhausted = true;
+                        return false;
+                    }
                     ++tupleEvals;
                     double dp2 = (pa - srcPts[corrs[b].Src]).LengthSquared;
                     double dq2 = (qa - dstPts[corrs[b].Dst]).LengthSquared;
-                    if (dp2 < minEdgeSq || dq2 < minEdgeSq)
-                        continue;
+                    if (dp2 < minEdgeSq || dq2 < minEdgeSq) continue;
                     double dp = Math.Sqrt(dp2);
                     double dq = Math.Sqrt(dq2);
                     if (dp >= tupleScale * dq && dq >= tupleScale * dp) {
@@ -1694,130 +1734,103 @@ namespace gs
                         ++pairDegree[b];
                     }
                 }
-                if (tupleEvals >= maxTupleEvals)
-                    break;
             }
 
-            // Enumerate compatible 3-correspondence tuples deterministically via bitset intersections.
+            // Phase 2: single unified compatible-tuple enumeration over top MaxTriplePoolSize correspondences
+            // ranked by pair degree (class-B charge: 1 per compatible tuple; worst-case pairs + triples <= 51,040 + 41,664 = 92,704).
+            var tripleOrder = new int[pool];
+            for (int i = 0; i < pool; ++i) tripleOrder[i] = i;
+            Array.Sort(tripleOrder, (u, v) => {
+                int c = pairDegree[v].CompareTo(pairDegree[u]);
+                if (c != 0) return c;
+                c = corrs[u].DistSq.CompareTo(corrs[v].DistSq);
+                return c != 0 ? c : u.CompareTo(v);
+            });
+            int triplePool = Math.Min(pool, MaxTriplePoolSize);
+            var subIdx = new int[triplePool];
+            for (int i = 0; i < triplePool; ++i) subIdx[i] = tripleOrder[i];
+            Array.Sort(subIdx);
+
+            var subCompat = new ulong[triplePool];
+            for (int i = 0; i < triplePool; ++i) {
+                int gi = subIdx[i];
+                int giRow = gi * words;
+                ulong bits = 0UL;
+                for (int j = i + 1; j < triplePool; ++j) {
+                    int gj = subIdx[j];
+                    if (((compat[giRow + (gj >> 6)] >> (gj & 63)) & 1UL) != 0) {
+                        bits |= 1UL << j;
+                        subCompat[j] |= 1UL << i;
+                    }
+                }
+                subCompat[i] |= bits;
+            }
+
             var bestTriples = new List<Index3i>(MaxGlobalHypotheses);
             var bestTripleScores = new List<double>(MaxGlobalHypotheses);
 
-            for (int a = 0; a < pool && tupleEvals < maxTupleEvals; ++a) {
-                if ((a & 31) == 0 && ct.IsCancellationRequested)
-                    return false;
-                if (pairDegree[a] < 2)
-                    continue;
-                int aRow = a * words;
-                for (int b = a + 1; b < pool && tupleEvals < maxTupleEvals; ++b) {
-                    if (((compat[aRow + (b >> 6)] >> (b & 63)) & 1UL) == 0)
-                        continue;
-                    int bRow = b * words;
-                    int startWord = (b + 1) >> 6;
-                    for (int w = startWord; w < words && tupleEvals < maxTupleEvals; ++w) {
-                        ulong mask = compat[aRow + w] & compat[bRow + w];
-                        if (w == startWord) {
-                            int bitOffset = (b + 1) & 63;
-                            if (bitOffset > 0)
-                                mask &= ~((1UL << bitOffset) - 1UL);
+            for (int i = 0; i < triplePool; ++i) {
+                if ((i & 15) == 0 && ct.IsCancellationRequested) return false;
+                int a = subIdx[i];
+                ulong rowI = subCompat[i];
+                for (int j = i + 1; j < triplePool - 1; ++j) {
+                    if (((rowI >> j) & 1UL) == 0) continue;
+                    int b = subIdx[j];
+                    ulong mask = rowI & subCompat[j] & (ulong.MaxValue << (j + 1));
+                    while (mask != 0) {
+                        int k = TrailingZeroCount64(mask);
+                        mask &= mask - 1UL;
+                        int c = subIdx[k];
+                        if (tupleEvals >= maxTupleEvals) {
+                            budgetExhausted = true;
+                            return false;
                         }
-                        while (mask != 0 && tupleEvals < maxTupleEvals) {
-                            int bit = TrailingZeroCount64(mask);
-                            mask &= mask - 1UL;
-                            int c = (w << 6) + bit;
-                            if (c >= pool)
-                                break;
-                            ++tupleEvals;
-                            ++validTupleCount;
-                            ++tupleDegree[a];
-                            ++tupleDegree[b];
-                            ++tupleDegree[c];
+                        ++tupleEvals;
+                        ++validTupleCount;
+                        ++tupleDegree[a];
+                        ++tupleDegree[b];
+                        ++tupleDegree[c];
 
-                            // Keep spatially wide, non-collinear compatible triangles as deterministic GNC seeds.
-                            if (bestTriples.Count < MaxGlobalHypotheses || (validTupleCount & 7) == 0) {
-                                Vector3d p0 = srcPts[corrs[a].Src];
-                                Vector3d p1 = srcPts[corrs[b].Src];
-                                Vector3d p2 = srcPts[corrs[c].Src];
-                                Vector3d e1 = p1 - p0;
-                                Vector3d e2 = p2 - p0;
-                                double area = e1.Cross(e2).Length;
-                                double l1 = e1.Length;
-                                double l2 = e2.Length;
-                                double l3 = (p2 - p1).Length;
-                                double minL = Math.Min(l1, Math.Min(l2, l3));
-                                if (minL >= minEdgeLen && area > 0.05 * l1 * l2) {
-                                    double quality = area * minL / (1.0 + corrs[a].DistSq + corrs[b].DistSq + corrs[c].DistSq);
-                                    InsertTopTriple(bestTriples, bestTripleScores, new Index3i(a, b, c), quality, MaxGlobalHypotheses);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Build filtered correspondence list: prefer tuple-verified pairs, then pair-compatible pairs.
-            var filtered = new List<Correspondence>(pool);
-            for (int i = 0; i < pool; ++i) {
-                if (tupleDegree[i] > 0)
-                    filtered.Add(corrs[i]);
-            }
-            if (filtered.Count < minCorrespondences) {
-                filtered.Clear();
-                for (int i = 0; i < pool; ++i) {
-                    if (pairDegree[i] > 0)
-                        filtered.Add(corrs[i]);
-                }
-            }
-            if (filtered.Count < 3) {
-                filtered.Clear();
-                int take = Math.Min(pool, Math.Max(minCorrespondences, 32));
-                for (int i = 0; i < take; ++i)
-                    filtered.Add(corrs[i]);
-            }
-
-            // Also generate deterministic seed triangles from the highest tuple-degree correspondences.
-            var ranked = new int[pool];
-            for (int i = 0; i < pool; ++i) ranked[i] = i;
-            Array.Sort(ranked, (u, v) => {
-                int c = tupleDegree[v].CompareTo(tupleDegree[u]);
-                if (c != 0) return c;
-                c = pairDegree[v].CompareTo(pairDegree[u]);
-                if (c != 0) return c;
-                return u.CompareTo(v);
-            });
-            int seedLimit = Math.Min(pool, 16);
-            for (int i = 0; i < seedLimit; ++i) {
-                int a = ranked[i];
-                for (int j = i + 1; j < seedLimit; ++j) {
-                    int b = ranked[j];
-                    if (((compat[a * words + (b >> 6)] >> (b & 63)) & 1UL) == 0)
-                        continue;
-                    for (int k = j + 1; k < seedLimit; ++k) {
-                        int c = ranked[k];
-                        if (((compat[a * words + (c >> 6)] >> (c & 63)) & 1UL) == 0 ||
-                            ((compat[b * words + (c >> 6)] >> (c & 63)) & 1UL) == 0)
-                            continue;
-                        Vector3d p0 = srcPts[corrs[a].Src], p1 = srcPts[corrs[b].Src], p2 = srcPts[corrs[c].Src];
-                        double area = (p1 - p0).Cross(p2 - p0).Length;
-                        double l1 = (p1 - p0).Length, l2 = (p2 - p0).Length, l3 = (p2 - p1).Length;
+                        Vector3d p0 = srcPts[corrs[a].Src];
+                        Vector3d p1 = srcPts[corrs[b].Src];
+                        Vector3d p2 = srcPts[corrs[c].Src];
+                        Vector3d e1 = p1 - p0;
+                        Vector3d e2 = p2 - p0;
+                        double area = e1.Cross(e2).Length;
+                        double l1 = e1.Length;
+                        double l2 = e2.Length;
+                        double l3 = (p2 - p1).Length;
                         double minL = Math.Min(l1, Math.Min(l2, l3));
                         if (minL >= minEdgeLen && area > 0.05 * l1 * l2) {
-                            double quality = area * minL * (1.0 + tupleDegree[a] + tupleDegree[b] + tupleDegree[c]);
+                            double quality = area * minL / (1.0 + corrs[a].DistSq + corrs[b].DistSq + corrs[c].DistSq);
                             InsertTopTriple(bestTriples, bestTripleScores, new Index3i(a, b, c), quality, MaxGlobalHypotheses);
                         }
                     }
                 }
             }
 
-            // Prepare deterministic strided probe subset for hypothesis scoring against target cloud.
+            var filtered = new List<Correspondence>(pool);
+            for (int i = 0; i < pool; ++i)
+                if (tupleDegree[i] > 0) filtered.Add(corrs[i]);
+            if (filtered.Count < minCorrespondences) {
+                filtered.Clear();
+                for (int i = 0; i < pool; ++i)
+                    if (pairDegree[i] > 0) filtered.Add(corrs[i]);
+            }
+            if (filtered.Count < 3) {
+                filtered.Clear();
+                int take = Math.Min(pool, Math.Max(minCorrespondences, 32));
+                for (int i = 0; i < take; ++i) filtered.Add(corrs[i]);
+            }
+
             int probeCount = Math.Min(srcPts.Length, VerifySampleLimit);
             var probeIdx = new int[probeCount];
             for (int i = 0; i < probeCount; ++i)
                 probeIdx[i] = probeCount == srcPts.Length ? i : (int)((long)i * srcPts.Length / probeCount);
             double verifyRadius = Math.Max(1.0 * voxelSize, 0.03 * normDiag);
 
-            // Candidate 0: initial transform (usually identity) so pure FGR GNC is always evaluated.
             var candidates = new List<RigidHypothesis>(bestTriples.Count + 1);
-            RigidHypothesis initHyp = ScoreHypothesis(srcPts, srcNrm, dstPts, dstNrm, dstTree, probeIdx, verifyRadius, rInit, tInit);
+            RigidHypothesis initHyp = ScoreHypothesis(srcPts, srcNrm, dstPts, dstNrm, dstTree, probeIdx, verifyRadius, cosMaxAngle, rInit, tInit);
             initHyp.Order = 0;
             candidates.Add(initHyp);
 
@@ -1831,13 +1844,11 @@ namespace gs
                 triX[2] = srcPts[corrs[tri.c].Src]; triY[2] = dstPts[corrs[tri.c].Dst];
                 if (!RigidAlignment.Solve(triX, triY, triW, 3, out Quaterniond q, out Vector3d tv))
                     continue;
-                Matrix3d rH = q.ToRotationMatrix();
-                RigidHypothesis hyp = ScoreHypothesis(srcPts, srcNrm, dstPts, dstNrm, dstTree, probeIdx, verifyRadius, rH, tv);
+                RigidHypothesis hyp = ScoreHypothesis(srcPts, srcNrm, dstPts, dstNrm, dstTree, probeIdx, verifyRadius, cosMaxAngle, q.ToRotationMatrix(), tv);
                 hyp.Order = t + 1;
                 candidates.Add(hyp);
             }
 
-            // Select up to MaxRefinedHypotheses distinct top hypotheses.
             candidates.Sort((x, y) => {
                 int c = x.Score.CompareTo(y.Score);
                 if (c != 0) return c;
@@ -1846,12 +1857,11 @@ namespace gs
             });
 
             var selected = new List<RigidHypothesis>(MaxRefinedHypotheses + 1);
-            for (int i = 0; i < candidates.Count && selected.Count < MaxRefinedHypotheses; ++i) {
+            for (int i = 0; i < candidates.Count && selected.Count < MaxRefinedHypotheses; ++i)
                 if (!IsNearHypothesis(selected, candidates[i], voxelSize))
                     selected.Add(candidates[i]);
-            }
             if (selected.Count == 0)
-                selected.Add(new RigidHypothesis { R = rInit, T = tInit, Order = 0 });
+                selected.Add(new RigidHypothesis { R = rInit, T = tInit, Score = initHyp.Score, Inliers = initHyp.Inliers, Order = 0 });
 
             var corrArr = filtered.ToArray();
             double bestScore = double.PositiveInfinity;
@@ -1859,16 +1869,17 @@ namespace gs
             bool foundAny = false;
 
             for (int h = 0; h < selected.Count; ++h) {
-                if (ct.IsCancellationRequested)
-                    return false;
+                phaseHook?.Invoke("gnc");
+                if (ct.IsCancellationRequested) return false;
 
                 RigidHypothesis seed = selected[h];
                 Matrix3d rH = seed.R;
                 Vector3d tH = seed.T;
                 bool isSeeded = seed.Order != 0;
                 RunGncIrls(srcPts, dstPts, corrArr, voxelSize, normDiag, maxIterations, isSeeded, ref rH, ref tH, out int iters, ct);
-                RigidHypothesis refined = ScoreHypothesis(srcPts, srcNrm, dstPts, dstNrm, dstTree, probeIdx, verifyRadius, rH, tH);
-                if (isSeeded && (seed.Score < refined.Score || (seed.Score == refined.Score && seed.Inliers > refined.Inliers))) {
+                RigidHypothesis refined = ScoreHypothesis(srcPts, srcNrm, dstPts, dstNrm, dstTree, probeIdx, verifyRadius, cosMaxAngle, rH, tH);
+                // Retain the unrefined pose (including caller initial transform) whenever GNC worsens its cloud score.
+                if (seed.Score < refined.Score || (seed.Score == refined.Score && seed.Inliers > refined.Inliers)) {
                     refined = seed;
                     rH = seed.R;
                     tH = seed.T;
@@ -1888,10 +1899,9 @@ namespace gs
 
         static void InsertTopTriple(List<Index3i> triples, List<double> scores, Index3i tri, double score, int cap)
         {
-            for (int i = 0; i < triples.Count; ++i) {
+            for (int i = 0; i < triples.Count; ++i)
                 if (triples[i].a == tri.a && triples[i].b == tri.b && triples[i].c == tri.c)
                     return;
-            }
             if (triples.Count < cap) {
                 triples.Add(tri);
                 scores.Add(score);
@@ -1916,8 +1926,7 @@ namespace gs
             double distTol = 2.0 * voxelSize;
             double distTolSq = distTol * distTol;
             for (int i = 0; i < list.Count; ++i) {
-                double angle = RotationAngleRad(list[i].R, cand.R);
-                if (angle < 0.2 && (list[i].T - cand.T).LengthSquared < distTolSq)
+                if (RotationAngleRad(list[i].R, cand.R) < 0.2 && (list[i].T - cand.T).LengthSquared < distTolSq)
                     return true;
             }
             return false;
@@ -1931,6 +1940,7 @@ namespace gs
             KdTree3d dstTree,
             int[] probeIdx,
             double verifyRadius,
+            double cosMaxAngle,
             Matrix3d r,
             Vector3d t)
         {
@@ -1942,11 +1952,9 @@ namespace gs
                 Vector3d tp = r * srcPts[i] + t;
                 int j = dstTree.FindNearest(tp, out double d2);
                 if (j >= 0 && d2 <= rSqMax) {
-                    Vector3d tn = r * srcNrm[i];
-                    double ndot = tn.Dot(dstNrm[j]);
-                    if (ndot >= 0.25) {
-                        // Truncated squared residual favors both tight overlap and high inlier count.
-                        score += d2 * (1.25 - 0.25 * ndot);
+                    double ndot = (r * srcNrm[i]).Dot(dstNrm[j]);
+                    if (ndot >= cosMaxAngle) {
+                        score += d2 * (1.25 - 0.25 * Math.Max(0.0, ndot));
                         ++inliers;
                         continue;
                     }
@@ -1973,7 +1981,10 @@ namespace gs
             double stopMu = stopDist * stopDist;
             double startDist = isSeeded ? Math.Max(2.5 * voxelSize, 4.0 * stopDist) : normDiag;
             double mu = Math.Max(startDist * startDist, stopMu * 4.0);
-            const double divFactor = 1.4;
+            int stages = Math.Max(1, maxIterations / 2);
+            double divFactor = mu > stopMu
+                ? Math.Max(1.4, CoreMath.Exp(CoreMath.Log(mu / stopMu) / stages))
+                : 1.4;
 
             var a = new double[36];
             var b = new double[6];
@@ -1982,57 +1993,46 @@ namespace gs
             int subIter = 0;
 
             for (int iter = 0; iter < maxIterations; ++iter) {
-                if (ct.IsCancellationRequested)
-                    return;
+                if (ct.IsCancellationRequested) return;
 
                 iterations = iter + 1;
                 Array.Clear(a, 0, 36);
                 Array.Clear(b, 0, 6);
                 double wSum = 0.0;
 
-                // Accumulate linearized SE(3) normal equations weighted by Geman-McClure line process l_i.
                 for (int i = 0; i < corrs.Length; ++i) {
                     Vector3d p = r * srcPts[corrs[i].Src] + t;
-                    Vector3d q = dstPts[corrs[i].Dst];
-                    Vector3d e = p - q;
+                    Vector3d e = p - dstPts[corrs[i].Dst];
                     double r2 = e.LengthSquared;
-                    double denom = mu + r2;
-                    double ratio = mu / denom;
+                    double ratio = mu / (mu + r2);
                     double w = ratio * ratio;
-                    if (w <= 1e-16)
-                        continue;
+                    if (w <= 1e-16) continue;
                     wSum += w;
 
-                    // Row 0: j0 = (0, p.z, -p.y, 1, 0, 0)
                     AccumulateRow6(a, b, w, 0.0, p.z, -p.y, 1.0, 0.0, 0.0, e.x);
-                    // Row 1: j1 = (-p.z, 0, p.x, 0, 1, 0)
                     AccumulateRow6(a, b, w, -p.z, 0.0, p.x, 0.0, 1.0, 0.0, e.y);
-                    // Row 2: j2 = (p.y, -p.x, 0, 0, 0, 1)
                     AccumulateRow6(a, b, w, p.y, -p.x, 0.0, 0.0, 0.0, 1.0, e.z);
                 }
 
-                if (wSum <= 1e-12)
-                    break;
+                if (!(wSum > 1e-12)) break;
 
-                // Scale-aware Levenberg-Marquardt damping keeps rank-deficient systems invertible.
                 double diagScale = 0.0;
                 for (int k = 0; k < 6; ++k)
                     diagScale = Math.Max(diagScale, a[k * 6 + k]);
-                double damp = 1e-6 * Math.Max(diagScale, 1.0);
+                if (!(diagScale > 0.0) || !MathUtil.IsFinite(diagScale)) break;
+
+                double damp = 1e-6 * diagScale;
                 for (int k = 0; k < 6; ++k)
                     a[k * 6 + k] += damp;
 
-                if (!SolveLinear6x6(a, b, xi))
-                    break;
+                if (!SolveLinear6x6(a, b, xi)) break;
 
                 var omega = new Vector3d(xi[0], xi[1], xi[2]);
                 var v = new Vector3d(xi[3], xi[4], xi[5]);
                 double wLen = omega.Length;
                 double vLen = v.Length;
-                if (!MathUtil.IsFinite(wLen) || !MathUtil.IsFinite(vLen))
-                    break;
+                if (!MathUtil.IsFinite(wLen) || !MathUtil.IsFinite(vLen)) break;
 
-                // Guard against oversized linear steps during early high-mu iterations.
                 if (wLen > 0.5) {
                     double s = 0.5 / wLen;
                     omega *= s;
@@ -2044,13 +2044,11 @@ namespace gs
                 Matrix3d dR = ExpSO3(omega);
                 r = dR * r;
                 t = dR * t + v;
-                if ((iter & 3) == 3)
-                    r = ProjectSO3(r);
+                if ((iter & 3) == 3) r = ProjectSO3(r);
 
                 ++subIter;
                 if ((wLen < 1e-4 && vLen < 1e-4 * normDiag) || subIter >= 2) {
-                    if (mu <= stopMu && wLen < 1e-5 && vLen < 1e-5 * normDiag)
-                        break;
+                    if (mu <= stopMu && wLen < 1e-5 && vLen < 1e-5 * normDiag) break;
                     if (mu > stopMu) {
                         mu = Math.Max(stopMu, mu / divFactor);
                         subIter = 0;
@@ -2084,10 +2082,12 @@ namespace gs
             bool allowParallel,
             out int iterations,
             out bool insufficientInliers,
-            CancellationToken ct)
+            CancellationToken ct,
+            Action<string>? phaseHook)
         {
             int nS = srcPts.Length;
             double maxDistSq = maxCorrDist * maxCorrDist;
+            if (!MathUtil.IsFinite(maxDistSq)) maxDistSq = double.MaxValue;
             double transTol = relTransTol * normDiag;
 
             var corrTarget = new int[nS];
@@ -2101,45 +2101,38 @@ namespace gs
             insufficientInliers = false;
 
             for (int iter = 0; iter < maxIterations; ++iter) {
-                if (ct.IsCancellationRequested)
-                    return false;
+                phaseHook?.Invoke("icp_iter");
+                if (ct.IsCancellationRequested) return false;
 
                 iterations = iter + 1;
                 Matrix3d rSnap = r;
                 Vector3d tSnap = t;
 
-                // Correspondence lookup runs independently per source index (zero shared reductions).
                 Action<int> findCorr = (i) => {
                     corrValid[i] = false;
-                    if (ct.IsCancellationRequested || !srcValid[i])
-                        return;
+                    if (ct.IsCancellationRequested || !srcValid[i]) return;
 
                     Vector3d tp = rSnap * srcPts[i] + tSnap;
+                    if (!tp.IsFinite) return;
                     int j = dstTree.FindNearest(tp, out double d2);
-                    if (j < 0 || !dstValid[j] || d2 > maxDistSq)
-                        return;
+                    if (j < 0 || !dstValid[j] || d2 > maxDistSq) return;
 
                     Vector3d tn = rSnap * srcNrm[i];
-                    if (tn.Dot(dstNrm[j]) < cosMaxAngle)
-                        return;
+                    if (tn.Dot(dstNrm[j]) < cosMaxAngle) return;
 
                     Vector3d nSum = tn + dstNrm[j];
                     double nLen = nSum.Length;
-                    if (!(nLen > 1e-12))
-                        return;
+                    if (!(nLen > 1e-12)) return;
 
                     corrTarget[i] = j;
                     corrDistPlane[i] = Math.Abs((tp - dstPts[j]).Dot(nSum)) / nLen;
                     corrValid[i] = true;
                 };
 
-                if (allowParallel && nS >= 128)
-                    gParallel.ForRange(nS, findCorr);
-                else
-                    for (int i = 0; i < nS; ++i) findCorr(i);
+                if (allowParallel && nS >= 128) gParallel.ForRange(nS, findCorr);
+                else for (int i = 0; i < nS; ++i) findCorr(i);
 
-                if (ct.IsCancellationRequested)
-                    return false;
+                if (ct.IsCancellationRequested) return false;
 
                 int resCount = 0;
                 double mx = 0.0, my = 0.0, mz = 0.0;
@@ -2168,7 +2161,6 @@ namespace gs
                         : Math.Max(4.685 * sigma, 0.25 * maxCorrDist);
                 }
 
-                // Build symmetric point-to-plane normal equations (Rusinkiewicz 2019, Eqs. 9-12).
                 Array.Clear(a, 0, 36);
                 Array.Clear(b, 0, 6);
                 double wSum = 0.0;
@@ -2177,8 +2169,7 @@ namespace gs
                 for (int i = 0; i < nS; ++i) {
                     if (!corrValid[i]) continue;
                     double w = RobustWeight(corrDistPlane[i], loss, cutoff);
-                    if (!(w > 0.0))
-                        continue;
+                    if (!(w > 0.0)) continue;
 
                     int j = corrTarget[i];
                     Vector3d p = (r * srcPts[i] + t) - center;
@@ -2200,7 +2191,12 @@ namespace gs
                 double diagScale = 0.0;
                 for (int k = 0; k < 6; ++k)
                     diagScale = Math.Max(diagScale, a[k * 6 + k]);
-                double damp = 1e-9 * Math.Max(diagScale, 1.0);
+                if (!(diagScale > 0.0) || !MathUtil.IsFinite(diagScale)) {
+                    insufficientInliers = true;
+                    return false;
+                }
+
+                double damp = 1e-9 * diagScale;
                 for (int k = 0; k < 6; ++k)
                     a[k * 6 + k] += damp;
 
@@ -2213,17 +2209,14 @@ namespace gs
                 var tVec = new Vector3d(x[3], x[4], x[5]);
                 double aLen = aVec.Length;
                 double tLen = tVec.Length;
-                if (!MathUtil.IsFinite(aLen) || !MathUtil.IsFinite(tLen))
-                    return false;
+                if (!MathUtil.IsFinite(aLen) || !MathUtil.IsFinite(tLen)) return false;
 
-                // Exact half-rotation update: R_1 = R(axis(a), atan(|a|)), R_step = R_1^2, t_step = center - R_step * center + R_1 * tVec.
                 Matrix3d rHalf;
                 double stepAngle;
                 if (aLen > 0.0) {
                     double halfAngle = CoreMath.Atan2(aLen, 1.0);
                     stepAngle = 2.0 * halfAngle;
-                    Vector3d axis = aVec / aLen;
-                    rHalf = ExpSO3(axis * halfAngle);
+                    rHalf = ExpSO3((aVec / aLen) * halfAngle);
                 } else {
                     stepAngle = 0.0;
                     rHalf = Matrix3d.Identity;
@@ -2243,15 +2236,11 @@ namespace gs
 
         static double RobustWeight(double absResidual, RegistrationRobustLoss loss, double scale)
         {
-            if (loss == RegistrationRobustLoss.None)
-                return 1.0;
-            if (scale <= 0.0)
-                return 0.0;
+            if (loss == RegistrationRobustLoss.None) return 1.0;
+            if (scale <= 0.0) return 0.0;
             if (loss == RegistrationRobustLoss.Huber)
                 return absResidual <= scale ? 1.0 : scale / absResidual;
-            // Tukey biweight.
-            if (absResidual >= scale)
-                return 0.0;
+            if (absResidual >= scale) return 0.0;
             double u = absResidual / scale;
             double s = 1.0 - u * u;
             return s * s;
@@ -2269,15 +2258,17 @@ namespace gs
             Vector3d t,
             double maxCorrDist,
             double cosMaxAngle,
-            double fromNorm,
+            int scaleExp,
             out int inliers,
             out int totalEvaluated,
             out double rmse,
             out double planeRmse)
         {
             double maxDistSq = maxCorrDist * maxCorrDist;
-            double sumPtSq = 0.0;
-            double sumPlSq = 0.0;
+            if (!MathUtil.IsFinite(maxDistSq)) maxDistSq = double.MaxValue;
+            double ptScale = 0.0, ptSsq = 1.0;
+            double plScale = 0.0, plSsq = 1.0;
+            bool ptAny = false, plAny = false;
             inliers = 0;
             totalEvaluated = 0;
 
@@ -2285,29 +2276,53 @@ namespace gs
                 if (!srcValid[i]) continue;
                 ++totalEvaluated;
                 Vector3d tp = r * srcPts[i] + t;
+                if (!tp.IsFinite) continue;
                 int j = dstTree.FindNearest(tp, out double d2);
-                if (j < 0 || !dstValid[j] || d2 > maxDistSq)
-                    continue;
+                if (j < 0 || !dstValid[j] || d2 > maxDistSq) continue;
                 Vector3d tn = r * srcNrm[i];
-                if (tn.Dot(dstNrm[j]) < cosMaxAngle)
-                    continue;
+                if (tn.Dot(dstNrm[j]) < cosMaxAngle) continue;
                 Vector3d nSum = tn + dstNrm[j];
                 double nLen = nSum.Length;
-                if (!(nLen > 1e-12))
-                    continue;
+                if (!(nLen > 1e-12)) continue;
 
-                double pl = (tp - dstPts[j]).Dot(nSum) / nLen;
-                sumPtSq += d2;
-                sumPlSq += pl * pl;
+                double ptDist = Math.Sqrt(d2);
+                double plDist = Math.Abs((tp - dstPts[j]).Dot(nSum)) / nLen;
+                if (!MathUtil.IsFinite(ptDist) || !MathUtil.IsFinite(plDist)) continue;
+
+                AccumulateScaledSquare(ptDist, ref ptScale, ref ptSsq, ref ptAny);
+                AccumulateScaledSquare(plDist, ref plScale, ref plSsq, ref plAny);
                 ++inliers;
             }
 
             if (inliers > 0) {
-                rmse = Math.Sqrt(sumPtSq / inliers) * fromNorm;
-                planeRmse = Math.Sqrt(sumPlSq / inliers) * fromNorm;
+                double invN = 1.0 / inliers;
+                double normPtRmse = ptAny ? ptScale * Math.Sqrt(ptSsq * invN) : 0.0;
+                double normPlRmse = plAny ? plScale * Math.Sqrt(plSsq * invN) : 0.0;
+                rmse = ScalePow2(normPtRmse, scaleExp);
+                planeRmse = ScalePow2(normPlRmse, scaleExp);
             } else {
                 rmse = double.NaN;
                 planeRmse = double.NaN;
+            }
+        }
+
+        // BLAS-style scaled sum-of-squares accumulation (overflow/underflow safe across all finite exponents).
+        static void AccumulateScaledSquare(double value, ref double scale, ref double ssq, ref bool any)
+        {
+            if (value == 0.0) return;
+            if (!any) {
+                scale = value;
+                ssq = 1.0;
+                any = true;
+                return;
+            }
+            if (value > scale) {
+                double ratio = scale / value;
+                ssq = 1.0 + ssq * ratio * ratio;
+                scale = value;
+            } else {
+                double ratio = value / scale;
+                ssq += ratio * ratio;
             }
         }
 
@@ -2342,13 +2357,9 @@ namespace gs
                 double pivotAbs = Math.Abs(m[col * 6 + col]);
                 for (int row = col + 1; row < 6; ++row) {
                     double v = Math.Abs(m[row * 6 + col]);
-                    if (v > pivotAbs) {
-                        pivotAbs = v;
-                        pivotRow = row;
-                    }
+                    if (v > pivotAbs) { pivotAbs = v; pivotRow = row; }
                 }
-                if (!(pivotAbs > 1e-18) || !MathUtil.IsFinite(pivotAbs))
-                    return false;
+                if (!(pivotAbs > 1e-18) || !MathUtil.IsFinite(pivotAbs)) return false;
 
                 if (pivotRow != col) {
                     for (int k = col; k < 6; ++k) {
@@ -2356,9 +2367,7 @@ namespace gs
                         m[col * 6 + k] = m[pivotRow * 6 + k];
                         m[pivotRow * 6 + k] = tmp;
                     }
-                    double tr = rhs[col];
-                    rhs[col] = rhs[pivotRow];
-                    rhs[pivotRow] = tr;
+                    double tr = rhs[col]; rhs[col] = rhs[pivotRow]; rhs[pivotRow] = tr;
                 }
 
                 double pivot = m[col * 6 + col];
@@ -2376,8 +2385,7 @@ namespace gs
                 for (int k = row + 1; k < 6; ++k)
                     sum -= m[row * 6 + k] * x[k];
                 double val = sum / m[row * 6 + row];
-                if (!MathUtil.IsFinite(val))
-                    return false;
+                if (!MathUtil.IsFinite(val)) return false;
                 x[row] = val;
             }
             return true;
@@ -2397,11 +2405,9 @@ namespace gs
                 c1 = CoreMath.Sin(theta) / theta;
                 c2 = (2.0 * sh * sh) / (theta * theta);
             }
-
             double wx = w.x, wy = w.y, wz = w.z;
             double xx = wx * wx, yy = wy * wy, zz = wz * wz;
             double xy = wx * wy, xz = wx * wz, yz = wy * wz;
-
             return new Matrix3d(
                 1.0 - c2 * (yy + zz), c2 * xy - c1 * wz, c2 * xz + c1 * wy,
                 c2 * xy + c1 * wz, 1.0 - c2 * (xx + zz), c2 * yz - c1 * wx,
@@ -2410,23 +2416,18 @@ namespace gs
 
         static Matrix3d ProjectSO3(Matrix3d m)
         {
-            Quaterniond q = new Quaterniond(m);
+            var q = new Quaterniond(m);
             double len = q.Normalize();
-            if (!(len > 0.0) || !MathUtil.IsFinite(len))
-                return Matrix3d.Identity;
-            if (q.w < 0.0)
-                q = -q;
+            if (!(len > 0.0) || !MathUtil.IsFinite(len)) return Matrix3d.Identity;
+            if (q.w < 0.0) q = -q;
             return q.ToRotationMatrix();
         }
 
         static double RotationAngleRad(Matrix3d a, Matrix3d b)
         {
-            Matrix3d diff = a.Transpose() * b;
-            Quaterniond q = new Quaterniond(diff);
+            var q = new Quaterniond(a.Transpose() * b);
             q.Normalize();
-            double sinHalf = Math.Sqrt(q.x * q.x + q.y * q.y + q.z * q.z);
-            double cosHalf = Math.Abs(q.w);
-            return 2.0 * CoreMath.Atan2(sinHalf, cosHalf);
+            return 2.0 * CoreMath.Atan2(Math.Sqrt(q.x * q.x + q.y * q.y + q.z * q.z), Math.Abs(q.w));
         }
 
         static bool IsMatrixFinite(Matrix3d m)
@@ -2436,16 +2437,12 @@ namespace gs
 
         static bool IsOrthonormalRotation(Matrix3d r, double tol)
         {
-            if (!IsMatrixFinite(r))
-                return false;
+            if (!IsMatrixFinite(r)) return false;
             Matrix3d prod = r.Transpose() * r;
-            for (int row = 0; row < 3; ++row) {
-                for (int col = 0; col < 3; ++col) {
-                    double target = row == col ? 1.0 : 0.0;
-                    if (Math.Abs(prod[row, col] - target) > tol)
+            for (int row = 0; row < 3; ++row)
+                for (int col = 0; col < 3; ++col)
+                    if (Math.Abs(prod[row, col] - (row == col ? 1.0 : 0.0)) > tol)
                         return false;
-                }
-            }
             return Math.Abs(r.Determinant - 1.0) <= tol;
         }
 
@@ -2457,8 +2454,8 @@ namespace gs
                 return false;
             }
             int e = Exponent(maxAbs);
-            double s = ScalePow2(1.0, -e);
-            var scaled = new Vector3d(v.x * s, v.y * s, v.z * s);
+            // Scale components directly so subnormals (e < -1022) never overflow ScalePow2(1.0, -e).
+            var scaled = new Vector3d(ScalePow2(v.x, -e), ScalePow2(v.y, -e), ScalePow2(v.z, -e));
             double len = scaled.Length;
             if (!(len > 0.0) || !MathUtil.IsFinite(len)) {
                 unit = Vector3d.Zero;
@@ -2471,11 +2468,9 @@ namespace gs
 
         static int Exponent(double v)
         {
-            if (v == 0.0)
-                return 0;
+            if (v == 0.0) return 0;
             int e = (int)(BitConverter.DoubleToInt64Bits(v) >> 52) & 0x7FF;
-            if (e > 0)
-                return e - 1023;
+            if (e > 0) return e - 1023;
             return ((int)(BitConverter.DoubleToInt64Bits(v * (1L << 54)) >> 52) & 0x7FF) - 1023 - 54;
         }
 
@@ -2519,17 +2514,19 @@ namespace gs
             return count;
         }
 
-        static int[] CollectValidIndices(bool[] flags)
+        static int[] CollectValidIndices(bool[] flagsA, bool[] flagsB)
         {
-            int count = CountTrue(flags);
+            int count = 0;
+            for (int i = 0; i < flagsA.Length; ++i)
+                if (flagsA[i] && flagsB[i]) ++count;
             var indices = new int[count];
             int pos = 0;
-            for (int i = 0; i < flags.Length; ++i)
-                if (flags[i]) indices[pos++] = i;
+            for (int i = 0; i < flagsA.Length; ++i)
+                if (flagsA[i] && flagsB[i]) indices[pos++] = i;
             return indices;
         }
 
-        // ---- Deterministic 3D k-d Tree (exact tie-breaking by index) ----
+        // ---- Deterministic 3D k-d Tree (overflow-safe & exact index tie-breaking) ----
 
         sealed class KdTree3d
         {
@@ -2544,31 +2541,56 @@ namespace gs
                 idx = new int[points.Length];
                 for (int i = 0; i < idx.Length; ++i) idx[i] = i;
                 axisAt = new byte[points.Length];
-                if (points.Length > 0)
-                    Build(0, points.Length);
+                if (points.Length > 0) Build(0, points.Length);
             }
 
             public int FindNearest(Vector3d q, out double distSq)
             {
                 int bestIdx = -1;
                 double bestD2 = double.PositiveInfinity;
-                if (pts.Length > 0)
+                if (pts.Length > 0 && q.IsFinite) {
                     SearchNearest(0, pts.Length, q, ref bestIdx, ref bestD2);
+                    if (bestIdx < 0) {
+                        // Overflow fallback (e.g. huge translation offset): compare scaled distances deterministically.
+                        int bestExp = int.MaxValue;
+                        double bestScaled = double.PositiveInfinity;
+                        for (int i = 0; i < pts.Length; ++i) {
+                            double d2 = SafeScaledDistSq(pts[i], q, out int e);
+                            if (bestIdx < 0 || e < bestExp || (e == bestExp && (d2 < bestScaled || (d2 == bestScaled && i < bestIdx)))) {
+                                bestExp = e;
+                                bestScaled = d2;
+                                bestIdx = i;
+                            }
+                        }
+                        bestD2 = double.PositiveInfinity;
+                    }
+                }
                 distSq = bestD2;
                 return bestIdx;
+            }
+
+            static double SafeScaledDistSq(Vector3d a, Vector3d b, out int exp)
+            {
+                double mag = Math.Max(a.MaxAbs, b.MaxAbs);
+                if (mag == 0.0) { exp = 0; return 0.0; }
+                exp = Exponent(mag);
+                double dx = ScalePow2(a.x, -exp) - ScalePow2(b.x, -exp);
+                double dy = ScalePow2(a.y, -exp) - ScalePow2(b.y, -exp);
+                double dz = ScalePow2(a.z, -exp) - ScalePow2(b.z, -exp);
+                return dx * dx + dy * dy + dz * dz;
             }
 
             public int FindKNearest(Vector3d q, int k, int[] indices, double[] distSq)
             {
                 int count = 0;
-                if (pts.Length > 0 && k > 0)
+                if (pts.Length > 0 && k > 0 && q.IsFinite)
                     SearchKNearest(0, pts.Length, q, k, indices, distSq, ref count);
                 return count;
             }
 
             public void FindInRadius(Vector3d q, double radiusSq, List<int> results)
             {
-                if (pts.Length > 0 && radiusSq >= 0.0)
+                if (pts.Length > 0 && radiusSq >= 0.0 && q.IsFinite)
                     SearchRadius(0, pts.Length, q, radiusSq, results);
             }
 
@@ -2582,8 +2604,7 @@ namespace gs
 
             void Build(int lo, int hi)
             {
-                if (hi - lo <= LeafSize)
-                    return;
+                if (hi - lo <= LeafSize) return;
                 double minX = double.PositiveInfinity, minY = double.PositiveInfinity, minZ = double.PositiveInfinity;
                 double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity, maxZ = double.NegativeInfinity;
                 for (int s = lo; s < hi; ++s) {
@@ -2592,9 +2613,11 @@ namespace gs
                     if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
                     if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z;
                 }
-                double wx = maxX - minX, wy = maxY - minY, wz = maxZ - minZ;
+                double wx = 0.5 * maxX - 0.5 * minX;
+                double wy = 0.5 * maxY - 0.5 * minY;
+                double wz = 0.5 * maxZ - 0.5 * minZ;
                 int axis = wx >= wy && wx >= wz ? 0 : (wy >= wz ? 1 : 2);
-                int mid = (lo + hi) >> 1;
+                int mid = lo + ((hi - lo) >> 1);
                 Select(lo, hi - 1, mid, axis);
                 axisAt[mid] = (byte)axis;
                 Build(lo, mid);
@@ -2608,7 +2631,7 @@ namespace gs
                         if (Less(idx[hi], idx[lo], axis)) Swap(lo, hi);
                         return;
                     }
-                    int mi = (lo + hi) >> 1;
+                    int mi = lo + ((hi - lo) >> 1);
                     if (Less(idx[mi], idx[lo], axis)) Swap(mi, lo);
                     if (Less(idx[hi], idx[lo], axis)) Swap(hi, lo);
                     if (Less(idx[hi], idx[mi], axis)) Swap(hi, mi);
@@ -2627,10 +2650,7 @@ namespace gs
                 }
             }
 
-            void Swap(int a, int b)
-            {
-                int t = idx[a]; idx[a] = idx[b]; idx[b] = t;
-            }
+            void Swap(int a, int b) { int t = idx[a]; idx[a] = idx[b]; idx[b] = t; }
 
             void SearchNearest(int lo, int hi, Vector3d q, ref int bestIdx, ref double bestD2)
             {
@@ -2645,7 +2665,7 @@ namespace gs
                     }
                     return;
                 }
-                int mid = (lo + hi) >> 1;
+                int mid = lo + ((hi - lo) >> 1);
                 int axis = axisAt[mid];
                 int m = idx[mid];
                 double md2 = (pts[m] - q).LengthSquared;
@@ -2666,11 +2686,10 @@ namespace gs
             void SearchKNearest(int lo, int hi, Vector3d q, int k, int[] indices, double[] distSq, ref int count)
             {
                 if (hi - lo <= LeafSize) {
-                    for (int s = lo; s < hi; ++s)
-                        ConsiderK(idx[s], q, k, indices, distSq, ref count);
+                    for (int s = lo; s < hi; ++s) ConsiderK(idx[s], q, k, indices, distSq, ref count);
                     return;
                 }
-                int mid = (lo + hi) >> 1;
+                int mid = lo + ((hi - lo) >> 1);
                 int axis = axisAt[mid];
                 int m = idx[mid];
                 ConsiderK(m, q, k, indices, distSq, ref count);
@@ -2689,12 +2708,9 @@ namespace gs
                 double d2 = (pts[j] - q).LengthSquared;
                 int pos = count;
                 if (count == k) {
-                    if (d2 > distSq[k - 1] || (d2 == distSq[k - 1] && j > indices[k - 1]))
-                        return;
+                    if (d2 > distSq[k - 1] || (d2 == distSq[k - 1] && j > indices[k - 1])) return;
                     pos = k - 1;
-                } else {
-                    ++count;
-                }
+                } else ++count;
                 while (pos > 0 && (distSq[pos - 1] > d2 || (distSq[pos - 1] == d2 && indices[pos - 1] > j))) {
                     distSq[pos] = distSq[pos - 1];
                     indices[pos] = indices[pos - 1];
@@ -2709,16 +2725,14 @@ namespace gs
                 if (hi - lo <= LeafSize) {
                     for (int s = lo; s < hi; ++s) {
                         int j = idx[s];
-                        if ((pts[j] - q).LengthSquared <= radiusSq)
-                            results.Add(j);
+                        if ((pts[j] - q).LengthSquared <= radiusSq) results.Add(j);
                     }
                     return;
                 }
-                int mid = (lo + hi) >> 1;
+                int mid = lo + ((hi - lo) >> 1);
                 int axis = axisAt[mid];
                 int m = idx[mid];
-                if ((pts[m] - q).LengthSquared <= radiusSq)
-                    results.Add(m);
+                if ((pts[m] - q).LengthSquared <= radiusSq) results.Add(m);
                 double diff = (axis == 0 ? q.x : (axis == 1 ? q.y : q.z)) - Coord(m, axis);
                 bool nearLeft = diff < 0.0;
                 if (nearLeft) SearchRadius(lo, mid, q, radiusSq, results);

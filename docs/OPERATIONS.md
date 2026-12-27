@@ -22,7 +22,7 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 | [Contouring & Offsets](guides/contouring-and-offsets.md) | `MarchingCubes`, `DualContouring`, `MeshOffset`, `MeshMiteredOffset`, `ContourLoft`, `ContourLoftStack`, `TpmsLattice` |
 | [Geodesics & UV](guides/geodesics-and-uv.md) | `IntrinsicTriangulation`, heat & exact polyhedral geodesics, `VectorHeatMethod`, `MeshGeodesicPath`, `UVAtlasGenerator`, parameterizers |
 | [Analysis & Queries](guides/analysis-and-queries.md) | `DMeshAABBTree3`, `MeshBatchQueries`, 2D loose quadtrees, Hausdorff, deviation, fidelity, curvature, wall thickness, `PrimitiveFit3`, CCD |
-| [Terrain & Point Clouds](guides/terrain-and-pointclouds.md) | `HeightGrid`, `TerrainGridTin`, `TerrainSlopeDesign`, `TerrainCellVolumes`, `ClothSimulationFilter`, `PointCloudNormals`, `PointCloudSurface` |
+| [Terrain & Point Clouds](guides/terrain-and-pointclouds.md) | `HeightGrid`, `TerrainGridTin`, `TerrainSlopeDesign`, `TerrainCellVolumes`, `ClothSimulationFilter`, `PointCloudNormals`, `PointCloudSurface`, `PointCloudRegistration` |
 | ["Then and Now" Tutorials](guides/tutorials/README.md) | Side-by-side 1.0.324 vs. current fork routes with compiled examples and measured differences |
 | [End-to-End Showcases](guides/showcases/README.md) | Multi-stage procedural engineering pipelines combining CSG, terrain, infill, meshing, I/O, and verification |
 

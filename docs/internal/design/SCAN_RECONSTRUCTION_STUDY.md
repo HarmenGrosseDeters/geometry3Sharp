@@ -12,7 +12,7 @@ This note inspects the current `gs.PointCloudNormals` and `gs.PointCloudSurface`
 
 1. **Normal estimation (`gs.PointCloudNormals`, `mesh_ops/PointCloudNormals.cs`):**
    - Merges exact duplicate coordinates and normalizes points into a power-of-two unit frame.
-   - Fits unoriented tangent planes via 16-nearest-neighbor PCA (`Neighbors = 16`) and estimates `Spacing` (median 6th-neighbor distance divided by `sqrt(6 / pi)`) and `NoiseSigma` (median smallest covariance eigenvalue normalized by `k - 3`).
+   - Fits unoriented tangent planes via 16-nearest-neighbor PCA (`Neighbors = 16`) and estimates `Spacing` (median 6th-neighbor distance divided by `sqrt(6 / pi)`) and `NoiseSigma` (square root of the median smallest covariance eigenvalue normalized by `k - 3`).
    - Builds an enclosing, closed, self-intersection-free shell with `MeshAlphaWrap` using `Alpha = max(2.5 * Spacing, 6.5 * NoiseSigma)` (escalated up to `MaxEscalations = 3` times by `1.6x` when auto-selected and `ConfidentFraction < MinConfidentFraction = 0.9`).
    - Casts two exact-parity probes (`p + d * n` and `p - d * n`, `d = 1.5 * (Alpha + Offset)`) against the wrap via `MeshBatchQueries.IsInsideBatch`. Points whose probes fail to separate inside from outside are left unconfident (sign guessed from nearest wrap point only).
    - Applies two post-hoc confidence-stripping filters (never flips signs): `RejectFarFromWrap` (`0.9 * Alpha` reach limit) and `RejectExitThroughSamples` (ray-exit cylinder check for thin-wall cross-exits).
@@ -24,7 +24,7 @@ This note inspects the current `gs.PointCloudNormals` and `gs.PointCloudSurface`
 
 3. **Contouring and cleanup:**
    - Traces near-surface cells (`EvaluateNearSurfaceOnly`) and runs `MarchingCubes` on a uniform grid (`CubeSize = Spacing / 2.5`, hard cap `MaxGridNodes = 20_000_000`).
-   - Removes closed noise-bubble components smaller than `MinComponentAreaFraction = 0.05` of the largest component, then validates closure, finiteness, single component, `MeshRobustRepair.FindDefects` (excluding `DegenerateTriangles`), and `MaxUncoveredFraction = 0.01` within `CoverFactor = 4` local spacings.
+   - Removes closed noise-bubble components smaller than `MinComponentAreaFraction = 0.05` of the largest component, then validates closure, finiteness, single component, `MeshRobustRepair.FindDefects` (excluding both `DegenerateTriangles` and self-intersection checks), and `MaxUncoveredFraction = 0.01` within `CoverFactor = 4` local spacings.
 
 ---
 

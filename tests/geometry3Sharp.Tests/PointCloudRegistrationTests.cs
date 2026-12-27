@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Threading;
 using g3;
@@ -23,7 +24,6 @@ namespace geometry3Sharp.Tests
 
             public double NextDouble()
             {
-                // SplitMix64 (Steele, Lea & Flood 2014) for identical sequences on net10.0 and net48.
                 ulong z = unchecked(state += 0x9E3779B97F4A7C15UL);
                 z = unchecked((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL);
                 z = unchecked((z ^ (z >> 27)) * 0x94D049BB133111EBUL);
@@ -33,12 +33,43 @@ namespace geometry3Sharp.Tests
 
             public double NextGaussianApprox()
             {
-                // Irwin-Hall (sum of 12 uniforms - 6): standard deviation 1.0, zero libm calls.
                 double sum = 0.0;
                 for (int i = 0; i < 12; ++i)
                     sum += NextDouble();
                 return sum - 6.0;
             }
+        }
+
+        // Wrapper that cancels mid-read during CopyAndValidateCloud without wall-clock timing flakiness.
+        sealed class CancellingPointList : IReadOnlyList<Vector3d>
+        {
+            readonly Vector3d[] inner;
+            readonly int cancelAtIndex;
+            readonly CancellationTokenSource cts;
+            bool fired;
+
+            public CancellingPointList(Vector3d[] inner, int cancelAtIndex, CancellationTokenSource cts)
+            {
+                this.inner = inner;
+                this.cancelAtIndex = cancelAtIndex;
+                this.cts = cts;
+            }
+
+            public int Count => inner.Length;
+
+            public Vector3d this[int index]
+            {
+                get {
+                    if (!fired && index == cancelAtIndex) {
+                        fired = true;
+                        cts.Cancel();
+                    }
+                    return inner[index];
+                }
+            }
+
+            public IEnumerator<Vector3d> GetEnumerator() => ((IEnumerable<Vector3d>)inner).GetEnumerator();
+            IEnumerator IEnumerable.GetEnumerator() => inner.GetEnumerator();
         }
 
         static (Vector3d[] Points, Vector3d[] Normals) BuildLBracket(double step = 0.09)
@@ -48,6 +79,61 @@ namespace geometry3Sharp.Tests
                 new AxisAlignedBox3d(new Vector3d(0.0, 0.0, 0.0), new Vector3d(0.32, 0.88, 0.55))
             };
             return SampleBoxUnion(boxes, step);
+        }
+
+        static (Vector3d[] Points, Vector3d[] Normals) BuildDyadicSteppedRig()
+        {
+            // Pure dyadic coordinates (no trig) so pinned TupleEvaluations counts are identical across platforms.
+            var boxes = new[] {
+                new AxisAlignedBox3d(new Vector3d(0.0, 0.0, 0.0), new Vector3d(1.0, 0.5, 0.25)),
+                new AxisAlignedBox3d(new Vector3d(0.0, 0.0, 0.25), new Vector3d(0.5, 0.5, 0.5)),
+                new AxisAlignedBox3d(new Vector3d(0.0, 0.0, 0.5), new Vector3d(0.25, 0.25, 0.75))
+            };
+            var pts = new List<Vector3d>();
+            var nrms = new List<Vector3d>();
+            double step = 0.125;
+
+            bool InsideOther(int self, Vector3d p)
+            {
+                for (int b = 0; b < boxes.Length; ++b) {
+                    if (b == self) continue;
+                    AxisAlignedBox3d bx = boxes[b];
+                    if (p.x >= bx.Min.x && p.x <= bx.Max.x &&
+                        p.y >= bx.Min.y && p.y <= bx.Max.y &&
+                        p.z >= bx.Min.z && p.z <= bx.Max.z)
+                        return true;
+                }
+                return false;
+            }
+
+            void Emit(int self, Vector3d o, Vector3d u, int nu, Vector3d v, int nv, Vector3d n)
+            {
+                for (int iu = 0; iu < nu; ++iu) {
+                    double du = (iu + 0.5) * step;
+                    for (int iv = 0; iv < nv; ++iv) {
+                        double dv = (iv + 0.5) * step;
+                        Vector3d p = o + du * u + dv * v;
+                        if (!InsideOther(self, p)) {
+                            pts.Add(p);
+                            nrms.Add(n);
+                        }
+                    }
+                }
+            }
+
+            for (int i = 0; i < boxes.Length; ++i) {
+                AxisAlignedBox3d bx = boxes[i];
+                int nx = (int)(bx.Width / step);
+                int ny = (int)(bx.Height / step);
+                int nz = (int)(bx.Depth / step);
+                Emit(i, new Vector3d(bx.Min.x, bx.Min.y, bx.Min.z), Vector3d.AxisX, nx, Vector3d.AxisY, ny, -Vector3d.AxisZ);
+                Emit(i, new Vector3d(bx.Min.x, bx.Min.y, bx.Max.z), Vector3d.AxisX, nx, Vector3d.AxisY, ny, Vector3d.AxisZ);
+                Emit(i, new Vector3d(bx.Min.x, bx.Min.y, bx.Min.z), Vector3d.AxisX, nx, Vector3d.AxisZ, nz, -Vector3d.AxisY);
+                Emit(i, new Vector3d(bx.Min.x, bx.Max.y, bx.Min.z), Vector3d.AxisX, nx, Vector3d.AxisZ, nz, Vector3d.AxisY);
+                Emit(i, new Vector3d(bx.Min.x, bx.Min.y, bx.Min.z), Vector3d.AxisY, ny, Vector3d.AxisZ, nz, -Vector3d.AxisX);
+                Emit(i, new Vector3d(bx.Max.x, bx.Min.y, bx.Min.z), Vector3d.AxisY, ny, Vector3d.AxisZ, nz, Vector3d.AxisX);
+            }
+            return (pts.ToArray(), nrms.ToArray());
         }
 
         static (Vector3d[] Points, Vector3d[] Normals) BuildSteppedBlock(double step = 0.10)
@@ -83,10 +169,8 @@ namespace geometry3Sharp.Tests
                     AxisAlignedBox3d bx = boxes[b];
                     if (p.x >= bx.Min.x - eps && p.x <= bx.Max.x + eps &&
                         p.y >= bx.Min.y - eps && p.y <= bx.Max.y + eps &&
-                        p.z >= bx.Min.z - eps && p.z <= bx.Max.z + eps) {
-                        // Skip points strictly inside another box or lying inside a shared interior face.
+                        p.z >= bx.Min.z - eps && p.z <= bx.Max.z + eps)
                         return true;
-                    }
                 }
                 return false;
             }
@@ -100,8 +184,7 @@ namespace geometry3Sharp.Tests
                     for (int iv = 0; iv < nv; ++iv) {
                         double v = (iv + 0.5) * vLen / nv;
                         Vector3d p = origin + u * uAxis + v * vAxis;
-                        if (InsideAnyOther(self, p))
-                            continue;
+                        if (InsideAnyOther(self, p)) continue;
                         pts.Add(p);
                         nrms.Add(n);
                     }
@@ -136,8 +219,7 @@ namespace geometry3Sharp.Tests
         static double Diagonal(Vector3d[] pts)
         {
             var box = AxisAlignedBox3d.Empty;
-            for (int i = 0; i < pts.Length; ++i)
-                box.Contain(pts[i]);
+            for (int i = 0; i < pts.Length; ++i) box.Contain(pts[i]);
             return box.DiagonalLength;
         }
 
@@ -173,6 +255,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(BitConverter.DoubleToInt64Bits(a.z), BitConverter.DoubleToInt64Bits(b.z));
         }
 
+        static double Pow2(int exp)
+        {
+            return BitConverter.Int64BitsToDouble((long)(exp + 1023) << 52);
+        }
+
         // ---- Accuracy & Robustness Tests ----
 
         [Fact]
@@ -184,22 +271,23 @@ namespace geometry3Sharp.Tests
             var (dstPts, dstNrm) = TransformCloud(srcPts, srcNrm, rTrue, tTrue);
             double diag = Diagonal(srcPts);
 
-            // With supplied normals.
             PointCloudRegistrationResult withNormals = PointCloudRegistration.Register(srcPts, dstPts, srcNrm, dstNrm);
             Assert.True(withNormals.IsSuccess, $"{withNormals.Status}: {withNormals.Message}");
+            Assert.False(withNormals.TupleBudgetExhausted);
             AssertProperRotation(withNormals.Rotation);
             Assert.True(withNormals.Translation.IsFinite);
             Assert.True(MathUtil.IsFinite(withNormals.Rmse) && withNormals.Rmse < 1e-4 * diag, $"RMSE={withNormals.Rmse}, diag={diag}");
+            Assert.True(MathUtil.IsFinite(withNormals.PointToPlaneRmse) && withNormals.PointToPlaneRmse < 1e-4 * diag);
             Assert.True(RotationErrorDeg(rTrue, withNormals.Rotation) < 0.05, $"rotErr={RotationErrorDeg(rTrue, withNormals.Rotation)}");
             Assert.True((withNormals.Translation - tTrue).Length < 1e-4 * diag, $"transErr={(withNormals.Translation - tTrue).Length}");
             Assert.True(withNormals.InlierRatio > 0.98, $"inlierRatio={withNormals.InlierRatio}");
             Assert.True((withNormals.Transform(srcPts[0]) - dstPts[0]).Length < 1e-4 * diag);
 
-            // Without supplied normals (exercises PCA + MST orientation + FPFH + FGR + symmetric ICP).
             PointCloudRegistrationResult noNormals = PointCloudRegistration.Register(srcPts, dstPts);
             Assert.True(noNormals.IsSuccess, $"{noNormals.Status}: {noNormals.Message}");
             AssertProperRotation(noNormals.Rotation);
             Assert.True(MathUtil.IsFinite(noNormals.Rmse) && noNormals.Rmse < 1e-4 * diag, $"RMSE={noNormals.Rmse}, diag={diag}");
+            Assert.True(MathUtil.IsFinite(noNormals.PointToPlaneRmse) && noNormals.PointToPlaneRmse < 1e-4 * diag);
             Assert.True(RotationErrorDeg(rTrue, noNormals.Rotation) < 0.05, $"rotErr={RotationErrorDeg(rTrue, noNormals.Rotation)}");
             Assert.True((noNormals.Translation - tTrue).Length < 1e-4 * diag, $"transErr={(noNormals.Translation - tTrue).Length}");
             Assert.True(noNormals.InlierRatio > 0.95, $"inlierRatio={noNormals.InlierRatio}");
@@ -232,15 +320,18 @@ namespace geometry3Sharp.Tests
             double diag = Diagonal(srcPts);
 
             var options = new PointCloudRegistrationOptions {
-                Mode = PointCloudRegistrationMode.GlobalOnly
+                Mode = PointCloudRegistrationMode.GlobalOnly,
+                GlobalMaxIterations = 12
             };
             PointCloudRegistrationResult res = PointCloudRegistration.Register(srcPts, dstPts, srcNrm, dstNrm, options);
             Assert.True(res.IsSuccess, $"{res.Status}: {res.Message}");
+            Assert.False(res.TupleBudgetExhausted);
             AssertProperRotation(res.CoarseRotation);
             Assert.Equal(res.CoarseRotation, res.Rotation);
             Assert.Equal(res.CoarseTranslation, res.Translation);
             Assert.True(res.CorrespondenceCount >= 6, $"corrs={res.CorrespondenceCount}");
             Assert.True(res.TupleCount > 0, $"tuples={res.TupleCount}");
+            Assert.True(res.GlobalIterations <= 12);
             Assert.True(RotationErrorDeg(rTrue, res.CoarseRotation) < 5.0, $"coarseRotErr={RotationErrorDeg(rTrue, res.CoarseRotation)}");
             Assert.True((res.CoarseTranslation - tTrue).Length < 0.10 * diag, $"coarseTransErr={(res.CoarseTranslation - tTrue).Length}");
         }
@@ -252,7 +343,6 @@ namespace geometry3Sharp.Tests
             double diag = Diagonal(basePts);
             var rng = new UniformRng(0x123456789ABCDEF0UL);
 
-            // Keep ~65% mutual overlap along X (distinct clipped ends in source and target).
             var srcPts = new List<Vector3d>();
             var srcNrm = new List<Vector3d>();
             var dstBasePts = new List<Vector3d>();
@@ -272,7 +362,6 @@ namespace geometry3Sharp.Tests
                 }
             }
 
-            // Inject ~18% gross outliers around the bounding box of both clouds.
             int srcOutliers = (int)(srcPts.Count * 0.18);
             int dstOutliers = (int)(dstBasePts.Count * 0.18);
             for (int i = 0; i < srcOutliers; ++i) {
@@ -296,10 +385,8 @@ namespace geometry3Sharp.Tests
             PointCloudRegistrationResult res = PointCloudRegistration.Register(srcPts, dstPts, srcNrm, dstNrm, options);
             Assert.True(res.IsSuccess, $"{res.Status}: {res.Message}");
             AssertProperRotation(res.Rotation);
-            double rotErr = RotationErrorDeg(rTrue, res.Rotation);
-            double transErr = (res.Translation - tTrue).Length;
-            Assert.True(rotErr < 2.0, $"rotErr={rotErr}");
-            Assert.True(transErr < 0.03 * diag, $"transErr={transErr}, diag={diag}");
+            Assert.True(RotationErrorDeg(rTrue, res.Rotation) < 2.0, $"rotErr={RotationErrorDeg(rTrue, res.Rotation)}");
+            Assert.True((res.Translation - tTrue).Length < 0.03 * diag, $"transErr={(res.Translation - tTrue).Length}, diag={diag}");
             Assert.True(res.InlierRatio > 0.35, $"inlierRatio={res.InlierRatio}");
         }
 
@@ -322,6 +409,7 @@ namespace geometry3Sharp.Tests
             Assert.True(res.IsSuccess, $"{res.Status}: {res.Message}");
             Assert.True(res.Iterations > 0 && res.Iterations < options.FineMaxIterations, $"iters={res.Iterations}");
             Assert.True(res.Rmse < 1e-5 * diag, $"RMSE={res.Rmse}");
+            Assert.True(res.PointToPlaneRmse < 1e-5 * diag);
             Assert.True(RotationErrorDeg(rTrue, res.Rotation) < 0.01, $"rotErr={RotationErrorDeg(rTrue, res.Rotation)}");
             Assert.True((res.Translation - tTrue).Length < 1e-5 * diag);
         }
@@ -335,7 +423,6 @@ namespace geometry3Sharp.Tests
             var tTrue = new Vector3d(0.04, -0.03, 0.02);
             var (dstBase, dstNrmBase) = TransformCloud(srcBase, srcNrmBase, rTrue, tTrue);
 
-            // Place 20% biased outliers within MaxCorrespondenceDistance along +Z so L2 pulls off-axis.
             var srcPts = new List<Vector3d>(srcBase);
             var srcNrm = new List<Vector3d>(srcNrmBase);
             var dstPts = new List<Vector3d>(dstBase);
@@ -357,7 +444,7 @@ namespace geometry3Sharp.Tests
                 }
             }
 
-            PointCloudRegistrationResult RunLoss(RegistrationRobustLoss loss)
+            PointCloudRegistrationResult RunLoss(RegistrationRobustLoss loss, double lossScale)
             {
                 var opt = new PointCloudRegistrationOptions {
                     Mode = PointCloudRegistrationMode.FineOnly,
@@ -365,31 +452,76 @@ namespace geometry3Sharp.Tests
                     MaxCorrespondenceDistance = 0.30 * diag,
                     MaxNormalAngleDeg = 85.0,
                     FineMaxIterations = 60,
-                    LossScale = loss == RegistrationRobustLoss.None ? 0.0 : 0.04 * diag
+                    LossScale = lossScale
                 };
                 return PointCloudRegistration.Register(srcPts, dstPts, srcNrm, dstNrm, opt);
             }
 
-            PointCloudRegistrationResult resNone = RunLoss(RegistrationRobustLoss.None);
-            PointCloudRegistrationResult resHuber = RunLoss(RegistrationRobustLoss.Huber);
-            PointCloudRegistrationResult resTukey = RunLoss(RegistrationRobustLoss.Tukey);
+            PointCloudRegistrationResult resNone = RunLoss(RegistrationRobustLoss.None, 0.0);
+            PointCloudRegistrationResult resHuber = RunLoss(RegistrationRobustLoss.Huber, 0.04 * diag);
+            PointCloudRegistrationResult resHuberAuto = RunLoss(RegistrationRobustLoss.Huber, 0.0);
+            PointCloudRegistrationResult resTukey = RunLoss(RegistrationRobustLoss.Tukey, 0.04 * diag);
 
+            Assert.True(resNone.Status == PointCloudRegistrationStatus.Success || resNone.Status == PointCloudRegistrationStatus.NotConverged,
+                $"Unexpected None status: {resNone.Status} {resNone.Message}");
             Assert.True(resHuber.IsSuccess, $"{resHuber.Status}: {resHuber.Message}");
+            Assert.True(resHuberAuto.IsSuccess, $"{resHuberAuto.Status}: {resHuberAuto.Message}");
             Assert.True(resTukey.IsSuccess, $"{resTukey.Status}: {resTukey.Message}");
 
             double errNone = (resNone.Translation - tTrue).Length;
             double errHuber = (resHuber.Translation - tTrue).Length;
+            double errHuberAuto = (resHuberAuto.Translation - tTrue).Length;
             double errTukey = (resTukey.Translation - tTrue).Length;
             Assert.True(errHuber < errNone, $"Huber err {errHuber} should beat None err {errNone}");
+            Assert.True(errHuberAuto < errNone, $"Huber(auto) err {errHuberAuto} should beat None err {errNone}");
             Assert.True(errTukey < errNone, $"Tukey err {errTukey} should beat None err {errNone}");
             Assert.True(errTukey < 0.01 * diag, $"Tukey transErr={errTukey}, diag={diag}");
             Assert.True(RotationErrorDeg(rTrue, resTukey.Rotation) < 0.5, $"Tukey rotErr={RotationErrorDeg(rTrue, resTukey.Rotation)}");
         }
 
-        // ---- Invariance, Extreme Scale, Reuse, Determinism, Immutability ----
+        [Fact]
+        public void IsolatedZeroSpfhPointsWithCallerNormals_ExcludedFromMatching()
+        {
+            var (basePts, baseNrm) = BuildSteppedBlock(0.11);
+            Matrix3d rTrue = Matrix3d.AxisAngleD(new Vector3d(0.3, -0.6, 0.74).Normalized, 118.0);
+            var tTrue = new Vector3d(1.5, -1.0, 2.0);
+            var (dstBase, dstNrmBase) = TransformCloud(basePts, baseNrm, rTrue, tTrue);
+            double diag = Diagonal(basePts);
+
+            // Stack 10 points strictly along their normal vector so edgeDir x n == 0 -> hasSpfh == false.
+            var srcPts = new List<Vector3d>(basePts);
+            var srcNrm = new List<Vector3d>(baseNrm);
+            var dstPts = new List<Vector3d>(dstBase);
+            var dstNrm = new List<Vector3d>(dstNrmBase);
+            for (int i = 0; i < 10; ++i) {
+                var p = new Vector3d(5.0, 0.0, i * 0.005);
+                var n = Vector3d.AxisZ;
+                srcPts.Add(p);
+                srcNrm.Add(n);
+                dstPts.Add(rTrue * p + tTrue);
+                dstNrm.Add((rTrue * n).Normalized);
+            }
+
+            PointCloudRegistrationResult res = PointCloudRegistration.Register(srcPts, dstPts, srcNrm, dstNrm);
+            Assert.True(res.IsSuccess, $"{res.Status}: {res.Message}");
+            Assert.True(RotationErrorDeg(rTrue, res.Rotation) < 0.1);
+            Assert.True((res.Translation - tTrue).Length < 1e-3 * diag);
+
+            // A cloud consisting solely of normal-aligned points has zero valid FPFH descriptors -> DegenerateInput.
+            var linePts = new Vector3d[16];
+            var lineNrm = new Vector3d[16];
+            for (int i = 0; i < 16; ++i) {
+                linePts[i] = new Vector3d(0.0, 0.0, i * 0.1);
+                lineNrm[i] = Vector3d.AxisZ;
+            }
+            PointCloudRegistrationResult deg = PointCloudRegistration.Register(linePts, linePts, lineNrm, lineNrm);
+            Assert.Equal(PointCloudRegistrationStatus.DegenerateInput, deg.Status);
+        }
+
+        // ---- Invariance, Extreme Scales, Determinism, Reuse, Immutability ----
 
         [Fact]
-        public void SimilarityAll_Invariance_ExactPowerOfTwoAndUtm()
+        public void SimilarityAll_Invariance_WithSuppliedAndAutoNormals()
         {
             var (srcBase, srcNrmBase) = BuildLBracket(0.11);
             Matrix3d rTrue = Matrix3d.AxisAngleD(new Vector3d(0.4, -0.5, 0.76).Normalized, 120.0);
@@ -397,48 +529,51 @@ namespace geometry3Sharp.Tests
             var (dstBase, dstNrmBase) = TransformCloud(srcBase, srcNrmBase, rTrue, tTrue);
             double diag = Diagonal(srcBase);
 
-            PointCloudRegistrationResult baseRes = PointCloudRegistration.Register(srcBase, dstBase, srcNrmBase, dstNrmBase);
-            Assert.True(baseRes.IsSuccess, $"{baseRes.Status}: {baseRes.Message}");
+            foreach (bool useNormals in new[] { true, false }) {
+                PointCloudRegistrationResult baseRes = PointCloudRegistration.Register(
+                    srcBase, dstBase, useNormals ? srcNrmBase : null, useNormals ? dstNrmBase : null);
+                Assert.True(baseRes.IsSuccess, $"useNormals={useNormals}: {baseRes.Status} - {baseRes.Message}");
 
-            foreach (Similarity sim in Similarity.All()) {
-                var srcS = new Vector3d[srcBase.Length];
-                var dstS = new Vector3d[dstBase.Length];
-                var srcNS = new Vector3d[srcNrmBase.Length];
-                var dstNS = new Vector3d[dstNrmBase.Length];
-                for (int i = 0; i < srcBase.Length; ++i) {
-                    srcS[i] = sim.Apply(srcBase[i]);
-                    srcNS[i] = sim.ApplyDirection(srcNrmBase[i]);
-                }
-                for (int i = 0; i < dstBase.Length; ++i) {
-                    dstS[i] = sim.Apply(dstBase[i]);
-                    dstNS[i] = sim.ApplyDirection(dstNrmBase[i]);
-                }
+                foreach (Similarity sim in Similarity.All()) {
+                    var srcS = new Vector3d[srcBase.Length];
+                    var dstS = new Vector3d[dstBase.Length];
+                    var srcNS = new Vector3d[srcNrmBase.Length];
+                    var dstNS = new Vector3d[dstNrmBase.Length];
+                    for (int i = 0; i < srcBase.Length; ++i) {
+                        srcS[i] = sim.Apply(srcBase[i]);
+                        srcNS[i] = sim.ApplyDirection(srcNrmBase[i]);
+                    }
+                    for (int i = 0; i < dstBase.Length; ++i) {
+                        dstS[i] = sim.Apply(dstBase[i]);
+                        dstNS[i] = sim.ApplyDirection(dstNrmBase[i]);
+                    }
 
-                PointCloudRegistrationResult res = PointCloudRegistration.Register(srcS, dstS, srcNS, dstNS);
-                Assert.True(res.IsSuccess, $"{sim.Name}: {res.Status} - {res.Message}");
-                AssertProperRotation(res.Rotation);
+                    PointCloudRegistrationResult res = PointCloudRegistration.Register(
+                        srcS, dstS, useNormals ? srcNS : null, useNormals ? dstNS : null);
+                    Assert.True(res.IsSuccess, $"useNormals={useNormals}, {sim.Name}: {res.Status} - {res.Message}");
+                    AssertProperRotation(res.Rotation);
 
-                if (sim.IsExact) {
-                    AssertBitEqualMatrix(baseRes.Rotation, res.Rotation);
-                    AssertBitEqualVector(baseRes.Translation * sim.Scale, res.Translation);
-                    Assert.Equal(BitConverter.DoubleToInt64Bits(baseRes.Rmse * sim.Scale), BitConverter.DoubleToInt64Bits(res.Rmse));
-                    Assert.Equal(baseRes.InlierCount, res.InlierCount);
-                    Assert.Equal(baseRes.Iterations, res.Iterations);
-                    Assert.Equal(baseRes.TupleCount, res.TupleCount);
-                } else {
-                    Matrix3d rBack = sim.Rotation.Transpose() * res.Rotation * sim.Rotation;
-                    Vector3d tBack = sim.Rotation.Transpose() * ((res.Rotation * sim.Translation + res.Translation - sim.Translation) / sim.Scale);
-                    double rotErr = RotationErrorDeg(rTrue, rBack);
-                    double transErr = (tBack - tTrue).Length;
-                    double tol = Math.Max(1e-4, 64.0 * sim.Resolution(diag) / diag);
-                    Assert.True(rotErr < 0.05, $"{sim.Name}: rotErr={rotErr}");
-                    Assert.True(transErr < tol * diag, $"{sim.Name}: transErr={transErr}, tol*diag={tol * diag}");
+                    if (sim.IsExact) {
+                        AssertBitEqualMatrix(baseRes.Rotation, res.Rotation);
+                        AssertBitEqualVector(baseRes.Translation * sim.Scale, res.Translation);
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(baseRes.Rmse * sim.Scale), BitConverter.DoubleToInt64Bits(res.Rmse));
+                        Assert.Equal(baseRes.InlierCount, res.InlierCount);
+                        Assert.Equal(baseRes.Iterations, res.Iterations);
+                        Assert.Equal(baseRes.TupleCount, res.TupleCount);
+                        Assert.Equal(baseRes.TupleEvaluations, res.TupleEvaluations);
+                    } else {
+                        Matrix3d rBack = sim.Rotation.Transpose() * res.Rotation * sim.Rotation;
+                        Vector3d tBack = sim.Rotation.Transpose() * ((res.Rotation * sim.Translation + res.Translation - sim.Translation) / sim.Scale);
+                        double tol = Math.Max(1e-4, 64.0 * sim.Resolution(diag) / diag);
+                        Assert.True(RotationErrorDeg(rTrue, rBack) < 0.05, $"useNormals={useNormals}, {sim.Name}: rotErr={RotationErrorDeg(rTrue, rBack)}");
+                        Assert.True((tBack - tTrue).Length < tol * diag, $"useNormals={useNormals}, {sim.Name}: transErr={(tBack - tTrue).Length}");
+                    }
                 }
             }
         }
 
         [Fact]
-        public void ExtremeScales_Pow2Minus20AndPlus20_AndUtm1e6()
+        public void ExtremeScales_Pow2_50_500_MaxRange_SubnormalNormals_AndUtm1e6()
         {
             var (srcBase, srcNrmBase) = BuildLBracket(0.11);
             Matrix3d rTrue = Matrix3d.AxisAngleD(new Vector3d(0.1, 0.8, 0.59).Normalized, 97.0);
@@ -449,8 +584,8 @@ namespace geometry3Sharp.Tests
             PointCloudRegistrationResult baseRes = PointCloudRegistration.Register(srcBase, dstBase, srcNrmBase, dstNrmBase);
             Assert.True(baseRes.IsSuccess);
 
-            double[] scales = { 1.0 / (1 << 20), (double)(1 << 20) };
-            foreach (double s in scales) {
+            foreach (int exp in new[] { -500, -50, -20, 20, 50, 500 }) {
+                double s = Pow2(exp);
                 var srcS = new Vector3d[srcBase.Length];
                 var dstS = new Vector3d[dstBase.Length];
                 for (int i = 0; i < srcBase.Length; ++i) {
@@ -458,13 +593,42 @@ namespace geometry3Sharp.Tests
                     dstS[i] = dstBase[i] * s;
                 }
                 PointCloudRegistrationResult res = PointCloudRegistration.Register(srcS, dstS, srcNrmBase, dstNrmBase);
-                Assert.True(res.IsSuccess, $"scale={s}: {res.Status} - {res.Message}");
+                Assert.True(res.IsSuccess, $"scale=2^{exp}: {res.Status} - {res.Message}");
                 AssertBitEqualMatrix(baseRes.Rotation, res.Rotation);
                 AssertBitEqualVector(baseRes.Translation * s, res.Translation);
                 Assert.Equal(BitConverter.DoubleToInt64Bits(baseRes.Rmse * s), BitConverter.DoubleToInt64Bits(res.Rmse));
             }
 
-            // Large UTM offset (~1e6).
+            // +-1e308 span (90-degree exact axis rotation keeps coordinates finite within double.MaxValue).
+            double huge = 1e308;
+            var r90 = new Matrix3d(0, -1, 0, 1, 0, 0, 0, 0, 1);
+            var srcHuge = new Vector3d[srcBase.Length];
+            var dstHuge = new Vector3d[srcBase.Length];
+            var dstHugeN = new Vector3d[srcNrmBase.Length];
+            for (int i = 0; i < srcBase.Length; ++i) {
+                Vector3d centered = srcBase[i] - new Vector3d(0.5, 0.44, 0.275);
+                srcHuge[i] = centered * huge;
+                dstHuge[i] = r90 * srcHuge[i];
+                dstHugeN[i] = r90 * srcNrmBase[i];
+            }
+            PointCloudRegistrationResult hugeRes = PointCloudRegistration.Register(srcHuge, dstHuge, srcNrmBase, dstHugeN);
+            Assert.True(hugeRes.IsSuccess, $"1e308: {hugeRes.Status} - {hugeRes.Message}");
+            Assert.True(RotationErrorDeg(r90, hugeRes.Rotation) < 0.05);
+            Assert.True(MathUtil.IsFinite(hugeRes.Rmse));
+
+            // Subnormal caller normals (1e-315) and near-cancelling voxel normal sum.
+            var subSrcN = new Vector3d[srcNrmBase.Length];
+            var subDstN = new Vector3d[dstNrmBase.Length];
+            for (int i = 0; i < srcNrmBase.Length; ++i) {
+                subSrcN[i] = srcNrmBase[i] * 1e-315;
+                subDstN[i] = dstNrmBase[i] * 1e-315;
+            }
+            PointCloudRegistrationResult subRes = PointCloudRegistration.Register(srcBase, dstBase, subSrcN, subDstN);
+            Assert.True(subRes.IsSuccess, $"subnormal normals: {subRes.Status} - {subRes.Message}");
+            Assert.True(RotationErrorDeg(rTrue, subRes.Rotation) < 0.05);
+            Assert.True((subRes.Translation - tTrue).Length < 1e-4 * diag);
+
+            // UTM offset (~1e6).
             var utmOffset = new Vector3d(1254321.5, 5712043.25, 312.75);
             var srcUtm = new Vector3d[srcBase.Length];
             var dstUtm = new Vector3d[dstBase.Length];
@@ -511,6 +675,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(par1.CorrespondenceCount, other.CorrespondenceCount);
                 Assert.Equal(par1.TupleCount, other.TupleCount);
                 Assert.Equal(par1.TupleEvaluations, other.TupleEvaluations);
+                Assert.Equal(par1.TupleBudgetExhausted, other.TupleBudgetExhausted);
             }
         }
 
@@ -523,12 +688,8 @@ namespace geometry3Sharp.Tests
             var (dstB, dstNrmB) = TransformCloud(ptsB, nrmB, Matrix3d.AxisAngleD(new Vector3d(1, 1, 0).Normalized, 142.0), new Vector3d(-2, 0.5, 1.5));
 
             var reused = new PointCloudRegistration();
-            PointCloudRegistrationResult resA = reused.Compute(ptsA, dstA, nrmA, dstNrmA);
-            Assert.True(resA.IsSuccess);
-
-            // Interleave a failing call to verify state resets cleanly.
-            PointCloudRegistrationResult resFail = reused.Compute(new Vector3d[2], dstB);
-            Assert.Equal(PointCloudRegistrationStatus.TooFewPoints, resFail.Status);
+            Assert.True(reused.Compute(ptsA, dstA, nrmA, dstNrmA).IsSuccess);
+            Assert.Equal(PointCloudRegistrationStatus.TooFewPoints, reused.Compute(new Vector3d[2], dstB).Status);
 
             PointCloudRegistrationResult resBReused = reused.Compute(ptsB, dstB, nrmB, dstNrmB);
             PointCloudRegistrationResult resBFresh = new PointCloudRegistration().Compute(ptsB, dstB, nrmB, dstNrmB);
@@ -546,7 +707,6 @@ namespace geometry3Sharp.Tests
         {
             var (srcPts, srcNrm) = BuildLBracket(0.12);
             var (dstPts, dstNrm) = TransformCloud(srcPts, srcNrm, Matrix3d.AxisAngleD(Vector3d.AxisY, 100.0), new Vector3d(0.5, -0.5, 0.25));
-            // Scale caller normals to verify normalization does not mutate caller storage.
             for (int i = 0; i < srcNrm.Length; ++i) srcNrm[i] *= 3.0;
             for (int i = 0; i < dstNrm.Length; ++i) dstNrm[i] *= 0.25;
 
@@ -555,8 +715,7 @@ namespace geometry3Sharp.Tests
             var srcNrmSnap = (Vector3d[])srcNrm.Clone();
             var dstNrmSnap = (Vector3d[])dstNrm.Clone();
 
-            PointCloudRegistrationResult res = PointCloudRegistration.Register(srcPts, dstPts, srcNrm, dstNrm);
-            Assert.True(res.IsSuccess);
+            Assert.True(PointCloudRegistration.Register(srcPts, dstPts, srcNrm, dstNrm).IsSuccess);
 
             for (int i = 0; i < srcPts.Length; ++i) {
                 AssertBitEqualVector(srcPtsSnap[i], srcPts[i]);
@@ -568,25 +727,147 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // ---- Status, Budget, Cancellation, and Error-Path Tests ----
+        // ---- Cancellation, Budgets, Helpers & Error Paths ----
 
         [Fact]
-        public void Cancellation_PreCancelled_ReturnsCancelled_AndInstanceStaysUsable()
+        public void Cancellation_PreCancelledAndMidRun_ReturnsCancelled_AndInstanceStaysUsable()
         {
             var (srcPts, srcNrm) = BuildLBracket(0.12);
             var (dstPts, dstNrm) = TransformCloud(srcPts, srcNrm, Matrix3d.AxisAngleD(Vector3d.AxisZ, 90.0), new Vector3d(1, 0, 0));
 
-            using var cts = new CancellationTokenSource();
-            cts.Cancel();
-            var reg = new PointCloudRegistration();
-            PointCloudRegistrationResult cancelled = reg.Compute(srcPts, dstPts, srcNrm, dstNrm, cts.Token);
-            Assert.Equal(PointCloudRegistrationStatus.Cancelled, cancelled.Status);
-            Assert.False(cancelled.IsSuccess);
-            Assert.True(double.IsNaN(cancelled.Rmse));
+            // 1. Pre-cancelled.
+            using (var ctsPre = new CancellationTokenSource()) {
+                ctsPre.Cancel();
+                var reg = new PointCloudRegistration();
+                PointCloudRegistrationResult res = reg.Compute(srcPts, dstPts, srcNrm, dstNrm, ctsPre.Token);
+                Assert.Equal(PointCloudRegistrationStatus.Cancelled, res.Status);
+                Assert.False(res.IsSuccess);
+                Assert.True(double.IsNaN(res.Rmse));
+                Assert.True(reg.Compute(srcPts, dstPts, srcNrm, dstNrm, CancellationToken.None).IsSuccess);
+            }
 
-            // Reusing after cancellation must succeed cleanly.
-            PointCloudRegistrationResult ok = reg.Compute(srcPts, dstPts, srcNrm, dstNrm, CancellationToken.None);
-            Assert.True(ok.IsSuccess);
+            // 2. Mid-copy cancellation via IReadOnlyList wrapper.
+            using (var ctsCopy = new CancellationTokenSource()) {
+                var wrapped = new CancellingPointList(srcPts, srcPts.Length / 2, ctsCopy);
+                var reg = new PointCloudRegistration();
+                Assert.Equal(PointCloudRegistrationStatus.Cancelled, reg.Compute(wrapped, dstPts, srcNrm, dstNrm, ctsCopy.Token).Status);
+                Assert.True(reg.Compute(srcPts, dstPts, srcNrm, dstNrm, CancellationToken.None).IsSuccess);
+            }
+
+            // 3. Mid-pipeline checkpoints inside global and fine loops.
+            foreach (string stage in new[] { "fpfh", "fgr", "gnc", "icp", "icp_iter" }) {
+                using var ctsStage = new CancellationTokenSource();
+                var reg = new PointCloudRegistration {
+                    PhaseHook = (s) => { if (s == stage) ctsStage.Cancel(); }
+                };
+                PointCloudRegistrationResult cancelled = reg.Compute(srcPts, dstPts, srcNrm, dstNrm, ctsStage.Token);
+                Assert.Equal(PointCloudRegistrationStatus.Cancelled, cancelled.Status);
+                reg.PhaseHook = null;
+                Assert.True(reg.Compute(srcPts, dstPts, srcNrm, dstNrm, CancellationToken.None).IsSuccess);
+            }
+        }
+
+        [Fact]
+        public void Budget_DefaultPinned_ExactBoundary_AndExhaustionStatus()
+        {
+            Assert.Equal(200000, new PointCloudRegistrationOptions().MaxTupleEvaluations);
+
+            var (srcPts, srcNrm) = BuildCompositeMultiBox(0.11);
+            var (dstPts, dstNrm) = TransformCloud(srcPts, srcNrm, Matrix3d.AxisAngleD(Vector3d.AxisX, 110.0), new Vector3d(1.0, 2.0, -1.0));
+
+            PointCloudRegistrationResult baseline = PointCloudRegistration.Register(srcPts, dstPts, srcNrm, dstNrm,
+                new PointCloudRegistrationOptions { Mode = PointCloudRegistrationMode.GlobalOnly });
+            Assert.True(baseline.IsSuccess, $"{baseline.Status}: {baseline.Message}");
+            Assert.False(baseline.TupleBudgetExhausted);
+            int exactTotal = baseline.TupleEvaluations;
+            Assert.True(exactTotal > 10);
+
+            // At exact cap T: completes cleanly without truncation.
+            PointCloudRegistrationResult atCap = PointCloudRegistration.Register(srcPts, dstPts, srcNrm, dstNrm,
+                new PointCloudRegistrationOptions { Mode = PointCloudRegistrationMode.GlobalOnly, MaxTupleEvaluations = exactTotal });
+            Assert.True(atCap.IsSuccess, $"{atCap.Status}: {atCap.Message}");
+            Assert.False(atCap.TupleBudgetExhausted);
+            Assert.Equal(exactTotal, atCap.TupleEvaluations);
+
+            // At T - 1: strictly fails with BudgetExceeded (kills > vs >= mutant).
+            PointCloudRegistrationResult belowCap = PointCloudRegistration.Register(srcPts, dstPts, srcNrm, dstNrm,
+                new PointCloudRegistrationOptions { Mode = PointCloudRegistrationMode.GlobalOnly, MaxTupleEvaluations = exactTotal - 1 });
+            Assert.Equal(PointCloudRegistrationStatus.BudgetExceeded, belowCap.Status);
+            Assert.True(belowCap.TupleBudgetExhausted);
+            Assert.Equal(exactTotal - 1, belowCap.TupleEvaluations);
+        }
+
+        [Fact]
+        public void Budget_TupleEvaluations_InvariantUnderPow2AndRenumbering()
+        {
+            var (srcBase, srcNrmBase) = BuildDyadicSteppedRig();
+            var (dstBase, dstNrmBase) = TransformCloud(srcBase, srcNrmBase, Matrix3d.Identity, new Vector3d(1.0, -0.5, 0.25));
+
+            var opt = new PointCloudRegistrationOptions { Mode = PointCloudRegistrationMode.GlobalOnly };
+            PointCloudRegistrationResult baseRes = PointCloudRegistration.Register(srcBase, dstBase, srcNrmBase, dstNrmBase, opt);
+            Assert.True(baseRes.IsSuccess, $"{baseRes.Status}: {baseRes.Message}");
+            const int expected = 51394;
+            Assert.Equal(expected, baseRes.TupleEvaluations);
+
+            // Pow2 invariance.
+            foreach (double s in new[] { Pow2(-10), Pow2(10) }) {
+                var sPts = new Vector3d[srcBase.Length];
+                var dPts = new Vector3d[dstBase.Length];
+                for (int i = 0; i < srcBase.Length; ++i) {
+                    sPts[i] = srcBase[i] * s;
+                    dPts[i] = dstBase[i] * s;
+                }
+                PointCloudRegistrationResult scaled = PointCloudRegistration.Register(sPts, dPts, srcNrmBase, dstNrmBase, opt);
+                Assert.True(scaled.IsSuccess);
+                Assert.Equal(expected, scaled.TupleEvaluations);
+            }
+
+            // Input point renumbering invariance.
+            var rng = new UniformRng(0xCAFEBABE12345678UL);
+            var perm = new int[srcBase.Length];
+            for (int i = 0; i < perm.Length; ++i) perm[i] = i;
+            for (int i = perm.Length - 1; i > 0; --i) {
+                int k = (int)(rng.NextDouble() * (i + 1));
+                int tmp = perm[i]; perm[i] = perm[k]; perm[k] = tmp;
+            }
+            var pSrc = new Vector3d[srcBase.Length];
+            var pSrcN = new Vector3d[srcBase.Length];
+            var pDst = new Vector3d[dstBase.Length];
+            var pDstN = new Vector3d[dstBase.Length];
+            for (int i = 0; i < perm.Length; ++i) {
+                pSrc[i] = srcBase[perm[i]];
+                pSrcN[i] = srcNrmBase[perm[i]];
+                pDst[i] = dstBase[perm[i]];
+                pDstN[i] = dstNrmBase[perm[i]];
+            }
+            PointCloudRegistrationResult renumbered = PointCloudRegistration.Register(pSrc, pDst, pSrcN, pDstN, opt);
+            Assert.True(renumbered.IsSuccess);
+            Assert.Equal(expected, renumbered.TupleEvaluations);
+        }
+
+        [Fact]
+        public void Budget_WorkCounterSizeSeries_BoundedByPoolCap()
+        {
+            const int worstCaseCap = (320 * 319) / 2 + (64 * 63 * 62) / 6;
+            double[] steps = { 0.24, 0.16, 0.10 };
+            int[] evals = new int[steps.Length];
+            Matrix3d rTrue = Matrix3d.AxisAngleD(new Vector3d(0.2, 0.6, 0.77).Normalized, 100.0);
+            var tTrue = new Vector3d(1.0, -1.0, 0.5);
+
+            for (int i = 0; i < steps.Length; ++i) {
+                var (srcPts, srcNrm) = BuildSteppedBlock(steps[i]);
+                var (dstPts, dstNrm) = TransformCloud(srcPts, srcNrm, rTrue, tTrue);
+                PointCloudRegistrationResult res = PointCloudRegistration.Register(srcPts, dstPts, srcNrm, dstNrm,
+                    new PointCloudRegistrationOptions { Mode = PointCloudRegistrationMode.GlobalOnly });
+                Assert.True(res.IsSuccess, $"step={steps[i]}: {res.Status} - {res.Message}");
+                Assert.False(res.TupleBudgetExhausted);
+                int p = Math.Min(res.CorrespondenceCount, 320);
+                int tp = Math.Min(p, 64);
+                int stepBound = (p * (p - 1)) / 2 + (tp * (tp - 1) * (tp - 2)) / 6;
+                Assert.InRange(res.TupleEvaluations, 1, Math.Min(stepBound, worstCaseCap));
+                evals[i] = res.TupleEvaluations;
+            }
+            Assert.True(evals[2] > 0 && evals[1] > 0 && evals[0] > 0);
         }
 
         [Fact]
@@ -609,17 +890,70 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void TupleEvaluationBudget_IsStrictlyEnforced()
+        public void ApiHelpers_Coplanar_DownsampleCaps_AndLengthOptionRange()
         {
-            var (srcPts, srcNrm) = BuildCompositeMultiBox(0.11);
-            var (dstPts, dstNrm) = TransformCloud(srcPts, srcNrm, Matrix3d.AxisAngleD(Vector3d.AxisX, 110.0), new Vector3d(1.0, 2.0, -1.0));
+            var (srcPts, srcNrm) = BuildLBracket(0.12);
+            Matrix3d rTrue = Matrix3d.AxisAngleD(Vector3d.AxisZ, 25.0);
+            var tTrue = new Vector3d(0.4, -0.3, 0.2);
+            var (dstPts, dstNrm) = TransformCloud(srcPts, srcNrm, rTrue, tTrue);
 
-            var opt = new PointCloudRegistrationOptions {
-                Mode = PointCloudRegistrationMode.GlobalOnly,
-                MaxTupleEvaluations = 25
+            // SetInitialTransform, ToFrame, TransformVector.
+            var optFrame = new PointCloudRegistrationOptions { Mode = PointCloudRegistrationMode.FineOnly };
+            var initFrame = new Frame3d(tTrue, new Quaterniond(rTrue));
+            optFrame.SetInitialTransform(initFrame);
+            PointCloudRegistrationResult resFrame = PointCloudRegistration.Register(srcPts, dstPts, srcNrm, dstNrm, optFrame);
+            Assert.True(resFrame.IsSuccess);
+            Frame3d outFrame = resFrame.ToFrame();
+            Assert.True((outFrame.FromFrameP(srcPts[0]) - dstPts[0]).Length < 1e-6);
+            Assert.True((resFrame.TransformVector(srcNrm[0]) - dstNrm[0]).Length < 1e-6);
+
+            Assert.Throws<ArgumentException>(() => optFrame.SetInitialTransform(new Frame3d(Vector3d.Zero, Quaterniond.Zero)));
+            Assert.Throws<ArgumentException>(() => optFrame.SetInitialTransform(new Frame3d(new Vector3d(double.NaN, 0, 0), Quaterniond.Identity)));
+
+            // MaxNormalAngleDeg = 180.0 and NormalNeighbors = 4 boundary.
+            var opt180 = new PointCloudRegistrationOptions { MaxNormalAngleDeg = 180.0, NormalNeighbors = 4 };
+            Assert.True(PointCloudRegistration.Register(srcPts, dstPts, null, null, opt180).IsSuccess);
+
+            // DownsampleCapped with MaxGlobalPoints = 10 boundary (coarsens aggressively cleanly without crash).
+            var optMinCap = new PointCloudRegistrationOptions { Mode = PointCloudRegistrationMode.GlobalOnly, MaxGlobalPoints = 10 };
+            PointCloudRegistrationResult resMinCap = PointCloudRegistration.Register(srcPts, dstPts, srcNrm, dstNrm, optMinCap);
+            Assert.True(resMinCap.Rotation.Row0.IsFinite && resMinCap.Translation.IsFinite);
+            Assert.True(resMinCap.Status == PointCloudRegistrationStatus.Success || resMinCap.Status == PointCloudRegistrationStatus.InsufficientCorrespondences || resMinCap.Status == PointCloudRegistrationStatus.TooFewPoints);
+
+            // Auto-voxel retry path when downsampling drops below MinCorrespondences (10-point non-coplanar cloud).
+            var smallRig = new[] {
+                new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 0.8, 0), new Vector3d(0, 0, 0.6),
+                new Vector3d(1, 0.8, 0), new Vector3d(0.5, 0.2, 0.5), new Vector3d(0.2, 0.6, 0.4),
+                new Vector3d(0.8, 0.1, 0.3), new Vector3d(0.1, 0.1, 0.02), new Vector3d(0.1, 0.1, 0.02)
             };
-            PointCloudRegistrationResult res = PointCloudRegistration.Register(srcPts, dstPts, srcNrm, dstNrm, opt);
-            Assert.True(res.TupleEvaluations <= 25, $"tupleEvals={res.TupleEvaluations} exceeded budget 25");
+            var smallRigNrm = new[] {
+                Vector3d.AxisZ, Vector3d.AxisZ, Vector3d.AxisY, Vector3d.AxisX,
+                Vector3d.AxisZ, new Vector3d(1, 1, 1).Normalized, Vector3d.AxisY,
+                Vector3d.AxisX, new Vector3d(1, 0, 0), new Vector3d(-1, 1e-315, 0)
+            };
+            PointCloudRegistrationResult retryRes = PointCloudRegistration.Register(smallRig, smallRig, smallRigNrm, smallRigNrm,
+                new PointCloudRegistrationOptions { Mode = PointCloudRegistrationMode.GlobalOnly, MinCorrespondences = 6 });
+            Assert.True(retryRes.Rotation.Row0.IsFinite && retryRes.Translation.IsFinite);
+
+            // Coplanar cloud stays finite without throwing.
+            var planePts = new List<Vector3d>();
+            for (int y = 0; y < 6; ++y)
+                for (int x = 0; x < 6; ++x)
+                    planePts.Add(new Vector3d(x * 0.2, y * 0.2, 0.0));
+            PointCloudRegistrationResult planeRes = PointCloudRegistration.Register(planePts, planePts);
+            Assert.True(planeRes.Rotation.Row0.IsFinite && planeRes.Translation.IsFinite);
+
+            // Positive length option underflow and overflow return InvalidInput instead of silent auto mode.
+            var bigPts = new Vector3d[srcPts.Length];
+            var smallPts = new Vector3d[srcPts.Length];
+            for (int i = 0; i < srcPts.Length; ++i) {
+                bigPts[i] = srcPts[i] * 1e200;
+                smallPts[i] = srcPts[i] * 1e-200;
+            }
+            Assert.Equal(PointCloudRegistrationStatus.InvalidInput,
+                PointCloudRegistration.Register(bigPts, bigPts, srcNrm, srcNrm, new PointCloudRegistrationOptions { VoxelSize = 1e-300 }).Status);
+            Assert.Equal(PointCloudRegistrationStatus.InvalidInput,
+                PointCloudRegistration.Register(smallPts, smallPts, srcNrm, srcNrm, new PointCloudRegistrationOptions { VoxelSize = 1e200 }).Status);
         }
 
         [Fact]
@@ -627,7 +961,6 @@ namespace geometry3Sharp.Tests
         {
             var (validPts, validNrm) = BuildLBracket(0.16);
 
-            // Null checks & mismatched normal lengths.
             Assert.Equal(PointCloudRegistrationStatus.InvalidInput, PointCloudRegistration.Register(null!, validPts).Status);
             Assert.Equal(PointCloudRegistrationStatus.InvalidInput, PointCloudRegistration.Register(validPts, null!).Status);
             Assert.Equal(PointCloudRegistrationStatus.InvalidInput, PointCloudRegistration.Register(validPts, validPts, new Vector3d[1], null).Status);
@@ -638,7 +971,8 @@ namespace geometry3Sharp.Tests
                 new PointCloudRegistrationOptions { VoxelSize = double.NaN },
                 new PointCloudRegistrationOptions { FeatureRadius = -1.0 },
                 new PointCloudRegistrationOptions { NormalRadius = double.PositiveInfinity },
-                new PointCloudRegistrationOptions { NormalNeighbors = 2 },
+                new PointCloudRegistrationOptions { NormalNeighbors = 3 },
+                new PointCloudRegistrationOptions { NormalNeighbors = 257 },
                 new PointCloudRegistrationOptions { MaxCorrespondenceDistance = -0.5 },
                 new PointCloudRegistrationOptions { MaxNormalAngleDeg = 181.0 },
                 new PointCloudRegistrationOptions { TupleScale = 0.0 },
@@ -647,7 +981,8 @@ namespace geometry3Sharp.Tests
                 new PointCloudRegistrationOptions { FineMaxIterations = 0 },
                 new PointCloudRegistrationOptions { LossScale = -0.1 },
                 new PointCloudRegistrationOptions { MinCorrespondences = 2 },
-                new PointCloudRegistrationOptions { MaxGlobalPoints = 5 },
+                new PointCloudRegistrationOptions { MaxGlobalPoints = 9 },
+                new PointCloudRegistrationOptions { MaxGlobalPoints = 50001 },
                 new PointCloudRegistrationOptions { MaxTupleEvaluations = -1 },
                 new PointCloudRegistrationOptions { Mode = (PointCloudRegistrationMode)99 },
                 new PointCloudRegistrationOptions { Loss = (RegistrationRobustLoss)99 },
@@ -655,11 +990,9 @@ namespace geometry3Sharp.Tests
                 new PointCloudRegistrationOptions { InitialRotation = new Matrix3d(2, 0, 0, 0, 2, 0, 0, 0, 2) },
                 new PointCloudRegistrationOptions { InitialRotation = new Matrix3d(-1, 0, 0, 0, 1, 0, 0, 0, 1) }
             };
-            foreach (PointCloudRegistrationOptions opt in badOptions) {
+            foreach (PointCloudRegistrationOptions opt in badOptions)
                 Assert.Equal(PointCloudRegistrationStatus.InvalidInput, PointCloudRegistration.Register(validPts, validPts, validNrm, validNrm, opt).Status);
-            }
 
-            // Non-finite point and normal, zero-length normal.
             var nanPts = (Vector3d[])validPts.Clone();
             nanPts[0] = new Vector3d(double.NaN, 0, 0);
             Assert.Equal(PointCloudRegistrationStatus.InvalidInput, PointCloudRegistration.Register(nanPts, validPts).Status);
@@ -668,16 +1001,13 @@ namespace geometry3Sharp.Tests
             zeroNrm[0] = Vector3d.Zero;
             Assert.Equal(PointCloudRegistrationStatus.InvalidInput, PointCloudRegistration.Register(validPts, validPts, zeroNrm, validNrm).Status);
 
-            // Too few points.
             var twoPts = new[] { Vector3d.Zero, Vector3d.AxisX };
             Assert.Equal(PointCloudRegistrationStatus.TooFewPoints, PointCloudRegistration.Register(twoPts, validPts).Status);
 
-            // Coincident points (zero extent).
             var coincident = new Vector3d[12];
             for (int i = 0; i < coincident.Length; ++i) coincident[i] = new Vector3d(1, 2, 3);
             Assert.Equal(PointCloudRegistrationStatus.DegenerateInput, PointCloudRegistration.Register(coincident, validPts).Status);
 
-            // Collinear points (degenerate covariance normals).
             var collinear = new Vector3d[12];
             for (int i = 0; i < collinear.Length; ++i) collinear[i] = new Vector3d(i * 0.1, 0.0, 0.0);
             Assert.Equal(PointCloudRegistrationStatus.DegenerateInput, PointCloudRegistration.Register(collinear, collinear).Status);
