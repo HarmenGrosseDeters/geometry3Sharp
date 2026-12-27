@@ -193,7 +193,7 @@ python3 benchmarks/TerrainSlopesAndBasins/run_usgs.py run --data-dir /tmp/usgs -
 | Group | Frame | Slopes right of built | Leave the patch | Basins right |
 |---|---|---:|---:|---:|
 | random | `LocalFrame` | 133 of 133 | 17 | 50 of 50 |
-| random | `LocalFrame`, heights in 0.25 m steps | 132 of 133 | 16 | 50 of 50 |
+| random | `LocalFrame`, heights in 0.25 m steps | 133 of 134 | 16 | 50 of 50 |
 | random | map coordinates, no `LocalFrame` | 126 of 133 | 17 | 50 of 50 |
 | steep | `LocalFrame` | 118 of 119 | 31 | 48 of 50 |
 | steep | `LocalFrame`, heights in 0.25 m steps | 118 of 119 | 31 | 50 of 50 |
