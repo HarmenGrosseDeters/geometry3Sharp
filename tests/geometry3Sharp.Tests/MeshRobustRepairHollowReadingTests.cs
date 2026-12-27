@@ -75,6 +75,19 @@ namespace geometry3Sharp.Tests
             AssertNoneInACleanFile(again, two);
         }
 
+        /// <summary> without a result there is nothing to mark </summary>
+        [Fact]
+        public void WithoutAResult_NoWallIsCounted()
+        {
+            DMesh3 file = Joined(Left(), Right(4), Box(Vector3d.Zero, new Vector3d(0.7, 0.6, 0.6), false));
+            Assert.Equal(1, MeshRobustRepairWallsAcross.Count(file, () => false));
+            var r = new MeshRobustRepair(file) { RepairF = x => new DMesh3(), ExactResolve = false, NewSurfaceFallback = false, AlphaWrapFallback = false };
+            Assert.False(r.Apply());
+            Assert.Equal(MeshRobustRepair.ResultPaths.None, r.ResultPath);
+            Assert.Equal(0, r.WallsAcrossBodies);
+            Assert.False(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.UnclearHollowSpace));
+        }
+
         /// <summary> such a result has a mark of its own: with every option that may replace the result, without the measure of lost surface, and beside another mark. No other result has it </summary>
         [Theory]
         [InlineData("default")]
