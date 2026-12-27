@@ -524,6 +524,7 @@ namespace g3cli.Tests
             Assert.Equal(1, (int)r["hollow_spaces_filled"]);
             Assert.Equal(0, (int)r["thin_hollow_spaces_filled"]);
             Assert.Equal(0, (int)r["unclear_shells_filled"]);
+            Assert.Equal(0, (int)r["hollow_spaces_across_bodies"]);
             Assert.Equal(0, (int)r["lost_parts_put_back"]);
             Assert.False((bool)r["solidify_resolved"]);
             Assert.False((bool)r["hollow_spaces_put_back"]);
