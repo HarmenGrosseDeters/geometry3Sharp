@@ -497,7 +497,7 @@ namespace g3
             restore_dvector(mesh.VerticesBuffer, reader, limits, (count) => {
                 meshVerts = ((long)count + 2L) / 3L;
                 if (limits.HasVerticesLimit && meshVerts > limits.EffectiveVerticesCap - existingVerts) {
-                    var res = limits.Exceed("g3mesh vertex count exceeds MaxVertices ({0})", limits.EffectiveVerticesCap);
+                    var res = limits.Exceed("g3mesh stored vertex slots (including deleted-vertex gaps) exceed MaxVertices ({0})", limits.EffectiveVerticesCap);
                     throw new RestoreLimitException(res.message);
                 }
                 if (limits.MaxElements > 0 && meshVerts > limits.MaxElements - existingVerts - existingTris) {
@@ -508,7 +508,7 @@ namespace g3
             restore_dvector(mesh.TrianglesBuffer, reader, limits, (count) => {
                 meshTris = ((long)count + 2L) / 3L;
                 if (limits.HasTrianglesLimit && meshTris > limits.EffectiveTrianglesCap - existingTris) {
-                    var res = limits.Exceed("g3mesh triangle count exceeds MaxTriangles ({0})", limits.EffectiveTrianglesCap);
+                    var res = limits.Exceed("g3mesh stored triangle slots (including deleted-triangle gaps) exceed MaxTriangles ({0})", limits.EffectiveTrianglesCap);
                     throw new RestoreLimitException(res.message);
                 }
                 if (limits.MaxElements > 0 && meshTris > limits.MaxElements - existingVerts - existingTris - meshVerts) {

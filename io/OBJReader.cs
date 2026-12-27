@@ -648,8 +648,8 @@ namespace g3
 						string sFile = FindMTLFile(sMTLPathString, out bRefused);
                         if (limits != null) {
                             if (sFile == null && tokens.Length > 2) {
-                                if (bRefused)
-                                    return new IOReadResult(IOCode.FileAccessError, "material file " + WarningText(sMTLPathString) + " is not read: only files inside the directory of the OBJ file are read");
+                                // no file with a blank in its name: a list of files. The first that defines a material counts, and a later
+                                // definition replaces an earlier one, so they are read from the last to the first
                                 for (int k = tokens.Length - 1; k >= 1; --k) {
                                     IOReadResult mr = read_material_file_limited(tokens[k], FindMTLFile(tokens[k], out bRefused), bRefused, limits);
                                     if (mr.code != IOCode.Ok)
@@ -925,8 +925,9 @@ namespace g3
                 return IOReadResult.Ok;
             }
             if (bRefused)
-                return new IOReadResult(IOCode.FileAccessError, "material file " + WarningText(sName) + " is not read: only files inside the directory of the OBJ file are read");
-            emit_warning("material file " + WarningText(sName) + " could not be found in material search paths");
+                emit_warning("material file " + WarningText(sName) + " is not read: only files inside the directory of the OBJ file are read");
+            else
+                emit_warning("material file " + WarningText(sName) + " could not be found in material search paths");
             return IOReadResult.Ok;
         }
 

@@ -737,33 +737,50 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(IOCode.FileParsingError, repOver.Result.code);
                 Assert.Contains("MaxFileBytes", repOver.Error);
 
-                // Traversal rejection (../, absolute, multi-token)
+                // Outside-folder mtllib (../, absolute, multi-token) warns and keeps mesh under limits (matching unlimited master), never opening the outside file
                 string outsideMtl = Path.Combine(Directory.GetParent(dir)!.FullName, "outside_" + Guid.NewGuid().ToString("N") + ".mtl");
-                File.WriteAllText(outsideMtl, mtlContent);
+                File.WriteAllText(outsideMtl, "newmtl outside_secret\nKd 1 0 0\n" + mtlContent);
                 try {
                     string travObj = Path.Combine(dir, "trav.obj");
-                    File.WriteAllText(travObj, "mtllib ../" + Path.GetFileName(outsideMtl) + "\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+                    File.WriteAllText(travObj, "mtllib ../" + Path.GetFileName(outsideMtl) + "\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl outside_secret\nf 1 2 3\n");
                     MeshReadDiagnostics trav = BoundedMeshIO.ReadMeshesWithDiagnostics(travObj, new BoundedIOOptions {
                         ReadOptions = new ReadOptions { ReadMaterials = true }
                     });
-                    Assert.False(trav.Ok);
-                    Assert.Equal(IOCode.FileAccessError, trav.Result.code);
+                    Assert.True(trav.Ok, trav.Error);
+                    Assert.Equal(IOCode.Ok, trav.Result.code);
+                    Assert.Single(trav.Meshes);
+                    Assert.Equal(1, trav.Meshes[0].TriangleCount);
+                    Assert.Contains(trav.Warnings, w => w.Contains("only files inside the directory of the OBJ file are read"));
+                    Assert.Equal(new FileInfo(travObj).Length, trav.BytesRead);
 
                     string absObj = Path.Combine(dir, "abs.obj");
                     File.WriteAllText(absObj, "mtllib " + outsideMtl + "\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
                     MeshReadDiagnostics abs = BoundedMeshIO.ReadMeshesWithDiagnostics(absObj, new BoundedIOOptions {
                         ReadOptions = new ReadOptions { ReadMaterials = true }
                     });
-                    Assert.False(abs.Ok);
-                    Assert.Equal(IOCode.FileAccessError, abs.Result.code);
+                    Assert.True(abs.Ok, abs.Error);
+                    Assert.Equal(IOCode.Ok, abs.Result.code);
+                    Assert.Single(abs.Meshes);
+                    Assert.Contains(abs.Warnings, w => w.Contains("only files inside the directory of the OBJ file are read"));
+                    Assert.Equal(new FileInfo(absObj).Length, abs.BytesRead);
 
+                    // Multi-token mtllib with an outside path + a valid local file: warns on outside path, still loads big.mtl, returns Ok.
                     string multiObj = Path.Combine(dir, "multi.obj");
-                    File.WriteAllText(multiObj, "mtllib missing.mtl ../" + Path.GetFileName(outsideMtl) + "\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
-                    IOReadResult multiDirect = StandardMeshReader.ReadFile(multiObj, new ReadOptions {
+                    File.WriteAllText(multiObj, "mtllib ../" + Path.GetFileName(outsideMtl) + " big.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl m1\nf 1 2 3\n");
+                    var multiWarnings = new List<string>();
+                    var multiBuilder = new DMesh3Builder();
+                    var multiSmr = new StandardMeshReader { MeshBuilder = multiBuilder };
+                    multiSmr.warningEvent += (m, _) => multiWarnings.Add(m);
+                    var multiLim = new MeshReadLimits { MaxVertices = 1_000_000 };
+                    IOReadResult multiDirect = multiSmr.Read(multiObj, new ReadOptions {
                         ReadMaterials = true,
-                        Limits = new MeshReadLimits { MaxFileBytes = 1024 * 1024 }
-                    }, new DMesh3Builder());
-                    Assert.Equal(IOCode.FileAccessError, multiDirect.code);
+                        Limits = multiLim
+                    });
+                    Assert.Equal(IOCode.Ok, multiDirect.code);
+                    Assert.False(multiLim.LimitExceeded);
+                    Assert.Single(multiBuilder.Meshes);
+                    Assert.Single(multiBuilder.Materials);
+                    Assert.Contains(multiWarnings, w => w.Contains("only files inside the directory of the OBJ file are read"));
                 } finally {
                     if (File.Exists(outsideMtl)) File.Delete(outsideMtl);
                 }
@@ -2191,6 +2208,203 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(IOCode.FileAccessError, bd.Result.code);
             } finally {
                 Directory.Delete(parent, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void OBJReader_DirectReadOptionsLimits_EnforcesNgonTrianglesMaterialSplitVerticesAndMtlBytes()
+        {
+            // (a) Kills mutant: polygon counts as 1 triangle instead of (corners - 2) in OBJReader.ParseInput.
+            const int corners = 200;
+            const int expectedTris = corners - 2;
+            var polySb = new StringBuilder();
+            for (int i = 0; i < corners; ++i) {
+                double a = (2.0 * Math.PI * i) / corners;
+                polySb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "v {0:R} {1:R} 0\n", Math.Cos(a), Math.Sin(a));
+            }
+            polySb.Append('f');
+            for (int i = 1; i <= corners; ++i)
+                polySb.Append(' ').Append(i);
+            polySb.Append('\n');
+            byte[] polyBytes = Encoding.ASCII.GetBytes(polySb.ToString());
+
+            // Direct StandardMeshReader + ReadOptions.Limits
+            var ngonOkLim = new MeshReadLimits { MaxTriangles = expectedTris };
+            var ngonOkBuilder = new DMesh3Builder();
+            IOReadResult ngonOk = new StandardMeshReader { MeshBuilder = ngonOkBuilder }
+                .Read(new MemoryStream(polyBytes, false), "obj", new ReadOptions { Limits = ngonOkLim });
+            Assert.Equal(IOCode.Ok, ngonOk.code);
+            Assert.False(ngonOkLim.LimitExceeded);
+            Assert.Equal(expectedTris, Assert.Single(ngonOkBuilder.Meshes).TriangleCount);
+
+            var ngonOverLim = new MeshReadLimits { MaxTriangles = 100 };
+            var ngonOverBuilder = new DMesh3Builder();
+            IOReadResult ngonOver = new StandardMeshReader { MeshBuilder = ngonOverBuilder }
+                .Read(new MemoryStream(polyBytes, false), "obj", new ReadOptions { Limits = ngonOverLim });
+            Assert.Equal(IOCode.FileParsingError, ngonOver.code);
+            Assert.True(ngonOverLim.LimitExceeded);
+            Assert.Contains("MaxTriangles", ngonOver.message);
+            Assert.Empty(ngonOverBuilder.Meshes);
+
+            // Direct OBJReader.Read
+            var directNgonLim = new MeshReadLimits { MaxTriangles = expectedTris - 1 };
+            var directNgonBuilder = new DMesh3Builder();
+            using (var sr = new StringReader(polySb.ToString())) {
+                IOReadResult r = new OBJReader().Read(sr, new ReadOptions { Limits = directNgonLim }, directNgonBuilder);
+                Assert.Equal(IOCode.FileParsingError, r.code);
+                Assert.True(directNgonLim.LimitExceeded);
+                Assert.Contains("MaxTriangles", r.message);
+            }
+
+            // (b) Kills mutant: vertices duplicated across material splits in BuildMeshes_ByMaterial not counted toward MaxVertices.
+            string dir = MeshFormatTestUtil.TempDir();
+            try {
+                string mtl1Path = Path.Combine(dir, "m1.mtl");
+                string mtl2Path = Path.Combine(dir, "m2.mtl");
+                File.WriteAllText(mtl1Path, "newmtl matA\nKd 1 0 0\n# " + new string('a', 300) + "\n", new UTF8Encoding(false));
+                File.WriteAllText(mtl2Path, "newmtl matB\nKd 0 0 1\n# " + new string('b', 300) + "\n", new UTF8Encoding(false));
+                long mtl1Len = new FileInfo(mtl1Path).Length;
+                long mtl2Len = new FileInfo(mtl2Path).Length;
+
+                // Only 3 positions in file, but two faces under two materials emit 3 + 3 = 6 vertices across 2 meshes.
+                string splitObjText =
+                    "mtllib m1.mtl m2.mtl\n" +
+                    "v 0 0 0\nv 1 0 0\nv 0 1 0\n" +
+                    "usemtl matA\nf 1 2 3\n" +
+                    "usemtl matB\nf 1 3 2\n";
+                string splitObjPath = Path.Combine(dir, "split.obj");
+                File.WriteAllText(splitObjPath, splitObjText, new UTF8Encoding(false));
+                long splitObjLen = new FileInfo(splitObjPath).Length;
+
+                var splitOkLim = new MeshReadLimits { MaxVertices = 6 };
+                var splitOkBuilder = new DMesh3Builder();
+                IOReadResult splitOk = StandardMeshReader.ReadFile(splitObjPath, new ReadOptions { ReadMaterials = true, Limits = splitOkLim }, splitOkBuilder);
+                Assert.Equal(IOCode.Ok, splitOk.code);
+                Assert.False(splitOkLim.LimitExceeded);
+                Assert.Equal(2, splitOkBuilder.Meshes.Count);
+                Assert.Equal(6, splitOkBuilder.Meshes[0].VertexCount + splitOkBuilder.Meshes[1].VertexCount);
+
+                var splitOverLim = new MeshReadLimits { MaxVertices = 5 };
+                var splitOverBuilder = new DMesh3Builder();
+                IOReadResult splitOver = StandardMeshReader.ReadFile(splitObjPath, new ReadOptions { ReadMaterials = true, Limits = splitOverLim }, splitOverBuilder);
+                Assert.Equal(IOCode.FileParsingError, splitOver.code);
+                Assert.True(splitOverLim.LimitExceeded);
+                Assert.Contains("MaxVertices", splitOver.message);
+
+                // Direct OBJReader.Read with ReadOptions.Limits
+                var directSplitLim = new MeshReadLimits { MaxVertices = 5 };
+                var objReaderSplit = new OBJReader();
+                objReaderSplit.MTLFileSearchPaths.Add(dir);
+                using (var sr = new StringReader(splitObjText)) {
+                    IOReadResult r = objReaderSplit.Read(sr, new ReadOptions { ReadMaterials = true, Limits = directSplitLim }, new DMesh3Builder());
+                    Assert.Equal(IOCode.FileParsingError, r.code);
+                    Assert.True(directSplitLim.LimitExceeded);
+                    Assert.Contains("MaxVertices", r.message);
+                }
+
+                // (c) Kills mutant: bytes of .mtl files not counted toward MaxFileBytes (both multi-file StandardMeshReader and direct OBJReader).
+                long exactMultiBytes = splitObjLen + mtl1Len + mtl2Len;
+                var multiBytesOkLim = new MeshReadLimits { MaxFileBytes = exactMultiBytes };
+                IOReadResult multiBytesOk = StandardMeshReader.ReadFile(splitObjPath, new ReadOptions { ReadMaterials = true, Limits = multiBytesOkLim }, new DMesh3Builder());
+                Assert.Equal(IOCode.Ok, multiBytesOk.code);
+                Assert.False(multiBytesOkLim.LimitExceeded);
+                Assert.Equal(exactMultiBytes, multiBytesOkLim.BytesRead);
+
+                var multiBytesOverLim = new MeshReadLimits { MaxFileBytes = exactMultiBytes - 1 };
+                IOReadResult multiBytesOver = StandardMeshReader.ReadFile(splitObjPath, new ReadOptions { ReadMaterials = true, Limits = multiBytesOverLim }, new DMesh3Builder());
+                Assert.Equal(IOCode.FileParsingError, multiBytesOver.code);
+                Assert.True(multiBytesOverLim.LimitExceeded);
+                Assert.Contains("MaxFileBytes", multiBytesOver.message);
+
+                // Direct OBJReader.Read(TextReader, ...) also charges .mtl file bytes against MaxFileBytes.
+                var directMtlOkLim = new MeshReadLimits { MaxFileBytes = mtl1Len + mtl2Len };
+                var objReaderMtlOk = new OBJReader();
+                objReaderMtlOk.MTLFileSearchPaths.Add(dir);
+                using (var sr = new StringReader(splitObjText)) {
+                    IOReadResult r = objReaderMtlOk.Read(sr, new ReadOptions { ReadMaterials = true, Limits = directMtlOkLim }, new DMesh3Builder());
+                    Assert.Equal(IOCode.Ok, r.code);
+                    Assert.Equal(mtl1Len + mtl2Len, directMtlOkLim.BytesRead);
+                }
+
+                var directMtlOverLim = new MeshReadLimits { MaxFileBytes = mtl1Len + mtl2Len - 1 };
+                var objReaderMtlOver = new OBJReader();
+                objReaderMtlOver.MTLFileSearchPaths.Add(dir);
+                using (var sr = new StringReader(splitObjText)) {
+                    IOReadResult r = objReaderMtlOver.Read(sr, new ReadOptions { ReadMaterials = true, Limits = directMtlOverLim }, new DMesh3Builder());
+                    Assert.Equal(IOCode.FileParsingError, r.code);
+                    Assert.True(directMtlOverLim.LimitExceeded);
+                    Assert.Contains("MaxFileBytes", r.message);
+                }
+            } finally {
+                Directory.Delete(dir, true);
+            }
+        }
+
+        [Fact]
+        public void ThreeMFReader_MergedExtensionsAndReadOptionsLimits_WorkTogether()
+        {
+            const string relsXml =
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                "<Relationship Target=\"/3D/3dmodel.model\" Id=\"rel0\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/>" +
+                "</Relationships>";
+            string modelXml =
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" +
+                "<model xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" " +
+                "xmlns:t=\"http://schemas.microsoft.com/3dmanufacturing/trianglesets/2021/07\" " +
+                "xmlns:b=\"http://schemas.microsoft.com/3dmanufacturing/beamlattice/2017/02\" unit=\"millimeter\">" +
+                "<resources><object id=\"1\" type=\"model\"><mesh>" +
+                "<vertices><vertex x=\"0\" y=\"0\" z=\"0\"/><vertex x=\"1\" y=\"0\" z=\"0\"/><vertex x=\"0\" y=\"1\" z=\"0\"/><vertex x=\"0\" y=\"0\" z=\"1\"/></vertices>" +
+                "<triangles><triangle v1=\"0\" v2=\"2\" v3=\"1\"/><triangle v1=\"0\" v2=\"1\" v3=\"3\"/><triangle v1=\"0\" v2=\"3\" v3=\"2\"/><triangle v1=\"1\" v2=\"2\" v3=\"3\"/></triangles>" +
+                "<t:trianglesets>" +
+                "<t:triangleset name=\"s1\" identifier=\"s1\"><t:refrange startindex=\"0\" endindex=\"3\"/></t:triangleset>" +
+                "<t:triangleset name=\"s2\" identifier=\"s2\"><t:refrange startindex=\"0\" endindex=\"3\"/></t:triangleset>" +
+                "<t:triangleset name=\"s3\" identifier=\"s3\"><t:refrange startindex=\"0\" endindex=\"3\"/></t:triangleset>" +
+                "</t:trianglesets>" +
+                "<b:beamlattice radius=\"0.2\"><b:beams><b:beam v1=\"0\" v2=\"1\" r1=\"0.2\" r2=\"0.2\"/></b:beams></b:beamlattice>" +
+                "</mesh></object></resources><build><item objectid=\"1\"/></build></model>";
+            byte[] pkg = BuildZip(
+                ("_rels/.rels", relsXml, CompressionLevel.Optimal),
+                ("3D/3dmodel.model", modelXml, CompressionLevel.Optimal));
+
+            // 1. Triangle sets exceed ReadOptions.Limits.MaxElements (15): sets dropped with uncapped warning, mesh kept, LimitExceeded stays false.
+            var limSets = new MeshReadLimits { MaxElements = 15 };
+            var warnings = new List<string>();
+            var rSets = new ThreeMFReader { ConvertToMillimeters = false };
+            rSets.warningEvent += (m, _) => warnings.Add(m);
+            var bSets = new DMesh3Builder();
+            IOReadResult resSets = rSets.Read(new MemoryStream(pkg, false), new ReadOptions { Limits = limSets }, bSets);
+            Assert.Equal(IOCode.Ok, resSets.code);
+            Assert.False(limSets.LimitExceeded);
+            Assert.Equal(4, Assert.Single(bSets.Meshes).TriangleCount);
+            Assert.Empty(rSets.Extensions.Meshes[0].TriangleSets);
+            Assert.Contains(warnings, w => w.Contains("MaxElements") && w.Contains("dropping triangle sets"));
+            Assert.Contains(warnings, w => w.Contains("beam lattice") && w.Contains("not in the mesh"));
+
+            // 2. Tessellated beam lattice respects ReadOptions.Limits.MaxTriangles and sets LimitExceeded = true.
+            var limTess = new MeshReadLimits { MaxTriangles = 10 };
+            var rTess = new ThreeMFReader { ConvertToMillimeters = false, TessellateBeamLattices = true, BeamLatticeRadialSegments = 8 };
+            IOReadResult resTess = rTess.Read(new MemoryStream(pkg, false), new ReadOptions { Limits = limTess }, new DMesh3Builder());
+            Assert.Equal(IOCode.FileParsingError, resTess.code);
+            Assert.True(limTess.LimitExceeded);
+            Assert.Contains("MaxTriangles", resTess.message);
+
+            // 3. BoundedMeshIO reads 3MF with extensions cleanly and surfaces the missing-beams warning.
+            using (var ms = new MemoryStream(pkg, false)) {
+                MeshReadDiagnostics diag = BoundedMeshIO.ReadMeshesWithDiagnostics(ms, ".3mf");
+                Assert.True(diag.Ok, diag.Error);
+                Assert.Equal(4, Assert.Single(diag.Meshes).TriangleCount);
+                Assert.Contains(diag.Warnings, w => w.Contains("beam lattice") && w.Contains("not in the mesh"));
+            }
+
+            // 4. Pre-cancelled ReadOptions.Limits.Cancel clears Extensions and marks Cancelled.
+            using (var cts = new CancellationTokenSource()) {
+                cts.Cancel();
+                var limCancel = new MeshReadLimits { Cancel = cts.Token };
+                IOReadResult resCancel = rSets.Read(new MemoryStream(pkg, false), new ReadOptions { Limits = limCancel }, new DMesh3Builder());
+                Assert.Equal(IOCode.GenericReaderError, resCancel.code);
+                Assert.True(limCancel.Cancelled);
+                Assert.Empty(rSets.Extensions.Meshes);
             }
         }
 

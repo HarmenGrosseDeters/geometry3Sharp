@@ -32,12 +32,16 @@ namespace g3
         /// </summary>
         public int MaxEntries { get; set; } = 10_000;
 
-        /// <summary>Maximum total number of vertices allowed across all meshes read (default 50,000,000).</summary>
+        /// <summary>
+        /// Maximum total number of vertices allowed across all meshes read (default 50,000,000).
+        /// For <c>.g3mesh</c> files this counts stored vertex buffer slots (including gaps left by deleted vertices).
+        /// </summary>
         public long MaxVertices { get; set; } = 50_000_000L;
 
         /// <summary>
         /// Maximum total number of triangles allowed across all meshes read (default 100,000,000).
-        /// Counts declared triangles in headers/containers and appended triangles in the builder.
+        /// Counts declared triangles in headers/containers and appended triangles in the builder;
+        /// for <c>.g3mesh</c> files this counts stored triangle buffer slots (including gaps left by deleted triangles).
         /// </summary>
         public long MaxTriangles { get; set; } = 100_000_000L;
 

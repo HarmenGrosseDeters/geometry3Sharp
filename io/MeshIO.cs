@@ -63,9 +63,15 @@ namespace g3
         public long MaxDecompressedBytes = 0;  // <= 0 unlimited (3MF ZIP entries)
         /// <summary> Maximum ZIP entry count allowed, eg in 3MF packages (0 or less means unlimited). </summary>
         public int MaxEntries = 0;             // <= 0 unlimited (3MF ZIP entry count)
-        /// <summary> Maximum total vertices allowed (0 or less means unlimited). </summary>
+        /// <summary>
+        /// Maximum total vertices allowed (0 or less means unlimited).
+        /// For <c>.g3mesh</c> files this counts stored vertex buffer slots (including gaps left by deleted vertices).
+        /// </summary>
         public long MaxVertices = 0;           // <= 0 unlimited
-        /// <summary> Maximum total triangles allowed (0 or less means unlimited). </summary>
+        /// <summary>
+        /// Maximum total triangles allowed (0 or less means unlimited).
+        /// For <c>.g3mesh</c> files this counts stored triangle buffer slots (including gaps left by deleted triangles).
+        /// </summary>
         public long MaxTriangles = 0;          // <= 0 unlimited
         /// <summary> Maximum total elements allowed (0 or less means unlimited). </summary>
         public long MaxElements = 0;           // <= 0 unlimited
