@@ -32,8 +32,8 @@ namespace gs
     /// sharpest dihedral of the input at the seam plus 3 degrees (a thin wedge with the hole along its edge). The check scans the
     /// whole mesh once per attempt, of which there are up to nine (about 60 ms each on 265k triangles, 9 ms even for a tiny fill: noticeable only when many holes are filled).
     /// Where TargetEdgeLength is clearly shorter than the boundary's edges (less than 1 / 1.2 of their mean) a fill of that length is rarely sound. It is tried only
-    /// where it is small (about 1,000 triangles); then the fill is made with the lengths above and remeshed to TargetEdgeLength in place, on its own surface. If that is not
-    /// sound, the coarse fill stays; FillEdgeLength tells the length reached. (Not with a ConfigureRemesherF, without RemeshAfterSmooth, or in the mode that remeshes the surroundings.)
+    /// where it is small (about 1,000 triangles); then the fill is made with the lengths above and remeshed to TargetEdgeLength in place, on its own surface, with
+    /// edges that grow towards rim edges far longer than it. If that is not sound, the coarse fill stays; FillEdgeLength tells the length reached. (Not with a ConfigureRemesherF, without RemeshAfterSmooth, or in the mode that remeshes the surroundings.)
     /// </summary>
     public class SmoothedHoleFill
     {
@@ -489,21 +489,27 @@ namespace gs
         // same triangles and positions under the same ids (#4081)
         void refine_to_length(EdgeLoop useLoop)
         {
-            if (!(mean_inner_edge(FillTriangles) > ClearlyCoarser * TargetEdgeLength))
+            double coarseEdge = mean_inner_edge(FillTriangles);
+            if (!(coarseEdge > ClearlyCoarser * TargetEdgeLength))
                 return;
             int[] coarse = FillTriangles, coarseVertices = FillVertices;
             var surface = new DMesh3(new DSubmesh3(Mesh, coarse).SubMesh);
             var target = new MeshProjectionTarget(surface, new DMeshAABBTree3(surface, true));
-            // (KeepNarrowGaps stays closest to the coarse fill, but keeps more long edges; the last one, without safeguards, splits also the few triangles of a small hole)
-            for (int way = 0; way < 3; ++way) {
+            // The first way lets the edges grow towards the long edges of the rim: without that each pass flattens more triangles there, up to 60 % of the
+            // fill. In a slot, or a hole with few edges, it leaves the triangles far too long; then the other three are tried, and if none gives a sound
+            // fill of the asked length, that of the first way is made again and taken. (KeepNarrowGaps stays closest to the coarse fill, but keeps more
+            // long edges; the way without safeguards splits also the few triangles of a small hole)
+            bool finer = false;
+            for (int k = 0; k < RefineWays || (k == RefineWays && finer); ++k) {
+                int way = k % RefineWays;
                 RegionSnapshot before = new RegionSnapshot(Mesh);
                 before.Ensure(coarse, 0);
-                var remesh = new RegionRemesher(Mesh, coarse) { SeparateSweeps = way < 2, KeepNarrowGaps = way == 0, EnableSmoothing = SmoothAlpha > 0, SmoothSpeedT = 0.5 };
-                if (way == 2) remesh.MinTriangleQuality = 0;
+                var remesh = new RegionRemesher(Mesh, coarse) { SeparateSweeps = way < 3, KeepNarrowGaps = way < 2, GradeFromFixedEdges = way == 0, EnableSmoothing = SmoothAlpha > 0, SmoothSpeedT = 0.5 };
+                if (way == 3) remesh.MinTriangleQuality = 0;
                 remesh.SetTargetEdgeLength(TargetEdgeLength);
                 remesh.SetProjectionTarget(target);
                 bool ok = true;
-                for (int k = 0; k < RefinePasses && ok; ++k) {
+                for (int pass = 0; pass < RefinePasses && ok; ++pass) {
                     remesh.BasicRemeshPass();
                     ok = !runs_away(remesh.Mesh, TargetEdgeLength, BlownUpTriangles, BlownUpArea);
                 }
@@ -511,7 +517,11 @@ namespace gs
                 bool placed = remesh.BackPropropagate();
                 FillTriangles = remesh.CurrentBaseTriangles;
                 MostTriangles = Math.Max(MostTriangles, FillTriangles.Length);
-                if (placed && !DeclineRefinedForTests && mean_inner_edge(FillTriangles) <= ClearlyCoarser * TargetEdgeLength && mend_and_check(FillTriangles) && (without_tiny(FillTriangles) || flip_tiny(FillTriangles))) {
+                double edge = mean_inner_edge(FillTriangles);
+                bool fine = edge <= ClearlyCoarser * TargetEdgeLength;
+                bool good = placed && !DeclineRefinedForTests && (fine || (way == 0 && edge < coarseEdge)) && mend_and_check(FillTriangles) && (without_tiny(FillTriangles) || flip_tiny(FillTriangles));
+                finer |= good && !fine;
+                if (good && (fine || k == RefineWays)) {
                     MeshVertexSelection inner = new MeshVertexSelection(Mesh);
                     MeshFaceSelection tris = new MeshFaceSelection(Mesh);
                     tris.Select(FillTriangles);
@@ -570,7 +580,7 @@ namespace gs
 
         internal double SmallFill = 1000;       // triangles (a field for the tests)
         const double ClearlyCoarser = 1.2;
-        const int RefinePasses = 15;
+        const int RefinePasses = 15, RefineWays = 4;
         internal bool DeclineRefinedForTests;
 
         // the mean length of the edges between two triangles of the fill, NaN if there are none

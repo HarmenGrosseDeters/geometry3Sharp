@@ -203,6 +203,140 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", m.CheckValidity(eFailMode: FailMode.ReturnOnly) ? "" : "not valid");
         }
 
+        // a cup whose flat opening is a rectangle 2 x 2 height; its first sides are single edges, the others have n edges each. far: a body that far away. bend: two opposite corners are raised
+        static DMesh3 Cup(double height, int single, int n, double far = 0, double bend = 0)
+        {
+            Vector2d[] corners = { new Vector2d(-1, -height), new Vector2d(1, -height), new Vector2d(1, height), new Vector2d(-1, height) };
+            var rim = new List<Vector3d>();
+            for (int k = 0; k < 4; ++k)
+                for (int i = 0; i < (k < single ? 1 : n); ++i) {
+                    double along = (double)i / n;
+                    Vector2d p = corners[k] + along * (corners[(k + 1) % 4] - corners[k]);
+                    rim.Add(new Vector3d(p.x, p.y, bend * (k % 2 == 0 ? along : 1 - along)));
+                }
+            var m = new DMesh3();
+            for (int k = 0; k < 3; ++k)
+                foreach (Vector3d p in rim) m.AppendVertex(new Vector3d((1 + 0.1 * k) * p.x, (1 + 0.1 * k) * p.y, p.z - 0.5 * k));
+            int bottom = m.AppendVertex(new Vector3d(0, 0, -1.5));
+            for (int i = 0; i < rim.Count; ++i) {
+                int j = (i + 1) % rim.Count;
+                for (int k = 0; k < 2 * rim.Count; k += rim.Count) {
+                    m.AppendTriangle(k + i, k + rim.Count + i, k + rim.Count + j);
+                    m.AppendTriangle(k + i, k + rim.Count + j, k + j);
+                }
+                m.AppendTriangle(bottom, 2 * rim.Count + j, 2 * rim.Count + i);
+            }
+            if (far > 0) new MeshEditor(m).AppendMesh(new TrivialBox3Generator { Box = new Box3d(new Vector3d(far, 0, 0), 0.05 * far * Vector3d.One) }.Generate().MakeDMesh());
+            return m;
+        }
+
+        static double[] Qualities(DMesh3 m, SmoothedHoleFill f)
+        {
+            return f.FillTriangles.Select(t => {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                m.GetTriVertices(t, ref a, ref b, ref c);
+                return Remesher.TriangleQuality(ref a, ref b, ref c);
+            }).ToArray();
+        }
+
+        static SmoothedHoleFill FillCup(DMesh3 m, double factor)
+        {
+            SmoothedHoleFill f = Fill(m, factor);
+            f.ConstrainToHoleInterior = true;
+            return f;
+        }
+
+        // edges of the rim up to 47 times as long as asked: the triangles beside them got flatter with every pass, 5 to 26 % of the fill below a quality of 0.01 (#4081)
+        [Theory]
+        [InlineData(1, 1, 10, 0.5)] [InlineData(1, 1, 20, 0.7)] [InlineData(1, 2, 20, 0.5)] [InlineData(1, 3, 40, 0.5)]
+        [InlineData(0.3, 1, 20, 0.5)] [InlineData(0.3, 2, 20, 0.7)] [InlineData(0.3, 3, 20, 0.5)]
+        public void BesideLongEdgesOfTheRim_NoTriangleIsFlat(double height, int single, int n, double factor)
+        {
+            DMesh3 m = Cup(height, single, n);
+            SmoothedHoleFill f = FillCup(m, factor);
+            Assert.True(f.Apply());
+            Assert.True(f.FillEdgeLength <= 1.2 * f.TargetEdgeLength, $"{f.FillEdgeLength / f.TargetEdgeLength}");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            double[] quality = Qualities(m, f);
+            Assert.True(quality.Min() > 0.01, $"{quality.Min()}");
+            Assert.True(quality.Count(q => q < 0.2) <= 0.06 * quality.Length, $"{quality.Count(q => q < 0.2)} of {quality.Length}");
+            Assert.Equal(4 * height, f.FillTriangles.Sum(t => m.GetTriArea(t)), 1e-6);
+        }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void BesideLongEdgesOfTheRim_InEveryFrame(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 a = Cup(0.3, 2, 20), m = Invariance.Transformed(a, s);
+            SmoothedHoleFill f = FillCup(m, 0.5);
+            Assert.True(f.Apply());
+            Assert.True(f.FillEdgeLength <= 1.2 * f.TargetEdgeLength, $"{f.FillEdgeLength / f.TargetEdgeLength}");
+            Assert.True(Qualities(m, f).Min() > 0.01);
+            if (s.IsExact) {
+                Assert.True(FillCup(a, 0.5).Apply());
+                AssertSameMesh(a, m, s);
+            }
+        }
+
+        // in a slot beside a long edge good triangles have to be 4 to 6 times as long as asked: the asked length comes first
+        [Theory]
+        [InlineData(10)] [InlineData(20)]
+        public void ASlot_GetsTheAskedLength(int n)
+        {
+            DMesh3 m = Cup(0.08, 1, n);
+            SmoothedHoleFill f = FillCup(m, 0.5);
+            Assert.True(f.Apply());
+            Assert.True(f.FillEdgeLength <= 1.2 * f.TargetEdgeLength, $"{f.FillEdgeLength / f.TargetEdgeLength}");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+        }
+
+        // where the flat triangles of that fill are too small for the size of the mesh, the good ones are taken: longer than asked, but far finer than the coarse fill
+        [Fact]
+        public void ASlot_WhereFlatTrianglesDoNotCount_GetsTheFinestGoodFill()
+        {
+            DMesh3 m = Cup(0.08, 1, 20, 5000);
+            SmoothedHoleFill f = FillCup(m, 0.5);
+            Assert.True(f.Apply());
+            Assert.True(f.FillEdgeLength > 1.2 * f.TargetEdgeLength && f.FillEdgeLength < 5 * f.TargetEdgeLength, $"{f.FillEdgeLength / f.TargetEdgeLength}");
+            Assert.Equal(InnerEdges(m, f.FillTriangles), f.FillEdgeLength, 1e-9);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+        }
+
+        // a bent slot, filled without smoothing: the short edges must follow the creases of the coarse fill
+        [Fact]
+        public void ABentSlot_KeepsItsCreases()
+        {
+            DMesh3 m = Cup(0.08, 2, 20, 0, 0.6), coarse = new DMesh3(m);
+            SmoothedHoleFill f = FillCup(m, 0.5);
+            f.EnableLaplacianSmooth = false;
+            Assert.True(f.Apply());
+            Assert.True(f.FillEdgeLength <= 1.2 * f.TargetEdgeLength, $"{f.FillEdgeLength / f.TargetEdgeLength}");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            var liepa = new LiepaHoleFill(coarse, Hole(coarse));
+            Assert.True(liepa.Apply());
+            var fill = new DMesh3(new DSubmesh3(m, f.FillTriangles).SubMesh);
+            var tree = new DMeshAABBTree3(fill, true);
+            double farthest = liepa.FillTriangles.Max(t => {
+                Vector3d p = coarse.GetTriCentroid(t);
+                return Math.Sqrt(MeshQueries.TriangleDistance(fill, tree.FindNearestTriangle(p), p).DistanceSquared);
+            });
+            Assert.True(farthest < 0.5 * f.TargetEdgeLength, $"{farthest / f.TargetEdgeLength}");
+        }
+
+        // and where no fill of the asked length is sound, one with longer edges beside the long edge of the rim (the coarse fill: 28 to 42 times too coarse)
+        [Theory]
+        [InlineData(1, 0, 0.4)] [InlineData(2, 5000, 0.2)]
+        public void ABentSlot_WithoutASoundFillOfThatLength_GetsAFinerOne(int single, double far, double bend)
+        {
+            DMesh3 m = Cup(0.08, single, 20, far, bend);
+            SmoothedHoleFill f = FillCup(m, 0.5);
+            f.EnableLaplacianSmooth = false;
+            Assert.True(f.Apply());
+            Assert.True(f.FillEdgeLength > 1.2 * f.TargetEdgeLength && f.FillEdgeLength < 3 * f.TargetEdgeLength, $"{f.FillEdgeLength / f.TargetEdgeLength}");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+        }
+
         // a horn whose flat, wavy rim of N edges has more points close behind two of its corners. A box over the opening stops the smooth fill, so the flat one is
         // refined, and a body far away makes the area below which a triangle counts as degenerate large next to the short edges
         static DMesh3 HornWithClosePoints(int N, double close, double far, int points = 2)
