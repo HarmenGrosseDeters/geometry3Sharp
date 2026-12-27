@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -52,29 +52,73 @@ namespace g3
     {
         public IOReadResult Read(BinaryReader reader, ReadOptions options, IMeshBuilder builder)
         {
-            int nMeshes = reader.ReadInt32();
-            if (nMeshes < 0)      // (read as a file without meshes)
-                return new IOReadResult(IOCode.FileParsingError, "g3mesh file declares a negative number of meshes");
-            var meshes = new List<DMesh3>();
-            for (int k = 0; k < nMeshes; ++k) {
-                DMesh3 m = new DMesh3();
-                gSerialization.Restore(m, reader);
-                // a NaN or infinite vertex coordinate fails here (FileParsingError), like in the other readers, unless
-                // ReadOptions.AllowNonFiniteCoordinates is set
-                if (options == null || options.AllowNonFiniteCoordinates == false) {
-                    foreach (int vid in m.VertexIndices()) {
-                        Vector3d v = m.GetVertex(vid);
-                        if (ReadOptions.RejectsPosition(options, v.x, v.y, v.z))
-                            return ReadOptions.NonFinitePosition(v.x, v.y, v.z);
-                    }
-                }
-                meshes.Add(m);
-            }
-            // (appended only when every mesh passed: no partial result on an error)
-            foreach (DMesh3 m in meshes)
-                builder.AppendNewMesh(m);
+            MeshReadLimits limits = options != null ? options.Limits : null;
+            if (limits != null)
+                limits.BeginRead();
+            try {
+                if (limits != null && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
 
-            return new IOReadResult(IOCode.Ok, "");
+                int nMeshes = reader.ReadInt32();
+                if (nMeshes < 0)      // (read as a file without meshes)
+                    return new IOReadResult(IOCode.FileParsingError, "g3mesh file declares a negative number of meshes");
+                var meshes = new List<DMesh3>();
+                long totalVerts = 0, totalTris = 0;
+                for (int k = 0; k < nMeshes; ++k) {
+                    if (limits != null && limits.Cancel.IsCancellationRequested)
+                        return limits.CancelRead();
+                    DMesh3 m = new DMesh3();
+                    try {
+                        gSerialization.Restore(m, reader, limits, totalVerts, totalTris);
+                    } catch (gSerialization.RestoreLimitException e) {
+                        return new IOReadResult(IOCode.FileParsingError, e.Message);
+                    } catch (OperationCanceledException) when (limits != null && (limits.Cancelled || limits.Cancel.IsCancellationRequested)) {
+                        return limits.CancelRead();
+                    } catch (Exception e) {
+                        if (limits != null) {
+                            if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
+                                return limits.CancelRead();
+                            if (limits.LimitExceeded)
+                                return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
+                        }
+                        throw;
+                    }
+                    if (limits != null) {
+                        if (limits.HasVerticesLimit && m.VertexCount > limits.EffectiveVerticesCap - totalVerts)
+                            return limits.Exceed("g3mesh vertex count exceeds MaxVertices ({0})", limits.EffectiveVerticesCap);
+                        totalVerts += m.VertexCount;
+                        if (limits.HasTrianglesLimit && m.TriangleCount > limits.EffectiveTrianglesCap - totalTris)
+                            return limits.Exceed("g3mesh triangle count exceeds MaxTriangles ({0})", limits.EffectiveTrianglesCap);
+                        totalTris += m.TriangleCount;
+                        if (limits.MaxElements > 0 && totalTris > limits.MaxElements - totalVerts)
+                            return limits.Exceed("g3mesh element count exceeds MaxElements ({0})", limits.MaxElements);
+                    }
+                    // a NaN or infinite vertex coordinate fails here (FileParsingError), like in the other readers, unless
+                    // ReadOptions.AllowNonFiniteCoordinates is set
+                    if (options == null || options.AllowNonFiniteCoordinates == false) {
+                        int step = 0;
+                        foreach (int vid in m.VertexIndices()) {
+                            if (limits != null && (++step & 1023) == 0 && limits.Cancel.IsCancellationRequested)
+                                return limits.CancelRead();
+                            Vector3d v = m.GetVertex(vid);
+                            if (ReadOptions.RejectsPosition(options, v.x, v.y, v.z))
+                                return ReadOptions.NonFinitePosition(v.x, v.y, v.z);
+                        }
+                    }
+                    meshes.Add(m);
+                }
+                // (appended only when every mesh passed: no partial result on an error)
+                foreach (DMesh3 m in meshes) {
+                    if (limits != null && limits.Cancel.IsCancellationRequested)
+                        return limits.CancelRead();
+                    builder.AppendNewMesh(m);
+                }
+
+                return new IOReadResult(IOCode.Ok, "");
+            } finally {
+                if (limits != null)
+                    limits.EndRead();
+            }
         }
 
         public IOReadResult Read(TextReader reader, ReadOptions options, IMeshBuilder builder)

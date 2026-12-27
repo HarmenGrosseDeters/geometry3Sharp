@@ -120,7 +120,7 @@ namespace geometry3Sharp.Tests
         {
             double area;
             DMesh3 tool = Shape(shape, t, i => 1 + (i % 3), out area);
-            var p = new SolidBooleanPipeline(new List<DMesh3> { Block(t), tool }, D);
+            var p = new SolidBooleanPipeline(new List<DMesh3> { Block(t), tool }, D) { RepairOnRefusal = false };
             Assert.True(p.Compute(), p.Status + " " + p.Error);
             AssertClean(p);
             Assert.Equal("SheetRole,Grid,SheetRole", Names(p));
@@ -134,7 +134,7 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(v - (10 * 10 * Top - area * Depth)) <= tol, shape + " " + t + ": " + v);
 
             // None: the old route and status
-            var old = new SolidBooleanPipeline(new List<DMesh3> { Block(t), Shape(shape, t, i => 1 + (i % 3), out area) }, D) { AutomaticSteps = Auto.None };
+            var old = new SolidBooleanPipeline(new List<DMesh3> { Block(t), Shape(shape, t, i => 1 + (i % 3), out area) }, D) { RepairOnRefusal = false, AutomaticSteps = Auto.None };
             Assert.False(old.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, old.Status);
             Assert.Equal("SheetRole,Fallback,Refused", Names(old));
@@ -146,7 +146,7 @@ namespace geometry3Sharp.Tests
         {
             int booleans = 0;
             double area;
-            var p = new SolidBooleanPipeline(new List<DMesh3> { Block(0), Shape("box", 0, i => 0, out area) }, D) { ConfigureBoolean = op => booleans++ };
+            var p = new SolidBooleanPipeline(new List<DMesh3> { Block(0), Shape("box", 0, i => 0, out area) }, D) { RepairOnRefusal = false, ConfigureBoolean = op => booleans++ };
             Assert.True(p.Compute(), p.Error);
             AssertClean(p);
             Assert.Equal("SheetRole", Names(p));
@@ -169,7 +169,7 @@ namespace geometry3Sharp.Tests
         {
             const double t = 1.2e6;
             double area;
-            var p = new SolidBooleanPipeline(new List<DMesh3> { Block(t), NoisyCylinder(t, out area) }, D) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair };
+            var p = new SolidBooleanPipeline(new List<DMesh3> { Block(t), NoisyCylinder(t, out area) }, D) { RepairOnRefusal = false, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair };
             Assert.True(p.Compute(), p.Status + " " + p.Error);
             AssertClean(p);
             Assert.Equal("SheetRole,Grid,SheetRole", Names(p));
@@ -177,7 +177,7 @@ namespace geometry3Sharp.Tests
             double cell = p.Report.Route[1].Grid;
             Assert.True(Math.Abs(Near(p, t) - (500 - area * Depth)) <= 2 * cell * 20 * Depth + 1e-9 * 500);
 
-            var old = new SolidBooleanPipeline(new List<DMesh3> { Block(t), NoisyCylinder(t, out area) }, D) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair, AutomaticSteps = Auto.None };
+            var old = new SolidBooleanPipeline(new List<DMesh3> { Block(t), NoisyCylinder(t, out area) }, D) { RepairOnRefusal = false, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair, AutomaticSteps = Auto.None };
             bool done = old.Compute();
             Assert.Equal("SheetRole,Fallback,InputRepair", Names(old));
             // (what the feature buys: the repair of the open tool closes it, and the result has self-intersections)
@@ -208,11 +208,11 @@ namespace geometry3Sharp.Tests
         public void ASheetThatEndsInsideTheWorkpiece_TriesTheGridOnce_AndHasTheOldResult()
         {
             int booleans = 0;
-            var old = new SolidBooleanPipeline(PatchInside(), D) { AutomaticSteps = Auto.None, ConfigureBoolean = op => booleans++ };
+            var old = new SolidBooleanPipeline(PatchInside(), D) { RepairOnRefusal = false, AutomaticSteps = Auto.None, ConfigureBoolean = op => booleans++ };
             Assert.False(old.Compute());
             Assert.Equal(2, booleans);          // the sheet, the fallback
             booleans = 0;
-            var p = new SolidBooleanPipeline(PatchInside(), D) { ConfigureBoolean = op => booleans++ };
+            var p = new SolidBooleanPipeline(PatchInside(), D) { RepairOnRefusal = false, ConfigureBoolean = op => booleans++ };
             Assert.False(p.Compute());
             Assert.Equal(3, booleans);          // one more: the grid
             Assert.Equal("SheetRole,Grid,Fallback,Refused", Names(p));
@@ -225,8 +225,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ExactMeshBoolean.SheetRefusal.None, p.SheetReason);
 
             // with AutoRepair: the fallback goes on to the repair as before
-            var repaired = new SolidBooleanPipeline(PatchInside(), D) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair };
-            var repairedOld = new SolidBooleanPipeline(PatchInside(), D) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair, AutomaticSteps = Auto.None };
+            var repaired = new SolidBooleanPipeline(PatchInside(), D) { RepairOnRefusal = false, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair };
+            var repairedOld = new SolidBooleanPipeline(PatchInside(), D) { RepairOnRefusal = false, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair, AutomaticSteps = Auto.None };
             Assert.Equal(repairedOld.Compute(), repaired.Compute());
             Assert.Equal(repairedOld.Status, repaired.Status);
             Assert.Equal(repairedOld.Error, repaired.Error);
@@ -238,7 +238,7 @@ namespace geometry3Sharp.Tests
         {
             int booleans = 0;
             // integer coordinates: on the cell
-            var p = new SolidBooleanPipeline(new List<DMesh3> { PlainBox(0, 4), Patch(1, 3, 2) }, D) { ConfigureBoolean = op => booleans++ };
+            var p = new SolidBooleanPipeline(new List<DMesh3> { PlainBox(0, 4), Patch(1, 3, 2) }, D) { RepairOnRefusal = false, ConfigureBoolean = op => booleans++ };
             Assert.False(p.Compute());
             Assert.Equal(2, booleans);
             Assert.Equal("SheetRole,Grid,Fallback,Refused", Names(p));
@@ -255,14 +255,14 @@ namespace geometry3Sharp.Tests
             double area;
             Roles sheetSecond = new Roles { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet };
             int booleans = 0;
-            var p = new SolidBooleanPipeline(new List<DMesh3> { Block(t), Shape("box", t, i => 2, out area) }, D) { InputRoles = sheetSecond, ConfigureBoolean = op => booleans++ };
+            var p = new SolidBooleanPipeline(new List<DMesh3> { Block(t), Shape("box", t, i => 2, out area) }, D) { RepairOnRefusal = false, InputRoles = sheetSecond, ConfigureBoolean = op => booleans++ };
             Assert.False(p.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.BooleanFailed, p.Status);
             Assert.Equal(Rim, p.SheetReason);
             Assert.Empty(p.Report.Route);
             Assert.Equal(1, booleans);
 
-            var g = new SolidBooleanPipeline(new List<DMesh3> { Block(t), Shape("box", t, i => 2, out area) }, D) { InputRoles = sheetSecond, AutomaticSteps = Auto.Grid };
+            var g = new SolidBooleanPipeline(new List<DMesh3> { Block(t), Shape("box", t, i => 2, out area) }, D) { RepairOnRefusal = false, InputRoles = sheetSecond, AutomaticSteps = Auto.Grid };
             Assert.True(g.Compute(), g.Error);
             Assert.Equal("Grid", Names(g));
         }
@@ -273,7 +273,7 @@ namespace geometry3Sharp.Tests
             const double t = 1.2e6;
             double area;
             int booleans = 0;
-            var p = new SolidBooleanPipeline(new List<DMesh3> { Block(t), Shape("box", t, i => 2, out area) }, D) { InputGrid = Math.Pow(2, -60), ConfigureBoolean = op => booleans++ };
+            var p = new SolidBooleanPipeline(new List<DMesh3> { Block(t), Shape("box", t, i => 2, out area) }, D) { RepairOnRefusal = false, InputGrid = Math.Pow(2, -60), ConfigureBoolean = op => booleans++ };
             Assert.False(p.Compute());
             Assert.Equal("SheetRole,Fallback,Refused", Names(p));
             Assert.Equal(2, booleans);
@@ -291,7 +291,7 @@ namespace geometry3Sharp.Tests
             tool.AppendVertex(new Vector3d(1e15, 0, 0));       // used by no triangle: it must not coarsen the cell to 512
             Assert.Equal(SolidBooleanPipeline.DataGrid(new[] { Block(t), plainTool }), SolidBooleanPipeline.DataGrid(new[] { Block(t), tool }));
             foreach (var repair in new[] { SolidBooleanPipeline.InputRepairModes.Refuse, SolidBooleanPipeline.InputRepairModes.AutoRepair }) {
-                var p = new SolidBooleanPipeline(new List<DMesh3> { Block(t), tool }, D) { InputRepair = repair };
+                var p = new SolidBooleanPipeline(new List<DMesh3> { Block(t), tool }, D) { RepairOnRefusal = false, InputRepair = repair };
                 Assert.True(p.Compute(), p.Status + " " + p.Error);
                 AssertClean(p);
                 Assert.Equal("SheetRole,Grid,SheetRole", Names(p));
@@ -316,8 +316,8 @@ namespace geometry3Sharp.Tests
             double area;
             foreach (var repair in new[] { SolidBooleanPipeline.InputRepairModes.Refuse, SolidBooleanPipeline.InputRepairModes.AutoRepair }) {
                 int booleans = 0;
-                var p = new SolidBooleanPipeline(new List<DMesh3> { Block(t), WithFarTriangle(Shape("box", t, i => 2, out area), 1e13) }, D) { InputRepair = repair, ConfigureBoolean = op => booleans++ };
-                var old = new SolidBooleanPipeline(new List<DMesh3> { Block(t), WithFarTriangle(Shape("box", t, i => 2, out area), 1e13) }, D) { InputRepair = repair, AutomaticSteps = Auto.None };
+                var p = new SolidBooleanPipeline(new List<DMesh3> { Block(t), WithFarTriangle(Shape("box", t, i => 2, out area), 1e13) }, D) { RepairOnRefusal = false, InputRepair = repair, ConfigureBoolean = op => booleans++ };
+                var old = new SolidBooleanPipeline(new List<DMesh3> { Block(t), WithFarTriangle(Shape("box", t, i => 2, out area), 1e13) }, D) { RepairOnRefusal = false, InputRepair = repair, AutomaticSteps = Auto.None };
                 bool done = p.Compute(), oldDone = old.Compute();
                 // the cell is 8 (2^12 ulps of 1e13) against a block of 10: the snap could change the volume by more than a quarter
                 Assert.Equal(8.0, p.Report.Route[1].Grid);
@@ -341,7 +341,7 @@ namespace geometry3Sharp.Tests
             double area;
             int booleans = 0;
             Func<List<DMesh3>> inputs = () => new List<DMesh3> { Block(t), Shape("box", t, i => 2, out area) };
-            var d = new SolidBooleanPipeline(inputs(), D) { UncutSide = ExactMeshBoolean.SheetUncutSides.Inside, ConfigureBoolean = op => { if (++booleans == 2) op.Meshes[1] = Patch(1e6, 1e6 + 1, 1e6 + 2); } };
+            var d = new SolidBooleanPipeline(inputs(), D) { RepairOnRefusal = false, UncutSide = ExactMeshBoolean.SheetUncutSides.Inside, ConfigureBoolean = op => { if (++booleans == 2) op.Meshes[1] = Patch(1e6, 1e6 + 1, 1e6 + 2); } };
             bool done = d.Compute();
             Assert.Equal(3, booleans);
             Assert.False(done, "the retry with an empty result is rejected");
@@ -362,7 +362,7 @@ namespace geometry3Sharp.Tests
             double block = (snap(X0 + 0.1) - snap(X0)) * (snap(Y0 + 0.1) - snap(Y0)) * (snap(Z0 + 0.05) - snap(Z0)) / (w0x * w0y * w0z) - 1;
             double sheet = (snap(X0 + 0.1 - gap) - snap(X0 + gap)) * (snap(Y0 + 0.1 - gap) - snap(Y0 + gap)) / (((X0 + 0.1 - gap) - (X0 + gap)) * ((Y0 + 0.1 - gap) - (Y0 + gap))) - 1;
             Assert.NotEqual(0.0, block);
-            var p = new SolidBooleanPipeline(new List<DMesh3> { FarBlock(), FarSheet(gap) }, D);
+            var p = new SolidBooleanPipeline(new List<DMesh3> { FarBlock(), FarSheet(gap) }, D) { RepairOnRefusal = false };
             Assert.True(p.Compute(), p.Error);
             var m = System.Text.RegularExpressions.Regex.Match(p.Report.Route[1].Change, @"and changed the (\w+) of input (\d+) by (\S+) of it \(the largest relative change of an input\)");
             Assert.True(m.Success, p.Report.Route[1].Change);
@@ -388,14 +388,14 @@ namespace geometry3Sharp.Tests
         public void ASmallToolIsGuarded_ByTheCellOfAFarInput_ButNotWithoutIt()
         {
             double pocket = 0.03 * 0.03 * 0.03;
-            var alone = new SolidBooleanPipeline(new List<DMesh3> { Block(0), SmallPocket() }, D);
+            var alone = new SolidBooleanPipeline(new List<DMesh3> { Block(0), SmallPocket() }, D) { RepairOnRefusal = false };
             Assert.True(alone.Compute(), alone.Error);
             AssertClean(alone);
             Assert.Equal("SheetRole,Grid,SheetRole", Names(alone));
             Assert.True(Math.Abs(Volume(alone.Result) - (500 - pocket)) <= 1e-9, Volume(alone.Result).ToString());
             foreach (double x in new[] { 3e10, 1e10 }) {
                 // the far closed box moves the cell to 0.0156 or 0.0078: more than 1/64 of the pocket's width (0.075), so no retry; the pocket would grow by 13 %
-                var p = new SolidBooleanPipeline(new List<DMesh3> { Block(0), SmallPocket(), ClosedUnitBoxAt(x) }, D);
+                var p = new SolidBooleanPipeline(new List<DMesh3> { Block(0), SmallPocket(), ClosedUnitBoxAt(x) }, D) { RepairOnRefusal = false };
                 Assert.False(p.Compute(), x + " " + p.Status);
                 Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
                 Assert.Equal("SheetRole,Grid,Fallback,Refused", Names(p));
@@ -422,7 +422,7 @@ namespace geometry3Sharp.Tests
         [InlineData(5.7e6, 2e-4, false)]          // just over: 3.8e-6 / 2e-4 = 1.9e-2
         public void AThinPlate_IsCutOnTheGrid_UntilTheCellIsMoreThanAShareOfItsThickness(double t, double thickness, bool retried)
         {
-            var p = new SolidBooleanPipeline(Plate(t, thickness), D);
+            var p = new SolidBooleanPipeline(Plate(t, thickness), D) { RepairOnRefusal = false };
             bool done = p.Compute();
             if (retried) {
                 Assert.True(done, p.Status + " " + p.Error);
@@ -454,12 +454,12 @@ namespace geometry3Sharp.Tests
                 return new List<DMesh3> { Block(t), Shape("box", t, i => 2, out area), wall };
             };
             Roles roles = new Roles { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet };
-            var alone = new SolidBooleanPipeline(new List<DMesh3> { Block(t), Shape("box", t, i => 2, out area) }, D) { InputRoles = roles };
+            var alone = new SolidBooleanPipeline(new List<DMesh3> { Block(t), Shape("box", t, i => 2, out area) }, D) { RepairOnRefusal = false, InputRoles = roles };
             Assert.False(alone.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.BooleanFailed, alone.Status);
 
-            var p = new SolidBooleanPipeline(inputs(), D) { InputRoles = roles };
-            var old = new SolidBooleanPipeline(inputs(), D) { InputRoles = roles, AutomaticSteps = Auto.None };
+            var p = new SolidBooleanPipeline(inputs(), D) { RepairOnRefusal = false, InputRoles = roles };
+            var old = new SolidBooleanPipeline(inputs(), D) { RepairOnRefusal = false, InputRoles = roles, AutomaticSteps = Auto.None };
             bool done = p.Compute(), oldDone = old.Compute();
             Assert.False(done);
             Assert.Equal(oldDone, done);
@@ -468,7 +468,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Names(old), Names(p));
             Assert.DoesNotContain("Grid", Names(p));
             // Grid retries a stated sheet, as before
-            var g = new SolidBooleanPipeline(inputs(), D) { InputRoles = roles, AutomaticSteps = Auto.Grid };
+            var g = new SolidBooleanPipeline(inputs(), D) { RepairOnRefusal = false, InputRoles = roles, AutomaticSteps = Auto.Grid };
             g.Compute();
             Assert.Contains("Grid", Names(g));
         }
@@ -521,19 +521,19 @@ namespace geometry3Sharp.Tests
         {
             // the sheet ends 1 or 1.5 micro-units inside the block's faces (the cell is 3.8e-6): the default takes it as meant to be flush and cuts the
             // block in half; None with Refuse refuses, None with AutoRepair closes the sheet and cuts nothing
-            var p = new SolidBooleanPipeline(new List<DMesh3> { FarBlock(), FarSheet(gap) }, D);
+            var p = new SolidBooleanPipeline(new List<DMesh3> { FarBlock(), FarSheet(gap) }, D) { RepairOnRefusal = false };
             Assert.True(p.Compute(), p.Status + " " + p.Error);
             AssertClean(p);
             Assert.Equal("SheetRole,Grid,SheetRole", Names(p));
             Assert.Equal(Math.Pow(2, -18), p.Report.Route[1].Grid);
             Assert.True(Math.Abs(FarVolume(p.Result) - 2.5e-4) < 1e-6, FarVolume(p.Result).ToString());
 
-            var refuse = new SolidBooleanPipeline(new List<DMesh3> { FarBlock(), FarSheet(gap) }, D) { AutomaticSteps = Auto.None };
+            var refuse = new SolidBooleanPipeline(new List<DMesh3> { FarBlock(), FarSheet(gap) }, D) { RepairOnRefusal = false, AutomaticSteps = Auto.None };
             Assert.False(refuse.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, refuse.Status);
             // (AutoRepair closed the flat sheet with a fill that lies on it, which cut nothing: a coincident-face self-intersection, so since
             // owner 2026-11-22 the repaired copy is refused, RepairSelfIntersectionTests)
-            var repair = new SolidBooleanPipeline(new List<DMesh3> { FarBlock(), FarSheet(gap) }, D) { AutomaticSteps = Auto.None, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair };
+            var repair = new SolidBooleanPipeline(new List<DMesh3> { FarBlock(), FarSheet(gap) }, D) { RepairOnRefusal = false, AutomaticSteps = Auto.None, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair };
             Assert.False(repair.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, repair.Status);
             Assert.Contains("MeshAutoRepair closed it into a self-intersecting mesh", repair.Error);
@@ -548,7 +548,7 @@ namespace geometry3Sharp.Tests
             // the bucket's rim is 1e-6 under the top face (the cell is 3.8e-6): by default the rim lands in the face and the pocket is open (one shell);
             // None with AutoRepair closes the bucket with a lid and leaves an enclosed cavity under the skin (two shells)
             Func<DMesh3> tool = () => OpenBox(new Vector3d(X0 + 0.03, Y0 + 0.03, Z0 + 0.01), new Vector3d(X0 + 0.07, Y0 + 0.07, 0), Z0 + 0.05 - 1e-6);
-            var p = new SolidBooleanPipeline(new List<DMesh3> { FarBlock(), tool() }, D);
+            var p = new SolidBooleanPipeline(new List<DMesh3> { FarBlock(), tool() }, D) { RepairOnRefusal = false };
             Assert.True(p.Compute(), p.Status + " " + p.Error);
             AssertClean(p);
             Assert.Equal("SheetRole,Grid,SheetRole", Names(p));
@@ -556,10 +556,10 @@ namespace geometry3Sharp.Tests
             double pocket = 0.04 * 0.04 * 0.04;
             Assert.True(Math.Abs(FarVolume(p.Result) - (5e-4 - pocket)) < 1e-6, FarVolume(p.Result).ToString());
 
-            var refuse = new SolidBooleanPipeline(new List<DMesh3> { FarBlock(), tool() }, D) { AutomaticSteps = Auto.None };
+            var refuse = new SolidBooleanPipeline(new List<DMesh3> { FarBlock(), tool() }, D) { RepairOnRefusal = false, AutomaticSteps = Auto.None };
             Assert.False(refuse.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, refuse.Status);
-            var repair = new SolidBooleanPipeline(new List<DMesh3> { FarBlock(), tool() }, D) { AutomaticSteps = Auto.None, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair };
+            var repair = new SolidBooleanPipeline(new List<DMesh3> { FarBlock(), tool() }, D) { RepairOnRefusal = false, AutomaticSteps = Auto.None, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair };
             Assert.True(repair.Compute(), repair.Error);
             Assert.Equal(2, Shells(repair.Result));
         }
@@ -605,7 +605,7 @@ namespace geometry3Sharp.Tests
             const double t = 1.2e5;
             Similarity s = Similarity.ByName(frame);
             DMesh3 tool = rim == "corners" ? Frustum(t, Corners, Inner, i => 2) : rim == "midpoints" ? Frustum(t, Midpoints, InnerSmall, i => 2) : Frustum(t, CornersAndEdgePoint, InnerFive, i => 2);
-            Func<SolidBooleanPipeline.AutomaticStepModes, SolidBooleanPipeline> make = mode => new SolidBooleanPipeline(new List<DMesh3> { Invariance.Transformed(Block(t), s), Invariance.Transformed(tool, s) }, D) { AutomaticSteps = mode };
+            Func<SolidBooleanPipeline.AutomaticStepModes, SolidBooleanPipeline> make = mode => new SolidBooleanPipeline(new List<DMesh3> { Invariance.Transformed(Block(t), s), Invariance.Transformed(tool, s) }, D) { RepairOnRefusal = false, AutomaticSteps = mode };
             SolidBooleanPipeline p = make((Auto)2), none = make(Auto.None);       // (2: the default, GridBeforeFallback, by value so that this test compiles against the base library, where the default is None)
             bool done = p.Compute();
             Assert.False(none.Compute());
@@ -635,7 +635,7 @@ namespace geometry3Sharp.Tests
             int a2 = doubled.AppendVertex(doubled.GetVertex(a)), b2 = doubled.AppendVertex(doubled.GetVertex(b)), c2 = doubled.AppendVertex(doubled.GetVertex(c)), d2 = doubled.AppendVertex(doubled.GetVertex(d));
             doubled.AppendTriangle(a2, c2, b2); doubled.AppendTriangle(a2, d2, c2);
             Assert.True(ExactMeshBoolean.IsWindingClosed(doubled));
-            var p = new SolidBooleanPipeline(new List<DMesh3> { Block(t), Shape("box", t, i => 2, out area), doubled }, D);
+            var p = new SolidBooleanPipeline(new List<DMesh3> { Block(t), Shape("box", t, i => 2, out area), doubled }, D) { RepairOnRefusal = false };
             Assert.True(p.Compute(), p.Status + " " + p.Error + " " + (p.Report.Route.Count > 1 ? p.Report.Route[1].Change : ""));
             AssertClean(p);
             Assert.Equal("SheetRole,Grid,SheetRole", Names(p));
@@ -676,11 +676,11 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(frame);
             const double t = 1.2e5;
-            var reference = new SolidBooleanPipeline(Flush(t), D);
+            var reference = new SolidBooleanPipeline(Flush(t), D) { RepairOnRefusal = false };
             Assert.True(reference.Compute(), reference.Error);
             AssertClean(reference);
             Assert.Equal("SheetRole,Grid,SheetRole", Names(reference));
-            var p = new SolidBooleanPipeline(Flush(t).Select(m => Invariance.Transformed(m, s)).ToList(), D);
+            var p = new SolidBooleanPipeline(Flush(t).Select(m => Invariance.Transformed(m, s)).ToList(), D) { RepairOnRefusal = false };
             bool done = p.Compute();
             if (!s.IsRotated) {
                 // every frame without a rotation keeps the faces parallel to the axes, so the snap puts the rim in the face: the run cuts on the route of the
@@ -712,7 +712,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ComputeTwice_OnOneInstance_GivesTheSameRouteAndResult()
         {
-            var p = new SolidBooleanPipeline(Flush(1.2e6), D);
+            var p = new SolidBooleanPipeline(Flush(1.2e6), D) { RepairOnRefusal = false };
             Assert.True(p.Compute(), p.Error);
             string route = Names(p);
             DMesh3 first = p.Result;
@@ -727,7 +727,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 first = null;
             for (int i = 0; i < 4; ++i) {
-                var p = new SolidBooleanPipeline(Flush(1.2e6), D);
+                var p = new SolidBooleanPipeline(Flush(1.2e6), D) { RepairOnRefusal = false };
                 Assert.True(p.Compute(), p.Error);
                 if (first == null) first = p.Result;
                 else Assert.Equal("", Invariance.Difference(first, p.Result));

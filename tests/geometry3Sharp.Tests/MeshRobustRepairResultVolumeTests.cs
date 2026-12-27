@@ -169,6 +169,7 @@ namespace geometry3Sharp.Tests
                 m.AppendTriangle(m.AppendVertex(box.GetVertex(t.a)), m.AppendVertex(box.GetVertex(t.c)), m.AppendVertex(box.GetVertex(t.b)));
             }
             MeshRobustRepair r = Repair(m, 5000);
+            r.KeepRepeatsForTests = true;       // (dropped, they leave nothing to read twice)
             Assert.True(r.Apply());
             Assert.True(r.UsedFullReading);
             Assert.InRange(r.MeasuredVolumeIoU, 0.99, 1);

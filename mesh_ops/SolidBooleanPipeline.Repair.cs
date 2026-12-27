@@ -245,6 +245,7 @@ namespace gs
                 robustRefusal = robust.ResultReason != "" ? robust.ResultReason : "Apply() returned false";
                 return null;
             }
+            robust.CloseContacts();       // (as for RepairOnRefusal: what touches in the solid touches in the copy)
             if (ExactMeshBoolean.IsWindingClosed(robust.Mesh) && robust.Mesh.TriangleCount > 0) {
                 repaired = robust.Mesh;
                 return new SolidBooleanInputRepair { Index = i, Copy = repaired, Method = "MeshRobustRepair", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds, ResultReason = robust.ResultReason, UnclearShellsFilled = robust.UnclearShellsFilled, HollowSpacesPutBack = robust.HollowSpacesPutBack };
@@ -684,9 +685,10 @@ namespace gs
             report.OnlyContacts = false;
             if (countCrossings && report.NotCleanReason == "self-intersections") {
                 if (MeshRepairMetrics.SelfIntersectionsAtMost(mesh, pairCap) > pairCap) {
-                    // (more intersecting pairs than the cap: not counted, so that a heavily self-intersecting result does not make the check
-                    // expensive; it cannot be told that they are contacts only)
-                    report.SelfIntersectingTriangles = -1;
+                    // (more intersecting pairs than the cap: crossings are not counted, so that a heavily self-intersecting result does not make the check expensive. Whether there is
+                    // one at all is still asked, with the vertices at one position as one, as below: it stops at the first. A solid of many parts that touch has that many pairs too)
+                    report.OnlyContacts = report.ContactsResult > 0 && MeshRepairMetrics.SelfIntersectionsByPosition(mesh, 0) == 0;
+                    report.SelfIntersectingTriangles = report.OnlyContacts ? 0 : -1;
                     return;
                 }
                 report.SelfIntersectingTriangles = CrossingTrianglesOfAll(mesh).Count;

@@ -228,6 +228,32 @@ namespace g3cli.Tests
             Assert.StartsWith("the repair lost surface of a solid (eg a thin wall) of the input: 25", Commands.LossWarning(repair));
         }
 
+        // one bar above a box that is gone, and a gap between two boxes that is filled: small shares of the area, long pieces
+        [Fact]
+        public void LossWarning_NamesASingleLongPiece()
+        {
+            static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1)
+            {
+                return new TrivialBox3Generator() { Box = new Box3d(new Vector3d(x0 + x1, y0 + y1, z0 + z1) / 2, new Vector3d(x1 - x0, y1 - y0, z1 - z0) / 2) }.Generate().MakeDMesh();
+            }
+            static DMesh3 Two(DMesh3 a, DMesh3 b) { new MeshEditor(a).AppendMesh(b); return a; }
+            foreach (bool filled in new[] { false, true }) {
+                DMesh3 result = filled ? Box(0, 0, 0, 2, 1, 1) : Box(0, 0, 0, 1, 1, 1);
+                var repair = new MeshRobustRepair(filled ? Two(Box(0, 0, 0, 1, 1, 1), Box(1.1, 0, 0, 2, 1, 1)) : Two(Box(0, 0, 0, 1, 1, 1), Box(0.1, 0.5, 1.1, 0.3, 0.52, 1.12))) {
+                    RepairF = x => new DMesh3(result), PassThroughCleanParts = false, ExactResolve = false, AlphaWrapFallback = false, CheckLostComponents = false, MinVolumeIoU = 0
+                };
+                Assert.True(repair.Apply(), repair.ResultReason);
+                var o = new JsonObject();
+                Commands.AddLosses(o, repair);
+                Assert.Equal(new[] { filled ? "narrow_space" : "outer_surface" }, o["result_losses"].AsArray().Select(S));
+                Assert.Equal(filled, D(o["filled_piece_length"]) > 0.3);
+                Assert.Equal(filled == false, D(o["lost_piece_length"]) > 0.1);
+                string text = Commands.LossWarning(repair);
+                Assert.StartsWith(filled ? "the repair filled space of the input (eg a bore or a narrow gap), the longest piece " : "the repair lost surface of a solid (eg a thin wall) of the input: 0.3 % of its area, the longest piece 11", text);
+                Assert.EndsWith(" % of its diagonal", text);
+            }
+        }
+
         [Fact]
         public void LossWarning_NamesASheetThatBecameAPlate()
         {
@@ -262,6 +288,60 @@ namespace g3cli.Tests
             Commands.AddLosses(o, repair);
             Assert.Equal(new[] { "unclear_hollow_space" }, o["result_losses"].AsArray().Select(S));
             Assert.Equal("a wall in several bodies together was read as a hollow space, it can also be a body stored inside out: 1", Commands.LossWarning(repair));
+        }
+
+        [Fact]
+        public void LossWarning_NamesAClosedSpaceThatIsPartlyFilled()
+        {
+            // a cube of 2 x 2 x 2 cells without the one at the corner, and over the notch the outer faces of the cube again: a file that does not say whether the notch is solid
+            // (the walls of the notch have vertices of their own, 27 to 53: an edge of a DMesh3 has two triangles at the most)
+            var a = new DMesh3();
+            for (int i = 0; i < 54; ++i)
+                a.AppendVertex(new Vector3d(i / 9 % 3, i / 3 % 3, i % 3));
+            int[] step = { 9, 3, 1 };
+            for (int cell = 0; cell < 8; ++cell) {
+                for (int axis = 0; axis < 3; ++axis) {
+                    int[] c = { cell >> 2, cell >> 1 & 1, cell & 1 };
+                    bool upper = c[axis] == 1;
+                    int u = step[(axis + 1) % 3], v = step[(axis + 2) % 3], low = 9 * c[0] + 3 * c[1] + c[2], up = low + step[axis];
+                    void quad(int o, bool outward) { a.AppendTriangle(o, outward ? o + u : o + v, o + u + v); a.AppendTriangle(o, o + u + v, outward ? o + v : o + u); }
+                    if (upper)
+                        quad(up, true);         // (the outer faces, over the notch too)
+                    else
+                        quad(low, false);
+                    if (cell == 7)
+                        quad(27 + low, true);       // (the walls of the notch: outward from the cells beside it)
+                }
+            }
+            Assert.Equal(2 * 27, a.TriangleCount);
+            var repair = new MeshRobustRepair(a);
+            Assert.True(repair.Apply(), repair.ResultReason);
+            var o = new JsonObject();
+            Commands.AddLosses(o, repair);
+            Assert.Contains("divided_space", o["result_losses"].AsArray().Select(S));
+            Assert.InRange(D(o["divided_space_share"]), 0.02, 0.08);        // (half of 1 of 8 at the most)
+            Assert.Contains("the repair filled a part of a space that the file closes on all sides (eg a notch with its own walls and faces over it): at least ", Commands.LossWarning(repair));
+        }
+
+        [Fact]
+        public void LossWarning_NamesEnclosedSpaceThatIsEmpty()
+        {
+            // a box of side 1 with an opening in its top, and a closed box beside it: a wrap with a small alpha goes in and leaves a skin of the first
+            DMesh3 a = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, 0.5 * Vector3d.One), EdgeVertices = 11, NoSharedVertices = false }.Generate().MakeDMesh();
+            foreach (int t in a.TriangleIndices().ToArray()) {
+                Vector3d c = a.GetTriCentroid(t);
+                if (c.z > 0.49 && Math.Abs(c.x) < 0.1 && Math.Abs(c.y) < 0.1)
+                    a.RemoveTriangle(t);
+            }
+            new MeshEditor(a).AppendMesh(new GridBox3Generator() { Box = new Box3d(new Vector3d(1, 0, 0), 0.3 * Vector3d.One), EdgeVertices = 5, NoSharedVertices = false }.Generate().MakeDMesh());
+            var repair = new MeshRobustRepair(a) { RepairF = x => new DMesh3(x), ExactResolve = false, SolidifyResolution = 1, NoClusterRepair = true, WrapRelativeAlpha = 40, WrapRelativeOffset = 400 };
+            Assert.True(repair.Apply(), repair.ResultReason);
+            var o = new JsonObject();
+            Commands.AddLosses(o, repair);
+            Assert.Contains("enclosed_space", o["result_losses"].AsArray().Select(S));
+            Assert.InRange(repair.WrapMissingVolumeShare, 0.7, 0.9);
+            string percent = (100 * repair.WrapMissingVolumeShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Contains("space that the input's surface encloses is empty in the result: " + percent + " % ", Commands.LossWarning(repair));
         }
 
         [Fact]
