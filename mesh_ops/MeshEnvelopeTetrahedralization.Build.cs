@@ -116,6 +116,18 @@ namespace gs
         }
 
 
+        // Points of one flat face that are off its plane by rounding (a model that was turned) have tets between them that are flat up to rounding. Such a tet cannot be cut, and where two bodies touch it can take the
+        // wrong side and leave a face between them in the border. So every point moves by at most half of far in each direction: much more than rounding, and much less than what counts as on a plane (Delta). Points
+        // at one place stay together
+        void MovePoints(double far)
+        {
+            S = new DMesh3(S, true); var random = new Random(1); var to = new Dictionary<Vector3d, Vector3d>();
+            foreach (int v in S.VertexIndices().ToArray()) {
+                Vector3d p = S.GetVertex(v); if (!to.TryGetValue(p, out Vector3d q)) to[p] = q = p + far * new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
+                S.SetVertex(v, q);
+            }
+        }
+
         int[] Background()
         {
             double h = EdgeLength * diagonal;
