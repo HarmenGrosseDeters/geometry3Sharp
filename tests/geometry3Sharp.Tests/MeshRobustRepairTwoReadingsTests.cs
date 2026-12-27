@@ -50,9 +50,10 @@ namespace geometry3Sharp.Tests
             return soup;
         }
         static DMesh3 TouchingBoxes() => Joined(Box(Vector3d.Zero, 2), Box(new Vector3d(4, 0, 0), 2));
-        static MeshRobustRepair Repaired(DMesh3 input, bool plainOnly = false)
+        // (keepRepeats: a closed box with copies that run the other way fits together without them, and is no case for a second reading. Kept, they are one)
+        static MeshRobustRepair Repaired(DMesh3 input, bool plainOnly = false, bool keepRepeats = false)
         {
-            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, plainReadingOnly = plainOnly, MaxLostSurfaceShare = 1 };
+            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, plainReadingOnly = plainOnly, KeepRepeatsForTests = keepRepeats, MaxLostSurfaceShare = 1 };
             r.Apply();
             return r;
         }
@@ -74,7 +75,7 @@ namespace geometry3Sharp.Tests
                     DMesh3 input = copies ? Soup(Box(Vector3d.Zero, 2), seed, twice: t => t % 3 == 0) : Soup(TouchingBoxes(), seed, turned: t => t % 5 == 0);
                     DMesh3 asStored = null;
                     foreach (DMesh3 m in new[] { input, Reversed(input) }) {
-                        MeshRobustRepair r = Repaired(m);
+                        MeshRobustRepair r = Repaired(m, false, copies);
                         AssertRight(r, copies ? 64 : 128, 0.02);
                         // (a file that is inside out as a whole is read as if it were not)
                         if (r.UsedFullReading && asStored != null)
@@ -82,7 +83,7 @@ namespace geometry3Sharp.Tests
                         asStored = r.UsedFullReading ? r.Mesh : null;
                         if (r.UsedFullReading) {
                             ++used;
-                            Assert.True(MeshRobustRepairLoss.Share(m, Repaired(m, true).Mesh, 1e-3, null) > MeshRobustRepairLoss.MaxShare);
+                            Assert.True(MeshRobustRepairLoss.Share(m, Repaired(m, true, copies).Mesh, 1e-3, null) > MeshRobustRepairLoss.MaxShare);
                         }
                     }
                 }
@@ -96,7 +97,7 @@ namespace geometry3Sharp.Tests
             int kept = 0;
             for (int seed = 0; seed < 8; ++seed) {
                 DMesh3 input = Soup(Box(Vector3d.Zero, 2), seed, twice: t => t % 3 == 0);
-                MeshRobustRepair plain = Repaired(input, true), r = Repaired(input);
+                MeshRobustRepair plain = Repaired(input, true, true), r = Repaired(input, false, true);
                 if (r.UsedFullReading)
                     continue;
                 ++kept;
@@ -118,9 +119,9 @@ namespace geometry3Sharp.Tests
                 Index3i t = box.GetTriangle(tid);
                 input.AppendTriangle(input.AppendVertex(box.GetVertex(t.a)), input.AppendVertex(box.GetVertex(t.c)), input.AppendVertex(box.GetVertex(t.b)));
             }
-            Assert.InRange(Invariance.Volume(Repaired(input, true).Mesh), 40, 62);
+            Assert.InRange(Invariance.Volume(Repaired(input, true, true).Mesh), 40, 62);
             // (at the default resolution: a coarser solidify may be farther from the surface before that counts as lost)
-            var r = new MeshRobustRepair(new DMesh3(input));
+            var r = new MeshRobustRepair(new DMesh3(input)) { KeepRepeatsForTests = true };
             r.Apply();
             Assert.True(r.UsedFullReading);
             AssertRight(r, 64);
