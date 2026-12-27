@@ -438,6 +438,8 @@ namespace geometry3Sharp.Tests
                     DMesh3 given = Invariance.Transformed(m, sim);
                     return MeshRobustRepairHollows.Count(given, given, Invariance.Transformed(result, sim)).Filled + "";
                 };
+                // (a wrap has solid around every wall)
+                Assert.Equal(0, MeshRobustRepairHollows.Count(Invariance.Transformed(input, sim), Invariance.Transformed(input, sim), Invariance.Transformed(body, sim), wrap: true).Filled);
                 Assert.Equal(sim.Name + ": 1 0 0 0 0", sim.Name + ": " + count(input, body) + " " + count(input, Joined(body, Box(new Vector3d(0, 0, 0.74), new Vector3d(0.5, 0.5, 0.2), false)))
                     + " " + count(input, low) + " " + count(outward, body) + " " + count(input, half));
             }

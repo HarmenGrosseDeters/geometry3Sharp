@@ -282,11 +282,11 @@ namespace gs
             DMesh3 reading = (coreInputWasGiven ? givenWelded : null) ?? input;
             if (MeshRobustRepairHollows.HasInnerShell(reading) == false)
                 return false;
-            Func<DMesh3, DMesh3> withWalls = m => (NoHollowsPutBack ? null : MeshRobustRepairHollows.WithWalls(reading, input, m, CheckSelfIntersections, CancelF, resolves)) ?? m;
-            DMesh3 walled = withWalls(result);
+            Func<DMesh3, bool, DMesh3> withWalls = (m, wrap) => (NoHollowsPutBack ? null : MeshRobustRepairHollows.WithWalls(reading, input, m, CheckSelfIntersections, CancelF, resolves, wrap)) ?? m;
+            DMesh3 walled = withWalls(result, false);
             MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, input, walled);
             // (not by the number: one filled in exchange for another, smaller one is a loss)
-            return counts.Filled > counts.Thin && (RefuseFilledHollows || MeshRobustRepairHollows.FillsAnother(reading, input, walled, withWalls(fallback)));
+            return counts.Filled > counts.Thin && (RefuseFilledHollows || MeshRobustRepairHollows.FillsAnother(reading, input, walled, withWalls(fallback, UsedAlphaWrap)));
         }
         // is a loop of an open part that crosses itself empty in the result and solid in the fallback? (inside of a body, a loop that runs backwards)
         bool digs_a_hollow(DMesh3 input, DMesh3 result, DMesh3 fallback)

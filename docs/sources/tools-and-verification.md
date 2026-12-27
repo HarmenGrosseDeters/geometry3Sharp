@@ -295,6 +295,17 @@ Independent local verification tools and runtime-fetched datasets only; no libra
 | Thingi10K (`Thingi10K/Thingi10K` on Hugging Face) | Individual per-model licenses; fetched locally at runtime via `benchmarks/BooleanComparison/data/thingi_pairs.py`, only dataset IDs recorded |
 | Pinned public `.3mf` repositories listed in `run_group_a.py` (`THREEMF_GITHUB_SOURCES`, `THREEMF_HF_SOURCES`) | BSD-2-Clause (`3MFConsortium/3mf-samples`, `3MFConsortium/lib3mf`, `HPInc/go3mf`, `sscargal/lib3mf-rs`), MIT (`SamiSalah221/3mf-to-glb`, `sevagjb/PrintView3D`, `DVOpenLabs/snapmaker-studio`, `mrdoob/three.js`, `mikedh/trimesh`, `bdlucas1/diff3d`, `cavoco/Preview3MF`, `akshaymaloo/filament`), and CC-BY-4.0 (`luotao969/ai3dmesh-3d-printable-stl-3mf-samples`); fetched locally at runtime from pinned commit SHAs, nothing committed |
 
+## 3MF manufacturing extensions (`io/ThreeMFExtensions.cs`, `io/BeamLattice3.cs`)
+
+Implemented directly from the public 3MF Consortium specifications; no third-party code is copied or ported.
+
+| Specification | URL and use |
+|---|---|
+| 3MF Core Specification (including `basematerials`) | https://github.com/3MFConsortium/spec_core — core package layout, `<basematerials>`, `pid`/`pindex`/`p1`/`p2`/`p3` rules |
+| 3MF Materials and Properties Extension | https://github.com/3MFConsortium/spec_materials — `<m:colorgroup>` and `<m:color>` `#RRGGBB[AA]` hex color semantics |
+| 3MF Triangle Sets Extension | https://github.com/3MFConsortium/spec_triangle_sets — `<t:trianglesets>`, `<t:triangleset>`, `<t:ref>`, and inclusive `<t:refrange>` |
+| 3MF Beam Lattice Extension | https://github.com/3MFConsortium/spec_beam_lattice — `<b:beamlattice>`, `<b:beams>`, `<b:beam>`, and `hemisphere`/`sphere`/`butt` cap modes |
+
 ## .NET 11 compatibility
 
 - Microsoft, [.NET 11 Decimal and BigInteger floating-point conversion changes](https://learn.microsoft.com/en-us/dotnet/core/compatibility/core-libraries/11/decimal-biginteger-floating-point-conversions) and [.NET 11 Math.Round with digits changes](https://learn.microsoft.com/en-us/dotnet/core/compatibility/core-libraries/11/math-round-digits): runtime behavior investigated in [DOTNET11_COMPATIBILITY_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/DOTNET11_COMPATIBILITY_2026-12.md).

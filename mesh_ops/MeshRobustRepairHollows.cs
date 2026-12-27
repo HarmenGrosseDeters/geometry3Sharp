@@ -13,7 +13,7 @@ namespace gs
     /// modelled inside another, which the input does not say. Points where a winding number does not decide (between 1/4 and 3/4 off a whole number of shells, near a
     /// hole of the input) do not count. A gap too thin for random points of its box is judged at points halfway between its two sides. A shell of which more than a
     /// fifth lies outside the others is a part that overlaps them, not one inside. Under a hole of the body around a wall that runs inward the winding number is between: there the result
-    /// decides, which has closed the hole. A wall across several bodies, in the box of none of them, is asked for too; it must not reach out of them. WithWalls puts the walls of the filled ones back. Deterministic (fixed seed per shell, no sum across threads).
+    /// decides, which has closed the hole (not a wrap, see judge). A wall across several bodies, in the box of none of them, is asked for too; it must not reach out of them. WithWalls puts the walls of the filled ones back. Deterministic (fixed seed per shell, no sum across threads).
     /// </summary>
     internal static class MeshRobustRepairHollows
     {
@@ -117,9 +117,10 @@ namespace gs
             }
         }
 
-        public static Counts Count(DMesh3 reading, DMesh3 given, DMesh3 result, bool parallel = true)
+        // (wrap: result is an alpha wrap)
+        public static Counts Count(DMesh3 reading, DMesh3 given, DMesh3 result, bool parallel = true, bool wrap = false)
         {
-            return count(judge(reading, given, result, parallel));
+            return count(judge(reading, given, result, parallel, wrap));
         }
 
         /// <summary> does result fill a hollow space of the input that other does not fill? One that is thin (see Counts) in result does not count </summary>
@@ -165,7 +166,9 @@ namespace gs
             public bool Thin;           // a filled hollow space: nowhere thicker than MaxThin of the body of the result around it
         }
 
-        static Shell[] judge(DMesh3 reading, DMesh3 given, DMesh3 result, bool parallel)
+        // wrap: result is an alpha wrap. It lies around every surface at a distance, so a wall that runs inward has solid on all its sides there wherever it stands: where the winding number of the input
+        // is between, that says nothing, eg of a body stored inside out in front of an open sheet that is bent around it
+        static Shell[] judge(DMesh3 reading, DMesh3 given, DMesh3 result, bool parallel, bool wrap = false)
         {
             if (reading.TriangleCount == 0 || result.TriangleCount == 0)
                 return new Shell[0];
@@ -209,7 +212,7 @@ namespace gs
                     double all = tree.FastWindingNumber(p), rest = all - w, asGiven = givenTree == tree ? all : givenTree.FastWindingNumber(p);
                     bool emptyAsGiven = Math.Abs(asGiven) <= 0.25;
                     // (under a hole of the body around it the winding number of a hollow space is not near 0. The result says how the hole was closed: with the wall in its solid it is one)
-                    if (w <= -0.75 && rest >= 0.5 && rest < 0.75 && emptyAsGiven == false && asGiven < 0.25 && wallInSolid()) {
+                    if (wrap == false && w <= -0.75 && rest >= 0.5 && rest < 0.75 && emptyAsGiven == false && asGiven < 0.25 && wallInSolid()) {
                         ++hollow;
                         if (4 * outside <= Points && solid(p)) ++hollowFilled;
                         return;
@@ -475,13 +478,13 @@ namespace gs
         /// cross nothing, and the whole must be clean. Some may stay filled: see Count. counts: those of result, before anything is put back. ofAWall: the input is itself such a wall, so the
         /// repairs of its walls put back none
         /// </summary>
-        public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF, MeshRobustRepairResolves keep = null)
+        public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF, MeshRobustRepairResolves keep = null, bool wrap = false)
         {
-            return WithWalls(reading, given, result, checkSelfIntersections, cancelF, out _, keep: keep);
+            return WithWalls(reading, given, result, checkSelfIntersections, cancelF, out _, keep: keep, wrap: wrap);
         }
-        public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF, out Counts counts, bool ofAWall = false, MeshRobustRepairResolves keep = null)
+        public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF, out Counts counts, bool ofAWall = false, MeshRobustRepairResolves keep = null, bool wrap = false)
         {
-            Shell[] shells = judge(reading, given, result, true);
+            Shell[] shells = judge(reading, given, result, true, wrap);
             counts = count(shells);
             var filled = new List<Shell>();
             foreach (Shell s in shells)
