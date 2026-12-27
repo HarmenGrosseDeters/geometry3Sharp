@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Threading;
 
 // Box tree: opt-in flat-array layout for FindNearestTriangle (#3369 experiment, off by default)
 namespace g3
@@ -16,7 +17,7 @@ namespace g3
         /// <summary>
         /// Experiment switch (#3369): when true, <see cref="FindNearestTriangle(Vector3d, double)"/> and
         /// <see cref="FindNearestTriangle(Vector3d, out double, double)"/> build and query flat box and
-        /// leaf-ordered triangle corner arrays. Off by default.
+        /// leaf-ordered triangle corner arrays once enough queries have run to amortize the copy. Off by default.
         /// </summary>
         internal bool UseFlatNearest = UseFlatNearestDefault;
 
@@ -44,20 +45,40 @@ namespace g3
         FlatNearestTri[] flat_nearest_tris;
         int flat_nearest_build_gen;
         volatile int flat_nearest_built_gen = -1;
+        int flat_nearest_queries;
+        int flat_nearest_build_count;
         readonly object flat_nearest_lock = new object();
 
-        // Invalidate flat nearest cache on Build().
+        // Query-count threshold before building the flat arrays on demand.
+        // Scales linearly with triangle count (flat copy is O(N), per-query savings are O(log N)):
+        // 256 + N / 32 gives ~580 queries at 10k tris, ~1,981 at 55k tris, ~4,096 at 123k tris,
+        // and ~12,877 at 404k tris — matching the measured break-even query counts (~330–15,168)
+        // so short and early-refused runs allocate 0 bytes and pay no copy time while heavy callers
+        // trigger the flat arrays promptly.
+        internal static int FlatNearestThreshold(int triangleCount)
+        {
+            return 256 + (triangleCount >> 5);
+        }
+
+        internal int FlatNearestBuildThreshold => FlatNearestThreshold(mesh.TriangleCount);
+        internal int FlatNearestQueryCount => Volatile.Read(ref flat_nearest_queries);
+        internal int FlatNearestBuildCount => Volatile.Read(ref flat_nearest_build_count);
+
+        // Invalidate flat nearest cache and reset query threshold counter on Build().
         void drop_flat_nearest()
         {
-            flat_nearest_build_gen++;
-            flat_nearest_built_gen = -1;
-            flat_nearest_boxes = null;
-            flat_nearest_tris = null;
+            lock (flat_nearest_lock) {
+                flat_nearest_build_gen++;
+                flat_nearest_built_gen = -1;
+                flat_nearest_queries = 0;
+                flat_nearest_boxes = null;
+                flat_nearest_tris = null;
+            }
         }
 
         /// <summary>
-        /// Explicitly build (or rebuild if stale) the flat nearest arrays for the current built tree.
-        /// Used by benchmarks to time flat copy construction separately from tree Build() and queries.
+        /// Explicitly build (or rebuild if stale) the flat nearest arrays for the current built tree,
+        /// bypassing the lazy query-count threshold. Used by benchmarks and tests.
         /// </summary>
         internal void EnsureFlatNearestBuilt()
         {
@@ -66,7 +87,7 @@ namespace g3
             int gen = flat_nearest_build_gen;
             if (flat_nearest_built_gen != gen) {
                 lock (flat_nearest_lock) {
-                    if (flat_nearest_built_gen != gen) {
+                    if (flat_nearest_build_gen == gen && flat_nearest_built_gen != gen) {
                         build_flat_nearest();
                         flat_nearest_built_gen = gen;
                     }
@@ -92,7 +113,7 @@ namespace g3
         void build_flat_nearest()
         {
             int nOrig = box_centers.size;
-            if (nOrig == 0 || root_index < 0) {
+            if (mesh.TriangleCount == 0 || nOrig == 0 || root_index < 0) {
                 flat_nearest_boxes = null;
                 flat_nearest_tris = null;
                 return;
@@ -193,6 +214,7 @@ namespace g3
 
             flat_nearest_tris = tris;
             flat_nearest_boxes = boxes;
+            Interlocked.Increment(ref flat_nearest_build_count);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -204,23 +226,58 @@ namespace g3
             return dx * dx + dy * dy + dz * dz;
         }
 
-        int find_nearest_tri_flat_entry(Vector3d p, ref double fNearestSqr)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool try_get_flat_nearest(out FlatNearestBox[] boxes, out FlatNearestTri[] tris)
         {
-            // Volatile read of flat_nearest_built_gen first establishes acquire ordering before reading arrays.
+            // Volatile read of flat_nearest_built_gen establishes acquire ordering before reading arrays.
             int gen = flat_nearest_build_gen;
-            if (flat_nearest_built_gen != gen) {
-                lock (flat_nearest_lock) {
+            if (flat_nearest_built_gen == gen) {
+                boxes = flat_nearest_boxes;
+                tris = flat_nearest_tris;
+                return boxes != null;
+            }
+            return try_build_flat_nearest_slow(gen, out boxes, out tris);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        bool try_build_flat_nearest_slow(int gen, out FlatNearestBox[] boxes, out FlatNearestTri[] tris)
+        {
+            boxes = null;
+            tris = null;
+            if (mesh.TriangleCount == 0 || root_index < 0 || box_centers.size == 0)
+                return false;
+
+            int threshold = FlatNearestThreshold(mesh.TriangleCount);
+            int count = Volatile.Read(ref flat_nearest_queries);
+            if (count < threshold)
+                count = Interlocked.Increment(ref flat_nearest_queries);
+            if (count < threshold)
+                return false;
+
+            // Non-blocking try-lock: one thread builds the flat arrays while concurrent callers
+            // answer immediately via the bit-identical reference traversal without stalling.
+            if (Monitor.TryEnter(flat_nearest_lock)) {
+                try {
+                    if (flat_nearest_build_gen != gen)
+                        return false;
                     if (flat_nearest_built_gen != gen) {
                         build_flat_nearest();
                         flat_nearest_built_gen = gen;
                     }
+                } finally {
+                    Monitor.Exit(flat_nearest_lock);
                 }
+                boxes = flat_nearest_boxes;
+                tris = flat_nearest_tris;
+                return boxes != null;
             }
+            return false;
+        }
 
-            FlatNearestBox[] boxes = flat_nearest_boxes;
-            FlatNearestTri[] tris = flat_nearest_tris;
+        int find_nearest_tri_flat_entry(Vector3d p, ref double fNearestSqr)
+        {
             int tNearID = DMesh3.InvalidID;
-            if (boxes == null) {
+            if (!try_get_flat_nearest(out FlatNearestBox[] boxes, out FlatNearestTri[] tris)) {
                 find_nearest_tri(root_index, p, ref fNearestSqr, ref tNearID);
                 return tNearID;
             }

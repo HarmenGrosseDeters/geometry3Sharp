@@ -1061,10 +1061,171 @@ static class Program
         return 0;
     }
 
+    static int RunLazyShort(string dataDir, int rounds)
+    {
+        int halfCores = Math.Max(1, Environment.ProcessorCount / 2);
+        var models = LoadSelection(dataDir);
+        int[] shortCounts = { 1, 10, 50, 200 };
+        Console.WriteLine($"# Item 1 Benchmark: Lazy Build Threshold on Short Runs & Concurrent Crossover ({models.Count} Thingi10K models, rounds={rounds})");
+        Console.WriteLine("## Part A: Very Short Runs (fresh tree per round, query-only time, 0 flat bytes expected)");
+        Console.WriteLine("| model | tris | thresh | Q=1 old->new (us) | Q=10 old->new (us) | Q=50 old->new (us) | Q=200 old->new (us) | Q=200 delta | Q=200 ctrl | flat B |");
+        Console.WriteLine("|---|---:|---:|---|---|---|---|---:|---:|---:|");
+        Console.Out.Flush();
+
+        var q200Deltas = new List<double>();
+        var q200Ctrls = new List<double>();
+        var crossRows = new List<string>();
+        var crossDeltas = new List<double>();
+        var crossCtrls = new List<double>();
+        long sink = 0;
+
+        for (int mi = 0; mi < models.Count; ++mi) {
+            var (id, path, _) = models[mi];
+            DMesh3 mesh = StandardMeshReader.ReadMesh(path);
+            var refTree = new DMeshAABBTree3(mesh, true);
+            int thresh = DMeshAABBTree3.FlatNearestThreshold(mesh.TriangleCount);
+            int crossQ = Math.Max(40000, thresh * 5);
+            var (qNear, _, _) = GenerateQueries(mesh, refTree, crossQ, 20261227 + mi * 17);
+
+            // Warm-up JIT
+            for (int w = 0; w < 200; ++w)
+                sink ^= refTree.FindNearestTriangle(qNear[w], out _);
+
+            string[] cellStr = new string[shortCounts.Length];
+            double q200Pct = 0, q200Ctrl = 0;
+            long maxFlatBytes = 0;
+
+            for (int ci = 0; ci < shortCounts.Length; ++ci) {
+                int qN = shortCounts[ci];
+                double[] tOld = new double[rounds], tNew = new double[rounds];
+                double[] cA = new double[rounds], cB = new double[rounds];
+                for (int r = 0; r < rounds; ++r) {
+                    long hA, hB;
+                    if ((r & 1) == 0) {
+                        var a = new DMeshAABBTree3(mesh, true) { UseFlatNearest = false };
+                        tOld[r] = RunQueryBatchSubset(a, qNear, qN, out hA);
+                        var b = new DMeshAABBTree3(mesh, true) { UseFlatNearest = true };
+                        tNew[r] = RunQueryBatchSubset(b, qNear, qN, out hB);
+                        if (b.FlatNearestMemoryBytes > maxFlatBytes) maxFlatBytes = b.FlatNearestMemoryBytes;
+                    } else {
+                        var b = new DMeshAABBTree3(mesh, true) { UseFlatNearest = true };
+                        tNew[r] = RunQueryBatchSubset(b, qNear, qN, out hB);
+                        if (b.FlatNearestMemoryBytes > maxFlatBytes) maxFlatBytes = b.FlatNearestMemoryBytes;
+                        var a = new DMeshAABBTree3(mesh, true) { UseFlatNearest = false };
+                        tOld[r] = RunQueryBatchSubset(a, qNear, qN, out hA);
+                    }
+                    if (hA != hB) throw new InvalidOperationException($"Short-run mismatch on {id} Q={qN}");
+                    sink ^= hA;
+
+                    if (qN == 200) {
+                        if ((r & 1) == 0) {
+                            var ca = new DMeshAABBTree3(mesh, true) { UseFlatNearest = false };
+                            cA[r] = RunQueryBatchSubset(ca, qNear, qN, out _);
+                            var cb = new DMeshAABBTree3(mesh, true) { UseFlatNearest = false };
+                            cB[r] = RunQueryBatchSubset(cb, qNear, qN, out _);
+                        } else {
+                            var cb = new DMeshAABBTree3(mesh, true) { UseFlatNearest = false };
+                            cB[r] = RunQueryBatchSubset(cb, qNear, qN, out _);
+                            var ca = new DMeshAABBTree3(mesh, true) { UseFlatNearest = false };
+                            cA[r] = RunQueryBatchSubset(ca, qNear, qN, out _);
+                        }
+                    }
+                }
+                double mOldUs = Median(tOld) * 1000.0;
+                double mNewUs = Median(tNew) * 1000.0;
+                cellStr[ci] = string.Format(Inv, "{0:F0}->{1:F0}", mOldUs, mNewUs);
+                if (qN == 200) {
+                    q200Pct = 100.0 * (mNewUs - mOldUs) / mOldUs;
+                    q200Ctrl = 100.0 * (Median(cB) - Median(cA)) / Median(cA);
+                    q200Deltas.Add(q200Pct);
+                    q200Ctrls.Add(q200Ctrl);
+                }
+            }
+
+            Console.WriteLine(string.Format(Inv,
+                "| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {7:+0.0;-0.0}% | {8:+0.0;-0.0}% | {9} |",
+                id, mesh.TriangleCount, thresh, cellStr[0], cellStr[1], cellStr[2], cellStr[3], q200Pct, q200Ctrl, maxFlatBytes));
+            Console.Out.Flush();
+
+            // Part B: Natural lazy trigger under multi-threaded load (fresh tree -> crossQ queries on halfCores threads)
+            double[] mtOld = new double[rounds], mtNew = new double[rounds];
+            double[] mtCA = new double[rounds], mtCB = new double[rounds];
+            int maxBuilds = 0;
+            for (int r = 0; r < rounds; ++r) {
+                long hA, hB;
+                if ((r & 1) == 0) {
+                    var a = new DMeshAABBTree3(mesh, true) { UseFlatNearest = false };
+                    mtOld[r] = RunQueryBatch(a, qNear, halfCores, out hA);
+                    var b = new DMeshAABBTree3(mesh, true) { UseFlatNearest = true };
+                    mtNew[r] = RunQueryBatch(b, qNear, halfCores, out hB);
+                    if (b.FlatNearestBuildCount != 1)
+                        throw new InvalidOperationException($"Expected exactly 1 flat build on {id}, got {b.FlatNearestBuildCount}");
+                    maxBuilds = Math.Max(maxBuilds, b.FlatNearestBuildCount);
+                } else {
+                    var b = new DMeshAABBTree3(mesh, true) { UseFlatNearest = true };
+                    mtNew[r] = RunQueryBatch(b, qNear, halfCores, out hB);
+                    if (b.FlatNearestBuildCount != 1)
+                        throw new InvalidOperationException($"Expected exactly 1 flat build on {id}, got {b.FlatNearestBuildCount}");
+                    maxBuilds = Math.Max(maxBuilds, b.FlatNearestBuildCount);
+                    var a = new DMeshAABBTree3(mesh, true) { UseFlatNearest = false };
+                    mtOld[r] = RunQueryBatch(a, qNear, halfCores, out hA);
+                }
+                if (hA != hB) throw new InvalidOperationException($"MT lazy mismatch on {id}");
+                sink ^= hA;
+
+                if ((r & 1) == 0) {
+                    var ca = new DMeshAABBTree3(mesh, true) { UseFlatNearest = false };
+                    mtCA[r] = RunQueryBatch(ca, qNear, halfCores, out _);
+                    var cb = new DMeshAABBTree3(mesh, true) { UseFlatNearest = false };
+                    mtCB[r] = RunQueryBatch(cb, qNear, halfCores, out _);
+                } else {
+                    var cb = new DMeshAABBTree3(mesh, true) { UseFlatNearest = false };
+                    mtCB[r] = RunQueryBatch(cb, qNear, halfCores, out _);
+                    var ca = new DMeshAABBTree3(mesh, true) { UseFlatNearest = false };
+                    mtCA[r] = RunQueryBatch(ca, qNear, halfCores, out _);
+                }
+            }
+            double mOldMt = Median(mtOld), mNewMt = Median(mtNew);
+            double pctMt = 100.0 * (mNewMt - mOldMt) / mOldMt;
+            double ctrlMt = 100.0 * (Median(mtCB) - Median(mtCA)) / Median(mtCA);
+            crossDeltas.Add(pctMt);
+            crossCtrls.Add(ctrlMt);
+            crossRows.Add(string.Format(Inv,
+                "| {0} | {1} | {2} | {3} | {4:F1} -> {5:F1} ms | {6:+0.0;-0.0}% | {7:+0.0;-0.0}% | {8} | ok |",
+                id, mesh.TriangleCount, thresh, crossQ, mOldMt, mNewMt, pctMt, ctrlMt, maxBuilds));
+        }
+
+        Console.WriteLine(string.Format(Inv,
+            "Part A (Q=200 fresh tree) MEDIAN: delta={0:+0.0;-0.0}% (min={1:+0.0;-0.0}%, max={2:+0.0;-0.0}%), control={3:+0.0;-0.0}%",
+            Median(q200Deltas.ToArray()), q200Deltas.Min(), q200Deltas.Max(), Median(q200Ctrls.ToArray())));
+        Console.WriteLine();
+        Console.WriteLine($"## Part B: Multi-threaded Lazy Trigger ({halfCores}T, fresh tree -> Q queries incl. lazy flat build)");
+        Console.WriteLine("| model | tris | thresh | Q | old -> new (incl. lazy build) | delta | ctrl | builds | bit-equal |");
+        Console.WriteLine("|---|---:|---:|---:|---|---:|---:|---:|---|");
+        foreach (string row in crossRows) Console.WriteLine(row);
+        Console.WriteLine(string.Format(Inv,
+            "Part B ({0}T lazy crossover) MEDIAN: delta={1:+0.0;-0.0}% (min={2:+0.0;-0.0}%, max={3:+0.0;-0.0}%), control={4:+0.0;-0.0}% (sink={5})",
+            halfCores, Median(crossDeltas.ToArray()), crossDeltas.Min(), crossDeltas.Max(), Median(crossCtrls.ToArray()), sink));
+        return 0;
+    }
+
+    static double RunQueryBatchSubset(DMeshAABBTree3 tree, Vector3d[] qs, int count, out long hash)
+    {
+        var sw = Stopwatch.StartNew();
+        long h = 0;
+        for (int i = 0; i < count; ++i) {
+            int tid = tree.FindNearestTriangle(qs[i], out double dsq);
+            h ^= ((long)tid * 1000003L) ^ BitConverter.DoubleToInt64Bits(dsq);
+        }
+        sw.Stop();
+        hash = h;
+        return sw.Elapsed.TotalMilliseconds;
+    }
+
     static int Main(string[] args)
     {
         if (args.Length < 2) {
-            Console.Error.WriteLine("Usage: FlatNearestBenchmark <profile|bench|users-offset|users-remesh|users-remesh-inline> <thingi-dir> [qCount] [rounds] ...");
+            Console.Error.WriteLine("Usage: FlatNearestBenchmark <profile|bench|lazy-short|users-offset|users-remesh|users-remesh-inline> <thingi-dir> [qCount] [rounds] ...");
             return 2;
         }
         string mode = args[0];
@@ -1076,6 +1237,8 @@ static class Program
             return RunProfile(dataDir, qCount, rounds);
         if (mode == "bench")
             return RunBench(dataDir, qCount, rounds);
+        if (mode == "lazy-short")
+            return RunLazyShort(dataDir, rounds);
         if (mode == "users-offset") {
             var models = LoadSelection(dataDir);
             double relD = args.Length > 4 ? double.Parse(args[4], Inv) : 0.05;

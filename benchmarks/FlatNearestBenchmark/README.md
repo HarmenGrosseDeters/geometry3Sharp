@@ -9,6 +9,7 @@ Supply a temporary directory outside the repository containing `selection.csv` a
 ```bash
 dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- profile <thingi-dir> 4000 5
 dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- bench <thingi-dir> 4000 5
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- lazy-short <thingi-dir> 4000 5
 dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-offset <thingi-dir> 0 5 0.05 serial 0 10
 dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-offset <thingi-dir> 0 5 0.05 parallel 0,1,2,5,6
 dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-remesh <thingi-dir> 0 5 0 10
@@ -38,12 +39,13 @@ Machine: Linux x86-64, 4-core Intel Xeon @ 2.00 GHz (38.5 MB L3), .NET 10, Relea
 | Flat memory | **129.4 B/tri** | 1.29–49.59 MB (56 B/box + 80 B/tri) | — |
 | Payoff queries (1T warm) | **5,669** near / **1,426** inside / **900** far | 365–15,168 near | — |
 
-### Step 4 — Real Users (whole run, 5 interleaved rounds, 100% bit-identical output meshes)
+### Step 4 — Real Users & Lazy Query-Count Gate (`256 + N / 32`, non-blocking `Monitor.TryEnter`)
 
 | Caller | Median (`OLD -> NEW`) | Range | `OLD -> OLD` Control |
 |---|---|---|---|
-| `MeshOffset` (`d=+0.05*diag`, serial, 5 `Success` models) | **-28.5%** | -40.7% to -25.4% | -0.7% |
-| `MeshOffset` (`d=+0.05*diag`, parallel, 5 `Success` models) | **-25.5%** | -34.9% to -23.4% | -0.7% |
-| `MeshOffset` (5 `InvalidInput` early-refusal models, serial) | **+0.2%** | -4.3% to **+5.6%** (`1458678`) | -1.5% |
+| `MeshOffset` (`d=+0.05*diag`, parallel, 5 `Success` models, lazy gate) | **-25.0%** | -36.3% to -22.0% | -0.6% |
+| `MeshOffset` (5 `InvalidInput` early-refusal models, serial, 9 rounds, lazy gate) | **0.0%** | -1.2% to +0.8% (`1458678`: **-0.9%**, was +5.6%) | -0.5% |
+| Short runs (`Q = 1, 10, 50, 200`, 10 models, fresh tree, lazy gate) | **+1.2%** (`Q=200`) | `0 B` flat memory on all 10 models (`Q=1`: 8–26 us) | +2.5% |
+| Multi-threaded lazy crossover (`2T`, `Q = max(40k, 5*thresh)`, 10 models) | **-26.5%** | -37.6% to +4.8% (1 build/tree, bit-equal) | +0.9% |
 | `Remesher` (`AfterRefinement`, 10 models, default parallel proj) | **-3.65%** | -9.4% to +0.1% | +1.05% |
 | `Remesher` (`Inline`, 3 models `0,1,2`) | **-13.8%** | -16.5% to -8.3% | -0.4% |
