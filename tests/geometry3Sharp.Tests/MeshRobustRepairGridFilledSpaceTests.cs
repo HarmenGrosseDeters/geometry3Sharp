@@ -64,6 +64,44 @@ namespace geometry3Sharp.Tests
             Assert.True(Solid(on.Mesh, 4, 3, 1.5), "the block is there");
         }
 
+        /// <summary>
+        /// a body stored inside out in the open space under the roof (#3930; a web model: a figure in front of a bent sheet). The roof has most of the directions around it, as a body with a large hole would,
+        /// and the wrap lies around it at a distance: a little solid on all its sides makes it no wall in the solid, which the wrap would have filled
+        /// </summary>
+        [Fact]
+        public void ABodyInsideOutUnderTheRoof_IsNoHollowSpaceThatTheWrapFills()
+        {
+            const double z = 3.8, half = 0.4;
+            DMesh3 figure = Box(4 - half, 3 - half, z - half, 4 + half, 3 + half, z + half);
+            figure.ReverseOrientation();
+            DMesh3 given = Join(Attic(), figure);
+            Assert.InRange(new DMeshAABBTree3(given, true).WindingNumber(new Vector3d(4, 3, z)), -0.5, -0.25);
+            MeshRobustRepair on = Grid(given, MeshRobustRepair.InputWraps.GridFilledSpaces);
+            Assert.True(on.Apply(), on.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, on.ResultPath);
+            Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, on.InputWrapReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh, true));
+            Assert.True(Solid(on.Mesh, 4, 3, z), "the body is there");
+            Assert.False(Solid(on.Mesh, 2, 3, 4.5), "the attic is open");
+        }
+
+        /// <summary> the same body where the wrap is the only result: it keeps its solid, and nothing is refused </summary>
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void ABodyInsideOutUnderTheRoof_StaysSolidInAWrap(bool wallsPutBack)
+        {
+            DMesh3 figure = Box(3.6, 2.6, 3.4, 4.4, 3.4, 4.2);
+            figure.ReverseOrientation();
+            MeshRobustRepair r = Grid(Join(Attic(), figure), MeshRobustRepair.InputWraps.None);
+            r.SkipSolidifyForTests = true;
+            r.NoHollowsPutBack = wallsPutBack == false;
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
+            Assert.False(r.HollowSpacesPutBack);
+            Assert.Equal(0, r.HollowSpacesFilled);
+            Assert.True(Solid(r.Mesh, 4, 3, 3.8), "the body is there");
+        }
+
         [Fact]
         public void TwiceOnOneInstance_TheSameWrap_WithTheNumberToo()
         {
