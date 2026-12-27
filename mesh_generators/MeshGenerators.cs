@@ -38,7 +38,8 @@ namespace g3
 
         /// <summary>
         /// "Normal" meshes are counter-clockwise (normals point outward). Unity is CW though...
-        /// Set to true to reverse the triangle orientation.
+        /// Set to true to reverse the triangle orientation. Only the winding changes: the vertex normals still point outward, as a
+        /// left-handed engine (eg Unity) needs them; taken counter-clockwise, they then oppose the faces.
         /// </summary>
         public bool Clockwise = false;
 
