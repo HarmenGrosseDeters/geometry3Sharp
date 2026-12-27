@@ -358,6 +358,21 @@ namespace gs
         /// </summary>
         public bool RequireSameTopology = true;
         /// <summary>
+        /// where faces of the input cross, RequireSameTopology compares nothing, and for several shells its sums can hide a lost body. true (default): Fidelity.SolidTopology says for the result whether its parts, through holes and hollow spaces are those of the
+        /// input's solid, and ShapeNote what differs or why it could not be checked. It costs an exact boolean of such an input, crossing or of several shells. The tets and the status are the same with and without it. Not used if no limit is set
+        /// </summary>
+        public bool CheckCrossingInput = true;
+        /// <summary>
+        /// true: a Success also has the parts, through holes and hollow spaces of the input's solid where faces of the input cross (TetMeshFidelity.SolidTopology is not Different). An input where that cannot be checked
+        /// passes. Finer tries and status as for MaxVolumeError. Default false: only reported (CheckCrossingInput)
+        /// </summary>
+        public bool RequireSameSolid = false;
+        /// <summary>
+        /// true: Fidelity.WholeSurfaceDistance says how far the surfaces of the result and the input are apart, between their vertices too. Only reported: MaxRelativeDistance limits the distance at the
+        /// vertices. The tets and the status are the same with and without it. Not used if no limit is set. Default false: it took 5 to 10 % of the default's time on 100 real models (#2964)
+        /// </summary>
+        public bool MeasureDistance = false;
+        /// <summary>
         /// the finer tries if the result misses MaxVolumeError, MaxRelativeDistance or RequireSameTopology, 0 to 3 (default 3): RelativeAlpha times 2.5 and RelativeOffset times 4, then times 5 and 25/3 (from the
         /// defaults 100 / 2400 and 200 / 5000), about 6 and 23 times the tets. The third is for thin
         /// walls: the size of the second with a finer offset, and it runs only if the volume alone is missed and most of the error comes from the offset. Counts["fidelity_retries"] says how many ran; the options themselves are not changed.

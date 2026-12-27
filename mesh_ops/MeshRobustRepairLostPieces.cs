@@ -117,7 +117,8 @@ namespace gs
                     if (Math.Abs(made.FastWindingNumber(points[i])) <= MeshRobustRepairLostArea.SolidWinding)
                         lost[i] = 1;
                     // (a sheet that bounds no solid lies in the middle of a plate that was made of it: ThickenedSurfaceShare)
-                    else if (solid[i] && askFilled)
+                    // (each of its samples is asked: a cell at the foot of a fin has samples outside, and others inside the solid that no one saw)
+                    else if (solid[i] && askFilled && seen(tree, points[i], normals[i], rays, diagonal))
                         lost[i] = 2;
                 }
             });
