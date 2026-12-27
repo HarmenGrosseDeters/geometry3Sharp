@@ -211,14 +211,15 @@ namespace gs
         /// Opt-in (default false, #2623): when the result is Success but still not band certified (after RefineUncertified, if that is on), the offset is computed once more
         /// on a grid of half the cell (CellSize or RelativeCellSize halved, up to 8 times the nodes) with the tolerance of the requested cell (BandTolerance, or half the
         /// requested cell), and that result replaces the first only if it is Success, within the band (BandDeviation at most BandTolerance), closed and manifold, no worse in
-        /// SelfIntersectionFree and not less complete: SurfaceComplete, or else the first result is not SurfaceComplete either and MissingBound does not grow. A grid
+        /// SelfIntersectionFree and not less complete: SurfaceComplete, or else the first result is not SurfaceComplete either and MissingBound does not grow. A first result
+        /// that is within the band and only lacks surface (or crosses itself) is replaced only by a certified one. A grid
         /// over MaxGridNodes / MaxStoredNodes, a cancel or a finer result that fails one of these leave the first result as it was (FinerCellUsed false). UsedCellSize and the
         /// refine outputs then describe the finer result. Changes the output only where it is on and the result was not certified.
         /// </summary>
         public bool FallbackToFinerCell;
         /// <summary> with FallbackToFinerCell: the result is that of the grid of half the cell </summary>
         public bool FinerCellUsed;
-        /// <summary> with FallbackToFinerCell: the second computation was made (the first result was Success and not certified, no cancel) </summary>
+        /// <summary> with FallbackToFinerCell: the second computation was made (the first result was Success and not certified, no cancel; with CheckMissingSurface off: not within the band) </summary>
         public bool FinerCellTried;
         /// <summary> with FinerCellTried: the status of the second computation (GridTooLarge where its grid was over the node limits; Success does not mean it was kept, see FinerCellUsed) </summary>
         public Status FinerCellStatus;
@@ -316,7 +317,7 @@ namespace gs
             bool ok = compute_attempts();
             if (!ok && AllowCoarserCell && ResultStatus == Status.GridTooLarge && !CancelF())
                 ok = coarser_cell_retry();
-            if (ok && !CoarserCellUsed && FallbackToFinerCell && ResultStatus == Status.Success && Result != null && !bandWithin && UncertifiedTriangles > 0 && !CancelF())
+            if (ok && !CoarserCellUsed && FallbackToFinerCell && ResultStatus == Status.Success && Result != null && finer_cell_can_help() && !CancelF())
                 finer_cell_fallback();
             return ok;
         }
@@ -348,7 +349,15 @@ namespace gs
             return true;
         }
 
-        // (FallbackToFinerCell) the same offset on a grid of half the cell with the tolerance of the requested cell; kept only if it is within the band and lacks no more surface
+        // (without CheckMissingSurface nothing is certified, whatever the cell is: then only triangles off the band count)
+        bool finer_cell_can_help()
+        {
+            if (!bandWithin) return UncertifiedTriangles > 0;
+            return !SelfIntersectionFree || (CheckMissingSurface && !SurfaceComplete);
+        }
+
+        // (FallbackToFinerCell) the same offset on a grid of half the cell with the tolerance of the requested cell; kept only if it is within the band and lacks no more surface,
+        // and in place of a result that is within the band already only if it is certified (four times the triangles for a part of what was missing is no gain)
         void finer_cell_fallback()
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -367,6 +376,7 @@ namespace gs
             if (SelfIntersectionFree && !o.SelfIntersectionFree) return;
             // (the band side says nothing about surface that is missing: the finer run has the same limit of the repair on smaller cells and can lose what the first had)
             if (!o.SurfaceComplete && (SurfaceComplete || o.MissingBound > MissingBound)) return;
+            if (bandWithin && !o.BandCertified) return;
             long firstMs = 0; foreach (var kv in PhaseMilliseconds) firstMs += kv.Value;
             new Snapshot(o).Restore(this);
             PhaseMilliseconds["first"] = firstMs;
