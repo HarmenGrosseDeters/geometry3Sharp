@@ -73,7 +73,7 @@ namespace gs
             });
             return across;
         }
-        static void larger_first(List<int> found, AxisAlignedBox3d[] boxes)
+        internal static void larger_first(List<int> found, AxisAlignedBox3d[] boxes)
         {
             found.Sort((a, b) => {
                 int c = MeshRobustRepairLostParts.diagonal(boxes[b]).CompareTo(MeshRobustRepairLostParts.diagonal(boxes[a]));

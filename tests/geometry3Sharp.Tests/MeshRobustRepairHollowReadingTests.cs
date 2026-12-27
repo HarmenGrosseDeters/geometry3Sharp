@@ -98,6 +98,67 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        /// <summary> a wall in several bodies together can be a hollow space or a body inside out, the file does not say which: the result has the space and counts it </summary>
+        [Fact]
+        public void AHollowSpaceAcrossSeveralBodies_IsCounted()
+        {
+            Func<double, DMesh3> hollow = y => Box(new Vector3d(0, y, 0), new Vector3d(0.7, 0.6, 0.6), false);
+            DMesh3 two = Joined(Left(), Right(4), hollow(0)), core = Joined(two, Box(new Vector3d(0.02, 0, 0), new Vector3d(0.67, 0.58, 0.58)));
+            // each body has its own, and a pair more to the right
+            DMesh3 pairs = Joined(two, Box(new Vector3d(-0.85, 0, 0), new Vector3d(0.1, 0.1, 0.1), false), MeshTransformed(two, new Vector3d(5, 0, 0)));
+            // the box of the wall lies in the box of the first body, but the wall does not lie in that body
+            DMesh3 angle = Joined(Box(new Vector3d(-0.5, 0, -1), new Vector3d(0.5, 1, 2)), Box(new Vector3d(0.5, 0, 0), new Vector3d(0.5, 1, 1)), hollow(0));
+            DMesh3 mirror = new DMesh3(two);
+            mirror.ReverseOrientation();
+            // none: in one body (another one touches it, or it lies in both), a part that reaches out, and a body inside out beside others
+            DMesh3 one = Joined(Box(Vector3d.Zero, new Vector3d(1, 1, 1)), Box(new Vector3d(1.5, 0, 0), new Vector3d(0.5, 1, 1)), hollow(0));
+            DMesh3 both = Joined(Box(Vector3d.Zero, new Vector3d(1, 1, 1)), Box(new Vector3d(0.6, 0, 0), new Vector3d(1, 1, 1)), hollow(0));
+            DMesh3 outside = Joined(Left(), Right(), hollow(0.5));
+            DMesh3 beside = Joined(Left(), Box(new Vector3d(0.5, 0, 0), new Vector3d(0.5, 1, 1), false), Box(new Vector3d(1.5, 0, 0), new Vector3d(0.5, 1, 1)));
+            foreach (Similarity sim in Similarity.All()) {
+                string counts = string.Join(" ", new[] { two, core, pairs, angle, mirror, one, both, outside, beside }.Select(m => Repaired(Invariance.Transformed(m, sim)).HollowSpacesAcrossBodies));
+                Assert.Equal(sim.Name + " 1 1 2 1 1 0 0 0 0", sim.Name + " " + counts);
+            }
+            // twice on one instance, the second time with none
+            var again = new MeshRobustRepair(new DMesh3(two)) { SolidifyResolution = 48 };
+            Assert.True(again.Apply());
+            again.Mesh = new DMesh3(one);
+            Assert.True(again.Apply());
+            Assert.Equal(0, again.HollowSpacesAcrossBodies);
+        }
+        static DMesh3 MeshTransformed(DMesh3 mesh, Vector3d by)
+        {
+            var m = new DMesh3(mesh);
+            MeshTransforms.Translate(m, by);
+            return m;
+        }
+
+        /// <summary> a wall that the result does not have as a hollow space is not counted </summary>
+        [Fact]
+        public void AWallAcrossSeveralBodies_ThatTheResultFills_IsNotCounted()
+        {
+            DMesh3 file = Joined(Left(), Right(), Box(Vector3d.Zero, new Vector3d(0.7, 0.6, 0.6), false)), solid = Box(Vector3d.Zero, new Vector3d(1, 1, 1));
+            MeshRobustRepairHollowsAcross walls = MeshRobustRepairHollowsAcross.Find(file, () => false);
+            Assert.Equal("0 1", walls.CountKept(solid) + " " + walls.CountKept(Joined(solid, Box(Vector3d.Zero, new Vector3d(0.7, 0.6, 0.6), false))));
+            Assert.Null(MeshRobustRepairHollowsAcross.Find(file, () => true));
+            Assert.Null(MeshRobustRepairHollowsAcross.Find(Joined(Left(), Right(), solid), () => false));
+        }
+
+        /// <summary> the boolean pipeline names it for the input that it repairs, and sets no mark for it </summary>
+        [Fact]
+        public void AHollowSpaceAcrossSeveralBodies_IsNamedByThePipeline()
+        {
+            DMesh3 open = Box(new Vector3d(5, 0, 0), new Vector3d(0.5, 0.5, 0.5), true, 3);
+            open.RemoveTriangle(0);
+            DMesh3 input = Joined(Left(), Right(), Box(Vector3d.Zero, new Vector3d(0.7, 0.6, 0.6), false), open);
+            var p = new SolidBooleanPipeline(new List<DMesh3> { input, Box(new Vector3d(0, 5, 0), new Vector3d(1, 1, 1)) }, ExactMeshBoolean.Operations.Union) { RepairOnRefusal = true };
+            Assert.True(p.Compute(), p.Status + ": " + p.Error);
+            Assert.Equal(8 - 1.4 * 1.44 + 1 + 8, Invariance.Volume(p.Result), 6);
+            Assert.Equal(1, p.Report.RepairedInputs.Single(r => r.Index == 0).HollowSpacesAcrossBodies);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+            Assert.Contains(p.Report.Route, step => (step.Change ?? "").Contains("in several bodies together taken for hollow spaces: 1"));
+        }
+
         /// <summary> what stands in a hollow across several bodies lies in those bodies too: it is not turned, and it stays in the result </summary>
         [Fact]
         public void ABodyInAHollowSpaceAcrossSeveralBodies_IsKept()
