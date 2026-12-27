@@ -1,0 +1,441 @@
+using System;
+using g3;
+using Godot;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Godot.Tests
+{
+    public class GodotMeshDataTests
+    {
+        static DMesh3 MakeAttributedCube(Vector3d origin, double size, bool multiGroup = false)
+        {
+            var mesh = new DMesh3(bWantNormals: true, bWantColors: true, bWantUVs: true, bWantTriGroups: multiGroup);
+            Vector3d[] p =
+            {
+                origin + new Vector3d(0, 0, 0),
+                origin + new Vector3d(size, 0, 0),
+                origin + new Vector3d(size, size, 0),
+                origin + new Vector3d(0, size, 0),
+                origin + new Vector3d(0, 0, size),
+                origin + new Vector3d(size, 0, size),
+                origin + new Vector3d(size, size, size),
+                origin + new Vector3d(0, size, size),
+            };
+            for (int i = 0; i < 8; ++i)
+            {
+                var info = new NewVertexInfo(p[i])
+                {
+                    bHaveN = true,
+                    n = new Vector3f(0, 1, 0),
+                    bHaveC = true,
+                    c = new Vector3f(i / 8.0f, (i % 4) / 4.0f, 0.5f),
+                    bHaveUV = true,
+                    uv = new Vector2f(i / 8.0f, (i % 2) * 0.25f + 0.125f)
+                };
+                mesh.AppendVertex(info);
+            }
+
+            // Outward CCW faces.
+            int[][] tris =
+            {
+                new[] { 0, 2, 1, 42 }, new[] { 0, 3, 2, 42 }, // -Z
+                new[] { 4, 5, 6, 7  }, new[] { 4, 6, 7, 7  }, // +Z
+                new[] { 0, 1, 5, 100 }, new[] { 0, 5, 4, 100 }, // -Y
+                new[] { 3, 6, 2, 7  }, new[] { 3, 7, 6, 7  }, // +Y
+                new[] { 0, 4, 7, 42 }, new[] { 0, 7, 3, 42 }, // -X
+                new[] { 1, 2, 6, 100 }, new[] { 1, 6, 5, 100 }, // +X
+            };
+            foreach (int[] t in tris)
+                mesh.AppendTriangle(t[0], t[1], t[2], multiGroup ? t[3] : -1);
+
+            MeshNormals.QuickCompute(mesh);
+            return mesh;
+        }
+
+        static double SignedVolume(DMesh3 mesh, Vector3d origin)
+            => MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), vid => mesh.GetVertex(vid) - origin).x;
+
+        static double SignedVolume(GodotSurfaceData s)
+        {
+            double sum = 0.0;
+            for (int i = 0; i < s.Indices.Length; i += 3)
+            {
+                Vector3d a = s.Vertices[s.Indices[i]].ToG3d();
+                Vector3d b = s.Vertices[s.Indices[i + 1]].ToG3d();
+                Vector3d c = s.Vertices[s.Indices[i + 2]].ToG3d();
+                sum += a.Dot(b.Cross(c));
+            }
+            return sum / 6.0;
+        }
+
+        [Fact]
+        public void SingleSurface_RoundTrip_PreservesVolumeManifoldAndAttributes()
+        {
+            DMesh3 src = MakeAttributedCube(Vector3d.Zero, 2.0, multiGroup: false);
+            double srcVol = SignedVolume(src, Vector3d.Zero);
+            Assert.Equal(8.0, srcVol, 12);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(src, checkSelfIntersections: true));
+
+            GodotMeshData data = src.ToGodotMeshData(new GodotMeshExportOptions { FlipWinding = true, FlipV = true });
+            Assert.Single(data.Surfaces);
+            Assert.Equal(8, data.TotalVertexCount);
+            Assert.Equal(12, data.TotalTriangleCount);
+
+            GodotSurfaceData s = data.Surfaces[0];
+            // Default FlipWinding = true turns CCW into Godot CW, negating raw index cross-product volume
+            // while keeping outward vertex normals untouched.
+            Assert.Equal(-8.0, SignedVolume(s), 6);
+            Assert.NotNull(s.Normals);
+            Assert.NotNull(s.UVs);
+            Assert.NotNull(s.Colors);
+            for (int i = 0; i < s.Vertices.Length; ++i)
+            {
+                Vector3d centerDir = s.Vertices[i].ToG3d() - new Vector3d(1, 1, 1);
+                Assert.True(centerDir.Dot(s.Normals![i].ToG3d()) > 0.0);
+            }
+
+            DMesh3 back = data.ToDMesh3(new GodotMeshImportOptions { FlipWinding = true, FlipV = true, PreserveFaceGroups = false });
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(back, checkSelfIntersections: true));
+            Assert.Equal(src.VertexCount, back.VertexCount);
+            Assert.Equal(src.TriangleCount, back.TriangleCount);
+            Assert.Equal(8.0, SignedVolume(back, Vector3d.Zero), 12);
+            Assert.False(back.HasTriangleGroups);
+            Assert.True(back.HasVertexNormals);
+            Assert.True(back.HasVertexUVs);
+            Assert.True(back.HasVertexColors);
+
+            // Mismatching FlipWinding flips signed volume sign.
+            DMesh3 inverted = data.ToDMesh3(new GodotMeshImportOptions { FlipWinding = false });
+            Assert.Equal(-8.0, SignedVolume(inverted, Vector3d.Zero), 12);
+
+            // Check UV FlipV round-trip, RGB color, and normal preservation (compact export orders vertices by first triangle encounter).
+            for (int i = 0; i < src.VertexCount; ++i)
+            {
+                Vector3d sp = src.GetVertex(i);
+                int match = -1;
+                foreach (int bid in back.VertexIndices())
+                {
+                    if (back.GetVertex(bid) == sp) { match = bid; break; }
+                }
+                Assert.True(match >= 0, $"Missing vertex {sp} in round-tripped mesh.");
+                Assert.Equal(src.GetVertexUV(i), back.GetVertexUV(match));
+                Assert.Equal(src.GetVertexColor(i), back.GetVertexColor(match));
+                Assert.Equal(src.GetVertexNormal(i), back.GetVertexNormal(match));
+            }
+        }
+
+        [Fact]
+        public void MultiSurface_FragmentedSparseDMesh3_SortsGroupsAndRoundTrips()
+        {
+            DMesh3 src = MakeAttributedCube(Vector3d.Zero, 2.0, multiGroup: true);
+            // Create sparse vertex and triangle ID gaps plus an unreferenced vertex.
+            int unusedVid = src.AppendVertex(new Vector3d(999, 999, 999));
+            DMesh3 dummyCube = MakeAttributedCube(new Vector3d(10, 0, 0), 1.0, multiGroup: true);
+            var editor = new MeshEditor(src);
+            editor.AppendMesh(dummyCube);
+            foreach (int tid in new System.Collections.Generic.List<int>(src.TriangleIndices()))
+            {
+                Index3i t = src.GetTriangle(tid);
+                if (src.GetVertex(t.a).x >= 9.0)
+                    src.RemoveTriangle(tid, bRemoveIsolatedVertices: false);
+            }
+            Assert.False(src.IsCompact);
+            Assert.True(src.IsVertex(unusedVid));
+
+            GodotMeshData data = src.ToGodotMeshData();
+            Assert.Equal(3, data.Surfaces.Count);
+            Assert.Equal(new[] { 7, 42, 100 }, new[] { data.Surfaces[0].FaceGroupId, data.Surfaces[1].FaceGroupId, data.Surfaces[2].FaceGroupId });
+            Assert.Equal(12, data.TotalTriangleCount);
+            foreach (GodotSurfaceData s in data.Surfaces)
+                foreach (Vector3 v in s.Vertices)
+                    Assert.True(v.X < 5.0f); // unused/deleted vertices omitted
+
+            // Without welding: signed volume sum and groups match, seam vertices stay split per surface.
+            DMesh3 splitBack = data.ToDMesh3(new GodotMeshImportOptions { WeldVertices = false, PreserveFaceGroups = true });
+            Assert.True(splitBack.CheckValidity(eFailMode: FailMode.ReturnOnly));
+            Assert.Equal(8.0, SignedVolume(splitBack, Vector3d.Zero), 12);
+            Assert.Equal(12, splitBack.TriangleCount);
+            Assert.True(splitBack.HasTriangleGroups);
+
+            // With exact seam welding: re-stitches into a single closed, clean manifold solid.
+            DMesh3 weldedBack = data.ToDMesh3(new GodotMeshImportOptions { WeldVertices = true, WeldTolerance = 0.0, PreserveFaceGroups = true });
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(weldedBack, checkSelfIntersections: true));
+            Assert.Equal(8, weldedBack.VertexCount);
+            Assert.Equal(12, weldedBack.TriangleCount);
+            Assert.Equal(8.0, SignedVolume(weldedBack, Vector3d.Zero), 12);
+
+            // SplitByFaceGroups = false collapses into one surface with FaceGroupId = 0.
+            GodotMeshData merged = src.ToGodotMeshData(new GodotMeshExportOptions { SplitByFaceGroups = false });
+            Assert.Single(merged.Surfaces);
+            Assert.Equal(0, merged.Surfaces[0].FaceGroupId);
+            Assert.Equal(8, merged.TotalVertexCount);
+        }
+
+        [Fact]
+        public void MissingNormals_ComputesWithoutMutatingInput()
+        {
+            DMesh3 src = new DMesh3(bWantNormals: false, bWantColors: false, bWantUVs: false, bWantTriGroups: false);
+            DMesh3 cube = MakeAttributedCube(Vector3d.Zero, 1.0);
+            foreach (int vid in cube.VertexIndices())
+                src.AppendVertex(cube.GetVertex(vid));
+            foreach (int tid in cube.TriangleIndices())
+                src.AppendTriangle(cube.GetTriangle(tid));
+            Assert.False(src.HasVertexNormals);
+
+            GodotMeshData data = src.ToGodotMeshData(new GodotMeshExportOptions { ComputeNormalsIfMissing = true });
+            Assert.False(src.HasVertexNormals); // input untouched
+            Assert.NotNull(data.Surfaces[0].Normals);
+            for (int i = 0; i < data.Surfaces[0].Vertices.Length; ++i)
+            {
+                Vector3 n = data.Surfaces[0].Normals![i];
+                Assert.InRange(n.Length(), 0.999f, 1.001f);
+                Vector3d outDir = data.Surfaces[0].Vertices[i].ToG3d() - new Vector3d(0.5, 0.5, 0.5);
+                Assert.True(outDir.Dot(n.ToG3d()) > 0.0);
+            }
+
+            GodotMeshData noNorm = src.ToGodotMeshData(new GodotMeshExportOptions { ComputeNormalsIfMissing = false });
+            Assert.Null(noNorm.Surfaces[0].Normals);
+        }
+
+        [Fact]
+        public void DPolyMesh_QuadAndConcaveNGon_PreservesVolumeAndGroups()
+        {
+            var poly = new DPolyMesh();
+            // Unit cube with 6 quad faces split across two groups (9 and 3 -> sorted [3, 9]).
+            poly.AppendVertex(0, 0, 0);
+            poly.AppendVertex(1, 0, 0);
+            poly.AppendVertex(1, 1, 0);
+            poly.AppendVertex(0, 1, 0);
+            poly.AppendVertex(0, 0, 1);
+            poly.AppendVertex(1, 0, 1);
+            poly.AppendVertex(1, 1, 1);
+            poly.AppendVertex(0, 1, 1);
+            poly.AppendQuad(0, 3, 2, 1, group: 9);
+            poly.AppendQuad(4, 5, 6, 7, group: 3);
+            poly.AppendQuad(0, 1, 5, 4, group: 9);
+            poly.AppendQuad(3, 7, 6, 2, group: 3);
+            poly.AppendQuad(0, 4, 7, 3, group: 9);
+            poly.AppendQuad(1, 2, 6, 5, group: 3);
+
+            GodotMeshData data = poly.ToGodotMeshData();
+            Assert.Equal(2, data.Surfaces.Count);
+            Assert.Equal(3, data.Surfaces[0].FaceGroupId);
+            Assert.Equal(9, data.Surfaces[1].FaceGroupId);
+            Assert.Equal(12, data.TotalTriangleCount);
+            Assert.NotNull(data.Surfaces[0].Normals);
+
+            DMesh3 back = data.ToDMesh3(new GodotMeshImportOptions { WeldVertices = true, WeldTolerance = 0.0 });
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(back, checkSelfIntersections: true));
+            Assert.Equal(1.0, SignedVolume(back, Vector3d.Zero), 12);
+
+            // Concave L-shaped 6-gon in XY plane: area = 2*2 - 1*1 = 3.
+            var lPoly = new DPolyMesh();
+            lPoly.AppendVertex(0, 0, 0);
+            lPoly.AppendVertex(2, 0, 0);
+            lPoly.AppendVertex(2, 1, 0);
+            lPoly.AppendVertex(1, 1, 0);
+            lPoly.AppendVertex(1, 2, 0);
+            lPoly.AppendVertex(0, 2, 0);
+            lPoly.AppendFace(new[] { 0, 1, 2, 3, 4, 5 }, group: 5);
+
+            GodotMeshData lData = lPoly.ToGodotMeshData(new GodotMeshExportOptions { FlipWinding = false });
+            Assert.Single(lData.Surfaces);
+            Assert.Equal(4, lData.TotalTriangleCount);
+            double area = 0.0;
+            GodotSurfaceData ls = lData.Surfaces[0];
+            for (int i = 0; i < ls.Indices.Length; i += 3)
+            {
+                Vector3d a = ls.Vertices[ls.Indices[i]].ToG3d();
+                Vector3d b = ls.Vertices[ls.Indices[i + 1]].ToG3d();
+                Vector3d c = ls.Vertices[ls.Indices[i + 2]].ToG3d();
+                area += 0.5 * (b - a).Cross(c - a).z;
+            }
+            Assert.Equal(3.0, area, 6);
+        }
+
+        [Fact]
+        public void UtmOriginOffset_PreservesVolumeAt1e8()
+        {
+            var offset = new Vector3d(100_000_000.0, 50_000_000.0, 250.0);
+            DMesh3 src = MakeAttributedCube(offset, 1.0);
+            GodotMeshData data = src.ToGodotMeshData(new GodotMeshExportOptions { OriginOffset = offset });
+
+            Assert.Equal(-1.0, SignedVolume(data.Surfaces[0]), 6);
+            DMesh3 back = data.ToDMesh3(new GodotMeshImportOptions { OriginOffset = offset });
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(back, checkSelfIntersections: true));
+            Assert.Equal(1.0, SignedVolume(back, offset), 12);
+        }
+
+        [Fact]
+        public void Welding_CrossCellBoundary_NegativeZero_ExtremeRatio_AndDegenerateCollapse()
+        {
+            // Points straddling a grid cell boundary (0.5099 vs 0.5101 for tol = 0.01 -> cell 50 vs cell 51, well away from origin), plus -0.0 vs +0.0.
+            var verts = new[]
+            {
+                new Vector3(0.0f, 0.0f, 0.0f),
+                new Vector3(0.5099f, 0.0f, 0.0f),
+                new Vector3(0.0f, 1.0f, 0.0f),
+                new Vector3(-0.0f, -0.0f, -0.0f),
+                new Vector3(0.5101f, 0.0f, 0.0f),
+                new Vector3(1.0f, -1.0f, 0.0f),
+            };
+            // After FlipWinding = true, tri 0 is (0, 1, 2) (edge 0->1) and tri 1 is (3, 5, 4) (edge 4->3, oppositely oriented when welded).
+            var s = new GodotSurfaceData(verts, new[] { 0, 2, 1, 3, 4, 5 });
+            var data = new GodotMeshData(new[] { s });
+
+            // Exact tol = 0 merges +0.0 and -0.0 only.
+            DMesh3 exact = data.ToDMesh3(new GodotMeshImportOptions { WeldVertices = true, WeldTolerance = 0.0, FlipWinding = true });
+            Assert.Equal(5, exact.VertexCount);
+            Assert.Equal(2, exact.TriangleCount);
+
+            // tol = 0.01 merges (0,0,0) with (-0,-0,-0) AND (0.5099,0,0) with (0.5101,0,0) across cell boundary.
+            DMesh3 welded = data.ToDMesh3(new GodotMeshImportOptions { WeldVertices = true, WeldTolerance = 0.01, FlipWinding = true });
+            Assert.Equal(4, welded.VertexCount);
+            Assert.Equal(2, welded.TriangleCount);
+
+            // Extreme extent / tol ratio (1e6 / 1e-10 = 1e16 > 1e14) triggers X-sorted sweep fallback without overflow.
+            // At 1e6f, float ULP is 0.0625 so 1e6f + 1.0f is exact and distinct.
+            var farVerts = new[]
+            {
+                new Vector3(0.0f, 0.0f, 0.0f),
+                new Vector3(1.0f, 0.0f, 0.0f),
+                new Vector3(0.0f, 1.0f, 0.0f),
+                new Vector3(1_000_000.0f, 0.0f, 0.0f),
+                new Vector3(1_000_000.0f, 1.0f, 0.0f),
+                new Vector3(1_000_001.0f, 0.0f, 0.0f),
+            };
+            var farData = new GodotMeshData(new[] { new GodotSurfaceData(farVerts, new[] { 0, 2, 1, 3, 5, 4 }) });
+            DMesh3 farWelded = farData.ToDMesh3(new GodotMeshImportOptions { WeldVertices = true, WeldTolerance = 1e-10, FlipWinding = true });
+            Assert.Equal(6, farWelded.VertexCount);
+            Assert.Equal(2, farWelded.TriangleCount);
+
+            // Sliver triangle collapsed by welding is skipped when WeldVertices = true.
+            var sliver = new GodotSurfaceData(
+                new[] { new Vector3(0, 0, 0), new Vector3(0.001f, 0, 0), new Vector3(0, 1, 0) },
+                new[] { 0, 2, 1 });
+            DMesh3 collapsed = new GodotMeshData(new[] { sliver }).ToDMesh3(new GodotMeshImportOptions { WeldVertices = true, WeldTolerance = 0.01 });
+            Assert.Equal(0, collapsed.TriangleCount);
+        }
+
+        [Fact]
+        public void Determinism_AndPowerOfTwoScaleInvariance()
+        {
+            DMesh3 src = MakeAttributedCube(Vector3d.Zero, 1.0, multiGroup: true);
+            GodotMeshData run1 = src.ToGodotMeshData();
+            GodotMeshData run2 = src.ToGodotMeshData();
+            Assert.Equal(run1.Surfaces.Count, run2.Surfaces.Count);
+            for (int i = 0; i < run1.Surfaces.Count; ++i)
+            {
+                Assert.Equal(run1.Surfaces[i].FaceGroupId, run2.Surfaces[i].FaceGroupId);
+                Assert.Equal(run1.Surfaces[i].Vertices, run2.Surfaces[i].Vertices);
+                Assert.Equal(run1.Surfaces[i].Normals, run2.Surfaces[i].Normals);
+                Assert.Equal(run1.Surfaces[i].Indices, run2.Surfaces[i].Indices);
+            }
+
+            // 2^-10 and 2^10 exact binary scales give bit-identical scaled coordinates and identical normals/indices.
+            foreach (double scale in new[] { 1.0 / 1024.0, 1024.0 })
+            {
+                DMesh3 scaled = new DMesh3(src);
+                MeshTransforms.Scale(scaled, scale);
+                GodotMeshData sData = scaled.ToGodotMeshData();
+                Assert.Equal(run1.Surfaces.Count, sData.Surfaces.Count);
+                for (int si = 0; si < run1.Surfaces.Count; ++si)
+                {
+                    Assert.Equal(run1.Surfaces[si].Indices, sData.Surfaces[si].Indices);
+                    Assert.Equal(run1.Surfaces[si].Normals, sData.Surfaces[si].Normals);
+                    for (int vi = 0; vi < run1.Surfaces[si].Vertices.Length; ++vi)
+                    {
+                        Vector3 a = run1.Surfaces[si].Vertices[vi];
+                        Vector3 b = sData.Surfaces[si].Vertices[vi];
+                        float fs = (float)scale;
+                        Assert.Equal(a.X * fs, b.X);
+                        Assert.Equal(a.Y * fs, b.Y);
+                        Assert.Equal(a.Z * fs, b.Z);
+                    }
+                }
+            }
+        }
+
+        [Fact]
+        public void InvalidInputs_EmptyMeshes_Tangents_AndNonManifoldRejection()
+        {
+            // Empty DMesh3 and empty GodotMeshData.
+            GodotMeshData empty = new DMesh3().ToGodotMeshData();
+            Assert.Empty(empty.Surfaces);
+            Assert.Equal(0, empty.TotalVertexCount);
+            Assert.Equal(0, empty.TotalTriangleCount);
+            Assert.Equal(0, empty.ToDMesh3().TriangleCount);
+
+            // Empty DPolyMesh.
+            Assert.Empty(new DPolyMesh().ToGodotMeshData().Surfaces);
+
+            // Null arguments.
+            Assert.Throws<ArgumentNullException>(() => GodotMeshData.FromDMesh3(null!));
+            Assert.Throws<ArgumentNullException>(() => GodotMeshData.FromDPolyMesh(null!));
+            Assert.Throws<ArgumentNullException>(() => new GodotMeshData(null!));
+
+            // Bad surface lengths.
+            var triVerts = new[] { Vector3.Zero, Vector3.Right, Vector3.Up };
+            Assert.Throws<ArgumentException>(() => new GodotSurfaceData(triVerts, new[] { 0, 1 }));
+            Assert.Throws<ArgumentException>(() => new GodotSurfaceData(triVerts, new[] { 0, 1, 2 }, normals: new[] { Vector3.Up }));
+            Assert.Throws<ArgumentException>(() => new GodotSurfaceData(triVerts, new[] { 0, 1, 2 }, tangents: new float[3]));
+            Assert.Throws<ArgumentException>(() => new GodotSurfaceData(triVerts, new[] { 0, 1, 2 }, uvs: new[] { Vector2.Zero }));
+            Assert.Throws<ArgumentException>(() => new GodotSurfaceData(triVerts, new[] { 0, 1, 2 }, colors: new[] { Colors.White }));
+
+            // Valid tangent array preserved and finite-checked.
+            var tangents = new float[] { 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, -1 };
+            var withTan = new GodotSurfaceData(triVerts, new[] { 0, 2, 1 }, tangents: tangents);
+            Assert.Equal(12, withTan.Tangents!.Length);
+            Assert.Equal(1, new GodotMeshData(new[] { withTan }).ToDMesh3().TriangleCount);
+
+            tangents[5] = float.NaN;
+            Assert.Throws<ArgumentException>(() => new GodotMeshData(new[] { new GodotSurfaceData(triVerts, new[] { 0, 2, 1 }, tangents: tangents) }).ToDMesh3());
+
+            // Out-of-range triangle index.
+            var badIdx = new GodotSurfaceData(triVerts, new[] { 0, 1, 99 });
+            Assert.Throws<ArgumentOutOfRangeException>(() => new GodotMeshData(new[] { badIdx }).ToDMesh3());
+
+            // Non-finite vertex and finite double overflowing float.
+            var nanMesh = new DMesh3();
+            int n0 = nanMesh.AppendVertex(new Vector3d(double.NaN, 0, 0));
+            int n1 = nanMesh.AppendVertex(new Vector3d(1, 0, 0));
+            int n2 = nanMesh.AppendVertex(new Vector3d(0, 1, 0));
+            nanMesh.AppendTriangle(n0, n1, n2);
+            Assert.Throws<ArgumentException>(() => nanMesh.ToGodotMeshData());
+
+            var hugeMesh = new DMesh3();
+            int h0 = hugeMesh.AppendVertex(new Vector3d(1e40, 0, 0));
+            int h1 = hugeMesh.AppendVertex(new Vector3d(1e40 + 1, 0, 0));
+            int h2 = hugeMesh.AppendVertex(new Vector3d(1e40, 1, 0));
+            hugeMesh.AppendTriangle(h0, h1, h2);
+            Assert.Throws<ArgumentException>(() => hugeMesh.ToGodotMeshData());
+
+            // Invalid DPolyMesh face and non-finite vertex.
+            var badPoly = new DPolyMesh();
+            badPoly.AppendVertex(0, 0, 0);
+            badPoly.AppendVertex(1, 0, 0);
+            badPoly.AppendFace(new[] { 0, 1 });
+            Assert.Throws<ArgumentException>(() => badPoly.ToGodotMeshData());
+
+            var nanPoly = new DPolyMesh();
+            nanPoly.AppendVertex(double.PositiveInfinity, 0, 0);
+            nanPoly.AppendVertex(1, 0, 0);
+            nanPoly.AppendVertex(0, 1, 0);
+            nanPoly.AppendTriangle(0, 1, 2);
+            Assert.Throws<ArgumentException>(() => nanPoly.ToGodotMeshData());
+
+            // Non-manifold edge (3 triangles sharing edge 0-1) throws InvalidOperationException on ToDMesh3.
+            var nmVerts = new[] { Vector3.Zero, Vector3.Right, Vector3.Up, new Vector3(0, 0, 1), new Vector3(0, -1, 0) };
+            var nm = new GodotSurfaceData(nmVerts, new[] { 0, 1, 2, 0, 1, 3, 0, 1, 4 });
+            Assert.Throws<InvalidOperationException>(() => new GodotMeshData(new[] { nm }).ToDMesh3());
+
+            // Negative WeldTolerance rejected.
+            Assert.Throws<ArgumentOutOfRangeException>(() => empty.ToDMesh3(new GodotMeshImportOptions { WeldVertices = true, WeldTolerance = -1e-4 }));
+
+            // Non-finite OriginOffset rejected.
+            Assert.Throws<ArgumentException>(() => empty.ToDMesh3(new GodotMeshImportOptions { OriginOffset = new Vector3d(double.NaN, 0, 0) }));
+            Assert.Throws<ArgumentException>(() => new DMesh3().ToGodotMeshData(new GodotMeshExportOptions { OriginOffset = new Vector3d(0, double.PositiveInfinity, 0) }));
+        }
+    }
+}
