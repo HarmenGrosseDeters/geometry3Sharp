@@ -72,6 +72,13 @@ if (readRes.code == IOCode.Ok)
 - **3MF per-part transforms (`ThreeMFTransform`):** **Experimental:** the struct and overload may change. Pass per-mesh build-item transforms (`ThreeMFTransform.FromTranslation`, `FromFrame`, `FromRotationTranslation`, or general 3x3 + translation) via `ThreeMFWriter.ItemTransforms` or `ThreeMFWriter.Write(stream, meshes, itemTransforms, options)`. Identity transforms omit the XML attribute, keeping untransformed output byte-identical.
 - **XYZ (`XYZReader` / `XYZWriter`):** reads `x y z` or `x y z nx ny nz` per line into a vertex-only `DMesh3`; `XYZWriter` writes round-trip exact decimal values.
 
+### Streaming I/O Hygiene & Diagnostics (`StreamingMeshIO`)
+
+- **Leave-open streams:** `StreamingMeshIO.ReadMeshesWithDiagnostics`, `ReadMergedMeshWithDiagnostics`, and `WriteMeshToStream` never close or dispose caller-owned `Stream` instances (`CanRead`, `CanWrite`, and `CanSeek` stay unchanged).
+- **Resource caps & cancellation:** `StreamingIOOptions` bounds untrusted inputs via `MaxFileBytes` (default 256 MiB), `MaxVertices` (default 50,000,000), `MaxTriangles` (default 100,000,000), and `Cancel` (`CancellationToken`). Exceeding any cap returns `LimitExceeded = true` with `IOCode.FileParsingError` and no partial meshes; cancellation sets `Cancelled = true`.
+- **Structured diagnostics:** `MeshReadDiagnostics` returns `Result`, `Meshes`, `Warnings` (capped at `StreamingMeshIO.MaxWarnings` = 1000), `Cancelled`, `LimitExceeded`, `BytesRead`, and `Error` without throwing on corrupt or truncated input.
+- **Example:** [StreamingIOExample.cs](../examples/StreamingIOExample.cs)
+
 ---
 
 ## Specialized Geometry Formats

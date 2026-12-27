@@ -2496,5 +2496,30 @@ namespace geometry3Sharp.Tests
             Assert.False(raised.LinesAgree);
             Assert.All(raised.LineHeightGap, g => Assert.True(g > 0.8));
         }
+
+        [Fact]
+        public void StreamingIOExample_LeavesStreamOpenAndEnforcesLimits()
+        {
+            MeshReadDiagnostics diag = StreamingIOExample.RoundTripAndGuard(
+                out bool openAfterWrite,
+                out bool openAfterRead,
+                out MeshReadDiagnostics capped);
+
+            Assert.True(openAfterWrite);
+            Assert.True(openAfterRead);
+            Assert.True(diag.Ok, diag.Error);
+            Assert.Equal(IOCode.Ok, diag.Result.code);
+            Assert.False(diag.Cancelled);
+            Assert.False(diag.LimitExceeded);
+            Assert.True(diag.BytesRead > 0);
+            Assert.Single(diag.Meshes);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(diag.Meshes[0], true));
+
+            Assert.False(capped.Ok);
+            Assert.True(capped.LimitExceeded);
+            Assert.False(capped.Cancelled);
+            Assert.Equal(IOCode.FileParsingError, capped.Result.code);
+            Assert.Empty(capped.Meshes);
+        }
     }
 }
