@@ -109,6 +109,27 @@ namespace geometry3Sharp.Tests
                 }
         }
 
+        // volumes are products of three lengths: beyond about 2^340 times the usual size (or below 2^-340) they are infinite (or 0), and the part was not seen (#3134)
+        [Theory]
+        [MemberData(nameof(Operations))]
+        public void ADoubledSolid_CountsLikeThePlainOne_AtAnyScale(string operation)
+        {
+            DMesh3 plain = Join(First, Second), file = Join(First, BothSides(Second));
+            foreach (int e in new[] { -500, -345, 300, 345, 500 }) {
+                var f = new Similarity("2^" + e, Math.Pow(2, e), Matrix3d.Identity, Vector3d.Zero);
+                Outcome want = Run(operation, Invariance.Transformed(plain, f), true, f), got = Run(operation, Invariance.Transformed(file, f), true, f);
+                Assert.Equal((want.Ok, want.Status), (got.Ok, got.Status));
+                Assert.Equal((1, true, false), (got.Doubled.Parts, got.Doubled.ReadOneSide, got.Doubled.UnclearSides));
+                // (what an operation itself does at such a scale is not the matter here)
+                if (want.Ok == false)
+                    continue;
+                foreach (Outcome o in new[] { want, got })
+                    foreach (DMesh3 m in o.Meshes)
+                        MeshRepairMetrics.ScaleVertices(m, Math.Pow(2, -e));
+                Assert.InRange(Volume(got) / Volume(want), 1 - 1e-6, 1 + 1e-6);
+            }
+        }
+
         [Theory]
         [MemberData(nameof(Operations))]
         public void TheMeshAsGiven_LosesIt_AndNamesIt(string operation)
