@@ -43,5 +43,28 @@ namespace geometry3Sharp.Tests
             Assert.NotNull(BooleanVolumeCheck.Check(nested, tool, union, Join(Box(0, 10), Box(3, 6), Box(10.5, 12))));
             Assert.NotNull(BooleanVolumeCheck.Check(nested, tool, union, Box(3, 6)));
         }
+
+        // a whole operand gone: the check with the summed volume saw it (10^3 + 27 apart from 1000), so the one with the covered volume has to
+        [Fact]
+        public void TheVolumeCheck_FindsALostOperand_WhereTheBoxesDoNotOverlap()
+        {
+            DMesh3 nested = Join(Box(0, 10), Box(3, 6)), small = Box(0, 9, false, 12), body = Box(0, 10);
+            const ExactMeshBoolean.Operations union = ExactMeshBoolean.Operations.Union, difference = ExactMeshBoolean.Operations.Difference, intersection = ExactMeshBoolean.Operations.Intersection;
+            Assert.Null(BooleanVolumeCheck.Check(nested, small, union, Join(body, small)));
+            Assert.NotNull(BooleanVolumeCheck.Check(nested, small, union, body));
+            Assert.NotNull(BooleanVolumeCheck.Check(nested, small, union, small));
+            Assert.Null(BooleanVolumeCheck.Check(nested, small, difference, body));
+            Assert.NotNull(BooleanVolumeCheck.Check(nested, small, difference, Box(0, 9)));
+            // an overlap of 1 x 9 x 9 at most
+            DMesh3 near = Box(0, 9, false, 9);
+            Assert.Null(BooleanVolumeCheck.Check(nested, near, intersection, Box(0, 4)));
+            Assert.NotNull(BooleanVolumeCheck.Check(nested, near, intersection, Box(0, 5)));
+            // the inner body adds nothing to the overlap (6^3, not 6^3 + 2^3), and the overlap is no more than either operand
+            DMesh3 across = Box(4, 14), around = Box(-1, 11), hollow = Join(Box(0, 10), Box(3, 6, true));
+            Assert.Null(BooleanVolumeCheck.Check(nested, across, intersection, Box(4, 10)));
+            Assert.NotNull(BooleanVolumeCheck.Check(nested, across, intersection, Box(0, 6.055)));
+            Assert.Null(BooleanVolumeCheck.Check(hollow, around, intersection, hollow));
+            Assert.NotNull(BooleanVolumeCheck.Check(hollow, around, intersection, Box(0, 9.967)));
+        }
     }
 }
