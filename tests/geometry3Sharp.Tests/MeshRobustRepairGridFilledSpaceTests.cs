@@ -89,6 +89,19 @@ namespace geometry3Sharp.Tests
             Assert.False(on.ResultLosses.HasFlag(MeshRobustRepair.Losses.UnclearHollowSpace));
         }
 
+        /// <summary> a wall across two bodies that touch is one of the input: it is named also where the wrap of the file took the place of the repair </summary>
+        [Fact]
+        public void AWallAcrossTwoBodies_IsNamed_WhereTheWrapTookThePlace()
+        {
+            DMesh3 block = Box(12.6, 2.4, 2.4, 13.4, 3.6, 3.6);
+            block.ReverseOrientation();
+            MeshRobustRepair on = Grid(Join(Join(Join(Attic(), Box(12, 2, 2, 13, 4, 4)), Box(13, 2, 2, 14, 4, 4)), block), MeshRobustRepair.InputWraps.GridFilledSpaces);
+            Assert.True(on.Apply(), on.ResultReason);
+            Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, on.InputWrapReason);
+            Assert.Equal(1, on.WallsAcrossBodies);
+            Assert.True(on.ResultLosses.HasFlag(MeshRobustRepair.Losses.UnclearHollowSpace));
+        }
+
         /// <summary> the same body where the wrap is the only result: it keeps its solid, and nothing is refused </summary>
         [Theory]
         [InlineData(true)] [InlineData(false)]

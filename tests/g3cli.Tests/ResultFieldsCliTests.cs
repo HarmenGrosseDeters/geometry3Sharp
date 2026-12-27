@@ -287,7 +287,7 @@ namespace g3cli.Tests
             var o = new JsonObject();
             Commands.AddLosses(o, repair);
             Assert.Equal(new[] { "unclear_hollow_space" }, o["result_losses"].AsArray().Select(S));
-            Assert.Equal("a wall in several bodies together was read as a hollow space, it can also be a body stored inside out: 1", Commands.LossWarning(repair));
+            Assert.Equal("a wall that lies in several bodies together is that of a hollow space or a body stored inside out, and the result has one of the two: 1", Commands.LossWarning(repair));
         }
 
         [Fact]
@@ -666,7 +666,7 @@ namespace g3cli.Tests
             Assert.Equal(1, (int)r["hollow_spaces_filled"]);
             Assert.Equal(0, (int)r["thin_hollow_spaces_filled"]);
             Assert.Equal(0, (int)r["unclear_shells_filled"]);
-            Assert.Equal(0, (int)r["hollow_spaces_across_bodies"]);
+            Assert.Equal(0, (int)r["walls_across_bodies"]);
             Assert.Equal(0, (int)r["walls_under_a_hole"]);
             Assert.Equal(0, (int)r["lost_parts_put_back"]);
             Assert.False((bool)r["solidify_resolved"]);
