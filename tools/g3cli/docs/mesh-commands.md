@@ -405,8 +405,8 @@ Exact multi-material conformal partition of two or more closed solids in a singl
 g3cli partition "a.stl,b.stl" --output-dir out_mats --output-ext obj --rule lowest_index_wins
 ```
 
-- **Flags:** `inputs` (required, comma-separated paths, at least 2), `--output-dir` (optional; created if absent, writes `mat_<id>.<ext>`), `--output-ext` (default `obj`: `obj`, `stl`, `ply`, `off`, `3mf`, `gltf`, `glb`, `g3mesh`), `--rule` (`lowest_index_wins` default or `exact_occupancy_mask`), `--strict-rounding` (default `true`), `--binary`.
-- **JSON fields:** `input_count`, `rule`, `partition_status`, `rounding_clean`, `material_count`, `materials[]` (`material_id`, `triangles`, `vertices`, `volume` as `{min, max}` around the exact volume before the rounding, optional `output`), `interfaces[]` (each wall between two materials once: `material_id`, `other_id` with 0 for the outside, `area` after the rounding, `triangles`), `warnings`.
+- **Flags:** `inputs` (required, comma-separated paths, at least 2), `--output-dir` (optional; created if absent, writes `mat_<id>.<ext>`), `--output-ext` (default `obj`: `obj`, `stl`, `ply`, `off`, `3mf`, `gltf`, `glb`, `g3mesh`), `--walls-output` (optional `.ply`: all materials in one file, each wall once, with the face properties `material_back` and `material_front`, see [File Formats](../../../docs/guides/file-formats.md#several-materials-in-one-file-materialcomplexio)), `--rule` (`lowest_index_wins` default or `exact_occupancy_mask`), `--strict-rounding` (default `true`), `--binary`.
+- **JSON fields:** `input_count`, `rule`, `partition_status`, `rounding_clean`, `material_count`, `materials[]` (`material_id`, `triangles`, `vertices`, `volume` as `{min, max}` around the exact volume before the rounding, optional `output`), `interfaces[]` (each wall between two materials once: `material_id`, `other_id` with 0 for the outside, `area` after the rounding, `triangles`), `walls_output` (only with the flag), `warnings`.
 - **Errors:** returns `operation_failed` with `partition_status` on library failure.
 
 ---

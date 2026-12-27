@@ -161,6 +161,27 @@ namespace g3cli.Tests
             JsonArray walls = r["interfaces"].AsArray();
             Assert.Equal(new[] { (1, 0, 20.0), (2, 0, 12.0), (2, 1, 4.0) }, walls.Select(w => (I(w["material_id"]), I(w["other_id"]), Math.Round(D(w["area"]), 12))));
             Assert.True(walls.Sum(w => I(w["triangles"])) > 3 * 2);
+            Assert.Null(r["walls_output"]);
+        }
+
+        [Fact]
+        public void Partition_WallsOutput_HoldsAllMaterialsInOneFile()
+        {
+            string a = WriteBox("pw_a.obj", new Vector3d(0, 0, 0), new Vector3d(2, 2, 2));
+            string b = WriteBox("pw_b.obj", new Vector3d(1, 0, 0), new Vector3d(3, 2, 2));
+            string file = m.Path_("pw_walls.ply");
+            foreach (string binary in new[] { "true", "false" }) {
+                var (exit, r) = Run("partition", $"{a},{b}", "--walls-output", file, "--binary=" + binary);
+                Assert.Equal(0, exit);
+                Assert.Equal(file, S(r["walls_output"]));
+                Assert.Equal(binary == "false", System.IO.File.ReadAllText(file).StartsWith("ply\nformat ascii"));
+                Assert.Equal(IOCode.Ok, MaterialComplexIO.ReadFile(file, ReadOptions.Defaults, out MaterialComplex walls).code);
+                Assert.Equal(new[] { 1, 2 }, walls.MaterialIds());
+                Assert.All(walls.MaterialIds(), id => Assert.True(walls.ExtractMaterial(id).IsClosed()));
+                Assert.Equal(r["interfaces"].AsArray().Select(w => I(w["triangles"])), walls.Interfaces().Select(w => w.TriangleCount));
+            }
+            Assert.Equal("unknown_format", S(Run("partition", $"{a},{b}", "--walls-output", m.Path_("pw_walls.obj")).result["code"]));
+            Assert.Equal("write_error", S(Run("partition", $"{a},{b}", "--walls-output", m.Path_("pw_none/walls.ply")).result["code"]));
         }
 
         [Fact]
