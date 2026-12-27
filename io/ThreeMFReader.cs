@@ -74,8 +74,9 @@ namespace g3
         /// material/color entries, triangle-set elements and ref spans; and expanded object instances, vertices, triangles,
         /// beams, triangle-set elements and coalesced triangle-set refs.
         /// Components may reference the same object several times, so a small file can describe an exponentially
-        /// large mesh, and a zip bomb can hold gigabytes of XML. If the limit is exceeded, Read returns
-        /// <see cref="IOCode.FileParsingError"/>.
+        /// large mesh, and a zip bomb can hold gigabytes of XML. If the limit is exceeded by geometry or object instances,
+        /// Read returns <see cref="IOCode.FileParsingError"/>; if exceeded only by triangle sets, the triangle sets are
+        /// dropped with a warning and the mesh geometry is kept.
         /// </summary>
         /// <remarks>
         /// Omitted <c>b:beamlattice/@minlength</c> defaults to 0.0; beam-level <c>pid</c>/<c>p1</c>/<c>p2</c>
@@ -137,6 +138,7 @@ namespace g3
         long nAppendedVertices, nAppendedTriangles, nAppendedBeams;
         int nextFreePropertyGroupId;
         int expandWarned, expandSuppressed;
+        bool warnedTriSetsLimit;
         ZipChecksums checksums;
         ThreeMFExtensions.ByteCounter decompressedBytes;
         const int MaxDetailedWarningsPerPart = 25;
@@ -271,6 +273,14 @@ namespace g3
             emit_part_warning(ref expandWarned, ref expandSuppressed, message);
         }
 
+        void emit_trisets_limit_warning(string context)
+        {
+            if (!warnedTriSetsLimit) {
+                warnedTriSetsLimit = true;
+                emit_warning("3MF triangle sets in " + context + " exceed MaxElements (" + MaxElements + "); dropping triangle sets and keeping mesh geometry");
+            }
+        }
+
         IOReadResult read(Stream stream, IMeshBuilder builder)
         {
             nParsed = nAppended = 0;
@@ -278,6 +288,7 @@ namespace g3
             nAppendedVertices = nAppendedTriangles = nAppendedBeams = 0;
             nextFreePropertyGroupId = 1;
             expandWarned = expandSuppressed = 0;
+            warnedTriSetsLimit = false;
             Extensions = new ThreeMFExtensionData();
             ThreeMFExtensionData pendingExtensions = new ThreeMFExtensionData();
 
@@ -523,6 +534,7 @@ namespace g3
                 int curTriSetDepth = -1;
                 int curBeamLatticeDepth = -1;
                 int curBeamsDepth = -1;
+                bool curMeshTriSetsDropped = false;
                 bool warnedBeamExtras = false;
                 bool haveRoot = false;
 
@@ -548,6 +560,7 @@ namespace g3
                             curTriSetsDepth = -1;
                             curTriSetDepth = -1;
                             curTriSet = null;
+                            curMeshTriSetsDropped = false;
                             curBeamLattice = null;
                             curBeamLatticeDepth = -1;
                             curBeamsDepth = -1;
@@ -664,8 +677,7 @@ namespace g3
                                     }
                                 }
                                 if (part.Objects.ContainsKey(id))
-                                    emit_part_warning(ref partWarned, ref partSuppressed,
-                                        "3MF object id " + id + " is used twice in " + path + ", the later object replaces the earlier");
+                                    emit_warning("3MF object id " + id + " is used twice in " + path + ", the later object replaces the earlier");
                                 part.Objects[id] = cur;
                                 if (!xml.IsEmptyElement)
                                     curObjectDepth = xml.Depth;
@@ -676,6 +688,7 @@ namespace g3
                             case "mesh":
                                 if (cur != null) {
                                     cur.Mesh = new Mesh3MF();
+                                    curMeshTriSetsDropped = false;
                                     if (!xml.IsEmptyElement)
                                         curMeshDepth = xml.Depth;
                                 }
@@ -764,7 +777,7 @@ namespace g3
                             record_unsupported_resource_id(xml, part, path, ref partWarned, ref partSuppressed);
                         }
                     } else if (ns == ThreeMFExtensions.TriangleSetsNamespace) {
-                        if (cur != null && cur.Mesh != null && curMeshDepth >= 0) {
+                        if (cur != null && cur.Mesh != null && curMeshDepth >= 0 && !curMeshTriSetsDropped) {
                             if (local == "trianglesets") {
                                 if (xml.Depth != curMeshDepth + 1 || curTriSetsDepth >= 0) {
                                     emit_part_warning(ref partWarned, ref partSuppressed,
@@ -779,9 +792,14 @@ namespace g3
                                 if (curTriSetsDepth < 0 || xml.Depth != curTriSetsDepth + 1) {
                                     emit_part_warning(ref partWarned, ref partSuppressed,
                                         "3MF unexpected nested or misplaced t:triangleset element in " + path + "; ignoring");
+                                } else if (nTriSetRefs >= MaxElements) {
+                                    cur.Mesh.TriangleSets = null;
+                                    curTriSet = null;
+                                    curTriSetDepth = -1;
+                                    curMeshTriSetsDropped = true;
+                                    emit_trisets_limit_warning(path);
                                 } else {
-                                    if (++nTriSetRefs > MaxElements)
-                                        return too_large();
+                                    nTriSetRefs++;
                                     RawTriangleSet ts = new RawTriangleSet() {
                                         Name = xml.GetAttribute("name") ?? string.Empty,
                                         Identifier = xml.GetAttribute("identifier") ?? string.Empty
@@ -799,9 +817,14 @@ namespace g3
                                     curTriSet.HadInvalidRange = true;
                                     emit_part_warning(ref partWarned, ref partSuppressed,
                                         "3MF t:ref in triangle set '" + curTriSet.Name + "' has invalid index '" + (idxAttr ?? string.Empty) + "'; skipping ref");
+                                } else if (nTriSetRefs >= MaxElements) {
+                                    cur.Mesh.TriangleSets = null;
+                                    curTriSet = null;
+                                    curTriSetDepth = -1;
+                                    curMeshTriSetsDropped = true;
+                                    emit_trisets_limit_warning(path);
                                 } else {
-                                    if (++nTriSetRefs > MaxElements)
-                                        return too_large();
+                                    nTriSetRefs++;
                                     curTriSet.Ranges.Add(new RawRefRange() { Start = idx, End = idx });
                                 }
                             } else if (local == "refrange" && curTriSet != null && xml.Depth == curTriSetDepth + 1) {
@@ -816,9 +839,14 @@ namespace g3
                                     curTriSet.HadInvalidRange = true;
                                     emit_part_warning(ref partWarned, ref partSuppressed,
                                         "3MF t:refrange endindex (" + end + ") is less than startindex (" + start + ") in triangle set '" + curTriSet.Name + "'; skipping range");
+                                } else if (nTriSetRefs >= MaxElements) {
+                                    cur.Mesh.TriangleSets = null;
+                                    curTriSet = null;
+                                    curTriSetDepth = -1;
+                                    curMeshTriSetsDropped = true;
+                                    emit_trisets_limit_warning(path);
                                 } else {
-                                    if (++nTriSetRefs > MaxElements)
-                                        return too_large();
+                                    nTriSetRefs++;
                                     curTriSet.Ranges.Add(new RawRefRange() { Start = start, End = end });
                                 }
                             }
@@ -1144,6 +1172,8 @@ namespace g3
                 if (mesh.TriangleSets != null) {
                     int triCount = mesh.Triangles.Count;
                     int writeSet = 0;
+                    long meshSetSpan = 0;
+                    bool dropMeshSets = false;
                     for (int si = 0; si < mesh.TriangleSets.Count; ++si) {
                         throw_if_cancelled();
                         RawTriangleSet ts = mesh.TriangleSets[si];
@@ -1185,11 +1215,15 @@ namespace g3
 
                         for (int ri = 0; ri < ts.Ranges.Count; ++ri) {
                             long span = (long)ts.Ranges[ri].End - ts.Ranges[ri].Start + 1;
-                            if (MaxTriangles > 0 && span > MaxTriangles)
-                                return cap_exceeded("MaxTriangles", MaxTriangles);
-                            if (span > MaxElements - nValidatedSetSpan)
-                                return too_large();
-                            nValidatedSetSpan += span;
+                            if (span > MaxElements - nValidatedSetSpan - meshSetSpan) {
+                                dropMeshSets = true;
+                                break;
+                            }
+                            meshSetSpan += span;
+                        }
+                        if (dropMeshSets) {
+                            emit_trisets_limit_warning(path);
+                            break;
                         }
 
                         // Drop a triangle set only when every ref/range in it was invalid; keep genuinely empty sets.
@@ -1197,10 +1231,13 @@ namespace g3
                             continue;
                         mesh.TriangleSets[writeSet++] = ts;
                     }
-                    if (writeSet == 0)
+                    if (dropMeshSets || writeSet == 0) {
                         mesh.TriangleSets = null;
-                    else if (writeSet < mesh.TriangleSets.Count)
-                        mesh.TriangleSets.RemoveRange(writeSet, mesh.TriangleSets.Count - writeSet);
+                    } else {
+                        nValidatedSetSpan += meshSetSpan;
+                        if (writeSet < mesh.TriangleSets.Count)
+                            mesh.TriangleSets.RemoveRange(writeSet, mesh.TriangleSets.Count - writeSet);
+                    }
                 }
 
                 if (mesh.BeamLattice != null) {
@@ -1528,22 +1565,6 @@ namespace g3
             long vCount = obj.Mesh != null ? obj.Mesh.Vertices.Count : 0;
             long tCount = obj.Mesh != null ? obj.Mesh.Triangles.Count : 0;
             long bCount = (obj.Mesh != null && obj.Mesh.BeamLattice != null) ? obj.Mesh.BeamLattice.Beams.Count : 0;
-            long setElemCost = 0;
-            if (obj.Mesh != null && obj.Mesh.TriangleSets != null) {
-                setElemCost = obj.Mesh.TriangleSets.Count;
-                int setCostOps = 0;
-                for (int si = 0; si < obj.Mesh.TriangleSets.Count; ++si) {
-                    RawTriangleSet rts = obj.Mesh.TriangleSets[si];
-                    for (int ri = 0; ri < rts.Ranges.Count; ++ri) {
-                        if ((setCostOps++ & 4095) == 0)
-                            throw_if_cancelled();
-                        long span = (long)rts.Ranges[ri].End - rts.Ranges[ri].Start + 1;
-                        if (span > MaxElements - setElemCost)
-                            return too_large();
-                        setElemCost += span;
-                    }
-                }
-            }
             if (MaxVertices > 0 && vCount > MaxVertices - nAppendedVertices)
                 return cap_exceeded("MaxVertices", MaxVertices);
             if (MaxTriangles > 0 && tCount > MaxTriangles - nAppendedTriangles)
@@ -1551,17 +1572,43 @@ namespace g3
             if (MaxBeams > 0 && bCount > MaxBeams - nAppendedBeams)
                 return cap_exceeded("MaxBeams", MaxBeams);
             long baseCost = 1 + vCount + tCount + bCount;
-            if (setElemCost > MaxElements - baseCost)
-                return too_large();
-            if (add_appended(baseCost + setElemCost) == false)
+            if (add_appended(baseCost) == false)
                 return too_large();
             nAppendedVertices += vCount;
             nAppendedTriangles += tCount;
             nAppendedBeams += bCount;
 
+            bool includeTriangleSets = obj.Mesh != null && obj.Mesh.TriangleSets != null && obj.Mesh.TriangleSets.Count > 0;
+            if (includeTriangleSets) {
+                long setElemCost = obj.Mesh.TriangleSets.Count;
+                bool setsOverLimit = setElemCost > MaxElements - nAppended;
+                if (!setsOverLimit) {
+                    int setCostOps = 0;
+                    for (int si = 0; si < obj.Mesh.TriangleSets.Count && !setsOverLimit; ++si) {
+                        RawTriangleSet rts = obj.Mesh.TriangleSets[si];
+                        for (int ri = 0; ri < rts.Ranges.Count; ++ri) {
+                            if ((setCostOps++ & 4095) == 0)
+                                throw_if_cancelled();
+                            long span = (long)rts.Ranges[ri].End - rts.Ranges[ri].Start + 1;
+                            if (span > MaxElements - nAppended - setElemCost) {
+                                setsOverLimit = true;
+                                break;
+                            }
+                            setElemCost += span;
+                        }
+                    }
+                }
+                if (setsOverLimit) {
+                    includeTriangleSets = false;
+                    emit_trisets_limit_warning(path);
+                } else {
+                    nAppended += setElemCost;
+                }
+            }
+
             bool hasBeams = obj.Mesh != null && obj.Mesh.BeamLattice != null && obj.Mesh.BeamLattice.Beams.Count > 0;
             if (obj.Components.Count == 0 && (obj.Mesh == null || (obj.Mesh.Triangles.Count == 0 && !hasBeams)))
-                emit_expand_warning("3MF object " + (obj.Name ?? "without name") + " in " + path + " has no triangles");
+                emit_warning("3MF object " + (obj.Name ?? "without name") + " in " + path + " has no triangles");
 
             if (obj.Mesh != null) {
                 Mesh3MF mesh = obj.Mesh;
@@ -1617,7 +1664,7 @@ namespace g3
                     int[] triGroups = null;
                     int[] triIdMap = null;
                     List<ThreeMFTriangleSet> localSets = null;
-                    if (mesh.TriangleSets != null && mesh.TriangleSets.Count > 0) {
+                    if (includeTriangleSets) {
                         if (wantGroups)
                             triGroups = new int[mesh.Triangles.Count];
                         triIdMap = new int[mesh.Triangles.Count];
@@ -1716,15 +1763,19 @@ namespace g3
                     }
 
                     if (nInvalid > 0)
-                        emit_expand_warning(string.Format("skipped {0} invalid 3MF triangles", nInvalid));
+                        emit_warning(string.Format("skipped {0} invalid 3MF triangles", nInvalid));
                 }
+
+                if (hasBeams && !TessellateBeamLattices)
+                    emit_warning("3MF object " + (obj.Name ?? "without name") + " in " + path + " has a beam lattice of " + bCount
+                        + " beams, which is not in the mesh: see Extensions or set TessellateBeamLattices");
 
                 if (mesh.BeamLattice != null) {
                     bool isPosErr;
                     BeamLattice3 transformed;
-                    IOReadResult beamRes = transform_beam_lattice(mesh.BeamLattice, transform, scale, hasTriangles, out isPosErr, out transformed);
+                    IOReadResult beamRes = transform_beam_lattice(mesh.BeamLattice, transform, scale, hasTriangles || !TessellateBeamLattices, out isPosErr, out transformed);
                     if (beamRes.code != IOCode.Ok) {
-                        if (hasTriangles && !isPosErr) {
+                        if ((hasTriangles || !TessellateBeamLattices) && !isPosErr) {
                             emit_expand_warning(beamRes.message + "; skipping beam lattice");
                             transformed = null;
                         } else {

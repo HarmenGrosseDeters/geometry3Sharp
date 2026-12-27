@@ -348,13 +348,15 @@ namespace geometry3Sharp.Tests
                 bytes = ms.ToArray();
             }
 
-            // Read without scaling and without tessellation.
+            // Read without scaling and without tessellation (warns that beams are not in the mesh).
             var rawReader = new ThreeMFReader { ConvertToMillimeters = false };
             var warnings = new List<string>();
             rawReader.warningEvent += (m, _) => warnings.Add(m);
             var rawBuilder = new DMesh3Builder();
             Assert.Equal(IOCode.Ok, rawReader.Read(new MemoryStream(bytes), ReadOptions.Defaults, rawBuilder).code);
-            Assert.Empty(warnings);
+            string beamWarn = Assert.Single(warnings);
+            Assert.Contains("beam lattice", beamWarn);
+            Assert.Contains("not in the mesh", beamWarn);
             Assert.Single(rawReader.Extensions.BeamLattices);
             BeamLattice3 readRaw = rawReader.Extensions.BeamLattices[0];
             Assert.Equal("", readRaw.Validate());
@@ -366,10 +368,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal(lattice.Beams[0], readRaw.Beams[0]);
             Assert.Equal(lattice.Beams[1], readRaw.Beams[1]);
 
-            // Read scaled to mm with opt-in tessellation.
+            // Read scaled to mm with opt-in tessellation (no missing-beams warning).
             var tessReader = new ThreeMFReader { ConvertToMillimeters = true, TessellateBeamLattices = true, BeamLatticeRadialSegments = 10 };
+            var tessWarnings = new List<string>();
+            tessReader.warningEvent += (m, _) => tessWarnings.Add(m);
             var tessBuilder = new DMesh3Builder();
             Assert.Equal(IOCode.Ok, tessReader.Read(new MemoryStream(bytes), ReadOptions.Defaults, tessBuilder).code);
+            Assert.Empty(tessWarnings);
             BeamLattice3 readMm = Assert.Single(tessReader.Extensions.BeamLattices);
             Assert.Equal(40.0, readMm.Nodes[1].x, 12);
             Assert.Equal(5.0, readMm.Beams[0].R1, 12);
@@ -971,10 +976,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal(4, reader.Extensions.Meshes[0].TriangleSets[1].TriangleIndices.Count);
 
             // Tight MaxElements: after coalescing [0,2]+[1,3] -> [0,3], cost is 1 + 2*(1+4+4+1+4) = 29 (unmerged would be 33).
-            Assert.Equal(IOCode.Ok, new ThreeMFReader { MaxElements = 29 }.Read(new MemoryStream(pkgOverlap), ReadOptions.Defaults, new DMesh3Builder()).code);
-            Assert.Equal(IOCode.FileParsingError, new ThreeMFReader { MaxElements = 28 }.Read(new MemoryStream(pkgOverlap), ReadOptions.Defaults, new DMesh3Builder()).code);
+            var okWarnings29 = new List<string>();
+            var r29 = new ThreeMFReader { MaxElements = 29 };
+            r29.warningEvent += (m, _) => okWarnings29.Add(m);
+            var b29 = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, r29.Read(new MemoryStream(pkgOverlap), ReadOptions.Defaults, b29).code);
+            Assert.Equal(8, Assert.Single(b29.Meshes).TriangleCount);
+            Assert.Equal(2, r29.Extensions.Meshes[0].TriangleSets.Count);
+            Assert.Empty(okWarnings29);
 
-            // B3: empty <t:triangleset/> elements are charged against MaxElements.
+            // At 28, second instance's triangle sets exceed MaxElements: sets are dropped with a warning while geometry is kept.
+            var dropWarnings28 = new List<string>();
+            var r28 = new ThreeMFReader { MaxElements = 28 };
+            r28.warningEvent += (m, _) => dropWarnings28.Add(m);
+            var b28 = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, r28.Read(new MemoryStream(pkgOverlap), ReadOptions.Defaults, b28).code);
+            Assert.Equal(8, Assert.Single(b28.Meshes).TriangleCount);
+            Assert.Single(r28.Extensions.Meshes[0].TriangleSets);
+            Assert.Contains(dropWarnings28, w => w.Contains("MaxElements") && w.Contains("dropping triangle sets"));
+
+            // B3: empty <t:triangleset/> elements are charged against MaxElements (kept at 19, dropped with warning at 18).
             StringBuilder sets = new StringBuilder("<t:trianglesets>");
             for (int i = 0; i < 10; ++i)
                 sets.Append("<t:triangleset name=\"e" + i + "\" identifier=\"e" + i + "\"/>");
@@ -985,8 +1006,23 @@ namespace geometry3Sharp.Tests
             byte[] emptySetPkg = MakePackage(emptySetModel);
 
             // 8 (verts+tris) + 10 (empty sets) = 18 parsed; 1 + 4 + 4 + 10 = 19 appended.
-            Assert.Equal(IOCode.Ok, new ThreeMFReader { MaxElements = 19 }.Read(new MemoryStream(emptySetPkg), ReadOptions.Defaults, new DMesh3Builder()).code);
-            Assert.Equal(IOCode.FileParsingError, new ThreeMFReader { MaxElements = 18 }.Read(new MemoryStream(emptySetPkg), ReadOptions.Defaults, new DMesh3Builder()).code);
+            var w19 = new List<string>();
+            var r19 = new ThreeMFReader { MaxElements = 19 };
+            r19.warningEvent += (m, _) => w19.Add(m);
+            var b19 = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, r19.Read(new MemoryStream(emptySetPkg), ReadOptions.Defaults, b19).code);
+            Assert.Equal(4, Assert.Single(b19.Meshes).TriangleCount);
+            Assert.Equal(10, r19.Extensions.Meshes[0].TriangleSets.Count);
+            Assert.Empty(w19);
+
+            var w18 = new List<string>();
+            var r18 = new ThreeMFReader { MaxElements = 18 };
+            r18.warningEvent += (m, _) => w18.Add(m);
+            var b18 = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, r18.Read(new MemoryStream(emptySetPkg), ReadOptions.Defaults, b18).code);
+            Assert.Equal(4, Assert.Single(b18.Meshes).TriangleCount);
+            Assert.Empty(r18.Extensions.Meshes[0].TriangleSets);
+            Assert.Contains(w18, w => w.Contains("MaxElements") && w.Contains("dropping triangle sets"));
         }
 
         [Fact]
@@ -998,17 +1034,32 @@ namespace geometry3Sharp.Tests
                 "</mesh></object>",
                 "<item objectid=\"1\" transform=\"" + transform + "\"/>");
 
-            // Singular projection and rank-2 must fail cleanly.
-            Assert.Equal(IOCode.FileParsingError, new ThreeMFReader().Read(new MemoryStream(MakePackage(BeamModel("1 0 0 0 1 0 0 0 0 0 0 0"))), ReadOptions.Defaults, new DMesh3Builder()).code);
-            Assert.Equal(IOCode.FileParsingError, new ThreeMFReader().Read(new MemoryStream(MakePackage(BeamModel("1 2 3 4 5 6 7 8 9 0 0 0"))), ReadOptions.Defaults, new DMesh3Builder()).code);
+            // Singular projection and rank-2: when TessellateBeamLattices is false, warn and skip beams without refusing the file;
+            // when TessellateBeamLattices is true, fail cleanly.
+            var singWarnings = new List<string>();
+            var singReader = new ThreeMFReader();
+            singReader.warningEvent += (w, _) => singWarnings.Add(w);
+            Assert.Equal(IOCode.Ok, singReader.Read(new MemoryStream(MakePackage(BeamModel("1 0 0 0 1 0 0 0 0 0 0 0"))), ReadOptions.Defaults, new DMesh3Builder()).code);
+            Assert.Empty(singReader.Extensions.BeamLattices);
+            Assert.Contains(singWarnings, w => w.Contains("skipping beam lattice"));
 
-            // Reflection keeps exact radius without warning.
+            var rank2Warnings = new List<string>();
+            var rank2Reader = new ThreeMFReader();
+            rank2Reader.warningEvent += (w, _) => rank2Warnings.Add(w);
+            Assert.Equal(IOCode.Ok, rank2Reader.Read(new MemoryStream(MakePackage(BeamModel("1 2 3 4 5 6 7 8 9 0 0 0"))), ReadOptions.Defaults, new DMesh3Builder()).code);
+            Assert.Empty(rank2Reader.Extensions.BeamLattices);
+            Assert.Contains(rank2Warnings, w => w.Contains("skipping beam lattice"));
+
+            Assert.Equal(IOCode.FileParsingError, new ThreeMFReader { TessellateBeamLattices = true }.Read(new MemoryStream(MakePackage(BeamModel("1 0 0 0 1 0 0 0 0 0 0 0"))), ReadOptions.Defaults, new DMesh3Builder()).code);
+            Assert.Equal(IOCode.FileParsingError, new ThreeMFReader { TessellateBeamLattices = true }.Read(new MemoryStream(MakePackage(BeamModel("1 2 3 4 5 6 7 8 9 0 0 0"))), ReadOptions.Defaults, new DMesh3Builder()).code);
+
+            // Reflection keeps exact radius without shear/non-uniform warning (only the missing-beams notice when not tessellated).
             var reflWarnings = new List<string>();
             var reflReader = new ThreeMFReader { ConvertToMillimeters = false };
             reflReader.warningEvent += (w, _) => reflWarnings.Add(w);
             Assert.Equal(IOCode.Ok, reflReader.Read(new MemoryStream(MakePackage(BeamModel("-1 0 0 0 1 0 0 0 1 0 0 0"))), ReadOptions.Defaults, new DMesh3Builder()).code);
             Assert.Equal(0.5, reflReader.Extensions.BeamLattices[0].Beams[0].R1);
-            Assert.Empty(reflWarnings);
+            Assert.Contains("not in the mesh", Assert.Single(reflWarnings));
 
             // Equal-row-length shear (Row0=(1,0,0), Row1=(0.6,0.8,0), Row2=(0,0,1), det=0.8) warns and scales by cbrt(0.8).
             var shearWarnings = new List<string>();
@@ -1581,7 +1632,13 @@ namespace geometry3Sharp.Tests
                 "</mesh></object>",
                 "<item objectid=\"1\" transform=\"1 0 0 0 1 0 0 0 NaN 0 0 0\"/>");
             Assert.Equal(IOCode.FileParsingError, new ThreeMFReader { ConvertToMillimeters = false }.Read(new MemoryStream(MakePackage(nonFiniteBeamOnly)), ReadOptions.Defaults, new DMesh3Builder()).code);
-            Assert.Equal(IOCode.FileParsingError, new ThreeMFReader { ConvertToMillimeters = false }.Read(new MemoryStream(MakePackage(nonFiniteBeamOnly)), allowNonFinite, new DMesh3Builder()).code);
+            Assert.Equal(IOCode.FileParsingError, new ThreeMFReader { ConvertToMillimeters = false, TessellateBeamLattices = true }.Read(new MemoryStream(MakePackage(nonFiniteBeamOnly)), allowNonFinite, new DMesh3Builder()).code);
+            var wNfBeam = new List<string>();
+            var rNfBeam = new ThreeMFReader { ConvertToMillimeters = false };
+            rNfBeam.warningEvent += (m, _) => wNfBeam.Add(m);
+            Assert.Equal(IOCode.Ok, rNfBeam.Read(new MemoryStream(MakePackage(nonFiniteBeamOnly)), allowNonFinite, new DMesh3Builder()).code);
+            Assert.Empty(rNfBeam.Extensions.BeamLattices);
+            Assert.Contains(wNfBeam, w => w.IndexOf("non-finite", StringComparison.OrdinalIgnoreCase) >= 0);
 
             // 3. Radius overflow drops only the offending beam, preserving triangles and valid sibling beam.
             string overflowModel = ModelXml(
@@ -1888,7 +1945,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(26, partWarnings.Count);
             Assert.Contains("5 additional extension warnings (suppressed)", partWarnings[25]);
 
-            // Expansion-level suppression: 28 sheared beam-lattice instances -> 25 detailed + 1 summary ("3 additional warnings (suppressed)").
+            // Expansion-level suppression: 28 sheared beam-lattice instances (tessellated so no missing-beams notices) -> 25 detailed + 1 summary ("3 additional warnings (suppressed)").
             var items = new StringBuilder();
             for (int i = 0; i < 28; ++i)
                 items.Append("<item objectid=\"1\" transform=\"1 0 0 0.6 0.8 0 0 0 1 " + i + " 0 0\"/>");
@@ -1898,7 +1955,7 @@ namespace geometry3Sharp.Tests
                 "</mesh></object>",
                 items.ToString()));
             var expWarnings = new List<string>();
-            var expReader = new ThreeMFReader { ConvertToMillimeters = false };
+            var expReader = new ThreeMFReader { ConvertToMillimeters = false, TessellateBeamLattices = true, BeamLatticeRadialSegments = 4 };
             expReader.warningEvent += (m, _) => expWarnings.Add(m);
             Assert.Equal(IOCode.Ok, expReader.Read(new MemoryStream(expPkg), ReadOptions.Defaults, new DMesh3Builder()).code);
             Assert.Equal(26, expWarnings.Count);
@@ -1964,6 +2021,277 @@ namespace geometry3Sharp.Tests
             Assert.Equal("empty", kept.Name);
             Assert.Empty(kept.TriangleIndices);
             Assert.NotEmpty(wSets);
+        }
+
+        [Fact]
+        public void Reader_FlattenedBeamOnlyAlongsideSolid_AndUncappedLostGeometryWarnings()
+        {
+            // 1. Good solid + flattened (singular) beam-only object: read with default options keeps the solid with warnings;
+            // only TessellateBeamLattices=true refuses the singular beam-only item.
+            string solidAndFlatBeams = ModelXml(
+                "<object id=\"1\" name=\"solid\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>" +
+                "<object id=\"2\" name=\"flatbeams\" type=\"model\"><mesh>" + TetVertices +
+                "<b:beamlattice radius=\"0.5\"><b:beams><b:beam v1=\"0\" v2=\"1\" r1=\"0.2\" r2=\"0.2\"/></b:beams></b:beamlattice>" +
+                "</mesh></object>",
+                "<item objectid=\"1\"/><item objectid=\"2\" transform=\"1 0 0 0 1 0 0 0 0 0 0 0\"/>");
+            byte[] flatPkg = MakePackage(solidAndFlatBeams);
+
+            var flatWarnings = new List<string>();
+            var flatReader = new ThreeMFReader { ConvertToMillimeters = false };
+            flatReader.warningEvent += (m, _) => flatWarnings.Add(m);
+            var flatBuilder = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, flatReader.Read(new MemoryStream(flatPkg), ReadOptions.Defaults, flatBuilder).code);
+            Assert.Equal(2, flatBuilder.Meshes.Count);
+            Assert.Equal(4, flatBuilder.Meshes[0].TriangleCount);
+            Assert.Equal(0, flatBuilder.Meshes[1].TriangleCount);
+            Assert.Empty(flatReader.Extensions.BeamLattices);
+            Assert.Contains(flatWarnings, w => w.Contains("beam lattice") && w.Contains("not in the mesh"));
+            Assert.Contains(flatWarnings, w => w.Contains("skipping beam lattice"));
+
+            Assert.Equal(IOCode.FileParsingError, new ThreeMFReader { TessellateBeamLattices = true }.Read(new MemoryStream(flatPkg), ReadOptions.Defaults, new DMesh3Builder()).code);
+
+            // 2. Duplicate object id warning is never hidden behind 30 bad-colour warnings.
+            var badColors = new StringBuilder("<basematerials id=\"1\">");
+            for (int i = 0; i < 30; ++i)
+                badColors.Append("<base name=\"bad" + i + "\" displaycolor=\"#F00\"/>");
+            badColors.Append("</basematerials>");
+            string dupObjModel = ModelXml(
+                badColors +
+                "<object id=\"2\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>" +
+                "<object id=\"2\" type=\"model\"><mesh>" + TetVertices + TetTriangles + "</mesh></object>",
+                "<item objectid=\"2\"/>");
+            var dupWarnings = new List<string>();
+            var dupReader = new ThreeMFReader();
+            dupReader.warningEvent += (m, _) => dupWarnings.Add(m);
+            Assert.Equal(IOCode.Ok, dupReader.Read(new MemoryStream(MakePackage(dupObjModel)), ReadOptions.Defaults, new DMesh3Builder()).code);
+            Assert.Contains(dupWarnings, w => w.Contains("5 additional extension warnings (suppressed)"));
+            Assert.Contains(dupWarnings, w => w.Contains("object id 2 is used twice"));
+
+            // 3. "has no triangles" and "skipped N invalid 3MF triangles" are never hidden behind 28 expansion shear warnings.
+            var expItems = new StringBuilder();
+            for (int i = 0; i < 28; ++i)
+                expItems.Append("<item objectid=\"1\" transform=\"1 0 0 0.6 0.8 0 0 0 1 " + i + " 0 0\"/>");
+            expItems.Append("<item objectid=\"2\"/><item objectid=\"3\"/>");
+            string uncappedExpModel = ModelXml(
+                "<object id=\"1\" type=\"model\"><mesh>" + TetVertices +
+                "<b:beamlattice radius=\"0.5\"><b:beams><b:beam v1=\"0\" v2=\"1\" r1=\"0.2\" r2=\"0.2\"/></b:beams></b:beamlattice></mesh></object>" +
+                "<object id=\"2\" name=\"emptyObj\" type=\"model\"><mesh><vertices/><triangles/></mesh></object>" +
+                "<object id=\"3\" name=\"badTriObj\" type=\"model\"><mesh>" + TetVertices +
+                "<triangles><triangle v1=\"0\" v2=\"2\" v3=\"1\"/><triangle v1=\"0\" v2=\"0\" v3=\"1\"/></triangles></mesh></object>",
+                expItems.ToString());
+            var uncappedWarnings = new List<string>();
+            var uncappedReader = new ThreeMFReader { ConvertToMillimeters = false, TessellateBeamLattices = true, BeamLatticeRadialSegments = 4 };
+            uncappedReader.warningEvent += (m, _) => uncappedWarnings.Add(m);
+            Assert.Equal(IOCode.Ok, uncappedReader.Read(new MemoryStream(MakePackage(uncappedExpModel)), ReadOptions.Defaults, new DMesh3Builder()).code);
+            Assert.Contains(uncappedWarnings, w => w.Contains("3 additional warnings (suppressed)"));
+            Assert.Contains(uncappedWarnings, w => w.Contains("emptyObj") && w.Contains("has no triangles"));
+            Assert.Contains(uncappedWarnings, w => w.Contains("skipped 1 invalid 3MF triangles"));
+        }
+
+        [Fact]
+        public void Reader_TriangleSetsExceedingMaxElements_DropsSetsWithWarningAndKeepsMesh()
+        {
+            string MakeFanMeshXml(int triCount, int setCount)
+            {
+                var sb = new StringBuilder("<vertices><vertex x=\"0\" y=\"0\" z=\"0\"/>");
+                for (int i = 0; i <= triCount; ++i) {
+                    double a = (2.0 * Math.PI * i) / (triCount + 1);
+                    sb.Append("<vertex x=\"" + Math.Cos(a).ToString("R", System.Globalization.CultureInfo.InvariantCulture)
+                        + "\" y=\"" + Math.Sin(a).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "\" z=\"0\"/>");
+                }
+                sb.Append("</vertices><triangles>");
+                for (int i = 1; i <= triCount; ++i)
+                    sb.Append("<triangle v1=\"0\" v2=\"" + i + "\" v3=\"" + (i + 1) + "\"/>");
+                sb.Append("</triangles><t:trianglesets>");
+                for (int s = 0; s < setCount; ++s)
+                    sb.Append("<t:triangleset name=\"s" + s + "\" identifier=\"s" + s + "\"><t:refrange startindex=\"0\" endindex=\"" + (triCount - 1) + "\"/></t:triangleset>");
+                sb.Append("</t:trianglesets>");
+                return sb.ToString();
+            }
+
+            // 1. Validate-phase overflow: 200 triangles * 30 full-coverage sets = 6,000 refs > MaxElements(5,000),
+            // mimicking 100,000 triangles * 501 sets > 50M. Must keep the full 200-triangle mesh and drop sets with a warning.
+            byte[] valPkg = MakePackage(ModelXml(
+                "<object id=\"1\" type=\"model\"><mesh>" + MakeFanMeshXml(200, 30) + "</mesh></object>",
+                "<item objectid=\"1\"/>"));
+            var valWarnings = new List<string>();
+            var valReader = new ThreeMFReader { MaxElements = 5000, ApplyTriangleSetsToGroups = true };
+            valReader.warningEvent += (m, _) => valWarnings.Add(m);
+            var valBuilder = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, valReader.Read(new MemoryStream(valPkg), ReadOptions.Defaults, valBuilder).code);
+            Assert.Equal(200, Assert.Single(valBuilder.Meshes).TriangleCount);
+            Assert.Empty(valReader.Extensions.Meshes[0].TriangleSets);
+            Assert.Contains(valWarnings, w => w.Contains("MaxElements") && w.Contains("dropping triangle sets"));
+
+            // 2. Expand-phase overflow: 100 triangles * 45 sets = 4,500 validated span <= MaxElements(4,600),
+            // but baseCost (203) + setElemCost (4,545) = 4,748 > 4,600. Drops sets with warning and keeps all 100 triangles.
+            byte[] expPkg = MakePackage(ModelXml(
+                "<object id=\"1\" type=\"model\"><mesh>" + MakeFanMeshXml(100, 45) + "</mesh></object>",
+                "<item objectid=\"1\"/>"));
+            var expWarnings = new List<string>();
+            var expReader = new ThreeMFReader { MaxElements = 4600, ApplyTriangleSetsToGroups = true };
+            expReader.warningEvent += (m, _) => expWarnings.Add(m);
+            var expBuilder = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, expReader.Read(new MemoryStream(expPkg), ReadOptions.Defaults, expBuilder).code);
+            Assert.Equal(100, Assert.Single(expBuilder.Meshes).TriangleCount);
+            Assert.Empty(expReader.Extensions.Meshes[0].TriangleSets);
+            Assert.Contains(expWarnings, w => w.Contains("MaxElements") && w.Contains("dropping triangle sets"));
+
+            // 3. Parse-phase overflow: 45 <t:ref/> tags > MaxElements(40), behind 30 bad colors -> warning still visible and 4 triangles kept.
+            var badColors = new StringBuilder("<basematerials id=\"1\">");
+            for (int i = 0; i < 30; ++i)
+                badColors.Append("<base name=\"bad" + i + "\" displaycolor=\"#F00\"/>");
+            badColors.Append("</basematerials>");
+            var refs = new StringBuilder("<t:trianglesets><t:triangleset name=\"many\" identifier=\"many\">");
+            for (int i = 0; i < 45; ++i)
+                refs.Append("<t:ref index=\"0\"/>");
+            refs.Append("</t:triangleset></t:trianglesets>");
+            byte[] parsePkg = MakePackage(ModelXml(
+                badColors + "<object id=\"2\" type=\"model\"><mesh>" + TetVertices + TetTriangles + refs + "</mesh></object>",
+                "<item objectid=\"2\"/>"));
+            var parseWarnings = new List<string>();
+            var parseReader = new ThreeMFReader { MaxElements = 40 };
+            parseReader.warningEvent += (m, _) => parseWarnings.Add(m);
+            var parseBuilder = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, parseReader.Read(new MemoryStream(parsePkg), ReadOptions.Defaults, parseBuilder).code);
+            Assert.Equal(4, Assert.Single(parseBuilder.Meshes).TriangleCount);
+            Assert.Empty(parseReader.Extensions.Meshes[0].TriangleSets);
+            Assert.Contains(parseWarnings, w => w.Contains("MaxElements") && w.Contains("dropping triangle sets"));
+        }
+
+        [Fact]
+        public void Writer_DuplicateTriangleSetIdentifiers_DeduplicatedAcrossRoundTrip()
+        {
+            // Two components referencing the same object produce two sets with the same identifier on one combined mesh.
+            string model = ModelXml(
+                "<object id=\"1\" type=\"model\"><mesh>" + TetVertices + TetTriangles +
+                "<t:trianglesets><t:triangleset name=\"top\" identifier=\"top\"><t:ref index=\"0\"/><t:ref index=\"1\"/></t:triangleset></t:trianglesets>" +
+                "</mesh></object>" +
+                "<object id=\"2\" type=\"model\"><components><component objectid=\"1\"/><component objectid=\"1\" transform=\"1 0 0 0 1 0 0 0 1 3 0 0\"/></components></object>",
+                "<item objectid=\"2\"/>");
+            var reader = new ThreeMFReader { ConvertToMillimeters = false };
+            var builder = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, reader.Read(new MemoryStream(MakePackage(model)), ReadOptions.Defaults, builder).code);
+            DMesh3 combined = Assert.Single(builder.Meshes);
+            Assert.Equal(2, reader.Extensions.Meshes[0].TriangleSets.Count);
+            Assert.Equal("top", reader.Extensions.Meshes[0].TriangleSets[0].Identifier);
+            Assert.Equal("top", reader.Extensions.Meshes[0].TriangleSets[1].Identifier);
+
+            // Re-writing must deduplicate identifiers so every <t:triangleset identifier="..."> in the mesh is unique.
+            var writeExt = new ThreeMFWriteExtensions {
+                MeshExtensions = new List<ThreeMFMeshWriteExtensions> {
+                    new ThreeMFMeshWriteExtensions {
+                        TriangleSets = new List<ThreeMFTriangleSet>(reader.Extensions.Meshes[0].TriangleSets)
+                    }
+                }
+            };
+            byte[] written;
+            using (var ms = new MemoryStream()) {
+                var writer = new ThreeMFWriter();
+                Assert.Equal(IOCode.Ok, writer.Write(ms, new List<WriteMesh> { new WriteMesh(combined) }, null, WriteOptions.Defaults, writeExt).code);
+                written = ms.ToArray();
+            }
+
+            var backReader = new ThreeMFReader { ConvertToMillimeters = false };
+            var backBuilder = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, backReader.Read(new MemoryStream(written), ReadOptions.Defaults, backBuilder).code);
+            Assert.Equal(2, backReader.Extensions.Meshes[0].TriangleSets.Count);
+            Assert.Equal("top", backReader.Extensions.Meshes[0].TriangleSets[0].Identifier);
+            Assert.Equal("top_2", backReader.Extensions.Meshes[0].TriangleSets[1].Identifier);
+
+            // Also verify collision with an existing suffixed identifier ("s", "s", "s_2").
+            DMesh3 tet = MakeTet();
+            var dupExt = new ThreeMFWriteExtensions {
+                MeshExtensions = new List<ThreeMFMeshWriteExtensions> {
+                    new ThreeMFMeshWriteExtensions {
+                        TriangleSets = new List<ThreeMFTriangleSet> {
+                            new ThreeMFTriangleSet("a", "s", new[] { 0 }),
+                            new ThreeMFTriangleSet("b", "s", new[] { 1 }),
+                            new ThreeMFTriangleSet("c", "s_2", new[] { 2 })
+                        }
+                    }
+                }
+            };
+            byte[] written3;
+            using (var ms = new MemoryStream()) {
+                Assert.Equal(IOCode.Ok, new ThreeMFWriter().Write(ms, new List<WriteMesh> { new WriteMesh(tet) }, null, WriteOptions.Defaults, dupExt).code);
+                written3 = ms.ToArray();
+            }
+            var backReader3 = new ThreeMFReader { ConvertToMillimeters = false };
+            Assert.Equal(IOCode.Ok, backReader3.Read(new MemoryStream(written3), ReadOptions.Defaults, new DMesh3Builder()).code);
+            string[] ids = backReader3.Extensions.Meshes[0].TriangleSets.Select(s => s.Identifier).ToArray();
+            Assert.Equal(3, ids.Distinct().Count());
+            Assert.Equal(new[] { "s", "s_2", "s_2_2" }, ids);
+        }
+
+        [Fact]
+        public void Writer_CombinedMeshAndBeamLattice_UsesDistinctBeamVertexOffset()
+        {
+            // Kills hand mutant: beamVertexOffset = 0 in ThreeMFWriter (would attach beams to the triangle mesh's vertices).
+            DMesh3 tet = MakeTet();
+            var lattice = new BeamLattice3 { MinLength = 0.01, DefaultRadius = 0.25 };
+            lattice.Nodes.Add(new Vector3d(10, 20, 30));
+            lattice.Nodes.Add(new Vector3d(14, 20, 30));
+            lattice.Beams.Add(new BeamLatticeBeam(0, 1, 0.25, 0.35));
+
+            var writeExt = new ThreeMFWriteExtensions {
+                MeshExtensions = new List<ThreeMFMeshWriteExtensions> {
+                    new ThreeMFMeshWriteExtensions { BeamLattice = lattice }
+                }
+            };
+            byte[] bytes;
+            using (var ms = new MemoryStream()) {
+                Assert.Equal(IOCode.Ok, new ThreeMFWriter().Write(ms, new List<WriteMesh> { new WriteMesh(tet) }, null, WriteOptions.Defaults, writeExt).code);
+                bytes = ms.ToArray();
+            }
+
+            var reader = new ThreeMFReader { ConvertToMillimeters = false };
+            var builder = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, reader.Read(new MemoryStream(bytes), ReadOptions.Defaults, builder).code);
+            Assert.Equal(4, Assert.Single(builder.Meshes).TriangleCount);
+
+            BeamLattice3 readLat = Assert.Single(reader.Extensions.BeamLattices);
+            BeamLatticeBeam beam = Assert.Single(readLat.Beams);
+            Vector3d p1 = readLat.Nodes[beam.V1];
+            Vector3d p2 = readLat.Nodes[beam.V2];
+            Assert.Equal(10.0, p1.x, 12);
+            Assert.Equal(20.0, p1.y, 12);
+            Assert.Equal(30.0, p1.z, 12);
+            Assert.Equal(14.0, p2.x, 12);
+            Assert.Equal(20.0, p2.y, 12);
+            Assert.Equal(30.0, p2.z, 12);
+        }
+
+        [Fact]
+        public void Reader_TriangleSetReferencingSkippedInvalidTriangle_OmitsNegativeIndex()
+        {
+            // Kills hand mutant: omitting `emittedTid >= 0` in ThreeMFReader (would insert -1 into TriangleSet.TriangleIndices).
+            string model = ModelXml(
+                "<object id=\"1\" type=\"model\"><mesh>" + TetVertices +
+                "<triangles>" +
+                "<triangle v1=\"0\" v2=\"2\" v3=\"1\"/>" +
+                "<triangle v1=\"0\" v2=\"0\" v3=\"1\"/>" +
+                "<triangle v1=\"0\" v2=\"1\" v3=\"3\"/>" +
+                "</triangles>" +
+                "<t:trianglesets><t:triangleset name=\"all\" identifier=\"all\"><t:refrange startindex=\"0\" endindex=\"2\"/></t:triangleset></t:trianglesets>" +
+                "</mesh></object>",
+                "<item objectid=\"1\"/>");
+            byte[] pkg = MakePackage(model);
+
+            foreach (bool applyGroups in new[] { false, true }) {
+                var warnings = new List<string>();
+                var reader = new ThreeMFReader { ConvertToMillimeters = false, ApplyTriangleSetsToGroups = applyGroups };
+                reader.warningEvent += (m, _) => warnings.Add(m);
+                var builder = new DMesh3Builder();
+                Assert.Equal(IOCode.Ok, reader.Read(new MemoryStream(pkg), ReadOptions.Defaults, builder).code);
+                DMesh3 mesh = Assert.Single(builder.Meshes);
+                Assert.Equal(2, mesh.TriangleCount);
+                Assert.Contains(warnings, w => w.Contains("skipped 1 invalid 3MF triangles"));
+
+                ThreeMFTriangleSet set = Assert.Single(reader.Extensions.Meshes[0].TriangleSets);
+                Assert.Equal(new[] { 0, 1 }, set.TriangleIndices);
+                Assert.All(set.TriangleIndices, tid => Assert.True(tid >= 0 && mesh.IsTriangle(tid)));
+            }
         }
     }
 }

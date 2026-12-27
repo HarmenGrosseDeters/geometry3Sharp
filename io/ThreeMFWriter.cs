@@ -626,11 +626,16 @@ namespace g3
         {
             string tns = ThreeMFExtensions.TriangleSetsNamespace;
             xml.WriteStartElement("t", "trianglesets", tns);
+            HashSet<string> used = new HashSet<string>();
             for (int si = 0; si < sets.Count; ++si) {
                 ThreeMFTriangleSet ts = sets[si];
+                // the identifier is unique within the mesh: two components read into one mesh can bring the same one
+                string ident = ts.Identifier;
+                for (int k = 2; !used.Add(ident); ++k)
+                    ident = ts.Identifier + "_" + k.ToString(ci);
                 xml.WriteStartElement("t", "triangleset", tns);
                 xml.WriteAttributeString("name", ts.Name);
-                xml.WriteAttributeString("identifier", ts.Identifier);
+                xml.WriteAttributeString("identifier", ident);
 
                 if (ts.TriangleIndices.Count > 0) {
                     List<int> sorted = new List<int>(ts.TriangleIndices);
