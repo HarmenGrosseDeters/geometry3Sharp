@@ -275,6 +275,78 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", Invariance.Difference(off.Mesh, on.Mesh));
         }
 
+        // a wrap five times coarser shows that the fine one would empty the box, which then is never computed. The attic alone, or beside a crack that only
+        // the ball of the fine wrap passes: the fine one decides
+        [Theory]
+        [InlineData(3, true, false)]
+        [InlineData(0.5, false, false)]
+        [InlineData(0, false, true)]
+        public void ACoarseWrapFirst_SavesTheFineOne(double gap, bool saved, bool taken)
+        {
+            DMesh3 box = Box(10, 0, 0, 14, 4, 4), m = Join(Attic(), gap > 0 ? Cracked(box, gap) : box);
+            MeshRobustRepair r = Grid(m, MeshRobustRepair.InputWraps.GridFilledSpaces), fine = Grid(m, MeshRobustRepair.InputWraps.GridFilledSpaces);
+            fine.NoCoarseWrap = true;
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.True(fine.Apply(), fine.ResultReason);
+            Assert.Equal(saved, r.CoarseWrapEmptied);
+            Assert.True(r.PhaseMilliseconds.ContainsKey("surface.coarse"), "the coarse wrap was tried");
+            Assert.Equal(saved, r.PhaseMilliseconds.ContainsKey("surface.wrap") == false);
+            Assert.True(fine.PhaseMilliseconds.ContainsKey("surface.wrap") && !fine.PhaseMilliseconds.ContainsKey("surface.coarse"));
+            Assert.Equal(taken ? MeshRobustRepair.InputWrapFilledSpace : "", r.InputWrapReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            SameResult(fine, r);
+            r.Mesh = Attic();           // (used again: nothing of the first file is left)
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.False(r.CoarseWrapEmptied);
+            Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, r.InputWrapReason);
+        }
+        static void SameResult(MeshRobustRepair a, MeshRobustRepair b)
+        {
+            Assert.Equal(a.ResultPath, b.ResultPath);
+            Assert.Equal(a.ResultLosses, b.ResultLosses);
+            Assert.Equal(a.ResultReason, b.ResultReason);
+            Assert.Equal(a.InputWrapReason, b.InputWrapReason);
+            Assert.Equal("", Invariance.Difference(a.Mesh, b.Mesh));
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void TheCoarseWrap_SavesTheFineOneInEveryFrame(string frame)
+        {
+            Similarity sim = Similarity.ByName(frame);
+            DMesh3 m = Join(Attic(), Cracked(Box(10, 0, 0, 14, 4, 4), 3));
+            MeshRobustRepair r = Grid(Invariance.Transformed(m, sim), MeshRobustRepair.InputWraps.GridFilledSpaces);
+            r.SurfaceWrapAlpha = 0.01;      // (a share of the box of the axes, which is larger for the turned shape)
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.True(r.CoarseWrapEmptied);
+            Assert.False(r.PhaseMilliseconds.ContainsKey("surface.wrap"));
+            DMesh3 back = Invariance.MappedBack(r.Mesh, sim);
+            Assert.True(Solid(back, 12, 2, 2), "the box is solid");
+            if (sim.IsExact)
+                Assert.Equal("", Invariance.Difference(Emptied.Value, back));
+        }
+        static readonly Lazy<DMesh3> Emptied = new Lazy<DMesh3>(() => {
+            MeshRobustRepair r = Grid(Join(Attic(), Cracked(Box(10, 0, 0, 14, 4, 4), 3)), MeshRobustRepair.InputWraps.GridFilledSpaces);
+            r.SurfaceWrapAlpha = 0.01;
+            Assert.True(r.Apply() && r.CoarseWrapEmptied);
+            return r.Mesh;
+        });
+
+        // with a budget the fine wrap can be the coarser one of the two, so it decides alone
+        [Fact]
+        public void WithABudget_NoCoarseWrap()
+        {
+            MeshRobustRepair r = Grid(Join(Attic(), Cracked(Box(10, 0, 0, 14, 4, 4), 3)), MeshRobustRepair.InputWraps.GridFilledSpaces);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.True(r.CoarseWrapEmptied);
+            r.Mesh = Join(Attic(), Cracked(Box(10, 0, 0, 14, 4, 4), 3));
+            r.WrapMaxEstimatedTriangles = 20000;
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.False(r.CoarseWrapEmptied);
+            Assert.False(r.PhaseMilliseconds.ContainsKey("surface.coarse"));
+            Assert.True(r.PhaseMilliseconds.ContainsKey("surface.wrap"));
+        }
+
         // the box without a strip of the given width along one edge of its top
         static DMesh3 Cracked(DMesh3 box, double gap)
         {
