@@ -359,7 +359,7 @@ Written from the format descriptions and the textbook method; no code from any o
 | Topic | Source |
 |---|---|
 | Face triangulation (`DPolyMesh.TriangulateFace`): ear clipping in the plane of the Newell normal; the existence of an ear in every simple polygon | G. H. Meisters, *Polygons have ears*, American Mathematical Monthly 82(6), 648-651, 1975; the Newell normal of a polygon (sum of cross products of its edge vectors) as in the standard computer graphics texts. The scan order, tie rules and fallbacks are our own and stated in the class remarks. Faces with more than 256 corners: `ConstrainedDelaunayMesh2` and its sources |
-| PLY with polygon faces (`list uchar int vertex_indices`, an extra `face_group` property) | G. Turk, *The PLY Polygon File Format*, Stanford University, 1994; P. Bourke, [PLY format notes](http://paulbourke.net/dataformats/ply/) |
+| PLY with polygon faces (`list uchar int vertex_indices`, an extra `face_group` property; `MaterialComplexIO`: triangles with `material_back` and `material_front`) | G. Turk, *The PLY Polygon File Format*, Stanford University, 1994; P. Bourke, [PLY format notes](http://paulbourke.net/dataformats/ply/) |
 | OBJ polygon faces (`f` with 3 or more vertices, `v/vt/vn` forms, negative indices, `g` groups) | Wavefront OBJ format as described in P. Bourke, [OBJ notes](http://paulbourke.net/dataformats/obj/) |
 
 ## 2D meshing (`DelaunayMesh2`, `TriangulationMesh2`, `ConstrainedDelaunayMesh2`)
@@ -447,6 +447,7 @@ details recalled from memory there are checked before the implementation cites t
 | Offset and inset of a solid as Minkowski sum / difference with a ball (definitions) | J. R. Rossignac, A. A. G. Requicha, *Offsetting operations in solid modelling*, Computer Aided Geometric Design 3(2), 1986 |
 | Topology and two-sided Hausdorff bound of a contoured distance field by per-cell tests on an adaptive grid (prior art of the certificate) | G. Varadhan, D. Manocha, *Accurate Minkowski sum approximation of polyhedral models*, Pacific Graphics 2004; Graphical Models 68(4), 2006, doi:10.1016/j.gmod.2005.11.003 |
 | Offset by dual contouring on a topology-adapted octree (prior art; manifold output) | D. Zint, N. Maruani, M. Rouxel-Labbé, P. Alliez, *Feature-Preserving Offset Mesh Generation from Topology-Adapted Octrees*, Computer Graphics Forum 42(5) (SGP 2023), doi:10.1111/cgf.14906 |
+| Cells of several sizes for `MeshOffset` (`LargeCellContour`, #3201): octree with neighbours at most one level apart, dual polygons across the sizes, larger cells where a slab around a plane is proven to hold the offset surface | own construction on the *Dual Contouring of Hermite Data* above (its octree polygons); the slab proof, the proof by two copies of a piece (`MeshOffset.CrossingProof`) and the fans at the size change are own work |
 | Corners at blades cut at a plane at least `Distance` from the vertex (`MeshMiteredOffset`, #2062, [design note](../internal/design/MITERED_BLADE_JOINS.md)): own derivation, after the square join and miter limit of 2D polygon offsets | documentation of Clipper2 (join types, miter limit), https://www.angusj.com/clipper2/ |
 | Compared for the same problem, not used | J. R. Rossignac, A. A. G. Requicha, *Offsetting operations in solid modelling*, CAGD 3(2), 1986; M. Campen, L. Kobbelt, *Polygonal Boundary Evaluation of Minkowski Sums and Swept Volumes*, CGF 29(5), 2010; F. Aurenhammer, G. Walzl, *Straight skeletons and mitered offsets of nonconvex polytopes*, DCG 56(3), 2016 |
 | Offsets by combinatorial insertion in a tetrahedral mesh (prior art; not followed) | D. Zint, Z. Chen, Y. Zhu, D. Zorin, T. Schneider, D. Panozzo, *Topological Offsets*, ACM TOG (SIGGRAPH 2025), arXiv:2407.07725 |
@@ -642,6 +643,14 @@ Own code, written after the reference below; papers only, no external code read 
 | The surface may move within a small envelope, so that slivers at it can be cured | idea from Y. Hu, T. Schneider, B. Wang, D. Zorin, D. Panozzo, *Fast tetrahedral meshing in the wild*, ACM TOG 39(4), 2020; paper only, its code was run as a black box for comparison and not read |
 | Everything else | own parts of the library: exact union, `Reducer` and `RemeshQualityPass` within a tolerance, `KeepInputSurface`, `TriangleDeviationBounds` |
 
+## Tets inside a closed surface without a wrap (`MeshEnvelopeTetrahedralization`, #2964)
+
+| Part | Source |
+|---|---|
+| Envelope, triangles inserted one by one into a background mesh, improvement loop, inside by the winding number | Y. Hu, T. Schneider, B. Wang, D. Zorin, D. Panozzo, *Fast tetrahedral meshing in the wild*, ACM TOG 39(4), 2020 (arXiv 1908.03581); written from the paper, no code of the program (MPL-2.0) copied or ported |
+| AMIPS energy of a tet | X.-M. Fu, Y. Liu, B. Guo, *Computing locally injective mappings by advanced MIPS*, ACM TOG 34(4), 2015 (as given in the paper above; this one not read) |
+| Insertion by edge splits, certified border steps (`TriangleDeviationBounds`), guard of thin walls, labels at the surface, the final check | own; [ENVELOPE_TET_MESHING.md](../algorithms/ENVELOPE_TET_MESHING.md) |
+
 ## Exact CDT reference for tetrahedral meshing (`benchmarks/TetCdtReference`, #2736)
 
 | Part | Source |
@@ -710,3 +719,14 @@ Own clean-room implementations using existing library building blocks (`ExactPre
 | Simulation of Simplicity / consistent symbolic plane perturbation (`h >= h_k` vs `h < h_k`) for tie-free triangle-plane slicing | H. Edelsbrunner, E. P. Mücke, *Simulation of Simplicity*, ACM TOG 9(1), 1990 (concept only; own plane-height rule) |
 | Bottom-left-fill 2D irregular bin-packing with discrete rotations and vertex-alignment candidates (discrete no-fit-polygon subset) | E. K. Burke, G. Kendall, G. Whitwell, *A New Placement Heuristic for the Orthogonal Stock-Cutting Problem*, Operations Research 52(4), 2004; J. A. Bennell, J. F. Oliveira, *The geometry of nesting problems: A tutorial*, EJOR 184(2), 2008 (concepts only; own implementation on `Clipper2Polygons`) |
 | Additive-manufacturing overhang angle criterion (`dot(n, -buildDir) > cos(90° - maxOverhang)`) and unsupported local-minimum plateau detection | Standard AM geometry definitions; own implementation using `CoreMath.Cos` and flat-plateau BFS |
+
+## 3D parametric splines and twist-free rail sweeps (`NURBSCurve3`, `CatmullRomCurve3`, `RailSweepGenerator`)
+
+Clean-room implementations from published textbooks and papers only; **no external or GPL code read or ported**.
+
+| Part | Source |
+|---|---|
+| Rational B-spline / NURBS span lookup (A2.1), basis derivatives (A2.3), rational derivatives (Eq. 4.8 / A4.2), Boehm knot insertion (A5.1), and exact rational circular arcs (Section 7.5) | L. Piegl, W. Tiller, *The NURBS Book*, 2nd ed., Springer, 1997 |
+| Double-reflection Rotation Minimizing Frames (RMF) and closed-loop twist distribution | W. Wang, B. Jüttler, D. Zheng, Y. Liu, *Computation of Rotation Minimizing Frames*, ACM Trans. Graph. 27(1), 2008 |
+| Centripetal Catmull-Rom knot parameterization (cusp- and loop-free) | C. Yuksel, S. Schaefer, J. Keyser, *Parameterization and Applications of Catmull-Rom Curves*, Computer-Aided Design 43(7), 2011 |
+| Pyramidal evaluation of non-uniform Catmull-Rom splines (local relative delta formulation is own work) | P. J. Barry, R. N. Goldman, *A Recursive Evaluation Algorithm for a Class of Catmull-Rom Splines*, ACM SIGGRAPH 1988 |

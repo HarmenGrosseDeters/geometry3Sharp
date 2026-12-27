@@ -118,7 +118,7 @@ namespace geometry3Sharp.Tests
             open.RemoveTriangle(open.MaxTriangleID - 1);
             SolidBooleanPipeline p;
             foreach (bool first in new[] { false, true }) {
-                p = new SolidBooleanPipeline(open, other, Ops.Union) { RepairOnRefusal = !first, InputRepair = first ? SolidBooleanPipeline.InputRepairModes.AutoRepair : SolidBooleanPipeline.InputRepairModes.Refuse };
+                p = new SolidBooleanPipeline(open, other, Ops.Union) { RepairOnRefusal = !first, RepairOnRefusalRefuseNotConfirmed = false, InputRepair = first ? SolidBooleanPipeline.InputRepairModes.AutoRepair : SolidBooleanPipeline.InputRepairModes.Refuse };
                 Assert.True(p.Compute(), p.Error);
                 Assert.NotEmpty(p.Report.RepairedInputs);
                 Assert.True(Invariance.Volume(p.Result) > 217);
@@ -130,6 +130,21 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Compute(), p.Error);
             Assert.NotEmpty(p.Report.RepairedInputs);
             Assert.Empty(p.Report.InputsWithFilledHollows);
+        }
+
+        // by default a repaired result with such a hollow is refused and handed over, and one without a repair is marked
+        [Fact]
+        public void ByDefault_ARepairedResultWithAFilledHollow_IsRefused()
+        {
+            DMesh3 open = Stored(2, 1);
+            Add(open, Box(0, 1, false, 20), 1);
+            open.RemoveTriangle(open.MaxTriangleID - 1);
+            var p = new SolidBooleanPipeline(open, Box(0, 1, false, 10), Ops.Union);
+            Assert.False(p.Compute());
+            Assert.True(p.Result == null && p.Report.RepairResultRefused);
+            Assert.Equal(218, Invariance.Volume(p.Report.UnconfirmedResult), 9);
+            Assert.Contains(p.Report.Route, r => r.Change.Contains("fill a hollow space of input 0"));
+            AssertMarked(Run(Stored(2, 1), Box(0, 1, false, 10), Ops.Union), 0);
         }
 
         // the repair takes the repeated triangles out and has nothing else to do: its copy is used
@@ -145,7 +160,7 @@ namespace geometry3Sharp.Tests
                             Index3i t = a.GetTriangle(k);
                             a.AppendTriangle(a.AppendVertex(a.GetVertex(t.a)), a.AppendVertex(a.GetVertex(t.b)), a.AppendVertex(a.GetVertex(t.c)));
                         }
-                    var p = new SolidBooleanPipeline(Invariance.Transformed(a, s), Invariance.Transformed(Box(4, 8), s), op) { RepairOnRefusal = true };
+                    var p = new SolidBooleanPipeline(Invariance.Transformed(a, s), Invariance.Transformed(Box(4, 8), s), op) { RepairOnRefusalRefuseNotConfirmed = times == 1 };     // (a triangle there four times changes the winding number near it: 1 % looks wrong)
                     Assert.True(p.Compute(), s + " " + p.Status + " " + p.Error);
                     Assert.Equal(0, Assert.Single(p.Report.RepairedInputs).Index);
                     Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result));
@@ -232,7 +247,10 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Stored(solid, wall, loose);
             m.ReverseOrientation();
-            var p = new SolidBooleanPipeline(m, Box(10, 11), Ops.Union) { RepairOnRefusal = true };
+            var strict = new SolidBooleanPipeline(m, Box(10, 11), Ops.Union);
+            Assert.False(strict.Compute());
+            Assert.True(strict.Report.RepairResultRefused);
+            var p = new SolidBooleanPipeline(m, Box(10, 11), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalRefuseNotConfirmed = false };
             Assert.True(p.Compute(), p.Error);
             AssertMarked(p, 0);
         }

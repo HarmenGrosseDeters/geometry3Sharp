@@ -69,13 +69,13 @@ namespace g3.Clipper2
         /// <summary>Integer grid precision bits passed to <see cref="ClipperFrame.ForBounds"/> (range 8 to 50; default 40).</summary>
         public int PrecisionBits { get; set; } = ClipperFrame.DefaultPrecisionBits;
 
-        /// <summary>Join treatment used when expanding parts by <c>PartSpacing / 2</c> for clearance checks (default <see cref="JoinType.Miter"/>).</summary>
+        /// <summary>Join treatment used when expanding parts by <c>PartSpacing / 2</c> for clearance checks (default <see cref="JoinType.Miter"/>; <see cref="JoinType.Bevel"/> is refused because it cuts corners below <see cref="PartSpacing"/>; <see cref="JoinType.Round"/> adds arc-chord padding).</summary>
         public JoinType OffsetJoinType { get; set; } = JoinType.Miter;
 
-        /// <summary>Maximum candidate positions evaluated per (part, sheet, orientation) pair (must be &gt;= 1; default <c>256</c>).</summary>
+        /// <summary>Maximum Clipper-tested candidate positions evaluated per (part, sheet, orientation) pair (must be &gt;= 1; default <c>256</c>). Free box-corner placements do not count against this limit.</summary>
         public int MaxCandidatesPerOrientation { get; set; } = 256;
 
-        /// <summary>Global deterministic limit on candidate placement attempts across the entire pack call (must be &gt;= 1; default <c>100000</c>).</summary>
+        /// <summary>Global deterministic limit on Clipper-tested placement attempts across the entire pack call (must be &gt;= 1; default <c>100000</c>). Free box-corner placements do not count against this limit.</summary>
         public int MaxPlacementAttempts { get; set; } = 100000;
 
         /// <summary>Optional cooperative cancellation source.</summary>
@@ -208,6 +208,7 @@ namespace g3.Clipper2
             public readonly List<Vector2d> KeyVertices;
             public readonly double Width;
             public readonly double Height;
+            public readonly bool ClearanceIsBox;
 
             public readonly Vector2d ShiftAfterRotate;
 
@@ -219,7 +220,8 @@ namespace g3.Clipper2
                 AxisAlignedBox2d baseBounds,
                 AxisAlignedBox2d clearanceBounds,
                 List<Vector2d> keyVertices,
-                Vector2d shiftAfterRotate)
+                Vector2d shiftAfterRotate,
+                bool clearanceIsBox)
             {
                 AngleDegrees = angleDegrees;
                 AngleIndex = angleIndex;
@@ -231,6 +233,7 @@ namespace g3.Clipper2
                 Width = baseBounds.Max.x - baseBounds.Min.x;
                 Height = baseBounds.Max.y - baseBounds.Min.y;
                 ShiftAfterRotate = shiftAfterRotate;
+                ClearanceIsBox = clearanceIsBox;
             }
         }
 
@@ -261,6 +264,7 @@ namespace g3.Clipper2
             public readonly AxisAlignedBox2d ClearanceBoundsS;
             public readonly List<Vector2d> ClearanceKeyVertsS;
             public readonly double AreaS;
+            public readonly bool ClearanceIsBox;
 
             public PlacedItem(
                 int partIndex,
@@ -271,7 +275,8 @@ namespace g3.Clipper2
                 AxisAlignedBox2d baseBoundsS,
                 AxisAlignedBox2d clearanceBoundsS,
                 List<Vector2d> clearanceKeyVertsS,
-                double areaS)
+                double areaS,
+                bool clearanceIsBox)
             {
                 PartIndex = partIndex;
                 RotationDegrees = rotationDegrees;
@@ -282,6 +287,7 @@ namespace g3.Clipper2
                 ClearanceBoundsS = clearanceBoundsS;
                 ClearanceKeyVertsS = clearanceKeyVertsS;
                 AreaS = areaS;
+                ClearanceIsBox = clearanceIsBox;
             }
         }
 
@@ -340,6 +346,8 @@ namespace g3.Clipper2
                 return Fail(Nesting2dStatus.InvalidInput, "MaxPlacementAttempts must be at least 1.");
             if (!Enum.IsDefined(typeof(JoinType), options.OffsetJoinType))
                 return Fail(Nesting2dStatus.InvalidInput, "Unknown OffsetJoinType.");
+            if (options.OffsetJoinType == JoinType.Bevel)
+                return Fail(Nesting2dStatus.InvalidInput, "OffsetJoinType.Bevel does not preserve PartSpacing; use JoinType.Miter or JoinType.Square.");
 
             if (options.Cancel != null && options.Cancel.Cancelled())
                 return Fail(Nesting2dStatus.Cancelled, "Cancelled before nesting.");
@@ -410,6 +418,10 @@ namespace g3.Clipper2
 
             double gridStep = sharedFrame.Resolution;
             double offsetDelta = spacing > 0.0 ? Math.Max(0.5 * spacing, gridStep) : 0.0;
+            if (offsetDelta > 0.0 && options.OffsetJoinType == JoinType.Round) {
+                // Compensate for Clipper2's default arc discretization tolerance (~0.25% sagitta) plus one grid step.
+                offsetDelta += Math.Max(gridStep, 0.005 * offsetDelta);
+            }
 
             var clipOpts = new Clipper2Options {
                 Frame = sharedFrame,
@@ -505,7 +517,8 @@ namespace g3.Clipper2
                     Vector2d totalShiftAfterRotate = shift - rotOrigOffset;
 
                     List<Vector2d> keyVerts = ExtractKeyVertices(clearancePolys, MaxKeyVerticesPerPoly);
-                    orients.Add(new OrientationData(ang, ai, snappedBase, clearancePolys, baseBounds, clearanceBounds, keyVerts, totalShiftAfterRotate));
+                    bool clearIsBox = IsAxisAlignedBox(clearancePolys, clearanceBounds);
+                    orients.Add(new OrientationData(ang, ai, snappedBase, clearancePolys, baseBounds, clearanceBounds, keyVerts, totalShiftAfterRotate, clearIsBox));
                 }
 
                 prepared.Add(new PreparedPart(i, areaS, bboxAreaS, orients));
@@ -610,9 +623,19 @@ namespace g3.Clipper2
                 result.Error = "";
             } else {
                 result.Status = Nesting2dStatus.PartialPlacement;
-                result.Error = budgetHit
-                    ? "MaxPlacementAttempts (" + options.MaxPlacementAttempts + ") exceeded; " + unplaced.Count + " part(s) unplaced."
-                    : unplaced.Count + " part(s) could not fit within sheet dimensions or MaxSheets (" + options.MaxSheets + ").";
+                int tooLargeCount = 0;
+                for (int i = 0; i < prepared.Count; ++i) {
+                    if (prepared[i].Orientations.Count == 0)
+                        tooLargeCount++;
+                }
+                if (budgetHit) {
+                    result.Error = "MaxPlacementAttempts (" + options.MaxPlacementAttempts + ") exceeded; " + unplaced.Count + " part(s) unplaced.";
+                } else if (tooLargeCount == unplaced.Count) {
+                    result.Error = unplaced.Count + " part(s) are larger than the usable sheet dimensions.";
+                } else {
+                    result.Error = unplaced.Count + " part(s) could not be placed within MaxSheets (" + options.MaxSheets + ") or MaxCandidatesPerOrientation (" + options.MaxCandidatesPerOrientation + ")"
+                        + (tooLargeCount > 0 ? " (" + tooLargeCount + " larger than the usable sheet)." : ".");
+                }
             }
             return result;
         }
@@ -640,6 +663,8 @@ namespace g3.Clipper2
             double bestMaxX = double.PositiveInfinity;
             double gridScale = sharedFrame.Scale;
 
+            // Stage A: free placed-box corner pass (zero Clipper calls, never consumes budget or candidate caps).
+            // Guarantees at least a row packing whenever bounding boxes fit on the sheet.
             for (int oi = 0; oi < part.Orientations.Count; ++oi) {
                 OrientationData od = part.Orientations[oi];
                 double maxPosX = usableMaxX - od.Width;
@@ -647,15 +672,11 @@ namespace g3.Clipper2
                 if (maxPosX < usableMinX || maxPosY < usableMinY)
                     continue;
 
-                GenerateCandidates(sheet, od, usableMinX, usableMinY, maxPosX, maxPosY, gridScale, options.MaxCandidatesPerOrientation, candidates);
+                GenerateBoxCornerCandidates(sheet, od, usableMinX, usableMinY, maxPosX, maxPosY, gridScale, candidates);
 
                 for (int ci = 0; ci < candidates.Count; ++ci) {
                     if (options.Cancel != null && options.Cancel.Cancelled()) {
                         cancelled = true;
-                        return false;
-                    }
-                    if (attempts >= options.MaxPlacementAttempts) {
-                        budgetHit = true;
                         return false;
                     }
 
@@ -663,13 +684,8 @@ namespace g3.Clipper2
                     double candMaxY = pos.y + od.Height;
                     double candMaxX = pos.x + od.Width;
 
-                    // Since candidates are sorted by (y, x), once pos.y + Height exceeds bestMaxY no later candidate can beat it.
                     if (bestOrient != null && candMaxY > bestMaxY)
                         break;
-
-                    attempts++;
-
-                    // Strict margin check on every outer and hole vertex after translation.
                     if (!FitsInsideUsableRect(od.BasePoly, pos, usableMinX, usableMinY, usableMaxX, usableMaxY))
                         continue;
 
@@ -677,44 +693,163 @@ namespace g3.Clipper2
                         od.ClearanceBounds.Min + pos,
                         od.ClearanceBounds.Max + pos);
 
-                    overlaps.Clear();
+                    bool boxBlocked = false;
                     for (int pi = 0; pi < sheet.Items.Count; ++pi) {
-                        PlacedItem other = sheet.Items[pi];
-                        if (BoxesStrictlyOverlap(candClearBounds, other.ClearanceBoundsS))
-                            overlaps.AddRange(other.PlacedClearancePolysS);
+                        if (BoxesStrictlyOverlap(candClearBounds, sheet.Items[pi].ClearanceBoundsS)) {
+                            boxBlocked = true;
+                            break;
+                        }
                     }
-
-                    bool fits;
-                    if (overlaps.Count == 0) {
-                        fits = true;
-                    } else {
-                        List<GeneralPolygon2d> candClearPolys = TranslatePolygons(od.ClearancePolys, pos);
-                        Clipper2Result inter = Clipper2Polygons.Intersection(candClearPolys, overlaps, clipOpts);
-                        fits = inter.Ok && inter.Polygons.Count == 0;
-                    }
-
-                    if (!fits)
+                    if (boxBlocked)
                         continue;
 
-                    bool better = bestOrient == null ||
-                                  candMaxY < bestMaxY ||
-                                  (candMaxY == bestMaxY && (candMaxX < bestMaxX ||
-                                   (candMaxX == bestMaxX && (pos.y < bestPos.y ||
-                                    (pos.y == bestPos.y && (pos.x < bestPos.x ||
-                                     (pos.x == bestPos.x && od.AngleIndex < bestOrient.AngleIndex)))))));
-                    if (better) {
+                    if (IsBetterPlacement(od, pos, candMaxX, candMaxY, bestOrient, bestPos, bestMaxX, bestMaxY)) {
                         bestOrient = od;
                         bestPos = pos;
                         bestMaxY = candMaxY;
                         bestMaxX = candMaxX;
                     }
-                    break; // First valid candidate for this orientation is its lowest-leftmost position.
+                    break;
+                }
+            }
+
+            // Stage B: NFP vertex-alignment refinement pass (only positions strictly needing Clipper checks count against caps).
+            if (sheet.Items.Count > 0) {
+                bool allPlacedAreBoxes = true;
+                for (int pi = 0; pi < sheet.Items.Count; ++pi) {
+                    if (!sheet.Items[pi].ClearanceIsBox) {
+                        allPlacedAreBoxes = false;
+                        break;
+                    }
+                }
+                for (int oi = 0; oi < part.Orientations.Count; ++oi) {
+                    OrientationData od = part.Orientations[oi];
+                    if (od.ClearanceIsBox && allPlacedAreBoxes)
+                        continue; // Exact box-corner pass (Stage A) already covers every valid non-overlapping box placement.
+                    double maxPosX = usableMaxX - od.Width;
+                    double maxPosY = usableMaxY - od.Height;
+                    if (maxPosX < usableMinX || maxPosY < usableMinY)
+                        continue;
+
+                    GenerateVertexCandidates(sheet, od, usableMinX, usableMinY, maxPosX, maxPosY, gridScale, bestOrient != null ? bestMaxY : double.PositiveInfinity, candidates);
+
+                    int clipperTested = 0;
+                    for (int ci = 0; ci < candidates.Count; ++ci) {
+                        if (options.Cancel != null && options.Cancel.Cancelled()) {
+                            cancelled = true;
+                            return false;
+                        }
+
+                        Vector2d pos = candidates[ci];
+                        double candMaxY = pos.y + od.Height;
+                        double candMaxX = pos.x + od.Width;
+
+                        // Since candidates are sorted by (y, x), once pos.y + Height exceeds bestMaxY no later candidate can beat it.
+                        if (bestOrient != null && candMaxY > bestMaxY)
+                            break;
+                        if (bestOrient != null && candMaxY == bestMaxY && candMaxX > bestMaxX)
+                            continue;
+                        if (!FitsInsideUsableRect(od.BasePoly, pos, usableMinX, usableMinY, usableMaxX, usableMaxY))
+                            continue;
+
+                        var candClearBounds = new AxisAlignedBox2d(
+                            od.ClearanceBounds.Min + pos,
+                            od.ClearanceBounds.Max + pos);
+
+                        overlaps.Clear();
+                        bool boxOverlapBlocked = false;
+                        for (int pi = 0; pi < sheet.Items.Count; ++pi) {
+                            PlacedItem other = sheet.Items[pi];
+                            if (BoxesStrictlyOverlap(candClearBounds, other.ClearanceBoundsS)) {
+                                if (od.ClearanceIsBox && other.ClearanceIsBox) {
+                                    boxOverlapBlocked = true;
+                                    break;
+                                }
+                                overlaps.AddRange(other.PlacedClearancePolysS);
+                            }
+                        }
+                        if (boxOverlapBlocked)
+                            continue;
+
+                        bool fits;
+                        if (overlaps.Count == 0) {
+                            fits = true;
+                        } else {
+                            if (clipperTested >= options.MaxCandidatesPerOrientation)
+                                break;
+                            if (attempts >= options.MaxPlacementAttempts) {
+                                budgetHit = true;
+                                return bestOrient != null && CommitPlacement(sheet, part, bestOrient, bestPos);
+                            }
+                            clipperTested++;
+                            attempts++;
+
+                            List<GeneralPolygon2d> candClearPolys = TranslatePolygons(od.ClearancePolys, pos);
+                            Clipper2Result inter = Clipper2Polygons.Intersection(candClearPolys, overlaps, clipOpts);
+                            fits = inter.Ok && inter.Polygons.Count == 0;
+                        }
+
+                        if (!fits)
+                            continue;
+
+                        if (IsBetterPlacement(od, pos, candMaxX, candMaxY, bestOrient, bestPos, bestMaxX, bestMaxY)) {
+                            bestOrient = od;
+                            bestPos = pos;
+                            bestMaxY = candMaxY;
+                            bestMaxX = candMaxX;
+                        }
+                        break; // First valid candidate for this orientation is its lowest-leftmost position.
+                    }
                 }
             }
 
             if (bestOrient == null)
                 return false;
 
+            return CommitPlacement(sheet, part, bestOrient, bestPos);
+        }
+
+        private static bool IsBetterPlacement(
+            OrientationData od,
+            Vector2d pos,
+            double candMaxX,
+            double candMaxY,
+            OrientationData? bestOrient,
+            Vector2d bestPos,
+            double bestMaxX,
+            double bestMaxY)
+        {
+            return bestOrient == null ||
+                   candMaxY < bestMaxY ||
+                   (candMaxY == bestMaxY && (candMaxX < bestMaxX ||
+                    (candMaxX == bestMaxX && (pos.y < bestPos.y ||
+                     (pos.y == bestPos.y && (pos.x < bestPos.x ||
+                      (pos.x == bestPos.x && od.AngleIndex < bestOrient.AngleIndex)))))));
+        }
+
+        private static bool IsAxisAlignedBox(List<GeneralPolygon2d> polys, AxisAlignedBox2d bounds)
+        {
+            if (polys.Count != 1)
+                return false;
+            GeneralPolygon2d gp = polys[0];
+            if (gp.Holes.Count != 0 || gp.Outer.VertexCount != 4)
+                return false;
+            double minX = bounds.Min.x, maxX = bounds.Max.x;
+            double minY = bounds.Min.y, maxY = bounds.Max.y;
+            if (!(maxX > minX) || !(maxY > minY))
+                return false;
+            for (int i = 0; i < 4; ++i) {
+                Vector2d v = gp.Outer[i];
+                bool xOk = (v.x == minX || v.x == maxX);
+                bool yOk = (v.y == minY || v.y == maxY);
+                if (!xOk || !yOk)
+                    return false;
+            }
+            return true;
+        }
+
+        private static bool CommitPlacement(SheetState sheet, PreparedPart part, OrientationData bestOrient, Vector2d bestPos)
+        {
             GeneralPolygon2d placedBase = TranslatePolygon(bestOrient.BasePoly, bestPos);
             List<GeneralPolygon2d> placedClear = TranslatePolygons(bestOrient.ClearancePolys, bestPos);
             var placedClearBounds = new AxisAlignedBox2d(bestOrient.ClearanceBounds.Min + bestPos, bestOrient.ClearanceBounds.Max + bestPos);
@@ -731,12 +866,13 @@ namespace g3.Clipper2
                 placedBase.Bounds,
                 placedClearBounds,
                 placedKeyVerts,
-                part.AreaS));
+                part.AreaS,
+                bestOrient.ClearanceIsBox));
             sheet.UsedAreaS += part.AreaS;
             return true;
         }
 
-        private static void GenerateCandidates(
+        private static void GenerateBoxCornerCandidates(
             SheetState sheet,
             OrientationData od,
             double minX,
@@ -744,7 +880,6 @@ namespace g3.Clipper2
             double maxX,
             double maxY,
             double gridScale,
-            int maxCandidates,
             List<Vector2d> candidates)
         {
             candidates.Clear();
@@ -762,42 +897,77 @@ namespace g3.Clipper2
                     PlacedItem p = sheet.Items[i];
                     double rightX = p.ClearanceBoundsS.Max.x - offMinX;
                     double topY = p.ClearanceBoundsS.Max.y - offMinY;
+                    double alignY = p.ClearanceBoundsS.Min.y - offMinY;
+                    double alignX = p.ClearanceBoundsS.Min.x - offMinX;
 
                     AddIfInRange(candidates, rightX, snapMinY, minX, minY, maxX, maxY, gridScale);
                     AddIfInRange(candidates, snapMinX, topY, minX, minY, maxX, maxY, gridScale);
+                    AddIfInRange(candidates, rightX, alignY, minX, minY, maxX, maxY, gridScale);
+                    AddIfInRange(candidates, alignX, topY, minX, minY, maxX, maxY, gridScale);
                     AddIfInRange(candidates, rightX, p.BaseBoundsS.Min.y, minX, minY, maxX, maxY, gridScale);
                     AddIfInRange(candidates, p.BaseBoundsS.Min.x, topY, minX, minY, maxX, maxY, gridScale);
                     AddIfInRange(candidates, rightX, topY, minX, minY, maxX, maxY, gridScale);
-
-                    // Discrete Minkowski NFP vertex-alignment candidates (including concave notches and hole corners).
-                    List<Vector2d> pv = p.ClearanceKeyVertsS;
-                    List<Vector2d> qv = od.KeyVertices;
-                    for (int a = 0; a < pv.Count; ++a) {
-                        Vector2d vp = pv[a];
-                        for (int b = 0; b < qv.Count; ++b) {
-                            Vector2d vq = qv[b];
-                            AddIfInRange(candidates, vp.x - vq.x, vp.y - vq.y, minX, minY, maxX, maxY, gridScale);
-                        }
-                        // Also allow sliding vertically/horizontally to the usable plate edge.
-                        AddIfInRange(candidates, vp.x - offMinX, snapMinY, minX, minY, maxX, maxY, gridScale);
-                        AddIfInRange(candidates, snapMinX, vp.y - offMinY, minX, minY, maxX, maxY, gridScale);
-                    }
                 }
             }
 
+            SortAndDeduplicate(candidates);
+        }
+
+        private static void GenerateVertexCandidates(
+            SheetState sheet,
+            OrientationData od,
+            double minX,
+            double minY,
+            double maxX,
+            double maxY,
+            double gridScale,
+            double yCutoff,
+            List<Vector2d> candidates)
+        {
+            candidates.Clear();
+            double offMinX = od.ClearanceBounds.Min.x;
+            double offMinY = od.ClearanceBounds.Min.y;
+            double snapMinY = Math.Ceiling(minY * gridScale) / gridScale;
+            double snapMinX = Math.Ceiling(minX * gridScale) / gridScale;
+            double effMaxY = double.IsInfinity(yCutoff) ? maxY : Math.Min(maxY, yCutoff - od.Height);
+            if (effMaxY < minY)
+                return;
+
+            for (int i = 0; i < sheet.Items.Count; ++i) {
+                PlacedItem p = sheet.Items[i];
+                // Skip items whose entire clearance box lies strictly above effMaxY + od.ClearanceBounds.Max.y.
+                if (p.ClearanceBoundsS.Min.y > effMaxY + od.ClearanceBounds.Max.y)
+                    continue;
+
+                // Discrete Minkowski NFP vertex-alignment candidates (including concave notches and hole corners).
+                List<Vector2d> pv = p.ClearanceKeyVertsS;
+                List<Vector2d> qv = od.KeyVertices;
+                for (int a = 0; a < pv.Count; ++a) {
+                    Vector2d vp = pv[a];
+                    for (int b = 0; b < qv.Count; ++b) {
+                        Vector2d vq = qv[b];
+                        AddIfInRange(candidates, vp.x - vq.x, vp.y - vq.y, minX, minY, maxX, effMaxY, gridScale);
+                    }
+                    // Also allow sliding vertically/horizontally to the usable plate edge.
+                    AddIfInRange(candidates, vp.x - offMinX, snapMinY, minX, minY, maxX, effMaxY, gridScale);
+                    AddIfInRange(candidates, snapMinX, vp.y - offMinY, minX, minY, maxX, effMaxY, gridScale);
+                }
+            }
+
+            SortAndDeduplicate(candidates);
+        }
+
+        private static void SortAndDeduplicate(List<Vector2d> candidates)
+        {
             candidates.Sort((a, b) => {
                 int cy = a.y.CompareTo(b.y);
                 return cy != 0 ? cy : a.x.CompareTo(b.x);
             });
 
-            // Deduplicate exact duplicates and enforce MaxCandidatesPerOrientation.
             int write = 0;
             for (int i = 0; i < candidates.Count; ++i) {
-                if (write == 0 || candidates[i] != candidates[write - 1]) {
+                if (write == 0 || candidates[i] != candidates[write - 1])
                     candidates[write++] = candidates[i];
-                    if (write >= maxCandidates)
-                        break;
-                }
             }
             if (write < candidates.Count)
                 candidates.RemoveRange(write, candidates.Count - write);

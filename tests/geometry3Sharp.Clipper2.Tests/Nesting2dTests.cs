@@ -283,8 +283,9 @@ namespace geometry3Sharp.Clipper2.Tests
             Assert.Equal(Nesting2dStatus.InvalidInput, new Nesting2d().Pack(parts, new Nesting2dOptions { MaxSheets = 0 }).Status);
 
             // Global placement attempt budget exhaustion reports PartialPlacement cleanly (never silent success).
-            var budgetOpts = new Nesting2dOptions { SheetWidth = 64, SheetHeight = 48, MaxPlacementAttempts = 1 };
-            Nesting2dResult budgetRes = new Nesting2d().Pack(parts, budgetOpts);
+            var tightLs = new List<GeneralPolygon2d> { LShape(20, 10), LShape(20, 10) };
+            var budgetOpts = new Nesting2dOptions { SheetWidth = 30, SheetHeight = 20, MaxSheets = 1, MaxPlacementAttempts = 1 };
+            Nesting2dResult budgetRes = new Nesting2d().Pack(tightLs, budgetOpts);
             Assert.Equal(Nesting2dStatus.PartialPlacement, budgetRes.Status);
             Assert.NotEmpty(budgetRes.UnplacedPartIndices);
             Assert.Contains("MaxPlacementAttempts", budgetRes.Error);
@@ -399,8 +400,8 @@ namespace geometry3Sharp.Clipper2.Tests
                     Assert.True(double.IsPositiveInfinity(sr.Sheets[0].UsedArea));
             }
 
-            // OffsetJoinType variants: Round, Square, Bevel
-            foreach (JoinType jt in new[] { JoinType.Round, JoinType.Square, JoinType.Bevel }) {
+            // OffsetJoinType variants: Round and Square succeed; Bevel is refused because it cuts corners below PartSpacing.
+            foreach (JoinType jt in new[] { JoinType.Round, JoinType.Square }) {
                 var jOpts = new Nesting2dOptions {
                     SheetWidth = 64, SheetHeight = 48, Margin = 1, PartSpacing = 2,
                     OffsetJoinType = jt, RotationStepDegrees = 90
@@ -409,6 +410,11 @@ namespace geometry3Sharp.Clipper2.Tests
                 Assert.Equal(Nesting2dStatus.Success, jr.Status);
                 VerifyHardInvariants(baseParts, jOpts, jr);
             }
+            var bevelOpts = new Nesting2dOptions {
+                SheetWidth = 64, SheetHeight = 48, Margin = 1, PartSpacing = 2,
+                OffsetJoinType = JoinType.Bevel, RotationStepDegrees = 90
+            };
+            Assert.Equal(Nesting2dStatus.InvalidInput, new Nesting2d().Pack(baseParts, bevelOpts).Status);
 
             // Deterministic invalid input checks (null/zero-area/non-finite/null hole)
             Assert.Equal(Nesting2dStatus.InvalidInput, new Nesting2d().Pack((IReadOnlyList<GeneralPolygon2d>)null, baseOpts).Status);
@@ -417,14 +423,14 @@ namespace geometry3Sharp.Clipper2.Tests
             var nanPoly = new GeneralPolygon2d(new Polygon2d(new[] { new Vector2d(double.NaN, 0), new Vector2d(1, 0), new Vector2d(0, 1) }));
             Assert.Equal(Nesting2dStatus.InvalidInput, new Nesting2d().Pack(new[] { nanPoly }, baseOpts).Status);
 
-            // 3-size deterministic work-count series (exact pinned count & bounded growth under MaxCandidatesPerOrientation)
+            // 3-size deterministic work-count series (concave parts trigger Stage B Clipper checks; free box-corner pass handles pure rects with 0 checks)
             int[] sizes = { 4, 8, 12 };
             int[] workCounts = new int[sizes.Length];
             for (int si = 0; si < sizes.Length; ++si) {
                 var batch = new List<GeneralPolygon2d>();
                 for (int k = 0; k < sizes[si]; ++k)
-                    batch.Add(Rect(0, 0, 8, 8));
-                var wOpts = new Nesting2dOptions { SheetWidth = 40, SheetHeight = 40, RotationStepDegrees = 0, MaxCandidatesPerOrientation = 32 };
+                    batch.Add(LShape(8, 3));
+                var wOpts = new Nesting2dOptions { SheetWidth = 40, SheetHeight = 40, RotationStepDegrees = 90, MaxCandidatesPerOrientation = 32 };
                 Nesting2dResult wr = new Nesting2d().Pack(batch, wOpts);
                 Assert.Equal(Nesting2dStatus.Success, wr.Status);
                 workCounts[si] = wr.PlacementAttempts;
@@ -434,8 +440,58 @@ namespace geometry3Sharp.Clipper2.Tests
             Assert.True(workCounts[0] <= workCounts[1] && workCounts[1] <= workCounts[2]);
             // Exact repeat matches pinned work count bit-for-bit.
             var repeat = new List<GeneralPolygon2d>();
-            for (int k = 0; k < 8; ++k) repeat.Add(Rect(0, 0, 8, 8));
-            Assert.Equal(workCounts[1], new Nesting2d().Pack(repeat, new Nesting2dOptions { SheetWidth = 40, SheetHeight = 40, RotationStepDegrees = 0, MaxCandidatesPerOrientation = 32 }).PlacementAttempts);
+            for (int k = 0; k < 8; ++k) repeat.Add(LShape(8, 3));
+            Assert.Equal(workCounts[1], new Nesting2d().Pack(repeat, new Nesting2dOptions { SheetWidth = 40, SheetHeight = 40, RotationStepDegrees = 90, MaxCandidatesPerOrientation = 32 }).PlacementAttempts);
+        }
+
+        static GeneralPolygon2d Star(int points, double rOuter, double rInner)
+        {
+            var pts = new Vector2d[points * 2];
+            for (int i = 0; i < pts.Length; ++i) {
+                double ang = (Math.PI * i) / points;
+                double r = (i % 2 == 0) ? rOuter : rInner;
+                pts[i] = new Vector2d(r * Math.Cos(ang), r * Math.Sin(ang));
+            }
+            return new GeneralPolygon2d(new Polygon2d(pts));
+        }
+
+        [Fact]
+        public void Nesting2d_100And200Parts_DefaultOptions_MatchOrBeatRowPacking()
+        {
+            // Regression for PR #4274 review point 1:
+            // Sheet 200x200, spacing 0.5, all other options at defaults.
+            var opts = new Nesting2dOptions {
+                SheetWidth = 200,
+                SheetHeight = 200,
+                PartSpacing = 0.5
+            };
+
+            // 100 and 200 rectangles that easily fit in rows on 1 sheet
+            foreach (int count in new[] { 100, 200 }) {
+                var rng = new Random(42 + count);
+                var rects = new List<GeneralPolygon2d>(count);
+                for (int i = 0; i < count; ++i) {
+                    double w = 6.0 + (rng.NextDouble() * 6.0);
+                    double h = 6.0 + (rng.NextDouble() * 6.0);
+                    rects.Add(Rect(0, 0, w, h));
+                }
+                Nesting2dResult res = new Nesting2d().Pack(rects, opts);
+                Assert.Equal(Nesting2dStatus.Success, res.Status);
+                Assert.Empty(res.UnplacedPartIndices);
+                Assert.Equal(count, res.Placements.Count);
+                Assert.Single(res.Sheets);
+                Assert.Equal(0, res.PlacementAttempts); // Pure rectangles place via free Stage A box-corner pass
+            }
+
+            // 100 star shapes (outer radius 6, inner radius 2.5): row packing fits all 100 on 1 sheet (10x10 grid of ~12.5x12.5)
+            var stars = new List<GeneralPolygon2d>(100);
+            for (int i = 0; i < 100; ++i)
+                stars.Add(Star(5, 6.0, 2.5));
+            Nesting2dResult starRes = new Nesting2d().Pack(stars, opts);
+            Assert.Equal(Nesting2dStatus.Success, starRes.Status);
+            Assert.Empty(starRes.UnplacedPartIndices);
+            Assert.Equal(100, starRes.Placements.Count);
+            Assert.Single(starRes.Sheets);
         }
     }
 }

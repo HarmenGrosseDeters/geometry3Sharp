@@ -751,5 +751,111 @@ namespace geometry3Sharp.Tests
             Assert.Equal(OverhangAnalysisStatus.Success, degenOa.Compute());
             Assert.Empty(degenOa.UnsupportedMinima);
         }
+
+        [Fact]
+        public void OverhangAnalysis_TiltedBlockAtLargeCoordinates_MatchesOrigin()
+        {
+            // Regression for PR #4274 review point 2:
+            // A turned L-block (base + overhanging plate) shifted to map coordinates (4.5e5, 5.6e6)
+            // must produce the same number of unsupported minima and relative heights as at the origin.
+            DMesh3 baseAtOrigin = MakeBox(new Vector3d(0, 0, 0), new Vector3d(1, 1, 2));
+            MeshEditor.Append(baseAtOrigin, MakeBox(new Vector3d(1, 0, 1), new Vector3d(3, 1, 2)));
+            Quaterniond rot = Quaterniond.AxisAngleD(new Vector3d(0.3, 0.7, 0.2).Normalized, 37.0);
+            Vector3d buildDir = rot * Vector3d.AxisZ;
+            Vector3d shift = new Vector3d(4.5e5, 5.6e6, 120.0);
+
+            var m0 = new DMesh3(baseAtOrigin);
+            var mFar = new DMesh3(baseAtOrigin);
+            foreach (int vid in m0.VertexIndices()) {
+                Vector3d p = rot * m0.GetVertex(vid);
+                m0.SetVertex(vid, p);
+                mFar.SetVertex(vid, p + shift);
+            }
+
+            var oa0 = new OverhangAnalysis(m0) { BuildDirection = buildDir };
+            var oaFar = new OverhangAnalysis(mFar) { BuildDirection = buildDir };
+            Assert.Equal(OverhangAnalysisStatus.Success, oa0.Compute());
+            Assert.Equal(OverhangAnalysisStatus.Success, oaFar.Compute());
+            Assert.Equal(oa0.UnsupportedMinima.Count, oaFar.UnsupportedMinima.Count);
+            Assert.NotEmpty(oa0.UnsupportedMinima);
+            double shiftH = shift.Dot(buildDir.Normalized);
+            for (int i = 0; i < oa0.UnsupportedMinima.Count; ++i)
+                Assert.Equal(oa0.UnsupportedMinima[i].Height + shiftH, oaFar.UnsupportedMinima[i].Height, 8);
+        }
+
+        [Fact]
+        public void MeshSlicer_NegativeAxesRightHanded_PyramidNoDupPoints_AndWedgePlateRule()
+        {
+            // Mutant killer 1: -Z / -X / -Y frames must remain right-handed (cross(Right, Up) == SliceDirection).
+            DMesh3 lSolid = MakeBox(new Vector3d(0, 0, 0), new Vector3d(2, 1, 2));
+            MeshEditor.Append(lSolid, MakeBox(new Vector3d(0, 1, 0), new Vector3d(1, 3, 2)));
+            foreach (Vector3d dir in new[] { -Vector3d.AxisX, -Vector3d.AxisY, -Vector3d.AxisZ }) {
+                var slicer = new MeshSlicer(lSolid) { SliceDirection = dir, SliceCount = 3 };
+                Assert.Equal(MeshSlicerStatus.Success, slicer.Compute());
+                Assert.Equal(3, slicer.Layers.Count);
+                Assert.Equal(0, slicer.OpenSliceCount);
+                Vector3d cross = slicer.PlaneFrame.X.Cross(slicer.PlaneFrame.Y);
+                Assert.True((cross - dir.Normalized).Length < 1e-12, $"Frame for {dir} is left-handed");
+                foreach (var layer in slicer.Layers) {
+                    Assert.True(layer.Area > 0.0);
+                    foreach (var gp in layer.Polygons) {
+                        var ring = gp.Outer;
+                        for (int i = 0; i < ring.VertexCount; ++i) {
+                            Vector2d a = ring[i], b = ring[(i + 1) % ring.VertexCount];
+                            Assert.True((b - a).Length > 0.0, "Adjacent ring vertices must differ");
+                        }
+                    }
+                }
+            }
+
+            // Mutant killer 2: plane passing directly through apex vertex of a pyramid produces no duplicate consecutive ring points.
+            var pyr = new DMesh3();
+            int p0 = pyr.AppendVertex(new Vector3d(0, 0, 0));
+            int p1 = pyr.AppendVertex(new Vector3d(2, 0, 0));
+            int p2 = pyr.AppendVertex(new Vector3d(2, 2, 0));
+            int p3 = pyr.AppendVertex(new Vector3d(0, 2, 0));
+            int apex = pyr.AppendVertex(new Vector3d(1, 1, 2));
+            pyr.AppendTriangle(p0, p2, p1);
+            pyr.AppendTriangle(p0, p3, p2);
+            pyr.AppendTriangle(p0, p1, apex);
+            pyr.AppendTriangle(p1, p2, apex);
+            pyr.AppendTriangle(p2, p3, apex);
+            pyr.AppendTriangle(p3, p0, apex);
+            var pyrSlicer = new MeshSlicer(pyr) { SliceHeights = new[] { 0.0, 1.0, 2.0 } };
+            Assert.Equal(MeshSlicerStatus.Success, pyrSlicer.Compute());
+            Assert.Equal(0, pyrSlicer.OpenSliceCount);
+            foreach (var layer in pyrSlicer.Layers) {
+                foreach (var gp in layer.Polygons) {
+                    for (int i = 0; i < gp.Outer.VertexCount; ++i) {
+                        Vector2d a = gp.Outer[i], b = gp.Outer[(i + 1) % gp.Outer.VertexCount];
+                        Assert.True((b - a).Length > 0.0, "Pyramid slice has duplicate consecutive vertex");
+                    }
+                }
+            }
+
+            // Mutant killer 3: wedge whose sloping underside touches the build plate along one edge (plate rule && vs ||).
+            var wedge = new DMesh3();
+            int w0 = wedge.AppendVertex(new Vector3d(0, 0, 0));
+            int w1 = wedge.AppendVertex(new Vector3d(0, 1, 0));
+            int w2 = wedge.AppendVertex(new Vector3d(2, 0, 0.4));
+            int w3 = wedge.AppendVertex(new Vector3d(2, 1, 0.4));
+            int w4 = wedge.AppendVertex(new Vector3d(2, 0, 1.4));
+            int w5 = wedge.AppendVertex(new Vector3d(2, 1, 1.4));
+            // Sloping underside faces downward (~78.7 deg overhang from vertical) and touches z=0 only at edge w0-w1
+            wedge.AppendTriangle(w0, w3, w2);
+            wedge.AppendTriangle(w0, w1, w3);
+            // Back vertical face (+X)
+            wedge.AppendTriangle(w2, w5, w4);
+            wedge.AppendTriangle(w2, w3, w5);
+            // Top face (+Z)
+            wedge.AppendTriangle(w0, w4, w5);
+            wedge.AppendTriangle(w0, w5, w1);
+            // Two side caps (-Y and +Y)
+            wedge.AppendTriangle(w0, w2, w4);
+            wedge.AppendTriangle(w1, w5, w3);
+            var wOa = new OverhangAnalysis(wedge) { BuildDirection = Vector3d.AxisZ, BuildPlateHeight = 0.0, MaxOverhangDegrees = 45.0 };
+            Assert.Equal(OverhangAnalysisStatus.Success, wOa.Compute());
+            Assert.Equal(2, wOa.OverhangTriangleIds.Count);
+        }
     }
 }

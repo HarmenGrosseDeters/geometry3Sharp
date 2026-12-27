@@ -445,7 +445,8 @@ namespace g3
 
             // Detect unsupported local-minimum vertices and flat plateaus using symmetric undirected DSU components.
             // On exact coordinate axes, use flatTolRel = 0 so thin plates far from the origin never merge top and bottom.
-            double flatTolRel = isExactAxis ? 0.0 : (16.0 * MathUtil.Epsilon * Math.Max(maxRelCoord, heightSpan));
+            // The scaled coordinates are below 2 in size; their rounding, not the centred height, limits flatness.
+            double flatTolRel = isExactAxis ? 0.0 : (16.0 * MathUtil.Epsilon * 2.0);
             int[] parent = new int[maxVid];
             for (int i = 0; i < maxVid; ++i)
                 parent[i] = i;

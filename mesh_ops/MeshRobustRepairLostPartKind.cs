@@ -70,7 +70,7 @@ namespace gs
             // closed: a flat sheet in two layers, or a body, or a curved sheet in two layers
             Vector3d o = mesh.GetTriCentroid(largest), normal = mesh.GetTriNormal(largest);
             double height = 0;
-            var own = new DMesh3();
+            var own = DMesh3.WithoutNormals();
             foreach (int t in triangles) {
                 if (mesh.IsTriangle(t) == false)
                     continue;
