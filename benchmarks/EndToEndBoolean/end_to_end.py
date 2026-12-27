@@ -427,26 +427,28 @@ def oriented(V, F, W, G, tol=1e-6):
     return triangles(V, F, 0), triangles(W, G, len(V))
 
 def import_check(d, cases):
-    """does the library read what is in the file? Against libigl's readers (trimesh for glb, there with the winding): distinct triangles that one of the two does not
-    have, and their share of the area"""
-    import igl, numpy as np
+    """(run branch only) triangles stored more than once: which files have copies that face the other way as their only fault, and the repair with and without the rule for them"""
     names = {f.split(".")[0]: os.path.join(d, "meshes", f) for f in os.listdir(os.path.join(d, "meshes"))}
-    n = Counter()
-    for k in sorted({r[x] for r in load(cases) for x in "ab"}):
-        w = tempfile.mkdtemp(prefix="read"); o = os.path.join(w, "o.off"); r = {"id": k, "ext": names[k].rsplit(".", 1)[-1]}
+    n = Counter(); t0 = time.time()
+    def one(k, f):
+        w = tempfile.mkdtemp(prefix="read"); r = {"id": k}
         try:
-            q = subprocess.run(["dotnet", TOOL, "read", names[k], o], capture_output=True, text=True, timeout=300); r.update(json.loads(q.stdout.strip().splitlines()[-1]))
-            if r["ext"] == "glb":
-                V, F = read_glb(names[k]); r["raw"] = len(F); A, B = oriented(V, F, *read_off(o))
-            else:
-                x = igl.read_triangle_mesh(names[k]); V, F = np.asarray(x[0], float), np.asarray(x[1]); r["raw"] = len(F); A, B = distinct(V, F), distinct(*read_off(o))
-            total = sum(A.values()) or 1.0
-            r.update(distinct_raw=len(A), distinct=len(B), missing=len(A.keys() - B.keys()), missing_area=round(sum(A[t] for t in A.keys() - B.keys()) / total, 6), extra=len(B.keys() - A.keys()), extra_area=round(sum(B[t] for t in B.keys() - A.keys()) / total, 6))
-            n["same" if r["missing"] == r["extra"] == 0 else "differs"] += 1
-        except Exception as e: r["error"] = repr(e)[:200]; n["error"] += 1
-        shutil.rmtree(w, ignore_errors=True)
-        if r.get("missing", 1) or r.get("extra", 1) or r["raw"] != r["tris"]: print("import| " + json.dumps(r), flush=True)
-    print("import check:", dict(n))
+            q = subprocess.run(["dotnet", TOOL, "read", f, os.path.join(w, "o.off")], capture_output=True, text=True, timeout=400); r.update(json.loads(q.stdout.strip().splitlines()[-1]))
+        except Exception as e: r["error"] = repr(e)[:200]
+        shutil.rmtree(w, ignore_errors=True); return r
+    # canary: a cube with one turned copy (the rule drops it), with a copy that faces the same way (dropped with and without the rule), and with both sides of all triangles (nothing is dropped)
+    c = tempfile.mkdtemp(prefix="canary"); V, F = box((-1, -1, -1), (1, 1, 1)); turn = lambda f: [t[::-1] for t in f]
+    for name, more, want in (("turned", turn(F[:1]), (0, 1, 1, 0)), ("same", F[:1], (1, 0, 1, 1)), ("both sides", turn(F), (0, 12, 0, 0))):
+        # (vertices of their own: a triangle mesh does not take a triangle twice on the same ones)
+        write_off(os.path.join(c, "c.off"), V + [V[i] for t in more for i in t], F + [[len(V) + 3 * i + j for j in range(3)] for i in range(len(more))]); r = one(name, os.path.join(c, "c.off")); print("canary| " + json.dumps(r), flush=True)
+        x = r.get("copies") or {}
+        if (x.get("same"), x.get("turned"), x.get("dropped"), x.get("before")) != want: sys.exit("canary failed")
+    with tp.ThreadPoolExecutor(4) as ex:
+        for r in ex.map(lambda k: one(k, names[k]), sorted({r[x] for r in load(cases) for x in "ab"})):
+            a = r.get("copies") or {}; same, turned, now, before = (a.get(x, 0) for x in ("same", "turned", "dropped", "before"))
+            n["files"] += 1; n["error"] += "error" in r; n["a copy"] += same + turned > 0; n["a turned copy"] += turned > 0; n["dropped as before"] += before > 0; n["changed"] += now != before
+            if now != before or "error" in r: print("copies| " + json.dumps(r), flush=True)
+    print("census:", dict(n), round(time.time() - t0), "s")
 
 def box(lo, hi):
     import itertools

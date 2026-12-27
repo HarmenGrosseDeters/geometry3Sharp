@@ -24,7 +24,7 @@ static class Program
             case "read":
                 DMesh3 all = ReadAll(a[1], out int meshes);
                 if (all != null) WriteOff(all, a[2]);
-                Console.WriteLine(all == null ? "{\"meshes\":0}" : "{\"meshes\":" + meshes + ",\"tris\":" + all.TriangleCount + "}");
+                Console.WriteLine(all == null ? "{\"meshes\":0}" : "{\"meshes\":" + meshes + ",\"tris\":" + all.TriangleCount + ",\"copies\":" + JsonSerializer.Serialize(Copies(all)) + "}");
                 return 0;
             case "trace": return Trace(a[1], a[2]);
             case "check": foreach (string f in a.Skip(1)) Check(f); return 0;
@@ -121,6 +121,33 @@ static class Program
         }
         Console.WriteLine(JsonSerializer.Serialize(info));
         return 0;
+    }
+
+    // (run branch only) triangles stored more than once: what is dropped with the rule for turned copies and without, and where that differs the repair of both
+    static object Copies(DMesh3 m)
+    {
+        double size = m.GetBounds().MaxDim; if (!(size > 0)) return null;
+        MeshTransforms.Translate(m, -m.GetBounds().Center); MeshTransforms.Scale(m, 1 / size);
+        MeshRobustRepairRepeats.Count(m, out int same, out int turned);
+        var o = new Dictionary<string, object> { ["same"] = same, ["turned"] = turned, ["dropped"] = 0, ["before"] = 0 };
+        if (same + turned == 0) return o;
+        var dropped = new DMesh3(m); int now = MeshRobustRepairRepeats.DropMistakes(dropped);
+        Environment.SetEnvironmentVariable("G3_COPIES_OFF", "1"); int before = MeshRobustRepairRepeats.DropMistakes(new DMesh3(m)); Environment.SetEnvironmentVariable("G3_COPIES_OFF", null);
+        o["dropped"] = now; o["before"] = before;
+        if (now == before) return o;
+        var b = m.GetBounds(); var g = new Random(7); var pts = new Vector3d[40000];
+        for (int k = 0; k < pts.Length; ++k) pts[k] = b.Min + new Vector3d(g.NextDouble() * b.Width, g.NextDouble() * b.Height, g.NextDouble() * b.Depth);
+        Func<DMesh3, double[]> winding = x => { var t = new DMeshAABBTree3(x, true); t.FastWindingNumber(Vector3d.Zero); return pts.Select(p => t.FastWindingNumber(p)).ToArray(); };
+        double[] file = winding(dropped); var solid = new List<double[]>();
+        foreach (string arm in new[] { "with", "without" }) {
+            Environment.SetEnvironmentVariable("G3_COPIES_OFF", arm == "with" ? null : "1");
+            var w = Stopwatch.StartNew(); var r = new MeshRobustRepair(new DMesh3(m)) { MeasureResultVolumeIoU = true };
+            bool ok = r.Apply(); solid.Add(ok ? winding(r.Mesh) : null);
+            o[arm] = (ok ? r.ResultPath.ToString() : "refused " + r.ResultReason) + " losses " + r.ResultLosses + " dropped " + r.RepeatedTrianglesDropped + " triangles " + r.Mesh.TriangleCount + " volume " + (ok ? MeshMeasurements.VolumeArea(r.Mesh, r.Mesh.TriangleIndices(), r.Mesh.GetVertex).x.ToString("G6") : "") + " iou " + r.ResultVolumeIoU.ToString("F5")
+                + " ms " + w.ElapsedMilliseconds + (ok ? " solid " + solid.Last().Count(x => x > 0.5) + " wrong against the file without copies " + Enumerable.Range(0, pts.Length).Count(k => (solid.Last()[k] > 0.5) != (Math.Abs(file[k]) > 0.5)) : "");
+        }
+        Environment.SetEnvironmentVariable("G3_COPIES_OFF", null);
+        return o;
     }
 
     static int Run(string dir, string path)

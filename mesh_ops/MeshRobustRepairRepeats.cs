@@ -47,7 +47,7 @@ namespace gs
                 return 0;
             int[] pos = Places(mesh);
             List<Group> groups = Groups(mesh, pos, out bool repeated, out bool bothWays);
-            if (bothWays)
+            if (bothWays && System.Environment.GetEnvironmentVariable("G3_COPIES_OFF") == null)     // (run branch only)
                 repeated |= DropOpposite(mesh, groups, asAround: true);
             if (repeated == false)
                 return 0;
@@ -80,6 +80,18 @@ namespace gs
             if (open != 0 || MostlyRepeated(groups))
                 return 0;
             return Remove(mesh, groups);
+        }
+
+        // (run branch only) triangles that are copies of another one, facing the same way and the other way
+        public static void Count(DMesh3 mesh, out int same, out int turned)
+        {
+            same = turned = 0;
+            if (HasEqualKeys(mesh) == false)
+                return;
+            foreach (Group g in Groups(mesh, Places(mesh), out _, out _)) {
+                same += g.Drop == null ? 0 : g.Drop.Count;
+                turned += g.Even >= 0 && g.Odd >= 0 ? 1 : 0;
+            }
         }
 
         // is there a connected surface (over equal edges) of which more than half is stored more than once?
