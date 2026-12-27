@@ -215,6 +215,84 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // what a large cell states of a triangle anywhere in it (section 2 of the note), asked of many small triangles, not only of those of the mesh: never less than measured.
+        // Beyond EtaMax from its plane it states nothing
+        [Theory]
+        [InlineData(0, Ad)] [InlineData(0, -Ad)] [InlineData(1, Ad)] [InlineData(1, -Ad)] [InlineData(2, Ad)] [InlineData(2, -Ad)] [InlineData(3, Ad)] [InlineData(3, -Ad)]
+        public void WhatALargeCellStates_HoldsEverywhereInIt(int shape, double d)
+        {
+            DMesh3 m = shape == 0 ? WavyBallOnPlate() : shape == 1 ? BlockWithPlate(0.4) : shape == 2 ? BlockWithPlate(4) : Ball();
+            Made o = Make(m, d, shape == 0 ? 0.5 * Ad : H);
+            var random = new Random(5);
+            Func<double, double, double> between = (a, b) => a + (b - a) * random.NextDouble();
+            var scratch = new LargeCellContour.BandCertScratch();
+            int stated = 0, beyond = 0;
+            double most = double.MinValue;
+            foreach (LargeCellContour.OctreeLeaf leaf in o.Stage.Grid.ByLevel.Skip(1).SelectMany(l => l.Values).Where(l => l.Kind == LargeCellContour.LeafKind.Certified && l.SlabValidForCert)
+                .OrderBy(l => LargeCellContour.OctreeKey.Pack(l.Level, l.I, l.J, l.L)).Take(1500)) {
+                AxisAlignedBox3d box = o.Stage.Grid.CellBox(leaf.Level, leaf.I, leaf.J, leaf.L);
+                var meta = new LargeCellContour.TriCertMeta { L0 = leaf, LeafCount = 1 };
+                for (int i = 0; i < 30; ++i) {
+                    // (at a height of up to 1.5 EtaMax over the plane, often at the side of the cell)
+                    Vector3d p = Vector3d.Zero;
+                    for (int k = 0; k < 3; ++k) p[k] = MathUtil.Clamp(between(box.Min[k] - 0.2 * box.Width, box.Max[k] + 0.2 * box.Width), box.Min[k], box.Max[k]);
+                    p += (leaf.PlaneAlpha + between(-1.5, 1.5) * leaf.EtaMax - leaf.PlaneN.Dot(p)) * leaf.PlaneN;
+                    if (!box.Contains(p)) continue;
+                    double off = Math.Abs(leaf.PlaneN.Dot(p) - leaf.PlaneAlpha), dev;
+                    Vector3d q = p, r = p;
+                    bool ok = o.Maker.TryCertifyTriangleBySlabs(ref meta, ref p, ref q, ref r, 100, 0, scratch, out dev);
+                    Assert.Equal(off <= leaf.EtaMax, ok);
+                    if (!ok) { ++beyond; continue; }
+                    ++stated;
+                    double u = Math.Sqrt(MeshQueries.TriDistanceSqr(m, o.Tree.FindNearestTriangle(p), p)), sd = o.Tree.IsInside(p) ? -u : u;
+                    Assert.True(Math.Abs(sd - d) <= dev + 1e-12, $"stated {dev}, measured {Math.Abs(sd - d)}, plane {off} away");
+                    most = Math.Max(most, (Math.Abs(sd - d) - off) / H);
+                }
+            }
+            Assert.True(stated > 300 && beyond > 100, $"{stated} {beyond}");
+            Assert.True(shape < 3 || most > 0.01, $"{most}");      // (over a surface that is not flat the distance from the plane alone would be too little)
+        }
+
+        static DMesh3 Ball()
+        {
+            return Turned(new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 14 }.Generate().MakeDMesh());
+        }
+
+        static DMesh3 ThinPlate(double degrees) { return Turned(Box(new Vector3d(-1.5, -1.2, -0.01), new Vector3d(1.5, 1.2, 0.01)), degrees); }
+
+        // cells larger than MeshOffset allows: polygons are missing, and a mesh with holes is not given out
+        [Fact]
+        public void TooLargeCells_GiveNoMesh_InsteadOfOneWithHoles()
+        {
+            Assert.Null(Make(ThinPlate(25), Ad, 0.7 * Ad).Stage);
+        }
+
+        // a plate so thin that a large cell reaches through it to the offset of its other side (condition 4 of section 2)
+        [Theory]
+        [InlineData(0)] [InlineData(25)] [InlineData(70)]
+        public void AThinPlate_HasBothSides_AlsoWhereACellReachesThroughIt(double degrees)
+        {
+            Made o = Make(ThinPlate(degrees), Ad, 0.5 * Ad);
+            AssertClean(o);
+            Assert.True(o.Stage.Grid.ByLevel.Skip(1).Any(l => l.Count > 0));
+            Assert.True(o.Certified && o.Complete, $"{o.Stage.Uncertified} uncertified, bound {o.Stage.Cover.Bound / o.H} cells");
+        }
+
+        // the large cells of a turned thin plate: with the proof of ClearPart more of them inside, so fewer triangles (outside its long triangles block none)
+        [Theory]
+        [InlineData(0.3, 1)] [InlineData(-0.12, 1.2)]
+        public void ClearParts_GiveMoreLargeCells(double d, double fewer)
+        {
+            DMesh3 m = Turned(Box(new Vector3d(-3, -2, -0.3), new Vector3d(3, 2, 0.3)));
+            Made now = Make(m, d, 0.25 * Math.Abs(d)), before;
+            LargeCellContour.ProveClearParts = false;
+            try { before = Make(m, d, 0.25 * Math.Abs(d)); } finally { LargeCellContour.ProveClearParts = true; }
+            Assert.True(now.Certified && now.Complete);
+            AssertClean(now);
+            AssertClean(before);      // (inwards it has two triangles off by 0.51 cells, which MeshOffset repairs)
+            Assert.True(fewer * now.Mesh.TriangleCount <= before.Mesh.TriangleCount, $"{now.Mesh.TriangleCount}, before {before.Mesh.TriangleCount}");
+        }
+
         [Fact]
         public void TooFewLargerCells_GiveNoMesh()
         {

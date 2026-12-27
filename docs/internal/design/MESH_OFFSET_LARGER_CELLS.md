@@ -40,7 +40,7 @@ So |sd - d| <= D + |s|, at once for a whole piece of a triangle that lies in B: 
 
 Neighbours differ by at most one level. A large leaf next to smaller ones is split if a sign at the middle of a common edge or face disagrees with its corners. Splitting goes on until none is left.
 
-The dual polygons at a change of size become fans, as in Ju and Udeshi's contouring of octrees: around a point on the common edge, with a point in each common face. **Such a fan crosses nothing** if each cell has one vertex, strictly inside: every triangle lies in one convex cell, and those in the same cell share its vertex and have their opposite sides on the boundary of the cell, where these do not cross. Quads between cells of one size use the envelope rule of `DualContouring`. All other triangles get the exact test for crossings, and vertices move within their cells until none is left. If that fails there is no mesh, and the caller uses the grid of one size.
+The dual polygons at a change of size become fans, as in Ju and Udeshi's contouring of octrees: around a point on the common edge, with a point in each common face. **Such a fan crosses nothing** if each cell has one vertex, strictly inside: every triangle lies in one convex cell, and those in the same cell share its vertex and have their opposite sides on the boundary of the cell, where these do not cross. Quads between cells of one size use the envelope rule of `DualContouring`. All other triangles get the exact test for crossings, and vertices move within their cells until none is left. If that fails, or if the mesh is not closed (seen only with cells above |d| / 2, which `MeshOffset` refuses), there is no mesh, and the caller uses the grid of one size.
 
 ## 4. The check for missing surface
 
