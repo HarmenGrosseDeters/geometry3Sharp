@@ -221,6 +221,7 @@ bool inside = envelope.Status == EnvelopeStatus.Ready
 
 ## Quad Remeshing (`QuadRemesher`, `DPolyMesh`)
 
+- **Experimental:** needs `#pragma warning disable G3EXP004` (see the README).
 - **Namespace & classes:** `gs.QuadRemesher`, `gs.CrossField`, `gs.PositionField`, `gs.IntegrableFrames`, `g3.DPolyMesh`, `g3.PolyMeshIO`, `gs.PolyMeshMetrics`
 - **Input / mutability:** Read-only manifold triangle mesh (`DMesh3`); outputs a new `DPolyMesh` (with whole quad/polygon faces).
 - **Guarantees & limits:** Computes a smooth cross field (or principal-curvature-aligned / crease-aligned via `CurvatureAlignment`, `AlignCreases`, `CreaseAngleDegrees` when `Field == null`), integrates an integer-lattice position field (boundary corners pinned above `CornerAngleDegrees`), and extracts a quad-dominant polygon mesh (mostly quads with a few triangles/pentagons/hexagons near singularities). Requires an explicit `TargetEdgeLength`. Status `Success` on a closed input means a closed result: a closed input whose run gives no face or a result with a boundary (input edges about the target or longer, eg the cap fans and slivers of a raw Boolean result) is run again on a copy refined by midpoint splits to edges of at most `TargetEdgeLength / 2`; if the result still has a boundary, the status is `NoFaces` with the open mesh in `Result` (#1797). `Success` on an open input means faces over at least `MinOpenCoverage` (one half) of its total area: the same retry runs when the first run gives no face or covers less than 0.9 of any of its components, the run that covers more is kept, and if the faces cover less than one half of the total area the status is `NoFaces` with them in `Result` (#2063). See the coarse-input subsection.
@@ -316,6 +317,7 @@ Large bends and twists often do not finish within the default 200 iterations and
 
 ## Skin Weights for Bones (`MeshSkinWeights`)
 
+- **Experimental:** needs `#pragma warning disable G3EXP003` (see the README).
 - **Namespace & class:** `g3.MeshSkinWeights`
 - **Input / mutability:** A mesh and its bones as segments (`Segment3d`) with the joints inside the body. The mesh is not modified; it can be open, in many pieces and self-intersecting. Bones are not searched for or moved.
 - **Result:** Four bones per vertex id in `BoneIndex` (strongest first, -1 for unused) and their shares in `Weight` (sum 1), as game engines take them. `Compute()` returns false with a `ResultStatus` otherwise.

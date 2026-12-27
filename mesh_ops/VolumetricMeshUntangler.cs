@@ -11,6 +11,7 @@ using System.Diagnostics.CodeAnalysis;
 namespace gs
 {
     /// <summary> Status reported by <see cref="VolumetricMeshUntangler.Compute"/>. </summary>
+    [Experimental("G3EXP002")]
     public enum VolumetricUntangleStatus
     {
         /// <summary> Every output vertex is finite and every output element passes exact validity checks. </summary>
@@ -28,6 +29,7 @@ namespace gs
     }
 
     /// <summary> Result returned by <see cref="VolumetricMeshUntangler.Compute"/>. </summary>
+    [Experimental("G3EXP002")]
     public sealed class VolumetricUntangleResult
     {
         /// <summary> Terminal status of the untangling run. </summary>

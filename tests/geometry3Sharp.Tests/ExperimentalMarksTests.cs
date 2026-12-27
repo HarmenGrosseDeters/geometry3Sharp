@@ -20,18 +20,24 @@ namespace geometry3Sharp.Tests
 
             // G3EXP002: hex meshing
             { typeof(VolumetricMeshUntangler), "G3EXP002" },
+            { typeof(VolumetricUntangleResult), "G3EXP002" },
+            { typeof(VolumetricUntangleStatus), "G3EXP002" },
             { typeof(HexMeshQuality), "G3EXP002" },
             { typeof(HexQualityStatistics), "G3EXP002" },
 
             // G3EXP003: skin weights
             { typeof(MeshSkinWeights), "G3EXP003" },
 
-            // G3EXP004: quad remeshing (plus exclusive option/result enums)
+            // G3EXP004: quad remeshing (plus exclusive option/result enums and helper stages)
             { typeof(QuadRemesher), "G3EXP004" },
             { typeof(QuadRemeshStatus), "G3EXP004" },
             { typeof(QuadResultCheckMode), "G3EXP004" },
             { typeof(SizeAdaptationMode), "G3EXP004" },
             { typeof(PureQuadStatus), "G3EXP004" },
+            { typeof(PositionField), "G3EXP004" },
+            { typeof(PositionFieldStatus), "G3EXP004" },
+            { typeof(IntegrableFrames), "G3EXP004" },
+            { typeof(IntegrableFramesStatus), "G3EXP004" },
 
             // G3EXP005: mitered offset (nested OffsetModes and OffsetStatus inherit the mark)
             { typeof(MeshMiteredOffset), "G3EXP005" },
@@ -103,8 +109,7 @@ namespace geometry3Sharp.Tests
                 typeof(PolyhedralMesh3),
                 // Separate building blocks and supported/upstream types.
                 typeof(CrossField),
-                typeof(PositionField),
-                typeof(IntegrableFrames),
+                typeof(CrossFieldStatus),
                 typeof(ExactMeshBoolean),
                 typeof(SolidBooleanPipeline),
                 typeof(SolidPlaneCut),

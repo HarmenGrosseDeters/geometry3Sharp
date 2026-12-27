@@ -97,7 +97,9 @@ namespace gs
         const int SignPenaltyFactor = 100;
 
 
+#pragma warning disable G3EXP004
         readonly DMesh3 mesh; readonly CrossField cf; readonly PositionField pf; readonly double s;
+#pragma warning restore G3EXP004
         int maxV;
         Vector3d[] P, Nrm, Q, T;
         int[] gA; Off[] dA; (double, double)[] rA, rGeoA;
@@ -141,7 +143,9 @@ namespace gs
         readonly List<Tri> tris = new List<Tri>();
         readonly List<Vector3d> VP = new List<Vector3d>(), VN = new List<Vector3d>();
 
+#pragma warning disable G3EXP004
         public QuadFlowRepair(DMesh3 mesh, CrossField cf, PositionField pf, double scale)
+#pragma warning restore G3EXP004
         {
             this.mesh = mesh; this.cf = cf; this.pf = pf; s = scale;
         }
@@ -239,7 +243,9 @@ namespace gs
                 double su = spc == null ? s : s * spc[u];
                 double sv = spc == null ? s : s * spc[v];
                 if (!(su > 0) || double.IsInfinity(su) || !(sv > 0) || double.IsInfinity(sv)) { setupFailed = true; return; }
+#pragma warning disable G3EXP004
                 Vector3d x = PositionField.MiddlePoint(P[u], Nrm[u], P[v], Nrm[v], pf.MiddleRegularization);
+#pragma warning restore G3EXP004
                 // the compatible representative of v's cross: b = R^m q_v
                 Vector3d tv = T[v];
                 double dq = Q[u].Dot(Q[v]), dt = Q[u].Dot(tv);
