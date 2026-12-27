@@ -231,7 +231,7 @@ namespace gs
                 // where solids touch (at a vertex or along an edge) Resolve gives manifold sheets with duplicated
                 // vertices, which touch: separate them minimally
                 var separated = new List<int>();
-                SeparateTouchingVertices(res, SeparateFraction, separated);
+                SeparateTouchingVertices(res, SeparateFraction, separated, remember_contact);
                 // (the separation can make new slivers and intersections: repaired again; without moves the safe
                 // rounding's counts hold, there were no touching vertices)
                 int si = -1;
