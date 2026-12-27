@@ -23,7 +23,8 @@ FOURTH="$(dirname "$0")/fresh240d.txt"
 # all: every model of the runs near and third, envelope-grow alone (to compare the bits of a changed prototype with those runs)
 # library: every known model, the class of the library against this prototype, SurfaceTolerance and the default
 # near: late rounds only near the bad tets (after registration 8092244466), with and without, sizes growing at once, on the 29 known models and those of the second run
-case "$MODE" in fourth) IDS="$(tr '\n' ' ' < "$FOURTH")";; fourth-pilot) IDS="126286 65587 627441 81262 1772294";; near) IDS="$KNOWN $CURED $(tr '\n' ' ' < "$FRESH")";; new) IDS="$(tr '\n' ' ' < "$FRESH")";; all) IDS="$KNOWN $CURED $(cat "$FRESH" <(echo) "$THIRD" | tr '\n' ' ')";; library) IDS="$KNOWN $CURED $(cat "$LIST" <(echo) "$FRESH" <(echo) "$THIRD" | tr '\n' ' ')";; third|sides) IDS="$(tr '\n' ' ' < "$THIRD")";; cures) IDS="$KNOWN $CURED";; xpilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; xfull) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
+# verdicts: every known model, only what the class and the default say (#4374), to be compared with the rows of the runs library and fourth
+case "$MODE" in verdicts) IDS="$KNOWN $CURED $(cat "$LIST" <(echo) "$FRESH" <(echo) "$THIRD" <(echo) "$FOURTH" | tr '\n' ' ')";; fourth) IDS="$(tr '\n' ' ' < "$FOURTH")";; fourth-pilot) IDS="126286 65587 627441 81262 1772294";; near) IDS="$KNOWN $CURED $(tr '\n' ' ' < "$FRESH")";; new) IDS="$(tr '\n' ' ' < "$FRESH")";; all) IDS="$KNOWN $CURED $(cat "$FRESH" <(echo) "$THIRD" | tr '\n' ' ')";; library) IDS="$KNOWN $CURED $(cat "$LIST" <(echo) "$FRESH" <(echo) "$THIRD" | tr '\n' ' ')";; third|sides) IDS="$(tr '\n' ' ' < "$THIRD")";; cures) IDS="$KNOWN $CURED";; xpilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; xfull) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; known) IDS="$KNOWN";; pilot) IDS="$(head -n 5 "$LIST" | tr '\n' ' ')";; full) IDS="$(tail -n +6 "$LIST" | tr '\n' ' ')";; *) echo "unknown mode"; exit 2;; esac
 [ "$SHARD" = 0 ] && IDS="$IDS 218730"
 k=0
 for id in $IDS; do
@@ -36,6 +37,7 @@ for id in $IDS; do
     [ "$rc" -eq 0 ] || echo "$id | EXIT $rc $(head -c 300 "$DIR/err" | head -n 1 | sed "s#$DIR##g")" | tee -a "$OUT"
     rm -f "$f"; continue
   fi
+  if [ "$MODE" = verdicts ]; then timeout 1800 dotnet "$DLL" verdict "$f" 2> "$DIR/err" | cut -c1-600 | tee -a "$OUT"; rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] || echo "$id | - | EXIT $rc" | tee -a "$OUT"; rm -f "$f"; continue; fi
   # sides: the second check (SideCheck.cs) on the results of both methods for the 100 models of the run third
   if [ "$MODE" = sides ]; then
     for arm in envelope-grow finished; do timeout 2400 dotnet "$DLL" sides $arm "$f" 2> "$DIR/err" | tee -a "$OUT"; rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] || echo "$id | $arm | EXIT $rc" | tee -a "$OUT"; done

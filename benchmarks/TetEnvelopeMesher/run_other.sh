@@ -39,6 +39,8 @@ else
   BOX=/mnt/abc; sudo mkdir -p $BOX && sudo chown "$USER" $BOX || exit 1
   curl -fsSL --retry 4 https://deep-geometry.github.io/abc-dataset/data/obj_v00.txt -o "$DIR/list.txt" || exit 1
   URL=$(tr -d '\r' < "$DIR/list.txt" | awk -v f="abc_${CHUNK}_obj_v00.7z" '$2==f {print $1}'); [ -n "$URL" ] || { echo "chunk $CHUNK is not in the list" | say; exit 1; }
+  # (the server was down for days: a 503 ends the job at once)
+  CODE=$(curl -sIL -m 60 -o /dev/null -w '%{http_code}' "$URL"); [ "$CODE" = 503 ] && { echo "chunk $CHUNK: the server answers 503" | say; exit 1; }
   # (a limit on the whole download: the server can ask for a wait of 6 hours, which curl obeys)
   timeout 1500 curl -fsSL --retry 6 --retry-delay 30 --retry-all-errors -C - -o $BOX/chunk.7z "$URL" || { echo "chunk $CHUNK: the download failed or took more than 25 min" | say; exit 1; }
   7z l -slt $BOX/chunk.7z > "$DIR/listing.txt" && python3 -I "$HERE/other_models.py" select "$DIR/listing.txt" "$DIR/chosen.txt" 70 || exit 1
