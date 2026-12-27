@@ -71,6 +71,55 @@ namespace geometry3Sharp.Tests.BugHuntG5.Damage.Confirmed
             return m;
         }
 
+        private static DMesh3 MakeThinWavyDome(double innerR, double thick, double maxPhi, int slices, int rings, double waveAmp)
+        {
+            var m = new DMesh3();
+            int[,] inn = new int[rings, slices];
+            int[,] outt = new int[rings, slices];
+            int poleIn = m.AppendVertex(new Vector3d(0, 0, innerR));
+            int poleOut = m.AppendVertex(new Vector3d(0, 0, innerR + thick));
+            for (int r = 0; r < rings; ++r)
+            {
+                double phi = maxPhi * (r + 1) / rings;
+                double sp = Math.Sin(phi), cp = Math.Cos(phi);
+                for (int s = 0; s < slices; ++s)
+                {
+                    double th = 2.0 * Math.PI * s / slices;
+                    double ct = Math.Cos(th), st = Math.Sin(th);
+                    double w = waveAmp * Math.Sin(phi * 3.0) * Math.Cos(th * 3.0);
+                    double ri = innerR + w;
+                    double ro = ri + thick;
+                    inn[r, s] = m.AppendVertex(new Vector3d(ri * sp * ct, ri * sp * st, ri * cp));
+                    outt[r, s] = m.AppendVertex(new Vector3d(ro * sp * ct, ro * sp * st, ro * cp));
+                }
+            }
+            for (int s = 0; s < slices; ++s)
+            {
+                int s1 = (s + 1) % slices;
+                m.AppendTriangle(poleOut, outt[0, s], outt[0, s1]);
+                m.AppendTriangle(poleIn, inn[0, s1], inn[0, s]);
+            }
+            for (int r = 0; r < rings - 1; ++r)
+            {
+                for (int s = 0; s < slices; ++s)
+                {
+                    int s1 = (s + 1) % slices;
+                    m.AppendTriangle(outt[r, s], outt[r + 1, s], outt[r + 1, s1]);
+                    m.AppendTriangle(outt[r, s], outt[r + 1, s1], outt[r, s1]);
+                    m.AppendTriangle(inn[r, s], inn[r + 1, s1], inn[r + 1, s]);
+                    m.AppendTriangle(inn[r, s], inn[r, s1], inn[r + 1, s1]);
+                }
+            }
+            int rr = rings - 1;
+            for (int s = 0; s < slices; ++s)
+            {
+                int s1 = (s + 1) % slices;
+                m.AppendTriangle(outt[rr, s], inn[rr, s], inn[rr, s1]);
+                m.AppendTriangle(outt[rr, s], inn[rr, s1], outt[rr, s1]);
+            }
+            return m;
+        }
+
         private static double TriArea(DMesh3 m, int tid)
         {
             Index3i t = m.GetTriangle(tid);
@@ -247,17 +296,9 @@ namespace geometry3Sharp.Tests.BugHuntG5.Damage.Confirmed
             Assert.Equal("", MeshRobustRepair.NotCleanReason(box, true));
 
             var damaged = new DMesh3(box);
-            var rng = new Random(2 * 1337);
-            foreach (int vid in damaged.VertexIndices())
-            {
-                Vector3d v = damaged.GetVertex(vid);
-                if (v.z > 4.9 && Math.Abs(v.x) < 3.5 && Math.Abs(v.y) < 3.5 && rng.NextDouble() < 0.25)
-                {
-                    double ang = rng.NextDouble() * 2.0 * Math.PI;
-                    double dz = (rng.NextDouble() - 0.5) * 0.4;
-                    damaged.SetVertex(vid, new Vector3d(v.x + 2.5 * Math.Cos(ang), v.y + 2.5 * Math.Sin(ang), v.z + dz));
-                }
-            }
+            damaged.SetVertex(205, new Vector3d(2.0644670975094916, -1.9125924985978546, 4.966759058351982));
+            damaged.SetVertex(206, new Vector3d(0.29215192142301705, 0.8232570725864891, 5.001303804014485));
+            damaged.SetVertex(214, new Vector3d(4.345117848817112, -0.281010180686204, 5.150255206762932));
 
             var repair = new MeshRobustRepair(damaged);
             bool ok = repair.Apply();
@@ -351,6 +392,47 @@ namespace geometry3Sharp.Tests.BugHuntG5.Damage.Confirmed
                 double minVol;
                 int comps = CountShellComponents(repair.Mesh, out minVol);
                 Assert.Equal(1, comps);
+            }
+        }
+
+        [Fact]
+        public void SmallOuterHoleOnThinCurvedShell_KeepIntersectingFillsPunchesThroughIntactWallUnmarked()
+        {
+            double thick = 0.12;
+            double wave = 0.25;
+            DMesh3 dome = MakeThinWavyDome(10.0, thick, Math.PI * 0.65, 24, 12, wave);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(dome, true));
+            Assert.Equal(2, dome.VertexCount - dome.EdgeCount + dome.TriangleCount);
+
+            var damaged = new DMesh3(dome);
+            var del = new List<int>();
+            foreach (int tid in damaged.TriangleIndices())
+            {
+                Vector3d c = damaged.GetTriCentroid(tid);
+                double rad = c.Length;
+                double rxy = Math.Sqrt(c.x * c.x + c.y * c.y);
+                double th = Math.Atan2(c.y, c.x);
+                double phi = Math.Acos(Math.Max(-1.0, Math.Min(1.0, c.z / rad)));
+                double w = wave * Math.Sin(phi * 3.0) * Math.Cos(th * 3.0);
+                if (rad > 10.0 + w + thick * 0.5 && c.z > 0.0 && rxy < 2.2)
+                    del.Add(tid);
+            }
+            foreach (int tid in del)
+                damaged.RemoveTriangle(tid, true, false);
+            damaged = new DMesh3(damaged, true);
+
+            var autoRepair = new MeshAutoRepair(new DMesh3(damaged));
+            Assert.True(autoRepair.Apply());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(autoRepair.Mesh, true));
+            Assert.Equal(2, autoRepair.Mesh.VertexCount - autoRepair.Mesh.EdgeCount + autoRepair.Mesh.TriangleCount);
+
+            var repair = new MeshRobustRepair(damaged);
+            bool ok = repair.Apply();
+            Assert.True(ok);
+            if (repair.ResultLosses == MeshRobustRepair.Losses.None)
+            {
+                int euler = repair.Mesh.VertexCount - repair.Mesh.EdgeCount + repair.Mesh.TriangleCount;
+                Assert.Equal(2, euler);
             }
         }
     }
