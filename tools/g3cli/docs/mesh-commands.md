@@ -25,6 +25,7 @@ g3cli repair scan.obj scan_fixed.stl --rounding-max-displacement 1e-6
 - **Exact-stage SafeRounding options:** Same 7 options as `boolean` (`--rounding-max-displacement`, `--rounding-ulp-factor`, `--rounding-absolute-tolerance`, `--rounding-max-pair-tests`, `--rounding-defect-scale`, `--rounding-max-growth`, `--strict-rounding`). A failing `--strict-rounding` rejects the exact stage (`exact_resolve_reason`) and continues to fallback stages; post-separation rounding uses the relative bound only.
 - **Scale disparity:** If far-apart parts make the clean-check degenerate threshold engulf real triangles, `repair` fails with `operation_failed` (`result_code: "scale_disparity"`) and writes nothing.
 
+- **Options are checked first:** `--min-volume-iou` must be in 0..1, and all repair options must be in range with either method; `--method auto` ignores the robust-only ones and names them in `warnings`.
 - **`--self-intersections=false`** only skips the exact self-intersection count in the reported `input_mesh` / `mesh` metrics (`not_clean_reason` then reads "self-intersections not checked"); the repair itself always checks and resolves self-intersections (#1834). For `--method auto`, if the result is not clean (checked exactly, whatever the flag), `warnings` has "the repair result is not clean: <reason>"; `--method robust` refuses unclean results with `operation_failed` (#2733).
 - **Hollow spaces with `--method auto`:** `hollow_spaces_kept`, `hollow_spaces_doubtful` (kept, but maybe solids that are only turned wrong in the file) and `hollow_spaces_unclear` (filled, too little of the wall was left); the last two also give a warning.
 - **`--refuse-filled-hollows`** (default `true`): `--method robust` puts the wall of a hollow space that the repair filled back into the result; where it cannot, it fails with `operation_failed` (`result_code: "hollow_filled"`) and writes nothing. `false` writes the result and only counts them (`hollow_spaces_filled`).
@@ -299,6 +300,8 @@ g3cli convert part.obj part.stl --binary=false
 
 `uv` reports `atlas_status` (`distortion_limit_exceeded` if `--max-charts` was exhausted; layout remains overlap-free), and `achieved_padding`, the gap kept between the charts and to the border: when the packer finds no layout with `--padding` (many charts, or a padding near 0.25), it lowers the gap, `padding_lowered` is true and a warning says so.
 
+`convert` preserves vertex normals, colors, UVs, and triangle groups whenever the target format supports them (`obj`, `ply`, `gltf`/`glb`, `g3mesh` for vertex attributes; `obj` and `g3mesh` for triangle groups), and emits a warning in `warnings` when the target format omits attributes present on the input mesh. An attribute that only some parts of a file have, or that has values that are not finite, is left out with a warning; corners of an OBJ file that name no normal or UV where others do, and primitives of one glTF mesh that lack an attribute, get a default, with a warning.
+
 ---
 
 ## `solid_boolean` & `solid_boolean_diagnose`
@@ -418,8 +421,8 @@ g3cli tolerance_boolean a.stl b.stl --op difference --tolerance 0.05 --certain-o
 ```
 
 - **Flags:** `input_a`, `input_b`, `--op` (`difference` default, `union`, `intersection`), `--tolerance` (required, finite `> 0`), `--certain-output`, `--possible-output`, `--strict-rounding` (default `true`), `--binary`.
-- **JSON fields:** `op`, `tolerance`, `tolerance_status`, `certain_volume`, `uncertain_volume`, `possible_volume`, `volume_interval` (each `{min, max}`), optional `certain_output`, `possible_output`, `warnings`.
-- **Errors:** returns `operation_failed` with `tolerance_status` on library failure.
+- **JSON fields:** `op`, `tolerance`, `tolerance_status`, `certain_volume`, `uncertain_volume`, `possible_volume`, `volume_interval` (each `{min, max}`), optional `certain_output`, `certain_empty`, `possible_output`, `possible_empty`, `warnings`.
+- **Errors:** returns `write_error` upfront if an output directory does not exist, or `operation_failed` with `tolerance_status` on library failure.
 
 ---
 
