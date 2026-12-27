@@ -547,6 +547,23 @@ namespace geometry3Sharp.Tests
             Assert.Equal(7, f.AttemptCount);
         }
 
+        // the coarse fill grows 2.3 times and meets a small box that the fine one passes. That one grows less than 5 times and is made, however many triangles it needs (#4081)
+        [Fact]
+        public void AfterTheTrialStruck_AFillThatSwellsLittle_IsMade()
+        {
+            DMesh3 m = Horn(0.25, false, 150);
+            foreach (Box3d box in new[] { new Box3d(new Vector3d(0.67, 0.1, -0.01), 0.03 * Vector3d.One), new Box3d(new Vector3d(0.1, 0.1, 1.3), new Vector3d(0.02, 0.02, 0.05)) })
+                new MeshEditor(m).AppendMesh(new TrivialBox3Generator { Box = box }.Generate().MakeDMesh());
+            SmoothedHoleFill f = Fill(m);
+            f.TargetEdgeLength *= 0.8;
+            f.ConstrainToHoleInterior = true;
+            f.StruckTriangles = 1000;
+            Assert.True(f.Apply());
+            Assert.Equal(3, f.AttemptCount);     // (the flat one first, as the trial struck: a box stands in its way)
+            Assert.InRange(f.FillTriangles.Length, 25000, 45000);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+        }
+
         // a balloon of 52,000 triangles, 19 times the area of the hole, that cuts nothing: made, also after the trial struck (#4081)
         // (With shorter edges a coarse fill is made first and refined at the end: only the coarse one counts for the limit)
         [Theory]
