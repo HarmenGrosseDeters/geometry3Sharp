@@ -462,7 +462,8 @@ namespace g3
             }
 
             // the number of walls of a closed shell in the direction (1, 0, 0) from p, modulo 2; -1 if p lies in one. low, high: rounded points around p.
-            // p is taken as (x, y + e^2, z + e) with a very small e > 0, so that the ray meets no edge
+            // Where the ray meets an edge, all walls at it lie before p or all behind it, and there is an even number of them. So it does not matter on which side
+            // of the edge the ray goes past, if they all get the same answer
             int ray_parity(ExactPoint3 p, Vector3d low, Vector3d high, List<Index3i> shell, Vector3d[] pos)
             {
                 int parity = 0;
@@ -479,7 +480,7 @@ namespace g3
                 return parity;
             }
 
-            // whether the vertex v is above p in z (p moved up a little)
+            // whether the vertex v is above p in z
             bool is_above(int v, ExactPoint3 p, double low, double high, Vector3d[] pos)
             {
                 if (pos[v].z > high) return true;
@@ -491,12 +492,8 @@ namespace g3
             // whether the edge u, v passes p at a larger y, seen along x (up: v is above p and u is not, else the other way round)
             bool edge_is_beside(int u, int v, bool up, ExactPoint3 p)
             {
-                ExactPoint3 a = Point(u), b = Point(v);
-                int side = ExactLimbSigns.Orient2(a, b, p, 1, 2);
-                // (p on the edge: moved up in z, and less far in y)
-                if (side == 0) side = (b.Y * a.W).CompareTo(a.Y * b.W);
-                if (side == 0) side = up ? -1 : 1;
-                return (side > 0) == up;
+                int side = ExactLimbSigns.Orient2(Point(u), Point(v), p, 1, 2);
+                return up ? side > 0 : side < 0;
             }
 
             static bool take(int s, Dictionary<int, List<int>> candidates, Dictionary<int, int> taken, HashSet<int> seen)

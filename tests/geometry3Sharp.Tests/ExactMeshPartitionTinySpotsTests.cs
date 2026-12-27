@@ -1236,10 +1236,14 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, net[0], 12);
             Assert.Equal(1 - 1.0 / 8, net[2], 12);
 
-            // a hollow that touches a cube with all of its corners
-            points = Enumerable.Range(0, 8).Select(i => ExactPoint3.FromInteger(i & 1, i >> 1 & 1, i >> 2)).ToArray();
+            // a hollow that touches a turned block with all of its corners, and one with a corner in a wall of it, that is no corner of the wall
+            ExactPoint3 Block(int x, int y, int z) => ExactPoint3.FromInteger(10 + x, 20 + y, 30 + 10 * z + 3 * x + y);
+            points = Enumerable.Range(0, 8).Select(i => Block(i & 1, i >> 1 & 1, i >> 2)).ToArray();
             net = NetVolumes(points, cube, Turned(new[] { 0, 3, 5, 0, 6, 3, 0, 5, 6, 3, 6, 5 }));
-            Assert.Equal(1 - 1.0 / 3, net[0], 12);
+            Assert.Equal(10 - 10.0 / 3, net[0], 12);
+            points = Enumerable.Range(0, 8).Select(i => Block(7 * (i & 1), 7 * (i >> 1 & 1), 7 * (i >> 2))).Concat(new[] { Block(0, 2, 3), Block(1, 2, 3), Block(1, 3, 3), Block(1, 2, 4) }).ToArray();
+            net = NetVolumes(points, cube, Turned(new[] { 8, 10, 9, 8, 9, 11, 8, 11, 10, 9, 10, 11 }));
+            Assert.Equal(3430 - 10.0 / 6, net[0], 9);
         }
 
         [Fact]
