@@ -1224,6 +1224,33 @@ namespace geometry3Sharp.Tests
             PointCloudRegistrationResult symRes = PointCloudRegistration.Register(sSym, tSym, sSymN, tSymN);
             Assert.Equal(PointCloudRegistrationStatus.Ambiguous, symRes.Status);
             Assert.False(symRes.IsSuccess);
+
+            // FineOnly mode on a planar patch and a sphere must still return Ambiguous via 6-DOF Hessian conditioning.
+            var planePts = new List<Vector3d>();
+            var planeNrm = new List<Vector3d>();
+            for (int y = 0; y < 12; ++y)
+                for (int x = 0; x < 12; ++x) {
+                    planePts.Add(new Vector3d(x * 0.1, y * 0.1, 0.0));
+                    planeNrm.Add(Vector3d.AxisZ);
+                }
+            var fineOpt = new PointCloudRegistrationOptions { Mode = PointCloudRegistrationMode.FineOnly };
+            PointCloudRegistrationResult finePlane = PointCloudRegistration.Register(planePts, planePts, planeNrm, planeNrm, fineOpt);
+            Assert.Equal(PointCloudRegistrationStatus.Ambiguous, finePlane.Status);
+
+            DMesh3 sph = new Sphere3Generator_NormalizedCube { Radius = 0.5, EdgeVertices = 14 }.Generate().MakeDMesh();
+            var (sphS, sphSN) = SampleMeshDeterministically(sph, 1200, 9101UL);
+            var (sphT, sphTN) = SampleMeshDeterministically(sph, 1200, 9102UL);
+            PointCloudRegistrationResult fineSph = PointCloudRegistration.Register(sphS, sphT, sphSN, sphTN, fineOpt);
+            Assert.Equal(PointCloudRegistrationStatus.Ambiguous, fineSph.Status);
+
+            // Uniformly inflated copy (1.06x scale): high coarse overlap and unique orientation,
+            // but surfaces sit apart so Gate 2 tight point-to-plane residual must reject it.
+            var (lSrc, lSrcN) = BuildLBracket(0.08);
+            var lInflated = new Vector3d[lSrc.Length];
+            for (int i = 0; i < lSrc.Length; ++i) lInflated[i] = lSrc[i] * 1.06;
+            PointCloudRegistrationResult scaleMismatch = PointCloudRegistration.Register(lSrc, lInflated, lSrcN, lSrcN, fineOpt);
+            Assert.Equal(PointCloudRegistrationStatus.InsufficientCorrespondences, scaleMismatch.Status);
+            Assert.False(scaleMismatch.IsSuccess);
         }
     }
 }
