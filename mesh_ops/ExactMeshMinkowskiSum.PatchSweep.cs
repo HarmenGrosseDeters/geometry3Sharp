@@ -244,6 +244,7 @@ namespace g3
             long certifiedSelfJoinSkipped = 0;
             double maxDrift = 0.0;
             lostInTree = LostInTreeForTests;
+            RepairsForTests = null;
             bool hullsUnionCertified = false;
 
             DMesh3 hullsUnion;
@@ -297,7 +298,7 @@ namespace g3
                 certifiedInputsPassed++;
             ExactMeshBoolean rootOp = RunBooleanUnion(
                 g0, hullsUnion, captureExact: true, forceSafeRounding: false, maxPieces: rootPieceCap,
-                certifiedLeft: false, certifiedRight: hullsUnionCertified, root: true);
+                certifiedLeft: false, certifiedRight: hullsUnionCertified);
             unionCalls++;
             if (rootOp.Counts != null) {
                 if (rootOp.Counts.TryGetValue("pieces", out long rootPieces))
@@ -344,8 +345,29 @@ namespace g3
 
             DMesh3 finalMesh = rootOp.Result;
             bool clean = !lostInTree && (!rootOp.SafeRounding || rootOp.RoundingClean) && IsRoundedMeshClean(finalMesh);
-            if (!clean && !lostInTree && SafeRounding && rootOp.Rounding != null && !Cancellation.IsCancellationRequested) {
+            if (!clean && !lostInTree && rootOp.Rounding != null && within_reach(finalMesh, rootOp.Rounding) && !Cancellation.IsCancellationRequested) {
                 MeshRoundingRepair repair = repair_contacts(finalMesh, rootOp.Rounding);
+                Counts["contacts_separated"] = repair != null ? 1 : 0;
+                if (repair == null && LeftoverCure) {
+                    // the costly cure (seconds, if it fails) starts from the exact result, so the last union runs once more: only for the sums that nothing else cures
+                    ExactMeshBoolean cured = RunBooleanUnion(
+                        g0, hullsUnion, captureExact: false, forceSafeRounding: false, maxPieces: rootPieceCap,
+                        certifiedLeft: false, certifiedRight: hullsUnionCertified, leftoverCure: true);
+                    if (cured.Status == ExactMeshBoolean.BooleanStatus.Cancelled)
+                        return fail(MinkowskiStatus.Cancelled, cured.Error);
+                    if (cured.Status == ExactMeshBoolean.BooleanStatus.Success && cured.RoundingClean) {
+                        if (IsRoundedMeshClean(cured.Result))
+                            clean = true;
+                        else
+                            repair = repair_contacts(cured.Result, cured.Rounding);
+                    }
+                    if (clean || repair != null) {
+                        finalMesh = cured.Result;
+                        rootOp = cured;
+                        maxDrift = Math.Max(maxDrift, cured.Rounding.MaxDrift);
+                    }
+                    Counts["leftover_cure"] = clean || repair != null ? 1 : 0;
+                }
                 if (repair != null) {
                     clean = true;
                     finalMesh = repair.Mesh;
@@ -353,8 +375,8 @@ namespace g3
                     cumulativeRemovedComps += repair.RemovedComponents;
                     cumulativeRemovedTris += repair.RemovedTriangles;
                     maxDrift = Math.Max(maxDrift, rootOp.Rounding.MaxDrift + repair.MaxDrift);
+                    RepairsForTests = new[] { rootOp.Rounding, repair };
                 }
-                Counts["contacts_separated"] = clean ? 1 : 0;
             }
             RoundingClean = clean;
             MaxRoundingDrift = maxDrift;
@@ -384,6 +406,20 @@ namespace g3
         // a union in between removed a part that its coordinates resolve (MeshRoundingRepair.RemovedResolvable): the sum can lack it, however clean the end is
         bool lostInTree;
         internal bool LostInTreeForTests;
+        // the repair of the last union and the second one, if that one made the sum clean
+        internal MeshRoundingRepair[] RepairsForTests;
+
+        // at most one costly cure per sum: the second try with single patches does without
+        internal bool LeftoverCure = true;
+        internal long LeftoverCureMaxPairTests = 12500000;
+
+        // false if the bound is below the spacing of the doubles: no point can move
+        static bool within_reach(DMesh3 mesh, MeshRoundingRepair first)
+        {
+            AxisAlignedBox3d box = mesh.CachedBounds;
+            double most = Math.Max(box.Min.Abs.Max, box.Max.Abs.Max);
+            return most + first.MaxLength > most;
+        }
 
         // The union keeps places where the surface touches itself in a point (its two sides have a corner each at one position) and calls them clean; the sum does
         // not. A second repair moves the corners apart, within what the first one left of the bound. null: the mesh is still not clean
@@ -694,7 +730,7 @@ namespace g3
             long maxPieces,
             bool certifiedLeft,
             bool certifiedRight,
-            bool root = false)
+            bool leftoverCure = false)
         {
             var op = new ExactMeshBoolean(left, right, ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                 AllowOpenMeshes = false,
@@ -704,7 +740,7 @@ namespace g3
                 StrictRounding = false, RoundingUlpFactor = StrictRounding ? 0 : 256,
                 RoundingMaxDisplacement = RoundingMaxDisplacement,
                 // (an intermediate union that is not clean is continued from its exact vertices: a clean one would take another path)
-                RoundingConflictSearch = false, RoundingLeftoverCure = root,
+                RoundingConflictSearch = false, RoundingLeftoverCure = leftoverCure, RoundingLeftoverCureMaxPairTests = LeftoverCureMaxPairTests,
                 MaxPieces = maxPieces,
                 EnableEarlyPieceBudgetCheck = maxPieces > 0,
                 Cancellation = Cancellation,

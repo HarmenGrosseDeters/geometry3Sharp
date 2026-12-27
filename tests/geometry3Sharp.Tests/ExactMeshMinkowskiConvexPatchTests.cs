@@ -335,24 +335,33 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        [Fact]
-        public void RoundingDefect_KeepsTheFirstResult_IfTheRetryIsNotCleanEither()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void RoundingDefect_KeepsTheFirstResult_IfTheRetryIsNotCleanEither(bool strict)
         {
             RoundingCase(337, out DMesh3 solid, out DMesh3 tool);
             // (the repair may not move anything, and both have a defect)
-            var op = new ExactMeshMinkowskiSum(solid, tool) { RoundingMaxDisplacement = 1e-300 };
-            Assert.True(op.Compute(), op.Error);
+            var op = new ExactMeshMinkowskiSum(solid, tool) { RoundingMaxDisplacement = 1e-300, StrictRounding = strict, LeftoverCureMaxPairTests = 1, UnionMode = strict ? ExactMeshMinkowskiSum.UnionModes.SingleArrangement : ExactMeshMinkowskiSum.UnionModes.Auto };
+            Assert.Equal(!strict, op.Compute());
             Assert.False(op.RoundingClean);
             Assert.Equal(0L, op.Counts["single_patch_retry"]);
-            Assert.True(op.Counts["patch_count"] < op.Counts["coplanar_patch_count"]);
-            Assert.NotNull(op.Result);
-            op.StrictRounding = true;
-            Assert.False(op.Compute());
-            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.RoundingNotClean, op.Status);
-            Assert.Null(op.Result);
+            if (strict) {
+                Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.RoundingNotClean, op.Status);
+                Assert.Null(op.Result);
+                Assert.False(op.Counts.ContainsKey("leftover_cure"));      // (a bound that lets no point move: not tried)
+            } else {
+                Assert.True(op.Counts["patch_count"] < op.Counts["coplanar_patch_count"]);
+                Assert.NotNull(op.Result);
+                Assert.Equal(0L, op.Counts["leftover_cure"]);
+            }
+        }
 
-            // without the rounding repair nothing is retried
-            op = new ExactMeshMinkowskiSum(solid, tool) { SafeRounding = false };
+        [Fact]
+        public void RoundingDefect_WithoutSafeRounding_IsNotRetried()
+        {
+            RoundingCase(337, out DMesh3 solid, out DMesh3 tool);
+            var op = new ExactMeshMinkowskiSum(solid, tool) { SafeRounding = false };
             Assert.True(op.Compute(), op.Error);
             Assert.DoesNotContain("single_patch_retry", op.Counts.Keys);
         }

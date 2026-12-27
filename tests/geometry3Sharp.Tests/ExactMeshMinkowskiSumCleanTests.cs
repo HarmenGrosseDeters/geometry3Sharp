@@ -73,22 +73,42 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(0.22, 5)]       // two corners at one position
-        [InlineData(0.22, 25)]
-        [InlineData(0.22, 71.9)]
-        [InlineData(0.22, 10)]      // the union leaves degenerate triangles without the conflict search
-        [InlineData(0.22, 250)]
-        [InlineData(0.25, 95)]      // and these without the cure for what is left
-        [InlineData(0.25, 160)]
-        public void TurnedOperands_GiveACleanSumToo(double tool, double degrees)
+        [InlineData(0.22, 5, true)]       // two corners at one position
+        [InlineData(0.22, 25, true)]
+        [InlineData(0.22, 71.9, true)]
+        [InlineData(0.22, 71.9, false)]
+        [InlineData(0.22, 10, true)]      // these need the cure for what is left (seconds: only where nothing else helps)
+        [InlineData(0.22, 250, true)]
+        [InlineData(0.22, 250, false)]
+        [InlineData(0.25, 160, true)]
+        [InlineData(0.25, 160, false)]
+        public void TurnedOperands_GiveACleanSumToo(double tool, double degrees, bool strict)
         {
-            ExactMeshMinkowskiSum asGiven = Sum(tool, 0, true);
+            ExactMeshMinkowskiSum asGiven = Sum(tool, 0, true), turned = Sum(tool, degrees, strict);
             AssertClean(asGiven);
-            foreach (bool strict in new[] { false, true }) {
-                ExactMeshMinkowskiSum turned = Sum(tool, degrees, strict);
-                AssertClean(turned);
-                Assert.Equal(1, turned.RoundedVolume / asGiven.RoundedVolume, 4);
-            }
+            AssertClean(turned);
+            Assert.Equal(1, turned.RoundedVolume / asGiven.RoundedVolume, 4);
+            Assert.False(turned.Counts.ContainsKey("single_patch_retry"));
+            Assert.Equal(tool == 0.25 || degrees == 10 || degrees == 250, turned.Counts.ContainsKey("leftover_cure"));
+        }
+
+        // the two repairs share one bound, and the drift reported is that of both
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void TheSecondRepair_StaysWithinWhatTheFirstLeftOfTheBound(bool strict)
+        {
+            ExactMeshMinkowskiSum op = Sum(0.22, 10, strict);
+            op.RoundingMaxDisplacement = 2e-5;
+            Assert.True(op.Compute(), op.Error);
+            Assert.True(op.RoundingClean);
+            MeshRoundingRepair first = op.RepairsForTests[0], second = op.RepairsForTests[1];
+            Assert.True(first.MaxDrift > 0 && second.MaxDrift > 0, first.MaxDrift + " " + second.MaxDrift);
+            Assert.Equal(2e-5 * (1 - first.MaxDrift / first.MaxLength), second.MaxDisplacement, 15);
+            Assert.Equal(first.MaxDrift + second.MaxDrift, op.MaxRoundingDrift);
+            Assert.InRange(op.MaxRoundingDrift, 0, first.MaxLength * (1 + 1e-9));
+            foreach (MeshRoundingRepair r in op.RepairsForTests)
+                Assert.Equal(strict ? 0 : 256, r.UlpFactor);
         }
 
         // the union of some pieces was not clean, and the sum was refused, although the union with the rest cures it
@@ -139,7 +159,7 @@ namespace geometry3Sharp.Tests
             foreach (double degrees in new[] { 71.9, 10.0 }) {
                 ExactMeshMinkowskiSum plain = Sum(0.22, degrees, true);
                 AssertClean(plain);
-                Assert.Equal(1, plain.Counts["contacts_separated"]);
+                Assert.Equal(1, plain.Counts[degrees == 10.0 ? "leftover_cure" : "contacts_separated"]);
                 foreach (Similarity s in Similarity.All()) {
                     ExactMeshMinkowskiSum op = Sum(0.22, degrees, true, s);
                     AssertClean(op);
@@ -156,7 +176,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheSameTwice_AndInSerial()
         {
-            ExactMeshMinkowskiSum op = Sum(0.25, 160, false);
+            ExactMeshMinkowskiSum op = Sum(0.22, 71.9, false);
             AssertClean(op);
             DMesh3 first = op.Result;
             AssertClean(op);
