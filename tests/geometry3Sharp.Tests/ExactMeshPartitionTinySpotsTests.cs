@@ -47,6 +47,34 @@ namespace geometry3Sharp.Tests
                 Sheets.Add(Keys.IndexOf(key));
             }
 
+            // the corners of a box, (x, y, z) with the number x + 2 y + 4 z
+            public void Corners(double x0, double y0, double z0, double x1, double y1, double z1)
+            {
+                for (int i = 0; i < 8; ++i) Add((i & 1) == 0 ? x0 : x1, (i & 2) == 0 ? y0 : y1, (i & 4) == 0 ? z0 : z1);
+            }
+
+            // the walls of the box with these corners, without one of its sides (0: the lower one in x, 1: the upper one)
+            public void Box(int first, int behind, int before, int without = -1)
+            {
+                string[] sides = { "0264", "1573", "0451", "2376", "0132", "4675" };
+                for (int i = 0; i < 6; ++i) {
+                    if (i == without) continue;
+                    int[] q = sides[i].Select(x => first + x - '0').ToArray();
+                    Wall(q[0], q[2], q[1], behind, before); Wall(q[0], q[3], q[2], behind, before);
+                }
+            }
+
+            // one cell of two boxes and a passage between the upper side in x of the first one and the lower one of the second
+            public void TwoBoxes(int first, int second, int material)
+            {
+                Box(first, material, 0, 1); Box(second, material, 0, 0);
+                int[] rim = { 0, 2, 6, 4 };
+                for (int i = 0; i < 4; ++i) {
+                    int u = rim[i], v = rim[(i + 1) % 4];
+                    Wall(first + 1 + u, first + 1 + v, second + u, material, 0); Wall(second + u, first + 1 + v, second + v, material, 0);
+                }
+            }
+
             public void Tetrahedron(int a, int b, int c, int d, int material, int around = 0) => Tetrahedron(a, b, c, d, material, Pos, around);
 
             public void Tetrahedron(int a, int b, int c, int d, int material, List<Vector3d> at, int around = 0)
@@ -1104,33 +1132,31 @@ namespace geometry3Sharp.Tests
             // exact: a thin layer (0 to 7 outside, 8 to 15 inside) around a body of material 2, and elsewhere a cell of two boxes (16 to 23, 24 to 31) with a passage
             Complex exact = new Complex(), c = new Complex();
             const double g = 1e-6;
-            void Corners(Vector3d low, Vector3d high) {
-                for (int i = 0; i < 8; ++i) exact.Add((i & 1) == 0 ? low.x : high.x, (i & 2) == 0 ? low.y : high.y, (i & 4) == 0 ? low.z : high.z);
-            }
-            Corners(Vector3d.Zero, Vector3d.One); Corners(g * Vector3d.One, (1 - g) * Vector3d.One);
-            Corners(new Vector3d(2, 0, 0), new Vector3d(3, 1, 1)); Corners(new Vector3d(3 + g, 0, 0), new Vector3d(5, 1, 1));
+            exact.Corners(0, 0, 0, 1, 1, 1); exact.Corners(g, g, g, 1 - g, 1 - g, 1 - g);
+            exact.Corners(2, 0, 0, 3, 1, 1); exact.Corners(3 + g, 0, 0, 5, 1, 1);
             c.Pos.AddRange(exact.Pos);
-            // the sides of a box, first the lower and the upper one in x
-            string[] sides = { "0264", "1573", "0451", "2376", "0132", "4675" };
-            void Box(Complex to, int first, int behind, int before, params int[] without) {
-                for (int i = 0; i < 6; ++i) {
-                    if (without.Contains(i)) continue;
-                    int[] q = sides[i].Select(x => first + x - '0').ToArray();
-                    to.Wall(q[0], q[2], q[1], behind, before); to.Wall(q[0], q[3], q[2], behind, before);
-                }
-            }
-            Box(exact, 0, 1, 0); Box(exact, 8, 2, 1); Box(exact, 16, 1, 0, 1); Box(exact, 24, 1, 0, 0);
-            int[] rim = { 0, 2, 6, 4 };
-            for (int i = 0; i < 4; ++i) {
-                int u = rim[i], v = rim[(i + 1) % 4];
-                exact.Wall(17 + u, 17 + v, 24 + u, 1, 0); exact.Wall(24 + u, 17 + v, 24 + v, 1, 0);
-            }
+            exact.Box(0, 1, 0); exact.Box(8, 2, 1); exact.TwoBoxes(16, 24, 1);
             Assert.True(Keeps(exact, exact));
             // rounded: the passage is cut, and the corners of the layer and of the first box are merged. Either the layer is left there or that box
-            Box(c, 24, 1, 0);
-            if (kept) { Box(c, 0, 1, 0); Box(c, 8, 2, 1); }
-            else { Box(c, 16, 1, 0); Box(c, 8, 2, 0); }
+            c.Box(24, 1, 0);
+            if (kept) { c.Box(0, 1, 0); c.Box(8, 2, 1); }
+            else { c.Box(16, 1, 0); c.Box(8, 2, 0); }
             Assert.Equal(kept, Keeps(c, exact, Enumerable.Range(0, 8).ToDictionary(i => kept ? 16 + i : i, i => kept ? i : 16 + i)));
+        }
+
+        [Fact]
+        public void ALostLayer_IsNotFoundInAThinPartWithACornerOfItsOwn()
+        {
+            // exact: a layer (0 to 7), and elsewhere a cell of a part that is as thin (8 to 15) and a box (16 to 23) with a passage
+            Complex exact = new Complex(), c = new Complex();
+            const double g = 1e-6;
+            exact.Corners(0, 0, 0, 1, 1, g); exact.Corners(2, 0, 0, 3, 1, g); exact.Corners(3 + g, 0, 0, 5, 1, g);
+            c.Pos.AddRange(exact.Pos);
+            exact.Box(0, 1, 0); exact.TwoBoxes(8, 16, 1);
+            Assert.True(Keeps(exact, exact));
+            // rounded: the passage is cut, and the layer is merged into the thin part, all but the last corner of that. The volumes do not tell them apart
+            c.Box(8, 1, 0); c.Box(16, 1, 0);
+            Assert.False(Keeps(c, exact, Enumerable.Range(0, 7).ToDictionary(i => i, i => 8 + i)));
         }
 
         [Fact]
@@ -1151,8 +1177,15 @@ namespace geometry3Sharp.Tests
             DMesh3 Cube(double size, double x = 0) => ScenarioParts.Box(new Vector3d(x, 0, 0) - 0.5 * size * Vector3d.One, new Vector3d(x, 0, 0) + 0.5 * size * Vector3d.One);
             void Check(int s, double area, double volume, double bound) {
                 ExactMeshPartition.ExactComplexFans fans = new Complex().Spots().Fans;
-                ExactMeshPartition.ExactComplexFans.CellSize size = fans.shells_with_size(tris, shell.ToArray(), pos.ToArray(), bounds.ToArray(), false).Net(s);
-                Assert.Equal(area, size.Area2 / 2, 9); Assert.Equal(volume, size.Volume6 / 6, 9); Assert.Equal(bound, size.Bound);
+                // (the order of the shells does not matter)
+                int last = tris.Count - 1;
+                List<Index3i> turned = Enumerable.Reverse(tris).ToList();
+                int[] turnedShell = Enumerable.Reverse(shell).Select(q => last - q).ToArray();
+                foreach (ExactMeshPartition.ExactComplexFans.CellSize size in new[] {
+                    fans.shells_with_size(tris, shell.ToArray(), pos.ToArray(), bounds.ToArray(), false).Net(s),
+                    fans.shells_with_size(turned, turnedShell, pos.ToArray(), bounds.ToArray(), false).Net(last - s) }) {
+                    Assert.Equal(area, size.Area2 / 2, 9); Assert.Equal(volume, size.Volume6 / 6, 9); Assert.Equal(bound, size.Bound);
+                }
             }
             int small = Add(Cube(4), false, 1), inSmall = Add(Cube(2), true, 2), hollow = Add(Cube(6), true, 4), large = Add(Cube(8), false, 3);
             Check(large, 6 * (64 + 36), 512 - 216, 4);
@@ -1177,7 +1210,11 @@ namespace geometry3Sharp.Tests
                 return ExactMeshPartition.ExactComplexFans.CellSize.Of(box.Triangles().ToList(), box.Vertices().ToArray(), Enumerable.Repeat(bound, box.MaxVertexID).ToArray());
             }
             Assert.Equal(24, Size(Vector3d.One, 0.5, 0).Area2 / 2);
-            Assert.Equal(48, Size(Vector3d.One, 0.5, 0, (double)(1L << 40)).Volume6);
+            Assert.Equal(2.0 / 3, Size(new Vector3d(1, 1.0 / 3, 1.0 / 3), 0, 0, (double)(1L << 40)).Volume6, 12);
+            // at most twice the bound times both areas
+            var one = new ExactMeshPartition.ExactComplexFans.CellSize { Area2 = 2 * 5, Volume6 = 6 * 7, Bound = d };
+            Assert.True(new ExactMeshPartition.ExactComplexFans.CellSize { Area2 = 2 * 3, Volume6 = 6 * (7 + 2 * d * 8), Bound = d }.CanComeFrom(one));
+            Assert.False(new ExactMeshPartition.ExactComplexFans.CellSize { Area2 = 2 * 3, Volume6 = 6 * (7 + 2.01 * d * 8), Bound = d }.CanComeFrom(one));
             // whatever the shape, a cell whose walls moved by the bound still fits; one that got much thicker does not
             foreach (Vector3d size in new[] { new Vector3d(1, 1, 1), new Vector3d(1, 1, 0.001), new Vector3d(1, 1, 1e-9), new Vector3d(1, 0.001, 0.001), new Vector3d(1, 1e-9, 1e-9),
                                               new Vector3d(1e-9, 1e-9, 1e-9) }) {
