@@ -16,7 +16,9 @@ namespace g3
     /// the primitive index is stored as face group. The glTF mesh name is stored as "name" metadata if the
     /// builder supports it. Reads POSITION, NORMAL, COLOR_0 (RGB) and TEXCOORD_0, including sparse and
     /// normalized-integer accessors. Triangle lists, strips and fans are read; point and line primitives are skipped.
-    /// Materials, textures and animations are ignored. A mesh with a skin is read as its joints place it in the file (its rest
+    /// Materials are ignored unless <see cref="ReadMaterials"/> or <see cref="ReadOptions.ReadMaterials"/> is true (when
+    /// enabled, PBR metallic-roughness parameters and image URIs are built as <see cref="PbrMaterial"/>); embedded image
+    /// bytes and animations are ignored. A mesh with a skin is read as its joints place it in the file (its rest
     /// pose: each vertex by the weighted joint transforms times their inverse bind matrices; the mesh node's own transform does
     /// not count), unless ApplyNodeTransforms is false. A morph target with a weight, GPU instancing and a mesh that only another
     /// scene shows would change what is read: <see cref="warningEvent"/> says so, as for a skin that cannot be applied. Coordinates are not converted
@@ -41,6 +43,13 @@ namespace g3
         /// </summary>
         public bool ApplyNodeTransforms = true;
 
+        /// <summary>
+        /// If true (or if <see cref="ReadOptions.ReadMaterials"/> is true), glTF PBR metallic-roughness materials
+        /// are built as <see cref="PbrMaterial"/> entries via <see cref="IMeshBuilder.BuildMaterial"/> and assigned
+        /// via <see cref="IMeshBuilder.AssignMaterial"/>. Default false, preserving previous reader behavior.
+        /// </summary>
+        public bool ReadMaterials = false;
+
 
         const uint GLBMagic = 0x46546C67;     // "glTF"
         const uint ChunkJSON = 0x4E4F534A;
@@ -48,6 +57,8 @@ namespace g3
 
         Dictionary<string, object> root;
         List<byte[]> buffers;
+        bool readMaterialsActive;
+        List<PbrMaterial> parsedMaterials;
 
         // affine transform x' = Linear*x + T
         struct Affine3d
@@ -86,6 +97,7 @@ namespace g3
             public Vector2f[] UVs;
             public List<Index3i> Triangles;
             public Dictionary<string, object> Attributes;     // for JOINTS_n and WEIGHTS_n
+            public int MaterialIndex = -1;
         }
 
 
@@ -111,6 +123,8 @@ namespace g3
         {
             viewlessValues = 0;
             viewlessAccessors.Clear();
+            readMaterialsActive = ReadMaterials || (readOptions != null && readOptions.ReadMaterials);
+            parsedMaterials = null;
             byte[] data = read_all(stream);
             byte[] glbBin = null;
             string json;
@@ -149,6 +163,14 @@ namespace g3
             IOReadResult result = load_buffers(glbBin);
             if (result.code != IOCode.Ok)
                 return result;
+
+            if (readMaterialsActive) {
+                try {
+                    parsedMaterials = read_materials();
+                } catch (Exception e) {
+                    return new IOReadResult(IOCode.FileParsingError, "error reading glTF materials: " + e.Message);
+                }
+            }
 
             List<object> meshes = get_list(root, "meshes");
             List<object> nodes = get_list(root, "nodes");
@@ -234,9 +256,16 @@ namespace g3
                 emit_warning(string.Format("{0} glTF mesh(es) have a skin that cannot be applied: size and place may be wrong", nUnposed));
             warn_unread_content(nodes, meshes, visited, instances);
 
+            int[] builderMaterialIds = null;
+            if (readMaterialsActive && parsedMaterials != null && parsedMaterials.Count > 0) {
+                builderMaterialIds = new int[parsedMaterials.Count];
+                for (int i = 0; i < parsedMaterials.Count; ++i)
+                    builderMaterialIds[i] = builder.BuildMaterial(parsedMaterials[i]);
+            }
+
             for (int ii = 0; ii < instances.Count; ++ii)
                 append_mesh(placed[ii].Key, placed[ii].Value,
-                    get_string(meshes[instances[ii].Key] as Dictionary<string, object>, "name", null), builder);
+                    get_string(meshes[instances[ii].Key] as Dictionary<string, object>, "name", null), builder, builderMaterialIds);
             return IOReadResult.Ok;
         }
 
@@ -440,6 +469,12 @@ namespace g3
 
                 Primitive prim = new Primitive();
                 prim.Attributes = attribs;
+                if (readMaterialsActive && p.ContainsKey("material")) {
+                    int matIdx = to_int(p["material"]);
+                    if (parsedMaterials == null || matIdx < 0 || matIdx >= parsedMaterials.Count)
+                        throw new FormatException("primitive references invalid material index " + matIdx);
+                    prim.MaterialIndex = matIdx;
+                }
                 double[] pos = read_accessor(to_int(attribs["POSITION"]), 3);
                 prim.Positions = new Vector3d[pos.Length / 3];
                 for (int i = 0; i < prim.Positions.Length; ++i)
@@ -765,7 +800,8 @@ namespace g3
 
                 var posed = new Primitive() {
                     Positions = new Vector3d[nv], Normals = p.Normals != null ? new Vector3f[nv] : null,
-                    Colors = p.Colors, UVs = p.UVs, Triangles = new List<Index3i>(p.Triangles.Count)
+                    Colors = p.Colors, UVs = p.UVs, Triangles = new List<Index3i>(p.Triangles.Count),
+                    MaterialIndex = p.MaterialIndex
                 };
                 var mirrored = new bool[nv];
                 for (int v = 0; v < nv; ++v) {
@@ -837,7 +873,7 @@ namespace g3
         }
 
 
-        void append_mesh(List<Primitive> prims, Affine3d xform, string name, IMeshBuilder builder)
+        void append_mesh(List<Primitive> prims, Affine3d xform, string name, IMeshBuilder builder, int[] builderMaterialIds)
         {
             bool bNormals = false, bColors = false, bUVs = false;
             foreach (Primitive p in prims) {
@@ -846,9 +882,26 @@ namespace g3
                 bUVs |= p.UVs != null;
             }
             bool bGroups = prims.Count > 1;
-            builder.AppendNewMesh(bNormals, bColors, bUVs, bGroups);
+            int meshID = builder.AppendNewMesh(bNormals, bColors, bUVs, bGroups);
             if (name != null && builder.SupportsMetaData)
                 builder.AppendMetaData("name", name);
+            if (builderMaterialIds != null) {
+                int firstMat = -1;
+                bool multiDistinct = false;
+                for (int pi = 0; pi < prims.Count; ++pi) {
+                    int m = prims[pi].MaterialIndex;
+                    if (m < 0)
+                        continue;
+                    if (firstMat < 0)
+                        firstMat = m;
+                    else if (m != firstMat)
+                        multiDistinct = true;
+                }
+                if (firstMat >= 0 && firstMat < builderMaterialIds.Length && builderMaterialIds[firstMat] >= 0)
+                    builder.AssignMaterial(builderMaterialIds[firstMat], meshID);
+                if (multiDistinct)
+                    emit_warning("glTF mesh has primitives with multiple distinct materials; IMeshBuilder stores one material per mesh (use geometry3Sharp.SharpGLTF for per-group materials)");
+            }
 
             Matrix3d linear = xform.Linear;
             bool bFlip = linear.Determinant < 0;
@@ -892,6 +945,134 @@ namespace g3
             }
             if (nInvalid > 0)
                 emit_warning(string.Format("skipped {0} degenerate or invalid glTF triangles", nInvalid));
+        }
+
+
+        List<PbrMaterial> read_materials()
+        {
+            List<object> mats = get_list(root, "materials");
+            List<PbrMaterial> result = new List<PbrMaterial>(mats.Count);
+            if (mats.Count == 0)
+                return result;
+            List<object> textures = get_list(root, "textures");
+            List<object> images = get_list(root, "images");
+            for (int mi = 0; mi < mats.Count; ++mi) {
+                Dictionary<string, object> mObj = mats[mi] as Dictionary<string, object>;
+                if (mObj == null)
+                    throw new FormatException("material " + mi + " is not an object");
+                PbrMaterial mat = new PbrMaterial();
+                mat.id = mi;
+                mat.name = get_string(mObj, "name", string.Empty);
+                mat.DoubleSided = get_bool(mObj, "doubleSided", false);
+                if (mObj.ContainsKey("alphaMode")) {
+                    object amRaw = mObj["alphaMode"];
+                    string am = amRaw as string;
+                    if (am == null)
+                        throw new FormatException("material " + mi + " alphaMode is not a string");
+                    if (am == "OPAQUE") mat.AlphaMode = PbrAlphaMode.Opaque;
+                    else if (am == "MASK") mat.AlphaMode = PbrAlphaMode.Mask;
+                    else if (am == "BLEND") mat.AlphaMode = PbrAlphaMode.Blend;
+                    else {
+                        emit_warning("glTF material " + mi + " has unknown alphaMode '" + am + "', defaulting to OPAQUE");
+                        mat.AlphaMode = PbrAlphaMode.Opaque;
+                    }
+                }
+                if (mObj.ContainsKey("alphaCutoff")) {
+                    float cutoff = read_finite_float(mObj["alphaCutoff"], "material " + mi + " alphaCutoff");
+                    if (cutoff < 0.0f)
+                        throw new FormatException("material " + mi + " alphaCutoff must be non-negative");
+                    mat.AlphaCutoff = cutoff;
+                }
+                if (mObj.ContainsKey("emissiveFactor"))
+                    mat.EmissiveFactor = read_unit_vec3(mObj["emissiveFactor"], "material " + mi + " emissiveFactor");
+
+                Dictionary<string, object> pbr = get_obj(mObj, "pbrMetallicRoughness");
+                if (mObj.ContainsKey("pbrMetallicRoughness") && pbr == null)
+                    throw new FormatException("material " + mi + " pbrMetallicRoughness is not an object");
+                if (pbr != null) {
+                    if (pbr.ContainsKey("baseColorFactor"))
+                        mat.BaseColorFactor = read_unit_vec4(pbr["baseColorFactor"], "material " + mi + " baseColorFactor");
+                    if (pbr.ContainsKey("metallicFactor"))
+                        mat.MetallicFactor = read_unit_float(pbr["metallicFactor"], "material " + mi + " metallicFactor");
+                    if (pbr.ContainsKey("roughnessFactor"))
+                        mat.RoughnessFactor = read_unit_float(pbr["roughnessFactor"], "material " + mi + " roughnessFactor");
+                    mat.BaseColorTextureUri = read_texture_uri(pbr, "baseColorTexture", textures, images, mi);
+                    mat.MetallicRoughnessTextureUri = read_texture_uri(pbr, "metallicRoughnessTexture", textures, images, mi);
+                }
+                mat.NormalTextureUri = read_texture_uri(mObj, "normalTexture", textures, images, mi);
+                mat.OcclusionTextureUri = read_texture_uri(mObj, "occlusionTexture", textures, images, mi);
+                mat.EmissiveTextureUri = read_texture_uri(mObj, "emissiveTexture", textures, images, mi);
+                result.Add(mat);
+            }
+            return result;
+        }
+
+        static float read_finite_float(object o, string label)
+        {
+            double d = to_double(o);
+            float f = (float)d;
+            if (!MathUtil.IsFinite(d) || !MathUtil.IsFinite(f))
+                throw new FormatException(label + " is not finite");
+            return f;
+        }
+
+        float read_unit_float(object o, string label)
+        {
+            float f = read_finite_float(o, label);
+            if (f < 0.0f || f > 1.0f) {
+                emit_warning("glTF " + label + " (" + MeshIOUtil.FormatFloat(f) + ") is outside [0, 1]; clamping");
+                return MathUtil.Clamp(f, 0.0f, 1.0f);
+            }
+            return f;
+        }
+
+        Vector3f read_unit_vec3(object o, string label)
+        {
+            List<object> list = o as List<object>;
+            if (list == null || list.Count != 3)
+                throw new FormatException(label + " must be an array of 3 numbers");
+            return new Vector3f(
+                read_unit_float(list[0], label + "[0]"),
+                read_unit_float(list[1], label + "[1]"),
+                read_unit_float(list[2], label + "[2]"));
+        }
+
+        Vector4f read_unit_vec4(object o, string label)
+        {
+            List<object> list = o as List<object>;
+            if (list == null || list.Count != 4)
+                throw new FormatException(label + " must be an array of 4 numbers");
+            return new Vector4f(
+                read_unit_float(list[0], label + "[0]"),
+                read_unit_float(list[1], label + "[1]"),
+                read_unit_float(list[2], label + "[2]"),
+                read_unit_float(list[3], label + "[3]"));
+        }
+
+        static string read_texture_uri(Dictionary<string, object> parent, string key, List<object> textures, List<object> images, int matIndex)
+        {
+            if (!parent.ContainsKey(key))
+                return null;
+            Dictionary<string, object> info = get_obj(parent, key);
+            if (info == null)
+                throw new FormatException("material " + matIndex + " " + key + " is not an object");
+            if (!info.ContainsKey("index"))
+                throw new FormatException("material " + matIndex + " " + key + " has no index");
+            int texIdx = to_int(info["index"]);
+            if (texIdx < 0 || texIdx >= textures.Count)
+                throw new FormatException("material " + matIndex + " " + key + " references invalid texture index " + texIdx);
+            Dictionary<string, object> texObj = textures[texIdx] as Dictionary<string, object>;
+            if (texObj == null)
+                throw new FormatException("texture " + texIdx + " is not an object");
+            if (!texObj.ContainsKey("source"))
+                return null;
+            int imgIdx = to_int(texObj["source"]);
+            if (imgIdx < 0 || imgIdx >= images.Count)
+                throw new FormatException("texture " + texIdx + " references invalid image index " + imgIdx);
+            Dictionary<string, object> imgObj = images[imgIdx] as Dictionary<string, object>;
+            if (imgObj == null)
+                throw new FormatException("image " + imgIdx + " is not an object");
+            return get_string(imgObj, "uri", null);
         }
 
 

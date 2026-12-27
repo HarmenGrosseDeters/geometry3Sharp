@@ -14,13 +14,15 @@ namespace g3
     /// Each mesh becomes one node with one mesh and one primitive, named by WriteMesh.Name. Writes POSITION and, if enabled
     /// in the options (bPerVertexNormals/Colors/UVs) and present in the mesh, NORMAL, COLOR_0 (RGB, clamped to [0,1])
     /// and TEXCOORD_0. Meshes without triangles are written as point primitives, empty meshes as nodes without mesh.
-    /// No materials are written.
+    /// No materials are written unless <see cref="WriteMaterials"/> or <see cref="WriteOptions.bWriteMaterials"/> is true;
+    /// when enabled, <see cref="PbrMaterial"/> entries in <see cref="WriteMesh.Materials"/> are written as glTF 2.0
+    /// metallic-roughness materials (with optional texture URIs and per-material primitives via <see cref="WriteMesh.TriToMaterialMap"/>).
     /// 
     /// glTF stores positions as 32-bit floats. With CenterNodes = true (default), each mesh is
     /// written relative to the center of its bounding box and the center is stored as node
     /// translation (in double precision), so large coordinates (eg UTM) keep their precision.
     /// GLTFReader applies the translation again when reading. Coordinates are not converted (glTF is Y-up, in meters).
-    /// The write methods return Ok; exceptions are not caught here.
+    /// The write methods return Ok (or WriterError for invalid coordinates/materials); exceptions are not caught here.
     /// </summary>
     public class GLTFWriter
     {
@@ -28,6 +30,13 @@ namespace g3
         /// If true (default), vertices are written relative to the bounding box center and the center is the node translation
         /// </summary>
         public bool CenterNodes = true;
+
+        /// <summary>
+        /// If true (or if <see cref="WriteOptions.bWriteMaterials"/> is true), <see cref="PbrMaterial"/> entries in
+        /// <see cref="WriteMesh.Materials"/> are written to the glTF materials table (default false, preserving
+        /// byte-identical default output).
+        /// </summary>
+        public bool WriteMaterials = false;
 
 
         /// <summary>
@@ -38,8 +47,11 @@ namespace g3
             IOWriteResult nonFinite;
             if (MeshIOUtil.CheckFinite(vMeshes, options, false, true, true, out nonFinite, checkSeparateUVs: false) == false)
                 return nonFinite;      // a coordinate that is not finite: the file would be unusable (#1873)
+            bool writeMats = WriteMaterials || options.bWriteMaterials;
+            if (writeMats && ValidateMaterials(vMeshes, out IOWriteResult matError) == false)
+                return matError;
             byte[] bin;
-            string json = build(vMeshes, options, false, out bin);
+            string json = build(vMeshes, options, false, writeMats, out bin);
             byte[] jsonBytes = pad(new UTF8Encoding(false).GetBytes(json), (byte)' ');
             byte[] binBytes = pad(bin, 0);
 
@@ -69,10 +81,56 @@ namespace g3
             IOWriteResult nonFinite;
             if (MeshIOUtil.CheckFinite(vMeshes, options, false, true, true, out nonFinite, checkSeparateUVs: false) == false)
                 return nonFinite;      // a coordinate that is not finite: the file would be unusable (#1873)
+            bool writeMats = WriteMaterials || options.bWriteMaterials;
+            if (writeMats && ValidateMaterials(vMeshes, out IOWriteResult matError) == false)
+                return matError;
             byte[] bin;
-            string json = build(vMeshes, options, true, out bin);
+            string json = build(vMeshes, options, true, writeMats, out bin);
             writer.Write(json);
             return IOWriteResult.Ok;
+        }
+
+
+        static bool ValidateMaterials(List<WriteMesh> vMeshes, out IOWriteResult error)
+        {
+            error = IOWriteResult.Ok;
+            for (int mi = 0; mi < vMeshes.Count; ++mi) {
+                List<GenericMaterial> mats = vMeshes[mi].Materials;
+                if (mats == null || mats.Count == 0)
+                    continue;
+                for (int i = 0; i < mats.Count; ++i) {
+                    if (mats[i] is PbrMaterial pm) {
+                        if (!pm.BaseColorFactor.IsFinite) {
+                            error = new IOWriteResult(IOCode.WriterError, "PbrMaterial BaseColorFactor is not finite (mesh " + mi + ", material " + i + ")");
+                            return false;
+                        }
+                        if (!MathUtil.IsFinite(pm.MetallicFactor) || !MathUtil.IsFinite(pm.RoughnessFactor)) {
+                            error = new IOWriteResult(IOCode.WriterError, "PbrMaterial MetallicFactor/RoughnessFactor is not finite (mesh " + mi + ", material " + i + ")");
+                            return false;
+                        }
+                        if (!pm.EmissiveFactor.IsFinite) {
+                            error = new IOWriteResult(IOCode.WriterError, "PbrMaterial EmissiveFactor is not finite (mesh " + mi + ", material " + i + ")");
+                            return false;
+                        }
+                        if (!MathUtil.IsFinite(pm.AlphaCutoff) || pm.AlphaCutoff < 0.0f) {
+                            error = new IOWriteResult(IOCode.WriterError, "PbrMaterial AlphaCutoff must be finite and non-negative (mesh " + mi + ", material " + i + ")");
+                            return false;
+                        }
+                    }
+                }
+                if (vMeshes[mi].TriToMaterialMap != null && vMeshes[mi].Mesh != null) {
+                    IMesh mesh = vMeshes[mi].Mesh;
+                    IIndexMap triMap = vMeshes[mi].TriToMaterialMap;
+                    foreach (int tid in mesh.TriangleIndices()) {
+                        int idx = triMap[tid];
+                        if (idx < -1 || idx >= mats.Count) {
+                            error = new IOWriteResult(IOCode.WriterError, "TriToMaterialMap index " + idx + " is out of range for mesh " + mi + " triangle " + tid);
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
         }
 
 
@@ -97,15 +155,85 @@ namespace g3
         }
 
 
-        string build(List<WriteMesh> vMeshes, WriteOptions options, bool bEmbedBuffer, out byte[] bin)
+        string build(List<WriteMesh> vMeshes, WriteOptions options, bool bEmbedBuffer, bool writeMats, out byte[] bin)
         {
             CultureInfo ci = CultureInfo.InvariantCulture;
             MemoryStream data = new MemoryStream();
             BinaryWriter bw = new BinaryWriter(data);
             JsonList views = new JsonList(), accessors = new JsonList(), meshes = new JsonList(), nodes = new JsonList();
+            JsonList materials = writeMats ? new JsonList() : null;
+            JsonList textures = writeMats ? new JsonList() : null;
+            JsonList images = writeMats ? new JsonList() : null;
+            Dictionary<PbrMaterial, int> matMap = writeMats ? new Dictionary<PbrMaterial, int>() : null;
+            Dictionary<string, int> texUriMap = writeMats ? new Dictionary<string, int>(StringComparer.Ordinal) : null;
 
             Func<int, int, string> addView = (offset, length) =>
                 views.Add(string.Format(ci, "{{\"buffer\":0,\"byteOffset\":{0},\"byteLength\":{1}}}", offset, length)).ToString(ci);
+
+            Func<string, int> registerTexture = (uri) => {
+                if (string.IsNullOrEmpty(uri))
+                    return -1;
+                int existing;
+                if (texUriMap.TryGetValue(uri, out existing))
+                    return existing;
+                int imgIdx = images.Add("{\"uri\":" + MiniJson.Quote(uri) + "}");
+                int texIdx = textures.Add("{\"source\":" + imgIdx.ToString(ci) + "}");
+                texUriMap[uri] = texIdx;
+                return texIdx;
+            };
+
+            Func<PbrMaterial, int> registerMaterial = (pm) => {
+                int existing;
+                if (matMap.TryGetValue(pm, out existing))
+                    return existing;
+                StringBuilder msb = new StringBuilder();
+                msb.Append('{');
+                bool needComma = false;
+                Action comma = () => { if (needComma) msb.Append(','); needComma = true; };
+                if (!string.IsNullOrEmpty(pm.name)) {
+                    comma();
+                    msb.Append("\"name\":").Append(MiniJson.Quote(pm.name));
+                }
+                comma();
+                msb.Append("\"pbrMetallicRoughness\":{");
+                msb.Append(string.Format(ci, "\"baseColorFactor\":[{0},{1},{2},{3}]",
+                    f2s(pm.BaseColorFactor.x), f2s(pm.BaseColorFactor.y), f2s(pm.BaseColorFactor.z), f2s(pm.BaseColorFactor.w)));
+                msb.Append(string.Format(ci, ",\"metallicFactor\":{0},\"roughnessFactor\":{1}",
+                    f2s(pm.MetallicFactor), f2s(pm.RoughnessFactor)));
+                int baseTex = registerTexture(pm.BaseColorTextureUri);
+                if (baseTex >= 0)
+                    msb.Append(string.Format(ci, ",\"baseColorTexture\":{{\"index\":{0}}}", baseTex));
+                int mrTex = registerTexture(pm.MetallicRoughnessTextureUri);
+                if (mrTex >= 0)
+                    msb.Append(string.Format(ci, ",\"metallicRoughnessTexture\":{{\"index\":{0}}}", mrTex));
+                msb.Append('}');
+
+                int normTex = registerTexture(pm.NormalTextureUri);
+                if (normTex >= 0)
+                    msb.Append(string.Format(ci, ",\"normalTexture\":{{\"index\":{0}}}", normTex));
+                int occTex = registerTexture(pm.OcclusionTextureUri);
+                if (occTex >= 0)
+                    msb.Append(string.Format(ci, ",\"occlusionTexture\":{{\"index\":{0}}}", occTex));
+                int emTex = registerTexture(pm.EmissiveTextureUri);
+                if (emTex >= 0)
+                    msb.Append(string.Format(ci, ",\"emissiveTexture\":{{\"index\":{0}}}", emTex));
+                if (pm.EmissiveFactor.x != 0.0f || pm.EmissiveFactor.y != 0.0f || pm.EmissiveFactor.z != 0.0f) {
+                    msb.Append(string.Format(ci, ",\"emissiveFactor\":[{0},{1},{2}]",
+                        f2s(pm.EmissiveFactor.x), f2s(pm.EmissiveFactor.y), f2s(pm.EmissiveFactor.z)));
+                }
+                if (pm.AlphaMode == PbrAlphaMode.Mask) {
+                    msb.Append(",\"alphaMode\":\"MASK\",\"alphaCutoff\":").Append(f2s(pm.AlphaCutoff));
+                } else if (pm.AlphaMode == PbrAlphaMode.Blend) {
+                    msb.Append(",\"alphaMode\":\"BLEND\"");
+                }
+                if (pm.DoubleSided) {
+                    msb.Append(",\"doubleSided\":true");
+                }
+                msb.Append('}');
+                int matIdx = materials.Add(msb.ToString());
+                matMap[pm] = matIdx;
+                return matIdx;
+            };
 
             for (int mi = 0; mi < vMeshes.Count; ++mi) {
                 IMesh mesh = vMeshes[mi].Mesh;
@@ -187,20 +315,74 @@ namespace g3
                     attribs.Append(string.Format(ci, ",\"TEXCOORD_0\":{0}", acc));
                 }
 
-                string primitive;
+                string primitivesJson;
                 if (mesh.TriangleCount > 0) {
-                    offset = (int)data.Length;
-                    foreach (int tid in mesh.TriangleIndices()) {
-                        Index3i t = mesh.GetTriangle(tid);
-                        bw.Write((uint)map[t.a]); bw.Write((uint)map[t.b]); bw.Write((uint)map[t.c]);
-                    }
-                    int idxAccessor = accessors.Add(string.Format(ci, "{{\"bufferView\":{0},\"componentType\":5125,\"count\":{1},\"type\":\"SCALAR\"}}",
-                        addView(offset, (int)data.Length - offset), 3 * mesh.TriangleCount));
-                    primitive = string.Format(ci, "{{\"attributes\":{{{0}}},\"indices\":{1},\"mode\":4}}", attribs, idxAccessor);
-                } else
-                    primitive = string.Format(ci, "{{\"attributes\":{{{0}}},\"mode\":0}}", attribs);
+                    if (writeMats && vMeshes[mi].Materials != null && vMeshes[mi].Materials.Count > 0) {
+                        List<GenericMaterial> meshMats = vMeshes[mi].Materials;
+                        int[] mappedMats = new int[meshMats.Count];
+                        int firstMat = -1;
+                        for (int i = 0; i < meshMats.Count; ++i) {
+                            if (meshMats[i] is PbrMaterial pm) {
+                                mappedMats[i] = registerMaterial(pm);
+                                if (firstMat < 0)
+                                    firstMat = mappedMats[i];
+                            } else {
+                                mappedMats[i] = -1;
+                            }
+                        }
 
-                int meshIndex = meshes.Add("{" + (name != null ? "\"name\":" + name + "," : "") + "\"primitives\":[" + primitive + "]}");
+                        if (vMeshes[mi].TriToMaterialMap != null) {
+                            IIndexMap triMap = vMeshes[mi].TriToMaterialMap;
+                            SortedDictionary<int, List<int>> groups = new SortedDictionary<int, List<int>>();
+                            foreach (int tid in mesh.TriangleIndices()) {
+                                int rawIdx = triMap[tid];
+                                int gltfMat = (rawIdx >= 0 && rawIdx < mappedMats.Length) ? mappedMats[rawIdx] : -1;
+                                List<int> list;
+                                if (!groups.TryGetValue(gltfMat, out list)) {
+                                    list = new List<int>();
+                                    groups[gltfMat] = list;
+                                }
+                                list.Add(tid);
+                            }
+                            JsonList primList = new JsonList();
+                            foreach (KeyValuePair<int, List<int>> kv in groups) {
+                                offset = (int)data.Length;
+                                List<int> tris = kv.Value;
+                                for (int i = 0; i < tris.Count; ++i) {
+                                    Index3i t = mesh.GetTriangle(tris[i]);
+                                    bw.Write((uint)map[t.a]); bw.Write((uint)map[t.b]); bw.Write((uint)map[t.c]);
+                                }
+                                int idxAccessor = accessors.Add(string.Format(ci, "{{\"bufferView\":{0},\"componentType\":5125,\"count\":{1},\"type\":\"SCALAR\"}}",
+                                    addView(offset, (int)data.Length - offset), 3 * tris.Count));
+                                string matField = kv.Key >= 0 ? string.Format(ci, ",\"material\":{0}", kv.Key) : "";
+                                primList.Add(string.Format(ci, "{{\"attributes\":{{{0}}},\"indices\":{1},\"mode\":4{2}}}", attribs, idxAccessor, matField));
+                            }
+                            primitivesJson = primList.ToString();
+                        } else {
+                            offset = (int)data.Length;
+                            foreach (int tid in mesh.TriangleIndices()) {
+                                Index3i t = mesh.GetTriangle(tid);
+                                bw.Write((uint)map[t.a]); bw.Write((uint)map[t.b]); bw.Write((uint)map[t.c]);
+                            }
+                            int idxAccessor = accessors.Add(string.Format(ci, "{{\"bufferView\":{0},\"componentType\":5125,\"count\":{1},\"type\":\"SCALAR\"}}",
+                                addView(offset, (int)data.Length - offset), 3 * mesh.TriangleCount));
+                            string matField = firstMat >= 0 ? string.Format(ci, ",\"material\":{0}", firstMat) : "";
+                            primitivesJson = "[" + string.Format(ci, "{{\"attributes\":{{{0}}},\"indices\":{1},\"mode\":4{2}}}", attribs, idxAccessor, matField) + "]";
+                        }
+                    } else {
+                        offset = (int)data.Length;
+                        foreach (int tid in mesh.TriangleIndices()) {
+                            Index3i t = mesh.GetTriangle(tid);
+                            bw.Write((uint)map[t.a]); bw.Write((uint)map[t.b]); bw.Write((uint)map[t.c]);
+                        }
+                        int idxAccessor = accessors.Add(string.Format(ci, "{{\"bufferView\":{0},\"componentType\":5125,\"count\":{1},\"type\":\"SCALAR\"}}",
+                            addView(offset, (int)data.Length - offset), 3 * mesh.TriangleCount));
+                        primitivesJson = "[" + string.Format(ci, "{{\"attributes\":{{{0}}},\"indices\":{1},\"mode\":4}}", attribs, idxAccessor) + "]";
+                    }
+                } else
+                    primitivesJson = "[" + string.Format(ci, "{{\"attributes\":{{{0}}},\"mode\":0}}", attribs) + "]";
+
+                int meshIndex = meshes.Add("{" + (name != null ? "\"name\":" + name + "," : "") + "\"primitives\":" + primitivesJson + "}");
                 string translation = (origin != Vector3d.Zero) ?
                     string.Format(ci, ",\"translation\":[{0},{1},{2}]", MeshIOUtil.FormatDouble(origin.x), MeshIOUtil.FormatDouble(origin.y), MeshIOUtil.FormatDouble(origin.z)) : "";
                 nodes.Add("{" + (name != null ? "\"name\":" + name + "," : "") + string.Format(ci, "\"mesh\":{0}", meshIndex) + translation + "}");
@@ -218,6 +400,12 @@ namespace g3
             json.Append(",\"scene\":0,\"scenes\":[{\"nodes\":[").Append(sceneNodes).Append("]}]");
             json.Append(",\"nodes\":").Append(nodes);
             json.Append(",\"meshes\":").Append(meshes);
+            if (writeMats && materials.Items.Count > 0)
+                json.Append(",\"materials\":").Append(materials);
+            if (writeMats && textures.Items.Count > 0)
+                json.Append(",\"textures\":").Append(textures);
+            if (writeMats && images.Items.Count > 0)
+                json.Append(",\"images\":").Append(images);
             if (accessors.Items.Count > 0) {
                 json.Append(",\"accessors\":").Append(accessors);
                 json.Append(",\"bufferViews\":").Append(views);

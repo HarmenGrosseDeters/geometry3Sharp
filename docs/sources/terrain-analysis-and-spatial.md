@@ -392,6 +392,17 @@ Implemented from the public specification using only .NET BCL (`System.Text.Json
 
 ---
 
+## Core `PbrMaterial` and optional glTF scene bridge (`io/PbrMaterial.cs`, `addons/geometry3Sharp.SharpGLTF`)
+
+The core `PbrMaterial` type and opt-in `GLTFReader`/`GLTFWriter` material support have zero external dependencies. The optional `geometry3Sharp.SharpGLTF` package depends on `SharpGLTF.Core` via NuGet (not vendored); its MIT notice ships as `THIRD-PARTY-NOTICES.txt`.
+
+| Part | Source |
+|---|---|
+| Core `PbrMaterial` / `PbrAlphaMode` metallic-roughness factors, alpha modes, emissive factor, `doubleSided`, texture URI properties | Khronos Group, *glTF 2.0 Specification* (ISO/IEC 12113:2022, <https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html>) |
+| Scene graph, primitive, accessor, material, and embedded image reading/writing (`GltfSceneBridge`) | **SharpGLTF.Core 1.0.7** (NuGet), Vicente Penades, MIT License (<https://github.com/vpenades/SharpGLTF>) |
+
+---
+
 ## Lignite demo surface textures, LiDAR, OSM & NRW groundwater calibration
 
 Demo only (`demos/LigniteDesktop/`); nothing is committed, external datasets are downloaded at run time into `%LocalAppData%\G3Lignite\`.
