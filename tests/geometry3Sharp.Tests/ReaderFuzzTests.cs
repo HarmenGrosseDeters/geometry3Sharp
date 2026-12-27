@@ -415,6 +415,78 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void MutatedFiles_OkMeansFiniteCoordinates_G3Mesh() => AssertMutatedFilesReadSafely("g3mesh", true, true);
 
+        static string CheckWithLimits(byte[] data, string extension)
+        {
+            var limits = new MeshReadLimits {
+                MaxFileBytes = Math.Max(64L, data.Length + 64L),
+                MaxDecompressedBytes = 4L * 1024 * 1024,
+                MaxEntries = 128,
+                MaxVertices = 100_000,
+                MaxTriangles = 200_000,
+                MaxElements = 300_000
+            };
+            var opts = new ReadOptions { Limits = limits };
+            var builder = new DMesh3Builder();
+            IOReadResult result = default(IOReadResult);
+            Exception thrown = null;
+            bool finished = Timed.Finishes(() => {
+                try {
+                    System.Threading.Thread.CurrentThread.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+                    result = FormatReader(extension).ReadFile(new MemoryStream(data, false), builder, opts, null);
+                } catch (Exception e) {
+                    thrown = e;
+                }
+            }, TimeBudget);
+            if (!finished) return $"no result after {TimeBudget.TotalSeconds} s";
+            if (thrown != null && ParseErrorTypes.Contains(thrown.GetType()) == false)
+                return "threw " + thrown.GetType().Name + ": " + thrown.Message;
+            if (result.code == IOCode.Ok) {
+                if (limits.LimitExceeded || limits.Cancelled)
+                    return "Ok result with LimitExceeded or Cancelled set";
+                foreach (DMesh3 mesh in builder.Meshes) {
+                    if (mesh.VertexCount > limits.MaxVertices || mesh.TriangleCount > limits.MaxTriangles)
+                        return $"Ok mesh exceeded limits ({mesh.VertexCount}v, {mesh.TriangleCount}t)";
+                    string problem = StructureProblem(mesh);
+                    if (problem != "") return "Ok with invalid mesh: " + problem;
+                    if (mesh.Vertices().All(v => v.IsFinite) == false) return "Ok with non-finite coordinates";
+                }
+            } else if (limits.LimitExceeded && string.IsNullOrEmpty(result.message)) {
+                return "LimitExceeded without message";
+            }
+            return "";
+        }
+
+        [Theory]
+        [InlineData("obj", false)]
+        [InlineData("stl", false)]
+        [InlineData("stl", true)]
+        [InlineData("off", false)]
+        [InlineData("ply", false)]
+        [InlineData("ply", true)]
+        [InlineData("xyz", false)]
+        [InlineData("3mf", true)]
+        [InlineData("glb", true)]
+        [InlineData("gltf", false)]
+        [InlineData("g3mesh", true)]
+        public void MutatedFiles_ReadSafely_WithLimits(string extension, bool binary)
+        {
+            byte[] valid = Write(extension, binary);
+            Assert.Equal("", CheckWithLimits(valid, extension));
+            bool text = binary == false;
+            var failures = new List<string>();
+            int cases = Math.Max(1, CasesPerFormat / 3);
+            for (int seed = 0; seed < cases; ++seed) {
+                var rand = new Random(seed * 7919 + extension.Sum(c => (int)c) + (binary ? 3 : 0) + 991);
+                byte[] data = Mutate(valid, text, rand, out string what);
+                string failure = CheckWithLimits(data, extension);
+                if (failure != "")
+                    failures.Add($"{extension}{(binary ? " binary" : "")} limits seed {seed} ({what}): {failure}");
+                if (failure.StartsWith("no result"))
+                    break;
+            }
+            Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
+        }
+
         // ---- Triangle's .node / .poly / .ele (g3cli TrianglePolyFormat, also used by Meshing2Benchmark): text, read from strings ----
 
         static string ValidTriangleFile(string kind)

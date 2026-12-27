@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Threading;
 using System.Xml;
 
 namespace g3
@@ -16,7 +17,7 @@ namespace g3
     /// are turned, so that the volume keeps its sign), and objects in other model
     /// parts (production extension "path" attribute) are followed. Vertices are converted to millimeters unless
     /// ConvertToMillimeters is false. Invalid triangles are skipped with a warning.
-    /// Materials, colors and extensions (beam lattices, slices, ...) are ignored. ReadOptions are ignored.
+    /// Materials, colors and extensions (beam lattices, slices, ...) are ignored. Of ReadOptions, AllowNonFiniteCoordinates and Limits are honored.
     /// The namespace of the 3MF 0.93 drafts (<see cref="LegacyNamespace"/>) is read like the core namespace. A model part
     /// whose root is not a model of one of the two is an error; an unknown unit, an object without triangles, a repeated
     /// object id and a required extension that may carry geometry give a warning.
@@ -38,6 +39,7 @@ namespace g3
         };
         const string RelsNamespace = "http://schemas.openxmlformats.org/package/2006/relationships";
         const string StartPartType = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel";
+        const long MaxRelsDecompressedBytes = 4L * 1024 * 1024;
 
         /// <summary> connect to this to get warning messages </summary>
         public event ParsingMessagesHandler warningEvent;
@@ -63,7 +65,42 @@ namespace g3
         /// </summary>
         public long MaxElements = 50000000;
 
+        /// <summary>
+        /// Optional limit on total vertices parsed across all model parts (including unreferenced objects) and appended
+        /// after expanding build items and components. Values of 0 or less mean unlimited (default 0).
+        /// </summary>
+        public long MaxVertices = 0;
+
+        /// <summary>
+        /// Optional limit on total triangles parsed across all model parts (including unreferenced objects) and appended
+        /// after expanding build items and components. Values of 0 or less mean unlimited (default 0).
+        /// </summary>
+        public long MaxTriangles = 0;
+
+        /// <summary>
+        /// Optional limit on total decompressed bytes read across <c>_rels/.rels</c>, <c>*.rels</c>, and <c>*.model</c> entries.
+        /// Values of 0 or less mean unlimited (default 0). When active, <c>*.rels</c> entries are additionally capped at 4 MiB.
+        /// </summary>
+        public long MaxDecompressedBytes = 0;
+
+        /// <summary>
+        /// Optional limit on the number of entries in the 3MF ZIP archive. Values of 0 or less mean unlimited (default 0).
+        /// </summary>
+        public int MaxEntries = 0;
+
+        /// <summary>
+        /// Optional cancellation token checked while reading and expanding the 3MF package (combined with <see cref="MeshReadLimits.Cancel"/>).
+        /// </summary>
+        public CancellationToken Cancel = CancellationToken.None;
+
         long nParsed, nAppended;
+        long nParsedVertices, nParsedTriangles, nAppendedVertices, nAppendedTriangles;
+        long nDecompressedBytes, nParsedObjects, nUnknownElements;
+        long effMaxElements, effMaxVertices, effMaxTriangles, effMaxDecompressedBytes;
+        long effMaxObjects, effMaxUnknownElements;
+        int effMaxEntries;
+        CancellationToken effCancelA, effCancelB;
+        MeshReadLimits limits;
         ZipChecksums checksums;
 
 
@@ -123,9 +160,39 @@ namespace g3
         public IOReadResult Read(Stream stream, ReadOptions options, IMeshBuilder builder)
         {
             readOptions = options;
+            limits = options != null ? options.Limits : null;
+            effCancelA = Cancel;
+            effCancelB = limits != null ? limits.Cancel : CancellationToken.None;
+            long limElems = limits != null ? limits.MaxElements : 0;
+            effMaxElements = limElems > 0 ? (MaxElements > 0 ? Math.Min(MaxElements, limElems) : limElems) : MaxElements;
+            effMaxVertices = effective_cap(MaxVertices, limits != null ? limits.MaxVertices : 0);
+            effMaxTriangles = effective_cap(MaxTriangles, limits != null ? limits.MaxTriangles : 0);
+            effMaxDecompressedBytes = effective_cap(MaxDecompressedBytes, limits != null ? limits.MaxDecompressedBytes : 0);
+            effMaxEntries = effective_cap(MaxEntries, limits != null ? limits.MaxEntries : 0);
+            bool enforceXmlGuards = limits != null || MaxVertices > 0 || MaxTriangles > 0 || MaxDecompressedBytes > 0 || MaxEntries > 0;
+            if (enforceXmlGuards && (effMaxVertices > 0 || effMaxTriangles > 0)) {
+                long maxVT = Math.Max(effMaxVertices, effMaxTriangles);
+                effMaxObjects = Math.Max(1024L, saturate_mul(maxVT, 2L));
+                effMaxUnknownElements = Math.Max(4096L, saturate_mul(maxVT, 4L));
+            } else {
+                effMaxObjects = 0;
+                effMaxUnknownElements = 0;
+            }
+
+            if (is_cancelled())
+                return cancelled_result();
+
             try {
                 return read(stream, builder);
+            } catch (ThreeMFLimitException e) {
+                return fail_limit(e.Message);
+            } catch (OperationCanceledException) when (is_cancelled()) {
+                return cancelled_result();
             } catch (Exception e) {
+                if (is_cancelled())
+                    return cancelled_result();
+                if (limits != null && limits.LimitExceeded)
+                    return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
                 return new IOReadResult(IOCode.FileParsingError, "error reading 3MF: " + e.Message);
             }
         }
@@ -136,58 +203,93 @@ namespace g3
         IOReadResult read(Stream stream, IMeshBuilder builder)
         {
             nParsed = nAppended = 0;
-            if (stream.CanSeek == false) {      // (ZipArchive would make the same copy, but the checksums need it too)
-                MemoryStream copy = new MemoryStream();
-                stream.CopyTo(copy);
-                copy.Position = 0;
-                stream = copy;
-            }
-            ZipArchive zip = null;
+            nParsedVertices = nParsedTriangles = nAppendedVertices = nAppendedTriangles = 0;
+            nDecompressedBytes = nParsedObjects = nUnknownElements = 0;
+
+            MemoryStream copy = null;
             try {
-                zip = new ZipArchive(stream, ZipArchiveMode.Read, true);
-                checksums = new ZipChecksums(stream, zip);
-            } catch (Exception e) {
-                if (zip != null)
-                    zip.Dispose();
-                return new IOReadResult(IOCode.FileParsingError, "3MF file is not a valid zip package: " + e.Message);
-            }
+                if (stream.CanSeek == false) {      // (ZipArchive would make the same copy, but the checksums need it too)
+                    copy = new MemoryStream();
+                    if (effCancelA.CanBeCanceled || effCancelB.CanBeCanceled) {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = stream.Read(buf, 0, buf.Length)) > 0) {
+                            if (is_cancelled())
+                                return cancelled_result();
+                            copy.Write(buf, 0, n);
+                        }
+                    } else {
+                        stream.CopyTo(copy);
+                    }
+                    copy.Position = 0;
+                    stream = copy;
+                }
+                if (is_cancelled())
+                    return cancelled_result();
 
-            using (zip) {
-                if (checksums.Known == false)
-                    emit_warning("the checksums of the 3MF package are not readable: damaged data is not noticed");
-                string startPart = find_start_part(zip);
-                if (startPart == null)
-                    return new IOReadResult(IOCode.FileParsingError, "3MF package has no 3D model part");
+                ZipArchive zip = null;
+                try {
+                    zip = new ZipArchive(stream, ZipArchiveMode.Read, true);
+                    if (effMaxEntries > 0 && zip.Entries.Count > effMaxEntries) {
+                        int count = zip.Entries.Count;
+                        zip.Dispose();
+                        zip = null;
+                        return fail_limit(string.Format(CultureInfo.InvariantCulture,
+                            "3MF package has {0} entries, exceeding MaxEntries ({1})", count, effMaxEntries));
+                    }
+                    checksums = new ZipChecksums(stream, zip);
+                } catch (Exception e) {
+                    if (zip != null)
+                        zip.Dispose();
+                    if (is_cancelled())
+                        return cancelled_result();
+                    if (limits != null && limits.LimitExceeded)
+                        return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
+                    return new IOReadResult(IOCode.FileParsingError, "3MF file is not a valid zip package: " + e.Message);
+                }
 
-                Dictionary<string, Dictionary<int, Object3MF>> parts = new Dictionary<string, Dictionary<int, Object3MF>>();
-                List<Component3MF> buildItems = new List<Component3MF>();
-                string unit;
-                IOReadResult result = read_model_part(zip, startPart, parts, buildItems, out unit);
-                if (result.code != IOCode.Ok)
-                    return result;
-                FileUnit = unit;
-                if (unit != "millimeter" && unit_to_mm(unit) == 1.0)
-                    emit_warning("unknown 3MF unit '" + unit + "', the vertices are not scaled");
-                double scale = ConvertToMillimeters ? unit_to_mm(unit) : 1.0;
+                using (zip) {
+                    if (checksums.Known == false)
+                        emit_warning("the checksums of the 3MF package are not readable: damaged data is not noticed");
+                    string startPart = find_start_part(zip);
+                    if (startPart == null)
+                        return new IOReadResult(IOCode.FileParsingError, "3MF package has no 3D model part");
 
-                int nMeshes = 0;
-                foreach (Component3MF item in buildItems) {
-                    Object3MF obj = find_object(zip, parts, item.Path, item.ObjectID, out result);
-                    if (obj == null)
-                        return result;
-
-                    builder.AppendNewMesh(false, false, false, false);
-                    if (obj.Name != null && builder.SupportsMetaData)
-                        builder.AppendMetaData("name", obj.Name);
-                    result = append_object(zip, parts, obj, item.Path, item.Transform, scale, builder, 0);
+                    Dictionary<string, Dictionary<int, Object3MF>> parts = new Dictionary<string, Dictionary<int, Object3MF>>();
+                    List<Component3MF> buildItems = new List<Component3MF>();
+                    string unit;
+                    IOReadResult result = read_model_part(zip, startPart, parts, buildItems, out unit);
                     if (result.code != IOCode.Ok)
                         return result;
-                    nMeshes++;
+                    FileUnit = unit;
+                    if (unit != "millimeter" && unit_to_mm(unit) == 1.0)
+                        emit_warning("unknown 3MF unit '" + unit + "', the vertices are not scaled");
+                    double scale = ConvertToMillimeters ? unit_to_mm(unit) : 1.0;
+
+                    int nMeshes = 0;
+                    foreach (Component3MF item in buildItems) {
+                        if (is_cancelled())
+                            return cancelled_result();
+                        Object3MF obj = find_object(zip, parts, item.Path, item.ObjectID, out result);
+                        if (obj == null)
+                            return result;
+
+                        builder.AppendNewMesh(false, false, false, false);
+                        if (obj.Name != null && builder.SupportsMetaData)
+                            builder.AppendMetaData("name", obj.Name);
+                        result = append_object(zip, parts, obj, item.Path, item.Transform, scale, builder, 0);
+                        if (result.code != IOCode.Ok)
+                            return result;
+                        nMeshes++;
+                    }
+                    if (nMeshes == 0)
+                        emit_warning("3MF file has no build items");
                 }
-                if (nMeshes == 0)
-                    emit_warning("3MF file has no build items");
+                return IOReadResult.Ok;
+            } finally {
+                if (copy != null)
+                    copy.Dispose();
             }
-            return IOReadResult.Ok;
         }
 
 
@@ -210,14 +312,28 @@ namespace g3
         }
 
 
+        Stream open_entry(ZipArchiveEntry entry, bool isRels)
+        {
+            Stream raw = checksums.Open(entry);
+            if (effMaxDecompressedBytes <= 0 && !effCancelA.CanBeCanceled && !effCancelB.CanBeCanceled)
+                return raw;
+            long entryCap = (isRels && effMaxDecompressedBytes > 0)
+                ? Math.Min(effMaxDecompressedBytes, MaxRelsDecompressedBytes)
+                : effMaxDecompressedBytes;
+            return new BoundedReadStream(this, raw, entryCap, entry.FullName);
+        }
+
+
         string find_start_part(ZipArchive zip)
         {
             ZipArchiveEntry rels = zip.GetEntry("_rels/.rels");
             if (rels != null) {
+                if (is_cancelled())
+                    throw new OperationCanceledException();
                 // OPC parts must not contain DTDs; prohibiting them also rules out entity expansion bombs
                 XmlDocument doc = new XmlDocument() { XmlResolver = null };
                 XmlReaderSettings settings = new XmlReaderSettings() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
-                using (Stream s = checksums.Open(rels))
+                using (Stream s = open_entry(rels, isRels: true))
                 using (XmlReader xml = XmlReader.Create(s, settings))
                     doc.Load(xml);
                 foreach (XmlNode node in doc.GetElementsByTagName("Relationship", RelsNamespace)) {
@@ -244,12 +360,16 @@ namespace g3
             Dictionary<int, Object3MF> objects = new Dictionary<int, Object3MF>();
             parts[path] = objects;
 
-            XmlReaderSettings settings = new XmlReaderSettings() { IgnoreComments = true, IgnoreWhitespace = true, DtdProcessing = DtdProcessing.Prohibit };
-            using (Stream s = checksums.Open(entry))
+            bool isRels = path.EndsWith(".rels", StringComparison.OrdinalIgnoreCase);
+            XmlReaderSettings settings = new XmlReaderSettings() { IgnoreComments = true, IgnoreWhitespace = true, DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
+            using (Stream s = open_entry(entry, isRels))
             using (XmlReader xml = XmlReader.Create(s, settings)) {
                 Object3MF cur = null;
                 bool haveRoot = false;
+                long xmlStep = 0;
                 while (xml.Read()) {
+                    if ((++xmlStep & 255) == 0 && is_cancelled())
+                        return cancelled_result();
                     if (xml.NodeType != XmlNodeType.Element)
                         continue;
                     if (!haveRoot) {
@@ -260,8 +380,14 @@ namespace g3
                                 "3MF part {0} has no model in a supported namespace: its root is '{1}' in '{2}'", path, xml.LocalName, xml.NamespaceURI));
                         check_extensions(xml);
                     }
-                    if (!is_core(xml.NamespaceURI))
+                    if (!is_core(xml.NamespaceURI)) {
+                        if (effMaxUnknownElements > 0 && ++nUnknownElements > effMaxUnknownElements) {
+                            return fail_limit(string.Format(CultureInfo.InvariantCulture,
+                                "3MF unknown-namespace element count ({0}) exceeds limit ({1}) derived from MaxVertices/MaxTriangles",
+                                nUnknownElements, effMaxUnknownElements));
+                        }
                         continue;
+                    }
                     switch (xml.LocalName) {
                         case "model":
                             string u = xml.GetAttribute("unit");
@@ -270,6 +396,11 @@ namespace g3
                             break;
 
                         case "object":
+                            if (effMaxObjects > 0 && ++nParsedObjects > effMaxObjects) {
+                                return fail_limit(string.Format(CultureInfo.InvariantCulture,
+                                    "3MF object count ({0}) exceeds limit ({1}) derived from MaxVertices/MaxTriangles",
+                                    nParsedObjects, effMaxObjects));
+                            }
                             int id;
                             if (int.TryParse(xml.GetAttribute("id"), NumberStyles.Integer, CultureInfo.InvariantCulture, out id) == false)
                                 return new IOReadResult(IOCode.FileParsingError, "3MF object without valid id");
@@ -285,17 +416,29 @@ namespace g3
                             break;
 
                         case "vertex":
-                            if (cur != null && cur.Mesh != null && add_parsed() == false)
-                                return too_large();
-                            if (cur != null && cur.Mesh != null)
+                            if (cur != null && cur.Mesh != null) {
+                                if (add_parsed() == false)
+                                    return too_large();
+                                if (effMaxVertices > 0) {
+                                    if (nParsedVertices >= effMaxVertices)
+                                        return too_many_vertices();
+                                    nParsedVertices++;
+                                }
                                 cur.Mesh.Vertices.Add(new Vector3d(parse_double(xml, "x"), parse_double(xml, "y"), parse_double(xml, "z")));
+                            }
                             break;
 
                         case "triangle":
-                            if (cur != null && cur.Mesh != null && add_parsed() == false)
-                                return too_large();
-                            if (cur != null && cur.Mesh != null)
+                            if (cur != null && cur.Mesh != null) {
+                                if (add_parsed() == false)
+                                    return too_large();
+                                if (effMaxTriangles > 0) {
+                                    if (nParsedTriangles >= effMaxTriangles)
+                                        return too_many_triangles();
+                                    nParsedTriangles++;
+                                }
                                 cur.Mesh.Triangles.Add(new Index3i(parse_int(xml, "v1"), parse_int(xml, "v2"), parse_int(xml, "v3")));
+                            }
                             break;
 
                         case "component":
@@ -389,6 +532,8 @@ namespace g3
         IOReadResult append_object(ZipArchive zip, Dictionary<string, Dictionary<int, Object3MF>> parts, Object3MF obj,
             string path, Matrix4x3 transform, double scale, IMeshBuilder builder, int depth)
         {
+            if (is_cancelled())
+                return cancelled_result();
             if (depth > 64)
                 return new IOReadResult(IOCode.FileParsingError, "3MF components are nested too deeply (cyclic reference?)");
             if (add_appended(1 + (obj.Mesh != null ? obj.Mesh.Vertices.Count + obj.Mesh.Triangles.Count : 0)) == false)
@@ -399,8 +544,20 @@ namespace g3
 
             if (obj.Mesh != null) {
                 Mesh3MF mesh = obj.Mesh;
+                if (effMaxVertices > 0) {
+                    if (mesh.Vertices.Count > effMaxVertices - nAppendedVertices)
+                        return too_many_vertices();
+                    nAppendedVertices += mesh.Vertices.Count;
+                }
+                if (effMaxTriangles > 0) {
+                    if (mesh.Triangles.Count > effMaxTriangles - nAppendedTriangles)
+                        return too_many_triangles();
+                    nAppendedTriangles += mesh.Triangles.Count;
+                }
                 int[] map = new int[mesh.Vertices.Count];
                 for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                    if ((i & 1023) == 0 && is_cancelled())
+                        return cancelled_result();
                     Vector3d p = scale * transform.Apply(mesh.Vertices[i]);
                     if (ReadOptions.RejectsPosition(readOptions, p.x, p.y, p.z))
                         return ReadOptions.NonFinitePosition(p.x, p.y, p.z);
@@ -409,7 +566,10 @@ namespace g3
                 // a mirroring transform must not change the sign of the volume (3MF core specification, 3.3), so it turns the triangles
                 bool bFlip = transform.IsMirroring();
                 int nInvalid = 0;
-                foreach (Index3i t in mesh.Triangles) {
+                for (int ti = 0; ti < mesh.Triangles.Count; ++ti) {
+                    if ((ti & 1023) == 0 && is_cancelled())
+                        return cancelled_result();
+                    Index3i t = mesh.Triangles[ti];
                     if (t.a < 0 || t.b < 0 || t.c < 0 || t.a >= map.Length || t.b >= map.Length || t.c >= map.Length || t.a == t.b || t.b == t.c || t.a == t.c) {
                         nInvalid++;
                         continue;
@@ -421,6 +581,8 @@ namespace g3
             }
 
             foreach (Component3MF c in obj.Components) {
+                if (is_cancelled())
+                    return cancelled_result();
                 IOReadResult result;
                 Object3MF child = find_object(zip, parts, c.Path, c.ObjectID, out result);
                 if (child == null)
@@ -433,23 +595,168 @@ namespace g3
         }
 
 
+        static long effective_cap(long a, long b)
+        {
+            if (a <= 0) return b > 0 ? b : 0;
+            if (b <= 0) return a;
+            return Math.Min(a, b);
+        }
+
+        static int effective_cap(int a, int b)
+        {
+            if (a <= 0) return b > 0 ? b : 0;
+            if (b <= 0) return a;
+            return Math.Min(a, b);
+        }
+
+        static long saturate_mul(long a, long b)
+        {
+            if (a <= 0 || b <= 0) return 0;
+            return a > long.MaxValue / b ? long.MaxValue : a * b;
+        }
+
+        bool is_cancelled()
+        {
+            return effCancelA.IsCancellationRequested || effCancelB.IsCancellationRequested;
+        }
+
+        IOReadResult cancelled_result()
+        {
+            if (limits != null)
+                return limits.CancelRead();
+            return new IOReadResult(IOCode.GenericReaderError, "Read cancelled.");
+        }
+
+        IOReadResult fail_limit(string message)
+        {
+            if (limits != null) {
+                limits.LimitExceeded = true;
+                limits.LimitMessage = message;
+            }
+            return new IOReadResult(IOCode.FileParsingError, message);
+        }
+
         // count one parsed vertex or triangle against MaxElements, false if the limit is exceeded
         bool add_parsed()
         {
-            return ++nParsed <= MaxElements;
+            if (effMaxElements <= 0 || nParsed >= effMaxElements)
+                return false;
+            nParsed++;
+            return true;
         }
 
         // count n appended elements against MaxElements, false if the limit is exceeded
         bool add_appended(long n)
         {
+            if (effMaxElements <= 0 || n > effMaxElements - nAppended)
+                return false;
             nAppended += n;
-            return nAppended <= MaxElements;
+            return true;
         }
 
         IOReadResult too_large()
         {
-            return new IOReadResult(IOCode.FileParsingError,
-                string.Format("3MF file expands to more than {0} vertices, triangles and object instances (MaxElements)", MaxElements));
+            return fail_limit(string.Format(CultureInfo.InvariantCulture,
+                "3MF file expands to more than {0} vertices, triangles and object instances (MaxElements)", effMaxElements));
+        }
+
+        IOReadResult too_many_vertices()
+        {
+            return fail_limit(string.Format(CultureInfo.InvariantCulture,
+                "3MF file exceeds MaxVertices ({0})", effMaxVertices));
+        }
+
+        IOReadResult too_many_triangles()
+        {
+            return fail_limit(string.Format(CultureInfo.InvariantCulture,
+                "3MF file exceeds MaxTriangles ({0})", effMaxTriangles));
+        }
+
+        sealed class ThreeMFLimitException : Exception
+        {
+            public ThreeMFLimitException(string message) : base(message) { }
+        }
+
+        sealed class BoundedReadStream : Stream
+        {
+            readonly ThreeMFReader owner;
+            readonly Stream inner;
+            readonly long entryMax;
+            readonly string entryName;
+            long entryBytes;
+
+            public BoundedReadStream(ThreeMFReader owner, Stream inner, long entryMax, string entryName)
+            {
+                this.owner = owner;
+                this.inner = inner;
+                this.entryMax = entryMax;
+                this.entryName = entryName;
+            }
+
+            public override bool CanRead { get { return true; } }
+            public override bool CanSeek { get { return false; } }
+            public override bool CanWrite { get { return false; } }
+            public override long Length { get { throw new NotSupportedException(); } }
+            public override long Position { get { throw new NotSupportedException(); } set { throw new NotSupportedException(); } }
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                if (owner.is_cancelled()) {
+                    if (owner.limits != null)
+                        owner.limits.Cancelled = true;
+                    throw new OperationCanceledException();
+                }
+                int toRead = count;
+                if (owner.effMaxDecompressedBytes > 0) {
+                    long remainingTotal = owner.effMaxDecompressedBytes - owner.nDecompressedBytes;
+                    if (remainingTotal < 0)
+                        throw_exceeded();
+                    long remaining = remainingTotal;
+                    if (entryMax > 0) {
+                        long remainingEntry = entryMax - entryBytes;
+                        if (remainingEntry < 0)
+                            throw_exceeded();
+                        if (remainingEntry < remaining)
+                            remaining = remainingEntry;
+                    }
+                    if (remaining < count)
+                        toRead = (int)(remaining + 1L);
+                }
+                int n = inner.Read(buffer, offset, toRead);
+                if (n > 0) {
+                    entryBytes += n;
+                    owner.nDecompressedBytes += n;
+                    if (owner.effMaxDecompressedBytes > 0 &&
+                        (owner.nDecompressedBytes > owner.effMaxDecompressedBytes || (entryMax > 0 && entryBytes > entryMax))) {
+                        throw_exceeded();
+                    }
+                }
+                return n;
+            }
+
+            void throw_exceeded()
+            {
+                long cap = entryMax > 0 ? Math.Min(owner.effMaxDecompressedBytes, entryMax) : owner.effMaxDecompressedBytes;
+                string msg = string.Format(CultureInfo.InvariantCulture,
+                    "3MF entry '{0}' exceeded MaxDecompressedBytes ({1} bytes)", entryName, cap);
+                if (owner.limits != null) {
+                    owner.limits.LimitExceeded = true;
+                    owner.limits.LimitMessage = msg;
+                }
+                throw new ThreeMFLimitException(msg);
+            }
+
+            public override void Flush() { }
+            public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+            public override void SetLength(long value) { throw new NotSupportedException(); }
+            public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing)
+                    inner.Dispose();
+                base.Dispose(disposing);
+            }
         }
 
 

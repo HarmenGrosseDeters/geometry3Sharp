@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -52,17 +52,37 @@ namespace g3
     {
         public IOReadResult Read(BinaryReader reader, ReadOptions options, IMeshBuilder builder)
         {
+            MeshReadLimits limits = options != null ? options.Limits : null;
+            if (limits != null && limits.Cancel.IsCancellationRequested)
+                return limits.CancelRead();
+
             int nMeshes = reader.ReadInt32();
             if (nMeshes < 0)      // (read as a file without meshes)
                 return new IOReadResult(IOCode.FileParsingError, "g3mesh file declares a negative number of meshes");
             var meshes = new List<DMesh3>();
+            long totalVerts = 0, totalTris = 0;
             for (int k = 0; k < nMeshes; ++k) {
+                if (limits != null && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 DMesh3 m = new DMesh3();
                 gSerialization.Restore(m, reader);
+                if (limits != null) {
+                    if (limits.MaxVertices > 0 && m.VertexCount > limits.MaxVertices - totalVerts)
+                        return limits.Exceed("g3mesh vertex count exceeds MaxVertices ({0})", limits.MaxVertices);
+                    totalVerts += m.VertexCount;
+                    if (limits.MaxTriangles > 0 && m.TriangleCount > limits.MaxTriangles - totalTris)
+                        return limits.Exceed("g3mesh triangle count exceeds MaxTriangles ({0})", limits.MaxTriangles);
+                    totalTris += m.TriangleCount;
+                    if (limits.MaxElements > 0 && totalTris > limits.MaxElements - totalVerts)
+                        return limits.Exceed("g3mesh element count exceeds MaxElements ({0})", limits.MaxElements);
+                }
                 // a NaN or infinite vertex coordinate fails here (FileParsingError), like in the other readers, unless
                 // ReadOptions.AllowNonFiniteCoordinates is set
                 if (options == null || options.AllowNonFiniteCoordinates == false) {
+                    int step = 0;
                     foreach (int vid in m.VertexIndices()) {
+                        if (limits != null && (++step & 1023) == 0 && limits.Cancel.IsCancellationRequested)
+                            return limits.CancelRead();
                         Vector3d v = m.GetVertex(vid);
                         if (ReadOptions.RejectsPosition(options, v.x, v.y, v.z))
                             return ReadOptions.NonFinitePosition(v.x, v.y, v.z);
@@ -71,8 +91,11 @@ namespace g3
                 meshes.Add(m);
             }
             // (appended only when every mesh passed: no partial result on an error)
-            foreach (DMesh3 m in meshes)
+            foreach (DMesh3 m in meshes) {
+                if (limits != null && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 builder.AppendNewMesh(m);
+            }
 
             return new IOReadResult(IOCode.Ok, "");
         }

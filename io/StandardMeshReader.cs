@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
@@ -154,6 +154,13 @@ namespace g3
             if ( useReader == null ) 
                 return new IOReadResult(IOCode.UnknownFormatError, "format " + sExtension + " is not supported");
 
+            MeshReadLimits limits = options != null ? options.Limits : null;
+            if (limits != null) {
+                limits.Reset();
+                if (limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
+            }
+
             // save current culture
             var current_culture = Thread.CurrentThread.CurrentCulture;
 
@@ -164,6 +171,7 @@ namespace g3
 
                 Index2i counts = builder_counts();
                 var result = useReader.ReadFile(sFilename, MeshBuilder, options, on_warning);
+                normalize_limit_result(ref result, limits);
                 report_builder_changes(ref result, counts);
 
                 // restore culture
@@ -177,6 +185,12 @@ namespace g3
                 if (ReadInvariantCulture)
                     Thread.CurrentThread.CurrentCulture = current_culture;
 
+                if (limits != null) {
+                    if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
+                        return limits.CancelRead();
+                    if (limits.LimitExceeded)
+                        return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
+                }
                 return new IOReadResult(IOCode.GenericReaderError, "Unknown error : exception : " + e.Message);
             }
         }
@@ -204,6 +218,20 @@ namespace g3
             if (useReader == null)
                 return new IOReadResult(IOCode.UnknownFormatError, "format " + sExtension + " is not supported");
 
+            MeshReadLimits limits = options != null ? options.Limits : null;
+            bool wrapStream = false;
+            if (limits != null && !(stream is BoundedMeshIO.NonClosingBoundedStream)) {
+                limits.Reset();
+                if (limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
+                if (limits.MaxFileBytes > 0 && stream != null && stream.CanSeek) {
+                    long remaining = stream.Length - stream.Position;
+                    if (remaining > limits.MaxFileBytes)
+                        return limits.Exceed("Stream size ({0} bytes) exceeds MaxFileBytes ({1} bytes).", remaining, limits.MaxFileBytes);
+                }
+                wrapStream = stream != null;
+            }
+
             // save current culture
             var current_culture = Thread.CurrentThread.CurrentCulture;
 
@@ -213,7 +241,14 @@ namespace g3
                     Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
 
                 Index2i counts = builder_counts();
-                var result = useReader.ReadFile(stream, MeshBuilder, options, on_warning);
+                IOReadResult result;
+                if (wrapStream) {
+                    using (var bounded = new BoundedMeshIO.NonClosingBoundedStream(stream, limits.MaxFileBytes, limits.Cancel, limits, unlimitedWhenZero: true))
+                        result = useReader.ReadFile(bounded, MeshBuilder, options, on_warning);
+                } else {
+                    result = useReader.ReadFile(stream, MeshBuilder, options, on_warning);
+                }
+                normalize_limit_result(ref result, limits);
                 report_builder_changes(ref result, counts);
 
                 // restore culture
@@ -227,6 +262,12 @@ namespace g3
                 if (ReadInvariantCulture)
                     Thread.CurrentThread.CurrentCulture = current_culture;
 
+                if (limits != null) {
+                    if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
+                        return limits.CancelRead();
+                    if (limits.LimitExceeded)
+                        return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
+                }
                 return new IOReadResult(IOCode.GenericReaderError, "Unknown error : exception : " + e.Message);
             }
         }
@@ -260,12 +301,34 @@ namespace g3
         }
 
 
+        static void normalize_limit_result(ref IOReadResult result, MeshReadLimits limits)
+        {
+            if (limits == null)
+                return;
+            if (limits.Cancelled) {
+                result = limits.CancelRead();
+                return;
+            }
+            if (limits.LimitExceeded && (result.code == IOCode.Ok || result.code == IOCode.GenericReaderError)) {
+                result = new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? result.message);
+            }
+        }
+
         /// <summary>
         /// Open file and call readF on the stream. Only a failure to open the file is reported
         /// as FileAccessError, exceptions thrown by readF are reported as GenericReaderError.
         /// </summary>
         internal static IOReadResult ReadFileStream(string sFilename, FileShare share, Func<Stream, IOReadResult> readF)
         {
+            return ReadFileStream(sFilename, share, null, readF);
+        }
+
+        internal static IOReadResult ReadFileStream(string sFilename, FileShare share, ReadOptions options, Func<Stream, IOReadResult> readF)
+        {
+            MeshReadLimits limits = options != null ? options.Limits : null;
+            if (limits != null && limits.Cancel.IsCancellationRequested)
+                return limits.CancelRead();
+
             FileStream stream;
             try {
                 stream = File.Open(sFilename, FileMode.Open, FileAccess.Read, share);
@@ -274,8 +337,23 @@ namespace g3
             }
             using (stream) {
                 try {
+                    if (limits != null) {
+                        if (limits.MaxFileBytes > 0 && stream.CanSeek && stream.Length > limits.MaxFileBytes)
+                            return limits.Exceed("File size ({0} bytes) exceeds MaxFileBytes ({1} bytes).", stream.Length, limits.MaxFileBytes);
+                        using (var bounded = new BoundedMeshIO.NonClosingBoundedStream(stream, limits.MaxFileBytes, limits.Cancel, limits, unlimitedWhenZero: true)) {
+                            IOReadResult res = readF(bounded);
+                            normalize_limit_result(ref res, limits);
+                            return res;
+                        }
+                    }
                     return readF(stream);
                 } catch (Exception e) {
+                    if (limits != null) {
+                        if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
+                            return limits.CancelRead();
+                        if (limits.LimitExceeded)
+                            return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
+                    }
                     return new IOReadResult(IOCode.GenericReaderError, "Error reading file " + sFilename + " : " + e.Message);
                 }
             }
@@ -431,9 +509,9 @@ namespace g3
 
         public IOReadResult ReadFile(string sFilename, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
         {
-            return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, (stream) => {
+            return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, options, (stream) => {
                 OBJReader reader = new OBJReader();
-                if (options.ReadMaterials)
+                if (options != null && options.ReadMaterials)
                     reader.MTLFileSearchPaths.Add(Path.GetDirectoryName(sFilename));
                 reader.warningEvent += messages;
 
@@ -455,7 +533,7 @@ namespace g3
 
     /// <summary>
     /// MeshFormatReader impl for STL, using <see cref="STLReader"/>. Ascii or binary is detected from the
-    /// first bytes of the stream (the stream must be seekable).
+    /// first bytes of the stream (the stream must be seekable unless <see cref="ReadOptions.Limits"/> is set).
     /// </summary>
     public class STLFormatReader : MeshFormatReader
     {
@@ -467,51 +545,91 @@ namespace g3
 
         public IOReadResult ReadFile(string sFilename, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
         {
-            return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, (stream) => ReadFile(stream, builder, options, messages));
+            return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, options, (stream) => ReadFile(stream, builder, options, messages));
         }
 
         public IOReadResult ReadFile(Stream stream, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
         {
-            // detect binary STL
-            //BinaryReader binReader = new BinaryReader(stream);
-            //byte[] header = binReader.ReadBytes(80);
-            bool bIsBinary = Util.IsBinaryStream(stream, 500);
+            MeshReadLimits limits = options != null ? options.Limits : null;
+            MemoryStream bufferedCopy = null;
+            try {
+                if (limits != null && !stream.CanSeek) {
+                    if (limits.Cancel.IsCancellationRequested)
+                        return limits.CancelRead();
+                    bufferedCopy = new MemoryStream();
+                    bool alreadyBounded = stream is BoundedMeshIO.NonClosingBoundedStream;
+                    byte[] buf = new byte[65536];
+                    while (true) {
+                        if (limits.Cancel.IsCancellationRequested)
+                            return limits.CancelRead();
+                        int toRead = buf.Length;
+                        if (!alreadyBounded && limits.MaxFileBytes > 0) {
+                            long remaining = limits.MaxFileBytes - limits.BytesRead;
+                            if (remaining < 0)
+                                return limits.Exceed("Stream size exceeded MaxFileBytes ({0} bytes).", limits.MaxFileBytes);
+                            toRead = remaining >= buf.Length ? buf.Length : (int)(remaining + 1L);
+                        }
+                        int n = stream.Read(buf, 0, toRead);
+                        if (n <= 0)
+                            break;
+                        if (!alreadyBounded) {
+                            limits.AddBytes(n);
+                            if (limits.MaxFileBytes > 0 && limits.BytesRead > limits.MaxFileBytes)
+                                return limits.Exceed("Stream size ({0} bytes) exceeded MaxFileBytes ({1} bytes).", limits.BytesRead, limits.MaxFileBytes);
+                        }
+                        bufferedCopy.Write(buf, 0, n);
+                    }
+                    bufferedCopy.Position = 0;
+                    stream = bufferedCopy;
+                }
 
-            // [RMS] Thingi10k includes some files w/ unicode string in ascii header...
-            //   How can we detect this? can we check that each character is a character?
-            //string sUTF8 = System.Text.Encoding.UTF8.GetString(header);
-            //string sAscii = System.Text.Encoding.ASCII.GetString(header);
-            //if (sUTF8.Contains("solid") == false && sAscii.Contains("solid") == false)
-            //    bIsBinary = true;
+                if (limits != null && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
 
-            // if first 80 bytes contain non-text chars, probably a binary file
-            //if (Util.IsTextString(header) == false)
-            //    bIsBinary = true;
-            //// if we don't see "solid" string in first 80 chars, probably binary
-            //if (bIsBinary == false) {
-            //    string sText = System.Text.Encoding.ASCII.GetString(header);
-            //    if (sText.Contains("solid") == false)
-            //        bIsBinary = true;
-            //}
+                // detect binary STL
+                //BinaryReader binReader = new BinaryReader(stream);
+                //byte[] header = binReader.ReadBytes(80);
+                bool bIsBinary = Util.IsBinaryStream(stream, 500);
 
-            // a file whose length is exactly 84 + 50 x the triangle count of bytes 80..83 is binary, whatever its first 500 bytes hold
-            // (a text header "solid ..." and bytes that are all printable: #1897)
-            if (bIsBinary == false && stream.CanSeek && stream.Length >= 84) {
-                stream.Seek(80, SeekOrigin.Begin);
-                byte[] countBytes = new byte[4];
-                if (stream.Read(countBytes, 0, 4) == 4 && stream.Length == 84 + 50L * (uint)(countBytes[0] | (countBytes[1] << 8) | (countBytes[2] << 16) | (countBytes[3] << 24)))
-                    bIsBinary = true;
+                // [RMS] Thingi10k includes some files w/ unicode string in ascii header...
+                //   How can we detect this? can we check that each character is a character?
+                //string sUTF8 = System.Text.Encoding.UTF8.GetString(header);
+                //string sAscii = System.Text.Encoding.ASCII.GetString(header);
+                //if (sUTF8.Contains("solid") == false && sAscii.Contains("solid") == false)
+                //    bIsBinary = true;
+
+                // if first 80 bytes contain non-text chars, probably a binary file
+                //if (Util.IsTextString(header) == false)
+                //    bIsBinary = true;
+                //// if we don't see "solid" string in first 80 chars, probably binary
+                //if (bIsBinary == false) {
+                //    string sText = System.Text.Encoding.ASCII.GetString(header);
+                //    if (sText.Contains("solid") == false)
+                //        bIsBinary = true;
+                //}
+
+                // a file whose length is exactly 84 + 50 x the triangle count of bytes 80..83 is binary, whatever its first 500 bytes hold
+                // (a text header "solid ..." and bytes that are all printable: #1897)
+                if (bIsBinary == false && stream.CanSeek && stream.Length >= 84) {
+                    stream.Seek(80, SeekOrigin.Begin);
+                    byte[] countBytes = new byte[4];
+                    if (stream.Read(countBytes, 0, 4) == 4 && stream.Length == 84 + 50L * (uint)(countBytes[0] | (countBytes[1] << 8) | (countBytes[2] << 16) | (countBytes[3] << 24)))
+                        bIsBinary = true;
+                }
+
+                stream.Seek(0, SeekOrigin.Begin); // reset stream
+
+                STLReader reader = new STLReader();
+                reader.warningEvent += messages;
+                IOReadResult result = (bIsBinary) ?
+                    reader.Read(new BinaryReader(stream), options, builder) :
+                    reader.Read(new StreamReader(stream), options, builder);
+
+                return result;
+            } finally {
+                if (bufferedCopy != null)
+                    bufferedCopy.Dispose();
             }
-
-            stream.Seek(0, SeekOrigin.Begin); // reset stream
-
-            STLReader reader = new STLReader();
-            reader.warningEvent += messages;
-            IOReadResult result = (bIsBinary) ?
-                reader.Read(new BinaryReader(stream), options, builder) :
-                reader.Read(new StreamReader(stream), options, builder);
-
-            return result;
         }
 
     }
@@ -532,7 +650,7 @@ namespace g3
 
         public IOReadResult ReadFile(string sFilename, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
         {
-            return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, (stream) => ReadFile(stream, builder, options, messages));
+            return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, options, (stream) => ReadFile(stream, builder, options, messages));
         }
 
         public IOReadResult ReadFile(Stream stream, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
@@ -558,7 +676,7 @@ namespace g3
 
         public IOReadResult ReadFile(string sFilename, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
         {
-            return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, (stream) => ReadFile(stream, builder, options, messages));
+            return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, options, (stream) => ReadFile(stream, builder, options, messages));
         }
 
         public IOReadResult ReadFile(Stream stream, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
@@ -584,7 +702,7 @@ namespace g3
 
         public IOReadResult ReadFile(string sFilename, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
         {
-            return StandardMeshReader.ReadFileStream(sFilename, FileShare.None, (stream) => ReadFile(stream, builder, options, messages));
+            return StandardMeshReader.ReadFileStream(sFilename, FileShare.None, options, (stream) => ReadFile(stream, builder, options, messages));
         }
 
         public IOReadResult ReadFile(Stream stream, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
@@ -611,7 +729,7 @@ namespace g3
 
         public IOReadResult ReadFile(string sFilename, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
         {
-            return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, (stream) => ReadFile(stream, builder, options, messages));
+            return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, options, (stream) => ReadFile(stream, builder, options, messages));
         }
 
         public IOReadResult ReadFile(Stream stream, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
@@ -637,7 +755,7 @@ namespace g3
 
         public IOReadResult ReadFile(string sFilename, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
         {
-            return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, (stream) => ReadFile(stream, builder, options, messages));
+            return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, options, (stream) => ReadFile(stream, builder, options, messages));
         }
 
         public IOReadResult ReadFile(Stream stream, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
@@ -654,7 +772,7 @@ namespace g3
     /// MeshFormatReader impl for glTF 2.0 (.gltf and .glb), using <see cref="GLTFReader"/> with its defaults
     /// (one mesh per scene node that references a mesh, node transforms applied). When reading by filename,
     /// external buffers are loaded from relative paths in the directory of the .gltf file or below it (not ../).
-    /// ReadOptions are ignored.
+    /// ReadOptions.AllowNonFiniteCoordinates and ReadOptions.Limits are honored.
     /// </summary>
     public class GLTFFormatReader : MeshFormatReader
     {
@@ -665,24 +783,29 @@ namespace g3
 
         public IOReadResult ReadFile(string sFilename, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
         {
-            return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, (stream) => {
+            return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, options, (stream) => {
                 string dir = Path.GetDirectoryName(Path.GetFullPath(sFilename));
-                return read(stream, builder, options, messages, (uri) => read_relative(dir, uri));
+                MeshReadLimits limits = options != null ? options.Limits : null;
+                return read(stream, builder, options, messages, (uri) => read_relative(dir, uri, limits), limits != null);
             });
         }
 
         // external buffers (.bin files) cannot be resolved when reading from a stream
         public IOReadResult ReadFile(Stream stream, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
         {
-            return read(stream, builder, options, messages, null);
+            return read(stream, builder, options, messages, null, false);
         }
 
         // buffers must be relative paths to files in the directory of the .gltf file or below it; absolute paths,
         // other URI schemes (http:, file:) and paths that leave the directory (../) are not read, so a file cannot pull
         // in arbitrary local files (eg ../../home/user/.ssh/id_rsa or ../../dev/zero) as buffer data. Symbolic links
         // are not resolved: a linked subdirectory is trusted.
-        static byte[] read_relative(string dir, string uri)
+        static byte[] read_relative(string dir, string uri, MeshReadLimits limits)
         {
+            if (limits != null && limits.Cancel.IsCancellationRequested) {
+                limits.Cancelled = true;
+                throw new OperationCanceledException(limits.Cancel);
+            }
             if (Path.IsPathRooted(uri) || uri.Contains(":"))
                 throw new IOException("only relative buffer paths are supported: " + uri);
             string root = dir.EndsWith(Path.DirectorySeparatorChar.ToString()) ? dir : dir + Path.DirectorySeparatorChar;
@@ -691,12 +814,47 @@ namespace g3
             StringComparison cmp = (Path.DirectorySeparatorChar == '\\') ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             if (path.StartsWith(root, cmp) == false)
                 throw new IOException("buffer paths outside the directory of the glTF file are not read: " + uri);
-            return File.ReadAllBytes(path);
+            if (limits == null)
+                return File.ReadAllBytes(path);
+
+            using (FileStream fs = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var ms = new MemoryStream()) {
+                byte[] buf = new byte[65536];
+                while (true) {
+                    if (limits.Cancel.IsCancellationRequested) {
+                        limits.Cancelled = true;
+                        throw new OperationCanceledException(limits.Cancel);
+                    }
+                    int toRead = buf.Length;
+                    if (limits.MaxFileBytes > 0) {
+                        long remaining = limits.MaxFileBytes - limits.BytesRead;
+                        if (remaining < 0) {
+                            limits.LimitExceeded = true;
+                            limits.LimitMessage = string.Format(CultureInfo.InvariantCulture,
+                                "External glTF buffer '{0}' exceeded MaxFileBytes ({1} bytes).", uri, limits.MaxFileBytes);
+                            throw new BoundedMeshIO.IOByteLimitException(limits.LimitMessage);
+                        }
+                        toRead = remaining >= buf.Length ? buf.Length : (int)(remaining + 1L);
+                    }
+                    int n = fs.Read(buf, 0, toRead);
+                    if (n <= 0)
+                        break;
+                    limits.AddBytes(n);
+                    if (limits.MaxFileBytes > 0 && limits.BytesRead > limits.MaxFileBytes) {
+                        limits.LimitExceeded = true;
+                        limits.LimitMessage = string.Format(CultureInfo.InvariantCulture,
+                            "External glTF buffer '{0}' exceeded MaxFileBytes ({1} bytes > {2} bytes).", uri, limits.BytesRead, limits.MaxFileBytes);
+                        throw new BoundedMeshIO.IOByteLimitException(limits.LimitMessage);
+                    }
+                    ms.Write(buf, 0, n);
+                }
+                return ms.ToArray();
+            }
         }
 
-        IOReadResult read(Stream stream, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages, Func<string, byte[]> resolve)
+        IOReadResult read(Stream stream, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages, Func<string, byte[]> resolve, bool resolveChargesLimits)
         {
-            GLTFReader reader = new GLTFReader() { ResolveUri = resolve };
+            GLTFReader reader = new GLTFReader() { ResolveUri = resolve, ResolveUriChargesLimits = resolveChargesLimits };
             reader.warningEvent += messages;
             return reader.Read(stream, options ?? ReadOptions.Defaults, builder);
         }

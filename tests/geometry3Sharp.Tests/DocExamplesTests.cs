@@ -2498,9 +2498,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void StreamingIOExample_LeavesStreamOpenAndEnforcesLimits()
+        public void BoundedMeshIOExample_LeavesStreamOpenAndEnforcesLimits()
         {
-            MeshReadDiagnostics diag = StreamingIOExample.RoundTripAndGuard(
+            MeshReadDiagnostics diag = BoundedMeshIOExample.RoundTripAndGuard(
                 out bool openAfterWrite,
                 out bool openAfterRead,
                 out MeshReadDiagnostics capped);
@@ -2519,6 +2519,7 @@ namespace geometry3Sharp.Tests
             Assert.True(capped.LimitExceeded);
             Assert.False(capped.Cancelled);
             Assert.Equal(IOCode.FileParsingError, capped.Result.code);
+            Assert.Contains("MaxTriangles", capped.Error);
             Assert.Empty(capped.Meshes);
         }
     }

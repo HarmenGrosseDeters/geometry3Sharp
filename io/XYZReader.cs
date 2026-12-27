@@ -30,10 +30,16 @@ namespace g3
 
         public IOReadResult Read(TextReader reader, ReadOptions options, IMeshBuilder builder)
         {
+            MeshReadLimits limits = options != null ? options.Limits : null;
+            if (limits != null && limits.Cancel.IsCancellationRequested)
+                return limits.CancelRead();
+
             bool started = false, haveNormals = false, warned = false;
             int count = 0, lineNumber = 0;
             string line;
             while ((line = reader.ReadLine()) != null) {
+                if (limits != null && (lineNumber == 0 || (lineNumber & 63) == 0) && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 lineNumber++;
                 string[] tokens = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
                 if (tokens.Length == 0 || tokens[0].StartsWith("#", StringComparison.Ordinal) || tokens[0].StartsWith("//", StringComparison.Ordinal))
@@ -59,6 +65,12 @@ namespace g3
                 }   // (no OverflowException: MeshIOUtil.ParseDouble/ParseFloat read a value beyond the range as infinity, RejectsPosition below decides)
                 if (ReadOptions.RejectsPosition(options, x, y, z))
                     return ReadOptions.NonFinitePosition(x, y, z);
+                if (limits != null) {
+                    if (limits.MaxVertices > 0 && count >= limits.MaxVertices)
+                        return limits.Exceed("XYZ vertex count ({0}) exceeds MaxVertices ({1})", (long)count + 1, limits.MaxVertices);
+                    if (limits.MaxElements > 0 && count >= limits.MaxElements)
+                        return limits.Exceed("XYZ element count ({0}) exceeds MaxElements ({1})", (long)count + 1, limits.MaxElements);
+                }
                 if (haveNormals) {
                     float nx, ny, nz;
                     try {

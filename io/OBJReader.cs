@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -172,6 +172,10 @@ namespace g3
             if (parseResult.code != IOCode.Ok)
                 return parseResult;
 
+            MeshReadLimits limits = options != null ? options.Limits : null;
+            if (limits != null && limits.Cancel.IsCancellationRequested)
+                return limits.CancelRead();
+
             // (after the whole file: a face may name a vertex that comes later)
             split_inward_polygons();
             warn_invalid_attribute_indices();
@@ -282,6 +286,10 @@ namespace g3
             if (vTriangles.Length == 0)
                 return new IOReadResult(IOCode.GarbageDataError, "No triangles in file");
 
+            MeshReadLimits limits = options != null ? options.Limits : null;
+            if (limits != null && limits.Cancel.IsCancellationRequested)
+                return limits.CancelRead();
+
             // [TODO] support non-per-vertex colors
             int nVertices = vPositions.Length / 3;
             int[] mapV = new int[nVertices];
@@ -292,6 +300,8 @@ namespace g3
             bool bUVPerVertex = (vUVs.Length/2 == nVertices);
             bool[] namedN = null, namedUV = null;
             for (int k = 0; k < vTriangles.Length; ++k) {
+                if (limits != null && (k & 1023) == 0 && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 Triangle t = vTriangles[k];
                 for (int j = 0; j < 3; ++j) {
                     int i = t.vIndices[j] - 1;
@@ -309,14 +319,19 @@ namespace g3
 
             int meshID = builder.AppendNewMesh(bHaveNormals, bHaveColors, bHaveUVs, m_bOBJHasTriangleGroups);
             for (int k = 0; k < nVertices; ++k) {
+                if (limits != null && (k & 1023) == 0 && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
 				Index3i vk = new Index3i(k, (bNormalPerVertex || (namedN != null && namedN[k])) ? k : -1,
                     (bUVPerVertex || (namedUV != null && namedUV[k])) ? k : -1);
                 mapV[k] = append_vertex(builder, vk, bHaveNormals, bHaveColors, bHaveUVs);
             }
 
             // [TODO] this doesn't handle missing vertices...
-            for (int k = 0; k < vTriangles.Length; ++k)
+            for (int k = 0; k < vTriangles.Length; ++k) {
+                if (limits != null && (k & 1023) == 0 && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 append_triangle(builder, k, mapV);
+            }
 
             if ( UsedMaterials.Count == 1 ) {       // [RMS] should not be in here otherwise
                 int material_id = UsedMaterials.Keys.First();
@@ -341,6 +356,11 @@ namespace g3
             if (vTriangles.Length == 0)
                 return new IOReadResult(IOCode.GarbageDataError, "No triangles in file");
 
+            MeshReadLimits limits = options != null ? options.Limits : null;
+            if (limits != null && limits.Cancel.IsCancellationRequested)
+                return limits.CancelRead();
+            long nAppendedVerts = 0, nAppendedTris = 0;
+
             bool bHaveNormals = (vNormals.Length > 0);
             bool bHaveColors = (vColors.Length == vPositions.Length);     // colors are per position, as in BuildMeshes_Simple()
             bool bHaveUVs = (vUVs.Length > 0);
@@ -348,6 +368,8 @@ namespace g3
             List<int> usedMaterialIDs = new List<int>(UsedMaterials.Keys);
             usedMaterialIDs.Add(Triangle.InvalidMaterialID);
             foreach ( int material_id in usedMaterialIDs) {
+                if (limits != null && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 int matID = Triangle.InvalidMaterialID;
                 if (material_id != Triangle.InvalidMaterialID) {
                     string sMatName = UsedMaterials[material_id];
@@ -363,6 +385,8 @@ namespace g3
                 Dictionary<Index3i, int> mapV = new Dictionary<Index3i, int>();
 
                 for ( int k = 0; k < vTriangles.Length; ++k ) {
+                    if (limits != null && (k & 255) == 0 && limits.Cancel.IsCancellationRequested)
+                        return limits.CancelRead();
 
                     Triangle t = vTriangles[k];
                     if (t.nMaterialID == material_id) {
@@ -379,12 +403,26 @@ namespace g3
 
                             int use_vtx = -1;
                             if (mapV.ContainsKey(vk) == false) {
+                                if (limits != null) {
+                                    if (limits.MaxVertices > 0 && nAppendedVerts >= limits.MaxVertices)
+                                        return limits.Exceed("OBJ vertex count exceeds MaxVertices ({0})", limits.MaxVertices);
+                                    if (limits.MaxElements > 0 && nAppendedVerts + nAppendedTris >= limits.MaxElements)
+                                        return limits.Exceed("OBJ element count exceeds MaxElements ({0})", limits.MaxElements);
+                                    nAppendedVerts++;
+                                }
                                 use_vtx = append_vertex(builder, vk, bHaveNormals, bHaveColors, bMatHaveUVs);
                                 mapV[vk] = use_vtx;
                             } else
                                 use_vtx = mapV[vk];
 
                             t2.vIndices[j] = use_vtx;
+                        }
+                        if (limits != null) {
+                            if (limits.MaxTriangles > 0 && nAppendedTris >= limits.MaxTriangles)
+                                return limits.Exceed("OBJ triangle count exceeds MaxTriangles ({0})", limits.MaxTriangles);
+                            if (limits.MaxElements > 0 && nAppendedVerts + nAppendedTris >= limits.MaxElements)
+                                return limits.Exceed("OBJ element count exceeds MaxElements ({0})", limits.MaxElements);
+                            nAppendedTris++;
                         }
                         append_triangle(builder, t2);
                     }
@@ -415,6 +453,11 @@ namespace g3
             vTriangles = new DVector<Triangle>();
             vPolygons = new List<Index2i>();
 
+            MeshReadLimits limits = options != null ? options.Limits : null;
+            bool readMaterials = options != null && options.ReadMaterials;
+            if (limits != null && limits.Cancel.IsCancellationRequested)
+                return limits.CancelRead();
+
             bool bVerticesHaveColors = false;
             int nMaxUVLength = 0;
             OBJMaterial activeMaterial = null;
@@ -425,6 +468,8 @@ namespace g3
 
             int nLines = 0, nContinued = 0;     // nLines: the first line of a continued one, which messages name
             while (reader.Peek() >= 0) {
+                if (limits != null && (nLines & 63) == 0 && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
 
                 string line = reader.ReadLine();
                 nLines += 1 + nContinued;
@@ -451,6 +496,13 @@ namespace g3
                             // and the faces would silently use other vertices
                             if (tokens.Length < 4)
                                 return new IOReadResult(IOCode.FileParsingError, "OBJ line " + nLines + ": a vertex needs 3 coordinates: " + line);
+                            if (limits != null) {
+                                long nVerts = (long)(vPositions.Length / 3) + 1;
+                                if (limits.MaxVertices > 0 && nVerts > limits.MaxVertices)
+                                    return limits.Exceed("OBJ vertex count ({0}) exceeds MaxVertices ({1})", nVerts, limits.MaxVertices);
+                                if (limits.MaxElements > 0 && nVerts + vTriangles.Length > limits.MaxElements)
+                                    return limits.Exceed("OBJ element count ({0}) exceeds MaxElements ({1})", nVerts + vTriangles.Length, limits.MaxElements);
+                            }
                             if (tokens.Length == 7) {
                                 double x = MeshIOUtil.ParseDouble(tokens[1]), y = MeshIOUtil.ParseDouble(tokens[2]), z = MeshIOUtil.ParseDouble(tokens[3]);
                                 float r = MeshIOUtil.ParseFloat(tokens[4]), g = MeshIOUtil.ParseFloat(tokens[5]), b = MeshIOUtil.ParseFloat(tokens[6]);
@@ -500,6 +552,13 @@ namespace g3
                         if ( tokens.Length < 4 ) {
                             return new IOReadResult(IOCode.FileParsingError, "OBJ line " + nLines + ": a face needs at least 3 vertices: " + line);
                         } else if (tokens.Length == 4) {
+                            if (limits != null) {
+                                long nTris = (long)vTriangles.Length + 1;
+                                if (limits.MaxTriangles > 0 && nTris > limits.MaxTriangles)
+                                    return limits.Exceed("OBJ triangle count ({0}) exceeds MaxTriangles ({1})", nTris, limits.MaxTriangles);
+                                if (limits.MaxElements > 0 && (long)(vPositions.Length / 3) + nTris > limits.MaxElements)
+                                    return limits.Exceed("OBJ element count ({0}) exceeds MaxElements ({1})", (long)(vPositions.Length / 3) + nTris, limits.MaxElements);
+                            }
                             Triangle tri = new Triangle();
                             parse_triangle(tokens, ref tri);
                             tri.nLine = nLines;
@@ -516,6 +575,14 @@ namespace g3
                                 HasComplexVertices = true;
 
                         } else {
+                            if (limits != null) {
+                                long added = tokens.Length - 3;
+                                long nTris = (long)vTriangles.Length + added;
+                                if (limits.MaxTriangles > 0 && nTris > limits.MaxTriangles)
+                                    return limits.Exceed("OBJ triangle count ({0}) exceeds MaxTriangles ({1})", nTris, limits.MaxTriangles);
+                                if (limits.MaxElements > 0 && (long)(vPositions.Length / 3) + nTris > limits.MaxElements)
+                                    return limits.Exceed("OBJ element count ({0}) exceeds MaxElements ({1})", (long)(vPositions.Length / 3) + nTris, limits.MaxElements);
+                            }
                             int nFirst = vTriangles.Length;
                             append_face(tokens, activeMaterial, nActiveGroup);
                             vPolygons.Add(new Index2i(nFirst, tokens.Length - 1));
@@ -538,25 +605,47 @@ namespace g3
                     } else if (tokens[0] == "F" || tokens[0] == "V") {
                         emit_warning("[OBJReader] line starts with an upper-case F or V and is ignored: " + WarningText(line));
 
-                    } else if (tokens[0] == "mtllib" && options.ReadMaterials) {
+                    } else if (tokens[0] == "mtllib" && readMaterials) {
                         if (MTLFileSearchPaths.Count == 0)
                             emit_warning("Materials requested but Material Search Paths not initialized!");
 						string sMTLPathString = text_after_keyword(line, tokens);
 						bool bRefused;
 						string sFile = FindMTLFile(sMTLPathString, out bRefused);
-                        if (sFile == null && tokens.Length > 2) {
-                            // no file with a blank in its name: a list of files. The first that defines a material counts, and a later
-                            // definition replaces an earlier one, so they are read from the last to the first
-                            for (int k = tokens.Length - 1; k >= 1; --k)
-                                read_material_file(tokens[k], FindMTLFile(tokens[k], out bRefused), bRefused);
-                        } else
-                            read_material_file(sMTLPathString, sFile, bRefused);
+                        if (limits != null) {
+                            if (sFile == null && tokens.Length > 2) {
+                                if (bRefused)
+                                    return new IOReadResult(IOCode.FileAccessError, "material file " + WarningText(sMTLPathString) + " is not read: only files inside the directory of the OBJ file are read");
+                                for (int k = tokens.Length - 1; k >= 1; --k) {
+                                    IOReadResult mr = read_material_file_limited(tokens[k], FindMTLFile(tokens[k], out bRefused), bRefused, limits);
+                                    if (mr.code != IOCode.Ok)
+                                        return mr;
+                                }
+                            } else {
+                                IOReadResult mr = read_material_file_limited(sMTLPathString, sFile, bRefused, limits);
+                                if (mr.code != IOCode.Ok)
+                                    return mr;
+                            }
+                        } else {
+                            if (sFile == null && tokens.Length > 2) {
+                                // no file with a blank in its name: a list of files. The first that defines a material counts, and a later
+                                // definition replaces an earlier one, so they are read from the last to the first
+                                for (int k = tokens.Length - 1; k >= 1; --k)
+                                    read_material_file(tokens[k], FindMTLFile(tokens[k], out bRefused), bRefused);
+                            } else
+                                read_material_file(sMTLPathString, sFile, bRefused);
+                        }
 
-                    } else if (tokens[0] == "usemtl" && options.ReadMaterials) {
+                    } else if (tokens[0] == "usemtl" && readMaterials) {
                         activeMaterial = find_material(material_name(tokens));
                     }
 
                 } catch (Exception e) {
+                    if (limits != null) {
+                        if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
+                            return limits.CancelRead();
+                        if (limits.LimitExceeded)
+                            return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
+                    }
                     // a vertex, normal, UV or face line that does not parse is an error (see above); other lines are only a warning
                     char c0 = tokens[0][0];
                     if (c0 == 'v' || c0 == 'f')
@@ -571,6 +660,8 @@ namespace g3
             // is an error: dropping it would return a mesh that lacks a face with status Ok
             int nVertexCount = vPositions.Length / 3;
             for (int k = 0; k < vTriangles.Length; ++k) {
+                if (limits != null && (k & 1023) == 0 && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 Triangle t = vTriangles[k];
                 for (int j = 0; j < 3; ++j) {
                     int vi = t.vIndices[j];
@@ -765,13 +856,35 @@ namespace g3
         void read_material_file(string sName, string sFile, bool bRefused)
         {
             if (sFile != null) {
-                IOReadResult result = ReadMaterials(sFile, WarningText(sName));
+                IOReadResult result = ReadMaterials(sFile, WarningText(sName), null);
                 if (result.code != IOCode.Ok)
                     emit_warning("error parsing " + WarningText(sName) + " : " + result.message);
             } else if (bRefused)
                 emit_warning("material file " + WarningText(sName) + " is not read: only files inside the directory of the OBJ file are read");
             else
                 emit_warning("material file " + WarningText(sName) + " could not be found in material search paths");
+        }
+
+        IOReadResult read_material_file_limited(string sName, string sFile, bool bRefused, MeshReadLimits limits)
+        {
+            if (limits.Cancel.IsCancellationRequested)
+                return limits.CancelRead();
+            if (sFile != null) {
+                IOReadResult result = ReadMaterials(sFile, WarningText(sName), limits);
+                if (limits.Cancelled)
+                    return limits.CancelRead();
+                if (limits.LimitExceeded)
+                    return result.code == IOCode.FileParsingError
+                        ? result
+                        : new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? result.message);
+                if (result.code != IOCode.Ok)
+                    emit_warning("error parsing " + WarningText(sName) + " : " + result.message);
+                return IOReadResult.Ok;
+            }
+            if (bRefused)
+                return new IOReadResult(IOCode.FileAccessError, "material file " + WarningText(sName) + " is not read: only files inside the directory of the OBJ file are read");
+            emit_warning("material file " + WarningText(sName) + " could not be found in material search paths");
+            return IOReadResult.Ok;
         }
 
 
@@ -781,107 +894,153 @@ namespace g3
         /// </summary>
 		public IOReadResult ReadMaterials(string sPath)
 		{
-            return ReadMaterials(sPath, sPath);
+            return ReadMaterials(sPath, sPath, null);
 		}
 
         // sLabel: the name of the file in warnings (for an mtllib line the name as written in the OBJ, not the path on this host)
-		IOReadResult ReadMaterials(string sPath, string sLabel)
+		IOReadResult ReadMaterials(string sPath, string sLabel, MeshReadLimits limits)
 		{
             if (nWarningLevel >= 1)
                 emit_warning("[OBJReader] ReadMaterials " + sLabel);
 
+            if (limits != null && limits.Cancel.IsCancellationRequested)
+                return limits.CancelRead();
+
+            FileStream fs = null;
+            BoundedMeshIO.NonClosingBoundedStream bounded = null;
             StreamReader reader;
             try {
-                reader = new StreamReader(sPath);
+                if (limits != null) {
+                    fs = File.Open(sPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                    bounded = new BoundedMeshIO.NonClosingBoundedStream(fs, limits.MaxFileBytes, limits.Cancel, limits, unlimitedWhenZero: true);
+                    reader = new StreamReader(bounded);
+                } else {
+                    reader = new StreamReader(sPath);
+                }
+            } catch (OperationCanceledException) when (limits != null && (limits.Cancelled || limits.Cancel.IsCancellationRequested)) {
+                if (bounded != null) bounded.Dispose();
+                if (fs != null) fs.Dispose();
+                return limits.CancelRead();
+            } catch (BoundedMeshIO.IOByteLimitException e) {
+                if (bounded != null) bounded.Dispose();
+                if (fs != null) fs.Dispose();
+                return new IOReadResult(IOCode.FileParsingError, e.Message);
             } catch {
+                if (bounded != null) bounded.Dispose();
+                if (fs != null) fs.Dispose();
                 return new IOReadResult(IOCode.FileAccessError, "");
             }
 
-            using (reader) {
-                if (reader.EndOfStream)
-                    return new IOReadResult(IOCode.FileAccessError, "");
+            try {
+                using (fs)
+                using (bounded)
+                using (reader) {
+                    if (reader.EndOfStream)
+                        return new IOReadResult(IOCode.FileAccessError, "");
 
-                OBJMaterial curMaterial = null;
+                    OBJMaterial curMaterial = null;
+                    int nLines = 0;
 
-                while (reader.Peek() >= 0) {
+                    while (reader.Peek() >= 0) {
+                        if (limits != null && (nLines++ & 63) == 0 && limits.Cancel.IsCancellationRequested)
+                            return limits.CancelRead();
 
-                    string line = reader.ReadLine();
-                    string[] tokens = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
-                    if (tokens.Length == 0)
-                        continue;
-
-                    // a bad value (eg a decimal comma) skips that line, not the rest of the material file
-                    try {
-                        if ( tokens[0][0] == '#' ) {
+                        string line = reader.ReadLine();
+                        string[] tokens = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                        if (tokens.Length == 0)
                             continue;
-                        } else if (tokens[0] == "newmtl") {
-                            curMaterial = new OBJMaterial();
-                            curMaterial.name = material_name(tokens);
 
-                            // a name is one material: a new definition keeps the id, as the next new name gets Materials.Count
-                            bool bRedefined = Materials.TryGetValue(curMaterial.name, out OBJMaterial defined);
-                            curMaterial.id = bRedefined ? defined.id : Materials.Count;
-                            if (bRedefined)
-                                emit_warning("Material file " + sLabel + " / material " + WarningText(curMaterial.name) + " : already exists in Material set. Replacing.");
-                            if (nWarningLevel >= 1)
-                                emit_warning("[OBJReader] parsing material " + curMaterial.name);
+                        // a bad value (eg a decimal comma) skips that line, not the rest of the material file
+                        try {
+                            if ( tokens[0][0] == '#' ) {
+                                continue;
+                            } else if (tokens[0] == "newmtl") {
+                                curMaterial = new OBJMaterial();
+                                curMaterial.name = material_name(tokens);
 
-                            Materials[curMaterial.name] = curMaterial;
+                                // a name is one material: a new definition keeps the id, as the next new name gets Materials.Count
+                                bool bRedefined = Materials.TryGetValue(curMaterial.name, out OBJMaterial defined);
+                                curMaterial.id = bRedefined ? defined.id : Materials.Count;
+                                if (bRedefined)
+                                    emit_warning("Material file " + sLabel + " / material " + WarningText(curMaterial.name) + " : already exists in Material set. Replacing.");
+                                if (nWarningLevel >= 1)
+                                    emit_warning("[OBJReader] parsing material " + curMaterial.name);
 
-                        } else if (tokens[0] == "Ka") {
-                            if (curMaterial != null) curMaterial.Ka = parse_mtl_color(tokens);
-                        } else if (tokens[0] == "Kd") {
-                            if (curMaterial != null) curMaterial.Kd = parse_mtl_color(tokens);
-                        } else if (tokens[0] == "Ks") {
-                            if (curMaterial != null) curMaterial.Ks = parse_mtl_color(tokens);
-                        } else if (tokens[0] == "Ke") {
-                            if (curMaterial != null) curMaterial.Ke = parse_mtl_color(tokens);
-                        } else if (tokens[0] == "Tf") {
-                            if (curMaterial != null) curMaterial.Tf = parse_mtl_color(tokens);
+                                Materials[curMaterial.name] = curMaterial;
 
-                        } else if (tokens[0] == "illum") {
-                            if (curMaterial != null) curMaterial.illum = int.Parse(tokens[1], CultureInfo.InvariantCulture);
+                            } else if (tokens[0] == "Ka") {
+                                if (curMaterial != null) curMaterial.Ka = parse_mtl_color(tokens);
+                            } else if (tokens[0] == "Kd") {
+                                if (curMaterial != null) curMaterial.Kd = parse_mtl_color(tokens);
+                            } else if (tokens[0] == "Ks") {
+                                if (curMaterial != null) curMaterial.Ks = parse_mtl_color(tokens);
+                            } else if (tokens[0] == "Ke") {
+                                if (curMaterial != null) curMaterial.Ke = parse_mtl_color(tokens);
+                            } else if (tokens[0] == "Tf") {
+                                if (curMaterial != null) curMaterial.Tf = parse_mtl_color(tokens);
 
-                        } else if (tokens[0] == "d") {
-                            if (curMaterial != null) curMaterial.d = MeshIOUtil.ParseFloat(tokens[1]);
-                        } else if (tokens[0] == "Tr") {     // alternate to d/alpha, [Tr]ansparency is 1-d
-                            if (curMaterial != null) curMaterial.d = 1.0f - MeshIOUtil.ParseFloat(tokens[1]);
-                        } else if (tokens[0] == "Ns") {
-                            if (curMaterial != null) curMaterial.Ns = MeshIOUtil.ParseFloat(tokens[1]);
-                        } else if (tokens[0] == "sharpness") {
-                            if (curMaterial != null) curMaterial.sharpness = MeshIOUtil.ParseFloat(tokens[1]);
-                        } else if (tokens[0] == "Ni") {
-                            if (curMaterial != null) curMaterial.Ni = MeshIOUtil.ParseFloat(tokens[1]);
+                            } else if (tokens[0] == "illum") {
+                                if (curMaterial != null) curMaterial.illum = int.Parse(tokens[1], CultureInfo.InvariantCulture);
 
-                        } else if (tokens[0] == "map_Ka") {
-    						if (curMaterial != null) curMaterial.map_Ka = parse_mtl_path(line,tokens);
-                        } else if (tokens[0] == "map_Kd") {
-    						if (curMaterial != null) curMaterial.map_Kd = parse_mtl_path(line,tokens);
-                        } else if (tokens[0] == "map_Ks") {
-    						if (curMaterial != null) curMaterial.map_Ks = parse_mtl_path(line,tokens);
-                        } else if (tokens[0] == "map_Ke") {
-    						if (curMaterial != null) curMaterial.map_Ke = parse_mtl_path(line,tokens);
-                        } else if (tokens[0] == "map_d") {
-    						if (curMaterial != null) curMaterial.map_d = parse_mtl_path(line,tokens);
-                        } else if (tokens[0] == "map_Ns") {
-    						if (curMaterial != null) curMaterial.map_Ns = parse_mtl_path(line,tokens);
+                            } else if (tokens[0] == "d") {
+                                if (curMaterial != null) curMaterial.d = MeshIOUtil.ParseFloat(tokens[1]);
+                            } else if (tokens[0] == "Tr") {     // alternate to d/alpha, [Tr]ansparency is 1-d
+                                if (curMaterial != null) curMaterial.d = 1.0f - MeshIOUtil.ParseFloat(tokens[1]);
+                            } else if (tokens[0] == "Ns") {
+                                if (curMaterial != null) curMaterial.Ns = MeshIOUtil.ParseFloat(tokens[1]);
+                            } else if (tokens[0] == "sharpness") {
+                                if (curMaterial != null) curMaterial.sharpness = MeshIOUtil.ParseFloat(tokens[1]);
+                            } else if (tokens[0] == "Ni") {
+                                if (curMaterial != null) curMaterial.Ni = MeshIOUtil.ParseFloat(tokens[1]);
 
-                        } else if (tokens[0] == "bump" || tokens[0] == "map_bump") {
-    						if (curMaterial != null) curMaterial.bump = parse_mtl_path(line,tokens);
-                        } else if (tokens[0] == "disp") {
-    						if (curMaterial != null) curMaterial.disp = parse_mtl_path(line,tokens);
-                        } else if (tokens[0] == "decal") {
-    						if (curMaterial != null) curMaterial.decal = parse_mtl_path(line,tokens);
-                        } else if (tokens[0] == "refl") {
-    						if (curMaterial != null) curMaterial.refl = parse_mtl_path(line,tokens);
-                        } else {
-                            emit_warning("unknown material command " + WarningText(tokens[0]));
+                            } else if (tokens[0] == "map_Ka") {
+        						if (curMaterial != null) curMaterial.map_Ka = parse_mtl_path(line,tokens);
+                            } else if (tokens[0] == "map_Kd") {
+        						if (curMaterial != null) curMaterial.map_Kd = parse_mtl_path(line,tokens);
+                            } else if (tokens[0] == "map_Ks") {
+        						if (curMaterial != null) curMaterial.map_Ks = parse_mtl_path(line,tokens);
+                            } else if (tokens[0] == "map_Ke") {
+        						if (curMaterial != null) curMaterial.map_Ke = parse_mtl_path(line,tokens);
+                            } else if (tokens[0] == "map_d") {
+        						if (curMaterial != null) curMaterial.map_d = parse_mtl_path(line,tokens);
+                            } else if (tokens[0] == "map_Ns") {
+        						if (curMaterial != null) curMaterial.map_Ns = parse_mtl_path(line,tokens);
+
+                            } else if (tokens[0] == "bump" || tokens[0] == "map_bump") {
+        						if (curMaterial != null) curMaterial.bump = parse_mtl_path(line,tokens);
+                            } else if (tokens[0] == "disp") {
+        						if (curMaterial != null) curMaterial.disp = parse_mtl_path(line,tokens);
+                            } else if (tokens[0] == "decal") {
+        						if (curMaterial != null) curMaterial.decal = parse_mtl_path(line,tokens);
+                            } else if (tokens[0] == "refl") {
+        						if (curMaterial != null) curMaterial.refl = parse_mtl_path(line,tokens);
+                            } else {
+                                emit_warning("unknown material command " + WarningText(tokens[0]));
+                            }
+                        } catch (Exception e) {
+                            if (limits != null) {
+                                if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
+                                    return limits.CancelRead();
+                                if (limits.LimitExceeded)
+                                    return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
+                            }
+                            emit_warning("error parsing material file " + sLabel + " line: " + WarningText(line) + ", exception " + WarningText(e.Message));
                         }
-                    } catch (Exception e) {
-                        emit_warning("error parsing material file " + sLabel + " line: " + WarningText(line) + ", exception " + WarningText(e.Message));
-                    }
 
+                    }
                 }
+            } catch (OperationCanceledException) when (limits != null && (limits.Cancelled || limits.Cancel.IsCancellationRequested)) {
+                return limits.CancelRead();
+            } catch (BoundedMeshIO.IOByteLimitException e) {
+                return new IOReadResult(IOCode.FileParsingError, e.Message);
+            } catch (Exception e) {
+                if (limits != null) {
+                    if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
+                        return limits.CancelRead();
+                    if (limits.LimitExceeded)
+                        return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
+                }
+                return new IOReadResult(IOCode.FileAccessError, e.Message);
             }
 
             if (nWarningLevel >= 1)
