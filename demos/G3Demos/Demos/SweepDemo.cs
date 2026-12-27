@@ -50,6 +50,9 @@ namespace G3Demos.Demos
             return p.Scene.StartsWith("sweep") ? Sweep(p, t) : Minkowski(p, t, uploaded);
         }
 
+        /// <summary> the largest uploaded mesh the Minkowski scene runs </summary>
+        const int MaxUploadTriangles = 5000;
+
         static DemoResult Minkowski(SweepParams p, double t, UploadedMesh uploaded)
         {
             DMesh3 a; DMesh3 b; string what; double analytic = double.NaN;
@@ -77,7 +80,15 @@ namespace G3Demos.Demos
                     break;
             }
             var result = new DemoResult { FitKey = "sweep:" + p.Scene, InputHash = Shapes.Hash(a, b) };
-            var op = new ExactMeshMinkowskiSum(a, b);
+            if (p.Scene == "uploaded" && a.TriangleCount > MaxUploadTriangles) {
+                // the browser runs one thread and does not respond during a run, and even a refusal by the work budget can take minutes
+                result.Meshes.Add(RenderMesh.Of(a, "#94a3b8", 0.5, edges: true));
+                result.Headline = $"Mesh too large for the exact Minkowski sum in the browser ({a.TriangleCount} triangles, limit {MaxUploadTriangles})";
+                result.HeadlineState = RowState.Warn;
+                return result;
+            }
+            // the browser runs one thread: the library's default work limits are for a desktop, and an upload within them can block the page for minutes
+            var op = new ExactMeshMinkowskiSum(a, b) { MaxPatchHulls = 3000, MaxArrangementPieces = 900000 };
             var sw = Stopwatch.StartNew();
             bool ok = op.Compute();
             sw.Stop();

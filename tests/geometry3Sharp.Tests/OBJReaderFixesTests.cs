@@ -97,6 +97,25 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // one material and faces without it are built apart, so a corner that names no normal gets none by its vertex
+        [Fact]
+        public void CornersWithoutNormal_BesideOneMaterial_AreWarned()
+        {
+            WithMtl((dir, options, setup) => {
+                string path = Path.Combine(dir, "mixed.obj");
+                File.WriteAllText(path, "mtllib test.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvn 0 0 1\nvn 0 0 1\nvn 0 0 1\nvn 0 0 1\n" +
+                    "f 1 3 4\nusemtl red\nf 1//1 2//2 3//3\n");
+                var builder = new DMesh3Builder();
+                var reader = new OBJReader();
+                setup(reader);
+                int warned = 0;
+                reader.warningEvent += (message, extra) => warned += message.Contains("name no normal") ? 1 : 0;
+                using (var text = new StreamReader(path))
+                    Assert.Equal(IOCode.Ok, reader.Read(text, options, builder).code);
+                Assert.Equal(1, warned);
+            });
+        }
+
         [Fact]
         public void FacesWithAndWithoutNormalIndex()
         {

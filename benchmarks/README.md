@@ -69,6 +69,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/intern
 | Benchmark | Focus |
 |---|---|
 | [MeshRepairBenchmark](MeshRepairBenchmark/README.md) | `MeshAutoRepair` and `MeshRobustRepair` evaluation on Thingi10K and procedural failure cases |
+| [RepairDamageStudy](RepairDamageStudy/README.md) | `MeshRobustRepair` on 40 clean Thingi10K solids with 46 kinds of known damage each: how often the right solid comes back (manual workflow `repair-damage-study.yml`) |
 | [MeshAutoRepairThingi](MeshAutoRepairThingi/README.md) | Independent exact C++17 judge for `MeshAutoRepair` (`default`, `cleanup`, `cleanup_liepa`) on 100 unseen broken Thingi10K models + UTM/tiny stress (#3423) |
 | [TargetedMeshRegression](TargetedMeshRegression/README.md) | Procedural cases (and runtime-only ABC inputs on a hosted runner) for Alpha Wrap, robust repair, exact Boolean, and export fidelity |
 | [NotCleanBenchmark](NotCleanBenchmark/README.md) | Runtime of the checks behind `MeshRobustRepair.NotCleanReason` on large procedural meshes |
@@ -198,6 +199,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/intern
 | [GridIndexerBenchmark](GridIndexerBenchmark/README.md) | Throughput probe for `ShiftGridIndexer3.ToGrid` |
 | [LongHashAudit](LongHashAudit/README.md) | Hash collision and distribution audit for `long`-keyed tables outside booleans |
 | [TextFormatBenchmark](TextFormatBenchmark/README.md) | Coordinate formatting throughput of `MeshIOUtil.FormatDouble` / `FormatFloat` (`ShortestDecimal`) |
+| [BulkBufferBenchmark](BulkBufferBenchmark/README.md) | Interleaved wall time and allocations for `DMesh3Buffers` bulk import, compact export, span copy, and triangle soup export vs. per-element loops |
 | [FileWritersAnd3mfImport](FileWritersAnd3mfImport/README.md) | Real-data success rates (Group A, #3423): all 9 `StandardMeshWriter` formats on 100 unseen Thingi10K models + 20×4 far/small stress group, and `ThreeMFReader` on 100 unseen permissive `.3mf` files, judged independently via `trimesh` (MIT) and `lib3mf` (BSD-2-Clause) |
 
 ## Cross-Runtime, Verification & Shared Helpers

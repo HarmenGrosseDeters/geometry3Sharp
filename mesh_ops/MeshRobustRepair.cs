@@ -285,10 +285,13 @@ namespace gs
         /// opt-in (default false): refuse an alpha wrap that leaves out more than 5 % of the input's solid (WrapMissingVolume, #3494). A wrap encloses its input, so a point inside the input and outside the wrap
         /// is lost volume: the ball passed openings wider than alpha and wrapped both sides of the surface. ThinShellWrap sees that only where the whole wrap is a shell; a solid part beside it hides it. A refused wrap is tried
         /// again with alpha and offset x2, then x4 (as in WrapLostPartRetry; WrapAlphaEscalation reports the factor); if none passes, Apply() is false and the wrap, not simplified, stays in Mesh. A wrap that passes is untouched, bit for bit.
-        /// WrapMissingVolumeShare is the measured share. See MeshRobustRepairWrapVolume for what counts as inside
+        /// WrapMissingVolumeShare is the measured share. See MeshRobustRepairWrapVolume for what counts as inside. With the option off such a wrap is a success with the mark Losses.EnclosedSpace
         /// </summary>
         public bool RefuseWrapMissingVolume = false;
-        /// <summary> RefuseWrapMissingVolume: the share of the input's solid that the alpha wrap of the result leaves out (0 to 1; sampled); NaN if it was not measured (option off, no wrap, or an input without a solid: such a wrap is not refused) </summary>
+        /// <summary>
+        /// the share (0 to 1; sampled) of the input's solid that the alpha wrap of the result leaves out; what the input's surface encloses counts as solid. Above 5 %, ResultLosses has EnclosedSpace, except for a wrap of the file as given (InputWrapReason) or where only the sheets of a file that is mostly surface without a solid (ThickenedSurfaceShare above 50 %) enclose what is missing. NaN if not measured (MarkLostSurface and
+        /// RefuseWrapMissingVolume off, no wrap, a false Apply() for another reason, cancelled) or if the input encloses nothing: such a wrap is neither marked nor refused
+        /// </summary>
         public double WrapMissingVolumeShare { get; private set; } = double.NaN;
         // the factor on alpha and offset in effect for the wrap of the current attempt (1, 2 or 4)
         int wrapAlphaScale = 1;
@@ -558,12 +561,12 @@ namespace gs
         /// </summary>
         public double LostAreaMaxDistance = double.NaN;
         /// <summary>
-        /// Mark (#3248), on by default, additive: changes no result, status, reason or other output. Sets a flag in ResultLosses (OuterSurface, OpenSurface) where more than
+        /// Mark (#3248), on by default: changes no result, and no status or reason but for MaxLostSurfaceShare. Sets a flag in ResultLosses (OuterSurface, OpenSurface) where more than
         /// LostSurfaceMarkShare of the input's area lies outside the result's solid and farther from the result than LostSurfaceMarkTolerance times the diagonal of
         /// the input's largest part (components whose boxes meet, so that empty space between parts does not hide a lost wall). The measure of LostOutsideShare, but with one tolerance for every path: the derived tolerance of MeasureLostArea is 2 grid cells after a
         /// Solidify (1.6 % of the diagonal), so a wall thinner than that which the grid lost reads as present there. Independent of MeasureLostArea and its outputs.
-        /// It says that surface is gone, not what is right, and does not make Apply() false. An open sheet or a fin that a
-        /// solid cannot keep has a flag of its own, Losses.OpenSurface. It does not see a loss below LostSurfaceMarkShare, a filled hollow, nor added volume. Costs a
+        /// It says that surface is gone, not what is right; only a loss above MaxLostSurfaceShare makes Apply() false. An open sheet or a fin that a
+        /// solid cannot keep has a flag of its own, Losses.OpenSurface. A single piece that can be seen and is long enough counts too, however small its share (LostPieceLength, FilledPieceLength). It does not see smaller losses, a filled hollow, nor added volume. Costs a
         /// copy of the input and a report of its own, for the input's triangles that are not in the result unchanged.
         /// Cancelling (CancelF) during it ends the mark only: Apply() keeps its value, LostSurfaceShare is NaN
         /// </summary>
@@ -572,6 +575,22 @@ namespace gs
         public const double LostSurfaceMarkTolerance = 1e-3;
         /// <summary> MarkLostSurface: the share of the input's area above which ResultLosses has OuterSurface </summary>
         public const double LostSurfaceMarkShare = 0.01;
+        /// <summary>
+        /// A result that lacks more of the input's surface than this share is refused (default 0.1): Apply() is false, ResultReason is SurfaceLost, and the clean result stays in Mesh with its marks, for a
+        /// caller that wants to look at it. GoneSurfaceShare is compared. Asked is only a result that would be a success, after every attempt that may replace it (RepairLostSurface, WrapInput), and only where
+        /// MarkLostSurface has measured. 1: never refused. From 0 to 1, else Apply() throws
+        /// </summary>
+        public double MaxLostSurfaceShare = 0.1;
+        /// <summary>
+        /// MaxLostSurfaceShare: the share of the input's surface that is gone, as a share of what the result could show of it. Unlike LostSurfaceShare it counts triangles with the same three corners once (sheets stored with both
+        /// sides, bodies stored several times), leaves out surface deep in the result's solid (a body inside another one), and asks at GoneSurfaceTolerance, so that surface that the repair moved a little does not count. It can
+        /// be more or less than LostSurfaceShare. Only measured where that is above LostSurfaceMarkShare (or above MaxLostSurfaceShare, if that is less) and MaxLostSurfaceShare is below 1: NaN otherwise, or if a cancel ended it (nothing is refused then)
+        /// </summary>
+        public double GoneSurfaceShare { get; private set; } = double.NaN;
+        /// <summary> GoneSurfaceShare: the distance from the result beyond which surface is gone, relative to the diagonal of the input's largest part; at least a cell of the grid that made the result </summary>
+        public const double GoneSurfaceTolerance = 0.01;
+        /// <summary> ResultReason (MaxLostSurfaceShare): the result, in Mesh, is clean and lacks too much of the input's surface; how much is GoneSurfaceShare </summary>
+        public const string SurfaceLost = "too much of the input's surface is lost";
         /// <summary> what the result in Mesh is known to have lost of the input (ResultLosses). A flag can be set after an Apply() that is true and after one that is false </summary>
         [Flags]
         public enum Losses
@@ -580,18 +599,20 @@ namespace gs
             None = 0,
             // (1 and 2 are reserved for filled hollow spaces, #3248)
             /// <summary>
-            /// surface of a solid is gone on the outside of the result, eg a thin wall (only with MarkLostSurface; its share is LostSurfaceShare - LostOpenSurfaceShare)
+            /// surface of a solid is gone on the outside of the result, eg a thin wall (only with MarkLostSurface; its share is LostSurfaceShare - LostOpenSurfaceShare), or one connected piece of it that is long enough,
+            /// eg the flap of a pocket (LostPieceLength)
             /// </summary>
             OuterSurface = 4,
             // (8 is reserved for an orientation that is not settled, #3248)
             /// <summary>
             /// surface is gone that bounded no solid of the input, eg an open sheet or a fin: no closed result can keep it as it is (only with MarkLostSurface; its
-            /// share is LostOpenSurfaceShare). The input's winding number decides, so in a file with contradictory orientations a solid's surface can count here
+            /// share is LostOpenSurfaceShare), or one connected piece of it that is long enough (LostPieceLength). The input's winding number decides, so in a file with contradictory orientations a solid's surface can count here
             /// </summary>
             OpenSurface = 16,
             /// <summary>
             /// narrow space of the input is filled: more than LostSurfaceMarkShare of its surface had empty space beside it and lies inside the result's solid, eg the gap between two walls
-            /// that an alpha wrap closes (only for a result that RepairLostSurface took; LostSurfaceShare does not include it)
+            /// that an alpha wrap closes (only for a result that RepairLostSurface took; LostSurfaceShare does not include it). With MarkLostSurface for every result: one connected piece of the input's surface that is long
+            /// enough lies inside the result's solid, eg the wall of a ring that became a plug (FilledPieceLength)
             /// </summary>
             NarrowSpace = 32,
             /// <summary> a closed body of the input is gone (more than half of its solid) and could not be put back (BodiesLost), however small it is </summary>
@@ -605,7 +626,20 @@ namespace gs
             /// surfaces without thickness became thin plates. More than LostSurfaceMarkShare of the input's area, eg a flat sheet beside a solid, where the grid step or the alpha wrap made the result (with MarkLostSurface,
             /// ThickenedSurfaceShare); or the whole result is no repair but a solid around the surfaces of the file (with WrapInput; see InputWrapReason and UsedSurfaceThickness)
             /// </summary>
-            ThickenedSurface = 256
+            ThickenedSurface = 256,
+            /// <summary>
+            /// a space that the input closes on all sides is partly solid in the result, a shape that the input has under no reading: a notch that has its own walls and, over it, the faces of the whole block. The
+            /// surface contradicts itself there (its winding number is near one half), and the repair cut through the space where the number passes one half. More than LostSurfaceMarkShare of the result's volume is
+            /// wrong, whether the space is meant solid or empty (with MarkLostSurface, DividedSpaceShare)
+            /// </summary>
+            DividedSpace = 512,
+            /// <summary>
+            /// space that the input's surface encloses is empty in the result: more than 5 % of the space that reads as solid lies outside the alpha wrap that made the result (with MarkLostSurface, WrapMissingVolumeShare). Either the wrap went
+            /// in through openings wider than alpha and the solid is gone, or the space was air, eg in a lampshade or under a roof on walls, and the result is right: the file does not say which. RefuseWrapMissingVolume refuses such a wrap.
+            /// On real files it was air each time (5 marks on 16 wraps), so read it as a question. Not set for a wrap of the file as given (InputWrapReason): that is a skin around the surfaces in any case.
+            /// Where more than half of the input is surface without a solid (ThickenedSurfaceShare), eg a scanned terrain, its large sheets don't count: only what the other connected parts enclose is asked
+            /// </summary>
+            EnclosedSpace = 1024
         }
         /// <summary> KeepExactOnLoss: the share of the result's solid above which ResultLosses has OpenSpaceFilled </summary>
         public const double OpenSpaceMarkShare = 0.1;
@@ -632,7 +666,7 @@ namespace gs
         public bool MeasureFilledSpace = false;
         /// <summary>
         /// MeasureFilledSpace: the share (0 to 1) of the input's area in front of which a large empty space, open to the outside, is solid in the result although its opening was no hole in the
-        /// surface, eg an attic between beams that got a false floor. A hole closed from open edge to open edge does not count, nor do gaps narrower than 1.5 % of the diagonal and rooms that
+        /// surface, eg an attic between beams that got a false floor. A hole closed from open edge to open edge (at least 75 % of the new surface's rim) does not count, nor do gaps narrower than 1.5 % of the diagonal and rooms that
         /// are closed all around. 0 for most results; from about 0.001 on it is worth a look at the result. NaN if not measured, if there is no result, or if cancelled
         /// </summary>
         public double FilledSpaceShare { get; private set; } = double.NaN;
@@ -686,7 +720,7 @@ namespace gs
         /// How much surface is gone in all is LostSurfaceShare: a part named here is often the smaller loss
         /// </summary>
         public IReadOnlyList<LostPart> LostParts { get; private set; } = new LostPart[0];
-        /// <summary> lost parts were looked for. false: after a success, a cancel or a refusal without a result, and for an input that has no separate parts to judge (one part, more than 4,096 components, MinVolumeIoU 0) </summary>
+        /// <summary> lost parts were looked for. false: after a success, a cancel, a refusal without a result or one by MaxLostSurfaceShare, and for an input that has no separate parts to judge (one part, more than 4,096 components, MinVolumeIoU 0) </summary>
         public bool LostPartsSearched { get; private set; }
         /// <summary> why the solidify result was not used ("" if it was or did not run) </summary>
         public string SolidifyReason = "";
@@ -758,7 +792,7 @@ namespace gs
         /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap), "solidify.finish" (post-processing a solidify that was
         /// stopped on self-intersections, if the wrap failed) and "clusters" (per-cluster repair in apply_checked_whole, #1930, when it runs). After the stages (#2432): "rest" (from the stages' last phase to their end),
         /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "completion" (SolidifyResolved, LostPartsPutBack: the final checks once more with that step), "result_iou" (ResultVolumeIoU), "nesting" (the check of
-        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface" and "thickened_surface" (MarkLostSurface) and "surface.share", ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
+        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface", "enclosed_space", "thickened_surface" and "lost_pieces" (MarkLostSurface) and "surface.share", ".try" (a coarse wrap first), ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
         /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
         /// "wrap." names, follow each other, so with the time from Apply()'s start to its first phase counted in that phase they add up to
         /// the whole Apply(), up to a millisecond per phase (the "exact." and the solidify's own phases are parts of "exact" and "solidify";
@@ -802,12 +836,14 @@ namespace gs
         /// both the solidify fallback (eg the grid would be too large) and the alpha wrap failed (Mesh is then not replaced), or if the fallback result stays unclean
         /// (an unclean solidify result when the alpha wrap is off, failed, or rejected, or an unclean alpha wrap: ResultReason names the defect, mesh kept in Mesh). Also false with
         /// LostFarPart, LostSeparatePart (a closed part), LostFarOpenPart (an open part) or LostHollowSpace, the result in Mesh, if a separable part of an input
-        /// of two or more parts is not in the result (MeshRobustRepairLostParts: judged against the part's own size), or if the alpha wrap is a thin shell around an input that has a solid (ThinShellWrap, in Mesh), or if the solidify result does not keep a part its grid does not resolve and the wrap is not taken (SolidifyTooCoarse, in Mesh), or on NestingAmbiguous / ScaleDisparity.
+        /// of two or more parts is not in the result (MeshRobustRepairLostParts: judged against the part's own size), or if the alpha wrap is a thin shell around an input that has a solid (ThinShellWrap, in Mesh), or if the solidify result does not keep a part its grid does not resolve and the wrap is not taken (SolidifyTooCoarse, in Mesh), or on NestingAmbiguous / ScaleDisparity, or if the clean result lacks too much of the input's surface (SurfaceLost, in Mesh; see MaxLostSurfaceShare).
         /// </returns>
         public bool Apply()
         {
             if (RefuseOpenSurfaces && !(MinSolidShare > 0 && MinSolidShare <= 1))
                 throw new ArgumentOutOfRangeException(nameof(MinSolidShare), "MinSolidShare must be above 0 and at most 1");
+            if (!(MaxLostSurfaceShare >= 0 && MaxLostSurfaceShare <= 1))
+                throw new ArgumentOutOfRangeException(nameof(MaxLostSurfaceShare), "MaxLostSurfaceShare must be from 0 to 1");
             // (CheckInsideOut) an input that is inside out as a whole is reversed first, so that every stage, and the nonzero rule, see its mirror
             DMesh3 given = Mesh;
             bool reversed = CheckInsideOut && given != null && given.TriangleCount > 0 && WindingContouring.InsideOutAsAWhole(given);
@@ -852,6 +888,7 @@ namespace gs
         {
             reset_apply_state();
             frameScale = 1;
+            movedApart.Clear();
             LastFrameScale = 1;
             phase_timer.Restart();
             // unused vertices are no part of the solid, but far away they would make every threshold relative to the
@@ -1732,8 +1769,10 @@ namespace gs
             UsedLostAreaTolerance = LostArea = LostAreaShare = LostAreaMaxDistance = LostOutsideArea = LostOutsideShare = double.NaN;
             if (LostTriangleIds == null || LostTriangleIds.Count > 0)
                 LostTriangleIds = new List<int>();
-            ThickenedSurfaceShare = double.NaN;
-            LostSurfaceShare = LostOpenSurfaceShare = AddedSurfaceShare = FilledSpaceShare = double.NaN;
+            ThickenedSurfaceShare = DividedSpaceShare = double.NaN;
+            LostSurfaceShare = LostOpenSurfaceShare = GoneSurfaceShare = AddedSurfaceShare = FilledSpaceShare = double.NaN;
+            LostPieceLength = FilledPieceLength = double.NaN;
+            lossesOfAll = Losses.None;
             LostSurfaceAttempt = LostSurfaceAttempts.None;
             SurfaceInputSolidShare = double.NaN;
             UsedSurfaceThickness = 0;

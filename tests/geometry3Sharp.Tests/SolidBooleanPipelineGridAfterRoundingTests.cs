@@ -64,13 +64,13 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ARoundingRefusal_IsAnsweredByDefault_AndIsTheRefusalWithNone()
         {
-            var none = new SolidBooleanPipeline(Fragment(), D) { AutomaticSteps = Auto.None };
+            var none = new SolidBooleanPipeline(Fragment(), D) { RepairOnRefusal = false, AutomaticSteps = Auto.None };
             Assert.False(none.Compute());
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, none.BooleanStatus);
             // (a crossing is left: the last run of #2978 is tried where no other step is left, and fails too)
             Assert.Equal("ConflictSearch:-1", Names(none));
             // the sheet retry alone (the mode before the owner's decision) is the same refusal, bit for bit
-            var sheetOnly = new SolidBooleanPipeline(Fragment(), D) { AutomaticSteps = SheetOnly };
+            var sheetOnly = new SolidBooleanPipeline(Fragment(), D) { RepairOnRefusal = false, AutomaticSteps = SheetOnly };
             Assert.False(sheetOnly.Compute());
             Assert.Equal(none.Status, sheetOnly.Status);
             Assert.Equal(none.Error, sheetOnly.Error);
@@ -78,7 +78,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("ConflictSearch:-1", Names(sheetOnly));
 
             int booleans = 0;
-            var p = new SolidBooleanPipeline(Fragment(), D) { ConfigureBoolean = op => booleans++ };
+            var p = new SolidBooleanPipeline(Fragment(), D) { RepairOnRefusal = false, ConfigureBoolean = op => booleans++ };
             Assert.Equal(Default, p.AutomaticSteps);
             Assert.True(p.Compute(), p.Status + " " + p.Error);
             AssertGridResult(p);
@@ -91,7 +91,7 @@ namespace geometry3Sharp.Tests
             Assert.Contains("the cell 2^-18 (3.814697265625E-06), which moved 53 vertices, and changed the ", g.Change);
             Assert.Equal(ExactMeshBoolean.SheetRefusal.None, g.SheetReason);
             // the result is the Boolean of the SNAPPED inputs, as with the caller's grid at that cell (no step listed there)
-            var stated = new SolidBooleanPipeline(Fragment(), D) { InputGrid = Pow2(-18), AutomaticSteps = Auto.None };
+            var stated = new SolidBooleanPipeline(Fragment(), D) { RepairOnRefusal = false, InputGrid = Pow2(-18), AutomaticSteps = Auto.None };
             Assert.True(stated.Compute(), stated.Error);
             Assert.Equal("", Invariance.Difference(stated.Result, p.Result));
             // ... and within the snap of the exact result (rounded without the strict check): half a cell per coordinate times the area
@@ -128,8 +128,8 @@ namespace geometry3Sharp.Tests
                 } };
             foreach (var inputs in cases) {
                 int a = 0, b = 0;
-                var def = new SolidBooleanPipeline(inputs(), D) { ConfigureBoolean = op => a++ };
-                var none = new SolidBooleanPipeline(inputs(), D) { AutomaticSteps = Auto.None, ConfigureBoolean = op => b++ };
+                var def = new SolidBooleanPipeline(inputs(), D) { RepairOnRefusal = false, ConfigureBoolean = op => a++ };
+                var none = new SolidBooleanPipeline(inputs(), D) { RepairOnRefusal = false, AutomaticSteps = Auto.None, ConfigureBoolean = op => b++ };
                 bool d1 = def.Compute(), d2 = none.Compute();
                 Assert.Equal(d2, d1);
                 Assert.Equal(1, a);
@@ -154,7 +154,7 @@ namespace geometry3Sharp.Tests
             Func<List<DMesh3>> inputs = () => { var f = Fragment(); f[1].ReverseTriOrientation(0); return f; };
             Roles solids = new Roles { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Solid };
             int booleans = 0;
-            var p = new SolidBooleanPipeline(inputs(), D) { InputRoles = solids };
+            var p = new SolidBooleanPipeline(inputs(), D) { RepairOnRefusal = false, InputRoles = solids };
             p.ConfigureBoolean = op => { if (++booleans == 1) op.Orientation = ExactMeshBoolean.OrientationModes.AreaMajority; };
             Assert.False(p.Compute());
             Assert.Equal(3, booleans);      // the failed run and one try on the grid, not more; the third is the last run with the conflict search (#2978)
@@ -168,7 +168,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, p.Report.InputSnappedVertices);
             // the first failure is the one of the run without the steps
             int none = 0;
-            var q = new SolidBooleanPipeline(inputs(), D) { InputRoles = solids, AutomaticSteps = Auto.None };
+            var q = new SolidBooleanPipeline(inputs(), D) { RepairOnRefusal = false, InputRoles = solids, AutomaticSteps = Auto.None };
             q.ConfigureBoolean = op => { if (++none == 1) op.Orientation = ExactMeshBoolean.OrientationModes.AreaMajority; };
             Assert.False(q.Compute());
             Assert.Equal(q.Error, p.Error);
@@ -181,7 +181,7 @@ namespace geometry3Sharp.Tests
             // the fragment's tool without a triangle is refused as a sheet with its rim inside, also on the grid (the one try); closed by the repair,
             // the rounding is refused, and the default does not try it again
             Func<List<DMesh3>> inputs = () => { var f = Fragment(); f[1].RemoveTriangle(HoleTriangle); return f; };
-            var p = new SolidBooleanPipeline(inputs(), D) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair };
+            var p = new SolidBooleanPipeline(inputs(), D) { RepairOnRefusal = false, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair };
             Assert.False(p.Compute());
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, p.BooleanStatus);
             Assert.Equal("SheetRole:1,Grid:-1,Fallback:-1,InputRepair:1,ConflictSearch:-1", Names(p));
@@ -193,11 +193,11 @@ namespace geometry3Sharp.Tests
             // the fragment's tool without a triangle is open and routed as a sheet, refused with its rim inside: the rounding bit alone does not answer that, so
             // the run goes to the fallback, the repair closes the tool, the boolean refuses the rounding, and that is retried once on the grid (the try is not spent)
             Func<List<DMesh3>> inputs = () => { var f = Fragment(); f[1].RemoveTriangle(HoleTriangle); return f; };
-            var none = new SolidBooleanPipeline(inputs(), D) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair, AutomaticSteps = Auto.None };
+            var none = new SolidBooleanPipeline(inputs(), D) { RepairOnRefusal = false, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair, AutomaticSteps = Auto.None };
             Assert.False(none.Compute());
             Assert.Equal("SheetRole:1,Fallback:-1,InputRepair:1,ConflictSearch:-1", Names(none));
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, none.BooleanStatus);
-            var p = new SolidBooleanPipeline(inputs(), D) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair, AutomaticSteps = RoundingOnly };
+            var p = new SolidBooleanPipeline(inputs(), D) { RepairOnRefusal = false, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair, AutomaticSteps = RoundingOnly };
             bool done = p.Compute();
             Assert.True(done, p.Status + " " + p.Error);
             AssertGridResult(p);
@@ -207,7 +207,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Pow2(-18), p.Report.Route[3].Grid);
             Assert.True(Volume(p.Result) > 0 && Volume(p.Result) < Volume(Fragment()[0]));
             // the sheet bit does not answer it: the same input ends in the refusal
-            var sheetOnly = new SolidBooleanPipeline(inputs(), D) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair, AutomaticSteps = SheetOnly };
+            var sheetOnly = new SolidBooleanPipeline(inputs(), D) { RepairOnRefusal = false, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair, AutomaticSteps = SheetOnly };
             Assert.False(sheetOnly.Compute());
         }
 
@@ -224,10 +224,10 @@ namespace geometry3Sharp.Tests
                 return f;
             };
             int booleans = 0;
-            var none = new SolidBooleanPipeline(inputs(), D) { AutomaticSteps = Auto.None };
+            var none = new SolidBooleanPipeline(inputs(), D) { RepairOnRefusal = false, AutomaticSteps = Auto.None };
             Assert.False(none.Compute());
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, none.BooleanStatus);
-            var p = new SolidBooleanPipeline(inputs(), D) { ConfigureBoolean = op => booleans++ };
+            var p = new SolidBooleanPipeline(inputs(), D) { RepairOnRefusal = false, ConfigureBoolean = op => booleans++ };
             Assert.False(p.Compute());
             Assert.Equal(2, booleans);      // no run on the grid; the last run with the conflict search (#2978)
             Assert.Equal("Grid:-1,ConflictSearch:-1", Names(p));
@@ -258,7 +258,7 @@ namespace geometry3Sharp.Tests
             // on the retry the tool is swapped for a closed box that holds the whole first input: the Difference is empty although the first input is not
             int booleans = 0;
             DMesh3 big = new TrivialBox3Generator() { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(-1e7, -1e7, -1e7), new Vector3d(1e7, 1e7, 1e7))) }.Generate().MakeDMesh();
-            var p = new SolidBooleanPipeline(Fragment(), D) { ConfigureBoolean = op => { if (++booleans == 2) op.Meshes[1] = big; } };
+            var p = new SolidBooleanPipeline(Fragment(), D) { RepairOnRefusal = false, ConfigureBoolean = op => { if (++booleans == 2) op.Meshes[1] = big; } };
             Assert.False(p.Compute());
             Assert.Equal(3, booleans);      // (the third: the last run with the conflict search, #2978)
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, p.BooleanStatus);
@@ -272,18 +272,18 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AStatedSheetThatRefuses_IsNotRetriedByDefault_NorByTheRoundingBit_ButByGrid()
         {
-            var plain = new SolidBooleanPipeline(FlushRim(), D) { InputRoles = SheetSecond(), AutomaticSteps = Auto.None };
+            var plain = new SolidBooleanPipeline(FlushRim(), D) { RepairOnRefusal = false, InputRoles = SheetSecond(), AutomaticSteps = Auto.None };
             Assert.False(plain.Compute());
             Assert.Equal(Rim, plain.SheetReason);
             foreach (Auto mode in new[] { Default, SheetOnly, RoundingOnly }) {
-                var p = new SolidBooleanPipeline(FlushRim(), D) { InputRoles = SheetSecond(), AutomaticSteps = mode };
+                var p = new SolidBooleanPipeline(FlushRim(), D) { RepairOnRefusal = false, InputRoles = SheetSecond(), AutomaticSteps = mode };
                 Assert.False(p.Compute(), mode.ToString());
                 Assert.Equal(plain.Status, p.Status);
                 Assert.Equal(plain.Error, p.Error);
                 Assert.Equal(Rim, p.SheetReason);
                 Assert.Empty(p.Report.Route);
             }
-            var g = new SolidBooleanPipeline(FlushRim(), D) { InputRoles = SheetSecond(), AutomaticSteps = Auto.Grid };
+            var g = new SolidBooleanPipeline(FlushRim(), D) { RepairOnRefusal = false, InputRoles = SheetSecond(), AutomaticSteps = Auto.Grid };
             Assert.True(g.Compute(), g.Error);
             Assert.Equal("Grid:-1", Names(g));
         }
@@ -292,24 +292,24 @@ namespace geometry3Sharp.Tests
         public void TheRoundingBitAlone_DoesNotRetryARoutedSheet_AndTheSheetBitAlone_DoesNotRetryRounding()
         {
             // a routed tool whose rim is refused: the rounding bit alone leaves it to the fallback, as None does
-            var none = new SolidBooleanPipeline(FlushRim(), D) { AutomaticSteps = Auto.None };
-            var rounding = new SolidBooleanPipeline(FlushRim(), D) { AutomaticSteps = RoundingOnly };
+            var none = new SolidBooleanPipeline(FlushRim(), D) { RepairOnRefusal = false, AutomaticSteps = Auto.None };
+            var rounding = new SolidBooleanPipeline(FlushRim(), D) { RepairOnRefusal = false, AutomaticSteps = RoundingOnly };
             Assert.False(none.Compute());
             Assert.False(rounding.Compute());
             Assert.Equal(Names(none), Names(rounding));
             Assert.Equal(none.Error, rounding.Error);
-            var sheet = new SolidBooleanPipeline(FlushRim(), D) { AutomaticSteps = SheetOnly };
+            var sheet = new SolidBooleanPipeline(FlushRim(), D) { RepairOnRefusal = false, AutomaticSteps = SheetOnly };
             Assert.True(sheet.Compute(), sheet.Error);
             Assert.Equal("SheetRole:1,Grid:-1,SheetRole:1", Names(sheet));
             // the rounding bit alone retries the rounding refusal, the sheet bit alone does not
-            var r = new SolidBooleanPipeline(Fragment(), D) { AutomaticSteps = RoundingOnly };
+            var r = new SolidBooleanPipeline(Fragment(), D) { RepairOnRefusal = false, AutomaticSteps = RoundingOnly };
             Assert.True(r.Compute(), r.Error);
             Assert.Equal("Grid:-1", Names(r));
-            var s = new SolidBooleanPipeline(Fragment(), D) { AutomaticSteps = SheetOnly };
+            var s = new SolidBooleanPipeline(Fragment(), D) { RepairOnRefusal = false, AutomaticSteps = SheetOnly };
             Assert.False(s.Compute());
             Assert.Equal("ConflictSearch:-1", Names(s));
             // Grid: everything
-            var all = new SolidBooleanPipeline(Fragment(), D) { AutomaticSteps = Auto.Grid };
+            var all = new SolidBooleanPipeline(Fragment(), D) { RepairOnRefusal = false, AutomaticSteps = Auto.Grid };
             Assert.True(all.Compute(), all.Error);
             Assert.Equal("", Invariance.Difference(r.Result, all.Result));
         }
@@ -323,9 +323,9 @@ namespace geometry3Sharp.Tests
         public void Result_IsInvariantUnderSimilarities(string frame)
         {
             Similarity s = Similarity.ByName(frame);
-            var reference = new SolidBooleanPipeline(Fragment(), D);
+            var reference = new SolidBooleanPipeline(Fragment(), D) { RepairOnRefusal = false };
             Assert.True(reference.Compute(), reference.Error);
-            var p = new SolidBooleanPipeline(Fragment().Select(m => Invariance.Transformed(m, s)).ToList(), D);
+            var p = new SolidBooleanPipeline(Fragment().Select(m => Invariance.Transformed(m, s)).ToList(), D) { RepairOnRefusal = false };
             bool done = p.Compute();
             if (s.IsExact) {
                 // a power-of-two scale: the cell is scaled with the data, and the result is the same, bit for bit
@@ -351,7 +351,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ComputeTwice_OnOneInstance_GivesTheSameRouteAndResult_AndFollowsTheOption()
         {
-            var p = new SolidBooleanPipeline(Fragment(), D);
+            var p = new SolidBooleanPipeline(Fragment(), D) { RepairOnRefusal = false };
             Assert.True(p.Compute(), p.Error);
             string route = Names(p), change = p.Report.Route[0].Change;
             DMesh3 first = p.Result;
@@ -373,7 +373,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 first = null;
             for (int i = 0; i < 4; ++i) {
-                var p = new SolidBooleanPipeline(Fragment(), D);
+                var p = new SolidBooleanPipeline(Fragment(), D) { RepairOnRefusal = false };
                 Assert.True(p.Compute(), p.Error);
                 if (first == null) first = p.Result;
                 else Assert.Equal("", Invariance.Difference(first, p.Result));

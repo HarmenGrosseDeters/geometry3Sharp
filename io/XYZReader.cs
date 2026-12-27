@@ -30,58 +30,77 @@ namespace g3
 
         public IOReadResult Read(TextReader reader, ReadOptions options, IMeshBuilder builder)
         {
-            bool started = false, haveNormals = false, warned = false;
-            int count = 0, lineNumber = 0;
-            string line;
-            while ((line = reader.ReadLine()) != null) {
-                lineNumber++;
-                string[] tokens = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
-                if (tokens.Length == 0 || tokens[0].StartsWith("#", StringComparison.Ordinal) || tokens[0].StartsWith("//", StringComparison.Ordinal))
-                    continue;
-                if (tokens.Length < 3)
-                    return new IOReadResult(IOCode.FileParsingError, "XYZ line " + lineNumber + " has fewer than 3 values");
-                if (!started) {
-                    haveNormals = tokens.Length >= 6;
-                    builder.AppendNewMesh(haveNormals, false, false, false);
-                    started = true;
-                }
-                if (haveNormals && tokens.Length < 6)
-                    return new IOReadResult(IOCode.FileParsingError, "XYZ line " + lineNumber + " has no normal, the first point has one");
-                if (!haveNormals && tokens.Length >= 6)
-                    return new IOReadResult(IOCode.FileParsingError, "XYZ line " + lineNumber + " has a normal, the first point has none");
-                double x, y, z;
-                try {
-                    x = MeshIOUtil.ParseDouble(tokens[0]);
-                    y = MeshIOUtil.ParseDouble(tokens[1]);
-                    z = MeshIOUtil.ParseDouble(tokens[2]);
-                } catch (FormatException) {
-                    return new IOReadResult(IOCode.FileParsingError, "XYZ line " + lineNumber + ": a position value is not a number");
-                }   // (no OverflowException: MeshIOUtil.ParseDouble/ParseFloat read a value beyond the range as infinity, RejectsPosition below decides)
-                if (ReadOptions.RejectsPosition(options, x, y, z))
-                    return ReadOptions.NonFinitePosition(x, y, z);
-                if (haveNormals) {
-                    float nx, ny, nz;
+            MeshReadLimits limits = options != null ? options.Limits : null;
+            if (limits != null)
+                limits.BeginRead();
+            try {
+                if (limits != null && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
+
+                bool started = false, haveNormals = false, warned = false;
+                int count = 0, lineNumber = 0;
+                string line;
+                while ((line = reader.ReadLine()) != null) {
+                    if (limits != null && (lineNumber == 0 || (lineNumber & 63) == 0) && limits.Cancel.IsCancellationRequested)
+                        return limits.CancelRead();
+                    lineNumber++;
+                    string[] tokens = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                    if (tokens.Length == 0 || tokens[0].StartsWith("#", StringComparison.Ordinal) || tokens[0].StartsWith("//", StringComparison.Ordinal))
+                        continue;
+                    if (tokens.Length < 3)
+                        return new IOReadResult(IOCode.FileParsingError, "XYZ line " + lineNumber + " has fewer than 3 values");
+                    if (!started) {
+                        haveNormals = tokens.Length >= 6;
+                        builder.AppendNewMesh(haveNormals, false, false, false);
+                        started = true;
+                    }
+                    if (haveNormals && tokens.Length < 6)
+                        return new IOReadResult(IOCode.FileParsingError, "XYZ line " + lineNumber + " has no normal, the first point has one");
+                    if (!haveNormals && tokens.Length >= 6)
+                        return new IOReadResult(IOCode.FileParsingError, "XYZ line " + lineNumber + " has a normal, the first point has none");
+                    double x, y, z;
                     try {
-                        nx = MeshIOUtil.ParseFloat(tokens[3]);
-                        ny = MeshIOUtil.ParseFloat(tokens[4]);
-                        nz = MeshIOUtil.ParseFloat(tokens[5]);
+                        x = MeshIOUtil.ParseDouble(tokens[0]);
+                        y = MeshIOUtil.ParseDouble(tokens[1]);
+                        z = MeshIOUtil.ParseDouble(tokens[2]);
                     } catch (FormatException) {
-                        return new IOReadResult(IOCode.FileParsingError, "XYZ line " + lineNumber + ": a normal value is not a number");
+                        return new IOReadResult(IOCode.FileParsingError, "XYZ line " + lineNumber + ": a position value is not a number");
+                    }   // (no OverflowException: MeshIOUtil.ParseDouble/ParseFloat read a value beyond the range as infinity, RejectsPosition below decides)
+                    if (ReadOptions.RejectsPosition(options, x, y, z))
+                        return ReadOptions.NonFinitePosition(x, y, z);
+                    if (limits != null) {
+                        if (limits.HasVerticesLimit && count >= limits.EffectiveVerticesCap)
+                            return limits.Exceed("XYZ vertex count ({0}) exceeds MaxVertices ({1})", (long)count + 1, limits.EffectiveVerticesCap);
+                        if (limits.MaxElements > 0 && count >= limits.MaxElements)
+                            return limits.Exceed("XYZ element count ({0}) exceeds MaxElements ({1})", (long)count + 1, limits.MaxElements);
                     }
-                    // a "normal" of length 2 or more is most likely a color (x y z r g b)
-                    if (!warned && (double)nx * nx + (double)ny * ny + (double)nz * nz >= 4) {
-                        warned = true;
-                        warningEvent?.Invoke("XYZ line " + lineNumber + ": the values 4 to 6 are read as a normal, but are far from unit length (colors?)", null);
-                    }
-                    NewVertexInfo info = new NewVertexInfo(new Vector3d(x, y, z), new Vector3f(nx, ny, nz));
-                    builder.AppendVertex(info);
-                } else
-                    builder.AppendVertex(x, y, z);
-                count++;
+                    if (haveNormals) {
+                        float nx, ny, nz;
+                        try {
+                            nx = MeshIOUtil.ParseFloat(tokens[3]);
+                            ny = MeshIOUtil.ParseFloat(tokens[4]);
+                            nz = MeshIOUtil.ParseFloat(tokens[5]);
+                        } catch (FormatException) {
+                            return new IOReadResult(IOCode.FileParsingError, "XYZ line " + lineNumber + ": a normal value is not a number");
+                        }
+                        // a "normal" of length 2 or more is most likely a color (x y z r g b)
+                        if (!warned && (double)nx * nx + (double)ny * ny + (double)nz * nz >= 4) {
+                            warned = true;
+                            warningEvent?.Invoke("XYZ line " + lineNumber + ": the values 4 to 6 are read as a normal, but are far from unit length (colors?)", null);
+                        }
+                        NewVertexInfo info = new NewVertexInfo(new Vector3d(x, y, z), new Vector3f(nx, ny, nz));
+                        builder.AppendVertex(info);
+                    } else
+                        builder.AppendVertex(x, y, z);
+                    count++;
+                }
+                if (count == 0)
+                    return new IOReadResult(IOCode.GarbageDataError, "XYZ file has no points");
+                return new IOReadResult(IOCode.Ok, "");
+            } finally {
+                if (limits != null)
+                    limits.EndRead();
             }
-            if (count == 0)
-                return new IOReadResult(IOCode.GarbageDataError, "XYZ file has no points");
-            return new IOReadResult(IOCode.Ok, "");
         }
     }
 

@@ -33,6 +33,30 @@ namespace g3
         }
 
 
+        static void WriteSingleLittleEndian(byte[] buf, int offset, float value)
+        {
+#if NET8_0_OR_GREATER
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(
+                buf.AsSpan(offset, 4), BitConverter.SingleToInt32Bits(value));
+#else
+            byte[] b = BitConverter.GetBytes(value);
+            if (!BitConverter.IsLittleEndian)
+                Array.Reverse(b);
+            Buffer.BlockCopy(b, 0, buf, offset, 4);
+#endif
+        }
+
+        static void WriteInt16LittleEndian(byte[] buf, int offset, short value)
+        {
+#if NET8_0_OR_GREATER
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(buf.AsSpan(offset, 2), value);
+#else
+            buf[offset] = (byte)value;
+            buf[offset + 1] = (byte)(value >> 8);
+#endif
+        }
+
+
         public IOWriteResult Write(BinaryWriter writer, List<WriteMesh> vMeshes, WriteOptions options)
         {
             IOWriteResult nonFinite;
@@ -50,6 +74,8 @@ namespace g3
             foreach (WriteMesh mesh in vMeshes)
                 total_tris += mesh.Mesh.TriangleCount;
             writer.Write(total_tris);
+
+            byte[] tri_bytes = new byte[50];
 
             for (int mi = 0; mi < vMeshes.Count; ++mi) {
                 IMesh mesh = vMeshes[mi].Mesh;
@@ -71,7 +97,19 @@ namespace g3
                     return tri;
                 };
                 Action<stl_triangle> consumerF = (tri) => {
-                    byte[] tri_bytes = Util.StructureToByteArray(tri);
+                    WriteSingleLittleEndian(tri_bytes, 0, tri.nx);
+                    WriteSingleLittleEndian(tri_bytes, 4, tri.ny);
+                    WriteSingleLittleEndian(tri_bytes, 8, tri.nz);
+                    WriteSingleLittleEndian(tri_bytes, 12, tri.ax);
+                    WriteSingleLittleEndian(tri_bytes, 16, tri.ay);
+                    WriteSingleLittleEndian(tri_bytes, 20, tri.az);
+                    WriteSingleLittleEndian(tri_bytes, 24, tri.bx);
+                    WriteSingleLittleEndian(tri_bytes, 28, tri.by);
+                    WriteSingleLittleEndian(tri_bytes, 32, tri.bz);
+                    WriteSingleLittleEndian(tri_bytes, 36, tri.cx);
+                    WriteSingleLittleEndian(tri_bytes, 40, tri.cy);
+                    WriteSingleLittleEndian(tri_bytes, 44, tri.cz);
+                    WriteInt16LittleEndian(tri_bytes, 48, tri.attrib);
                     writer.Write(tri_bytes);
                 };
 
