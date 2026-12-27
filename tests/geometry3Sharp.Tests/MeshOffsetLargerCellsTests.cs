@@ -128,12 +128,11 @@ namespace geometry3Sharp.Tests
                 DMesh3 m = BlockWithPlate(cells);
                 MeshOffset o = Run(Invariance.Transformed(m, sim), sim.ApplyLength(d), true);
                 MeshOffset one = Run(Invariance.Transformed(m, sim), sim.ApplyLength(d), false);
-                // (far from the origin the repair may not fit to the grid with larger cells, or the way back there costs the certificate: then as on the grid of one size)
+                // (far from the origin the repair may not fit to the grid with larger cells, or the way back costs the certificate, with cells of one size too)
                 if (o.UsedLargerCells && one.BandCertified) AssertGood(o);
                 else {
                     Assert.True(sim.Translation != Vector3d.Zero, o.LargerReason);
-                    Assert.Equal(one.BandCertified, o.BandCertified);
-                    Assert.True(o.SurfaceComplete && o.SelfIntersectionFree);
+                    Assert.True(o.SurfaceComplete && o.SelfIntersectionFree && o.UncertifiedTriangles == 0 && o.BandDeviation <= 0.501 * o.UsedCellSize, $"{o.BandDeviation / o.UsedCellSize} cells");
                 }
                 if (sim.IsExact) Assert.Equal("", Invariance.Difference(Run(m, d, true).Result, Invariance.MappedBack(o.Result, sim)));
             }
