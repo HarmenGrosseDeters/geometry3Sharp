@@ -66,7 +66,9 @@ namespace geometry3Sharp.Tests
         internal static int Questions(DMesh3 given, MeshRobustRepair r)
         {
             int n = 1;
-            Assert.True(MeshRobustRepairLostPieces.Longest(given, r.Mesh, () => { System.Threading.Interlocked.Increment(ref n); return false; }, out _, out _));
+            // (after the grid step and the wrap nothing is asked about filled pieces, so fewer places are looked at closely)
+            bool moved = r.ResultPath == MeshRobustRepair.ResultPaths.Solidify || r.ResultPath == MeshRobustRepair.ResultPaths.AlphaWrap;
+            Assert.True(MeshRobustRepairLostPieces.Longest(given, r.Mesh, () => { System.Threading.Interlocked.Increment(ref n); return false; }, out _, out _, askFilled: moved == false));
             return n;
         }
 

@@ -453,8 +453,7 @@ namespace geometry3Sharp.Tests
             var on = Run(m, true);
             Assert.Equal(MeshRobustRepair.LostSurfaceAttempts.WithoutVolumeCheck, on.LostSurfaceAttempt);
             Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, on.ResultPath);
-            // (nothing is lost; the plate runs into a box without a bottom, where one could see it, and that box is closed now)
-            Assert.Equal(MeshRobustRepair.Losses.NarrowSpace, on.ResultLosses);
+            Assert.Equal(MeshRobustRepair.Losses.None, on.ResultLosses);
             Assert.False(on.UsedSolidify);
             Assert.True(on.UsedExactResolve);
             Assert.True(Inside(on.Mesh, new Vector3d(-0.7, 0.3, 0.4125)));
