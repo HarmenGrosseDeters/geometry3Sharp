@@ -23,6 +23,7 @@ static class Program
         if (args.Length == 1 && args[0] == "canary") return Canary();
         if (int.TryParse(Environment.GetEnvironmentVariable("RR_MIN_TRIS"), out int lo)) MinTris = lo;
         if (int.TryParse(Environment.GetEnvironmentVariable("RR_MAX_TRIS"), out int hi)) MaxTris = hi;
+        if (args.Length == 3 && args[0] == "synth") return Synth.Run(int.Parse(args[1]), args[2].Split(','), SetArm);
         if (args.Length >= 2 && args[0] == "screen") {
             DMesh3 m = Load(args[1]);
             // prints "clean closed|open <tris>": open = nothing wrong but "not closed"
@@ -155,19 +156,14 @@ static class Program
         Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["start"] = id, ["op"] = op + "_" + arm }));
         Console.Out.Flush();
         try {
-            Reducer.TrialPerpendicularPlanes = arm == "C" || arm == "D";
-            Reducer.TrialLoss = arm[0] == 'M' ? 1 : arm[0] == 'S' ? 2 : 0;
-            Reducer.TrialWeight = arm.Length > 1 && arm[0] != 'D' ? double.Parse(arm.Substring(1).TrimEnd('a', 'p', 'd', 'u')) : 1;
-            Reducer.TrialAdded = arm.EndsWith("a");
-            Reducer.TrialPositions = !arm.EndsWith("p");
-            if (arm.EndsWith("d")) Reducer.TrialPerpendicularPlanes = true;
-            Reducer.TrialLog = Environment.GetEnvironmentVariable("TLOG") == "1"; Reducer.TrialEvals = Reducer.TrialRequeued = Reducer.TrialMoved = 0;
+            SetArm(arm);
+            
             var m = new DMesh3(input);
             var sw = Stopwatch.StartNew();
             var r = new Reducer(m) { PreventSelfIntersections = true, MinimizeQuadricPositionError = arm != "B", AreaWeightedQuadrics = arm != "D" };
             r.ReduceToTriangleCount(Math.Max(4, (int)(input.TriangleCount * ratio)));
             row["seconds"] = Math.Round(sw.Elapsed.TotalSeconds, 4);
-            row["tris_out"] = m.TriangleCount; row["evals"] = Reducer.TrialEvals; row["moved"] = Reducer.TrialMoved;
+            row["tris_out"] = m.TriangleCount; 
             var faults = Environment.GetEnvironmentVariable("NOJUDGE") == "1" ? new List<string>() : Judge(input, m, 0, false, row);
             row["faults"] = faults;
             row["verdict"] = faults.Count == 0 ? "good" : "bad";
@@ -176,6 +172,14 @@ static class Program
         }
         Console.WriteLine(JsonSerializer.Serialize(row));
         Console.Out.Flush();
+    }
+
+    static void SetArm(string arm)
+    {
+            Reducer.TrialPerpendicularPlanes = arm == "C" || arm == "D";
+            Reducer.TrialLoss = arm[0] == 'M' ? 1 : 0;
+            Reducer.TrialCache = !arm.EndsWith("n"); Reducer.TrialCone = arm.EndsWith("c") ? 2 : arm.EndsWith("7") ? 0.7 : arm.EndsWith("3") ? 0.3 : 0.5;
+            Reducer.TrialWeight = arm[0] == 'M' ? double.Parse(arm.Substring(1).Split('_')[0]) : 1;
     }
 
     static bool SameBits(DMesh3 a, DMesh3 b, double factor)
@@ -252,14 +256,14 @@ static class Program
     }
 
     /// <summary> root mean square distance of a to b, about 20,000 samples spread by area on a fixed pattern </summary>
-    static double MeanDistance(DMesh3 a, DMesh3 b)
+    public static double MeanDistance(DMesh3 a, DMesh3 b, int samples = 20000)
     {
         var tree = new DMeshAABBTree3(b, true);
         double area = 0; foreach (int t in a.TriangleIndices()) area += a.GetTriArea(t);
         double sum = 0, weight = 0;
         foreach (int t in a.TriangleIndices()) {
             double s = a.GetTriArea(t); if (!(s > 0)) continue;
-            int k = Math.Max(1, Math.Min(60, (int)Math.Ceiling(Math.Sqrt(20000 * s / area))));
+            int k = Math.Max(1, Math.Min(60, (int)Math.Ceiling(Math.Sqrt(samples * s / area))));
             Index3i tv = a.GetTriangle(t); Vector3d p = a.GetVertex(tv.a), q = a.GetVertex(tv.b), r = a.GetVertex(tv.c);
             double part = 0; int n = 0;
             for (int i = 0; i < k; ++i) for (int j = 0; j < k - i; ++j) {
