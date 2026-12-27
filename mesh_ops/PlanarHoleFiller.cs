@@ -231,9 +231,10 @@ namespace g3
                 // figure out map between new mesh and original edge loops
                 // [TODO] should check that edges (ie sequential verts) are boundary edges on fill mesh
                 //    if not, can try to delete nbr tris to repair
+                // (without the merge the map only says how the rims run)
                 IndexMap mergeMapV = new IndexMap(true);
                 var mergedTo = new Dictionary<int, int>();
-                if (MergeFillBoundary) {
+                {
                     for (int pi = 0; pi < polys.Count; ++pi) {
                         if (polyVertices[pi] == null)
                             continue;
@@ -258,15 +259,19 @@ namespace g3
                                 shared |= other != to;
                         }
                         bool errors = shared || (bad_indices != null && bad_indices.Count > 0);
-                        if (errors) {
+                        if (errors && MergeFillBoundary) {
                             failed_merges.Add(new Index2i(fi, pi));
                             OutputHasCracks = true;
                         }
                     }
                 }
 
-                rimsDisagree |= (orient_like_rim(FillMesh, mergeMapV) == false);
-                flip_taken_diagonals(FillMesh, mergeMapV);
+                // (without the merge nothing is joined that could run the wrong way: no failure, as before)
+                rimsDisagree |= (orient_like_rim(FillMesh, mergeMapV) == false && MergeFillBoundary);
+                if (MergeFillBoundary)
+                    flip_taken_diagonals(FillMesh, mergeMapV);
+                else
+                    mergeMapV = new IndexMap(true);
                 fills.Add((FillMesh, mergeMapV));
 
                 // [TODO] should verify that we actually merged all the loops. If there are bad_indices

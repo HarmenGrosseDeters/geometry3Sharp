@@ -75,7 +75,7 @@ namespace geometry3Sharp.Tests
         public static IEnumerable<object[]> Solids()
         {
             foreach (string name in new[] { "slot", "tunnel", "cavity", "cavity with island", "star", "wheel", "bumpy 4", "bumpy 5", "bumpy 6",
-                                            "box in an inverted box", "box in two inverted boxes", "box through an inverted box", "overlapping boxes" })
+                                            "overlapping boxes" })
                 yield return new object[] { name };
         }
 
@@ -114,6 +114,47 @@ namespace geometry3Sharp.Tests
             m.AppendVertex(new Vector3d(0.0625, -0.0625, 0.25));
             m.AppendTriangle(0, 2, 1); m.AppendTriangle(0, 1, 3); m.AppendTriangle(1, 2, 3); m.AppendTriangle(2, 0, 3);
             return m;
+        }
+
+        /// <summary> an inverted box with other bodies in it or through it: not clear what is solid. The sum had a hollow box there, right for no reading (#3930) </summary>
+        [Theory]
+        [InlineData("box in an inverted box")]
+        [InlineData("box in two inverted boxes")]
+        public void InvertedBoxes_AreRefused(string name)
+        {
+            foreach (bool join in new[] { false, true }) {
+                var op = new ExactMeshMinkowskiSum(Solid(name), Tool()) { JoinConvexPatches = join };
+                Assert.False(op.Compute());
+                Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.InconsistentOrientation, op.Status);
+                Assert.Equal(0, op.TurnedInputA.Parts);
+                Assert.True(op.TurnedInputA.UnclearParts > 0);
+            }
+        }
+
+        /// <summary> the same smaller than the tool: the swept walls fill it, so the sum is that of the inverted box as a solid, and no reason to refuse </summary>
+        [Fact]
+        public void SmallInvertedBoxes_AreFilledByTheTool_AndNotRefused()
+        {
+            DMesh3 small = Append(Append(Box(0, 0, 0, 6, 6, 6), Box(8, 0, 0, 8.125, 0.125, 0.125, inverted: true)), Box(8.03125, 0.03125, 0.03125, 8.09375, 0.09375, 0.09375));
+            DMesh3 meant = Append(Box(0, 0, 0, 6, 6, 6), Box(8, 0, 0, 8.125, 0.125, 0.125));
+            foreach (bool turn in new[] { false, true }) {
+                var op = new ExactMeshMinkowskiSum(small, Tool()) { TurnInsideOutParts = turn };
+                Assert.True(op.Compute(), op.Error);
+                Assert.True(op.ExactVolumeRational.Equals(Run(meant, Tool(), true).ExactVolumeRational), $"{op.ExactVolume:R}");
+                Assert.Equal(turn, op.TurnedInputA != null && op.TurnedInputA.UnclearParts > 0);
+            }
+        }
+
+        /// <summary> an inverted box with another one through its wall is clear: it is turned, and the sum is that of the two solids (#3930) </summary>
+        [Fact]
+        public void AnInvertedBox_WithABoxThroughIt_IsTurned()
+        {
+            DMesh3 meant = Append(Append(Box(0, 0, 0, 12, 12, 12), Box(14, 0, 0, 22, 8, 8)), Box(20, 2, 2, 26, 4, 4));
+            foreach (bool join in new[] { false, true }) {
+                ExactMeshMinkowskiSum turned = Run(Solid("box through an inverted box"), Tool(), join), expected = Run(meant, Tool(), join);
+                Assert.True(turned.ExactVolumeRational.Equals(expected.ExactVolumeRational), $"{turned.ExactVolume:R} and {expected.ExactVolume:R}");
+                Assert.Equal((1, 0), (turned.TurnedInputA.Parts, turned.TurnedInputA.UnclearParts));
+            }
         }
 
         static ExactMeshMinkowskiSum Run(DMesh3 solid, DMesh3 tool, bool join,

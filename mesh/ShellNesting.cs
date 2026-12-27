@@ -24,6 +24,9 @@ namespace g3
 
         public int PairCount => inside.Count;
 
+        /// <summary> the number of closed components (0 or 1 for a connected mesh) </summary>
+        public int PartCount => parts;
+
         public static ShellNesting Of(DMesh3 mesh)
         {
             var find = new MeshConnectedComponents(mesh);
@@ -211,7 +214,7 @@ namespace g3
             return s != 0 ? s : v.z != u.z ? (v.z < u.z ? 1 : -1) : v.y.CompareTo(u.y);
         }
 
-        static bool is_closed(DMesh3 mesh, int[] triangles)
+        internal static bool is_closed(DMesh3 mesh, int[] triangles)
         {
             foreach (int t in triangles) {
                 Index3i n = mesh.GetTriNeighbourTris(t);
