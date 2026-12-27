@@ -26,7 +26,7 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 concurrency:
-  group: tet-sample-envelope
+  group: tet-sample-envelope${{ inputs.mode == 'windows' && '-windows' || '' }}
   cancel-in-progress: false
 
 permissions:
@@ -66,8 +66,28 @@ jobs:
           SHARDS: ${{ inputs.shards }}
         run: echo "matrix=$(python3 -c "import json,os; print(json.dumps(list(range(max(1, min(8, int(os.environ['SHARDS'])))))))")" >> "$GITHUB_OUTPUT"
 
+  # the test that failed on Windows in the batch of PR 4384, with the input of PR 4339's last commit
+  windows:
+    needs: guard
+    if: inputs.mode == 'windows'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: The cylinder with this system's sine and cosine
+        shell: bash
+        run: |
+          echo "commit $(git rev-parse HEAD)"; grep -m 1 'model name' /proc/cpuinfo || true
+          dotnet run --project benchmarks/TetEnvelopeMesher -c Release -- cylinder
+      - name: The test class
+        run: dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --filter "FullyQualifiedName~TetSurfaceToleranceTests|FullyQualifiedName~MeshEnvelopeTetrahedralizationTests" --logger "console;verbosity=normal"
+
   shard:
     needs: guard
+    if: inputs.mode != 'windows'
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:

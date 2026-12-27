@@ -32,6 +32,17 @@ namespace TetEnvelopeMesher
                 }
                 return 0;
             }
+            if (args[0] == "cylinder") {       // the cylinder of TetSurfaceToleranceTests with this system's sine and cosine, and with its digits changed by chance (which tets it gets hangs on them)
+                for (int k = 0; k < 6; ++k) {
+                    DMesh3 m = new CappedCylinderGenerator { Slices = 64 }.Generate().MakeDMesh(); var r = new Random(k); double near(double x) => r.Next(3) switch { 0 => Math.BitIncrement(x), 1 => Math.BitDecrement(x), _ => x };
+                    if (k > 0) foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); m.SetVertex(v, new Vector3d(near(p.x), p.y, near(p.z))); }
+                    long bits = 17; foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); bits = 31 * (31 * bits + BitConverter.DoubleToInt64Bits(p.x)) + BitConverter.DoubleToInt64Bits(p.z); }
+                    string say = $"cylinder {k}, input {bits:X16}";
+                    foreach (bool finish in new[] { false, true }) { var t = new MeshTetrahedralization(m) { SurfaceTolerance = 0.002, FinishSurfaceTolerance = finish, RelativeAlpha = 5, RelativeOffset = 100 }; t.Compute(); TetQualityStatistics q = TetMeshQuality.Measure(t.Result); say += $" | {(finish ? "finished" : "first")} {t.Status}, tets {t.Result.Tets.Count}, bits {Hash(t.Result)}, worst {q.MinDihedral.Worst:F3}, below 5 degrees {q.MinDihedralBelow5}"; }
+                    Console.WriteLine(say);
+                }
+                return 0;
+            }
             if (args[0] == "judge-faults") return JudgeFaults.Run() == 0 ? 0 : 1;
             if (args[0] == "judge") {       // judge <arm> <files or shapes>
                 foreach (string name in names.Skip(1)) {
