@@ -193,6 +193,25 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // (turned freely, some come together up to rounding only, or on a short line)
+        [Fact]
+        public void AFlatSheetOfTwoTriangles_TurnedFreely_IsRefused()
+        {
+            var r = new Random(4081);
+            for (int k = 0; k < 60; ++k) {
+                DMesh3 m = Sheet(out EdgeLoop loop);
+                var q = new Quaterniond(new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5).Normalized, 360 * r.NextDouble());
+                double stretch = 0.5 + r.NextDouble(), shear = r.NextDouble() - 0.5;
+                foreach (int v in m.VertexIndices().ToList()) { Vector3d p = m.GetVertex(v); m.SetVertex(v, q * new Vector3d(p.x + shear * p.y, stretch * p.y, p.z)); }
+                var before = new DMesh3(m);
+                SmoothedHoleFill f = Fill(m, loop);
+                bool filled = f.Apply();
+                double area = f.FillTriangles.Sum(t => m.GetTriArea(t));
+                Assert.True(!filled || area > 0.1, $"{k}: {area}");
+                if (!filled) KeepsAll(before, m);
+            }
+        }
+
         [Theory]
         [MemberData(nameof(Frames))]
         public void AFlatSheetOfTwoTriangles_IsRefusedInEveryFrame_ABentOneIsFilled(string name)
