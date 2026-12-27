@@ -186,7 +186,7 @@ namespace gs
         // ExactMeshBoolean.Resolve with a cancel function; false: cancelled. part is null if the boolean fails
         internal static bool ResolveCancellable(DMesh3 mesh, Func<bool> cancel, out DMesh3 part)
         {
-            var op = new ExactMeshBoolean(mesh, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true };
+            var op = new ExactMeshBoolean(mesh, new DMesh3(false), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true };
             bool finished = ComputeCancellable(op, cancel, out bool done);
             part = done ? op.Result : null;
             return finished;

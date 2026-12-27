@@ -12,7 +12,7 @@ namespace gs
         // Status Success with an empty result (ThinInputs TreatAsEmpty)
         bool emptyResult(string detail, Stopwatch total)
         {
-            Result = new DMesh3();
+            Result = new DMesh3(false);
             if (PreserveTriangleGroups)
                 Result.EnableTriangleGroups(0);
             ResultProvenance = TrackFaceProvenance ? new TriangleProvenance[0] : null;

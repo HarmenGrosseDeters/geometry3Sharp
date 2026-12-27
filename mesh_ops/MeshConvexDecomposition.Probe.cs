@@ -196,7 +196,7 @@ namespace gs
 
             public DMesh3 ToSurfaceDMesh()
             {
-                var m = new DMesh3();
+                var m = new DMesh3(false);
                 for (int i = 0; i < Vertices.Count; ++i)
                     m.AppendVertex(Vertices[i]);
                 for (int i = 0; i < Tris.Count; ++i) {

@@ -198,7 +198,7 @@ namespace gs
                     uses[e] = n + 1;
                 }
             }
-            var slivers = new DMesh3();
+            var slivers = new DMesh3(false);
             foreach (Index2i e in order) {
                 if (uses[e] != 1)
                     continue;

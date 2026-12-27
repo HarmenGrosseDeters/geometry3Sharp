@@ -661,7 +661,7 @@ namespace g3
             ContourLoftResult Build(int s, byte[] steps)
             {
                 if (BandOnly) return BuildBandOnly(s, steps);
-                var mesh = new DMesh3();
+                var mesh = new DMesh3(false);
                 foreach (var p in first) mesh.AppendVertex(p);
                 foreach (var p in second) mesh.AppendVertex(p);
                 int i = 0, j = s;

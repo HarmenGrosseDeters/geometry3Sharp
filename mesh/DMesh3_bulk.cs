@@ -20,7 +20,7 @@ namespace g3
         /// ways in two, every vertex an edge): the caller checks this; nothing is validated here, with one exception: a vertex count is a short, so a
         /// vertex with more than 32,766 triangles cannot be built: the result is then null (nothing is built), as AppendTriangle would refuse the 32,767th triangle.
         /// </summary>
-        internal static DMesh3 FromEdgeStructure(double[] positions, int[] tris, int[] edges, int[] triEdges, int[] vertexEdgeBegin, int[] vertexEdges)
+        internal static DMesh3 FromEdgeStructure(double[] positions, int[] tris, int[] edges, int[] triEdges, int[] vertexEdgeBegin, int[] vertexEdges, bool bWantNormals = true)
         {
             int nv = positions.Length / 3, nt = tris.Length / 3, ne = edges.Length / 4;
             // (the triangles at each vertex first: the count of a vertex is 1 + one for each corner, a short)
@@ -30,13 +30,15 @@ namespace g3
             for (int v = 0; v < nv; ++v)
                 if (corners[v] > short.MaxValue - 1)
                     return null;
-            DMesh3 mesh = new DMesh3();
-            // (vertices: the position, a normal of +Y, an empty edge list, one count and one more for each corner; the vertex ids are
+            DMesh3 mesh = new DMesh3(bWantNormals);
+            // (vertices: the position, a normal of +Y if normals are wanted, an empty edge list, one count and one more for each corner; the vertex ids are
             // 0 .. nv - 1 as consecutive appends; the count of a vertex is a sum of ones, so the order of the additions does not matter)
             mesh.vertices.ResizeLikePushBack(3 * nv);
             mesh.vertices.SetFirst(positions, 3 * nv);
-            mesh.normals.ResizeLikePushBack(3 * nv);
-            mesh.normals.SetFirstRepeating(new float[] { 0, 1, 0 }, 3 * nv);
+            if (bWantNormals) {
+                mesh.normals.ResizeLikePushBack(3 * nv);
+                mesh.normals.SetFirstRepeating(new float[] { 0, 1, 0 }, 3 * nv);
+            }
             mesh.vertices_refcount.AllocateBulk(nv);
             mesh.vertex_edges.BuildFrom(nv, vertexEdgeBegin, vertexEdges);
             short[] vrefs = new short[nv];

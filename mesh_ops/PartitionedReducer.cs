@@ -118,7 +118,7 @@ namespace gs
                 throw new ArgumentOutOfRangeException(nameof(maxQuadricError), "must be a number >= 0");
             UsedPartition = false;
             // (the options the partition cannot honour are refused before any work, on the calling thread)
-            var probe = new Reducer(new DMesh3());
+            var probe = new Reducer(new DMesh3(false));
             Configure?.Invoke(probe);
             if (probe.MaxDeviation > 0)
                 throw new ArgumentException("Configure must not set MaxDeviation: the partitioned parts would each take their own mesh as the reference");

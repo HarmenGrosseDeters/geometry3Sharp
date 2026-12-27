@@ -755,7 +755,7 @@ namespace g3
             GridMesh gm, ExactInt3 shift, int scaleExp, ref bool exactInputs, ref double maxErr, out string error)
         {
             error = null;
-            var mesh = new DMesh3();
+            var mesh = new DMesh3(false);
             int nv = gm.UniqueLocalVertices.Length;
             for (int u = 0; u < nv; ++u) {
                 ExactInt3 w = gm.UniqueLocalVertices[u] + shift;
@@ -789,7 +789,7 @@ namespace g3
         {
             center2 = ExactInt3.Zero;
             error = null;
-            var mesh = new DMesh3();
+            var mesh = new DMesh3(false);
             ExactInt3[] lv = h.LocalVertices;
             BigInteger minX = lv[0].X, minY = lv[0].Y, minZ = lv[0].Z;
             BigInteger maxX = minX, maxY = minY, maxZ = minZ;
@@ -826,7 +826,7 @@ namespace g3
 
         static DMesh3 ConcatenateMeshes(List<PatchHullEntry> entries)
         {
-            var combined = new DMesh3();
+            var combined = new DMesh3(false);
             for (int i = 0; i < entries.Count; ++i) {
                 if (!AppendDisconnected(combined, entries[i].Mesh))
                     return null;
@@ -836,7 +836,7 @@ namespace g3
 
         static DMesh3 ConcatenateRange(List<PatchHullEntry> entries, int[] order, int start, int end)
         {
-            var combined = new DMesh3();
+            var combined = new DMesh3(false);
             for (int i = start; i < end; ++i) {
                 if (!AppendDisconnected(combined, entries[order[i]].Mesh))
                     return null;

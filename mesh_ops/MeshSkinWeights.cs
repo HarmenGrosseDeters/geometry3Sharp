@@ -519,7 +519,7 @@ namespace g3
                 }
                 result.SetVertex(v, q);
             }
-            if (result.HasVertexNormals) MeshNormals.QuickCompute(result);
+            MeshNormals.QuickCompute(result);
             return result;
         }
     }

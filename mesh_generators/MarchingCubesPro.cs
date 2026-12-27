@@ -97,7 +97,7 @@ namespace gs
         /// </summary>
         public void Generate()
         {
-            Mesh = new DMesh3();
+            Mesh = new DMesh3(false);
 
             check_linear_edges_grid(65535);
             check_bounded_grid();
@@ -126,7 +126,7 @@ namespace gs
         /// </summary>
         public void GenerateContinuation(IEnumerable<Vector3d> seeds)
         {
-            Mesh = new DMesh3();
+            Mesh = new DMesh3(false);
 
             // (the continuation also visits the cells of index nx, ny, nz: GridBounds.Contains is inclusive)
             check_linear_edges_grid(65534);

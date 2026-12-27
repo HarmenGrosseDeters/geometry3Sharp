@@ -357,7 +357,7 @@ namespace gs
                 }
                 if (since.Count < 32 || (long)since.Count * since.Count < flipped.Count)
                     return;
-                var copy = new DMesh3();
+                var copy = new DMesh3(false);
                 flippedIds.Clear();
                 foreach (int t in flipped) {
                     Triangle3d T = triangle(t);

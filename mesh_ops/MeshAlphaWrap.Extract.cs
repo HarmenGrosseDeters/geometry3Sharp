@@ -14,7 +14,7 @@ namespace gs
 
         DMesh3 extract()
         {
-            DMesh3 mesh = new DMesh3();
+            DMesh3 mesh = new DMesh3(false);
             boxCornersInResult = 0;
             var map = new Dictionary<int, int>();
             int failed = 0;

@@ -231,7 +231,7 @@ namespace gs
                 foreach (int t in comps[c].Indices)
                     with.RemoveTriangle(t);
             foreach (Group group in groups)
-                MeshEditor.Append(with, group.Mesh);
+                MeshEditor.AppendKeepingNormals(with, group.Mesh);
             return new DMesh3(with, true);
         }
 
@@ -349,7 +349,7 @@ namespace gs
         // whole components of the input as a mesh. (DSubmesh3 takes tables of the size of the input each time: with 1000 bodies most of the time went there)
         static DMesh3 mesh_of(DMesh3 input, IEnumerable<int> triangles)
         {
-            var mesh = new DMesh3();
+            var mesh = new DMesh3(false);
             var vertices = new Dictionary<int, int>();
             foreach (int t in triangles) {
                 Index3i tri = input.GetTriangle(t);

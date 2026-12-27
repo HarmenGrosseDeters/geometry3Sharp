@@ -1056,7 +1056,7 @@ namespace gs
             gParallel.ForEach(Interval1i.Range(parts.Count), (k) => {
                 if (Volatile.Read(ref found))
                     return;
-                var part = new DMesh3();
+                var part = new DMesh3(false);
                 var map = new Dictionary<int, int>();
                 Func<int, int> vertex = (v) => {
                     int m;

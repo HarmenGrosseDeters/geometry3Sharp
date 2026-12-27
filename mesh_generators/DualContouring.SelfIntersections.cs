@@ -189,7 +189,7 @@ namespace g3
                 }
                 movedIDs = new int[movedTris.Count];
                 movedTris.CopyTo(movedIDs);
-                var part = new DMesh3();
+                var part = new DMesh3(false);
                 foreach (int tt in movedIDs) {
                     Index3i it = Mesh.GetTriangle(tt);
                     part.AppendTriangle(part.AppendVertex(position(it.a)), part.AppendVertex(position(it.b)), part.AppendVertex(position(it.c)));

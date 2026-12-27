@@ -587,7 +587,7 @@ namespace gs
                 own = null;
                 int[] triangles = Comps[i].Indices;
                 var once = new List<int>();
-                var one = new DMesh3();
+                var one = new DMesh3(false);
                 var ids = new Dictionary<Vector3d, int>();
                 Func<int, int> at = (vid) => {
                     Vector3d p = Mesh.GetVertex(vid);
@@ -777,7 +777,7 @@ namespace gs
             foreach (var comp in comps.Components)
                 if (comp.Indices[0] != triangles[0])
                     pieces.Add(comp.Indices);
-            var soup = new DMesh3();
+            var soup = new DMesh3(false);
             var edges = new HashSet<(Vector3d, Vector3d)>();
             var seen = new HashSet<(Vector3d, Vector3d, Vector3d)>();
             Action<int[]> add = (tris) => {
@@ -840,12 +840,12 @@ namespace gs
                 return null;
             // (a wall that is not in the solid of outer is an inside-out part, or crosses it: not clean)
             inner.ReverseOrientation();
-            MeshEditor.Append(outer, inner);
+            MeshEditor.AppendKeepingNormals(outer, inner);
             foreach (DMesh3 body in bodies)
-                MeshEditor.Append(outer, body);
+                MeshEditor.AppendKeepingNormals(outer, body);
             foreach (DMesh3 hollow in hollows) {
                 hollow.ReverseOrientation();
-                MeshEditor.Append(outer, hollow);
+                MeshEditor.AppendKeepingNormals(outer, hollow);
             }
             var whole = new DMesh3(outer, true);
             return MeshRobustRepair.NotCleanReason(whole, checkSelfIntersections) == "" ? whole : null;
@@ -913,9 +913,9 @@ namespace gs
 
         static DMesh3 joined(List<DMesh3> parts)
         {
-            var m = new DMesh3();
+            var m = new DMesh3(false);
             foreach (DMesh3 part in parts)
-                MeshEditor.Append(m, part);
+                MeshEditor.AppendKeepingNormals(m, part);
             return m;
         }
 

@@ -736,7 +736,7 @@ namespace g3
         // (a repair of one mesh: an inconsistently oriented one is oriented by area, as before #1210)
         static ExactMeshBoolean resolve_operation(DMesh3 mesh, bool safeRounding)
         {
-            return new ExactMeshBoolean(mesh, new DMesh3(), Operations.Union) { ReadOneSide = false, SafeRounding = safeRounding, Orientation = OrientationModes.AreaMajority, AllowOpenMeshes = true };
+            return new ExactMeshBoolean(mesh, new DMesh3(false), Operations.Union) { ReadOneSide = false, SafeRounding = safeRounding, Orientation = OrientationModes.AreaMajority, AllowOpenMeshes = true };
         }
 
         /// <summary> as Resolve(mesh), with SafeRounding of the result if safeRounding </summary>

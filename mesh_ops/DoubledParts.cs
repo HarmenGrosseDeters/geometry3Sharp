@@ -944,7 +944,7 @@ namespace gs
 
         static double OpenShare(List<Group> groups, List<Vector3d> points, List<Patch> patches)
         {
-            var m = new DMesh3();
+            var m = new DMesh3(false);
             foreach (Patch p in patches)
                 foreach (int i in p.Triangles) {
                     Index3i t = groups[i].Corners;
@@ -993,7 +993,7 @@ namespace gs
         // (a surface runs as its triangles are left over, a part with Turn as it was read)
         static DMesh3 MeshOf(Patch surface, List<Group> groups, List<Vector3d> points, int[] face = null)
         {
-            var m = new DMesh3();
+            var m = new DMesh3(false);
             var ids = new Dictionary<int, int>();
             int id(int p) { if (ids.TryGetValue(p, out int v) == false) ids[p] = v = m.AppendVertex(points[p]); return v; }
             for (int k = 0; k < surface.Triangles.Count; ++k) {

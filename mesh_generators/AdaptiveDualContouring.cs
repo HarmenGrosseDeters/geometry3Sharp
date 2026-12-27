@@ -382,7 +382,7 @@ namespace g3
 
             DMesh3 assemble(out List<Key> clusterOfOut, out Dictionary<Key, int> clusterIds, out List<Key> culprits)
             {
-                var outMesh = new DMesh3();
+                var outMesh = new DMesh3(false);
                 var map = image = new int[NV];
                 clusterIds = new Dictionary<Key, int>();
                 clusterOfOut = new List<Key>();

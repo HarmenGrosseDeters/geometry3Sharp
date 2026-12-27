@@ -1417,7 +1417,7 @@ namespace gs
                 int totalCurves = 0;
                 for (int r = 0; r < runs.Count; ++r) {
                     ctxRun = r;
-                    var strip = new DMesh3();
+                    var strip = new DMesh3(false);
                     var map = new Dictionary<int, int>();
                     foreach (Index3i t in stripTris[r]) {
                         var l = new int[3];

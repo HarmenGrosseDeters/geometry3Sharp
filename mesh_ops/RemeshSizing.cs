@@ -246,7 +246,7 @@ namespace gs
             int[] map = new int[m.MaxVertexID];
             for (int i = 0; i < map.Length; ++i) map[i] = -1;
             var touched = new List<int>();
-            var exploded = new DMesh3();
+            var exploded = new DMesh3(false);
             var back = new List<int>();         // exploded vertex -> vertex of m
             foreach (int[] patch in patches) {
                 if (patch.Length < 2)

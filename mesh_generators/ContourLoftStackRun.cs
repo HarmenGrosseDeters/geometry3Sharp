@@ -1129,7 +1129,7 @@ namespace g3
 
         ContourLoftStackResult Finish()
         {
-            var mesh = new DMesh3();
+            var mesh = new DMesh3(false);
             foreach (var p in vertexPos) mesh.AppendVertex(p);
             foreach (var t in tris)
                 if (mesh.AppendTriangle(t) < 0)

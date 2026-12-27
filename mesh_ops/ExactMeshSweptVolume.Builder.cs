@@ -307,7 +307,7 @@ namespace g3
                 return false;
             }
 
-            var pre = track_boolean(new ExactMeshBoolean(workToolMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+            var pre = track_boolean(new ExactMeshBoolean(workToolMesh, new DMesh3(false), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                 SafeRounding = false,
                 AllowOpenMeshes = false,
                 Orientation = ExactMeshBoolean.OrientationModes.Refuse,
@@ -335,7 +335,7 @@ namespace g3
 
             bool outside01 = pre.WindingOutsideZeroOneOfInput != null && pre.WindingOutsideZeroOneOfInput[0];
             if (outside01) {
-                var resolve = track_boolean(new ExactMeshBoolean(workToolMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+                var resolve = track_boolean(new ExactMeshBoolean(workToolMesh, new DMesh3(false), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                     SimplifyFlatRegions = SimplifyFlatRegions,
@@ -427,7 +427,7 @@ namespace g3
                 if (MaxCycleEntries > 0 && trisOrig.Count > MaxCycleEntries)
                     return fail(SweepStatus.BudgetExceeded, "sweep 2-cycle exceeded MaxCycleEntries (" + MaxCycleEntries + ")");
                 DMesh3 placed = build_unwelded_mesh_shifted(workVerts, trisOrig, workPath[0], TrackSegmentGroups ? 0 : -1);
-                ExactMeshBoolean op = run_union_boolean(placed, new DMesh3(), TrackSegmentGroups);
+                ExactMeshBoolean op = run_union_boolean(placed, new DMesh3(false), TrackSegmentGroups);
                 if (op == null)
                     return false;
                 res = op.Result;
@@ -438,7 +438,7 @@ namespace g3
                 if (cycle == null)
                     return false;
                 totalCancelled = cancelledPairs;
-                ExactMeshBoolean op = run_union_boolean(cycle, new DMesh3(), TrackSegmentGroups);
+                ExactMeshBoolean op = run_union_boolean(cycle, new DMesh3(false), TrackSegmentGroups);
                 if (op == null)
                     return false;
                 res = op.Result;
@@ -456,7 +456,7 @@ namespace g3
                     if (chunkCycle == null)
                         return false;
                     totalCancelled += cancelledPairs;
-                    ExactMeshBoolean chunkOp = run_union_boolean(chunkCycle, new DMesh3(), TrackSegmentGroups);
+                    ExactMeshBoolean chunkOp = run_union_boolean(chunkCycle, new DMesh3(false), TrackSegmentGroups);
                     if (chunkOp == null)
                         return false;
                     if (chunkOp.Result == null || chunkOp.Result.TriangleCount == 0)
@@ -904,7 +904,7 @@ namespace g3
             if (OverBudget(out status, out error))
                 return null;
 
-            var outMesh = new DMesh3();
+            var outMesh = new DMesh3(false);
             if (trackGroups)
                 outMesh.EnableTriangleGroups();
             int kept = 0;
@@ -1110,7 +1110,7 @@ namespace g3
 
         static DMesh3 build_unwelded_mesh(Vector3d[] verts, List<Index3i> tris)
         {
-            var mesh = new DMesh3();
+            var mesh = new DMesh3(false);
             for (int i = 0; i < tris.Count; ++i) {
                 Index3i t = tris[i];
                 int ia = mesh.AppendVertex(verts[t.a]);
@@ -1123,7 +1123,7 @@ namespace g3
 
         static DMesh3 build_unwelded_mesh_shifted(Vector3d[] verts, List<Index3i> tris, Vector3d shift, int groupId = -1)
         {
-            var mesh = new DMesh3();
+            var mesh = new DMesh3(false);
             if (groupId >= 0)
                 mesh.EnableTriangleGroups();
             for (int i = 0; i < tris.Count; ++i) {

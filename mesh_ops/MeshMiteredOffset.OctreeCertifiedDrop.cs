@@ -474,7 +474,7 @@ namespace gs
         static bool prism_is_strictly_positive(Vector3d a0, Vector3d b0, Vector3d c0, Vector3d a1, Vector3d b1, Vector3d c1,
             int idA, int idB, int idC)
         {
-            var scratch = new DMesh3();
+            var scratch = new DMesh3(false);
             bool nonPositive = false;
             return append_prism(scratch, a0, b0, c0, a1, b1, c1, idA, idB, idC, ref nonPositive) && !nonPositive;
         }

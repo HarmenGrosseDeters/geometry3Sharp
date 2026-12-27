@@ -119,7 +119,7 @@ namespace g3
                 }
             }
 
-            var mesh = new DMesh3();
+            var mesh = new DMesh3(false);
             var l2g = new List<int>();
             var rootToLocal = new int[3 * nT];
             for (int i = 0; i < rootToLocal.Length; ++i) rootToLocal[i] = -1;

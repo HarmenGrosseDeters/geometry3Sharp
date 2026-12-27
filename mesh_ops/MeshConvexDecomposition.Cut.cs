@@ -514,7 +514,7 @@ namespace gs
 
         static DMesh3 BuildHalfMesh(List<Index3i> tris, int origMaxVertId, Func<int, Vector3d> getPos, out bool[] isOrig)
         {
-            var mesh = new DMesh3();
+            var mesh = new DMesh3(false);
             var remap = new Dictionary<int, int>();
             var origList = new List<bool>();
             for (int i = 0; i < tris.Count; ++i) {

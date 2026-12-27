@@ -194,7 +194,7 @@ namespace gs
         static bool config_prevents_si(Action<Reducer> cfg)
         {
             if (cfg == null) return false;
-            var p = new Reducer(new DMesh3());
+            var p = new Reducer(new DMesh3(false));
             cfg(p);
             return p.PreventSelfIntersections;
         }
@@ -211,7 +211,7 @@ namespace gs
             bool localizedReplay = false, Func<bool> cancelF = null, Reducer.LocalizedReplayStats[] slabStats = null)
         {
             int NT = m.MaxTriangleID;
-            var sub = new DMesh3();
+            var sub = new DMesh3(false);
             var g2s = new Dictionary<int, int>();
             var s2g = new List<int>();
             var frozenSub = new HashSet<int>();
@@ -286,7 +286,7 @@ namespace gs
             HashSet<int> nextFrozenTris = null, List<int> nextS2G = null)
         {
             int NT = m.MaxTriangleID, K = boxes.Length;
-            var res = new DMesh3();
+            var res = new DMesh3(false);
             var gmap = new Dictionary<int, int>();
             var resQ = new List<QuadricError>();
             var resN = new List<Vector3d>();
@@ -516,7 +516,7 @@ namespace gs
             // the deviations of the rounds would add up (issue #747). One tree, built on first use, only read
             // (a copy only if Configure sets a MaxDeviation: probed on an empty Reducer. A Configure that sets MaxDeviation for some
             // Reducers only gets no shared reference: each of those measures from its own start mesh, as before)
-            var probe = new Reducer(new DMesh3());
+            var probe = new Reducer(new DMesh3(false));
             Configure?.Invoke(probe);
             DMesh3 reference = (probe.MaxDeviation > 0 && probe.HasDeviationReference == false) ? new DMesh3(m) : null;
             var referenceTree = new Lazy<DMeshAABBTree3>(() => new DMeshAABBTree3(reference, true), System.Threading.LazyThreadSafetyMode.ExecutionAndPublication);
@@ -600,7 +600,7 @@ namespace gs
             DMesh3 m = snap.Input;
             int NT = m.MaxTriangleID;
             AxisAlignedBox3d outerBox = snap.Boxes[k];
-            var sub = new DMesh3();
+            var sub = new DMesh3(false);
             var g2s = new Dictionary<int, int>();
             var s2gList = new List<int>();
             var outerFrozen = new HashSet<int>();

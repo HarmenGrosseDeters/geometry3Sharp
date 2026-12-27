@@ -109,8 +109,8 @@ namespace gs
         internal static void SplitClosedAndOpenComponents(DMesh3 input, out DMesh3 closedPart, out DMesh3 openPart, out int sheetsTwice)
         {
             sheetsTwice = 0;
-            closedPart = new DMesh3();
-            openPart = new DMesh3();
+            closedPart = new DMesh3(false);
+            openPart = new DMesh3(false);
             if (input == null || input.TriangleCount == 0)
                 return;
 
@@ -164,7 +164,7 @@ namespace gs
                     enqueue_edge_neighbors(edgeTris, f.c, f.a, visited, queue);
                 }
 
-                var compMesh = new DMesh3();
+                var compMesh = new DMesh3(false);
                 var localMap = new Dictionary<int, int>();
                 for (int k = 0; k < comp.Count; ++k) {
                     Index3i f = triVerts[comp[k]];
@@ -216,7 +216,7 @@ namespace gs
 
         internal static DMesh3 CombinePreservingAll(DMesh3 a, DMesh3 b)
         {
-            var res = new DMesh3();
+            var res = new DMesh3(false);
             if (a != null && a.TriangleCount > 0)
                 append_mesh_preserving_all(res, a);
             if (b != null && b.TriangleCount > 0)
@@ -693,7 +693,7 @@ namespace gs
         {
             solidTris = new List<Index3i>();
             bounds = new List<AxisAlignedBox3d>();
-            var mesh = new DMesh3();
+            var mesh = new DMesh3(false);
             var map = new Dictionary<int, int>();
             var boxOf = new Dictionary<int, int>();
             for (int t = 0; t < tris.Count; ++t) {

@@ -788,7 +788,7 @@ namespace g3
 					return crossing.Value;
 			}
 
-			DMesh3 near = new DMesh3(), flat = new DMesh3();
+			DMesh3 near = new DMesh3(false), flat = new DMesh3(false);
 			Dictionary<int, int> nearVertex = new Dictionary<int, int>(), flatVertex = new Dictionary<int, int>();
 			var nearCap = new HashSet<int>();
 			foreach (int tid in Mesh.TriangleIndices()) {

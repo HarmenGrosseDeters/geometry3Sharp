@@ -637,7 +637,7 @@ namespace g3
         /// <summary> Test hook: the placement of vertex 2 in the frame of the edge (0, 1) of the three given points; which = 0 the default (meet), 1 PlaceVec alone, 2 the law of cosines alone. </summary>
         internal static (ExactInterval X, ExactInterval Y) PlaceForTests(Vector3d a, Vector3d b, Vector3d c, int which)
         {
-            var m = new DMesh3();
+            var m = new DMesh3(false);
             m.AppendVertex(a); m.AppendVertex(b); m.AppendVertex(c);
             var g = new ExactMeshGeodesicDistance(m);
             ExactInterval L = g.Len(0, 1);

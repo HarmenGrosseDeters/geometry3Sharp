@@ -144,7 +144,7 @@ namespace g3
             DMesh3 result = simple ? ExactMeshResultBuilder.TryBuild(tris, vids, vertexPoint, coords, usedIndex, edgeKeys, edgeTri) : null;
             bool built = result != null;
             if (built == false) {
-                result = new DMesh3();
+                result = new DMesh3(false);
                 for (int vid = 0; vid < vertexCount; ++vid)
                     result.AppendVertex(coords[usedIndex[vertexPoint[vid]]]);
             }

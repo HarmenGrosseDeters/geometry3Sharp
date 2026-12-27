@@ -86,7 +86,7 @@ namespace gs
 
             // Build workMesh preserving ALL triangles (duplicating vertices on non-manifold edges or >32,766 valence
             // so DMesh3.AppendTriangle never silently drops triangles; ExactMeshBoolean welds by exact position).
-            var workMesh = new DMesh3();
+            var workMesh = new DMesh3(false);
             for (int i = 0; i < nv; ++i) workMesh.AppendVertex(workVerts[i]);
             for (int i = 0; i < nt; ++i)
                 append_triangle_preserve_all(workMesh, workVerts, tris[i]);
@@ -314,7 +314,7 @@ namespace gs
                 }
             }
 
-            var combined = new DMesh3();
+            var combined = new DMesh3(false);
             int polyCount = 0;
             bool nonPositivePolyhedron = false;
             bool trackProv = ArrangementProvenanceHook != null;
@@ -334,9 +334,9 @@ namespace gs
             bool hasTwoSides(int tri) => twoSided && !isOpen(tri);
             for (int i = 0; i < nonManifoldSectors.Count; ++i)
                 touchingSolids |= hasTwoSides(nonManifoldSectors[i].triA);
-            DMesh3 combinedNeg = twoSided ? new DMesh3() : combined;
+            DMesh3 combinedNeg = twoSided ? new DMesh3(false) : combined;
             List<byte> combinedNegKinds = twoSided && trackProv ? new List<byte>() : combinedKinds;
-            DMesh3 combinedOpen = twoSided && openPart != null ? new DMesh3() : combined;
+            DMesh3 combinedOpen = twoSided && openPart != null ? new DMesh3(false) : combined;
             List<byte> combinedOpenKinds = combinedOpen != combined && trackProv ? new List<byte>() : combinedKinds;
             DMesh3 posMesh(int tri) => isOpen(tri) ? combinedOpen : combined;
             DMesh3 negMesh(int tri) => isOpen(tri) ? combinedOpen : combinedNeg;
@@ -820,7 +820,7 @@ namespace gs
                             : CancelExactOppositeTriangles(workMesh, combined, out cancelledPairs);
                         if (trackProv) provMesh0Kinds = outKinds.ToArray();
                         usedSingleMeshOutward = true;
-                        booleanOp = track_boolean(new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+                        booleanOp = track_boolean(new ExactMeshBoolean(cancelled, new DMesh3(false), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                             SafeRounding = SafeRounding,
                             StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
@@ -902,7 +902,7 @@ namespace gs
                     // so that boolean is only asked whether they pay. The outer surface lies outside M and the inner one inside, both about d away from it, so they do not meet
                     booleanOp.OnlyAskCovers = true;
                     surfaces_apart = () => {
-                        booleanOp = shell_boolean(outer, new DMesh3(), ExactMeshBoolean.Operations.Union);
+                        booleanOp = shell_boolean(outer, new DMesh3(false), ExactMeshBoolean.Operations.Union);
                         innerOp = shell_boolean(solids, CancelExactOppositeTriangles(null, polyhedraInside, out _), ExactMeshBoolean.Operations.Difference);
                         // (the shell is judged as a whole, and the inner surface is smaller than the outer one, with a far sheet much smaller)
                         innerOp.RoundingDegenerateDiagonal = safe_diag(outer.CachedBounds);
@@ -918,7 +918,7 @@ namespace gs
                     ? CancelExactOppositeTriangles(null, combined, out cancelledPairs, null, combinedKindsArr, outKinds)
                     : CancelExactOppositeTriangles(null, combined, out cancelledPairs);
                 if (trackProv) provMesh0Kinds = outKinds.ToArray();
-                booleanOp = track_boolean(new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+                booleanOp = track_boolean(new ExactMeshBoolean(cancelled, new DMesh3(false), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
@@ -1086,7 +1086,7 @@ namespace gs
         // the classification of the closed input alone: inside-out cells and winding numbers outside 0 and 1, no output
         ExactMeshBoolean new_input_check(DMesh3 workMesh)
         {
-            return new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+            return new ExactMeshBoolean(workMesh, new DMesh3(false), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                 SafeRounding = false,
                 AllowOpenMeshes = false,
                 CountInsideOutCells = true,
@@ -1110,7 +1110,7 @@ namespace gs
                 fail(OffsetStatus.InvalidInput, "closed input mesh still contains cells with winding number above 1 after self-union");
                 return false;
             }
-            var negCheck = new ExactMeshBoolean(new[] { workMesh, new DMesh3() }, w => w[0] < 0) { ReadOneSide = false,
+            var negCheck = new ExactMeshBoolean(new[] { workMesh, new DMesh3(false) }, w => w[0] < 0) { ReadOneSide = false,
                 SafeRounding = false,
                 AllowOpenMeshes = false,
                 Cancellation = Cancellation
@@ -1128,7 +1128,7 @@ namespace gs
                 return false;
             }
 
-            var selfUnion = track_boolean(new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+            var selfUnion = track_boolean(new ExactMeshBoolean(workMesh, new DMesh3(false), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                 SafeRounding = SafeRounding,
                 StrictRounding = SafeRounding,
                 AcceptThinRemovedThickness = 0,     // (the self-union rewrites the input: nothing may be dropped from it, #2642)
@@ -1266,7 +1266,7 @@ namespace gs
             Collect(meshA, srcKindsA);
             Collect(meshB, srcKindsB);
 
-            var outMesh = new DMesh3();
+            var outMesh = new DMesh3(false);
             int kept = 0;
             for (int i = 0; i < entries.Count; ++i) {
                 var e = entries[i];

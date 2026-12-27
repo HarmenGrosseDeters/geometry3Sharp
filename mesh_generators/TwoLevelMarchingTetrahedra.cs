@@ -181,7 +181,7 @@ namespace g3
                     record.NodeFlags[id] = (byte)((f[0][id] < 0 ? 1 : 0) | (f[1][id] < 0 ? 2 : 0) | (f[0][id] == 0 ? 16 : 0) | (f[1][id] == 0 ? 32 : 0));
             }
 
-            var mesh = new DMesh3();
+            var mesh = new DMesh3(false);
             edgeVertices = new Dictionary<ValueTuple<int, int, int>, int>();
             faceVertices = new Dictionary<ValueTuple<int, int, int, int>, int>();
             var corner = new int[8]; var tet = new int[4];

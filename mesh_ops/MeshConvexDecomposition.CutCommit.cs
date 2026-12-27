@@ -429,7 +429,7 @@ namespace gs
             }
             for (int i = 0; i < n; ++i) {
                 int[] tris = comps[i].Indices;
-                var sub = new DMesh3();
+                var sub = new DMesh3(false);
                 var map = new Dictionary<int, int>();
                 for (int k = 0; k < tris.Length; ++k) {
                     Index3i t = mesh.GetTriangle(tris[k]);
@@ -479,7 +479,7 @@ namespace gs
 
         static DMesh3 ToWorkingFrame(DMesh3 src, Vector3d center, int frameExp)
         {
-            var dst = new DMesh3();
+            var dst = new DMesh3(false);
             var map = new Dictionary<int, int>(src.VertexCount);
             foreach (int tid in src.TriangleIndices()) {
                 Index3i t = src.GetTriangle(tid);
@@ -502,7 +502,7 @@ namespace gs
 
         static DMesh3 FromWorkingFrame(DMesh3 src, Vector3d center, int frameExp)
         {
-            var dst = new DMesh3();
+            var dst = new DMesh3(false);
             var map = new Dictionary<int, int>(src.VertexCount);
             foreach (int tid in src.TriangleIndices()) {
                 Index3i t = src.GetTriangle(tid);

@@ -625,7 +625,7 @@ namespace gs
                     });
                 } else {
                     // the faces the last round removed, as a mesh of their own
-                    DMesh3 gone = new DMesh3();
+                    DMesh3 gone = new DMesh3(false);
                     Vector3d ga = Vector3d.Zero, gb = Vector3d.Zero, gc = Vector3d.Zero;
                     foreach (int tid in lastRemoved) {
                         reference.GetTriVertices(tid, ref ga, ref gb, ref gc);

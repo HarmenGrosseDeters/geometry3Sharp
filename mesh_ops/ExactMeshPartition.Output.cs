@@ -92,7 +92,7 @@ namespace g3
         public DMesh3 ExtractMaterial(int materialId)
         {
             if (Status != PartitionStatus.Success || Complex == null || InterfaceMaterials == null || materialId <= 0)
-                return new DMesh3();
+                return new DMesh3(false);
 
             var matTris = new List<Index3i>();
             int maxCT = Complex.MaxTriangleID;
@@ -115,7 +115,7 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         internal static DMesh3 build_manifold(NTMesh3 complex, List<Index3i> matTris, bool onePass = false)
         {
-            var result = new DMesh3();
+            var result = new DMesh3(false);
             if (matTris.Count == 0)
                 return result;
 

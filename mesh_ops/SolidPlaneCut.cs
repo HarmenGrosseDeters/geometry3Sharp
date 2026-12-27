@@ -504,7 +504,7 @@ namespace gs
 
         DMesh3 empty_half()
         {
-            var empty = new DMesh3();
+            var empty = new DMesh3(false);
             if (CutGroupID >= 0)
                 empty.EnableTriangleGroups();
             return empty;
@@ -685,7 +685,7 @@ namespace gs
             Vector3d.ComputeOrthogonalComplement(1, n, ref x, ref y);
             double half = 2 * d, depth = 4 * d;
             int axis = axis_of(n);
-            var box = new DMesh3();
+            var box = new DMesh3(false);
             if (CutGroupID >= 0)
                 box.EnableTriangleGroups();
             for (int k = 0; k < 2; ++k) {

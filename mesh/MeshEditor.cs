@@ -957,6 +957,24 @@ namespace g3
         }
 
 
+        // as Append, for a result put together from parts: it has vertex normals if any part has them, and those of the
+        // other parts are then computed, so that none is the (0,1,0) a new vertex gets by default (#4360). An empty appendTo takes
+        // over whether the first part has normals
+        internal static void AppendKeepingNormals(DMesh3 appendTo, DMesh3 append)
+        {
+            if (appendTo.VertexCount == 0) {
+                if (append.HasVertexNormals) appendTo.EnableVertexNormals(Vector3f.AxisY);
+                else appendTo.DiscardVertexNormals();
+            } else if (append.HasVertexNormals && !appendTo.HasVertexNormals) {
+                MeshNormals.QuickCompute(appendTo);
+            } else if (!append.HasVertexNormals && appendTo.HasVertexNormals) {
+                append = new DMesh3(append);
+                MeshNormals.QuickCompute(append);
+            }
+            Append(appendTo, append);
+        }
+
+
         /// <summary>
         /// As AppendMesh, but vertices of appendMesh that are in mergeMapV are not appended: their triangles use
         /// the mapped existing vertex of Mesh instead (welds the appended mesh along those vertices).
