@@ -99,9 +99,11 @@ namespace g3
 
         /// <summary>
         /// Extract pure managed <see cref="GodotMeshData"/> from a triangle <see cref="ArrayMesh"/>.
-        /// Reads <c>Vertex</c>, <c>Normal</c>, <c>Tangent</c>, <c>TexUV</c>, <c>Color</c>, and <c>Index</c> arrays
-        /// (omitting <c>TexUV2</c>, bones/weights, custom channels, and materials).
-        /// Surface index is stored in <see cref="GodotSurfaceData.FaceGroupId"/>. Non-indexed surfaces are
+        /// Reads <c>Vertex</c>, <c>Normal</c>, <c>Tangent</c>, <c>TexUV</c>, <c>Color</c>, and <c>Index</c> arrays;
+        /// <c>TexUV2</c>, bones/weights, custom channels, and surface materials are dropped.
+        /// Each surface's zero-based surface index (<c>0, 1, 2, ...</c>) is assigned as
+        /// <see cref="GodotSurfaceData.FaceGroupId"/>, so arbitrary <see cref="DMesh3"/> face group IDs (for example
+        /// <c>7, 42, 100</c>) are not preserved across an <see cref="ArrayMesh"/> round-trip. Non-indexed surfaces are
         /// assigned sequential indices <c>0, 1, ..., VertexCount - 1</c>. Throws
         /// <see cref="NotSupportedException"/> if any surface uses a non-triangle primitive type.
         /// </summary>

@@ -65,16 +65,27 @@ namespace g3
 
         /// <summary>
         /// Extract per-piece convex hull point arrays from <see cref="MeshConvexDecomposition.Pieces"/>.
-        /// Accepts <see cref="ConvexDecompositionStatus.Success"/> and best-effort
-        /// <see cref="ConvexDecompositionStatus.BudgetExceeded"/> results; throws <see cref="InvalidOperationException"/>
-        /// for all other statuses (<c>NotComputed</c>, <c>InvalidInput</c>, <c>NotCleanInput</c>, <c>CutFailed</c>, <c>Cancelled</c>).
+        /// Requires <see cref="ConvexDecompositionStatus.Success"/> by default and throws
+        /// <see cref="InvalidOperationException"/> for all other statuses, including
+        /// <see cref="ConvexDecompositionStatus.BudgetExceeded"/> (which may have overlapping hulls,
+        /// missed vertex caps, or concavity above the threshold). Pass <paramref name="allowBestEffort"/> = <c>true</c>
+        /// to explicitly accept <see cref="ConvexDecompositionStatus.BudgetExceeded"/> best-effort hulls;
+        /// <c>NotComputed</c>, <c>InvalidInput</c>, <c>NotCleanInput</c>, <c>CutFailed</c>, and <c>Cancelled</c> always throw.
         /// </summary>
-        public static Vector3[][] FromConvexDecomposition(MeshConvexDecomposition decomposition, Vector3d originOffset = default)
+        public static Vector3[][] FromConvexDecomposition(
+            MeshConvexDecomposition decomposition,
+            Vector3d originOffset = default,
+            bool allowBestEffort = false)
         {
             if (decomposition == null)
                 throw new ArgumentNullException(nameof(decomposition));
+            if (decomposition.Status == ConvexDecompositionStatus.BudgetExceeded && !allowBestEffort)
+            {
+                throw new InvalidOperationException(
+                    $"MeshConvexDecomposition stopped with Status={decomposition.Status} (best-effort hulls may overlap, exceed vertex caps, or exceed the concavity threshold): {decomposition.Error}. Pass allowBestEffort: true to use them explicitly.");
+            }
             if (decomposition.Status != ConvexDecompositionStatus.Success &&
-                decomposition.Status != ConvexDecompositionStatus.BudgetExceeded)
+                !(allowBestEffort && decomposition.Status == ConvexDecompositionStatus.BudgetExceeded))
             {
                 throw new InvalidOperationException(
                     $"MeshConvexDecomposition did not succeed (Status={decomposition.Status}): {decomposition.Error}");

@@ -229,7 +229,7 @@ namespace geometry3Sharp.Godot.Tests
             var exCut = Assert.Throws<InvalidOperationException>(() => GodotCollisionData.FromConvexDecomposition(cutFailed));
             Assert.Contains("CutFailed", exCut.Message);
 
-            // BudgetExceeded (MaxHulls = 1 on concave L-shape): allowed best-effort hulls.
+            // BudgetExceeded (MaxHulls = 1 on concave L-shape): refused by default; opt-in via allowBestEffort: true.
             var budget = new MeshConvexDecomposition(MakeLShapeSolid())
             {
                 ConcavityThreshold = 0.01,
@@ -238,9 +238,17 @@ namespace geometry3Sharp.Godot.Tests
             };
             Assert.False(budget.Compute());
             Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, budget.Status);
-            Vector3[][] bestEffort = GodotCollisionData.FromConvexDecomposition(budget);
+            var exBudget = Assert.Throws<InvalidOperationException>(() => GodotCollisionData.FromConvexDecomposition(budget));
+            Assert.Contains("BudgetExceeded", exBudget.Message);
+            Assert.Contains("allowBestEffort", exBudget.Message);
+
+            Vector3[][] bestEffort = GodotCollisionData.FromConvexDecomposition(budget, allowBestEffort: true);
             Assert.Single(bestEffort);
             Assert.True(bestEffort[0].Length >= 4);
+
+            // Hard failure statuses still throw even when allowBestEffort is true.
+            Assert.Throws<InvalidOperationException>(() => GodotCollisionData.FromConvexDecomposition(invalid, allowBestEffort: true));
+            Assert.Throws<InvalidOperationException>(() => GodotCollisionData.FromConvexDecomposition(cutFailed, allowBestEffort: true));
         }
     }
 }

@@ -17,6 +17,8 @@ Optional Godot 4 C# interop package for [geometry3Sharp](https://github.com/Harm
 - **Planes:** both `Godot.Plane` and `g3.Plane3f/d` use `Normal · p = D` (`DistanceTo(p) = Normal · p - D`). The `Plane3d.ToGodot(Vector3d originOffset)` overload subtracts `Normal · originOffset` in `double` before narrowing to `float`.
 - **Large coordinates (UTM):** pass `OriginOffset` so translation happens in `double` before narrowing to Godot's single-precision `float` buffers.
 - **2D Y-down (`flipY`):** `flipY = true` negates `Y` after subtracting `originOffset.y` without reversing vertex order. Outer rings remain visually CCW in Godot's Y-down canvas (numeric shoelace sign flips, matching Godot's `Geometry2D.IsPolygonClockwise`), and holes keep opposite orientation. Passing `flipY = true` on import restores the exact original order and winding.
+- **`ArrayMesh` import (`ToGodotMeshData`):** reads `Vertex`, `Normal`, `Tangent`, `TexUV`, `Color`, and `Index` arrays; `TexUV2`, bones/weights, custom channels, and surface `Material`s are dropped. Each surface's zero-based surface index (`0, 1, 2, ...`) becomes `GodotSurfaceData.FaceGroupId`, so non-contiguous `DMesh3` face group IDs (such as `7, 42, 100`) come back as `0, 1, 2` after an `ArrayMesh` round-trip.
+- **Convex decomposition status:** `GodotCollisionData.FromConvexDecomposition` requires `ConvexDecompositionStatus.Success` by default and throws `InvalidOperationException` on `BudgetExceeded` (which can include overlapping hulls, missed vertex caps, or excess concavity). Pass `allowBestEffort: true` to explicitly opt into best-effort `BudgetExceeded` hulls.
 
 ## Quick Example
 
