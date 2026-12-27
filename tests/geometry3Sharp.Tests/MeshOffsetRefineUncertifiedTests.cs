@@ -77,6 +77,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TiltedCube_PinnedRegions_AndTriangleCountsOfEveryRound()
         {
+            using var loose = new CentreBoundsOnly();     // (the case needs triangles that this bound does not certify)
             DMesh3 m = TiltedCube();
             // the cells flagged: the cells of the uncertified triangles' vertices and their 26 neighbours (a mutant that flags fewer cells changes the count)
             MeshOffset a = Run(m, D, true, true, 0.09);
@@ -101,6 +102,7 @@ namespace geometry3Sharp.Tests
         [Trait("Category", "Slow")]   // about 6 s: the 0.02 d tolerance flags 1162 cells over two rounds
         public void TiltedCube_ARejectedRound_KeepsTheRoundBefore_AndTheSnapshotRestoresItsReason()
         {
+            using var loose = new CentreBoundsOnly();     // (the case needs triangles that this bound does not certify)
             var c = new MeshOffset(TiltedCube(), D) { RefineMissingSurface = false, RefineUncertified = true, UseParallel = true, BandTolerance = 0.02 * Math.Abs(D), ForceRetryForTests = true };
             Assert.True(c.Compute());
             Assert.Equal(4, c.Attempts);

@@ -10,19 +10,36 @@
 - **Error handling:** `WriteMesh` returns `IOWriteResult` (`IOCode` + message) without throwing; `StandardMeshReader.ReadMesh` returns `null` on read failure (and throws if a file reads cleanly but contains no mesh).
 - **Files with several meshes** (glTF nodes with a mesh, 3MF build items, STL solids): `ReadMesh` returns the first one only and says nothing about the rest. `ReadMergedMesh` returns all of them as one mesh (parts not welded, triangle groups kept apart); `ReadMeshes` returns a list, one per part.
 - **Content that is not read:** where a reader leaves out part of a file (eg data after the declared counts, a required 3MF or glTF extension), the result is `Ok` and `StandardMeshReader.warningEvent` says what; connect to it to notice incomplete meshes. 3MF files in the 0.93 namespace are read; a model in an unknown namespace fails. glTF morph target weights, GPU instancing and meshes of other scenes are not read, each with a warning; a skinned glTF mesh is placed by its joints (its rest pose), not by its node.
+- **Colors and attributes that are not read** also give a warning: PLY face colors and face `texcoord`, and OBJ vertex colors if only some vertices have one. So do XYZ values 4 to 6 that look like colors rather than normals, a 3MF part with another unit than the root model, and a GLB file shorter than its header says.
 - **Vertex limit:** a vertex takes at most 32,766 triangles. `DMesh3Builder` doubles a full vertex and gives the further triangles to the new one, so no surface is missing, but the mesh has an open seam there. `DoubledVertices` counts them; `StandardMeshReader` says how many in a warning and in the result message, while the code stays `Ok`.
 - **Non-finite coordinates:** by default (`ReadOptions.AllowNonFiniteCoordinates = false`), NaN or infinite vertex coordinates (including text values overflowing `double`) fail with `IOCode.FileParsingError` on every .NET runtime. Set `AllowNonFiniteCoordinates = true` to accept them.
 - **Example:** [MeshIOExample.cs](../examples/MeshIOExample.cs)
 
 ```csharp
+using System.Collections.Generic;
 using g3;
 
+// Simple static read/write
 DMesh3 mesh = StandardMeshReader.ReadMergedMesh("scan.glb");
 if (mesh != null) {
     IOWriteResult res = StandardMeshWriter.WriteMesh("scan.3mf", mesh, WriteOptions.Defaults);
     if (res.code != IOCode.Ok)
         Console.WriteLine(res.message);
 }
+
+// Write several named parts into one .3mf file (read back with StandardMeshReader.ReadMeshes)
+var parts = new List<WriteMesh> { new WriteMesh(partA, "part_a"), new WriteMesh(partB, "part_b") };
+IOWriteResult plateRes = StandardMeshWriter.WriteFile("plate.3mf", parts, WriteOptions.Defaults);
+if (plateRes.code != IOCode.Ok)
+    Console.WriteLine(plateRes.message);
+
+// Capture reader warnings (warningEvent is an instance event, not available on static helpers)
+var builder = new DMesh3Builder();
+var reader = new StandardMeshReader { MeshBuilder = builder };
+reader.warningEvent += (msg, _) => Console.WriteLine("warning: " + msg);
+IOReadResult readRes = reader.Read("scan.off", ReadOptions.Defaults);
+if (readRes.code == IOCode.Ok)
+    Console.WriteLine($"{builder.Meshes.Count} meshes");      // the result is in the builder
 ```
 
 ### Supported Formats

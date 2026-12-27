@@ -124,19 +124,58 @@ namespace geometry3Sharp.Tests
                 IOWriteResult w = StandardMeshWriter.WriteMesh(f, m, WriteOptions.Defaults);
                 if (w.code != IOCode.Ok) return FuzzStepResult.Fail("write " + ext + ": " + w.code + " " + w.message);
                 var builder = new DMesh3Builder();
-                IOReadResult r = StandardMeshReader.ReadFile(f, ReadOptions.Defaults, builder);
+                // STL: weld identical points only, which is what TriangleLoss describes. The default may take a tolerant weld for a mesh that
+                // is unclean before the step (far from the origin, long chain seed 1051528) and drop more, with a warning (#4106)
+                var ropt = new ReadOptions();
+                ropt.CustomFlags.Integers[STLReader.StrategyFlag] = (int)STLReader.Strategy.IdenticalVertexWeld;
+                IOReadResult r = StandardMeshReader.ReadFile(f, ext == "stl" ? ropt : ReadOptions.Defaults, builder);
                 if (r.code != IOCode.Ok) return FuzzStepResult.Fail("read " + ext + ": " + r.code + " " + r.message);
                 if (builder.Meshes.Count != 1) return FuzzStepResult.Fail(ext + ": " + builder.Meshes.Count + " meshes read");
                 back = builder.Meshes[0];
             } finally {
                 try { Directory.Delete(dir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
-            if (back.TriangleCount != m.TriangleCount) return FuzzStepResult.Fail(ext + ": " + back.TriangleCount + " triangles read, " + m.TriangleCount + " written");
+            string lost = TriangleLoss(ext, m, back);
+            if (lost != null) return FuzzStepResult.Fail(lost);
             // (STL only writes triangle vertices, so compare triangle bounds; STL and PLY store floats by default, so allow relative rounding)
             AxisAlignedBox3d a = MeshRepairMetrics.TriangleBounds(m), b = MeshRepairMetrics.TriangleBounds(back);
             double tol = 1e-5 * Math.Max(a.MaxDim, Math.Max(Math.Abs(a.Center.x) + Math.Abs(a.Center.y) + Math.Abs(a.Center.z), 1e-300));
             if (a.Min.Distance(b.Min) > tol || a.Max.Distance(b.Max) > tol) return FuzzStepResult.Fail(ext + ": the bounds changed by " + Math.Max(a.Min.Distance(b.Min), a.Max.Distance(b.Max)) + " (tolerance " + tol + ")");
             return new FuzzStepResult();
+        }
+
+        /// <summary>
+        /// null, or why the read mesh does not have the written triangles. STL stores no indices, so vertices at one point become
+        /// one: a triangle with two corners at one point is left out by the reader, and only such a triangle may be missing.
+        /// </summary>
+        internal static string TriangleLoss(string ext, DMesh3 written, DMesh3 read)
+        {
+            int expected = ext == "stl" ? written.TriangleCount - CollapsedCount(written) : written.TriangleCount;
+            if (read.TriangleCount != expected) return ext + ": " + read.TriangleCount + " triangles read, " + expected + " expected of " + written.TriangleCount + " written";
+            // the step welds identical points only, and ascii STL keeps every bit: the other triangles are all there, the same way round
+            if (ext == "stl" && !CornerSets(written).SequenceEqual(CornerSets(read))) return "stl: a triangle was read with other corners or turned";
+            return null;
+        }
+
+        /// <summary> the triangles with two corners at exactly one point </summary>
+        internal static int CollapsedCount(DMesh3 m) => m.TriangleIndices().Count(t => Collapsed(m, t));
+
+        static bool Collapsed(DMesh3 m, int t)
+        {
+            Index3i i = m.GetTriangle(t);
+            Vector3d a = m.GetVertex(i.a), b = m.GetVertex(i.b), c = m.GetVertex(i.c);
+            return a == b || b == c || c == a;
+        }
+
+        /// <summary> the corners of every triangle that is not collapsed, each from its first corner in a fixed order (so a turned triangle differs), and the list in one </summary>
+        static IEnumerable<string> CornerSets(DMesh3 m)
+        {
+            return m.TriangleIndices().Where(t => !Collapsed(m, t)).Select(t => {
+                Index3i i = m.GetTriangle(t);
+                var corners = new[] { i.a, i.b, i.c }.Select(v => m.GetVertex(v)).Select(p => BitConverter.DoubleToInt64Bits(p.x + 0.0) + "," +
+                    BitConverter.DoubleToInt64Bits(p.y + 0.0) + "," + BitConverter.DoubleToInt64Bits(p.z + 0.0)).ToArray();
+                return Enumerable.Range(0, 3).Select(j => corners[j] + ";" + corners[(j + 1) % 3] + ";" + corners[(j + 2) % 3]).OrderBy(k => k, StringComparer.Ordinal).First();
+            }).OrderBy(k => k, StringComparer.Ordinal);
         }
     }
 
