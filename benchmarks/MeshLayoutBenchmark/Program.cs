@@ -104,9 +104,15 @@ static class Program
     static int[] ParseSizes(string[] args)
     {
         string[] parts = args[0].Split(',', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0)
+            throw new ArgumentException("At least one positive EdgeVertices value is required.");
         var sizes = new int[parts.Length];
-        for (int i = 0; i < parts.Length; ++i)
-            sizes[i] = int.Parse(parts[i], System.Globalization.CultureInfo.InvariantCulture);
+        for (int i = 0; i < parts.Length; ++i) {
+            int val = int.Parse(parts[i], System.Globalization.CultureInfo.InvariantCulture);
+            if (val <= 0)
+                throw new ArgumentOutOfRangeException(nameof(args), $"EdgeVertices must be positive, got {val}.");
+            sizes[i] = val;
+        }
         return sizes;
     }
 }

@@ -26,7 +26,10 @@ namespace g3
     {
         /// <summary>Compact vertex positions in double precision (length <see cref="VertexCount"/>).</summary>
         public Vector3d[] Positions { get; }
-        /// <summary>Compact vertex positions converted to float32 (length <see cref="VertexCount"/>).</summary>
+        /// <summary>
+        /// Compact vertex positions converted to float32 (length <see cref="VertexCount"/>).
+        /// Values outside the float32 range (e.g. <c>2^540</c>) overflow to <c>±Infinity</c>; use <see cref="Positions"/> for full double range.
+        /// </summary>
         public Vector3f[] PositionsF { get; }
         /// <summary>Compact unit vertex normals (length <see cref="VertexCount"/>).</summary>
         public Vector3f[] Normals { get; }
@@ -74,15 +77,19 @@ namespace g3
     /// preserving mirrored UV seams without tangent cancellation.
     /// </summary>
     /// <remarks>
-    /// Positions and UVs are shifted per triangle and scaled by exact powers of two before forming cross
-    /// products and projections, so unit tangents and handedness stay finite and bit-identical across
-    /// uniform power-of-two scales (including <c>2^-540</c> and <c>2^540</c>) and far-from-origin offsets.
-    /// Degenerate UV or 3D triangles receive a deterministic orthonormal fallback frame with zero NaNs.
+    /// Positions and UVs are shifted per triangle (with half-scaling near <c>double.MaxValue</c>) and scaled by exact powers
+    /// of two before forming cross products and projections, so unit tangents and handedness stay finite and bit-identical
+    /// across uniform power-of-two scales (including <c>2^-540</c> and <c>2^540</c>) and far-from-origin offsets.
+    /// Equivalence grouping clusters corners per vertex in ascending <c>(tid, corner)</c> order (non-transitive,
+    /// deterministic for a fixed mesh topology) and handles bowtie or non-adjacent fans per vertex.
+    /// Degenerate UV, 3D, or near-parallel projected frames receive a deterministic orthonormal fallback tangent with zero NaNs.
     /// </remarks>
     public sealed class MeshTangents
     {
         // Relative threshold below which a UV or 3D triangle determinant is treated as degenerate.
         const double DegenerateAreaRelTol = 1e-15;
+        // Relative threshold below which a projected tangent or averaged group tangent is treated as degenerate.
+        const double DegenerateTangentRelTol = 1e-12;
         // Relative cosine limit below which normals are separated into different tangent groups.
         const double DefaultGroupNormalAngleDeg = 0.5;
         // Relative UV Euclidean distance limit for grouping shared corners at the same vertex.
@@ -118,9 +125,11 @@ namespace g3
         public Vector3d[] ResolvedCornerNormals { get; private set; } = Array.Empty<Vector3d>();
         /// <summary>Double-precision corner UVs used during tangent computation (length <c>3 * Mesh.MaxTriangleID</c>).</summary>
         public Vector2d[] ResolvedCornerUVs { get; private set; } = Array.Empty<Vector2d>();
-        /// <summary>Number of triangles whose UV or 3D frame fell back to a deterministic orthonormal tangent.</summary>
+        /// <summary>Number of triangles whose UV, 3D, or projected tangent frame fell back to a deterministic orthonormal tangent.</summary>
         public int DegenerateTriangleCount { get; private set; }
 
+        DMesh3? computedMesh;
+        int computedMeshTimestamp;
         int maxTriangleId;
         int maxVertexId;
 
@@ -135,7 +144,10 @@ namespace g3
         {
         }
 
-        /// <summary>Returns the computed tangent and handedness sign for corner <paramref name="corner"/> (0..2) of triangle <paramref name="tid"/>.</summary>
+        /// <summary>
+        /// Returns the computed tangent and handedness sign for corner <paramref name="corner"/> (0..2) of triangle <paramref name="tid"/>.
+        /// Slots belonging to deleted triangle IDs within <c>[0, MaxTriangleID)</c> return <c>(0, 0, 0, 0)</c>.
+        /// </summary>
         public Vector4f GetCornerTangent(int tid, int corner)
         {
             if (Status != MeshTangentsStatus.Success)
@@ -263,9 +275,8 @@ namespace g3
                 Vector2d uv1 = resolvedUVs[s0 + 1];
                 Vector2d uv2 = resolvedUVs[s0 + 2];
 
-                Vector3d e01 = p1 - p0;
-                Vector3d e02 = p2 - p0;
-                Vector3d e12 = p2 - p1;
+                Vector3d e01, e02, e12;
+                ComputeSafeTriangleEdges(p0, p1, p2, out e01, out e02, out e12);
 
                 double maxPosEdge = Math.Max(MaxAbs(e01), Math.Max(MaxAbs(e02), MaxAbs(e12)));
                 if (!(maxPosEdge > 0.0) || !MathUtil.IsFinite(maxPosEdge)) {
@@ -286,7 +297,6 @@ namespace g3
                 Vector3d cross = se01.Cross(se02);
                 double len01 = se01.Length;
                 double len02 = se02.Length;
-                double len12 = se12.Length;
                 double crossLen = cross.Length;
                 double refProd = len01 * len02;
                 if (!(crossLen > DegenerateAreaRelTol * refProd) || !MathUtil.IsFinite(crossLen)) {
@@ -309,10 +319,21 @@ namespace g3
                 cornerAngles[s0 + 1] = ComputeAngle(-u01, u12);
                 cornerAngles[s0 + 2] = ComputeAngle(-u02, -u12);
 
-                double du1 = uv1.x - uv0.x;
-                double dv1 = uv1.y - uv0.y;
-                double du2 = uv2.x - uv0.x;
-                double dv2 = uv2.y - uv0.y;
+                double maxUvCoord = Math.Max(
+                    Math.Max(Math.Max(Math.Abs(uv0.x), Math.Abs(uv0.y)), Math.Max(Math.Abs(uv1.x), Math.Abs(uv1.y))),
+                    Math.Max(Math.Abs(uv2.x), Math.Abs(uv2.y)));
+                double du1, dv1, du2, dv2;
+                if (maxUvCoord > 0.25 * double.MaxValue) {
+                    du1 = 0.5 * uv1.x - 0.5 * uv0.x;
+                    dv1 = 0.5 * uv1.y - 0.5 * uv0.y;
+                    du2 = 0.5 * uv2.x - 0.5 * uv0.x;
+                    dv2 = 0.5 * uv2.y - 0.5 * uv0.y;
+                } else {
+                    du1 = uv1.x - uv0.x;
+                    dv1 = uv1.y - uv0.y;
+                    du2 = uv2.x - uv0.x;
+                    dv2 = uv2.y - uv0.y;
+                }
                 double maxUv = Math.Max(Math.Max(Math.Abs(du1), Math.Abs(dv1)), Math.Max(Math.Abs(du2), Math.Abs(dv2)));
                 if (!(maxUv > 0.0) || !MathUtil.IsFinite(maxUv)) {
                     triT[tid] = Vector3d.Zero;
@@ -397,10 +418,10 @@ namespace g3
                 incidentSlots[cursor[tv.c]++] = s0 + 2;
             }
 
-            // Compute scale-invariant smooth normals on the fly only when neither CornerNormals nor VertexNormals exist.
+            // Compute per-triangle-scaled angle-weighted smooth normals only when neither CornerNormals nor VertexNormals exist.
             Vector3d[]? autoVertNormals = null;
             if (!useCornerNorm && !hasMeshNorm) {
-                autoVertNormals = ComputeScaleInvariantVertexNormals(mesh, liveTris, cancel, cancelGate, ref cancelled);
+                autoVertNormals = ComputeScaleInvariantVertexNormals(mesh, liveTris, faceNormals, cornerAngles, cancel, cancelGate, ref cancelled);
                 if (Volatile.Read(ref cancelled) != 0)
                     return Fail(MeshTangentsStatus.Cancelled, "Operation cancelled.");
             }
@@ -430,11 +451,17 @@ namespace g3
                 }
             }
 
-            double uvTolSq = double.IsPositiveInfinity(UvSeamTolerance) ? double.PositiveInfinity : UvSeamTolerance * UvSeamTolerance;
-            double clampedNormDeg = Math.Min(180.0, NormalSeamAngleDeg);
+            double uvTol = UvSeamTolerance;
+            double normDeg = NormalSeamAngleDeg;
+            double clampedNormDeg = Math.Min(180.0, normDeg);
             double normCosMin = clampedNormDeg >= 180.0 ? -1.0 : CoreMath.Cos(clampedNormDeg * MathUtil.Deg2Rad);
 
             var outTangents = new Vector4f[slotCount];
+            var triFallbackFlags = new int[maxTid];
+            for (int i = 0; i < liveTris.Length; ++i) {
+                if (degenerateFlags[i] != 0)
+                    triFallbackFlags[liveTris[i]] = 1;
+            }
 
             // Resolve each vertex independently: every corner slot belongs to exactly one vertex, so parallel == serial bit-for-bit.
             Action<int> resolveVertex = vid => {
@@ -464,28 +491,32 @@ namespace g3
                         continue;
                     }
 
-                    Vector3d projT = ProjectOrthoNormalized(triT[tid], n);
-                    Vector3d projB = ProjectOrthoNormalized(triB[tid], n);
-                    if (projT == Vector3d.Zero) {
+                    Vector3d projT = ProjectOrthoNormalized(triT[tid], n, DegenerateTangentRelTol);
+                    Vector3d projB = ProjectOrthoNormalized(triB[tid], n, DegenerateTangentRelTol);
+                    if (projT == Vector3d.Zero || projB == Vector3d.Zero) {
                         cornerT[i] = OrthonormalTangent(n);
                         cornerOrient[i] = true;
                         cornerValid[i] = false;
+                        Volatile.Write(ref triFallbackFlags[tid], 1);
                         continue;
                     }
 
-                    bool orient = true;
-                    if (projB != Vector3d.Zero) {
-                        double handed = n.Cross(projT).Dot(projB);
-                        orient = handed >= 0.0;
+                    double handed = n.Cross(projT).Dot(projB);
+                    if (Math.Abs(handed) <= DegenerateTangentRelTol || !MathUtil.IsFinite(handed)) {
+                        cornerT[i] = OrthonormalTangent(n);
+                        cornerOrient[i] = true;
+                        cornerValid[i] = false;
+                        Volatile.Write(ref triFallbackFlags[tid], 1);
+                        continue;
                     }
+
                     cornerT[i] = projT;
-                    cornerOrient[i] = orient;
+                    cornerOrient[i] = handed >= 0.0;
                     cornerValid[i] = true;
                 }
 
                 // Deterministic non-transitive clustering in ascending (tid, corner) order.
                 // Corners only merge when position (vid), UV, normal, and handedness sign all match.
-                var groupId = new int[count];
                 var groupHeads = new List<List<int>>(count);
                 for (int i = 0; i < count; ++i) {
                     int slotI = incidentSlots[start + i];
@@ -505,12 +536,11 @@ namespace g3
                                 break;
                             }
                             int slotJ = incidentSlots[start + j];
-                            Vector2d duv = uvI - resolvedUVs[slotJ];
-                            if (duv.x * duv.x + duv.y * duv.y > uvTolSq) {
+                            if (!UvsWithinTolerance(uvI, resolvedUVs[slotJ], uvTol)) {
                                 compatible = false;
                                 break;
                             }
-                            if (normCosMin > -1.0 && nI.Dot(resolvedNormals[slotJ]) < normCosMin) {
+                            if (!NormalsCompatible(nI, resolvedNormals[slotJ], normDeg, normCosMin)) {
                                 compatible = false;
                                 break;
                             }
@@ -521,13 +551,10 @@ namespace g3
                         }
                     }
 
-                    if (matched < 0) {
-                        matched = groupHeads.Count;
+                    if (matched < 0)
                         groupHeads.Add(new List<int> { i });
-                    } else {
+                    else
                         groupHeads[matched].Add(i);
-                    }
-                    groupId[i] = matched;
                 }
 
                 for (int g = 0; g < groupHeads.Count; ++g) {
@@ -537,6 +564,7 @@ namespace g3
                     float sign = orient ? 1.0f : -1.0f;
 
                     Vector3d sumT = Vector3d.Zero;
+                    double weightSum = 0.0;
                     bool anyValid = false;
                     for (int m = 0; m < members.Count; ++m) {
                         int idx = members[m];
@@ -546,18 +574,24 @@ namespace g3
                             if (!(w > 0.0) || !MathUtil.IsFinite(w))
                                 w = 1.0;
                             sumT += w * cornerT[idx];
+                            weightSum += w;
                             anyValid = true;
                         }
                     }
-                    Vector3d avgT = anyValid ? NormalizeSafe(sumT) : Vector3d.Zero;
+                    Vector3d avgT = Vector3d.Zero;
+                    if (anyValid && weightSum > 0.0 && sumT.Length > DegenerateTangentRelTol * weightSum)
+                        avgT = NormalizeSafe(sumT);
 
                     for (int m = 0; m < members.Count; ++m) {
                         int idx = members[m];
                         int slot = incidentSlots[start + idx];
                         Vector3d n = resolvedNormals[slot];
-                        Vector3d finalT = avgT != Vector3d.Zero ? ProjectOrthoNormalized(avgT, n) : Vector3d.Zero;
-                        if (finalT == Vector3d.Zero)
+                        Vector3d finalT = avgT != Vector3d.Zero ? ProjectOrthoNormalized(avgT, n, DegenerateTangentRelTol) : Vector3d.Zero;
+                        if (finalT == Vector3d.Zero) {
                             finalT = cornerT[idx];
+                            if (cornerValid[idx])
+                                Volatile.Write(ref triFallbackFlags[slot / 3], 1);
+                        }
                         if (finalT == Vector3d.Zero)
                             finalT = OrthonormalTangent(n);
                         outTangents[slot] = new Vector4f((float)finalT.x, (float)finalT.y, (float)finalT.z, sign);
@@ -575,10 +609,16 @@ namespace g3
             if (Volatile.Read(ref cancelled) != 0)
                 return Fail(MeshTangentsStatus.Cancelled, "Operation cancelled.");
 
+            int totalDegCount = 0;
+            for (int i = 0; i < liveTris.Length; ++i)
+                totalDegCount += triFallbackFlags[liveTris[i]];
+
             CornerTangents = outTangents;
             ResolvedCornerNormals = resolvedNormals;
             ResolvedCornerUVs = resolvedUVs;
-            DegenerateTriangleCount = degCount;
+            DegenerateTriangleCount = totalDegCount;
+            computedMesh = mesh;
+            computedMeshTimestamp = mesh.ShapeTimestamp;
             maxTriangleId = maxTid;
             maxVertexId = maxVid;
             Status = MeshTangentsStatus.Success;
@@ -589,14 +629,17 @@ namespace g3
         /// <summary>
         /// Splits shared mesh vertices wherever incident triangle corners disagree on UV, normal, tangent direction,
         /// or bitangent handedness sign, producing compact GPU-ready vertex and index arrays with packed <c>float[4 * V]</c> tangents.
+        /// Throws <see cref="InvalidOperationException"/> if <see cref="Compute"/> has not succeeded or <see cref="Mesh"/> changed since then.
         /// </summary>
         public MeshRenderLayout BuildRenderReadyLayout(
             double uvTolerance = DefaultGroupUvTolerance,
             double normalAngleDeg = DefaultGroupNormalAngleDeg,
             double tangentAngleDeg = DefaultLayoutTangentAngleDeg)
         {
-            if (Status != MeshTangentsStatus.Success || Mesh == null)
+            if (Status != MeshTangentsStatus.Success || Mesh == null || computedMesh == null)
                 throw new InvalidOperationException("MeshTangents has no valid result (call Compute() first).");
+            if (!ReferenceEquals(Mesh, computedMesh) || Mesh.ShapeTimestamp != computedMeshTimestamp)
+                throw new InvalidOperationException("MeshTangents input mesh was replaced or modified after Compute() (call Compute() again).");
             if (!MathUtil.IsFinite(uvTolerance) || uvTolerance < 0.0)
                 throw new ArgumentOutOfRangeException(nameof(uvTolerance), "uvTolerance must be finite and non-negative.");
             if (!MathUtil.IsFinite(normalAngleDeg) || normalAngleDeg < 0.0)
@@ -604,7 +647,7 @@ namespace g3
             if (!MathUtil.IsFinite(tangentAngleDeg) || tangentAngleDeg < 0.0)
                 throw new ArgumentOutOfRangeException(nameof(tangentAngleDeg), "tangentAngleDeg must be finite and non-negative.");
 
-            DMesh3 mesh = Mesh;
+            DMesh3 mesh = computedMesh;
             var liveTris = new int[mesh.TriangleCount];
             int ti = 0;
             foreach (int tid in mesh.TriangleIndices())
@@ -625,7 +668,6 @@ namespace g3
                 }
             }
 
-            double uvTolSq = double.IsPositiveInfinity(uvTolerance) ? double.PositiveInfinity : uvTolerance * uvTolerance;
             double clampedNormDeg = Math.Min(180.0, normalAngleDeg);
             double normCosMin = clampedNormDeg >= 180.0 ? -1.0 : CoreMath.Cos(clampedNormDeg * MathUtil.Deg2Rad);
             double clampedTanDeg = Math.Min(180.0, tangentAngleDeg);
@@ -667,21 +709,18 @@ namespace g3
                                 compat = false;
                                 break;
                             }
-                            Vector2d duv = uvA - ResolvedCornerUVs[slotB];
-                            if (duv.x * duv.x + duv.y * duv.y > uvTolSq) {
+                            if (!UvsWithinTolerance(uvA, ResolvedCornerUVs[slotB], uvTolerance)) {
                                 compat = false;
                                 break;
                             }
-                            if (normCosMin > -1.0 && nA.Dot(ResolvedCornerNormals[slotB]) < normCosMin) {
+                            if (!NormalsCompatible(nA, ResolvedCornerNormals[slotB], normalAngleDeg, normCosMin)) {
                                 compat = false;
                                 break;
                             }
-                            if (tanCosMin > -1.0) {
-                                Vector3d tvB = new Vector3d(tB.x, tB.y, tB.z);
-                                if (tvA.Dot(tvB) < tanCosMin) {
-                                    compat = false;
-                                    break;
-                                }
+                            Vector3d tvB = new Vector3d(tB.x, tB.y, tB.z);
+                            if (!NormalsCompatible(tvA, tvB, tangentAngleDeg, tanCosMin)) {
+                                compat = false;
+                                break;
                             }
                         }
                         if (compat) {
@@ -761,61 +800,116 @@ namespace g3
             ResolvedCornerNormals = Array.Empty<Vector3d>();
             ResolvedCornerUVs = Array.Empty<Vector2d>();
             DegenerateTriangleCount = 0;
+            computedMesh = null;
+            computedMeshTimestamp = 0;
             maxTriangleId = 0;
             maxVertexId = 0;
         }
 
         bool Fail(MeshTangentsStatus status, string error)
         {
+            ResetState();
             Status = status;
             Error = error;
-            CornerTangents = Array.Empty<Vector4f>();
-            ResolvedCornerNormals = Array.Empty<Vector3d>();
-            ResolvedCornerUVs = Array.Empty<Vector2d>();
-            DegenerateTriangleCount = 0;
-            maxTriangleId = 0;
-            maxVertexId = 0;
             return false;
         }
 
         static Vector3d[] ComputeScaleInvariantVertexNormals(
-            DMesh3 mesh, int[] liveTris, ProgressCancel? cancel, object cancelGate, ref int cancelled)
+            DMesh3 mesh,
+            int[] liveTris,
+            Vector3d[] faceNormals,
+            double[] cornerAngles,
+            ProgressCancel? cancel,
+            object cancelGate,
+            ref int cancelled)
         {
-            double maxEdge = 0.0;
-            for (int i = 0; i < liveTris.Length; ++i) {
-                if ((i & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
-                    return Array.Empty<Vector3d>();
-                Index3i tv = mesh.GetTriangle(liveTris[i]);
-                Vector3d p0 = mesh.GetVertex(tv.a);
-                Vector3d p1 = mesh.GetVertex(tv.b);
-                Vector3d p2 = mesh.GetVertex(tv.c);
-                double m = Math.Max(MaxAbs(p1 - p0), Math.Max(MaxAbs(p2 - p0), MaxAbs(p2 - p1)));
-                if (m > maxEdge && MathUtil.IsFinite(m))
-                    maxEdge = m;
-            }
-
             var accum = new Vector3d[mesh.MaxVertexID];
-            if (!(maxEdge > 0.0))
-                return accum;
-
-            int shift = -MathUtil.FloorLog2(maxEdge);
             for (int i = 0; i < liveTris.Length; ++i) {
                 if ((i & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
                     return Array.Empty<Vector3d>();
-                Index3i tv = mesh.GetTriangle(liveTris[i]);
-                Vector3d p0 = mesh.GetVertex(tv.a);
-                Vector3d p1 = mesh.GetVertex(tv.b);
-                Vector3d p2 = mesh.GetVertex(tv.c);
-                Vector3d e01 = ScalePow2(p1 - p0, shift);
-                Vector3d e02 = ScalePow2(p2 - p0, shift);
-                Vector3d areaNormal = e01.Cross(e02);
-                accum[tv.a] += areaNormal;
-                accum[tv.b] += areaNormal;
-                accum[tv.c] += areaNormal;
+                int tid = liveTris[i];
+                Vector3d fn = faceNormals[tid];
+                if (fn == Vector3d.Zero)
+                    continue;
+                Index3i tv = mesh.GetTriangle(tid);
+                int s0 = 3 * tid;
+                double w0 = cornerAngles[s0];
+                double w1 = cornerAngles[s0 + 1];
+                double w2 = cornerAngles[s0 + 2];
+                if (w0 > 0.0 && MathUtil.IsFinite(w0)) accum[tv.a] += w0 * fn;
+                if (w1 > 0.0 && MathUtil.IsFinite(w1)) accum[tv.b] += w1 * fn;
+                if (w2 > 0.0 && MathUtil.IsFinite(w2)) accum[tv.c] += w2 * fn;
             }
             for (int vid = 0; vid < accum.Length; ++vid)
                 accum[vid] = NormalizeSafe(accum[vid]);
             return accum;
+        }
+
+        static bool NormalsCompatible(Vector3d a, Vector3d b, double angleDeg, double cosMin)
+        {
+            if (angleDeg >= 180.0)
+                return true;
+            if (angleDeg == 0.0)
+                return a.x == b.x && a.y == b.y && a.z == b.z;
+            return a.Dot(b) >= cosMin;
+        }
+
+        static bool UvsWithinTolerance(Vector2d a, Vector2d b, double tol)
+        {
+            if (double.IsPositiveInfinity(tol))
+                return true;
+            if (tol == 0.0)
+                return a.x == b.x && a.y == b.y;
+            double maxCoord = Math.Max(Math.Max(Math.Abs(a.x), Math.Abs(b.x)), Math.Max(Math.Abs(a.y), Math.Abs(b.y)));
+            if (maxCoord > 0.25 * double.MaxValue) {
+                double hx = Math.Abs(0.5 * a.x - 0.5 * b.x);
+                double hy = Math.Abs(0.5 * a.y - 0.5 * b.y);
+                double htol = 0.5 * tol;
+                if (hx > htol || hy > htol)
+                    return false;
+                if (htol == 0.0)
+                    return hx == 0.0 && hy == 0.0;
+                double hsx = hx / htol;
+                double hsy = hy / htol;
+                return hsx * hsx + hsy * hsy <= 1.0;
+            }
+            double ax = Math.Abs(a.x - b.x);
+            double ay = Math.Abs(a.y - b.y);
+            if (ax > tol || ay > tol)
+                return false;
+            double sx = ax / tol;
+            double sy = ay / tol;
+            return sx * sx + sy * sy <= 1.0;
+        }
+
+        internal static void ComputeSafeTriangleEdges(
+            Vector3d p0, Vector3d p1, Vector3d p2, out Vector3d e01, out Vector3d e02, out Vector3d e12)
+        {
+            double maxCoord = Math.Max(MaxAbs(p0), Math.Max(MaxAbs(p1), MaxAbs(p2)));
+            if (maxCoord > 0.25 * double.MaxValue) {
+                Vector3d h0 = new Vector3d(0.5 * p0.x, 0.5 * p0.y, 0.5 * p0.z);
+                Vector3d h1 = new Vector3d(0.5 * p1.x, 0.5 * p1.y, 0.5 * p1.z);
+                Vector3d h2 = new Vector3d(0.5 * p2.x, 0.5 * p2.y, 0.5 * p2.z);
+                e01 = h1 - h0;
+                e02 = h2 - h0;
+                e12 = h2 - h1;
+            } else {
+                e01 = p1 - p0;
+                e02 = p2 - p0;
+                e12 = p2 - p1;
+            }
+        }
+
+        internal static Vector3d ComputeTriangleFaceNormal(Vector3d p0, Vector3d p1, Vector3d p2)
+        {
+            ComputeSafeTriangleEdges(p0, p1, p2, out Vector3d e01, out Vector3d e02, out _);
+            double maxEdge = Math.Max(MaxAbs(e01), MaxAbs(e02));
+            if (!(maxEdge > 0.0) || !MathUtil.IsFinite(maxEdge))
+                return Vector3d.Zero;
+            int shift = -MathUtil.FloorLog2(maxEdge);
+            Vector3d se01 = ScalePow2(e01, shift);
+            Vector3d se02 = ScalePow2(e02, shift);
+            return NormalizeSafe(se01.Cross(se02));
         }
 
         static double ComputeAngle(Vector3d u, Vector3d v)
@@ -892,9 +986,13 @@ namespace g3
             return IsFinite(u) ? u : Vector3d.Zero;
         }
 
-        internal static Vector3d ProjectOrthoNormalized(Vector3d v, Vector3d unitNormal)
+        internal static Vector3d ProjectOrthoNormalized(Vector3d v, Vector3d unitNormal, double minProjectedLength = 0.0)
         {
             Vector3d p = v - unitNormal * v.Dot(unitNormal);
+            if (!IsFinite(p))
+                return Vector3d.Zero;
+            if (minProjectedLength > 0.0 && p.Length <= minProjectedLength)
+                return Vector3d.Zero;
             Vector3d u = NormalizeSafe(p);
             if (u == Vector3d.Zero)
                 return Vector3d.Zero;

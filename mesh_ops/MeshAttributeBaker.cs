@@ -56,9 +56,16 @@ namespace g3
     /// </summary>
     /// <remarks>
     /// Internally shifts and scales both meshes by an exact power of two derived from the low-poly mesh's
-    /// used-triangle bounding box, so ray/distance queries avoid overflow/underflow at <c>2^-540</c>, <c>2^540</c>,
-    /// and far-from-origin offsets. Normal, AO, curvature, and coverage outputs are bit-identical across
-    /// uniform power-of-two scales, and parallel tile execution is bit-identical to serial execution.
+    /// used-triangle bounding box (using half-scaled spans near <c>double.MaxValue</c>), so ray/distance queries avoid
+    /// overflow/underflow at <c>2^-540</c>, <c>2^540</c>, and far-from-origin offsets. Normal, AO, curvature, and coverage
+    /// outputs are bit-identical across uniform power-of-two scales, and parallel tile execution is bit-identical to serial.
+    /// UVs are clipped strictly to <c>[0, 1]^2</c> (no wrap/tiling); overlapping UV triangles break ties deterministically
+    /// by lowest triangle ID. If no texels fall inside <c>[0, 1]^2</c> or hit the high-poly mesh, <see cref="Compute"/>
+    /// returns <see cref="MeshAttributeBakerStatus.Success"/> with neutral buffers and <see cref="CoveredTexelCount"/> set to <c>0</c>.
+    /// <see cref="Curvature"/> is multiplied by <c>sqrt(lowPolySurfaceArea / pi)</c> (invariant under translation, rotation,
+    /// and uniform scale; bit-identical across <c>2^k</c>).
+    /// <see cref="SignedHeight"/> and <see cref="Curvature"/> float32 outputs are clamped to <c>[-float.MaxValue, float.MaxValue]</c>
+    /// so extreme double scales (e.g. <c>2^540</c>) and near-zero slivers never produce <c>±Infinity</c> or <c>NaN</c>.
     /// </remarks>
     public sealed class MeshAttributeBaker
     {
@@ -74,6 +81,8 @@ namespace g3
         const double GoldenRatioFrac = 0.6180339887498949;
         // Exact 2 * pi multiplier matching MathUtil.TwoPI.
         const double TwoPi = MathUtil.TwoPI;
+        // Minimum AO ray distance relative to normalized low-poly diagonal so ray bias stays well above double ULP.
+        const double MinAoDistanceRelDiag = 1e-9;
 
         /// <summary>High-poly source mesh (never modified).</summary>
         public DMesh3? HighPoly { get; set; }
@@ -104,7 +113,7 @@ namespace g3
         public double AoMaxDistance { get; set; } = 0.0;
         /// <summary>Linear scale multiplier applied to <see cref="SignedHeight"/> output values (default <c>1.0</c>).</summary>
         public double HeightScale { get; set; } = 1.0;
-        /// <summary>Half-range used by <see cref="EncodeHeightRgba8"/> (<c>0</c> uses the automatic max ray distance).</summary>
+        /// <summary>Half-range used by <see cref="EncodeHeightRgba8"/> (<c>0</c> uses the automatic symmetric ray range).</summary>
         public double HeightRange { get; set; } = 0.0;
         /// <summary>When true, row <c>0</c> maps to UV <c>v = 1</c> (top-down image layout); default false maps row <c>0</c> to <c>v = 0</c>.</summary>
         public bool FlipV { get; set; } = false;
@@ -128,9 +137,9 @@ namespace g3
         public float[] ObjectSpaceNormals { get; private set; } = Array.Empty<float>();
         /// <summary>Baked ambient occlusion buffer (<c>float[W * H]</c>) when requested.</summary>
         public float[] AmbientOcclusion { get; private set; } = Array.Empty<float>();
-        /// <summary>Baked signed height buffer (<c>float[W * H]</c>) when requested.</summary>
+        /// <summary>Baked signed height buffer (<c>float[W * H]</c>, clamped to finite float32 range) when requested.</summary>
         public float[] SignedHeight { get; private set; } = Array.Empty<float>();
-        /// <summary>Baked scale-normalized signed mean curvature buffer (<c>float[W * H]</c>) when requested.</summary>
+        /// <summary>Baked scale-normalized signed mean curvature buffer (<c>float[W * H]</c>, clamped to finite float32 range) when requested.</summary>
         public float[] Curvature { get; private set; } = Array.Empty<float>();
 
         /// <summary>Number of originally covered texels (excluding dilated gutter texels).</summary>
@@ -217,13 +226,17 @@ namespace g3
             // Compute low-poly used-triangle bounds for exact power-of-two normalization.
             Vector3d bMin = new Vector3d(double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity);
             Vector3d bMax = new Vector3d(double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity);
-            int[] lowLiveTris = SortedTriangleIds(lowInput);
+            int[] lowLiveTris = SortedTriangleIds(lowInput, cancel, cancelGate, ref cancelled);
+            if (Volatile.Read(ref cancelled) != 0)
+                return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
             for (int i = 0; i < lowLiveTris.Length; ++i) {
                 if ((i & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
                     return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
                 Index3i tv = lowInput.GetTriangle(lowLiveTris[i]);
                 for (int k = 0; k < 3; ++k) {
                     int vid = k == 0 ? tv.a : (k == 1 ? tv.b : tv.c);
+                    if (!lowInput.IsVertex(vid))
+                        return Fail(MeshAttributeBakerStatus.InvalidInput, "LowPoly triangle references an invalid vertex ID.");
                     Vector3d p = lowInput.GetVertex(vid);
                     if (!MeshTangents.IsFinite(p))
                         return Fail(MeshAttributeBakerStatus.InvalidInput, "LowPoly mesh contains non-finite vertex positions.");
@@ -241,24 +254,39 @@ namespace g3
                 }
             }
 
-            Vector3d span = bMax - bMin;
+            // Use half-scaled span when bounds are near double.MaxValue so [-1e308, +1e308] never overflows.
+            bool hugeBounds = MeshTangents.MaxAbs(bMin) > 0.25 * double.MaxValue || MeshTangents.MaxAbs(bMax) > 0.25 * double.MaxValue;
+            Vector3d span = hugeBounds
+                ? new Vector3d(0.5 * bMax.x - 0.5 * bMin.x, 0.5 * bMax.y - 0.5 * bMin.y, 0.5 * bMax.z - 0.5 * bMin.z)
+                : (bMax - bMin);
             double maxExtent = Math.Max(span.x, Math.Max(span.y, span.z));
             if (!(maxExtent > 0.0) || !MathUtil.IsFinite(maxExtent))
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "LowPoly mesh has zero or non-finite bounding extent.");
 
             // Shift to center only when far from origin (keeps exact 2^k bit identity near origin and avoids cancellation at 1e8).
-            Vector3d center = bMin + 0.5 * span;
+            Vector3d center = hugeBounds
+                ? new Vector3d(0.5 * bMin.x + 0.5 * bMax.x, 0.5 * bMin.y + 0.5 * bMax.y, 0.5 * bMin.z + 0.5 * bMax.z)
+                : (bMin + 0.5 * span);
+            double fullMaxExtent = hugeBounds ? 2.0 * maxExtent : maxExtent;
             double centerMag = MeshTangents.MaxAbs(center);
-            Vector3d origin = centerMag > 2.0 * maxExtent ? center : Vector3d.Zero;
-            int scaleExp = -MathUtil.FloorLog2(maxExtent);
+            Vector3d origin = (hugeBounds || (MathUtil.IsFinite(fullMaxExtent) && centerMag > 2.0 * fullMaxExtent)) ? center : Vector3d.Zero;
+            int scaleExp = -MathUtil.FloorLog2(maxExtent) - (hugeBounds ? 1 : 0);
 
             // Build normalized working copies of low-poly and high-poly meshes (input meshes remain untouched).
-            DMesh3 lowWork = BuildNormalizedCopy(lowInput, lowLiveTris, origin, scaleExp, true, out _, out _, out string? lowErr);
+            DMesh3 lowWork = BuildNormalizedCopy(
+                lowInput, lowLiveTris, origin, scaleExp, true, cancel, cancelGate, ref cancelled, out _, out _, out string? lowErr);
+            if (Volatile.Read(ref cancelled) != 0)
+                return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
             if (lowErr != null)
                 return Fail(MeshAttributeBakerStatus.InvalidInput, lowErr);
 
-            int[] highLiveTris = SortedTriangleIds(highInput);
-            DMesh3 highWork = BuildNormalizedCopy(highInput, highLiveTris, origin, scaleExp, false, out _, out Vector3d[] highWorkNormals, out string? highErr);
+            int[] highLiveTris = SortedTriangleIds(highInput, cancel, cancelGate, ref cancelled);
+            if (Volatile.Read(ref cancelled) != 0)
+                return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
+            DMesh3 highWork = BuildNormalizedCopy(
+                highInput, highLiveTris, origin, scaleExp, false, cancel, cancelGate, ref cancelled, out _, out Vector3d[] highWorkNormals, out string? highErr);
+            if (Volatile.Read(ref cancelled) != 0)
+                return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
             if (highErr != null)
                 return Fail(MeshAttributeBakerStatus.InvalidInput, highErr);
 
@@ -280,35 +308,54 @@ namespace g3
             var highTree = new DMeshAABBTree3(highWork, autoBuild: true);
             int numLowTris = lowWork.TriangleCount;
 
-            Vector3d workSpan = MeshTangents.ScalePow2(span, scaleExp);
+            Vector3d workSpan = MeshTangents.ScalePow2(span, hugeBounds ? scaleExp + 1 : scaleExp);
             double workDiag = workSpan.Length;
             if (!(workDiag > 0.0) || !MathUtil.IsFinite(workDiag))
                 workDiag = 1.0;
 
             double cageOffsetLocal = MeshTangents.ScalePow2(CageOffset, scaleExp);
+            if (!MathUtil.IsFinite(cageOffsetLocal))
+                return Fail(MeshAttributeBakerStatus.InvalidInput, "Scaled CageOffset overflowed finite double precision.");
             double maxRayDistLocal = MaxRayDistance > 0.0
                 ? MeshTangents.ScalePow2(MaxRayDistance, scaleExp)
                 : (CageOffset > 0.0 ? 2.0 * cageOffsetLocal : 0.25 * workDiag);
+            if (!MathUtil.IsFinite(maxRayDistLocal))
+                return Fail(MeshAttributeBakerStatus.InvalidInput, "Scaled MaxRayDistance overflowed finite double precision.");
+            double cageRayLimit = MaxRayDistance > 0.0 ? cageOffsetLocal + maxRayDistLocal : 2.0 * cageOffsetLocal;
+            if (!MathUtil.IsFinite(cageRayLimit))
+                return Fail(MeshAttributeBakerStatus.InvalidInput, "Scaled cage ray limit overflowed finite double precision.");
             double aoMaxDistLocal = AoMaxDistance > 0.0
                 ? MeshTangents.ScalePow2(AoMaxDistance, scaleExp)
                 : 0.5 * workDiag;
+            if (!MathUtil.IsFinite(aoMaxDistLocal))
+                return Fail(MeshAttributeBakerStatus.InvalidInput, "Scaled AoMaxDistance overflowed finite double precision.");
+            if (wantAo && aoMaxDistLocal <= MinAoDistanceRelDiag * workDiag)
+                return Fail(MeshAttributeBakerStatus.InvalidInput, "AoMaxDistance is too small relative to mesh extent.");
             double aoBiasLocal = Math.Min(1e-4 * workDiag, 1e-3 * aoMaxDistLocal);
 
-            double worldAutoRange = HeightRange > 0.0
-                ? HeightRange
-                : MeshTangents.ScalePow2(maxRayDistLocal, -scaleExp) * HeightScale;
+            double worldAutoRange;
+            if (HeightRange > 0.0) {
+                worldAutoRange = HeightRange;
+            } else if (CageOffset > 0.0 && MaxRayDistance == 0.0) {
+                // Symmetric range [-CageOffset, +CageOffset] for default cage shoot distance 2 * CageOffset.
+                worldAutoRange = CageOffset * HeightScale;
+            } else {
+                worldAutoRange = MeshTangents.ScalePow2(maxRayDistLocal, -scaleExp) * HeightScale;
+            }
             lastAutoHeightRange = worldAutoRange > 0.0 && MathUtil.IsFinite(worldAutoRange) ? worldAutoRange : 1.0;
 
-            // Precompute high-poly triangle normals (fallback) and signed mean curvature per vertex if requested.
+            // Precompute high-poly triangle normals (local per-triangle scaling) and signed mean curvature per vertex if requested.
             var highFaceNormals = new Vector3d[highWork.MaxTriangleID];
             for (int tid = 0; tid < highWork.MaxTriangleID; ++tid) {
+                if ((tid & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
+                    return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
                 if (!highWork.IsTriangle(tid))
                     continue;
                 Index3i tv = highWork.GetTriangle(tid);
                 Vector3d a = highWork.GetVertex(tv.a);
                 Vector3d b = highWork.GetVertex(tv.b);
                 Vector3d c = highWork.GetVertex(tv.c);
-                highFaceNormals[tid] = MeshTangents.NormalizeSafe((b - a).Cross(c - a));
+                highFaceNormals[tid] = MeshTangents.ComputeTriangleFaceNormal(a, b, c);
             }
 
             double[]? highVertCurvature = null;
@@ -342,13 +389,22 @@ namespace g3
             int w = Width;
             int h = Height;
             bool flipV = FlipV;
+            double lowWorkArea = 0.0;
             for (int tid = 0; tid < numLowTris; ++tid) {
                 if ((tid & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
                     return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
                 Index3i tv = lowWork.GetTriangle(tid);
-                triPosA[tid] = lowWork.GetVertex(tv.a);
-                triPosB[tid] = lowWork.GetVertex(tv.b);
-                triPosC[tid] = lowWork.GetVertex(tv.c);
+                Vector3d vA = lowWork.GetVertex(tv.a);
+                Vector3d vB = lowWork.GetVertex(tv.b);
+                Vector3d vC = lowWork.GetVertex(tv.c);
+                triPosA[tid] = vA;
+                triPosB[tid] = vB;
+                triPosC[tid] = vC;
+                if (wantCurvature) {
+                    double triArea2 = (vB - vA).Cross(vC - vA).Length;
+                    if (triArea2 > 0.0 && MathUtil.IsFinite(triArea2))
+                        lowWorkArea += 0.5 * triArea2;
+                }
                 int s0 = 3 * tid;
                 triNormA[tid] = tangents.ResolvedCornerNormals[s0];
                 triNormB[tid] = tangents.ResolvedCornerNormals[s0 + 1];
@@ -387,6 +443,11 @@ namespace g3
                     list.Add(tid);
                 }
             }
+            double curvScale = (wantCurvature && lowWorkArea > 0.0 && MathUtil.IsFinite(lowWorkArea))
+                ? Math.Sqrt(lowWorkArea / Math.PI)
+                : 1.0;
+            if (!(curvScale > 0.0) || !MathUtil.IsFinite(curvScale))
+                curvScale = 1.0;
 
             // Allocate output buffers with deterministic neutral defaults.
             var coverage = new bool[pixelCount];
@@ -416,7 +477,6 @@ namespace g3
             int ss = SuperSampling;
             double greenSign = NormalConvention == NormalMapConvention.DirectX ? -1.0 : 1.0;
             bool useCage = CageOffset > 0.0;
-            double cageRayLimit = MaxRayDistance > 0.0 ? cageOffsetLocal + maxRayDistLocal : 2.0 * cageOffsetLocal;
             double heightMul = HeightScale;
 
             Action<int> processTile = tileIdx => {
@@ -694,11 +754,11 @@ namespace g3
                                 osNormals[bi + 2] = (float)n.z;
                             }
                             if (wantAo)
-                                aoBuf[gPix] = (float)(sumAo * inv);
+                                aoBuf[gPix] = ClampToFiniteFloat(sumAo * inv);
                             if (wantHeight)
-                                heightBuf[gPix] = (float)(sumHeight * inv);
+                                heightBuf[gPix] = ClampToFiniteFloat(sumHeight * inv);
                             if (wantCurvature)
-                                curvBuf[gPix] = (float)(sumCurv * inv);
+                                curvBuf[gPix] = ClampToFiniteFloat(sumCurv * inv * curvScale);
                         }
                     }
                 }
@@ -760,11 +820,16 @@ namespace g3
         public static byte[] EncodeNormalRgba8(float[] rgb, int width, int height)
         {
             if (rgb == null) throw new ArgumentNullException(nameof(rgb));
+            if (width < 1 || height < 1)
+                throw new ArgumentOutOfRangeException(nameof(width), "Width and height must be positive.");
             long px = (long)width * height;
-            if (width < 1 || height < 1 || rgb.Length < px * 3L)
+            if (px > int.MaxValue / 4)
+                throw new ArgumentOutOfRangeException(nameof(width), "Image buffer size exceeds Int32 range.");
+            if (rgb.Length < px * 3L)
                 throw new ArgumentException("Normal buffer length does not match width * height * 3.");
-            var rgba = new byte[checked((int)(px * 4L))];
-            for (int i = 0; i < (int)px; ++i) {
+            int count = (int)px;
+            var rgba = new byte[count * 4];
+            for (int i = 0; i < count; ++i) {
                 int s = 3 * i;
                 int d = 4 * i;
                 rgba[d] = FloatToByte01(rgb[s] * 0.5 + 0.5);
@@ -779,14 +844,34 @@ namespace g3
         public static byte[] EncodeScalarRgba8(float[] values, int width, int height, double minVal, double maxVal)
         {
             if (values == null) throw new ArgumentNullException(nameof(values));
+            if (width < 1 || height < 1)
+                throw new ArgumentOutOfRangeException(nameof(width), "Width and height must be positive.");
+            if (!MathUtil.IsFinite(minVal) || !MathUtil.IsFinite(maxVal))
+                throw new ArgumentOutOfRangeException(nameof(minVal), "minVal and maxVal must be finite.");
             long px = (long)width * height;
-            if (width < 1 || height < 1 || values.Length < px)
+            if (px > int.MaxValue / 4)
+                throw new ArgumentOutOfRangeException(nameof(width), "Image buffer size exceeds Int32 range.");
+            if (values.Length < px)
                 throw new ArgumentException("Scalar buffer length does not match width * height.");
-            double span = maxVal - minVal;
-            double inv = span > 0.0 && MathUtil.IsFinite(span) ? 1.0 / span : 0.0;
-            var rgba = new byte[checked((int)(px * 4L))];
-            for (int i = 0; i < (int)px; ++i) {
-                double t = inv > 0.0 ? (values[i] - minVal) * inv : 0.5;
+
+            double rawSpan = maxVal - minVal;
+            bool useHalf = !MathUtil.IsFinite(rawSpan) || Math.Max(Math.Abs(minVal), Math.Abs(maxVal)) > 0.25 * double.MaxValue;
+            double hMin = 0.5 * minVal;
+            double denom = useHalf ? (0.5 * maxVal - hMin) : rawSpan;
+            bool validSpan = denom > 0.0 && MathUtil.IsFinite(denom);
+
+            int count = (int)px;
+            var rgba = new byte[count * 4];
+            for (int i = 0; i < count; ++i) {
+                double v = values[i];
+                double t;
+                if (!validSpan || double.IsNaN(v)) {
+                    t = 0.5;
+                } else if (useHalf) {
+                    t = (0.5 * v - hMin) / denom;
+                } else {
+                    t = (v - minVal) / denom;
+                }
                 byte b = FloatToByte01(t);
                 int d = 4 * i;
                 rgba[d] = b;
@@ -868,6 +953,14 @@ namespace g3
             return false;
         }
 
+        static float ClampToFiniteFloat(double value)
+        {
+            if (double.IsNaN(value)) return 0.0f;
+            if (value >= float.MaxValue) return float.MaxValue;
+            if (value <= -float.MaxValue) return -float.MaxValue;
+            return (float)value;
+        }
+
         static byte FloatToByte01(double x)
         {
             if (double.IsNaN(x) || x <= 0.0) return 0;
@@ -890,6 +983,7 @@ namespace g3
             return dy < 0.0 || (dy == 0.0 && dx < 0.0);
         }
 
+        // DMeshAABBTree3.FindNearestHitTriangle does not expose out t on master, so re-evaluate on the winning triangle.
         static double HitParameter(DMesh3 mesh, int tid, ref Ray3d ray)
         {
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
@@ -899,12 +993,15 @@ namespace g3
             return double.MaxValue;
         }
 
-        static int[] SortedTriangleIds(DMesh3 mesh)
+        static int[] SortedTriangleIds(DMesh3 mesh, ProgressCancel? cancel, object cancelGate, ref int cancelled)
         {
             var tids = new int[mesh.TriangleCount];
             int idx = 0;
-            foreach (int tid in mesh.TriangleIndices())
+            foreach (int tid in mesh.TriangleIndices()) {
+                if ((idx & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
+                    return Array.Empty<int>();
                 tids[idx++] = tid;
+            }
             Array.Sort(tids);
             return tids;
         }
@@ -915,6 +1012,9 @@ namespace g3
             Vector3d origin,
             int scaleExp,
             bool copyUvs,
+            ProgressCancel? cancel,
+            object cancelGate,
+            ref int cancelled,
             out int[] oldToNew,
             out Vector3d[] outNormals,
             out string? error)
@@ -930,13 +1030,22 @@ namespace g3
 
             bool hasNorm = src.HasVertexNormals;
             var normList = new List<Vector3d>(src.VertexCount);
-            var n2o = new List<int>(src.VertexCount);
+            double originMax = MeshTangents.MaxAbs(origin);
 
             for (int i = 0; i < liveTris.Length; ++i) {
+                if ((i & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled)) {
+                    outNormals = Array.Empty<Vector3d>();
+                    return dst;
+                }
                 Index3i tv = src.GetTriangle(liveTris[i]);
                 int[] mapped = new int[3];
                 for (int k = 0; k < 3; ++k) {
                     int oldV = k == 0 ? tv.a : (k == 1 ? tv.b : tv.c);
+                    if (!src.IsVertex(oldV)) {
+                        outNormals = Array.Empty<Vector3d>();
+                        error = "Input mesh triangle references an invalid vertex ID.";
+                        return dst;
+                    }
                     int newV = oldToNew[oldV];
                     if (newV < 0) {
                         Vector3d p = src.GetVertex(oldV);
@@ -945,7 +1054,13 @@ namespace g3
                             error = "Input mesh contains non-finite vertex positions.";
                             return dst;
                         }
-                        Vector3d wp = MeshTangents.ScalePow2(p - origin, scaleExp);
+                        Vector3d wp;
+                        if (Math.Max(MeshTangents.MaxAbs(p), originMax) > 0.25 * double.MaxValue) {
+                            Vector3d halfDiff = new Vector3d(0.5 * p.x - 0.5 * origin.x, 0.5 * p.y - 0.5 * origin.y, 0.5 * p.z - 0.5 * origin.z);
+                            wp = MeshTangents.ScalePow2(halfDiff, scaleExp + 1);
+                        } else {
+                            wp = MeshTangents.ScalePow2(p - origin, scaleExp);
+                        }
                         if (!MeshTangents.IsFinite(wp)) {
                             outNormals = Array.Empty<Vector3d>();
                             error = "Normalized mesh coordinates overflowed finite double precision.";
@@ -965,7 +1080,6 @@ namespace g3
                             n = MeshTangents.NormalizeSafe(new Vector3d(nf.x, nf.y, nf.z));
                         }
                         normList.Add(n);
-                        n2o.Add(oldV);
                         oldToNew[oldV] = newV;
                     }
                     mapped[k] = newV;
@@ -981,14 +1095,21 @@ namespace g3
             if (!hasNorm) {
                 var accum = new Vector3d[dst.VertexCount];
                 for (int tid = 0; tid < dst.TriangleCount; ++tid) {
+                    if ((tid & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled)) {
+                        outNormals = Array.Empty<Vector3d>();
+                        return dst;
+                    }
                     Index3i tv = dst.GetTriangle(tid);
                     Vector3d a = dst.GetVertex(tv.a);
                     Vector3d b = dst.GetVertex(tv.b);
                     Vector3d c = dst.GetVertex(tv.c);
-                    Vector3d an = (b - a).Cross(c - a);
-                    accum[tv.a] += an;
-                    accum[tv.b] += an;
-                    accum[tv.c] += an;
+                    // Per-triangle local scaling prevents underflow/overflow on mixed-scale triangles.
+                    Vector3d fn = MeshTangents.ComputeTriangleFaceNormal(a, b, c);
+                    if (fn == Vector3d.Zero)
+                        continue;
+                    accum[tv.a] += fn;
+                    accum[tv.b] += fn;
+                    accum[tv.c] += fn;
                 }
                 for (int v = 0; v < accum.Length; ++v)
                     normList[v] = MeshTangents.NormalizeSafe(accum[v]);
@@ -1019,7 +1140,10 @@ namespace g3
                 Vector3d a = mesh.GetVertex(tv.a);
                 Vector3d b = mesh.GetVertex(tv.b);
                 Vector3d c = mesh.GetVertex(tv.c);
-                double areaThird = (b - a).Cross(c - a).Length * (1.0 / 6.0);
+                MeshTangents.ComputeSafeTriangleEdges(a, b, c, out Vector3d e01, out Vector3d e02, out _);
+                double areaThird = e01.Cross(e02).Length * (1.0 / 6.0);
+                if (!(areaThird > 0.0) || !MathUtil.IsFinite(areaThird))
+                    continue;
                 areaSum[tv.a] += areaThird;
                 areaSum[tv.b] += areaThird;
                 areaSum[tv.c] += areaThird;
@@ -1040,7 +1164,9 @@ namespace g3
                 double len = edge.Length;
                 if (!(len > 0.0) || !MathUtil.IsFinite(len))
                     continue;
-                Vector3d eDir = edge / len;
+                Vector3d eDir = MeshTangents.NormalizeSafe(edge);
+                if (eDir == Vector3d.Zero)
+                    continue;
 
                 Index3i ta = mesh.GetTriangle(et.a);
                 bool aHasForward = HasDirectedEdge(ta, ev.a, ev.b);
@@ -1053,14 +1179,19 @@ namespace g3
                 double cosA = n0.Dot(n1);
                 double angle = CoreMath.Atan2(signedSin, cosA);
                 double edgeContrib = 0.25 * len * angle;
+                if (!MathUtil.IsFinite(edgeContrib))
+                    continue;
                 curvSum[ev.a] += edgeContrib;
                 curvSum[ev.b] += edgeContrib;
             }
 
             var meanCurv = new double[nv];
             for (int v = 0; v < nv; ++v) {
-                if (areaSum[v] > 0.0 && MathUtil.IsFinite(areaSum[v]))
-                    meanCurv[v] = curvSum[v] / areaSum[v];
+                if (areaSum[v] > 0.0 && MathUtil.IsFinite(areaSum[v]) && MathUtil.IsFinite(curvSum[v])) {
+                    double q = curvSum[v] / areaSum[v];
+                    if (MathUtil.IsFinite(q))
+                        meanCurv[v] = ClampToFiniteFloat(q);
+                }
             }
             return meanCurv;
         }
@@ -1079,7 +1210,7 @@ namespace g3
                 double u = (i + 0.5) / count;
                 double r = Math.Sqrt(u);
                 double z = Math.Sqrt(Math.Max(0.0, 1.0 - u));
-                double frac = (i * GoldenRatioFrac);
+                double frac = i * GoldenRatioFrac;
                 frac -= Math.Floor(frac);
                 double phi = frac * TwoPi;
                 double x = r * CoreMath.Cos(phi);
@@ -1167,7 +1298,7 @@ namespace g3
                     int nIdx = nextFrontier[i];
                     int nx = nIdx % w;
                     int ny = nIdx / w;
-                    int count = 0;
+                    int cTs = 0, cOs = 0, cAo = 0, cH = 0, cC = 0;
                     Vector3d sumTs = Vector3d.Zero;
                     Vector3d sumOs = Vector3d.Zero;
                     double sumAo = 0.0;
@@ -1185,41 +1316,54 @@ namespace g3
                             int srcIdx = yrow + xx;
                             if (!filled[srcIdx])
                                 continue;
-                            count++;
                             if (tsNormals != null) {
                                 int bi = 3 * srcIdx;
-                                sumTs += new Vector3d(tsNormals[bi], tsNormals[bi + 1], tsNormals[bi + 2]);
+                                float vx = tsNormals[bi], vy = tsNormals[bi + 1], vz = tsNormals[bi + 2];
+                                if (MathUtil.IsFinite(vx) && MathUtil.IsFinite(vy) && MathUtil.IsFinite(vz)) {
+                                    sumTs += new Vector3d(vx, vy, vz);
+                                    cTs++;
+                                }
                             }
                             if (osNormals != null) {
                                 int bi = 3 * srcIdx;
-                                sumOs += new Vector3d(osNormals[bi], osNormals[bi + 1], osNormals[bi + 2]);
+                                float vx = osNormals[bi], vy = osNormals[bi + 1], vz = osNormals[bi + 2];
+                                if (MathUtil.IsFinite(vx) && MathUtil.IsFinite(vy) && MathUtil.IsFinite(vz)) {
+                                    sumOs += new Vector3d(vx, vy, vz);
+                                    cOs++;
+                                }
                             }
-                            if (aoBuf != null) sumAo += aoBuf[srcIdx];
-                            if (heightBuf != null) sumH += heightBuf[srcIdx];
-                            if (curvBuf != null) sumC += curvBuf[srcIdx];
+                            if (aoBuf != null && MathUtil.IsFinite(aoBuf[srcIdx])) {
+                                sumAo += aoBuf[srcIdx];
+                                cAo++;
+                            }
+                            if (heightBuf != null && MathUtil.IsFinite(heightBuf[srcIdx])) {
+                                sumH += heightBuf[srcIdx];
+                                cH++;
+                            }
+                            if (curvBuf != null && MathUtil.IsFinite(curvBuf[srcIdx])) {
+                                sumC += curvBuf[srcIdx];
+                                cC++;
+                            }
                         }
                     }
 
-                    if (count == 0)
-                        continue;
-                    double inv = 1.0 / count;
                     if (ringTs != null) {
-                        Vector3d u = MeshTangents.NormalizeSafe(sumTs);
+                        Vector3d u = cTs > 0 ? MeshTangents.NormalizeSafe(sumTs) : Vector3d.AxisZ;
                         if (u == Vector3d.Zero) u = Vector3d.AxisZ;
                         ringTs[3 * i] = (float)u.x;
                         ringTs[3 * i + 1] = (float)u.y;
                         ringTs[3 * i + 2] = (float)u.z;
                     }
                     if (ringOs != null) {
-                        Vector3d u = MeshTangents.NormalizeSafe(sumOs);
+                        Vector3d u = cOs > 0 ? MeshTangents.NormalizeSafe(sumOs) : Vector3d.AxisY;
                         if (u == Vector3d.Zero) u = Vector3d.AxisY;
                         ringOs[3 * i] = (float)u.x;
                         ringOs[3 * i + 1] = (float)u.y;
                         ringOs[3 * i + 2] = (float)u.z;
                     }
-                    if (ringAo != null) ringAo[i] = (float)(sumAo * inv);
-                    if (ringHeight != null) ringHeight[i] = (float)(sumH * inv);
-                    if (ringCurv != null) ringCurv[i] = (float)(sumC * inv);
+                    if (ringAo != null) ringAo[i] = cAo > 0 ? ClampToFiniteFloat(sumAo / cAo) : 1.0f;
+                    if (ringHeight != null) ringHeight[i] = cH > 0 ? ClampToFiniteFloat(sumH / cH) : 0.0f;
+                    if (ringCurv != null) ringCurv[i] = cC > 0 ? ClampToFiniteFloat(sumC / cC) : 0.0f;
                 }
 
                 for (int i = 0; i < ringCount; ++i) {

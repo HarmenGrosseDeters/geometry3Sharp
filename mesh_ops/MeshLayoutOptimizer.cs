@@ -161,10 +161,11 @@ namespace g3
                     maxVert = v;
             }
 
-            // Track unique vertices safely without overflowing if caller passes sparse high indices.
+            // Track unique vertices safely without allocating oversized arrays for sparse high indices.
             long maxVertLong = (long)maxVert + 1L;
+            long boolLimit = Math.Min(16_000_000L, Math.Max(65_536L, (long)indices.Length * 4L));
             int uniqueVerts;
-            if (maxVertLong <= 16_000_000L) {
+            if (maxVertLong <= boolLimit) {
                 var seen = new bool[(int)maxVertLong];
                 uniqueVerts = 0;
                 for (int i = 0; i < indices.Length; ++i) {
@@ -386,6 +387,8 @@ namespace g3
             var cursor = new int[vertexCount];
             Array.Copy(vtxOffsets, cursor, vertexCount);
             var vtxTris = new int[vtxOffsets[vertexCount]];
+            var vtxTriCorner = new byte[vtxOffsets[vertexCount]];
+            var vtxTriSlot = NewFilledArray(numTris * 3, -1);
             for (int t = 0; t < numTris; ++t) {
                 if ((t & 511) == 0 && cancel != null && cancel.Cancelled())
                     return Fail(MeshLayoutOptimizerStatus.Cancelled, "Operation cancelled.");
@@ -393,18 +396,28 @@ namespace g3
                 int v0 = sourceIndices[b];
                 int v1 = sourceIndices[b + 1];
                 int v2 = sourceIndices[b + 2];
-                vtxTris[cursor[v0]++] = t;
-                if (v1 != v0)
-                    vtxTris[cursor[v1]++] = t;
-                if (v2 != v0 && v2 != v1)
-                    vtxTris[cursor[v2]++] = t;
+                int p0 = cursor[v0]++;
+                vtxTris[p0] = t;
+                vtxTriCorner[p0] = 0;
+                vtxTriSlot[b] = p0;
+                if (v1 != v0) {
+                    int p1 = cursor[v1]++;
+                    vtxTris[p1] = t;
+                    vtxTriCorner[p1] = 1;
+                    vtxTriSlot[b + 1] = p1;
+                }
+                if (v2 != v0 && v2 != v1) {
+                    int p2 = cursor[v2]++;
+                    vtxTris[p2] = t;
+                    vtxTriCorner[p2] = 2;
+                    vtxTriSlot[b + 2] = p2;
+                }
             }
 
             double[] cacheScoreTable = BuildCacheScoreTable(CacheSize);
             double[] valenceBoostTable = BuildValenceBoostTable(PrecomputedValenceTableSize);
 
             var vtxScore = new double[vertexCount];
-            var cachePos = NewFilledArray(vertexCount, -1);
             for (int v = 0; v < vertexCount; ++v)
                 vtxScore[v] = ComputeVertexScore(-1, activeCount[v], cacheScoreTable, valenceBoostTable);
 
@@ -462,12 +475,12 @@ namespace g3
                 int v1 = sourceIndices[b + 1];
                 int v2 = sourceIndices[b + 2];
 
-                // Remove bestTri from active triangle slices via swap-with-last.
-                RemoveActiveTri(v0, bestTri, vtxOffsets, activeCount, vtxTris);
+                // Remove bestTri from active triangle slices in O(1) via tracked swap-with-last.
+                RemoveActiveTri(v0, b, vtxOffsets, activeCount, vtxTris, vtxTriCorner, vtxTriSlot);
                 if (v1 != v0)
-                    RemoveActiveTri(v1, bestTri, vtxOffsets, activeCount, vtxTris);
+                    RemoveActiveTri(v1, b + 1, vtxOffsets, activeCount, vtxTris, vtxTriCorner, vtxTriSlot);
                 if (v2 != v0 && v2 != v1)
-                    RemoveActiveTri(v2, bestTri, vtxOffsets, activeCount, vtxTris);
+                    RemoveActiveTri(v2, b + 2, vtxOffsets, activeCount, vtxTris, vtxTriCorner, vtxTriSlot);
 
                 // Move triangle's distinct vertices to the front of the LRU cache while preserving evicted slots up to CacheSize + 3.
                 int newCount = 0;
@@ -487,11 +500,10 @@ namespace g3
                 tmpLru = swap;
                 lruCount = newCount;
 
-                // Update cache positions and vertex scores for all entries including up-to-3 evicted vertices.
+                // Update vertex scores for all entries including up-to-3 evicted vertices.
                 for (int i = 0; i < lruCount; ++i) {
                     int v = lru[i];
                     int pos = i < CacheSize ? i : -1;
-                    cachePos[v] = pos;
                     vtxScore[v] = ComputeVertexScore(pos, activeCount[v], cacheScoreTable, valenceBoostTable);
                 }
 
@@ -672,18 +684,22 @@ namespace g3
             return dst;
         }
 
-        static void RemoveActiveTri(int vid, int tid, int[] vtxOffsets, int[] activeCount, int[] vtxTris)
+        static void RemoveActiveTri(int vid, int triCornerIndex, int[] vtxOffsets, int[] activeCount, int[] vtxTris, byte[] vtxTriCorner, int[] vtxTriSlot)
         {
-            int start = vtxOffsets[vid];
-            int count = activeCount[vid];
-            for (int i = 0; i < count; ++i) {
-                if (vtxTris[start + i] == tid) {
-                    int last = count - 1;
-                    vtxTris[start + i] = vtxTris[start + last];
-                    activeCount[vid] = last;
-                    return;
-                }
+            int pos = vtxTriSlot[triCornerIndex];
+            if (pos < 0)
+                return;
+            int last = activeCount[vid] - 1;
+            int lastPos = vtxOffsets[vid] + last;
+            if (pos < lastPos) {
+                int movedTri = vtxTris[lastPos];
+                byte movedCorner = vtxTriCorner[lastPos];
+                vtxTris[pos] = movedTri;
+                vtxTriCorner[pos] = movedCorner;
+                vtxTriSlot[3 * movedTri + movedCorner] = pos;
             }
+            vtxTriSlot[triCornerIndex] = -1;
+            activeCount[vid] = last;
         }
 
         static double[] BuildCacheScoreTable(int cacheSize)

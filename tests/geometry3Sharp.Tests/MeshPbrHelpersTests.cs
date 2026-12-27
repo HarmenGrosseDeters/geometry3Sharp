@@ -421,7 +421,7 @@ namespace geometry3Sharp.Tests
         public void MeshTangents_ReuseCancellationAndParallelDeterminism()
         {
             DMesh3 meshA = MakeTexturedQuad();
-            DMesh3 meshB = MakeAtlasCubeSphere(4, 1.0);
+            DMesh3 meshB = MakeAtlasCubeSphere(6, 1.0);
 
             // Parallel vs serial bit-identical + order adversary.
             var mtPar = new MeshTangents(meshB) { Parallel = true };
@@ -437,13 +437,15 @@ namespace geometry3Sharp.Tests
             Assert.True(reused.Compute());
             Assert.Equal(mtSer.CornerTangents, reused.CornerTangents);
 
-            // Mid-loop cancellation then clean reuse.
+            // Deep mid-loop cancellation (inside main triangle/vertex passes) then clean reuse.
+            reused.Parallel = false;
             int checks = 0;
-            reused.Cancel = new ProgressCancel(() => ++checks >= 2);
+            reused.Cancel = new ProgressCancel(() => ++checks >= 8);
             Assert.False(reused.Compute());
             Assert.Equal(MeshTangentsStatus.Cancelled, reused.Status);
             Assert.Empty(reused.CornerTangents);
             reused.Cancel = null;
+            reused.Parallel = true;
             Assert.True(reused.Compute());
             Assert.Equal(mtSer.CornerTangents, reused.CornerTangents);
 
@@ -578,9 +580,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(fresh.ResultIndices, optA.ResultIndices);
             Assert.Equal(fresh.OldToNewVertex, optA.OldToNewVertex);
 
-            // Mid-loop cancellation then reuse.
+            // Deep mid-loop cancellation (inside Forsyth triangle emission loop) then reuse.
             int checks = 0;
-            optA.Cancel = new ProgressCancel(() => ++checks >= 2);
+            optA.Cancel = new ProgressCancel(() => ++checks >= 9);
             Assert.False(optA.Compute());
             Assert.Equal(MeshLayoutOptimizerStatus.Cancelled, optA.Status);
             Assert.Empty(optA.ResultIndices);
@@ -599,16 +601,53 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // Reconstruct analytic radial unit normal for a texel inside the 3x2 atlas layout of MakeAtlasCubeSphere.
+        static bool TryAtlasCubeSphereNormal(double u, double v, out Vector3d normal)
+        {
+            normal = Vector3d.Zero;
+            double cellW = 1.0 / 3.0;
+            double cellH = 0.5;
+            double pad = 0.04;
+            int col = Math.Min(2, Math.Max(0, (int)(u / cellW)));
+            int row = Math.Min(1, Math.Max(0, (int)(v / cellH)));
+            double u0 = col * cellW + pad * cellW;
+            double u1 = (col + 1) * cellW - pad * cellW;
+            double v0 = row * cellH + pad * cellH;
+            double v1 = (row + 1) * cellH - pad * cellH;
+            if (u < u0 || u > u1 || v < v0 || v > v1)
+                return false;
+            double sx = ((u - u0) / (u1 - u0)) * 2.0 - 1.0;
+            double sy = ((v - v0) / (v1 - v0)) * 2.0 - 1.0;
+            int f = row * 3 + col;
+            Vector3d[] normals = {
+                new Vector3d(1, 0, 0), new Vector3d(-1, 0, 0),
+                new Vector3d(0, 1, 0), new Vector3d(0, -1, 0),
+                new Vector3d(0, 0, 1), new Vector3d(0, 0, -1)
+            };
+            Vector3d[] uAxes = {
+                new Vector3d(0, 0, -1), new Vector3d(0, 0, 1),
+                new Vector3d(1, 0, 0),  new Vector3d(1, 0, 0),
+                new Vector3d(1, 0, 0),  new Vector3d(-1, 0, 0)
+            };
+            Vector3d[] vAxes = {
+                new Vector3d(0, 1, 0),  new Vector3d(0, 1, 0),
+                new Vector3d(0, 0, -1), new Vector3d(0, 0, 1),
+                new Vector3d(0, 1, 0),  new Vector3d(0, 1, 0)
+            };
+            normal = (normals[f] + sx * uAxes[f] + sy * vAxes[f]).Normalized;
+            return true;
+        }
+
         // ---- MeshAttributeBaker Tests ----
 
         [Fact]
         public void MeshAttributeBaker_SphereNormalMapAccuracy_AndOpenGLvsDirectXFlip()
         {
-            DMesh3 low = MakeAtlasCubeSphere(1, 1.0);
+            DMesh3 low = MakeAtlasCubeSphere(2, 1.0);
             DMesh3 high = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 16 }.Generate().MakeDMesh();
             MeshNormals.QuickCompute(high);
 
-            // Tilted plane high-poly guarantees non-zero green channel so OpenGL vs DirectX flip is strictly tested.
+            // Tilted plane z = 0.25*y has normal ~ normalize(0, -0.25, +1): OpenGL (+Y) green < 0, DirectX (-Y) green > 0.
             DMesh3 flatLow = MakeTexturedQuad(false, 0.0);
             DMesh3 tiltedHigh = MakeHeightGrid(8, (x, y) => 0.25 * y);
 
@@ -631,7 +670,6 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(dxBaker.Compute(), dxBaker.Error);
 
-            double maxGreenAbs = 0.0;
             for (int i = 0; i < glBaker.CoverageMask.Length; ++i) {
                 if (!glBaker.CoverageMask[i])
                     continue;
@@ -639,10 +677,42 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(glBaker.TangentSpaceNormals[b], dxBaker.TangentSpaceNormals[b]);
                 Assert.Equal(-glBaker.TangentSpaceNormals[b + 1], dxBaker.TangentSpaceNormals[b + 1]);
                 Assert.Equal(glBaker.TangentSpaceNormals[b + 2], dxBaker.TangentSpaceNormals[b + 2]);
-                if (Math.Abs(glBaker.TangentSpaceNormals[b + 1]) > maxGreenAbs)
-                    maxGreenAbs = Math.Abs(glBaker.TangentSpaceNormals[b + 1]);
+                Assert.True(glBaker.TangentSpaceNormals[b + 1] < -0.2f, $"expected negative OpenGL green, got {glBaker.TangentSpaceNormals[b + 1]}");
+                Assert.True(dxBaker.TangentSpaceNormals[b + 1] > 0.2f, $"expected positive DirectX green, got {dxBaker.TangentSpaceNormals[b + 1]}");
             }
-            Assert.True(maxGreenAbs > 0.2, $"expected strong green slope component, got {maxGreenAbs}");
+
+            // FlipV = true mirrors UV rasterization vertically while preserving tangent-space normal sign.
+            DMesh3 asymLow = new DMesh3();
+            asymLow.EnableVertexNormals(Vector3f.AxisZ);
+            asymLow.EnableVertexUVs(Vector2f.Zero);
+            int av0 = asymLow.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.1f, 0.1f)));
+            int av1 = asymLow.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.9f, 0.1f)));
+            int av2 = asymLow.AppendVertex(new NewVertexInfo(new Vector3d(1, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.9f, 0.45f)));
+            int av3 = asymLow.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.1f, 0.45f)));
+            asymLow.AppendTriangle(av0, av1, av2);
+            asymLow.AppendTriangle(av0, av2, av3);
+            var flipOff = new MeshAttributeBaker(tiltedHigh, asymLow) {
+                Width = 32, Height = 32, DilationPixels = 0, FlipV = false, Channels = BakeChannels.TangentSpaceNormal
+            };
+            var flipOn = new MeshAttributeBaker(tiltedHigh, asymLow) {
+                Width = 32, Height = 32, DilationPixels = 0, FlipV = true, Channels = BakeChannels.TangentSpaceNormal
+            };
+            Assert.True(flipOff.Compute(), flipOff.Error);
+            Assert.True(flipOn.Compute(), flipOn.Error);
+            Assert.Equal(flipOff.CoveredTexelCount, flipOn.CoveredTexelCount);
+            int flippedCoveredDiff = 0;
+            for (int y = 0; y < 32; ++y) {
+                for (int x = 0; x < 32; ++x) {
+                    int i0 = y * 32 + x;
+                    int i1 = (31 - y) * 32 + x;
+                    Assert.Equal(flipOff.CoverageMask[i0], flipOn.CoverageMask[i1]);
+                    if (flipOff.CoverageMask[i0]) {
+                        Assert.InRange(Math.Abs(flipOff.TangentSpaceNormals[3 * i0 + 1] - flipOn.TangentSpaceNormals[3 * i1 + 1]), 0.0, 1e-5);
+                        if (!flipOn.CoverageMask[i0]) flippedCoveredDiff++;
+                    }
+                }
+            }
+            Assert.True(flippedCoveredDiff > 100);
 
             // High-poly sphere baked onto low-poly atlas cube-sphere: object-space normal matches analytic radial direction.
             var sphereBaker = new MeshAttributeBaker(high, low) {
@@ -655,17 +725,40 @@ namespace geometry3Sharp.Tests
             Assert.True(sphereBaker.Compute(), sphereBaker.Error);
             Assert.True(sphereBaker.CoveredTexelCount > 1500);
             Assert.True(sphereBaker.DilatedTexelCount > 0);
-            for (int i = 0; i < sphereBaker.CoverageMask.Length; ++i) {
-                if (!sphereBaker.CoverageMask[i]) continue;
-                int b = 3 * i;
-                float nx = sphereBaker.TangentSpaceNormals[b], ny = sphereBaker.TangentSpaceNormals[b + 1], nz = sphereBaker.TangentSpaceNormals[b + 2];
-                Assert.InRange(Math.Abs(Math.Sqrt(nx * nx + ny * ny + nz * nz) - 1.0), 0.0, 1e-5);
-                Assert.True(nz > 0.4f, $"expected outward tangent-space z, got {nz}");
-            }
+            int radialChecked = 0;
+            for (int y = 0; y < 64; ++y) {
+                for (int x = 0; x < 64; ++x) {
+                    int i = y * 64 + x;
+                    if (!sphereBaker.CoverageMask[i]) continue;
+                    int b = 3 * i;
+                    float nx = sphereBaker.TangentSpaceNormals[b], ny = sphereBaker.TangentSpaceNormals[b + 1], nz = sphereBaker.TangentSpaceNormals[b + 2];
+                    Assert.InRange(Math.Abs(Math.Sqrt(nx * nx + ny * ny + nz * nz) - 1.0), 0.0, 1e-5);
+                    Assert.True(nz > 0.7f, $"expected outward tangent-space z, got {nz}");
 
-            // RGBA8 encoding check.
-            byte[] rgba = sphereBaker.EncodeTangentSpaceNormalsRgba8();
-            Assert.Equal(64 * 64 * 4, rgba.Length);
+                    Vector3d osN = new Vector3d(
+                        sphereBaker.ObjectSpaceNormals[b],
+                        sphereBaker.ObjectSpaceNormals[b + 1],
+                        sphereBaker.ObjectSpaceNormals[b + 2]);
+                    if (TryAtlasCubeSphereNormal((x + 0.5) / 64.0, (y + 0.5) / 64.0, out Vector3d expected)) {
+                        Assert.True(osN.Dot(expected) > 0.92, $"object normal {osN} diverged from analytic {expected}");
+                        radialChecked++;
+                    }
+                }
+            }
+            Assert.True(radialChecked > 1000);
+
+            // Verify actual pixel values of tangent-space and object-space RGBA8 encoders.
+            byte[] tsRgba = sphereBaker.EncodeTangentSpaceNormalsRgba8();
+            byte[] osRgba = sphereBaker.EncodeObjectSpaceNormalsRgba8();
+            Assert.Equal(64 * 64 * 4, tsRgba.Length);
+            Assert.Equal(64 * 64 * 4, osRgba.Length);
+            int sampleCov = Array.IndexOf(sphereBaker.CoverageMask, true);
+            Assert.True(sampleCov >= 0);
+            Assert.Equal(255, tsRgba[4 * sampleCov + 3]);
+            Assert.Equal(255, osRgba[4 * sampleCov + 3]);
+            Assert.InRange(Math.Abs(tsRgba[4 * sampleCov] - (int)(sphereBaker.TangentSpaceNormals[3 * sampleCov] * 127.5 + 128.0)), 0, 2);
+            Assert.InRange(Math.Abs(osRgba[4 * sampleCov + 1] - (int)(sphereBaker.ObjectSpaceNormals[3 * sampleCov + 1] * 127.5 + 128.0)), 0, 2);
+            Assert.InRange(Math.Abs(osRgba[4 * sampleCov + 2] - (int)(sphereBaker.ObjectSpaceNormals[3 * sampleCov + 2] * 127.5 + 128.0)), 0, 2);
         }
 
         [Fact]
@@ -697,7 +790,14 @@ namespace geometry3Sharp.Tests
             double meanConcave = MeanCovered(concaveBake.AmbientOcclusion, concaveBake.CoverageMask);
             Assert.True(meanConvex > 0.9, $"expected convex sphere AO near 1, got {meanConvex}");
             Assert.True(meanConcave < meanConvex - 0.15, $"expected concave bowl darker: concave={meanConcave}, convex={meanConvex}");
-            Assert.Equal(32 * 32 * 4, concaveBake.EncodeAoRgba8().Length);
+
+            byte[] convexRgba = convexBake.EncodeAoRgba8();
+            byte[] concaveRgba = concaveBake.EncodeAoRgba8();
+            Assert.Equal(32 * 32 * 4, concaveRgba.Length);
+            double meanConvexByte = MeanCoveredByteR(convexRgba, convexBake.CoverageMask);
+            double meanConcaveByte = MeanCoveredByteR(concaveRgba, concaveBake.CoverageMask);
+            Assert.True(meanConvexByte > 230.0, $"expected bright convex AO bytes, got {meanConvexByte}");
+            Assert.True(meanConcaveByte < meanConvexByte - 35.0, $"expected darker concave AO bytes: {meanConcaveByte} vs {meanConvexByte}");
         }
 
         [Fact]
@@ -712,6 +812,7 @@ namespace geometry3Sharp.Tests
                 Height = 24,
                 CageOffset = 0.0,
                 DilationPixels = 4,
+                HeightRange = 0.30,
                 Channels = BakeChannels.SignedHeight | BakeChannels.Curvature
             };
             var dipBake = new MeshAttributeBaker(dipHigh, flatLow) {
@@ -731,23 +832,35 @@ namespace geometry3Sharp.Tests
             Assert.True(bumpBake.DilatedTexelCount > 0);
             Assert.Equal(0, dipBake.DilatedTexelCount);
 
+            // Verify actual pixel values of height encoder (bump at +0.5*range -> ~192; dip auto symmetric range 0.3 -> -1/3 -> ~85).
+            byte[] bumpH = bumpBake.EncodeHeightRgba8();
+            byte[] dipH = dipBake.EncodeHeightRgba8();
+            double bumpByte = MeanCoveredByteR(bumpH, bumpBake.CoverageMask);
+            double dipByte = MeanCoveredByteR(dipH, dipBake.CoverageMask);
+            Assert.InRange(bumpByte, 189.0, 194.0);
+            Assert.InRange(dipByte, 83.0, 87.0);
+
             // Check curvature signs: convex sphere > 0, concave bowl < 0, flat plane ~ 0, symmetric saddle ~ 0.
             DMesh3 sphere = MakeAtlasCubeSphere(4, 1.0);
             DMesh3 bowl = MakeConcaveBowl(10, 24, 1.0);
             DMesh3 saddle = MakeHeightGrid(12, (x, y) => 0.3 * (x * x - y * y));
 
-            var cSphere = BakeCurvature(sphere);
-            var cBowl = BakeCurvature(bowl);
-            var cFlat = BakeCurvature(flatLow);
-            var cSaddle = BakeCurvature(saddle);
+            double cSphere = BakeCurvature(sphere, out byte[] sphereCurvRgba, out bool[] sphereMask);
+            double cBowl = BakeCurvature(bowl, out byte[] bowlCurvRgba, out bool[] bowlMask);
+            double cFlat = BakeCurvature(flatLow, out byte[] flatCurvRgba, out bool[] flatMask);
+            double cSaddle = BakeCurvature(saddle, out _, out _);
 
             Assert.True(cSphere > 0.5, $"expected positive curvature on convex sphere, got {cSphere}");
             Assert.True(cBowl < -0.5, $"expected negative curvature on concave bowl, got {cBowl}");
             Assert.InRange(Math.Abs(cFlat), 0.0, 1e-4);
             Assert.True(Math.Abs(cSaddle) < Math.Abs(cSphere) * 0.25, $"expected near-zero mean curvature on symmetric saddle, got {cSaddle}");
+
+            Assert.True(MeanCoveredByteR(sphereCurvRgba, sphereMask) > 180.0);
+            Assert.True(MeanCoveredByteR(bowlCurvRgba, bowlMask) < 75.0);
+            Assert.InRange(MeanCoveredByteR(flatCurvRgba, flatMask), 127.0, 129.0);
         }
 
-        static double BakeCurvature(DMesh3 mesh)
+        static double BakeCurvature(DMesh3 mesh, out byte[] rgba, out bool[] mask)
         {
             var baker = new MeshAttributeBaker(mesh, mesh) {
                 Width = 24,
@@ -756,6 +869,8 @@ namespace geometry3Sharp.Tests
                 Channels = BakeChannels.Curvature
             };
             Assert.True(baker.Compute(), baker.Error);
+            rgba = baker.EncodeCurvatureRgba8(2.0);
+            mask = baker.CoverageMask;
             return MeanCovered(baker.Curvature, baker.CoverageMask);
         }
 
@@ -793,7 +908,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ser.Curvature, par.Curvature);
 
             // Extreme 2^k scales (2^-540, 2^540) are bit-identical for dimensionless channels;
-            // float32 SignedHeight is compared after unscaling where 2^k fits in float32 range.
+            // SignedHeight and Curvature remain finite everywhere (clamped to float32 range at 2^540).
             double[] pow2Scales = { Math.Pow(2.0, -540), Math.Pow(2.0, 540), 1.0 / 1024.0, 1024.0 };
             foreach (double sc in pow2Scales) {
                 var b = new MeshAttributeBaker(MakeScaledCopy(high, sc, Vector3d.Zero), MakeScaledCopy(low, sc, Vector3d.Zero)) {
@@ -810,74 +925,99 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(ser.ObjectSpaceNormals, b.ObjectSpaceNormals);
                 Assert.Equal(ser.AmbientOcclusion, b.AmbientOcclusion);
                 Assert.Equal(ser.Curvature, b.Curvature);
+                for (int i = 0; i < b.SignedHeight.Length; ++i)
+                    Assert.True(MathUtil.IsFinite(b.SignedHeight[i]));
                 if (sc >= 1.0 / 1024.0 && sc <= 1024.0) {
                     for (int i = 0; i < ser.SignedHeight.Length; ++i)
                         Assert.Equal(ser.SignedHeight[i], (float)(b.SignedHeight[i] / sc));
                 }
             }
 
-            // Far-from-origin (1e8) bake remains finite and matches local unit normals/AO.
+            // Far-from-origin (1e8) bake matches reference with same SuperSampling within float precision drift.
             var farOffset = new Vector3d(1e8, -5e7, 2e7);
             var farBaker = new MeshAttributeBaker(MakeScaledCopy(high, 1.0, farOffset), MakeScaledCopy(low, 1.0, farOffset)) {
                 Width = 32,
                 Height = 32,
+                SuperSampling = 2,
                 DilationPixels = 2,
                 AoSampleCount = 8,
                 Channels = BakeChannels.All
             };
             Assert.True(farBaker.Compute(), farBaker.Error);
-            Assert.True(farBaker.CoveredTexelCount > 200);
-            for (int i = 0; i < farBaker.TangentSpaceNormals.Length; ++i)
-                Assert.True(MathUtil.IsFinite(farBaker.TangentSpaceNormals[i]));
-            for (int i = 0; i < farBaker.AmbientOcclusion.Length; ++i)
-                Assert.True(MathUtil.IsFinite(farBaker.AmbientOcclusion[i]));
+            Assert.Equal(ser.CoverageMask, farBaker.CoverageMask);
+            for (int i = 0; i < ser.CoverageMask.Length; ++i) {
+                if (!ser.CoverageMask[i]) continue;
+                int b3 = 3 * i;
+                for (int c = 0; c < 3; ++c) {
+                    Assert.InRange(Math.Abs(farBaker.TangentSpaceNormals[b3 + c] - ser.TangentSpaceNormals[b3 + c]), 0.0, 1e-4);
+                    Assert.InRange(Math.Abs(farBaker.ObjectSpaceNormals[b3 + c] - ser.ObjectSpaceNormals[b3 + c]), 0.0, 1e-4);
+                }
+                Assert.InRange(Math.Abs(farBaker.AmbientOcclusion[i] - ser.AmbientOcclusion[i]), 0.0, 1e-6);
+                Assert.InRange(Math.Abs(farBaker.SignedHeight[i] - ser.SignedHeight[i]), 0.0, 1e-4);
+            }
 
-            // Similarity.All invariance check.
+            // Similarity.All comparison across exact AND non-exact frames (including rotated object-space normals).
+            var refSim = new MeshAttributeBaker(high, low) {
+                Width = 24, Height = 24, DilationPixels = 0, AoSampleCount = 8,
+                Channels = BakeChannels.TangentSpaceNormal | BakeChannels.ObjectSpaceNormal | BakeChannels.AmbientOcclusion | BakeChannels.Curvature
+            };
+            Assert.True(refSim.Compute(), refSim.Error);
             foreach (Similarity s in Similarity.All()) {
                 var sb = new MeshAttributeBaker(Invariance.Transformed(high, s), Invariance.Transformed(low, s)) {
-                    Width = 24,
-                    Height = 24,
-                    DilationPixels = 0,
-                    AoSampleCount = 8,
-                    Channels = BakeChannels.TangentSpaceNormal | BakeChannels.AmbientOcclusion | BakeChannels.Curvature
+                    Width = 24, Height = 24, DilationPixels = 0, AoSampleCount = 8,
+                    Channels = BakeChannels.TangentSpaceNormal | BakeChannels.ObjectSpaceNormal | BakeChannels.AmbientOcclusion | BakeChannels.Curvature
                 };
                 Assert.True(sb.Compute(), $"{s.Name}: {sb.Error}");
-                Assert.True(sb.CoveredTexelCount > 100);
+                Assert.Equal(refSim.CoverageMask, sb.CoverageMask);
                 if (s.IsExact) {
-                    var refB = new MeshAttributeBaker(high, low) {
-                        Width = 24,
-                        Height = 24,
-                        DilationPixels = 0,
-                        AoSampleCount = 8,
-                        Channels = BakeChannels.TangentSpaceNormal | BakeChannels.AmbientOcclusion | BakeChannels.Curvature
-                    };
-                    Assert.True(refB.Compute());
-                    Assert.Equal(refB.TangentSpaceNormals, sb.TangentSpaceNormals);
-                    Assert.Equal(refB.AmbientOcclusion, sb.AmbientOcclusion);
-                    Assert.Equal(refB.Curvature, sb.Curvature);
+                    Assert.Equal(refSim.TangentSpaceNormals, sb.TangentSpaceNormals);
+                    Assert.Equal(refSim.ObjectSpaceNormals, sb.ObjectSpaceNormals);
+                    Assert.Equal(refSim.AmbientOcclusion, sb.AmbientOcclusion);
+                    Assert.Equal(refSim.Curvature, sb.Curvature);
+                } else {
+                    for (int i = 0; i < refSim.CoverageMask.Length; ++i) {
+                        if (!refSim.CoverageMask[i]) continue;
+                        int b3 = 3 * i;
+                        Vector3d rOs = s.ApplyDirection(new Vector3d(
+                            refSim.ObjectSpaceNormals[b3], refSim.ObjectSpaceNormals[b3 + 1], refSim.ObjectSpaceNormals[b3 + 2]));
+                        Vector3d sOs = new Vector3d(
+                            sb.ObjectSpaceNormals[b3], sb.ObjectSpaceNormals[b3 + 1], sb.ObjectSpaceNormals[b3 + 2]);
+                        double osDiff = (rOs - sOs).Length;
+                        Assert.True(osDiff < 0.02, $"{s.Name} px={i}: object normal diff {osDiff} ref={rOs} scaled={sOs}");
+                        for (int c = 0; c < 3; ++c) {
+                            double tsDiff = Math.Abs(refSim.TangentSpaceNormals[b3 + c] - sb.TangentSpaceNormals[b3 + c]);
+                            Assert.True(tsDiff < 0.02, $"{s.Name} px={i} c={c}: tangent normal diff {tsDiff} ref={refSim.TangentSpaceNormals[b3 + c]} scaled={sb.TangentSpaceNormals[b3 + c]}");
+                        }
+                        double aoDiff = Math.Abs(refSim.AmbientOcclusion[i] - sb.AmbientOcclusion[i]);
+                        Assert.True(aoDiff <= 0.25, $"{s.Name} px={i}: AO diff {aoDiff} ref={refSim.AmbientOcclusion[i]} scaled={sb.AmbientOcclusion[i]}");
+                        double curvDiff = Math.Abs(refSim.Curvature[i] - sb.Curvature[i]);
+                        Assert.True(curvDiff < 0.05, $"{s.Name} px={i}: curvature diff {curvDiff} ref={refSim.Curvature[i]} scaled={sb.Curvature[i]}");
+                    }
                 }
             }
 
-            // Reuse matches fresh instance, and mid-loop cancellation leaves instance reusable.
-            var reused = new MeshAttributeBaker(MakeTexturedQuad(), MakeTexturedQuad()) { Width = 8, Height = 8, DilationPixels = 0 };
+            // Reuse resets unused channel arrays, and deep mid-loop cancellation leaves instance reusable.
+            var reused = new MeshAttributeBaker(high, low) {
+                Width = 32, Height = 32, SuperSampling = 2, DilationPixels = 2, AoSampleCount = 8, Channels = BakeChannels.All
+            };
             Assert.True(reused.Compute());
-            reused.HighPoly = high;
-            reused.LowPoly = low;
-            reused.Width = 32;
-            reused.Height = 32;
-            reused.SuperSampling = 2;
-            reused.DilationPixels = 2;
-            reused.AoSampleCount = 8;
-            reused.Channels = BakeChannels.All;
+            Assert.NotEmpty(reused.AmbientOcclusion);
+            reused.Channels = BakeChannels.TangentSpaceNormal;
             Assert.True(reused.Compute());
-            Assert.Equal(ser.TangentSpaceNormals, reused.TangentSpaceNormals);
+            Assert.Empty(reused.AmbientOcclusion);
+            Assert.Empty(reused.ObjectSpaceNormals);
+            Assert.Empty(reused.SignedHeight);
+            Assert.Empty(reused.Curvature);
 
+            reused.Channels = BakeChannels.All;
+            reused.Parallel = false;
             int checks = 0;
-            reused.Cancel = new ProgressCancel(() => ++checks >= 3);
+            reused.Cancel = new ProgressCancel(() => ++checks >= 8);
             Assert.False(reused.Compute());
             Assert.Equal(MeshAttributeBakerStatus.Cancelled, reused.Status);
             Assert.Empty(reused.TangentSpaceNormals);
             reused.Cancel = null;
+            reused.Parallel = true;
             Assert.True(reused.Compute());
             Assert.Equal(ser.TangentSpaceNormals, reused.TangentSpaceNormals);
 
@@ -890,6 +1030,192 @@ namespace geometry3Sharp.Tests
             Assert.False(new MeshAttributeBaker(high, low) { Width = 8, Height = 8, CageOffset = -0.1 }.Compute());
         }
 
+        [Fact]
+        public void MeshTangents_EdgeCases_StaleMesh_ZeroAngle_MixedScale_AndExtremeValues()
+        {
+            // CornerNormals override + zero-angle exact equality (no self-split).
+            DMesh3 quad = MakeTexturedQuad();
+            var cn = new Vector3d[quad.MaxTriangleID * 3];
+            for (int i = 0; i < cn.Length; ++i)
+                cn[i] = Vector3d.AxisZ;
+            var mtCn = new MeshTangents(quad) { CornerNormals = cn, NormalSeamAngleDeg = 0.0, UvSeamTolerance = 0.0 };
+            Assert.True(mtCn.Compute(), mtCn.Error);
+            MeshRenderLayout zeroAngleLayout = mtCn.BuildRenderReadyLayout(uvTolerance: 0.0, normalAngleDeg: 0.0, tangentAngleDeg: 0.0);
+            Assert.Equal(4, zeroAngleLayout.VertexCount);
+
+            // Stale mesh throws InvalidOperationException on BuildRenderReadyLayout.
+            quad.SetVertex(0, new Vector3d(0, 0, 0.25));
+            Assert.Throws<InvalidOperationException>(() => mtCn.BuildRenderReadyLayout());
+
+            // Mixed scales (1e-200 alongside 1.0) without vertex normals produce finite unit normals & tangents.
+            var mixed = new DMesh3(MeshComponents.VertexUVs);
+            Assert.False(mixed.HasVertexNormals);
+            int m0 = mixed.AppendVertex(new Vector3d(0, 0, 0));
+            int m1 = mixed.AppendVertex(new Vector3d(1e-200, 0, 0));
+            int m2 = mixed.AppendVertex(new Vector3d(0, 1e-200, 0));
+            int m3 = mixed.AppendVertex(new Vector3d(10, 0, 0));
+            int m4 = mixed.AppendVertex(new Vector3d(11, 0, 0));
+            int m5 = mixed.AppendVertex(new Vector3d(10, 1, 0));
+            mixed.SetVertexUV(m0, new Vector2f(0, 0)); mixed.SetVertexUV(m1, new Vector2f(1, 0)); mixed.SetVertexUV(m2, new Vector2f(0, 1));
+            mixed.SetVertexUV(m3, new Vector2f(0, 0)); mixed.SetVertexUV(m4, new Vector2f(1, 0)); mixed.SetVertexUV(m5, new Vector2f(0, 1));
+            int mt0 = mixed.AppendTriangle(m0, m1, m2);
+            int mt1 = mixed.AppendTriangle(m3, m4, m5);
+            var mtMixed = new MeshTangents(mixed);
+            Assert.True(mtMixed.Compute(), mtMixed.Error);
+            Assert.InRange(Math.Abs(mtMixed.ResolvedCornerNormals[3 * mt0].z - 1.0), 0.0, 1e-6);
+            Assert.InRange(Math.Abs(mtMixed.ResolvedCornerNormals[3 * mt1].z - 1.0), 0.0, 1e-6);
+            Assert.InRange(Math.Abs(mtMixed.GetCornerTangent(mt0, 0).x - 1.0), 0.0, 1e-6);
+
+            // Finite ±1e308 coordinates and huge UVs do not overflow to Infinity/NaN.
+            var huge = new DMesh3();
+            huge.EnableVertexUVs(Vector2f.Zero);
+            int h0 = huge.AppendVertex(new Vector3d(-1e308, -1e308, 0));
+            int h1 = huge.AppendVertex(new Vector3d(1e308, -1e308, 0));
+            int h2 = huge.AppendVertex(new Vector3d(-1e308, 1e308, 0));
+            int ht = huge.AppendTriangle(h0, h1, h2);
+            var hugeUvs = new Vector2d[huge.MaxTriangleID * 3];
+            hugeUvs[3 * ht] = new Vector2d(-1e308, -1e308);
+            hugeUvs[3 * ht + 1] = new Vector2d(1e308, -1e308);
+            hugeUvs[3 * ht + 2] = new Vector2d(-1e308, 1e308);
+            var mtHuge = new MeshTangents(huge) { CornerUVs = hugeUvs, UvSeamTolerance = 1e200 };
+            Assert.True(mtHuge.Compute(), mtHuge.Error);
+            Vector4f tHuge = mtHuge.GetCornerTangent(ht, 0);
+            Assert.True(MathUtil.IsFinite(tHuge.x) && MathUtil.IsFinite(tHuge.y) && MathUtil.IsFinite(tHuge.z));
+            Assert.InRange(Math.Abs(tHuge.x - 1.0f), 0.0f, 1e-5f);
+
+            // Tiny UV tolerance (1e-180) does not underflow.
+            var mtTinyUv = new MeshTangents(MakeTexturedQuad()) { UvSeamTolerance = 1e-180 };
+            Assert.True(mtTinyUv.Compute(), mtTinyUv.Error);
+
+            // Near-parallel projected tangent falls back deterministically and increments DegenerateTriangleCount.
+            DMesh3 parMesh = MakeTexturedQuad();
+            parMesh.SetVertexNormal(0, Vector3f.AxisX);
+            parMesh.SetVertexNormal(1, Vector3f.AxisX);
+            parMesh.SetVertexNormal(2, Vector3f.AxisX);
+            parMesh.SetVertexNormal(3, Vector3f.AxisX);
+            var mtPar = new MeshTangents(parMesh);
+            Assert.True(mtPar.Compute(), mtPar.Error);
+            Assert.True(mtPar.DegenerateTriangleCount >= 1);
+            Vector4f tp = mtPar.GetCornerTangent(0, 0);
+            Assert.InRange(Math.Abs(tp.x), 0.0f, 1e-6f);
+
+            // NaN/Infinity input rejected.
+            DMesh3 badMesh = MakeTexturedQuad();
+            badMesh.SetVertex(0, new Vector3d(double.NaN, 0, 0));
+            Assert.False(new MeshTangents(badMesh).Compute());
+            badMesh.SetVertex(0, new Vector3d(double.PositiveInfinity, 0, 0));
+            Assert.False(new MeshTangents(badMesh).Compute());
+        }
+
+        [Fact]
+        public void MeshLayoutOptimizer_EdgeCases_EvaluateCache_AndFetchOff()
+        {
+            // LRU vs FIFO differing trace with cacheSize = 4:
+            // Access: 0,1,2,3 (4 misses both), then 0 (hit both; LRU=[0,3,2,1], FIFO=[0,1,2,3]), then 4 (evicts 1 in LRU, 0 in FIFO), then 0 (hit LRU, miss FIFO).
+            int[] lruVsFifo = { 0, 1, 2, 3, 0, 4, 0, 0, 0 };
+            VertexCacheStats cs = MeshLayoutOptimizer.EvaluateVertexCache(lruVsFifo, cacheSize: 4);
+            Assert.Equal(5, cs.CacheMissesLru);
+            Assert.Equal(6, cs.CacheMissesFifo);
+            Assert.Equal(5, cs.UniqueVertexCount);
+
+            // Empty index array, duplicate vertex in triangle, sparse high vertex ID (> 16,000,000), and invalid args.
+            VertexCacheStats empty = MeshLayoutOptimizer.EvaluateVertexCache(Array.Empty<int>(), 32);
+            Assert.Equal(0, empty.TriangleCount);
+            Assert.Equal(0.0, empty.AcmrLru);
+            VertexCacheStats dup = MeshLayoutOptimizer.EvaluateVertexCache(new[] { 0, 0, 1 }, 4);
+            Assert.Equal(2, dup.UniqueVertexCount);
+            VertexCacheStats sparse = MeshLayoutOptimizer.EvaluateVertexCache(new[] { 20_000_000, 20_000_001, 20_000_002 }, 4);
+            Assert.Equal(3, sparse.UniqueVertexCount);
+            Assert.Throws<ArgumentNullException>(() => MeshLayoutOptimizer.EvaluateVertexCache(null!, 4));
+            Assert.Throws<ArgumentOutOfRangeException>(() => MeshLayoutOptimizer.EvaluateVertexCache(new[] { 0, 1, 2 }, 3));
+            Assert.Throws<ArgumentException>(() => MeshLayoutOptimizer.EvaluateVertexCache(new[] { 0, 1 }, 4));
+            Assert.Throws<ArgumentException>(() => MeshLayoutOptimizer.EvaluateVertexCache(new[] { -1, 0, 1 }, 4));
+
+            // Disconnected components, unreferenced vertices, and OptimizeVertexFetch = false.
+            int[] disc = { 10, 11, 12, 2, 3, 4 };
+            var opt = new MeshLayoutOptimizer { OptimizeVertexFetch = false, CacheSize = 4 };
+            opt.SetIndices(disc, vertexCount: 20);
+            Assert.True(opt.Compute(), opt.Error);
+            Assert.Equal(2, opt.AfterStats.TriangleCount);
+            Assert.Equal(20, opt.OldToNewVertex.Length);
+            Assert.Equal(10, opt.OldToNewVertex[10]);
+
+            // Empty DMesh3 returns empty Success mesh.
+            var emptyMesh = new DMesh3();
+            var emptyOpt = new MeshLayoutOptimizer(emptyMesh);
+            Assert.True(emptyOpt.Compute(), emptyOpt.Error);
+            Assert.NotNull(emptyOpt.ResultMesh);
+            Assert.Equal(0, emptyOpt.ResultMesh!.TriangleCount);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_EdgeCases_OverflowGuards_ZeroCoverage_Sliver_AndEncoders()
+        {
+            DMesh3 high = MakeAtlasCubeSphere(2, 1.0);
+            DMesh3 low = MakeAtlasCubeSphere(1, 1.0);
+
+            // Extreme scaled CageOffset / MaxRayDistance / AoMaxDistance rejected cleanly.
+            DMesh3 tinyLow = MakeScaledCopy(low, Math.Pow(2.0, -540), Vector3d.Zero);
+            DMesh3 tinyHigh = MakeScaledCopy(high, Math.Pow(2.0, -540), Vector3d.Zero);
+            var ovfCage = new MeshAttributeBaker(tinyHigh, tinyLow) { Width = 8, Height = 8, CageOffset = 1e200 };
+            Assert.False(ovfCage.Compute());
+            Assert.Equal(MeshAttributeBakerStatus.InvalidInput, ovfCage.Status);
+
+            var ovfRay = new MeshAttributeBaker(tinyHigh, tinyLow) { Width = 8, Height = 8, MaxRayDistance = double.MaxValue };
+            Assert.False(ovfRay.Compute());
+            Assert.Equal(MeshAttributeBakerStatus.InvalidInput, ovfRay.Status);
+
+            var tinyAo = new MeshAttributeBaker(high, low) {
+                Width = 8, Height = 8, AoMaxDistance = 1e-12, Channels = BakeChannels.AmbientOcclusion
+            };
+            Assert.False(tinyAo.Compute());
+            Assert.Equal(MeshAttributeBakerStatus.InvalidInput, tinyAo.Status);
+
+            // Zero covered texels (UVs outside [0, 1]) returns Success with neutral buffers.
+            DMesh3 offUv = MakeTexturedQuad();
+            foreach (int vid in offUv.VertexIndices())
+                offUv.SetVertexUV(vid, new Vector2f(2.0f + offUv.GetVertexUV(vid).x, 2.0f + offUv.GetVertexUV(vid).y));
+            var zeroCov = new MeshAttributeBaker(offUv, offUv) {
+                Width = 8, Height = 8, DilationPixels = 4, Channels = BakeChannels.All
+            };
+            Assert.True(zeroCov.Compute(), zeroCov.Error);
+            Assert.Equal(0, zeroCov.CoveredTexelCount);
+            Assert.Equal(0, zeroCov.DilatedTexelCount);
+            Assert.Equal(1.0f, zeroCov.TangentSpaceNormals[2]);
+            Assert.Equal(1.0f, zeroCov.AmbientOcclusion[0]);
+
+            // Sliver curvature remains finite (zero Inf/NaN).
+            var sliver = MakeTexturedQuad();
+            sliver.SetVertex(2, new Vector3d(1.0, 1e-18, 1e-6));
+            var sliverBake = new MeshAttributeBaker(sliver, MakeTexturedQuad()) {
+                Width = 16, Height = 16, DilationPixels = 2, Channels = BakeChannels.Curvature | BakeChannels.SignedHeight
+            };
+            Assert.True(sliverBake.Compute(), sliverBake.Error);
+            for (int i = 0; i < sliverBake.Curvature.Length; ++i)
+                Assert.True(MathUtil.IsFinite(sliverBake.Curvature[i]));
+
+            // Finite ±1e308 mesh coordinates rejected only if scaled distance fails, otherwise finite bake.
+            var hugeQuad = MakeTexturedQuad();
+            hugeQuad.SetVertex(0, new Vector3d(-1e308, -1e308, 0));
+            hugeQuad.SetVertex(1, new Vector3d(1e308, -1e308, 0));
+            hugeQuad.SetVertex(2, new Vector3d(1e308, 1e308, 0));
+            hugeQuad.SetVertex(3, new Vector3d(-1e308, 1e308, 0));
+            var hugeBake = new MeshAttributeBaker(hugeQuad, hugeQuad) { Width = 8, Height = 8, DilationPixels = 0 };
+            Assert.True(hugeBake.Compute(), hugeBake.Error);
+
+            // NaN/Inf input rejected.
+            DMesh3 nanMesh = MakeTexturedQuad();
+            nanMesh.SetVertex(0, new Vector3d(double.NaN, 0, 0));
+            Assert.False(new MeshAttributeBaker(high, nanMesh) { Width = 8, Height = 8 }.Compute());
+
+            // Encoder overflow guards and ±1e308 half-scaled encoding.
+            byte[] hugeEnc = MeshAttributeBaker.EncodeScalarRgba8(new[] { 0.0f }, 1, 1, -1e308, 1e308);
+            Assert.Equal(128, hugeEnc[0]);
+            Assert.Equal(255, hugeEnc[3]);
+            Assert.Throws<ArgumentOutOfRangeException>(() => MeshAttributeBaker.EncodeNormalRgba8(new float[3], int.MaxValue, int.MaxValue));
+            Assert.Throws<ArgumentOutOfRangeException>(() => MeshAttributeBaker.EncodeScalarRgba8(new float[1], int.MaxValue, int.MaxValue, 0.0, 1.0));
+        }
+
         static double MeanCovered(float[] values, bool[] mask)
         {
             double sum = 0.0;
@@ -897,6 +1223,20 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < mask.Length; ++i) {
                 if (mask[i]) {
                     sum += values[i];
+                    count++;
+                }
+            }
+            Assert.True(count > 0, "expected at least one covered texel");
+            return sum / count;
+        }
+
+        static double MeanCoveredByteR(byte[] rgba, bool[] mask)
+        {
+            double sum = 0.0;
+            int count = 0;
+            for (int i = 0; i < mask.Length; ++i) {
+                if (mask[i]) {
+                    sum += rgba[4 * i];
                     count++;
                 }
             }
