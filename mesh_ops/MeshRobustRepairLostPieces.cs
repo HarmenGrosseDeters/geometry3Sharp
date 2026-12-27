@@ -11,7 +11,7 @@ namespace gs
         public const double LostPieceMarkLength = 0.05;
         /// <summary>
         /// MarkLostSurface: the length of the longest connected piece of the input's surface that is gone, eg the flap of a pocket: the diagonal of its bounds, as a share of that of the input. It can be seen from outside in the input, lies outside the result's
-        /// solid and, at its deepest, 0.5 % of the diagonal or more from the result. From LostPieceMarkLength on, ResultLosses has OuterSurface or OpenSurface, also where LostSurfaceShare is small. 0 for none, NaN if not measured
+        /// solid and, at its deepest, 0.75 % of the diagonal or more from the result. From LostPieceMarkLength on, ResultLosses has OuterSurface or OpenSurface, also where LostSurfaceShare is small. 0 for none, NaN if not measured
         /// </summary>
         public double LostPieceLength { get; private set; } = double.NaN;
         /// <summary>
@@ -47,7 +47,7 @@ namespace gs
     /// </summary>
     internal static class MeshRobustRepairLostPieces
     {
-        internal const double Spacing = 0.005, Far = 0.002, Deep = 0.005;
+        internal const double Spacing = 0.005, Far = 0.002, Deep = 0.0075;
         // (more only for very many large triangles over each other: all of them are then sampled coarser)
         internal const double MaxSamples = 2e6;
         const double Step = 1e-5;

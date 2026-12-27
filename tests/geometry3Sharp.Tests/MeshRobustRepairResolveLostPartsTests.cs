@@ -169,7 +169,8 @@ namespace geometry3Sharp.Tests
             off.PassThroughCleanParts = on.PassThroughCleanParts = false;
             Assert.True(off.Apply() && on.Apply());
             Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, off.ResultPath);
-            Assert.Equal(MeshRobustRepair.Losses.OpenSurface, off.ResultLosses);
+            // (and the wall of the box, seen through the open ends of the eight, is inside the solid now)
+            Assert.Equal(MeshRobustRepair.Losses.OpenSurface | MeshRobustRepair.Losses.NarrowSpace, off.ResultLosses);
             Assert.False(on.ResolvedOpenInput);
             Assert.Equal("", Invariance.Difference(off.Mesh, on.Mesh));
         }
