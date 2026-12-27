@@ -335,6 +335,23 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
+        [InlineData("10100000", "00200000", "23")]
+        [InlineData("11330032", "12220022", "04")]
+        [InlineData("22211211", "02211211", "35")]
+        public void BlocksThatAreAllRead_AreNotUnclear(string low, string high, string unsplit)
+        {
+            // (the triangle on the axis is a patch without a wall there, and no block)
+            for (int order = 0; order < 12; ++order)
+                Assert.False(DoubledParts.Find(Sectors(new[] { low, high }, new[] { unsplit }, p => p, order, 0), 0.45).Unclear, $"order {order}");
+            // a sheet on an edge of a block is no block either
+            List<Vector3d[]> walls = Walls(new[] { new Vector3i(0, 0, 0) });
+            walls.Add(new[] { new Vector3d(0, 0, 0), new Vector3d(0, 0, 1), new Vector3d(-1, -1, 1), new Vector3d(-1, -1, 0) });
+            DMesh3 m = File(walls, p => p, new Random(1), 0);
+            Assert.Equal(1, DoubledParts.Find(m, 0.45).Volume, 12);
+            Assert.False(DoubledParts.Find(m, 0.45).Unclear);
+        }
+
+        [Theory]
         // beside the wall that is not split the block is thinner on the upper level than the step to the point that is asked
         [InlineData("11000000", "10000000", 0.50001)]
         // or the gap before the wall is, on the lower one
