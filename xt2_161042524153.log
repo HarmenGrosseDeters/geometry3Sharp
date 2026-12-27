@@ -1,0 +1,381 @@
+﻿2026-12-27T08:38:32.2193765Z Current runner version: '2.338.2'
+2026-12-27T08:38:32.2212828Z ##[group]Runner Image Provisioner
+2026-12-27T08:38:32.2213550Z Hosted Compute Agent
+2026-12-27T08:38:32.2214085Z Version: 20261207.648
+2026-12-27T08:38:32.2214610Z Commit: 28fb6ac5947595b6550f32bd231881ac121b6eb5
+2026-12-27T08:38:32.2215194Z Build Date: 2026-12-07T12:11:09Z
+2026-12-27T08:38:32.2215826Z Worker ID: {e60d1c5c-add2-4c65-b529-789d6378f119}
+2026-12-27T08:38:32.2216420Z Region: southcentralus
+2026-12-27T08:38:32.2216904Z Cloud: Azure
+2026-12-27T08:38:32.2217367Z ##[endgroup]
+2026-12-27T08:38:32.2218436Z ##[group]Operating System
+2026-12-27T08:38:32.2218987Z Ubuntu
+2026-12-27T08:38:32.2219857Z 26.04.1
+2026-12-27T08:38:32.2220376Z LTS
+2026-12-27T08:38:32.2220830Z ##[endgroup]
+2026-12-27T08:38:32.2221284Z ##[group]Runner Image
+2026-12-27T08:38:32.2221811Z Image: ubuntu-26.04
+2026-12-27T08:38:32.2222275Z Version: 20261214.36.1
+2026-12-27T08:38:32.2223318Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261214.36/images/ubuntu/Ubuntu2604-Readme.md
+2026-12-27T08:38:32.2224548Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261214.36
+2026-12-27T08:38:32.2225366Z ##[endgroup]
+2026-12-27T08:38:32.2226295Z ##[group]GITHUB_TOKEN Permissions
+2026-12-27T08:38:32.2227990Z Contents: read
+2026-12-27T08:38:32.2228462Z Metadata: read
+2026-12-27T08:38:32.2229496Z ##[endgroup]
+2026-12-27T08:38:32.2231203Z Secret source: Actions
+2026-12-27T08:38:32.2231973Z Cache mode: write
+2026-12-27T08:38:32.2232570Z Prepare workflow directory
+2026-12-27T08:38:32.2545393Z Prepare all required actions
+2026-12-27T08:38:32.2585852Z Getting action download info
+2026-12-27T08:38:32.6340833Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-12-27T08:38:32.7160548Z Download action repository 'actions/setup-dotnet@v4' (SHA:67a3573c9a986a3f9c594539f4ab511d57bb3ce9)
+2026-12-27T08:38:33.2132797Z Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+2026-12-27T08:38:33.3951795Z Complete job name: shard (5)
+2026-12-27T08:38:33.4596049Z ##[group]Run actions/checkout@v4
+2026-12-27T08:38:33.4596720Z with:
+2026-12-27T08:38:33.4597264Z   repository: HarmenGrosseDeters/geometry3Sharp
+2026-12-27T08:38:33.4600944Z   token: ***
+2026-12-27T08:38:33.4601433Z   ssh-strict: true
+2026-12-27T08:38:33.4601937Z   ssh-user: git
+2026-12-27T08:38:33.4602401Z   persist-credentials: true
+2026-12-27T08:38:33.4602900Z   clean: true
+2026-12-27T08:38:33.4603394Z   sparse-checkout-cone-mode: true
+2026-12-27T08:38:33.4603917Z   fetch-depth: 1
+2026-12-27T08:38:33.4604386Z   fetch-tags: false
+2026-12-27T08:38:33.4604854Z   show-progress: true
+2026-12-27T08:38:33.4605298Z   lfs: false
+2026-12-27T08:38:33.4605781Z   submodules: false
+2026-12-27T08:38:33.4606280Z   set-safe-directory: true
+2026-12-27T08:38:33.4606803Z   allow-unsafe-pr-checkout: false
+2026-12-27T08:38:33.4607467Z env:
+2026-12-27T08:38:33.4607877Z   DOTNET_NOLOGO: true
+2026-12-27T08:38:33.4608419Z   DOTNET_CLI_TELEMETRY_OPTOUT: true
+2026-12-27T08:38:33.4608970Z ##[endgroup]
+2026-12-27T08:38:33.5495348Z Syncing repository: HarmenGrosseDeters/geometry3Sharp
+2026-12-27T08:38:33.5497877Z ##[group]Getting Git version info
+2026-12-27T08:38:33.5498924Z Working directory is '/home/runner/work/geometry3Sharp/geometry3Sharp'
+2026-12-27T08:38:33.5500850Z [command]/usr/bin/git version
+2026-12-27T08:38:33.5514970Z git version 2.56.1
+2026-12-27T08:38:33.5530151Z ##[endgroup]
+2026-12-27T08:38:33.5542958Z Temporarily overriding HOME='/home/runner/work/_temp/121c3e1d-caef-472e-b59b-c17e14e219e0' before making global git config changes
+2026-12-27T08:38:33.5545594Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-27T08:38:33.5548083Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/geometry3Sharp/geometry3Sharp
+2026-12-27T08:38:33.5598228Z Deleting the contents of '/home/runner/work/geometry3Sharp/geometry3Sharp'
+2026-12-27T08:38:33.5601782Z ##[group]Initializing the repository
+2026-12-27T08:38:33.5605889Z [command]/usr/bin/git init /home/runner/work/geometry3Sharp/geometry3Sharp
+2026-12-27T08:38:33.5681716Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-27T08:38:33.5683358Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-12-27T08:38:33.5684406Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-12-27T08:38:33.5685335Z hint: call:
+2026-12-27T08:38:33.5685946Z hint:
+2026-12-27T08:38:33.5686669Z hint: 	git config --global init.defaultBranch <name>
+2026-12-27T08:38:33.5687383Z hint:
+2026-12-27T08:38:33.5688270Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-27T08:38:33.5689766Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-27T08:38:33.5690785Z hint:
+2026-12-27T08:38:33.5698048Z hint: 	git branch -m <name>
+2026-12-27T08:38:33.5698892Z hint:
+2026-12-27T08:38:33.5706075Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-12-27T08:38:33.5707807Z Initialized empty Git repository in /home/runner/work/geometry3Sharp/geometry3Sharp/.git/
+2026-12-27T08:38:33.5711067Z [command]/usr/bin/git remote add origin https://github.com/HarmenGrosseDeters/geometry3Sharp
+2026-12-27T08:38:33.5744593Z ##[endgroup]
+2026-12-27T08:38:33.5746014Z ##[group]Disabling automatic garbage collection
+2026-12-27T08:38:33.5748962Z [command]/usr/bin/git config --local gc.auto 0
+2026-12-27T08:38:33.5777135Z ##[endgroup]
+2026-12-27T08:38:33.5778264Z ##[group]Setting up auth
+2026-12-27T08:38:33.5782774Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-27T08:38:33.5806785Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-27T08:38:33.6163590Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-27T08:38:33.6195450Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-27T08:38:33.6394974Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-27T08:38:33.6419930Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-27T08:38:33.6603737Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-12-27T08:38:33.6633661Z ##[endgroup]
+2026-12-27T08:38:33.6634894Z ##[group]Fetching the repository
+2026-12-27T08:38:33.6642801Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +7767e30a8ebf4984d7f593d9f43d7db9693e0efb:refs/remotes/origin/claude/project-thread-ddq7vz-crossing-run
+2026-12-27T08:38:39.2477092Z From https://github.com/HarmenGrosseDeters/geometry3Sharp
+2026-12-27T08:38:39.2478231Z  * [new ref]         7767e30a8ebf4984d7f593d9f43d7db9693e0efb -> origin/claude/project-thread-ddq7vz-crossing-run
+2026-12-27T08:38:39.2481185Z ##[endgroup]
+2026-12-27T08:38:39.2482175Z ##[group]Determining the checkout info
+2026-12-27T08:38:39.2482969Z ##[endgroup]
+2026-12-27T08:38:39.2489502Z [command]/usr/bin/git sparse-checkout disable
+2026-12-27T08:38:39.3127543Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-12-27T08:38:39.3168576Z ##[group]Checking out the ref
+2026-12-27T08:38:39.3173390Z [command]/usr/bin/git checkout --progress --force -B claude/project-thread-ddq7vz-crossing-run refs/remotes/origin/claude/project-thread-ddq7vz-crossing-run
+2026-12-27T08:38:39.8674994Z Switched to a new branch 'claude/project-thread-ddq7vz-crossing-run'
+2026-12-27T08:38:39.8677883Z branch 'claude/project-thread-ddq7vz-crossing-run' set up to track 'origin/claude/project-thread-ddq7vz-crossing-run'.
+2026-12-27T08:38:39.8689681Z ##[endgroup]
+2026-12-27T08:38:39.8723979Z [command]/usr/bin/git log -1 --format=%H
+2026-12-27T08:38:39.8742747Z 7767e30a8ebf4984d7f593d9f43d7db9693e0efb
+2026-12-27T08:38:39.8942278Z ##[group]Run actions/setup-dotnet@v4
+2026-12-27T08:38:39.8942655Z with:
+2026-12-27T08:38:39.8942960Z   dotnet-version: 10.0.x
+2026-12-27T08:38:39.8943259Z   cache: false
+2026-12-27T08:38:39.8943526Z env:
+2026-12-27T08:38:39.8943797Z   DOTNET_NOLOGO: true
+2026-12-27T08:38:39.8944103Z   DOTNET_CLI_TELEMETRY_OPTOUT: true
+2026-12-27T08:38:39.8944422Z ##[endgroup]
+2026-12-27T08:38:40.0153695Z (node:2113) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-27T08:38:40.0154493Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-27T08:38:40.0172253Z [command]/home/runner/work/_actions/actions/setup-dotnet/v4/externals/install-dotnet.sh --skip-non-versioned-files --runtime dotnet --channel LTS
+2026-12-27T08:38:40.3486428Z dotnet-install: .NET Core Runtime with version '10.0.16' is already installed.
+2026-12-27T08:38:40.3528725Z [command]/home/runner/work/_actions/actions/setup-dotnet/v4/externals/install-dotnet.sh --skip-non-versioned-files --channel 10.0
+2026-12-27T08:38:40.6771534Z dotnet-install: .NET Core SDK with version '10.0.405' is already installed.
+2026-12-27T08:38:40.6895802Z ##[group]Run dotnet build benchmarks/TetEnvelopeMesher -c Release
+2026-12-27T08:38:40.6896499Z [36;1mdotnet build benchmarks/TetEnvelopeMesher -c Release[0m
+2026-12-27T08:38:40.6926733Z shell: /usr/bin/bash -e {0}
+2026-12-27T08:38:40.6927065Z env:
+2026-12-27T08:38:40.6927319Z   DOTNET_NOLOGO: true
+2026-12-27T08:38:40.6927668Z   DOTNET_CLI_TELEMETRY_OPTOUT: true
+2026-12-27T08:38:40.6927969Z   DOTNET_ROOT: /usr/share/dotnet
+2026-12-27T08:38:40.6928251Z ##[endgroup]
+2026-12-27T08:38:43.9550536Z   Determining projects to restore...
+2026-12-27T08:38:44.8621406Z   Restored /home/runner/work/geometry3Sharp/geometry3Sharp/benchmarks/TetEnvelopeMesher/TetEnvelopeMesher.csproj (in 106 ms).
+2026-12-27T08:38:46.3745058Z   Restored /home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj (in 1.62 sec).
+2026-12-27T08:38:46.5221980Z   Restored /home/runner/work/geometry3Sharp/geometry3Sharp/tools/analyzers/G3ExactCodeAnalyzers/G3ExactCodeAnalyzers.csproj (in 1.78 sec).
+2026-12-27T08:38:50.9380627Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/tools/analyzers/G3ExactCodeAnalyzers/LongKeyHashAnalyzer.cs(32,13): warning RS1032: The diagnostic message should not contain any line return character nor any leading or trailing whitespaces and should either be a single sentence without a trailing period or a multi-sentences with a trailing period [/home/runner/work/geometry3Sharp/geometry3Sharp/tools/analyzers/G3ExactCodeAnalyzers/G3ExactCodeAnalyzers.csproj]
+2026-12-27T08:38:50.9394726Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/tools/analyzers/G3ExactCodeAnalyzers/DeterminismAnalyzers.cs(961,43): warning RS1030: Do not invoke Compilation.GetSemanticModel() method within a diagnostic analyzer [/home/runner/work/geometry3Sharp/geometry3Sharp/tools/analyzers/G3ExactCodeAnalyzers/G3ExactCodeAnalyzers.csproj]
+2026-12-27T08:38:50.9935610Z   G3ExactCodeAnalyzers -> /home/runner/work/geometry3Sharp/geometry3Sharp/tools/analyzers/G3ExactCodeAnalyzers/bin/Release/netstandard2.0/G3ExactCodeAnalyzers.dll
+2026-12-27T08:39:11.7838751Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/solvers/PackedSparseMatrix.cs(23,23): warning CS8981: The type name 'nonzero' only contains lower-cased ascii characters. Such names may become reserved for the language. [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7843558Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/solvers/SparseMatrix.cs(237,16): warning CS8981: The type name 'mval' only contains lower-cased ascii characters. Such names may become reserved for the language. [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7850350Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/approximation/PrimitiveFit3.cs(163,18): warning CS0219: The variable 'estimated' is assigned but its value is never used [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7854921Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactRestrictedVoronoi.cs(139,20): warning CS0675: Bitwise-or operator used on a sign-extended operand; consider casting to a smaller unsigned type first [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7859274Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ContouringTopologyCertificate.cs(415,47): warning CS1718: Comparison made to same variable; did you mean to compare something else? [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7863623Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ContouringTopologyCertificate.cs(415,33): warning CS1718: Comparison made to same variable; did you mean to compare something else? [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7867695Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ContouringTopologyCertificate.cs(415,19): warning CS1718: Comparison made to same variable; did you mean to compare something else? [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7871708Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_generators/TpmsLattice.cs(404,30): warning CS0219: The variable 'u' is assigned but its value is never used [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7875505Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_generators/GenCylGenerators.cs(271,34): warning CS0219: The variable 'Halfway' is assigned but its value is never used [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7880014Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/math/Generated/DoublePredicates.cs(72,19): warning CS0168: The variable 'lo' is declared but never used [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7884116Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/MeshOffset.cs(697,274): warning CS0219: The variable 'edgeSideLast' is assigned but its value is never used [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7886927Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshBoolean.Classification.Trace.Structures.cs(653,21): warning CS1718: Comparison made to same variable; did you mean to compare something else? [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7889925Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/comp_geom/ConvexPartition2d.cs(64,31): warning CS1574: XML comment has cref attribute 'MeshConvexDecomposition' that could not be resolved [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7893380Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/comp_geom/DelaunayKernel2.cs(240,58): warning CS1574: XML comment has cref attribute 'InsertionOrder(double[], double[])' that could not be resolved [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7898719Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh/GuardedRemesh.cs(101,54): warning CS1573: Parameter 'mesh' has no matching param tag in the XML comment for 'GuardedRemesh.Run(DMesh3, Func<DMesh3, Remesher>, Action<Remesher>, int)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7904720Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh/GuardedRemesh.cs(101,83): warning CS1573: Parameter 'make' has no matching param tag in the XML comment for 'GuardedRemesh.Run(DMesh3, Func<DMesh3, Remesher>, Action<Remesher>, int)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7909988Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh/GuardedRemesh.cs(101,106): warning CS1573: Parameter 'run' has no matching param tag in the XML comment for 'GuardedRemesh.Run(DMesh3, Func<DMesh3, Remesher>, Action<Remesher>, int)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7914742Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh/GuardedRemesh.Recipe.cs(20,57): warning CS1573: Parameter 'mesh' has no matching param tag in the XML comment for 'GuardedRemesh.Remesh(DMesh3, double, out GuardedRemeshReport, int, double)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7918797Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh/Reducer.cs(232,116): warning CS1574: XML comment has cref attribute 'PartitionedReducer' that could not be resolved [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7923690Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh/SimpleQuadMesh.cs(451,40): warning CS0419: Ambiguous reference in cref attribute: 'TriangulateFace'. Assuming 'DPolyMesh.TriangulateFace(int, List<Index3i>)', but could have also matched other overloads including 'DPolyMesh.TriangulateFace(int, List<Index3i>, HashSet<long>)'. [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7929338Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh/SimpleQuadMesh.cs(785,100): warning CS0419: Ambiguous reference in cref attribute: 'TriangulateFace'. Assuming 'DPolyMesh.TriangulateFace(int, List<Index3i>)', but could have also matched other overloads including 'DPolyMesh.TriangulateFace(int, List<Index3i>, HashSet<long>)'. [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7933425Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.cs(147,106): warning CS1574: XML comment has cref attribute 'NotCleanReason' that could not be resolved [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7935974Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.cs(188,156): warning CS1574: XML comment has cref attribute 'NotCleanReason' that could not be resolved [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7938385Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.cs(188,428): warning CS1574: XML comment has cref attribute 'NotCleanReason' that could not be resolved [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7943350Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(86,66): warning CS1573: Parameter 'matTris' has no matching param tag in the XML comment for 'ExactMeshPartition.fan_neighbours(IReadOnlyList<Index3i>, int[], int, List<int>, List<int>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7948957Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(86,81): warning CS1573: Parameter 'cornerParent' has no matching param tag in the XML comment for 'ExactMeshPartition.fan_neighbours(IReadOnlyList<Index3i>, int[], int, List<int>, List<int>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7955239Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(86,99): warning CS1573: Parameter 'vtx' has no matching param tag in the XML comment for 'ExactMeshPartition.fan_neighbours(IReadOnlyList<Index3i>, int[], int, List<int>, List<int>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7962170Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(151,84): warning CS1573: Parameter 'pointIds' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.ExactComplexFans(ExactMeshArrangement, IReadOnlyList<int>, IReadOnlyList<Index3i>, IReadOnlyList<int>, List<Index2i>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7969253Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(151,142): warning CS1573: Parameter 'sheets' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.ExactComplexFans(ExactMeshArrangement, IReadOnlyList<int>, IReadOnlyList<Index3i>, IReadOnlyList<int>, List<Index2i>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7976325Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(151,164): warning CS1573: Parameter 'sheetKeys' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.ExactComplexFans(ExactMeshArrangement, IReadOnlyList<int>, IReadOnlyList<Index3i>, IReadOnlyList<int>, List<Index2i>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7982887Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(157,84): warning CS1573: Parameter 'tris' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.ExactComplexFans(ExactPoint3[], IReadOnlyList<Index3i>, IReadOnlyList<int>, List<Index2i>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7988685Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(157,109): warning CS1573: Parameter 'sheets' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.ExactComplexFans(ExactPoint3[], IReadOnlyList<Index3i>, IReadOnlyList<int>, List<Index2i>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.7995193Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(157,131): warning CS1573: Parameter 'sheetKeys' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.ExactComplexFans(ExactPoint3[], IReadOnlyList<Index3i>, IReadOnlyList<int>, List<Index2i>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8001627Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(447,53): warning CS1573: Parameter 'material' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.PartedFans(int, int, List<int[]>, List<int>, Dictionary<int, int>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8007436Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(447,67): warning CS1573: Parameter 'vtx' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.PartedFans(int, int, List<int[]>, List<int>, Dictionary<int, int>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8013589Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(447,84): warning CS1573: Parameter 'fans' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.PartedFans(int, int, List<int[]>, List<int>, Dictionary<int, int>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8018931Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(493,44): warning CS1573: Parameter 'material' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.IsExactPinch(int, int, List<int[]>, Dictionary<int, int>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8024280Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(493,58): warning CS1573: Parameter 'vtx' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.IsExactPinch(int, int, List<int[]>, Dictionary<int, int>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8030141Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(493,75): warning CS1573: Parameter 'roundedFans' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.IsExactPinch(int, int, List<int[]>, Dictionary<int, int>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8037004Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/LaplacianMeshSmoother.cs(153,39): warning CS0419: Ambiguous reference in cref attribute: 'TryRegionSmooth'. Assuming 'LaplacianMeshSmoother.TryRegionSmooth(DMesh3, IEnumerable<int>, int, int, bool, double, double)', but could have also matched other overloads including 'LaplacianMeshSmoother.TryRegionSmooth(DMesh3, IEnumerable<int>, int, int, bool, double, double, bool)'. [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8042414Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/NestingVotes.cs(28,36): warning CS1573: Parameter 'mesh' has no matching param tag in the XML comment for 'NestingVotes.NestingVotes(DMesh3, List<int[]>, List<int>[], Func<int, List<Vector3d>>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8047514Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/NestingVotes.cs(28,54): warning CS1573: Parameter 'closed' has no matching param tag in the XML comment for 'NestingVotes.NestingVotes(DMesh3, List<int[]>, List<int>[], Func<int, List<Vector3d>>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8053766Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/MeshRobustRepairLostParts.cs(139,49): warning CS1573: Parameter 'parts' has no matching param tag in the XML comment for 'MeshRobustRepairLostParts.FirstLost(List<MeshRobustRepairLostParts.Part>, DMesh3, Func<MeshRobustRepairLostParts.Part, bool>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8059937Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/MeshRobustRepairLostParts.cs(139,63): warning CS1573: Parameter 'result' has no matching param tag in the XML comment for 'MeshRobustRepairLostParts.FirstLost(List<MeshRobustRepairLostParts.Part>, DMesh3, Func<MeshRobustRepairLostParts.Part, bool>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8065796Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/MeshRobustRepairWrapVolume.cs(43,52): warning CS1573: Parameter 'given' has no matching param tag in the XML comment for 'MeshRobustRepairWrapVolume.MissingShare(DMesh3, DMesh3, DMesh3, bool, int, double, List<DMesh3>, bool)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8071837Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/MeshRobustRepairWrapVolume.cs(43,66): warning CS1573: Parameter 'reference' has no matching param tag in the XML comment for 'MeshRobustRepairWrapVolume.MissingShare(DMesh3, DMesh3, DMesh3, bool, int, double, List<DMesh3>, bool)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8077864Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/MeshRobustRepairWrapVolume.cs(43,84): warning CS1573: Parameter 'wrap' has no matching param tag in the XML comment for 'MeshRobustRepairWrapVolume.MissingShare(DMesh3, DMesh3, DMesh3, bool, int, double, List<DMesh3>, bool)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8083766Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/MeshRobustRepairWrapVolume.cs(43,95): warning CS1573: Parameter 'parallel' has no matching param tag in the XML comment for 'MeshRobustRepairWrapVolume.MissingShare(DMesh3, DMesh3, DMesh3, bool, int, double, List<DMesh3>, bool)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8089855Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/MeshRobustRepairWrapVolume.cs(43,116): warning CS1573: Parameter 'grid' has no matching param tag in the XML comment for 'MeshRobustRepairWrapVolume.MissingShare(DMesh3, DMesh3, DMesh3, bool, int, double, List<DMesh3>, bool)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8095951Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/MeshSheetExtension.cs(181,67): warning CS0419: Ambiguous reference in cref attribute: 'ExactMeshBoolean.IsWindingClosed'. Assuming 'ExactMeshBoolean.IsWindingClosed(DMesh3)', but could have also matched other overloads including 'ExactMeshBoolean.IsWindingClosed(DMesh3, int[])'. [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8101623Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/OrientationRayTree.cs(72,44): warning CS1573: Parameter 'mesh' has no matching param tag in the XML comment for 'OrientationRayTree.OrientationRayTree(DMesh3, int[], bool)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8106989Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/OrientationRayTree.cs(72,76): warning CS1573: Parameter 'keepEntryBoxes' has no matching param tag in the XML comment for 'OrientationRayTree.OrientationRayTree(DMesh3, int[], bool)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8113952Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/SmoothedHoleFill.cs(130,36): warning CS0419: Ambiguous reference in cref attribute: 'LaplacianMeshSmoother.TryRegionSmooth'. Assuming 'LaplacianMeshSmoother.TryRegionSmooth(DMesh3, IEnumerable<int>, int, int, bool, double, double)', but could have also matched other overloads including 'LaplacianMeshSmoother.TryRegionSmooth(DMesh3, IEnumerable<int>, int, int, bool, double, double, bool)'. [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:11.8249962Z   geometry3Sharp_netstandard -> /home/runner/work/geometry3Sharp/geometry3Sharp/bin/Release/net10.0/geometry3Sharp.dll
+2026-12-27T08:39:12.3845153Z   TetEnvelopeMesher -> /home/runner/work/geometry3Sharp/geometry3Sharp/benchmarks/TetEnvelopeMesher/bin/Release/net10.0/TetEnvelopeMesher.dll
+2026-12-27T08:39:12.3920088Z 
+2026-12-27T08:39:12.3926549Z Build succeeded.
+2026-12-27T08:39:12.3926782Z 
+2026-12-27T08:39:12.3941239Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/tools/analyzers/G3ExactCodeAnalyzers/LongKeyHashAnalyzer.cs(32,13): warning RS1032: The diagnostic message should not contain any line return character nor any leading or trailing whitespaces and should either be a single sentence without a trailing period or a multi-sentences with a trailing period [/home/runner/work/geometry3Sharp/geometry3Sharp/tools/analyzers/G3ExactCodeAnalyzers/G3ExactCodeAnalyzers.csproj]
+2026-12-27T08:39:12.3946740Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/tools/analyzers/G3ExactCodeAnalyzers/DeterminismAnalyzers.cs(961,43): warning RS1030: Do not invoke Compilation.GetSemanticModel() method within a diagnostic analyzer [/home/runner/work/geometry3Sharp/geometry3Sharp/tools/analyzers/G3ExactCodeAnalyzers/G3ExactCodeAnalyzers.csproj]
+2026-12-27T08:39:12.3951919Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/solvers/PackedSparseMatrix.cs(23,23): warning CS8981: The type name 'nonzero' only contains lower-cased ascii characters. Such names may become reserved for the language. [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.3956689Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/solvers/SparseMatrix.cs(237,16): warning CS8981: The type name 'mval' only contains lower-cased ascii characters. Such names may become reserved for the language. [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.3961219Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/approximation/PrimitiveFit3.cs(163,18): warning CS0219: The variable 'estimated' is assigned but its value is never used [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.3965241Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactRestrictedVoronoi.cs(139,20): warning CS0675: Bitwise-or operator used on a sign-extended operand; consider casting to a smaller unsigned type first [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.3968983Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ContouringTopologyCertificate.cs(415,47): warning CS1718: Comparison made to same variable; did you mean to compare something else? [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4002087Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ContouringTopologyCertificate.cs(415,33): warning CS1718: Comparison made to same variable; did you mean to compare something else? [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4006509Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ContouringTopologyCertificate.cs(415,19): warning CS1718: Comparison made to same variable; did you mean to compare something else? [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4010545Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_generators/TpmsLattice.cs(404,30): warning CS0219: The variable 'u' is assigned but its value is never used [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4014457Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_generators/GenCylGenerators.cs(271,34): warning CS0219: The variable 'Halfway' is assigned but its value is never used [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4018006Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/math/Generated/DoublePredicates.cs(72,19): warning CS0168: The variable 'lo' is declared but never used [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4021758Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/MeshOffset.cs(697,274): warning CS0219: The variable 'edgeSideLast' is assigned but its value is never used [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4025461Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshBoolean.Classification.Trace.Structures.cs(653,21): warning CS1718: Comparison made to same variable; did you mean to compare something else? [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4029790Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/comp_geom/ConvexPartition2d.cs(64,31): warning CS1574: XML comment has cref attribute 'MeshConvexDecomposition' that could not be resolved [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4033816Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/comp_geom/DelaunayKernel2.cs(240,58): warning CS1574: XML comment has cref attribute 'InsertionOrder(double[], double[])' that could not be resolved [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4038233Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh/GuardedRemesh.cs(101,54): warning CS1573: Parameter 'mesh' has no matching param tag in the XML comment for 'GuardedRemesh.Run(DMesh3, Func<DMesh3, Remesher>, Action<Remesher>, int)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4043735Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh/GuardedRemesh.cs(101,83): warning CS1573: Parameter 'make' has no matching param tag in the XML comment for 'GuardedRemesh.Run(DMesh3, Func<DMesh3, Remesher>, Action<Remesher>, int)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4048881Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh/GuardedRemesh.cs(101,106): warning CS1573: Parameter 'run' has no matching param tag in the XML comment for 'GuardedRemesh.Run(DMesh3, Func<DMesh3, Remesher>, Action<Remesher>, int)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4055000Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh/GuardedRemesh.Recipe.cs(20,57): warning CS1573: Parameter 'mesh' has no matching param tag in the XML comment for 'GuardedRemesh.Remesh(DMesh3, double, out GuardedRemeshReport, int, double)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4059757Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh/Reducer.cs(232,116): warning CS1574: XML comment has cref attribute 'PartitionedReducer' that could not be resolved [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4066016Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh/SimpleQuadMesh.cs(451,40): warning CS0419: Ambiguous reference in cref attribute: 'TriangulateFace'. Assuming 'DPolyMesh.TriangulateFace(int, List<Index3i>)', but could have also matched other overloads including 'DPolyMesh.TriangulateFace(int, List<Index3i>, HashSet<long>)'. [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4072854Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh/SimpleQuadMesh.cs(785,100): warning CS0419: Ambiguous reference in cref attribute: 'TriangulateFace'. Assuming 'DPolyMesh.TriangulateFace(int, List<Index3i>)', but could have also matched other overloads including 'DPolyMesh.TriangulateFace(int, List<Index3i>, HashSet<long>)'. [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4076808Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.cs(147,106): warning CS1574: XML comment has cref attribute 'NotCleanReason' that could not be resolved [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4080141Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.cs(188,156): warning CS1574: XML comment has cref attribute 'NotCleanReason' that could not be resolved [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4083516Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.cs(188,428): warning CS1574: XML comment has cref attribute 'NotCleanReason' that could not be resolved [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4088060Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(86,66): warning CS1573: Parameter 'matTris' has no matching param tag in the XML comment for 'ExactMeshPartition.fan_neighbours(IReadOnlyList<Index3i>, int[], int, List<int>, List<int>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4093521Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(86,81): warning CS1573: Parameter 'cornerParent' has no matching param tag in the XML comment for 'ExactMeshPartition.fan_neighbours(IReadOnlyList<Index3i>, int[], int, List<int>, List<int>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4098707Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(86,99): warning CS1573: Parameter 'vtx' has no matching param tag in the XML comment for 'ExactMeshPartition.fan_neighbours(IReadOnlyList<Index3i>, int[], int, List<int>, List<int>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4105493Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(151,84): warning CS1573: Parameter 'pointIds' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.ExactComplexFans(ExactMeshArrangement, IReadOnlyList<int>, IReadOnlyList<Index3i>, IReadOnlyList<int>, List<Index2i>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4112051Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(151,142): warning CS1573: Parameter 'sheets' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.ExactComplexFans(ExactMeshArrangement, IReadOnlyList<int>, IReadOnlyList<Index3i>, IReadOnlyList<int>, List<Index2i>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4118477Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(151,164): warning CS1573: Parameter 'sheetKeys' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.ExactComplexFans(ExactMeshArrangement, IReadOnlyList<int>, IReadOnlyList<Index3i>, IReadOnlyList<int>, List<Index2i>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4124633Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(157,84): warning CS1573: Parameter 'tris' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.ExactComplexFans(ExactPoint3[], IReadOnlyList<Index3i>, IReadOnlyList<int>, List<Index2i>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4130499Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(157,109): warning CS1573: Parameter 'sheets' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.ExactComplexFans(ExactPoint3[], IReadOnlyList<Index3i>, IReadOnlyList<int>, List<Index2i>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4134724Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(157,131): warning CS1573: Parameter 'sheetKeys' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.ExactComplexFans(ExactPoint3[], IReadOnlyList<Index3i>, IReadOnlyList<int>, List<Index2i>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4138618Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(447,53): warning CS1573: Parameter 'material' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.PartedFans(int, int, List<int[]>, List<int>, Dictionary<int, int>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4142942Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(447,67): warning CS1573: Parameter 'vtx' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.PartedFans(int, int, List<int[]>, List<int>, Dictionary<int, int>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4146470Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(447,84): warning CS1573: Parameter 'fans' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.PartedFans(int, int, List<int[]>, List<int>, Dictionary<int, int>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4150312Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(493,44): warning CS1573: Parameter 'material' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.IsExactPinch(int, int, List<int[]>, Dictionary<int, int>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4153701Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(493,58): warning CS1573: Parameter 'vtx' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.IsExactPinch(int, int, List<int[]>, Dictionary<int, int>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4157046Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/ExactMeshPartition.ShellPairing.cs(493,75): warning CS1573: Parameter 'roundedFans' has no matching param tag in the XML comment for 'ExactMeshPartition.ExactComplexFans.IsExactPinch(int, int, List<int[]>, Dictionary<int, int>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4161379Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/LaplacianMeshSmoother.cs(153,39): warning CS0419: Ambiguous reference in cref attribute: 'TryRegionSmooth'. Assuming 'LaplacianMeshSmoother.TryRegionSmooth(DMesh3, IEnumerable<int>, int, int, bool, double, double)', but could have also matched other overloads including 'LaplacianMeshSmoother.TryRegionSmooth(DMesh3, IEnumerable<int>, int, int, bool, double, double, bool)'. [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4164890Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/NestingVotes.cs(28,36): warning CS1573: Parameter 'mesh' has no matching param tag in the XML comment for 'NestingVotes.NestingVotes(DMesh3, List<int[]>, List<int>[], Func<int, List<Vector3d>>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4167955Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/NestingVotes.cs(28,54): warning CS1573: Parameter 'closed' has no matching param tag in the XML comment for 'NestingVotes.NestingVotes(DMesh3, List<int[]>, List<int>[], Func<int, List<Vector3d>>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4171640Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/MeshRobustRepairLostParts.cs(139,49): warning CS1573: Parameter 'parts' has no matching param tag in the XML comment for 'MeshRobustRepairLostParts.FirstLost(List<MeshRobustRepairLostParts.Part>, DMesh3, Func<MeshRobustRepairLostParts.Part, bool>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4175226Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/MeshRobustRepairLostParts.cs(139,63): warning CS1573: Parameter 'result' has no matching param tag in the XML comment for 'MeshRobustRepairLostParts.FirstLost(List<MeshRobustRepairLostParts.Part>, DMesh3, Func<MeshRobustRepairLostParts.Part, bool>)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4178650Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/MeshRobustRepairWrapVolume.cs(43,52): warning CS1573: Parameter 'given' has no matching param tag in the XML comment for 'MeshRobustRepairWrapVolume.MissingShare(DMesh3, DMesh3, DMesh3, bool, int, double, List<DMesh3>, bool)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4182081Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/MeshRobustRepairWrapVolume.cs(43,66): warning CS1573: Parameter 'reference' has no matching param tag in the XML comment for 'MeshRobustRepairWrapVolume.MissingShare(DMesh3, DMesh3, DMesh3, bool, int, double, List<DMesh3>, bool)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4185435Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/MeshRobustRepairWrapVolume.cs(43,84): warning CS1573: Parameter 'wrap' has no matching param tag in the XML comment for 'MeshRobustRepairWrapVolume.MissingShare(DMesh3, DMesh3, DMesh3, bool, int, double, List<DMesh3>, bool)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4188755Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/MeshRobustRepairWrapVolume.cs(43,95): warning CS1573: Parameter 'parallel' has no matching param tag in the XML comment for 'MeshRobustRepairWrapVolume.MissingShare(DMesh3, DMesh3, DMesh3, bool, int, double, List<DMesh3>, bool)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4192514Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/MeshRobustRepairWrapVolume.cs(43,116): warning CS1573: Parameter 'grid' has no matching param tag in the XML comment for 'MeshRobustRepairWrapVolume.MissingShare(DMesh3, DMesh3, DMesh3, bool, int, double, List<DMesh3>, bool)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4196230Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/MeshSheetExtension.cs(181,67): warning CS0419: Ambiguous reference in cref attribute: 'ExactMeshBoolean.IsWindingClosed'. Assuming 'ExactMeshBoolean.IsWindingClosed(DMesh3)', but could have also matched other overloads including 'ExactMeshBoolean.IsWindingClosed(DMesh3, int[])'. [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4199528Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/OrientationRayTree.cs(72,44): warning CS1573: Parameter 'mesh' has no matching param tag in the XML comment for 'OrientationRayTree.OrientationRayTree(DMesh3, int[], bool)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4202545Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/OrientationRayTree.cs(72,76): warning CS1573: Parameter 'keepEntryBoxes' has no matching param tag in the XML comment for 'OrientationRayTree.OrientationRayTree(DMesh3, int[], bool)' (but other parameters do) [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4206620Z ##[warning]/home/runner/work/geometry3Sharp/geometry3Sharp/mesh_ops/SmoothedHoleFill.cs(130,36): warning CS0419: Ambiguous reference in cref attribute: 'LaplacianMeshSmoother.TryRegionSmooth'. Assuming 'LaplacianMeshSmoother.TryRegionSmooth(DMesh3, IEnumerable<int>, int, int, bool, double, double)', but could have also matched other overloads including 'LaplacianMeshSmoother.TryRegionSmooth(DMesh3, IEnumerable<int>, int, int, bool, double, double, bool)'. [/home/runner/work/geometry3Sharp/geometry3Sharp/geometry3Sharp_netstandard.csproj::TargetFramework=net10.0]
+2026-12-27T08:39:12.4208740Z     55 Warning(s)
+2026-12-27T08:39:12.4209120Z     0 Error(s)
+2026-12-27T08:39:12.4209419Z 
+2026-12-27T08:39:12.4209584Z Time Elapsed 00:00:29.81
+2026-12-27T08:39:12.4269830Z ##[group]Run echo "commit $(git rev-parse HEAD), $(nproc) cores, $(lscpu | grep 'Model name')" | tee rows.txt
+2026-12-27T08:39:12.4270595Z [36;1mecho "commit $(git rev-parse HEAD), $(nproc) cores, $(lscpu | grep 'Model name')" | tee rows.txt[0m
+2026-12-27T08:39:12.4271337Z [36;1mbash benchmarks/TetEnvelopeMesher/run_shard.sh "$MODE" 5 "$SHARDS" benchmarks/TetEnvelopeMesher/bin/Release/net10.0/TetEnvelopeMesher.dll rows.txt[0m
+2026-12-27T08:39:12.4293363Z shell: /usr/bin/bash -e {0}
+2026-12-27T08:39:12.4293709Z env:
+2026-12-27T08:39:12.4294115Z   DOTNET_NOLOGO: true
+2026-12-27T08:39:12.4294439Z   DOTNET_CLI_TELEMETRY_OPTOUT: true
+2026-12-27T08:39:12.4294771Z   DOTNET_ROOT: /usr/share/dotnet
+2026-12-27T08:39:12.4295108Z   MODE: xtime
+2026-12-27T08:39:12.4295367Z   SHARDS: 6
+2026-12-27T08:39:12.4295640Z ##[endgroup]
+2026-12-27T08:39:12.4411259Z commit 7767e30a8ebf4984d7f593d9f43d7db9693e0efb, 4 cores, Model name:                              INTEL(R) XEON(R) PLATINUM 8573C
+2026-12-27T08:39:17.7533245Z 60514 | refuse | default | refused InputNotFollowed
+2026-12-27T08:39:27.3032308Z 42435 | refuse | default | 0.373 | 0.386 | 0.463 | 0.453 | 1.248 | Same |  | whole 3.534 % | same tets True
+2026-12-27T08:39:27.4296183Z 42435 | without limit | default | whole 3.534 %
+2026-12-27T08:39:27.4299176Z 42435 | shapes | default | input 1 parts, 1 through holes, 0 hollow spaces | tets 1 parts, 1 through holes, 0 hollow spaces
+2026-12-27T08:39:29.4153133Z 42435 | judged | default | NOT SOLVED input closed, touches itself; tets 7219, volume error 4.19 % exact, topology Same, parts 1 of 1, hollows 0 of 0, holes 1 of 1 (and 1, 0 small or thin), angles: worst 10.08, 1st percentile 11.88, median 36.7, input at most 3.33 % from the border, border 1.99 % from the input; part of the input lost or filled
+2026-12-27T08:39:31.3337851Z 42435 | shape refused | default | Success | NOT SOLVED input closed, touches itself; tets 7219, volume error 4.19 % exact, topology Same, parts 1 of 1, hollows 0 of 0, holes 1 of 1 (and 1, 0 small or thin), angles: worst 10.08, 1st percentile 11.88, median 36.7, input at most 3.33 % from the border, border 1.99 % from the input; part of the input lost or filled
+2026-12-27T08:39:33.9097745Z 42435 | all refused | default | Success | SOLVED input closed, touches itself; tets 47161, volume error 1.01 % exact, topology Same, parts 1 of 1, hollows 0 of 0, holes 1 of 1 (and 1, 0 small or thin), angles: worst 10.01, 1st percentile 11.91, median 37.1, input at most 1.60 % from the border, border 0.85 % from the input
+2026-12-27T08:40:13.5980754Z 237630 | refuse | default | 3.174 | 3.231 | 3.391 | 3.346 | 3.390 | Same |  | whole 0.454 % | same tets True
+2026-12-27T08:40:13.9216551Z 237630 | without limit | default | whole 0.454 %
+2026-12-27T08:40:13.9217241Z 237630 | shapes | default | input  | tets 
+2026-12-27T08:40:18.3179640Z 237630 | judged | default | SOLVED input closed; tets 172403, volume error 0.88 % exact, topology Same, parts 1 of 1, hollows 0 of 0, holes 3 of 3, angles: worst 10.00, 1st percentile 11.79, median 37.1, input at most 0.39 % from the border, border 0.35 % from the input
+2026-12-27T08:40:25.7850231Z 45617 | refuse | default | 0.382 | 0.395 | 0.456 | 0.446 | 0.420 | Same |  | whole 0.908 % | same tets True
+2026-12-27T08:40:25.8664024Z 45617 | without limit | default | whole 0.908 %
+2026-12-27T08:40:25.8664959Z 45617 | shapes | default | input  | tets 
+2026-12-27T08:40:27.4432439Z 45617 | judged | default | SOLVED input closed; tets 28765, volume error 2.38 % exact, topology Same, parts 1 of 1, hollows 0 of 0, holes 2 of 2, angles: worst 10.00, 1st percentile 11.52, median 35.5, input at most 0.80 % from the border, border 0.66 % from the input
+2026-12-27T08:40:31.7186282Z 71159 | refuse | default | 0.133 | 0.152 | 0.222 | 0.167 | 0.142 | Same |  | whole 0.176 % | same tets True
+2026-12-27T08:40:31.7820077Z 71159 | without limit | default | whole 0.176 %
+2026-12-27T08:40:31.7821992Z 71159 | shapes | default | input  | tets 
+2026-12-27T08:40:33.2414972Z 71159 | judged | default | SOLVED input closed; tets 4412, volume error 1.91 % exact, topology Same, parts 1 of 1, hollows 0 of 0, holes 0 of 0, angles: worst 10.02, 1st percentile 12.02, median 41.0, input at most 0.17 % from the border, border 0.17 % from the input
+2026-12-27T08:40:40.3785155Z 533453 | refuse | default | refused InputNotFollowed
+2026-12-27T08:40:49.6480154Z 75359 | refuse | default | 0.293 | 0.302 | 0.367 | 0.370 | 1.533 | Same |  | whole 2.282 % | same tets True
+2026-12-27T08:40:49.8166113Z 75359 | without limit | default | whole 2.282 %
+2026-12-27T08:40:49.8167184Z 75359 | shapes | default | input  | tets 
+2026-12-27T08:40:52.5528984Z 75359 | judged | default | NOT SOLVED input closed; tets 10643, volume error 3.01 % exact, topology Same, parts 1 of 1, hollows 0 of 0, holes 0 of 0, angles: worst 10.02, 1st percentile 11.36, median 36.1, input at most 2.26 % from the border, border 1.89 % from the input; part of the input lost or filled
+2026-12-27T08:40:54.8769143Z 75359 | shape refused | default | Success | NOT SOLVED input closed; tets 10643, volume error 3.01 % exact, topology Same, parts 1 of 1, hollows 0 of 0, holes 0 of 0, angles: worst 10.02, 1st percentile 11.36, median 36.1, input at most 2.26 % from the border, border 1.89 % from the input; part of the input lost or filled
+2026-12-27T08:40:57.8920351Z 75359 | all refused | default | Success | SOLVED input closed; tets 71295, volume error 0.72 % exact, topology Same, parts 1 of 1, hollows 0 of 0, holes 0 of 0, angles: worst 10.00, 1st percentile 11.53, median 36.6, input at most 0.87 % from the border, border 0.80 % from the input
+2026-12-27T08:41:48.6632016Z 838517 | refuse | default | 4.098 | 4.128 | 4.325 | 4.389 | 4.473 | Same |  | whole 0.497 % | same tets True
+2026-12-27T08:41:49.2632882Z 838517 | without limit | default | whole 0.497 %
+2026-12-27T08:41:49.2635849Z 838517 | shapes | default | input  | tets 
+2026-12-27T08:41:57.0344906Z 838517 | judged | default | SOLVED input closed; tets 176600, volume error 0.45 % exact, topology Same, parts 1 of 1, hollows 0 of 0, holes 1 of 1, angles: worst 10.00, 1st percentile 11.85, median 38.5, input at most 0.44 % from the border, border 0.43 % from the input
+2026-12-27T08:42:43.0148372Z 40892 | refuse | default | 3.586 | 3.657 | 3.827 | 3.811 | 3.951 | Same |  | whole 0.471 % | same tets True
+2026-12-27T08:42:43.3812568Z 40892 | without limit | default | whole 0.471 %
+2026-12-27T08:42:43.3814434Z 40892 | shapes | default | input 2 parts, 2 through holes, 0 hollow spaces | tets 2 parts, 2 through holes, 0 hollow spaces
+2026-12-27T08:42:45.1903289Z 40892 | judged | default | SOLVED input closed, touches itself; tets 92381, volume error 2.46 % exact, topology NotComparable, parts 2 of 2, hollows 0 of 0, holes 2 of 2, angles: worst 10.00, 1st percentile 11.45, median 35.2, input at most 0.37 % from the border, border 0.42 % from the input
+2026-12-27T08:43:12.9659530Z 1146191 | refuse | default | 2.143 | 2.151 | 2.290 | 2.310 | 2.309 | NotComparable | the input is open | whole 1.264 % | same tets True
+2026-12-27T08:43:13.5633256Z 1146191 | without limit | default | whole 1.264 %
+2026-12-27T08:43:13.5633833Z 1146191 | shapes | default | input  | tets 
+2026-12-27T08:43:19.8513509Z 1146191 | judged | default | SOLVED input open; tets 89002, volume error 2.04 % sampled, topology NotComparable, parts and hollows not compared, angles: worst 10.00, 1st percentile 11.59, median 35.9, input at most 1.21 % from the border, border 0.71 % from the input
+2026-12-27T08:44:22.6788224Z 316606 | refuse | default | 5.221 | 5.185 | 5.345 | 5.383 | 5.442 | NotComparable | the input is open | whole 2.364 % | same tets True
+2026-12-27T08:44:23.6114162Z 316606 | without limit | default | whole 2.364 %
+2026-12-27T08:44:23.6115752Z 316606 | shapes | default | input  | tets 
+2026-12-27T08:44:29.3839584Z 316606 | judged | default | NOT SOLVED input open; tets 141676, volume error 3.91 % sampled, topology NotComparable, parts and hollows not compared, angles: worst 10.00, 1st percentile 11.28, median 35.6, input at most 2.29 % from the border, border 0.47 % from the input; part of the input lost or filled
+2026-12-27T08:44:35.0170449Z 316606 | shape refused | default | Success | NOT SOLVED input open; tets 141676, volume error 3.91 % sampled, topology NotComparable, parts and hollows not compared, angles: worst 10.00, 1st percentile 11.28, median 35.6, input at most 2.29 % from the border, border 0.47 % from the input; part of the input lost or filled
+2026-12-27T08:44:35.0172426Z 316606 | all refused | default | InputNotFollowed | the tets do not follow the input: the surfaces are up to 2.36 % of the diagonal apart (MaxWholeDistance = 2 %); a finer wrap (RelativeAlpha, RelativeOffset) follows it more closely
+2026-12-27T08:44:52.8260498Z 37841 | refuse | default | 1.305 | 1.287 | 1.346 | 1.366 | 1.351 | Same |  | whole 0.913 % | same tets True
+2026-12-27T08:44:53.1041912Z 37841 | without limit | default | whole 0.913 %
+2026-12-27T08:44:53.1044261Z 37841 | shapes | default | input  | tets 
+2026-12-27T08:44:56.9287624Z 37841 | judged | default | SOLVED input closed; tets 80729, volume error 1.70 % exact, topology Same, parts 1 of 1, hollows 0 of 0, holes 8 of 8, angles: worst 10.01, 1st percentile 11.43, median 35.9, input at most 0.80 % from the border, border 0.69 % from the input
+2026-12-27T08:45:01.7571267Z 1053568 | refuse | default | 0.172 | 0.185 | 0.259 | 0.235 | 0.226 | Same |  | whole 1.560 % | same tets True
+2026-12-27T08:45:01.8451775Z 1053568 | without limit | default | whole 1.560 %
+2026-12-27T08:45:01.8452549Z 1053568 | shapes | default | input  | tets 
+2026-12-27T08:45:03.6253167Z 1053568 | judged | default | SOLVED input closed; tets 6367, volume error 4.13 % exact, topology Same, parts 1 of 1, hollows 0 of 0, holes 2 of 2, angles: worst 10.03, 1st percentile 11.20, median 35.9, input at most 1.46 % from the border, border 1.36 % from the input
+2026-12-27T08:46:45.3915514Z 1716281 | refuse | default | 7.560 | 8.766 | 9.074 | 8.941 | 9.265 | NotComparable | parts of the input touch each other or themselves, which can explain 2 through holes instead of 14 | whole 1.576 % | same tets True
+2026-12-27T08:46:47.4827149Z 1716281 | without limit | default | whole 1.576 %
+2026-12-27T08:46:47.4831718Z 1716281 | shapes | default | input 1 parts, 14 through holes, 0 hollow spaces | tets 1 parts, 2 through holes, 0 hollow spaces
+2026-12-27T08:46:55.4540844Z 1716281 | judged | default | SOLVED input closed, touches itself; tets 195919, volume error 2.15 % exact, topology NotComparable, parts 1 of 1, hollows 0 of 0, holes 2 of 14 (and 8, 0 small or thin), angles: worst 10.00, 1st percentile 11.53, median 37.0, input at most 1.52 % from the border, border 0.48 % from the input
+2026-12-27T08:49:15.8855165Z 87690 | refuse | default | 11.899 | 11.859 | 12.524 | 12.347 | 13.003 | Same |  | whole 0.384 % | same tets True
+2026-12-27T08:49:17.7491243Z 87690 | without limit | default | whole 0.384 %
+2026-12-27T08:49:17.7500536Z 87690 | shapes | default | input  | tets 
+2026-12-27T08:49:26.7523648Z 87690 | judged | default | SOLVED input closed; tets 231659, volume error 4.60 % exact, topology Same, parts 1 of 1, hollows 0 of 0, holes 0 of 0, angles: worst 10.00, 1st percentile 11.46, median 37.9, input at most 0.36 % from the border, border 0.37 % from the input
+2026-12-27T08:50:14.4257304Z 45133 | refuse | default | 2.952 | 3.005 | 3.059 | 3.044 | 8.203 | NotComparable | the input is open | whole 2.009 % | same tets True
+2026-12-27T08:50:15.1717467Z 45133 | without limit | default | whole 2.009 %
+2026-12-27T08:50:15.1719872Z 45133 | shapes | default | input  | tets 
+2026-12-27T08:50:20.1752715Z 45133 | judged | default | SOLVED input open; tets 80315, volume error 4.24 % sampled, topology NotComparable, parts and hollows not compared, angles: worst 10.01, 1st percentile 11.42, median 35.4, input at most 1.99 % from the border, border 0.93 % from the input
+2026-12-27T08:50:25.2290810Z 45133 | shape refused | default | Success | SOLVED input open; tets 80315, volume error 4.24 % sampled, topology NotComparable, parts and hollows not compared, angles: worst 10.01, 1st percentile 11.42, median 35.4, input at most 1.99 % from the border, border 0.93 % from the input
+2026-12-27T08:50:31.7117685Z 45133 | all refused | default | Success | SOLVED input open; tets 259043, volume error 1.34 % sampled, topology NotComparable, parts and hollows not compared, angles: worst 10.00, 1st percentile 11.59, median 36.7, input at most 1.36 % from the border, border 0.49 % from the input
+2026-12-27T08:50:31.7585133Z ##[group]Run actions/upload-artifact@v4
+2026-12-27T08:50:31.7585486Z with:
+2026-12-27T08:50:31.7585751Z   name: rows-5
+2026-12-27T08:50:31.7586033Z   path: rows.txt
+2026-12-27T08:50:31.7586316Z   if-no-files-found: warn
+2026-12-27T08:50:31.7586606Z   compression-level: 6
+2026-12-27T08:50:31.7586862Z   overwrite: false
+2026-12-27T08:50:31.7587161Z   include-hidden-files: false
+2026-12-27T08:50:31.7587470Z env:
+2026-12-27T08:50:31.7587766Z   DOTNET_NOLOGO: true
+2026-12-27T08:50:31.7588048Z   DOTNET_CLI_TELEMETRY_OPTOUT: true
+2026-12-27T08:50:31.7588347Z   DOTNET_ROOT: /usr/share/dotnet
+2026-12-27T08:50:31.7588659Z ##[endgroup]
+2026-12-27T08:50:31.8974622Z (node:5075) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-27T08:50:31.8975365Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-27T08:50:31.9011508Z With the provided path, there will be 1 file uploaded
+2026-12-27T08:50:31.9016205Z Artifact name is valid!
+2026-12-27T08:50:31.9016935Z Root directory input is valid!
+2026-12-27T08:50:32.1955786Z Beginning upload of artifact content to blob storage
+2026-12-27T08:50:32.2098245Z (node:5075) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-12-27T08:50:32.3584412Z Uploaded bytes 1953
+2026-12-27T08:50:32.4005859Z Finished uploading artifact content to blob storage!
+2026-12-27T08:50:32.4006677Z SHA256 digest of uploaded artifact zip is a655a4ab54d4a22a524a5bbdd859b983b7f6ef1fdb0b31669e20fec62b25a09d
+2026-12-27T08:50:32.4007617Z Finalizing artifact upload
+2026-12-27T08:50:32.7711822Z Artifact rows-5.zip successfully finalized. Artifact ID 17964644731
+2026-12-27T08:50:32.7712889Z Artifact rows-5 has been successfully uploaded! Final size is 1953 bytes. Artifact ID is 17964644731
+2026-12-27T08:50:32.7716942Z Artifact download URL: https://github.com/HarmenGrosseDeters/geometry3Sharp/actions/runs/52082520666/artifacts/17964644731
+2026-12-27T08:50:32.7845550Z Post job cleanup.
+2026-12-27T08:50:32.8874943Z (node:5090) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-12-27T08:50:32.8875639Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-12-27T08:50:32.9027927Z Post job cleanup.
+2026-12-27T08:50:32.9780096Z [command]/usr/bin/git version
+2026-12-27T08:50:32.9805808Z git version 2.56.1
+2026-12-27T08:50:32.9850677Z Temporarily overriding HOME='/home/runner/work/_temp/2eb0b2a0-dc39-4148-8c95-f15899b061dc' before making global git config changes
+2026-12-27T08:50:32.9870194Z Adding repository directory to the temporary git global config as a safe directory
+2026-12-27T08:50:32.9871473Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/geometry3Sharp/geometry3Sharp
+2026-12-27T08:50:32.9873919Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-12-27T08:50:32.9902314Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-12-27T08:50:33.0117075Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-12-27T08:50:33.0140848Z http.https://github.com/.extraheader
+2026-12-27T08:50:33.0147700Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-12-27T08:50:33.0174428Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-12-27T08:50:33.0413574Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-12-27T08:50:33.0440406Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-12-27T08:50:33.0752287Z Cleaning up orphan processes
+2026-12-27T08:50:33.0952005Z Terminate orphan process: pid (2352) (dotnet)
+2026-12-27T08:50:33.1048591Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/setup-dotnet@v4, actions/upload-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

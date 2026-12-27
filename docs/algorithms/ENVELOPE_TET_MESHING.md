@@ -33,7 +33,7 @@ check        the same limits on volume, parts, holes and distance as the default
 
 **5. Thin walls.** The envelope is asked from the border to the input. In a wall thinner than about 2 `eps` every point is close to the input, so its rim could move inwards without leaving the envelope. Points on the creases of thin places are therefore attached to border faces, and a step that takes the border away from one is refused.
 
-**6. Check.** The tets are judged by the code of the default mesher: exact volumes, parts, through holes and hollow spaces (on the exact solid where faces cross), and the distance of the whole surfaces both ways. Added to that are the angles: none below 1 degree and at most 1 % of the tets below 5.
+**6. Check.** Every triangle of the finished border is certified within `eps` once more, also those that no step of the improvement made. The tets are then judged by the code of the default mesher: exact volumes, parts, through holes and hollow spaces (on the exact solid where faces cross), and the distance of the whole surfaces both ways. Added to that are the angles: none below 1 degree and at most 1 % of the tets below 5.
 
 ## What is guaranteed and what is not
 

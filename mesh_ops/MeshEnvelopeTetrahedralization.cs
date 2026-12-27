@@ -81,7 +81,8 @@ namespace gs
         EnvelopeTetComplex M; DMesh3 input, S, Plain; double diagonal, eps, tolerance; int exponent; EnvelopeWork work; Dictionary<string, long> counts;
         TetInputStructures shared; DMesh3 solid;        // (of the input, for one Compute; solid: the input, with its edges joined if they were not)
 
-        /// <summary> (tests) the tets of the whole box after the insertion and after the improvement; and other tets in place of the result, before they are judged </summary>
+        /// <summary> (tests) the surface after every run of the first stage; the input and its simplified copy with the tolerance, in their common frame; the improver after the repair of the border and at the end; the tets of the whole box after the insertion and after the improvement; and other tets in place of the result, before they are judged </summary>
+        internal Action<DMesh3, double> QuadricsForTest; internal Action<DMesh3, DMesh3, double> SimplifiedForTest; internal Action<EnvelopeTetImprover> RepairedForTest, ImproverForTest;
         internal Action<EnvelopeTetComplex> InsertedForTest, ImprovedForTest; internal Func<TetMesh3, TetMesh3> TamperForTest;
 
         // what a finished try leaves
@@ -139,8 +140,8 @@ namespace gs
             InsertedForTest?.Invoke(M); Label();
             var guard = new EnvelopeThinGuard(M, input, new DMeshAABBTree3(input, true), eps); work.Ask();
             var improver = new EnvelopeTetImprover(M, input, eps, EdgeLength * diagonal) { MaxTets = MaxTets / 5, Work = work, Guard = guard };
-            improver.Repair(0.2 * eps); improver.Run(); guard.Attach(3 * eps);
-            ImprovedForTest?.Invoke(M);
+            improver.Repair(0.2 * eps); RepairedForTest?.Invoke(improver); improver.Run();
+            ImproverForTest?.Invoke(improver); ImprovedForTest?.Invoke(M); guard.Attach(3 * eps);
             counts["improve_rounds"] = improver.Rounds; counts["thin_places_lost"] = guard.Lost; int notCertified = improver.NotCertified();
             work.Ask();
             TetMesh3 r = Extract();
