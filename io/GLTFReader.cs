@@ -1110,6 +1110,12 @@ namespace g3
                 bColors |= p.Colors != null;
                 bUVs |= p.UVs != null;
             }
+            if (bNormals && prims.Exists(p => p.Normals == null))
+                emit_warning("some primitives of a glTF mesh have no normals: their vertices get a default normal");
+            if (bColors && prims.Exists(p => p.Colors == null))
+                emit_warning("some primitives of a glTF mesh have no colors: their vertices are white");
+            if (bUVs && prims.Exists(p => p.UVs == null))
+                emit_warning("some primitives of a glTF mesh have no UVs: their vertices get the UV (0, 0)");
             bool bGroups = prims.Count > 1;
             builder.AppendNewMesh(bNormals, bColors, bUVs, bGroups);
             if (name != null && builder.SupportsMetaData)

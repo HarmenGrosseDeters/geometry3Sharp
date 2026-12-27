@@ -182,18 +182,18 @@ namespace g3
                 // (after the whole file: a face may name a vertex that comes later)
                 if (!split_inward_polygons(limits))
                     return limits.CancelRead();
-                if (!warn_invalid_attribute_indices(limits))
+                // (one material and faces without any: they are apart too, or they would get that material)
+                bool bByMaterial = UsedMaterials.Count > 1 || HasComplexVertices;
+                for (int k = 0; UsedMaterials.Count == 1 && bByMaterial == false && k < vTriangles.Length; ++k)
+                    bByMaterial = vTriangles[k].nMaterialID == Triangle.InvalidMaterialID;
+
+                if (!warn_invalid_attribute_indices(bByMaterial, limits))
                     return limits.CancelRead();
                 if (m_bOBJHasPerVertexColors && vColors.Length != vPositions.Length)
                     emit_warning("[OBJReader] only some vertices have a color: all colors are dropped");
 
                 if (nWarningLevel >= 1)
                     emit_warning("[OBJReader] completed parse. building.");
-
-                // (one material and faces without any: they are apart too, or they would get that material)
-                bool bByMaterial = UsedMaterials.Count > 1 || HasComplexVertices;
-                for (int k = 0; UsedMaterials.Count == 1 && bByMaterial == false && k < vTriangles.Length; ++k)
-                    bByMaterial = vTriangles[k].nMaterialID == Triangle.InvalidMaterialID;
 
                 var buildResult = 
                     bByMaterial ?
@@ -1165,7 +1165,7 @@ namespace g3
 
         // A normal or UV index that names no entry of its list is read as if the corner had none. Said once per kind,
         // after the whole file (a face may name an entry that comes later).
-        private bool warn_invalid_attribute_indices(MeshReadLimits limits)
+        private bool warn_invalid_attribute_indices(bool bByMaterial, MeshReadLimits limits)
         {
             int nNormals = vNormals.Length / 3, nUVs = vUVs.Length / 2;
             int badNormals = 0, badUVs = 0, normalLine = 0, uvLine = 0;
@@ -1183,6 +1183,12 @@ namespace g3
                 if (bUV && badUVs++ == 0)
                     uvLine = t.nLine;
             }
+            // (by position, a corner that names none still gets the entry of its vertex)
+            bool byPosition = bByMaterial == false;
+            if (some_corners_get_default(t => t.vNormals, nNormals, byPosition))
+                emit_warning("[OBJReader] some face corners name no normal: those get a default normal");
+            if (some_corners_get_default(t => t.vUVs, nUVs, byPosition))
+                emit_warning("[OBJReader] some face corners name no UV: those get a default UV");
             if (badNormals > 0)
                 emit_warning("[OBJReader] invalid normal index in " + badNormals + " triangles (first: line " + normalLine + "; the file has "
                     + nNormals + " normals): those corners get no normal of the file");
@@ -1190,6 +1196,28 @@ namespace g3
                 emit_warning("[OBJReader] invalid UV index in " + badUVs + " triangles (first: line " + uvLine + "; the file has "
                     + nUVs + " UVs): those corners get no UV of the file");
             return true;
+        }
+
+
+        // true if the file has normals (UVs) that are read, but a face corner ends up without one
+        private bool some_corners_get_default(Func<Triangle, Index3i> indices, int nEntries, bool byPosition)
+        {
+            int nVertices = vPositions.Length / 3;
+            if (nEntries == 0 || (byPosition && nEntries == nVertices))
+                return false;
+            var named = new HashSet<int>();     // by position: vertices a face names the entry of
+            var unnamed = new HashSet<int>();
+            for (int k = 0; k < vTriangles.Length; ++k) {
+                Triangle t = vTriangles[k];
+                Index3i i = indices(t);
+                for (int j = 0; j < 3; ++j) {
+                    if (i[j] == -1)
+                        unnamed.Add(t.vIndices[j]);
+                    else if (i[j] == t.vIndices[j] && i[j] <= nEntries)
+                        named.Add(t.vIndices[j]);
+                }
+            }
+            return byPosition ? named.Count > 0 && !unnamed.IsSubsetOf(named) : unnamed.Count > 0;
         }
 
 

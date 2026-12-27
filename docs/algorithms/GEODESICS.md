@@ -8,7 +8,7 @@ The surface of a triangle mesh is flat inside each triangle. The distance betwee
 
 A path along edges is too long, because it zigzags. The straight line in space is too short, because it leaves the surface. Inside the triangles a shortest path is straight, and across an edge it stays straight when the two triangles are unfolded into one plane. It can only bend at a vertex, and only at a boundary vertex, a *saddle* vertex (angles around it add up to more than 360 degrees) or a vertex where parts touch. So the task is to find, for every vertex, which chain of unfolded triangles gives the shortest straight line.
 
-The class is public and sealed. It takes a `DMesh3` with boundaries allowed, but no triangles without area (`DegenerateTriangles`). Parts of the surface may touch at a vertex (a bowtie vertex): a path can run through it from one part to the other. It only reads the mesh.
+The class is public and sealed. It takes a `DMesh3` with boundaries allowed. A triangle without area whose third corner lies exactly on its longest edge is allowed too: the run works on a copy where that edge is flipped, which is the same surface ([A.21](../internal/design/GEODESICS_PROOFS.md#a21-triangles-without-area-3930)). Any other triangle without area is refused (`DegenerateTriangles`). Parts of the surface may touch at a vertex (a bowtie vertex): a path can run through it from one part to the other. It only reads the mesh.
 
 ## The idea
 
@@ -38,9 +38,9 @@ A port of D. Kirsanov's MIT-licensed code computes a candidate: on every edge, a
 - **Lower bound.** If the candidate never rises faster than the surface allows, across each triangle and up to a measured slack, no vertex is closer than its value minus the total slack.
 - **Upper bound.** The check builds a path from the vertex to a source out of points on edges. Its length is a distance that really exists.
 
-The result is accepted only if the two bounds are within 1e-6 of the mesh size at every vertex. Then `Proven` is true, `Distance` is the upper bound, and `MaxErrorBound` is proven. An error in the candidate can cost an answer, not make a wrong one. There is no `TracePath` after a proven run.
+The result is accepted only if the two bounds are within 1e-6 of the mesh size at every vertex. Then `Proven` is true, `Distance` is the upper bound, and `MaxErrorBound` is proven. An error in the candidate can cost an answer, not make a wrong one. `TracePath` returns the path that the upper bound was measured on.
 
-It runs when the first run ends `DegenerateTriangles`, `WindowLimit` or `PartiallyReached`. It also checks a finished run on meshes with a triangle height of at most 1e-9 of the mesh size, or where lost bounds could matter; a run that agrees with the proven bounds stays as it is, bit for bit. Its work is limited by counting, and it is not tried above a million vertices.
+It runs when the first run ends `DegenerateTriangles`, `WindowLimit` or `PartiallyReached`. It also runs in the middle of a first run that compares each new window with many others on its edge, as happens around thin tongues: there one more lap is longer by less than rounding can tell, so the first run keeps every lap, while the intervals of the second attempt don't overlap ([A.20](../internal/design/GEODESICS_PROOFS.md#a20-a-pause-for-the-second-attempt-and-its-paths-3930)). It also checks a finished run on meshes with a triangle height of at most 1e-9 of the mesh size, or where lost bounds could matter; a run that agrees with the proven bounds stays as it is, bit for bit. Its work is limited by counting, and it is not tried above a million vertices.
 
 ## What is guaranteed and what is not
 
@@ -59,9 +59,9 @@ Outcomes other than `Ok` leave `Distance` as NaN, except `PartiallyReached` (rea
 ## Limits
 
 - **Window count.** Memory and time grow with the windows. The budget is for the whole run, by default 256 times the number of vertices (`MaxWindows`), so a single vertex may create more; beyond it the run ends `WindowLimit`. On meshes with many saddles the count per vertex grows with the grid width, about 0.8 to 0.9 times the vertices per side on the saddle `0.3 (x^2 - y^2)`.
-- **Needle triangles** (aspect beyond about 1e5) cost windows and accuracy; the first run often refuses and the second attempt, without paths, answers.
+- **Needle triangles** (aspect beyond about 1e5) cost windows and accuracy; the first run often refuses and the second attempt answers.
 - **Distances from vertices only.** A source must be a vertex; `TracePath` can end at a point inside a triangle.
-- `TracePath` fails (`TraceFailed`) on a few percent of targets next to triangles narrower than about 1e-5 of the mesh size. A path that is found there can be longer than the distance by up to 1e-6 of the mesh size; `Length` says so.
+- After a first run, `TracePath` fails (`TraceFailed`) on a few percent of targets next to triangles narrower than about 1e-5 of the mesh size. A path that is found there can be longer than the distance by up to 1e-6 of the mesh size; `Length` says so.
 
 ## Measured
 

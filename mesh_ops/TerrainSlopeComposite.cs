@@ -965,11 +965,66 @@ namespace gs
                     Vector3d a = M.GetVertex(v.a), b = M.GetVertex(v.b), c = M.GetVertex(v.c);
                     int o = ExactPredicates.Orient2d(a.xy, b.xy, c.xy);
                     if (o == 0 || contains(a.xy, b.xy, c.xy, o, p) == false) continue;
-                    if (planes.TryGetValue(t, out plane) == false) { plane = PlaneI.Of(a, b, c); planes[t] = plane; }
+                    plane = Plane(t);
                     return true;
                 }
                 return false;
             }
+            public PlaneI Plane(int t)
+            {
+                PlaneI plane;
+                if (planes.TryGetValue(t, out plane)) return plane;
+                Index3i v = M.GetTriangle(t);
+                return planes[t] = PlaneI.Of(M.GetVertex(v.a), M.GetVertex(v.b), M.GetVertex(v.c));
+            }
+        }
+
+        // p, in none of the surface's triangles, lies within m of one of them, so of its outer edge (exact)
+        static bool beside(SurfaceIndex s, RPoint p, double m, List<int> buffer)
+        {
+            AxisAlignedBox2d box = p.Box;
+            box.Expand(ExactInterval.Up(m));
+            foreach (int t in s.In(box, buffer)) {
+                Vector2d[] v = s.XY(t);
+                for (int i = 0; i < 3; ++i)
+                    if (within_of_segment(v[i], v[(i + 1) % 3], m, p)) return true;
+            }
+            return false;
+        }
+
+        // the points do not all lie on one line (exact)
+        static bool span(List<RPoint> p)
+        {
+            for (int i = 1; i < p.Count; ++i)
+                for (int j = i + 1; j < p.Count; ++j) {
+                    // (p[i] - p[0] and p[j] - p[0], times the denominators, which are positive)
+                    ExactDyadic ux = p[i].X * p[0].D - p[0].X * p[i].D, uy = p[i].Y * p[0].D - p[0].Y * p[i].D;
+                    ExactDyadic wx = p[j].X * p[0].D - p[0].X * p[j].D, wy = p[j].Y * p[0].D - p[0].Y * p[j].D;
+                    if ((ux * wy - uy * wx).Sign != 0) return true;
+                }
+            return false;
+        }
+
+        // the corners of the intersection of three triangles (non-degenerate in XY): each one's corners in the other two,
+        // and the crossings of the edges of two in the third (some of them more than once); none if it has no area
+        static List<RPoint> common_corners(Vector2d[][] tris)
+        {
+            var pts = new List<RPoint>();
+            for (int i = 0; i < 3; ++i) {
+                Vector2d[] a = tris[i], b = tris[(i + 1) % 3], c = tris[(i + 2) % 3];
+                int ob = ExactPredicates.Orient2d(b[0], b[1], b[2]), oc = ExactPredicates.Orient2d(c[0], c[1], c[2]);
+                foreach (Vector2d v in a) {
+                    RPoint x = RPoint.Of(v);
+                    if (contains(b[0], b[1], b[2], ob, x) && contains(c[0], c[1], c[2], oc, x)) pts.Add(x);
+                }
+                for (int j = 0; j < 3; ++j)
+                    for (int k = 0; k < 3; ++k) {
+                        RPoint x;
+                        if (crossing(a[j], a[(j + 1) % 3], b[k], b[(k + 1) % 3], out x) && contains(c[0], c[1], c[2], oc, x)) pts.Add(x);
+                    }
+            }
+            if (span(pts) == false) pts.Clear();
+            return pts;
         }
 
         // n1 / d1 - n2 / d2, rounded up or down
@@ -983,10 +1038,13 @@ namespace gs
         /// the bound of |z - c| on the composite triangle (pa, pb, pc) (TERRAIN.md 5.5): ownRun the run it is a slope
         /// triangle of (-1: a terrain triangle), the runs' slope surfaces with their directions (+1 cut, -1 fill), maxMove
         /// the largest move, wider an index of more terrain triangles for points beyond terrain's; 0 if it has no area in
-        /// XY, +infinity if a candidate is off the terrain
+        /// XY, +infinity if a candidate is off the terrain. inRegion (run, its slope triangle, terrain triangle): their
+        /// overlay face is in the run's region. Given, for a terrain triangle, a run's surface counts only there: the
+        /// clamp is the terrain elsewhere, also where it rises above the slope again (null: it counts everywhere)
         /// </summary>
         internal static double TriangleBound(Vector3d pa, Vector3d pb, Vector3d pc, int ownRun, SurfaceIndex terrain,
-                                             List<SurfaceIndex> slopes, int[] dirs, double maxMove, Func<SurfaceIndex> wider = null)
+                                             List<SurfaceIndex> slopes, int[] dirs, double maxMove, Func<SurfaceIndex> wider = null,
+                                             Func<int, int, int, bool> inRegion = null)
         {
             Vector2d[] tri = { pa.xy, pb.xy, pc.xy };
             int ot = ExactPredicates.Orient2d(tri[0], tri[1], tri[2]);
@@ -1052,9 +1110,9 @@ namespace gs
             // holds it if it holds them. Per triangle, not per run: at a corner of the toe the run's overlap is a sliver
             // along each of the two toe segments, which no one capsule holds, while each triangle's part lies along one)
             var stepOnly = new bool[slopes.Count];
+            double bm = Math.Max(Math.Max(Math.Abs(box.Min.x), Math.Abs(box.Max.x)), Math.Max(Math.Abs(box.Min.y), Math.Abs(box.Max.y)));
+            double step = ExactInterval.Up(maxMove + 8 * (ExactInterval.Up(bm) - bm));
             {
-                double bm = Math.Max(Math.Max(Math.Abs(box.Min.x), Math.Abs(box.Max.x)), Math.Max(Math.Abs(box.Min.y), Math.Abs(box.Max.y)));
-                double step = ExactInterval.Up(maxMove + 8 * (ExactInterval.Up(bm) - bm));
                 for (int r = 0; r < slopes.Count; ++r) {
                     if (r == ownRun || overlapping[r].Count == 0) continue;
                     DMesh3 a = slopes[r].M;
@@ -1096,7 +1154,12 @@ namespace gs
                 if (terrain.Containing(terrain.In(x.Box, buffer), x, out terr) == false) {
                     // (a point beyond the overlays' terrain triangles: the wider index, if there is one)
                     SurfaceIndex w = wider != null ? wider() : null;
-                    if (w == null || w.Containing(w.In(x.Box, buffer), x, out terr) == false) return double.PositiveInfinity;
+                    if (w == null || w.Containing(w.In(x.Box, buffer), x, out terr) == false) {
+                        // (a point that the rounding or the moves put across the terrain's outer edge: no corner of a cell
+                        // of t, the crossings of t's edges with that edge are; farther out t covers no terrain)
+                        if (beside(terrain, x, step, buffer)) continue;
+                        return double.PositiveInfinity;
+                    }
                 }
                 ExactInterval zi;
                 bool zok = tp.At(x, out zi);
@@ -1108,7 +1171,7 @@ namespace gs
                     uz = ownCut ? MathUtil.MaxExact(0, hi) : hi;
                     lz = ownCut ? 0 : difference(tp, zok, zi, terr, x, false);
                     for (int r = 0; r < slopes.Count; ++r) {
-                        if (r == ownRun || stepOnly[r]) continue;
+                        if (r == ownRun || stepOnly[r] || inRegion != null) continue;
                         PlaneI sp;
                         if (slopes[r].Containing(overlapping[r], x, out sp) == false) continue;
                         if (dirs[r] > 0) uz = MathUtil.MaxExact(uz, difference(tp, zok, zi, sp, x, true));
@@ -1117,6 +1180,27 @@ namespace gs
                 }
                 up = MathUtil.MaxExact(up, uz); low = MathUtil.MinExact(low, lz);
             }
+            // (with inRegion, the clamp is a run's plane on t's part in one slope and one terrain triangle whose face is in
+            // the region: convex, z - S linear on it, so its corners hold the extremes)
+            if (inRegion != null)
+                for (int r = 0; r < slopes.Count; ++r)
+                    foreach (int st in overlapping[r]) {
+                        Vector2d[] sxy = slopes[r].XY(st);
+                        foreach (int tb in near[0]) {
+                            if (inRegion(r, st, tb) == false) continue;
+                            Vector2d[] bxy = terrain.XY(tb);
+                            if (ExactPredicates.Orient2d(bxy[0], bxy[1], bxy[2]) == 0) continue;
+                            foreach (RPoint x in common_corners(new[] { tri, sxy, bxy })) {
+                                ExactInterval zi;
+                                bool zok = tp.At(x, out zi);
+                                PlaneI sp = slopes[r].Plane(st);
+                                if (dirs[r] > 0) up = MathUtil.MaxExact(up, difference(tp, zok, zi, sp, x, true));
+                                else low = MathUtil.MinExact(low, difference(tp, zok, zi, sp, x, false));
+                            }
+                        }
+                    }
+            // (no candidate on the terrain: t is a sliver beyond its outer edge)
+            if (double.IsNegativeInfinity(up)) return 0;
             // (MinExact / MaxExact: the bound goes to SnapTriangleBounds (tests); the sign of a zero is the same on every runtime)
             return MathUtil.MaxExact(up, -low);
         }
@@ -1140,9 +1224,11 @@ namespace gs
         /// the vertices of T and S inside t, and the crossings of edges of two of t, T, S_cut, S_fill, each an exact
         /// rational point. A run's S counts at a point only through its triangles whose interiors overlap t's (a triangle
         /// that only touches t has no cell in it); on a slope triangle of the run itself S is t's own plane (the region is
-        /// the slope surface as realized: the base budget bounds that)
+        /// the slope surface as realized: the base budget bounds that). A terrain triangle whose bound is above room is
+        /// bounded again with each S only in its run's region: beyond the region the terrain stays, also where it rises
+        /// above the slope surface again (a wall or a hill that the slope does not reach)
         /// </summary>
-        internal double SnapDeviation()
+        internal double SnapDeviation(double room = double.PositiveInfinity)
         {
             var moved = new Dictionary<int, double>();
             var movedFrom = new Dictionary<int, Vector3d>();
@@ -1223,6 +1309,7 @@ namespace gs
                 }
                 return wide;
             };
+            Func<int, int, int, bool> inRegion = (r, ta, tb) => { int fi; return runs[r].O.FaceOf.TryGetValue(SlopeTerrainOverlay.fkey(ta, tb), out fi) && runs[r].O.Faces[fi].Region; };
             double dev = 0;
             int worstTriangle = -1;
             foreach (int t in tris) {
@@ -1231,6 +1318,7 @@ namespace gs
                 int grp = Composite.GetTriangleGroup(t);
                 int ownRun = grp == terrainGroup ? -1 : (Partner != null && grp >= Partner.GroupOffset ? 1 : 0);
                 double d = TriangleBound(pa, pb, pc, ownRun, terrain, slopes, dirs, maxMove, wider);
+                if (d > room && ownRun < 0) d = TriangleBound(pa, pb, pc, ownRun, terrain, slopes, dirs, maxMove, wider, inRegion);
                 SnapTriangleBounds.Add(d);
                 if (d > dev) {
                     dev = d;
