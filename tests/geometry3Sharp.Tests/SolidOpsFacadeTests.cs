@@ -969,19 +969,29 @@ namespace geometry3Sharp.Tests
                 report.ResultKind == SolidBooleanResultKind.EmptyAfterRounding ||
                 report.RepairedInputs.Count > 0 ||
                 report.TurnedInputs.Count > 0 ||
+                report.LeftOutParts.Count > 0 ||
+                report.LeftOutVolumeShare > 0 ||
+                report.RepairLostParts > 0 ||
+                (MathUtil.IsFinite(report.RepairResultError) && report.RepairResultError > 0) ||
                 report.InputSnappedVertices > 0 ||
                 report.InputsUsedUnsnapped.Count > 0 ||
                 report.RoundingRemoved.Count > 0 ||
                 report.DroppedInsideOutComponents.Count > 0 ||
                 report.RemovedThinSolids.Count > 0 ||
+                report.ThinInputs.Count > 0 ||
                 report.InputsWithWindingOutsideZeroOne.Count > 0 ||
                 report.InputsWithFilledHollows.Count > 0 ||
+                report.InsideOutCells > 0 ||
+                report.InsideOutUndecided > 0 ||
                 report.RepairVolumeNotConfirmed ||
                 report.RepairResultRefused ||
                 report.ThinComponentsKept > 0 ||
+                report.InputDegenerateKept > 0 ||
+                report.InventedTriangles > 0 ||
                 report.SelfContactMovesRevertedAsWorse ||
                 report.ClosedOpeningNotConfirmed ||
-                (report.DoubledInputs != null && report.DoubledInputs.Exists(d => d.Parts > 0 || d.UnclearSides || d.NestedParts > 0));
+                (report.SheetExtensions != null && report.SheetExtensions.Exists(x => x.InResult)) ||
+                (report.DoubledInputs != null && report.DoubledInputs.Exists(d => d.Parts > 0 || d.OpenParts > 0 || d.UnclearSides || d.NestedParts > 0));
 
             Assert.Equal(expectWarnings ? GeometryStatus.SuccessWithWarnings : GeometryStatus.Success, res.Status);
 
@@ -995,8 +1005,141 @@ namespace geometry3Sharp.Tests
             }
             foreach (SolidBooleanTurnedInput t in report.TurnedInputs)
                 Assert.Contains(res.Warnings, w => w.Contains("Input " + t.Index));
+            foreach (SolidBooleanLeftOutPart p in report.LeftOutParts)
+                Assert.Contains(res.Warnings, w => w.Contains("Input " + p.Index) && w.Contains("left out"));
+            if (report.RepairLostParts > 0)
+                Assert.Contains(res.Warnings, w => w.Contains("lost " + report.RepairLostParts));
             if (report.RepairVolumeNotConfirmed)
                 Assert.Contains(res.Warnings, w => w.Contains("not confirmed"));
+        }
+
+        [Fact]
+        public void Booleans_TwoSidedTriangleAndLooseTriangle_WarnLeftOutParts()
+        {
+            // Reproducer from review: closed box plus a triangle away from it stored with both windings
+            // (a zero-thickness part; input 0 is winding-closed so no repair runs, yet the pipeline drops it in LeftOutParts).
+            DMesh3 boxWithTwoSidedTri = Box(Vector3d.Zero, 1, 2);
+            Vector3d p0 = new Vector3d(5, 0, 0);
+            Vector3d p1 = new Vector3d(6, 0, 0);
+            Vector3d p2 = new Vector3d(5, 1, 0);
+            int a0 = boxWithTwoSidedTri.AppendVertex(p0);
+            int a1 = boxWithTwoSidedTri.AppendVertex(p1);
+            int a2 = boxWithTwoSidedTri.AppendVertex(p2);
+            boxWithTwoSidedTri.AppendTriangle(a0, a1, a2);
+            int b0 = boxWithTwoSidedTri.AppendVertex(p0);
+            int b1 = boxWithTwoSidedTri.AppendVertex(p1);
+            int b2 = boxWithTwoSidedTri.AppendVertex(p2);
+            boxWithTwoSidedTri.AppendTriangle(b0, b2, b1);
+
+            DMesh3 boxB = Box(new Vector3d(1, 0, 0), 1, 2);
+            MeshSnapshot snapA = MeshSnapshot.Capture(boxWithTwoSidedTri);
+            MeshSnapshot snapB = MeshSnapshot.Capture(boxB);
+
+            var pipe = new SolidBooleanPipeline(new DMesh3(boxWithTwoSidedTri), new DMesh3(boxB), ExactMeshBoolean.Operations.Union);
+            Assert.True(pipe.Compute());
+            Assert.Equal(SolidBooleanPipeline.PipelineStatus.Success, pipe.Status);
+            Assert.Empty(pipe.Report.RepairedInputs);
+            SolidBooleanLeftOutPart dropped = Assert.Single(pipe.Report.LeftOutParts);
+            Assert.Equal(0, dropped.Index);
+
+            GeometryResult<DMesh3> res = SolidOps.Union(boxWithTwoSidedTri, boxB);
+            snapA.AssertMatches(boxWithTwoSidedTri, "Union(two-sided triangle) input 0");
+            snapB.AssertMatches(boxB, "Union(two-sided triangle) input 1");
+            Assert.Equal(GeometryStatus.SuccessWithWarnings, res.Status);
+            AssertCleanSolid(res, "Union(two-sided triangle)");
+            Assert.Equal(12.0, Invariance.Volume(res.Value), 6);
+            Assert.Contains(res.Warnings, w => w.Contains("Input 0") && w.Contains("1 part(s)") && w.Contains("left out"));
+
+            // Closed box plus one loose open triangle away from it under RepairOnRefusal = true:
+            // facade must warn both that input 0 was repaired and that part(s) were left out.
+            DMesh3 boxWithLooseTri = Box(Vector3d.Zero, 1, 2);
+            int l0 = boxWithLooseTri.AppendVertex(p0);
+            int l1 = boxWithLooseTri.AppendVertex(p1);
+            int l2 = boxWithLooseTri.AppendVertex(p2);
+            boxWithLooseTri.AppendTriangle(l0, l1, l2);
+
+            GeometryResult<DMesh3> looseRes = SolidOps.Union(
+                boxWithLooseTri,
+                boxB,
+                new SolidBooleanFacadeOptions { RepairOnRefusal = true });
+            Assert.Equal(GeometryStatus.SuccessWithWarnings, looseRes.Status);
+            AssertCleanSolid(looseRes, "Union(loose triangle, RepairOnRefusal=true)");
+            Assert.Contains(looseRes.Warnings, w => w.Contains("Input 0") && w.Contains("repaired"));
+            Assert.Contains(looseRes.Warnings, w => w.Contains("Input 0") && w.Contains("left out"));
+        }
+
+        [Fact]
+        public void Booleans_BuildBooleanResult_SurfacesAllPipelineLossFields()
+        {
+            DMesh3 a = Box(Vector3d.Zero, 1, 2);
+            DMesh3 b = Box(new Vector3d(1, 0, 0), 1, 2);
+            var opts = new SolidBooleanFacadeOptions();
+
+            // Clean default report must produce plain Success with zero warnings.
+            var cleanPipe = new SolidBooleanPipeline(a, b, ExactMeshBoolean.Operations.Union)
+            {
+                Status = SolidBooleanPipeline.PipelineStatus.Success,
+                Result = a
+            };
+            cleanPipe.Report.ResultKind = SolidBooleanResultKind.Solid;
+            cleanPipe.Report.SheetExtensions.Add(new SolidBooleanSheetExtension { Input = 1, Applied = true, InResult = false, AddedTriangles = 4 });
+            GeometryResult<DMesh3> cleanRes = SolidOps.BuildBooleanResult(cleanPipe, opts, ok: true);
+            Assert.Equal(GeometryStatus.Success, cleanRes.Status);
+            Assert.Empty(cleanRes.Warnings);
+
+            // Populate every loss / alteration diagnostic on SolidBooleanReport and confirm each reaches Warnings.
+            var lossPipe = new SolidBooleanPipeline(a, b, ExactMeshBoolean.Operations.Union)
+            {
+                Status = SolidBooleanPipeline.PipelineStatus.Success,
+                Result = a
+            };
+            lossPipe.Report.ResultKind = SolidBooleanResultKind.Solid;
+            lossPipe.Report.LeftOutParts.Add(new SolidBooleanLeftOutPart { Index = 1, Triangles = 3 });
+            lossPipe.Report.LeftOutParts.Add(new SolidBooleanLeftOutPart { Index = 0, Triangles = 2 });
+            lossPipe.Report.LeftOutParts.Add(new SolidBooleanLeftOutPart { Index = 0, Triangles = 4 });
+            lossPipe.Report.LeftOutVolumeShare = 0.05;
+            lossPipe.Report.RepairLostParts = 2;
+            lossPipe.Report.RepairResultError = 0.025;
+            lossPipe.Report.ThinInputs.Add(new SolidBooleanThinInput { Index = 1, Thickness = 1e-6, Closed = true });
+            lossPipe.Report.InputDegenerateKept = 3;
+            lossPipe.Report.InsideOutCells = 1;
+            lossPipe.Report.InsideOutUndecided = 2;
+            lossPipe.Report.SheetExtensions.Add(new SolidBooleanSheetExtension { Input = 1, Applied = true, InResult = true, AddedTriangles = 6 });
+            lossPipe.Report.InventedTriangles = 5;
+            lossPipe.Report.InventedSurfaceShare = 0.01;
+            lossPipe.Report.DoubledInputs.Add(new SolidBooleanDoubledInput { Index = 0, Parts = 0, OpenParts = 1 });
+            lossPipe.Report.ClosedOpeningNotConfirmed = true;
+            lossPipe.Report.ClosedOpeningVolumeShare = 0.04;
+
+            GeometryResult<DMesh3> lossRes = SolidOps.BuildBooleanResult(lossPipe, opts, ok: true);
+            Assert.Equal(GeometryStatus.SuccessWithWarnings, lossRes.Status);
+            Assert.Contains(lossRes.Warnings, w => w.Contains("Input 0") && w.Contains("2 part(s)") && w.Contains("6 triangle(s)") && w.Contains("left out"));
+            Assert.Contains(lossRes.Warnings, w => w.Contains("Input 1") && w.Contains("1 part(s)") && w.Contains("3 triangle(s)") && w.Contains("left out"));
+            Assert.Contains(lossRes.Warnings, w => w.Contains("Left-out input parts") && w.Contains("5%"));
+            Assert.Contains(lossRes.Warnings, w => w.Contains("lost 2 part(s)"));
+            Assert.Contains(lossRes.Warnings, w => w.Contains("RepairResultError") && w.Contains("2.5%"));
+            Assert.Contains(lossRes.Warnings, w => w.Contains("thinner than MinThickness") && w.Contains("1"));
+            Assert.Contains(lossRes.Warnings, w => w.Contains("3 degenerate input triangle(s)"));
+            Assert.Contains(lossRes.Warnings, w => w.Contains("1 inside-out component(s)"));
+            Assert.Contains(lossRes.Warnings, w => w.Contains("2 component(s)") && w.Contains("could not be decided"));
+            Assert.Contains(lossRes.Warnings, w => w.Contains("Sheet input 1") && w.Contains("6 triangle(s)"));
+            Assert.Contains(lossRes.Warnings, w => w.Contains("5 triangle(s)") && w.Contains("InventedSurfaceShare"));
+            Assert.Contains(lossRes.Warnings, w => w.Contains("Input 0") && w.Contains("OpenParts=1"));
+            Assert.Contains(lossRes.Warnings, w => w.Contains("ClosedOpeningVolumeShare") && w.Contains("4%"));
+
+            // Empty result with positive-infinity LeftOutVolumeShare emits finite-free empty-result warning.
+            var emptyLeftOutPipe = new SolidBooleanPipeline(a, b, ExactMeshBoolean.Operations.Intersection)
+            {
+                Status = SolidBooleanPipeline.PipelineStatus.Success,
+                Result = new DMesh3()
+            };
+            emptyLeftOutPipe.Report.ResultKind = SolidBooleanResultKind.EmptyExact;
+            emptyLeftOutPipe.Report.LeftOutParts.Add(new SolidBooleanLeftOutPart { Index = 0, Triangles = 2 });
+            emptyLeftOutPipe.Report.LeftOutVolumeShare = double.PositiveInfinity;
+            GeometryResult<DMesh3> emptyLeftOutRes = SolidOps.BuildBooleanResult(emptyLeftOutPipe, opts, ok: true);
+            Assert.Equal(GeometryStatus.SuccessWithWarnings, emptyLeftOutRes.Status);
+            Assert.Contains(emptyLeftOutRes.Warnings, w => w.Contains("Input 0") && w.Contains("left out"));
+            Assert.Contains(emptyLeftOutRes.Warnings, w => w.Contains("result is empty"));
         }
 
         [Fact]

@@ -1222,14 +1222,22 @@ namespace g3
             return count;
         }
 
+        private struct LeftOutCount
+        {
+            public int Parts;
+            public int Triangles;
+        }
+
         private static void AddDoubledInputWarnings(List<string> warnings, SolidBooleanDoubledInput? d, string label)
         {
-            if (d == null || (d.Parts <= 0 && !d.UnclearSides && d.NestedParts <= 0))
+            if (d == null || (d.Parts <= 0 && d.OpenParts <= 0 && !d.UnclearSides && d.NestedParts <= 0))
                 return;
 
             var details = new List<string>();
             if (d.Parts > 0)
                 details.Add(d.Parts.ToString(CultureInfo.InvariantCulture) + " doubled-face part(s)" + (d.ReadOneSide ? " (one side read)" : ""));
+            if (d.OpenParts > 0)
+                details.Add("OpenParts=" + d.OpenParts.ToString(CultureInfo.InvariantCulture));
             if (d.NestedParts > 0)
                 details.Add("NestedParts=" + d.NestedParts.ToString(CultureInfo.InvariantCulture));
             if (d.UnclearSides)
@@ -1334,6 +1342,8 @@ namespace g3
                 for (int i = 0; i < report.RepairedInputs.Count; ++i)
                 {
                     SolidBooleanInputRepair r = report.RepairedInputs[i];
+                    if (r == null)
+                        continue;
                     string method = string.IsNullOrEmpty(r.Method) ? "repair" : r.Method;
                     string detail = "Input " + r.Index.ToString(CultureInfo.InvariantCulture) + " was repaired via " + method;
                     if (r.RepairPath != MeshRobustRepair.ResultPaths.None)
@@ -1341,7 +1351,12 @@ namespace g3
                     if (r.ClosedSurface)
                         detail += " (open surface closed into a solid)";
                     if (r.OpenPartsLost > 0)
-                        detail += " (" + r.OpenPartsLost.ToString(CultureInfo.InvariantCulture) + " loose open part(s) dropped)";
+                    {
+                        string lost = r.OpenPartsLost.ToString(CultureInfo.InvariantCulture) + " loose open part(s) dropped";
+                        if (MathUtil.IsFinite(r.OpenPartsLostAreaShare) && r.OpenPartsLostAreaShare > 0)
+                            lost += " (" + (100.0 * r.OpenPartsLostAreaShare).ToString("G3", CultureInfo.InvariantCulture) + "% area)";
+                        detail += " (" + lost + ")";
+                    }
                     if (r.UnclearHollowSpaces > 0)
                         detail += " (" + r.UnclearHollowSpaces.ToString(CultureInfo.InvariantCulture) + " unclear hollow space(s) filled)";
                     if (r.UnclearShellsFilled > 0)
@@ -1357,6 +1372,8 @@ namespace g3
                 for (int i = 0; i < report.TurnedInputs.Count; ++i)
                 {
                     SolidBooleanTurnedInput t = report.TurnedInputs[i];
+                    if (t == null)
+                        continue;
                     string idx = t.Index.ToString(CultureInfo.InvariantCulture);
                     if (t.Parts > 0)
                     {
@@ -1378,26 +1395,106 @@ namespace g3
                 }
             }
 
+            if (report.LeftOutParts != null && report.LeftOutParts.Count > 0)
+            {
+                var leftOutByInput = new SortedDictionary<int, LeftOutCount>();
+                for (int i = 0; i < report.LeftOutParts.Count; ++i)
+                {
+                    SolidBooleanLeftOutPart p = report.LeftOutParts[i];
+                    if (p == null)
+                        continue;
+                    leftOutByInput.TryGetValue(p.Index, out LeftOutCount cur);
+                    cur.Parts++;
+                    cur.Triangles += p.Triangles;
+                    leftOutByInput[p.Index] = cur;
+                }
+                foreach (KeyValuePair<int, LeftOutCount> kv in leftOutByInput)
+                {
+                    string detail = "Input " + kv.Key.ToString(CultureInfo.InvariantCulture) +
+                        " had " + kv.Value.Parts.ToString(CultureInfo.InvariantCulture) + " part(s)";
+                    if (kv.Value.Triangles > 0)
+                        detail += " (" + kv.Value.Triangles.ToString(CultureInfo.InvariantCulture) + " triangle(s))";
+                    detail += " left out of the boolean result.";
+                    warnings.Add(detail);
+                }
+            }
+            if (report.LeftOutVolumeShare > 0)
+            {
+                if (MathUtil.IsFinite(report.LeftOutVolumeShare))
+                {
+                    warnings.Add(
+                        "Left-out input parts could enclose up to " +
+                        (100.0 * report.LeftOutVolumeShare).ToString("G3", CultureInfo.InvariantCulture) +
+                        "% of the result volume.");
+                }
+                else
+                {
+                    warnings.Add("Left-out input parts were dropped while the boolean result is empty.");
+                }
+            }
+
+            if (report.RepairLostParts > 0)
+                warnings.Add("Repaired boolean result lost " + report.RepairLostParts.ToString(CultureInfo.InvariantCulture) + " part(s) of the inputs.");
+            if (MathUtil.IsFinite(report.RepairResultError) && report.RepairResultError > 0)
+            {
+                warnings.Add(
+                    "Repaired boolean result differed from raw inputs on about " +
+                    (100.0 * report.RepairResultError).ToString("G3", CultureInfo.InvariantCulture) +
+                    "% of the solid (RepairResultError).");
+            }
+
             if (report.InputSnappedVertices > 0)
                 warnings.Add("Input grid snapping moved " + report.InputSnappedVertices.ToString(CultureInfo.InvariantCulture) + " vertex/vertices.");
-            if (report.InputsUsedUnsnapped.Count > 0)
+            if (report.InputsUsedUnsnapped != null && report.InputsUsedUnsnapped.Count > 0)
                 warnings.Add("InputGrid snapping was skipped to avoid folding; inputs were used unsnapped.");
-            if (report.RoundingRemoved.Count > 0)
+            if (report.RoundingRemoved != null && report.RoundingRemoved.Count > 0)
                 warnings.Add("Rounding removed " + report.RoundingRemoved.Count.ToString(CultureInfo.InvariantCulture) + " thin component(s).");
-            if (report.DroppedInsideOutComponents.Count > 0)
+            if (report.DroppedInsideOutComponents != null && report.DroppedInsideOutComponents.Count > 0)
                 warnings.Add("Dropped " + report.DroppedInsideOutComponents.Count.ToString(CultureInfo.InvariantCulture) + " thin inside-out component(s) before the boolean.");
-            if (report.RemovedThinSolids.Count > 0)
+            if (report.RemovedThinSolids != null && report.RemovedThinSolids.Count > 0)
                 warnings.Add("Removed " + report.RemovedThinSolids.Count.ToString(CultureInfo.InvariantCulture) + " thin solid(s) from the result.");
-            if (report.InputsWithWindingOutsideZeroOne.Count > 0)
+            if (report.ThinInputs != null && report.ThinInputs.Count > 0)
+            {
+                var thinIndices = new SortedSet<int>();
+                for (int i = 0; i < report.ThinInputs.Count; ++i)
+                {
+                    if (report.ThinInputs[i] != null)
+                        thinIndices.Add(report.ThinInputs[i].Index);
+                }
+                warnings.Add(
+                    "Input(s) thinner than MinThickness: " +
+                    string.Join(", ", thinIndices) +
+                    " (" + report.ThinInputs.Count.ToString(CultureInfo.InvariantCulture) + " input(s)).");
+            }
+            if (report.InputsWithWindingOutsideZeroOne != null && report.InputsWithWindingOutsideZeroOne.Count > 0)
                 warnings.Add("Input(s) with winding number outside {0, 1}: " + string.Join(", ", report.InputsWithWindingOutsideZeroOne) + ".");
-            if (report.InputsWithFilledHollows.Count > 0)
+            if (report.InputsWithFilledHollows != null && report.InputsWithFilledHollows.Count > 0)
                 warnings.Add("Input(s) with filled hollow spaces: " + string.Join(", ", report.InputsWithFilledHollows) + ".");
+            if (report.InsideOutCells > 0)
+                warnings.Add("Boolean inputs contained " + report.InsideOutCells.ToString(CultureInfo.InvariantCulture) + " inside-out component(s).");
+            if (report.InsideOutUndecided > 0)
+                warnings.Add("Boolean inputs contained " + report.InsideOutUndecided.ToString(CultureInfo.InvariantCulture) + " component(s) whose inside-out orientation could not be decided.");
             if (report.DoubledInputs != null)
             {
                 for (int i = 0; i < report.DoubledInputs.Count; ++i)
                 {
                     SolidBooleanDoubledInput d = report.DoubledInputs[i];
-                    AddDoubledInputWarnings(warnings, d, "Input " + d.Index.ToString(CultureInfo.InvariantCulture));
+                    if (d != null)
+                        AddDoubledInputWarnings(warnings, d, "Input " + d.Index.ToString(CultureInfo.InvariantCulture));
+                }
+            }
+            if (report.SheetExtensions != null)
+            {
+                for (int i = 0; i < report.SheetExtensions.Count; ++i)
+                {
+                    SolidBooleanSheetExtension ext = report.SheetExtensions[i];
+                    if (ext != null && ext.InResult)
+                    {
+                        warnings.Add(
+                            "Sheet input " + ext.Input.ToString(CultureInfo.InvariantCulture) +
+                            " was extended by " + ext.AddedTriangles.ToString(CultureInfo.InvariantCulture) +
+                            " triangle(s) to reach the workpiece surface.");
+                    }
                 }
             }
             if (report.RepairVolumeNotConfirmed)
@@ -1406,10 +1503,30 @@ namespace g3
                 warnings.Add("A repaired result was refused because it could not be confirmed against the raw inputs.");
             if (report.ThinComponentsKept > 0)
                 warnings.Add("Kept " + report.ThinComponentsKept.ToString(CultureInfo.InvariantCulture) + " thin component(s) below the strict rounding bound.");
+            if (report.InputDegenerateKept > 0)
+                warnings.Add("Kept " + report.InputDegenerateKept.ToString(CultureInfo.InvariantCulture) + " degenerate input triangle(s) in the result.");
+            if (report.InventedTriangles > 0)
+            {
+                warnings.Add(
+                    "Verification detected " + report.InventedTriangles.ToString(CultureInfo.InvariantCulture) +
+                    " triangle(s) farther than tolerance from all inputs (InventedSurfaceShare=" +
+                    report.InventedSurfaceShare.ToString("G3", CultureInfo.InvariantCulture) + ").");
+            }
             if (report.SelfContactMovesRevertedAsWorse)
                 warnings.Add("Self-contact separation moves were reverted because they made the result worse.");
             if (report.ClosedOpeningNotConfirmed)
-                warnings.Add("Result volume depends on how an opening was closed.");
+            {
+                if (MathUtil.IsFinite(report.ClosedOpeningVolumeShare) && report.ClosedOpeningVolumeShare > 0)
+                {
+                    warnings.Add(
+                        "Result volume depends on how an opening was closed (ClosedOpeningVolumeShare up to " +
+                        (100.0 * report.ClosedOpeningVolumeShare).ToString("G3", CultureInfo.InvariantCulture) + "%).");
+                }
+                else
+                {
+                    warnings.Add("Result volume depends on how an opening was closed.");
+                }
+            }
             if (!verifyClean && report.ResultKind == SolidBooleanResultKind.SolidNotClean && report.NotCleanReason.Length > 0)
                 warnings.Add("Boolean result is not clean: " + report.NotCleanReason + ".");
 
