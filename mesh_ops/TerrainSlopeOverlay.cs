@@ -197,6 +197,41 @@ namespace gs
             return no_work_if_zero(-dir * s);
         }
 
+        // on which side of edge i of T (counter-clockwise) corner k of U lies, at s[3 i + k]; false as soon as all of U is on the outer side of
+        // one edge. ofA: T is of A and U of B
+        static bool sides(Vector3d[] T, Vector3d[] U, bool ofA, int[] s)
+        {
+            for (int i = 0; i < 3; ++i) {
+                Vector2d p = T[i].xy, q = T[(i + 1) % 3].xy;
+                bool inner = false;
+                for (int k = 0; k < 3; ++k)
+                    inner |= (s[3 * i + k] = ofA ? OrientAAB(p, q, U[k].xy) : OrientBBA(p, q, U[k].xy)) > 0;
+                if (inner == false) return false;
+            }
+            return true;
+        }
+
+        // the boxes that meet Box and are not all on the outer side of an edge of the counter-clockwise triangle PQR (exact). A terrain triangle in
+        // a box that is left out has all corners strictly on that side, so sides() is false for it
+        struct UnderTriangle : IQuadtreeVisitor2d
+        {
+            public AxisAlignedBox2d Box;
+            public Vector2d P, Q, R;
+            public List<AxisAlignedBox2d> Boxes;
+            public List<int> Hits;
+            public bool TestRegion(AxisAlignedBox2d b)
+            {
+                return b.Max.x >= Box.Min.x && b.Min.x <= Box.Max.x && b.Max.y >= Box.Min.y && b.Min.y <= Box.Max.y
+                    && outside(P, Q, b) == false && outside(Q, R, b) == false && outside(R, P, b) == false;
+            }
+            public bool Visit(int id) { if (TestRegion(Boxes[id])) Hits.Add(id); return false; }
+            // orient(p, q, .) is linear: its largest value in the box is at the corner furthest to the left of pq
+            static bool outside(Vector2d p, Vector2d q, AxisAlignedBox2d b)
+            {
+                return ExactPredicates.Orient2d(p, q, new Vector2d(q.y > p.y ? b.Min.x : b.Max.x, q.x > p.x ? b.Max.y : b.Min.y)) < 0;
+            }
+        }
+
         // ---------------------------------------------------------------- build
 
         /// <summary> false if the overlay is inconsistent (Problem); throws OperationCanceledException on cancel </summary>
@@ -248,7 +283,7 @@ namespace gs
             Faces.Clear(); FaceOf.Clear(); Sign.Clear(); EdgeFaces.Clear(); CatchLines.Clear(); CatchKeys.Clear(); CatchFaces.Clear(); facesAtVertex = null;
             containerOf.Clear(); catchPos.Clear(); crossPos.Clear(); bTriV.Clear(); bTriE.Clear();
             NoDaylight = false; ReachedHeightLimit = false; NotHeightField = false; Problem = ""; PhaseSeconds.Clear();
-            NearTerrain.Clear(); NearBox = AxisAlignedBox2d.Empty;
+            NearTerrain.Clear(); NearBox = AxisAlignedBox2d.Empty; PairsTested = 0;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             // the B triangles under A (their boxes meet A's box), counter-clockwise, and an index over them: the
             // terrain elsewhere does not take part (a large terrain costs one pass over its triangles)
@@ -303,6 +338,7 @@ namespace gs
             var ap = new Vector3d[3]; var bp = new Vector3d[3];
             var vInB = new bool[3]; var wInA = new bool[3];
             var cr = new bool[3, 3];
+            int[] sa = new int[9], sb = new int[9];
             // with a Band the signs above are those of the lowered terrain. What is joined to the toe is decided on the
             // terrain as it is, as without a band (#3870): the signs, faces and seeds for that
             Joined joined = Band != 0 ? new Joined() : null;
@@ -318,24 +354,27 @@ namespace gs
                 // (a superset: the shift of SoS is infinitesimal, so touching boxes must be found)
                 abox.Expand(1e-9 * abox.MaxDim + 4 * ulp(m));
                 hits.Clear();
-                qt.QueryRectangle(abox, hits);
+                // (a triangle of a fan is long and thin and mostly runs across the grid: its box can hold 100 times the terrain that it meets)
+                var under = new UnderTriangle() { Box = abox, P = ap[0].xy, Q = ap[1].xy, R = ap[2].xy, Boxes = boxes, Hits = hits };
+                qt.Traverse(ref under);
                 hits.Sort();
+                PairsTested += hits.Count;
                 foreach (int hi in hits) {
                     int tb = bTris[hi];
                     int[] bv = bTriV[tb], be = bTriE[tb];
                     for (int j = 0; j < 3; ++j) bp[j] = terrain_vertex(bv[j]);
+                    // the 18 signs that decide the pair. All three corners of one on the outer side of an edge of the other: no common point
+                    // (the signs are those of B shifted a little, and shifted triangles that a line separates do not meet)
+                    if (sides(ap, bp, true, sa) == false || sides(bp, ap, false, sb) == false) continue;
                     bool any = false;
                     for (int i = 0; i < 3; ++i) {
-                        vInB[i] = OrientBBA(bp[0].xy, bp[1].xy, ap[i].xy) > 0 && OrientBBA(bp[1].xy, bp[2].xy, ap[i].xy) > 0
-                               && OrientBBA(bp[2].xy, bp[0].xy, ap[i].xy) > 0;
-                        wInA[i] = OrientAAB(ap[0].xy, ap[1].xy, bp[i].xy) > 0 && OrientAAB(ap[1].xy, ap[2].xy, bp[i].xy) > 0
-                               && OrientAAB(ap[2].xy, ap[0].xy, bp[i].xy) > 0;
+                        vInB[i] = sb[i] > 0 && sb[3 + i] > 0 && sb[6 + i] > 0;
+                        wInA[i] = sa[i] > 0 && sa[3 + i] > 0 && sa[6 + i] > 0;
                         any |= vInB[i] | wInA[i];
                     }
                     for (int i = 0; i < 3; ++i)
                         for (int j = 0; j < 3; ++j) {
-                            Vector2d a0 = ap[i].xy, a1 = ap[(i + 1) % 3].xy, b0 = bp[j].xy, b1 = bp[(j + 1) % 3].xy;
-                            cr[i, j] = OrientAAB(a0, a1, b0) != OrientAAB(a0, a1, b1) && OrientBBA(b0, b1, a0) != OrientBBA(b0, b1, a1);
+                            cr[i, j] = sa[3 * i + j] != sa[3 * i + (j + 1) % 3] && sb[3 * j + i] != sb[3 * j + (i + 1) % 3];
                             any |= cr[i, j];
                         }
                     if (any == false) continue;
@@ -362,7 +401,7 @@ namespace gs
                             if (cr[i, j] == false) continue;
                             long x = vkeyX(ae[i], be[j]);
                             // entering tb if ap[i] is outside edge j
-                            bool entry = OrientBBA(bp[j].xy, bp[(j + 1) % 3].xy, ap[i].xy) < 0;
+                            bool entry = sb[3 * j + i] < 0;
                             if (entry) P = x; else Q = x;
                         }
                         if (P == -1 || Q == -1) continue;
@@ -377,7 +416,7 @@ namespace gs
                         for (int i = 0; i < 3; ++i) {
                             if (cr[i, j] == false) continue;
                             long x = vkeyX(ae[i], be[j]);
-                            bool entry = OrientAAB(ap[i].xy, ap[(i + 1) % 3].xy, bp[j].xy) < 0;
+                            bool entry = sa[3 * i + j] < 0;
                             if (entry) P = x; else Q = x;
                         }
                         if (P == -1 || Q == -1) continue;
@@ -595,6 +634,9 @@ namespace gs
         /// <summary> the terrain is not a height field under the slope surface (degenerate or overlapping triangles) </summary>
         public bool NotHeightField;
 
+        /// <summary> diagnostics: the pairs of a slope and a terrain triangle whose signs were computed (each of Faces is one of them) </summary>
+        internal long PairsTested;
+
         /// <summary> diagnostics: seconds per step (index of the terrain, overlay faces and region, catch lines) </summary>
         public readonly Dictionary<string, double> PhaseSeconds = new Dictionary<string, double>();
 
@@ -743,22 +785,12 @@ namespace gs
         {
             face_gradient(face, out gradient, out tangential);
             if (tangential) return;
-            if (facesAtVertex == null) {
-                facesAtVertex = new Dictionary<long, List<int>>(EdgeKeyComparer.Instance);
-                for (int fi = 0; fi < Faces.Count; ++fi)
-                    foreach (var oe in Faces[fi].Edges)
-                        foreach (long k in new[] { oe.P, oe.Q }) {
-                            List<int> l;
-                            if (facesAtVertex.TryGetValue(k, out l) == false) { l = new List<int>(); facesAtVertex[k] = l; }
-                            if (l.Contains(fi) == false) l.Add(fi);
-                        }
-            }
+            VertexFaces at = FacesAtVertices;
             // (a neighbour across an edge or at a corner: the catch line may touch the contact at a corner only)
             foreach (var oe in Faces[face].Edges)
                 foreach (long k in new[] { oe.P, oe.Q }) {
-                    List<int> l;
-                    if (facesAtVertex.TryGetValue(k, out l) == false) continue;
-                    foreach (int g in l) {
+                    for (int i = at.First[k]; i >= 0; i = at.Next[i]) {
+                        int g = at.Face[i];
                         if (g == face) continue;
                         double gg; bool cp;
                         face_gradient(g, out gg, out cp);
@@ -767,7 +799,34 @@ namespace gs
                 }
         }
 
-        Dictionary<long, List<int>> facesAtVertex;
+        /// <summary> the faces at each overlay vertex: entries First[key], Next[..], ... until -1, with their face (a face can come twice) </summary>
+        internal sealed class VertexFaces
+        {
+            public Dictionary<long, int> First;
+            public int[] Next, Face;
+        }
+        VertexFaces facesAtVertex;
+
+        /// <summary> made on the first use after Compute </summary>
+        internal VertexFaces FacesAtVertices {
+            get {
+                if (facesAtVertex != null) return facesAtVertex;
+                int edges = 0;
+                foreach (Face f in Faces) edges += f.Edges.Count;
+                var at = new VertexFaces() { First = new Dictionary<long, int>(Sign.Count, EdgeKeyComparer.Instance), Next = new int[2 * edges], Face = new int[2 * edges] };
+                int n = 0;
+                for (int fi = 0; fi < Faces.Count; ++fi)
+                    foreach (OEdge oe in Faces[fi].Edges)
+                        for (int end = 0; end < 2; ++end) {
+                            long k = end == 0 ? oe.P : oe.Q;
+                            int before;
+                            at.Next[n] = at.First.TryGetValue(k, out before) ? before : -1;
+                            at.Face[n] = fi;
+                            at.First[k] = n++;
+                        }
+                return facesAtVertex = at;
+            }
+        }
 
         void face_gradient(int face, out double gradient, out bool coplanar)
         {
