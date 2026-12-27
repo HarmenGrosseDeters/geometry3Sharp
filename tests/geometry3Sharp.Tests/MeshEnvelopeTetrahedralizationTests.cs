@@ -178,10 +178,8 @@ namespace geometry3Sharp.Tests
         }
         static double Error(MeshEnvelopeTetrahedralization t, DMesh3 input) { var f = new TetMeshFidelity(); Assert.True(f.MeasureVolumesExactly(t.Result, input)); return f.VolumeError; }
 
-        // Boxes on a common raster, many of which touch or share a plane, turned as one: the points of a plane are off it by rounding, and the first try leaves a face between two boxes that touch, or cannot cut a tet.
-        // The volume is counted on the raster (half steps). Seeds 120, 154 and 206 are refused without the last try, 100 is not
-        [Theory, InlineData(100, 0, false), InlineData(120, 0, false), InlineData(120, 20, true), InlineData(154, 20, true), InlineData(206, 20, true)]
-        public void TurnedBoxesThatTouch_AreSolved(int seed, double degrees, bool moved)
+        // boxes on a common raster, many of which touch or share a plane, and their volume, counted on the raster in half steps
+        static (DMesh3 boxes, double volume) RasterBoxes(int seed, double degrees)
         {
             var r = new Random(seed); int n = 2 + r.Next(8); DMesh3 m = null; var full = new HashSet<(int, int, int)>();
             for (int k = 0; k < n; ++k) {
@@ -190,12 +188,35 @@ namespace geometry3Sharp.Tests
                 for (int x = 0; x < 2 * size[0]; ++x) for (int y = 0; y < 2 * size[1]; ++y) for (int z = 0; z < 2 * size[2]; ++z) full.Add((twice[0] + x, twice[1] + y, twice[2] + z));
             }
             var turn = new Quaterniond(new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5).Normalized, degrees); foreach (int v in m.VertexIndices()) m.SetVertex(v, turn * m.GetVertex(v));
-            var t = new MeshEnvelopeTetrahedralization(m); t.Compute(); AssertGood(t, m); Assert.InRange(Volume(t.Result) / (full.Count / 8.0), 0.98, 1.02); Assert.Equal(moved, t.Counts["tries"] > 1);
-            if (moved) {
-                TetMesh3 first = t.Result; t.Compute(); AssertSame(first, t.Result); t.MaxThreads = 1; t.Compute(); AssertSame(first, t.Result);
-                var large = new DMesh3(m); foreach (int v in large.VertexIndices()) large.SetVertex(v, 1024 * large.GetVertex(v)); var u = new MeshEnvelopeTetrahedralization(large); Assert.True(u.Compute(), u.Error); Assert.Equal(first.Tets, u.Result.Tets); Assert.Equal(first.Vertices.Select(x => 1024 * x), u.Result.Vertices);
-                t.RetryMoved = false; Assert.False(t.Compute()); Assert.Equal(TetStatus.InputNotFollowed, t.Status); Assert.InRange(t.Counts["tries"], 1, 2);
-            }
+            return (m, full.Count / 8.0);
+        }
+
+        // turned as one, the points of a common plane are off it by rounding, and bodies that touch do so only nearly
+        [Theory, InlineData(100, 0), InlineData(120, 20), InlineData(154, 20), InlineData(206, 20)]
+        public void TurnedBoxesThatTouch_AreSolved_FromTheirSolid(int seed, double degrees)
+        {
+            var (m, volume) = RasterBoxes(seed, degrees); var t = new MeshEnvelopeTetrahedralization(m); t.Compute(); AssertGood(t, m); Assert.InRange(Volume(t.Result) / volume, 0.98, 1.02); Assert.Equal(1, t.Counts["tries"]); Assert.Equal(1, t.Counts["from_solid"]);
+        }
+
+        // from their own faces (as when the solid cannot be computed) the first try leaves a face between two boxes that touch; the last one, with the points moved, does not
+        [Theory, InlineData(120), InlineData(154), InlineData(206)]
+        public void TurnedBoxesThatTouch_AreSolved_WithThePointsMoved(int seed)
+        {
+            var (m, volume) = RasterBoxes(seed, 20); int e = MeshTetrahedralization.Pow2Exp(m.GetBounds().DiagonalLength); var moved = new List<double>();       // (of each try: the farthest corner of a box from the nearest point the tets start with)
+            var t = new MeshEnvelopeTetrahedralization(m) { FromSolid = false, InsertedForTest = c => moved.Add(m.VertexIndices().Max(v => Enumerable.Range(0, c.NV).Min(i => c.P[i].Distance(m.GetVertex(v) * Math.Pow(2, -e))))) };
+            t.Compute(); AssertGood(t, m); Assert.InRange(Volume(t.Result) / volume, 0.98, 1.02); Assert.True(moved.Count > 1); Assert.Equal(moved.Count, t.Counts["tries"]); Assert.Equal(0, moved[0]); Assert.InRange(moved[moved.Count - 1], 1e-10, 2e-8);
+            TetMesh3 first = t.Result; t.InsertedForTest = null; t.Compute(); AssertSame(first, t.Result); t.MaxThreads = 1; t.Compute(); AssertSame(first, t.Result);
+            var large = new DMesh3(m); foreach (int v in large.VertexIndices()) large.SetVertex(v, 1024 * large.GetVertex(v)); var u = new MeshEnvelopeTetrahedralization(large) { FromSolid = false }; Assert.True(u.Compute(), u.Error); Assert.Equal(first.Tets, u.Result.Tets); Assert.Equal(first.Vertices.Select(x => 1024 * x), u.Result.Vertices);
+            t.RetryMoved = false; Assert.False(t.Compute()); Assert.Equal(TetStatus.InputNotFollowed, t.Status); Assert.InRange(t.Counts["tries"], 1, 2);
+        }
+
+        // two layers closer than the tolerance that cross each other: from the boundary of the solid far fewer tets are cut (28,753 instead of 278,878 at the default edge length)
+        [Fact]
+        public void LayersThatCrossEachOther_AreCutInOnce()
+        {
+            DMesh3 a = Ball(5, 10), b = Ball(5, 10); var turn = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 31); foreach (int v in b.VertexIndices()) b.SetVertex(v, turn * b.GetVertex(v)); DMesh3 m = And(a, b);
+            MeshEnvelopeTetrahedralization t = Tets(m, x => x.FromSolid = false); long all = t.Counts["tets_inserted"]; t.FromSolid = true; t.Compute(); AssertGood(t, m); Assert.True(t.Counts["tets_inserted"] < all / 4, t.Counts["tets_inserted"] + " of " + all);
+            Assert.InRange(Error(t, m), 0, 0.01);
         }
 
         // wrong tets in place of the result: each limit sees its own fault and can be switched off
