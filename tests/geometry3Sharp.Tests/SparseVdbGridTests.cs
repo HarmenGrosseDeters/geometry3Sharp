@@ -126,6 +126,75 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        private static double Pow2(int exp)
+        {
+            double r = 1.0;
+            double factor = exp >= 0 ? 2.0 : 0.5;
+            int n = exp >= 0 ? exp : -exp;
+            for (int i = 0; i < n; ++i)
+                r *= factor;
+            return r;
+        }
+
+        private static SparseVoxelGrid<double> ScaleGrid(SparseVoxelGrid<double> src, double s)
+        {
+            var dst = new SparseVoxelGrid<double>(
+                new Vector3d(src.Origin.x * s, src.Origin.y * s, src.Origin.z * s),
+                src.VoxelSize * s,
+                src.BackgroundValue * s,
+                src.HalfWidthVoxels,
+                src.MaxActiveLeaves);
+            foreach (VdbBlockKey rk in src.GetSortedRootKeys()) {
+                VdbRootEntry<double>? entry = src.TryGetRootEntry(rk);
+                if (entry == null) continue;
+                if (entry.Child == null) {
+                    dst.SetTile(rk.X, rk.Y, rk.Z, entry.TileValue * s, entry.IsTileActive);
+                    continue;
+                }
+                VdbInternalNode<double> node = entry.Child;
+                for (int slot = 0; slot < VdbCoords.InternalSize; ++slot) {
+                    int ix = slot & VdbCoords.InternalMask;
+                    int iy = (slot >> VdbCoords.InternalLog2) & VdbCoords.InternalMask;
+                    int iz = slot >> (VdbCoords.InternalLog2 * 2);
+                    int ox = node.OriginX + (ix << VdbCoords.LeafLog2);
+                    int oy = node.OriginY + (iy << VdbCoords.LeafLog2);
+                    int oz = node.OriginZ + (iz << VdbCoords.LeafLog2);
+                    if (!node.HasChild(slot)) {
+                        double tv = node.Values[slot] * s;
+                        if (!VdbBitOps.BitEqual(tv, dst.BackgroundValue) || node.IsTileOn(slot))
+                            dst.SetLeafTile(ox >> VdbCoords.LeafLog2, oy >> VdbCoords.LeafLog2, oz >> VdbCoords.LeafLog2, tv, node.IsTileOn(slot));
+                    } else {
+                        VdbLeafNode<double> sLeaf = node.Children[slot]!;
+                        var dLeaf = new VdbLeafNode<double>(sLeaf);
+                        for (int ls = 0; ls < VdbCoords.LeafSize; ++ls)
+                            dLeaf.Values[ls] = VdbBitOps.NormalizeZero(sLeaf.Values[ls] * s);
+                        dst.InsertLeaf(dLeaf);
+                    }
+                }
+            }
+            return dst;
+        }
+
+        private static void AssertGridsScaledBitIdentical(SparseVoxelGrid<double> expected, SparseVoxelGrid<double> actual, double s)
+        {
+            Assert.Equal(expected.LeafCount, actual.LeafCount);
+            Assert.Equal(expected.ActiveVoxelCount, actual.ActiveVoxelCount);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(expected.BackgroundValue * s), BitConverter.DoubleToInt64Bits(actual.BackgroundValue));
+            List<VdbLeafNode<double>> le = expected.GetSortedLeaves();
+            List<VdbLeafNode<double>> la = actual.GetSortedLeaves();
+            for (int i = 0; i < le.Count; ++i) {
+                Assert.Equal(le[i].LeafKey, la[i].LeafKey);
+                for (int w = 0; w < VdbCoords.LeafBitWords; ++w)
+                    Assert.Equal(le[i].ActiveMask[w], la[i].ActiveMask[w]);
+                for (int slot = 0; slot < VdbCoords.LeafSize; ++slot) {
+                    Assert.True(MathUtil.IsFinite(la[i].Values[slot]));
+                    Assert.Equal(
+                        BitConverter.DoubleToInt64Bits(VdbBitOps.NormalizeZero(le[i].Values[slot] * s)),
+                        BitConverter.DoubleToInt64Bits(la[i].Values[slot]));
+                }
+            }
+        }
+
         // ---------- M1: Signed Euclidean Coordinate Decomposition ----------
 
         [Fact]
@@ -150,7 +219,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(-1, VdbCoords.ToLeafKey(-8, 0, 0).X);
             Assert.Equal(-2, VdbCoords.ToLeafKey(-9, 0, 0).X);
 
+            Assert.Throws<ArgumentOutOfRangeException>(() => VdbCoords.FloorShiftRight(0, -1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => VdbCoords.FloorShiftRight(0, 64));
+
             var grid = new SparseVoxelGrid<double>(Vector3d.Zero, 0.5, 10.0);
+            Assert.Throws<ArgumentOutOfRangeException>(() => { grid.HalfWidthVoxels = -1; });
             int[] writeCoords = { -129, -128, -9, -8, -1, 0, 7, 8, 127, 128 };
             for (int i = 0; i < writeCoords.Length; ++i) {
                 int v = writeCoords[i];
@@ -331,9 +404,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, grid.LeafCount);
             Assert.Equal(0, grid.TryGetRootEntry(new VdbBlockKey(1, 0, 0))?.Child?.ChildCount ?? 0);
 
+            var extraLeaf = new VdbLeafNode<double>(24, 0, 0, 5.0, false);
+            extraLeaf.SetValueOnBySlot(0, 1.5);
+            Assert.Throws<InvalidOperationException>(() => grid.InsertLeaf(extraLeaf));
+            Assert.Equal(2, grid.LeafCount);
+
             DMesh3 box = MakeBox(Vector3d.Zero, Vector3d.One);
             Assert.Throws<InvalidOperationException>(() =>
-                SparseMeshSdfBuilder.BuildFloat(box, 0.2, halfWidthVoxels: 2, maxActiveLeaves: 2));
+                SparseMeshSdfBuilder.BuildFloat(box, 0.2, halfWidthVoxels: 2, maxActiveLeaves: 2, allowParallel: false));
+            Assert.Throws<InvalidOperationException>(() =>
+                SparseMeshSdfBuilder.BuildDouble(box, 0.2, halfWidthVoxels: 2, maxActiveLeaves: 2, allowParallel: true));
+
+            SparseVoxelGrid<double> sdfA = SparseMeshSdfBuilder.BuildDouble(box, 0.25, 2, new Vector3d(-2, -2, -2));
+            SparseVoxelGrid<double> sdfB = SparseMeshSdfBuilder.BuildDouble(MakeBox(new Vector3d(0.5, 0, 0), Vector3d.One), 0.25, 2, new Vector3d(-2, -2, -2));
+            Assert.Throws<InvalidOperationException>(() => SparseLevelSetOps.Union(sdfA, sdfB, maxActiveLeaves: 2));
+            Assert.Throws<InvalidOperationException>(() => SparseLevelSetOps.Dilate(sdfA, 0.5, maxActiveLeaves: 2));
         }
 
         // ---------- M5 & M6: Mesh-to-SDF Exactness, Interior/Cavity Tiles & Thin Walls ----------
@@ -372,7 +457,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void MeshSdf_DeepInteriorAndCavitySignFill()
         {
-            // Kills M5 (omitting Phase 3 interior tile flood-fill leaves deep interior at +bandWidth).
+            // Kills M5 (omitting Phase 3 interior 8^3 or 128^3 root-block tile flood fill).
             DMesh3 solidBox = MakeBox(Vector3d.Zero, new Vector3d(8.0, 8.0, 8.0));
             double h = 0.5;
             int halfWidth = 2;
@@ -393,6 +478,27 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.5, hSdf.GetValue(hSdf.WorldToIndexFloor(Vector3d.Zero)));
             Assert.Equal(-0.5, hSdf.GetValue(hSdf.WorldToIndexFloor(new Vector3d(3.25, 0.0, 0.0))));
             Assert.Equal(0.5, hSdf.GetValue(hSdf.WorldToIndexFloor(new Vector3d(6.0, 0.0, 0.0))));
+
+            // Large box [120, 264]^3 encloses an entire unallocated interior 128^3 root block at (1, 1, 1) ([128..255]^3).
+            DMesh3 bigBox = MakeBox(new Vector3d(192.0, 192.0, 192.0), new Vector3d(72.0, 72.0, 72.0));
+            SparseVoxelGrid<double> bigSdf = SparseMeshSdfBuilder.BuildDouble(
+                bigBox, 1.0, halfWidthVoxels: 2, origin: Vector3d.Zero);
+            VdbRootEntry<double>? innerRoot = bigSdf.TryGetRootEntry(new VdbBlockKey(1, 1, 1));
+            Assert.NotNull(innerRoot);
+            Assert.Null(innerRoot!.Child);
+            Assert.Equal(-2.0, bigSdf.GetValue(192, 192, 192));
+            Assert.Equal(-2.0, bigSdf.GetValue(130, 130, 130));
+            Assert.Equal(2.0, bigSdf.GetValue(300, 300, 300));
+
+            // B4: MaxTileFillRootBlocks throws explicitly instead of silently skipping root-block signing.
+            DMesh3 straddleBox = MakeBox(new Vector3d(128.0, 128.0, 128.0), new Vector3d(8.0, 8.0, 8.0));
+            var exactBuilder = new SparseMeshSdfBuilder {
+                VoxelSize = 1.0, HalfWidthVoxels = 2, Origin = Vector3d.Zero, MaxTileFillRootBlocks = 8
+            };
+            SparseVoxelGrid<double> okStraddle = exactBuilder.BuildDouble(straddleBox);
+            Assert.Equal(-2.0, okStraddle.GetValue(128, 128, 128));
+            exactBuilder.MaxTileFillRootBlocks = 7;
+            Assert.Throws<InvalidOperationException>(() => exactBuilder.BuildDouble(straddleBox));
         }
 
         [Fact]
@@ -426,6 +532,11 @@ namespace geometry3Sharp.Tests
             SparseVoxelGrid<float> serF = SparseMeshSdfBuilder.BuildFloat(sphere, 0.2, 2, allowParallel: false);
             AssertGridsBitIdentical(serF, parF);
 
+            // Verify BuildFloat normalizes -0.0f after casting from double.
+            long negZeroBits = BitConverter.DoubleToInt64Bits(-0.0);
+            foreach (var kv in serF.EnumerateActiveLeafVoxels())
+                Assert.NotEqual(negZeroBits, BitConverter.DoubleToInt64Bits(kv.Value));
+
             // Reuse single builder instance on A then B.
             DMesh3 box = MakeBox(Vector3d.Zero, new Vector3d(0.8, 0.6, 0.7));
             var reusable = new SparseMeshSdfBuilder { VoxelSize = 0.2, HalfWidthVoxels = 2, AllowParallel = true };
@@ -457,6 +568,22 @@ namespace geometry3Sharp.Tests
             cts.Cancel();
             Assert.Throws<OperationCanceledException>(() =>
                 SparseMeshSdfBuilder.BuildDouble(sphere, 0.2, 2, cancellationToken: cts.Token));
+
+            // Mid-run cancellation after first progress callback.
+            var midCts = new CancellationTokenSource();
+            int callbacks = 0;
+            var cancelBuilder = new SparseMeshSdfBuilder {
+                VoxelSize = 0.2,
+                HalfWidthVoxels = 2,
+                AllowParallel = false,
+                CancellationToken = midCts.Token,
+                OnProgressForTest = () => {
+                    if (++callbacks == 2)
+                        midCts.Cancel();
+                }
+            };
+            Assert.Throws<OperationCanceledException>(() => cancelBuilder.BuildDouble(sphere));
+            Assert.True(callbacks >= 2);
         }
 
         // ---------- M7 & M8: CSG, Smooth Blends, Offsets Beyond Band & Smoothing ----------
@@ -494,35 +621,66 @@ namespace geometry3Sharp.Tests
             DMesh3 mfU = SparseMarchingCubes.ExtractMesh(SparseLevelSetOps.Union(fA, fB));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(mfU));
 
-            // Grid compatibility checks.
+            // Multi-root-block CSG exercising pendingRootTiles.
+            var rtA = new SparseVoxelGrid<double>(Vector3d.Zero, 1.0, 2.0, halfWidthVoxels: 2);
+            var rtB = new SparseVoxelGrid<double>(Vector3d.Zero, 1.0, 2.0, halfWidthVoxels: 2);
+            rtA.SetTile(0, 0, 0, -2.0, false);
+            rtB.SetTile(2, 0, 0, -2.0, false);
+            SparseVoxelGrid<double> rtU = SparseLevelSetOps.Union(rtA, rtB);
+            SparseVoxelGrid<double> rtD = SparseLevelSetOps.Difference(rtA, rtB);
+            SparseVoxelGrid<double> rtI = SparseLevelSetOps.Intersection(rtA, rtB);
+            Assert.Equal(-2.0, rtU.GetValue(10, 10, 10));
+            Assert.Equal(-2.0, rtU.GetValue(266, 10, 10));
+            Assert.Equal(-2.0, rtD.GetValue(10, 10, 10));
+            Assert.Equal(2.0, rtD.GetValue(266, 10, 10));
+            Assert.Equal(0, rtI.RootEntryCount);
+
+            // Grid compatibility & B2 checks (VoxelSize, Origin, HalfWidthVoxels, BackgroundValue, positive finite).
             SparseVoxelGrid<double> badStep = SparseMeshSdfBuilder.BuildDouble(box, 0.25, 3, origin);
             SparseVoxelGrid<double> badOrig = SparseMeshSdfBuilder.BuildDouble(box, h, 3, new Vector3d(-2.0, -2.5, -2.5));
+            var badHw = new SparseVoxelGrid<double>(origin, h, gA.BackgroundValue, halfWidthVoxels: 4);
+            var badBg = new SparseVoxelGrid<double>(origin, h, gA.BackgroundValue + 0.1, halfWidthVoxels: 3);
+            var zeroBg = new SparseVoxelGrid<double>(origin, h, 0.0, halfWidthVoxels: 3);
+            var negBg = new SparseVoxelGrid<double>(origin, h, -0.5, halfWidthVoxels: 3);
+            var nanBg = new SparseVoxelGrid<double>(origin, h, double.NaN, halfWidthVoxels: 3);
             Assert.Throws<ArgumentException>(() => SparseLevelSetOps.Union(gA, badStep));
             Assert.Throws<ArgumentException>(() => SparseLevelSetOps.Difference(gA, badOrig));
+            Assert.Throws<ArgumentException>(() => SparseLevelSetOps.Union(gA, badHw));
+            Assert.Throws<ArgumentException>(() => SparseLevelSetOps.Intersection(gA, badBg));
+            Assert.Throws<ArgumentException>(() => SparseLevelSetOps.Union(zeroBg, zeroBg));
+            Assert.Throws<ArgumentException>(() => SparseLevelSetOps.Union(negBg, negBg));
+            Assert.Throws<ArgumentException>(() => SparseLevelSetOps.Union(nanBg, nanBg));
+            var fZeroBg = new SparseVoxelGrid<float>(origin, h, 0.0f, halfWidthVoxels: 3);
+            var fBadHw = new SparseVoxelGrid<float>(origin, h, fA.BackgroundValue, halfWidthVoxels: 4);
+            Assert.Throws<ArgumentException>(() => SparseLevelSetOps.Union(fZeroBg, fZeroBg));
+            Assert.Throws<ArgumentException>(() => SparseLevelSetOps.SmoothUnion(fA, fBadHw, 0.1));
         }
 
         [Fact]
         public void Csg_SmoothUnion_PreservesBackgroundAndInteriorTiles()
         {
-            // Kills M7 (unconditional smooth blend shifting saturated +band/-band tiles by -k/4).
+            // Kills M7 (unconditional smooth blend shifting saturated +band/-band tiles on all three smooth CSG ops).
             var origin = new Vector3d(-3.0, -3.0, -3.0);
             double h = 0.15;
             int halfWidth = 3;
             double band = h * halfWidth;
             DMesh3 box = MakeBox(Vector3d.Zero, new Vector3d(1.2, 1.2, 1.2));
             DMesh3 sphere = MakeSphere(new Vector3d(1.0, 0.0, 0.0), 0.7, edgeVertices: 8);
+            DMesh3 overlapSphere = MakeSphere(Vector3d.Zero, 1.0, edgeVertices: 6);
 
             SparseVoxelGrid<double> gA = SparseMeshSdfBuilder.BuildDouble(box, h, halfWidth, origin);
             SparseVoxelGrid<double> gB = SparseMeshSdfBuilder.BuildDouble(sphere, h, halfWidth, origin);
+            SparseVoxelGrid<double> gOverlap = SparseMeshSdfBuilder.BuildDouble(overlapSphere, h, halfWidth, origin);
 
             double k = 0.25;
             SparseVoxelGrid<double> sUnion = SparseLevelSetOps.SmoothUnion(gA, gB, k);
             SparseVoxelGrid<double> sDiff = SparseLevelSetOps.SmoothDifference(gA, gB, k);
-            SparseVoxelGrid<double> sInter = SparseLevelSetOps.SmoothIntersection(gA, gB, k);
+            SparseVoxelGrid<double> sInter = SparseLevelSetOps.SmoothIntersection(gA, gOverlap, k);
 
             // Far exterior and deep interior (distance >= 0.90 > band 0.45) must stay strictly ±band.
             Vector3i farOut = sUnion.WorldToIndexFloor(new Vector3d(5.0, 5.0, 5.0));
             Vector3i deepIn = sUnion.WorldToIndexFloor(new Vector3d(-0.3, 0.0, 0.0));
+            Vector3i deepInBoth = sInter.WorldToIndexFloor(Vector3d.Zero);
             Vector3i deepInCutter = sDiff.WorldToIndexFloor(new Vector3d(1.0, 0.0, 0.0));
 
             Assert.Equal(band, sUnion.GetValue(farOut));
@@ -531,6 +689,18 @@ namespace geometry3Sharp.Tests
             Assert.Equal(-band, sDiff.GetValue(deepIn));
             Assert.Equal(band, sDiff.GetValue(deepInCutter));
             Assert.Equal(band, sInter.GetValue(farOut));
+            Assert.Equal(-band, sInter.GetValue(deepInBoth));
+
+            // Direct unclamped scalar assertions so outer Clamp can never mask deleting any saturation guard.
+            Assert.Equal(band, SparseLevelSetOps.EvalSmoothRawForTest(band, band, band, k, SparseLevelSetOps.CsgKind.SmoothUnion));
+            Assert.Equal(-band, SparseLevelSetOps.EvalSmoothRawForTest(-band, -band, band, k, SparseLevelSetOps.CsgKind.SmoothUnion));
+            Assert.Equal(band, SparseLevelSetOps.EvalSmoothRawForTest(band, band, band, k, SparseLevelSetOps.CsgKind.SmoothIntersection));
+            Assert.Equal(-band, SparseLevelSetOps.EvalSmoothRawForTest(-band, -band, band, k, SparseLevelSetOps.CsgKind.SmoothIntersection));
+            Assert.Equal(-band, SparseLevelSetOps.EvalSmoothRawForTest(-band, band, band, k, SparseLevelSetOps.CsgKind.SmoothDifference));
+            Assert.Equal(band, SparseLevelSetOps.EvalSmoothRawForTest(band, -band, band, k, SparseLevelSetOps.CsgKind.SmoothDifference));
+            // Sanity check that non-saturated values within k actually blend.
+            Assert.True(SparseLevelSetOps.EvalSmoothRawForTest(-band + 0.05, -band + 0.05, band, k, SparseLevelSetOps.CsgKind.SmoothUnion) < -band + 0.05);
+            Assert.True(SparseLevelSetOps.EvalSmoothRawForTest(-band + 0.05, -band + 0.05, band, k, SparseLevelSetOps.CsgKind.SmoothIntersection) > -band + 0.05);
 
             DMesh3 mU = SparseMarchingCubes.ExtractMesh(SparseLevelSetOps.Union(gA, gB));
             DMesh3 mSU = SparseMarchingCubes.ExtractMesh(sUnion);
@@ -539,7 +709,16 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(mSD));
             Assert.True(Invariance.Volume(mSU) > Invariance.Volume(mU));
 
+            // N5: blendRadius must be finite and in (0, BackgroundValue].
             Assert.Throws<ArgumentOutOfRangeException>(() => SparseLevelSetOps.SmoothUnion(gA, gB, 0.0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => SparseLevelSetOps.SmoothUnion(gA, gB, -0.1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => SparseLevelSetOps.SmoothUnion(gA, gB, double.NaN));
+            Assert.Throws<ArgumentOutOfRangeException>(() => SparseLevelSetOps.SmoothUnion(gA, gB, band + 0.01));
+            Assert.Throws<ArgumentOutOfRangeException>(() => SparseLevelSetOps.SmoothIntersection(gA, gB, band + 0.01));
+            Assert.Throws<ArgumentOutOfRangeException>(() => SparseLevelSetOps.SmoothDifference(gA, gB, band + 0.01));
+            SparseVoxelGrid<float> fA = SparseMeshSdfBuilder.BuildFloat(box, h, halfWidth, origin);
+            SparseVoxelGrid<float> fB = SparseMeshSdfBuilder.BuildFloat(sphere, h, halfWidth, origin);
+            Assert.Throws<ArgumentOutOfRangeException>(() => SparseLevelSetOps.SmoothUnion(fA, fB, fA.BackgroundValue + 0.05));
         }
 
         [Fact]
@@ -549,6 +728,7 @@ namespace geometry3Sharp.Tests
             var origin = new Vector3d(-2.5, -2.5, -2.5);
             double h = 0.1;
             int halfWidth = 3; // band = 0.3
+            double band = h * halfWidth;
             DMesh3 sphere = MakeSphere(Vector3d.Zero, 1.0, edgeVertices: 8);
             SparseVoxelGrid<double> sdf = SparseMeshSdfBuilder.BuildDouble(sphere, h, halfWidth, origin);
 
@@ -557,6 +737,13 @@ namespace geometry3Sharp.Tests
             SparseVoxelGrid<double> eroded = SparseLevelSetOps.Erode(sdf, 0.5);
             SparseVoxelGrid<double> opened = SparseLevelSetOps.Open(sdf, 0.2);
             SparseVoxelGrid<double> closed = SparseLevelSetOps.Close(sdf, 0.2);
+
+            // B1: BackgroundValue and far unallocated root blocks must stay +band after Erode/Close/vanish.
+            Assert.Equal(band, dilated.BackgroundValue);
+            Assert.Equal(band, eroded.BackgroundValue);
+            Assert.Equal(band, closed.BackgroundValue);
+            Assert.Equal(band, eroded.GetValue(new Vector3i(500, 500, 500)));
+            Assert.Equal(band, closed.GetValue(new Vector3i(500, 500, 500)));
 
             DMesh3 mDil = SparseMarchingCubes.ExtractMesh(dilated);
             DMesh3 mEro = SparseMarchingCubes.ExtractMesh(eroded);
@@ -573,8 +760,10 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(Invariance.Volume(mDil) - expectedDilVol) / expectedDilVol < 0.08, $"dilVol={Invariance.Volume(mDil)} vs {expectedDilVol}");
             Assert.True(Math.Abs(Invariance.Volume(mEro) - expectedEroVol) / expectedEroVol < 0.20, $"eroVol={Invariance.Volume(mEro)} vs {expectedEroVol}");
 
-            // Complete erosion collapses cleanly to an empty mesh.
+            // Complete erosion collapses cleanly to an empty mesh with positive background.
             SparseVoxelGrid<double> vanished = SparseLevelSetOps.Erode(sdf, 1.5);
+            Assert.Equal(band, vanished.BackgroundValue);
+            Assert.Equal(band, vanished.GetValue(new Vector3i(500, 500, 500)));
             Assert.Equal(0, SparseMarchingCubes.ExtractMesh(vanished).TriangleCount);
 
             // Smoothing preserves cleanliness and shrinks sphere under mean curvature flow.
@@ -586,6 +775,118 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(mGS));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(mMCS));
             Assert.True(Invariance.Volume(mMCS) < Invariance.Volume(mOrig));
+
+            // N6: Reject non-positive background and invalid float smoothing params before widening.
+            var zeroD = new SparseVoxelGrid<double>(origin, h, 0.0, halfWidth);
+            var negD = new SparseVoxelGrid<double>(origin, h, -band, halfWidth);
+            var zeroF = new SparseVoxelGrid<float>(origin, h, 0.0f, halfWidth);
+            Assert.Throws<ArgumentException>(() => SparseLevelSetOps.Offset(zeroD, 0.1));
+            Assert.Throws<ArgumentException>(() => SparseLevelSetOps.Offset(negD, -0.1));
+            Assert.Throws<ArgumentException>(() => SparseLevelSetOps.SmoothGaussian(zeroD));
+            Assert.Throws<ArgumentException>(() => SparseLevelSetOps.SmoothMeanCurvature(zeroD));
+            Assert.Throws<ArgumentException>(() => SparseLevelSetOps.Offset(zeroF, 0.1));
+            Assert.Throws<ArgumentException>(() => SparseLevelSetOps.SmoothGaussian(zeroF));
+            Assert.Throws<ArgumentException>(() => SparseLevelSetOps.SmoothMeanCurvature(zeroF));
+            SparseVoxelGrid<float> fSdf = SparseMeshSdfBuilder.BuildFloat(sphere, h, halfWidth, origin);
+            Assert.Throws<ArgumentOutOfRangeException>(() => SparseLevelSetOps.SmoothMeanCurvature(fSdf, iterations: -1, dt: 0.1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => SparseLevelSetOps.SmoothMeanCurvature(fSdf, iterations: 1, dt: 0.5));
+            Assert.Throws<ArgumentOutOfRangeException>(() => SparseLevelSetOps.SmoothMeanCurvature(fSdf, iterations: 1, dt: double.NaN));
+        }
+
+        [Fact]
+        public void LevelSetOps_ErodeAndClose_StraddlingRootBoundary_AndTileOnlyGrid()
+        {
+            // B1: Box [120, 136]^3 straddles all 8 128^3 root blocks around (128, 128, 128).
+            DMesh3 box = MakeBox(new Vector3d(128.0, 128.0, 128.0), new Vector3d(8.0, 8.0, 8.0));
+            SparseVoxelGrid<double> sdf = SparseMeshSdfBuilder.BuildDouble(box, 1.0, halfWidthVoxels: 2, origin: Vector3d.Zero);
+
+            SparseVoxelGrid<double> eroded = SparseLevelSetOps.Erode(sdf, 2.5);
+            SparseVoxelGrid<double> closed = SparseLevelSetOps.Close(sdf, 1.5);
+            Assert.Equal(2.0, eroded.BackgroundValue);
+            Assert.Equal(2.0, closed.BackgroundValue);
+            Assert.Equal(2.0, eroded.GetValue(500, 500, 500));
+            Assert.Equal(2.0, eroded.GetValue(-500, -500, -500));
+            Assert.Equal(2.0, closed.GetValue(500, 500, 500));
+
+            DMesh3 mEro = SparseMarchingCubes.ExtractMesh(eroded);
+            DMesh3 mClose = SparseMarchingCubes.ExtractMesh(closed);
+            Assert.True(mEro.IsClosed());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(mEro));
+            Assert.True(mClose.IsClosed());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(mClose));
+            double vEro = Invariance.Volume(mEro);
+            Assert.True(vEro > 900.0 && vEro < 1600.0, $"eroded straddling box vol={vEro}");
+
+            // N3: Tile-only cube built via SetLeafTile dilates and erodes cleanly.
+            var tileGrid = new SparseVoxelGrid<double>(Vector3d.Zero, 1.0, 2.0, halfWidthVoxels: 2);
+            tileGrid.SetLeafTile(0, 0, 0, -2.0, isActive: false);
+            SparseVoxelGrid<double> dilTile = SparseLevelSetOps.Dilate(tileGrid, 2.5);
+            SparseVoxelGrid<double> eroTile = SparseLevelSetOps.Erode(tileGrid, 1.5);
+            Assert.Equal(2.0, eroTile.BackgroundValue);
+            DMesh3 mDilTile = SparseMarchingCubes.ExtractMesh(dilTile);
+            DMesh3 mEroTile = SparseMarchingCubes.ExtractMesh(eroTile);
+            Assert.True(mDilTile.TriangleCount > 0 && mDilTile.IsClosed());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(mDilTile));
+            Assert.True(Invariance.Volume(mDilTile) > 512.0);
+            Assert.True(mEroTile.TriangleCount > 0 && mEroTile.IsClosed());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(mEroTile));
+            double vEroTile = Invariance.Volume(mEroTile);
+            Assert.True(vEroTile > 50.0 && vEroTile < 512.0, $"eroTile vol={vEroTile}");
+        }
+
+        [Fact]
+        public void LevelSetOps_ExtremeScales_AndSimilarityAll()
+        {
+            // B3: Exact power-of-two scaling at 2^-515 and 2^+515 must stay finite and bit-identical.
+            var origin = new Vector3d(-2.0, -2.0, -2.0);
+            DMesh3 sphere = MakeSphere(Vector3d.Zero, 1.0, edgeVertices: 6);
+            SparseVoxelGrid<double> baseSdf = SparseMeshSdfBuilder.BuildDouble(sphere, 0.25, 2, origin);
+            SparseVoxelGrid<double> baseMc = SparseLevelSetOps.SmoothMeanCurvature(baseSdf, 2, 0.1, allowParallel: false);
+            SparseVoxelGrid<double> baseG = SparseLevelSetOps.SmoothGaussian(baseSdf, 2, 0.4, allowParallel: false);
+            SparseVoxelGrid<double> baseDil = SparseLevelSetOps.Dilate(baseSdf, 0.75, allowParallel: false);
+
+            foreach (int exp in new[] { -515, 515 }) {
+                double s = Pow2(exp);
+                SparseVoxelGrid<double> scaled = ScaleGrid(baseSdf, s);
+                AssertGridsScaledBitIdentical(baseMc, SparseLevelSetOps.SmoothMeanCurvature(scaled, 2, 0.1, allowParallel: false), s);
+                AssertGridsScaledBitIdentical(baseG, SparseLevelSetOps.SmoothGaussian(scaled, 2, 0.4, allowParallel: false), s);
+                AssertGridsScaledBitIdentical(baseDil, SparseLevelSetOps.Dilate(scaled, 0.75 * s, allowParallel: false), s);
+            }
+
+            // N8: Similarity.All() for SparseLevelSetOps (Union, Dilate, SmoothMeanCurvature).
+            DMesh3 box = MakeBox(Vector3d.Zero, new Vector3d(0.7, 0.7, 0.7));
+            DMesh3 shiftedSphere = MakeSphere(new Vector3d(0.5, 0.0, 0.0), 0.6, edgeVertices: 6);
+            double baseVoxel = 0.25;
+            Vector3d baseOrigin = new Vector3d(-2.0, -2.0, -2.0);
+
+            SparseVoxelGrid<double> bA = SparseMeshSdfBuilder.BuildDouble(box, baseVoxel, 2, baseOrigin);
+            SparseVoxelGrid<double> bB = SparseMeshSdfBuilder.BuildDouble(shiftedSphere, baseVoxel, 2, baseOrigin);
+            DMesh3 baseU = SparseMarchingCubes.ExtractMesh(SparseLevelSetOps.Union(bA, bB));
+            DMesh3 baseD = SparseMarchingCubes.ExtractMesh(SparseLevelSetOps.Dilate(bA, 0.4));
+            DMesh3 baseC = SparseMarchingCubes.ExtractMesh(SparseLevelSetOps.SmoothMeanCurvature(bA, 2, 0.1));
+            double vU = Invariance.Volume(baseU), vD = Invariance.Volume(baseD), vC = Invariance.Volume(baseC);
+
+            foreach (Similarity sim in Similarity.All()) {
+                double h = sim.ApplyLength(baseVoxel);
+                Vector3d orig = sim.Apply(baseOrigin);
+                SparseVoxelGrid<double> sA = SparseMeshSdfBuilder.BuildDouble(Invariance.Transformed(box, sim), h, 2, orig);
+                SparseVoxelGrid<double> sB = SparseMeshSdfBuilder.BuildDouble(Invariance.Transformed(shiftedSphere, sim), h, 2, orig);
+                DMesh3 mU = SparseMarchingCubes.ExtractMesh(SparseLevelSetOps.Union(sA, sB));
+                DMesh3 mD = SparseMarchingCubes.ExtractMesh(SparseLevelSetOps.Dilate(sA, sim.ApplyLength(0.4)));
+                DMesh3 mC = SparseMarchingCubes.ExtractMesh(SparseLevelSetOps.SmoothMeanCurvature(sA, 2, 0.1));
+
+                foreach (var (tag, m, baseVol, baseMesh) in new[] { ("U", mU, vU, baseU), ("D", mD, vD, baseD), ("C", mC, vC, baseC) }) {
+                    Assert.True(Invariance.AllFinite(m), $"{sim.Name}:{tag}");
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+                    DMesh3 back = Invariance.MappedBack(m, sim);
+                    if (sim.IsExact) {
+                        Assert.Equal("", Invariance.Difference(baseMesh, back));
+                    } else {
+                        double relErr = Math.Abs(Invariance.Volume(back) - baseVol) / baseVol;
+                        Assert.True(relErr < 0.08, $"{sim.Name}:{tag} relErr={relErr}");
+                    }
+                }
+            }
         }
 
         [Fact]
@@ -617,6 +918,40 @@ namespace geometry3Sharp.Tests
             cts.Cancel();
             Assert.Throws<OperationCanceledException>(() => SparseLevelSetOps.Union(gA, gB, cancellationToken: cts.Token));
             Assert.Throws<OperationCanceledException>(() => SparseLevelSetOps.Dilate(gA, 0.5, cancellationToken: cts.Token));
+
+            // N8: Mid-run cancellation across CSG, Offset, SmoothGaussian, SmoothMeanCurvature, and SparseMarchingCubes.
+            void AssertMidCancel(Action<CancellationToken> run)
+            {
+                var midCts = new CancellationTokenSource();
+                int hits = 0;
+                SparseLevelSetOps.OnProgressForTest = () => {
+                    if (++hits == 2)
+                        midCts.Cancel();
+                };
+                try {
+                    Assert.Throws<OperationCanceledException>(() => run(midCts.Token));
+                    Assert.True(hits >= 2);
+                } finally {
+                    SparseLevelSetOps.OnProgressForTest = null;
+                }
+            }
+            AssertMidCancel(tok => SparseLevelSetOps.Union(gA, gB, allowParallel: false, cancellationToken: tok));
+            AssertMidCancel(tok => SparseLevelSetOps.Offset(gA, 0.45, allowParallel: false, cancellationToken: tok));
+            AssertMidCancel(tok => SparseLevelSetOps.SmoothGaussian(gA, 2, 0.4, allowParallel: false, cancellationToken: tok));
+            AssertMidCancel(tok => SparseLevelSetOps.SmoothMeanCurvature(gA, 2, 0.1, allowParallel: false, cancellationToken: tok));
+
+            var mcCts = new CancellationTokenSource();
+            int mcBlocks = 0;
+            var mc = new SparseMarchingCubes {
+                AllowParallel = false,
+                CancellationToken = mcCts.Token,
+                OnBlockForTest = () => {
+                    if (++mcBlocks == 1)
+                        mcCts.Cancel();
+                }
+            };
+            Assert.Throws<OperationCanceledException>(() => mc.Extract(gA));
+            Assert.True(mcBlocks >= 1);
         }
 
         // ---------- M9 & M10: Active-Leaf Marching Cubes Seams, Exact On-Node & Invariance ----------
@@ -624,40 +959,41 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void MarchingCubes_CrossLeafSeam_WatertightAtActiveToTileBoundary()
         {
-            // Kills M9 (omitting unallocated negative-side seam slices of active leaves leaves open holes).
+            // Kills M9 (omitting unallocated negative-side face/edge/corner seam bits 0..6 of active leaves).
+            // Single active voxel at (16, 16, 16) in leaf (2, 2, 2) against negative background -2.0:
+            // closing its 8-triangle octahedron requires ALL 7 seam bits (3 faces, 3 edges, 1 corner).
+            var singleVoxel = new SparseVoxelGrid<double>(Vector3d.Zero, 1.0, -2.0, halfWidthVoxels: 2);
+            singleVoxel.SetValueOn(16, 16, 16, 1.0);
+            Assert.Equal(1, singleVoxel.LeafCount);
+            DMesh3 oct = SparseMarchingCubes.ExtractMesh(singleVoxel, isoValue: 0.0, allowParallel: true);
+            Assert.Equal(8, oct.TriangleCount);
+            Assert.True(oct.IsClosed(), "Single corner voxel must close across all 3 face, 3 edge, and 1 corner seams.");
+            Assert.True(Invariance.Volume(oct) < 0.0);
+            oct.ReverseOrientation();
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(oct));
+
             // Leaf (1,1,1) covers [8..15]^3 and is an unallocated constant interior -2.0 tile.
-            // Only boundary voxels on the positive exterior side (x=16, y=16, z=16, etc.) are active leaves.
+            // Crossing cells (15, y, z), (x, 15, z), (x, y, 15) lie strictly inside the unallocated tile (1,1,1).
             var grid = new SparseVoxelGrid<double>(Vector3d.Zero, 1.0, 2.0, halfWidthVoxels: 2);
             grid.SetLeafTile(1, 1, 1, -2.0, isActive: false);
-
-            // Set interior layer along negative sides of leaf (1,1,1) at x=7, y=7, z=7 inactive=-2.0
-            // and write a single active positive ring strictly inside leaf (2,1,1), (1,2,1), (1,1,2) so
-            // crossing cells (15, y, z), (x, 15, z), (x, y, 15) lie strictly inside the unallocated tile (1,1,1)!
             for (int z = 8; z <= 15; ++z) {
                 for (int y = 8; y <= 15; ++y) {
-                    grid.SetValueOn(16, y, z, 1.0); // crosses between (15,y,z)=-2 in tile (1,1,1) and (16,y,z)=+1 in leaf (2,1,1)
+                    grid.SetValueOn(16, y, z, 1.0);
+                    grid.SetValueOn(7, y, z, 1.0);
                 }
             }
             for (int z = 8; z <= 15; ++z) {
                 for (int x = 8; x <= 15; ++x) {
-                    grid.SetValueOn(x, 16, z, 1.0); // leaf (1,2,1)
+                    grid.SetValueOn(x, 16, z, 1.0);
+                    grid.SetValueOn(x, 7, z, 1.0);
                 }
             }
             for (int y = 8; y <= 15; ++y) {
                 for (int x = 8; x <= 15; ++x) {
-                    grid.SetValueOn(x, y, 16, 1.0); // leaf (1,1,2)
+                    grid.SetValueOn(x, y, 16, 1.0);
+                    grid.SetValueOn(x, y, 7, 1.0);
                 }
             }
-            // Close the box on the x=7, y=7, z=7 faces with active +1.0 voxels so the solid [8..15]^3 is bounded on all 6 faces.
-            for (int z = 8; z <= 15; ++z)
-                for (int y = 8; y <= 15; ++y)
-                    grid.SetValueOn(7, y, z, 1.0);
-            for (int z = 8; z <= 15; ++z)
-                for (int x = 8; x <= 15; ++x)
-                    grid.SetValueOn(x, 7, z, 1.0);
-            for (int y = 8; y <= 15; ++y)
-                for (int x = 8; x <= 15; ++x)
-                    grid.SetValueOn(x, y, 7, 1.0);
 
             Assert.Null(grid.TryGetLeaf(new VdbBlockKey(1, 1, 1)));
             DMesh3 mesh = SparseMarchingCubes.ExtractMesh(grid, isoValue: 0.0, allowParallel: true);
@@ -696,6 +1032,45 @@ namespace geometry3Sharp.Tests
             Assert.Throws<ArgumentException>(() => SparseMarchingCubes.ExtractMesh(sdf, isoValue: double.NaN));
             Assert.Throws<ArgumentOutOfRangeException>(() => SparseMarchingCubes.ExtractMesh(sdf, cornerClamp: -0.1));
             Assert.Throws<ArgumentOutOfRangeException>(() => SparseMarchingCubes.ExtractMesh(sdf, cornerClamp: 0.5));
+        }
+
+        [Fact]
+        public void MarchingCubes_CanonicalOrderAndEdgeSymmetry()
+        {
+            // Kills M10 (non-canonical leaf/dictionary traversal order or asymmetric edge interpolation).
+            var coords = new[] {
+                new Vector3i(0, 0, 0), new Vector3i(16, 0, 0), new Vector3i(0, 16, 0), new Vector3i(0, 0, 16),
+                new Vector3i(-16, 0, 0), new Vector3i(0, -16, 0), new Vector3i(0, 0, -16), new Vector3i(16, 16, 16)
+            };
+            var gFwd = new SparseVoxelGrid<double>(Vector3d.Zero, 1.0, 2.0, halfWidthVoxels: 2);
+            var gRev = new SparseVoxelGrid<double>(Vector3d.Zero, 1.0, 2.0, halfWidthVoxels: 2);
+            for (int i = 0; i < coords.Length; ++i) {
+                var lf = new VdbLeafNode<double>(coords[i].x, coords[i].y, coords[i].z, 2.0, false);
+                lf.SetValueOnBySlot(VdbCoords.LeafSlotFromLocal(3, 3, 3), -0.5 - 0.1 * i);
+                gFwd.InsertLeaf(lf);
+            }
+            for (int i = coords.Length - 1; i >= 0; --i) {
+                var lr = new VdbLeafNode<double>(coords[i].x, coords[i].y, coords[i].z, 2.0, false);
+                lr.SetValueOnBySlot(VdbCoords.LeafSlotFromLocal(3, 3, 3), -0.5 - 0.1 * i);
+                gRev.InsertLeaf(lr);
+            }
+            DMesh3 mFwd = SparseMarchingCubes.ExtractMesh(gFwd, allowParallel: false);
+            DMesh3 mRev = SparseMarchingCubes.ExtractMesh(gRev, allowParallel: false);
+            Assert.True(mFwd.TriangleCount > 0);
+            Assert.Equal("", Invariance.Difference(mFwd, mRev));
+
+            // Direct edge interpolation symmetry (fa, fb) vs (fb, fa), including huge gap overflow (-1e308 to +1e308).
+            var pA = new Vector3d(1.0, 2.0, 3.0);
+            var pB = new Vector3d(2.0, 2.0, 3.0);
+            Vector3d e1 = SparseMarchingCubes.InterpolateEdgeForTest(pA, -0.3, pB, 1.7, 0, 0.0, 2e-3);
+            Vector3d e2 = SparseMarchingCubes.InterpolateEdgeForTest(pB, 1.7, pA, -0.3, 0, 0.0, 2e-3);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(e1.x), BitConverter.DoubleToInt64Bits(e2.x));
+            Assert.True(e1.x > 1.0 && e1.x < 2.0);
+
+            Vector3d o1 = SparseMarchingCubes.InterpolateEdgeForTest(pA, -1e308, pB, 1e308, 0, 0.0, 2e-3);
+            Vector3d o2 = SparseMarchingCubes.InterpolateEdgeForTest(pB, 1e308, pA, -1e308, 0, 0.0, 2e-3);
+            Assert.True(o1.IsFinite && o1.x > 1.0 && o1.x < 2.0);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(o1.x), BitConverter.DoubleToInt64Bits(o2.x));
         }
 
         [Fact]

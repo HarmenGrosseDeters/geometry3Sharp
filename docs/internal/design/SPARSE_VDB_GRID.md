@@ -97,35 +97,38 @@ For a closed, outward-oriented mesh `M`, `VoxelSize = h > 0`, and `HalfWidthVoxe
 - `Union(a, b) = min(a, b)`, `Intersection(a, b) = max(a, b)`, `Difference(a, b) = max(a, -b)`.
 - `SmoothUnion`, `SmoothIntersection`, `SmoothDifference` use polynomial smooth min/max (`h = max(k - |a - b|, 0) / k`, term `-h² * k * 0.25`) with zero transcendental (`libm`) calls.
 - **Saturated tile guard:** The smooth blend term is suppressed when both inputs are saturated exterior (`a >= bgA && b >= bgB`) or saturated interior (`a <= -bgA && b <= -bgB`), preventing global background drift of `-k/4`.
-- Compatibility check enforces exact `Origin` and `VoxelSize` equality; interior/exterior constant tiles are propagated across the union of root blocks and internal slots, followed by `Prune()`.
+- Compatibility check enforces exact `Origin`, `VoxelSize`, `HalfWidthVoxels`, and positive finite `BackgroundValue` equality; interior/exterior constant tiles are propagated across the union of root blocks and internal slots, followed by `Prune()`.
+- `blendRadius` for `Smooth*` is validated in `(0, bandWidth]` so smooth blends stay confined to the narrow band.
 
 ### Morphological Offsets (`Offset`, `Dilate`, `Erode`, `Open`, `Close`)
 
 - `offsetDistance > 0` dilates outward (`φ' = φ - d`); `offsetDistance < 0` erodes inward (`φ' = -Dilate(-φ, |d|)`).
-- Arbitrary offsets exceeding `HalfWidthVoxels * VoxelSize` are handled via deterministic 3D Godunov upwind Fast Marching (binary min-heap keyed strictly by `(double dist, int z, int y, int x)`) seeded from all active positive-band voxels plus crossing-adjacent voxels across discontinuous CSG jumps.
-- Uses only `Math.Sqrt` (zero `libm`); stops popping past `|d| + bandWidth`; enforces `MaxActiveLeaves` and `CancellationToken`; prunes interior `<= -bandWidth` voxels back into constant tiles.
+- Arbitrary offsets exceeding `HalfWidthVoxels * VoxelSize` are handled via deterministic 3D Godunov upwind Fast Marching (binary min-heap keyed strictly by `(double dist, int z, int y, int x)`) seeded from all active positive-band voxels plus crossing-adjacent voxels across discontinuous CSG jumps and negative constant-tile faces.
+- `DilateInternalDouble` preserves the sign of `grid.BackgroundValue` so `Erode` and `Close` keep unallocated `128³` exterior blocks at `+bandWidth` while retaining un-eroded interior `+bandWidth` tiles before final negation.
+- `SolveGodunovEikonal` shifts by `a` and normalizes by `h` (`db = (b - a)/h`, `dc = (c - a)/h`), avoiding overflow at `h = 2^±515` and cancellation when `a >> h`.
+- Uses only `Math.Sqrt` (zero `libm`); stops popping past `|d| + bandWidth`; enforces an explicit FMM pop budget (`max(65,536, 2 * MaxActiveLeaves * 512)`), `MaxActiveLeaves` on each internal sparse grid (`distGrid`, `acceptedGrid`, `result`), and `CancellationToken`.
 - `Open(g, r) = Dilate(Erode(g, r), r)` and `Close(g, r) = Erode(Dilate(g, r), r)`.
 
 ### Smoothing (`SmoothGaussian`, `SmoothMeanCurvature`)
 
-- Double-buffered (never mutates input; zero read-write races under parallelism).
+- Double-buffered (never mutates input; zero read-write races under parallelism); requires positive finite `BackgroundValue` (and guards `int.MinValue`/`int.MaxValue` neighbor indexing).
 - `SmoothGaussian`: 6-neighbor discrete Laplacian with weight in `(0, 1]`.
-- `SmoothMeanCurvature`: scale-free 3D level-set mean curvature flow (`dt` dimensionless fraction of `h²`, clamped per-step update `<= 0.5 * h`).
+- `SmoothMeanCurvature`: voxel-normalized (`v / h`) 3D level-set mean curvature flow (`dt` in `(0, 0.25]`, clamped per-step update `<= 0.5 * h`, overflow/underflow-safe at `2^±515`).
 
 ### Active-Leaf Marching Cubes (`SparseMarchingCubes`)
 
-- Visits only active leaves plus the unallocated negative-side seam slices (`x = 7`, `y = 7`, `z = 7`) touching an active leaf, assigned disjointly via a 7-bit seam mask so every crossing cell is evaluated strictly once.
+- Visits only active leaves plus the unallocated negative-side seam slices (`x = 7`, `y = 7`, `z = 7`) touching an active leaf, assigned disjointly via a 7-bit seam mask so every crossing cell is evaluated strictly once (guarding `int.MaxValue` cell neighbors).
 - Uses exact integer `GridEdgeKey(ex, ey, ez, axis)` (no `long` bit-packing limit, no `G3E0005`, no floating-point coordinate hash collisions).
-- Sorts edge endpoints so `fa <= fb` before interpolation, guaranteeing bit-identical vertex positions from all 4 adjacent cells.
-- Applies configurable `CornerClamp` (default `2e-3`) so on-node surfaces never collapse triangles below `MeshRobustRepair.NotCleanReason`'s degenerate area floor (`1e-12 * diag²`), even at `512³`.
+- Sorts edge endpoints so `fa <= fb` before interpolation (scaling by `0.5` if `fb - fa` overflows), guaranteeing bit-identical vertex positions from all 4 adjacent cells.
+- Applies configurable `CornerClamp` (default `2e-3`) so on-node surfaces stay above `MeshRobustRepair.NotCleanReason`'s degenerate area floor (`1e-12 * diag²`) up to `512³` grids.
 - Evaluates blocks in parallel via `gParallel.ForRange` with thread-local `SparseGridAccessor`, then assembles vertices and triangles serially in canonical `(z, y, x)` block/cell order (`AllowParallel = true` == `false` bit-identically).
 
 ---
 
 ## 6. Resource Limits, Determinism & Portability
 
-- **Memory cap:** `MaxActiveLeaves` (default `262,144` leaves ≈ `560 MiB` float / `1.1 GiB` double) is checked strictly before mutating masks or inserting nodes. At the cap succeeds; one leaf past throws `InvalidOperationException` without corrupting state.
-- **Cancellation:** Every build, CSG, FMM, smoothing, and contouring loop polls `CancellationToken.ThrowIfCancellationRequested()`.
+- **Memory caps:** `MaxActiveLeaves` (default `262,144` leaves ≈ `560 MiB` float / `1.1 GiB` double) is checked strictly before mutating masks or inserting nodes. In `SparseMeshSdfBuilder`, Phase 1 bounds candidate leaves to `max(64, 4 * MaxActiveLeaves + 64)`, and Phase 3 interior root-block tile fill is bounded by `MaxTileFillRootBlocks` (default `32,768`, throwing `InvalidOperationException` above cap). In `SparseLevelSetOps.Offset`, `distGrid`, `acceptedGrid`, and `result` are each capped by `MaxActiveLeaves`, and FMM pops are capped at `max(65,536, 2 * MaxActiveLeaves * 512)`.
+- **Cancellation:** Every build, CSG, FMM, smoothing, and contouring loop polls `CancellationToken.ThrowIfCancellationRequested()`, and parallel `AggregateException`s are unwrapped cleanly.
 - **Determinism & `libm`:** Zero `System.Math.{Sin,Cos,Tan,Atan2,Asin,Acos,Pow,Exp,Log}` calls anywhere under `spatial/Vdb/` (uses only algebraic arithmetic and `Math.Sqrt`).
 - **`net48` / `netstandard2.0`:** Pure portable SWAR `PopCount` and De Bruijn `TrailingZeroCount`, `BitConverter.DoubleToInt64Bits`/`Int64BitsToDouble` for `NextUp`/`NextDown`, `MathUtil.IsFinite`, no `MathF`, no `Range`/`Index`, no `HashCode.Combine`.
 - **No `G3E0005`:** Root/seam/edge keys are typed structs (`VdbBlockKey`, `GridEdgeKey`).
@@ -142,9 +145,9 @@ Each mutant breaks one core invariant and is killed by a dedicated test in `test
 | `M2` | Fail to pre-fill sibling voxels or clear `ValueMask` when splitting a tile into a leaf/internal node | `SparseVoxelGrid.cs` | `TileSplit_PreservesSurroundingTileValuesAndActiveFlags` |
 | `M3` | Omit `TopologyVersion` check in `SparseGridAccessor` cache validation | `SparseGridAccessor.cs` | `Accessor_InvalidatesCacheAfterPruneClearAndSetTile` |
 | `M4` | Change `leafCount >= MaxActiveLeaves` to `>` or increment `leafCount` before throwing | `SparseVoxelGrid.cs` | `MaxActiveLeaves_ExactBoundaryAndRollback` |
-| `M5` | Skip signing empty interior `8³` / `128³` tiles in Phase 3 flood fill | `SparseMeshSdfBuilder.cs` | `MeshSdf_DeepInteriorAndCavitySignFill` (large solid + hollow box) |
-| `M6` | Propagate winding sign across adjacent voxels without the `d(p) + d(q) > h` guard | `SparseMeshSdfBuilder.cs` | `MeshSdf_ThinWallAndExactOracle_BoxSphereLShapeHollow` |
-| `M7` | Apply polynomial smooth min/max blend unconditionally to saturated background/interior tiles | `SparseLevelSetOps.cs` | `Csg_SmoothUnion_PreservesBackgroundAndInteriorTiles` |
-| `M8` | Shift active SDF values directly in `Offset` without FMM band expansion/reinitialization | `SparseLevelSetOps.cs` | `LevelSetOps_LargeDilateAndErode_BeyondHalfWidth` (`±5h` on `HalfWidth = 3`) |
-| `M9` | Omit negative-side boundary seam slices (`x=7`/`y=7`/`z=7`) of unallocated neighbor leaves in MC | `SparseMarchingCubes.cs` | `MarchingCubes_CrossLeafSeam_WatertightAtActiveToTileBoundary` |
-| `M10` | Skip `(fa <= fb)` sorting, canonical block sorting, or `CornerClamp` in MC | `SparseMarchingCubes.cs` | `MarchingCubes_ExactOnNodeBox_CleanAndParallelEqualsSerial` |
+| `M5` | Skip signing empty interior `8³` or `128³` root tiles in Phase 3 flood fill | `SparseMeshSdfBuilder.cs` | `MeshSdf_DeepInteriorAndCavitySignFill` (incl. unallocated interior `128³` root block) |
+| `M6` | Propagate winding sign across adjacent voxels without the `d(p) + d(q) > h` guard | `SparseMeshSdfBuilder.cs` | `MeshSdf_ThinWall_NoSignBleedAcrossSurface` + `MeshSdf_ExactnessAgainstOracle_BoxSphereLShapeHollow` |
+| `M7` | Apply polynomial smooth min/max blend unconditionally to saturated background/interior tiles | `SparseLevelSetOps.cs` | `Csg_SmoothUnion_PreservesBackgroundAndInteriorTiles` (incl. `SmoothIntersection` / `SmoothDifference` raw scalar test) |
+| `M8` | Shift active SDF values directly in `Offset` without FMM band expansion/reinitialization | `SparseLevelSetOps.cs` | `LevelSetOps_LargeDilateAndErode_BeyondHalfWidth` (`±5h` on `HalfWidth = 3` + `128³`-straddling erode) |
+| `M9` | Omit negative-side face, edge, or corner seam bits (`bit 0..6`) of unallocated neighbor leaves in MC | `SparseMarchingCubes.cs` | `MarchingCubes_CrossLeafSeam_WatertightAtActiveToTileBoundary` (face, edge, and corner seams) |
+| `M10` | Skip `(fa <= fb)` sorting, canonical block sorting, or `CornerClamp` in MC | `SparseMarchingCubes.cs` | `MarchingCubes_ExactOnNodeBox_CleanAndParallelEqualsSerial` + `MarchingCubes_CanonicalOrderAndEdgeSymmetry` |

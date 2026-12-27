@@ -328,8 +328,18 @@ namespace g3
         /// <summary>Implicit value returned for unallocated background space.</summary>
         public T BackgroundValue { get; }
 
+        private int halfWidthVoxels;
+
         /// <summary>Narrow-band half-width in voxels (0 for general non-SDF grids, &gt;= 1 for SDF grids).</summary>
-        public int HalfWidthVoxels { get; set; }
+        public int HalfWidthVoxels
+        {
+            get => halfWidthVoxels;
+            set {
+                if (value < 0)
+                    throw new ArgumentOutOfRangeException(nameof(value), "HalfWidthVoxels must be non-negative.");
+                halfWidthVoxels = value;
+            }
+        }
 
         /// <summary>Maximum number of allocated <c>8³</c> leaf nodes permitted before throwing <see cref="InvalidOperationException"/>.</summary>
         public int MaxActiveLeaves

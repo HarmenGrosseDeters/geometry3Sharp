@@ -14,6 +14,10 @@ namespace g3
     /// </summary>
     public static class SparseLevelSetOps
     {
+        /// <summary>Test hook invoked on loop checkpoints (thread-local so parallel tests stay isolated).</summary>
+        [ThreadStatic]
+        internal static Action? OnProgressForTest;
+
         private const int CancelPollInterval = 4096;
 
         private static readonly int[] NeighborOffsets = {
@@ -51,30 +55,33 @@ namespace g3
             return BinaryOpDouble(a, b, CsgKind.Difference, 0.0, maxActiveLeaves, allowParallel, cancellationToken);
         }
 
-        /// <summary>Polynomial smooth union with blend radius <paramref name="blendRadius"/> (&gt; 0, world units).</summary>
+        /// <summary>Polynomial smooth union with blend radius <paramref name="blendRadius"/> in <c>(0, bandWidth]</c> (world units).</summary>
         public static SparseVoxelGrid<double> SmoothUnion(
             SparseVoxelGrid<double> a, SparseVoxelGrid<double> b, double blendRadius,
             int? maxActiveLeaves = null, bool allowParallel = true, CancellationToken cancellationToken = default)
         {
-            ValidateBlendRadius(blendRadius);
+            ValidateCompatible(a, b);
+            ValidateBlendRadius(blendRadius, a.BackgroundValue);
             return BinaryOpDouble(a, b, CsgKind.SmoothUnion, blendRadius, maxActiveLeaves, allowParallel, cancellationToken);
         }
 
-        /// <summary>Polynomial smooth intersection with blend radius <paramref name="blendRadius"/> (&gt; 0, world units).</summary>
+        /// <summary>Polynomial smooth intersection with blend radius <paramref name="blendRadius"/> in <c>(0, bandWidth]</c> (world units).</summary>
         public static SparseVoxelGrid<double> SmoothIntersection(
             SparseVoxelGrid<double> a, SparseVoxelGrid<double> b, double blendRadius,
             int? maxActiveLeaves = null, bool allowParallel = true, CancellationToken cancellationToken = default)
         {
-            ValidateBlendRadius(blendRadius);
+            ValidateCompatible(a, b);
+            ValidateBlendRadius(blendRadius, a.BackgroundValue);
             return BinaryOpDouble(a, b, CsgKind.SmoothIntersection, blendRadius, maxActiveLeaves, allowParallel, cancellationToken);
         }
 
-        /// <summary>Polynomial smooth difference (<c>a \ b</c>) with blend radius <paramref name="blendRadius"/> (&gt; 0, world units).</summary>
+        /// <summary>Polynomial smooth difference (<c>a \ b</c>) with blend radius <paramref name="blendRadius"/> in <c>(0, bandWidth]</c> (world units).</summary>
         public static SparseVoxelGrid<double> SmoothDifference(
             SparseVoxelGrid<double> a, SparseVoxelGrid<double> b, double blendRadius,
             int? maxActiveLeaves = null, bool allowParallel = true, CancellationToken cancellationToken = default)
         {
-            ValidateBlendRadius(blendRadius);
+            ValidateCompatible(a, b);
+            ValidateBlendRadius(blendRadius, a.BackgroundValue);
             return BinaryOpDouble(a, b, CsgKind.SmoothDifference, blendRadius, maxActiveLeaves, allowParallel, cancellationToken);
         }
 
@@ -104,30 +111,33 @@ namespace g3
             return BinaryOpFloat(a, b, CsgKind.Difference, 0.0, maxActiveLeaves, allowParallel, cancellationToken);
         }
 
-        /// <summary>Polynomial smooth union with blend radius <paramref name="blendRadius"/> (&gt; 0, world units).</summary>
+        /// <summary>Polynomial smooth union with blend radius <paramref name="blendRadius"/> in <c>(0, bandWidth]</c> (world units).</summary>
         public static SparseVoxelGrid<float> SmoothUnion(
             SparseVoxelGrid<float> a, SparseVoxelGrid<float> b, double blendRadius,
             int? maxActiveLeaves = null, bool allowParallel = true, CancellationToken cancellationToken = default)
         {
-            ValidateBlendRadius(blendRadius);
+            ValidateCompatible(a, b);
+            ValidateBlendRadius(blendRadius, a.BackgroundValue);
             return BinaryOpFloat(a, b, CsgKind.SmoothUnion, blendRadius, maxActiveLeaves, allowParallel, cancellationToken);
         }
 
-        /// <summary>Polynomial smooth intersection with blend radius <paramref name="blendRadius"/> (&gt; 0, world units).</summary>
+        /// <summary>Polynomial smooth intersection with blend radius <paramref name="blendRadius"/> in <c>(0, bandWidth]</c> (world units).</summary>
         public static SparseVoxelGrid<float> SmoothIntersection(
             SparseVoxelGrid<float> a, SparseVoxelGrid<float> b, double blendRadius,
             int? maxActiveLeaves = null, bool allowParallel = true, CancellationToken cancellationToken = default)
         {
-            ValidateBlendRadius(blendRadius);
+            ValidateCompatible(a, b);
+            ValidateBlendRadius(blendRadius, a.BackgroundValue);
             return BinaryOpFloat(a, b, CsgKind.SmoothIntersection, blendRadius, maxActiveLeaves, allowParallel, cancellationToken);
         }
 
-        /// <summary>Polynomial smooth difference (<c>a \ b</c>) with blend radius <paramref name="blendRadius"/> (&gt; 0, world units).</summary>
+        /// <summary>Polynomial smooth difference (<c>a \ b</c>) with blend radius <paramref name="blendRadius"/> in <c>(0, bandWidth]</c> (world units).</summary>
         public static SparseVoxelGrid<float> SmoothDifference(
             SparseVoxelGrid<float> a, SparseVoxelGrid<float> b, double blendRadius,
             int? maxActiveLeaves = null, bool allowParallel = true, CancellationToken cancellationToken = default)
         {
-            ValidateBlendRadius(blendRadius);
+            ValidateCompatible(a, b);
+            ValidateBlendRadius(blendRadius, a.BackgroundValue);
             return BinaryOpFloat(a, b, CsgKind.SmoothDifference, blendRadius, maxActiveLeaves, allowParallel, cancellationToken);
         }
 
@@ -136,12 +146,14 @@ namespace g3
         /// <summary>
         /// Signed level-set offset (<c>offsetDistance &gt; 0</c> dilates outward; <c>&lt; 0</c> erodes inward).
         /// Uses deterministic 3D Godunov Fast Marching so offsets larger than the narrow band preserve a crisp zero level set.
+        /// Requires a finite strictly positive <see cref="SparseVoxelGrid{T}.BackgroundValue"/>.
         /// </summary>
         public static SparseVoxelGrid<double> Offset(
             SparseVoxelGrid<double> grid, double offsetDistance,
             int? maxActiveLeaves = null, bool allowParallel = true, CancellationToken cancellationToken = default)
         {
             if (grid == null) throw new ArgumentNullException(nameof(grid));
+            ValidatePositiveFiniteBackground(grid.BackgroundValue, nameof(grid));
             if (!MathUtil.IsFinite(offsetDistance))
                 throw new ArgumentException("Offset distance must be finite.", nameof(offsetDistance));
             int cap = ResolveCap(maxActiveLeaves, grid.MaxActiveLeaves);
@@ -153,7 +165,7 @@ namespace g3
             if (offsetDistance > 0.0)
                 return DilateInternalDouble(grid, offsetDistance, cap, allowParallel, cancellationToken);
 
-            // Erode(phi, d) = -Dilate(-phi, d)
+            // Erode(phi, d) = -Dilate(-phi, d); DilateInternalDouble preserves negative background sign.
             SparseVoxelGrid<double> negated = NegateDouble(grid, cap, cancellationToken);
             SparseVoxelGrid<double> dilatedNeg = DilateInternalDouble(negated, -offsetDistance, cap, allowParallel, cancellationToken);
             return NegateDouble(dilatedNeg, cap, cancellationToken);
@@ -203,6 +215,7 @@ namespace g3
             int? maxActiveLeaves = null, bool allowParallel = true, CancellationToken cancellationToken = default)
         {
             if (grid == null) throw new ArgumentNullException(nameof(grid));
+            ValidatePositiveFiniteBackground(grid.BackgroundValue, nameof(grid));
             if (!MathUtil.IsFinite(offsetDistance))
                 throw new ArgumentException("Offset distance must be finite.", nameof(offsetDistance));
             int cap = ResolveCap(maxActiveLeaves, grid.MaxActiveLeaves);
@@ -262,19 +275,23 @@ namespace g3
             bool allowParallel = true, CancellationToken cancellationToken = default)
         {
             if (grid == null) throw new ArgumentNullException(nameof(grid));
+            ValidatePositiveFiniteBackground(grid.BackgroundValue, nameof(grid));
             ValidateSmoothParams(iterations, weight);
             if (iterations == 0 || grid.LeafCount == 0)
                 return grid.Clone();
 
-            double band = Math.Abs(grid.BackgroundValue);
+            double band = grid.BackgroundValue;
+            Action? onProgress = OnProgressForTest;
             SparseVoxelGrid<double> src = grid.Clone();
             SparseVoxelGrid<double> dst = grid.Clone();
             List<VdbLeafNode<double>> srcLeaves = src.GetSortedLeaves();
             List<VdbLeafNode<double>> dstLeaves = dst.GetSortedLeaves();
 
             for (int iter = 0; iter < iterations; ++iter) {
+                onProgress?.Invoke();
                 CancellationTokenCheck(cancellationToken);
                 Action<int, SparseGridAccessor<double>> body = (idx, acc) => {
+                    onProgress?.Invoke();
                     cancellationToken.ThrowIfCancellationRequested();
                     VdbLeafNode<double> sLeaf = srcLeaves[idx];
                     VdbLeafNode<double> dLeaf = dstLeaves[idx];
@@ -287,11 +304,12 @@ namespace g3
                         int x = ox + lx, y = oy + ly, z = oz + lz;
                         double c = sLeaf.Values[slot];
                         double sum =
-                            acc.GetValue(x - 1, y, z) + acc.GetValue(x + 1, y, z) +
-                            acc.GetValue(x, y - 1, z) + acc.GetValue(x, y + 1, z) +
-                            acc.GetValue(x, y, z - 1) + acc.GetValue(x, y, z + 1);
+                            SampleSafe(acc, (long)x - 1, y, z, band) + SampleSafe(acc, (long)x + 1, y, z, band) +
+                            SampleSafe(acc, x, (long)y - 1, z, band) + SampleSafe(acc, x, (long)y + 1, z, band) +
+                            SampleSafe(acc, x, y, (long)z - 1, band) + SampleSafe(acc, x, y, (long)z + 1, band);
                         double next = c + weight * (sum * (1.0 / 6.0) - c);
-                        dLeaf.Values[slot] = VdbBitOps.NormalizeZero(VdbBitOps.Clamp(next, -band, band));
+                        double clamped = VdbBitOps.Clamp(next, -band, band);
+                        dLeaf.Values[slot] = MathUtil.IsFinite(clamped) ? VdbBitOps.NormalizeZero(clamped) : c;
                     }
                 };
                 RunParallelOrSerial(srcLeaves.Count, () => src.CreateAccessor(), body, allowParallel);
@@ -307,19 +325,15 @@ namespace g3
             bool allowParallel = true, CancellationToken cancellationToken = default)
         {
             if (grid == null) throw new ArgumentNullException(nameof(grid));
-            if (iterations < 0) throw new ArgumentOutOfRangeException(nameof(iterations), "Iterations must be non-negative.");
-            if (!(dt > 0.0) || dt > 0.25 || !MathUtil.IsFinite(dt))
-                throw new ArgumentOutOfRangeException(nameof(dt), "dt must be finite and in (0, 0.25].");
+            ValidatePositiveFiniteBackground(grid.BackgroundValue, nameof(grid));
+            ValidateMeanCurvatureParams(iterations, dt);
             if (iterations == 0 || grid.LeafCount == 0)
                 return grid.Clone();
 
             double h = grid.VoxelSize;
-            double band = Math.Abs(grid.BackgroundValue);
-            double maxStep = 0.5 * h;
-            double inv2h = 0.5 / h;
-            double invH2 = 1.0 / (h * h);
-            double inv4H2 = 0.25 * invH2;
-            double stepScale = dt * h * h;
+            double invH = 1.0 / h;
+            double band = grid.BackgroundValue;
+            Action? onProgress = OnProgressForTest;
 
             SparseVoxelGrid<double> src = grid.Clone();
             SparseVoxelGrid<double> dst = grid.Clone();
@@ -327,8 +341,10 @@ namespace g3
             List<VdbLeafNode<double>> dstLeaves = dst.GetSortedLeaves();
 
             for (int iter = 0; iter < iterations; ++iter) {
+                onProgress?.Invoke();
                 CancellationTokenCheck(cancellationToken);
                 Action<int, SparseGridAccessor<double>> body = (idx, acc) => {
+                    onProgress?.Invoke();
                     cancellationToken.ThrowIfCancellationRequested();
                     VdbLeafNode<double> sLeaf = srcLeaves[idx];
                     VdbLeafNode<double> dLeaf = dstLeaves[idx];
@@ -340,38 +356,57 @@ namespace g3
                         int lz = slot >> (VdbCoords.LeafLog2 * 2);
                         int x = ox + lx, y = oy + ly, z = oz + lz;
 
+                        // Normalize all finite differences by h first so intermediates stay O(1) at extreme scales (2^+-515).
                         double c = sLeaf.Values[slot];
-                        double xp = acc.GetValue(x + 1, y, z), xm = acc.GetValue(x - 1, y, z);
-                        double yp = acc.GetValue(x, y + 1, z), ym = acc.GetValue(x, y - 1, z);
-                        double zp = acc.GetValue(x, y, z + 1), zm = acc.GetValue(x, y, z - 1);
+                        double cn = c * invH;
+                        double xp = SampleSafe(acc, (long)x + 1, y, z, band) * invH;
+                        double xm = SampleSafe(acc, (long)x - 1, y, z, band) * invH;
+                        double yp = SampleSafe(acc, x, (long)y + 1, z, band) * invH;
+                        double ym = SampleSafe(acc, x, (long)y - 1, z, band) * invH;
+                        double zp = SampleSafe(acc, x, y, (long)z + 1, band) * invH;
+                        double zm = SampleSafe(acc, x, y, (long)z - 1, band) * invH;
 
-                        double gx = (xp - xm) * inv2h;
-                        double gy = (yp - ym) * inv2h;
-                        double gz = (zp - zm) * inv2h;
+                        double gx = 0.5 * (xp - xm);
+                        double gy = 0.5 * (yp - ym);
+                        double gz = 0.5 * (zp - zm);
                         double gradSq = gx * gx + gy * gy + gz * gz;
-                        if (!(gradSq > 1e-12)) {
+                        if (!MathUtil.IsFinite(gradSq) || !(gradSq > 1e-12)) {
                             dLeaf.Values[slot] = c;
                             continue;
                         }
 
-                        double dxx = (xp - 2.0 * c + xm) * invH2;
-                        double dyy = (yp - 2.0 * c + ym) * invH2;
-                        double dzz = (zp - 2.0 * c + zm) * invH2;
+                        double dxx = xp - 2.0 * cn + xm;
+                        double dyy = yp - 2.0 * cn + ym;
+                        double dzz = zp - 2.0 * cn + zm;
 
-                        double dxy = (acc.GetValue(x + 1, y + 1, z) - acc.GetValue(x + 1, y - 1, z) -
-                                      acc.GetValue(x - 1, y + 1, z) + acc.GetValue(x - 1, y - 1, z)) * inv4H2;
-                        double dxz = (acc.GetValue(x + 1, y, z + 1) - acc.GetValue(x + 1, y, z - 1) -
-                                      acc.GetValue(x - 1, y, z + 1) + acc.GetValue(x - 1, y, z - 1)) * inv4H2;
-                        double dyz = (acc.GetValue(x, y + 1, z + 1) - acc.GetValue(x, y + 1, z - 1) -
-                                      acc.GetValue(x, y - 1, z + 1) + acc.GetValue(x, y - 1, z - 1)) * inv4H2;
+                        double dxy = 0.25 * (
+                            SampleSafe(acc, (long)x + 1, (long)y + 1, z, band) * invH -
+                            SampleSafe(acc, (long)x + 1, (long)y - 1, z, band) * invH -
+                            SampleSafe(acc, (long)x - 1, (long)y + 1, z, band) * invH +
+                            SampleSafe(acc, (long)x - 1, (long)y - 1, z, band) * invH);
+                        double dxz = 0.25 * (
+                            SampleSafe(acc, (long)x + 1, y, (long)z + 1, band) * invH -
+                            SampleSafe(acc, (long)x + 1, y, (long)z - 1, band) * invH -
+                            SampleSafe(acc, (long)x - 1, y, (long)z + 1, band) * invH +
+                            SampleSafe(acc, (long)x - 1, y, (long)z - 1, band) * invH);
+                        double dyz = 0.25 * (
+                            SampleSafe(acc, x, (long)y + 1, (long)z + 1, band) * invH -
+                            SampleSafe(acc, x, (long)y + 1, (long)z - 1, band) * invH -
+                            SampleSafe(acc, x, (long)y - 1, (long)z + 1, band) * invH +
+                            SampleSafe(acc, x, (long)y - 1, (long)z - 1, band) * invH);
 
                         double num = (gy * gy + gz * gz) * dxx +
                                      (gx * gx + gz * gz) * dyy +
                                      (gx * gx + gy * gy) * dzz -
                                      2.0 * (gx * gy * dxy + gx * gz * dxz + gy * gz * dyz);
 
-                        double delta = VdbBitOps.Clamp(stepScale * (num / gradSq), -maxStep, maxStep);
-                        dLeaf.Values[slot] = VdbBitOps.NormalizeZero(VdbBitOps.Clamp(c + delta, -band, band));
+                        double deltaVoxels = VdbBitOps.Clamp(dt * (num / gradSq), -0.5, 0.5);
+                        if (!MathUtil.IsFinite(deltaVoxels)) {
+                            dLeaf.Values[slot] = c;
+                            continue;
+                        }
+                        double next = VdbBitOps.Clamp(c + deltaVoxels * h, -band, band);
+                        dLeaf.Values[slot] = MathUtil.IsFinite(next) ? VdbBitOps.NormalizeZero(next) : c;
                     }
                 };
                 RunParallelOrSerial(srcLeaves.Count, () => src.CreateAccessor(), body, allowParallel);
@@ -387,6 +422,7 @@ namespace g3
             bool allowParallel = true, CancellationToken cancellationToken = default)
         {
             if (grid == null) throw new ArgumentNullException(nameof(grid));
+            ValidatePositiveFiniteBackground(grid.BackgroundValue, nameof(grid));
             ValidateSmoothParams(iterations, weight);
             if (iterations == 0 || grid.LeafCount == 0)
                 return grid.Clone();
@@ -401,6 +437,10 @@ namespace g3
             bool allowParallel = true, CancellationToken cancellationToken = default)
         {
             if (grid == null) throw new ArgumentNullException(nameof(grid));
+            ValidatePositiveFiniteBackground(grid.BackgroundValue, nameof(grid));
+            ValidateMeanCurvatureParams(iterations, dt);
+            if (iterations == 0 || grid.LeafCount == 0)
+                return grid.Clone();
             SparseVoxelGrid<double> widened = ConvertFloatToDouble(grid, grid.MaxActiveLeaves, cancellationToken);
             SparseVoxelGrid<double> smoothed = SmoothMeanCurvature(widened, iterations, dt, allowParallel, cancellationToken);
             return ConvertDoubleToFloat(smoothed, grid.MaxActiveLeaves, cancellationToken);
@@ -419,7 +459,7 @@ namespace g3
             return -SmoothMin(-a, -b, k);
         }
 
-        private enum CsgKind
+        internal enum CsgKind
         {
             Union,
             Intersection,
@@ -429,7 +469,19 @@ namespace g3
             SmoothDifference
         }
 
-        private static void ValidateCompatible<T>(SparseVoxelGrid<T> a, SparseVoxelGrid<T> b)
+        /// <summary>Test helper exposing the unclamped smooth-CSG scalar evaluator so outer clamping cannot mask saturation guards.</summary>
+        internal static double EvalSmoothRawForTest(double va, double vb, double band, double k, CsgKind kind)
+        {
+            return EvalCsgScalarUnclamped(va, vb, band, band, band, kind, k);
+        }
+
+        private static void ValidatePositiveFiniteBackground(double bg, string paramName)
+        {
+            if (!(bg > 0.0) || !MathUtil.IsFinite(bg))
+                throw new ArgumentException("Grid BackgroundValue must be finite and strictly positive for level-set operations.", paramName);
+        }
+
+        private static void ValidateCompatible(SparseVoxelGrid<double> a, SparseVoxelGrid<double> b)
         {
             if (a == null) throw new ArgumentNullException(nameof(a));
             if (b == null) throw new ArgumentNullException(nameof(b));
@@ -437,12 +489,34 @@ namespace g3
                 throw new ArgumentException("Grids must have identical VoxelSize for CSG operations.");
             if (a.Origin != b.Origin)
                 throw new ArgumentException("Grids must have identical Origin for CSG operations.");
+            if (a.HalfWidthVoxels != b.HalfWidthVoxels)
+                throw new ArgumentException("Grids must have identical HalfWidthVoxels for CSG operations.");
+            ValidatePositiveFiniteBackground(a.BackgroundValue, nameof(a));
+            ValidatePositiveFiniteBackground(b.BackgroundValue, nameof(b));
+            if (a.BackgroundValue != b.BackgroundValue)
+                throw new ArgumentException("Grids must have identical BackgroundValue for CSG operations.");
         }
 
-        private static void ValidateBlendRadius(double k)
+        private static void ValidateCompatible(SparseVoxelGrid<float> a, SparseVoxelGrid<float> b)
         {
-            if (!(k > 0.0) || !MathUtil.IsFinite(k))
-                throw new ArgumentOutOfRangeException(nameof(k), "Blend radius must be finite and strictly positive.");
+            if (a == null) throw new ArgumentNullException(nameof(a));
+            if (b == null) throw new ArgumentNullException(nameof(b));
+            if (a.VoxelSize != b.VoxelSize)
+                throw new ArgumentException("Grids must have identical VoxelSize for CSG operations.");
+            if (a.Origin != b.Origin)
+                throw new ArgumentException("Grids must have identical Origin for CSG operations.");
+            if (a.HalfWidthVoxels != b.HalfWidthVoxels)
+                throw new ArgumentException("Grids must have identical HalfWidthVoxels for CSG operations.");
+            ValidatePositiveFiniteBackground(a.BackgroundValue, nameof(a));
+            ValidatePositiveFiniteBackground(b.BackgroundValue, nameof(b));
+            if (a.BackgroundValue != b.BackgroundValue)
+                throw new ArgumentException("Grids must have identical BackgroundValue for CSG operations.");
+        }
+
+        private static void ValidateBlendRadius(double k, double bandWidth)
+        {
+            if (!(k > 0.0) || !MathUtil.IsFinite(k) || k > bandWidth)
+                throw new ArgumentOutOfRangeException(nameof(k), "Blend radius must be finite and in (0, BackgroundValue].");
         }
 
         private static void ValidateNonNegativeRadius(double radius)
@@ -459,11 +533,29 @@ namespace g3
                 throw new ArgumentOutOfRangeException(nameof(weight), "Weight must be finite and in (0, 1].");
         }
 
+        private static void ValidateMeanCurvatureParams(int iterations, double dt)
+        {
+            if (iterations < 0)
+                throw new ArgumentOutOfRangeException(nameof(iterations), "Iterations must be non-negative.");
+            if (!(dt > 0.0) || dt > 0.25 || !MathUtil.IsFinite(dt))
+                throw new ArgumentOutOfRangeException(nameof(dt), "dt must be finite and in (0, 0.25].");
+        }
+
         private static int ResolveCap(int? overrideCap, int defaultCap)
         {
             int cap = overrideCap ?? defaultCap;
             if (cap < 0) throw new ArgumentOutOfRangeException(nameof(overrideCap), "MaxActiveLeaves must be non-negative.");
             return cap;
+        }
+
+        private static double SampleSafe(SparseGridAccessor<double> acc, long x, long y, long z, double bg)
+        {
+            if (x < int.MinValue || x > int.MaxValue ||
+                y < int.MinValue || y > int.MaxValue ||
+                z < int.MinValue || z > int.MaxValue) {
+                return bg;
+            }
+            return acc.GetValue((int)x, (int)y, (int)z);
         }
 
         private static void CancellationTokenCheck(CancellationToken token) => token.ThrowIfCancellationRequested();
@@ -502,12 +594,11 @@ namespace g3
         {
             ValidateCompatible(a, b);
             int cap = ResolveCap(maxActiveLeaves, Math.Max(a.MaxActiveLeaves, b.MaxActiveLeaves));
-            int outHalfWidth = Math.Max(a.HalfWidthVoxels, b.HalfWidthVoxels);
-            double bgA = Math.Abs(a.BackgroundValue);
-            double bgB = Math.Abs(b.BackgroundValue);
-            double outBand = Math.Max(bgA, bgB);
-            if (!(outBand > 0.0) || !MathUtil.IsFinite(outBand))
-                outBand = outHalfWidth * a.VoxelSize;
+            int outHalfWidth = a.HalfWidthVoxels;
+            double bgA = a.BackgroundValue;
+            double bgB = b.BackgroundValue;
+            double outBand = bgA;
+            Action? onProgress = OnProgressForTest;
 
             var result = new SparseVoxelGrid<double>(a.Origin, a.VoxelSize, outBand, outHalfWidth, cap);
 
@@ -523,6 +614,7 @@ namespace g3
             var pendingLeafTiles = new List<KeyValuePair<VdbBlockKey, double>>();
 
             for (int r = 0; r < rootKeys.Count; ++r) {
+                onProgress?.Invoke();
                 cancellationToken.ThrowIfCancellationRequested();
                 VdbBlockKey rk = rootKeys[r];
                 VdbRootEntry<double>? ea = a.TryGetRootEntry(rk);
@@ -568,6 +660,7 @@ namespace g3
             var builtLeaves = new VdbLeafNode<double>?[leafKeys.Count];
             int nonEmptyLeaves = 0;
             Action<int, CsgAccessorsDouble> evalBody = (idx, acc) => {
+                onProgress?.Invoke();
                 cancellationToken.ThrowIfCancellationRequested();
                 VdbBlockKey lk = leafKeys[idx];
                 VdbCoords.LeafKeyToOrigin(lk, out int ox, out int oy, out int oz);
@@ -619,41 +712,41 @@ namespace g3
             return result;
         }
 
-        private static double EvalCsgScalar(
+        private static double EvalCsgScalarUnclamped(
             double va, double vb, double bgA, double bgB, double outBand,
             CsgKind kind, double smoothK)
         {
-            double rv;
             switch (kind) {
                 case CsgKind.Union:
-                    rv = Math.Min(va, vb);
-                    break;
+                    return Math.Min(va, vb);
                 case CsgKind.Intersection:
-                    rv = Math.Max(va, vb);
-                    break;
+                    return Math.Max(va, vb);
                 case CsgKind.Difference:
-                    rv = Math.Max(va, -vb);
-                    break;
+                    return Math.Max(va, -vb);
                 case CsgKind.SmoothUnion:
                     if (Math.Abs(va) >= bgA && Math.Abs(vb) >= bgB)
                         return Math.Min(va, vb) >= 0.0 ? outBand : -outBand;
-                    rv = SmoothMin(va, vb, smoothK);
-                    break;
+                    return SmoothMin(va, vb, smoothK);
                 case CsgKind.SmoothIntersection:
                     if (Math.Abs(va) >= bgA && Math.Abs(vb) >= bgB)
                         return Math.Max(va, vb) >= 0.0 ? outBand : -outBand;
-                    rv = SmoothMax(va, vb, smoothK);
-                    break;
+                    return SmoothMax(va, vb, smoothK);
                 case CsgKind.SmoothDifference: {
                     double bb = -vb;
                     if (Math.Abs(va) >= bgA && Math.Abs(bb) >= bgB)
                         return Math.Max(va, bb) >= 0.0 ? outBand : -outBand;
-                    rv = SmoothMax(va, bb, smoothK);
-                    break;
+                    return SmoothMax(va, bb, smoothK);
                 }
                 default:
                     throw new ArgumentOutOfRangeException(nameof(kind));
             }
+        }
+
+        private static double EvalCsgScalar(
+            double va, double vb, double bgA, double bgB, double outBand,
+            CsgKind kind, double smoothK)
+        {
+            double rv = EvalCsgScalarUnclamped(va, vb, bgA, bgB, outBand, kind, smoothK);
             return VdbBitOps.NormalizeZero(VdbBitOps.Clamp(rv, -outBand, outBand));
         }
 
@@ -689,6 +782,10 @@ namespace g3
 
             double maxMarchDist = distance + band;
             double negBand = -band;
+            // Preserve the sign of grid.BackgroundValue so Erode(phi, d) = -Dilate(-phi, d) keeps unallocated root blocks at +band.
+            double resultBg = grid.BackgroundValue < 0.0 ? negBand : band;
+            bool bgIsNeg = resultBg < 0.0;
+            Action? onProgress = OnProgressForTest;
 
             // Temporary sparse grids for Godunov Fast Marching distances and accepted states.
             var distGrid = new SparseVoxelGrid<double>(grid.Origin, h, double.PositiveInfinity, halfWidth, maxActiveLeaves);
@@ -696,18 +793,22 @@ namespace g3
             var srcAcc = grid.CreateAccessor();
             var heap = new FmmMinHeap();
 
-            // Copy pure interior root/internal tiles straight to result later; seed all positive narrow-band voxels.
-            var result = new SparseVoxelGrid<double>(grid.Origin, h, band, halfWidth, maxActiveLeaves);
+            var result = new SparseVoxelGrid<double>(grid.Origin, h, resultBg, halfWidth, maxActiveLeaves);
 
             List<VdbBlockKey> rootKeys = grid.GetSortedRootKeys();
             for (int r = 0; r < rootKeys.Count; ++r) {
+                onProgress?.Invoke();
                 cancellationToken.ThrowIfCancellationRequested();
                 VdbBlockKey rk = rootKeys[r];
                 VdbRootEntry<double>? entry = grid.TryGetRootEntry(rk);
                 if (entry == null) continue;
                 if (entry.Child == null) {
-                    if (entry.TileValue <= 0.0)
-                        result.SetTile(rk.X, rk.Y, rk.Z, negBand, false);
+                    if (entry.TileValue <= 0.0) {
+                        if (!bgIsNeg)
+                            result.SetTile(rk.X, rk.Y, rk.Z, negBand, false);
+                    } else if (bgIsNeg) {
+                        result.SetTile(rk.X, rk.Y, rk.Z, band, false);
+                    }
                     continue;
                 }
                 VdbInternalNode<double> node = entry.Child;
@@ -720,8 +821,12 @@ namespace g3
                     int oz = node.OriginZ + (iz << VdbCoords.LeafLog2);
 
                     if (!node.HasChild(slot)) {
-                        if (node.Values[slot] <= 0.0)
-                            result.SetLeafTile(ox >> VdbCoords.LeafLog2, oy >> VdbCoords.LeafLog2, oz >> VdbCoords.LeafLog2, negBand, false);
+                        if (node.Values[slot] <= 0.0) {
+                            if (!bgIsNeg)
+                                result.SetLeafTile(ox >> VdbCoords.LeafLog2, oy >> VdbCoords.LeafLog2, oz >> VdbCoords.LeafLog2, negBand, false);
+                        } else if (bgIsNeg) {
+                            result.SetLeafTile(ox >> VdbCoords.LeafLog2, oy >> VdbCoords.LeafLog2, oz >> VdbCoords.LeafLog2, band, false);
+                        }
                         continue;
                     }
 
@@ -737,10 +842,12 @@ namespace g3
                             // Keep original interior marked at distance 0 (never re-pushed).
                             distAcc.SetValueOn(x, y, z, 0.0);
                             double shifted = VdbBitOps.NormalizeZero(v - distance);
-                            if (shifted <= negBand)
-                                result.SetValueOff(x, y, z, negBand);
-                            else
+                            if (shifted <= negBand) {
+                                if (!bgIsNeg)
+                                    result.SetValueOff(x, y, z, negBand);
+                            } else {
                                 result.SetValueOn(x, y, z, shifted);
+                            }
                         } else if (leaf.IsValueOnBySlot(ls) && v <= maxMarchDist) {
                             distAcc.SetValueOn(x, y, z, v);
                             heap.Push(new FmmNode(v, x, y, z));
@@ -749,9 +856,10 @@ namespace g3
                 }
             }
 
-            // Seed crossing-adjacent exterior voxels across discontinuous jumps (e.g. after raw SetTile/CSG).
+            // Seed crossing-adjacent positive voxels across discontinuous jumps (e.g. raw SetTile/CSG).
             List<VdbLeafNode<double>> seedLeaves = grid.GetSortedLeaves();
             for (int i = 0; i < seedLeaves.Count; ++i) {
+                onProgress?.Invoke();
                 cancellationToken.ThrowIfCancellationRequested();
                 VdbLeafNode<double> leaf = seedLeaves[i];
                 int ox = leaf.OriginX, oy = leaf.OriginY, oz = leaf.OriginZ;
@@ -763,21 +871,50 @@ namespace g3
                     int lz = ls >> (VdbCoords.LeafLog2 * 2);
                     int x = ox + lx, y = oy + ly, z = oz + lz;
                     for (int n = 0; n < 18; n += 3) {
-                        int nx = x + NeighborOffsets[n];
-                        int ny = y + NeighborOffsets[n + 1];
-                        int nz = z + NeighborOffsets[n + 2];
-                        double nv = srcAcc.GetValue(nx, ny, nz);
-                        if (nv <= 0.0) continue;
-                        if (distAcc.IsValueOn(nx, ny, nz)) continue;
-                        // Estimate crossing along edge [p (v <= 0), q (nv > 0)].
-                        double denom = nv - v;
-                        double dEst = denom > 0.0 ? (nv / denom) * h : h;
-                        dEst = Math.Min(nv, Math.Max(0.0, dEst));
-                        if (dEst <= maxMarchDist) {
-                            distAcc.SetValueOn(nx, ny, nz, dEst);
-                            heap.Push(new FmmNode(dEst, nx, ny, nz));
+                        long lnx = (long)x + NeighborOffsets[n];
+                        long lny = (long)y + NeighborOffsets[n + 1];
+                        long lnz = (long)z + NeighborOffsets[n + 2];
+                        if (lnx < int.MinValue || lnx > int.MaxValue ||
+                            lny < int.MinValue || lny > int.MaxValue ||
+                            lnz < int.MinValue || lnz > int.MaxValue) {
+                            continue;
                         }
+                        int nx = (int)lnx, ny = (int)lny, nz = (int)lnz;
+                        double nv = srcAcc.GetValue(nx, ny, nz);
+                        TrySeedCrossing(nx, ny, nz, v, nv, h, maxMarchDist, distAcc, heap);
                     }
+                }
+            }
+
+            // Seed boundary faces of pure negative tiles (and positive tiles bordering negative background during Erode).
+            for (int r = 0; r < rootKeys.Count; ++r) {
+                onProgress?.Invoke();
+                cancellationToken.ThrowIfCancellationRequested();
+                VdbBlockKey rk = rootKeys[r];
+                VdbRootEntry<double>? entry = grid.TryGetRootEntry(rk);
+                if (entry == null) continue;
+                if (entry.Child == null) {
+                    VdbCoords.RootKeyToOrigin(rk, out int rx, out int ry, out int rz);
+                    if (entry.TileValue <= 0.0)
+                        SeedBoxFacesExterior(grid, srcAcc, distAcc, heap, rx, ry, rz, VdbCoords.RootDim, entry.TileValue, h, maxMarchDist);
+                    else if (bgIsNeg)
+                        SeedBoxFacesInterior(grid, srcAcc, distAcc, heap, rx, ry, rz, VdbCoords.RootDim, entry.TileValue, h, maxMarchDist);
+                    continue;
+                }
+                VdbInternalNode<double> node = entry.Child;
+                for (int slot = 0; slot < VdbCoords.InternalSize; ++slot) {
+                    if (node.HasChild(slot)) continue;
+                    double tv = node.Values[slot];
+                    int ix = slot & VdbCoords.InternalMask;
+                    int iy = (slot >> VdbCoords.InternalLog2) & VdbCoords.InternalMask;
+                    int iz = slot >> (VdbCoords.InternalLog2 * 2);
+                    int ox = node.OriginX + (ix << VdbCoords.LeafLog2);
+                    int oy = node.OriginY + (iy << VdbCoords.LeafLog2);
+                    int oz = node.OriginZ + (iz << VdbCoords.LeafLog2);
+                    if (tv <= 0.0)
+                        SeedBoxFacesExterior(grid, srcAcc, distAcc, heap, ox, oy, oz, VdbCoords.LeafDim, tv, h, maxMarchDist);
+                    else if (bgIsNeg)
+                        SeedBoxFacesInterior(grid, srcAcc, distAcc, heap, ox, oy, oz, VdbCoords.LeafDim, tv, h, maxMarchDist);
                 }
             }
 
@@ -785,10 +922,18 @@ namespace g3
             var acceptedGrid = new SparseVoxelGrid<byte>(grid.Origin, h, 0, 0, maxActiveLeaves);
             var acceptedAcc = acceptedGrid.CreateAccessor();
 
-            int pops = 0;
+            long maxFmmPops = Math.Max(65_536L, (long)maxActiveLeaves * VdbCoords.LeafSize * 2L);
+            long pops = 0;
             while (heap.Count > 0) {
-                if ((++pops & (CancelPollInterval - 1)) == 0)
+                ++pops;
+                if (pops == 1 || (pops & 15) == 0)
+                    onProgress?.Invoke();
+                if ((pops & (CancelPollInterval - 1)) == 0)
                     cancellationToken.ThrowIfCancellationRequested();
+                if (pops > maxFmmPops) {
+                    throw new InvalidOperationException(
+                        $"SparseLevelSetOps FMM exceeded pop budget ({maxFmmPops}) for MaxActiveLeaves ({maxActiveLeaves}).");
+                }
 
                 FmmNode cur = heap.Pop();
                 if (cur.Dist > maxMarchDist)
@@ -806,9 +951,9 @@ namespace g3
                     long lnx = (long)cur.X + NeighborOffsets[n];
                     long lny = (long)cur.Y + NeighborOffsets[n + 1];
                     long lnz = (long)cur.Z + NeighborOffsets[n + 2];
-                    if (lnx < int.MinValue + 1 || lnx > int.MaxValue - 1 ||
-                        lny < int.MinValue + 1 || lny > int.MaxValue - 1 ||
-                        lnz < int.MinValue + 1 || lnz > int.MaxValue - 1) {
+                    if (lnx < int.MinValue || lnx > int.MaxValue ||
+                        lny < int.MinValue || lny > int.MaxValue ||
+                        lnz < int.MinValue || lnz > int.MaxValue) {
                         continue;
                     }
                     int nx = (int)lnx, ny = (int)lny, nz = (int)lnz;
@@ -833,28 +978,44 @@ namespace g3
             List<VdbLeafNode<double>> distLeaves = distGrid.GetSortedLeaves();
             var builtResultLeaves = new VdbLeafNode<double>?[distLeaves.Count];
             Action<int, int> remapBody = (idx, _) => {
+                onProgress?.Invoke();
                 cancellationToken.ThrowIfCancellationRequested();
                 VdbLeafNode<double> dl = distLeaves[idx];
                 VdbLeafNode<double>? srcLeaf = grid.TryGetLeaf(dl.LeafKey);
                 VdbLeafNode<double>? existing = result.TryGetLeaf(dl.LeafKey);
+                double srcTileFill = negBand;
+                if (srcLeaf == null)
+                    srcTileFill = grid.GetValue(dl.OriginX, dl.OriginY, dl.OriginZ) <= 0.0 ? negBand : band;
+
                 var outLeaf = existing != null
                     ? new VdbLeafNode<double>(existing)
-                    : new VdbLeafNode<double>(dl.OriginX, dl.OriginY, dl.OriginZ, band, false);
+                    : new VdbLeafNode<double>(dl.OriginX, dl.OriginY, dl.OriginZ, srcTileFill, false);
 
                 bool changed = existing != null;
                 for (int slot = 0; slot < VdbCoords.LeafSize; ++slot) {
-                    if (!dl.IsValueOnBySlot(slot)) continue;
+                    if (!dl.IsValueOnBySlot(slot)) {
+                        // Keep unreached positive voxels in srcLeaf at +band (crucial when resultBg == -band during Erode).
+                        if (srcLeaf != null && srcLeaf.Values[slot] > 0.0) {
+                            if (!VdbBitOps.BitEqual(outLeaf.Values[slot], band) || outLeaf.IsValueOnBySlot(slot))
+                                changed = true;
+                            outLeaf.SetValueOffBySlot(slot, band);
+                        }
+                        continue;
+                    }
                     if (srcLeaf != null && srcLeaf.Values[slot] <= 0.0)
                         continue;
                     double u = dl.Values[slot];
                     double phiNew = VdbBitOps.NormalizeZero(u - distance);
                     if (phiNew <= negBand) {
+                        if (!VdbBitOps.BitEqual(outLeaf.Values[slot], negBand) || outLeaf.IsValueOnBySlot(slot))
+                            changed = true;
                         outLeaf.SetValueOffBySlot(slot, negBand);
-                        changed = true;
                     } else if (phiNew < band) {
                         outLeaf.SetValueOnBySlot(slot, phiNew);
                         changed = true;
                     } else {
+                        if (!VdbBitOps.BitEqual(outLeaf.Values[slot], band) || outLeaf.IsValueOnBySlot(slot))
+                            changed = true;
                         outLeaf.SetValueOffBySlot(slot, band);
                     }
                 }
@@ -874,20 +1035,112 @@ namespace g3
             return result;
         }
 
+        private static void TrySeedCrossing(
+            int nx, int ny, int nz, double v, double nv, double h, double maxMarchDist,
+            SparseGridAccessor<double> distAcc, FmmMinHeap heap)
+        {
+            if (nv <= 0.0 || distAcc.IsValueOn(nx, ny, nz))
+                return;
+            // Scale gap check when nv - v overflows (e.g. extreme values).
+            double denom = nv - v;
+            double dEst;
+            if (denom > 0.0 && MathUtil.IsFinite(denom)) {
+                dEst = (nv / denom) * h;
+            } else {
+                double snv = 0.5 * nv, sv = 0.5 * v;
+                double sdenom = snv - sv;
+                dEst = (sdenom > 0.0 && MathUtil.IsFinite(sdenom)) ? (snv / sdenom) * h : 0.5 * h;
+            }
+            dEst = Math.Min(nv, Math.Max(0.0, dEst));
+            if (dEst <= maxMarchDist) {
+                distAcc.SetValueOn(nx, ny, nz, dEst);
+                heap.Push(new FmmNode(dEst, nx, ny, nz));
+            }
+        }
+
+        private static void SeedBoxFacesExterior(
+            SparseVoxelGrid<double> grid, SparseGridAccessor<double> srcAcc,
+            SparseGridAccessor<double> distAcc, FmmMinHeap heap,
+            int ox, int oy, int oz, int dim, double tv, double h, double maxMarchDist)
+        {
+            for (int face = 0; face < 6; ++face) {
+                int axis = face >> 1;
+                int dir = (face & 1) == 0 ? -1 : 1;
+                long plane = (axis == 0 ? (long)ox : axis == 1 ? (long)oy : (long)oz) + (dir < 0 ? -1L : dim);
+                if (plane < int.MinValue || plane > int.MaxValue)
+                    continue;
+                // Skip whole 128x128 face immediately if adjacent root super-block is also a pure negative tile.
+                if (dim == VdbCoords.RootDim) {
+                    long nx = axis == 0 ? plane : ox;
+                    long ny = axis == 1 ? plane : oy;
+                    long nz = axis == 2 ? plane : oz;
+                    VdbRootEntry<double>? nbRoot = grid.TryGetRootEntry(VdbCoords.ToRootKey((int)nx, (int)ny, (int)nz));
+                    if (nbRoot == null ? grid.BackgroundValue <= 0.0 : (nbRoot.Child == null && nbRoot.TileValue <= 0.0))
+                        continue;
+                }
+                for (int v = 0; v < dim; ++v) {
+                    for (int u = 0; u < dim; ++u) {
+                        int nx = axis == 0 ? (int)plane : ox + u;
+                        int ny = axis == 1 ? (int)plane : (axis == 0 ? oy + u : oy + v);
+                        int nz = axis == 2 ? (int)plane : oz + v;
+                        double nv = srcAcc.GetValue(nx, ny, nz);
+                        TrySeedCrossing(nx, ny, nz, tv, nv, h, maxMarchDist, distAcc, heap);
+                    }
+                }
+            }
+        }
+
+        private static void SeedBoxFacesInterior(
+            SparseVoxelGrid<double> grid, SparseGridAccessor<double> srcAcc,
+            SparseGridAccessor<double> distAcc, FmmMinHeap heap,
+            int ox, int oy, int oz, int dim, double tv, double h, double maxMarchDist)
+        {
+            for (int face = 0; face < 6; ++face) {
+                int axis = face >> 1;
+                int dir = (face & 1) == 0 ? -1 : 1;
+                long outPlane = (axis == 0 ? (long)ox : axis == 1 ? (long)oy : (long)oz) + (dir < 0 ? -1L : dim);
+                int inPlane = (axis == 0 ? ox : axis == 1 ? oy : oz) + (dir < 0 ? 0 : dim - 1);
+                if (outPlane < int.MinValue || outPlane > int.MaxValue)
+                    continue;
+                // Skip whole 128x128 face immediately if adjacent root super-block is also a pure positive tile.
+                if (dim == VdbCoords.RootDim) {
+                    long nx = axis == 0 ? outPlane : ox;
+                    long ny = axis == 1 ? outPlane : oy;
+                    long nz = axis == 2 ? outPlane : oz;
+                    VdbRootEntry<double>? nbRoot = grid.TryGetRootEntry(VdbCoords.ToRootKey((int)nx, (int)ny, (int)nz));
+                    if (nbRoot != null && nbRoot.Child == null && nbRoot.TileValue > 0.0)
+                        continue;
+                }
+                for (int v = 0; v < dim; ++v) {
+                    for (int u = 0; u < dim; ++u) {
+                        int ix = axis == 0 ? inPlane : ox + u;
+                        int iy = axis == 1 ? inPlane : (axis == 0 ? oy + u : oy + v);
+                        int iz = axis == 2 ? inPlane : oz + v;
+                        int oxn = axis == 0 ? (int)outPlane : ix;
+                        int oyn = axis == 1 ? (int)outPlane : iy;
+                        int ozn = axis == 2 ? (int)outPlane : iz;
+                        double ov = srcAcc.GetValue(oxn, oyn, ozn);
+                        if (ov <= 0.0)
+                            TrySeedCrossing(ix, iy, iz, ov, tv, h, maxMarchDist, distAcc, heap);
+                    }
+                }
+            }
+        }
+
         private static double SolveGodunovEikonal(
             int x, int y, int z, double h,
             SparseGridAccessor<double> distAcc,
             SparseGridAccessor<byte> acceptedAcc)
         {
             double ux = Math.Min(
-                AcceptedDist(x - 1, y, z, distAcc, acceptedAcc),
-                AcceptedDist(x + 1, y, z, distAcc, acceptedAcc));
+                AcceptedDist((long)x - 1, y, z, distAcc, acceptedAcc),
+                AcceptedDist((long)x + 1, y, z, distAcc, acceptedAcc));
             double uy = Math.Min(
-                AcceptedDist(x, y - 1, z, distAcc, acceptedAcc),
-                AcceptedDist(x, y + 1, z, distAcc, acceptedAcc));
+                AcceptedDist(x, (long)y - 1, z, distAcc, acceptedAcc),
+                AcceptedDist(x, (long)y + 1, z, distAcc, acceptedAcc));
             double uz = Math.Min(
-                AcceptedDist(x, y, z - 1, distAcc, acceptedAcc),
-                AcceptedDist(x, y, z + 1, distAcc, acceptedAcc));
+                AcceptedDist(x, y, (long)z - 1, distAcc, acceptedAcc),
+                AcceptedDist(x, y, (long)z + 1, distAcc, acceptedAcc));
 
             // Sort a <= b <= c.
             double a = ux, b = uy, c = uz;
@@ -898,38 +1151,55 @@ namespace g3
             if (double.IsPositiveInfinity(a))
                 return double.PositiveInfinity;
 
-            // 1D upwind
-            double u1 = a + h;
-            if (u1 <= b || double.IsPositiveInfinity(b))
-                return u1;
+            // Shift by a and scale by 1/h to prevent h^2 overflow/underflow at extreme scales (2^+-515) and cancellation.
+            double invH = 1.0 / h;
+            double db = (b - a) * invH;
+            if (double.IsPositiveInfinity(b) || 1.0 <= db) {
+                double u1 = a + h;
+                return MathUtil.IsFinite(u1) ? u1 : double.PositiveInfinity;
+            }
 
-            // 2D upwind: (u - a)^2 + (u - b)^2 = h^2
-            double diffAB = b - a;
-            double disc2 = 2.0 * h * h - diffAB * diffAB;
-            double u2 = disc2 >= 0.0 ? 0.5 * (a + b + Math.Sqrt(disc2)) : u1;
-            if (u2 <= c || double.IsPositiveInfinity(c))
-                return u2;
+            // 2D upwind: w^2 + (w - db)^2 = 1
+            double disc2 = 2.0 - db * db;
+            double w2 = disc2 >= 0.0 ? 0.5 * (db + Math.Sqrt(disc2)) : 1.0;
+            double dc = (c - a) * invH;
+            if (double.IsPositiveInfinity(c) || w2 <= dc) {
+                double u2 = a + w2 * h;
+                return MathUtil.IsFinite(u2) ? u2 : double.PositiveInfinity;
+            }
 
-            // 3D upwind: (u - a)^2 + (u - b)^2 + (u - c)^2 = h^2
-            double s = a + b + c;
-            double disc3 = s * s - 3.0 * (a * a + b * b + c * c - h * h);
-            if (disc3 < 0.0)
-                return u2;
-            return (s + Math.Sqrt(disc3)) * (1.0 / 3.0);
+            // 3D upwind: w^2 + (w - db)^2 + (w - dc)^2 = 1
+            double s = db + dc;
+            double diffBC = dc - db;
+            double disc3 = 3.0 - (db * db + dc * dc + diffBC * diffBC);
+            if (!MathUtil.IsFinite(disc3) || disc3 < 0.0) {
+                double u2 = a + w2 * h;
+                return MathUtil.IsFinite(u2) ? u2 : double.PositiveInfinity;
+            }
+            double w3 = (s + Math.Sqrt(disc3)) * (1.0 / 3.0);
+            double u3 = a + w3 * h;
+            return MathUtil.IsFinite(u3) ? u3 : double.PositiveInfinity;
         }
 
         private static double AcceptedDist(
-            int x, int y, int z,
+            long x, long y, long z,
             SparseGridAccessor<double> distAcc,
             SparseGridAccessor<byte> acceptedAcc)
         {
-            return acceptedAcc.GetValue(x, y, z) != 0 ? distAcc.GetValue(x, y, z) : double.PositiveInfinity;
+            if (x < int.MinValue || x > int.MaxValue ||
+                y < int.MinValue || y > int.MaxValue ||
+                z < int.MinValue || z > int.MaxValue) {
+                return double.PositiveInfinity;
+            }
+            return acceptedAcc.GetValue((int)x, (int)y, (int)z) != 0
+                ? distAcc.GetValue((int)x, (int)y, (int)z)
+                : double.PositiveInfinity;
         }
 
         private static SparseVoxelGrid<double> NegateDouble(
             SparseVoxelGrid<double> src, int cap, CancellationToken cancellationToken)
         {
-            var dst = new SparseVoxelGrid<double>(src.Origin, src.VoxelSize, -src.BackgroundValue, src.HalfWidthVoxels, cap);
+            var dst = new SparseVoxelGrid<double>(src.Origin, src.VoxelSize, VdbBitOps.NormalizeZero(-src.BackgroundValue), src.HalfWidthVoxels, cap);
             List<VdbBlockKey> rootKeys = src.GetSortedRootKeys();
             for (int r = 0; r < rootKeys.Count; ++r) {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -937,7 +1207,9 @@ namespace g3
                 VdbRootEntry<double>? entry = src.TryGetRootEntry(rk);
                 if (entry == null) continue;
                 if (entry.Child == null) {
-                    dst.SetTile(rk.X, rk.Y, rk.Z, VdbBitOps.NormalizeZero(-entry.TileValue), entry.IsTileActive);
+                    double tv = VdbBitOps.NormalizeZero(-entry.TileValue);
+                    if (!VdbBitOps.BitEqual(tv, dst.BackgroundValue) || entry.IsTileActive)
+                        dst.SetTile(rk.X, rk.Y, rk.Z, tv, entry.IsTileActive);
                     continue;
                 }
                 VdbInternalNode<double> node = entry.Child;
@@ -992,7 +1264,9 @@ namespace g3
                 VdbRootEntry<TSrc>? entry = src.TryGetRootEntry(rk);
                 if (entry == null) continue;
                 if (entry.Child == null) {
-                    dst.SetTile(rk.X, rk.Y, rk.Z, convert(entry.TileValue), entry.IsTileActive);
+                    TDst tv = convert(entry.TileValue);
+                    if (!EqualityComparer<TDst>.Default.Equals(tv, dst.BackgroundValue) || entry.IsTileActive)
+                        dst.SetTile(rk.X, rk.Y, rk.Z, tv, entry.IsTileActive);
                     continue;
                 }
                 VdbInternalNode<TSrc> node = entry.Child;

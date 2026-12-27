@@ -12,19 +12,19 @@ Pass an optional single resolution (for example `256` or `512`) as the first arg
 
 ## Results
 
-Measured on Linux (`net10.0`, Release, `HalfWidthVoxels = 3`, `AllowParallel = true`):
+Measured on Linux (`.NET 10.0.15`, 4 cores, Release, base `bf7e8d92`, `HalfWidthVoxels = 3`, `AllowParallel = true`, after `64³` sphere warmup):
 
 ```bash
 dotnet build benchmarks/SparseVdbBenchmark/SparseVdbBenchmark.csproj -c Release -m:2 -p:UseSharedCompilation=false
 dotnet run --project benchmarks/SparseVdbBenchmark/SparseVdbBenchmark.csproj -c Release --no-build --no-restore
 ```
 
-| Shape | Resolution | Dense `DenseGrid3f` | Sparse `SparseVoxelGrid<float>` | Memory reduction | Active leaves | Build (ms) | MC extract (ms) | Triangles | Closed |
+| Shape | Resolution | Dense `DenseGrid3f` | Sparse `SparseVoxelGrid<float>` | Memory reduction | Active leaves | Build (ms) | MC extract (ms) | Triangles | `cleanNoSi` |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---|
-| Sphere (`r = 0.35`) | `256³` | `64.0 MiB` (`36.6 ms alloc`) | `7.26 MiB` | `8.8x` | `3,264` | `319.4` | `511.7` | `302,408` | `True` |
-| HollowBox (`0.76` / `0.44`) | `256³` | `64.0 MiB` (`21.2 ms alloc`) | `19.96 MiB` | `3.2x` | `9,296` | `64.1` | `352.4` | `609,520` | `True` |
-| Sphere (`r = 0.35`) | `512³` | `512.0 MiB` (analytical) | `29.77 MiB` | `17.2x` | `12,995` | `338.0` | `741.5` | `1,209,272` | `True` |
-| HollowBox (`0.76` / `0.44`) | `512³` | `512.0 MiB` (analytical) | `67.51 MiB` | `7.6x` | `30,601` | `271.1` | `1,415.7` | `2,423,344` | `True` |
+| Sphere (`r = 0.35`) | `256³` | `64.0 MiB` (`36.4 ms alloc`) | `7.26 MiB` | `8.8x` | `3,264` | `319.8` | `456.3` | `302,408` | `OK` |
+| HollowBox (`0.76` / `0.44`) | `256³` | `64.0 MiB` (`34.3 ms alloc`) | `19.96 MiB` | `3.2x` | `9,296` | `65.5` | `366.5` | `609,520` | `OK` |
+| Sphere (`r = 0.35`) | `512³` | `512.0 MiB` (analytical) | `29.77 MiB` | `17.2x` | `12,995` | `303.8` | `697.7` | `1,209,272` | `OK` |
+| HollowBox (`0.76` / `0.44`) | `512³` | `512.0 MiB` (analytical) | `67.51 MiB` | `7.6x` | `30,601` | `208.8` | `1,504.4` | `2,423,344` | `OK` |
 
-Memory figures report `SparseVoxelGrid<float>.EstimatedMemoryBytes` (value arrays, active/child masks, internal nodes, and root entries) versus the exact `res³ * sizeof(float)` dense buffer size. At `512³`, the dense baseline is analytical (`512.0 MiB`) to avoid allocating half a gigabyte transiently on CI runners.
+Memory figures report post-build retained tree memory (`SparseVoxelGrid<float>.EstimatedMemoryBytes`: value arrays, active/child masks, internal nodes, and root entries), not transient peak allocation, versus the exact `res³ * sizeof(float)` dense buffer size. At `512³`, the dense baseline is analytical (`512.0 MiB`) to avoid allocating half a gigabyte transiently on CI runners. `cleanNoSi=OK` confirms `gs.MeshRobustRepair.NotCleanReason(extracted, checkSelfIntersections: false) == ""`.
 

@@ -33,6 +33,9 @@ namespace g3
         /// <summary>Optional cancellation token polled per work block.</summary>
         public CancellationToken CancellationToken { get; set; }
 
+        /// <summary>Test hook invoked per work block to test mid-run cancellation deterministically.</summary>
+        internal Action? OnBlockForTest;
+
         /// <summary>Convenience static extraction for a <c>double</c> grid.</summary>
         public static DMesh3 ExtractMesh(
             SparseVoxelGrid<double> grid,
@@ -138,6 +141,8 @@ namespace g3
             double clamp = CornerClamp;
             Vector3d origin = grid.Origin;
             double voxelSize = grid.VoxelSize;
+            double bg = toDouble(grid.BackgroundValue);
+            Action? onBlock = OnBlockForTest;
 
             Action<int, WorkerScratch<T>> evalBlock = (idx, scratch) => {
                 CancellationToken.ThrowIfCancellationRequested();
@@ -148,12 +153,13 @@ namespace g3
                 List<CellTri>? tris = null;
                 if ((mask & ActiveLeafFlag) != 0) {
                     VdbLeafNode<T> leaf = activeLeafMap[key];
-                    PopulateLeafCornerBlock(leaf, scratch.Accessor, ox, oy, oz, scratch.Block9, toDouble, sample);
+                    PopulateLeafCornerBlock(leaf, scratch.Accessor, ox, oy, oz, bg, scratch.Block9, toDouble, sample);
                     tris = ExtractFromBlock9(ox, oy, oz, origin, voxelSize, iso, clamp, scratch.Block9, scratch.CornerVals, scratch.EdgeKeys, scratch.EdgePos);
                 } else {
-                    tris = ExtractSeamLeaf(ox, oy, oz, mask, origin, voxelSize, iso, clamp, scratch.Accessor, sample, scratch.CornerVals, scratch.EdgeKeys, scratch.EdgePos);
+                    tris = ExtractSeamLeaf(ox, oy, oz, mask, origin, voxelSize, iso, clamp, bg, scratch.Accessor, sample, scratch.CornerVals, scratch.EdgeKeys, scratch.EdgePos);
                 }
                 results[idx] = tris;
+                onBlock?.Invoke();
             };
 
             if (AllowParallel && workKeys.Count > 1) {
@@ -210,15 +216,28 @@ namespace g3
             return false;
         }
 
+        private static double SampleSafe<T>(
+            SparseGridAccessor<T> accessor, long x, long y, long z, double bg,
+            Func<SparseGridAccessor<T>, int, int, int, double> sample)
+        {
+            if (x < int.MinValue || x > int.MaxValue ||
+                y < int.MinValue || y > int.MaxValue ||
+                z < int.MinValue || z > int.MaxValue) {
+                return bg;
+            }
+            return sample(accessor, (int)x, (int)y, (int)z);
+        }
+
         private static void PopulateLeafCornerBlock<T>(
             VdbLeafNode<T> leaf,
             SparseGridAccessor<T> accessor,
             int ox, int oy, int oz,
+            double bg,
             double[] block9,
             Func<T, double> toDouble,
             Func<SparseGridAccessor<T>, int, int, int, double> sample)
         {
-            // Fill inner 8x8x8 directly from leaf array; read +1 faces/edges/corner via accessor.
+            // Fill inner 8x8x8 directly from leaf array; read +1 faces/edges/corner safely against int.MaxValue.
             for (int z = 0; z < 9; ++z) {
                 int zOff = z * 81;
                 for (int y = 0; y < 9; ++y) {
@@ -227,10 +246,10 @@ namespace g3
                         int lzBase = (z << 6) | (y << 3);
                         for (int x = 0; x < 8; ++x)
                             block9[zyOff + x] = toDouble(leaf.Values[lzBase | x]);
-                        block9[zyOff + 8] = sample(accessor, ox + 8, oy + y, oz + z);
+                        block9[zyOff + 8] = SampleSafe(accessor, (long)ox + 8, (long)oy + y, (long)oz + z, bg, sample);
                     } else {
                         for (int x = 0; x < 9; ++x)
-                            block9[zyOff + x] = sample(accessor, ox + x, oy + y, oz + z);
+                            block9[zyOff + x] = SampleSafe(accessor, (long)ox + x, (long)oy + y, (long)oz + z, bg, sample);
                     }
                 }
             }
@@ -245,10 +264,13 @@ namespace g3
         {
             List<CellTri>? tris = null;
             for (int cz = 0; cz < 8; ++cz) {
+                if ((long)oz + cz >= int.MaxValue) continue;
                 int z0 = cz * 81, z1 = z0 + 81;
                 for (int cy = 0; cy < 8; ++cy) {
+                    if ((long)oy + cy >= int.MaxValue) continue;
                     int y0 = cy * 9, y1 = y0 + 9;
                     for (int cx = 0; cx < 8; ++cx) {
+                        if ((long)ox + cx >= int.MaxValue) continue;
                         f[0] = block9[z0 + y0 + cx];
                         f[1] = block9[z0 + y0 + cx + 1];
                         f[2] = block9[z1 + y0 + cx + 1];
@@ -268,26 +290,29 @@ namespace g3
             int ox, int oy, int oz,
             byte mask,
             Vector3d origin, double voxelSize,
-            double iso, double clamp,
+            double iso, double clamp, double bg,
             SparseGridAccessor<T> accessor,
             Func<SparseGridAccessor<T>, int, int, int, double> sample,
             double[] f, GridEdgeKey[] edgeKeys, Vector3d[] edgePos)
         {
             List<CellTri>? tris = null;
             for (int cz = 0; cz < 8; ++cz) {
+                if ((long)oz + cz >= int.MaxValue) continue;
                 for (int cy = 0; cy < 8; ++cy) {
+                    if ((long)oy + cy >= int.MaxValue) continue;
                     for (int cx = 0; cx < 8; ++cx) {
+                        if ((long)ox + cx >= int.MaxValue) continue;
                         if (!CellMatchesSeamMask(cx, cy, cz, mask))
                             continue;
                         int x = ox + cx, y = oy + cy, z = oz + cz;
-                        f[0] = sample(accessor, x, y, z);
-                        f[1] = sample(accessor, x + 1, y, z);
-                        f[2] = sample(accessor, x + 1, y, z + 1);
-                        f[3] = sample(accessor, x, y, z + 1);
-                        f[4] = sample(accessor, x, y + 1, z);
-                        f[5] = sample(accessor, x + 1, y + 1, z);
-                        f[6] = sample(accessor, x + 1, y + 1, z + 1);
-                        f[7] = sample(accessor, x, y + 1, z + 1);
+                        f[0] = SampleSafe(accessor, x, y, z, bg, sample);
+                        f[1] = SampleSafe(accessor, (long)x + 1, y, z, bg, sample);
+                        f[2] = SampleSafe(accessor, (long)x + 1, y, (long)z + 1, bg, sample);
+                        f[3] = SampleSafe(accessor, x, y, (long)z + 1, bg, sample);
+                        f[4] = SampleSafe(accessor, x, (long)y + 1, z, bg, sample);
+                        f[5] = SampleSafe(accessor, (long)x + 1, (long)y + 1, z, bg, sample);
+                        f[6] = SampleSafe(accessor, (long)x + 1, (long)y + 1, (long)z + 1, bg, sample);
+                        f[7] = SampleSafe(accessor, x, (long)y + 1, (long)z + 1, bg, sample);
                         EmitCell(x, y, z, origin, voxelSize, iso, clamp, f, edgeKeys, edgePos, ref tris);
                     }
                 }
@@ -353,6 +378,14 @@ namespace g3
             }
         }
 
+        internal static Vector3d InterpolateEdgeForTest(
+            Vector3d pA, double fA,
+            Vector3d pB, double fB,
+            int axis, double iso, double clamp)
+        {
+            return InterpolateEdge(pA, fA, pB, fB, axis, iso, clamp);
+        }
+
         private static Vector3d InterpolateEdge(
             Vector3d pLow, double fLow,
             Vector3d pHigh, double fHigh,
@@ -366,8 +399,18 @@ namespace g3
                 fa = fHigh; fb = fLow;
             }
 
+            double t;
             double gap = fb - fa;
-            double t = gap > 0.0 ? (iso - fa) / gap : 0.5;
+            if (gap > 0.0 && MathUtil.IsFinite(gap)) {
+                t = (iso - fa) / gap;
+            } else if (fb > fa) {
+                // Scale both values by 0.5 when fb - fa overflows to +Infinity (e.g. -1e308 to +1e308).
+                double sfa = 0.5 * fa, sfb = 0.5 * fb, siso = 0.5 * iso;
+                double sgap = sfb - sfa;
+                t = (sgap > 0.0 && MathUtil.IsFinite(sgap)) ? (siso - sfa) / sgap : 0.5;
+            } else {
+                t = 0.5;
+            }
             if (!MathUtil.IsFinite(t))
                 t = 0.5;
             if (clamp > 0.0)

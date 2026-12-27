@@ -14,7 +14,15 @@ namespace SparseVdbBenchmark
                 : new[] { 256, 512 };
 
             Console.WriteLine("SparseVoxelGrid<float> vs DenseGrid3f equivalent memory & timing benchmark");
+            Console.WriteLine($"Runtime: {System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription} | Cores: {Environment.ProcessorCount} | Base: bf7e8d92");
+            Console.WriteLine("Note: sparse bytes report post-build retained tree memory (EstimatedMemoryBytes), not transient peak.");
             Console.WriteLine("========================================================================");
+
+            // Warmup JIT paths before timing.
+            DMesh3 warmMesh = BuildSphere(0.35, 8);
+            SparseVoxelGrid<float> warmGrid = SparseMeshSdfBuilder.BuildFloat(
+                warmMesh, 1.0 / 64.0, halfWidthVoxels: 3, origin: new Vector3d(-0.5, -0.5, -0.5), allowParallel: true);
+            GC.KeepAlive(new SparseMarchingCubes { AllowParallel = true }.Extract(warmGrid));
 
             foreach (int n in resolutions) {
                 RunCase("Sphere (r=0.35)", BuildSphere(0.35, 24), n, halfWidth: 3);
@@ -28,7 +36,6 @@ namespace SparseVdbBenchmark
             var origin = new Vector3d(-0.5, -0.5, -0.5);
             long denseBytes = (long)res * res * res * sizeof(float);
 
-            // Warmup on coarse grid once if needed handled per case.
             var swBuild = Stopwatch.StartNew();
             SparseVoxelGrid<float> grid = SparseMeshSdfBuilder.BuildFloat(
                 mesh, voxelSize, halfWidthVoxels: halfWidth, origin: origin, allowParallel: true);
@@ -39,6 +46,7 @@ namespace SparseVdbBenchmark
             DMesh3 extracted = mc.Extract(grid);
             swMc.Stop();
 
+            string cleanNoSi = gs.MeshRobustRepair.NotCleanReason(extracted, checkSelfIntersections: false);
             long sparseBytes = grid.EstimatedMemoryBytes;
             double ratio = (double)denseBytes / Math.Max(1L, sparseBytes);
 
@@ -59,7 +67,7 @@ namespace SparseVdbBenchmark
                 $"sparse={sparseBytes / (1024.0 * 1024.0),6:F2} MiB ({ratio,5:F1}x smaller) | " +
                 $"leaves={grid.LeafCount,6} | build={swBuild.Elapsed.TotalMilliseconds,7:F1} ms | " +
                 $"mc={swMc.Elapsed.TotalMilliseconds,6:F1} ms | tris={extracted.TriangleCount,8} | " +
-                $"closed={extracted.IsClosed()}");
+                $"cleanNoSi={(cleanNoSi == "" ? "OK" : cleanNoSi)}");
         }
 
         private static DMesh3 BuildSphere(double radius, int edgeVertices)

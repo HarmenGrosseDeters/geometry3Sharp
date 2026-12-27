@@ -164,9 +164,11 @@ namespace g3
             leafSlot = ToLeafSlot(x, y, z);
         }
 
-        /// <summary>Exact Euclidean floor division for <see cref="long"/> numerator and positive <see cref="int"/> power-of-two shift.</summary>
+        /// <summary>Exact Euclidean floor division for <see cref="long"/> numerator and shift in <c>[0, 63]</c>.</summary>
         public static long FloorShiftRight(long value, int shift)
         {
+            if (shift < 0 || shift >= 64)
+                throw new ArgumentOutOfRangeException(nameof(shift), "Shift must be in [0, 63].");
             return value >> shift;
         }
 
@@ -260,9 +262,10 @@ namespace g3
             return BitConverter.Int64BitsToDouble(bits);
         }
 
-        /// <summary>Clamp a double to <c>[lo, hi]</c>.</summary>
+        /// <summary>Clamp a double to <c>[lo, hi]</c>, preserving <see cref="double.NaN"/> explicitly.</summary>
         public static double Clamp(double value, double lo, double hi)
         {
+            if (double.IsNaN(value)) return double.NaN;
             if (value < lo) return lo;
             if (value > hi) return hi;
             return value;

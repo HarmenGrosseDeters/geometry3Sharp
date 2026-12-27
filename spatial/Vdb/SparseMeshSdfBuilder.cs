@@ -16,8 +16,9 @@ namespace g3
     {
         private const int MaxAllowedHalfWidth = 1024;
         private const int SafetyCoordMargin = 16;
-        private const int MaxTileFillRootBlocks = 32_768;
-        private const double Sqrt3 = 1.7320508075688772;
+        /// <summary>Default maximum root super-blocks scanned during Phase 3 interior tile sign fill.</summary>
+        public const int DefaultMaxTileFillRootBlocks = 32_768;
+        private const double Sqrt3 = 1.7320508075688774; // rounded up strictly above sqrt(3)
         private const double HalfDiagLeafFactor = 3.5 * Sqrt3;
         private const double HalfDiagMidFactor = 15.5 * Sqrt3;
         private const double HalfDiagRootFactor = 63.5 * Sqrt3;
@@ -51,6 +52,12 @@ namespace g3
         /// <summary>Maximum number of active leaf nodes permitted before throwing <see cref="InvalidOperationException"/>.</summary>
         public int MaxActiveLeaves { get; set; } = SparseVoxelGrid<float>.DefaultMaxActiveLeaves;
 
+        /// <summary>
+        /// Maximum number of <c>128³</c> root super-blocks covered by the mesh bounding box during closed-mesh
+        /// interior tile flood fill. Exceeding this cap throws <see cref="InvalidOperationException"/> (never silently skips).
+        /// </summary>
+        public int MaxTileFillRootBlocks { get; set; } = DefaultMaxTileFillRootBlocks;
+
         /// <summary>Enable deterministic parallel leaf evaluation (bit-identical to serial).</summary>
         public bool AllowParallel { get; set; } = true;
 
@@ -59,6 +66,9 @@ namespace g3
 
         /// <summary>Optional cancellation token polled throughout binning, leaf evaluation, and tile sign fill.</summary>
         public CancellationToken CancellationToken { get; set; }
+
+        /// <summary>Test hook invoked after Phase 1 and per leaf/root block to test mid-run cancellation deterministically.</summary>
+        internal Action? OnProgressForTest;
 
         /// <summary>Convenience static builder returning a <see cref="SparseVoxelGrid{T}"/> of <c>float</c>.</summary>
         public static SparseVoxelGrid<float> BuildFloat(
@@ -127,7 +137,7 @@ namespace g3
                 spatial,
                 isClosed,
                 bandWidth,
-                v => (float)VdbBitOps.Clamp(VdbBitOps.NormalizeZero(v), -bandWidth, bandWidth),
+                v => VdbBitOps.NormalizeZero((float)VdbBitOps.Clamp(v, -bandWidth, bandWidth)),
                 negBand: -fBand,
                 posBand: fBand);
             return grid;
@@ -153,7 +163,7 @@ namespace g3
                 spatial,
                 isClosed,
                 bandWidth,
-                v => VdbBitOps.Clamp(VdbBitOps.NormalizeZero(v), -bandWidth, bandWidth),
+                v => VdbBitOps.NormalizeZero(VdbBitOps.Clamp(v, -bandWidth, bandWidth)),
                 negBand: -bandWidth,
                 posBand: bandWidth);
             return grid;
@@ -174,6 +184,8 @@ namespace g3
                 throw new ArgumentOutOfRangeException(nameof(HalfWidthVoxels), $"HalfWidthVoxels must be in [1, {MaxAllowedHalfWidth}].");
             if (MaxActiveLeaves < 0)
                 throw new ArgumentOutOfRangeException(nameof(MaxActiveLeaves), "MaxActiveLeaves must be non-negative.");
+            if (MaxTileFillRootBlocks < 0)
+                throw new ArgumentOutOfRangeException(nameof(MaxTileFillRootBlocks), "MaxTileFillRootBlocks must be non-negative.");
 
             double bandWidth = HalfWidthVoxels * VoxelSize;
             if (!(bandWidth > 0.0) || !MathUtil.IsFinite(bandWidth))
@@ -256,12 +268,12 @@ namespace g3
         {
             double voxelSize = grid.VoxelSize;
             Vector3d origin = grid.Origin;
+            double halfWidthVox = grid.HalfWidthVoxels;
+            long maxCandidateLeaves = Math.Max(64L, 4L * MaxActiveLeaves + 64L);
+            Action? onProgress = OnProgressForTest;
 
             // Phase 1: Hierarchical triangle-to-leaf binning (128^3 -> 32^3 -> 8^3).
             var leafMap = new Dictionary<VdbBlockKey, List<int>>();
-            double halfDiagLeaf = HalfDiagLeafFactor * voxelSize;
-            double halfDiagMid = HalfDiagMidFactor * voxelSize;
-            double halfDiagRoot = HalfDiagRootFactor * voxelSize;
 
             Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
             for (int i = 0; i < triIds.Count; ++i) {
@@ -299,7 +311,7 @@ namespace g3
                             long rOrigY = ry << VdbCoords.RootLog2;
                             long rOrigZ = rz << VdbCoords.RootLog2;
 
-                            if (!BlockMayTouchTriangle(origin, voxelSize, rOrigX, rOrigY, rOrigZ, 63.5, halfDiagRoot, bandWidth, triMaxAbs, ref tri))
+                            if (!BlockMayTouchTriangle(origin, voxelSize, rOrigX, rOrigY, rOrigZ, 63.5, HalfDiagRootFactor, halfWidthVox, triMaxAbs, ref tri))
                                 continue;
 
                             long mx0 = Math.Max(iMin >> MidLog2, rx * MidPerRootPerAxis);
@@ -316,7 +328,7 @@ namespace g3
                                         long mOrigY = my << MidLog2;
                                         long mOrigZ = mz << MidLog2;
 
-                                        if (!BlockMayTouchTriangle(origin, voxelSize, mOrigX, mOrigY, mOrigZ, 15.5, halfDiagMid, bandWidth, triMaxAbs, ref tri))
+                                        if (!BlockMayTouchTriangle(origin, voxelSize, mOrigX, mOrigY, mOrigZ, 15.5, HalfDiagMidFactor, halfWidthVox, triMaxAbs, ref tri))
                                             continue;
 
                                         long lx0 = Math.Max(iMin >> VdbCoords.LeafLog2, mx * MidLeavesPerAxis);
@@ -332,11 +344,15 @@ namespace g3
                                                     long lOrigX = lx << VdbCoords.LeafLog2;
                                                     long lOrigY = ly << VdbCoords.LeafLog2;
                                                     long lOrigZ = lz << VdbCoords.LeafLog2;
-                                                    if (!BlockMayTouchTriangle(origin, voxelSize, lOrigX, lOrigY, lOrigZ, 3.5, halfDiagLeaf, bandWidth, triMaxAbs, ref tri))
+                                                    if (!BlockMayTouchTriangle(origin, voxelSize, lOrigX, lOrigY, lOrigZ, 3.5, HalfDiagLeafFactor, halfWidthVox, triMaxAbs, ref tri))
                                                         continue;
 
                                                     var leafKey = new VdbBlockKey((int)lx, (int)ly, (int)lz);
                                                     if (!leafMap.TryGetValue(leafKey, out List<int>? list)) {
+                                                        if (leafMap.Count >= maxCandidateLeaves) {
+                                                            throw new InvalidOperationException(
+                                                                $"SparseMeshSdfBuilder Phase 1 candidate leaf count exceeded bound ({maxCandidateLeaves}) for MaxActiveLeaves ({MaxActiveLeaves}).");
+                                                        }
                                                         list = new List<int>(4);
                                                         leafMap[leafKey] = list;
                                                     }
@@ -351,6 +367,9 @@ namespace g3
                     }
                 }
             }
+
+            onProgress?.Invoke();
+            CancellationToken.ThrowIfCancellationRequested();
 
             if (leafMap.Count == 0)
                 return;
@@ -380,6 +399,7 @@ namespace g3
                     }
                     builtLeaves[idx] = leaf;
                 }
+                onProgress?.Invoke();
             };
 
             if (AllowParallel && candidateKeys.Count > 1) {
@@ -426,19 +446,29 @@ namespace g3
         private static bool BlockMayTouchTriangle(
             Vector3d origin, double voxelSize,
             long bOrigX, long bOrigY, long bOrigZ,
-            double halfExtentVoxels, double halfDiagWorld,
-            double bandWidth, double triMaxAbs,
+            double halfExtentVoxels, double halfDiagVoxels,
+            double halfWidthVoxels, double triMaxAbs,
             ref Triangle3d tri)
         {
             Vector3d center = new Vector3d(
                 origin.x + (bOrigX + halfExtentVoxels) * voxelSize,
                 origin.y + (bOrigY + halfExtentVoxels) * voxelSize,
                 origin.z + (bOrigZ + halfExtentVoxels) * voxelSize);
-            double d2 = DistPoint3Triangle3.DistanceSqr(ref center, ref tri, out _, out _);
-            double d = Math.Sqrt(d2);
+            // Shift to block center and normalize by voxelSize so distance computation stays O(1) at extreme scales (2^+-515).
+            var localTri = new Triangle3d(
+                (tri.V0 - center) / voxelSize,
+                (tri.V1 - center) / voxelSize,
+                (tri.V2 - center) / voxelSize);
+            Vector3d zero = Vector3d.Zero;
+            double d2 = DistPoint3Triangle3.DistanceSqr(ref zero, ref localTri, out _, out _);
+            double dVoxels = Math.Sqrt(d2);
+            if (!MathUtil.IsFinite(dVoxels))
+                return true; // Never falsely reject on numeric overflow.
             double maxAbs = Math.Max(triMaxAbs, VdbBitOps.MaxAbsComponent(in center));
-            double slack = 64.0 * MathUtil.Epsilon * maxAbs;
-            return d <= bandWidth + halfDiagWorld + slack;
+            double slackVoxels = 64.0 * MathUtil.Epsilon * (maxAbs / voxelSize);
+            if (!MathUtil.IsFinite(slackVoxels))
+                return true;
+            return dVoxels <= halfWidthVoxels + halfDiagVoxels + slackVoxels;
         }
 
         private VdbLeafNode<T>? EvaluateLeaf<T>(
@@ -469,12 +499,24 @@ namespace g3
                 signs[i] = 0;
             }
 
+            bool scaleForExtreme = voxelSize < 1e-100 || voxelSize > 1e100;
+            Vector3d leafOriginWorld = new Vector3d(
+                origin.x + ox * voxelSize,
+                origin.y + oy * voxelSize,
+                origin.z + oz * voxelSize);
+            double invVoxel = scaleForExtreme ? 1.0 / voxelSize : 1.0;
+
             Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
 
             // triIds are already collected in ascending triangle-ID order for deterministic min selection.
             for (int t = 0; t < triIds.Count; ++t) {
                 mesh.GetTriVertices(triIds[t], ref v0, ref v1, ref v2);
-                var tri = new Triangle3d(v0, v1, v2);
+                var tri = scaleForExtreme
+                    ? new Triangle3d(
+                        (v0 - leafOriginWorld) * invVoxel,
+                        (v1 - leafOriginWorld) * invVoxel,
+                        (v2 - leafOriginWorld) * invVoxel)
+                    : new Triangle3d(v0, v1, v2);
 
                 long iMin = Math.Max(ox, (long)Math.Floor((Math.Min(v0.x, Math.Min(v1.x, v2.x)) - bandWidth - origin.x) / voxelSize) - 1);
                 long jMin = Math.Max(oy, (long)Math.Floor((Math.Min(v0.y, Math.Min(v1.y, v2.y)) - bandWidth - origin.y) / voxelSize) - 1);
@@ -488,13 +530,13 @@ namespace g3
                 int z0 = (int)(kMin - oz), z1 = (int)(kMax - oz);
 
                 for (int lz = z0; lz <= z1; ++lz) {
-                    double wz = origin.z + (oz + lz) * voxelSize;
+                    double wz = scaleForExtreme ? lz : origin.z + (oz + lz) * voxelSize;
                     int zBase = lz << (VdbCoords.LeafLog2 * 2);
                     for (int ly = y0; ly <= y1; ++ly) {
-                        double wy = origin.y + (oy + ly) * voxelSize;
+                        double wy = scaleForExtreme ? ly : origin.y + (oy + ly) * voxelSize;
                         int zyBase = zBase | (ly << VdbCoords.LeafLog2);
                         for (int lx = x0; lx <= x1; ++lx) {
-                            double wx = origin.x + (ox + lx) * voxelSize;
+                            double wx = scaleForExtreme ? lx : origin.x + (ox + lx) * voxelSize;
                             var p = new Vector3d(wx, wy, wz);
                             double d2 = DistPoint3Triangle3.DistanceSqr(ref p, ref tri, out _, out _);
                             int slot = zyBase | lx;
@@ -510,6 +552,8 @@ namespace g3
                 double d2 = distSqr[slot];
                 if (d2 < double.PositiveInfinity) {
                     double d = Math.Sqrt(d2);
+                    if (scaleForExtreme)
+                        d *= voxelSize;
                     dist[slot] = d;
                     if (d <= bandWidth) {
                         inBand[slot] = true;
@@ -661,22 +705,26 @@ namespace g3
             long rz0 = kMin >> VdbCoords.RootLog2, rz1 = kMax >> VdbCoords.RootLog2;
 
             double rootSpanCount = (double)(rx1 - rx0 + 1) * (ry1 - ry0 + 1) * (rz1 - rz0 + 1);
-            if (rootSpanCount <= MaxTileFillRootBlocks) {
-                for (long rz = rz0; rz <= rz1; ++rz) {
-                    for (long ry = ry0; ry <= ry1; ++ry) {
-                        for (long rx = rx0; rx <= rx1; ++rx) {
-                            CancellationToken.ThrowIfCancellationRequested();
-                            var rk = new VdbBlockKey((int)rx, (int)ry, (int)rz);
-                            VdbRootEntry<T>? entry = grid.TryGetRootEntry(rk);
-                            if (entry == null) {
-                                Vector3d center = new Vector3d(
-                                    origin.x + ((rx << VdbCoords.RootLog2) + 63.5) * voxelSize,
-                                    origin.y + ((ry << VdbCoords.RootLog2) + 63.5) * voxelSize,
-                                    origin.z + ((rz << VdbCoords.RootLog2) + 63.5) * voxelSize);
-                                double w = UseFastWinding ? spatial.FastWindingNumber(center) : spatial.WindingNumber(center);
-                                if (w >= 0.5)
-                                    grid.SetTile(rk.X, rk.Y, rk.Z, negBand, isActive: false);
-                            }
+            if (rootSpanCount > MaxTileFillRootBlocks) {
+                throw new InvalidOperationException(
+                    $"SparseMeshSdfBuilder interior tile fill spans {rootSpanCount:G0} root blocks, exceeding MaxTileFillRootBlocks ({MaxTileFillRootBlocks}).");
+            }
+            Action? onProgress = OnProgressForTest;
+            for (long rz = rz0; rz <= rz1; ++rz) {
+                for (long ry = ry0; ry <= ry1; ++ry) {
+                    for (long rx = rx0; rx <= rx1; ++rx) {
+                        onProgress?.Invoke();
+                        CancellationToken.ThrowIfCancellationRequested();
+                        var rk = new VdbBlockKey((int)rx, (int)ry, (int)rz);
+                        VdbRootEntry<T>? entry = grid.TryGetRootEntry(rk);
+                        if (entry == null) {
+                            Vector3d center = new Vector3d(
+                                origin.x + ((rx << VdbCoords.RootLog2) + 63.5) * voxelSize,
+                                origin.y + ((ry << VdbCoords.RootLog2) + 63.5) * voxelSize,
+                                origin.z + ((rz << VdbCoords.RootLog2) + 63.5) * voxelSize);
+                            double w = UseFastWinding ? spatial.FastWindingNumber(center) : spatial.WindingNumber(center);
+                            if (w >= 0.5)
+                                grid.SetTile(rk.X, rk.Y, rk.Z, negBand, isActive: false);
                         }
                     }
                 }
@@ -689,6 +737,7 @@ namespace g3
             bool anyTileChanged = false;
 
             for (int r = 0; r < rootKeys.Count; ++r) {
+                onProgress?.Invoke();
                 CancellationToken.ThrowIfCancellationRequested();
                 VdbRootEntry<T>? entry = grid.TryGetRootEntry(rootKeys[r]);
                 VdbInternalNode<T>? node = entry?.Child;
