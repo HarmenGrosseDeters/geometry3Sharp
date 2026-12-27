@@ -1150,7 +1150,7 @@ namespace geometry3Sharp.Tests
             // exact: a layer (0 to 7), and elsewhere a cell of a part that is as thin (8 to 15) and a box (16 to 23) with a passage
             Complex exact = new Complex(), c = new Complex();
             const double g = 1e-6;
-            exact.Corners(0, 0, 0, 1, 1, g); exact.Corners(2, 0, 0, 3, 1, g); exact.Corners(3 + g, 0, 0, 5, 1, g);
+            exact.Corners(0, 0, 0, 0.9, 0.9, g); exact.Corners(2, 0, 0, 3, 1, g); exact.Corners(3 + g, 0, 0, 5, 1, g);
             c.Pos.AddRange(exact.Pos);
             exact.Box(0, 1, 0); exact.TwoBoxes(8, 16, 1);
             Assert.True(Keeps(exact, exact));
