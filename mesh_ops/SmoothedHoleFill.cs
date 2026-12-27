@@ -1503,8 +1503,9 @@ namespace gs
                 return true;
             }
             // the coarse trial struck, the flat triangulation was no way out, and this very large fill swells as far: its remeshing took up to 2.4 million
-            // triangles for nothing. (Smaller ones are made: a balloon of 52,000 triangles in an open horn was sound.)
-            if (struck && area >= FarSwollen * areaBefore && area > StruckTriangles * triangle_area(refine ? Math.Min(targetEdgeLength, TargetEdgeLength) : targetEdgeLength))
+            // triangles for nothing. (Smaller ones are made: a balloon of 52,000 triangles in an open horn was sound.
+            // Only what this remeshing makes counts: a coarse fill is refined to the asked length after the check, so there is nothing to save.)
+            if (struck && area >= FarSwollen * areaBefore && area > StruckTriangles * triangle_area(targetEdgeLength))
                 return true;
             // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 334 on real models), which can make five times the triangles
             // (a coarse fill that is refined afterwards gets the triangles of the asked length)

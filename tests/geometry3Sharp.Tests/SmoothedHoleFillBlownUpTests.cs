@@ -548,15 +548,19 @@ namespace geometry3Sharp.Tests
         }
 
         // a balloon of 52,000 triangles, 19 times the area of the hole, that cuts nothing: made, also after the trial struck (#4081)
-        [Fact]
-        public void AfterTheTrialStruck_AFarSwellingFillThatIsNotVeryLarge_IsMade()
+        // (With shorter edges a coarse fill is made first and refined at the end: only the coarse one counts for the limit)
+        [Theory]
+        [InlineData(96, 0.8, 0)] [InlineData(96, 0.66, 41000)]
+        public void AfterTheTrialStruck_AFarSwellingFillThatIsNotVeryLarge_IsMade(int N, double length, double limit)
         {
-            DMesh3 m = Horn(1.2, false, 96);
+            DMesh3 m = Horn(1.2, false, N);
             new MeshEditor(m).AppendMesh(new TrivialBox3Generator { Box = new Box3d(new Vector3d(0.67, 0.1, -0.01), 0.03 * Vector3d.One) }.Generate().MakeDMesh());
             SmoothedHoleFill f = Fill(m);
-            f.TargetEdgeLength *= 0.8;
+            f.TargetEdgeLength *= length;
+            if (limit > 0) f.StruckTriangles = limit;
             Assert.True(f.Apply());
-            Assert.InRange(f.FillTriangles.Length, 45000, 60000);
+            Assert.InRange(f.FillTriangles.Length * length * length / N / N, 2.4, 4.5);
+            Assert.True(!(limit > 0) || f.FillTriangles.Length > limit);
             Assert.False(f.SurroundingsRemeshed);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
         }
