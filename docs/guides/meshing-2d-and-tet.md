@@ -213,6 +213,7 @@ The default mesher fills an alpha wrap, a surface near the input. `KeepInputSurf
 - **The tolerance holds one way:** no point of the tets' border is farther than `UsedTolerance` from the input. The other way, from the input to the border, is only measured and limited by `MaxWholeDistance` (2 %); read `Fidelity.WholeSurfaceDistance`. Sharp edges can move by the tolerance.
 - **No success:** `Status` and `Error` say why. With `InputNotFollowed` and `TetsTooFlat` the tets are still in `Result`. There is no fallback to the wrap.
 - **Thin walls:** if a limit on the shape is missed, it runs once more with half the tolerance (`RetryFiner`). For walls near or below twice the tolerance set a smaller `Tolerance`.
+- **Sharp edges:** an input with edges sharper than about 5° is mostly refused with `TetsTooFlat`, as the tets there are as flat as the edge.
 - **Size:** `EdgeLength` (default 5 % of the diagonal) is the length aimed at inside; tets get smaller where the shape needs it.
 - **Time:** at the median about four times that of `MeshTetrahedralization`, seconds for most models, minutes for some. The work is limited by counts (`MaxWork`, `MaxWorkPerTriangle`, `MaxTets`), not by a clock: the result is the same on every machine and with any `MaxThreads`. `CancelF` ends the call.
 
