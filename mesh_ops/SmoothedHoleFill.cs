@@ -896,7 +896,7 @@ namespace gs
         }
 
         // a fill that is not taken as it is: true if folds are put right, none folded flat is left, and no triangle of the fill is degenerate
-        bool unfold_declined_fill()
+        internal bool unfold_declined_fill()
         {
             if (Unfold(Mesh, FillTriangles).Count == 0) return false;
             var fill = new HashSet<int>(FillTriangles);

@@ -282,6 +282,36 @@ namespace geometry3Sharp.Tests
             Assert.True(SmoothedHoleFill.FillIsSound(m, fill));
         }
 
+        // flat fills where the first flip, and in the other one the first move, leaves fewer folds, but makes one that was not there: that one is mended too
+        [Theory]
+        [InlineData("4,0 1,4 -3,2 -3,-2 1,-4 2,2 3,4 1,-3", "0,1,5 1,2,5 2,3,7 3,4,5 4,0,5 3,5,6 5,2,6 3,6,7 6,2,7")]
+        [InlineData("4,0 1,4 -3,2 -3,-2 1,-4 2,-3 4,-1 3,3", "0,1,5 1,2,5 2,3,7 3,4,5 4,0,5 3,5,6 5,2,6 3,6,7 6,2,7")]
+        public void AFoldMadeOnTheWay_IsPutRightToo(string corners, string triangles)
+        {
+            static int[] Numbers(string x) => x.Split(',').Select(int.Parse).ToArray();
+            var m = new DMesh3();
+            foreach (int[] p in corners.Split(' ').Select(Numbers)) m.AppendVertex(new Vector3d(p[0], p[1], 0));
+            int[] fill = triangles.Split(' ').Select(Numbers).Select(t => m.AppendTriangle(t[0], t[1], t[2])).ToArray();
+            Assert.True(SharpestBend(m, fill) > 170);
+            SmoothedHoleFill.Unfold(m, fill);
+            Assert.True(SharpestBend(m, fill) < 1);
+        }
+
+        // a fill that is only taken because it was mended has no fold and no triangle without a real area left
+        [Theory]
+        [InlineData(0, 0.4, false, true)]           // a flip puts it right
+        [InlineData(0, 0.4, false, false, 0.2)]     // no fold: there is nothing to mend, the fill was declined for another reason
+        [InlineData(1, 1.5, false, false)]          // nothing helps
+        [InlineData(2.5, 0.4, false, false)]        // one fold less, but one is left
+        [InlineData(-0.9992, 1.4994, false, true)] [InlineData(-0.9992, 1.4994, true, false)]      // a thin triangle is left, too small for a large mesh
+        public void ADeclinedFill_IsTakenOnlyWithoutFolds(double x, double y, bool large, bool taken, double height = 0)
+        {
+            DMesh3 m = Folded(height, out int[] fill, x, y);
+            if (x > 0) fill = new[] { fill[2], fill[3] };
+            if (large) Box(m, new Vector3d(1e5, 0, 0), new Vector3d(1000, 1000, 1000));
+            Assert.Equal(taken, new SmoothedHoleFill(m, null) { FillTriangles = fill }.unfold_declined_fill());
+        }
+
         // a thin wedge along y with its sharp edge at x = 0, and a hole across that edge in the middle
         static DMesh3 Wedge(double degrees, int n, double hole)
         {
