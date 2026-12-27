@@ -227,7 +227,7 @@ foreach (PolygonHeightStatistics p in statistics.Results) { /* p.Status, p.Cover
 
 ## Point Cloud Processing
 
-Read and write point sets via `StandardMeshReader` / `StandardMeshWriter` using `.xyz` (`x y z` or `x y z nx ny nz`) or face-less `.ply` (loads as a vertex-only `DMesh3`).
+Read and write point sets via `StandardMeshReader` / `StandardMeshWriter` using `.xyz` (`x y z` or `x y z nx ny nz`) or face-less `.ply` (loads as a vertex-only `DMesh3`). For classified airborne/mobile scans with GPS time, RGB, NIR, returns, and WKT CRS, use `LasReader`, `LasWriter`, and the optional `ILazDecompressor` hook ([File Formats](file-formats.md), [LasWriterExample.cs](../examples/LasWriterExample.cs)).
 
 - **Example:** [PointCloudExample.cs](../examples/PointCloudExample.cs)
 - **Further reading:** [POINT_CLOUD_RECONSTRUCTION.md](../internal/design/POINT_CLOUD_RECONSTRUCTION.md)

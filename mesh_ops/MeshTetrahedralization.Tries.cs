@@ -80,7 +80,8 @@ namespace gs
                 Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared);
             if (Fidelity == null || Mesh.TriangleCount == 0) return ok;
             if (!LimitsOnTheInput) return ok && ImproveFinalAngle();
-            if (!Judge()) { Status = TetStatus.Cancelled; return false; }       // (Result stays, as in a finer try)
+            // (Result stays, as in a finer try; that of KeepInputSurface does not, as in its other stages)
+            if (!Judge()) { if (KeepInputSurface) { Result = null; Targets = null; } Status = TetStatus.Cancelled; return false; }
             return ok && FollowInput() && ImproveFinalAngle();        // (PointLimitReached keeps its status; Fidelity has the numbers)
         }
         // ComputeCanonical for the given try (0 = the first); a try that is certainly too far off (FarTries) gives false and no Result

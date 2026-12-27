@@ -27,14 +27,15 @@ namespace geometry3Sharp.Tests
         static DMesh3 Sphere(int n = 6) => new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = n }.Generate().MakeDMesh();
 
         // Guide claim: getting-started#project-file (targets net10.0 and netstandard2.0; no third-party runtime dependency: every package
-        // reference is private; package validation against 1.0.324; XML docs and a .snupkg; the legacy geometry3Sharp.csproj has no gs
-        // mesh-processing classes such as MeshAutoRepair)
+        // reference is private; package validation against 1.0.324; XML docs and a .snupkg; IsAotCompatible on net10.0+; the legacy
+        // geometry3Sharp.csproj has no gs mesh-processing classes such as MeshAutoRepair)
         [Fact]
         public void Guide_ProjectFile_TargetsDependenciesValidationAndSymbols()
         {
             XDocument p = XDocument.Load(RepoFile("geometry3Sharp_netstandard.csproj"));
             string Prop(string name) => p.Descendants(name).Select(e => e.Value).FirstOrDefault();
             Assert.Equal("net10.0;netstandard2.0", Prop("TargetFrameworks"));
+            Assert.Equal("true", Prop("IsAotCompatible"));
             Assert.Equal("true", Prop("EnablePackageValidation"));
             Assert.Equal("1.0.324", Prop("PackageValidationBaselineVersion"));
             Assert.Equal("true", Prop("GenerateDocumentationFile"));
