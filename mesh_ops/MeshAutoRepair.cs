@@ -655,7 +655,7 @@ namespace gs
                 if (filled == false) {
                     MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop) { CheckFill = false };   // (unchanged behaviour, #2657)
                     filled = filler.Apply();
-                    if (filled && loop.VertexCount >= 4 && replace_folded_fill(loop, filler) == false) minimalFills.Add((loop, filler));
+                    if (filled && loop.VertexCount >= 4) minimalFills.Add((loop, filler));
                 }
 				if (filled == false) {
                     if (Cancelled()) break;
@@ -663,6 +663,7 @@ namespace gs
 					filled = fallback.Fill();
 				}
 			}
+			replace_folded_fills();
 			replace_intersecting_fills();
 		}
 
@@ -789,11 +790,16 @@ namespace gs
         // mesh for all fills, which asks a tree of the fill triangles)
         HashSet<int> intersecting_fill_triangles(List<(EdgeLoop loop, MinimalHoleFill filler)> fills)
         {
+            return intersecting_triangles(fills.ConvertAll(f => f.filler.FillTriangles));
+        }
+
+        HashSet<int> intersecting_triangles(List<int[]> fills)
+        {
             var fill = new List<int>();
             var boxes = new List<AxisAlignedBox3d>();
             AxisAlignedBox3d all = AxisAlignedBox3d.Empty;
-            foreach (var f in fills)
-                foreach (int tid in f.filler.FillTriangles) {
+            foreach (int[] f in fills)
+                foreach (int tid in f) {
                     if (Mesh.IsTriangle(tid) == false)
                         continue;
                     fill.Add(tid);

@@ -118,7 +118,7 @@ namespace geometry3Sharp.Tests
                 int side = m.AppendVertex(new Vector3d(2, 0, -3));
                 if (edge)
                     m.AppendTriangle(1, 3, side);
-                List<Index3i> fill = new MeshAutoRepair(m).least_area_fill(loop, p, out _);
+                List<Index3i> fill = new MeshAutoRepair(m).least_area_fill(loop, p, new HashSet<int>(), out _);
                 Assert.Equal(2, fill.Count);
                 Assert.Equal(edge == false, fill.TrueForAll(t => t.array.Contains(1) && t.array.Contains(3)));
             }
