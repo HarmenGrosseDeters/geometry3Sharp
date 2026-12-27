@@ -69,6 +69,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/intern
 | Benchmark | Focus |
 |---|---|
 | [MeshRepairBenchmark](MeshRepairBenchmark/README.md) | `MeshAutoRepair` and `MeshRobustRepair` evaluation on Thingi10K and procedural failure cases |
+| [RepairDamageStudy](RepairDamageStudy/README.md) | `MeshRobustRepair` on 40 clean Thingi10K solids with 46 kinds of known damage each: how often the right solid comes back (manual workflow `repair-damage-study.yml`) |
 | [MeshAutoRepairThingi](MeshAutoRepairThingi/README.md) | Independent exact C++17 judge for `MeshAutoRepair` (`default`, `cleanup`, `cleanup_liepa`) on 100 unseen broken Thingi10K models + UTM/tiny stress (#3423) |
 | [TargetedMeshRegression](TargetedMeshRegression/README.md) | Procedural cases (and runtime-only ABC inputs on a hosted runner) for Alpha Wrap, robust repair, exact Boolean, and export fidelity |
 | [NotCleanBenchmark](NotCleanBenchmark/README.md) | Runtime of the checks behind `MeshRobustRepair.NotCleanReason` on large procedural meshes |

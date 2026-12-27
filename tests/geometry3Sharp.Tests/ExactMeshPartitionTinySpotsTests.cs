@@ -1263,7 +1263,8 @@ namespace geometry3Sharp.Tests
             foreach (int above in new[] { -1, 1 }) {
                 ExactPoint3[] with = points.Concat(new[] { new Vector3d(6, 5, 4), new Vector3d(5, 5, 4), new Vector3d(6, 4.5, 4) }.Select(p => Moved(p, 0, 0, above, 60))).ToArray();
                 var fans = new ExactMeshPartition.ExactComplexFans(with, new Index3i[0], new int[0], new List<Index2i>());
-                Assert.Equal(above > 0, fans.shell_is_inside(new List<Index3i> { new Index3i(8, 9, 10) }, box.Tris, with.Select(p => p.ToVector3d()).ToArray()));
+                Vector3d[] rounded = with.Select(p => p.ToVector3d()).ToArray();
+                Assert.Equal(above > 0, fans.shell_is_inside(new List<Index3i> { new Index3i(8, 9, 10) }, new ExactMeshPartition.ShellWalls(rounded, box.Tris), rounded));
             }
         }
 
