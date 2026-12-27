@@ -294,6 +294,9 @@ namespace gs
                         break;
                     }
                 }
+                // (the computed normal of a sliver can be tilted by degrees: then src itself reaches over the plane, by more than the rounding of its corners, and it separates nothing)
+                for (int vi = 0; vi < sv.Length && allFront; ++vi)
+                    allFront = un.Dot(sv[vi]) - d <= Math.Max(contactTol, 1e-14 * sv[vi].MaxAbs);
                 if (allFront)
                     return true;
             }

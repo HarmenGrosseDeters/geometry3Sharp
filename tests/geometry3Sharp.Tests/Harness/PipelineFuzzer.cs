@@ -283,7 +283,7 @@ namespace geometry3Sharp.Tests
             new PipelineFailure { Kind = kind, StepIndex = i, StepName = step.Name, Detail = detail, Frame = frame };
 
         // the contract of a result against its input
-        static string ContractError(DMesh3 input, FuzzStepResult r, DMesh3 output)
+        internal static string ContractError(DMesh3 input, FuzzStepResult r, DMesh3 output)
         {
             if (output == null || output.TriangleCount == 0) return "empty";
             if (!Invariance.AllFinite(output)) return "finite";

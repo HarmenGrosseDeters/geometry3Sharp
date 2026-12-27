@@ -95,7 +95,7 @@ namespace geometry3Sharp.Tests
             // a bar with a twisted end, its signed volume 4 % too small: far above the limit that does not matter, at the second try it decides
             DMesh3 m = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(3, 1, 1)), EdgeVertices = 13 }.Generate().MakeDMesh(); new MergeCoincidentEdges(m).Apply();
             foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); double u = 2 * p.x - 5; if (u > 0) m.SetVertex(v, new Vector3d(p.x, p.y * (1 - 2 * u), p.z)); }
-            MeshTetrahedralization tm = Both(m, 1, 0, t => { t.RelativeAlpha = 4; t.RelativeOffset = 50; t.FidelityRetries = 2; t.MaxVolumeError = 0.13; });
+            MeshTetrahedralization tm = Both(m, 1, 0, t => { t.RelativeAlpha = 4; t.RelativeOffset = 50; t.FidelityRetries = 2; t.MaxVolumeError = 0.13; t.MaxWholeDistance = 0; });
             Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status); Assert.Equal(1, tm.Counts["fidelity_retries"]);
             Assert.True(Math.Abs(TetMeshFidelity.SignedVolume(tm.Wrap.Result)) / TetMeshFidelity.LargestVolume(m) - 1 > 1.2 * tm.MaxVolumeError, "no case for this test, error " + tm.Fidelity.VolumeError + ", bound " + (Math.Abs(TetMeshFidelity.SignedVolume(tm.Wrap.Result)) / TetMeshFidelity.LargestVolume(m) - 1));
         }
@@ -117,7 +117,7 @@ namespace geometry3Sharp.Tests
             // peeled slivers make the tets smaller than the wrap, so the wrap can miss a limit that the tets keep
             DMesh3 m = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.4, 0.3)), EdgeVertices = 6 }.Generate().MakeDMesh(); new MergeCoincidentEdges(m).Apply();
             var r = new Random(5); foreach (int v in m.VertexIndices()) m.SetVertex(v, m.GetVertex(v) + 0.05 * new Vector3d(r.NextDouble(), r.NextDouble(), r.NextDouble()));
-            Action<MeshTetrahedralization> coarse = t => { t.RelativeAlpha = 8; t.RelativeOffset = 120; };
+            Action<MeshTetrahedralization> coarse = t => { t.RelativeAlpha = 8; t.RelativeOffset = 120; t.MaxWholeDistance = 0; };
             MeshTetrahedralization tm = Run(m, false, t => { coarse(t); t.FidelityRetries = 0; });
             double wrap = Math.Abs(TetMeshFidelity.SignedVolume(tm.Wrap.Result)) / TetMeshFidelity.LargestVolume(m) - 1, tets = tm.Fidelity.VolumeError; Assert.True(wrap - tets > 1e-6 && wrap < 0.2, "no case for this test: " + wrap + ", " + tets);
             tm = Both(m, 0, 0, t => { coarse(t); t.MaxVolumeError = (wrap + tets) / 2; }); Assert.DoesNotContain("fidelity_retries", tm.Counts.Keys);

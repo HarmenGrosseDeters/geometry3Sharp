@@ -10,6 +10,7 @@
 - **Error handling:** `WriteMesh` returns `IOWriteResult` (`IOCode` + message) without throwing; `StandardMeshReader.ReadMesh` returns `null` on read failure (and throws if a file reads cleanly but contains no mesh).
 - **Files with several meshes** (glTF nodes with a mesh, 3MF build items, STL solids): `ReadMesh` returns the first one only and says nothing about the rest. `ReadMergedMesh` returns all of them as one mesh (parts not welded, triangle groups kept apart); `ReadMeshes` returns a list, one per part.
 - **Content that is not read:** where a reader leaves out part of a file (eg data after the declared counts, a required 3MF or glTF extension), the result is `Ok` and `StandardMeshReader.warningEvent` says what; connect to it to notice incomplete meshes. 3MF files in the 0.93 namespace are read; a model in an unknown namespace fails. glTF morph target weights, GPU instancing and meshes of other scenes are not read, each with a warning; a skinned glTF mesh is placed by its joints (its rest pose), not by its node.
+- **Colors and attributes that are not read** also give a warning: PLY face colors and face `texcoord`, and OBJ vertex colors if only some vertices have one. So do XYZ values 4 to 6 that look like colors rather than normals, a 3MF part with another unit than the root model, and a GLB file shorter than its header says.
 - **Vertex limit:** a vertex takes at most 32,766 triangles. `DMesh3Builder` doubles a full vertex and gives the further triangles to the new one, so no surface is missing, but the mesh has an open seam there. `DoubledVertices` counts them; `StandardMeshReader` says how many in a warning and in the result message, while the code stays `Ok`.
 - **Non-finite coordinates:** by default (`ReadOptions.AllowNonFiniteCoordinates = false`), NaN or infinite vertex coordinates (including text values overflowing `double`) fail with `IOCode.FileParsingError` on every .NET runtime. Set `AllowNonFiniteCoordinates = true` to accept them.
 - **Example:** [MeshIOExample.cs](../examples/MeshIOExample.cs)
@@ -60,7 +61,7 @@ if (readRes.code == IOCode.Ok)
 - **STL (`STLWriter` / `STLReader`):** With `RealPrecisionDigits` of 15 (the default) or more, ASCII STL coordinates are the shortest text that reads back as the same `double` (with an exponent, `1E-16`, for very small or large values); below 15 they have that many decimals. `STLReader` parses its vertices as `double` (correctly rounded, invariant culture), and its welding strategies compare them in `double`, so an ASCII round trip keeps the precision also at UTM coordinates (#1803; before, ASCII was read as `float32` too). For ASCII files of other tools this means: two copies of a vertex written with different digits that round to the same `float32` are two points now (only the tolerant weld, within `WeldTolerance`, joins them), and a coordinate beyond the `float32` range is finite. Binary STL stays `float32` by the format; recentre before writing it, as above.
 - **Welding STL:** by default `STLReader` closes cracks up to `WeldTolerance` (1e-6). Where that would collapse triangles of a model smaller than 1, it welds with 1e-6 of the model's largest box side instead, so a small model keeps its triangles (slivers beside long edges are still dropped). With the default tolerance, a closed part that the weld would drop altogether (all its triangles thinner than the tolerance, none touching what stays) is kept; other dropped triangles are counted in a warning. A `WeldTolerance` that you set is used as it is.
 - **Triangles STL cannot keep:** STL stores no vertex indices, so a triangle with two corners at one point is not in the mesh that is read. `STLReader` reports their number to `warningEvent`; the result stays `Ok`. This also covers triangles that a `TolerantVertexWeld` you ask for welds together.
-- **Polygons (OBJ, OFF, PLY):** a face with more than three corners is split as a fan from its first corner. Where a corner points inwards, so that the fan would leave the face and overlap itself, the face is triangulated in its plane instead (above 256 corners by `ConstrainedDelaunayMesh2`). A face with a hole can be written as one outline that runs to the hole and back along the same edge. A face whose outline crosses itself keeps the fan, with a warning; so does one above 256 corners whose outline touches itself in another way. An `IPolygonMeshBuilder` gets PLY faces whole.
+- **Polygons (OBJ, OFF, PLY):** a face with more than three corners is split as a fan from its first corner. Where a corner points inwards, so that the fan would leave the face and overlap itself, the face is triangulated in its plane instead (above 256 corners by `ConstrainedDelaunayMesh2`). A face with a hole can be written as one outline that runs to the hole and back along the same edge. A face whose outline crosses itself keeps the fan, with a warning where a fan triangle faces against the face (a symmetric bowtie, which has no area vector, gets none); so does one above 256 corners whose outline touches itself in another way. An `IPolygonMeshBuilder` gets PLY faces whole.
 - **Faces that are not flat:** how such a face is split changes the shape, so the three readers report it through `warningEvent`, once per file: the number of faces with a corner off its mean plane by more than 1/100 of the face's width (and 1/10,000 of its radius), and the largest such distance. The triangles are not changed; 3MF, STL and glTF files hold triangles only.
 - **OFF and the OBJ attributes (`OFFWriter`, `OBJWriter`, `SimpleQuadMesh.WriteOBJ`):** OFF positions follow ASCII STL (above). OBJ colours and the UVs of a separate layer (`WriteMesh.UVs`) have 8 decimals, normals and per-vertex UVs 10, as the exact decimal value rounded to the nearest (an exact tie to even, as `F` on .NET 10), the same text on every framework. `SimpleQuadMesh.WriteOBJ` writes positions as `OBJWriter` does (the shortest exact text, invariant culture; before, the current culture's decimal separator).
 - **OBJ materials and groups (`OBJReader`, `OBJWriter`):** in an OBJ file a `g` or `usemtl` line holds for all faces after it. `OBJWriter` therefore puts faces of a mesh without groups that follow a group under `g default`, and gives triangles without a material that follow one with a material `usemtl default`, a grey material it adds to the `.mtl` file. Different materials with one name are written as `name`, `name_2`.
@@ -69,7 +70,7 @@ if (readRes.code == IOCode.Ok)
 - **glTF / GLB (`GLTFReader` / `GLTFWriter`):** glTF stores `float32` vertex positions. To preserve precision at large coordinates (such as UTM), `GLTFWriter` writes vertices relative to each mesh's bounding-box center and stores the center in the node translation. `GLTFReader` applies the node transform in `double`. Coordinates are not axis-converted (glTF is Y-up in meters). Materials, Draco, and meshopt are not supported.
 - **3MF (`ThreeMFReader` / `ThreeMFWriter`):** `ThreeMFReader.ConvertToMillimeters` is `true` by default. A mirroring item or component transform turns the triangles, so the volume keeps its sign. A model part that does not match its checksum in the zip file is `FileParsingError`. `ThreeMFWriter` writes coordinates unscaled in its configured `Unit` (millimeter by default). The package is byte-reproducible (output change, owner 2026-11-22): every zip entry carries the fixed time 1980-01-01 00:00:00 instead of the time of the write, so two writes of the same meshes with the same options give the same bytes on one runtime and operating system.
 - **3MF per-part transforms (`ThreeMFTransform`):** **Experimental:** the struct and overload may change. Pass per-mesh build-item transforms (`ThreeMFTransform.FromTranslation`, `FromFrame`, `FromRotationTranslation`, or general 3x3 + translation) via `ThreeMFWriter.ItemTransforms` or `ThreeMFWriter.Write(stream, meshes, itemTransforms, options)`. Identity transforms omit the XML attribute, keeping untransformed output byte-identical.
-- **XYZ (`XYZReader` / `XYZWriter`):** reads `x y z` or `x y z nx ny nz` per line into a vertex-only `DMesh3`; `XYZWriter` writes round-trip exact decimal values.
+- **XYZ (`StandardMeshReader` / `XYZWriter`):** reads `x y z` or `x y z nx ny nz` per line into a vertex-only `DMesh3`; `XYZWriter` writes round-trip exact decimal values.
 
 ---
 
@@ -80,7 +81,7 @@ if (readRes.code == IOCode.Ok)
 | Quad / polygon meshes | `g3.PolyMeshIO` | `.obj`, `.ply` (ASCII & binary) | Preserves whole quads and n-gons (`DPolyMesh`); used by `QuadRemesher` |
 | Tetrahedral meshes | `gs.TetMeshWriter`, `gs.TetMeshReader` | `.mesh` (Medit), `.msh` (Gmsh 4.1 / 2.2; the reader also takes 4.2), `.vtk` (legacy ASCII) | Read & write ASCII with boundary patch markers & region refs; reader uses status results and bounded allocations |
 | Height grids (DGM / DTM) | `g3.HeightGridReader`, `g3.GeoTiffReader`, `g3.HeightGridWriter`, `g3.GeoTiffWriter` | `.xyz` (regular lattice), `.asc` (ESRI ASCII Grid), `.tif` / `.tiff` (single-band float32/float64 GeoTIFF: read uncompressed/LZW/Deflate, write uncompressed/Deflate; stripped or tiled) | Status-based error reporting, no-data gaps; feeds `TerrainGridTin`; reader bounds compressed chunks (`MaxNodes`, expansion ratio, 64 MiB/chunk) |
-| Laser scans (experimental) | `g3.LasReader`, `g3.LasPointCloud`, `g3.LasReadOptions` | `.las` (uncompressed ASPRS LAS 1.0–1.5, formats 0–10; 1.5 formats 6–10) | Status-based (`LasStatus`, LAZ returns `Compressed`), double coordinates, classification/flags/RGB, raw WKT CRS, class filter, non-seekable streams; [LasReaderExample.cs](../examples/LasReaderExample.cs) |
+| Laser scans (experimental) | `g3.LasReader`, `g3.LasWriter`, `g3.LasPointCloud`, `g3.ILazDecompressor` | `.las` (read 1.0–1.5; write 1.2 & 1.4) | Status-based, double coords, GPS/RGB/NIR/flags, WKT CRS, deterministic output; [LasReaderExample.cs](../examples/LasReaderExample.cs), [LasWriterExample.cs](../examples/LasWriterExample.cs) |
 | 2D vector export | `g3.SVGWriter` | `.svg` | Exports 2D curves, polygons, and polylines (ellipses and splines as sampled lines) |
 | Triangle 2D meshes (CLI) | `g3cli mesh2d` | `.poly`, `.node`, `.ele` | Exchange format for 2D constrained/quality meshing ([g3cli README](../../tools/g3cli/README.md)) |
 
@@ -100,9 +101,33 @@ square within `GridTolerance` (0.001 cells) up to the far end of the grid, in XY
 `LasReader` is not registered in `StandardMeshReader` because a mesh drops per-point classification and return metadata.
 `LasPointCloud.Points` (`Vector3d[]`) passes directly to `ClothSimulationFilter`; pass `LasReadOptions.Classes` to keep
 only selected ASPRS classes (such as `{ 2 }` for ground) and `MaxPoints` (default 50,000,000; hard cap 80,000,000; WKT
-EVLR cap 1 MiB) to bound memory before allocation. LAZ files (high bit set on the point format byte or a `laszip encoded`
-VLR) return `LasStatus.Compressed`. Writing LAS, waveform payloads, GeoTIFF CRS key parsing, and reprojection are out of
-scope.
+EVLR cap 1 MiB) to bound memory before allocation. `LasPointCloud` also exposes optional `GpsTime` (`double[]`, +8 B/pt)
+and `Nir` (`ushort[]`, +2 B/pt) arrays alongside `Rgb`, increasing peak memory by up to +10 B/pt on formats that carry them.
+
+`LasWriter` writes uncompressed, deterministic ASPRS LAS 1.2 (formats 0–3) and LAS 1.4 R15 (formats 0–3, 6–8) files or
+streams (leaving caller streams open). The kind of GPS time (`GpsTimeIsAdjustedStandard`) is kept, and Global Encoding
+bit 4 (WKT) is always set for formats 6–8 even when no CRS is written. By default (`PointDataRecordFormat == null`), the
+point format is the smallest that holds the cloud (`6–8` on LAS 1.4, `0–3` on LAS 1.2); a chosen format that cannot hold
+`GpsTime`, `Rgb`, or `Nir` leaves them out and names them in `LasWriteResult.Omitted`. When `ScaleFactor` and `Offset`
+are both omitted, a cloud read by `LasReader` keeps its file `Scale` and `Offset` whenever they reproduce every point
+exactly within the safe `int32` range; otherwise `LasWriter` centers offsets in `double` and picks a power-of-two scale
+per axis guaranteeing `int32` safety (even at UTM `1e8` coordinates).
+
+`LasReader` does not keep scan angle, point source ID, user data, scan direction, edge-of-flight-line flag, scanner
+channel, extra bytes, waveforms, GeoTIFF CRS keys, or WKT records under the `liblas` user ID, so reading a file and
+writing it back loses them.
+
+Validation rejects non-finite inputs, incompatible version/format pairs, invalid `CreationDayOfYear` (`1..366`),
+out-of-range attributes or undefined flag bits, and explicit scale/offset overflows with 0 bytes written. If writing fails
+mid-stream (`Cancelled`, `IOError`, or concurrent-mutation overflow), partial bytes may remain (`BytesWritten` reports how
+many bytes were emitted). `WktCoordinateSystem` (falling back to `LasPointCloud.CrsWkt`; pass `""` to omit) writes a
+`LASF_Projection` record ID `2112` EVLR on LAS 1.4 (setting Global Encoding bit 4) or VLR on LAS 1.2 (max 65,535 bytes).
+
+LAZ files (high bit set on the point format byte or a `laszip encoded` VLR/EVLR with record ID 22204) return
+`LasStatus.Compressed` unless `LasReadOptions.LazDecompressor` is supplied; on seekable streams, `LasReader` rewinds to
+`initialPos` and delegates to `ILazDecompressor.Decompress` with `options` (including `MaxPoints` and `Cancel`). Built-in
+LAZ decompression (see [LAZ_DECOMPRESSION.md](../internal/design/LAZ_DECOMPRESSION.md)), waveform payloads, GeoTIFF CRS key
+parsing, and reprojection are out of scope.
 
 When bytes remain after the declared point data that neither EVLRs (1.4+) nor internal waveform packet data (1.3+)
 explain, and they hold at least one point record, `LasReadResult.UnexplainedBytes` and `LasReadResult.Message` report

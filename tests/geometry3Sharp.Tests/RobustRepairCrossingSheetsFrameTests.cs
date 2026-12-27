@@ -11,8 +11,8 @@ namespace geometry3Sharp.Tests
     /// number above 0.5, and the two flat sheets, oriented alike, read as a solid in the wedge between them (IoU 0.94 of the box against it,
     /// in every frame). The exact resolve's box was refused and the solidify grid, which depends on the frame, was taken: 3344 triangles in
     /// the identity frame, 4130 rotated. The reference now leaves out flat open components (MeshRobustRepair.WithoutFlatSheets), as the
-    /// resolve drops their capped pseudo-solids. Only members of the base library are used here (the new-tests-on-base check runs them on
-    /// the base); the reference itself is tested in RobustRepairFlatSheetReferenceTests.
+    /// resolve drops their capped pseudo-solids. The sheets above the box are a ninth of what one sees, so by default
+    /// the box is refused for them (MaxLostSurfaceShare): here the limit is off. The reference itself is tested in RobustRepairFlatSheetReferenceTests.
     /// </summary>
     public class RobustRepairCrossingSheetsFrameTests
     {
@@ -49,7 +49,7 @@ namespace geometry3Sharp.Tests
         public void TwoCrossingSheets_EveryFrame_GiveTheBox(string name)
         {
             Similarity s = Similarity.ByName(name);
-            var r = new MeshRobustRepair(Invariance.Transformed(BoxWithTwoCrossingSheets(), s)) { MeasureResultVolumeIoU = true };
+            var r = new MeshRobustRepair(Invariance.Transformed(BoxWithTwoCrossingSheets(), s)) { MeasureResultVolumeIoU = true, MaxLostSurfaceShare = 1 };
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, r.ResultPath);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
@@ -70,10 +70,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TwoCrossingSheets_The2kFrames_AreBitIdentical()
         {
-            var r0 = new MeshRobustRepair(BoxWithTwoCrossingSheets());
+            var r0 = new MeshRobustRepair(BoxWithTwoCrossingSheets()) { MaxLostSurfaceShare = 1 };
             Assert.True(r0.Apply());
             foreach (Similarity s in new[] { Similarity.Pow2Small, Similarity.Pow2Large }) {
-                var r = new MeshRobustRepair(Invariance.Transformed(BoxWithTwoCrossingSheets(), s));
+                var r = new MeshRobustRepair(Invariance.Transformed(BoxWithTwoCrossingSheets(), s)) { MaxLostSurfaceShare = 1 };
                 Assert.True(r.Apply());
                 Assert.Equal("", Invariance.Difference(r0.Mesh, Invariance.MappedBack(r.Mesh, s)));
             }
@@ -84,7 +84,7 @@ namespace geometry3Sharp.Tests
         {
             // one instance: the two sheets, then the box with one sheet, then the two sheets again (the input's solid is taken once per Apply(),
             // for that Apply()'s input)
-            var r = new MeshRobustRepair(BoxWithTwoCrossingSheets());
+            var r = new MeshRobustRepair(BoxWithTwoCrossingSheets()) { MaxLostSurfaceShare = 1 };
             Assert.True(r.Apply());
             DMesh3 first = new DMesh3(r.Mesh);
             DMesh3 one = UnitBox();
