@@ -118,22 +118,22 @@ namespace geometry3Sharp.Tests
             DMesh3 soup = Soup(Box(), Flip(name));
             MeshRobustRepair r = Run(soup);
             Assert.True(r.ResultReason == "", name + ": " + r.ResultReason);
-            // the path: the repair result (self-intersecting after the weld) is sent to the oriented input, which the exact resolve takes
-            Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, r.ResultPath);
-            Assert.True(r.UsedInput, name);
+            // the path: MeshAutoRepair turns the loose triangles before it joins them, so its result is the box and no later step is needed
+            Assert.Equal(MeshRobustRepair.ResultPaths.Repair, r.ResultPath);
+            Assert.False(r.UsedInput, name);
             AssertClean(r, name);
             Assert.InRange(Invariance.Volume(r.Mesh), BoxVolume - VolumeTolerance, BoxVolume + VolumeTolerance);
             Assert.True(r.ResultVolumeIoU >= 0.99, name + ": ResultVolumeIoU " + r.ResultVolumeIoU);
             Assert.True(r.RepairVolumeIoU >= 0.99, name + ": RepairVolumeIoU " + r.RepairVolumeIoU);
         }
 
-        // the solidify, with neither the exact resolve nor the wrap: it starts from the oriented input as well
+        // a repair that returns nothing, and neither the exact resolve nor the wrap: the solidify starts from the oriented input as well
         [Theory]
         [MemberData(nameof(Variants))]
         public void FlippedSoup_SolidifyStartsFromTheOrientedInput(string name)
         {
             DMesh3 soup = Soup(Box(), Flip(name));
-            MeshRobustRepair r = Run(soup, x => { x.ExactResolve = false; x.AlphaWrapFallback = false; x.SolidifyResolution = 48; });
+            MeshRobustRepair r = Run(soup, x => { x.RepairF = m => new DMesh3(); x.ExactResolve = false; x.AlphaWrapFallback = false; x.SolidifyResolution = 48; });
             Assert.True(r.ResultReason == "", name + ": " + r.ResultReason);
             Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r.ResultPath);
             Assert.True(r.UsedInput, name);
