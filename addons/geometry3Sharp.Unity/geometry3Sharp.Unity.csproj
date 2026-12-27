@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Optional package: Unity adapter for geometry3Sharp (right-handed <-> left-handed conversions,
+    headless UnityMeshData bridge for DMesh3/DPolyMesh, and #if UNITY_5_3_OR_NEWER engine extensions).
+    Zero Unity DLL dependencies when built for net10.0 / netstandard2.0.
+  -->
+  <PropertyGroup>
+    <Version>2.0.0-beta.1</Version>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <FileVersion>2.0.0.0</FileVersion>
+    <TargetFrameworks>net10.0;netstandard2.0</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <IsAotCompatible Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net10.0'))">true</IsAotCompatible>
+    <RootNamespace>g3</RootNamespace>
+    <AssemblyName>geometry3Sharp.Unity</AssemblyName>
+    <PackageId>geometry3Sharp.Unity</PackageId>
+    <Title>geometry3Sharp.Unity</Title>
+    <Authors>geometry3Sharp.Robust contributors, Claude</Authors>
+    <Description>Unity adapter for geometry3Sharp: right-handed to left-handed coordinate and rotation conversions, headless UnityMeshData bridge for DMesh3 and DPolyMesh, and UnityEngine.Mesh extensions.</Description>
+    <PackageLicenseExpression>BSL-1.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/HarmenGrosseDeters/geometry3Sharp</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/HarmenGrosseDeters/geometry3Sharp</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>geometry3;unity;mesh;handedness;upm;3d;cad;dmesh3</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\geometry3Sharp_netstandard.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="geometry3Sharp.Unity.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\LICENSE" Pack="true" PackagePath="\" />
+    <None Include="package.json" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,25 @@
+{
+  "name": "com.gradientspace.geometry3sharp.unity",
+  "version": "2.0.0-beta.1",
+  "displayName": "geometry3Sharp.Unity",
+  "description": "Unity adapter for geometry3Sharp: right-handed to left-handed coordinate and rotation conversions, headless UnityMeshData bridge for DMesh3 and DPolyMesh, and UnityEngine.Mesh extensions.",
+  "unity": "2021.3",
+  "license": "BSL-1.0",
+  "keywords": [
+    "geometry3sharp",
+    "mesh",
+    "geometry",
+    "unity",
+    "cad",
+    "dmesh3"
+  ],
+  "author": {
+    "name": "geometry3Sharp.Robust contributors",
+    "url": "https://github.com/HarmenGrosseDeters/geometry3Sharp"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HarmenGrosseDeters/geometry3Sharp.git"
+  },
+  "documentationUrl": "https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/addons/geometry3Sharp.Unity/README.md"
+}
