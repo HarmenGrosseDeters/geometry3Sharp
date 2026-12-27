@@ -1,5 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using g3;
@@ -277,6 +278,69 @@ namespace geometry3Sharp.Tests
                 if (s.IsExact) {
                     Assert.Equal(baseTid, tidF);
                     Assert.Equal(BitConverter.DoubleToInt64Bits(baseDsq * s.Scale * s.Scale), BitConverter.DoubleToInt64Bits(dF));
+                }
+            }
+        }
+
+        [Fact]
+        public void DeepTree_ExceedsStackCapacity_BuildOverflowAndQueryRecursionFallback_BitIdentical()
+        {
+            // Exponentially spaced triangles (factor 2) force TopDownMidpoint to peel off one triangle per split,
+            // creating a tree deeper than both the build stack (256) and the query stack (128).
+            // Corners sized like the position make boxes overlap across levels so far-child visits after the
+            // query recursion fallback actually contain the nearest triangle for many queries.
+            const int nTris = 650;
+            foreach (double sign in new[] { 1.0, -1.0 }) {
+                var rng = new Random(sign > 0 ? 20261227 : 20261228);
+                var m = new DMesh3();
+                for (int k = 0; k < nTris; ++k) {
+                    double scale = Math.Pow(2.0, k - 300);
+                    Vector3d c = new Vector3d(sign * scale, 0.0, 0.0);
+                    Vector3d a = c + (2.0 * scale) * new Vector3d(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5, rng.NextDouble() - 0.5);
+                    Vector3d b = c + (2.0 * scale) * new Vector3d(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5, rng.NextDouble() - 0.5);
+                    Vector3d d = c + (2.0 * scale) * new Vector3d(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5, rng.NextDouble() - 0.5);
+                    int va = m.AppendVertex(a);
+                    int vb = m.AppendVertex(b);
+                    int vd = m.AppendVertex(d);
+                    m.AppendTriangle(va, vb, vd);
+                }
+
+                var treeRef = new DMeshAABBTree3(m, false) { TopDownLeafMaxTriCount = 1 };
+                treeRef.Build(DMeshAABBTree3.BuildStrategy.TopDownMidpoint);
+
+                var treeFlat = new DMeshAABBTree3(m, false) { TopDownLeafMaxTriCount = 1, UseFlatNearest = true };
+                treeFlat.Build(DMeshAABBTree3.BuildStrategy.TopDownMidpoint);
+                treeFlat.EnsureFlatNearestBuilt();
+                Assert.True(treeFlat.FlatNearestBoxCount > 600);
+
+                // Queries across every scale, heavily sampling near the deep end where sp >= 128.
+                var queries = new List<Vector3d>();
+                for (int k = 0; k < nTris; ++k) {
+                    double scale = Math.Pow(2.0, k - 300);
+                    queries.Add(new Vector3d(
+                        sign * scale * (rng.NextDouble() * 2.0 - 0.5),
+                        scale * (rng.NextDouble() * 2.0 - 1.0),
+                        scale * (rng.NextDouble() * 2.0 - 1.0)));
+                }
+                queries.Add(Vector3d.Zero);
+
+                // Unfiltered queries
+                foreach (Vector3d q in queries) {
+                    int rTid = treeRef.FindNearestTriangle(q, out double rD);
+                    int fTid = treeFlat.FindNearestTriangle(q, out double fD);
+                    Assert.Equal(rTid, fTid);
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(rD), BitConverter.DoubleToInt64Bits(fD));
+                }
+
+                // Filtered queries (forces deeper descent and far-child checks after recursion fallback)
+                Func<int, bool> filter = (tid) => (tid % 5) == 0;
+                treeRef.TriangleFilterF = filter;
+                treeFlat.TriangleFilterF = filter;
+                foreach (Vector3d q in queries) {
+                    int rTid = treeRef.FindNearestTriangle(q, out double rD);
+                    int fTid = treeFlat.FindNearestTriangle(q, out double fD);
+                    Assert.Equal(rTid, fTid);
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(rD), BitConverter.DoubleToInt64Bits(fD));
                 }
             }
         }
