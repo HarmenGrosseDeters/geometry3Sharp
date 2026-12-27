@@ -14,6 +14,7 @@ namespace gs
         {
             EstimatedTriangles = 0; EstimatedRimTriangles = 0;
             AlphaCoarsening = 1;
+            UsedAlpha = 0; UsedOffset = 0;
             var tris = new List<Vector3d>();
             var pts = new List<Vector3d>();
             if (Mesh != null) {

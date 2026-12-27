@@ -27,7 +27,7 @@ Always reference **`geometry3Sharp_netstandard.csproj`**:
 
 ## Namespaces (`g3` vs. `gs`)
 
-Core types live in `g3`, while many higher-level mesh-processing operations live in `gs` (repair, alpha wrap, solidify, hole filling, wall thickness, deviation, Hausdorff and geodesic distances, intrinsic triangulations, offset, terrain). Include both in files that process meshes:
+Core types live in `g3`, while many higher-level mesh-processing operations live in `gs` (repair, alpha wrap, solidify, hole filling, wall thickness, deviation, Hausdorff and geodesic distances, intrinsic triangulations, offset, terrain; some, eg `PolyhedralGeodesicDistance`, `PlanarHoleFiller` and `ExactMeshBoolean`, are in `g3`). Include both in files that process meshes:
 
 ```csharp
 using g3;
@@ -136,6 +136,18 @@ Compiled example: [MeshConstructionExample.cs](../examples/MeshConstructionExamp
 ## Unity Interop (`G3_USING_UNITY`)
 
 Because `geometry3Sharp_netstandard.csproj` targets `netstandard2.0`, it works in Unity projects. Defining `G3_USING_UNITY` in Unity's scripting defines enables implicit `float` conversions (and explicit `double` → `float` casts) between `g3` types (`Vector2f/d`, `Vector3f/d`, `Quaternionf/d`, `Ray3f`, `Colorf`, `AxisAlignedBox3f`) and their Unity equivalents.
+
+---
+
+## Flat Mesh Buffers (`DMesh3Buffers`, `DPolyMeshBuffers`)
+
+`DMesh3Buffers` and `DPolyMeshBuffers` bridge `DMesh3` and `DPolyMesh` directly to flat `double[]`/`float[]`/`int[]` buffers (and `Span<T>`/`ReadOnlySpan<T>` on `.NET 8+`) without file I/O or per-vertex calls:
+
+- **Import (`FromIndexedTriangles`, `FromPolygonBuffers`):** validates lengths, finiteness, and bounds, returning a typed `Status` instead of throwing. Options handle `FlipTriangleWinding` (Godot CW ↔ g3 CCW), `OriginOffset`, `NonManifoldPolicy` (`Refuse`, `SplitVertices`, `SkipTriangles`), and `SplitHighValenceVertices` (`> 32,766` triangles per vertex).
+- **Compact & surface export:** `ToCompactBuffersDouble/Float` pack positions, indices, attributes, and optional ID maps (`CopyCompactBuffers` writes into caller spans with zero allocation on compact meshes). `ToSurfaceBuffersByGroupDouble/Float` split by face group in ascending `GroupId` order for multi-material engine meshes.
+- **Triangle soup & polygon meshes:** `ToTriangleSoupDouble/Float` (and `CopyTriangleSoup`) emit `9 * TriangleCount` coordinates for physics colliders such as Godot `ConcavePolygonShape3D`. `DPolyMeshBuffers` round-trips CSR polygon buffers and triangulates via `ToTriangulatedBuffersDouble/Float`.
+
+Compiled example: [MeshBuffersExample.cs](../examples/MeshBuffersExample.cs).
 
 ---
 
