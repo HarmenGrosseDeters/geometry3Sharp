@@ -180,6 +180,15 @@ namespace g3cli
                 if (paths.Length < 2)
                     throw new CommandException(ResultCodes.InvalidArguments, "'inputs' requires at least 2 comma-separated mesh files");
 
+                string outDir = args.Has("output_dir") ? args.String("output_dir") : null;
+                string outExt = args.String("output_ext");
+                if (outDir != null) {
+                    if (string.IsNullOrWhiteSpace(outDir))
+                        throw new CommandException(ResultCodes.InvalidArguments, "'output_dir' must not be empty");
+                    if (File.Exists(outDir))
+                        throw new CommandException(ResultCodes.WriteError, $"output_dir '{outDir}' is an existing file");
+                }
+
                 var warnings = new List<string>();
                 var meshes = new List<DMesh3>(paths.Length);
                 foreach (string p in paths)
@@ -199,10 +208,13 @@ namespace g3cli
                         new JsonObject() { ["partition_status"] = Snake(part.Status.ToString()) });
                 }
 
-                string outDir = args.Has("output_dir") ? args.String("output_dir") : null;
-                string outExt = args.String("output_ext");
-                if (outDir != null)
-                    Directory.CreateDirectory(outDir);
+                if (outDir != null) {
+                    try {
+                        Directory.CreateDirectory(outDir);
+                    } catch (Exception e) {
+                        throw new CommandException(ResultCodes.WriteError, $"cannot create output_dir '{outDir}': {e.Message}");
+                    }
+                }
 
                 var matsJson = new JsonArray();
                 foreach (int matId in part.MaterialIds) {
@@ -261,8 +273,8 @@ namespace g3cli
                 double tau = args.Number("tolerance");
                 if (!(tau > 0 && double.IsFinite(tau)))
                     throw new CommandException(ResultCodes.InvalidArguments, "'tolerance' must be a finite number > 0");
-                if (args.Has("certain_output")) MeshFiles.CheckWritable(args.String("certain_output"));
-                if (args.Has("possible_output")) MeshFiles.CheckWritable(args.String("possible_output"));
+                if (args.Has("certain_output")) MeshFiles.CheckOutputPath(args.String("certain_output"));
+                if (args.Has("possible_output")) MeshFiles.CheckOutputPath(args.String("possible_output"));
 
                 var warnings = new List<string>();
                 DMesh3 a = MeshFiles.Read(args.String("input_a"), warnings);
@@ -296,13 +308,17 @@ namespace g3cli
                     ["volume_interval"] = IntervalJson(tb.VolumeInterval),
                 };
 
-                if (args.Has("certain_output") && tb.CertainMesh != null && tb.CertainMesh.TriangleCount > 0) {
-                    MeshFiles.Write(args.String("certain_output"), tb.CertainMesh, args.Bool("binary"), warnings: warnings);
+                if (args.Has("certain_output")) {
+                    DMesh3 cert = tb.CertainMesh ?? new DMesh3();
+                    MeshFiles.Write(args.String("certain_output"), cert, args.Bool("binary"), warnings: warnings);
                     o["certain_output"] = args.String("certain_output");
+                    o["certain_empty"] = cert.TriangleCount == 0;
                 }
-                if (args.Has("possible_output") && tb.PossibleMesh != null && tb.PossibleMesh.TriangleCount > 0) {
-                    MeshFiles.Write(args.String("possible_output"), tb.PossibleMesh, args.Bool("binary"), warnings: warnings);
+                if (args.Has("possible_output")) {
+                    DMesh3 poss = tb.PossibleMesh ?? new DMesh3();
+                    MeshFiles.Write(args.String("possible_output"), poss, args.Bool("binary"), warnings: warnings);
                     o["possible_output"] = args.String("possible_output");
+                    o["possible_empty"] = poss.TriangleCount == 0;
                 }
                 o["warnings"] = WarningsArr(warnings);
                 return o;
