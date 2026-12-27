@@ -1809,8 +1809,8 @@ namespace gs
         }
 
         // the closed ones of the given components (triangle ids) that the open components of the mesh enclose together and none of them alone, eg the wall of a hollow
-        // in a shell of two halves with a crack between them. outwardOnly: only where the open ones run outward around it. A tree is built only where the box of a closed one lies in that of all open ones
-        internal static List<int> enclosed_by_open_together(DMesh3 mesh, IList<int[]> comps, AxisAlignedBox3d[] boxes, bool outwardOnly = false)
+        // in a shell of two halves with a crack between them. The open ones must run outward around it. A tree is built only where the box of a closed one lies in that of all open ones
+        internal static List<int> enclosed_by_open_together(DMesh3 mesh, IList<int[]> comps, AxisAlignedBox3d[] boxes)
         {
             var found = new List<int>();
             var isOpen = new bool[comps.Count];
@@ -1835,7 +1835,7 @@ namespace gs
                 if (isOpen[k] || all.Contains(boxes[k]) == false)
                     continue;
                 Vector2d volArea = MeshMeasurements.VolumeArea(mesh, comps[k], (vid) => mesh.GetVertex(vid) - center);
-                if (volArea.y > 0 && bodies.Enclosing(comps[k], volArea.x, volArea.y, volArea.x < 0, 0.75, outwardOnly).Contains(open.Count))
+                if (volArea.y > 0 && bodies.Enclosing(comps[k], volArea.x, volArea.y, volArea.x < 0).Contains(open.Count))
                     found.Add(k);
             }
             return found;
@@ -1862,8 +1862,8 @@ namespace gs
             }
 
             // those that enclose it, by the same test. Where none does alone, all open ones together count as one more (its index is the number of them): a shell that
-            // is cut into pieces, eg two halves with a crack between them, encloses a hollow that no piece of it encloses. Such a hollow must lie in them at every sample: loose parts of a file that a small inside-out body reaches out of are no shell around it
-            public List<int> Enclosing(int[] comp, double vol, double area, bool inverted = true, double minWinding = 0.75, bool outwardOnly = false)
+            // is cut into pieces, eg two halves with a crack between them, encloses a hollow that no piece of it encloses. Such a hollow must lie in them at every sample, and they must run outward around it (in pieces that run inward a wall that runs inward too is no hollow): loose parts of a file that a small inside-out body reaches out of are no shell around it
+            public List<int> Enclosing(int[] comp, double vol, double area, bool inverted = true, double minWinding = 0.75)
             {
                 var enclosing = new List<int>();
                 if (open.Count == 0)
@@ -1900,7 +1900,7 @@ namespace gs
                 samples = interior_samples(mesh, comp, inverted, Math.Min(1e-4 * box.DiagonalLength, 0.25 * Math.Abs(vol) / area), 32);
                 if (together == null)
                     together = new DMeshAABBTree3(new DSubmesh3(mesh, open.SelectMany(c => c).ToArray()).SubMesh, true);
-                if (samples.Count > 0 && samples.All(p => { double w = together.FastWindingNumber(p); return (outwardOnly ? w : Math.Abs(w)) > minWinding; }))
+                if (samples.Count > 0 && samples.All(p => together.FastWindingNumber(p) > minWinding))
                     enclosing.Add(open.Count);
                 return enclosing;
             }

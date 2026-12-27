@@ -226,7 +226,7 @@ namespace gs
                 var box = AxisAlignedBox3d.Empty;
                 foreach (int t in part) box.Contain(mesh.GetTriBounds(t));
                 return box;
-            }).ToArray(), true);
+            }).ToArray());
             if (enclosed.Count == 0)
                 return true;
             var others = new HashSet<int>(mesh.TriangleIndices());

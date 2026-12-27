@@ -237,6 +237,33 @@ namespace geometry3Sharp.Tests
             Assert.True(Mixed(i => false, i => i % 4 != 0));
         }
 
+        // how many closed parts of m its open pieces enclose together
+        static int InPieces(DMesh3 m)
+        {
+            var comps = new MeshConnectedComponents(m);
+            comps.FindConnectedT();
+            List<int[]> parts = comps.Components.Select(c => c.Indices).ToList();
+            AxisAlignedBox3d[] boxes = parts.Select(part => {
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                foreach (int t in part) box.Contain(m.GetTriBounds(t));
+                return box;
+            }).ToArray();
+            return MeshPostRepairCleanup.enclosed_by_open_together(m, parts, boxes).Count;
+        }
+
+        // the pieces have to run outward around it: where all walls of a file run inward, the inner one is no hollow of the shell
+        [Theory, MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void PiecesThatRunInward_EncloseNoHollow(string frame)
+        {
+            DMesh3 inward = Halves(1e-3);
+            inward.ReverseOrientation();
+            foreach (DMesh3 shell in new[] { Halves(1e-3), inward }) {
+                DMesh3 m = Together(shell, Box(Half, 2, true));
+                MeshTransforms.PerVertexTransform(m, Similarity.ByName(frame).Apply);
+                Assert.Equal(ReferenceEquals(shell, inward) ? 0 : 1, InPieces(m));
+            }
+        }
+
         // a small inside-out body that reaches out of a shell cut into pieces is no hollow in it, also where most of it lies inside
         [Theory, MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void AnInsideOutPinThatReachesOutOfACutShell_IsNoHollow(string frame)
@@ -250,15 +277,7 @@ namespace geometry3Sharp.Tests
                 MeshTransforms.Translate(pin, new Vector3d(0, 0, top - 0.2));
                 DMesh3 m = Together(Halves(1e-3), pin, sheet);
                 MeshTransforms.PerVertexTransform(m, sim.Apply);
-                var comps = new MeshConnectedComponents(m);
-                comps.FindConnectedT();
-                List<int[]> parts = comps.Components.Select(c => c.Indices).ToList();
-                AxisAlignedBox3d[] boxes = parts.Select(part => {
-                    AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
-                    foreach (int t in part) box.Contain(m.GetTriBounds(t));
-                    return box;
-                }).ToArray();
-                Assert.Equal(top < 1 ? 1 : 0, MeshPostRepairCleanup.enclosed_by_open_together(m, parts, boxes).Count);
+                Assert.Equal(top < 1 ? 1 : 0, InPieces(m));
             }
         }
     }
