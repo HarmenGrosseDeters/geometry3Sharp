@@ -395,7 +395,8 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(false)]
         [InlineData(true)]         // (only that triangle is there with both sides then, three times)
-        public void TouchingCubesStoredOnce_WithATJunction_StayAsTheyAre(bool edgeOnly)
+        [InlineData(false, true)]  // (the second cube is stored with both sides, and is read beside its walls, not beside that triangle)
+        public void TouchingCubesStoredOnce_WithATJunction_StayAsTheyAre(bool edgeOnly, bool doubled = false)
         {
             // nothing is stored with both sides here but the wall between them and the triangle that closes the T-junction. Turned, that triangle has the area of the rounding
             DMesh3 far = new TrivialBox3Generator { Box = new Box3d(-20 * Vector3d.One, 0.5 * Vector3d.One) }.Generate().MakeDMesh();
@@ -413,7 +414,10 @@ namespace geometry3Sharp.Tests
                                 p[axis] += side;
                                 u[(axis + 1) % 3] = v[(axis + 2) % 3] = 1;
                                 Vector3d[] q = { p, p + u, p + u + v, p + v };
-                                Action<Vector3d, Vector3d, Vector3d> add = (a, b, c) => m.AppendTriangle(m.AppendVertex(turn * (side == 1 ? a : b)), m.AppendVertex(turn * (side == 1 ? b : a)), m.AppendVertex(turn * c));
+                                Action<Vector3d, Vector3d, Vector3d> add = (a, b, c) => {
+                                    foreach (bool turned in doubled && cube == 1 ? new[] { false, true } : new[] { false })
+                                        m.AppendTriangle(m.AppendVertex(turn * ((side == 1) != turned ? a : b)), m.AppendVertex(turn * ((side == 1) != turned ? b : a)), m.AppendVertex(turn * c));
+                                };
                                 for (int i = 0; i < 4; ++i) {
                                     Vector3d a = q[i], b = q[(i + 1) % 4], center = 0.5 * (q[0] + q[2]);
                                     if ((split & wall) != 0 && ((Same(a, s) && Same(b, e)) || (Same(a, e) && Same(b, s)))) {
