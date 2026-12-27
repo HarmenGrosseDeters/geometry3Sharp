@@ -77,7 +77,8 @@ namespace G3Demos.Demos
                     break;
             }
             var result = new DemoResult { FitKey = "sweep:" + p.Scene, InputHash = Shapes.Hash(a, b) };
-            var op = new ExactMeshMinkowskiSum(a, b);
+            // the browser runs one thread: the library's default work limits are for a desktop, and an upload within them can block the page for minutes
+            var op = new ExactMeshMinkowskiSum(a, b) { MaxPatchHulls = 3000, MaxArrangementPieces = 900000 };
             var sw = Stopwatch.StartNew();
             bool ok = op.Compute();
             sw.Stop();
