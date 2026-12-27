@@ -37,6 +37,14 @@ if (!free.Ok)
 - This package no longer pulls in the `Clipper2` NuGet package. Add an explicit `PackageReference` to `Clipper2` if you call `Clipper2Lib` directly, and alias or qualify shared enum names (`using FillRule = g3.Clipper2.FillRule;`) to avoid `CS0104`.
 - `ClipperFrame` no longer exposes Clipper2 integer conversion helpers (`ToPoint64`, `ToPoint64Displacement`, `ToVector2d(Point64)`, `ToPath64`, `ToPaths64`, `ToPolygon2d(Path64)`, `ToPolyLine2d(Path64)`, `ToGeneralPolygons(PolyTree64)`). `Origin`, `Scale`, `Resolution`, constructors, `ForBounds`, and constants remain public.
 
+## 2D Irregular Polygon Nesting (`Nesting2d`)
+
+`Nesting2d` deterministically packs irregular `GeneralPolygon2d` parts (including concave outlines and holes) onto rectangular sheets (`Nesting2dOptions`: `SheetWidth`, `SheetHeight`, `Margin`, `PartSpacing`, `RotationStepDegrees`, `MaxSheets`, `MaxCandidatesPerOrientation`, `MaxPlacementAttempts`, `Cancel`).
+
+- Parts sort by descending net polygon area (then bounding-box area, then original index) and pack using bottom-left-fill over bounding-box corners and concave/hole vertex-alignment candidates.
+- All clearance offsets (`PartSpacing / 2`) and overlap checks execute on a shared `ClipperFrame` per sheet, guaranteeing zero pairwise overlap and every placed outer and hole vertex inside `[Margin, SheetWidth - Margin] × [Margin, SheetHeight - Margin]`.
+- Unplaceable or oversized parts are reported in `UnplacedPartIndices` (`Nesting2dStatus.PartialPlacement`). Power-of-two scaling produces bit-identical scaled placements, and trigonometry uses pure IEEE-754 arithmetic (zero platform `libm` calls).
+
 ## Further Reading
 
 - [2D Polygon Booleans & Offsets guide](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/docs/guides/meshing-2d-and-tet.md#2d-polygon-booleans--offsets-geometry3sharpclipper2) and [Operations Index](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/docs/OPERATIONS.md#2d-polygon-booleans-and-offsets-optional-package).

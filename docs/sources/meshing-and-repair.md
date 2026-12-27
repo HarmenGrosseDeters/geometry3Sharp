@@ -698,3 +698,15 @@ Implemented from published papers only; **no external code read or ported**. Reu
 |---|---|
 | Centre lines from level curves of the surface distance from each end | F. Lazarus, A. Verroust, *Level set diagrams of polyhedral objects*, Solid Modeling 1999 (idea; no code) |
 | Body segment lengths as shares of the height | R. Drillis, R. Contini, *Body segment parameters*, 1966 |
+
+---
+
+## Multi-plane slicing, overhang analysis, and 2D nesting (`MeshSlicer`, `OverhangAnalysis`, `Nesting2d`)
+
+Own clean-room implementations using existing library building blocks (`ExactPredicates.Orient2d`, `CoreMath.Cos`, `gParallel`, and `Clipper2Polygons`); no external slicer or nesting code was read or ported.
+
+| Part | Source |
+|---|---|
+| Simulation of Simplicity / consistent symbolic plane perturbation (`h >= h_k` vs `h < h_k`) for tie-free triangle-plane slicing | H. Edelsbrunner, E. P. Mücke, *Simulation of Simplicity*, ACM TOG 9(1), 1990 (concept only; own plane-height rule) |
+| Bottom-left-fill 2D irregular bin-packing with discrete rotations and vertex-alignment candidates (discrete no-fit-polygon subset) | E. K. Burke, G. Kendall, G. Whitwell, *A New Placement Heuristic for the Orthogonal Stock-Cutting Problem*, Operations Research 52(4), 2004; J. A. Bennell, J. F. Oliveira, *The geometry of nesting problems: A tutorial*, EJOR 184(2), 2008 (concepts only; own implementation on `Clipper2Polygons`) |
+| Additive-manufacturing overhang angle criterion (`dot(n, -buildDir) > cos(90° - maxOverhang)`) and unsupported local-minimum plateau detection | Standard AM geometry definitions; own implementation using `CoreMath.Cos` and flat-plateau BFS |

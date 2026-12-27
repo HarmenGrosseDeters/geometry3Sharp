@@ -1,0 +1,1202 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace g3
+{
+    /// <summary>Outcome status of <see cref="MeshSlicer.Compute"/>.</summary>
+    public enum MeshSlicerStatus
+    {
+        /// <summary><see cref="MeshSlicer.Compute"/> has not been called yet.</summary>
+        NotComputed = 0,
+        /// <summary>All requested slice planes were extracted into closed, manifold 2D rings.</summary>
+        Success = 1,
+        /// <summary>One or more slice planes produced open chains or hit non-manifold edges (see <see cref="SliceLayer2d.OpenChains"/> and <see cref="MeshSlicer.OpenSliceCount"/>).</summary>
+        OpenOrNonManifoldSlice = 2,
+        /// <summary>Input mesh, direction, heights, step, count, or safety cap is invalid or non-finite.</summary>
+        InvalidInput = 3,
+        /// <summary>Execution was cancelled via <see cref="MeshSlicer.Cancel"/>.</summary>
+        Cancelled = 4
+    }
+
+    /// <summary>2D cross-section extracted on a single slice plane by <see cref="MeshSlicer"/>.</summary>
+    public sealed class SliceLayer2d
+    {
+        /// <summary>Plane height coordinate (<c>p · n</c>) along the normalized <see cref="MeshSlicer.SliceDirection"/>.</summary>
+        public double Height { get; }
+
+        /// <summary>
+        /// Closed, nested 2D cross-section polygons in the slice plane frame (counter-clockwise outer rings,
+        /// clockwise hole rings; islands inside holes are emitted as separate entries), sorted deterministically.
+        /// </summary>
+        public List<GeneralPolygon2d> Polygons { get; }
+
+        /// <summary>
+        /// Net signed cross-section area (outer minus hole areas), computed in the normalized frame and scaled back.
+        /// Can be <see cref="double.PositiveInfinity"/> or <see cref="double.NegativeInfinity"/> when world coordinates exceed ~1e154.
+        /// </summary>
+        public double Area { get; }
+
+        /// <summary>Open polylines emitted when the plane crosses open boundaries or non-manifold junctions.</summary>
+        public List<PolyLine2d> OpenChains { get; }
+
+        /// <summary>Total directed triangle-plane intersection segments emitted on this plane after symbolic perturbation.</summary>
+        public int SegmentCount { get; }
+
+        internal SliceLayer2d(
+            double height,
+            List<GeneralPolygon2d> polygons,
+            double area,
+            List<PolyLine2d> openChains,
+            int segmentCount)
+        {
+            Height = height;
+            Polygons = polygons;
+            Area = area;
+            OpenChains = openChains;
+            SegmentCount = segmentCount;
+        }
+    }
+
+    /// <summary>
+    /// Deterministic, parallelizable multi-plane mesh slicer producing closed nested 2D polygons
+    /// (<see cref="GeneralPolygon2d"/>) along an arbitrary <see cref="SliceDirection"/>.
+    /// <para>
+    /// Uses an exact power-of-two normalized frame and consistent symbolic perturbation
+    /// (vertices with <c>h &gt;= h_k</c> classified above, <c>h &lt; h_k</c> classified below), so horizontal faces
+    /// and vertices lying exactly on a slice plane never produce double edges or open loops.
+    /// Segments are stitched strictly by shared mesh edge ID with zero geometric-epsilon guessing, and
+    /// nested via exact <see cref="ExactPredicates.Orient2d"/> winding tests.
+    /// </para>
+    /// <para>
+    /// Complexity is <c>O(N log N + N log L + K)</c> across <c>N</c> triangles, <c>L</c> planes, and <c>K</c>
+    /// triangle-plane crossings. Parallel execution over plane chunks produces output bit-identical to serial.
+    /// </para>
+    /// <para>
+    /// Limits: unwelded triangle soups treat coincident edges with distinct mesh edge IDs as open chains
+    /// (<see cref="MeshSlicerStatus.OpenOrNonManifoldSlice"/>). Self-intersecting inputs are sliced per triangle
+    /// without resolving 2D crossings. Exceeding <see cref="MaxSlices"/> or <see cref="MaxSegmentsPerSlice"/>
+    /// fails explicitly with <see cref="MeshSlicerStatus.InvalidInput"/>.
+    /// </para>
+    /// </summary>
+    public sealed class MeshSlicer
+    {
+        /// <summary>Input mesh to slice (not modified).</summary>
+        public DMesh3? Mesh;
+
+        /// <summary>Normal vector defining the slicing axis (default <see cref="Vector3d.AxisZ"/>; normalized automatically).</summary>
+        public Vector3d SliceDirection = Vector3d.AxisZ;
+
+        /// <summary>
+        /// Explicit slice plane heights (<c>p · n</c>) along unit <see cref="SliceDirection"/>.
+        /// When non-null, takes precedence over <see cref="SliceCount"/> and <see cref="SliceStep"/>.
+        /// A copy is sorted ascending without mutating the caller's array.
+        /// </summary>
+        public double[]? SliceHeights;
+
+        /// <summary>
+        /// Uniform spacing between midpoint slice planes when <see cref="SliceHeights"/> is null and <see cref="SliceCount"/> &lt;= 0.
+        /// Planes are placed at <c>hMin + (k + 0.5) * SliceStep</c> strictly below <c>hMax</c>.
+        /// </summary>
+        public double SliceStep;
+
+        /// <summary>
+        /// Number of uniform midpoint slice planes spanning <c>(hMin, hMax)</c> when <see cref="SliceHeights"/> is null and &gt; 0.
+        /// </summary>
+        public int SliceCount;
+
+        /// <summary>When true (default), slices plane chunks in parallel with output bit-identical to serial.</summary>
+        public bool Parallel = true;
+
+        /// <summary>Maximum allowed number of slice planes (default 100,000).</summary>
+        public int MaxSlices = 100000;
+
+        /// <summary>Maximum allowed intersection segments on any single slice plane (default 2,000,000).</summary>
+        public int MaxSegmentsPerSlice = 2000000;
+
+        /// <summary>Optional cooperative cancellation source checked between setup steps and layers.</summary>
+        public ProgressCancel? Cancel;
+
+        /// <summary>Outcome status of the last <see cref="Compute"/> call.</summary>
+        public MeshSlicerStatus Status { get; private set; } = MeshSlicerStatus.NotComputed;
+
+        /// <summary>Human-readable diagnostic message on non-success, or empty string on success.</summary>
+        public string Error { get; private set; } = "";
+
+        /// <summary>Orthonormal right-handed frame (<c>X = u</c>, <c>Y = v</c>, <c>Z = n</c>) used to project slices.</summary>
+        public Frame3d PlaneFrame { get; private set; } = Frame3d.Identity;
+
+        /// <summary>Extracted slice layers ordered by ascending <see cref="SliceLayer2d.Height"/>.</summary>
+        public List<SliceLayer2d> Layers { get; private set; } = new List<SliceLayer2d>();
+
+        /// <summary>Number of layers that reported open chains or non-manifold stitch junctions.</summary>
+        public int OpenSliceCount { get; private set; }
+
+        /// <summary>Total number of triangle-plane intersection segments emitted across all layers.</summary>
+        public long TotalSegmentCount { get; private set; }
+
+        /// <summary>Create a slicer instance with default settings.</summary>
+        public MeshSlicer() { }
+
+        /// <summary>Create a slicer instance targeting <paramref name="mesh"/>.</summary>
+        public MeshSlicer(DMesh3 mesh)
+        {
+            Mesh = mesh;
+        }
+
+        private struct TriEntry
+        {
+            public double HMin;
+            public double HMax;
+            public int Tid;
+            public int V0;
+            public int V1;
+            public int V2;
+            public int E0;
+            public int E1;
+            public int E2;
+            public int L0;
+            public int L1;
+        }
+
+        private struct SliceSeg
+        {
+            public int SrcEid;
+            public int DstEid;
+            public int TriId;
+            public int VLo;
+            public int VHi;
+            public int DstVLo;
+            public int DstVHi;
+        }
+
+        private struct RingInfo
+        {
+            public Polygon2d WorldPoly;
+            public Polygon2d ScaledPoly;
+            public AxisAlignedBox2d BoundsS;
+            public double SignedAreaS;
+            public double AbsAreaS;
+            public Vector2d LexMinS;
+            public int MinEid;
+            public int Parent;
+            public int Depth;
+        }
+
+        private sealed class WorkerScratch
+        {
+            public readonly List<int> Active = new List<int>();
+            public readonly List<SliceSeg> Segs = new List<SliceSeg>();
+            public readonly Dictionary<int, int> OutStart = new Dictionary<int, int>();
+            public readonly Dictionary<int, int> OutCount = new Dictionary<int, int>();
+            public readonly Dictionary<int, int> InDeg = new Dictionary<int, int>();
+            public readonly List<bool> Used = new List<bool>();
+            public readonly List<int> ChainEids = new List<int>();
+            public readonly List<int> ChainVLo = new List<int>();
+            public readonly List<int> ChainVHi = new List<int>();
+            public readonly List<Vector2d> RingWorld = new List<Vector2d>();
+            public readonly List<Vector2d> RingScaled = new List<Vector2d>();
+            public readonly List<RingInfo> Rings = new List<RingInfo>();
+            public readonly List<GeneralPolygon2d> OutputPolys = new List<GeneralPolygon2d>();
+            public readonly List<PolyLine2d> OpenChains = new List<PolyLine2d>();
+        }
+
+        /// <summary>Compute cross-section layers across all configured slice planes and return <see cref="Status"/>.</summary>
+        public MeshSlicerStatus Compute()
+        {
+            Status = MeshSlicerStatus.NotComputed;
+            Error = "";
+            PlaneFrame = Frame3d.Identity;
+            Layers = new List<SliceLayer2d>();
+            OpenSliceCount = 0;
+            TotalSegmentCount = 0;
+
+            if (Mesh == null)
+                return Fail(MeshSlicerStatus.InvalidInput, "Mesh must not be null.");
+            if (!SliceDirection.IsFinite || !TryBuildOrthonormalBasis(SliceDirection, out Vector3d uAxis, out Vector3d vAxis, out Vector3d nAxis, out int exactAxisKind))
+                return Fail(MeshSlicerStatus.InvalidInput, "SliceDirection must be finite and non-zero.");
+            if (MaxSlices < 0)
+                return Fail(MeshSlicerStatus.InvalidInput, "MaxSlices must not be negative.");
+            if (MaxSegmentsPerSlice < 0)
+                return Fail(MeshSlicerStatus.InvalidInput, "MaxSegmentsPerSlice must not be negative.");
+
+            PlaneFrame = new Frame3d(Vector3d.Zero, uAxis, vAxis, nAxis);
+
+            if (SliceHeights != null) {
+                if (SliceHeights.Length > MaxSlices)
+                    return Fail(MeshSlicerStatus.InvalidInput, "SliceHeights length exceeds MaxSlices (" + MaxSlices + ").");
+                for (int i = 0; i < SliceHeights.Length; ++i) {
+                    if (!MathUtil.IsFinite(SliceHeights[i]))
+                        return Fail(MeshSlicerStatus.InvalidInput, "SliceHeights contains a non-finite value at index " + i + ".");
+                }
+            } else if (SliceCount > 0) {
+                if (SliceCount > MaxSlices)
+                    return Fail(MeshSlicerStatus.InvalidInput, "SliceCount exceeds MaxSlices (" + MaxSlices + ").");
+            } else if (!(SliceStep > 0.0) || !MathUtil.IsFinite(SliceStep)) {
+                return Fail(MeshSlicerStatus.InvalidInput, "Specify SliceHeights, SliceCount > 0, or finite SliceStep > 0.");
+            }
+
+            if (IsCancelled(null))
+                return Fail(MeshSlicerStatus.Cancelled, "Cancelled before slicing.");
+
+            int maxVid = Mesh.MaxVertexID;
+            int[] vidToLocal = new int[maxVid];
+            for (int i = 0; i < maxVid; ++i)
+                vidToLocal[i] = -1;
+
+            // Gather used vertices only (unused far vertices must not inflate bounds or scale exponent).
+            int localCount = 0;
+            double maxAbs = 0.0;
+            bool hasTris = false;
+            foreach (int tid in Mesh.TriangleIndices()) {
+                hasTris = true;
+                Index3i tri = Mesh.GetTriangle(tid);
+                for (int k = 0; k < 3; ++k) {
+                    int vid = tri[k];
+                    if (vidToLocal[vid] >= 0)
+                        continue;
+                    Vector3d p = Mesh.GetVertex(vid);
+                    if (!p.IsFinite)
+                        return Fail(MeshSlicerStatus.InvalidInput, "Mesh contains a non-finite vertex at ID " + vid + ".");
+                    vidToLocal[vid] = localCount++;
+                    double m = Math.Max(Math.Abs(p.x), Math.Max(Math.Abs(p.y), Math.Abs(p.z)));
+                    if (m > maxAbs)
+                        maxAbs = m;
+                }
+            }
+
+            if (!hasTris) {
+                if (SliceHeights != null && SliceHeights.Length > 0) {
+                    double[] emptyHeights = (double[])SliceHeights.Clone();
+                    Array.Sort(emptyHeights);
+                    var emptyLayers = new List<SliceLayer2d>(emptyHeights.Length);
+                    for (int i = 0; i < emptyHeights.Length; ++i)
+                        emptyLayers.Add(new SliceLayer2d(emptyHeights[i], new List<GeneralPolygon2d>(), 0.0, new List<PolyLine2d>(), 0));
+                    Layers = emptyLayers;
+                }
+                Status = MeshSlicerStatus.Success;
+                return Status;
+            }
+
+            int exp = maxAbs == 0.0 ? 0 : MathUtil.FloorLog2(maxAbs);
+
+            // Scale used vertices into [-2, 2]^3 by an exact power of two (bit-identical under 2^k scaling).
+            Vector3d[] scaledPts = new Vector3d[localCount];
+            Vector3d minS = new Vector3d(double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity);
+            Vector3d maxS = new Vector3d(double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity);
+            foreach (int vid in Mesh.VertexIndices()) {
+                int lv = vidToLocal[vid];
+                if (lv < 0)
+                    continue;
+                Vector3d p = Mesh.GetVertex(vid);
+                Vector3d ps = new Vector3d(ScaleByPow2(p.x, -exp), ScaleByPow2(p.y, -exp), ScaleByPow2(p.z, -exp));
+                scaledPts[lv] = ps;
+                if (ps.x < minS.x) minS.x = ps.x;
+                if (ps.y < minS.y) minS.y = ps.y;
+                if (ps.z < minS.z) minS.z = ps.z;
+                if (ps.x > maxS.x) maxS.x = ps.x;
+                if (ps.y > maxS.y) maxS.y = ps.y;
+                if (ps.z > maxS.z) maxS.z = ps.z;
+            }
+
+            // For exact coordinate-axis slices, projection is exact with zero subtraction or dot-product rounding.
+            // For arbitrary tilted directions, center around the scaled bounding box midpoint to avoid UTM cancellation.
+            bool useCenter = exactAxisKind == 0;
+            Vector3d centerS = useCenter
+                ? new Vector3d(0.5 * minS.x + 0.5 * maxS.x, 0.5 * minS.y + 0.5 * maxS.y, 0.5 * minS.z + 0.5 * maxS.z)
+                : Vector3d.Zero;
+            double originU = useCenter ? centerS.Dot(uAxis) : 0.0;
+            double originV = useCenter ? centerS.Dot(vAxis) : 0.0;
+            double originH = useCenter ? centerS.Dot(nAxis) : 0.0;
+
+            double[] vu = new double[localCount];
+            double[] vv = new double[localCount];
+            double[] vh = new double[localCount];
+            double hMinRel = double.PositiveInfinity;
+            double hMaxRel = double.NegativeInfinity;
+
+            for (int lv = 0; lv < localCount; ++lv) {
+                Vector3d ps = scaledPts[lv];
+                double uVal, vVal, hVal;
+                if (exactAxisKind != 0) {
+                    ProjectExactAxis(ps, exactAxisKind, out uVal, out vVal, out hVal);
+                } else {
+                    Vector3d d = ps - centerS;
+                    uVal = d.Dot(uAxis);
+                    vVal = d.Dot(vAxis);
+                    hVal = d.Dot(nAxis);
+                }
+                vu[lv] = uVal;
+                vv[lv] = vVal;
+                vh[lv] = hVal;
+                if (hVal < hMinRel) hMinRel = hVal;
+                if (hVal > hMaxRel) hMaxRel = hVal;
+            }
+
+            // Build sorted slice heights in both world space (for SliceLayer2d.Height) and shifted scaled space.
+            double[] worldHeights;
+            double[] sliceHRel;
+            if (!BuildSliceHeights(exp, originH, hMinRel, hMaxRel, out worldHeights, out sliceHRel))
+                return Status;
+
+            int numSlices = sliceHRel.Length;
+            if (numSlices == 0) {
+                Status = MeshSlicerStatus.Success;
+                return Status;
+            }
+
+            if (IsCancelled(null))
+                return Fail(MeshSlicerStatus.Cancelled, "Cancelled before triangle sorting.");
+
+            // Collect non-horizontal triangles and map each to its crossed slice interval [L0, L1] (hMin < h_k <= hMax).
+            var triList = new List<TriEntry>(Mesh.TriangleCount);
+            foreach (int tid in Mesh.TriangleIndices()) {
+                Index3i tv = Mesh.GetTriangle(tid);
+                int lv0 = vidToLocal[tv.a];
+                int lv1 = vidToLocal[tv.b];
+                int lv2 = vidToLocal[tv.c];
+                double h0 = vh[lv0], h1 = vh[lv1], h2 = vh[lv2];
+                double tMin = h0 < h1 ? (h0 < h2 ? h0 : h2) : (h1 < h2 ? h1 : h2);
+                double tMax = h0 > h1 ? (h0 > h2 ? h0 : h2) : (h1 > h2 ? h1 : h2);
+                if (tMin == tMax)
+                    continue; // All 3 vertices share the same height; symbolic perturbation classifies all identically.
+
+                int l0 = UpperBound(sliceHRel, tMin);
+                int l1 = UpperBound(sliceHRel, tMax) - 1;
+                if (l0 > l1)
+                    continue;
+
+                Index3i te = Mesh.GetTriEdges(tid);
+                triList.Add(new TriEntry {
+                    HMin = tMin,
+                    HMax = tMax,
+                    Tid = tid,
+                    V0 = lv0,
+                    V1 = lv1,
+                    V2 = lv2,
+                    E0 = te.a,
+                    E1 = te.b,
+                    E2 = te.c,
+                    L0 = l0,
+                    L1 = l1
+                });
+            }
+
+            // Sort triangles by (HMin, Tid) for deterministic sweep ordering.
+            TriEntry[] tris = triList.ToArray();
+            Array.Sort(tris, CompareTriEntry);
+
+            // Check MaxSegmentsPerSlice upfront using an O(N + L) difference array before any slice allocation.
+            long[] diff = new long[numSlices + 1];
+            for (int i = 0; i < tris.Length; ++i) {
+                diff[tris[i].L0]++;
+                diff[tris[i].L1 + 1]--;
+            }
+            long running = 0;
+            for (int l = 0; l < numSlices; ++l) {
+                running += diff[l];
+                if (running > MaxSegmentsPerSlice)
+                    return Fail(MeshSlicerStatus.InvalidInput,
+                        "Slice " + l + " (height " + worldHeights[l] + ") exceeds MaxSegmentsPerSlice (" + MaxSegmentsPerSlice + ").");
+            }
+
+            // Build CSR buckets of triangles starting at each layer L0.
+            int[] startCount = new int[numSlices];
+            for (int i = 0; i < tris.Length; ++i)
+                startCount[tris[i].L0]++;
+            int[] startOffset = new int[numSlices + 1];
+            for (int l = 0; l < numSlices; ++l)
+                startOffset[l + 1] = startOffset[l] + startCount[l];
+            int[] startWrite = new int[numSlices];
+            Array.Copy(startOffset, startWrite, numSlices);
+            int[] startTris = new int[tris.Length];
+            for (int i = 0; i < tris.Length; ++i)
+                startTris[startWrite[tris[i].L0]++] = i;
+
+            // Partition planes into deterministic contiguous chunks; each chunk carries in triangles spanning its start boundary.
+            int chunkCount = (Parallel && numSlices > 1 && tris.Length > 0)
+                ? Math.Min(numSlices, Math.Max(1, Environment.ProcessorCount * 2))
+                : 1;
+            int[] chunkStart = new int[chunkCount + 1];
+            for (int c = 0; c <= chunkCount; ++c)
+                chunkStart[c] = (int)((long)c * numSlices / chunkCount);
+
+            List<int>[]? carryOver = null;
+            if (chunkCount > 1) {
+                carryOver = new List<int>[chunkCount];
+                for (int c = 1; c < chunkCount; ++c)
+                    carryOver[c] = new List<int>();
+                for (int i = 0; i < tris.Length; ++i) {
+                    int l0 = tris[i].L0;
+                    int l1 = tris[i].L1;
+                    int c0 = ChunkOf(l0, chunkStart, chunkCount);
+                    int c1 = ChunkOf(l1, chunkStart, chunkCount);
+                    for (int c = c0 + 1; c <= c1; ++c)
+                        carryOver[c].Add(i);
+                }
+            }
+
+            SliceLayer2d[] results = new SliceLayer2d[numSlices];
+            bool[] layerOpen = new bool[numSlices];
+            int[] layerSegs = new int[numSlices];
+            object cancelLock = new object();
+            volatileBool cancelledFlag = new volatileBool();
+
+            void ProcessChunk(int ci, WorkerScratch scratch)
+            {
+                int first = chunkStart[ci];
+                int end = chunkStart[ci + 1];
+                List<int> active = scratch.Active;
+                active.Clear();
+                if (carryOver != null && ci > 0)
+                    active.AddRange(carryOver[ci]);
+
+                for (int l = first; l < end; ++l) {
+                    if (cancelledFlag.Value || IsCancelled(cancelLock)) {
+                        cancelledFlag.Value = true;
+                        return;
+                    }
+
+                    int b0 = startOffset[l];
+                    int b1 = startOffset[l + 1];
+                    for (int k = b0; k < b1; ++k)
+                        active.Add(startTris[k]);
+
+                    double hRel = sliceHRel[l];
+                    double worldH = worldHeights[l];
+
+                    // Compact active list while emitting directed intersection segments for layer l.
+                    List<SliceSeg> segs = scratch.Segs;
+                    segs.Clear();
+                    int write = 0;
+                    for (int ai = 0; ai < active.Count; ++ai) {
+                        int triIdx = active[ai];
+                        TriEntry tr = tris[triIdx];
+                        if (tr.L1 < l)
+                            continue;
+                        active[write++] = triIdx;
+                        EmitSegment(tr, vh, hRel, segs);
+                    }
+                    if (write < active.Count)
+                        active.RemoveRange(write, active.Count - write);
+
+                    if (segs.Count == 0) {
+                        results[l] = new SliceLayer2d(worldH, new List<GeneralPolygon2d>(), 0.0, new List<PolyLine2d>(), 0);
+                        layerOpen[l] = false;
+                        layerSegs[l] = 0;
+                        continue;
+                    }
+
+                    bool isOpen;
+                    SliceLayer2d layer = StitchAndNestLayer(
+                        worldH, hRel, exp, originU, originV, vu, vv, vh, segs, scratch, out isOpen);
+                    results[l] = layer;
+                    layerOpen[l] = isOpen;
+                    layerSegs[l] = segs.Count;
+                }
+            }
+
+            if (chunkCount == 1) {
+                ProcessChunk(0, new WorkerScratch());
+            } else {
+                gParallel.ForRange(chunkCount, () => new WorkerScratch(), ProcessChunk);
+            }
+
+            if (cancelledFlag.Value || IsCancelled(cancelLock))
+                return Fail(MeshSlicerStatus.Cancelled, "Cancelled during slicing.");
+
+            int openCount = 0;
+            long totalSegs = 0;
+            var outLayers = new List<SliceLayer2d>(numSlices);
+            for (int l = 0; l < numSlices; ++l) {
+                outLayers.Add(results[l]);
+                if (layerOpen[l])
+                    openCount++;
+                totalSegs += layerSegs[l];
+            }
+
+            Layers = outLayers;
+            OpenSliceCount = openCount;
+            TotalSegmentCount = totalSegs;
+            if (openCount > 0) {
+                Status = MeshSlicerStatus.OpenOrNonManifoldSlice;
+                Error = openCount + " slice plane(s) produced open chains or non-manifold junctions.";
+            } else {
+                Status = MeshSlicerStatus.Success;
+                Error = "";
+            }
+            return Status;
+        }
+
+        private sealed class volatileBool
+        {
+            public volatile bool Value;
+        }
+
+        private bool IsCancelled(object? cancelLock)
+        {
+            ProgressCancel? c = Cancel;
+            if (c == null)
+                return false;
+            if (cancelLock == null)
+                return c.Cancelled();
+            lock (cancelLock)
+                return c.Cancelled();
+        }
+
+        private MeshSlicerStatus Fail(MeshSlicerStatus status, string message)
+        {
+            Status = status;
+            Error = message;
+            Layers = new List<SliceLayer2d>();
+            OpenSliceCount = 0;
+            TotalSegmentCount = 0;
+            return status;
+        }
+
+        private bool BuildSliceHeights(
+            int exp,
+            double originH,
+            double hMinRel,
+            double hMaxRel,
+            out double[] worldHeights,
+            out double[] sliceHRel)
+        {
+            if (SliceHeights != null) {
+                int n = SliceHeights.Length;
+                worldHeights = (double[])SliceHeights.Clone();
+                Array.Sort(worldHeights);
+                sliceHRel = new double[n];
+                for (int i = 0; i < n; ++i) {
+                    double hs = ScaleByPow2(worldHeights[i], -exp);
+                    sliceHRel[i] = originH == 0.0 ? hs : hs - originH;
+                }
+                return true;
+            }
+
+            if (SliceCount > 0) {
+                double span = hMaxRel - hMinRel;
+                worldHeights = new double[SliceCount];
+                sliceHRel = new double[SliceCount];
+                for (int k = 0; k < SliceCount; ++k) {
+                    double hr = hMinRel + span * ((k + 0.5) / SliceCount);
+                    sliceHRel[k] = hr;
+                    worldHeights[k] = ScaleByPow2(originH == 0.0 ? hr : hr + originH, exp);
+                }
+                return true;
+            }
+
+            double stepS = ScaleByPow2(SliceStep, -exp);
+            if (!(stepS > 0.0) || !MathUtil.IsFinite(stepS)) {
+                Fail(MeshSlicerStatus.InvalidInput, "SliceStep is too small or overflows relative to the mesh scale.");
+                worldHeights = Array.Empty<double>();
+                sliceHRel = Array.Empty<double>();
+                return false;
+            }
+
+            double totalSpan = hMaxRel - hMinRel;
+            if (!(totalSpan > 0.0)) {
+                worldHeights = Array.Empty<double>();
+                sliceHRel = Array.Empty<double>();
+                return true;
+            }
+
+            double estCount = totalSpan / stepS;
+            if (!MathUtil.IsFinite(estCount) || estCount > MaxSlices + 1.0) {
+                Fail(MeshSlicerStatus.InvalidInput, "Uniform SliceStep generates more planes than MaxSlices (" + MaxSlices + ").");
+                worldHeights = Array.Empty<double>();
+                sliceHRel = Array.Empty<double>();
+                return false;
+            }
+
+            var wList = new List<double>();
+            var rList = new List<double>();
+            for (int k = 0; ; ++k) {
+                double hr = hMinRel + (k + 0.5) * stepS;
+                if (hr >= hMaxRel)
+                    break;
+                if (rList.Count >= MaxSlices) {
+                    Fail(MeshSlicerStatus.InvalidInput, "Uniform SliceStep exceeds MaxSlices (" + MaxSlices + ").");
+                    worldHeights = Array.Empty<double>();
+                    sliceHRel = Array.Empty<double>();
+                    return false;
+                }
+                rList.Add(hr);
+                wList.Add(ScaleByPow2(originH == 0.0 ? hr : hr + originH, exp));
+            }
+
+            worldHeights = wList.ToArray();
+            sliceHRel = rList.ToArray();
+            return true;
+        }
+
+        private static void EmitSegment(TriEntry tr, double[] vh, double hRel, List<SliceSeg> segs)
+        {
+            // Exact symbolic perturbation: vertex is above (+) iff vh >= hRel, below (-) iff vh < hRel.
+            bool a0 = vh[tr.V0] >= hRel;
+            bool a1 = vh[tr.V1] >= hRel;
+            bool a2 = vh[tr.V2] >= hRel;
+
+            int loneV, vB, vC;
+            int eLoneB, eLoneC;
+            bool loneAbove;
+
+            if (a0 != a1 && a0 != a2) {
+                loneV = tr.V0; vB = tr.V1; vC = tr.V2;
+                eLoneB = tr.E0; eLoneC = tr.E2;
+                loneAbove = a0;
+            } else if (a1 != a0 && a1 != a2) {
+                loneV = tr.V1; vB = tr.V2; vC = tr.V0;
+                eLoneB = tr.E1; eLoneC = tr.E0;
+                loneAbove = a1;
+            } else if (a2 != a0 && a2 != a1) {
+                loneV = tr.V2; vB = tr.V0; vC = tr.V1;
+                eLoneB = tr.E2; eLoneC = tr.E1;
+                loneAbove = a2;
+            } else {
+                return;
+            }
+
+            // Canonical vertex order (VLo < VHi) ensures adjacent triangles compute bit-identical edge intersections.
+            int lbLo = loneV < vB ? loneV : vB;
+            int lbHi = loneV < vB ? vB : loneV;
+            int lcLo = loneV < vC ? loneV : vC;
+            int lcHi = loneV < vC ? vC : loneV;
+
+            // Right-hand rule with outward-oriented triangle (loneV, vB, vC):
+            // interior lies on the LEFT of the directed segment (outer rings CCW, hole rings CW).
+            if (loneAbove) {
+                segs.Add(new SliceSeg {
+                    SrcEid = eLoneB, DstEid = eLoneC, TriId = tr.Tid,
+                    VLo = lbLo, VHi = lbHi, DstVLo = lcLo, DstVHi = lcHi
+                });
+            } else {
+                segs.Add(new SliceSeg {
+                    SrcEid = eLoneC, DstEid = eLoneB, TriId = tr.Tid,
+                    VLo = lcLo, VHi = lcHi, DstVLo = lbLo, DstVHi = lbHi
+                });
+            }
+        }
+
+        private static SliceLayer2d StitchAndNestLayer(
+            double worldH,
+            double hRel,
+            int exp,
+            double originU,
+            double originV,
+            double[] vu,
+            double[] vv,
+            double[] vh,
+            List<SliceSeg> segs,
+            WorkerScratch scratch,
+            out bool isOpenOrNonManifold)
+        {
+            isOpenOrNonManifold = false;
+            segs.Sort(CompareSliceSeg);
+
+            Dictionary<int, int> outStart = scratch.OutStart;
+            Dictionary<int, int> outCount = scratch.OutCount;
+            Dictionary<int, int> inDeg = scratch.InDeg;
+            outStart.Clear();
+            outCount.Clear();
+            inDeg.Clear();
+
+            int n = segs.Count;
+            for (int i = 0; i < n; ++i) {
+                int src = segs[i].SrcEid;
+                int dst = segs[i].DstEid;
+                if (!outCount.TryGetValue(src, out int oc)) {
+                    outStart[src] = i;
+                    outCount[src] = 1;
+                } else {
+                    outCount[src] = oc + 1;
+                    isOpenOrNonManifold = true; // Multiple outgoing segments on one mesh edge.
+                }
+                inDeg.TryGetValue(dst, out int ic);
+                inDeg[dst] = ic + 1;
+            }
+
+            if (!isOpenOrNonManifold) {
+                foreach (var kv in outCount) {
+                    if (!inDeg.TryGetValue(kv.Key, out int ic) || ic != kv.Value) {
+                        isOpenOrNonManifold = true;
+                        break;
+                    }
+                }
+                if (!isOpenOrNonManifold && inDeg.Count != outCount.Count)
+                    isOpenOrNonManifold = true;
+            }
+
+            List<bool> used = scratch.Used;
+            used.Clear();
+            for (int i = 0; i < n; ++i)
+                used.Add(false);
+
+            List<PolyLine2d> openChains = scratch.OpenChains;
+            openChains.Clear();
+            List<RingInfo> rings = scratch.Rings;
+            rings.Clear();
+
+            // 1. Trace open chains first (starting from vertices with outDeg > inDeg in canonical segment order).
+            for (int i = 0; i < n; ++i) {
+                if (used[i])
+                    continue;
+                int src = segs[i].SrcEid;
+                inDeg.TryGetValue(src, out int ic);
+                if (outCount[src] <= ic)
+                    continue;
+                TraceChain(i, segs, used, outStart, outCount, scratch, hRel, exp, originU, originV, vu, vv, vh, rings, openChains, ref isOpenOrNonManifold);
+            }
+
+            // 2. Trace remaining closed loops (and any residual open chains on non-manifold junctions).
+            for (int i = 0; i < n; ++i) {
+                if (used[i])
+                    continue;
+                TraceChain(i, segs, used, outStart, outCount, scratch, hRel, exp, originU, originV, vu, vv, vh, rings, openChains, ref isOpenOrNonManifold);
+            }
+
+            var outPolys = new List<GeneralPolygon2d>();
+            double netAreaS = 0.0;
+            if (rings.Count > 0) {
+                rings.Sort(CompareRingInfo);
+                // Nest every ring into the smallest strictly enclosing ring before it.
+                for (int i = 0; i < rings.Count; ++i) {
+                    RingInfo ri = rings[i];
+                    ri.Parent = -1;
+                    ri.Depth = 0;
+                    for (int j = i - 1; j >= 0; --j) {
+                        RingInfo rj = rings[j];
+                        if (!ContainsBox(rj.BoundsS, ri.BoundsS))
+                            continue;
+                        if (IsRingInsideRing(rj.ScaledPoly, ri.ScaledPoly)) {
+                            ri.Parent = j;
+                            ri.Depth = rj.Depth + 1;
+                            break;
+                        }
+                    }
+                    rings[i] = ri;
+                    netAreaS += ri.SignedAreaS;
+                }
+
+                // Emit even-depth rings as outer GeneralPolygon2d entries and odd-depth rings as their holes.
+                var polyByRingIdx = new Dictionary<int, GeneralPolygon2d>(rings.Count);
+                for (int i = 0; i < rings.Count; ++i) {
+                    if ((rings[i].Depth & 1) != 0)
+                        continue;
+                    Polygon2d outer = rings[i].WorldPoly;
+                    if (rings[i].SignedAreaS < 0.0)
+                        outer.Reverse();
+                    var gp = new GeneralPolygon2d(outer);
+                    polyByRingIdx[i] = gp;
+                    outPolys.Add(gp);
+                }
+                for (int i = 0; i < rings.Count; ++i) {
+                    if ((rings[i].Depth & 1) == 0)
+                        continue;
+                    int pIdx = rings[i].Parent;
+                    if (pIdx >= 0 && polyByRingIdx.TryGetValue(pIdx, out GeneralPolygon2d? parentPoly)) {
+                        Polygon2d hole = rings[i].WorldPoly;
+                        if (rings[i].SignedAreaS > 0.0)
+                            hole.Reverse();
+                        parentPoly.AddHole(hole, bCheckContainment: false, bCheckOrientation: false);
+                    } else {
+                        Polygon2d fallbackOuter = rings[i].WorldPoly;
+                        if (rings[i].SignedAreaS < 0.0)
+                            fallbackOuter.Reverse();
+                        outPolys.Add(new GeneralPolygon2d(fallbackOuter));
+                    }
+                }
+            }
+
+            double worldArea = ScaleAreaByPow2(netAreaS, exp);
+            var outOpen = openChains.Count > 0 ? new List<PolyLine2d>(openChains) : new List<PolyLine2d>();
+            return new SliceLayer2d(worldH, outPolys, worldArea, outOpen, n);
+        }
+
+        private static void TraceChain(
+            int startSegIdx,
+            List<SliceSeg> segs,
+            List<bool> used,
+            Dictionary<int, int> outStart,
+            Dictionary<int, int> outCount,
+            WorkerScratch scratch,
+            double hRel,
+            int exp,
+            double originU,
+            double originV,
+            double[] vu,
+            double[] vv,
+            double[] vh,
+            List<RingInfo> rings,
+            List<PolyLine2d> openChains,
+            ref bool isOpenOrNonManifold)
+        {
+            List<int> eids = scratch.ChainEids;
+            List<int> vLo = scratch.ChainVLo;
+            List<int> vHi = scratch.ChainVHi;
+            eids.Clear();
+            vLo.Clear();
+            vHi.Clear();
+
+            int startEid = segs[startSegIdx].SrcEid;
+            int minEid = startEid;
+            int curSegIdx = startSegIdx;
+            bool closed = false;
+
+            while (true) {
+                used[curSegIdx] = true;
+                SliceSeg seg = segs[curSegIdx];
+                if (seg.SrcEid < minEid)
+                    minEid = seg.SrcEid;
+                eids.Add(seg.SrcEid);
+                vLo.Add(seg.VLo);
+                vHi.Add(seg.VHi);
+
+                int nextEid = seg.DstEid;
+                if (nextEid == startEid) {
+                    closed = true;
+                    break;
+                }
+
+                if (!outStart.TryGetValue(nextEid, out int nextStart)) {
+                    // Open end.
+                    eids.Add(nextEid);
+                    vLo.Add(seg.DstVLo);
+                    vHi.Add(seg.DstVHi);
+                    isOpenOrNonManifold = true;
+                    break;
+                }
+
+                int nextCount = outCount[nextEid];
+                int chosen = -1;
+                for (int k = 0; k < nextCount; ++k) {
+                    int cand = nextStart + k;
+                    if (!used[cand]) {
+                        chosen = cand;
+                        break;
+                    }
+                }
+                if (chosen < 0) {
+                    // Reached an already-exhausted junction without returning to startEid.
+                    eids.Add(nextEid);
+                    vLo.Add(seg.DstVLo);
+                    vHi.Add(seg.DstVHi);
+                    isOpenOrNonManifold = true;
+                    break;
+                }
+                curSegIdx = chosen;
+            }
+
+            List<Vector2d> ringS = scratch.RingScaled;
+            List<Vector2d> ringW = scratch.RingWorld;
+            ringS.Clear();
+            ringW.Clear();
+
+            for (int i = 0; i < eids.Count; ++i) {
+                Vector2d ps = InterpolateEdge2d(vLo[i], vHi[i], hRel, vu, vv, vh);
+                if (ringS.Count == 0 || ringS[ringS.Count - 1] != ps) {
+                    ringS.Add(ps);
+                    ringW.Add(ToWorld2d(ps, exp, originU, originV));
+                }
+            }
+
+            if (!closed) {
+                if (ringW.Count >= 2)
+                    openChains.Add(new PolyLine2d(ringW));
+                return;
+            }
+
+            while (ringS.Count > 1 && ringS[ringS.Count - 1] == ringS[0]) {
+                ringS.RemoveAt(ringS.Count - 1);
+                ringW.RemoveAt(ringW.Count - 1);
+            }
+
+            if (ringS.Count < 3)
+                return; // Zero-area single-vertex or collinear grazing contact on a manifold mesh.
+
+            double signedAreaS = ShiftedSignedArea(ringS);
+            if (signedAreaS == 0.0 || !MathUtil.IsFinite(signedAreaS))
+                return;
+
+            AxisAlignedBox2d boundsS = AxisAlignedBox2d.Empty;
+            Vector2d lexMin = ringS[0];
+            for (int i = 0; i < ringS.Count; ++i) {
+                Vector2d p = ringS[i];
+                boundsS.Contain(p);
+                if (p.x < lexMin.x || (p.x == lexMin.x && p.y < lexMin.y))
+                    lexMin = p;
+            }
+
+            rings.Add(new RingInfo {
+                WorldPoly = new Polygon2d(ringW),
+                ScaledPoly = new Polygon2d(ringS),
+                BoundsS = boundsS,
+                SignedAreaS = signedAreaS,
+                AbsAreaS = Math.Abs(signedAreaS),
+                LexMinS = lexMin,
+                MinEid = minEid,
+                Parent = -1,
+                Depth = 0
+            });
+        }
+
+        private static Vector2d InterpolateEdge2d(int lo, int hi, double hRel, double[] vu, double[] vv, double[] vh)
+        {
+            double h0 = vh[lo];
+            double h1 = vh[hi];
+            if (h0 == hRel)
+                return new Vector2d(vu[lo], vv[lo]);
+            if (h1 == hRel)
+                return new Vector2d(vu[hi], vv[hi]);
+            double t = MathUtil.Clamp((hRel - h0) / (h1 - h0), 0.0, 1.0);
+            double u = vu[lo] + t * (vu[hi] - vu[lo]);
+            double v = vv[lo] + t * (vv[hi] - vv[lo]);
+            return new Vector2d(u, v);
+        }
+
+        private static Vector2d ToWorld2d(Vector2d ps, int exp, double originU, double originV)
+        {
+            double u = originU == 0.0 ? ps.x : originU + ps.x;
+            double v = originV == 0.0 ? ps.y : originV + ps.y;
+            return new Vector2d(ScaleByPow2(u, exp), ScaleByPow2(v, exp));
+        }
+
+        private static double ShiftedSignedArea(List<Vector2d> pts)
+        {
+            Vector2d p0 = pts[0];
+            double sum = 0.0;
+            int n = pts.Count;
+            for (int i = 1; i < n - 1; ++i) {
+                double ax = pts[i].x - p0.x;
+                double ay = pts[i].y - p0.y;
+                double bx = pts[i + 1].x - p0.x;
+                double by = pts[i + 1].y - p0.y;
+                sum += ax * by - ay * bx;
+            }
+            return 0.5 * sum;
+        }
+
+        private static bool ContainsBox(AxisAlignedBox2d outer, AxisAlignedBox2d inner)
+        {
+            return inner.Min.x >= outer.Min.x && inner.Max.x <= outer.Max.x &&
+                   inner.Min.y >= outer.Min.y && inner.Max.y <= outer.Max.y;
+        }
+
+        private static bool IsRingInsideRing(Polygon2d outer, Polygon2d inner)
+        {
+            int n = inner.VertexCount;
+            for (int i = 0; i < n; ++i) {
+                Vector2d mid = 0.5 * (inner[i] + inner[(i + 1) % n]);
+                int cls = PointInPolygonExact(outer, mid);
+                if (cls > 0)
+                    return true;
+                if (cls < 0)
+                    return false;
+            }
+            for (int i = 0; i < n; ++i) {
+                int cls = PointInPolygonExact(outer, inner[i]);
+                if (cls > 0)
+                    return true;
+                if (cls < 0)
+                    return false;
+            }
+            return false;
+        }
+
+        private static int PointInPolygonExact(Polygon2d poly, Vector2d p)
+        {
+            int winding = 0;
+            int n = poly.VertexCount;
+            for (int i = 0; i < n; ++i) {
+                Vector2d a = poly[i];
+                Vector2d b = poly[(i + 1) % n];
+                int orient = ExactPredicates.Orient2d(a, b, p);
+                if (orient == 0 && OnSegmentBox(a, b, p))
+                    return 0;
+                if (a.y <= p.y) {
+                    if (b.y > p.y && orient > 0)
+                        winding++;
+                } else {
+                    if (b.y <= p.y && orient < 0)
+                        winding--;
+                }
+            }
+            return winding != 0 ? 1 : -1;
+        }
+
+        private static bool OnSegmentBox(Vector2d a, Vector2d b, Vector2d p)
+        {
+            return p.x >= Math.Min(a.x, b.x) && p.x <= Math.Max(a.x, b.x) &&
+                   p.y >= Math.Min(a.y, b.y) && p.y <= Math.Max(a.y, b.y);
+        }
+
+        private static int UpperBound(double[] sorted, double value)
+        {
+            int lo = 0;
+            int hi = sorted.Length;
+            while (lo < hi) {
+                int mid = lo + ((hi - lo) >> 1);
+                if (sorted[mid] <= value)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            return lo;
+        }
+
+        private static int ChunkOf(int layerIdx, int[] chunkStart, int chunkCount)
+        {
+            int lo = 0;
+            int hi = chunkCount - 1;
+            while (lo < hi) {
+                int mid = (lo + hi + 1) >> 1;
+                if (chunkStart[mid] <= layerIdx)
+                    lo = mid;
+                else
+                    hi = mid - 1;
+            }
+            return lo;
+        }
+
+        private static int CompareTriEntry(TriEntry a, TriEntry b)
+        {
+            int c = a.HMin.CompareTo(b.HMin);
+            return c != 0 ? c : a.Tid.CompareTo(b.Tid);
+        }
+
+        private static int CompareSliceSeg(SliceSeg a, SliceSeg b)
+        {
+            int c = a.SrcEid.CompareTo(b.SrcEid);
+            if (c != 0) return c;
+            c = a.DstEid.CompareTo(b.DstEid);
+            return c != 0 ? c : a.TriId.CompareTo(b.TriId);
+        }
+
+        private static int CompareRingInfo(RingInfo a, RingInfo b)
+        {
+            int c = b.AbsAreaS.CompareTo(a.AbsAreaS);
+            if (c != 0) return c;
+            c = a.LexMinS.x.CompareTo(b.LexMinS.x);
+            if (c != 0) return c;
+            c = a.LexMinS.y.CompareTo(b.LexMinS.y);
+            if (c != 0) return c;
+            return a.MinEid.CompareTo(b.MinEid);
+        }
+
+        private static bool TryBuildOrthonormalBasis(
+            Vector3d rawDir,
+            out Vector3d uAxis,
+            out Vector3d vAxis,
+            out Vector3d nAxis,
+            out int exactAxisKind)
+        {
+            exactAxisKind = 0;
+            if (rawDir.x == 0.0 && rawDir.y == 0.0 && rawDir.z != 0.0) {
+                if (rawDir.z > 0.0) {
+                    exactAxisKind = 3;
+                    uAxis = Vector3d.AxisX; vAxis = Vector3d.AxisY; nAxis = Vector3d.AxisZ;
+                } else {
+                    exactAxisKind = -3;
+                    uAxis = Vector3d.AxisY; vAxis = Vector3d.AxisX; nAxis = -Vector3d.AxisZ;
+                }
+                return true;
+            }
+            if (rawDir.y == 0.0 && rawDir.z == 0.0 && rawDir.x != 0.0) {
+                if (rawDir.x > 0.0) {
+                    exactAxisKind = 1;
+                    uAxis = Vector3d.AxisY; vAxis = Vector3d.AxisZ; nAxis = Vector3d.AxisX;
+                } else {
+                    exactAxisKind = -1;
+                    uAxis = Vector3d.AxisZ; vAxis = Vector3d.AxisY; nAxis = -Vector3d.AxisX;
+                }
+                return true;
+            }
+            if (rawDir.x == 0.0 && rawDir.z == 0.0 && rawDir.y != 0.0) {
+                if (rawDir.y > 0.0) {
+                    exactAxisKind = 2;
+                    uAxis = Vector3d.AxisZ; vAxis = Vector3d.AxisX; nAxis = Vector3d.AxisY;
+                } else {
+                    exactAxisKind = -2;
+                    uAxis = Vector3d.AxisX; vAxis = Vector3d.AxisZ; nAxis = -Vector3d.AxisY;
+                }
+                return true;
+            }
+
+            if (!TrySafeNormalize(rawDir, out nAxis)) {
+                uAxis = Vector3d.Zero;
+                vAxis = Vector3d.Zero;
+                return false;
+            }
+
+            Vector3d pick = Math.Abs(nAxis.x) < 0.9 ? Vector3d.AxisX : Vector3d.AxisY;
+            Vector3d ortho = pick - pick.Dot(nAxis) * nAxis;
+            TrySafeNormalize(ortho, out uAxis);
+            TrySafeNormalize(nAxis.Cross(uAxis), out vAxis);
+            return true;
+        }
+
+        private static void ProjectExactAxis(Vector3d p, int axisKind, out double u, out double v, out double h)
+        {
+            switch (axisKind) {
+                case 3:  u = p.x; v = p.y; h = p.z; return;
+                case -3: u = p.y; v = p.x; h = -p.z; return;
+                case 1:  u = p.y; v = p.z; h = p.x; return;
+                case -1: u = p.z; v = p.y; h = -p.x; return;
+                case 2:  u = p.z; v = p.x; h = p.y; return;
+                default: u = p.x; v = p.z; h = -p.y; return;
+            }
+        }
+
+        internal static bool TrySafeNormalize(Vector3d vec, out Vector3d unit)
+        {
+            double maxC = Math.Max(Math.Abs(vec.x), Math.Max(Math.Abs(vec.y), Math.Abs(vec.z)));
+            if (maxC == 0.0 || !MathUtil.IsFinite(maxC)) {
+                unit = Vector3d.Zero;
+                return false;
+            }
+            if (vec.LengthSquared == 1.0) {
+                unit = vec;
+                return true;
+            }
+            int exp = MathUtil.FloorLog2(maxC);
+            Vector3d scaled = new Vector3d(
+                ScaleByPow2(vec.x, -exp),
+                ScaleByPow2(vec.y, -exp),
+                ScaleByPow2(vec.z, -exp));
+            unit = scaled / scaled.Length;
+            return true;
+        }
+
+        internal static double ScaleByPow2(double v, int exp)
+        {
+            if (v == 0.0 || exp == 0)
+                return v;
+            while (exp > 1023) {
+                v *= BitConverter.Int64BitsToDouble((long)(1023 + 1023) << 52);
+                exp -= 1023;
+            }
+            while (exp < -1022) {
+                v *= BitConverter.Int64BitsToDouble((long)(-1022 + 1023) << 52);
+                exp += 1022;
+            }
+            return v * BitConverter.Int64BitsToDouble((long)(exp + 1023) << 52);
+        }
+
+        internal static double ScaleAreaByPow2(double areaS, int exp)
+        {
+            if (areaS == 0.0 || exp == 0)
+                return areaS;
+            double v = areaS;
+            int e = exp;
+            while (e > 511) {
+                v *= BitConverter.Int64BitsToDouble((long)(1022 + 1023) << 52);
+                e -= 511;
+            }
+            while (e < -511) {
+                v *= BitConverter.Int64BitsToDouble((long)(-1022 + 1023) << 52);
+                e += 511;
+            }
+            return v * BitConverter.Int64BitsToDouble((long)(2 * e + 1023) << 52);
+        }
+    }
+}
