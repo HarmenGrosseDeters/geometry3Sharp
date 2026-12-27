@@ -94,7 +94,7 @@ GeodesicPathStatus flipStatus = flipOut.Compute(vStart, vEnd);
 | `PolyhedralGeodesicDistance` (`TracePath`) | `2.236068` | `0.000e+00 %` | Exact unfolded polyline |
 | `MeshGeodesicPath` (FlipOut) | `2.236068` | `0.000e+00 %` | Exact intrinsic shortest path |
 
-For smooth curves directly inside an intrinsic manifold, `MeshGeodesicBezier` runs De Casteljau subdivision along exact surface geodesics (`4.207933` curve length, `2.634e-09` max surface deviation on the procedural parabolic dome):
+For smooth curves directly inside an intrinsic manifold, `MeshGeodesicBezier` runs De Casteljau subdivision along exact surface geodesics (`4.207933` curve length, max surface deviation below `1e-8` on the procedural parabolic dome):
 
 <!-- snippet: Tutorial07DMesh3ProvenanceAndGeodesicsExample.cs#t07_geodesic_bezier -->
 ```csharp

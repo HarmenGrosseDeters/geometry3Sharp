@@ -573,14 +573,15 @@ namespace gs
         /// <summary> MarkLostSurface: the share of the input's area above which ResultLosses has OuterSurface </summary>
         public const double LostSurfaceMarkShare = 0.01;
         /// <summary>
-        /// A result that lacks more of the input's surface than this share of its area is refused (default 0.1): Apply() is false, ResultReason is SurfaceLost, and the clean result stays in Mesh with its marks, for a
+        /// A result that lacks more of the input's surface than this share is refused (default 0.1): Apply() is false, ResultReason is SurfaceLost, and the clean result stays in Mesh with its marks, for a
         /// caller that wants to look at it. GoneSurfaceShare is compared. Asked is only a result that would be a success, after every attempt that may replace it (RepairLostSurface, WrapInput), and only where
         /// MarkLostSurface has measured. 1: never refused. From 0 to 1, else Apply() throws
         /// </summary>
         public double MaxLostSurfaceShare = 0.1;
         /// <summary>
-        /// MaxLostSurfaceShare: the share of the input's area that is gone: as LostSurfaceShare, but at GoneSurfaceTolerance, so that surface that the repair moved a little does not count (where the winding number of the
-        /// input decides nothing, LostSurfaceShare counts it). It is at most LostSurfaceShare, and only measured where that is above MaxLostSurfaceShare: NaN otherwise, or if a cancel ended it (nothing is refused then)
+        /// MaxLostSurfaceShare: the share of the input's surface that is gone, as a share of what the result could show of it. Unlike LostSurfaceShare it counts triangles with the same three corners once (sheets stored with both
+        /// sides, bodies stored several times), leaves out surface deep in the result's solid (a body inside another one), and asks at GoneSurfaceTolerance, so that surface that the repair moved a little does not count. It can
+        /// be more or less than LostSurfaceShare. Only measured where that is above LostSurfaceMarkShare (or above MaxLostSurfaceShare, if that is less) and MaxLostSurfaceShare is below 1: NaN otherwise, or if a cancel ended it (nothing is refused then)
         /// </summary>
         public double GoneSurfaceShare { get; private set; } = double.NaN;
         /// <summary> GoneSurfaceShare: the distance from the result beyond which surface is gone, relative to the diagonal of the input's largest part; at least a cell of the grid that made the result </summary>
@@ -647,7 +648,7 @@ namespace gs
         public bool MeasureFilledSpace = false;
         /// <summary>
         /// MeasureFilledSpace: the share (0 to 1) of the input's area in front of which a large empty space, open to the outside, is solid in the result although its opening was no hole in the
-        /// surface, eg an attic between beams that got a false floor. A hole closed from open edge to open edge does not count, nor do gaps narrower than 1.5 % of the diagonal and rooms that
+        /// surface, eg an attic between beams that got a false floor. A hole closed from open edge to open edge (at least 75 % of the new surface's rim) does not count, nor do gaps narrower than 1.5 % of the diagonal and rooms that
         /// are closed all around. 0 for most results; from about 0.001 on it is worth a look at the result. NaN if not measured, if there is no result, or if cancelled
         /// </summary>
         public double FilledSpaceShare { get; private set; } = double.NaN;
@@ -773,7 +774,7 @@ namespace gs
         /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap), "solidify.finish" (post-processing a solidify that was
         /// stopped on self-intersections, if the wrap failed) and "clusters" (per-cluster repair in apply_checked_whole, #1930, when it runs). After the stages (#2432): "rest" (from the stages' last phase to their end),
         /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "completion" (SolidifyResolved, LostPartsPutBack: the final checks once more with that step), "result_iou" (ResultVolumeIoU), "nesting" (the check of
-        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface" and "thickened_surface" (MarkLostSurface) and "surface.share", ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
+        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface" and "thickened_surface" (MarkLostSurface) and "surface.share", ".try" (a coarse wrap first), ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
         /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
         /// "wrap." names, follow each other, so with the time from Apply()'s start to its first phase counted in that phase they add up to
         /// the whole Apply(), up to a millisecond per phase (the "exact." and the solidify's own phases are parts of "exact" and "solidify";

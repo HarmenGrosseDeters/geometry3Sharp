@@ -191,7 +191,12 @@ namespace g3cli.Tests
             Assert.Contains(r["warnings"].AsArray().Select(S), w => w == "the repair lost open surface (eg a sheet) of the input: " +
                 (100 * D(r["lost_surface_share"])).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of its area");
 
-            (_, r) = Run("qa", input, "--repair-mode", "robust", "--output", m.Path_("fin_qa.obj"), "--compact");
+            // (a loss below the limit)
+            string small = m.Path_("small_fin.obj");
+            foreach (int v in new[] { p, q, s, t })
+                a.SetVertex(v, new Vector3d(a.GetVertex(v).x, 0, 0.3 * a.GetVertex(v).z));
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(small, a, WriteOptions.Defaults).code);
+            (_, r) = Run("qa", small, "--repair-mode", "robust", "--output", m.Path_("fin_qa.obj"), "--compact");
             Assert.True(B(r["repair_actions"]["succeeded"]));
             Assert.Equal(new[] { "open_surface" }, r["repair_actions"]["result_losses"].AsArray().Select(S));
             Assert.Contains(r["warnings"].AsArray().Select(S), w => w.StartsWith("the repair lost open surface"));
@@ -213,7 +218,7 @@ namespace g3cli.Tests
             MeshTransforms.Translate(plate, 0, 0, 1.08);
             new MeshEditor(a).AppendMesh(plate);
             var repair = new MeshRobustRepair(a) {
-                RepairF = x => TestMeshes.CubeMesh(Vector3d.Zero), PassThroughCleanParts = false, ExactResolve = false, CheckLostComponents = false, MinVolumeIoU = 0
+                RepairF = x => TestMeshes.CubeMesh(Vector3d.Zero), PassThroughCleanParts = false, ExactResolve = false, CheckLostComponents = false, MinVolumeIoU = 0, MaxLostSurfaceShare = 1
             };
             Assert.True(repair.Apply(), repair.ResultReason);
             var o = new JsonObject();

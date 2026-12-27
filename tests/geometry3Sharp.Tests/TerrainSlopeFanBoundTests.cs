@@ -279,8 +279,10 @@ namespace geometry3Sharp.Tests
             var own = make(4096);
             own.Compute();
             Assert.Equal(1, own.Attempts);
-            // (at the default margin the first build is raised once, to the 8e-6 the exact envelope needs)
+            // (at the default margin the first build is raised once, to the 8e-6 the exact envelope needs; with one plane for the toe's
+            // side on both sides of the ramp's start it needs no more than the default)
             var atDefault = make(4096);
+            atDefault.NoStraightRuns = true;
             atDefault.SlopeMargin = new TerrainSlopeDesign().SlopeMargin;
             Assert.True(atDefault.Compute(), atDefault.Message);
             Assert.Equal(2, atDefault.Attempts);
