@@ -239,7 +239,7 @@ def run(cases, out, data, modes):
                 emit(w, {**head, "tris": load["tris"], **row, **damage})
             if modes == ["robust"]:
                 for m, cause in CURES.items():
-                    if row.get(cause) or row["verdict"] == "timeout":
+                    if row.get(cause):
                         emit(w, {**head, "tris": load["tris"], **repair_and_judge(src, m, td), **damage})
             if not measured:        # (no result to judge: the file is measured against itself, so that it is not missing among the solids)
                 j, ms, late, crashed, _ = ra._run_subprocess_json([ra.JUDGE_BIN, src, src], JUDGE_TIMEOUT_S)
