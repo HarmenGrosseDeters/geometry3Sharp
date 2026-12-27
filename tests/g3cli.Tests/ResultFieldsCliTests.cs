@@ -225,6 +225,39 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void LossWarning_NamesAClosedSpaceThatIsPartlyFilled()
+        {
+            // a cube of 2 x 2 x 2 cells without the one at the corner, and over the notch the outer faces of the cube again: a file that does not say whether the notch is solid
+            // (the walls of the notch have vertices of their own, 27 to 53: an edge of a DMesh3 has two triangles at the most)
+            var a = new DMesh3();
+            for (int i = 0; i < 54; ++i)
+                a.AppendVertex(new Vector3d(i / 9 % 3, i / 3 % 3, i % 3));
+            int[] step = { 9, 3, 1 };
+            for (int cell = 0; cell < 8; ++cell) {
+                for (int axis = 0; axis < 3; ++axis) {
+                    int[] c = { cell >> 2, cell >> 1 & 1, cell & 1 };
+                    bool upper = c[axis] == 1;
+                    int u = step[(axis + 1) % 3], v = step[(axis + 2) % 3], low = 9 * c[0] + 3 * c[1] + c[2], up = low + step[axis];
+                    void quad(int o, bool outward) { a.AppendTriangle(o, outward ? o + u : o + v, o + u + v); a.AppendTriangle(o, o + u + v, outward ? o + v : o + u); }
+                    if (upper)
+                        quad(up, true);         // (the outer faces, over the notch too)
+                    else
+                        quad(low, false);
+                    if (cell == 7)
+                        quad(27 + low, true);       // (the walls of the notch: outward from the cells beside it)
+                }
+            }
+            Assert.Equal(2 * 27, a.TriangleCount);
+            var repair = new MeshRobustRepair(a);
+            Assert.True(repair.Apply(), repair.ResultReason);
+            var o = new JsonObject();
+            Commands.AddLosses(o, repair);
+            Assert.Contains("divided_space", o["result_losses"].AsArray().Select(S));
+            Assert.InRange(D(o["divided_space_share"]), 0.02, 0.08);        // (half of 1 of 8 at the most)
+            Assert.Contains("the repair filled a part of a space that the file closes on all sides (eg a notch with its own walls and faces over it): at least ", Commands.LossWarning(repair));
+        }
+
+        [Fact]
         public void LossWarning_CountsLostBodies()
         {
             // a hollow cube, and in its hollow a plate far thinner than a cell that crosses itself (a vertex of its top pushed through its bottom): it cannot be put back
