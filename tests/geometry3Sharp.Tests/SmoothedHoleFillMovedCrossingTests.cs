@@ -107,26 +107,123 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
         }
 
-        // a body that stands through the wedge from the start. Beside the hole that crossing is no fault of the fill, so the fill is kept as before. At (0.1, 0.1) only
-        // triangles that the fill takes away meet the body, and at (0.1, 0.9) none that it touches: there the crossing that the fill makes is a new one
+        // a body that stands through the wedge from the start: a box, the same box as single triangles, a plate of small triangles
+        static DMesh3 Body(int kind, double x, double y)
+        {
+            var size = new Vector3d(0.01, 0.01, 0.1);
+            MeshGenerator g = kind < 2
+                ? new TrivialBox3Generator { Box = new Box3d(new Vector3d(x, y, 0), size), NoSharedVertices = kind == 1 }
+                : new GridBox3Generator { Box = new Box3d(new Vector3d(x, y, 0), new Vector3d(0.01, 0.3, 0.1)), EdgeVertices = 12, NoSharedVertices = false };
+            g.Generate();
+            return g.MakeDMesh();
+        }
+
+        // true if a triangle that the fill added or moved intersects another one: by position, not by id
+        static bool TheFillCrosses(DMesh3 before, DMesh3 m)
+        {
+            string Key(DMesh3 mesh, int t) => string.Join(" ", Enumerable.Range(0, 3).Select(j => mesh.GetVertex(mesh.GetTriangle(t)[j])).Select(v => $"{v.x:R},{v.y:R},{v.z:R}").OrderBy(v => v, StringComparer.Ordinal));
+            var old = new HashSet<string>(before.TriangleIndices().Select(t => Key(before, t)));
+            return MeshRepairMetrics.SelfIntersectionPairs(m).Any(p => !old.Contains(Key(m, p.a)) || !old.Contains(Key(m, p.b)));
+        }
+
+        // The fill pulls the wedge through its other side, body or not. At (1, 0.55) and (0.1, 0.1) the body crosses what the fill moves or takes away, and at (0.1, 0.9)
+        // nothing that it touches: the crossing with the other side is a new one in all three (#4383)
         [Theory]
-        [InlineData(1, 0.55, true)]
-        [InlineData(0.1, 0.1, true)]
-        [InlineData(0.1, 0.9, false)]
-        public void WhereTheMeshCrossedBefore_TheFillIsKept(double x, double y, bool kept)
+        [InlineData(0, 1, 0.55)] [InlineData(0, 0.1, 0.1)] [InlineData(0, 0.1, 0.9)]
+        [InlineData(1, 1, 0.55)] [InlineData(2, 1, 0.55)]
+        public void ANewCrossing_IsRefused_AlsoWhereABodyCrossesTheMeshBefore(int kind, double x, double y)
         {
             DMesh3 m = Wedge(0.7, 8, 9, 1, 0.39, 70);
-            var g = new TrivialBox3Generator { Box = new Box3d(new Vector3d(x, y, 0), new Vector3d(0.01, 0.01, 0.1)), NoSharedVertices = false };
-            g.Generate();
-            new MeshEditor(m).AppendMesh(g.MakeDMesh());
+            int[] rim = Assert.Single(new MeshBoundaryLoops(m)).Vertices;
+            new MeshEditor(m).AppendMesh(Body(kind, x, y));
             Assert.True(MeshRepairMetrics.HasSelfIntersections(m));
             DMesh3 before = new DMesh3(m);
+            var f = new SmoothedHoleFill(m, EdgeLoop.FromVertices(m, rim)) { TargetEdgeLength = 3.0 / 8 };
+            Assert.False(f.Apply());
+            Assert.True(f.FillCrossedMesh);
+            AssertFilledOrAsBefore(before, m, false);
+        }
+
+        // The fill of this wedge is right, and it moves the mesh. A body that stood through it before is no reason to refuse it, wherever it stands and whatever
+        // triangle of it is crossed afterwards. Where the fill moved a triangle that crosses the body, FillCrossedMesh says so
+        [Theory]
+        [InlineData(0)] [InlineData(1)] [InlineData(2)]
+        public void AnOldCrossing_IsNoReasonToRefuse_ButIsNamed(int kind)
+        {
+            int named = 0, all = 0;
+            for (int i = 0; i < 9; ++i)
+                for (int j = 0; j < 6; ++j) {
+                    DMesh3 m = Wedge(0.9, 10, 9, 1.28, 0.38, 30);
+                    int[] rim = Assert.Single(new MeshBoundaryLoops(m)).Vertices;
+                    new MeshEditor(m).AppendMesh(Body(kind, 0.83 + 0.1 * i, 0.03 + 0.13 * j));
+                    if (!MeshRepairMetrics.HasSelfIntersections(m)) continue;       // (the body stands in the hole)
+                    DMesh3 before = new DMesh3(m);
+                    var f = new SmoothedHoleFill(m, EdgeLoop.FromVertices(m, rim)) { TargetEdgeLength = 0.3 };
+                    Assert.True(f.Apply());
+                    Assert.Equal(TheFillCrosses(before, m), f.FillCrossedMesh);
+                    if (f.FillCrossedMesh) named++;
+                    all++;
+                }
+            Assert.InRange(named, 1, all - 1);
+        }
+
+        // The same with a body that is crossed at other triangles after the fill than before: a sphere of small triangles, and a tetrahedron of single triangles, which
+        // only their places connect
+        [Theory]
+        [InlineData(4.331515904111563, 11, 5, 1.481323457779979, 0.24214385028097027, 102222, 0.2, 50.0 / 33, 7.0 / 15, -1, 0.04832786102235684, false)]
+        [InlineData(4.084883935230265, 12, 5, 1.1183849408376891, 0.2190996037419418, 101271, 0.2, 23.0 / 18, 7.0 / 15, -1, 0.06430277631352785, false)]
+        [InlineData(5.32992412435353, 10, 9, 1.1023180902015035, 0.23258029992346668, 100890, 0.3, 2.0 / 3, 7.0 / 27, -1, 0.021093260385989413, true)]
+        public void AnOldCrossing_ThatGoesToOtherTriangles_IsNoReasonToRefuse(double degrees, int n, int k, double at, double hole, int seed, double length, double x, double y, int side, double size, bool single)
+        {
+            DMesh3 m = Wedge(degrees, n, k, at, hole, seed), body;
+            int[] rim = Assert.Single(new MeshBoundaryLoops(m)).Vertices;
+            var c = new Vector3d(x, y, side * Math.Tan(degrees * Math.PI / 360) * y);
+            if (single) {
+                Vector3d normal = m.GetTriNormal(m.TriangleIndices().OrderBy(t => m.GetTriCentroid(t).DistanceSquared(c)).First());
+                Vector3d u = normal.UnitCross(Vector3d.AxisX), w = normal.Cross(u);
+                Vector3d[] p = { c - size * normal + 0.3 * size * u, c - size * normal - 0.2 * size * u + 0.2 * size * w, c - size * normal - 0.2 * size * u - 0.2 * size * w, c + size * normal };
+                body = new DMesh3();
+                foreach (Index3i t in new[] { new Index3i(0, 2, 1), new Index3i(0, 1, 3), new Index3i(1, 2, 3), new Index3i(2, 0, 3) })
+                    body.AppendTriangle(body.AppendVertex(p[t.a]), body.AppendVertex(p[t.b]), body.AppendVertex(p[t.c]));
+            } else {
+                body = new Sphere3Generator_NormalizedCube { Radius = 3 * size, EdgeVertices = 12 }.Generate().MakeDMesh();
+                MeshTransforms.Translate(body, c);
+            }
+            new MeshEditor(m).AppendMesh(body);
+            var f = new SmoothedHoleFill(m, EdgeLoop.FromVertices(m, rim)) { TargetEdgeLength = length };
+            Assert.True(f.Apply());
+            Assert.True(f.FillCrossedMesh);
+        }
+
+        // one side of the wedge goes through the other one beside the hole
+        [Fact]
+        public void WhereTheWedgeCrossedItselfBefore_TheFillIsKeptAndNamed()
+        {
+            DMesh3 m = Wedge(0.7, 8, 9, 1, 0.39, 70);
+            int v = m.VertexIndices().OrderBy(i => m.GetVertex(i).DistanceSquared(new Vector3d(0.25, 2.0 / 9, 0.0014))).First();
+            Vector3d p = m.GetVertex(v);
+            m.SetVertex(v, new Vector3d(p.x, p.y, -3 * p.z));
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(m));
             SmoothedHoleFill f = Fill(m, 3.0 / 8, true);
-            Assert.Equal(kept, f.Apply());
-            Assert.Equal(!kept, f.FillCrossedMesh);
-            if (kept) Assert.True(m.IsClosed());
-            else AssertFilledOrAsBefore(before, m, false);
-            Assert.True(m.CheckValidity(!kept, FailMode.ReturnOnly));
+            Assert.True(f.Apply());
+            Assert.True(f.FillCrossedMesh);
+        }
+
+        // The body has a corner in common with the wedge beside the hole, so it is a part of the surface that crossed itself. Which part a crossing after the fill
+        // belongs to is not sure then, and the fill is kept and named
+        [Fact]
+        public void WhereTheSurfaceCrossedItselfBefore_TheFillIsKeptAndNamed()
+        {
+            DMesh3 m = Wedge(0.7, 8, 9, 1, 0.39, 70), body = Body(0, 1, 0.55);
+            int[] rim = Assert.Single(new MeshBoundaryLoops(m)).Vertices;
+            Vector3d top = body.GetVertex(body.VertexIndices().First());
+            int near = m.VertexIndices().OrderBy(v => m.GetVertex(v).DistanceSquared(top)).First();
+            body.SetVertex(body.VertexIndices().First(), m.GetVertex(near));
+            new MeshEditor(m).AppendMesh(body);
+            var f = new SmoothedHoleFill(m, EdgeLoop.FromVertices(m, rim)) { TargetEdgeLength = 3.0 / 8 };
+            Assert.True(f.Apply());
+            Assert.True(f.FillCrossedMesh);
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
         }
     }
 }

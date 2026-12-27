@@ -109,7 +109,7 @@ namespace gs
         /// <summary>
         /// true if the last Apply() made the constrained fill because the unconstrained one failed, or because a triangle it added or moved is flat or intersects the
         /// mesh, or its remeshed region vanished (where the constrained fill is not possible either, the unconstrained one is kept as it was in these cases,
-        /// but not if the mesh crosses itself because of it: then the hole is put back, Apply() is false and <see cref="FillCrossedMesh"/> true)
+        /// but not if it makes the mesh cross itself: then the hole is put back, Apply() is false and <see cref="FillCrossedMesh"/> true)
         /// </summary>
         public bool ConstrainedFallbackUsed { get; private set; }
 
@@ -150,8 +150,9 @@ namespace gs
         public bool VolumeGuardRetried { get; private set; }
 
         /// <summary>
-        /// The reason of a false from the last Apply(): the only possible fill pulled the mesh around the hole through itself, so the hole was put back as it was (#4376).
-        /// Crossings that the mesh had around the hole before the fill are no such reason.
+        /// The only fill that was possible moved the mesh around the hole so that it crosses itself there (#4376). If Apply() was false, that is the reason: the fill made
+        /// a new crossing, and the hole was put back as it was. If Apply() was true, the mesh crossed itself there before, too, and it is not sure whether the fill
+        /// added a crossing (#4383): crossings from before are no reason to refuse a fill, so look at the result.
         /// </summary>
         public bool FillCrossedMesh { get; private set; }
 
@@ -252,6 +253,7 @@ namespace gs
             bool guarded = ConstrainToHoleInterior && OffsetDistance <= 0 && useLoop.Vertices.Length > 3;
             // the fill that leaves the surroundings alone first; it leaves the mesh as it found it where it is declined
             insideDeclined = insideStruck = struck = false;
+            bool notTaken = false;      // the last fill made a new crossing: no fill is right
             if (KeepSurroundings && !ConstrainToHoleInterior && !(OffsetDistance > 0) && useLoop.Vertices.Length > 3) {
                 SmoothedHoleFill inside = constrained_copy(useLoop);
                 if (!DeclineConstrainedForTests && inside.Apply()) {
@@ -383,7 +385,7 @@ namespace gs
                         else if (FallBackToConstrained && snapshot.Covers(FillTriangles) && !whole_fill_is_sound(snapshot))
                             ConstrainedFallbackUsed = guard_refill(useLoop, snapshot);
                         // no other fill was possible, and what this one moved around the hole cuts the mesh now: none is right
-                        if (!VolumeGuardRetried && !ConstrainedFallbackUsed && moved_mesh_crosses(useLoop, snapshot)) { FillCrossedMesh = true; break; }
+                        if (!VolumeGuardRetried && !ConstrainedFallbackUsed && moved_mesh_crosses(useLoop, snapshot)) { notTaken = true; break; }
                         SurroundingsRemeshed = !VolumeGuardRetried && !ConstrainedFallbackUsed;
                     }
                     if (guarded && RefineAndFair && FillVertices.Length > 0)
@@ -400,8 +402,8 @@ namespace gs
             }
             if (snapshot != null)
                 RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles);
-            // no unconstrained attempt passed the checks (#3208): the constrained fill, which stays inside the hole, may still fill it (with FillCrossedMesh it was tried)
-            if (FallBackToConstrained && !insideDeclined && !FillCrossedMesh && snapshot != null && !RestoreIncomplete && useLoop.Vertices.Length > 3) {
+            // no unconstrained attempt passed the checks (#3208): the constrained fill, which stays inside the hole, may still fill it (with notTaken it was tried)
+            if (FallBackToConstrained && !insideDeclined && !notTaken && snapshot != null && !RestoreIncomplete && useLoop.Vertices.Length > 3) {
                 SmoothedHoleFill c = constrained_copy(useLoop);
                 if (c.Apply()) {
                     take_outputs(c);
@@ -449,18 +451,79 @@ namespace gs
             return changed.TrueForAll(judged.Contains) || !FillIntersectsMesh(Mesh, changed);
         }
 
-        // true if a triangle that the fill added or moved intersects the mesh, and the triangles that were there before did not. FillIsSound looks at FillTriangles only:
-        // around the sharp edge of a thin wedge that region can vanish, while the edge beside it is pulled through the other side
+        // Does what the fill added or moved around the hole cross the mesh? FillIsSound looks at FillTriangles only: around the sharp edge of a thin wedge that region
+        // can vanish, while the edge beside it is pulled through the other side. FillCrossedMesh is true then. True is returned only if the fill made a crossing of
+        // its own (#4383): where the mesh crossed itself there before and it is not sure that this one is new, the fill is kept
         bool moved_mesh_crosses(EdgeLoop useLoop, RegionSnapshot snapshot)
         {
             if (!snapshot.Covers(FillTriangles)) return false;
             List<int> changed = snapshot.Changed();
             HashSet<int> judged = new HashSet<int>(FillTriangles);
-            if (changed.TrueForAll(judged.Contains) || !FillIntersectsMesh(Mesh, changed)) return false;
+            List<Index2i> now = new List<Index2i>();
+            if (changed.TrueForAll(judged.Contains) || !FillIntersectsMesh(Mesh, changed, now)) return false;
+            FillCrossedMesh = true;
+            List<int> recorded = new List<int>(snapshot.Recorded());
+            AxisAlignedBox3d box = box_of(changed);
             RegionSnapshot filled = snapshot.OfTheFill(FillTriangles);
-            bool before = snapshot.Restore(useLoop, FillTriangles) && FillIntersectsMesh(Mesh, snapshot.Recorded());
+            bool isNew = !snapshot.Restore(useLoop, FillTriangles);
+            if (!isNew) {
+                box.Contain(box_of(recorded));
+                HashSet<int> old = old_partners(recorded, box);
+                isNew = old != null && now.Exists(p => !old.Contains(p.b));
+            }
             if (!filled.Restore(useLoop, null)) RestoreIncomplete = true;
-            return !before;
+            return isNew;
+        }
+
+        // The mesh before the fill: everything in the box that the recorded triangles around the hole may cross without a fault of the fill. Its own triangles are others
+        // after the fill, so the crossings are told apart by the partner: with each triangle that a recorded one crosses, the triangles connected to it (at
+        // corners in the same place, so that a body of single triangles is one too). null if such a partner is connected to the recorded triangles, or is one: the
+        // surface crossed itself, and nobody can tell which part of it a crossing after the fill belongs to
+        HashSet<int> old_partners(List<int> recorded, AxisAlignedBox3d box)
+        {
+            HashSet<int> ours = new HashSet<int>(recorded), old = new HashSet<int>();
+            Queue<int> next = new Queue<int>();
+            List<Index2i> before = new List<Index2i>();
+            FillIntersectsMesh(Mesh, recorded, before);
+            foreach (Index2i p in before) {
+                if (ours.Contains(p.b)) return null;
+                if (old.Add(p.b)) next.Enqueue(p.b);
+            }
+            if (old.Count == 0) return old;
+            Dictionary<Vector3d, List<int>> at = new Dictionary<Vector3d, List<int>>();
+            foreach (int tid in FillAndSurroundings(Mesh, recorded, ours, box))
+                for (int j = 0; j < 3; ++j) {
+                    Vector3d v = corner(tid, j);
+                    if (!at.TryGetValue(v, out List<int> tris)) at.Add(v, tris = new List<int>());
+                    tris.Add(tid);
+                }
+            while (next.Count > 0) {
+                int tid = next.Dequeue();
+                for (int j = 0; j < 3; ++j)
+                    if (at.TryGetValue(corner(tid, j), out List<int> tris)) {
+                        at.Remove(corner(tid, j));
+                        foreach (int nbr in tris) {
+                            if (ours.Contains(nbr)) return null;
+                            if (old.Add(nbr)) next.Enqueue(nbr);
+                        }
+                    }
+            }
+            return old;
+        }
+
+        // (-0 and 0 are the same place)
+        Vector3d corner(int tid, int j)
+        {
+            Vector3d v = Mesh.GetVertex(Mesh.GetTriangle(tid)[j]);
+            return new Vector3d(v.x + 0.0, v.y + 0.0, v.z + 0.0);
+        }
+
+        AxisAlignedBox3d box_of(List<int> tris)
+        {
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            foreach (int tid in tris)
+                for (int j = 0; j < 3; ++j) box.Contain(Mesh.GetVertex(Mesh.GetTriangle(tid)[j]));
+            return box;
         }
 
         // The unconstrained fill lost volume: undo it and try the constrained fill. If that one is declined, the unconstrained fill is put back from a record of it,
@@ -1495,8 +1558,8 @@ namespace gs
 
         // true if a triangle of fillTriangles intersects another triangle of the mesh or one another (exact test of
         // MeshRepairMetrics; only pairs with a fill triangle count: intersections of the input are not ours). Ids that are no
-        // triangle are skipped.
-        internal static bool FillIntersectsMesh(DMesh3 mesh, IEnumerable<int> fillTriangles)
+        // triangle are skipped. crossings (if given) gets all these pairs, the fill triangle first
+        internal static bool FillIntersectsMesh(DMesh3 mesh, IEnumerable<int> fillTriangles, List<Index2i> crossings = null)
         {
             List<int> fillList = new List<int>();
             foreach (int tid in fillTriangles)
@@ -1515,8 +1578,15 @@ namespace gs
             }
             DSubmesh3 sub = new DSubmesh3(mesh) { ComputeTriMaps = true };
             sub.Compute(FillAndSurroundings(mesh, fillList, fill, box));
-            return MeshRepairMetrics.HasIntersectionWith(sub.SubMesh, st => fill.Contains(sub.MapTriangleToBaseMesh(st)));
+            if (crossings == null)
+                return MeshRepairMetrics.HasIntersectionWith(sub.SubMesh, st => fill.Contains(sub.MapTriangleToBaseMesh(st)));
+            foreach (Index2i p in MeshRepairMetrics.IntersectionPairsWith(sub.SubMesh, st => fill.Contains(sub.MapTriangleToBaseMesh(st)))) {
+                int a = sub.MapTriangleToBaseMesh(p.a), b = sub.MapTriangleToBaseMesh(p.b);
+                crossings.Add(fill.Contains(a) ? new Index2i(a, b) : new Index2i(b, a));
+            }
+            return crossings.Count > 0;
         }
+
 
         // the triangles of the fill, then the other triangles that may touch the box, ascending
         internal static List<int> FillAndSurroundings(DMesh3 mesh, IEnumerable<int> fillList, HashSet<int> fill, AxisAlignedBox3d box)
