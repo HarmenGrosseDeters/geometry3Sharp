@@ -15,7 +15,7 @@ On a runner: `real-data-run.yml` with `kind=bench`, `target=GeodesicJudgeThingi`
 **Per model:** corners at the same place become one vertex. Triangles with a repeated corner and a third triangle at an edge are left out and counted. Triangles without area are
 kept: the library gets them, and the judge gets the same surface without them, made by a few lines of its own in `Program.cs`. If that fails, they are left out and counted too. Then three runs with
 default settings and random sources (1, 1 and 3 of them), each with paths to 40 vertices, 20 points well inside triangles, 10 next to a corner or an edge and 10 on edges (the last two since
-PR 4211; the results below are without them). The first run is timed before, with the machine otherwise free.
+PR 4211; the results of 2026-12-26 are without them). The first run is timed before, with the machine otherwise free.
 
 **Wrong is:**
 
@@ -32,6 +32,27 @@ the output says how much that is.
 
 **Known results first:** 40 folded sheets with a closed formula check library and judge, then 40 pairs of sheets that touch at one vertex (a path may run through it) and a sheet with triangles without area. Then planted faults have to be reported (distance too long, too short or missing, wrong
 source, wrong triangle, detour, numbers of a path that are not a number), or the program prints `CANARY FAIL` and stops.
+
+## Results (2026-12-27)
+
+### Third and fourth run: thin parts and triangles without area
+
+100 random Thingi10K models each, library at 49feffa6 (PRs 4211 and 4223), files as they are except for what is named above under "Per model". The third run repeats the models of the second one (seed 20261227), of which 10 of the 19 refused ones were used to design the change. The fourth one has 100 new models (seed 20261229; one of them, 78323, was also in the third).
+
+| | Third run (51944786932) | Fourth run, new models (52048257340) |
+|---|---|---|
+| answered in all runs | 97 of 100 (80 before) | 97 of 100 |
+| refused, `DegenerateTriangles` | 2 (19 before) | 3 |
+| refused, `WindowLimit` | 1 | 0 |
+| wrong distance, source or path | 0 | 0 |
+| distances judged | 1,155,189 of 1,215,524 | 1,192,748 of 1,238,441 |
+| paths judged; `TraceFailed` | 22,019 of 22,146; 8 | 21,529 of 21,633; 2 |
+| largest error, parts of the extent | 7.1e-13 | 3.7e-7, and the run states that much |
+| time, one source: median, 90 %, largest | 0.041, 0.86, 5.5 s | 0.08, 1.3, 7.3 s |
+
+- **What stays refused:** triangles that are only nearly flat, at most about 1e-16 of the extent high (four files), triangles without area at an open border (one) and the work limit (one). The five with `DegenerateTriangles` are answered after `MeshRobustRepair`; there only the status was checked.
+- **Read `MaxErrorBound`:** it is usually near rounding, but next to needles it can be large (117019: 3.7e-7 of the extent), and the error was then as large.
+- **Limit of the statement:** 3 of 100 new files refused means up to about 9 % at 95 % confidence. In 13 of 583 answered runs the judge stopped at its work limit and checked only a part.
 
 ## Results (2026-12-26)
 
