@@ -193,6 +193,28 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void AHollowBehindASmallRidge_IsNamed()
+        {
+            // a fill of 1:1 from z = 5 at x = -7.2 down to flat ground, with a ridge 0.01 above the slope at x = -4 and a hollow behind it
+            foreach (bool ridge in new[] { true, false }) {
+                DMesh3 terrain = Terrain(Vector3d.Zero, 8);
+                foreach (int vid in terrain.VertexIndices()) {
+                    Vector3d v = terrain.GetVertex(vid);
+                    double slope = 5 - (v.x + 7.2);
+                    v.z = v.x < -4.5 ? 1 : v.x < -3.5 ? (ridge ? slope + 0.01 : 1) : v.x < -1.5 ? slope - 0.5 : slope + 3;
+                    terrain.SetVertex(vid, v);
+                }
+                string t = WriteTerrain("pocket_terrain.obj", terrain), toes = m.Path_("pocket.geojson");
+                File.WriteAllText(toes, Collection(LineFeature(new List<Vector3d> { new Vector3d(-7.2, -5.3, 5), new Vector3d(-7.2, 5.3, 5) }, "\"side\": \"right\", \"slope\": 1")));
+                var (exit, r) = Run("slope", t, toes, m.Path_("pocket.g3mesh"), "--tolerance", "0.05", "--direction", "fill");
+                Assert.True(exit == 0, r.ToJsonString());
+                Assert.Equal("success", S(r["design_status"]));
+                Assert.Equal(ridge, r["terrain_pockets"] is JsonArray a && a.Count == 1 && S(a[0]["kind"]) == "fill" && D(a[0]["volume"]) > 1);
+                Assert.Equal(ridge, r["warnings"] is JsonArray w && w.Any(x => S(x).StartsWith("terrain_pockets")));
+            }
+        }
+
+        [Fact]
         public void SlopeAcrossAnotherOpenToe_IsNamed()
         {
             // toe 1 lies below the slope of toe 0, which runs across it; alone toe 0 has no such pair and no warning

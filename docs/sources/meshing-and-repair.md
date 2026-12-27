@@ -359,7 +359,7 @@ Written from the format descriptions and the textbook method; no code from any o
 | Topic | Source |
 |---|---|
 | Face triangulation (`DPolyMesh.TriangulateFace`): ear clipping in the plane of the Newell normal; the existence of an ear in every simple polygon | G. H. Meisters, *Polygons have ears*, American Mathematical Monthly 82(6), 648-651, 1975; the Newell normal of a polygon (sum of cross products of its edge vectors) as in the standard computer graphics texts. The scan order, tie rules and fallbacks are our own and stated in the class remarks. Faces with more than 256 corners: `ConstrainedDelaunayMesh2` and its sources |
-| PLY with polygon faces (`list uchar int vertex_indices`, an extra `face_group` property) | G. Turk, *The PLY Polygon File Format*, Stanford University, 1994; P. Bourke, [PLY format notes](http://paulbourke.net/dataformats/ply/) |
+| PLY with polygon faces (`list uchar int vertex_indices`, an extra `face_group` property; `MaterialComplexIO`: triangles with `material_back` and `material_front`) | G. Turk, *The PLY Polygon File Format*, Stanford University, 1994; P. Bourke, [PLY format notes](http://paulbourke.net/dataformats/ply/) |
 | OBJ polygon faces (`f` with 3 or more vertices, `v/vt/vn` forms, negative indices, `g` groups) | Wavefront OBJ format as described in P. Bourke, [OBJ notes](http://paulbourke.net/dataformats/obj/) |
 
 ## 2D meshing (`DelaunayMesh2`, `TriangulationMesh2`, `ConstrainedDelaunayMesh2`)
@@ -642,6 +642,14 @@ Own code, written after the reference below; papers only, no external code read 
 | The surface may move within a small envelope, so that slivers at it can be cured | idea from Y. Hu, T. Schneider, B. Wang, D. Zorin, D. Panozzo, *Fast tetrahedral meshing in the wild*, ACM TOG 39(4), 2020; paper only, its code was run as a black box for comparison and not read |
 | Everything else | own parts of the library: exact union, `Reducer` and `RemeshQualityPass` within a tolerance, `KeepInputSurface`, `TriangleDeviationBounds` |
 
+## Tets inside a closed surface without a wrap (`MeshEnvelopeTetrahedralization`, #2964)
+
+| Part | Source |
+|---|---|
+| Envelope, triangles inserted one by one into a background mesh, improvement loop, inside by the winding number | Y. Hu, T. Schneider, B. Wang, D. Zorin, D. Panozzo, *Fast tetrahedral meshing in the wild*, ACM TOG 39(4), 2020 (arXiv 1908.03581); written from the paper, no code of the program (MPL-2.0) copied or ported |
+| AMIPS energy of a tet | X.-M. Fu, Y. Liu, B. Guo, *Computing locally injective mappings by advanced MIPS*, ACM TOG 34(4), 2015 (as given in the paper above; this one not read) |
+| Insertion by edge splits, certified border steps (`TriangleDeviationBounds`), guard of thin walls, labels at the surface, the final check | own; [ENVELOPE_TET_MESHING.md](../algorithms/ENVELOPE_TET_MESHING.md) |
+
 ## Exact CDT reference for tetrahedral meshing (`benchmarks/TetCdtReference`, #2736)
 
 | Part | Source |
@@ -698,3 +706,14 @@ Implemented from published papers only; **no external code read or ported**. Reu
 |---|---|
 | Centre lines from level curves of the surface distance from each end | F. Lazarus, A. Verroust, *Level set diagrams of polyhedral objects*, Solid Modeling 1999 (idea; no code) |
 | Body segment lengths as shares of the height | R. Drillis, R. Contini, *Body segment parameters*, 1966 |
+
+## 3D parametric splines and twist-free rail sweeps (`NURBSCurve3`, `CatmullRomCurve3`, `RailSweepGenerator`)
+
+Clean-room implementations from published textbooks and papers only; **no external or GPL code read or ported**.
+
+| Part | Source |
+|---|---|
+| Rational B-spline / NURBS span lookup (A2.1), basis derivatives (A2.3), rational derivatives (Eq. 4.8 / A4.2), Boehm knot insertion (A5.1), and exact rational circular arcs (Section 7.5) | L. Piegl, W. Tiller, *The NURBS Book*, 2nd ed., Springer, 1997 |
+| Double-reflection Rotation Minimizing Frames (RMF) and closed-loop twist distribution | W. Wang, B. Jüttler, D. Zheng, Y. Liu, *Computation of Rotation Minimizing Frames*, ACM Trans. Graph. 27(1), 2008 |
+| Centripetal Catmull-Rom knot parameterization (cusp- and loop-free) | C. Yuksel, S. Schaefer, J. Keyser, *Parameterization and Applications of Catmull-Rom Curves*, Computer-Aided Design 43(7), 2011 |
+| Pyramidal evaluation of non-uniform Catmull-Rom splines (local relative delta formulation is own work) | P. J. Barry, R. N. Goldman, *A Recursive Evaluation Algorithm for a Class of Catmull-Rom Splines*, ACM SIGGRAPH 1988 |

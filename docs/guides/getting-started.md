@@ -100,6 +100,20 @@ The library does part of this itself. `TerrainSlopeDesign.LocalFrame` computes i
 
 ---
 
+## High-Level Facade (`SolidOps` & `MeshOps`)
+
+For everyday workflows where you want non-mutating calls with upfront validation and clean result checking, use `g3.SolidOps` (closed solids) and `g3.MeshOps` (general or open meshes):
+
+- **Never mutates inputs:** every method validates null, empty, and non-finite coordinates first and operates on defensive `DMesh3` copies.
+- **Explicit results:** methods return `GeometryResult<T>` (`IsSuccess`, `Status`, `Value`, `Error`, `Warnings`) instead of throwing on geometric failures.
+- **Booleans follow `SolidBooleanPipeline`:** `SolidOps` booleans do not pre-reject repairable inputs; the pipeline's own defaults govern (override via nullable `SolidBooleanFacadeOptions.RepairOnRefusal`). `RepairedInputs`, `TurnedInputs`, and `RepairVolumeNotConfirmed` surface as `Warnings` (`SuccessWithWarnings`), and refused runs with `Report.UnconfirmedResult` name it in `Error`.
+- **Nullable options & strict non-boolean solids:** forwarded facade options default to `null` so each wrapped class's own defaults apply (`SolidOps.Simplify` defaults `PreventSelfIntersections` to `true`). `Offset`, `PlaneCut`, `Simplify`, and `Remesh` refuse defective solid inputs (open, inconsistent, inside-out, self-intersecting) and point to `SolidOps.Repair`.
+- **General meshes:** `MeshOps` provides `Repair` (delegating to `MeshRobustRepair`, which closes open meshes into watertight solids), `Simplify`, scale-safe `ComputeNormals`, and read-only `Measure` returning `MeshSummary`.
+
+Compiled example: [SolidOpsFacadeExample.cs](../examples/SolidOpsFacadeExample.cs).
+
+---
+
 ## Building Meshes Programmatically
 
 You can construct a `DMesh3` directly with `AppendVertex` / `AppendTriangle`, or use procedural mesh generators (`TrivialBox3Generator`, `GridBox3Generator`, `Sphere3Generator_NormalizedCube`, `CappedCylinderGenerator`, `ConeGenerator`, `TubeGenerator`):
