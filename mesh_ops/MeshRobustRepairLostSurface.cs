@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using g3;
 
 namespace gs
@@ -31,6 +32,45 @@ namespace gs
         public LostSurfaceAttempts LostSurfaceAttempt { get; private set; }
 
         bool marks_lost_surface { get { return MarkLostSurface || RepairLostSurface || WrapInput == InputWraps.SurfaceFilesAndFailures; } }
+        // the last question to a success (MaxLostSurfaceShare), in the working frame
+        bool lost_too_much(DMesh3 given)
+        {
+            // (what is gone is part of what is lost, and most results lost nothing. The share of the file can be far smaller than that of what one sees of it)
+            if (!(LostSurfaceShare > Math.Min(MaxLostSurfaceShare, LostSurfaceMarkShare)) || MaxLostSurfaceShare >= 1 || CancelF())
+                return false;
+            double tol = Math.Max(GoneSurfaceTolerance * MeshRepairMetrics.LargestPartDiagonal(given), 0.5 * stage_term());     // (a cell of the grid)
+            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(without_copies(given), Mesh, tol, true, CancelF, true, Math.Max(tol, stage_term()), farthest: false, resultTree: kept_tree(Mesh));
+            end_phase("gone_surface");
+            if (rep == null)
+                return false;
+            // (surface deep in the result's solid, eg a body inside another one, is no part of what one sees)
+            double gone = rep.LostOutsideArea - rep.MovedArea, buried = rep.LostArea - rep.LostOutsideArea;
+            GoneSurfaceShare = gone > 0 ? gone / (rep.InputArea - buried) : 0;
+            if (!(GoneSurfaceShare > MaxLostSurfaceShare))
+                return false;
+            ResultReason = SurfaceLost;
+            return true;
+        }
+        // each place once: files hold sheets with both sides, and whole bodies several times. Triangles with the same three corners, in any order; m itself if there are none
+        static DMesh3 without_copies(DMesh3 m)
+        {
+            var seen = new HashSet<(Vector3d, Vector3d, Vector3d)>();
+            var copies = new List<int>();
+            var c = new Vector3d[3];
+            foreach (int t in m.TriangleIndices()) {
+                m.GetTriVertices(t, ref c[0], ref c[1], ref c[2]);
+                Array.Sort(c);
+                // (+ 0: no -0, whose hash code differs)
+                if (seen.Add((c[0] + Vector3d.Zero, c[1] + Vector3d.Zero, c[2] + Vector3d.Zero)) == false)
+                    copies.Add(t);
+            }
+            if (copies.Count == 0)
+                return m;
+            var once = new DMesh3(m);
+            foreach (int t in copies)
+                once.RemoveTriangle(t, false);
+            return once;
+        }
         // an attempt of RepairLostSurface: the stages up to the exact resolve only
         bool stopBeforeSolidify;
         // surface that the first result has right may lie this many alphas from the attempt's (a wrap rounds inner corners by up to one)

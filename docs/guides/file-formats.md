@@ -81,7 +81,7 @@ if (readRes.code == IOCode.Ok)
 | Quad / polygon meshes | `g3.PolyMeshIO` | `.obj`, `.ply` (ASCII & binary) | Preserves whole quads and n-gons (`DPolyMesh`); used by `QuadRemesher` |
 | Tetrahedral meshes | `gs.TetMeshWriter`, `gs.TetMeshReader` | `.mesh` (Medit), `.msh` (Gmsh 4.1 / 2.2; the reader also takes 4.2), `.vtk` (legacy ASCII) | Read & write ASCII with boundary patch markers & region refs; reader uses status results and bounded allocations |
 | Height grids (DGM / DTM) | `g3.HeightGridReader`, `g3.GeoTiffReader`, `g3.HeightGridWriter`, `g3.GeoTiffWriter` | `.xyz` (regular lattice), `.asc` (ESRI ASCII Grid), `.tif` / `.tiff` (single-band float32/float64 GeoTIFF: read uncompressed/LZW/Deflate, write uncompressed/Deflate; stripped or tiled) | Status-based error reporting, no-data gaps; feeds `TerrainGridTin`; reader bounds compressed chunks (`MaxNodes`, expansion ratio, 64 MiB/chunk) |
-| Laser scans (experimental) | `g3.LasReader`, `g3.LasPointCloud`, `g3.LasReadOptions` | `.las` (uncompressed ASPRS LAS 1.0–1.5, formats 0–10; 1.5 formats 6–10) | Status-based (`LasStatus`, LAZ returns `Compressed`), double coordinates, classification/flags/RGB, raw WKT CRS, class filter, non-seekable streams; [LasReaderExample.cs](../examples/LasReaderExample.cs) |
+| Laser scans (experimental) | `g3.LasReader`, `g3.LasWriter`, `g3.LasPointCloud`, `g3.ILazDecompressor` | `.las` (read 1.0–1.5; write 1.2 & 1.4) | Status-based, double coords, GPS/RGB/NIR/flags, WKT CRS, deterministic output; [LasReaderExample.cs](../examples/LasReaderExample.cs), [LasWriterExample.cs](../examples/LasWriterExample.cs) |
 | 2D vector export | `g3.SVGWriter` | `.svg` | Exports 2D curves, polygons, and polylines (ellipses and splines as sampled lines) |
 | Triangle 2D meshes (CLI) | `g3cli mesh2d` | `.poly`, `.node`, `.ele` | Exchange format for 2D constrained/quality meshing ([g3cli README](../../tools/g3cli/README.md)) |
 
@@ -101,9 +101,33 @@ square within `GridTolerance` (0.001 cells) up to the far end of the grid, in XY
 `LasReader` is not registered in `StandardMeshReader` because a mesh drops per-point classification and return metadata.
 `LasPointCloud.Points` (`Vector3d[]`) passes directly to `ClothSimulationFilter`; pass `LasReadOptions.Classes` to keep
 only selected ASPRS classes (such as `{ 2 }` for ground) and `MaxPoints` (default 50,000,000; hard cap 80,000,000; WKT
-EVLR cap 1 MiB) to bound memory before allocation. LAZ files (high bit set on the point format byte or a `laszip encoded`
-VLR) return `LasStatus.Compressed`. Writing LAS, waveform payloads, GeoTIFF CRS key parsing, and reprojection are out of
-scope.
+EVLR cap 1 MiB) to bound memory before allocation. `LasPointCloud` also exposes optional `GpsTime` (`double[]`, +8 B/pt)
+and `Nir` (`ushort[]`, +2 B/pt) arrays alongside `Rgb`, increasing peak memory by up to +10 B/pt on formats that carry them.
+
+`LasWriter` writes uncompressed, deterministic ASPRS LAS 1.2 (formats 0–3) and LAS 1.4 R15 (formats 0–3, 6–8) files or
+streams (leaving caller streams open). The kind of GPS time (`GpsTimeIsAdjustedStandard`) is kept, and Global Encoding
+bit 4 (WKT) is always set for formats 6–8 even when no CRS is written. By default (`PointDataRecordFormat == null`), the
+point format is the smallest that holds the cloud (`6–8` on LAS 1.4, `0–3` on LAS 1.2); a chosen format that cannot hold
+`GpsTime`, `Rgb`, or `Nir` leaves them out and names them in `LasWriteResult.Omitted`. When `ScaleFactor` and `Offset`
+are both omitted, a cloud read by `LasReader` keeps its file `Scale` and `Offset` whenever they reproduce every point
+exactly within the safe `int32` range; otherwise `LasWriter` centers offsets in `double` and picks a power-of-two scale
+per axis guaranteeing `int32` safety (even at UTM `1e8` coordinates).
+
+`LasReader` does not keep scan angle, point source ID, user data, scan direction, edge-of-flight-line flag, scanner
+channel, extra bytes, waveforms, GeoTIFF CRS keys, or WKT records under the `liblas` user ID, so reading a file and
+writing it back loses them.
+
+Validation rejects non-finite inputs, incompatible version/format pairs, invalid `CreationDayOfYear` (`1..366`),
+out-of-range attributes or undefined flag bits, and explicit scale/offset overflows with 0 bytes written. If writing fails
+mid-stream (`Cancelled`, `IOError`, or concurrent-mutation overflow), partial bytes may remain (`BytesWritten` reports how
+many bytes were emitted). `WktCoordinateSystem` (falling back to `LasPointCloud.CrsWkt`; pass `""` to omit) writes a
+`LASF_Projection` record ID `2112` EVLR on LAS 1.4 (setting Global Encoding bit 4) or VLR on LAS 1.2 (max 65,535 bytes).
+
+LAZ files (high bit set on the point format byte or a `laszip encoded` VLR/EVLR with record ID 22204) return
+`LasStatus.Compressed` unless `LasReadOptions.LazDecompressor` is supplied; on seekable streams, `LasReader` rewinds to
+`initialPos` and delegates to `ILazDecompressor.Decompress` with `options` (including `MaxPoints` and `Cancel`). Built-in
+LAZ decompression (see [LAZ_DECOMPRESSION.md](../internal/design/LAZ_DECOMPRESSION.md)), waveform payloads, GeoTIFF CRS key
+parsing, and reprojection are out of scope.
 
 When bytes remain after the declared point data that neither EVLRs (1.4+) nor internal waveform packet data (1.3+)
 explain, and they hold at least one point record, `LasReadResult.UnexplainedBytes` and `LasReadResult.Message` report
