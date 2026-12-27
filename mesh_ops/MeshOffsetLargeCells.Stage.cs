@@ -41,7 +41,8 @@ namespace gs
             stage.Mesh = ContourOctree(mesh, tree, grid, d, ad, h, tauSlab, signs, fields, out meta, out NonManifoldTriangles, out SelfIntersectionFree);
             phase("larger-contour");
             stage.Meta = meta;
-            return CancelF() || stage.Mesh == null || stage.Mesh.TriangleCount == 0 || NonManifoldTriangles > 0 || !SelfIntersectionFree ? null : stage;
+            // (closed: the proof of the check needs it. With cells above |d| / 2, which MeshOffset refuses, polygons can be missing at thin parts)
+            return CancelF() || stage.Mesh == null || stage.Mesh.TriangleCount == 0 || NonManifoldTriangles > 0 || !SelfIntersectionFree || !stage.Mesh.IsClosed() ? null : stage;
         }
 
         internal bool CertifyStage(Stage stage, DMesh3 mesh, SlabAABBTree tree, double d, double tol, double near, Action<string> phase, double[] known = null)

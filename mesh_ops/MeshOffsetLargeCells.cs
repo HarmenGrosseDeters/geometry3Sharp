@@ -1600,7 +1600,7 @@ namespace gs
             public double Plane0, Plane1;     // dividing plane coordinates
         }
 
-        sealed class BandCertScratch
+        internal sealed class BandCertScratch
         {
             public readonly List<Vector3d> BufA = new List<Vector3d>(6);
             public readonly List<Vector3d> BufB = new List<Vector3d>(6);
@@ -1700,7 +1700,7 @@ namespace gs
             return nv;
         }
 
-        bool TryCertifyTriangleBySlabs(ref TriCertMeta meta, ref Vector3d v0, ref Vector3d v1, ref Vector3d v2, double near, double epsDot, BandCertScratch sc, out double dev)
+        internal bool TryCertifyTriangleBySlabs(ref TriCertMeta meta, ref Vector3d v0, ref Vector3d v1, ref Vector3d v2, double near, double epsDot, BandCertScratch sc, out double dev)
         {
             dev = double.PositiveInfinity;
             if (meta.LeafCount == 1) {
