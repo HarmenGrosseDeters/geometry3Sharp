@@ -482,7 +482,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the trial shows that the fill swells into the mesh, and there is no flat one either. Then no other very large fill inside the hole that swells as far is
-        // remeshed (117,648 triangles before, #4081)
+        // remeshed (117,648 triangles before, #4081). With the surroundings remeshed the last attempt is sound (it was refused for a fold, #4329)
         [Theory]
         [InlineData(false, 10000, 5, 12000)] [InlineData(true, 10000, 6, 28000)] [InlineData(false, 0, 5, 70000)]
         public void AfterTheTrialStruck_AndTheFlatFillWasDeclined_LittleIsTried(bool surroundings, double limit, int attempts, int most)
@@ -492,10 +492,11 @@ namespace geometry3Sharp.Tests
             SmoothedHoleFill f = Fill(m);
             f.ConstrainToHoleInterior = !surroundings;
             if (limit > 0) f.StruckTriangles = limit;
-            Assert.False(f.Apply());
+            Assert.Equal(surroundings, f.Apply());
             Assert.Equal(attempts, f.AttemptCount);
             Assert.InRange(f.MostTriangles, most / 2, most);
-            AssertSameMesh(before, m);
+            if (surroundings) Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            else AssertSameMesh(before, m);
         }
 
         // a horn with a very short edge at its rim, where the flat fill has a sliver, and a box that the smooth fill runs into
