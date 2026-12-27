@@ -236,11 +236,18 @@ namespace geometry3Sharp.Tests
             DMesh3 open = Box(new Vector3d(5, 0, 0), new Vector3d(0.5, 0.5, 0.5), true, 3);
             open.RemoveTriangle(0);
             DMesh3 input = Joined(Left(), Right(), Box(Vector3d.Zero, new Vector3d(0.7, 0.6, 0.6), false), open);
-            var p = new SolidBooleanPipeline(new List<DMesh3> { input, Box(new Vector3d(0, 5, 0), new Vector3d(1, 1, 1)) }, ExactMeshBoolean.Operations.Union) { RepairOnRefusal = true };
+            SolidBooleanPipeline run(bool confirmed) => new SolidBooleanPipeline(new List<DMesh3> { input, Box(new Vector3d(0, 5, 0), new Vector3d(1, 1, 1)) }, ExactMeshBoolean.Operations.Union) {
+                RepairOnRefusal = true, RepairOnRefusalRefuseNotConfirmed = confirmed
+            };
+            // the walls of the joint inside the hollow are left out, a loose sheet that could close off a part of it: the default refuses that and says why
+            SolidBooleanPipeline p = run(true);
+            Assert.False(p.Compute());
+            Assert.Contains(p.Report.Route, step => (step.Change ?? "").Contains("in several bodies together taken for hollow spaces: 1") && step.Change.Contains("are left out that could enclose up to"));
+            p = run(false);
             Assert.True(p.Compute(), p.Status + ": " + p.Error);
             Assert.Equal(8 - 1.4 * 1.44 + 1 + 8, Invariance.Volume(p.Result), 6);
             Assert.Equal(1, p.Report.RepairedInputs.Single(r => r.Index == 0).HollowSpacesAcrossBodies);
-            Assert.False(p.Report.RepairVolumeNotConfirmed);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
             Assert.Contains(p.Report.Route, step => (step.Change ?? "").Contains("in several bodies together taken for hollow spaces: 1"));
         }
 
