@@ -1646,11 +1646,8 @@ namespace gs
                 end_phase("hollows");
             }
             if (ok && completing != null) {
-                if (parts != null) {
-                    put_back_lost_parts(parts, partsInput, partKind);
-                    if (NoFlatPartsReplaced == false)
-                        replace_flat_parts(parts, partsInput, true);
-                }
+                if (parts != null && put_back_lost_parts(parts, partsInput, partKind) && NoFlatPartsReplaced == false)
+                    replace_flat_parts(parts, partsInput, true);
                 ok = CancelF() == false && (farPartInput == null || final_lost_part(farPartInput, Mesh) == false);
             }
             // (#4386) a small part of which the stages left only a flat remnant is there for the check below, which asks only for a triangle near it

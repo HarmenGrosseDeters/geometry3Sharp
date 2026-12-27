@@ -16,8 +16,6 @@ namespace gs
         internal const double FlatPartKept = 0.5;
         /// <summary> by a repaired one that has at least this share of them </summary>
         internal const double FlatPartRepaired = 0.9;
-        /// <summary> and whose volume differs from that of the part at most by this factor (a part with a wide opening is no solid of its own, and one stored twice is not judged) </summary>
-        internal const double FlatPartVolumeFactor = 1.25;
 
         /// <summary> (tests) Apply() without this step </summary>
         internal bool NoFlatPartsReplaced;
@@ -54,7 +52,7 @@ namespace gs
                 DMesh3 piece = new DSubmesh3(given, ids).SubMesh, remnant = null;
                 if (own.Count > 0)
                     remnant = new DSubmesh3(Mesh, own.SelectMany(c => triangles[c])).SubMesh;
-                DMesh3 solid = solid_of_flat_part(piece, remnant, part.Key.Center, diagonal, volume, MeshRepairMetrics.TriangleBounds(given));
+                DMesh3 solid = solid_of_flat_part(piece, remnant, part.Key.Center, diagonal, MeshRepairMetrics.TriangleBounds(given));
                 if (solid == null || around.Contains(MeshRepairMetrics.TriangleBounds(solid)) == false)
                     continue;
                 solids.Add(solid);
@@ -111,7 +109,7 @@ namespace gs
         }
 
         // the part repaired by itself, or null if the remnant has most of its solid, or the repaired one does not
-        DMesh3 solid_of_flat_part(DMesh3 piece, DMesh3 remnant, Vector3d center, double diagonal, double volume, AxisAlignedBox3d scene)
+        DMesh3 solid_of_flat_part(DMesh3 piece, DMesh3 remnant, Vector3d center, double diagonal, AxisAlignedBox3d scene)
         {
             MeshRobustRepairPartSamples samples = MeshRobustRepairPartSamples.Take(about(piece, center), CancelF);
             int points = sum(samples?.Count);
@@ -121,10 +119,10 @@ namespace gs
             if (remnant != null && (sum(samples.Kept(about(remnant, center), CancelF)) >= FlatPartKept * points || CancelF()))
                 return null;
             DMesh3 solid = separate_solid(piece, scene, diagonal);
-            if (solid == null || CancelF() || sum(samples.Kept(about(solid, center), CancelF)) < FlatPartRepaired * points)
+            if (solid == null || CancelF())
                 return null;
-            double made = volume_about(solid, solid.TriangleIndices(), center);
-            return made <= FlatPartVolumeFactor * volume && volume <= FlatPartVolumeFactor * made ? solid : null;
+            CompletionTestHook?.Invoke("flat", solid);
+            return sum(samples.Kept(about(solid, center), CancelF)) >= FlatPartRepaired * points && CancelF() == false ? solid : null;
         }
 
         // (the sample points start 1e-9 of the part beside its surface, which far from the origin is below the resolution of the coordinates)

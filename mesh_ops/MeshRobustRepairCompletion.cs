@@ -32,7 +32,7 @@ namespace gs
         /// <summary> (tests, benchmarks: an A/B in one build) Apply() without this step. Also set for the repair of a single part </summary>
         internal bool NoCompletion;
 
-        /// <summary> (tests) called with what each part of the step made, before it is checked: "resolved" (the mesh without its crossings), "part" (one part), "whole" (the result with the parts) </summary>
+        /// <summary> (tests) called with what each part of the step made, before it is checked: "resolved" (the mesh without its crossings), "part" (one part), "flat" (one in the place of a flat remnant), "whole" (the result with the parts) </summary>
         internal Action<string, DMesh3> CompletionTestHook;
 
         // what the running completion starts from (its last two: the inputs of the checks that the stages made of their own result), else null
@@ -276,8 +276,8 @@ namespace gs
         }
 
         // The result in Mesh with the lost parts of given that are solids, each repaired by itself: Mesh is replaced if there are any and the whole is clean. A part is separate from the others,
-        // but not always from the result, which can have grown around it: then it stays lost
-        void put_back_lost_parts(List<MeshRobustRepairLostParts.Part> parts, DMesh3 given, MeshRobustRepairLostPartKind partKind)
+        // but not always from the result, which can have grown around it: then it stays lost. false: the whole is not clean, and not taken
+        bool put_back_lost_parts(List<MeshRobustRepairLostParts.Part> parts, DMesh3 given, MeshRobustRepairLostPartKind partKind)
         {
             DMesh3 whole = null;
             DMeshAABBTree3 tree = null;
@@ -304,10 +304,13 @@ namespace gs
             }
             if (whole != null)
                 CompletionTestHook?.Invoke("whole", whole);
-            if (whole == null || not_clean_reason(whole, CheckSelfIntersections) != "")
-                return;
+            if (whole == null)
+                return true;
+            if (not_clean_reason(whole, CheckSelfIntersections) != "")
+                return false;
             Mesh = whole;
             LostPartsPutBack = count;
+            return true;
         }
 
         // The part as a clean solid that faces outward, without triangles that are degenerate in the whole; null if its repair is refused

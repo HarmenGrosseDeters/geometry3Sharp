@@ -557,9 +557,16 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void WhereTheLimitsOfTheSceneMissAPart_TheirRefusalStands()
         {
-            var repair = new MeshRobustRepair(SceneWithTinyFarBox(12, 2, 1e-6, 100, 2, 0.05, 2e-6, split: true));
+            var repair = new MeshRobustRepair(SceneWithTinyFarBox(12, 2, 1e-6, 100, 2, 0.05, 2e-6, split: true)) { NoFlatPartsReplaced = true };
             Assert.False(repair.Apply());
             Assert.Contains("part of the input is lost", repair.ResultReason);
+
+            // (the small box is repaired by itself: MeshRobustRepairFlatPartsTests)
+            repair = new MeshRobustRepair(SceneWithTinyFarBox(12, 2, 1e-6, 100, 2, 0.05, 2e-6, split: true));
+            Assert.True(repair.Apply(), repair.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+            Assert.Equal(1, repair.LostPartsPutBack);
+            Assert.InRange(new DMeshAABBTree3(repair.Mesh, true).WindingNumber(new Vector3d(100, 0, 0)), 0.99, 1.01);
         }
 
         // loose triangles that fit, no cracks: the repair's welded reading lost some of the plate, so the comparison is with the input as it is given

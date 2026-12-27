@@ -111,11 +111,12 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, repair.LostPartsPutBack);
         }
 
-        // what encloses nothing stays as it was: a sheet, a sheet in two layers, a box without its large sides
+        // what is no solid stays as it was: a sheet, a sheet in two layers, a box without its large sides or without one of them
         [Theory]
         [InlineData("sheet")]
         [InlineData("two layers")]
         [InlineData("open box")]
+        [InlineData("no lid")]
         public void ASmallPartThatIsNoSolid_StaysAsItWas(string kind)
         {
             for (int seed = 0; seed < 5; ++seed) {
@@ -129,7 +130,7 @@ namespace geometry3Sharp.Tests
                         foreach (int v in part.VertexIndices())
                             part.SetVertex(v, part.GetVertex(v) * new Vector3d(1, 1, 0));
                     else
-                        MeshEditor.RemoveTriangles(part, part.TriangleIndices().Where(t => Math.Abs(part.GetTriNormal(t).z) > 0.5).ToList());
+                        MeshEditor.RemoveTriangles(part, part.TriangleIndices().Where(t => part.GetTriNormal(t).z > 0.5 || (kind == "open box" && part.GetTriNormal(t).z < -0.5)).ToList());
                     var m = new DMesh3();
                     var rnd = new Random(seed);
                     AppendCracked(m, Box(2), 1, Vector3d.Zero, 1e-6, rnd);
@@ -141,6 +142,61 @@ namespace geometry3Sharp.Tests
                 }
                 Assert.Equal(reasons[1], reasons[0]);
                 Assert.True(made[0].IsSameMesh(made[1], true, true));
+            }
+        }
+
+        // a result that has grown around the part, whose surface is then too far away to count: nothing is put inside of it
+        [Fact]
+        public void ASolidAroundThePart_StaysAsItWas()
+        {
+            DMesh3 m = Scene(3, 100, 0.05, 1e-5), large = Box(2), around = Box(2);
+            MeshTransforms.Scale(around, 0.2);
+            MeshTransforms.Translate(around, new Vector3d(100, 0, 0));
+            MeshEditor.Append(large, around);
+            var repair = new MeshRobustRepair(m) { RepairF = _ => new DMesh3(large), ExactResolve = false, AlphaWrapFallback = false, NewSurfaceFallback = false };
+            Assert.False(repair.Apply());
+            Assert.Contains("part of the input is lost", repair.ResultReason);
+            Assert.Equal(0, repair.LostPartsPutBack);
+            Assert.Equal(24, repair.Mesh.TriangleCount);
+        }
+
+        // the part repaired by itself must have the solid of the part, stay in its place, and be clean with the rest
+        [Theory]
+        [InlineData(0.2)]
+        [InlineData(3)]
+        [InlineData(0)]
+        public void ARepairedPartThatDoesNotFit_IsNotTaken(double scale)
+        {
+            var old = new MeshRobustRepair(Scene(3, 100, 0.05, 2e-6)) { NoFlatPartsReplaced = true };
+            old.Apply();
+            var repair = new MeshRobustRepair(Scene(3, 100, 0.05, 2e-6));
+            int asked = 0;
+            repair.CompletionTestHook = (step, m) => {
+                if (step != "flat")
+                    return;
+                ++asked;
+                Vector3d c = MeshRepairMetrics.TriangleBounds(m).Center;
+                if (scale == 0)
+                    m.RemoveTriangle(0);
+                else foreach (int v in m.VertexIndices())
+                    m.SetVertex(v, c + scale * (m.GetVertex(v) - c));
+            };
+            repair.Apply();
+            Assert.True(asked > 0);
+            Assert.Equal(0, repair.LostPartsPutBack);
+            Assert.True(old.Mesh.IsSameMesh(repair.Mesh, true, true));
+        }
+
+        [Fact]
+        public void ASmallPartStoredTwice_ComesBackAsASolid()
+        {
+            for (int seed = 0; seed < 10; ++seed) {
+                DMesh3 m = Scene(seed, 100, 0.05, 2e-6);
+                foreach (int t in m.TriangleIndices().Where(t => m.GetTriCentroid(t).x > 50).ToList())
+                    m.AppendTriangle(m.AppendVertex(m.GetTriVertex(t, 0)), m.AppendVertex(m.GetTriVertex(t, 1)), m.AppendVertex(m.GetTriVertex(t, 2)));
+                var repair = new MeshRobustRepair(m);
+                Assert.True(repair.Apply(), repair.ResultReason);
+                AssertBothBoxes(repair, 100, 0.05);
             }
         }
 
