@@ -290,10 +290,34 @@ class WindowsLegs(unittest.TestCase):
         for leg in ("a", "b"):
             self.assertLess(len(c.platform_filter(many, leg=leg)), 32000)
 
+    def test_the_net48_halves(self):
+        few = [f"C{i}Tests" for i in range(c.WINDOWS_SPLIT_CLASSES)]
+        self.assertEqual(["netstandard"], [x["name"] for x in c.net48_legs(few)])
+        two = c.net48_legs(few + ["OneMoreTests"])
+        self.assertEqual([("netstandard", "a", True), ("netstandard-2", "b", False)], [(x["name"], x["half"], x["first"]) for x in two])
+        whole = c.net48_filter("pr", ["ATests"])
+        a, b = (c.net48_filter("pr", ["ATests"], half=h)[len(whole):] for h in "ab")
+        self.assertEqual("&(FullyQualifiedName!~RobustRepair|FullyQualifiedName~KeepExact)", a)
+        self.assertEqual("&FullyQualifiedName~RobustRepair&FullyQualifiedName!~KeepExact", b)
+        for name, legs in (("g.MeshRobustRepairKeepExactTests.M", [True, False]), ("g.MeshRobustRepairTests.M", [False, True]),
+                           ("g.KeepExactOtherTests.M", [True, False]), ("g.OtherTests.M", [True, False])):
+            self.assertEqual(legs, ["RobustRepair" not in name or "KeepExact" in name,
+                                    "RobustRepair" in name and "KeepExact" not in name], name)
+        with self.assertRaises(ValueError):
+            c.net48_filter("pr", half="c")
+        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("python3 tools/ci_scope.py --net48-legs < changed.txt", text)
+        self.assertIn('--net48 pr --half "${{ matrix.half }}"', text)
+        self.assertIn("if: matrix.shard == 'pr' && matrix.first && github.event_name == 'pull_request'", text)
+        one = json.dumps(c.net48_legs([]), separators=(",", ":"))
+        self.assertIn("echo 'net48_legs=%s'" % one, text)
+
     def test_cli(self):
         import subprocess
         tool = os.path.join(ROOT, "tools", "ci_scope.py")
         run = lambda *a: subprocess.run([sys.executable, tool, *a], input="", capture_output=True, text=True, check=True).stdout.splitlines()
+        self.assertEqual(['net48_legs=' + json.dumps(c.net48_legs([]), separators=(",", ":"))], run("--net48-legs"))
         self.assertEqual(['windows_legs=[{"name":"windows-net10","leg":"all"}]'], run("--windows-legs"))
         self.assertEqual("filter=" + c.platform_filter(c.quick_tests([""])["classes"], leg="b"), run("--platform", "--leg", "b")[0])
 
@@ -336,7 +360,7 @@ class Net48Legs(unittest.TestCase):
         import json
         one, full = self.legs_step().split("\n          else\n")
         legs = json.loads(re.search(r"net48_legs=(\[.*?\])'", one).group(1))
-        self.assertEqual([{"name": "netstandard", "shard": "pr", "first": True}], legs)
+        self.assertEqual([{"name": "netstandard", "shard": "pr", "half": "all", "first": True}], legs)
         self.assertIn("tools/net48_split.py legs", full)
         # a batch dispatch is turned into `schedule` before the legs are chosen
         self.assertLess(self.text.index("then EVENT=schedule; fi"), self.text.index('if [ "$EVENT" = pull_request ] || [ "$EVENT" = schedule ]'))
@@ -352,7 +376,7 @@ class Net48Legs(unittest.TestCase):
         steps = self.body.split("    steps:\n")[1]
         which = steps.split("- name: Which tests")[1].split("\n      - ")[0]
         self.assertIn('if [ "${{ github.event_name }}" = pull_request ]; then git diff --name-only --no-renames HEAD^1 HEAD > changed.txt; else : > changed.txt; fi', which)
-        self.assertIn('python tools/ci_scope.py --net48 pr --summary "$GITHUB_STEP_SUMMARY" < changed.txt', which)
+        self.assertIn('python tools/ci_scope.py --net48 pr --half "${{ matrix.half }}" --summary "$GITHUB_STEP_SUMMARY" < changed.txt', which)
         self.assertIn('python tools/net48_split.py settings --leg "${{ matrix.shard }}" > shard.runsettings', which)
         test = steps.split("- name: Test (net48 / netstandard2.0)")[1].split("\n      - ")[0]
         self.assertIn("dotnet test tests/geometry3Sharp.Tests -c Release -f net48", test)    # builds the net48 test project
@@ -1280,7 +1304,7 @@ class Net48Builds(unittest.TestCase):
             text = f.read()
         job = re.search(r"\n  netstandard:\n(.*?)(?=\n  [a-z0-9-]+:\n)", text, re.S).group(1)
         step = re.search(r"- name: Which net48-capable projects changed\n(.*?)(?=\n      - name:)", job, re.S).group(1)
-        self.assertIn("if: matrix.shard == 'pr' && github.event_name == 'pull_request'\n", step)
+        self.assertIn("if: matrix.shard == 'pr' && matrix.first && github.event_name == 'pull_request'\n", step)
         self.assertNotIn("library", step)
         self.assertIn("git diff --name-only", step)
         for use in ("actions/checkout@v4", "actions/setup-dotnet@v4"):

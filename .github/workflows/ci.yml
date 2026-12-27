@@ -143,8 +143,11 @@ jobs:
           esac
           # the legs of the job netstandard (tools/net48_split.py): the full net48 suite only on manual runs and tags (and daily in
           # nightly.yml); a PR and a batched master run have one leg with the build and a smaller set
-          if [ "$EVENT" = pull_request ] || [ "$EVENT" = schedule ]; then
-            echo 'net48_legs=[{"name":"netstandard","shard":"pr","first":true}]' >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" = pull_request ] && [ -f changed.txt ]; then
+            # two halves for a selection of many classes
+            python3 tools/ci_scope.py --net48-legs < changed.txt | tee -a "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = pull_request ] || [ "$EVENT" = schedule ]; then
+            echo 'net48_legs=[{"name":"netstandard","shard":"pr","half":"all","first":true}]' >> "$GITHUB_OUTPUT"
           else
             python3 tools/net48_split.py legs --summary "$GITHUB_STEP_SUMMARY" | sed 's/^legs=/net48_legs=/' | tee -a "$GITHUB_OUTPUT"
           fi
@@ -600,7 +603,7 @@ jobs:
         run: |
           if [ "${{ matrix.shard }}" = pr ]; then
             if [ "${{ github.event_name }}" = pull_request ]; then git diff --name-only --no-renames HEAD^1 HEAD > changed.txt; else : > changed.txt; fi
-            python tools/ci_scope.py --net48 pr --summary "$GITHUB_STEP_SUMMARY" < changed.txt > which.txt
+            python tools/ci_scope.py --net48 pr --half "${{ matrix.half }}" --summary "$GITHUB_STEP_SUMMARY" < changed.txt > which.txt
             sed -n 's/^filter=//p' which.txt > filter.txt
             [ -s filter.txt ] || { echo "::error::tools/ci_scope.py --net48 gave no filter"; exit 1; }
             cat filter.txt
@@ -612,7 +615,7 @@ jobs:
       # benchmark-only PR (library false, the #2270 case) starts this job (the checkout and setup of the PR leg are unconditional) and builds.
       - name: Which net48-capable projects changed
         id: net48
-        if: matrix.shard == 'pr' && github.event_name == 'pull_request'
+        if: matrix.shard == 'pr' && matrix.first && github.event_name == 'pull_request'
         shell: bash
         run: |
           git diff --name-only --no-renames HEAD^1 HEAD | python tools/ci_scope.py --net48-builds --summary "$GITHUB_STEP_SUMMARY" > net48-builds.txt

@@ -48,6 +48,7 @@ Usage:
     python3 tools/ci_scope.py --quick-g3cli    # the filter of the g3cli contract tests of the job quick
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --platform [--leg a|b] [--summary <file>]
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --windows-legs   # one leg, or two for a selection of many classes
+    git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --net48-legs     # the same for the leg `pr` of netstandard
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --net48 pr [--summary <file>]
 """
 
@@ -545,14 +546,40 @@ NET48_PLATFORM_PREFIXES = (
 NET48_FILTER_TAIL = "Category!=Nightly"
 
 
-def net48_filter(shard, classes=(), in_global=(), indirect=()):
+def net48_filter(shard, classes=(), in_global=(), indirect=(), half="all"):
     """the dotnet test filter of the leg `pr` of the net48 job: the platform set plus the classes of the quick selection; without
     Nightly (ci.yml adds Category!=Slow outside the full tier)"""
     if shard != "pr":
         raise ValueError(f"unknown net48 leg {shard!r} (pr; the full suite is split by tools/net48_split.py)")
     terms = "(" + "|".join(_windows_terms([f"FullyQualifiedName~.{p}" for p in NET48_PLATFORM_PREFIXES], classes, in_global,
                                           NET48_FILTER_TAIL, indirect)) + ")"
-    return terms + "&" + NET48_FILTER_TAIL
+    return terms + "&" + NET48_FILTER_TAIL + _net48_half(half)
+
+
+# The leg `pr` of the net48 job, split like windows-net10 for a selection of more than WINDOWS_SPLIT_CLASSES classes (owner
+# 2026-12-27: batch thirteen reached the 60 minutes). Half b is the classes whose names contain NET48_SPLIT_IN without
+# NET48_SPLIT_OUT, half a everything else: about 5,500 s and 6,100 s of summed test time of batch thirteen's selection (scaled from
+# run 52070053367). Half a is the lighter one because it also runs the Clipper2 tests and the benchmark smoke runs.
+NET48_SPLIT_IN, NET48_SPLIT_OUT = "RobustRepair", "KeepExact"
+
+
+def _net48_half(half):
+    if half == "all":
+        return ""
+    if half == "a":
+        return f"&(FullyQualifiedName!~{NET48_SPLIT_IN}|FullyQualifiedName~{NET48_SPLIT_OUT})"
+    if half == "b":
+        return f"&FullyQualifiedName~{NET48_SPLIT_IN}&FullyQualifiedName!~{NET48_SPLIT_OUT}"
+    raise ValueError(f"unknown net48 half {half!r} (all, a or b)")
+
+
+def net48_legs(classes):
+    """the matrix of the job netstandard on a pull request for a selection of `classes`; `first` runs the steps that are not
+    shard tests (Clipper2, the benchmark smoke runs, the net48 builds)"""
+    if len(classes) <= WINDOWS_SPLIT_CLASSES:
+        return [{"name": "netstandard", "shard": "pr", "half": "all", "first": True}]
+    return [{"name": "netstandard", "shard": "pr", "half": "a", "first": True},
+            {"name": "netstandard-2", "shard": "pr", "half": "b", "first": False}]
 
 
 # --- the job `linux` of ci.yml (owner 2026-12-07): the net10.0 run of tests/geometry3Sharp.Tests in three shards with complementary
@@ -792,12 +819,17 @@ def main(argv):
         result = quick_tests(sys.stdin.read().split("\n"))
         print("windows_legs=" + json.dumps(windows_legs(result["classes"]), separators=(",", ":")))
         return 0
+    if "--net48-legs" in argv:
+        result = quick_tests(sys.stdin.read().split("\n"))
+        print("net48_legs=" + json.dumps(net48_legs(result["classes"]), separators=(",", ":")))
+        return 0
     if "--net48" in argv:
         shard = argv[argv.index("--net48") + 1]
         if shard != "pr":
             net48_filter(shard)     # raises
         result = quick_tests(sys.stdin.read().split("\n"))
-        print("filter=" + net48_filter(shard, result["classes"], result["global"], result["indirect"]))
+        half = argv[argv.index("--half") + 1] if "--half" in argv else "all"
+        print("filter=" + net48_filter(shard, result["classes"], result["global"], result["indirect"], half))
         if "--summary" in argv:
             with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
                 f.write("### net48: the build, the platform set (" + ", ".join(f"`{p}*`" for p in NET48_PLATFORM_PREFIXES)
