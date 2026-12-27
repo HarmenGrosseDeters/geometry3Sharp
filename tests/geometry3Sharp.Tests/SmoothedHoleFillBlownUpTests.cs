@@ -393,10 +393,9 @@ namespace geometry3Sharp.Tests
             AssertSameBits(old, m);
         }
 
-        // an open tray, 20 long and 1 wide, with 'fine' short edges around one corner of its rim
-        static DMesh3 Tray(int fine, double round)
+        // an open tray, L long and 1 wide, with 'fine' short edges around one corner of its rim
+        static DMesh3 Tray(int fine, double round, double L = 20)
         {
-            const double L = 20;
             var P = new List<Vector2d> { new Vector2d(L, 0), new Vector2d(L, 1), new Vector2d(0, 1) };
             for (int i = 0; i <= fine; ++i) {
                 double t = Math.PI + 0.5 * Math.PI * i / fine;
@@ -432,6 +431,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal(rim - 2, f.FillTriangles.Length);
             if (stopped) Assert.InRange(f.MostTriangles, rim - 2, rim);
             else Assert.True(f.MostTriangles > 15000, $"{f.MostTriangles}");
+        }
+
+        // large sound fills make up to 3.9 times the triangles they need on the way, so less than the limit of 5 times is no reason to stop
+        [Fact]
+        public void ARemeshingInsideTheHoleThatOvershootsLess_GoesOn()
+        {
+            DMesh3 m = Tray(60, 0.1, 5);
+            SmoothedHoleFill f = Fill(m);
+            f.OvershootTriangles = 1000;
+            f.TrialTriangles = NoTrial;
+            f.ConstrainToHoleInterior = true;
+            Assert.True(f.Apply());
+            Assert.True(f.MostTriangles > 5000, $"{f.MostTriangles}");
         }
 
         [Theory]

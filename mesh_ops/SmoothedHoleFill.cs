@@ -1525,7 +1525,7 @@ namespace gs
         // BlownUpTriangles triangles, and more than BlownUpArea times those that the area needs. (77 of 77 such fills were declined at the end.)
         // The hole alone does it too, where its rim has edges of very different lengths: 962,000 triangles on the way to 47,000. There for OvershootArea times and
         // more than OvershootTriangles, as the flat triangulation comes next then: for small fills another length may still be sound. (Sound fills made
-        // up to 2.4 times the needed triangles above that number, up to 5.5 times below it.)
+        // up to 3.9 times the needed triangles above that number, up to 5.5 times below it.)
         static bool runs_away(DMesh3 part, double targetEdgeLength, double most, double times)
         {
             if (part.TriangleCount <= most)
