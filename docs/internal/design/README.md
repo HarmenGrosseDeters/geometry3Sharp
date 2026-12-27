@@ -153,6 +153,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [CIVIL_CORRIDOR_DEMO.md](CIVIL_CORRIDOR_DEMO.md) | Civil engineering demo: road corridor earthworks (built), long profile (planned; the tunnel step was removed) |
 | [TPMS_LATTICE.md](TPMS_LATTICE.md) | TPMS lattice generation (`TpmsLattice`) |
 | [TPMS_GRADED_CELL.md](TPMS_GRADED_CELL.md) | Spatially graded TPMS cell sizing |
+| [SPARSE_VDB_GRID.md](SPARSE_VDB_GRID.md) | Sparse hierarchical VDB-style voxel / SDF grid (`spatial/Vdb/`): 3-level tree, narrow-band SDF, CSG/offset/smoothing, active-leaf MC, and Tier L mutants `M1`–`M10` |
 
 ---
 

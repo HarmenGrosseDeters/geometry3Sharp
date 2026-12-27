@@ -127,6 +127,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/intern
 | Benchmark | Focus |
 |---|---|
 | [MarchingCubesBenchmark](MarchingCubesBenchmark/README.md) | Deterministic ordered slab batching performance for `MarchingCubes` |
+| [SparseVdbBenchmark](SparseVdbBenchmark/README.md) | Memory footprint, build, and active-leaf Marching Cubes timing of `SparseVoxelGrid<float>` vs. dense `DenseGrid3f` at `256³` and `512³` |
 | [DualContouringHermite](DualContouringHermite/README.md) | Surface accuracy and evaluation cost of `DualContouring.ExactHermite` |
 | [DualContouringIntersections](DualContouringIntersections/README.md) | Intersection-free dual contouring evaluation and upper-bound checks |
 | [DualContouringSimplification](DualContouringSimplification/README.md) | Adaptive octree simplification triangle count vs. error for `DualContouring` |

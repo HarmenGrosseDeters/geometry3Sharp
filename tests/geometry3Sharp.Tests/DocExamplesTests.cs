@@ -2496,5 +2496,16 @@ namespace geometry3Sharp.Tests
             Assert.False(raised.LinesAgree);
             Assert.All(raised.LineHeightGap, g => Assert.True(g > 0.8));
         }
+
+        [Fact]
+        public void SparseVdbGridExample_SdfCsgOffsetAndExtractCleanMesh()
+        {
+            DMesh3 result = SparseVdbGridExample.Run();
+            Assert.NotNull(result);
+            Assert.True(result.TriangleCount > 100);
+            Assert.True(Invariance.AllFinite(result));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(result));
+            Assert.True(Invariance.Volume(result) > 4.0);
+        }
     }
 }

@@ -240,6 +240,19 @@ A closing, `MeshOffset(MeshOffset(A, +d), -d)`, contains `A` in exact arithmetic
 - **Example:** [TwoLevelMarchingTetrahedraExample.cs](../examples/TwoLevelMarchingTetrahedraExample.cs)
 - **Further reading:** [CONTOURING_SDF_SUBGRID_2026-11.md][o3] (measurements), [TPMS_LATTICE.md](../internal/design/TPMS_LATTICE.md) section 10, [benchmarks/TpmsLattice](../../benchmarks/TpmsLattice/README.md)
 
+---
+
+## Sparse Hierarchical Voxel SDF Grid
+
+- **Namespace & classes:** `g3.SparseVoxelGrid<T>`, `g3.SparseGridAccessor<T>`, `g3.SparseGridSampling`, `g3.SparseMeshSdfBuilder`, `g3.SparseLevelSetOps`, `g3.SparseMarchingCubes`, `g3.VdbBlockKey`, `g3.VdbCoords`
+- **Tree layout:** Clean-room 3-level VDB hierarchy (`Root 128³` sparse map -> `Internal 16³` -> `Leaf 8³`) with constant interior/exterior tiles, signed Euclidean coordinate shifts (supporting negative indices), and double-precision UTM-safe `Origin` and `VoxelSize`.
+- **Narrow-band SDF:** `SparseMeshSdfBuilder` builds exact narrow-band `float` or `double` signed distance fields directly without allocating a dense grid, using negative-inside winding signs (`DMeshAABBTree3.WindingNumber` by default or `FastWindingNumber`), triangle-inequality sign propagation on closed meshes, and constant-tile interior flood fill.
+- **Level-set ops:** `SparseLevelSetOps` provides `Union`, `Intersection`, `Difference`, polynomial `SmoothUnion` / `SmoothIntersection` / `SmoothDifference`, morphological `Offset` / `Dilate` / `Erode` / `Open` / `Close` (with 3D Godunov Fast Marching for offsets beyond the band width), and double-buffered `SmoothGaussian` / `SmoothMeanCurvature`.
+- **Active-leaf extraction:** `SparseMarchingCubes` visits only active leaves plus unallocated negative-side seam slices, deduplicates vertices by exact integer `GridEdgeKey`, applies `CornerClamp` (default `2e-3`) so exact-on-node boxes stay above the degenerate area floor, and matches serial output bit-for-bit in parallel.
+- **Limits & contracts:** Binary CSG requires identical `Origin` and `VoxelSize` (pass a shared `Origin` when building meshes to combine). Memory is capped by `MaxActiveLeaves` (default `262,144`), and loops poll `CancellationToken`. Open meshes skip interior tile flood-fill and neighbor sign propagation.
+- **Example:** [SparseVdbGridExample.cs](../examples/SparseVdbGridExample.cs)
+- **Further reading:** [SPARSE_VDB_GRID.md](../internal/design/SPARSE_VDB_GRID.md), [SparseVdbBenchmark README](../../benchmarks/SparseVdbBenchmark/README.md)
+
 <!-- Removed documents, at an earlier commit -->
 [o1]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/CONSERVATIVE_MC_AUDIT.md
 

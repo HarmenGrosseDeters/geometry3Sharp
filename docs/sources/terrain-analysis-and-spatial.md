@@ -466,3 +466,17 @@ Own implementation from standard exact geometric predicates, half-plane clipping
 | Exact curtain side classification and exact rational rounding | Existing `ExactPredicates.Orient2d` (Shewchuk 1997) and `ExactPoint3.ToDouble` |
 | External real-data verification inputs (not committed; fetched to temp storage and deleted after runs) | USGS 3DEP Elevation Program DEM windows (US Government public domain, 17 U.S.C. § 105); public permissive (CC0 / CC-BY) web 3D models |
 
+---
+
+## Sparse hierarchical voxel / SDF grid (`spatial/Vdb/`)
+
+Clean-room implementation from published algorithms and [SPARSE_VDB_GRID.md](../internal/design/SPARSE_VDB_GRID.md); no OpenVDB, GPL, or LGPL source code was read or ported.
+
+| Part | Source |
+|---|---|
+| 3-level sparse B+ tree topology (`128³ -> 16³ -> 8³`), constant tiles, bitmasks, cached value accessor, and narrow-band level-set representation | K. Museth, *VDB: High-Resolution Sparse Volumes with Dynamic Topology*, ACM Trans. Graph. 32(3), Article 27, 2013; K. Museth, *NanoVDB: A GPU-Friendly and Portable VDB Data Structure*, SIGGRAPH 2021 Talks |
+| 3D Godunov upwind Fast Marching for morphological offsets beyond the initial band width | J. A. Sethian, *A Fast Marching Level Set Method for Monotonically Advancing Fronts*, PNAS 93(4), 1996 |
+| Active-leaf Marching Cubes 256-case lookup table (verified opposite-face consistency, 0 mismatches) | W. E. Lorensen, H. E. Cline, *Marching Cubes: A High Resolution 3D Surface Construction Algorithm*, SIGGRAPH 1987 (existing BSL-1.0 table in `mesh_generators/MarchingCubes.cs`) |
+| Exact point-to-triangle distance, generalized winding sign, and algebraic smooth min/max | Existing `DistPoint3Triangle3` and `DMeshAABBTree3.WindingNumber` / `FastWindingNumber`; quadratic polynomial smooth minimum (pure algebraic, zero `libm`) |
+
+
