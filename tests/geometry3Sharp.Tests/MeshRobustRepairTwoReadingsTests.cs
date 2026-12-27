@@ -52,7 +52,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 TouchingBoxes() => Joined(Box(Vector3d.Zero, 2), Box(new Vector3d(4, 0, 0), 2));
         static MeshRobustRepair Repaired(DMesh3 input, bool plainOnly = false)
         {
-            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, plainReadingOnly = plainOnly };
+            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, plainReadingOnly = plainOnly, MaxLostSurfaceShare = 1 };
             r.Apply();
             return r;
         }
@@ -127,7 +127,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the full reading can be the wrong one, with a region inside out that the input does not have. Random boxes that touch or cross, some inside out, with some triangles missing, turned or stored
-        // twice: the results lack nothing of the input, so they are not refused for that region
+        // twice: the results lack nothing of what the winding number calls solid, so they are not refused for that region. They are refused for the box that they lack (MaxLostSurfaceShare)
         [Theory]
         [InlineData(112)]
         [InlineData(312)]
@@ -147,7 +147,10 @@ namespace geometry3Sharp.Tests
             double share = rnd.NextDouble() * 0.3;
             var kind = all.TriangleIndices().ToDictionary(t => t, t => rnd.NextDouble() < share ? 1 : rnd.Next(12) == 0 ? 2 : 0);
             DMesh3 input = Soup(all, seed + 1, twice: t => kind[t] == 2, turned: t => kind[t] == 1);
-            var r = new MeshRobustRepair(new DMesh3(input)) { FullReading = true, SolidifyResolution = 32 };
+            var asked = new MeshRobustRepair(new DMesh3(input)) { FullReading = true, SolidifyResolution = 32 };
+            Assert.False(asked.Apply());
+            Assert.Equal(MeshRobustRepair.SurfaceLost, asked.ResultReason);
+            var r = new MeshRobustRepair(new DMesh3(input)) { FullReading = true, SolidifyResolution = 32, MaxLostSurfaceShare = 1 };
             Assert.True(r.Apply(), r.ResultReason);
             Assert.True(MeshRobustRepairPatches.LacksInsideOut(MeshRobustRepair.OrientedReference(input, true), r.Mesh, 0.01));
             Assert.InRange(MeshRobustRepairLoss.Solid(input, r.Mesh), 0, 0.01);
@@ -403,9 +406,9 @@ namespace geometry3Sharp.Tests
         }
 
         // a box with a square hole from the top, its inner surface stored the wrong way round: it has the winding number 2 in the hole, but it meets the outer surface at the rim, so the hole is one
-        // (887959 of Thingi10K). Only the rim says so, and the full reading may not empty what the plain one has solid (two bodies that overlap look the same from inside): it stays as today. A second box touches it, so that three and more triangles meet at some edges
+        // (887959 of Thingi10K). MeshAutoRepair turns the loose triangles until they agree across the rim, and the hole stays one (before, it was filled: 128). A second box touches it, so that three and more triangles meet at some edges
         [Fact]
-        public void ACupWithItsInsideTurned_StaysAsToday()
+        public void ACupWithItsInsideTurned_KeepsItsHole()
         {
             var cut = new ExactMeshBoolean(Box(Vector3d.Zero, 2), Box(new Vector3d(0, 0, 2), 1), ExactMeshBoolean.Operations.Difference);
             Assert.True(cut.Compute());
@@ -420,9 +423,7 @@ namespace geometry3Sharp.Tests
                 DMesh3 input = Soup(body, seed, turned: inside);
                 Assert.InRange(new DMeshAABBTree3(input, true).WindingNumber(new Vector3d(0.1, 0.2, 1.2)), 1.2, 2.1);
                 foreach (DMesh3 m in new[] { input, Reversed(input) }) {
-                    MeshRobustRepair plain = Repaired(m, true), r = Repaired(m);
-                    Assert.False(r.UsedFullReading);
-                    Assert.Equal("", Invariance.Difference(plain.Mesh, r.Mesh));
+                    AssertRight(Repaired(m), 60 + 64);
                 }
             }
         }

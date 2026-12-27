@@ -140,7 +140,7 @@ DMesh3 utmOffMesh = wrapUtmCenterOff.Compute() ? wrapUtmCenterOff.Result : null;
 | `MeshAlphaWrap(points)` Run (`Alpha = 0.45`, `Offset = 0.08`) | Triangles | Volume | Outside Input Pts | Max Drift vs. Origin Wrap |
 |---|---|---|---|---|
 | Origin (`CenterInput = true`) | `234` | `16.4845` | `0` | Reference |
-| UTM + `(632000, 5712000, 96)` (`CenterInput = true`) | `234` | `16.4845` | `0` | `3.096e-10` |
+| UTM + `(632000, 5712000, 96)` (`CenterInput = true`) | `234` | `16.4845` | `0` | below `1e-9` |
 | UTM + `(632000, 5712000, 96)` (`CenterInput = false`) | `234` | `—` | `—` | Not guaranteed without centering |
 
 ![PointCloudSurface reconstruction, alpha-wrap gap bridge, ClothSimulationFilter ground separation, and UTM-centered MeshAlphaWrap](assets/t08-point-clouds-and-reconstruction.png)

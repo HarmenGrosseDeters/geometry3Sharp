@@ -145,6 +145,52 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ATriangleWithoutArea_DoesNotHideTheNormalsOfTheOthers()
+        {
+            // a T-junction of a flat sheet, closed by a triangle whose corners are on a line up to rounding: its own normal is noise, and its angle
+            // at the middle corner pi. The vertices keep the normal and the curvatures that the other triangles give
+            foreach (Similarity s in Similarity.All()) {
+                Vector3d a = Vector3d.Zero, b = new Vector3d(1, 0.3, 0.7), c = new Vector3d(0.2, 1.1, -0.4);
+                var m = new DMesh3();
+                foreach (Vector3d p in new[] { a, b, c, a + 0.3 * (b - a), b - c })      // (all in one plane)
+                    m.AppendVertex(s.Apply(p));
+                m.AppendTriangle(0, 1, 2);
+                m.AppendTriangle(0, 3, 1);
+                m.AppendTriangle(0, 4, 3);
+                m.AppendTriangle(4, 1, 3);
+                var pc = MeshPrincipalCurvature.Compute(m);
+                Vector3d normal = m.GetTriNormal(0);
+                foreach (int v in m.VertexIndices()) {
+                    // (at map coordinates the middle corner is off the line by the rounding of its coordinates, and the triangle has an area)
+                    if (s.Apply(Vector3d.Zero).Length < 1e3 * s.Scale)
+                        Assert.True(pc.Normal[v].Distance(normal) < 1e-12, s.Name + " " + v + " " + pc.Normal[v].Distance(normal));
+                    Assert.True(pc.Valid[v], s.Name + " " + v);
+                }
+            }
+        }
+
+        [Fact]
+        public void ThinTrianglesBackToBack_HaveNoNormal()
+        {
+            // needles stored a second time in reverse from another corner on, the short edge at any place: the rest of the sum is rounding that grows with 1 / height
+            var random = new Random(3930);
+            Func<double, Vector3d> any = size => size * new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
+            var m = new DMesh3();
+            for (int i = 0; i < 2000; ++i) {
+                Vector3d at = any(10);
+                int[] v = { m.AppendVertex(at), m.AppendVertex(at + any(Math.Pow(10, -9 * random.NextDouble()))), m.AppendVertex(at + any(1)) };
+                int first = i % 3, turn = random.Next(3);
+                m.AppendTriangle(v[first], v[(first + 1) % 3], v[(first + 2) % 3]);
+                m.AppendTriangle(v[turn], v[(turn + 2) % 3], v[(turn + 1) % 3]);
+            }
+            MeshPrincipalCurvature c = MeshPrincipalCurvature.Compute(m);
+            foreach (int v in m.VertexIndices()) {
+                Assert.Equal(Vector3d.Zero, c.Normal[v]);
+                Assert.False(c.Valid[v]);
+            }
+        }
+
+        [Fact]
         public void DegenerateAndIsolatedVertices_AreNotValid()
         {
             var m = new DMesh3();
