@@ -273,7 +273,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshRobustRepair.ScaleDisparity, rr.ResultReason);
             Assert.Equal(MeshRobustRepair.WrapTooCoarse, rr.WrapReason);
             Assert.False(rr.UsedAlphaWrap);
-            Assert.Equal(11126, rr.Mesh.TriangleCount);
+            // (without a speck of 10 triangles that the grid closes beside the hole of the plate; its count is not kept, as the other fields of a union that is refused, which are those of the repair as a whole)
+            Assert.Equal(11116, rr.Mesh.TriangleCount);
             Assert.Equal(1.3766383136259415, ResultChecks.Volume(rr.Mesh), 6);
         }
 
