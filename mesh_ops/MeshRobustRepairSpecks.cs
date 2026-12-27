@@ -14,7 +14,8 @@ namespace gs
     /// - the input's surface that it lies on (the triangles nearest to its vertices and to the centres of its triangles, within a cell) is one side of a sheet: all of it faces the same way, to
     ///   less than a right angle from its mean direction. A piece of something solid, eg of a thin wire or plate that the grid broke up, has surface that faces the other way as well;
     /// - none of that surface belongs to a separate part of the input that is not larger than the body by more than two cells;
-    /// - the winding number in it, of the input, of a file that it was made from or of a part that the body lies on, is not clear: below 1 - Clear (for a small hollow space: that of the input and of the files, more than Clear from 0). Specks stand where it
+    /// - the winding number in it, of the input, of a file that it was made from or of a part that the body lies on, is not clear: below 1 - Clear, in a file also its absolute value
+    ///   (a part of it can be inside out, and the grid got it turned); for a small hollow space that of the input and of the files, more than Clear from 0. Specks stand where it
     ///   crosses 1/2; where the input clearly has solid the body is a piece of that solid, eg a corner of a closed part that the grid broke off, whose sides all face within a right angle of their mean
     ///   direction;
     /// - the bodies that are no candidates (the largest one and those above MaxCells) show each of these parts: at least half of its area has one of them within two cells. What lies on another
@@ -126,7 +127,7 @@ namespace gs
                     if (k == trees.Count)
                         trees.Add(new DMeshAABBTree3(files[k - 1], true));
                     DMeshAABBTree3 its = trees[k];
-                    if (its.Mesh.TriangleCount > 0 && (inside > 0 ? most(p => its.FastWindingNumber(p) >= 1 - Clear) : most(p => Math.Abs(its.FastWindingNumber(p)) <= Clear)))
+                    if (its.Mesh.TriangleCount > 0 && (inside > 0 ? most(p => (k == 0 ? its.FastWindingNumber(p) : Math.Abs(its.FastWindingNumber(p))) >= 1 - Clear) : most(p => Math.Abs(its.FastWindingNumber(p)) <= Clear)))
                         return true;
                 }
                 if (inside <= 0)

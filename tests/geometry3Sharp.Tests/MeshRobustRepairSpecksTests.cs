@@ -300,6 +300,8 @@ namespace geometry3Sharp.Tests
                 return left;
             };
             DMesh3 torn = tear(closed), tornRoom = Joined(Box(Vector3d.Zero, new Vector3d(1.5, 1.5, 1.5), 4), tear(Box(Vector3d.Zero, Vector3d.One, 4, false)));
+            DMesh3 turned = new DMesh3(closed);
+            turned.ReverseOrientation();
             Assert.InRange(new DMeshAABBTree3(torn, true).FastWindingNumber(new Vector3d(0.96, 0.96, 0.96)), 0.5, 0.74);
             Assert.InRange(new DMeshAABBTree3(tornRoom, true).FastWindingNumber(new Vector3d(0.96, 0.96, 0.96)), 0.26, 0.5);
             // (an open sheet that runs the other way, across the corner: the file is unclear there, the box by itself is not)
@@ -321,6 +323,8 @@ namespace geometry3Sharp.Tests
                 // (a repair lost most of the sides of the box, or of the room, before the grid: the file still has them)
                 Assert.True(dropped(corner(0.96, true), torn), sim.Name);
                 Assert.False(droppedWith(corner(0.96, true), torn, closed), sim.Name + ", solid in the file");
+                Assert.False(droppedWith(corner(0.96, true), torn, turned), sim.Name + ", solid in the file, which is inside out there");
+                Assert.True(dropped(corner(0.96, true), turned), sim.Name + ", the grid got it so: no solid there");
                 Assert.False(droppedWith(corner(0.96, true), closed, torn), sim.Name + ", solid in what the grid got");
                 Assert.True(droppedWith(corner(1.04, true), torn, closed), sim.Name);
                 Assert.True(droppedWith(corner(0.96, false), torn, closed), sim.Name);
