@@ -1124,7 +1124,7 @@ namespace gs
                     ConfigureRemesherF(remesh, true);
                 for (int k = 0; k < InitialRemeshPasses; ++k) {
                     remesh.BasicRemeshPass(); zp1 = Math.Max(zp1, remesh.Mesh.TriangleCount);
-                    if (ends_early && runs_away(remesh.Mesh, targetEdgeLength, ConstrainToHoleInterior ? (ZzOld ? 1e300 : OvershootTriangles) : BlownUpTriangles, ConstrainToHoleInterior ? OvershootArea : BlownUpArea)) {
+                    if (!(isTrial && ConstrainToHoleInterior) && ends_early && runs_away(remesh.Mesh, targetEdgeLength, ConstrainToHoleInterior ? (ZzOld ? 1e300 : OvershootTriangles) : BlownUpTriangles, ConstrainToHoleInterior ? OvershootArea : BlownUpArea)) {
                         blownUp = true;
                         FillTriangles = tris.ToArray();         // (the mesh has the triangles from before the remeshing)
                         return 1;
