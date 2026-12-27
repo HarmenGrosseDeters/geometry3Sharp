@@ -60,49 +60,16 @@ namespace g3
             double[] errors = new double[MaxEID];
 
             StageProgressReporter rep = activeProgress;
-            if (rep == null) {
-                // vertex quadrics can be computed in parallel
-                gParallel.BlockStartEndSmall(0, MaxEID-1, (start_eid, end_eid) => {
-                    for (int eid = start_eid; eid <= end_eid; eid++) {
-                        if (is_queued(eid)) {
-                            Index2i ev = mesh.GetEdgeV(eid);
-                            QuadricError Q = edge_quadric(ev.a, ev.b);
-                            Vector3d opt = OptimalPoint(eid, ref Q, ev.a, ev.b);
-                            errors[eid] = evaluate(ref Q, opt);
-                            EdgeQuadrics[eid] = new QEdge(eid, ref Q, ref opt);
-                        }
-                    }
-                });
-
-                PriorityScale = priority_scale_for(errors);
-                float[] edgeErrors = new float[MaxEID];
-                for (int i = 0; i < MaxEID; ++i)
-                    edgeErrors[i] = priority(errors[i]);
-
-                // sorted pq insert is faster, so sort edge errors array and index map
-                int[] indices = new int[MaxEID];
-                for (int i = 0; i < MaxEID; ++i)
-                    indices[i] = i;
-                Array.Sort(edgeErrors, indices);
-
-                // now do inserts
-                for ( int i = 0; i < edgeErrors.Length; ++i ) {
-                    int eid = indices[i];
-                    if (is_queued(eid)) {
-                        QEdge edge = EdgeQuadrics[eid];
-                        EdgeQueue.Insert(edge.eid, edgeErrors[i]);
-                    }
-                }
-                return;
+            int done = 0;
+            if (rep != null) {
+                rep.BeginStage("queue", MaxEID);
+                if (Cancelled())
+                    return;
             }
 
-            rep.BeginStage("queue", MaxEID);
-            if (Cancelled())
-                return;
-
-            int done = 0;
+            // vertex quadrics can be computed in parallel
             gParallel.BlockStartEndSmall(0, MaxEID-1, (start_eid, end_eid) => {
-                if (Cancelled())
+                if (rep != null && Cancelled())
                     return;
                 for (int eid = start_eid; eid <= end_eid; eid++) {
                     if (is_queued(eid)) {
@@ -113,29 +80,33 @@ namespace g3
                         EdgeQuadrics[eid] = new QEdge(eid, ref Q, ref opt);
                     }
                 }
-                rep.ReportParallelAdd("queue", ref done, end_eid - start_eid + 1, MaxEID);
+                if (rep != null)
+                    rep.ReportParallelAdd("queue", ref done, end_eid - start_eid + 1, MaxEID);
             });
-            if (Cancelled())
+            if (rep != null && Cancelled())
                 return;
 
             PriorityScale = priority_scale_for(errors);
-            float[] edgeErrorsRep = new float[MaxEID];
+            float[] edgeErrors = new float[MaxEID];
             for (int i = 0; i < MaxEID; ++i)
-                edgeErrorsRep[i] = priority(errors[i]);
+                edgeErrors[i] = priority(errors[i]);
 
-            int[] indicesRep = new int[MaxEID];
+            // sorted pq insert is faster, so sort edge errors array and index map
+            int[] indices = new int[MaxEID];
             for (int i = 0; i < MaxEID; ++i)
-                indicesRep[i] = i;
-            Array.Sort(edgeErrorsRep, indicesRep);
+                indices[i] = i;
+            Array.Sort(edgeErrors, indices);
 
-            for ( int i = 0; i < edgeErrorsRep.Length; ++i ) {
-                int eid = indicesRep[i];
+            // now do inserts
+            for ( int i = 0; i < edgeErrors.Length; ++i ) {
+                int eid = indices[i];
                 if (is_queued(eid)) {
                     QEdge edge = EdgeQuadrics[eid];
-                    EdgeQueue.Insert(edge.eid, edgeErrorsRep[i]);
+                    EdgeQueue.Insert(edge.eid, edgeErrors[i]);
                 }
             }
-            rep.CompleteStage("queue", MaxEID);
+            if (rep != null)
+                rep.CompleteStage("queue", MaxEID);
 
             /* 
             // previous code that does unsorted insert. This is marginally slower, but

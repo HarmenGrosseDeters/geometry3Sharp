@@ -172,6 +172,8 @@ namespace g3
         /// <summary>
         /// Set this to cancel a running remesher/reducer or receive per-stage progress via <see cref="ProgressCancel.Progress"/>;
         /// on cancellation the pass stops early and the mesh stays valid, but partially processed.
+        /// When <see cref="ProgressCancel.Progress"/> is set, <see cref="ProgressCancel.CancelF"/> may also be called from worker
+        /// threads during parallel stages.
         /// </summary>
         public ProgressCancel Progress = null;
 
@@ -179,6 +181,41 @@ namespace g3
         {
             ProgressCancel p = Progress;
             return (p != null) ? StageProgressReporter.Create(p.Progress) : null;
+        }
+
+        internal bool run_vertex_stage(StageProgressReporter rep, string stage, IEnumerable<int> verts, bool parallel, Action<int> body, out int total)
+        {
+            if (rep == null) {
+                total = 0;
+                if (parallel)
+                    gParallel.ForEachSmall<int>(verts, body);
+                else
+                    foreach (int vID in verts)
+                        body(vID);
+                return true;
+            }
+            int count = (verts is ICollection<int> col) ? col.Count : mesh.VertexCount;
+            total = count;
+            rep.BeginStage(stage, count);
+            if (Cancelled())
+                return false;
+            int done = 0;
+            if (parallel) {
+                gParallel.ForEachSmall<int>(verts, (vID) => {
+                    if (Cancelled())
+                        return;
+                    body(vID);
+                    rep.ReportParallelStep(stage, ref done, count);
+                });
+            } else {
+                foreach (int vID in verts) {
+                    if (Cancelled())
+                        return false;
+                    body(vID);
+                    rep.ReportUnits(stage, ++done, count);
+                }
+            }
+            return !Cancelled();
         }
 
         /// <summary>

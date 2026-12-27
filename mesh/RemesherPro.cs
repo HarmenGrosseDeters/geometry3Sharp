@@ -342,12 +342,15 @@ namespace gs
             begin_ops();
 
             IEnumerable<int> edgesItr = EdgesIterator();
+            int totalEdges;
             if (modified_edges == null) {
                 modified_edges = new HashSet<int>();
+                totalEdges = mesh.MaxEdgeID;
             } else {
                 order_queued_edges();
                 edgesItr = edges_buffer;
                 modified_edges.Clear();
+                totalEdges = edges_buffer.Count;
             }
 
             int startEdges = Mesh.EdgeCount;
@@ -373,7 +376,6 @@ namespace gs
             StageProgressReporter prevProgress = activeProgress;
             activeProgress = prevProgress ?? CreateProgressReporter();
             try {
-            int totalEdges = modified_edges == null ? mesh.MaxEdgeID : edges_buffer.Count;
             if (activeProgress != null) {
                 activeProgress.BeginStage("fast_split", totalEdges);
                 if (Cancelled()) {
@@ -633,48 +635,13 @@ namespace gs
             };
 
             StageProgressReporter rep = activeProgress;
-            if (rep == null) {
-                if (bParallel) {
-                    gParallel.ForEachSmall<int>(smooth_vertices(), smooth);
-                } else {
-                    foreach (int vID in smooth_vertices())
-                        smooth(vID);
-                }
-
-                remember_before_smoothing();
-                ApplyVertexBuffer(bParallel);
-                return;
-            }
-
-            IEnumerable<int> verts = smooth_vertices();
-            int total = progress_vertex_count(verts);
-            rep.BeginStage("smooth", total);
-            if (Cancelled())
-                return;
-
-            int done = 0;
-            if (bParallel) {
-                gParallel.ForEachSmall<int>(verts, (vID) => {
-                    if (Cancelled())
-                        return;
-                    smooth(vID);
-                    rep.ReportParallelStep("smooth", ref done, total);
-                });
-            } else {
-                foreach (int vID in verts) {
-                    if (Cancelled())
-                        return;
-                    smooth(vID);
-                    rep.ReportUnits("smooth", ++done, total);
-                }
-            }
-
-            if (Cancelled())
+            if (!run_vertex_stage(rep, "smooth", smooth_vertices(), bParallel, smooth, out int total))
                 return;
 
             remember_before_smoothing();
             ApplyVertexBuffer(bParallel);
-            rep.CompleteStage("smooth", total);
+            if (rep != null)
+                rep.CompleteStage("smooth", total);
             //System.Console.WriteLine("Smooth Pass: queue: {0}", modified_edges.Count);
         }
 
@@ -720,46 +687,12 @@ namespace gs
             };
 
             StageProgressReporter rep = activeProgress;
-            if (rep == null) {
-                if (bParallel) {
-                    gParallel.ForEachSmall<int>(project_vertices(), project);
-                } else {
-                    foreach (int vID in project_vertices())
-                        project(vID);
-                }
-
-                apply_projection_buffer(bParallel);
-                return;
-            }
-
-            IEnumerable<int> verts = project_vertices();
-            int total = progress_vertex_count(verts);
-            rep.BeginStage("project", total);
-            if (Cancelled())
-                return;
-
-            int done = 0;
-            if (bParallel) {
-                gParallel.ForEachSmall<int>(verts, (vID) => {
-                    if (Cancelled())
-                        return;
-                    project(vID);
-                    rep.ReportParallelStep("project", ref done, total);
-                });
-            } else {
-                foreach (int vID in verts) {
-                    if (Cancelled())
-                        return;
-                    project(vID);
-                    rep.ReportUnits("project", ++done, total);
-                }
-            }
-
-            if (Cancelled())
+            if (!run_vertex_stage(rep, "project", project_vertices(), bParallel, project, out int total))
                 return;
 
             apply_projection_buffer(bParallel);
-            rep.CompleteStage("project", total);
+            if (rep != null)
+                rep.CompleteStage("project", total);
             //System.Console.WriteLine("Projection Pass: queue: {0}", modified_edges.Count);
         }
 

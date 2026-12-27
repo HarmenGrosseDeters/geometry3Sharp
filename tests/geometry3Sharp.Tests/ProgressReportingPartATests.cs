@@ -641,5 +641,187 @@ namespace geometry3Sharp.Tests
                 AssertStageProgressInvariants(rec);
             }
         }
+
+        // ---- 7. Review regressions (Reducer single-copy parity, fast_split total, indeterminate cap, QuadRemesher Adopt) ----
+
+        [Fact]
+        public void Reducer_OpenMeshAndPreventSelfIntersections_BitIdenticalWithAndWithoutReceiver()
+        {
+            // Open mesh with boundary + sharp feature edges exercises boundary/feature quadrics,
+            // PreventSelfIntersections + AfterRefinement projection, and cancel rollback in FullProjectionPass.
+            DMesh3 src = MakeSphere(10);
+            var capTris = new List<int>();
+            foreach (int tid in src.TriangleIndices()) {
+                if (src.GetTriCentroid(tid).z > 0.7)
+                    capTris.Add(tid);
+            }
+            foreach (int tid in capTris)
+                src.RemoveTriangle(tid, bRemoveIsolatedVertices: true);
+            Assert.False(src.IsClosed());
+
+            var projTarget = MeshProjectionTarget.Auto(new DMesh3(src));
+
+            DMesh3 mWithout = new DMesh3(src);
+            var rWithout = new Reducer(mWithout) {
+                PreserveBoundaryShape = true,
+                BoundaryQuadricWeight = 100.0,
+                FeatureAngle = 25.0,
+                PreventSelfIntersections = true,
+                ProjectionMode = Reducer.TargetProjectionMode.AfterRefinement
+            };
+            rWithout.SetProjectionTarget(projTarget);
+            rWithout.ReduceToTriangleCount(src.TriangleCount / 2);
+
+            var rec = new NonThreadSafeRecordingProgress();
+            DMesh3 mWith = new DMesh3(src);
+            var rWith = new Reducer(mWith) {
+                PreserveBoundaryShape = true,
+                BoundaryQuadricWeight = 100.0,
+                FeatureAngle = 25.0,
+                PreventSelfIntersections = true,
+                ProjectionMode = Reducer.TargetProjectionMode.AfterRefinement,
+                Progress = ProgressCancel.FromProgress(rec)
+            };
+            rWith.SetProjectionTarget(projTarget);
+            rWith.ReduceToTriangleCount(src.TriangleCount / 2);
+
+            AssertBitIdentical(mWithout, mWith, "Reducer open mesh + PreventSelfIntersections");
+            AssertStageProgressInvariants(rec);
+            Assert.Contains(rec.Reports, p => p.Stage == "quadrics" && p.Fraction == 1.0);
+            Assert.Contains(rec.Reports, p => p.Stage == "queue" && p.Fraction == 1.0);
+            Assert.Contains(rec.Reports, p => p.Stage == "project" && p.Fraction == 1.0);
+
+            // Cancelling inside project with PreventSelfIntersections must restore the exact pre-projection mesh.
+            DMesh3 mNoProj = new DMesh3(src);
+            var rNoProj = new Reducer(mNoProj) {
+                PreserveBoundaryShape = true,
+                BoundaryQuadricWeight = 100.0,
+                FeatureAngle = 25.0,
+                PreventSelfIntersections = true,
+                ProjectionMode = Reducer.TargetProjectionMode.NoProjection
+            };
+            rNoProj.SetProjectionTarget(projTarget);
+            rNoProj.ReduceToTriangleCount(src.TriangleCount / 2);
+
+            using (var cts = new CancellationTokenSource()) {
+                var recCancel = new NonThreadSafeRecordingProgress((p, _) => {
+                    if (p.Stage == "project" && p.CompletedUnits > 0)
+                        cts.Cancel();
+                });
+                DMesh3 mCancel = new DMesh3(src);
+                var rCancel = new Reducer(mCancel) {
+                    PreserveBoundaryShape = true,
+                    BoundaryQuadricWeight = 100.0,
+                    FeatureAngle = 25.0,
+                    PreventSelfIntersections = true,
+                    ProjectionMode = Reducer.TargetProjectionMode.AfterRefinement,
+                    Progress = ProgressCancel.FromToken(cts.Token, recCancel)
+                };
+                rCancel.SetProjectionTarget(projTarget);
+                rCancel.ReduceToTriangleCount(src.TriangleCount / 2);
+                Assert.True(cts.IsCancellationRequested);
+                Assert.True(mCancel.CheckValidity(true, FailMode.ReturnOnly));
+                AssertBitIdentical(mNoProj, mCancel, "Reducer cancel in project restores pre-projection mesh");
+                AssertStageProgressInvariants(recCancel);
+            }
+        }
+
+        [Fact]
+        public void RemesherPro_FastSplitIteration_FirstFullPassReportsPositiveTotalAndMatchesNoReceiver()
+        {
+            DMesh3 src = MakeSphere(8);
+            int initialMaxEdgeID = src.MaxEdgeID;
+
+            DMesh3 mWithout = new DMesh3(src);
+            var rWithout = new RemesherPro(mWithout);
+            rWithout.SetTargetEdgeLength(0.08);
+            int splitsWithout1 = rWithout.FastSplitIteration();
+            int splitsWithout2 = rWithout.FastSplitIteration();
+
+            var rec1 = new NonThreadSafeRecordingProgress();
+            DMesh3 mWith = new DMesh3(src);
+            var rWith = new RemesherPro(mWith) {
+                Progress = ProgressCancel.FromProgress(rec1)
+            };
+            rWith.SetTargetEdgeLength(0.08);
+            int splitsWith1 = rWith.FastSplitIteration();
+
+            Assert.True(splitsWith1 > 0);
+            Assert.Equal(splitsWithout1, splitsWith1);
+            AssertStageProgressInvariants(rec1);
+            var firstFastSplit = rec1.Reports.Find(p => p.Stage == "fast_split");
+            Assert.Equal("fast_split", firstFastSplit.Stage);
+            Assert.False(firstFastSplit.IsIndeterminate);
+            Assert.Equal(initialMaxEdgeID, firstFastSplit.TotalUnits);
+            Assert.Contains(rec1.Reports, p => p.Stage == "fast_split" && p.Fraction == 1.0);
+
+            // Second queued pass uses edges_buffer.Count as its determinate total.
+            var rec2 = new NonThreadSafeRecordingProgress();
+            rWith.Progress = ProgressCancel.FromProgress(rec2);
+            int splitsWith2 = rWith.FastSplitIteration();
+            Assert.Equal(splitsWithout2, splitsWith2);
+            AssertBitIdentical(mWithout, mWith, "RemesherPro FastSplitIteration x2");
+            AssertStageProgressInvariants(rec2);
+            var secondFastSplit = rec2.Reports.Find(p => p.Stage == "fast_split");
+            Assert.Equal("fast_split", secondFastSplit.Stage);
+            Assert.False(secondFastSplit.IsIndeterminate);
+            Assert.True(secondFastSplit.TotalUnits > 0);
+            Assert.Contains(rec2.Reports, p => p.Stage == "fast_split" && p.Fraction == 1.0);
+
+            // End-to-end FastestRemesh parity with fast splits enabled.
+            DMesh3 fWithout = new DMesh3(src);
+            var rfWithout = new RemesherPro(fWithout);
+            rfWithout.SetTargetEdgeLength(0.18);
+            rfWithout.FastestRemesh(2, bDoFastSplits: true);
+
+            var recFast = new NonThreadSafeRecordingProgress();
+            DMesh3 fWith = new DMesh3(src);
+            var rfWith = new RemesherPro(fWith) {
+                Progress = ProgressCancel.FromProgress(recFast)
+            };
+            rfWith.SetTargetEdgeLength(0.18);
+            rfWith.FastestRemesh(2, bDoFastSplits: true);
+
+            AssertBitIdentical(fWithout, fWith, "RemesherPro FastestRemesh with fast splits");
+            Assert.Contains(recFast.Reports, p => p.Stage == "fast_split" && !p.IsIndeterminate && p.TotalUnits == initialMaxEdgeID);
+        }
+
+        [Fact]
+        public void StageProgressReporter_IndeterminateStage_CapsReportsAtMaxBuckets()
+        {
+            var rec = new NonThreadSafeRecordingProgress();
+            StageProgressReporter rep = StageProgressReporter.Create(rec);
+            rep.BeginStage("indet", 0);
+            // Geometric stride reaches 100 reports at ~8.4M calls; 12M exceeds 100 if the cap is removed.
+            for (int i = 1; i <= 12000000; ++i)
+                rep.ReportIndeterminate("indet", i);
+            AssertStageProgressInvariants(rec, maxReportsPerStage: 100);
+            Assert.Equal(100, rec.Reports.Count);
+        }
+
+        [Fact]
+        public void QuadRemesher_RetryAdopt_PreservesCallerProgressAndCancellation()
+        {
+            DMesh3 m = QuadBooleanScenarioShapes.Shape("tee");
+            new Reducer(m).ReduceToTriangleCount(200);
+            double edge = 0.15 * m.GetBounds().DiagonalLength;
+
+            using (var cts = new CancellationTokenSource()) {
+                var rec = new NonThreadSafeRecordingProgress();
+                var qr = new QuadRemesher(m) {
+                    ResultCheck = QuadResultCheckMode.Off,
+                    TargetEdgeLength = edge,
+                    RemeshRetry = true,
+                    Parallel = true,
+                    Progress = rec,
+                    Cancellation = cts.Token
+                };
+                Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
+                Assert.True(qr.RemeshedRun, "Expected fixture to trigger RemeshRetry and Adopt()");
+                Assert.Same(rec, qr.Progress);
+                Assert.Equal(cts.Token, qr.Cancellation);
+                AssertStageProgressInvariants(rec);
+            }
+        }
     }
 }

@@ -151,42 +151,16 @@ namespace g3
 			QuadricError[] triQuadrics = new QuadricError[NT];
 			double[] triAreas = new double[NT];
 			StageProgressReporter rep = activeProgress;
-			if (rep == null) {
-                gParallel.BlockStartEndSmall(0, mesh.MaxTriangleID-1, (start_tid, end_tid) => {
-                    Vector3d c, n;
-                    for (int tid = start_tid; tid <= end_tid; tid++) {
-                        if (mesh.IsTriangle(tid)) {
-                            tri_info(tid, out n, out triAreas[tid], out c);
-                            triQuadrics[tid] = plane_quadric(n, c);
-                        }
-                    }
-    			});
-
-    			vertQuadrics = new QuadricError[NV];
-                gParallel.BlockStartEndSmall(0, mesh.MaxVertexID-1, (start_vid, end_vid) => {
-                    for (int vid = start_vid; vid <= end_vid; vid++) {
-                        vertQuadrics[vid] = QuadricError.Zero;
-                        if (mesh.IsVertex(vid)) {
-                            foreach (int tid in mesh.VtxTrianglesFast(vid)) {
-                                vertQuadrics[vid].Add(AreaWeightedQuadrics ? triAreas[tid] : 1.0, ref triQuadrics[tid]);
-                            }
-                            //Util.gDevAssert(MathUtil.EpsilonEqual(0, vertQuadrics[i].Evaluate(mesh.GetVertex(i)), MathUtil.Epsilon * 10));
-                        }
-                    }
-    			});
-
-                add_boundary_and_feature_quadrics(triAreas);
-                return;
+			int total = NT + NV;
+			int done = 0;
+			if (rep != null) {
+				rep.BeginStage("quadrics", total);
+				if (Cancelled())
+					return;
 			}
 
-			int total = NT + NV;
-			rep.BeginStage("quadrics", total);
-			if (Cancelled())
-				return;
-
-			int done = 0;
             gParallel.BlockStartEndSmall(0, mesh.MaxTriangleID-1, (start_tid, end_tid) => {
-                if (Cancelled())
+                if (rep != null && Cancelled())
                     return;
                 Vector3d c, n;
                 for (int tid = start_tid; tid <= end_tid; tid++) {
@@ -195,14 +169,15 @@ namespace g3
                         triQuadrics[tid] = plane_quadric(n, c);
                     }
                 }
-                rep.ReportParallelAdd("quadrics", ref done, end_tid - start_tid + 1, total);
+                if (rep != null)
+                    rep.ReportParallelAdd("quadrics", ref done, end_tid - start_tid + 1, total);
 			});
-            if (Cancelled())
+            if (rep != null && Cancelled())
                 return;
 
 			vertQuadrics = new QuadricError[NV];
             gParallel.BlockStartEndSmall(0, mesh.MaxVertexID-1, (start_vid, end_vid) => {
-                if (Cancelled())
+                if (rep != null && Cancelled())
                     return;
                 for (int vid = start_vid; vid <= end_vid; vid++) {
                     vertQuadrics[vid] = QuadricError.Zero;
@@ -210,15 +185,18 @@ namespace g3
                         foreach (int tid in mesh.VtxTrianglesFast(vid)) {
                             vertQuadrics[vid].Add(AreaWeightedQuadrics ? triAreas[tid] : 1.0, ref triQuadrics[tid]);
                         }
+                        //Util.gDevAssert(MathUtil.EpsilonEqual(0, vertQuadrics[i].Evaluate(mesh.GetVertex(i)), MathUtil.Epsilon * 10));
                     }
                 }
-                rep.ReportParallelAdd("quadrics", ref done, end_vid - start_vid + 1, total);
+                if (rep != null)
+                    rep.ReportParallelAdd("quadrics", ref done, end_vid - start_vid + 1, total);
 			});
-            if (Cancelled())
+            if (rep != null && Cancelled())
                 return;
 
             add_boundary_and_feature_quadrics(triAreas);
-            rep.CompleteStage("quadrics", total);
+            if (rep != null)
+                rep.CompleteStage("quadrics", total);
 		}
 
 
