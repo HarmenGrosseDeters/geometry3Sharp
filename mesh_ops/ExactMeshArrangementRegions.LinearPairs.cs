@@ -516,6 +516,7 @@ namespace g3
             var walkPlanePlane = new List<PlanePlaneTask>();
             var walkPlanePlaneMap = new Dictionary<PlanePlaneKey, int>();
             var tmpHits = new List<int>();
+            int putOffFrom = PutOffFromOnThisThread != 0 ? PutOffFromOnThisThread : PutOffFrom;
             int self = 0;
 
             void record_cut(int pIdx, int wi)
@@ -665,12 +666,21 @@ namespace g3
                     int contact = 2;
                     AxisAlignedBox3d boxC = boxW;
                     if (sameMesh && NoProxyContactBoxOnThisThread == false) {
-                        contact = plane_contact_box(Triangles[wi], Triangles[pc.Triangles[0]], out boxC);
+                        Triangle3d hull;
+                        contact = plane_contact_box(Triangles[wi], Triangles[pc.Triangles[0]], out boxC, out hull);
                         if (contact == 2)
                             boxC = boxW;
                     }
-                    if (contact != 0 && any_in_proxy_needed(mp, pid, wi, in boxC, sameMesh, trees[mp], proxyOfTri, tmpHits))
-                        neededExtra[wi] = true;
+                    // (#4050: a proxy whose queries find many more boxes than it has triangles puts the others off)
+                    if (contact != 0 && sameMesh && pc.NeededHits > (long)putOffFrom * pc.Triangles.Count) {
+                        (pc.PutOff ?? (pc.PutOff = new List<int>())).Add(wi);
+                        ProxyLeavesPutOff++;
+                    } else if (contact != 0) {
+                        if (any_in_proxy_needed(mp, pid, wi, in boxC, sameMesh, trees[mp], proxyOfTri, tmpHits))
+                            neededExtra[wi] = true;
+                        if (sameMesh)
+                            pc.NeededHits += tmpHits.Count;
+                    }
                 }
                 var tpKey = new TriPlaneKey(wi, mp, pc.PlaneIdx);
                 if (walkTriPlaneSet.Add(tpKey))
@@ -815,6 +825,10 @@ namespace g3
                     }
                 }
             }
+
+            foreach (ProxyComponent pc in proxies)
+                if (pc.PutOff != null)
+                    needed_leaves_put_off(pc, neededExtra);
 
             // Step 4b: lazily build CoplanarRegionIndex only for certified (m, p) entries actually needed by
             // walkTriPlane, walkPlanePlane, or active coplanar planes (planeActive[p] == true).

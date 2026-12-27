@@ -234,11 +234,12 @@ namespace geometry3Sharp.Tests
             Assert.Equal(PolyhedralGeodesicStatus.NoSource, g.Compute(new[] { -1, 1000 }));
             Assert.True(g.Distance.All(double.IsNaN) && g.NearestSource.All(x => x == -1));
             Assert.Throws<ArgumentNullException>(() => new PolyhedralGeodesicDistance(null));
-            // a bowtie vertex
+            // a bowtie vertex: a path runs through it
             var bow = new DMesh3(); int c = bow.AppendVertex(new Vector3d(0, 0, 0));
             int[] r = new[] { bow.AppendVertex(new Vector3d(1, 0, 0)), bow.AppendVertex(new Vector3d(0, 1, 0)), bow.AppendVertex(new Vector3d(-1, 0, 0)), bow.AppendVertex(new Vector3d(0, -1, 0)) };
             bow.AppendTriangle(c, r[0], r[1]); bow.AppendTriangle(c, r[2], r[3]);
-            Assert.Equal(PolyhedralGeodesicStatus.NonManifoldInput, new PolyhedralGeodesicDistance(bow).Compute(new[] { c }));
+            var gb = new PolyhedralGeodesicDistance(bow); Assert.Equal(PolyhedralGeodesicStatus.Ok, gb.Compute(new[] { r[0] }));
+            Assert.Equal(new[] { 1.0, 0, Math.Sqrt(2), 2, 2 }, gb.Distance);
             // a degenerate triangle
             var deg = new DMesh3(); deg.AppendVertex(new Vector3d(0, 0, 0)); deg.AppendVertex(new Vector3d(1, 0, 0)); deg.AppendVertex(new Vector3d(2, 0, 0)); deg.AppendTriangle(0, 1, 2);
             Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, new PolyhedralGeodesicDistance(deg).Compute(new[] { 0 }));
