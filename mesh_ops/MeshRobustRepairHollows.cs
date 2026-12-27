@@ -66,10 +66,16 @@ namespace gs
             larger_first(across, boxes);
             if (across.Count > MaxShells)
                 across.RemoveRange(MaxShells, across.Count - MaxShells);
+            var open = new int[boxes.Length];      // 1: closed, 2: open, 0: not yet asked
+            Func<int, bool> closed = j => {
+                if (open[j] == 0)
+                    open[j] = Array.Exists(comps[j].Indices, mesh.IsBoundaryTriangle) ? 2 : 1;
+                return open[j] == 1;
+            };
             across.RemoveAll(i => {
                 AxisAlignedBox3d around = AxisAlignedBox3d.Empty;
                 for (int j = 0; j < boxes.Length; ++j)
-                    if (j != i && boxes[j].Intersects(boxes[i]))
+                    if (j != i && boxes[j].Intersects(boxes[i]) && closed(j))
                         around.Contain(boxes[j]);
                 return around.Contains(boxes[i]) == false;
             });
