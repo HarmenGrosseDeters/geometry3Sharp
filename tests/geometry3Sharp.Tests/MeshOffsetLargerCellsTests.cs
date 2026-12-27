@@ -246,7 +246,9 @@ namespace geometry3Sharp.Tests
             });
             Assert.True(moved >= 0);
             AssertGood(o);
-            Assert.Equal("", o.LargerReason);
+            // (at once, not by a later round of the repair, which may be rejected)
+            Assert.Equal(0, o.LargerMadeSmall);
+            Assert.Equal(1, o.LargerJoined + o.LargerWholeAgain);
         }
 
         // a polygon between large cells that does not fit into the mesh: contoured once more with small cells there, and not given up
