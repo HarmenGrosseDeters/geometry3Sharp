@@ -180,6 +180,32 @@ namespace geometry3Sharp.Tests
             AssertNotLostUnsaid(m, 6.0 / 27);
         }
 
+        // the repair marks that it lost the lid. Alone it would then exchange its result (ResolveLostParts); the boolean only hands the mark on, on both ways to a repair
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void AThinInsideOutLid_TheMarkOfTheRepairChangesNothing(bool onRefusal)
+        {
+            DMesh3 m = Minus(Box(0, 0, 0, 4, 4, 2), Box(1, 1, .5, 3, 3, 3));
+            Lid(m, .5, .5, 3.5, 3.5, 2.001, 2, false, false, false, 1e-3);
+            Lid(m, .5, .5, 3.5, 3.5, 2.001, 2, false, true, true, 1e-3);
+            if (!onRefusal)
+                m.RemoveTriangle(0);        // (InputRepair repairs open inputs only)
+            SolidBooleanPipeline first = null;
+            foreach (bool mark in new[] { false, true }) {
+                var p = new SolidBooleanPipeline(new DMesh3(m), Box(10, 0, 0, 11, 1, 1), ExactMeshBoolean.Operations.Union) { RepairOnRefusal = onRefusal, RepairOnRefusalRefuseNotConfirmed = false, RobustRepairSetupForTests = r => r.MarkLostSurface = mark };
+                if (!onRefusal) {
+                    p.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust;
+                    p.SkipAutoRepairForTests = true;
+                }
+                Assert.True(p.Compute(), p.Error);
+                SolidBooleanInputRepair x = Assert.Single(p.Report.RepairedInputs);
+                Assert.Equal(mark, x.RepairLosses.HasFlag(MeshRobustRepair.Losses.OuterSurface));
+                first = first ?? p;
+                Assert.Equal((first.Report.RepairedInputs[0].TrianglesAfter, first.Report.RepairedInputs[0].VolumeAfter, first.Report.RepairVolumeNotConfirmed), (x.TrianglesAfter, x.VolumeAfter, p.Report.RepairVolumeNotConfirmed));
+                Assert.Equal("", Invariance.Difference(first.Result, p.Result));
+            }
+        }
+
         // the same sheet beside the block, or on it where there is no pit, or some way above it, shuts nothing off: no mark
         [Theory]
         [InlineData(6, 2.5)] [InlineData(.5, 2.001)] [InlineData(.5, 2.5)] [InlineData(1, 2.3)]
