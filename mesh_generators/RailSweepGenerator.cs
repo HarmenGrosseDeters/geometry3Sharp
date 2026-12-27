@@ -149,7 +149,11 @@ namespace g3
         /// <summary> Reference up vector used when <see cref="FrameMode"/> is <see cref="RailFrameMode.FixedUpVector"/>. </summary>
         public Vector3d UpVector = Vector3d.AxisZ;
 
-        /// <summary> Optional initial profile +X normal direction (projected orthogonal to the starting tangent). </summary>
+        /// <summary>
+        /// Optional initial profile +X normal direction (projected orthogonal to the starting tangent).
+        /// Overrides station 0 across all frame modes; in <see cref="RailFrameMode.FixedUpVector"/> and
+        /// <see cref="RailFrameMode.GuideCurve"/> modes, stations 1..m-1 follow <see cref="UpVector"/> / <see cref="GuidePoints"/>.
+        /// </summary>
         public Vector3d? InitialNormal = null;
 
         /// <summary> Companion guide-curve positions used when <see cref="FrameMode"/> is <see cref="RailFrameMode.GuideCurve"/>. </summary>
@@ -173,13 +177,22 @@ namespace g3
         /// <summary> Computes smooth area-weighted unit vertex normals when true; omits vertex normals when false to keep topology watertight. </summary>
         public bool SmoothNormals = true;
 
-        /// <summary> Writes continuous normalized arc-length vertex UVs (always finite and bounded in [0, 1]). </summary>
+        /// <summary>
+        /// Writes continuous normalized arc-length vertex UVs (always finite and bounded in [0, 1]).
+        /// Closed rings and closed loops share seam vertices without duplication, so the closing quad wraps back to u = 0 / v = 0.
+        /// </summary>
         public bool EnableUVs = true;
 
-        /// <summary> Runs <see cref="MeshRobustRepair.NotCleanReason(DMesh3, bool)"/> on the output mesh and returns <see cref="RailSweepStatus.NotClean"/> if non-clean. </summary>
+        /// <summary>
+        /// Runs <see cref="MeshRobustRepair.NotCleanReason(DMesh3, bool)"/> on the output mesh and returns <see cref="RailSweepStatus.NotClean"/> if non-clean.
+        /// Setting <see cref="Capped"/> = false on an open rail fails this check with <c>NotCleanReason == "not closed"</c>.
+        /// </summary>
         public bool VerifyClean = false;
 
-        /// <summary> Optional cancellation source checked across computation phases. </summary>
+        /// <summary>
+        /// Optional cancellation source checked across computation phases. Polled immediately before and after
+        /// <see cref="ConstrainedDelaunayMesh2.Compute"/> (cap triangulation completes its call before observing cancellation).
+        /// </summary>
         public ProgressCancel? Cancel = null;
 
         /// <summary> Result of the most recent <see cref="Compute"/> call. </summary>
@@ -360,6 +373,8 @@ namespace g3
                     sx *= sc2.x;
                     sy *= sc2.y;
                 }
+                if (!(sx > 0.0) || !(sy > 0.0) || !MathUtil.IsFinite(sx) || !MathUtil.IsFinite(sy))
+                    return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, "Combined ScaleF * Scale2DF must remain strictly positive and finite."));
                 sxArr[i] = sx;
                 syArr[i] = sy;
             }
@@ -374,6 +389,14 @@ namespace g3
                 if (IsCancelled())
                     return Finish(RailSweepResult.Failed(RailSweepStatus.Cancelled, "Cancelled after cap triangulation."));
             }
+
+            // Guard against int overflow in total vertex and triangle counts before allocating mesh storage.
+            long totalVertsLong = (long)m * totalProfileVerts;
+            if (totalVertsLong > int.MaxValue / 2)
+                return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, "Swept vertex count exceeds supported limit."));
+            long totalTrisLong = 2L * segCount * totalProfileVerts + (capTris != null ? 2L * capTris.Length : 0L);
+            if (totalTrisLong > int.MaxValue / 2)
+                return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, "Swept triangle count exceeds supported limit."));
 
             // Compute normalized profile arc lengths per ring for continuous [0, 1] UVs.
             double[][] ringU = new double[rings!.Length][];
@@ -396,11 +419,6 @@ namespace g3
             }
 
             var mesh = new DMesh3(bWantNormals: SmoothNormals, bWantColors: false, bWantUVs: EnableUVs, bWantTriGroups: true);
-
-            // Guard against int overflow in total vertex count.
-            long totalVertsLong = (long)m * totalProfileVerts;
-            if (totalVertsLong > int.MaxValue / 2)
-                return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, "Swept vertex count exceeds supported limit."));
 
             for (int i = 0; i < m; ++i) {
                 if (IsCancelled())
@@ -545,7 +563,7 @@ namespace g3
                 return false;
             outRings[0] = outerRing!;
             outStarts[0] = 0;
-            int total = outerRing!.Length;
+            long total = outerRing!.Length;
 
             for (int h = 0; h < holeCount; ++h) {
                 Polygon2d hole = Profile.Holes![h];
@@ -555,14 +573,18 @@ namespace g3
                 }
                 if (!TryCleanRing(hole, wantCCW: false, out Vector2d[]? holeRing, out error))
                     return false;
-                outRings[1 + h] = holeRing!;
-                outStarts[1 + h] = total;
-                total += holeRing!.Length;
+                if (total + holeRing!.Length > int.MaxValue / 2) {
+                    error = "Profile vertex count exceeds supported limit.";
+                    return false;
+                }
+                outRings[1 + h] = holeRing;
+                outStarts[1 + h] = (int)total;
+                total += holeRing.Length;
             }
 
             rings = outRings;
             ringStart = outStarts;
-            totalVerts = total;
+            totalVerts = (int)total;
             return true;
         }
 
@@ -594,9 +616,13 @@ namespace g3
                 return false;
             }
 
-            double signedArea2 = ScaledSignedArea2(list);
+            double signedArea2 = ScaledSignedArea2(list, out bool overflowed);
+            if (overflowed) {
+                error = "Profile ring extent overflows double precision.";
+                return false;
+            }
             if (!(Math.Abs(signedArea2) > 0.0) || !MathUtil.IsFinite(signedArea2)) {
-                error = "Profile ring has zero or non-finite area.";
+                error = "Profile ring has zero area.";
                 return false;
             }
 
@@ -608,23 +634,53 @@ namespace g3
             return true;
         }
 
-        static double ScaledSignedArea2(List<Vector2d> ring)
+        static double ScaledSignedArea2(List<Vector2d> ring, out bool overflowed)
         {
+            overflowed = false;
             Vector2d o = ring[0];
+            bool allDiffFinite = true;
             double maxAbs = 0.0;
             for (int i = 1; i < ring.Count; ++i) {
                 Vector2d d = ring[i] - o;
-                if (!d.IsFinite) return 0.0;
+                if (!d.IsFinite) {
+                    allDiffFinite = false;
+                    break;
+                }
                 double m = Math.Max(Math.Abs(d.x), Math.Abs(d.y));
                 if (m > maxAbs) maxAbs = m;
             }
-            if (!(maxAbs > 0.0)) return 0.0;
-            int e = GetBinaryExponent(maxAbs);
+
             double area2 = 0.0;
-            for (int i = 1; i < ring.Count - 1; ++i) {
-                Vector2d a = ScaleVec2(ring[i] - o, -e);
-                Vector2d b = ScaleVec2(ring[i + 1] - o, -e);
-                area2 += a.x * b.y - a.y * b.x;
+            if (allDiffFinite) {
+                if (!(maxAbs > 0.0)) return 0.0;
+                int e = GetBinaryExponent(maxAbs);
+                for (int i = 1; i < ring.Count - 1; ++i) {
+                    Vector2d a = ScaleVec2(ring[i] - o, -e);
+                    Vector2d b = ScaleVec2(ring[i + 1] - o, -e);
+                    area2 += a.x * b.y - a.y * b.x;
+                }
+            } else {
+                // Extreme coordinates near +/-double.MaxValue: scale vertices before subtracting origin.
+                double maxCoord = 0.0;
+                for (int i = 0; i < ring.Count; ++i) {
+                    double m = Math.Max(Math.Abs(ring[i].x), Math.Abs(ring[i].y));
+                    if (m > maxCoord) maxCoord = m;
+                }
+                if (!(maxCoord > 0.0) || !MathUtil.IsFinite(maxCoord)) {
+                    overflowed = true;
+                    return 0.0;
+                }
+                int ce = GetBinaryExponent(maxCoord);
+                Vector2d oS = ScaleVec2(o, -ce);
+                for (int i = 1; i < ring.Count - 1; ++i) {
+                    Vector2d a = ScaleVec2(ring[i], -ce) - oS;
+                    Vector2d b = ScaleVec2(ring[i + 1], -ce) - oS;
+                    area2 += a.x * b.y - a.y * b.x;
+                }
+            }
+            if (!MathUtil.IsFinite(area2)) {
+                overflowed = true;
+                return 0.0;
             }
             return area2;
         }
@@ -723,6 +779,19 @@ namespace g3
             var outFrames = new RailFrame[m];
 
             Vector3d t0 = tangents[0];
+            Vector3d upUnit = Vector3d.Zero;
+            if (FrameMode == RailFrameMode.FixedUpVector) {
+                if (!UpVector.IsFinite) {
+                    error = "UpVector must be finite.";
+                    return false;
+                }
+                upUnit = SafeNormalize(UpVector, out double upLen);
+                if (!(upLen > 0.0)) {
+                    error = "UpVector must have non-zero length.";
+                    return false;
+                }
+            }
+
             Vector3d r0;
             if (InitialNormal.HasValue) {
                 Vector3d initN = InitialNormal.Value;
@@ -742,15 +811,6 @@ namespace g3
                     return false;
                 }
             } else if (FrameMode == RailFrameMode.FixedUpVector) {
-                if (!UpVector.IsFinite) {
-                    error = "UpVector must be finite.";
-                    return false;
-                }
-                Vector3d upUnit = SafeNormalize(UpVector, out double upLen);
-                if (!(upLen > 0.0)) {
-                    error = "UpVector must have non-zero length.";
-                    return false;
-                }
                 Vector3d upProj = upUnit - upUnit.Dot(t0) * t0;
                 Vector3d s0 = SafeNormalize(upProj, out double sLen);
                 if (sLen > 1e-9) {
@@ -800,7 +860,6 @@ namespace g3
                     }
                 }
             } else if (FrameMode == RailFrameMode.FixedUpVector) {
-                Vector3d upUnit = SafeNormalize(UpVector, out _);
                 for (int i = 1; i < m; ++i) {
                     if (IsCancelled()) { error = "Cancelled."; return false; }
                     Vector3d ti = tangents[i];

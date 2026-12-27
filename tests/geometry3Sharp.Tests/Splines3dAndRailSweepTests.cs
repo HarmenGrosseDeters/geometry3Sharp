@@ -988,5 +988,256 @@ namespace geometry3Sharp.Tests
             Assert.True(resFresh.Ok, resFresh.Error);
             Assert.Equal("", Invariance.Difference(resB1.Mesh, resFresh.Mesh));
         }
+
+        // ==================== Review Regression Tests ====================
+
+        [Fact]
+        public void Nurbs3_ExtremeWeightRatios_NoUnderflowOrNaN()
+        {
+            var pts4 = new[] {
+                new Vector3d(0.0, 0.0, 0.0),
+                new Vector3d(1.0, 2.0, 0.0),
+                new Vector3d(2.0, 2.0, 1.0),
+                new Vector3d(3.0, 0.0, 0.0)
+            };
+            var w4 = new[] { 1e200, 1e-200, 1e-200, 1e-200 };
+            var c4 = NURBSCurve3.CreateOpenUniform(3, pts4, w4);
+
+            Assert.True(c4.Position(0.0).Distance(pts4[0]) < 1e-13);
+            Assert.True(c4.Position(0.5).IsFinite);
+            Assert.True(c4.Position(1.0).Distance(pts4[3]) < 1e-13);
+            Assert.True(c4.Derivative1(1.0).IsFinite);
+            Assert.True(c4.Derivative1(1.0).Distance(3.0 * (pts4[3] - pts4[2])) < 1e-12);
+
+            NURBSCurve3 ins4 = c4.InsertKnot(0.5, 1);
+            Assert.True(ins4.Position(0.0).Distance(pts4[0]) < 1e-13);
+            Assert.True(ins4.Position(1.0).Distance(pts4[3]) < 1e-13);
+            Assert.True(ins4.Position(0.5).IsFinite);
+
+            // 5-point degree-3 curve with interior span [0.5, 1.0] having only 1e-200 weights.
+            var pts5 = new[] {
+                new Vector3d(0.0, 0.0, 0.0),
+                new Vector3d(1.0, 1.0, 0.0),
+                new Vector3d(2.0, 0.0, 1.0),
+                new Vector3d(3.0, 1.0, 0.0),
+                new Vector3d(4.0, 0.0, 0.0)
+            };
+            var w5 = new[] { 1e200, 1e-200, 1e-200, 1e-200, 1e-200 };
+            var c5 = NURBSCurve3.CreateOpenUniform(3, pts5, w5);
+            Vector3d pEnd = c5.Position(1.0);
+            Assert.True(pEnd.Distance(pts5[4]) < 1e-13);
+            NURBSCurve3 ins5 = c5.InsertKnot(0.75, 1);
+            Assert.True(ins5.Position(0.75).IsFinite);
+            Assert.True(ins5.Position(0.75).Distance(c5.Position(0.75)) < 1e-12);
+            Assert.True(ins5.Position(1.0).Distance(pts5[4]) < 1e-13);
+        }
+
+        [Fact]
+        public void Nurbs3_ExtremeKnotSpan_ReverseInsertClosestAndSampleT()
+        {
+            var pts = new[] {
+                new Vector3d(0.0, 0.0, 0.0),
+                new Vector3d(1.0, 2.0, 0.0),
+                new Vector3d(2.0, -1.0, 1.0),
+                new Vector3d(3.0, 1.0, 0.0)
+            };
+            var knots = new[] { -1e308, -1e308, -1e308, 0.0, 1e308, 1e308, 1e308 };
+            var curve = new NURBSCurve3(2, pts, knots);
+
+            Assert.True(curve.Position(0.0).IsFinite);
+            Assert.True(curve.SampleT(0.0).Distance(pts[0]) < 1e-13);
+            Assert.True(curve.TangentT(1e308).IsFinite);
+
+            NURBSCurve3 rev = curve.Reversed();
+            for (int i = 0; i < rev.Knots.Count; ++i) {
+                Assert.True(MathUtil.IsFinite(rev.Knots[i]));
+                if (i > 0) Assert.True(rev.Knots[i] >= rev.Knots[i - 1]);
+            }
+            Assert.True(rev.Position(-1e308).Distance(pts[3]) < 1e-12);
+            Assert.True(rev.Position(1e308).Distance(pts[0]) < 1e-12);
+
+            NURBSCurve3 ins = curve.InsertKnot(0.5e308, 1);
+            Assert.Equal(curve.ControlPointCount + 1, ins.ControlPointCount);
+            Assert.True(ins.Position(0.5e308).Distance(curve.Position(0.5e308)) < 1e-12);
+            Assert.True(ins.Position(-0.5e308).Distance(curve.Position(-0.5e308)) < 1e-12);
+
+            double tStart = curve.ClosestParameter(new Vector3d(-10.0, 0.0, 0.0));
+            double tEnd = curve.ClosestParameter(new Vector3d(10.0, 1.0, 0.0));
+            Assert.True(MathUtil.IsFinite(tStart) && tStart >= curve.DomainMin && tStart <= curve.DomainMax);
+            Assert.True(MathUtil.IsFinite(tEnd) && tEnd >= curve.DomainMin && tEnd <= curve.DomainMax);
+            Assert.True(curve.Position(tStart).Distance(pts[0]) < 1e-11);
+            Assert.True(curve.Position(tEnd).Distance(pts[3]) < 1e-11);
+        }
+
+        [Fact]
+        public void Nurbs3_InsertKnot_PeriodicEndpointAndFullMultiplicity()
+        {
+            var loop = NURBSCurve3.CreatePeriodicClosed(3, new[] {
+                new Vector3d(3, 0, 0), new Vector3d(0, 3, 1), new Vector3d(-3, 0, 0), new Vector3d(0, -3, -1)
+            });
+            Assert.Throws<ArgumentOutOfRangeException>(() => loop.InsertKnot(loop.DomainMin, 1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => loop.InsertKnot(loop.DomainMax, 1));
+
+            NURBSCurve3 insLoop = loop.InsertKnot(0.37, 1);
+            Assert.False(insLoop.IsPeriodic);
+            Assert.True(insLoop.IsClosed);
+            for (int i = 0; i <= 40; ++i) {
+                double t = i / 40.0;
+                Assert.True(loop.Position(t).Distance(insLoop.Position(t)) < 1e-13);
+            }
+
+            // Full interior multiplicity times == degree is valid; degree + 1 throws.
+            var bez = NURBSCurve3.CreateOpenUniform(3, new[] {
+                new Vector3d(0, 0, 0), new Vector3d(1, 2, 0), new Vector3d(2, -1, 1), new Vector3d(3, 1, 0)
+            });
+            Assert.Throws<ArgumentException>(() => bez.InsertKnot(0.5, 4));
+            NURBSCurve3 split = bez.InsertKnot(0.5, 3);
+            Assert.Equal(7, split.ControlPointCount);
+            for (int i = 0; i <= 40; ++i) {
+                double t = i / 40.0;
+                Assert.True(bez.Position(t).Distance(split.Position(t)) < 1e-13);
+            }
+        }
+
+        [Fact]
+        public void Splines3d_SampleAdaptive_StationaryEndpointAndCapBounds()
+        {
+            // Clamped straight line with repeated start control point (dC/dt == 0 at t = 0).
+            var line = NURBSCurve3.CreateOpenUniform(3, new[] {
+                new Vector3d(0, 0, 0), new Vector3d(0, 0, 0), new Vector3d(2, 0, 0), new Vector3d(4, 0, 0)
+            });
+            PolyLine3d poly = line.SampleAdaptive(1e-6, 15.0, 1000);
+            Assert.True(poly.VertexCount <= 4, $"Expected minimal samples on straight line with stationary start, got {poly.VertexCount}");
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => line.SampleAdaptive(1e-3, 15.0, NURBSCurve3.MaxUniformSamples + 1));
+            Assert.Equal(2, line.SampleAdaptive(1e-6, 1.0, 2).VertexCount);
+
+            var cr = new CatmullRomCurve3(new[] { new Vector3d(0, 0, 0), new Vector3d(1, 1, 0), new Vector3d(2, 0, 1) });
+            Assert.Throws<ArgumentOutOfRangeException>(() => cr.SampleAdaptive(1e-3, 15.0, CatmullRomCurve3.MaxUniformOutputSamples + 1));
+            Assert.Equal(2, cr.SampleAdaptive(1e-6, 1.0, 2).VertexCount);
+        }
+
+        [Fact]
+        public void CatmullRom3_NumericDerivative3CurvatureAndTorsion()
+        {
+            var pts = new[] {
+                new Vector3d(0.0, 0.0, 0.0),
+                new Vector3d(1.2, 2.0, 0.5),
+                new Vector3d(3.0, 1.0, -1.0),
+                new Vector3d(4.5, -0.5, 1.5),
+                new Vector3d(6.0, 1.2, 0.0)
+            };
+            double h = 1e-5;
+            foreach (var mode in new[] {
+                CatmullRomParameterization.Uniform,
+                CatmullRomParameterization.Centripetal,
+                CatmullRomParameterization.Chordal }) {
+                var cr = new CatmullRomCurve3(pts, closed: false, mode);
+                foreach (double t in new[] { 0.4, 1.35, 2.7, 3.55 }) {
+                    Vector3d d1 = cr.Derivative1(t);
+                    Vector3d d2 = cr.Derivative2(t);
+                    Vector3d d3 = cr.Derivative3(t);
+                    Vector3d fd3 = (cr.Derivative2(t + h) - cr.Derivative2(t - h)) / (2.0 * h);
+                    Assert.True((d3 - fd3).Length < 1e-5 * Math.Max(1.0, fd3.Length), $"mode={mode}, t={t}");
+
+                    Vector3d cross = d1.Cross(d2);
+                    double expectedKappa = cross.Length / (d1.Length * d1.Length * d1.Length);
+                    double expectedTau = cross.Dot(d3) / cross.LengthSquared;
+                    Assert.True(Math.Abs(cr.Curvature(t) - expectedKappa) < 1e-11 * Math.Max(1.0, expectedKappa));
+                    Assert.True(Math.Abs(cr.Torsion(t) - expectedTau) < 1e-11 * Math.Max(1.0, Math.Abs(expectedTau)));
+                }
+            }
+
+            // Exact parabola (t, t^2, 0) reproduced by Uniform Catmull-Rom on interior segment [1, 2].
+            var parabPts = new[] {
+                new Vector3d(-1, 1, 0), new Vector3d(0, 0, 0), new Vector3d(1, 1, 0), new Vector3d(2, 4, 0), new Vector3d(3, 9, 0)
+            };
+            var parab = new CatmullRomCurve3(parabPts, closed: false, CatmullRomParameterization.Uniform);
+            double x = 0.5;
+            double kExact = 2.0 / Math.Pow(1.0 + 4.0 * x * x, 1.5);
+            Assert.True(Math.Abs(parab.Curvature(1.5) - kExact) < 1e-12);
+            Assert.True(Math.Abs(parab.Torsion(1.5)) < 1e-12);
+
+            // Straight line has zero curvature and zero torsion.
+            var straight = new CatmullRomCurve3(new[] { Vector3d.Zero, new Vector3d(1, 2, 3), new Vector3d(2, 4, 6), new Vector3d(3, 6, 9) });
+            Assert.True(straight.Curvature(1.5) < 1e-12);
+            Assert.True(Math.Abs(straight.Torsion(1.5)) < 1e-12);
+        }
+
+        [Fact]
+        public void RailSweep_ReviewRegressions_UpVectorCombinedScaleTwistClosureAndUncapped()
+        {
+            var rail = new[] { Vector3d.Zero, Vector3d.AxisX, new Vector3d(2, 0, 0) };
+            var profile = MakeLProfile(0.2);
+
+            // InitialNormal must NOT bypass UpVector validation in FixedUpVector mode.
+            var badUpZero = new RailSweepGenerator(profile, rail) {
+                FrameMode = RailFrameMode.FixedUpVector,
+                UpVector = Vector3d.Zero,
+                InitialNormal = Vector3d.AxisY
+            };
+            Assert.Equal(RailSweepStatus.InvalidInput, badUpZero.Compute().Status);
+
+            var badUpNan = new RailSweepGenerator(profile, rail) {
+                FrameMode = RailFrameMode.FixedUpVector,
+                UpVector = new Vector3d(0, double.NaN, 1),
+                InitialNormal = Vector3d.AxisY
+            };
+            Assert.Equal(RailSweepStatus.InvalidInput, badUpNan.Compute().Status);
+
+            // Combined ScaleF * Scale2DF underflow and overflow must return InvalidInput before cap triangulation.
+            var underflow = new RailSweepGenerator(profile, rail) {
+                ScaleF = _ => 1e-200,
+                Scale2DF = _ => new Vector2d(1e-200, 1.0)
+            };
+            Assert.Equal(RailSweepStatus.InvalidInput, underflow.Compute().Status);
+
+            var overflow = new RailSweepGenerator(profile, rail) {
+                ScaleF = _ => 1e200,
+                Scale2DF = _ => new Vector2d(1e200, 1.0)
+            };
+            Assert.Equal(RailSweepStatus.InvalidInput, overflow.Compute().Status);
+
+            // Uncapped open rail with VerifyClean = true returns NotClean("not closed").
+            var uncapped = new RailSweepGenerator(profile, rail) { Capped = false, VerifyClean = true };
+            RailSweepResult uncappedRes = uncapped.Compute();
+            Assert.Equal(RailSweepStatus.NotClean, uncappedRes.Status);
+            Assert.Equal("not closed", uncappedRes.NotCleanReason);
+
+            // Non-planar trefoil knot: verify CloseLoopTwist false vs true and non-zero ResidualLoopTwistRadians.
+            int nTrefoil = 96;
+            var trefoil = new List<Vector3d>(nTrefoil);
+            for (int i = 0; i < nTrefoil; ++i) {
+                double t = 2.0 * Math.PI * i / nTrefoil;
+                trefoil.Add(new Vector3d(
+                    CoreMath.Sin(t) + 2.0 * CoreMath.Sin(2.0 * t),
+                    CoreMath.Cos(t) - 2.0 * CoreMath.Cos(2.0 * t),
+                    -CoreMath.Sin(3.0 * t)));
+            }
+            var closedTwist = new RailSweepGenerator(Polygon2d.MakeCircle(0.25, 12), trefoil, closedLoop: true) {
+                CloseLoopTwist = true,
+                VerifyClean = true
+            };
+            RailSweepResult resTwist = closedTwist.Compute();
+            Assert.True(resTwist.Ok, resTwist.Error);
+            Assert.True(Math.Abs(resTwist.ResidualLoopTwistRadians) > 0.05, $"Expected nonzero trefoil twist, got {resTwist.ResidualLoopTwistRadians}");
+
+            var noTwist = new RailSweepGenerator(Polygon2d.MakeCircle(0.25, 12), trefoil, closedLoop: true) {
+                CloseLoopTwist = false
+            };
+            RailSweepResult resNoTwist = noTwist.Compute();
+            Assert.True(resNoTwist.Ok, resNoTwist.Error);
+            Assert.Equal(0.0, resNoTwist.ResidualLoopTwistRadians);
+            Assert.NotEqual("", Invariance.Difference(resTwist.Mesh, resNoTwist.Mesh));
+
+            // Extreme [-1e308, 1e308] profile extent reports overflow distinctly rather than zero area.
+            var hugePoly = new Polygon2d(new[] {
+                new Vector2d(-1e308, -1e308), new Vector2d(1e308, -1e308),
+                new Vector2d(1e308,  1e308), new Vector2d(-1e308,  1e308)
+            });
+            RailSweepResult hugeRes = new RailSweepGenerator(hugePoly, new[] { Vector3d.Zero, Vector3d.AxisZ }) { Capped = true }.Compute();
+            Assert.Equal(RailSweepStatus.TriangulationFailed, hugeRes.Status);
+            Assert.Contains("overflow", hugeRes.Error, StringComparison.OrdinalIgnoreCase);
+        }
     }
 }

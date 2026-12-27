@@ -84,7 +84,10 @@ namespace g3
         /// <inheritdoc />
         public bool HasArcLength => true;
 
-        /// <inheritdoc />
+        /// <summary>
+        /// Total arc length computed via single-panel 8-point Gauss-Legendre quadrature per cubic segment
+        /// (may lose precision on extreme chord ratios with sharp loops).
+        /// </summary>
         public double ArcLength
         {
             get {
@@ -465,8 +468,8 @@ namespace g3
                 throw new ArgumentOutOfRangeException(nameof(maxChordError), "maxChordError must be strictly positive and finite.");
             if (!(maxAngleDegrees > 0.0) || maxAngleDegrees > 180.0 || !MathUtil.IsFinite(maxAngleDegrees))
                 throw new ArgumentOutOfRangeException(nameof(maxAngleDegrees), "maxAngleDegrees must be in (0, 180].");
-            if (maxSamples < 2)
-                throw new ArgumentOutOfRangeException(nameof(maxSamples), "maxSamples must be at least 2.");
+            if (maxSamples < 2 || maxSamples > MaxUniformOutputSamples)
+                throw new ArgumentOutOfRangeException(nameof(maxSamples), $"maxSamples must be in [2, {MaxUniformOutputSamples}].");
 
             double cosTol = CoreMath.Cos(maxAngleDegrees * MathUtil.Deg2Rad);
             int segCount = segments.Length;
@@ -495,8 +498,8 @@ namespace g3
             int emitted = 1;
             while (stack.Count > 0) {
                 AdaptiveSpan sp = stack.Pop();
+                bool canSplit = !segments[sp.SegIdx].IsConstant && sp.Depth < MaxAdaptiveDepth && ((long)emitted + stack.Count + 1L) < maxSamples;
                 ref readonly SegmentData seg = ref segments[sp.SegIdx];
-                bool canSplit = !seg.IsConstant && sp.Depth < MaxAdaptiveDepth && (emitted + stack.Count + 1) < maxSamples;
                 double sm = 0.5 * (sp.S0 + sp.S1);
                 bool split = false;
                 Vector3d pm = Vector3d.Zero;
@@ -508,7 +511,15 @@ namespace g3
                     Vector3d dm = seg.C1 + sm * (2.0 * seg.C2 + 3.0 * sm * seg.C3);
                     tm = SafeNormalize(dm, out _);
 
-                    if (sp.T0.Dot(sp.T1) < cosTol || sp.T0.Dot(tm) < cosTol || tm.Dot(sp.T1) < cosTol) {
+                    bool angleFail = false;
+                    if (sp.T0 != Vector3d.Zero && sp.T1 != Vector3d.Zero && sp.T0.Dot(sp.T1) < cosTol)
+                        angleFail = true;
+                    else if (tm != Vector3d.Zero &&
+                             ((sp.T0 != Vector3d.Zero && sp.T0.Dot(tm) < cosTol) ||
+                              (sp.T1 != Vector3d.Zero && tm.Dot(sp.T1) < cosTol)))
+                        angleFail = true;
+
+                    if (angleFail) {
                         split = true;
                     } else if (PointToSegmentDistance(pm, sp.P0, sp.P1) > localTol) {
                         split = true;
@@ -563,6 +574,8 @@ namespace g3
             }
         }
 
+        // Single-panel 8-point Gauss-Legendre quadrature per cubic segment (accurate on smooth spans;
+        // highly asymmetric chord ratios with sharp loops may lose precision relative to subdivided quadrature).
         static double IntegrateSegmentLength(in SegmentData seg, double s0, double s1)
         {
             if (seg.IsConstant) return 0.0;

@@ -42,10 +42,9 @@ namespace g3
         // Relative shifted & power-of-two scaled representation (rebuilt on construction and Reverse).
         Vector3d origin;
         Vector3d[] relPoints;
-        double[] relWeights;
         double[] relKnots;
+        double[] uniqueRelKnots;
         int shiftExp;
-        int weightExp;
         double knotShift;
         int knotExp;
         double domainMin;
@@ -94,7 +93,10 @@ namespace g3
         /// <inheritdoc />
         public bool HasArcLength => true;
 
-        /// <inheritdoc />
+        /// <summary>
+        /// Total arc length computed via single-panel 8-point Gauss-Legendre quadrature per non-empty knot span
+        /// (may lose precision on curves with extreme rational weight spikes).
+        /// </summary>
         public double ArcLength
         {
             get {
@@ -137,8 +139,8 @@ namespace g3
             this.isClosed = isClosed;
             this.isPeriodic = isPeriodic;
             this.relPoints = Array.Empty<Vector3d>();
-            this.relWeights = Array.Empty<double>();
             this.relKnots = Array.Empty<double>();
+            this.uniqueRelKnots = Array.Empty<double>();
             this.ControlPoints = new ReadOnlyCollection<Vector3d>(this.controlPoints);
             this.Weights = new ReadOnlyCollection<double>(this.weights);
             this.Knots = new ReadOnlyCollection<double>(this.knots);
@@ -289,7 +291,8 @@ namespace g3
             double absSweep = Math.Abs(sweepAngleRadians);
             if (absSweep > 2.0 * Math.PI + 1e-12)
                 throw new ArgumentOutOfRangeException(nameof(sweepAngleRadians), "Sweep angle magnitude cannot exceed 2*PI.");
-            if (absSweep > 2.0 * Math.PI)
+            bool closed = absSweep >= 2.0 * Math.PI - 1e-12;
+            if (closed)
                 absSweep = 2.0 * Math.PI;
             double dir = sweepAngleRadians >= 0.0 ? 1.0 : -1.0;
 
@@ -316,7 +319,6 @@ namespace g3
             if (!MathUtil.IsFinite(rMid))
                 throw new ArgumentOutOfRangeException(nameof(radius), "Radius is too large to represent arc control points in double precision.");
 
-            bool closed = absSweep >= 2.0 * Math.PI - 1e-12;
             int nPts = 2 * narcs + 1;
             var pts = new Vector3d[nPts];
             var w = new double[nPts];
@@ -424,14 +426,6 @@ namespace g3
                 }
             }
 
-            double maxW = 0.0;
-            for (int i = 0; i < count; ++i)
-                if (weights[i] > maxW) maxW = weights[i];
-            weightExp = maxW > 0.0 ? GetBinaryExponent(maxW) : 0;
-            relWeights = new double[count];
-            for (int i = 0; i < count; ++i)
-                relWeights[i] = weightExp == 0 ? weights[i] : CoreMath.Ldexp(weights[i], -weightExp);
-
             domainMin = knots[degree];
             domainMax = knots[count];
             knotShift = domainMin;
@@ -461,6 +455,16 @@ namespace g3
                 relDomainMax = relKnots[count];
             }
 
+            var breaks = new List<double>();
+            breaks.Add(0.0);
+            for (int i = degree; i <= count; ++i) {
+                double k = relKnots[i];
+                if (k > breaks[breaks.Count - 1] && k < relDomainMax)
+                    breaks.Add(k);
+            }
+            breaks.Add(relDomainMax);
+            uniqueRelKnots = breaks.ToArray();
+
             lock (arcLengthLock) {
                 spanArcOffsets = null;
                 cachedArcLength = -1.0;
@@ -488,6 +492,44 @@ namespace g3
                 else if (uRel > relDomainMax) uRel = relDomainMax;
             }
             return uRel;
+        }
+
+        double MapOffsetToRel(double t)
+        {
+            if (!MathUtil.IsFinite(t))
+                throw new ArgumentOutOfRangeException(nameof(t), "Parameter t must be finite.");
+
+            double uRel = CoreMath.Ldexp(t, -knotExp);
+            if (isPeriodic) {
+                if (uRel < 0.0 || uRel >= relDomainMax) {
+                    double turns = Math.Floor(uRel / relDomainMax);
+                    uRel -= turns * relDomainMax;
+                    if (uRel < 0.0 || uRel >= relDomainMax)
+                        uRel = 0.0;
+                }
+            } else {
+                if (uRel < 0.0) uRel = 0.0;
+                else if (uRel > relDomainMax) uRel = relDomainMax;
+            }
+            return uRel;
+        }
+
+        double RelToWorldParameter(double uRel)
+        {
+            if (uRel <= 0.0) return domainMin;
+            if (uRel >= relDomainMax) return isPeriodic ? domainMin : domainMax;
+            double delta = CoreMath.Ldexp(uRel, knotExp);
+            double res = knotShift + delta;
+            if (!MathUtil.IsFinite(res)) {
+                double mShift = Math.Abs(knotShift);
+                int sExp = mShift > 0.0 ? GetBinaryExponent(mShift) : 0;
+                int commonExp = Math.Max(sExp, knotExp);
+                double sum = CoreMath.Ldexp(knotShift, -commonExp) + CoreMath.Ldexp(uRel, knotExp - commonExp);
+                res = CoreMath.Ldexp(sum, commonExp);
+            }
+            if (res < domainMin) return domainMin;
+            if (res > domainMax) return domainMax;
+            return res;
         }
 
         Vector3d RelToWorldPoint(Vector3d pRel)
@@ -605,32 +647,56 @@ namespace g3
             double[,] ders = new double[order + 1, pDeg + 1];
             ComputeDersBasisFuns(span, uRel, pDeg, maxOrd, relKnots, ders);
 
+            // Scale weights locally over the active non-zero basis functions on this span
+            // (a global max weight would underflow small weights, e.g. [1e200, 1e-200, ...]).
             Vector3d a0 = Vector3d.Zero, a1 = Vector3d.Zero, a2 = Vector3d.Zero, a3 = Vector3d.Zero;
             double w0 = 0.0, w1 = 0.0, w2 = 0.0, w3 = 0.0;
             int first = span - pDeg;
+            int localWExp = int.MinValue;
+            for (int j = 0; j <= pDeg; ++j) {
+                double bVal = ders[0, j];
+                if (bVal > 0.0) {
+                    int eTerm = GetBinaryExponent(bVal) + GetBinaryExponent(weights[first + j]);
+                    if (eTerm > localWExp) localWExp = eTerm;
+                }
+            }
+            if (localWExp == int.MinValue) {
+                p = relPoints[first];
+                d1 = Vector3d.Zero;
+                d2 = Vector3d.Zero;
+                d3 = Vector3d.Zero;
+                return;
+            }
+
             for (int j = 0; j <= pDeg; ++j) {
                 int idx = first + j;
-                double wj = relWeights[idx];
+                double wOrig = weights[idx];
+                int we = GetBinaryExponent(wOrig);
+                double wMant = CoreMath.Ldexp(wOrig, -we);
+                int expShift = we - localWExp;
                 Vector3d pj = relPoints[idx];
-                double b0 = ders[0, j] * wj;
+                double b0 = SafeMulScaled(ders[0, j], wMant, expShift);
                 a0 += b0 * pj;
                 w0 += b0;
                 if (order >= 1) {
-                    double b1 = ders[1, j] * wj;
+                    double b1 = SafeMulScaled(ders[1, j], wMant, expShift);
                     a1 += b1 * pj;
                     w1 += b1;
                 }
                 if (order >= 2) {
-                    double b2 = ders[2, j] * wj;
+                    double b2 = SafeMulScaled(ders[2, j], wMant, expShift);
                     a2 += b2 * pj;
                     w2 += b2;
                 }
                 if (order >= 3) {
-                    double b3 = ders[3, j] * wj;
+                    double b3 = SafeMulScaled(ders[3, j], wMant, expShift);
                     a3 += b3 * pj;
                     w3 += b3;
                 }
             }
+
+            if (!(w0 > 0.0) || !MathUtil.IsFinite(w0))
+                throw new InvalidOperationException("NURBS basis weight denominator vanished or overflowed.");
 
             double invW0 = 1.0 / w0;
             p = invW0 * a0;
@@ -643,6 +709,13 @@ namespace g3
                 d2 = invW0 * (a2 - 2.0 * w1 * d1 - w2 * p);
             if (order >= 3)
                 d3 = invW0 * (a3 - 3.0 * w1 * d2 - 3.0 * w2 * d1 - w3 * p);
+        }
+
+        static double SafeMulScaled(double d, double wMant, int expShift)
+        {
+            if (d == 0.0) return 0.0;
+            int de = GetBinaryExponent(Math.Abs(d));
+            return CoreMath.Ldexp(CoreMath.Ldexp(d, -de) * wMant, de + expShift);
         }
 
         int FindSpan(double uRel)
@@ -741,8 +814,10 @@ namespace g3
 
         /// <summary>
         /// Inserts knot <paramref name="t"/> <paramref name="times"/> times using Boehm's algorithm
-        /// (Piegl and Tiller, Algorithm A5.1) in relative homogeneous 4D coordinates, returning a new
-        /// geometrically identical <see cref="NURBSCurve3"/>.
+        /// (Piegl and Tiller, Algorithm A5.1) in relative coordinates with exponent-tracked weights,
+        /// returning a new geometrically identical <see cref="NURBSCurve3"/>.
+        /// Inserting a knot into a periodic curve returns a curve with <see cref="IsPeriodic"/> = false
+        /// and <see cref="IsClosed"/> = true over the same domain [<see cref="DomainMin"/>, <see cref="DomainMax"/>].
         /// </summary>
         public NURBSCurve3 InsertKnot(double t, int times = 1)
         {
@@ -775,58 +850,91 @@ namespace g3
             if (!(knots[k] <= t && t < knots[k + 1]))
                 throw new ArgumentOutOfRangeException(nameof(t), "Knot value does not lie in an interior span.");
 
+            double uRel = MapParameterToRel(t, wrapEndToStart: false);
+
             int r = times;
             var newKnots = new double[knots.Length + r];
             for (int i = 0; i <= k; ++i) newKnots[i] = knots[i];
             for (int i = 1; i <= r; ++i) newKnots[k + i] = t;
             for (int i = k + 1; i < knots.Length; ++i) newKnots[i + r] = knots[i];
 
-            // Build homogeneous 4D points in relative shifted & scaled coordinates.
-            var pw = new Vector4d[np];
-            for (int i = 0; i < np; ++i) {
-                double wi = relWeights[i];
-                Vector3d pi = relPoints[i];
-                pw[i] = new Vector4d(pi.x * wi, pi.y * wi, pi.z * wi, wi);
+            var newPts = new Vector3d[np + r];
+            var newW = new double[np + r];
+            for (int i = 0; i <= k - p; ++i) {
+                newPts[i] = controlPoints[i];
+                newW[i] = weights[i];
+            }
+            for (int i = k - s; i <= n; ++i) {
+                newPts[i + r] = controlPoints[i];
+                newW[i + r] = weights[i];
             }
 
-            var qw = new Vector4d[np + r];
-            for (int i = 0; i <= k - p; ++i) qw[i] = pw[i];
-            for (int i = k - s; i <= n; ++i) qw[i + r] = pw[i];
-
-            var rw = new Vector4d[p - s + 1];
-            for (int i = 0; i <= p - s; ++i) rw[i] = pw[k - p + i];
+            // Keep active Boehm window in (relPoint, weightMantissa, weightExp) so extreme
+            // weight ratios (e.g. [1e200, 1e-200]) and knot spans ([-1e308, 1e308]) never overflow/underflow.
+            int rwLen = p - s + 1;
+            var rwP = new Vector3d[rwLen];
+            var rwWM = new double[rwLen];
+            var rwWE = new int[rwLen];
+            for (int i = 0; i < rwLen; ++i) {
+                int src = k - p + i;
+                rwP[i] = relPoints[src];
+                double wi = weights[src];
+                int we = GetBinaryExponent(wi);
+                rwWM[i] = CoreMath.Ldexp(wi, -we);
+                rwWE[i] = we;
+            }
 
             int L = 0;
             for (int j = 1; j <= r; ++j) {
                 L = k - p + j;
                 for (int i = 0; i <= p - j - s; ++i) {
-                    double denom = knots[i + k + 1] - knots[L + i];
-                    double alpha = (t - knots[L + i]) / denom;
-                    Vector4d r0 = rw[i];
-                    Vector4d r1 = rw[i + 1];
-                    rw[i] = new Vector4d(
-                        alpha * r1.x + (1.0 - alpha) * r0.x,
-                        alpha * r1.y + (1.0 - alpha) * r0.y,
-                        alpha * r1.z + (1.0 - alpha) * r0.z,
-                        alpha * r1.w + (1.0 - alpha) * r0.w);
+                    double denom = relKnots[i + k + 1] - relKnots[L + i];
+                    double alpha = (uRel - relKnots[L + i]) / denom;
+                    BlendWeightedPoint(
+                        rwP[i], rwWM[i], rwWE[i],
+                        rwP[i + 1], rwWM[i + 1], rwWE[i + 1],
+                        alpha,
+                        out rwP[i], out rwWM[i], out rwWE[i]);
                 }
-                qw[L] = rw[0];
-                qw[k + r - j - s] = rw[p - j - s];
+                newPts[L] = RelToWorldPoint(rwP[0]);
+                newW[L] = CoreMath.Ldexp(rwWM[0], rwWE[0]);
+                int endDst = k + r - j - s;
+                int endSrc = p - j - s;
+                newPts[endDst] = RelToWorldPoint(rwP[endSrc]);
+                newW[endDst] = CoreMath.Ldexp(rwWM[endSrc], rwWE[endSrc]);
             }
-            for (int i = L + 1; i < k - s; ++i)
-                qw[i] = rw[i - L];
-
-            var newPts = new Vector3d[np + r];
-            var newW = new double[np + r];
-            for (int i = 0; i < np + r; ++i) {
-                double wi = qw[i].w;
-                double invW = 1.0 / wi;
-                Vector3d pRel = new Vector3d(qw[i].x * invW, qw[i].y * invW, qw[i].z * invW);
-                newPts[i] = RelToWorldPoint(pRel);
-                newW[i] = CoreMath.Ldexp(wi, weightExp);
+            for (int i = L + 1; i < k - s; ++i) {
+                newPts[i] = RelToWorldPoint(rwP[i - L]);
+                newW[i] = CoreMath.Ldexp(rwWM[i - L], rwWE[i - L]);
             }
 
             return new NURBSCurve3(p, newPts, newW, newKnots, isClosed: isClosed, isPeriodic: false);
+        }
+
+        static void BlendWeightedPoint(
+            Vector3d p0, double w0M, int w0E,
+            Vector3d p1, double w1M, int w1E,
+            double alpha,
+            out Vector3d pOut, out double wMantOut, out int wExpOut)
+        {
+            double omAlpha = 1.0 - alpha;
+            double a0 = omAlpha * w0M;
+            double a1 = alpha * w1M;
+            int e0 = w0E;
+            int e1 = w1E;
+            if (a0 > 0.0) { int d0 = GetBinaryExponent(a0); a0 = CoreMath.Ldexp(a0, -d0); e0 += d0; }
+            if (a1 > 0.0) { int d1 = GetBinaryExponent(a1); a1 = CoreMath.Ldexp(a1, -d1); e1 += d1; }
+            if (!(a0 > 0.0)) { pOut = p1; wMantOut = a1; wExpOut = e1; return; }
+            if (!(a1 > 0.0)) { pOut = p0; wMantOut = a0; wExpOut = e0; return; }
+
+            int maxE = Math.Max(e0, e1);
+            double s0 = CoreMath.Ldexp(a0, e0 - maxE);
+            double s1 = CoreMath.Ldexp(a1, e1 - maxE);
+            double wSum = s0 + s1;
+            pOut = (s0 / wSum) * p0 + (s1 / wSum) * p1;
+            int se = GetBinaryExponent(wSum);
+            wMantOut = CoreMath.Ldexp(wSum, -se);
+            wExpOut = maxE + se;
         }
 
         /// <summary>
@@ -859,18 +967,18 @@ namespace g3
                 throw new ArgumentOutOfRangeException(nameof(maxChordError), "maxChordError must be strictly positive and finite.");
             if (!(maxAngleDegrees > 0.0) || maxAngleDegrees > 180.0 || !MathUtil.IsFinite(maxAngleDegrees))
                 throw new ArgumentOutOfRangeException(nameof(maxAngleDegrees), "maxAngleDegrees must be in (0, 180].");
-            if (maxSamples < 2)
-                throw new ArgumentOutOfRangeException(nameof(maxSamples), "maxSamples must be at least 2.");
+            if (maxSamples < 2 || maxSamples > MaxUniformSamples)
+                throw new ArgumentOutOfRangeException(nameof(maxSamples), $"maxSamples must be in [2, {MaxUniformSamples}].");
 
             double relChordTol = CoreMath.Ldexp(maxChordError, -shiftExp);
             double cosTol = CoreMath.Cos(maxAngleDegrees * MathUtil.Deg2Rad);
 
-            List<double> breaks = CollectUniqueRelKnots();
+            double[] breaks = uniqueRelKnots;
             var line = new PolyLine3d();
-            if (breaks.Count >= maxSamples) {
+            if (breaks.Length >= maxSamples) {
                 int last = maxSamples - 1;
                 for (int i = 0; i < maxSamples; ++i) {
-                    int idx = (int)(((long)i * (breaks.Count - 1)) / last);
+                    int idx = (int)(((long)i * (breaks.Length - 1)) / last);
                     double uRel = (isPeriodic && i == last) ? 0.0 : breaks[idx];
                     EvaluateRel(uRel, 0, out Vector3d p, out _, out _, out _);
                     line.AppendVertex(RelToWorldPoint(p));
@@ -878,15 +986,15 @@ namespace g3
                 return line;
             }
 
-            EvaluateRel(0.0, 1, out Vector3d pFirst, out Vector3d d1First, out _, out _);
+            EvaluateRel(0.0, 1, out Vector3d pFirst, out _, out _, out _);
             line.AppendVertex(RelToWorldPoint(pFirst));
 
             var stack = new Stack<AdaptiveSpan>();
-            for (int i = breaks.Count - 2; i >= 0; --i) {
+            for (int i = breaks.Length - 2; i >= 0; --i) {
                 double u0 = breaks[i];
                 double u1 = breaks[i + 1];
                 EvaluateRel(u0, 1, out Vector3d p0, out Vector3d d0, out _, out _);
-                bool wrapEnd = isPeriodic && i == breaks.Count - 2;
+                bool wrapEnd = isPeriodic && i == breaks.Length - 2;
                 EvaluateRel(wrapEnd ? 0.0 : u1, 1, out Vector3d p1, out Vector3d d1, out _, out _);
                 stack.Push(new AdaptiveSpan(u0, u1, p0, SafeNormalize(d0, out _), p1, SafeNormalize(d1, out _), 0));
             }
@@ -894,7 +1002,7 @@ namespace g3
             int emitted = 1;
             while (stack.Count > 0) {
                 AdaptiveSpan span = stack.Pop();
-                bool canSplit = span.Depth < MaxAdaptiveDepth && (emitted + stack.Count + 1) < maxSamples;
+                bool canSplit = span.Depth < MaxAdaptiveDepth && ((long)emitted + stack.Count + 1L) < maxSamples;
                 double um = 0.5 * (span.U0 + span.U1);
                 bool split = false;
                 Vector3d pm = Vector3d.Zero;
@@ -904,7 +1012,15 @@ namespace g3
                     EvaluateRel(um, 1, out pm, out Vector3d dm, out _, out _);
                     tm = SafeNormalize(dm, out _);
 
-                    if (span.T0.Dot(span.T1) < cosTol || span.T0.Dot(tm) < cosTol || tm.Dot(span.T1) < cosTol) {
+                    bool angleFail = false;
+                    if (span.T0 != Vector3d.Zero && span.T1 != Vector3d.Zero && span.T0.Dot(span.T1) < cosTol)
+                        angleFail = true;
+                    else if (tm != Vector3d.Zero &&
+                             ((span.T0 != Vector3d.Zero && span.T0.Dot(tm) < cosTol) ||
+                              (span.T1 != Vector3d.Zero && tm.Dot(span.T1) < cosTol)))
+                        angleFail = true;
+
+                    if (angleFail) {
                         split = true;
                     } else if (PointToSegmentDistance(pm, span.P0, span.P1) > relChordTol) {
                         split = true;
@@ -942,20 +1058,6 @@ namespace g3
             }
         }
 
-        List<double> CollectUniqueRelKnots()
-        {
-            var breaks = new List<double>();
-            breaks.Add(0.0);
-            int n = controlPoints.Length;
-            for (int i = degree; i <= n; ++i) {
-                double k = relKnots[i];
-                if (k > breaks[breaks.Count - 1] && k < relDomainMax)
-                    breaks.Add(k);
-            }
-            breaks.Add(relDomainMax);
-            return breaks;
-        }
-
         /// <summary>
         /// Finds the curve parameter closest to <paramref name="query"/> using deterministic coarse span sampling
         /// followed by safeguarded Newton-Raphson refinement.
@@ -989,50 +1091,81 @@ namespace g3
                 qExtraExp = e - shiftExp;
             }
 
-            List<double> breaks = CollectUniqueRelKnots();
-            int spanCount = breaks.Count - 1;
-            long totalSamples = (long)spanCount * initialSamplesPerSpan + 1;
-            if (totalSamples > MaxUniformSamples) {
-                initialSamplesPerSpan = Math.Max(2, (MaxUniformSamples - 1) / Math.Max(1, spanCount));
-            }
-
+            double[] breaks = uniqueRelKnots;
+            int spanCount = breaks.Length - 1;
+            var samples = new List<(double u, double dist)>();
             double bestDist = double.PositiveInfinity;
             double bestU = 0.0;
-            var candidates = new List<(double u, double lo, double hi, double dist)>();
 
-            for (int si = 0; si < spanCount; ++si) {
-                double a = breaks[si];
-                double b = breaks[si + 1];
-                double step = (b - a) / initialSamplesPerSpan;
-                for (int j = 0; j < initialSamplesPerSpan; ++j) {
-                    double u = (j == 0) ? a : a + j * step;
-                    double d = QueryDistanceScaled(u, qRel, qExtraExp);
-                    if (d < bestDist) {
-                        bestDist = d;
-                        bestU = u;
+            if (spanCount >= MaxUniformSamples) {
+                // Stride across knot breakpoints so coarse evaluations stay strictly <= MaxUniformSamples.
+                int last = MaxUniformSamples - 1;
+                for (int i = 0; i < MaxUniformSamples; ++i) {
+                    int idx = (int)(((long)i * spanCount) / last);
+                    double u = breaks[idx];
+                    double evalU = (isPeriodic && i == last) ? 0.0 : u;
+                    double d = QueryDistanceScaled(evalU, qRel, qExtraExp);
+                    if (d < bestDist) { bestDist = d; bestU = evalU; }
+                    samples.Add((u, d));
+                }
+            } else {
+                long totalSamples = (long)spanCount * initialSamplesPerSpan + 1L;
+                if (totalSamples > MaxUniformSamples)
+                    initialSamplesPerSpan = Math.Max(2, (MaxUniformSamples - 1) / Math.Max(1, spanCount));
+                // Still keep strictly <= MaxUniformSamples if spanCount > (MaxUniformSamples - 1) / 2.
+                if ((long)spanCount * initialSamplesPerSpan + 1L > MaxUniformSamples) {
+                    int last = MaxUniformSamples - 1;
+                    for (int i = 0; i < MaxUniformSamples; ++i) {
+                        int idx = (int)(((long)i * spanCount) / last);
+                        double u = breaks[idx];
+                        double evalU = (isPeriodic && i == last) ? 0.0 : u;
+                        double d = QueryDistanceScaled(evalU, qRel, qExtraExp);
+                        if (d < bestDist) { bestDist = d; bestU = evalU; }
+                        samples.Add((u, d));
                     }
-                    candidates.Add((u, Math.Max(0.0, u - step), Math.Min(relDomainMax, u + step), d));
-                }
-            }
-            {
-                double dEnd = QueryDistanceScaled(isPeriodic ? 0.0 : relDomainMax, qRel, qExtraExp);
-                if (dEnd < bestDist) {
-                    bestDist = dEnd;
-                    bestU = relDomainMax;
+                } else {
+                    for (int si = 0; si < spanCount; ++si) {
+                        double a = breaks[si];
+                        double b = breaks[si + 1];
+                        double step = (b - a) / initialSamplesPerSpan;
+                        for (int j = 0; j < initialSamplesPerSpan; ++j) {
+                            double u = (j == 0) ? a : a + j * step;
+                            double d = QueryDistanceScaled(u, qRel, qExtraExp);
+                            if (d < bestDist) { bestDist = d; bestU = u; }
+                            samples.Add((u, d));
+                        }
+                    }
+                    double dEnd = QueryDistanceScaled(isPeriodic ? 0.0 : relDomainMax, qRel, qExtraExp);
+                    if (dEnd < bestDist) { bestDist = dEnd; bestU = isPeriodic ? 0.0 : relDomainMax; }
+                    if (!isPeriodic)
+                        samples.Add((relDomainMax, dEnd));
                 }
             }
 
-            // Pick top few deterministic local-minimum seeds (global best first).
-            candidates.Sort((x, y) => {
+            // Prefer distinct discrete local minima (global best first) so a single broad valley
+            // cannot consume all Newton seeds.
+            int nS = samples.Count;
+            var localMinima = new List<(double u, double dist)>();
+            for (int i = 0; i < nS; ++i) {
+                double dCur = samples[i].dist;
+                double dPrev = i > 0 ? samples[i - 1].dist : (isPeriodic ? samples[nS - 1].dist : double.PositiveInfinity);
+                double dNext = i < nS - 1 ? samples[i + 1].dist : (isPeriodic ? samples[0].dist : double.PositiveInfinity);
+                if (dCur <= dPrev && dCur <= dNext)
+                    localMinima.Add(samples[i]);
+            }
+            if (localMinima.Count == 0)
+                localMinima.Add((bestU, bestDist));
+
+            localMinima.Sort((x, y) => {
                 int c = x.dist.CompareTo(y.dist);
                 return c != 0 ? c : x.u.CompareTo(y.u);
             });
-            int maxSeeds = Math.Min(4, candidates.Count);
+            int maxSeeds = Math.Min(4, localMinima.Count);
             double refinedBestU = bestU;
             double refinedBestD = bestDist;
 
             for (int ci = 0; ci < maxSeeds; ++ci) {
-                double seedU = candidates[ci].u;
+                double seedU = localMinima[ci].u;
                 double dSeed = RefineClosestNewton(seedU, qRel, qExtraExp, tolerance, maxIterations, out double uOut);
                 if (dSeed < refinedBestD) {
                     refinedBestD = dSeed;
@@ -1050,7 +1183,7 @@ namespace g3
                 refinedBestU = 0.0;
             }
 
-            return knotShift + CoreMath.Ldexp(refinedBestU, knotExp);
+            return RelToWorldParameter(refinedBestU);
         }
 
         /// <summary> Returns the closest point on the curve to <paramref name="query"/>. </summary>
@@ -1203,8 +1336,8 @@ namespace g3
             lock (arcLengthLock) {
                 if (spanArcOffsets != null && cachedArcLength >= 0.0)
                     return;
-                List<double> breaks = CollectUniqueRelKnots();
-                int spanCount = breaks.Count - 1;
+                double[] breaks = uniqueRelKnots;
+                int spanCount = breaks.Length - 1;
                 var offsets = new double[spanCount + 1];
                 double sum = 0.0;
                 for (int i = 0; i < spanCount; ++i) {
@@ -1216,6 +1349,8 @@ namespace g3
             }
         }
 
+        // Single-panel 8-point Gauss-Legendre quadrature per non-empty span (accurate on smooth spans;
+        // curves with extreme rational weight spikes may lose precision relative to subdivided quadrature).
         double IntegrateRelSpanLength(double u0, double u1)
         {
             double mid = 0.5 * (u0 + u1);
@@ -1231,13 +1366,17 @@ namespace g3
         /// <inheritdoc />
         public Vector3d SampleT(double t)
         {
-            return Position(domainMin + t);
+            double uRel = MapOffsetToRel(t);
+            EvaluateRel(uRel, 0, out Vector3d p, out _, out _, out _);
+            return RelToWorldPoint(p);
         }
 
         /// <inheritdoc />
         public Vector3d TangentT(double t)
         {
-            return Tangent(domainMin + t);
+            double uRel = MapOffsetToRel(t);
+            EvaluateRel(uRel, 1, out _, out Vector3d d1, out _, out _);
+            return SafeNormalize(d1, out _);
         }
 
         /// <inheritdoc />
@@ -1259,7 +1398,7 @@ namespace g3
                 relA = MathUtil.Clamp(relA, 0.0, totalRel);
             }
 
-            List<double> breaks = CollectUniqueRelKnots();
+            double[] breaks = uniqueRelKnots;
             int loIdx = 0;
             int hiIdx = offsets.Length - 1;
             while (loIdx + 1 < hiIdx) {
@@ -1296,8 +1435,29 @@ namespace g3
 
             int m = knots.Length;
             var newKnots = new double[m];
-            for (int k = 0; k < m; ++k)
-                newKnots[k] = domainMax - (knots[m - 1 - k] - domainMin);
+            bool domainDiffFinite = MathUtil.IsFinite(domainMax - domainMin);
+            double maxDom = Math.Max(Math.Abs(domainMin), Math.Abs(domainMax));
+            int ke = maxDom > 0.0 ? GetBinaryExponent(maxDom) : 0;
+            double dMinS = CoreMath.Ldexp(domainMin, -ke);
+            double dMaxS = CoreMath.Ldexp(domainMax, -ke);
+
+            for (int k = 0; k < m; ++k) {
+                double src = knots[m - 1 - k];
+                double val;
+                if (domainDiffFinite) {
+                    val = domainMax - (src - domainMin);
+                    if (!MathUtil.IsFinite(val))
+                        val = CoreMath.Ldexp((dMinS + dMaxS) - CoreMath.Ldexp(src, -ke), ke);
+                } else {
+                    // Extreme knot spans (e.g. [-1e308, 1e308]) overflow domainMax - (src - domainMin).
+                    val = CoreMath.Ldexp((dMinS + dMaxS) - CoreMath.Ldexp(src, -ke), ke);
+                }
+                if (!MathUtil.IsFinite(val))
+                    throw new InvalidOperationException("Reversed knot value overflowed double precision.");
+                if (k > 0 && val < newKnots[k - 1])
+                    val = newKnots[k - 1];
+                newKnots[k] = val;
+            }
 
             controlPoints = newPts;
             weights = newW;
