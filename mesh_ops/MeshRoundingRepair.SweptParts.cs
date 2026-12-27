@@ -34,6 +34,8 @@ namespace g3
             partBox = boxes;
             partSign = null;
             stayed.Clear();
+            tooLarge.Clear();       // (ShapeTimestamp is that of a mesh, and this may be another one)
+            tooLargeAt = -1;
             liesOn.Clear();
             partDiagonal = new double[boxes.Count];
             partsBySize = new int[boxes.Count];

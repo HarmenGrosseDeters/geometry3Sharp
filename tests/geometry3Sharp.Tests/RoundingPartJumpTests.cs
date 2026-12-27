@@ -170,6 +170,18 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new[] { true, true, true, stillTooLarge }, r.ScriptAccepted);
         }
 
+        // the same where one object repairs a second mesh with the same ids: its part is at the limit, that of the first was above it
+        [Fact]
+        public void APartOfTheNextMeshIsJudgedAnew()
+        {
+            var flatten = new Edit { Kind = Kind.Move, A = 5, P = Vector3d.Zero };
+            MeshRoundingRepair r = Apply(new DMesh3(DentedWithBall(1001)), false, flatten);     // (a copy starts to count its edits at 1)
+            Assert.True(r.ScriptAccepted[0]);
+            r.Mesh = new DMesh3(DentedWithBall(1000));
+            r.Apply();
+            Assert.Equal(new[] { false }, r.ScriptAccepted);
+        }
+
         static MeshRoundingRepair Apply(DMesh3 mesh, Edit edit, bool allow) { return Apply(mesh, allow, edit); }
 
         static MeshRoundingRepair Apply(DMesh3 mesh, bool allow, params Edit[] edits)
