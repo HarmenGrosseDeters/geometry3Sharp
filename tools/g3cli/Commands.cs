@@ -252,7 +252,7 @@ namespace g3cli
                     o["hollow_spaces_doubtful"] = repair.DoubtfulHollowSpaces;
                     o["hollow_spaces_unclear"] = repair.UnclearHollowSpaces;
                     if (repair.DoubtfulHollowSpaces > 0)
-                        warnings.Add(repair.DoubtfulHollowSpaces + " hollow space(s) may be solid parts that are only turned wrong in the input: other parts of it are turned both ways");
+                        warnings.Add(repair.DoubtfulHollowSpaces + " hollow space(s) may be solid parts that are only turned wrong in the input: its directions are not reliable, or the wall lies on another part");
                     if (repair.UnclearHollowSpaces > 0)
                         warnings.Add(repair.UnclearHollowSpaces + " part(s) may be walls of hollow spaces, but too little of them is left to say so: they are filled");
                 } else {
