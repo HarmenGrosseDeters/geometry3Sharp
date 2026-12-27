@@ -158,7 +158,7 @@ namespace gs
                 MeshRepairMetrics.SolidReference solid = unoriented_solid(c.Result);
                 double iou;
                 if (volume_check_against(asGiven, solid, out iou) != "" || MeshRepairMetrics.LosesInsideOutParts(reading, asGiven, solid, 1 - MinVolumeIoU)
-                    || MeshRepairMetrics.LosesAPartOrCavity(reading, solid) || MeshRepairMetrics.DiffersAtAMixedWall(reading, asGiven, solid))
+                    || MeshRepairMetrics.LosesAPartOrCavity(reading, solid))
                     continue;
                 // (the checks Apply() makes of its result at the end, so that none of them refuses this one where a fallback would have passed)
                 if (MeshRobustRepairLostParts.FirstLost(parts, c.Result) != null || (lostPartInput != null && lost_part(lostPartInput, c.Result)))

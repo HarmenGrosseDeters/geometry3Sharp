@@ -144,6 +144,53 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // two pieces of three faces each, at opposite corners: the box of each holds that of the whole
+        static DMesh3 Corners(double gap) => Cut(Box(1, 4), (c, n) => (n.x + n.y + n.z > 0 ? 1 : -1) * new Vector3d(1, 1, 1), gap);
+
+        [Fact]
+        public void AHollowInAShellOfTwoCorners_IsOneHollow()
+        {
+            // (its wall lies in the box of a piece and in the pieces together: it is counted once)
+            DMesh3 input = Together(Corners(0.005), Box(0.95, 2, true));
+            CountShells(input, Box(1, 1), out int filled, out int unclear);
+            Assert.Equal((1, 0), (filled, unclear));
+            // (three parts, and the wall has the larger volume)
+            foreach (Similarity sim in Similarity.All())
+                Assert.False(WindingContouring.InsideOutAsAWhole(Invariance.Transformed(input, sim)), sim.Name);
+        }
+
+        /// <summary> the two large faces of a flat plate without its rim, a hollow in the middle: only the hollow's wall has a volume, and the plate is not inside out </summary>
+        [Fact]
+        public void AHollowBetweenTheFacesOfAPlateWithoutRim_DoesNotTurnTheWhole()
+        {
+            DMesh3 box = Box(1, 6), wall = Box(0.3, 1, true);
+            DMesh3 faces = new DMesh3(new DSubmesh3(box, box.TriangleIndices().Where(t => Math.Abs(box.GetTriNormal(t).z) > 0.5)).SubMesh, true);
+            MeshTransforms.Scale(faces, 1, 1, 0.05);
+            MeshTransforms.Scale(wall, 1, 1, 0.1);
+            foreach (Similarity sim in Similarity.All())
+                Assert.False(WindingContouring.InsideOutAsAWhole(Invariance.Transformed(Together(faces, wall), sim)), sim.Name);
+        }
+
+        /// <summary> a wall close to a wide crack: beside it the pieces have a winding number clearly below 1 </summary>
+        [Fact]
+        public void AWallCloseToAWideCrack_IsInThePieces()
+        {
+            Assert.Equal(1, InPieces(Together(Halves(0.02), Box(0.95, 6, true))));
+        }
+
+        /// <summary> a body with a hole in its surface that encloses the hollow by itself, another open piece beside it: the pieces together are not one more body around the hollow </summary>
+        [Fact]
+        public void AnOpenBodyThatEnclosesTheHollowItself_IsNotCountedTwice()
+        {
+            DMesh3 open = Box(1, 6), beside = Box(0.3, 4);
+            open.RemoveTriangle(0);
+            beside.RemoveTriangle(0);
+            MeshTransforms.Translate(beside, new Vector3d(3, 0, 0));
+            DMesh3 input = Together(open, Box(Half, 2, true), beside);
+            foreach (Similarity sim in Similarity.All())
+                Assert.Empty(MeshPostRepairCleanup.FindInvertedComponents(Invariance.Transformed(input, sim)));
+        }
+
         // a box with a pocket that is open at the top, as loose triangles; turned: which triangles of the pocket's wall run the wrong way (by their number in it); without: one is missing
         static DMesh3 BoxWithPocket(Func<int, bool> turned, bool missing, out double volume)
         {
@@ -189,52 +236,6 @@ namespace geometry3Sharp.Tests
         {
             Assert.Equal(8 - 1.2 * 1.2 * 1.5, Invariance.Volume(BoxWithPocket(i => false, false, out double volume)), 9);
             AssertKept(BoxWithPocket(i => i % 4 != 0, true, out _), volume, 0.05 * volume, 32, frame);
-        }
-
-        [Fact]
-        public void AWallIsMixed_WhereATenthOfItRunsTheOtherWay()
-        {
-            // (joined, as the repair reads it: the wall is one part)
-            DMesh3 reading = BoxWithPocket(i => false, false, out _);
-            new MergeCoincidentEdges(reading).Apply();
-            var solid = MeshRepairMetrics.SolidReference.Unoriented(reading);
-            bool Mixed(Func<int, bool> turned, DMesh3 result)
-            {
-                return MeshRepairMetrics.DiffersAtAMixedWall(solid, MeshRepairMetrics.SolidReference.Unoriented(BoxWithPocket(turned, false, out _)), MeshRepairMetrics.SolidReference.Unoriented(result));
-            }
-            DMesh3 filled = Box(1, 1);
-            Assert.True(Mixed(i => i % 4 != 0, filled));
-            Assert.True(Mixed(i => i % 4 == 0, filled));
-            Assert.False(Mixed(i => i == 5, filled));
-            Assert.False(Mixed(i => i != 5, filled));
-            Assert.False(Mixed(i => false, filled));
-            Assert.False(Mixed(i => true, filled));
-            // no space in dispute
-            Assert.False(Mixed(i => i % 4 != 0, reading));
-        }
-
-        // many parts that each run one way are no wall of mixed directions, however many of them the reading has turned
-        [Fact]
-        public void SeveralWallsThatEachRunOneWay_AreNotMixed()
-        {
-            DMesh3 Both(Func<int, bool> first, Func<int, bool> second, bool joined)
-            {
-                DMesh3 a = BoxWithPocket(first, false, out _), b = BoxWithPocket(second, false, out _);
-                MeshTransforms.Translate(b, new Vector3d(3, 0, 0));
-                if (joined) {
-                    new MergeCoincidentEdges(a).Apply();
-                    new MergeCoincidentEdges(b).Apply();
-                }
-                return Together(a, b);
-            }
-            DMesh3 filled = Together(Box(1, 1), Box(1, 1));
-            foreach (int v in filled.VertexIndices().Where(v => v >= filled.VertexCount / 2).ToArray())
-                filled.SetVertex(v, filled.GetVertex(v) + new Vector3d(3, 0, 0));
-            var reading = MeshRepairMetrics.SolidReference.Unoriented(Both(i => false, i => false, true));
-            bool Mixed(Func<int, bool> first, Func<int, bool> second) =>
-                MeshRepairMetrics.DiffersAtAMixedWall(reading, MeshRepairMetrics.SolidReference.Unoriented(Both(first, second, false)), MeshRepairMetrics.SolidReference.Unoriented(filled));
-            Assert.False(Mixed(i => false, i => true));
-            Assert.True(Mixed(i => false, i => i % 4 != 0));
         }
 
         // how many closed parts of m its open pieces enclose together

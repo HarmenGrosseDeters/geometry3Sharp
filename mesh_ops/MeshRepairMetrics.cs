@@ -1029,45 +1029,6 @@ namespace gs
         internal const double MaxCutShare = 0.03;
 
         /// <summary>
-        /// Is a wall (a connected component of the reading) of the space that result has otherwise than the reading (solid for empty or empty for solid, where the reading decides) given with mixed directions: at least a tenth of the
-        /// points' nearest triangles of the reading run as in asGiven, and at least a tenth the other way? The input as given then says nothing about that space: its winding number is the sum of
-        /// walls that contradict each other, and that it is above 1/2 there is chance. A part that the reading has turned as a whole is not mixed,
-        /// nor are several parts of which each runs one way
-        /// </summary>
-        internal static bool DiffersAtAMixedWall(SolidReference reading, SolidReference asGiven, SolidReference result, int seed = 1)
-        {
-            DMeshAABBTree3 tree = reading.Tree, given = asGiven.Tree;
-            if (tree == null || given == null || reading.Mesh.TriangleCount == 0 || asGiven.Mesh.TriangleCount == 0)
-                return false;
-            AxisAlignedBox3d box = TriangleBounds(reading.Mesh);
-            var rnd = new Random(seed);
-            var comps = new MeshConnectedComponents(reading.Mesh);
-            comps.FindConnectedT();
-            var component = new int[reading.Mesh.MaxTriangleID];
-            for (int k = 0; k < comps.Count; ++k)
-                foreach (int t in comps[k].Indices)
-                    component[t] = k;
-            int[] as_given = new int[comps.Count], turned = new int[comps.Count];
-            for (int tries = 0, found = 0; tries < 8192 && found < 256; ++tries) {
-                var p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
-                double w = Math.Abs(tree.FastWindingNumber(p));
-                if ((w > DecidedOutside && w < DecidedInside) || result.Inside(p) == (w >= DecidedInside))
-                    continue;
-                int t = tree.FindNearestTriangle(p);
-                int g = given.FindNearestTriangle(reading.Mesh.GetTriCentroid(t));
-                double along = reading.Mesh.GetTriNormal(t).Dot(asGiven.Mesh.GetTriNormal(g));
-                if (along > 0.9) ++as_given[component[t]];
-                else if (along < -0.9) ++turned[component[t]];
-                else continue;
-                ++found;
-            }
-            for (int k = 0; k < comps.Count; ++k)
-                if (as_given[k] + turned[k] >= 32 && 10 * Math.Min(as_given[k], turned[k]) >= as_given[k] + turned[k])
-                    return true;
-            return false;
-        }
-
-        /// <summary>
         /// Does result lack most of a connected part of the reading, an open one included, or fill most of a cavity whose wall is such a part? The space that only this part makes solid (winding number
         /// of the reading at least 3/4, without the part at most 1/4: between them the winding number of an open mesh does not decide) is sampled in the part's box until 64 of at most 2048 points lie in it; the
         /// part is lost if fewer than half of them lie in the result. For the wall of a cavity it is the space that

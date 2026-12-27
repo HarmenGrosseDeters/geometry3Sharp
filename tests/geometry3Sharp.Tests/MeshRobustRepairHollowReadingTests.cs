@@ -285,8 +285,8 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(sim.Name + ": 1 0", sim.Name + ": " + count(input, body));
                 Assert.Equal(sim.Name + ": 0 0", sim.Name + ": " + count(input, Joined(body, hollow)));
                 // a part that reaches out of the two a little, also where a third part makes the box around them larger: it crosses them
-                // open bodies are not around it (seen on a web model with small parts between open sheets): the winding number alone does not make them solid
-                Assert.Equal(sim.Name + ": 0 0", sim.Name + ": " + count(open, body));
+                // open bodies are around it only where they hold the whole wall together, as here (MeshRobustRepairCutShellTests). Seen on a web model: small parts between open sheets are no hollow space
+                Assert.Equal(sim.Name + ": 1 0", sim.Name + ": " + count(open, body));
                 Assert.Equal(sim.Name + ": 0 0", sim.Name + ": " + count(outside, body));
                 Assert.Equal(sim.Name + ": 0 0", sim.Name + ": " + count(Joined(outside, Box(new Vector3d(0, 0, 1.55), new Vector3d(0.01, 0.01, 0.5))), body));
             }
