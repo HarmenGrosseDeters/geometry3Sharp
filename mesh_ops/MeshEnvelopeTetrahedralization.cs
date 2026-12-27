@@ -37,7 +37,7 @@ namespace gs
         public bool RetryFiner = true;
         /// <summary>
         /// true (default): what is refused for its shape, its border or its angles is tried once more, last, with every point of the surface moved by up to 1e-5 of the tolerance. In a model that was turned the points of one
-        /// flat face lie off its plane by rounding, and the tets between them are flat up to rounding: some cannot be cut, others leave a face between two bodies that touch
+        /// flat face lie off its plane by rounding, and the tets between them are flat up to rounding: some cannot be cut
         /// </summary>
         public bool RetryMoved = true;
         /// <summary> the run ends with WorkLimitReached at more tets than this while the surface is cut in, or a fifth of it while they are improved. 230 real models had at most 4.4 million </summary>
@@ -79,7 +79,7 @@ namespace gs
         /// <summary>
         /// of the try that gave Result: surface_triangles (inserted), never_inserted, tets_inserted (after the insertion), improve_rounds, thin_places_lost, triangles_turned (of a closed shell with two orientations),
         /// small_parts_input, small_parts, small_hollows_input, small_hollows (of the input and of Result: smaller than 1 % of the diagonal or thinner than 0.01 %, hollow spaces 0.2 %; missing if the shapes were not compared);
-        /// tries, and work (of all tries, see MaxWork)
+        /// from_solid (1: the input crosses itself, and its solid's boundary was used); tries, and work (of all tries, see MaxWork)
         /// </summary>
         public Dictionary<string, long> Counts { get; private set; } = new Dictionary<string, long>();
 
@@ -89,6 +89,8 @@ namespace gs
         EnvelopeTetComplex M; DMesh3 input, S, Plain; double diagonal, eps, tolerance; int exponent; EnvelopeWork work; Dictionary<string, long> counts;
         TetInputStructures shared; DMesh3 solid; bool moved;        // (of the input, for one Compute; solid: the input, with its edges joined if they were not; moved: this try starts with MovePoints)
 
+        /// <summary> (tests) an input that crosses itself starts with the boundary of its exact solid </summary>
+        internal bool FromSolid = true;
         /// <summary> (tests) the surface after every run of the first stage; the input and its simplified copy with the tolerance, in their common frame; the improver after the repair of the border and at the end; the tets of the whole box after the insertion and after the improvement; and other tets in place of the result, before they are judged </summary>
         internal Action<DMesh3, double> QuadricsForTest; internal Action<DMesh3, DMesh3, double> SimplifiedForTest; internal Action<EnvelopeTetImprover> RepairedForTest, ImproverForTest;
         internal Action<EnvelopeTetComplex> InsertedForTest, ImprovedForTest; internal Func<TetMesh3, TetMesh3> TamperForTest;

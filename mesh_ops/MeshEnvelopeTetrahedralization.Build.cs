@@ -21,10 +21,17 @@ namespace gs
             if (open > 0) return "the surface is open (" + open + " edges with one triangle): what is inside is a guess there. Close it first, eg with MeshRobustRepair";
             input = new DMesh3(Oriented(m), true); work.Ask();
             diagonal = input.GetBounds().DiagonalLength; eps = tolerance * diagonal;
+            // the boundary of the solid has no surface inside, no layers that cross each other and nothing that hangs on how two bodies lie on each other. With the input's own faces the planes of two layers closer than
+            // the tolerance cut each other's tets again and again (4b6878: more than 5 million tets, 41,048 from the solid)
+            bool crossing = MeshRepairMetrics.HasSelfIntersections(input);
+            if (crossing && FromSolid) {
+                if (!TetMeshFidelity.SolidOf(input, Cancel, out DMesh3 bare, out _)) throw new EnvelopeStop(true, "cancelled");
+                if (bare != null) { input = new DMesh3(bare, true); crossing = MeshRepairMetrics.HasSelfIntersections(input); counts["from_solid"] = 1; } work.Ask();
+            }
             // where parts of the input cross or lie on each other, hardly any collapse passes the check for new crossings, and the fine strips that stay cut each other's tets again and again (226679: 12,616
             // triangles with it, 714 without). The insertion does not mind crossings; what counts is that the solid keeps its parts and holes
             DMesh3 s = null;
-            if (MeshRepairMetrics.HasSelfIntersections(input)) {
+            if (crossing) {
                 if (!TetMeshFidelity.SolidOf(input, Cancel, out DMesh3 solid, out _)) throw new EnvelopeStop(true, "cancelled");
                 if (solid != null) { s = Simplified(false); if (!SameSolid(solid, s)) s = null; }
             }
