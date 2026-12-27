@@ -353,7 +353,7 @@ namespace gs
         bool finer_cell_can_help()
         {
             if (!bandWithin) return UncertifiedTriangles > 0;
-            return !SelfIntersectionFree || (CheckMissingSurface && !SurfaceComplete);
+            return CheckMissingSurface && (!SelfIntersectionFree || !SurfaceComplete);
         }
 
         // (FallbackToFinerCell) the same offset on a grid of half the cell with the tolerance of the requested cell; kept only if it is within the band and lacks no more surface,

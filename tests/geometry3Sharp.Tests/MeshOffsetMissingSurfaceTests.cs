@@ -508,6 +508,10 @@ namespace geometry3Sharp.Tests
         {
             MeshOffset o = Run(BlockWithPlate(0.6), -Ad, false, false, set: x => x.FallbackToFinerCell = true);
             Assert.False(o.BandCertified || o.FinerCellTried);
+            // within the band, but it crosses itself: the finer result would not be certified either, so it would always be thrown away
+            DMesh3 far = Invariance.Transformed(MeshOffsetFrameVerdictTests.FuzzerInput(300245, out double d), Similarity.Utm);
+            o = Run(far, d, false, false, set: x => { x.RetryAtSuggestedCell = false; x.RelativeCellSize = 0.5; x.MaxAttempts = 1; x.BandTolerance = 0.9 * Math.Abs(d); x.FallbackToFinerCell = true; });
+            Assert.False(o.SelfIntersectionFree || o.UncertifiedTriangles > 0 || o.FinerCellTried);
         }
 
         static DMesh3 Rotated(DMesh3 m, double angle)
