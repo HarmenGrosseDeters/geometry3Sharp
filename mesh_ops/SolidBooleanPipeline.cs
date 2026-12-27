@@ -547,8 +547,8 @@ namespace gs
         /// along a plane with different triangulations (their coplanar triangles overlap and share at most one position). So the
         /// count is an upper bound of
         /// the true crossings and 0 means there is none. NotCleanReason reports degenerate triangles before self-intersections,
-        /// so none is degenerate here. -1: the mesh has more than 20000 intersecting triangle pairs (contacts included): they are not
-        /// counted, so that a heavily self-intersecting result does not make the final check expensive (and OnlyContacts is false)
+        /// so none is degenerate here. -1: the mesh has more than 20000 intersecting triangle pairs (contacts included) and a crossing
+        /// among them: they are not counted, so that a heavily self-intersecting result does not make the final check expensive (and OnlyContacts is false)
         /// </summary>
         public int SelfIntersectingTriangles;
         /// <summary>

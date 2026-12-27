@@ -685,9 +685,10 @@ namespace gs
             report.OnlyContacts = false;
             if (countCrossings && report.NotCleanReason == "self-intersections") {
                 if (MeshRepairMetrics.SelfIntersectionsAtMost(mesh, pairCap) > pairCap) {
-                    // (more intersecting pairs than the cap: not counted, so that a heavily self-intersecting result does not make the check
-                    // expensive; it cannot be told that they are contacts only)
-                    report.SelfIntersectingTriangles = -1;
+                    // (more intersecting pairs than the cap: crossings are not counted, so that a heavily self-intersecting result does not make the check expensive. Whether there is
+                    // one at all is still asked, with the vertices at one position as one, as below: it stops at the first. A solid of many parts that touch has that many pairs too)
+                    report.OnlyContacts = report.ContactsResult > 0 && MeshRepairMetrics.SelfIntersectionsByPosition(mesh, 0) == 0;
+                    report.SelfIntersectingTriangles = report.OnlyContacts ? 0 : -1;
                     return;
                 }
                 report.SelfIntersectingTriangles = CrossingTrianglesOfAll(mesh).Count;
