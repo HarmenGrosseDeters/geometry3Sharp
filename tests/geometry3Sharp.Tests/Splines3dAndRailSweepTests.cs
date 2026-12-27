@@ -1227,12 +1227,17 @@ namespace geometry3Sharp.Tests
             };
             Assert.Equal(RailSweepStatus.InvalidInput, overflow.Compute().Status);
 
-            // Uncapped open rail with VerifyClean = true returns NotClean("not closed").
+            // Clean uncapped open rail with VerifyClean = true returns Success (NotClosed excluded; other defects checked).
             var uncapped = new RailSweepGenerator(profile, rail) { Capped = false, VerifyClean = true };
             RailSweepResult uncappedRes = uncapped.Compute();
-            Assert.Equal(RailSweepStatus.NotClean, uncappedRes.Status);
-            Assert.False(uncappedRes.CleanlinessVerified);
-            Assert.Equal("not closed", uncappedRes.NotCleanReason);
+            Assert.Equal(RailSweepStatus.Success, uncappedRes.Status);
+            Assert.True(uncappedRes.Ok);
+            Assert.True(uncappedRes.CleanlinessVerified);
+            Assert.Equal("", uncappedRes.NotCleanReason);
+            Assert.False(uncappedRes.Mesh.IsClosed());
+            Assert.Equal(
+                MeshRobustRepair.Defects.None,
+                MeshRobustRepair.FindDefects(uncappedRes.Mesh, checkSelfIntersections: true) & ~MeshRobustRepair.Defects.NotClosed);
 
             // Non-planar trefoil knot: verify CloseLoopTwist false vs true and non-zero ResidualLoopTwistRadians.
             int nTrefoil = 96;
@@ -1297,7 +1302,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(RailSweepStatus.NotClean, openArcRes.Status);
             Assert.False(openArcRes.Ok);
             Assert.False(openArcRes.CleanlinessVerified);
-            Assert.Contains("not closed", openArcRes.NotCleanReason);
+            Assert.DoesNotContain("not closed", openArcRes.NotCleanReason);
             Assert.Contains("self-intersections", openArcRes.NotCleanReason);
 
             // Hairpin paths (sharp V-turn, narrow U-turn, and exact 180-degree reversal) must never return Success.
@@ -1375,12 +1380,12 @@ namespace geometry3Sharp.Tests
 
             // 90-degree and 150-degree interior bends (unclamped at default MiterLimit = 2.0) and 30-degree acute bend (clamped at 2.0, full at 4.0).
             var cases = new[] {
-                (interiorDeg: 150.0, leg: 10.0, miterLimit: 2.0, expectedWiden: 1.0 / Math.Cos(15.0 * MathUtil.Deg2Rad)),
-                (interiorDeg: 150.0, leg: 10.0, miterLimit: 1.0, expectedWiden: 1.0),
-                (interiorDeg:  90.0, leg:  5.0, miterLimit: 2.0, expectedWiden: Math.Sqrt(2.0)),
-                (interiorDeg:  90.0, leg:  5.0, miterLimit: 1.0, expectedWiden: 1.0),
-                (interiorDeg:  30.0, leg: 10.0, miterLimit: 2.0, expectedWiden: 2.0),
-                (interiorDeg:  30.0, leg: 10.0, miterLimit: 4.0, expectedWiden: 1.0 / Math.Cos(75.0 * MathUtil.Deg2Rad))
+                (interiorDeg: 150.0, leg: 10.0, miterLimit: 2.0, expectedWiden: 1.0 / Math.Cos(15.0 * MathUtil.Deg2Rad), expectedClamped: 0),
+                (interiorDeg: 150.0, leg: 10.0, miterLimit: 1.0, expectedWiden: 1.0, expectedClamped: 1),
+                (interiorDeg:  90.0, leg:  5.0, miterLimit: 2.0, expectedWiden: Math.Sqrt(2.0), expectedClamped: 0),
+                (interiorDeg:  90.0, leg:  5.0, miterLimit: 1.0, expectedWiden: 1.0, expectedClamped: 1),
+                (interiorDeg:  30.0, leg: 10.0, miterLimit: 2.0, expectedWiden: 2.0, expectedClamped: 1),
+                (interiorDeg:  30.0, leg: 10.0, miterLimit: 4.0, expectedWiden: 1.0 / Math.Cos(75.0 * MathUtil.Deg2Rad), expectedClamped: 0)
             };
             foreach (var c in cases) {
                 Vector3d[] cornerRail = MakeCornerRail(c.interiorDeg, c.leg);
@@ -1391,6 +1396,7 @@ namespace geometry3Sharp.Tests
                 Assert.True(res.Status == RailSweepStatus.Success, $"interior={c.interiorDeg}, limit={c.miterLimit}: {res.Status} {res.Error}");
                 Assert.True(res.CleanlinessVerified);
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(res.Mesh));
+                Assert.Equal(c.expectedClamped, res.ClampedMiterCornerCount);
 
                 double expectedVol = ClosedFormVolume(circleArea, c.leg, c.interiorDeg, c.expectedWiden);
                 double actualVol = Invariance.Volume(res.Mesh);
@@ -1409,13 +1415,34 @@ namespace geometry3Sharp.Tests
             Assert.Equal(RailSweepStatus.Success, sqMitred.Status);
             Assert.True(sqMitred.CleanlinessVerified);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(sqMitred.Mesh));
+            Assert.Equal(0, sqMitred.ClampedMiterCornerCount);
             Assert.Equal(10.0, Invariance.Volume(sqMitred.Mesh), 9);
 
             RailSweepResult sqUnmitred = new RailSweepGenerator(square, rail90) { MiterLimit = 1.0, Capped = true }.Compute();
             Assert.Equal(RailSweepStatus.Success, sqUnmitred.Status);
             Assert.True(sqUnmitred.CleanlinessVerified);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(sqUnmitred.Mesh));
+            Assert.Equal(1, sqUnmitred.ClampedMiterCornerCount);
             Assert.Equal(ClosedFormVolume(square.Area, 5.0, 90.0, 1.0), Invariance.Volume(sqUnmitred.Mesh), 9);
+
+            // Turns beyond default MiterLimit (130, 150, 170 deg on legs of 20) and 90 deg with 5 pieces per leg
+            // (short adjacent segment) must report ClampedMiterCornerCount == 1 so callers know the corner narrowed.
+            foreach (double turnDeg in new[] { 130.0, 150.0, 170.0 }) {
+                Vector3d[] acuteRail = MakeCornerRail(180.0 - turnDeg, 20.0);
+                RailSweepResult acuteRes = new RailSweepGenerator(square, acuteRail) { Capped = true }.Compute();
+                Assert.Equal(RailSweepStatus.Success, acuteRes.Status);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(acuteRes.Mesh));
+                Assert.Equal(1, acuteRes.ClampedMiterCornerCount);
+                Assert.True(Invariance.Volume(acuteRes.Mesh) < 40.0);
+            }
+            var fivePiecePerLeg90 = new List<Vector3d>();
+            for (int k = 0; k <= 5; ++k) fivePiecePerLeg90.Add(new Vector3d(k, 0.0, 0.0));
+            for (int k = 1; k <= 5; ++k) fivePiecePerLeg90.Add(new Vector3d(5.0, k, 0.0));
+            RailSweepResult shortLeg90 = new RailSweepGenerator(square, fivePiecePerLeg90) { Capped = true }.Compute();
+            Assert.Equal(RailSweepStatus.Success, shortLeg90.Status);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(shortLeg90.Mesh));
+            Assert.Equal(1, shortLeg90.ClampedMiterCornerCount);
+            Assert.True(Invariance.Volume(shortLeg90.Mesh) < 10.0);
 
             // Short-leg reach clamp: leg = 1.3, radius = 1.0, 90 deg -> reach = 0.65 -> widen = sqrt(1 + 0.65^2) < sqrt(2).
             Polygon2d circle1 = Polygon2d.MakeCircle(1.0, 16);
@@ -1425,8 +1452,241 @@ namespace geometry3Sharp.Tests
             Assert.Equal(RailSweepStatus.Success, shortRes.Status);
             Assert.True(shortRes.CleanlinessVerified);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(shortRes.Mesh));
+            Assert.Equal(1, shortRes.ClampedMiterCornerCount);
             Assert.Equal(ClosedFormVolume(circle1.Area, 1.3, 90.0, reachWiden), Invariance.Volume(shortRes.Mesh), 9);
             Assert.InRange(MaxCornerRadius(shortRes.Mesh, circle1.VertexCount, circle1.VertexCount, shortRail[1]), 0.99 * reachWiden, reachWiden + 1e-9);
+        }
+
+        [Fact]
+        public void RailSweep_ClosedLoop_NonPeriodicTwistOrScale_IsRefused()
+        {
+            var loop = new List<Vector3d>(60);
+            for (int i = 0; i < 60; ++i) {
+                double a = 2.0 * Math.PI * i / 60;
+                loop.Add(new Vector3d(2.0 * CoreMath.Cos(a), 2.0 * CoreMath.Sin(a), 0.0));
+            }
+            Polygon2d square = Polygon2d.MakeRectangle(Vector2d.Zero, 0.5, 0.5);
+
+            // Non-integer-turn twists (quarter turn, 3 radians) must be refused instead of silently unwinding on the closing segment.
+            RailSweepResult quarterTurn = new RailSweepGenerator(square, loop, closedLoop: true) {
+                TwistRadiansF = s => 0.5 * Math.PI * s
+            }.Compute();
+            Assert.Equal(RailSweepStatus.InvalidInput, quarterTurn.Status);
+            Assert.Contains("2*PI", quarterTurn.Error);
+
+            RailSweepResult threeRad = new RailSweepGenerator(square, loop, closedLoop: true) {
+                TwistRadiansF = s => 3.0 * s
+            }.Compute();
+            Assert.Equal(RailSweepStatus.InvalidInput, threeRad.Status);
+
+            // Mismatched start/end ScaleF or Scale2DF on a closed loop must be refused.
+            RailSweepResult badScale = new RailSweepGenerator(square, loop, closedLoop: true) {
+                ScaleF = s => 1.0 + 0.5 * s
+            }.Compute();
+            Assert.Equal(RailSweepStatus.InvalidInput, badScale.Status);
+
+            RailSweepResult badScale2D = new RailSweepGenerator(square, loop, closedLoop: true) {
+                Scale2DF = s => new Vector2d(1.0, 1.0 + 0.3 * s)
+            }.Compute();
+            Assert.Equal(RailSweepStatus.InvalidInput, badScale2D.Status);
+
+            // Full turn (2*PI), periodic oscillating twist, and periodic scale laws succeed cleanly on a closed loop.
+            RailSweepResult fullTurn = new RailSweepGenerator(square, loop, closedLoop: true) {
+                TwistRadiansF = s => 2.0 * Math.PI * s,
+                ScaleF = s => 1.0 + 0.15 * CoreMath.Sin(2.0 * Math.PI * s)
+            }.Compute();
+            Assert.Equal(RailSweepStatus.Success, fullTurn.Status);
+            Assert.True(fullTurn.CleanlinessVerified);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(fullTurn.Mesh));
+        }
+
+        [Fact]
+        public void Nurbs3_ArcLengthAndSampleArcLength_AccurateUnderStrongRationalWeights()
+        {
+            var pts = new[] { new Vector3d(0.0, 0.0, 0.0), new Vector3d(5.0, 8.0, 0.0), new Vector3d(10.0, 0.0, 0.0) };
+            double[] knots = { 0.0, 0.0, 0.0, 1.0, 1.0, 1.0 };
+
+            double PolyArcLength(NURBSCurve3 c, int n)
+            {
+                double len = 0.0;
+                Vector3d prev = c.Position(c.DomainMin);
+                for (int i = 1; i <= n; ++i) {
+                    double t = c.DomainMin + (c.DomainLength * i) / n;
+                    Vector3d cur = c.Position(t);
+                    len += cur.Distance(prev);
+                    prev = cur;
+                }
+                return len;
+            }
+
+            foreach (double midWeight in new[] { 10.0, 100.0, 1000.0 }) {
+                var c = new NURBSCurve3(2, pts, knots, new[] { 1.0, midWeight, 1.0 });
+                double refLen = PolyArcLength(c, 40_000);
+                double arcLen = c.ArcLength;
+                Assert.True(
+                    Math.Abs(arcLen - refLen) < 1e-4 * refLen,
+                    $"midWeight={midWeight}: ArcLength={arcLen}, ref={refLen}");
+
+                // SampleArcLength at half arc length must land at the symmetric apex (x = 5).
+                Vector3d midPt = c.SampleArcLength(0.5 * arcLen);
+                Vector3d exactApex = c.Position(0.5);
+                Assert.True(midPt.Distance(exactApex) < 1e-6, $"midWeight={midWeight}: midPt={midPt}, apex={exactApex}");
+
+                // Quarter and three-quarter arc-length samples must be symmetric in x around 5 and equal in y.
+                Vector3d q1 = c.SampleArcLength(0.25 * arcLen);
+                Vector3d q3 = c.SampleArcLength(0.75 * arcLen);
+                Assert.InRange(Math.Abs((q1.x + q3.x) - 10.0), 0.0, 1e-5);
+                Assert.InRange(Math.Abs(q1.y - q3.y), 0.0, 1e-5);
+            }
+
+            // Deterministic random weights in [0.1, 10] on cubic curves must agree closely with fine polygonal ground truth.
+            var rng = new Random(20261227);
+            for (int trial = 0; trial < 20; ++trial) {
+                var cpts = new Vector3d[6];
+                var w = new double[6];
+                for (int i = 0; i < 6; ++i) {
+                    cpts[i] = new Vector3d(i * 2.0 + rng.NextDouble(), (rng.NextDouble() - 0.5) * 6.0, (rng.NextDouble() - 0.5) * 4.0);
+                    w[i] = Math.Pow(10.0, -1.0 + 2.0 * rng.NextDouble()); // [0.1, 10]
+                }
+                var c = NURBSCurve3.CreateOpenUniform(3, cpts, w);
+                double refLen = PolyArcLength(c, 20_000);
+                double relErr = Math.Abs(c.ArcLength - refLen) / refLen;
+                Assert.True(relErr < 1e-4, $"trial={trial}: ArcLength={c.ArcLength}, ref={refLen}, relErr={relErr}");
+            }
+        }
+
+        [Fact]
+        public void SplinesAndRailSweep_ReviewMutantKillers()
+        {
+            // Mutant 1: Folds always false.
+            // Flaring arch (-0.5,-3,0) -> (0,0,0) -> (1.6,0,0) -> (2.1,-3,0) with radius r = 1.0:
+            // legs flare apart (no leg collision), while at level 2 (Widen = reachLimit = 1.281) the opposite-leaning
+            // corner rings cross across the middle segment (|lean| = 1.656 > L = 1.6 -> NotClean if Folds is disabled);
+            // Folds steps both corners down to level 1 (Widen = 1.0, |lean| = 1.293 < 1.6), producing a clean Success.
+            Polygon2d circle1 = Polygon2d.MakeCircle(1.0, 16);
+            var foldArch = new[] {
+                new Vector3d(-0.5, -3.0, 0.0),
+                new Vector3d( 0.0,  0.0, 0.0),
+                new Vector3d( 1.6,  0.0, 0.0),
+                new Vector3d( 2.1, -3.0, 0.0)
+            };
+            RailSweepResult foldRes = new RailSweepGenerator(circle1, foldArch) { MiterLimit = 2.0, Capped = true }.Compute();
+            Assert.Equal(RailSweepStatus.Success, foldRes.Status);
+            Assert.True(foldRes.CleanlinessVerified);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(foldRes.Mesh));
+            Assert.Equal(2, foldRes.ClampedMiterCornerCount);
+            // Verify Folds actually stepped station 1 down from widened mitre (1.281) to unwidened level 1 (1.0).
+            double maxStation1R = 0.0;
+            for (int j = 0; j < circle1.VertexCount; ++j)
+                maxStation1R = Math.Max(maxStation1R, foldRes.Mesh.GetVertex(circle1.VertexCount + j).Distance(foldArch[1]));
+            Assert.InRange(maxStation1R, 0.99, 1.01);
+
+            // Mutant 2: Second reflection of RMF left out.
+            // On a 90-degree bend in XY with InitialNormal at 45 degrees out of the bend plane (0, 1, 1)/sqrt(2),
+            // exact double-reflection RMF keeps the out-of-plane Z component at 1/sqrt(2) across station 1 (bisector)
+            // and station 2; omitting the second reflection shrinks the in-plane component during projection and
+            // introduces ~10 deg spurious twist (z becomes 0.8165 instead of 0.7071).
+            var lBend = new[] { new Vector3d(0.0, 0.0, 0.0), new Vector3d(5.0, 0.0, 0.0), new Vector3d(5.0, 5.0, 0.0) };
+            RailSweepResult rmfRes = new RailSweepGenerator(Polygon2d.MakeCircle(0.25, 12), lBend) {
+                FrameMode = RailFrameMode.RotationMinimizing,
+                InitialNormal = new Vector3d(0.0, 1.0, 1.0),
+                Capped = true
+            }.Compute();
+            Assert.Equal(RailSweepStatus.Success, rmfRes.Status);
+            Assert.Equal(3, rmfRes.Frames.Count);
+            double invSqrt2 = 1.0 / Math.Sqrt(2.0);
+            Assert.True(rmfRes.Frames[1].Normal.Distance(new Vector3d(-0.5, 0.5, invSqrt2)) < 1e-12,
+                $"Station 1 RMF normal mismatch: {rmfRes.Frames[1].Normal}");
+            Assert.True(rmfRes.Frames[2].Normal.Distance(new Vector3d(-invSqrt2, 0.0, invSqrt2)) < 1e-12,
+                $"Station 2 RMF normal mismatch: {rmfRes.Frames[2].Normal}");
+
+            // Mutant 3: ScaleF ignored in the profile radius used for mitre reach clamping.
+            // Base circle r = 0.5 with ScaleF = 3.0 gives actual radius 1.5 on a 90-degree corner with leg L = 2.0:
+            // reach = (0.5 * 2.0) / 1.5 = 2/3 -> reachLimit = sqrt(1 + 4/9) < sqrt(2).
+            // Ignoring ScaleF uses r = 0.5 (reach = 2.0 > sqrt(2)), skipping the clamp and yielding ~7% wrong volume.
+            Polygon2d circleHalf = Polygon2d.MakeCircle(0.5, 16);
+            var leg2Corner = new[] { new Vector3d(0.0, 0.0, 0.0), new Vector3d(2.0, 0.0, 0.0), new Vector3d(2.0, 2.0, 0.0) };
+            RailSweepResult scaledCorner = new RailSweepGenerator(circleHalf, leg2Corner) {
+                ScaleF = _ => 3.0,
+                MiterLimit = 2.0,
+                Capped = true
+            }.Compute();
+            Assert.Equal(RailSweepStatus.Success, scaledCorner.Status);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(scaledCorner.Mesh));
+            Assert.Equal(1, scaledCorner.ClampedMiterCornerCount);
+            double expectedScaledWiden = Math.Sqrt(1.0 + (2.0 / 3.0) * (2.0 / 3.0));
+            double expectedScaledVol = (circleHalf.Area * 9.0) * 2.0 * (1.0 + expectedScaledWiden * invSqrt2);
+            Assert.True(
+                Math.Abs(Invariance.Volume(scaledCorner.Mesh) - expectedScaledVol) < 1e-9 * expectedScaledVol,
+                $"actual={Invariance.Volume(scaledCorner.Mesh)}, expected={expectedScaledVol}");
+
+            // Mutant 4: SampleAdaptive without its quarter points.
+            // Antisymmetric cubic S-curve has midpoint exactly on chord P0-P3 (dist = 0) and tangent variation < 9 deg
+            // (< maxAngleDegrees = 15), while quarter points deviate by 0.0281 > maxChordError = 0.01.
+            var sCurve = NURBSCurve3.CreateOpenUniform(3, new[] {
+                new Vector3d(0.0, 0.0, 0.0),
+                new Vector3d(1.0, 0.1, 0.0),
+                new Vector3d(2.0, -0.1, 0.0),
+                new Vector3d(3.0, 0.0, 0.0)
+            });
+            PolyLine3d sPoly = sCurve.SampleAdaptive(maxChordError: 0.01, maxAngleDegrees: 15.0);
+            Assert.True(sPoly.VertexCount > 2, "Quarter-point test must subdivide inflection S-curve.");
+            double maxChordDist = 0.0;
+            for (int k = 0; k <= 200; ++k) {
+                Vector3d p = sCurve.Position(k / 200.0);
+                double best = double.PositiveInfinity;
+                for (int si = 0; si < sPoly.VertexCount - 1; ++si)
+                    best = Math.Min(best, new Segment3d(sPoly[si], sPoly[si + 1]).DistanceSquared(p));
+                maxChordDist = Math.Max(maxChordDist, Math.Sqrt(best));
+            }
+            Assert.True(maxChordDist <= 0.0105, $"Expected chord error <= 0.0105, got {maxChordDist}");
+
+            // Mutant 5: One Newton seed instead of four in ClosestParameter.
+            // Multi-span curve with a broad shallow valley hit squarely by a coarse sample at dist = 0.30 (u = 0.25),
+            // and a narrow deep valley centered halfway between two coarse samples at u = 0.875 (dist = 0.02)
+            // while bracketing samples at u = 0.8333 / 0.9167 (initialSamplesPerSpan = 3) are at dist = 0.670 > 0.30.
+            // One Newton seed refines only u = 0.25 and stalls at dist = 0.30; four seeds refine the second valley to 0.02.
+            var twoValleyKnots = new double[] { 0, 0, 0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1, 1, 1 };
+            var twoValleyPts = new[] {
+                new Vector3d(0.0, 1.5, 0.0),
+                new Vector3d(0.1, 0.30, 0.0),
+                new Vector3d(0.0, 0.30, 0.0),    // u = 0.25: coarse sample at dist = 0.30 (shallow local min #1)
+                new Vector3d(-0.1, 0.30, 0.0),
+                new Vector3d(0.0, 2.0, 0.0),     // u = 0.50: ridge separating valleys
+                new Vector3d(-1.0, 2.0, 0.0),
+                new Vector3d(-2.0, 0.45, 0.0),   // u = 0.75: coarse sample at dist = 2.05
+                new Vector3d(0.0, -0.41, 0.0),   // quadratic midpoint u = 0.875 -> (0, 0.02, 0), dist = 0.02
+                new Vector3d(2.0, 0.45, 0.0)     // u = 1.00: coarse sample at dist = 2.05
+            };
+            var twoValley = new NURBSCurve3(2, twoValleyPts, twoValleyKnots);
+            double trueMinDist = twoValley.Position(0.875).Length;
+            Assert.True(trueMinDist < 0.03, $"Setup sanity: true min at 0.875 should be 0.02, got {trueMinDist}");
+            double dAt025 = twoValley.Position(0.25).Length;
+            double dAt0833 = twoValley.Position(0.75 + 0.25 / 3.0).Length;
+            Assert.True(dAt025 < dAt0833, $"Setup sanity: coarse sample at 0.25 ({dAt025}) must beat coarse sample at 0.833 ({dAt0833})");
+            double closestT = twoValley.ClosestParameter(Vector3d.Zero, initialSamplesPerSpan: 3);
+            double foundDist = twoValley.Position(closestT).Length;
+            Assert.True(foundDist < 0.03, $"Expected ClosestParameter to find deep valley (~0.02), got dist={foundDist} at t={closestT}");
+
+            // Mutant 6: Reverse() of a closed CatmullRomCurve3 reverses nothing.
+            var asymClosed = new CatmullRomCurve3(new[] {
+                new Vector3d(0.0, 0.0, 0.0),
+                new Vector3d(2.0, 0.0, 0.0),
+                new Vector3d(3.0, 1.5, 0.5),
+                new Vector3d(0.0, 3.0, -0.5)
+            }, closed: true);
+            var asymRev = (CatmullRomCurve3)asymClosed.Clone();
+            asymRev.Reverse();
+            Assert.True(asymRev.Position(0.0).Distance(asymClosed.Position(0.0)) < 1e-12);
+            Assert.True(asymRev.Position(0.5).Distance(asymClosed.Position(0.5)) > 0.5,
+                "Reversed asymmetric closed Catmull-Rom curve must differ from the unreversed curve at t = 0.5.");
+            foreach (double t in new[] { 0.35, 1.2, 2.7 }) {
+                double mirror = asymClosed.ParamLength - t;
+                Assert.True(asymRev.Position(t).Distance(asymClosed.Position(mirror)) < 1e-10,
+                    $"Closed Reverse position mismatch at t={t}");
+                Assert.True(asymRev.Tangent(t).Distance(-asymClosed.Tangent(mirror)) < 1e-9,
+                    $"Closed Reverse tangent mismatch at t={t}");
+            }
         }
     }
 }

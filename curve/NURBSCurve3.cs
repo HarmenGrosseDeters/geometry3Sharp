@@ -94,8 +94,7 @@ namespace g3
         public bool HasArcLength => true;
 
         /// <summary>
-        /// Total arc length computed via single-panel 8-point Gauss-Legendre quadrature per non-empty knot span
-        /// (may lose precision on curves with extreme rational weight spikes).
+        /// Total arc length computed via adaptive 8-point Gauss-Legendre quadrature per non-empty knot span.
         /// </summary>
         public double ArcLength
         {
@@ -1349,9 +1348,38 @@ namespace g3
             }
         }
 
-        // Single-panel 8-point Gauss-Legendre quadrature per non-empty span (accurate on smooth spans;
-        // curves with extreme rational weight spikes may lose precision relative to subdivided quadrature).
+        const int MaxArcLengthDepth = 16;
+        const int MaxArcLengthPanelsPerSpan = 4096;
+        const double ArcLengthRelTol = 1e-11;
+
+        // Adaptive 8-point Gauss-Legendre quadrature over [u0, u1]: halves a span until the two halves
+        // agree with the whole panel, keeping accuracy on rational curves with sharp weight variations.
         double IntegrateRelSpanLength(double u0, double u1)
+        {
+            if (!(u1 > u0))
+                return 0.0;
+            double whole = IntegrateRelPanelGL8(u0, u1);
+            int panelsLeft = MaxArcLengthPanelsPerSpan;
+            return IntegrateRelAdaptive(u0, u1, whole, 0, ref panelsLeft);
+        }
+
+        double IntegrateRelAdaptive(double a, double b, double whole, int depth, ref int panelsLeft)
+        {
+            double mid = 0.5 * (a + b);
+            if (depth >= MaxArcLengthDepth || panelsLeft <= 0 || !(mid > a && mid < b))
+                return whole;
+            panelsLeft -= 2;
+            double left = IntegrateRelPanelGL8(a, mid);
+            double right = IntegrateRelPanelGL8(mid, b);
+            double sum = left + right;
+            double scale = Math.Max(sum, whole);
+            if (Math.Abs(sum - whole) <= ArcLengthRelTol * scale)
+                return sum;
+            return IntegrateRelAdaptive(a, mid, left, depth + 1, ref panelsLeft)
+                 + IntegrateRelAdaptive(mid, b, right, depth + 1, ref panelsLeft);
+        }
+
+        double IntegrateRelPanelGL8(double u0, double u1)
         {
             double mid = 0.5 * (u0 + u1);
             double half = 0.5 * (u1 - u0);
@@ -1411,12 +1439,17 @@ namespace g3
             double u1 = breaks[loIdx + 1];
             double targetInSpan = relA - offsets[loIdx];
             double lo = u0, hi = u1;
+            double sLo = 0.0;
             for (int iter = 0; iter < 52; ++iter) {
                 double mid = 0.5 * (lo + hi);
                 if (mid == lo || mid == hi) break;
-                double sMid = IntegrateRelSpanLength(u0, mid);
-                if (sMid < targetInSpan) lo = mid;
-                else hi = mid;
+                double sMid = sLo + IntegrateRelSpanLength(lo, mid);
+                if (sMid < targetInSpan) {
+                    lo = mid;
+                    sLo = sMid;
+                } else {
+                    hi = mid;
+                }
             }
             EvaluateRel(0.5 * (lo + hi), 0, out Vector3d p, out _, out _, out _);
             return RelToWorldPoint(p);

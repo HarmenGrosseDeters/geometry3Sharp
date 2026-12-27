@@ -29,7 +29,7 @@ namespace g3
         InvalidInput = 1,
         /// <summary> End-cap constrained Delaunay triangulation or wall triangle insertion failed. </summary>
         TriangulationFailed = 2,
-        /// <summary> Output mesh failed cleanliness verification (<see cref="MeshRobustRepair.NotCleanReason(DMesh3, bool)"/> on closed sweeps, <see cref="MeshRobustRepair.FindDefects(DMesh3, bool)"/> on open sweeps). </summary>
+        /// <summary> Output mesh failed cleanliness verification (<see cref="MeshRobustRepair.NotCleanReason(DMesh3, bool)"/> on closed sweeps, <see cref="MeshRobustRepair.FindDefects(DMesh3, bool)"/> excluding <see cref="MeshRobustRepair.Defects.NotClosed"/> on uncapped open sweeps). </summary>
         NotClean = 3,
         /// <summary> Operation was cancelled via <see cref="RailSweepGenerator.Cancel"/>. </summary>
         Cancelled = 4,
@@ -89,7 +89,14 @@ namespace g3
         /// <summary> Residual end-to-start RMF twist angle in radians on closed loops before loop-twist closure. </summary>
         public double ResidualLoopTwistRadians { get; }
 
-        /// <summary> Cleanliness failure reason returned by <see cref="MeshRobustRepair.NotCleanReason(DMesh3, bool)"/> (closed sweeps) or <see cref="MeshRobustRepair.DescribeDefects"/> (open sweeps) when <see cref="RailSweepGenerator.VerifyClean"/> is enabled. </summary>
+        /// <summary>
+        /// Number of rail corners whose mitre widening was clamped below the full <c>1 / cos(turn/2)</c> widening
+        /// (due to <see cref="RailSweepGenerator.MiterLimit"/>, short adjacent segment reach, or fold-prevention fallback),
+        /// which narrows the swept cross-section through those corners.
+        /// </summary>
+        public int ClampedMiterCornerCount { get; }
+
+        /// <summary> Cleanliness failure reason returned by <see cref="MeshRobustRepair.NotCleanReason(DMesh3, bool)"/> (closed sweeps) or <see cref="MeshRobustRepair.DescribeDefects"/> excluding <see cref="MeshRobustRepair.Defects.NotClosed"/> (uncapped open sweeps) when <see cref="RailSweepGenerator.VerifyClean"/> is enabled. </summary>
         public string NotCleanReason { get; }
 
         internal RailSweepResult(
@@ -100,6 +107,7 @@ namespace g3
             int railSampleCount,
             double totalRailLength,
             double residualLoopTwistRadians,
+            int clampedMiterCornerCount,
             string notCleanReason,
             bool cleanlinessVerified)
         {
@@ -110,13 +118,14 @@ namespace g3
             RailSampleCount = railSampleCount;
             TotalRailLength = totalRailLength;
             ResidualLoopTwistRadians = residualLoopTwistRadians;
+            ClampedMiterCornerCount = clampedMiterCornerCount;
             NotCleanReason = notCleanReason ?? "";
             CleanlinessVerified = cleanlinessVerified;
         }
 
         internal static RailSweepResult Failed(RailSweepStatus status, string error)
         {
-            return new RailSweepResult(status, error, null, Array.Empty<RailFrame>(), 0, 0.0, 0.0, "", cleanlinessVerified: false);
+            return new RailSweepResult(status, error, null, Array.Empty<RailFrame>(), 0, 0.0, 0.0, 0, "", cleanlinessVerified: false);
         }
     }
 
@@ -176,17 +185,31 @@ namespace g3
         /// Largest factor by which a ring is widened in the bend plane at a corner, at least 1 (default 2, matching
         /// <see cref="TubeGenerator.MiterLimit"/>). A value of 1 disables widening so rings stay at profile radius and
         /// segments narrow toward sharp corners. Widening is also bounded by half the shorter adjacent segment and
-        /// falls back to the unwidened bisector or chord ring where a segment would fold.
+        /// falls back to the unwidened bisector or chord ring where a segment would fold. Corners that could not be
+        /// widened to the full <c>1 / cos(turn/2)</c> are counted in <see cref="RailSweepResult.ClampedMiterCornerCount"/>.
         /// </summary>
         public double MiterLimit = 2.0;
 
-        /// <summary> Optional twist law mapping normalized rail arc length s in [0, 1] to radians. </summary>
+        /// <summary>
+        /// Optional twist law mapping normalized rail arc length s in [0, 1] to radians.
+        /// When <see cref="ClosedLoop"/> is true, <c>TwistRadiansF(1) - TwistRadiansF(0)</c> must be an integer multiple
+        /// of <c>2 * Math.PI</c> so the closing segment matches the start ring without pinching; otherwise
+        /// <see cref="Compute"/> returns <see cref="RailSweepStatus.InvalidInput"/>.
+        /// </summary>
         public Func<double, double>? TwistRadiansF = null;
 
-        /// <summary> Optional uniform scale law mapping normalized rail arc length s in [0, 1] to a positive finite factor. </summary>
+        /// <summary>
+        /// Optional uniform scale law mapping normalized rail arc length s in [0, 1] to a positive finite factor.
+        /// When <see cref="ClosedLoop"/> is true, the combined scale at <c>s = 1</c> must match <c>s = 0</c>;
+        /// otherwise <see cref="Compute"/> returns <see cref="RailSweepStatus.InvalidInput"/>.
+        /// </summary>
         public Func<double, double>? ScaleF = null;
 
-        /// <summary> Optional anisotropic (x, y) scale law mapping normalized rail arc length s in [0, 1] to positive finite factors. </summary>
+        /// <summary>
+        /// Optional anisotropic (x, y) scale law mapping normalized rail arc length s in [0, 1] to positive finite factors.
+        /// When <see cref="ClosedLoop"/> is true, the combined scale at <c>s = 1</c> must match <c>s = 0</c>;
+        /// otherwise <see cref="Compute"/> returns <see cref="RailSweepStatus.InvalidInput"/>.
+        /// </summary>
         public Func<double, Vector2d>? Scale2DF = null;
 
         /// <summary> Caps open rails with watertight constrained Delaunay end caps (ignored for closed loops). </summary>
@@ -203,8 +226,9 @@ namespace g3
 
         /// <summary>
         /// Runs cleanliness verification on the output mesh by default (<c>true</c>): <see cref="MeshRobustRepair.NotCleanReason(DMesh3, bool)"/>
-        /// on closed sweeps, and <see cref="MeshRobustRepair.FindDefects(DMesh3, bool)"/> on open sweeps so self-intersections,
-        /// degenerate triangles, bowties, and inconsistent orientation are reported alongside <c>"not closed"</c>.
+        /// on closed sweeps (<see cref="ClosedLoop"/> or <see cref="Capped"/>), and <see cref="MeshRobustRepair.FindDefects(DMesh3, bool)"/>
+        /// excluding <see cref="MeshRobustRepair.Defects.NotClosed"/> on uncapped open sweeps so self-intersections,
+        /// degenerate triangles, bowties, and orientation defects still fail while an intentionally open tube succeeds.
         /// Returns <see cref="RailSweepStatus.NotClean"/> on any defect. When explicitly set to <c>false</c>, skips
         /// verification and returns <see cref="RailSweepStatus.SuccessUnverified"/> with <see cref="RailSweepResult.CleanlinessVerified"/> = <c>false</c>.
         /// </summary>
@@ -369,29 +393,41 @@ namespace g3
                         return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, "TwistRadiansF returned a non-finite value."));
                     twistArr![i] = tw;
                 }
-                double sx = 1.0, sy = 1.0;
-                if (ScaleF != null) {
-                    double sc = ScaleF(sVal);
-                    if (!(sc > 0.0) || !MathUtil.IsFinite(sc))
-                        return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, "ScaleF must return strictly positive finite values."));
-                    sx *= sc;
-                    sy *= sc;
-                }
-                if (Scale2DF != null) {
-                    Vector2d sc2 = Scale2DF(sVal);
-                    if (!(sc2.x > 0.0) || !(sc2.y > 0.0) || !MathUtil.IsFinite(sc2.x) || !MathUtil.IsFinite(sc2.y))
-                        return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, "Scale2DF must return strictly positive finite components."));
-                    sx *= sc2.x;
-                    sy *= sc2.y;
-                }
-                if (!(sx > 0.0) || !(sy > 0.0) || !MathUtil.IsFinite(sx) || !MathUtil.IsFinite(sy))
-                    return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, "Combined ScaleF * Scale2DF must remain strictly positive and finite."));
+                if (!TryEvaluateScaleAt(sVal, out double sx, out double sy, out string? scaleErr))
+                    return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, scaleErr!));
                 sxArr[i] = sx;
                 syArr[i] = sy;
             }
 
+            if (ClosedLoop) {
+                if (TwistRadiansF != null) {
+                    double twEnd = TwistRadiansF(1.0);
+                    if (!MathUtil.IsFinite(twEnd))
+                        return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, "TwistRadiansF returned a non-finite value at s = 1."));
+                    double delta = twEnd - twistArr![0];
+                    const double twoPi = 2.0 * Math.PI;
+                    double nearestTurns = Math.Round(delta / twoPi);
+                    double mismatch = Math.Abs(delta - nearestTurns * twoPi);
+                    if (!MathUtil.IsFinite(mismatch) || mismatch > 1e-9 * Math.Max(1.0, Math.Abs(delta))) {
+                        return Finish(RailSweepResult.Failed(
+                            RailSweepStatus.InvalidInput,
+                            "On a closed loop, TwistRadiansF(1) - TwistRadiansF(0) must be an integer multiple of 2*PI so the seam closes without pinching."));
+                    }
+                }
+                if (ScaleF != null || Scale2DF != null) {
+                    if (!TryEvaluateScaleAt(1.0, out double sxEnd, out double syEnd, out string? scaleEndErr))
+                        return Finish(RailSweepResult.Failed(RailSweepStatus.InvalidInput, scaleEndErr!));
+                    if (Math.Abs(sxEnd - sxArr[0]) > 1e-9 * Math.Max(sxEnd, sxArr[0]) ||
+                        Math.Abs(syEnd - syArr[0]) > 1e-9 * Math.Max(syEnd, syArr[0])) {
+                        return Finish(RailSweepResult.Failed(
+                            RailSweepStatus.InvalidInput,
+                            "On a closed loop, ScaleF and Scale2DF must return matching values at s = 0 and s = 1 so the closing segment matches the start ring."));
+                    }
+                }
+            }
+
             double[] sizeRel = ComputeScaledProfileRadii(rings!, sxArr, syArr, railExp, ScaleF != null, Scale2DF != null);
-            if (!TryBuildMiterRings(relRail, sizeRel, ClosedLoop, MiterLimit, out MitreRing[]? miterRings, out string? ringErr, out bool ringCancelled)) {
+            if (!TryBuildMiterRings(relRail, sizeRel, ClosedLoop, MiterLimit, out MitreRing[]? miterRings, out int clampedMiterCorners, out string? ringErr, out bool ringCancelled)) {
                 return Finish(RailSweepResult.Failed(
                     ringCancelled ? RailSweepStatus.Cancelled : RailSweepStatus.InvalidInput,
                     ringErr ?? (ringCancelled ? "Cancelled during mitre ring computation." : "Degenerate zero-length rail tangent.")));
@@ -541,10 +577,12 @@ namespace g3
             if (VerifyClean) {
                 if (IsCancelled())
                     return Finish(RailSweepResult.Failed(RailSweepStatus.Cancelled, "Cancelled before cleanliness verification."));
-                if (mesh.IsClosed()) {
+                bool expectClosed = ClosedLoop || Capped;
+                if (expectClosed) {
                     reason = MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true);
                 } else {
                     MeshRobustRepair.Defects defects = MeshRobustRepair.FindDefects(mesh, checkSelfIntersections: true);
+                    defects &= ~MeshRobustRepair.Defects.NotClosed;
                     reason = MeshRobustRepair.DescribeDefects(defects);
                 }
                 if (reason != "") {
@@ -556,6 +594,7 @@ namespace g3
                         m,
                         worldTotalLen,
                         residualTwist,
+                        clampedMiterCorners,
                         reason,
                         cleanlinessVerified: false));
                 }
@@ -573,8 +612,39 @@ namespace g3
                 m,
                 worldTotalLen,
                 residualTwist,
+                clampedMiterCorners,
                 reason,
                 cleanlinessVerified: verified));
+        }
+
+        bool TryEvaluateScaleAt(double sVal, out double sx, out double sy, out string? error)
+        {
+            sx = 1.0;
+            sy = 1.0;
+            error = null;
+            if (ScaleF != null) {
+                double sc = ScaleF(sVal);
+                if (!(sc > 0.0) || !MathUtil.IsFinite(sc)) {
+                    error = "ScaleF must return strictly positive finite values.";
+                    return false;
+                }
+                sx *= sc;
+                sy *= sc;
+            }
+            if (Scale2DF != null) {
+                Vector2d sc2 = Scale2DF(sVal);
+                if (!(sc2.x > 0.0) || !(sc2.y > 0.0) || !MathUtil.IsFinite(sc2.x) || !MathUtil.IsFinite(sc2.y)) {
+                    error = "Scale2DF must return strictly positive finite components.";
+                    return false;
+                }
+                sx *= sc2.x;
+                sy *= sc2.y;
+            }
+            if (!(sx > 0.0) || !(sy > 0.0) || !MathUtil.IsFinite(sx) || !MathUtil.IsFinite(sy)) {
+                error = "Combined ScaleF * Scale2DF must remain strictly positive and finite.";
+                return false;
+            }
+            return true;
         }
 
         RailSweepResult Finish(RailSweepResult result)
@@ -1036,11 +1106,13 @@ namespace g3
             bool closedLoop,
             double miterLimit,
             out MitreRing[]? outRings,
+            out int clampedMiterCorners,
             out string? error,
             out bool cancelled)
         {
             const int Plain = 0, Mitre = 2;
             outRings = null;
+            clampedMiterCorners = 0;
             error = null;
             cancelled = false;
 
@@ -1117,9 +1189,26 @@ namespace g3
                 LookAt(a);
             }
 
+            int clamped = 0;
+            for (int i = 0; i < n; ++i) {
+                if (first[i] != i || before[i] < 0 || after[i] < 0)
+                    continue;
+                Vector3d incoming = SafeNormalize(relRail[i] - relRail[before[i]], out double inLength);
+                Vector3d outgoing = SafeNormalize(relRail[after[i]] - relRail[i], out double outLength);
+                if (inLength == 0.0 || outLength == 0.0)
+                    continue;
+                double cos = 0.5 * SafeLength(incoming + outgoing);
+                if (cos > 1.0 - 1e-12)
+                    continue;
+                double fullWiden = cos > 0.0 ? (1.0 / cos) : double.PositiveInfinity;
+                if (level[i] < Mitre || rings[i].Widen < fullWiden * (1.0 - 1e-12))
+                    clamped++;
+            }
+
             for (int i = 0; i < n; ++i)
                 rings[i] = rings[first[i]];
             outRings = rings;
+            clampedMiterCorners = clamped;
             return true;
         }
 
