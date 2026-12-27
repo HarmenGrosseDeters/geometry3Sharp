@@ -393,6 +393,17 @@ namespace geometry3Sharp.Tests
             Assert.InRange(left / whole, volume, 1);
         }
 
+        // no other fill is allowed to follow: the mended one is better than none
+        [Fact]
+        public void AFoldedFill_IsMendedWhereNoneFollows()
+        {
+            DMesh3 m = Wedge(21, 12, 0.4);
+            var f = new SmoothedHoleFill(m, Assert.Single(new MeshBoundaryLoops(m))) { TargetEdgeLength = 0.5 / 12, KeepSurroundings = false, FallBackToConstrained = false };
+            Assert.True(f.Apply());
+            Assert.True(SharpestBend(m, f.FillTriangles) < 179);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+        }
+
         // without its folds the fill of a very thin wedge still cuts itself: a mended fill is judged again
         [Theory]
         [InlineData(true)] [InlineData(false)]
