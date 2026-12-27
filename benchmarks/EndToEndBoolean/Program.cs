@@ -154,6 +154,7 @@ static class Program
         Func<DMesh3, bool[]> inside = m => { if (m == null) return null; var t = new DMeshAABBTree3(m, true); t.FastWindingNumber(Vector3d.Zero); return pts.Select(p => t.FastWindingNumber(p) > 0.5).ToArray(); };
         var a = inside(with);
         foreach (string off in new[] { "123", "1", "2", "3" }) {
+            if ((DateTime.Now - Process.GetCurrentProcess().StartTime).TotalSeconds > 400) { o.Add("no time for " + off); continue; }
             Environment.SetEnvironmentVariable("G3_HOLLOWS_OFF", off);
             try {
                 var r = new MeshRobustRepair(new DMesh3(input)) { MeasureResultVolumeIoU = true };
