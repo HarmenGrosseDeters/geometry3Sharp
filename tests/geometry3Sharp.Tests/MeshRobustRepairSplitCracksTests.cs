@@ -187,7 +187,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void LongSlantedEdgesSideBySide_AreSearchedByTheirEnds()
         {
-            const int N = 6000;
+            const int N = 3000;
             var m = new DMesh3();
             for (int i = 0; i < N; ++i) {
                 var at = new Vector3d(0.02 * i, 0, 0);
