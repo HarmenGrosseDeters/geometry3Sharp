@@ -74,9 +74,12 @@ if (readRes.code == IOCode.Ok)
 
 ### Streaming I/O Hygiene & Diagnostics (`StreamingMeshIO`)
 
-- **Leave-open streams:** `StreamingMeshIO.ReadMeshesWithDiagnostics`, `ReadMergedMeshWithDiagnostics`, and `WriteMeshToStream` never close or dispose caller-owned `Stream` instances (`CanRead`, `CanWrite`, and `CanSeek` stay unchanged).
-- **Resource caps & cancellation:** `StreamingIOOptions` bounds untrusted inputs via `MaxFileBytes` (default 256 MiB), `MaxVertices` (default 50,000,000), `MaxTriangles` (default 100,000,000), and `Cancel` (`CancellationToken`). Exceeding any cap returns `LimitExceeded = true` with `IOCode.FileParsingError` and no partial meshes; cancellation sets `Cancelled = true`.
-- **Structured diagnostics:** `MeshReadDiagnostics` returns `Result`, `Meshes`, `Warnings` (capped at `StreamingMeshIO.MaxWarnings` = 1000), `Cancelled`, `LimitExceeded`, `BytesRead`, and `Error` without throwing on corrupt or truncated input.
+- **Leave-open streams & supported formats:** `StreamingMeshIO` supports `.obj`, `.stl`, `.off`, `.ply`, `.g3mesh`, `.3mf`, `.glb`, `.gltf`, and `.xyz`. `ReadMeshesWithDiagnostics`, `ReadMergedMeshWithDiagnostics`, and `WriteMeshToStream` never close or dispose caller streams (`CanRead`/`CanWrite`/`CanSeek` remain unchanged).
+- **Single-stream writes:** `WriteMeshToStream` accepts only single-stream output; options requiring secondary files on disk (such as `WriteOptions.bWriteMaterials = true`) are refused with `IOCode.WriterError`.
+- **Byte & decompression caps:** `StreamingIOOptions.MaxFileBytes` (default 256 MiB) bounds primary inputs, seekable re-reads (capped at `max(4 * MaxFileBytes, MaxFileBytes + 65536)`), and path-mode external glTF `.bin` / OBJ `mtllib` references (charging every occurrence). `MaxDecompressedBytes` (default 256 MiB) bounds 3MF ZIP decompression (4 MiB cap on `.rels`).
+- **Pre-flight & builder element caps:** `MaxVertices` (default 50M), `MaxTriangles` (default 100M), and `Cancel` are enforced pre-flight for binary/ASCII STL, OFF, PLY, 3MF (ZIP/XML, unreferenced objects, component expansion), and glTF/GLB (viewless accessors, scene-graph instancing), and by `BoundedDMesh3Builder` across all formats. Exceeding any cap sets `LimitExceeded = true` (`IOCode.FileParsingError`).
+- **Path traversal & symlinks:** When reading by path, relative glTF `.bin` and OBJ `mtllib` references are confined to the input file's directory (rooted paths and `../` escapes fail with `IOCode.FileAccessError`). Like `StandardMeshReader`, symbolic links inside that directory are not resolved.
+- **Structured diagnostics:** `MeshReadDiagnostics` exposes `Result`, `Meshes`, `Warnings` (capped at `StreamingMeshIO.MaxWarnings` = 1000), `Cancelled`, `LimitExceeded`, `BytesRead`, and `Error` without throwing on corrupt or truncated inputs.
 - **Example:** [StreamingIOExample.cs](../examples/StreamingIOExample.cs)
 
 ---
