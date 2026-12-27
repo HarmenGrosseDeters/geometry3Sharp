@@ -105,9 +105,17 @@ EVLR cap 1 MiB) to bound memory before allocation. `LasPointCloud` also exposes 
 and `Nir` (`ushort[]`, +2 B/pt) arrays alongside `Rgb`, increasing peak memory by up to +10 B/pt on formats that carry them.
 
 `LasWriter` writes uncompressed, deterministic ASPRS LAS 1.2 (formats 0–3) and LAS 1.4 R15 (formats 0–3, 6–8) files or
-streams (leaving caller streams open). Global Encoding bit 0 is written as `0` (GPS Week Time); attributes absent from the
-target PDRF (`GpsTime`, `Rgb`, `Nir`) are omitted when writing. When `ScaleFactor` or `Offset` is omitted, it centers
-offsets in `double` and picks a power-of-two scale per axis guaranteeing `int32` safety (even at UTM `1e8` coordinates).
+streams (leaving caller streams open). The kind of GPS time (`GpsTimeIsAdjustedStandard`) is kept, and Global Encoding
+bit 4 (WKT) is always set for formats 6–8 even when no CRS is written. By default (`PointDataRecordFormat == null`), the
+point format is the smallest that holds the cloud (`6–8` on LAS 1.4, `0–3` on LAS 1.2); a chosen format that cannot hold
+`GpsTime`, `Rgb`, or `Nir` leaves them out and names them in `LasWriteResult.Omitted`. When `ScaleFactor` and `Offset`
+are both omitted, a cloud read by `LasReader` keeps its file `Scale` and `Offset` whenever they reproduce every point
+exactly within the safe `int32` range; otherwise `LasWriter` centers offsets in `double` and picks a power-of-two scale
+per axis guaranteeing `int32` safety (even at UTM `1e8` coordinates).
+
+`LasReader` does not keep scan angle, point source ID, user data, scan direction, edge-of-flight-line flag, scanner
+channel, extra bytes, waveforms, GeoTIFF CRS keys, or WKT records under the `liblas` user ID, so reading a file and
+writing it back loses them.
 
 Validation rejects non-finite inputs, incompatible version/format pairs, invalid `CreationDayOfYear` (`1..366`),
 out-of-range attributes or undefined flag bits, and explicit scale/offset overflows with 0 bytes written. If writing fails

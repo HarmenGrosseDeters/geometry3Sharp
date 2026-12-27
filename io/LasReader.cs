@@ -183,6 +183,12 @@ namespace g3
         /// </summary>
         public double[] GpsTime { get; }
 
+        /// <summary>
+        /// True when <see cref="GpsTime"/> is Adjusted Standard GPS Time (seconds since the GPS epoch minus 1e9; Global Encoding bit 0),
+        /// false when it is GPS Week Time (seconds of the week). <see cref="LasWriter"/> writes it back.
+        /// </summary>
+        public bool GpsTimeIsAdjustedStandard { get; internal set; }
+
         /// <summary>True when the cloud carries GPS timestamps.</summary>
         public bool HasGpsTime => GpsTime != null;
 
@@ -221,6 +227,9 @@ namespace g3
 
         /// <summary>Coordinate offsets from the public header block.</summary>
         public Vector3d Offset { get; }
+
+        /// <summary>True when <see cref="Scale"/> and <see cref="Offset"/> originated from a LAS header rather than public-constructor defaults.</summary>
+        internal bool HasOriginScaleOffset { get; set; }
 
         /// <summary>
         /// Tight axis-aligned bounding box of the loaded <see cref="Points"/>,
@@ -265,7 +274,8 @@ namespace g3
             LasColor16[] rgb = null,
             double[] gpsTime = null,
             ushort[] nir = null,
-            string crsWkt = null)
+            string crsWkt = null,
+            bool gpsTimeIsAdjustedStandard = false)
         {
             if (points == null)
                 throw new ArgumentNullException(nameof(points));
@@ -348,6 +358,7 @@ namespace g3
             Scale = Vector3d.One;
             Offset = Vector3d.Zero;
             CrsWkt = crsWkt;
+            GpsTimeIsAdjustedStandard = gpsTimeIsAdjustedStandard && gpsTime != null;
         }
 
         internal LasPointCloud(
@@ -912,7 +923,10 @@ namespace g3
                 new Vector3d(offsetX, offsetY, offsetZ),
                 bounds,
                 headerBounds,
-                crsWkt);
+                crsWkt) {
+                GpsTimeIsAdjustedStandard = hasGpsTime && (ReadUInt16LE(header, 6) & 1) != 0,
+                HasOriginScaleOffset = true
+            };
 
             return LasReadResult.Success(cloud, warningMessage, reportedUnexplained);
         }

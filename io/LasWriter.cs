@@ -39,13 +39,17 @@ namespace g3
 
         /// <summary>
         /// ASPRS point data record format. Formats <c>0, 1, 2, 3</c> are supported on LAS 1.2 and 1.4;
-        /// formats <c>6, 7, 8</c> require LAS 1.4.
+        /// formats <c>6, 7, 8</c> require LAS 1.4. When <c>null</c> (default), the smallest format that holds the cloud's
+        /// colours, near-infrared and GPS times: 6, 7 or 8 on LAS 1.4, 0 to 3 on LAS 1.2 (which has no near-infrared).
+        /// Data that a chosen format cannot hold is left out and named in <see cref="LasWriteResult.Omitted"/>.
         /// </summary>
-        public byte PointDataRecordFormat { get; set; } = 6;
+        public byte? PointDataRecordFormat { get; set; } = null;
 
         /// <summary>
         /// Optional explicit coordinate scale factors (must be finite and strictly positive).
-        /// When <c>null</c>, an automatic power-of-two scale is selected per axis so every point fits safely inside
+        /// When both <see cref="ScaleFactor"/> and <see cref="Offset"/> are <c>null</c>, a cloud read by <see cref="LasReader"/>
+        /// keeps its file scale and offset when they reproduce every point exactly within <c>[int.MinValue + 1, int.MaxValue]</c>.
+        /// Otherwise, an automatic power-of-two scale is selected per axis so every point fits safely inside
         /// <c>[int.MinValue + 1, int.MaxValue]</c> (<c>[-2147483647, 2147483647]</c>) while keeping step size at or below
         /// <c>0.001</c> units for extents up to about <c>2,097,152</c> units (preserving exact <c>2^k</c> scaling invariance).
         /// </summary>
@@ -53,8 +57,9 @@ namespace g3
 
         /// <summary>
         /// Optional explicit coordinate offsets in double precision (must be finite).
-        /// When <c>null</c>, each axis is centered at its bounding-box midpoint so large UTM-scale coordinates
-        /// (for example <c>1e8</c>) retain full precision.
+        /// When both <see cref="ScaleFactor"/> and <see cref="Offset"/> are <c>null</c>, a cloud read by <see cref="LasReader"/>
+        /// keeps its file scale and offset when they reproduce every point exactly. Otherwise, each axis is centered at its
+        /// bounding-box midpoint so large UTM-scale coordinates (for example <c>1e8</c>) retain full precision.
         /// </summary>
         public Vector3d? Offset { get; set; }
 
@@ -110,6 +115,9 @@ namespace g3
         /// <summary>Coordinate offset recorded in the public header block.</summary>
         public Vector3d AppliedOffset { get; }
 
+        /// <summary>The data of the cloud that the written point format cannot hold, eg <c>"Rgb, Nir"</c>; empty if all of it is in the file.</summary>
+        public string Omitted { get; internal set; } = "";
+
         /// <summary>Diagnostic message explaining a failure; empty string on <see cref="LasWriteStatus.Success"/>.</summary>
         public string Error { get; }
 
@@ -141,9 +149,9 @@ namespace g3
     /// <summary>
     /// Clean-room writer for uncompressed ASPRS LAS 1.2 (formats 0–3) and LAS 1.4 R15 (formats 0–3 and 6–8)
     /// point cloud files. Writes deterministic little-endian binary output, preserves all attributes stored on
-    /// <see cref="LasPointCloud"/> (positions, intensity, return numbers, classification, flags, GPS time, RGB, NIR,
-    /// and OGC WKT CRS), validates header and <c>int32</c> quantization bounds before emitting bytes, and leaves
-    /// caller-supplied streams open.
+    /// <see cref="LasPointCloud"/> (positions, intensity, return numbers, classification, flags, GPS time and its kind,
+    /// RGB, NIR, and OGC WKT CRS), reuses a loaded cloud's file scale/offset when exact, validates header and
+    /// <c>int32</c> quantization bounds before emitting bytes, and leaves caller-supplied streams open.
     /// Experimental additive API.
     /// </summary>
     public static class LasWriter
@@ -155,6 +163,7 @@ namespace g3
         const int WriteBufferBytes = 64 * 1024;
 
         const ushort WktCrsRecordId = 2112;
+        const ushort GlobalEncodingGpsStandardBit = 1;
         const ushort GlobalEncodingWktBit = 1 << 4;
         const string ProjectionUserId = "LASF_Projection";
         const string WktDescription = "OGC Coordinate System WKT";
@@ -233,6 +242,8 @@ namespace g3
             public bool HasGpsTime;
             public bool HasRgb;
             public bool HasNir;
+            public ushort GlobalEncoding;
+            public string Omitted;
             public int GpsOffset;
             public int RgbOffset;
             public int NirOffset;
@@ -265,7 +276,7 @@ namespace g3
                 return LasWriteResult.Fail(LasWriteStatus.InvalidInput,
                     "unsupported LAS version " + opts.VersionMajor + "." + opts.VersionMinor + " (only 1.2 and 1.4 are supported)");
 
-            byte fmt = opts.PointDataRecordFormat;
+            byte fmt = opts.PointDataRecordFormat ?? SmallestFormat(cloud, opts.VersionMinor);
             bool isLegacyFmt = fmt <= 3;
             bool isExtendedFmt = fmt >= 6 && fmt <= 8;
             if (!isLegacyFmt && !isExtendedFmt)
@@ -402,10 +413,10 @@ namespace g3
                 if (p.z > maxZ) maxZ = p.z;
             }
 
-            Vector3d offset;
-            Vector3d scale;
-            Vector3d headerMin;
-            Vector3d headerMax;
+            Vector3d offset = default;
+            Vector3d scale = default;
+            Vector3d headerMin = default;
+            Vector3d headerMax = default;
 
             if (n == 0) {
                 offset = opts.Offset ?? Vector3d.Zero;
@@ -413,76 +424,99 @@ namespace g3
                 headerMin = Vector3d.Zero;
                 headerMax = Vector3d.Zero;
             } else {
-                double ox, oy, oz;
-                if (opts.Offset.HasValue) {
-                    ox = opts.Offset.Value.x;
-                    oy = opts.Offset.Value.y;
-                    oz = opts.Offset.Value.z;
-                } else {
-                    ox = SafeMidpoint(minX, maxX);
-                    oy = SafeMidpoint(minY, maxY);
-                    oz = SafeMidpoint(minZ, maxZ);
-                }
-
-                double sx, sy, sz;
-                if (opts.ScaleFactor.HasValue) {
-                    sx = opts.ScaleFactor.Value.x;
-                    sy = opts.ScaleFactor.Value.y;
-                    sz = opts.ScaleFactor.Value.z;
-                } else {
-                    if (!TryComputeHalfSpan(minX, maxX, ox, out double hx) ||
-                        !TryComputeHalfSpan(minY, maxY, oy, out double hy) ||
-                        !TryComputeHalfSpan(minZ, maxZ, oz, out double hz)) {
-                        return LasWriteResult.Fail(LasWriteStatus.CoordinateRangeOverflow,
-                            "coordinate span relative to offset overflows double precision");
-                    }
-                    sx = AutoScaleForHalfSpan(hx);
-                    sy = AutoScaleForHalfSpan(hy);
-                    sz = AutoScaleForHalfSpan(hz);
-                }
-
-                offset = new Vector3d(ox, oy, oz);
-                scale = new Vector3d(sx, sy, sz);
-
-                // Validate exact int32 quantization on every point and record the quantized header bounds
-                // so LasReader.Bounds matches LasReader.HeaderBounds bit-for-bit on round-trip.
-                double qMinX = double.PositiveInfinity, qMaxX = double.NegativeInfinity;
-                double qMinY = double.PositiveInfinity, qMaxY = double.NegativeInfinity;
-                double qMinZ = double.PositiveInfinity, qMaxZ = double.NegativeInfinity;
-
-                for (int i = 0; i < n; ++i) {
-                    if (opts.Cancel.IsCancellationRequested)
+                bool reused = false;
+                if (!opts.ScaleFactor.HasValue && !opts.Offset.HasValue) {
+                    reused = TryReuseCloudGrid(cloud, pts, n, opts.Cancel, out scale, out offset, out headerMin, out headerMax, out bool cancelled);
+                    if (cancelled)
                         return LasWriteResult.Fail(LasWriteStatus.Cancelled, "operation cancelled during quantization check");
-
-                    Vector3d p = pts[i];
-                    if (!TryQuantize(p.x, ox, sx, out int qx) ||
-                        !TryQuantize(p.y, oy, sy, out int qy) ||
-                        !TryQuantize(p.z, oz, sz, out int qz)) {
-                        return LasWriteResult.Fail(LasWriteStatus.CoordinateRangeOverflow,
-                            "point " + i + " overflows safe int32 range under applied scale/offset");
-                    }
-
-                    double rx = qx * sx + ox;
-                    double ry = qy * sy + oy;
-                    double rz = qz * sz + oz;
-                    if (!MathUtil.IsFinite(rx) || !MathUtil.IsFinite(ry) || !MathUtil.IsFinite(rz)) {
-                        return LasWriteResult.Fail(LasWriteStatus.CoordinateRangeOverflow,
-                            "reconstructed coordinate for point " + i + " overflows finite double precision");
-                    }
-
-                    if (rx < qMinX) qMinX = rx;
-                    if (rx > qMaxX) qMaxX = rx;
-                    if (ry < qMinY) qMinY = ry;
-                    if (ry > qMaxY) qMaxY = ry;
-                    if (rz < qMinZ) qMinZ = rz;
-                    if (rz > qMaxZ) qMaxZ = rz;
                 }
 
-                headerMin = new Vector3d(qMinX, qMinY, qMinZ);
-                headerMax = new Vector3d(qMaxX, qMaxY, qMaxZ);
+                if (!reused) {
+                    double ox, oy, oz;
+                    if (opts.Offset.HasValue) {
+                        ox = opts.Offset.Value.x;
+                        oy = opts.Offset.Value.y;
+                        oz = opts.Offset.Value.z;
+                    } else {
+                        ox = SafeMidpoint(minX, maxX);
+                        oy = SafeMidpoint(minY, maxY);
+                        oz = SafeMidpoint(minZ, maxZ);
+                    }
+
+                    double sx, sy, sz;
+                    if (opts.ScaleFactor.HasValue) {
+                        sx = opts.ScaleFactor.Value.x;
+                        sy = opts.ScaleFactor.Value.y;
+                        sz = opts.ScaleFactor.Value.z;
+                    } else {
+                        if (!TryComputeHalfSpan(minX, maxX, ox, out double hx) ||
+                            !TryComputeHalfSpan(minY, maxY, oy, out double hy) ||
+                            !TryComputeHalfSpan(minZ, maxZ, oz, out double hz)) {
+                            return LasWriteResult.Fail(LasWriteStatus.CoordinateRangeOverflow,
+                                "coordinate span relative to offset overflows double precision");
+                        }
+                        sx = AutoScaleForHalfSpan(hx);
+                        sy = AutoScaleForHalfSpan(hy);
+                        sz = AutoScaleForHalfSpan(hz);
+                    }
+
+                    offset = new Vector3d(ox, oy, oz);
+                    scale = new Vector3d(sx, sy, sz);
+
+                    // Validate exact int32 quantization on every point and record the quantized header bounds
+                    // so LasReader.Bounds matches LasReader.HeaderBounds bit-for-bit on round-trip.
+                    double qMinX = double.PositiveInfinity, qMaxX = double.NegativeInfinity;
+                    double qMinY = double.PositiveInfinity, qMaxY = double.NegativeInfinity;
+                    double qMinZ = double.PositiveInfinity, qMaxZ = double.NegativeInfinity;
+
+                    for (int i = 0; i < n; ++i) {
+                        if (opts.Cancel.IsCancellationRequested)
+                            return LasWriteResult.Fail(LasWriteStatus.Cancelled, "operation cancelled during quantization check");
+
+                        Vector3d p = pts[i];
+                        if (!TryQuantize(p.x, ox, sx, out int qx) ||
+                            !TryQuantize(p.y, oy, sy, out int qy) ||
+                            !TryQuantize(p.z, oz, sz, out int qz)) {
+                            return LasWriteResult.Fail(LasWriteStatus.CoordinateRangeOverflow,
+                                "point " + i + " overflows safe int32 range under applied scale/offset");
+                        }
+
+                        double rx = qx * sx + ox;
+                        double ry = qy * sy + oy;
+                        double rz = qz * sz + oz;
+                        if (!MathUtil.IsFinite(rx) || !MathUtil.IsFinite(ry) || !MathUtil.IsFinite(rz)) {
+                            return LasWriteResult.Fail(LasWriteStatus.CoordinateRangeOverflow,
+                                "reconstructed coordinate for point " + i + " overflows finite double precision");
+                        }
+
+                        if (rx < qMinX) qMinX = rx;
+                        if (rx > qMaxX) qMaxX = rx;
+                        if (ry < qMinY) qMinY = ry;
+                        if (ry > qMaxY) qMaxY = ry;
+                        if (rz < qMinZ) qMinZ = rz;
+                        if (rz > qMaxZ) qMaxZ = rz;
+                    }
+
+                    headerMin = new Vector3d(qMinX, qMinY, qMinZ);
+                    headerMax = new Vector3d(qMaxX, qMaxY, qMaxZ);
+                }
             }
 
+            // GPS times keep their kind (bit 0). Bit 4: formats 6-10 must have it, also without a CRS (LAS 1.4, Table 2 "CRS representation").
+            ushort globalEncoding = 0;
+            if (hasGps && gps != null && cloud.GpsTimeIsAdjustedStandard)
+                globalEncoding |= GlobalEncodingGpsStandardBit;
+            if (wktAsEvlr || isExtendedFmt)
+                globalEncoding |= GlobalEncodingWktBit;
+
+            var omitted = new System.Collections.Generic.List<string>();
+            if (gps != null && !hasGps) omitted.Add("GpsTime");
+            if (cloud.Rgb != null && !hasRgb) omitted.Add("Rgb");
+            if (cloud.Nir != null && !hasNir) omitted.Add("Nir");
+
             plan = new WritePlan {
+                GlobalEncoding = globalEncoding,
+                Omitted = string.Join(", ", omitted),
                 VersionMajor = opts.VersionMajor,
                 VersionMinor = opts.VersionMinor,
                 Format = fmt,
@@ -628,7 +662,7 @@ namespace g3
             }
 
             stream.Flush();
-            return new LasWriteResult(LasWriteStatus.Success, n, bytesWritten, plan.Scale, plan.Offset, "");
+            return new LasWriteResult(LasWriteStatus.Success, n, bytesWritten, plan.Scale, plan.Offset, "") { Omitted = plan.Omitted };
         }
 
         static byte[] BuildHeader(LasWriteOptions opts, in WritePlan plan)
@@ -639,9 +673,7 @@ namespace g3
             h[2] = (byte)'S';
             h[3] = (byte)'F';
 
-            // Global Encoding (offset 6): set WKT bit (bit 4) on LAS 1.4 when writing a WKT CRS EVLR.
-            ushort globalEncoding = plan.WktAsEvlr ? GlobalEncodingWktBit : (ushort)0;
-            WriteUInt16LE(h, 6, globalEncoding);
+            WriteUInt16LE(h, 6, plan.GlobalEncoding);
 
             h[24] = plan.VersionMajor;
             h[25] = plan.VersionMinor;
@@ -689,6 +721,81 @@ namespace g3
             }
 
             return h;
+        }
+
+        static byte SmallestFormat(LasPointCloud cloud, byte versionMinor)
+        {
+            if (versionMinor == 2)
+                return (byte)((cloud.GpsTime != null ? 1 : 0) + (cloud.Rgb != null ? 2 : 0));
+            return cloud.Nir != null ? (byte)8 : cloud.Rgb != null ? (byte)7 : (byte)6;
+        }
+
+        static bool TryReuseCloudGrid(
+            LasPointCloud cloud,
+            Vector3d[] pts,
+            int n,
+            CancellationToken cancel,
+            out Vector3d scale,
+            out Vector3d offset,
+            out Vector3d headerMin,
+            out Vector3d headerMax,
+            out bool cancelled)
+        {
+            scale = Vector3d.Zero;
+            offset = Vector3d.Zero;
+            headerMin = Vector3d.Zero;
+            headerMax = Vector3d.Zero;
+            cancelled = false;
+
+            if (!cloud.HasOriginScaleOffset)
+                return false;
+
+            Vector3d cs = cloud.Scale;
+            Vector3d co = cloud.Offset;
+            if (!MathUtil.IsFinite(cs.x) || !MathUtil.IsFinite(cs.y) || !MathUtil.IsFinite(cs.z) ||
+                cs.x <= 0.0 || cs.y <= 0.0 || cs.z <= 0.0 ||
+                !MathUtil.IsFinite(co.x) || !MathUtil.IsFinite(co.y) || !MathUtil.IsFinite(co.z)) {
+                return false;
+            }
+
+            double qMinX = double.PositiveInfinity, qMaxX = double.NegativeInfinity;
+            double qMinY = double.PositiveInfinity, qMaxY = double.NegativeInfinity;
+            double qMinZ = double.PositiveInfinity, qMaxZ = double.NegativeInfinity;
+
+            for (int i = 0; i < n; ++i) {
+                if (cancel.IsCancellationRequested) {
+                    cancelled = true;
+                    return false;
+                }
+
+                Vector3d p = pts[i];
+                if (!TryQuantize(p.x, co.x, cs.x, out int qx) ||
+                    !TryQuantize(p.y, co.y, cs.y, out int qy) ||
+                    !TryQuantize(p.z, co.z, cs.z, out int qz)) {
+                    return false;
+                }
+
+                double rx = qx * cs.x + co.x;
+                double ry = qy * cs.y + co.y;
+                double rz = qz * cs.z + co.z;
+                if (!MathUtil.IsFinite(rx) || !MathUtil.IsFinite(ry) || !MathUtil.IsFinite(rz) ||
+                    rx != p.x || ry != p.y || rz != p.z) {
+                    return false;
+                }
+
+                if (rx < qMinX) qMinX = rx;
+                if (rx > qMaxX) qMaxX = rx;
+                if (ry < qMinY) qMinY = ry;
+                if (ry > qMaxY) qMaxY = ry;
+                if (rz < qMinZ) qMinZ = rz;
+                if (rz > qMaxZ) qMaxZ = rz;
+            }
+
+            scale = cs;
+            offset = co;
+            headerMin = new Vector3d(qMinX, qMinY, qMinZ);
+            headerMax = new Vector3d(qMaxX, qMaxY, qMaxZ);
+            return true;
         }
 
         static ushort GetPointRecordLength(byte format)

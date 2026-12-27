@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using g3;
@@ -547,7 +548,7 @@ namespace geometry3Sharp.Tests
             // Explicit empty WktCoordinateSystem suppresses cloud.CrsWkt; non-empty overrides it.
             byte[] suppressed = WriteToBytes(minimal, new LasWriteOptions { WktCoordinateSystem = "" }, out _);
             Assert.Null(LasReader.Read(suppressed).Cloud.CrsWkt);
-            Assert.Equal(0, ReadUInt16LE(suppressed, 6) & (1 << 4));
+            Assert.Equal(1 << 4, ReadUInt16LE(suppressed, 6));     // (formats 6-10 must have the WKT bit, also without a CRS)
             byte[] overridden = WriteToBytes(minimal, new LasWriteOptions { WktCoordinateSystem = "PROJCS[\"OVERRIDE\"]" }, out _);
             Assert.Equal("PROJCS[\"OVERRIDE\"]", LasReader.Read(overridden).Cloud.CrsWkt);
 
@@ -686,6 +687,201 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(BitConverter.DoubleToInt64Bits(src.GpsTime[i]), BitConverter.DoubleToInt64Bits(nsFull.Cloud.GpsTime[i]));
                 if (hasNir)
                     Assert.Equal(src.Nir[i], nsFull.Cloud.Nir[i]);
+            }
+        }
+
+        // the kind of GPS time is kept: week time stays 0 in the header's Global Encoding, adjusted standard time 1
+        [Theory]
+        [InlineData(2, 1)]
+        [InlineData(4, 3)]
+        [InlineData(4, 6)]
+        public void GpsTimeKind_IsKept(byte minor, byte format)
+        {
+            foreach (bool standard in new[] { false, true }) {
+                var cloud = new LasPointCloud(new[] { Vector3d.Zero, Vector3d.One }, gpsTime: new[] { 2.5e8, 2.5e8 + 0.25 }, gpsTimeIsAdjustedStandard: standard);
+                byte[] bytes = WriteToBytes(cloud, new LasWriteOptions { VersionMinor = minor, PointDataRecordFormat = format }, out _);
+                Assert.Equal(standard ? 1 : 0, ReadUInt16LE(bytes, 6) & 1);
+                Assert.Equal(standard, LasReader.Read(bytes).Cloud.GpsTimeIsAdjustedStandard);
+                Assert.Equal(standard, LasReader.Read(new LasReaderTests.ChunkedNonSeekableStream(bytes, 29)).Cloud.GpsTimeIsAdjustedStandard);
+            }
+        }
+
+        // by default nothing of the cloud is lost; a format that cannot hold it names what it left out
+        [Fact]
+        public void DefaultFormat_HoldsTheCloud_AndAChosenOneNamesWhatItLeavesOut()
+        {
+            var pts = new[] { Vector3d.Zero, Vector3d.One };
+            foreach (byte minor in new byte[] { 2, 4 })
+                for (int k = 0; k < 8; ++k) {
+                    bool rgb = (k & 1) != 0, gps = (k & 2) != 0, nir = (k & 4) != 0;
+                    var cloud = new LasPointCloud(pts, rgb: rgb ? new LasColor16[2] : null, gpsTime: gps ? new double[2] : null, nir: nir ? new ushort[2] : null);
+                    using (var ms = new MemoryStream()) {
+                        LasWriteResult w = LasWriter.Write(ms, cloud, new LasWriteOptions { VersionMinor = minor });
+                        Assert.True(w.Ok, w.Error);
+                        Assert.Equal(minor == 2 && nir ? "Nir" : "", w.Omitted);
+                        LasPointCloud back = LasReader.Read(ms.ToArray()).Cloud;
+                        Assert.Equal(minor == 2 ? (gps ? 1 : 0) + (rgb ? 2 : 0) : nir ? 8 : rgb ? 7 : 6, back.PointFormat);
+                    }
+                    using (var ms = new MemoryStream()) {
+                        LasWriteResult w = LasWriter.Write(ms, cloud, new LasWriteOptions { VersionMinor = minor, PointDataRecordFormat = 0 });
+                        Assert.Equal(string.Join(", ", new[] { gps ? "GpsTime" : null, rgb ? "Rgb" : null, nir ? "Nir" : null }.Where(x => x != null)), w.Omitted);
+                    }
+                }
+        }
+
+        // the automatic step is the largest power of two that leaves 2^30 steps on each side: about the extent / 2^30, so a
+        // coarser one shows; the header's bounds are those of the stored points, not of the given ones
+        [Fact]
+        public void AutoScale_IsFine_AndHeaderBoundsAreThoseOfTheStoredPoints()
+        {
+            foreach (double extent in new[] { 3.3, 1000.7, 2_000_000.3 }) {
+                var src = new LasPointCloud(new[] { new Vector3d(0.1, 0.2, 0.3), new Vector3d(extent, extent, extent), new Vector3d(extent / 3, extent / 7, extent / 9) });
+                using (var ms = new MemoryStream()) {
+                    LasWriteResult w = LasWriter.Write(ms, src);
+                    Assert.InRange(w.AppliedScale.x, extent / Math.Pow(2, 32), extent / Math.Pow(2, 30));
+                }
+            }
+            var coarse = new LasPointCloud(new[] { new Vector3d(0.3, 0.3, 0.3), new Vector3d(9.8, 9.8, 9.8) });
+            byte[] bytes = WriteToBytes(coarse, new LasWriteOptions { ScaleFactor = Vector3d.One, Offset = Vector3d.Zero }, out _);
+            LasPointCloud back = LasReader.Read(bytes).Cloud;
+            Assert.Equal(new Vector3d(0, 0, 0), back.HeaderBounds.Min);
+            Assert.Equal(new Vector3d(10, 10, 10), back.HeaderBounds.Max);
+        }
+
+        // the reader's offsets in formats 9 and 10, which the writer does not write: a format 8 record with 21 bytes of waveform data
+        // more is a format 10 record, and without its colours and near-infrared a format 9 record
+        [Fact]
+        public void Formats9And10_GpsTimeAndNir()
+        {
+            LasPointCloud src = MakeCloud(8, 5);
+            byte[] f8 = WriteToBytes(src, new LasWriteOptions { PointDataRecordFormat = 8, WktCoordinateSystem = "" }, out _);
+            foreach (int format in new[] { 9, 10 }) {
+                int length = format == 9 ? 59 : 67;
+                var b = new byte[375 + 5 * length];
+                Array.Copy(f8, b, 375);
+                b[104] = (byte)format; b[105] = (byte)length;
+                for (int i = 0; i < 5; ++i) Array.Copy(f8, 375 + i * 38, b, 375 + i * length, format == 9 ? 30 : 38);
+                foreach (byte[] classes in new[] { null, Enumerable.Range(0, 256).Select(x => (byte)x).ToArray() }) {
+                    LasReadResult r = LasReader.Read(b, new LasReadOptions { Classes = classes });
+                    Assert.True(r.Ok, r.Message);
+                    Assert.Equal(src.GpsTime, r.Cloud.GpsTime);
+                    Assert.Equal(format == 10 ? src.Nir : null, r.Cloud.Nir);
+                }
+            }
+        }
+
+        [Fact]
+        public void ReadThenWrite_PreservesFileScaleOffsetAndExactCoordinates_AndFallsBackIfMutated()
+        {
+            var fileScale = new Vector3d(0.001, 0.001, 0.001);
+            var fileOffset = new Vector3d(500000.123, 5700000.456, 12.5);
+            LasPointCloud rawSrc = MakeCloud(8, 12, includeWkt: true, origin: fileOffset);
+            var src = new LasPointCloud(
+                rawSrc.Points, rawSrc.Classification, rawSrc.Intensity, rawSrc.ReturnNumber, rawSrc.NumberOfReturns,
+                rawSrc.ClassificationFlags, rawSrc.Rgb, rawSrc.GpsTime, rawSrc.Nir, rawSrc.CrsWkt,
+                gpsTimeIsAdjustedStandard: true);
+
+            byte[] originalBytes = WriteToBytes(src, new LasWriteOptions {
+                VersionMinor = 4,
+                PointDataRecordFormat = 8,
+                ScaleFactor = fileScale,
+                Offset = fileOffset
+            }, out _);
+
+            LasReadResult firstRead = LasReader.Read(originalBytes);
+            Assert.True(firstRead.Ok, firstRead.Message);
+            LasPointCloud fromFile = firstRead.Cloud;
+            Assert.Equal(fileScale, fromFile.Scale);
+            Assert.Equal(fileOffset, fromFile.Offset);
+            Assert.True(fromFile.GpsTimeIsAdjustedStandard);
+
+            // Writing back with default options preserves file scale, offset, format, GPS kind, WKT bit, and exact coordinates.
+            using (var ms = new MemoryStream()) {
+                LasWriteResult wr = LasWriter.Write(ms, fromFile);
+                Assert.True(wr.Ok, wr.Error);
+                Assert.Equal("", wr.Omitted);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(fileScale.x), BitConverter.DoubleToInt64Bits(wr.AppliedScale.x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(fileScale.y), BitConverter.DoubleToInt64Bits(wr.AppliedScale.y));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(fileScale.z), BitConverter.DoubleToInt64Bits(wr.AppliedScale.z));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(fileOffset.x), BitConverter.DoubleToInt64Bits(wr.AppliedOffset.x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(fileOffset.y), BitConverter.DoubleToInt64Bits(wr.AppliedOffset.y));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(fileOffset.z), BitConverter.DoubleToInt64Bits(wr.AppliedOffset.z));
+
+                byte[] rewritten = ms.ToArray();
+                Assert.Equal((1 << 4) | 1, ReadUInt16LE(rewritten, 6));
+                LasReadResult secondRead = LasReader.Read(rewritten);
+                Assert.True(secondRead.Ok, secondRead.Message);
+                LasPointCloud roundTripped = secondRead.Cloud;
+                Assert.Equal((byte)8, roundTripped.PointFormat);
+                Assert.True(roundTripped.GpsTimeIsAdjustedStandard);
+                Assert.Equal(fromFile.CrsWkt, roundTripped.CrsWkt);
+                Assert.Equal(fromFile.HeaderBounds.Min, roundTripped.HeaderBounds.Min);
+                Assert.Equal(fromFile.HeaderBounds.Max, roundTripped.HeaderBounds.Max);
+                for (int i = 0; i < fromFile.Count; ++i) {
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(fromFile.Points[i].x), BitConverter.DoubleToInt64Bits(roundTripped.Points[i].x));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(fromFile.Points[i].y), BitConverter.DoubleToInt64Bits(roundTripped.Points[i].y));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(fromFile.Points[i].z), BitConverter.DoubleToInt64Bits(roundTripped.Points[i].z));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(fromFile.GpsTime[i]), BitConverter.DoubleToInt64Bits(roundTripped.GpsTime[i]));
+                    Assert.Equal(fromFile.Rgb[i], roundTripped.Rgb[i]);
+                    Assert.Equal(fromFile.Nir[i], roundTripped.Nir[i]);
+                }
+            }
+
+            // Default options on a cloud with Scale = 0.001 keep all attributes on read-back (no silent drops).
+            using (var ms = new MemoryStream()) {
+                LasWriteResult wr = LasWriter.Write(ms, fromFile, new LasWriteOptions());
+                Assert.True(wr.Ok, wr.Error);
+                Assert.Equal("", wr.Omitted);
+                Assert.Equal(fileScale, wr.AppliedScale);
+                Assert.Equal(fileOffset, wr.AppliedOffset);
+            }
+
+            // Explicit ScaleFactor or Offset overrides the file's grid.
+            using (var ms = new MemoryStream()) {
+                var customScale = new Vector3d(0.01, 0.01, 0.01);
+                LasWriteResult wr = LasWriter.Write(ms, fromFile, new LasWriteOptions { ScaleFactor = customScale });
+                Assert.True(wr.Ok, wr.Error);
+                Assert.Equal(customScale, wr.AppliedScale);
+                Assert.NotEqual(fileOffset, wr.AppliedOffset);
+            }
+
+            // Mutating a point off the file's grid falls back cleanly to fine automatic scale/offset.
+            Vector3d shifted = new Vector3d(fromFile.Points[0].x + 0.00012345, fromFile.Points[0].y, fromFile.Points[0].z);
+            fromFile.Points[0] = shifted;
+            using (var ms = new MemoryStream()) {
+                LasWriteResult wr = LasWriter.Write(ms, fromFile);
+                Assert.True(wr.Ok, wr.Error);
+                Assert.True(wr.AppliedScale.x < fileScale.x);
+                LasReadResult mutRead = LasReader.Read(ms.ToArray());
+                Assert.True(mutRead.Ok, mutRead.Message);
+                Assert.True(Math.Abs(mutRead.Cloud.Points[0].x - shifted.x) <= wr.AppliedScale.x * 0.500001);
+            }
+
+            // Programmatically constructed integer cloud does NOT lock onto placeholder Scale=(1,1,1).
+            var progInt = new LasPointCloud(new[] { new Vector3d(0, 0, 0), new Vector3d(1, 1, 1) });
+            using (var ms = new MemoryStream()) {
+                LasWriteResult wr = LasWriter.Write(ms, progInt);
+                Assert.True(wr.Ok, wr.Error);
+                Assert.True(wr.AppliedScale.x < 1e-6);
+            }
+
+            // Negative scale from a LAS file falls back cleanly to a positive automatic scale.
+            var negScaleSpec = new LasReaderTests.TestLasSpec {
+                VersionMinor = 4,
+                PointFormat = 6,
+                Scale = new Vector3d(-0.001, 0.001, 0.001),
+                Offset = Vector3d.Zero,
+                Points = MakeLazTestPoints(2)
+            };
+            LasReadResult negRead = LasReader.Read(LasReaderTests.BuildLas(negScaleSpec));
+            Assert.True(negRead.Ok, negRead.Message);
+            using (var ms = new MemoryStream()) {
+                LasWriteResult wr = LasWriter.Write(ms, negRead.Cloud);
+                Assert.True(wr.Ok, wr.Error);
+                Assert.True(wr.AppliedScale.x > 0.0);
+                LasReadResult negBack = LasReader.Read(ms.ToArray());
+                Assert.True(negBack.Ok, negBack.Message);
+                Assert.True(Math.Abs(negBack.Cloud.Points[1].x - negRead.Cloud.Points[1].x) <= wr.AppliedScale.x * 0.500001);
             }
         }
 
