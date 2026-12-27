@@ -197,6 +197,25 @@ The default mesher fills an alpha wrap, a surface near the input. `KeepInputSurf
 - **Other options:** size, wrap and crease options act on the wrap only. `CancelF` ends the call without starting the wrap.
 - **Time:** about three times that of the wrap at the median, from seconds to several minutes; a try that ends in the wrap costs its time on top. The work is limited by counts, not by a clock, so a result is the same on every machine.
 
+### Tets inside a closed surface without a wrap (`MeshEnvelopeTetrahedralization`)
+
+**Experimental.** A class of its own that fills a closed surface directly. The border of the tets stays within `Tolerance` (default `0.001`, 0.1 % of the bounding box diagonal) of the input. Example: [EnvelopeTetExample.cs](../examples/EnvelopeTetExample.cs). How it works: [ENVELOPE_TET_MESHING.md](../algorithms/ENVELOPE_TET_MESHING.md)
+
+| You want | Use |
+|---|---|
+| tets from any input, also open or damaged, in the shortest time | `MeshTetrahedralization` with its defaults |
+| fewer tets near the input's surface, with the wrap as fallback | `SurfaceTolerance` |
+| the fewest tets and the largest angles from a closed input, eg for a simulation that runs many times | `MeshEnvelopeTetrahedralization` |
+| the input's own triangles as the border, small parts | `KeepInputSurface` |
+
+- **Input:** closed. Parts may cross or touch and become one solid; hollow spaces stay empty; a closed shell with some faces wound the wrong way is turned. An open surface is refused with `InputNotSupported`: close it first, eg with `MeshRobustRepair`.
+- **`Success`:** the tets are valid (`TetMeshQuality.NotValidReason`), no dihedral angle is below 1° and at most 1 % of the tets are below 5°. The limits on volume, parts, holes and distance are those of `MeshTetrahedralization` with the same names and defaults (`MaxVolumeError`, `RequireSameTopology`, `RequireSameSolid`, `MaxWholeDistance`).
+- **The tolerance holds one way:** no point of the tets' border is farther than `UsedTolerance` from the input. The other way, from the input to the border, is only measured and limited by `MaxWholeDistance` (2 %); read `Fidelity.WholeSurfaceDistance`. Sharp edges can move by the tolerance.
+- **No success:** `Status` and `Error` say why. With `InputNotFollowed` and `TetsTooFlat` the tets are still in `Result`. There is no fallback to the wrap.
+- **Thin walls:** if a limit on the shape is missed, it runs once more with half the tolerance (`RetryFiner`). For walls near or below twice the tolerance set a smaller `Tolerance`.
+- **Size:** `EdgeLength` (default 5 % of the diagonal) is the length aimed at inside; tets get smaller where the shape needs it.
+- **Time:** at the median about four times that of `MeshTetrahedralization`, seconds for most models, minutes for some. The work is limited by counts (`MaxWork`, `MaxWorkPerTriangle`, `MaxTets`), not by a clock: the result is the same on every machine and with any `MaxThreads`. `CancelF` ends the call.
+
 ### Limit: enclosed cavities are refused (#2081)
 
 The alpha wrap sees the outer surface only, so the tets of a hollow solid (a closed inward shell nested inside an outward one, eg a box minus an inner box, a hollow sphere) would fill the cavity: one boundary shell, more volume. Such an input is refused: `Compute()` returns false with `Status` `TetStatus.CavityInput`, `Result` null, and `Error` naming the cavity and its encloser (triangle counts, first triangle, box). The nesting is the one `MeshPostRepairCleanup` uses for inverted components (interior samples, winding numbers, surfaces that do not meet; open components are not shells): a shell inside another with the *same* orientation (an insert in a housing, overlapping solids) is not a cavity and is meshed as the outer solid as before; disjoint solids are meshed as before; an inside-out hollow solid is a cavity too, and so is a flipped insert (a closed inside-out part nested once in an outward one): the geometry cannot tell it from a cavity, so it is refused as one (mesh it with `FillEnclosedCavities`, or repair its orientation first). The nesting is by parity, so a stack of shells A outward, B outward inside it, C inward inside B, D inward inside C is not reported (C is nested twice, D three times with the orientation of C) and is meshed filled as before. A component of zero volume (a flat closed sliver) has no orientation and is never a cavity. Not found (meshed filled, as before): a cavity whose surface touches its encloser's, or one that a third shell crosses (crossing shells have no nesting). The check runs before the wrap on a finite input (non-finite coordinates stay the wrap's `InvalidInput`), so it takes precedence over the wrap's other refusals (eg coordinates outside its range); `CancelF` is checked after it (`Cancelled`). `FillEnclosedCavities = true` (g3cli: `--fill-enclosed-cavities`) meshes the input as before, the cavity filled. Meshing the cavity as a hole is a roadmap item ([alpha wrap and repair](../internal/roadmap/alpha-wrap-and-repair.md#open-for-the-future-2026-11-15)).

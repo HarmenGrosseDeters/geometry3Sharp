@@ -642,6 +642,14 @@ Own code, written after the reference below; papers only, no external code read 
 | The surface may move within a small envelope, so that slivers at it can be cured | idea from Y. Hu, T. Schneider, B. Wang, D. Zorin, D. Panozzo, *Fast tetrahedral meshing in the wild*, ACM TOG 39(4), 2020; paper only, its code was run as a black box for comparison and not read |
 | Everything else | own parts of the library: exact union, `Reducer` and `RemeshQualityPass` within a tolerance, `KeepInputSurface`, `TriangleDeviationBounds` |
 
+## Tets inside a closed surface without a wrap (`MeshEnvelopeTetrahedralization`, #2964)
+
+| Part | Source |
+|---|---|
+| Envelope, triangles inserted one by one into a background mesh, improvement loop, inside by the winding number | Y. Hu, T. Schneider, B. Wang, D. Zorin, D. Panozzo, *Fast tetrahedral meshing in the wild*, ACM TOG 39(4), 2020 (arXiv 1908.03581); written from the paper, no code of the program (MPL-2.0) copied or ported |
+| AMIPS energy of a tet | X.-M. Fu, Y. Liu, B. Guo, *Computing locally injective mappings by advanced MIPS*, ACM TOG 34(4), 2015 (as given in the paper above; this one not read) |
+| Insertion by edge splits, certified border steps (`TriangleDeviationBounds`), guard of thin walls, labels at the surface, the final check | own; [ENVELOPE_TET_MESHING.md](../algorithms/ENVELOPE_TET_MESHING.md) |
+
 ## Exact CDT reference for tetrahedral meshing (`benchmarks/TetCdtReference`, #2736)
 
 | Part | Source |

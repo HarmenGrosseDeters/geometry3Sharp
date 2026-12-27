@@ -140,13 +140,14 @@ namespace gs
             var guard = new EnvelopeThinGuard(M, input, new DMeshAABBTree3(input, true), eps); work.Ask();
             var improver = new EnvelopeTetImprover(M, input, eps, EdgeLength * diagonal) { MaxTets = MaxTets / 5, Work = work, Guard = guard };
             improver.Repair(0.2 * eps); improver.Run(); guard.Attach(3 * eps);
-            counts["improve_rounds"] = improver.Rounds; counts["thin_places_lost"] = guard.Lost;
+            ImprovedForTest?.Invoke(M);
+            counts["improve_rounds"] = improver.Rounds; counts["thin_places_lost"] = guard.Lost; int notCertified = improver.NotCertified();
             work.Ask();
-            ImprovedForTest?.Invoke(M); TetMesh3 r = Extract();
-            return Judged(TamperForTest == null ? r : TamperForTest(r), guard.Lost);
+            TetMesh3 r = Extract();
+            return Judged(TamperForTest == null ? r : TamperForTest(r), guard.Lost, notCertified);
         }
 
-        Try Judged(TetMesh3 r, int lostThin)
+        Try Judged(TetMesh3 r, int lostThin, int notCertified)
         {
             if (r.Tets.Count == 0) return new Try { Status = MeshTetrahedralization.TetStatus.InputNotSupported, Error = "the input encloses no volume", Counts = counts };
             string invalid = TetMeshQuality.NotValidReason(r); if (invalid != null) return new Try { Status = MeshTetrahedralization.TetStatus.SurfaceNotKept, Error = "the tets are not valid: " + invalid, Counts = counts };
@@ -157,9 +158,10 @@ namespace gs
             t.Fidelity = judge.Fidelity;
             string flat = t.Quality.MinDihedral.Worst >= 1 && t.Quality.MinDihedral.Worst1Percent >= 5 ? null : "the tets are too flat: smallest dihedral angle " + degrees(t.Quality.MinDihedral.Worst) + ", 1 % below " + degrees(t.Quality.MinDihedral.Worst1Percent);
             if (lostThin > 0) misses.Add("the rim of a thin wall or gap is lost at " + lostThin + " places");
-            // (a smaller tolerance brings no lost sheet back)
+            if (notCertified > 0) misses.Add("the border is not shown to be within the tolerance at " + notCertified + " triangles");
+            // (a smaller tolerance brings no lost sheet back, and is as hard to keep)
             bool volumeInReach = !(MaxVolumeError > 0) || double.IsInfinity(MaxVolumeError) || t.Fidelity.VolumeError <= 2 * MaxVolumeError;
-            t.FinerMayHelp = misses.Count > (distance ? 1 : 0) && volumeInReach;
+            t.FinerMayHelp = misses.Count > (distance ? 1 : 0) + (notCertified > 0 ? 1 : 0) && volumeInReach;
             if (misses.Count > 0) { t.Status = MeshTetrahedralization.TetStatus.InputNotFollowed; t.Error = "the tets do not follow the input: " + string.Join("; ", misses) + (flat != null ? "; " + flat : ""); }
             else if (flat != null) { t.Status = MeshTetrahedralization.TetStatus.TetsTooFlat; t.Error = flat; }
             return t;
