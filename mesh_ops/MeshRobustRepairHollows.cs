@@ -17,6 +17,8 @@ namespace gs
     /// </summary>
     internal static class MeshRobustRepairHollows
     {
+        // (run branch only: rules switched off by an environment variable, 1 to 3)
+        internal static bool Off(int rule) { return (System.Environment.GetEnvironmentVariable("G3_HOLLOWS_OFF") ?? "").Contains(rule.ToString()); }
         internal const int MaxShells = 1000;
         const int Points = 32, MinPoints = 8, Tries = 2048;
 
@@ -51,7 +53,7 @@ namespace gs
         {
             var known = new HashSet<int>(inner);
             var across = new List<int>();
-            if (boxes.Length < 3)
+            if (boxes.Length < 3 || Off(3))
                 return across;
             for (int i = 0; i < boxes.Length; ++i) {
                 int[] own = comps[i].Indices;
@@ -197,7 +199,7 @@ namespace gs
                     double all = tree.FastWindingNumber(p), rest = all - w, asGiven = givenTree == tree ? all : givenTree.FastWindingNumber(p);
                     bool emptyAsGiven = Math.Abs(asGiven) <= 0.25;
                     // (under a hole of the body around it the winding number of a hollow space is not near 0. The result says how the hole was closed: with the wall in its solid it is one)
-                    if (w <= -0.75 && rest >= 0.5 && rest < 0.75 && emptyAsGiven == false && asGiven < 0.25 && wallInSolid()) {
+                    if (w <= -0.75 && rest >= 0.5 && rest < 0.75 && emptyAsGiven == false && asGiven < 0.25 && Off(2) == false && wallInSolid()) {
                         ++hollow;
                         if (4 * outside <= Points && solid(p)) ++hollowFilled;
                         return;

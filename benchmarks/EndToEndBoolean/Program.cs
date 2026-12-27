@@ -144,6 +144,36 @@ static class Program
         return 0;
     }
 
+    // (run branch only) the repair with rules of the hollow spaces switched off: result, and the points where it differs from the one with all, by the winding number of the input there
+    static object Rules(DMesh3 input, DMesh3 with)
+    {
+        var o = new List<string>();
+        var b = input.GetBounds(); var g = new Random(7); var pts = new Vector3d[40000];
+        for (int k = 0; k < pts.Length; ++k) pts[k] = b.Min + new Vector3d(g.NextDouble() * b.Width, g.NextDouble() * b.Height, g.NextDouble() * b.Depth);
+        var ti = new DMeshAABBTree3(input, true); ti.FastWindingNumber(Vector3d.Zero);
+        Func<DMesh3, bool[]> inside = m => { if (m == null) return null; var t = new DMeshAABBTree3(m, true); t.FastWindingNumber(Vector3d.Zero); return pts.Select(p => t.FastWindingNumber(p) > 0.5).ToArray(); };
+        var a = inside(with);
+        foreach (string off in new[] { "123", "1", "2", "3" }) {
+            Environment.SetEnvironmentVariable("G3_HOLLOWS_OFF", off);
+            try {
+                var r = new MeshRobustRepair(new DMesh3(input)) { MeasureResultVolumeIoU = true };
+                bool ok = r.Apply();
+                string s = "off " + off + ": " + (ok ? r.ResultPath.ToString() : "refused") + " losses " + r.ResultLosses + " iou " + r.ResultVolumeIoU.ToString("F5") + " triangles " + (ok ? r.Mesh.TriangleCount : 0) + " of " + (with == null ? 0 : with.TriangleCount);
+                if (ok && a != null) {
+                    var c = inside(r.Mesh);
+                    var filled = new SortedDictionary<double, int>(); var empty = new SortedDictionary<double, int>();
+                    for (int k = 0; k < pts.Length; ++k) if (a[k] != c[k]) { double w = Math.Round(4 * ti.FastWindingNumber(pts[k])) / 4; var d = a[k] ? filled : empty; d[w] = (d.TryGetValue(w, out int q) ? q : 0) + 1; }
+                    s += " solid " + c.Count(x => x) + " with " + a.Count(x => x) + " only with " + string.Join(" ", filled.Select(x => x.Key + ":" + x.Value)) + " only without " + string.Join(" ", empty.Select(x => x.Key + ":" + x.Value));
+                }
+                o.Add(s);
+                if (off == "123" && ok && with != null && c_same(r.Mesh, with)) { o.Add("same"); break; }
+            } catch (Exception e) { o.Add("off " + off + " " + e.GetType().Name); }
+        }
+        Environment.SetEnvironmentVariable("G3_HOLLOWS_OFF", null);
+        return o;
+    }
+    static bool c_same(DMesh3 a, DMesh3 b) { return a.TriangleCount == b.TriangleCount && a.VertexIndices().Zip(b.VertexIndices(), (i, j) => a.GetVertex(i) == b.GetVertex(j)).All(x => x); }
+
     static int Run(string dir, string path)
     {
         // (the JIT of a cold process is part of the time of the first operation only: one small boolean first)
@@ -160,6 +190,7 @@ static class Program
                 var rep = new MeshRobustRepair(new DMesh3(i == 0 ? A : B)) { RawInputReference = path == "repair_raw", MeasureResultVolumeIoU = true };
                 bool ok = false;
                 try { ok = rep.Apply(); } catch (Exception e) { row["exception"] = e.GetType().Name; }
+                if (path == "repair") row["rules_" + "AB"[i]] = Rules(i == 0 ? A : B, ok ? rep.Mesh : null);
                 row["repair_" + "AB"[i]] = ok ? rep.ResultPath + (rep.AcceptedAsGiven ? " as given" : "") : "refused: " + rep.ResultReason;
                 if (ok) r[i] = rep.Mesh;
                 if (rep.ResultLosses != MeshRobustRepair.Losses.None) row["losses_" + "AB"[i]] = rep.ResultLosses.ToString();      // (what the repair says it lost)
