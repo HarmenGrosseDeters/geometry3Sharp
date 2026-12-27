@@ -286,6 +286,76 @@ namespace g3
             return opt.ResultMesh;
         }
 
+        /// <summary>
+        /// Convenience wrapper optimizing flat double-precision <see cref="CompactMeshBuffersDouble"/> directly
+        /// (reordering triangles and remapping positions, normals, UVs, colors, face groups, and ID maps).
+        /// </summary>
+        public static CompactMeshBuffersDouble? Optimize(
+            CompactMeshBuffersDouble buffers,
+            out MeshLayoutOptimizerStatus status,
+            out VertexCacheStats before,
+            out VertexCacheStats after,
+            int cacheSize = DefaultCacheSize,
+            bool optimizeVertexFetch = true,
+            ProgressCancel? cancel = null)
+        {
+            if (buffers == null) {
+                status = MeshLayoutOptimizerStatus.InvalidInput;
+                before = default;
+                after = default;
+                return null;
+            }
+            var opt = new MeshLayoutOptimizer {
+                CacheSize = cacheSize,
+                OptimizeVertexFetch = optimizeVertexFetch,
+                Cancel = cancel
+            };
+            opt.SetIndices(buffers.Indices, buffers.VertexCount);
+            opt.Compute();
+            status = opt.Status;
+            before = opt.BeforeStats;
+            after = opt.AfterStats;
+            if (opt.Status != MeshLayoutOptimizerStatus.Success)
+                return null;
+
+            return RemapCompactBuffersDouble(buffers, opt.ResultIndices, opt.NewToOldVertex, opt.NewToOldTriangle);
+        }
+
+        /// <summary>
+        /// Convenience wrapper optimizing flat single-precision <see cref="CompactMeshBuffersFloat"/> directly
+        /// (reordering triangles and remapping positions, normals, UVs, colors, face groups, and ID maps).
+        /// </summary>
+        public static CompactMeshBuffersFloat? Optimize(
+            CompactMeshBuffersFloat buffers,
+            out MeshLayoutOptimizerStatus status,
+            out VertexCacheStats before,
+            out VertexCacheStats after,
+            int cacheSize = DefaultCacheSize,
+            bool optimizeVertexFetch = true,
+            ProgressCancel? cancel = null)
+        {
+            if (buffers == null) {
+                status = MeshLayoutOptimizerStatus.InvalidInput;
+                before = default;
+                after = default;
+                return null;
+            }
+            var opt = new MeshLayoutOptimizer {
+                CacheSize = cacheSize,
+                OptimizeVertexFetch = optimizeVertexFetch,
+                Cancel = cancel
+            };
+            opt.SetIndices(buffers.Indices, buffers.VertexCount);
+            opt.Compute();
+            status = opt.Status;
+            before = opt.BeforeStats;
+            after = opt.AfterStats;
+            if (opt.Status != MeshLayoutOptimizerStatus.Success)
+                return null;
+
+            return RemapCompactBuffersFloat(buffers, opt.ResultIndices, opt.NewToOldVertex, opt.NewToOldTriangle);
+        }
+
         /// <summary>Runs Forsyth post-transform cache optimization and optional pre-transform vertex-fetch reordering.</summary>
         /// <returns><c>true</c> if <see cref="Status"/> is <see cref="MeshLayoutOptimizerStatus.Success"/>.</returns>
         public bool Compute()
@@ -300,6 +370,8 @@ namespace g3
                 return Fail(MeshLayoutOptimizerStatus.Cancelled, "Operation cancelled.");
 
             int[] sourceIndices;
+            CompactMeshBuffersDouble? compactMesh = null;
+            int[]? compactToMeshVert = null;
             int[]? sourceTriIds = null;
             int vertexCount;
             DMesh3? mesh = inputMesh;
@@ -309,25 +381,32 @@ namespace g3
                 long idxCountLong = (long)triCount * 3L;
                 if (idxCountLong > int.MaxValue)
                     return Fail(MeshLayoutOptimizerStatus.InvalidInput, "Triangle index count exceeds Int32 range.");
-                vertexCount = mesh.MaxVertexID;
-                sourceIndices = new int[(int)idxCountLong];
-                sourceTriIds = new int[triCount];
-                int t = 0;
-                foreach (int tid in mesh.TriangleIndices()) {
-                    if ((t & 511) == 0 && cancel != null && cancel.Cancelled())
-                        return Fail(MeshLayoutOptimizerStatus.Cancelled, "Operation cancelled.");
-                    sourceTriIds[t++] = tid;
+                if (triCount == 0) {
+                    BeforeStats = new VertexCacheStats(CacheSize, 0, 0, 0, 0);
+                    ResultMesh = BuildEmptyMeshWithAttributes(mesh);
+                    OldToNewVertex = NewFilledArray(mesh.MaxVertexID, -1);
+                    NewToOldVertex = Array.Empty<int>();
+                    ResultIndices = Array.Empty<int>();
+                    NewToOldTriangle = Array.Empty<int>();
+                    AfterStats = BeforeStats;
+                    Status = MeshLayoutOptimizerStatus.Success;
+                    Error = string.Empty;
+                    return true;
                 }
-                Array.Sort(sourceTriIds);
-                for (int i = 0; i < triCount; ++i) {
-                    Index3i tv = mesh.GetTriangle(sourceTriIds[i]);
-                    if (tv.a < 0 || tv.a >= vertexCount || tv.b < 0 || tv.b >= vertexCount || tv.c < 0 || tv.c >= vertexCount)
-                        return Fail(MeshLayoutOptimizerStatus.InvalidInput, "Mesh triangle references an out-of-range vertex ID.");
-                    int baseIdx = 3 * i;
-                    sourceIndices[baseIdx] = tv.a;
-                    sourceIndices[baseIdx + 1] = tv.b;
-                    sourceIndices[baseIdx + 2] = tv.c;
-                }
+                compactMesh = DMesh3Buffers.ToCompactBuffersDouble(mesh, new MeshBufferExportOptions {
+                    IncludeNormals = true,
+                    IncludeUVs = true,
+                    IncludeColors = true,
+                    IncludeFaceGroups = true,
+                    IncludeIdMaps = true,
+                    OmitUnusedVertices = true
+                });
+                if (cancel != null && cancel.Cancelled())
+                    return Fail(MeshLayoutOptimizerStatus.Cancelled, "Operation cancelled.");
+                vertexCount = compactMesh.VertexCount;
+                sourceIndices = compactMesh.Indices;
+                compactToMeshVert = compactMesh.CompactToMeshVertexId ?? IdentityArray(vertexCount);
+                sourceTriIds = compactMesh.CompactToMeshTriangleId ?? IdentityArray(triCount);
             } else {
                 int[]? raw = inputIndices;
                 if (raw == null)
@@ -349,13 +428,8 @@ namespace g3
             BeforeStats = EvaluateVertexCache(sourceIndices, CacheSize);
 
             if (numTris == 0) {
-                if (mesh != null) {
-                    ResultMesh = BuildEmptyMeshWithAttributes(mesh);
-                    OldToNewVertex = NewFilledArray(vertexCount, -1);
-                } else {
-                    OldToNewVertex = OptimizeVertexFetch ? NewFilledArray(vertexCount, -1) : IdentityArray(vertexCount);
-                    NewToOldVertex = OptimizeVertexFetch ? Array.Empty<int>() : IdentityArray(vertexCount);
-                }
+                OldToNewVertex = OptimizeVertexFetch ? NewFilledArray(vertexCount, -1) : IdentityArray(vertexCount);
+                NewToOldVertex = OptimizeVertexFetch ? Array.Empty<int>() : IdentityArray(vertexCount);
                 ResultIndices = Array.Empty<int>();
                 NewToOldTriangle = Array.Empty<int>();
                 AfterStats = BeforeStats;
@@ -619,23 +693,40 @@ namespace g3
             }
 
             DMesh3? outMesh = null;
-            if (mesh != null) {
-                outMesh = BuildEmptyMeshWithAttributes(mesh);
+            if (mesh != null && compactMesh != null) {
+                if (cancel != null && cancel.Cancelled())
+                    return Fail(MeshLayoutOptimizerStatus.Cancelled, "Operation cancelled.");
+
+                // Remap compact buffers into optimized vertex/triangle order and import back via DMesh3Buffers.
+                CompactMeshBuffersDouble reordered = RemapCompactBuffersDouble(compactMesh, optIndices, newToOldVert, orderedTris);
+                if (cancel != null && cancel.Cancelled())
+                    return Fail(MeshLayoutOptimizerStatus.Cancelled, "Operation cancelled.");
+
+                var importOpts = new MeshBufferImportOptions {
+                    FlipTriangleWinding = false,
+                    NonManifoldPolicy = NonManifoldPolicy.Refuse,
+                    RejectNonFinite = false,
+                    SplitHighValenceVertices = false,
+                    SkipDegenerateTriangles = false,
+                    OriginOffset = Vector3d.Zero
+                };
+                MeshBufferImportResult importRes = DMesh3Buffers.FromIndexedTriangles(
+                    reordered.Positions, reordered.Indices, importOpts,
+                    reordered.Normals, reordered.UVs, reordered.Colors, reordered.FaceGroups);
+                if (!importRes.Succeeded || importRes.Mesh == null)
+                    return Fail(MeshLayoutOptimizerStatus.InvalidInput, "Failed to reconstruct reordered DMesh3 via DMesh3Buffers: " + importRes.Error);
+                outMesh = importRes.Mesh;
+
+                // Map compact vertex IDs back to original DMesh3 vertex IDs for OldToNewVertex / NewToOldVertex.
+                int[] meshOldToNew = NewFilledArray(mesh.MaxVertexID, -1);
+                var meshNewToOld = new int[newToOldVert.Length];
                 for (int newV = 0; newV < newToOldVert.Length; ++newV) {
-                    if ((newV & 511) == 0 && cancel != null && cancel.Cancelled())
-                        return Fail(MeshLayoutOptimizerStatus.Cancelled, "Operation cancelled.");
-                    outMesh.AppendVertex(mesh, newToOldVert[newV]);
+                    int origVid = compactToMeshVert![newToOldVert[newV]];
+                    meshNewToOld[newV] = origVid;
+                    meshOldToNew[origVid] = newV;
                 }
-                bool hasGroups = mesh.HasTriangleGroups;
-                for (int i = 0; i < numTris; ++i) {
-                    if ((i & 511) == 0 && cancel != null && cancel.Cancelled())
-                        return Fail(MeshLayoutOptimizerStatus.Cancelled, "Operation cancelled.");
-                    int db = 3 * i;
-                    int gid = hasGroups ? mesh.GetTriangleGroup(newToOldTri[i]) : -1;
-                    int added = outMesh.AppendTriangle(optIndices[db], optIndices[db + 1], optIndices[db + 2], gid);
-                    if (added < 0)
-                        return Fail(MeshLayoutOptimizerStatus.InvalidInput, "Failed to reconstruct triangle in reordered DMesh3.");
-                }
+                oldToNewVert = meshOldToNew;
+                newToOldVert = meshNewToOld;
             }
 
             ResultMesh = outMesh;
@@ -647,6 +738,88 @@ namespace g3
             Status = MeshLayoutOptimizerStatus.Success;
             Error = string.Empty;
             return true;
+        }
+
+        static CompactMeshBuffersDouble RemapCompactBuffersDouble(
+            CompactMeshBuffersDouble src,
+            int[] optIndices,
+            int[] newToOldVert,
+            int[] newToOldCompactTri)
+        {
+            int nv = newToOldVert.Length;
+            int nt = newToOldCompactTri.Length;
+            var pos = nv == 0 ? Array.Empty<double>() : new double[checked(3 * nv)];
+            for (int v = 0; v < nv; ++v) {
+                int oldV = newToOldVert[v];
+                int s3 = 3 * oldV;
+                int d3 = 3 * v;
+                pos[d3] = src.Positions[s3];
+                pos[d3 + 1] = src.Positions[s3 + 1];
+                pos[d3 + 2] = src.Positions[s3 + 2];
+            }
+            float[]? nrm = RemapFloatAttr(src.Normals, newToOldVert, 3);
+            float[]? uv = RemapFloatAttr(src.UVs, newToOldVert, 2);
+            float[]? col = RemapFloatAttr(src.Colors, newToOldVert, 3);
+            int[]? groups = RemapIntTriAttr(src.FaceGroups, newToOldCompactTri);
+            int[]? vIdMap = src.CompactToMeshVertexId != null ? RemapIntTriAttr(src.CompactToMeshVertexId, newToOldVert) : null;
+            int[]? tIdMap = src.CompactToMeshTriangleId != null ? RemapIntTriAttr(src.CompactToMeshTriangleId, newToOldCompactTri) : null;
+            return new CompactMeshBuffersDouble(pos, optIndices, nrm, uv, col, groups, nv, nt, vIdMap, tIdMap);
+        }
+
+        static CompactMeshBuffersFloat RemapCompactBuffersFloat(
+            CompactMeshBuffersFloat src,
+            int[] optIndices,
+            int[] newToOldVert,
+            int[] newToOldCompactTri)
+        {
+            int nv = newToOldVert.Length;
+            int nt = newToOldCompactTri.Length;
+            var pos = nv == 0 ? Array.Empty<float>() : new float[checked(3 * nv)];
+            for (int v = 0; v < nv; ++v) {
+                int oldV = newToOldVert[v];
+                int s3 = 3 * oldV;
+                int d3 = 3 * v;
+                pos[d3] = src.Positions[s3];
+                pos[d3 + 1] = src.Positions[s3 + 1];
+                pos[d3 + 2] = src.Positions[s3 + 2];
+            }
+            float[]? nrm = RemapFloatAttr(src.Normals, newToOldVert, 3);
+            float[]? uv = RemapFloatAttr(src.UVs, newToOldVert, 2);
+            float[]? col = RemapFloatAttr(src.Colors, newToOldVert, 3);
+            int[]? groups = RemapIntTriAttr(src.FaceGroups, newToOldCompactTri);
+            int[]? vIdMap = src.CompactToMeshVertexId != null ? RemapIntTriAttr(src.CompactToMeshVertexId, newToOldVert) : null;
+            int[]? tIdMap = src.CompactToMeshTriangleId != null ? RemapIntTriAttr(src.CompactToMeshTriangleId, newToOldCompactTri) : null;
+            return new CompactMeshBuffersFloat(pos, optIndices, nrm, uv, col, groups, nv, nt, vIdMap, tIdMap);
+        }
+
+        static float[]? RemapFloatAttr(float[]? src, int[] newToOld, int stride)
+        {
+            if (src == null)
+                return null;
+            int n = newToOld.Length;
+            if (n == 0)
+                return Array.Empty<float>();
+            var dst = new float[checked(n * stride)];
+            for (int i = 0; i < n; ++i) {
+                int s = newToOld[i] * stride;
+                int d = i * stride;
+                for (int c = 0; c < stride; ++c)
+                    dst[d + c] = src[s + c];
+            }
+            return dst;
+        }
+
+        static int[]? RemapIntTriAttr(int[]? src, int[] newToOld)
+        {
+            if (src == null)
+                return null;
+            int n = newToOld.Length;
+            if (n == 0)
+                return Array.Empty<int>();
+            var dst = new int[n];
+            for (int i = 0; i < n; ++i)
+                dst[i] = src[newToOld[i]];
+            return dst;
         }
 
         void ResetState()

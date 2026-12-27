@@ -1216,6 +1216,481 @@ namespace geometry3Sharp.Tests
             Assert.Throws<ArgumentOutOfRangeException>(() => MeshAttributeBaker.EncodeScalarRgba8(new float[1], int.MaxValue, int.MaxValue, 0.0, 1.0));
         }
 
+        [Fact]
+        public void MeshTangents_MikkTSpaceConformance_DetSign_ProjectedAngle_EdgeFan_AndDegenerateInheritance()
+        {
+            // 1. Handedness sign comes from UV determinant (det >= 0), NOT dot(n x projT, projB):
+            //    a bevel vertex normal tilted >90 deg from geometric face normal keeps w = +1 instead of flipping.
+            {
+                var m = new DMesh3(bWantNormals: true, bWantColors: false, bWantUVs: true, bWantTriGroups: false);
+                Vector3f tiltedN = (Vector3f)new Vector3d(0.0, 0.2, -0.98).Normalized;
+                int v0 = m.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0), tiltedN, Vector3f.One, new Vector2f(0, 0)));
+                int v1 = m.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0), tiltedN, Vector3f.One, new Vector2f(1, 0)));
+                int v2 = m.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0), tiltedN, Vector3f.One, new Vector2f(0, 1)));
+                int tid = m.AppendTriangle(v0, v1, v2);
+                var mt = new MeshTangents(m);
+                Assert.True(mt.Compute(), mt.Error);
+                for (int k = 0; k < 3; ++k) {
+                    Vector4f t = mt.GetCornerTangent(tid, k);
+                    Assert.Equal(1.0f, t.w);
+                    Assert.InRange(Math.Abs(t.x - 1.0f), 0.0f, 1e-5f);
+                }
+            }
+
+            // 2. Projected corner angle weighting (CalcVertexAngle in vertex normal plane):
+            //    with vertex normal +Z, Tri 0 lies flat in XY (90 deg 3D & projected) while Tri 1 tilts steeply in +Z
+            //    (77.3 deg 3D angle, only 6.34 deg projected in XY), separating projected- vs 3D-angle averages by ~28 deg.
+            {
+                var m = new DMesh3(bWantNormals: true, bWantColors: false, bWantUVs: true, bWantTriGroups: false);
+                Vector3d p0 = new Vector3d(0.0, 0.0, 0.0);
+                Vector3d p1 = new Vector3d(1.0, 0.0, 0.0);
+                Vector3d p2 = new Vector3d(0.0, 1.0, 0.0);
+                Vector3d p3 = new Vector3d(0.9, -0.1, 4.0);
+                int v0 = m.AppendVertex(new NewVertexInfo(p0, Vector3f.AxisZ, Vector3f.One, new Vector2f(0.0f, 0.0f)));
+                int v1 = m.AppendVertex(new NewVertexInfo(p1, Vector3f.AxisZ, Vector3f.One, new Vector2f(0.2f, 1.0f)));
+                int v2 = m.AppendVertex(new NewVertexInfo(p2, Vector3f.AxisZ, Vector3f.One, new Vector2f(-1.0f, 0.2f)));
+                int v3 = m.AppendVertex(new NewVertexInfo(p3, Vector3f.AxisZ, Vector3f.One, new Vector2f(1.0f, 0.0f)));
+                int t0 = m.AppendTriangle(v0, v1, v2); // det = 0.2*0.2 - (-1.0)*1.0 = +1.04
+                int t1 = m.AppendTriangle(v0, v3, v1); // det = 1.0*1.0 - 0.2*0.0 = +1.00
+
+                var mt = new MeshTangents(m);
+                Assert.True(mt.Compute(), mt.Error);
+                Vector4f got = mt.GetCornerTangent(t0, 0);
+                Assert.Equal(got, mt.GetCornerTangent(t1, 0));
+
+                // Compute exact expected projected-angle vs 3D-angle weighted tangents at v0.
+                Vector3d n = Vector3d.AxisZ;
+                Vector3d e0a = p1 - p0, e0b = p2 - p0;
+                Vector3d e1a = p3 - p0, e1b = p1 - p0;
+                Vector3d ProjNorm(Vector3d v) => (v - n * v.Dot(n)).Normalized;
+                double Ang(Vector3d u, Vector3d v) => Math.Atan2(u.Cross(v).Length, u.Dot(v));
+                double wProj0 = Ang(ProjNorm(e0a), ProjNorm(e0b));
+                double wProj1 = Ang(ProjNorm(e1a), ProjNorm(e1b));
+                double w3d0 = Ang(e0a.Normalized, e0b.Normalized);
+                double w3d1 = Ang(e1a.Normalized, e1b.Normalized);
+                // Face tangents dP/du: Tri 0 -> 0.2*e0a - 1.0*e0b = (0.2, -1, 0); Tri 1 -> 1.0*e1a - 0*e1b = (0.9, -0.1, 4).
+                Vector3d pt0 = ProjNorm(0.2 * e0a - 1.0 * e0b);
+                Vector3d pt1 = ProjNorm(e1a);
+                Vector3d expProj = ProjNorm(wProj0 * pt0 + wProj1 * pt1);
+                Vector3d exp3d = ProjNorm(w3d0 * pt0 + w3d1 * pt1);
+                Vector3d gotV = new Vector3d(got.x, got.y, got.z).Normalized;
+                Assert.True(Ang(expProj, exp3d) > 0.3, "test geometry must separate projected vs 3D angle weights");
+                Assert.True(Ang(gotV, expProj) < 1e-4, $"expected projected-angle tangent {expProj}, got {gotV}");
+                Assert.True(Ang(gotV, exp3d) > 0.25, $"should not match 3D-angle tangent {exp3d}");
+            }
+
+            // 3. Edge-connected 4-rule smooth fan separation: two disconnected triangles meeting only at a bowtie vertex
+            //    with identical UV, normal, and handedness must NOT average their rotated tangents together.
+            {
+                var m = new DMesh3(bWantNormals: true, bWantColors: false, bWantUVs: true, bWantTriGroups: false);
+                int v0 = m.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.5f, 0.5f)));
+                int a1 = m.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(1.0f, 0.5f)));
+                int a2 = m.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.5f, 1.0f)));
+                // Second triangle rotated 90 deg in UV so its tangent is +Y instead of +X (det > 0, no shared edge with first).
+                int b1 = m.AppendVertex(new NewVertexInfo(new Vector3d(-1, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.5f, 1.0f)));
+                int b2 = m.AppendVertex(new NewVertexInfo(new Vector3d(0, -1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.0f, 0.5f)));
+                int ta = m.AppendTriangle(v0, a1, a2);
+                int tb = m.AppendTriangle(v0, b1, b2);
+
+                var mt = new MeshTangents(m);
+                Assert.True(mt.Compute(), mt.Error);
+                Vector4f tanA = mt.GetCornerTangent(ta, 0);
+                Vector4f tanB = mt.GetCornerTangent(tb, 0);
+                Assert.InRange(Math.Abs(tanA.x - 1.0f), 0.0f, 1e-5f);
+                Assert.InRange(Math.Abs(tanA.y), 0.0f, 1e-5f);
+                Assert.InRange(Math.Abs(tanB.x), 0.0f, 1e-5f);
+                Assert.InRange(Math.Abs(tanB.y - 1.0f), 0.0f, 1e-5f);
+                MeshRenderLayout layout = mt.BuildRenderReadyLayout();
+                Assert.Equal(6, layout.VertexCount); // bowtie vertex split into 2 tangent-seam vertices
+            }
+
+            // 4. Degenerate-UV neighbor inheritance at same vertex and across split UV-seam vertices sharing 3D PosKey.
+            {
+                var m = new DMesh3(bWantNormals: true, bWantColors: false, bWantUVs: true, bWantTriGroups: false);
+                // Valid mirrored triangle (det < 0 -> tangent = -X, w = -1)
+                int v0 = m.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(1, 0)));
+                int v1 = m.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0, 0)));
+                int v2 = m.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(1, 1)));
+                int tValid = m.AppendTriangle(v0, v1, v2);
+                // Degenerate-UV cap triangle using SPLIT vertices at exact same 3D positions v0 and v1 plus a third vertex.
+                int d0 = m.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.5f, 0.5f)));
+                int d1 = m.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.5f, 0.5f)));
+                int d2 = m.AppendVertex(new NewVertexInfo(new Vector3d(0.5, -1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.5f, 0.5f)));
+                int tDeg = m.AppendTriangle(d0, d2, d1);
+
+                var mt = new MeshTangents(m);
+                Assert.True(mt.Compute(), mt.Error);
+                Assert.Equal(1, mt.DegenerateTriangleCount);
+                Vector4f validT = mt.GetCornerTangent(tValid, 0);
+                Assert.Equal(-1.0f, validT.w);
+                Assert.InRange(Math.Abs(validT.x + 1.0f), 0.0f, 1e-5f);
+                // Corners d0 and d1 share exact 3D positions with v0 and v1 -> inherit (-1, 0, 0, w=-1) via PosKey epilogue.
+                Vector4f degT0 = mt.GetCornerTangent(tDeg, 0);
+                Vector4f degT2 = mt.GetCornerTangent(tDeg, 2);
+                Assert.Equal(-1.0f, degT0.w);
+                Assert.Equal(-1.0f, degT2.w);
+                Assert.InRange(Math.Abs(degT0.x + 1.0f), 0.0f, 1e-5f);
+                Assert.InRange(Math.Abs(degT2.x + 1.0f), 0.0f, 1e-5f);
+            }
+        }
+
+        [Fact]
+        public void MeshTangents_CompactBuffersDoubleAndFloat_MatchDMesh3_AndExportRenderLayout()
+        {
+            DMesh3 sphere = MakeAtlasCubeSphere(3, 1.5);
+            var mtMesh = new MeshTangents(sphere);
+            Assert.True(mtMesh.Compute(), mtMesh.Error);
+
+            CompactMeshBuffersDouble bufD = DMesh3Buffers.ToCompactBuffersDouble(sphere);
+            CompactMeshBuffersFloat bufF = DMesh3Buffers.ToCompactBuffersFloat(sphere);
+
+            var mtDouble = new MeshTangents(bufD);
+            var mtDoubleSerial = new MeshTangents(bufD) { Parallel = false };
+            var mtFloat = new MeshTangents(bufF);
+            Assert.True(mtDouble.Compute(), mtDouble.Error);
+            Assert.True(mtDoubleSerial.Compute(), mtDoubleSerial.Error);
+            Assert.True(mtFloat.Compute(), mtFloat.Error);
+
+            // Double compact buffers match DMesh3 and Parallel == Serial bit-for-bit.
+            Assert.Equal(mtMesh.CornerTangents, mtDouble.CornerTangents);
+            Assert.Equal(mtDouble.CornerTangents, mtDoubleSerial.CornerTangents);
+
+            // Float compact buffers match within tight float32 tolerance and preserve all handedness signs.
+            Assert.Equal(mtMesh.CornerTangents.Length, mtFloat.CornerTangents.Length);
+            for (int i = 0; i < mtMesh.CornerTangents.Length; ++i) {
+                Vector4f a = mtMesh.CornerTangents[i];
+                Vector4f b = mtFloat.CornerTangents[i];
+                Assert.Equal(a.w, b.w);
+                double dot = a.x * b.x + a.y * b.y + a.z * b.z;
+                Assert.True(dot > 0.99999, $"corner {i}: dot={dot}");
+            }
+
+            // BuildRenderReadyLayout + ToCompactBuffersDouble / ToCompactBuffersFloat export.
+            MeshRenderLayout layout = mtDouble.BuildRenderReadyLayout();
+            CompactMeshBuffersDouble expD = layout.ToCompactBuffersDouble();
+            CompactMeshBuffersFloat expF = layout.ToCompactBuffersFloat(new Vector3d(1.0, 2.0, 3.0));
+            Assert.Equal(layout.VertexCount, expD.VertexCount);
+            Assert.Equal(layout.TriangleCount, expD.TriangleCount);
+            Assert.Equal(layout.VertexCount, expF.VertexCount);
+            Assert.Equal(layout.TriangleCount, expF.TriangleCount);
+            Assert.NotNull(expD.Normals);
+            Assert.NotNull(expD.UVs);
+            Assert.NotNull(expF.Normals);
+            Assert.NotNull(expF.UVs);
+            for (int i = 0; i < layout.VertexCount; ++i) {
+                Assert.Equal(layout.Positions[i].x, expD.Positions[3 * i]);
+                Assert.InRange(Math.Abs(expF.Positions[3 * i] - (float)(layout.Positions[i].x - 1.0)), 0.0f, 1e-5f);
+            }
+
+            // Clean reuse switching between SetBuffers(float), SetMesh(DMesh3), and invalid buffer rejection.
+            mtDouble.SetBuffers(bufF);
+            Assert.True(mtDouble.Compute(), mtDouble.Error);
+            Assert.Equal(mtFloat.CornerTangents, mtDouble.CornerTangents);
+            mtDouble.SetMesh(sphere);
+            Assert.True(mtDouble.Compute(), mtDouble.Error);
+            Assert.Equal(mtMesh.CornerTangents, mtDouble.CornerTangents);
+
+            // Buffer without UVs and without CornerUVs fails cleanly with InvalidInput.
+            CompactMeshBuffersDouble noUv = DMesh3Buffers.ToCompactBuffersDouble(sphere, new MeshBufferExportOptions { IncludeUVs = false });
+            var mtNoUv = new MeshTangents(noUv);
+            Assert.False(mtNoUv.Compute());
+            Assert.Equal(MeshTangentsStatus.InvalidInput, mtNoUv.Status);
+        }
+
+        [Fact]
+        public void MeshLayoutOptimizer_CompactBuffersDoubleAndFloat_OptimizeAndPreserveAttributes()
+        {
+            DMesh3 grid = MakeAtlasCubeSphere(8, 1.0);
+            grid.EnableVertexColors(Vector3f.One);
+            grid.EnableTriangleGroups(0);
+            foreach (int vid in grid.VertexIndices())
+                grid.SetVertexColor(vid, new Vector3f((vid % 7) / 6.0f, (vid % 5) / 4.0f, 0.5f));
+            foreach (int tid in grid.TriangleIndices())
+                grid.SetTriangleGroup(tid, 10 + (tid % 4));
+
+            // Shuffle triangle order via DMesh3Buffers so cache misses start high.
+            CompactMeshBuffersDouble origD = DMesh3Buffers.ToCompactBuffersDouble(grid, new MeshBufferExportOptions { IncludeIdMaps = true });
+            int nt = origD.TriangleCount;
+            var shuffledIndices = (int[])origD.Indices.Clone();
+            var rng = new Random(1337);
+            for (int i = nt - 1; i > 0; --i) {
+                int j = rng.Next(i + 1);
+                for (int k = 0; k < 3; ++k) {
+                    int tmp = shuffledIndices[3 * i + k];
+                    shuffledIndices[3 * i + k] = shuffledIndices[3 * j + k];
+                    shuffledIndices[3 * j + k] = tmp;
+                }
+            }
+            DMesh3 shufMesh = DMesh3Buffers.FromIndexedTriangles(
+                origD.Positions, shuffledIndices, null, origD.Normals, origD.UVs, origD.Colors, origD.FaceGroups).Mesh!;
+
+            CompactMeshBuffersDouble shufD = DMesh3Buffers.ToCompactBuffersDouble(shufMesh, new MeshBufferExportOptions { IncludeIdMaps = true });
+            CompactMeshBuffersFloat shufF = DMesh3Buffers.ToCompactBuffersFloat(shufMesh, new MeshBufferExportOptions { IncludeIdMaps = true });
+
+            DMesh3 optMesh = MeshLayoutOptimizer.Optimize(shufMesh, out var mStatus, out var mBefore, out var mAfter, cacheSize: 32);
+            CompactMeshBuffersDouble optD = MeshLayoutOptimizer.Optimize(shufD, out var dStatus, out var dBefore, out var dAfter, cacheSize: 32);
+            CompactMeshBuffersFloat optF = MeshLayoutOptimizer.Optimize(shufF, out var fStatus, out var fBefore, out var fAfter, cacheSize: 32);
+
+            Assert.Equal(MeshLayoutOptimizerStatus.Success, mStatus);
+            Assert.Equal(MeshLayoutOptimizerStatus.Success, dStatus);
+            Assert.Equal(MeshLayoutOptimizerStatus.Success, fStatus);
+            Assert.NotNull(optMesh);
+            Assert.NotNull(optD);
+            Assert.NotNull(optF);
+            Assert.Equal(mAfter.AcmrLru, dAfter.AcmrLru);
+            Assert.Equal(mAfter.AcmrLru, fAfter.AcmrLru);
+            Assert.True(dBefore.AcmrLru > 2.0 && dAfter.AcmrLru < 0.85, $"expected big ACMR improvement: {dBefore.AcmrLru} -> {dAfter.AcmrLru}");
+            Assert.Equal(shufD.VertexCount, optD.VertexCount);
+            Assert.Equal(shufD.TriangleCount, optD.TriangleCount);
+            Assert.NotNull(optD.Normals);
+            Assert.NotNull(optD.UVs);
+            Assert.NotNull(optD.Colors);
+            Assert.NotNull(optD.FaceGroups);
+            Assert.NotNull(optF.Normals);
+            Assert.NotNull(optF.UVs);
+            Assert.NotNull(optF.Colors);
+            Assert.NotNull(optF.FaceGroups);
+
+            // Verify every optimized triangle preserves exact vertex positions, normals, UVs, colors, and face group.
+            DMesh3 roundTripD = DMesh3Buffers.FromIndexedTriangles(
+                optD.Positions, optD.Indices, null, optD.Normals, optD.UVs, optD.Colors, optD.FaceGroups).Mesh;
+            Assert.True(roundTripD.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal(shufMesh.TriangleCount, roundTripD.TriangleCount);
+            Assert.Equal(optMesh.VertexCount, roundTripD.VertexCount);
+
+            // Empty buffer succeeds with empty output; null buffer reports InvalidInput without throwing.
+            CompactMeshBuffersDouble emptyD = DMesh3Buffers.ToCompactBuffersDouble(new DMesh3());
+            CompactMeshBuffersDouble emptyOpt = MeshLayoutOptimizer.Optimize(emptyD, out var eStatus, out _, out _);
+            Assert.Equal(MeshLayoutOptimizerStatus.Success, eStatus);
+            Assert.NotNull(emptyOpt);
+            Assert.Equal(0, emptyOpt.TriangleCount);
+            Assert.Null(MeshLayoutOptimizer.Optimize((CompactMeshBuffersDouble)null!, out var nullDStatus, out _, out _));
+            Assert.Equal(MeshLayoutOptimizerStatus.InvalidInput, nullDStatus);
+            Assert.Null(MeshLayoutOptimizer.Optimize((CompactMeshBuffersFloat)null!, out var nullFStatus, out _, out _));
+            Assert.Equal(MeshLayoutOptimizerStatus.InvalidInput, nullFStatus);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Seams_WrapUVs_CornerUVs_AndOverlappingUVDiagnostics()
+        {
+            // 1. Mirrored UV seam + bilinear gutter dilation eliminates seam bleed.
+            {
+                var low = new DMesh3(bWantNormals: true, bWantColors: false, bWantUVs: true, bWantTriGroups: false);
+                int r0 = low.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.55f, 0.10f)));
+                int r1 = low.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.90f, 0.10f)));
+                int r2 = low.AppendVertex(new NewVertexInfo(new Vector3d(1, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.90f, 0.90f)));
+                int r3 = low.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.55f, 0.90f)));
+                low.AppendTriangle(r0, r1, r2);
+                low.AppendTriangle(r0, r2, r3);
+                int l0 = low.AppendVertex(new NewVertexInfo(new Vector3d(-1, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.45f, 0.10f)));
+                int l1 = low.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.10f, 0.10f)));
+                int l2 = low.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.10f, 0.90f)));
+                int l3 = low.AppendVertex(new NewVertexInfo(new Vector3d(-1, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.45f, 0.90f)));
+                low.AppendTriangle(l0, l1, l2);
+                low.AppendTriangle(l0, l2, l3);
+
+                var high = new DMesh3(bWantNormals: true, bWantColors: false, bWantUVs: false, bWantTriGroups: false);
+                Vector3d trueN = new Vector3d(-0.25, -0.35, 1.0).Normalized;
+                Vector3f trueNf = (Vector3f)trueN;
+                int h0 = high.AppendVertex(new NewVertexInfo(new Vector3d(-1.2, -0.2, -0.37), trueNf, Vector3f.One, Vector2f.Zero));
+                int h1 = high.AppendVertex(new NewVertexInfo(new Vector3d(1.2, -0.2, 0.23), trueNf, Vector3f.One, Vector2f.Zero));
+                int h2 = high.AppendVertex(new NewVertexInfo(new Vector3d(1.2, 1.2, 0.72), trueNf, Vector3f.One, Vector2f.Zero));
+                int h3 = high.AppendVertex(new NewVertexInfo(new Vector3d(-1.2, 1.2, 0.12), trueNf, Vector3f.One, Vector2f.Zero));
+                high.AppendTriangle(h0, h1, h2);
+                high.AppendTriangle(h0, h2, h3);
+
+                var bDil = new MeshAttributeBaker(high, low) { Width = 64, Height = 64, SuperSampling = 2, DilationPixels = 4, MaxRayDistance = 2.0 };
+                var bNoDil = new MeshAttributeBaker(high, low) { Width = 64, Height = 64, SuperSampling = 2, DilationPixels = 0, MaxRayDistance = 2.0 };
+                Assert.True(bDil.Compute(), bDil.Error);
+                Assert.True(bNoDil.Compute(), bNoDil.Error);
+                Assert.Equal(0, bDil.OverlappingUvTexelCount);
+                Assert.Equal(0, bDil.OverlappingUvSampleCount);
+                Assert.Equal(0, bDil.OutOfUnitUvTriangleCount);
+
+                var mt = new MeshTangents(low);
+                Assert.True(mt.Compute(), mt.Error);
+                Vector4f tR = mt.GetCornerTangent(0, 0);
+                Vector4f tL = mt.GetCornerTangent(2, 0);
+                Assert.Equal(1.0f, tR.w);
+                Assert.Equal(-1.0f, tL.w);
+
+                // Reconstruct world normal on covered texels AND 1-px dilated gutter next to both islands.
+                for (int y = 0; y < 64; ++y) {
+                    for (int x = 0; x < 64; ++x) {
+                        int idx = y * 64 + x;
+                        bool adjCov = bDil.CoverageMask[idx];
+                        for (int dy = -1; dy <= 1 && !adjCov; ++dy)
+                            for (int dx = -1; dx <= 1 && !adjCov; ++dx) {
+                                int nx = x + dx, ny = y + dy;
+                                if (nx >= 0 && nx < 64 && ny >= 0 && ny < 64 && bDil.CoverageMask[ny * 64 + nx])
+                                    adjCov = true;
+                            }
+                        if (!adjCov) continue;
+                        Vector4f tf = (x + 0.5) / 64.0 < 0.5 ? tL : tR;
+                        Vector3d T = new Vector3d(tf.x, tf.y, tf.z);
+                        Vector3d B = tf.w * Vector3d.AxisZ.Cross(T);
+                        Vector3d ts = new Vector3d(bDil.TangentSpaceNormals[3 * idx], bDil.TangentSpaceNormals[3 * idx + 1], bDil.TangentSpaceNormals[3 * idx + 2]);
+                        Vector3d rec = (ts.x * T + ts.y * B + ts.z * Vector3d.AxisZ).Normalized;
+                        double errDeg = Math.Atan2(rec.Cross(trueN).Length, rec.Dot(trueN)) * (180.0 / Math.PI);
+                        Assert.True(errDeg < 0.01, $"mirrored seam px ({x},{y}) err={errDeg}deg");
+                    }
+                }
+            }
+
+            // 2. Split UV seam WITHOUT vertex normals synthesizes smooth normals across coincident seam positions.
+            {
+                var lowBarrel = new DMesh3(bWantNormals: false, bWantColors: false, bWantUVs: true, bWantTriGroups: false);
+                int slices = 24;
+                for (int i = 0; i <= slices; ++i) {
+                    double ang = i == slices ? 0.0 : 2.0 * Math.PI * i / slices;
+                    double x = Math.Cos(ang), z = Math.Sin(ang);
+                    float u = (float)((double)i / slices);
+                    lowBarrel.AppendVertex(new NewVertexInfo(new Vector3d(x, 0, z), Vector3f.Zero, Vector3f.One, new Vector2f(u, 0.1f)));
+                    lowBarrel.AppendVertex(new NewVertexInfo(new Vector3d(x, 1, z), Vector3f.Zero, Vector3f.One, new Vector2f(u, 0.9f)));
+                }
+                for (int i = 0; i < slices; ++i) {
+                    int b0 = 2 * i, t0 = 2 * i + 1, b1 = 2 * (i + 1), t1 = 2 * (i + 1) + 1;
+                    lowBarrel.AppendTriangle(b0, t0, b1);
+                    lowBarrel.AppendTriangle(b1, t0, t1);
+                }
+                var highBarrel = new DMesh3(bWantNormals: true, bWantColors: false, bWantUVs: false, bWantTriGroups: false);
+                int hSlices = 96;
+                for (int i = 0; i < hSlices; ++i) {
+                    double ang = 2.0 * Math.PI * i / hSlices;
+                    double x = Math.Cos(ang), z = Math.Sin(ang);
+                    Vector3f rn = new Vector3f((float)x, 0, (float)z);
+                    highBarrel.AppendVertex(new NewVertexInfo(new Vector3d(x, -0.1, z), rn, Vector3f.One, Vector2f.Zero));
+                    highBarrel.AppendVertex(new NewVertexInfo(new Vector3d(x, 1.1, z), rn, Vector3f.One, Vector2f.Zero));
+                }
+                for (int i = 0; i < hSlices; ++i) {
+                    int ni = (i + 1) % hSlices;
+                    int b0 = 2 * i, t0 = 2 * i + 1, b1 = 2 * ni, t1 = 2 * ni + 1;
+                    highBarrel.AppendTriangle(b0, t0, b1);
+                    highBarrel.AppendTriangle(b1, t0, t1);
+                }
+                var baker = new MeshAttributeBaker(highBarrel, lowBarrel) { Width = 96, Height = 32, DilationPixels = 2 };
+                Assert.True(baker.Compute(), baker.Error);
+                Assert.Equal(0, baker.OverlappingUvTexelCount);
+                double seamMaxDeg = 0.0, midMaxDeg = 0.0;
+                for (int y = 8; y < 24; ++y) {
+                    for (int x = 0; x < 96; ++x) {
+                        int idx = y * 96 + x;
+                        if (!baker.CoverageMask[idx]) continue;
+                        Vector3d ts = new Vector3d(baker.TangentSpaceNormals[3 * idx], baker.TangentSpaceNormals[3 * idx + 1], baker.TangentSpaceNormals[3 * idx + 2]);
+                        double dev = Math.Atan2(ts.Cross(Vector3d.AxisZ).Length, ts.Dot(Vector3d.AxisZ)) * (180.0 / Math.PI);
+                        if (x <= 1 || x >= 94) seamMaxDeg = Math.Max(seamMaxDeg, dev);
+                        else if (x >= 40 && x <= 56) midMaxDeg = Math.Max(midMaxDeg, dev);
+                    }
+                }
+                // Without PosKey smooth normal grouping, the split UV seam spikes > 7 deg while interior is ~1.5 deg.
+                Assert.True(seamMaxDeg <= midMaxDeg + 0.5, $"split UV seam normal crease detected: seam={seamMaxDeg:F2}deg vs mid={midMaxDeg:F2}deg");
+            }
+
+            // 3. Welded cylinder with UV seam via LowPolyCornerUVs (no vertex UVs on LowPoly) + validation.
+            {
+                var welded = new DMesh3(bWantNormals: true, bWantColors: false, bWantUVs: false, bWantTriGroups: false);
+                int slices = 16;
+                for (int i = 0; i < slices; ++i) {
+                    double ang = 2.0 * Math.PI * i / slices;
+                    double x = Math.Cos(ang), z = Math.Sin(ang);
+                    Vector3f rn = new Vector3f((float)x, 0, (float)z);
+                    welded.AppendVertex(new NewVertexInfo(new Vector3d(x, 0, z), rn, Vector3f.One, Vector2f.Zero));
+                    welded.AppendVertex(new NewVertexInfo(new Vector3d(x, 1, z), rn, Vector3f.One, Vector2f.Zero));
+                }
+                var cornerUvs = new Vector2d[3 * 2 * slices];
+                for (int i = 0; i < slices; ++i) {
+                    int ni = (i + 1) % slices;
+                    int b0 = 2 * i, t0 = 2 * i + 1, b1 = 2 * ni, t1 = 2 * ni + 1;
+                    double u0 = (double)i / slices, u1 = (double)(i + 1) / slices;
+                    int tid0 = welded.AppendTriangle(b0, t0, b1);
+                    cornerUvs[3 * tid0] = new Vector2d(u0, 0.1);
+                    cornerUvs[3 * tid0 + 1] = new Vector2d(u0, 0.9);
+                    cornerUvs[3 * tid0 + 2] = new Vector2d(u1, 0.1);
+                    int tid1 = welded.AppendTriangle(b1, t0, t1);
+                    cornerUvs[3 * tid1] = new Vector2d(u1, 0.1);
+                    cornerUvs[3 * tid1 + 1] = new Vector2d(u0, 0.9);
+                    cornerUvs[3 * tid1 + 2] = new Vector2d(u1, 0.9);
+                }
+                var bOk = new MeshAttributeBaker(welded, welded) { Width = 64, Height = 32, LowPolyCornerUVs = cornerUvs, DilationPixels = 2 };
+                Assert.True(bOk.Compute(), bOk.Error);
+                Assert.True(bOk.CoveredTexelCount > 1000);
+                Assert.Equal(0, bOk.OverlappingUvTexelCount);
+
+                var bShort = new MeshAttributeBaker(welded, welded) { Width = 16, Height = 16, LowPolyCornerUVs = new Vector2d[3] };
+                Assert.False(bShort.Compute());
+                Assert.Equal(MeshAttributeBakerStatus.InvalidInput, bShort.Status);
+            }
+
+            // 4. Tiled UVs (OutOfUnitUvTriangleCount + WrapUVs) including whole-tile shift (V in [1,2]) and seam-straddling.
+            {
+                DMesh3 shifted = MakeTexturedQuad();
+                foreach (int vid in shifted.VertexIndices()) {
+                    Vector2f uv = shifted.GetVertexUV(vid);
+                    shifted.SetVertexUV(vid, new Vector2f(uv.x, uv.y + 1.0f));
+                }
+                var noWrap = new MeshAttributeBaker(shifted, shifted) { Width = 16, Height = 16, DilationPixels = 0, WrapUVs = false };
+                Assert.True(noWrap.Compute(), noWrap.Error);
+                Assert.Equal(2, noWrap.OutOfUnitUvTriangleCount);
+                Assert.Equal(0, noWrap.CoveredTexelCount);
+
+                var wrappedPar = new MeshAttributeBaker(shifted, shifted) { Width = 16, Height = 16, DilationPixels = 0, WrapUVs = true, Parallel = true };
+                var wrappedSer = new MeshAttributeBaker(shifted, shifted) { Width = 16, Height = 16, DilationPixels = 0, WrapUVs = true, Parallel = false };
+                Assert.True(wrappedPar.Compute(), wrappedPar.Error);
+                Assert.True(wrappedSer.Compute(), wrappedSer.Error);
+                Assert.Equal(2, wrappedPar.OutOfUnitUvTriangleCount);
+                Assert.Equal(256, wrappedPar.CoveredTexelCount);
+                Assert.Equal(0, wrappedPar.OverlappingUvTexelCount);
+                Assert.Equal(wrappedSer.TangentSpaceNormals, wrappedPar.TangentSpaceNormals);
+
+                // Tile-straddling UVs (U in [0.5, 1.5]) wrap cleanly across both halves of [0, 1].
+                DMesh3 straddle = MakeTexturedQuad();
+                foreach (int vid in straddle.VertexIndices()) {
+                    Vector2f uv = straddle.GetVertexUV(vid);
+                    straddle.SetVertexUV(vid, new Vector2f(uv.x + 0.5f, uv.y));
+                }
+                var wrapStraddle = new MeshAttributeBaker(straddle, straddle) { Width = 16, Height = 16, DilationPixels = 0, WrapUVs = true };
+                Assert.True(wrapStraddle.Compute(), wrapStraddle.Error);
+                Assert.Equal(256, wrapStraddle.CoveredTexelCount);
+                Assert.Equal(0, wrapStraddle.OverlappingUvTexelCount);
+            }
+
+            // 5. Overlapping UV diagnostics (deterministic lowest-tid winner, Parallel == Serial, reset on reuse).
+            {
+                var low = new DMesh3(bWantNormals: true, bWantColors: false, bWantUVs: true, bWantTriGroups: false);
+                int a0 = low.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.1f, 0.1f)));
+                int a1 = low.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.9f, 0.1f)));
+                int a2 = low.AppendVertex(new NewVertexInfo(new Vector3d(1, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.9f, 0.9f)));
+                int a3 = low.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.1f, 0.9f)));
+                low.AppendTriangle(a0, a1, a2);
+                low.AppendTriangle(a0, a2, a3);
+                int b0 = low.AppendVertex(new NewVertexInfo(new Vector3d(5, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.3f, 0.1f)));
+                int b1 = low.AppendVertex(new NewVertexInfo(new Vector3d(6, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.9f, 0.1f)));
+                int b2 = low.AppendVertex(new NewVertexInfo(new Vector3d(6, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.9f, 0.9f)));
+                int b3 = low.AppendVertex(new NewVertexInfo(new Vector3d(5, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.3f, 0.9f)));
+                low.AppendTriangle(b0, b1, b2);
+                low.AppendTriangle(b0, b2, b3);
+
+                var bPar = new MeshAttributeBaker(low, low) { Width = 32, Height = 32, SuperSampling = 2, DilationPixels = 0, Parallel = true };
+                var bSer = new MeshAttributeBaker(low, low) { Width = 32, Height = 32, SuperSampling = 2, DilationPixels = 0, Parallel = false };
+                Assert.True(bPar.Compute(), bPar.Error);
+                Assert.True(bSer.Compute(), bSer.Error);
+                Assert.True(bPar.OverlappingUvTexelCount > 400);
+                Assert.True(bPar.OverlappingUvSampleCount >= 4 * bPar.OverlappingUvTexelCount - 100);
+                Assert.Equal(bSer.OverlappingUvTexelCount, bPar.OverlappingUvTexelCount);
+                Assert.Equal(bSer.OverlappingUvSampleCount, bPar.OverlappingUvSampleCount);
+                Assert.Equal(bSer.TangentSpaceNormals, bPar.TangentSpaceNormals);
+
+                // Reuse on a clean non-overlapping mesh resets all UV diagnostic counters to 0.
+                DMesh3 cleanQuad = MakeTexturedQuad();
+                bPar.HighPoly = cleanQuad;
+                bPar.LowPoly = cleanQuad;
+                Assert.True(bPar.Compute(), bPar.Error);
+                Assert.Equal(0, bPar.OverlappingUvTexelCount);
+                Assert.Equal(0, bPar.OverlappingUvSampleCount);
+                Assert.Equal(0, bPar.OutOfUnitUvTriangleCount);
+            }
+        }
+
         static double MeanCovered(float[] values, bool[] mask)
         {
             double sum = 0.0;

@@ -23,12 +23,15 @@ static class Program
                 EdgeVertices = ev
             }.Generate().MakeDMesh();
 
-            int[] natural = ExtractIndices(sphere);
+            CompactMeshBuffersDouble compact = DMesh3Buffers.ToCompactBuffersDouble(sphere, new MeshBufferExportOptions {
+                IncludeNormals = false, IncludeUVs = false, IncludeColors = false, IncludeFaceGroups = false
+            });
+            int[] natural = compact.Indices;
             int[] shuffled = (int[])natural.Clone();
             ShuffleTriangles(shuffled, 17 + ev);
 
-            allPassed &= RunCase($"sphere_ev{ev}", sphere.MaxVertexID, natural, "natural");
-            allPassed &= RunCase($"sphere_ev{ev}", sphere.MaxVertexID, shuffled, "shuffled");
+            allPassed &= RunCase($"sphere_ev{ev}", compact.VertexCount, natural, "natural");
+            allPassed &= RunCase($"sphere_ev{ev}", compact.VertexCount, shuffled, "shuffled");
         }
 
         if (!allPassed)
@@ -70,19 +73,6 @@ static class Program
             $"{before.AcmrFifo:F4},{after.AcmrFifo:F4}," +
             $"{medianMs:F2},{(pass ? "PASS" : "FAIL")}");
         return pass;
-    }
-
-    static int[] ExtractIndices(DMesh3 mesh)
-    {
-        var idx = new int[mesh.TriangleCount * 3];
-        int p = 0;
-        foreach (int tid in mesh.TriangleIndices()) {
-            Index3i tv = mesh.GetTriangle(tid);
-            idx[p++] = tv.a;
-            idx[p++] = tv.b;
-            idx[p++] = tv.c;
-        }
-        return idx;
     }
 
     static void ShuffleTriangles(int[] indices, int seed)
