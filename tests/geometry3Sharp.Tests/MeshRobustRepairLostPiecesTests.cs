@@ -110,24 +110,27 @@ namespace geometry3Sharp.Tests
             Assert.InRange(gone.Length, 0.28 / Diagonal(given), 0.32 / Diagonal(given));
         }
 
-        // the part of a sheet that is stuck into a solid was never seen, also where a cell of the grid of samples has some outside and some inside
+        // the part of a sheet that is stuck into a solid was never seen, also where a cell of the grid of samples has some outside and some inside (turned: the grid follows the axes)
         [Fact]
         public void TheFootOfAFin_InsideTheSolid_IsNotFilled()
         {
-            DMesh3 given = Cube();
-            int a = given.AppendVertex(new Vector3d(0.9, 0.5, 0.05)), b = given.AppendVertex(new Vector3d(2, 0.5, 0.05)), c = given.AppendVertex(new Vector3d(2, 0.5, 0.95)), d = given.AppendVertex(new Vector3d(0.9, 0.5, 0.95));
+            DMesh3 given = Cube(), solid = Cube();
+            int a = given.AppendVertex(new Vector3d(0.9, 0.5, 0)), b = given.AppendVertex(new Vector3d(2, 0.5, 0)), c = given.AppendVertex(new Vector3d(2, 0.5, 1)), d = given.AppendVertex(new Vector3d(0.9, 0.5, 1));
             given.AppendTriangle(a, b, c);
             given.AppendTriangle(a, c, d);
-            double diagonal = Diagonal(given);
-            for (int i = 0; i < 10; ++i) {
-                var by = new Vector3d(0.001 * i * diagonal, 0, 0);
-                DMesh3 moved = new DMesh3(given), result = Cube();
-                MeshTransforms.Translate(moved, by);
-                MeshTransforms.Translate(result, by);
-                MeshRobustRepairLostPieces.Piece gone, filled;
-                Assert.True(MeshRobustRepairLostPieces.Longest(moved, result, () => false, out gone, out filled));
-                Assert.Equal(0.0, filled.Length);
-                Assert.InRange(gone.Length, 0.5, 0.65);
+            foreach (double degrees in new[] { 0, 17.0, 40.0 }) {
+                var turn = new Quaterniond(new Vector3d(1, 2, 3).Normalized, degrees);
+                for (int i = 0; i < 4; ++i) {
+                    DMesh3 moved = new DMesh3(given), result = new DMesh3(solid);
+                    foreach (DMesh3 m in new[] { moved, result }) {
+                        MeshTransforms.Rotate(m, Vector3d.Zero, turn);
+                        MeshTransforms.Translate(m, i * new Vector3d(0.0021, 0.0013, 0.0007));
+                    }
+                    MeshRobustRepairLostPieces.Piece gone, filled;
+                    Assert.True(MeshRobustRepairLostPieces.Longest(moved, result, () => false, out gone, out filled));
+                    Assert.Equal(0.0, filled.Length);
+                    Assert.True(gone.Length > 0.4);
+                }
             }
         }
 
@@ -140,6 +143,41 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair r = Run(given, Cube());
             Assert.Equal(length / Diagonal(given), r.LostPieceLength, 0.005);
             Assert.Equal(marked ? Outer : None, r.ResultLosses);
+        }
+
+        // two long triangles, a tenth as wide as the samples are apart: a row of samples without gaps
+        [Fact]
+        public void AThinStrip_IsOnePiece()
+        {
+            var strip = new DMesh3();
+            int a = strip.AppendVertex(new Vector3d(0.1, 0.5, 1.1)), b = strip.AppendVertex(new Vector3d(0.9, 0.5, 1.1)), c = strip.AppendVertex(new Vector3d(0.9, 0.501, 1.1)), d = strip.AppendVertex(new Vector3d(0.1, 0.501, 1.1));
+            strip.AppendTriangle(a, b, c);
+            strip.AppendTriangle(a, c, d);
+            DMesh3 given = Join(Cube(), strip);
+            MeshRobustRepairLostPieces.Piece gone;
+            Assert.True(MeshRobustRepairLostPieces.Longest(given, Cube(), () => false, out gone, out _));
+            Assert.InRange(gone.Length, 0.78 / Diagonal(given), 0.801 / Diagonal(given));
+        }
+
+        // most of what is lost is that of a solid; the longest piece is a sheet
+        [Fact]
+        public void BesideAMarkForTheArea_NoSecondFlagIsSet()
+        {
+            MeshRobustRepair r = Run(Join(Cube(), Box(0.2, 0.2, 1.2, 0.5, 0.5, 1.5), Sheet(0.8)), Cube());
+            Assert.True(r.LostSurfaceShare > 5 * MeshRobustRepair.LostSurfaceMarkShare);
+            Assert.InRange(r.LostPieceLength, 0.3, 0.6);
+            Assert.Equal(Outer, r.ResultLosses);
+        }
+
+        [Fact]
+        public void TheLengthsOfTheLastInput_AreNotKept()
+        {
+            MeshRobustRepair r = Run(Join(Cube(), Bar(0.2)), Cube());
+            Assert.True(r.LostPieceLength > 0);
+            r.MarkLostSurface = false;
+            r.Mesh = Join(Cube(), Bar(0.2));
+            Assert.True(r.Apply());
+            Assert.True(double.IsNaN(r.LostPieceLength) && double.IsNaN(r.FilledPieceLength));
         }
 
         // (together they would be long enough)
