@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using g3;
@@ -131,6 +132,7 @@ static class Program
 
         bool applyOk = false;
         string exceptionStr = null;
+        string patches = ""; long patchMs = 0; double lostShare = double.NaN;
         string path = null, marks = null, reason = null;   // (robust only)
         double effRepairTol = 0.0;
         double effMinEdge = 0.0;
@@ -139,8 +141,18 @@ static class Program
         var sw = Stopwatch.StartNew();
         try {
             if (modeName == "robust") {
+                var given = new DMesh3(mesh);
                 var robust = new MeshRobustRepair(mesh);   // (library defaults)
                 applyOk = robust.Apply();
+                lostShare = robust.LostSurfaceShare;
+                if (applyOk) {
+                    var watch = Stopwatch.StartNew();
+                    var found = MeshRobustRepairLostPatch.Find(given, robust.Mesh);
+                    patchMs = watch.ElapsedMilliseconds;
+                    foreach (bool inside in new[] { false, true })
+                        foreach (var q in found.Where(x => x.Inside == inside).Take(4))
+                            patches += FormattableString.Invariant($"{(inside ? "i" : "o")},{q.Area:0.000000},{q.Extent:0.0000},{q.Depth:0.0000},{q.Wide:0.000},{q.Samples};");
+                }
                 mesh = robust.Mesh;
                 path = robust.ResultPath.ToString();
                 marks = robust.ResultLosses.ToString();
@@ -188,6 +200,9 @@ static class Program
             ("eff_min_edge", FmtDouble(effMinEdge)),
             ("path", JsonStr(path)),
             ("marks", JsonStr(marks)),
+            ("patches", JsonStr(patches)),
+            ("patch_ms", patchMs.ToString(CultureInfo.InvariantCulture)),
+            ("lost_share", double.IsNaN(lostShare) ? "null" : FmtDouble(lostShare)),
             ("reason", JsonStr(reason)),
             ("exception", exceptionStr == null ? "null" : JsonStr(exceptionStr))
         }));

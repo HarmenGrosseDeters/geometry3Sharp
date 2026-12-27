@@ -51,6 +51,10 @@ def plan(out, source, first, count, shard=0, shards=1, ids=()):
         if first < 0 or count < 1 or first + count > len(rows):
             sys.exit(f"{LISTS[source]} has {len(rows)} files: first {first} and count {count} do not fit")
         rows = rows[first:first + count]
+    probe = os.path.join(os.path.dirname(os.path.abspath(__file__)), "probe_ids.json")
+    if os.path.exists(probe) and count > 100:     # (probe, #4098: only the results of the slice that are right without a mark)
+        want = set(json.load(open(probe))[source]["fine"])
+        rows = [r for r in rows if r["id"] in want]
     rows = rows[shard::shards]
     with open(out, "w") as w:
         for r in rows:
@@ -123,7 +127,7 @@ def repair_and_judge(in_g3ar, mode, td):
     row = {"mode": mode, "verdict": verdict, "detail": detail, "ms": round(drv["elapsed_ms"] if isinstance(drv, dict) and ra._is_finite_number(drv.get("elapsed_ms")) else wall),
            "judge_ms": round(judge_ms)}
     if isinstance(drv, dict):
-        row.update({k: drv.get(k) for k in ("path", "marks", "reason") if drv.get(k) is not None})
+        row.update({k: drv.get(k) for k in ("path", "marks", "reason", "patches", "patch_ms", "lost_share") if drv.get(k) is not None})
         if crashed:
             row["error"] = str(drv.get("exception") or drv.get("crash")).split(":")[0]     # (the type only: a message could quote the file)
     if isinstance(j, dict):
@@ -178,7 +182,7 @@ def run(cases, out, data, modes):
                 emit(w, {**head, "mode": "load", "verdict": state})
                 continue
             measured = False
-            for m in modes:
+            for m in modes[:1]:      # (probe)
                 row = repair_and_judge(src, m, td)
                 measured = measured or bool(row.get("vis_samples"))
                 emit(w, {**head, "tris": load["tris"], **row})
