@@ -32,7 +32,10 @@ def seeded(ids, seed):
     return pool
 
 def plan(out, modules, count, max_tris, shard, shards, ids=None):
-    tris = {k: n for k, n in tp.read_clean()}
+    # (run branch: the Thingi10K models with at least two connected parts and at most 60,000 triangles, by its own metadata; id and triangle count only)
+    import csv
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "several_parts.csv")) as f:
+        tris = {r["id"]: int(r["tris"]) for r in csv.DictReader(f)}
     pool = seeded(list(tris), SEED)
     if ids:      # (a list of models: all of them, in the order given, whatever count says)
         unknown = [k for k in ids if k not in tris]
@@ -138,6 +141,13 @@ exact2d.checked = None
 def run(cases, d, out, timeout, budget, tool, deadline_s=0):
     done = {r["case"] for r in load_rows([out])} if os.path.exists(out) else set()
     start = time.time()
+    # (run branch) canary: a box of 10 with a hollow box of 3 keeps its hollow space, and has it filled without the option
+    p = subprocess.run(["dotnet", tool, "canary-hollow", "holefill", "60"], capture_output=True, text=True, timeout=120)
+    canary = json.loads(p.stdout.splitlines()[-1])
+    print("canary|", json.dumps(canary), flush=True)
+    d3 = canary["diag"] ** 3
+    if canary["kept"] != 1 or abs(canary["vol_keep"] * d3 - 973) > 1e-6 or abs(canary["vol_fill"] * d3 - 1027) > 1e-6 or canary["given_inside_in"] != 1:
+        sys.exit("canary wrong")
     for c in load_cases(cases):
         if c["case"] in done:
             continue

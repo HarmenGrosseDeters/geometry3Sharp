@@ -107,7 +107,7 @@ namespace gs
                 auto.Apply();
                 if (auto.Mesh.TriangleCount == 0 || !ExactMeshBoolean.IsWindingClosed(auto.Mesh))
                     continue;
-                TurnCavitiesBack(input, auto.Mesh, out int filled);
+                int filled = auto.UnclearHollowSpaces;
                 ResultCheck check = ResultCheck.Run(new List<DMesh3> { input }, ExactMeshBoolean.Operations.Union, auto.Mesh, RepairOnRefusalMaxResultError, Cancellation, shareOnly: true);
                 if (check == null)
                     return null;
@@ -253,7 +253,7 @@ namespace gs
         }
 
         /// <summary>
-        /// MeshAutoRepair orients every component outward, so the wall of a hollow space becomes a second solid inside the first and the space is filled (nonzero rule). This turns components back
+        /// MeshAutoRepair (KeepHollowSpaces) orients every component outward first, so the wall of a hollow space becomes a second solid inside the first and the space is filled (nonzero rule). This turns components back
         /// so that the winding number is the absolute value of the one of the input as given: the same solid by the nonzero rule, and never negative where components do not cross. Which way a
         /// component runs in the input is taken from its triangles that the repair kept, by position or (moved by a weld) within KeptDistance of the diagonal; one without such triangles stays outward
         /// and does not count for those inside it. A component that crosses or touches another one is in it if most of its area is. Turned is only a component that is one of the input:

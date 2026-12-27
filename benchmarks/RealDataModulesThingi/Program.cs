@@ -37,7 +37,7 @@ static partial class Program
         if (args.Length > 2) budgetS = double.Parse(args[2], ci);
         row = new Dictionary<string, object> { ["id"] = id, ["module"] = module };
         if (module == "sheets") row["case"] = id;   // (before the load, so the row of an unreadable file has it too: the summary of thingi_modules.py keeps one row per case)
-        DMesh3 mesh = LoadSweepProcedural(args[0], id, module) ?? (id == "canary-lbracket" ? MakeLBracket() : id == "canary-sheets" ? MakeSheetCanary() : Load(args[0]));
+        DMesh3 mesh = LoadSweepProcedural(args[0], id, module) ?? (id == "canary-hollow" ? HollowCanary() : id == "canary-lbracket" ? MakeLBracket() : id == "canary-sheets" ? MakeSheetCanary() : Load(args[0]));
         if (mesh == null || mesh.TriangleCount == 0) { Emit("load-failed"); return 0; }
         mesh = Compact(mesh);
         double diag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
@@ -51,7 +51,7 @@ static partial class Program
                 case "geodesic": Geodesic(mesh, diag, seed); break;
                 case "arap": if (Environment.GetEnvironmentVariable("ARAP_SI") == "1") ArapSi(mesh, diag, seed); else Deform(mesh, diag, seed, true); break;   // ARAP_SI=1: introduced-self-intersection measurement (opt-in; ARAP_GUARD_PROBE=1 adds the guard probe to the default path)
                 case "biharmonic": Deform(mesh, diag, seed, false); break;
-                case "holefill": HoleFill(mesh, diag, seed); break;
+                case "holefill": HollowWalls(mesh, diag); break;   // (run branch)
                 case "tpms": Tpms(mesh, diag, seed); break;
                 case "remesh": Remesh(mesh, diag, seed); break;
                 case "remesh_ext": RemeshExt(mesh, diag, seed); break;
