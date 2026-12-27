@@ -44,10 +44,10 @@ namespace gs
                 List<int> own = components_in(around, boxes), ids = part.Value.FindAll(given.IsTriangle);
                 if (own == null || (own.Count == 0 && missing == false))
                     continue;
-                double volume = Math.Abs(volume_about(given, ids, part.Key.Center)), left = 0;
+                double volume = Math.Abs(volume_about(given, ids, part.Key.Center)), left = 0;      // (the file can have the part inside out, the result has not)
                 foreach (int c in own)
                     left += volume_about(Mesh, triangles[c], part.Key.Center);
-                if (!(Math.Abs(left) < FlatPartVolume * volume))
+                if (!(left < FlatPartVolume * volume))
                     continue;
                 DMesh3 piece = new DSubmesh3(given, ids).SubMesh, remnant = null;
                 if (own.Count > 0)
@@ -65,7 +65,7 @@ namespace gs
             foreach (int t in remnants)
                 whole.RemoveTriangle(t);
             foreach (DMesh3 solid in solids)
-                MeshEditor.Append(whole, solid);
+                MeshEditor.AppendKeepingNormals(whole, solid);
             if (CancelF() || not_clean_reason(whole, CheckSelfIntersections) != "")
                 return;
             Mesh = new DMesh3(whole, true);

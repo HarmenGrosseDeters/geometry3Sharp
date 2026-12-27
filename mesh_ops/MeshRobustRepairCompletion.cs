@@ -309,7 +309,7 @@ namespace gs
             if (not_clean_reason(whole, CheckSelfIntersections) != "")
                 return false;
             Mesh = whole;
-            LostPartsPutBack = count;
+            LostPartsPutBack += count;       // (the refused result can have some already: replace_flat_parts)
             return true;
         }
 
@@ -318,7 +318,7 @@ namespace gs
         {
             if (not_clean_reason(part, CheckSelfIntersections) != "") {
                 var repair = new MeshRobustRepair(part) {
-                    NoCompletion = true, MarkLostSurface = false, MinVolumeIoU = MinVolumeIoU, CheckSelfIntersections = CheckSelfIntersections, AlphaWrapFallback = false, NewSurfaceFallback = NewSurfaceFallback, CancelF = CancelF
+                    NoCompletion = true, NoFlatPartsReplaced = true, MarkLostSurface = false, MinVolumeIoU = MinVolumeIoU, CheckSelfIntersections = CheckSelfIntersections, AlphaWrapFallback = false, NewSurfaceFallback = NewSurfaceFallback, CancelF = CancelF
                 };
                 if (repair.Apply() == false)
                     return null;

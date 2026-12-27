@@ -166,6 +166,88 @@ namespace geometry3Sharp.Tests
             Assert.Equal(24, repair.Mesh.TriangleCount);
         }
 
+        static DMesh3 At(DMesh3 m, double scale, Vector3d at, bool flat = false)
+        {
+            foreach (int v in m.VertexIndices())
+                m.SetVertex(v, at + scale * m.GetVertex(v) * new Vector3d(1, 1, flat ? 1e-3 : 1));
+            return m;
+        }
+        static DMesh3 Join(params DMesh3[] parts)
+        {
+            var m = new DMesh3();
+            foreach (DMesh3 p in parts)
+                MeshEditor.Append(m, p);
+            return m;
+        }
+        // a repair whose stages make this of the input; counts what it asks of single parts
+        static MeshRobustRepair Making(DMesh3 input, DMesh3 made, List<string> steps)
+        {
+            return new MeshRobustRepair(input) { RepairF = _ => new DMesh3(made), PassThroughCleanParts = false, ExactResolve = false, AlphaWrapFallback = false, NewSurfaceFallback = false, MarkLostSurface = false,
+                CompletionTestHook = (step, m) => steps.Add(step) };
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AFlatRemnant_IsReplaced_AlsoOfAPartThatIsInsideOut(bool insideOut)
+        {
+            var at = new Vector3d(100, 0, 0);
+            DMesh3 part = At(Box(3), 0.05, at);
+            if (insideOut)
+                part.ReverseOrientation();
+            var steps = new List<string>();
+            MeshRobustRepair repair = Making(Join(Box(2), part), Join(Box(2), At(Box(2), 0.05, at, true)), steps);
+            Assert.True(repair.Apply(), repair.ResultReason);
+            AssertBothBoxes(repair, 100, 0.05);
+            Assert.Equal(1, repair.LostPartsPutBack);
+        }
+
+        // three copies have three times the volume of the solid, but all of its places; a box that came back a little smaller lacks the places, but has the volume
+        [Theory]
+        [InlineData(3, 1)]
+        [InlineData(1, 0.93)]
+        public void AResultWithTheVolumeOrThePlacesOfThePart_StaysAsItWas(int copies, double size)
+        {
+            var at = new Vector3d(100, 0, 0);
+            DMesh3 input = Box(2), made = Join(Box(2), At(Box(2), 0.05 * size, at));
+            for (int i = 0; i < copies; ++i)
+                MeshEditor.Append(input, At(Box(3), 0.05, at));
+            var steps = new List<string>();
+            MeshRobustRepair repair = Making(input, made, steps);
+            Assert.True(repair.Apply(), repair.ResultReason);
+            Assert.Empty(steps);
+            Assert.Equal(0, repair.LostPartsPutBack);
+            Assert.Equal(made.TriangleCount, repair.Mesh.TriangleCount);
+        }
+
+        // one part is flat, one is gone, and one of loose triangles is gone: each comes back in a step of its own, the last two only if the whole is clean with the second
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AFlatPartAndTwoLostOnes(bool clean)
+        {
+            Vector3d at = new Vector3d(100, 0, 0), lost = new Vector3d(0, 100, 0), loose = new Vector3d(0, 0, 100);
+            var steps = new List<string>();
+            DMesh3 input = Join(Box(2), At(Box(3), 0.05, at), At(Box(3), 0.05, lost));
+            AppendCracked(input, Box(2), 0.05, loose, 1e-4, new Random(1));
+            MeshRobustRepair repair = Making(input, Join(Box(2), At(Box(2), 0.05, at, true)), steps);
+            repair.NoBodiesPutBack = true;
+            if (clean == false)
+                repair.CompletionTestHook = (step, m) => {
+                    steps.Add(step);
+                    if (step == "whole")
+                        m.RemoveTriangle(0);
+                };
+            Assert.Equal(clean, repair.Apply());
+            Assert.Equal(clean ? 3 : 1, repair.LostPartsPutBack);
+            Assert.Equal(clean ? new[] { "flat", "whole", "flat" } : new[] { "flat", "whole" }, steps);
+            if (clean) {
+                AssertBothBoxes(repair, 100, 0.05);
+                Assert.Equal(200, Solid(repair.Mesh, lost, 0.05));
+                Assert.Equal(200, Solid(repair.Mesh, loose, 0.05));
+            }
+        }
+
         // a small hole besides the cracks
         [Fact]
         public void ASmallPartWithAHole_ComesBackClosed()
@@ -207,6 +289,43 @@ namespace geometry3Sharp.Tests
             Assert.True(asked > 0);
             Assert.Equal(0, repair.LostPartsPutBack);
             Assert.True(old.Mesh.IsSameMesh(repair.Mesh, true, true));
+        }
+
+        // three thin bars that meet in a corner, with small parts between them: all boxes together are one, so the "part" is the whole input, and its repair must not repair it by itself again
+        // (without an end, a stack overflow)
+        [Fact]
+        public void SmallPartsBetweenTheBarsOfAFrame_AreNotRepairedForEver()
+        {
+            for (int seed = 0; seed < 8; ++seed) {
+                var rnd = new Random(seed);
+                var m = new DMesh3();
+                const double D = 26, r = 0.04;
+                foreach (Vector3d axis in new[] { Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ }) {
+                    double length = axis.z > 0 ? 3 : D / 2;
+                    var bar = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, r * Vector3d.One + (length - r) * axis), EdgeVertices = 2, NoSharedVertices = false }.Generate().MakeDMesh();
+                    AppendCracked(m, bar, 1, length * axis, 4e-5, rnd);
+                }
+                for (int i = 0; i < 6; ++i)
+                    AppendCracked(m, Box(3), 0.09, new Vector3d((0.1 + 0.8 * rnd.NextDouble()) * D, (0.1 + 0.8 * rnd.NextDouble()) * D, 1 + 4 * rnd.NextDouble()), 5.5e-4, rnd);
+                var repair = new MeshRobustRepair(m);
+                if (repair.Apply())
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+            }
+        }
+
+        // a result with vertex normals has those of the part too, not the (0,1,0) that a new vertex gets by default (#4360)
+        [Fact]
+        public void TheVertexNormalsOfThePart_AreItsOwn()
+        {
+            var repair = new MeshRobustRepair(Scene(3, 100, 0.05, 1e-4));
+            Assert.True(repair.Apply(), repair.ResultReason);
+            Assert.Equal(1, repair.LostPartsPutBack);
+            Assert.True(repair.Mesh.HasVertexNormals);
+            foreach (int t in repair.Mesh.TriangleIndices()) {
+                Index3i tri = repair.Mesh.GetTriangle(t);
+                for (int j = 0; j < 3; ++j)
+                    Assert.True(repair.Mesh.GetTriNormal(t).Dot(repair.Mesh.GetVertexNormal(tri[j])) > 0.1, "triangle " + t);
+            }
         }
 
         [Fact]
