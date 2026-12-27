@@ -285,10 +285,13 @@ namespace gs
         /// opt-in (default false): refuse an alpha wrap that leaves out more than 5 % of the input's solid (WrapMissingVolume, #3494). A wrap encloses its input, so a point inside the input and outside the wrap
         /// is lost volume: the ball passed openings wider than alpha and wrapped both sides of the surface. ThinShellWrap sees that only where the whole wrap is a shell; a solid part beside it hides it. A refused wrap is tried
         /// again with alpha and offset x2, then x4 (as in WrapLostPartRetry; WrapAlphaEscalation reports the factor); if none passes, Apply() is false and the wrap, not simplified, stays in Mesh. A wrap that passes is untouched, bit for bit.
-        /// WrapMissingVolumeShare is the measured share. See MeshRobustRepairWrapVolume for what counts as inside
+        /// WrapMissingVolumeShare is the measured share. See MeshRobustRepairWrapVolume for what counts as inside. With the option off such a wrap is a success with the mark Losses.EnclosedSpace
         /// </summary>
         public bool RefuseWrapMissingVolume = false;
-        /// <summary> RefuseWrapMissingVolume: the share of the input's solid that the alpha wrap of the result leaves out (0 to 1; sampled); NaN if it was not measured (option off, no wrap, or an input without a solid: such a wrap is not refused) </summary>
+        /// <summary>
+        /// the share (0 to 1; sampled) of the input's solid that the alpha wrap of the result leaves out; what the input's surface encloses counts as solid. Above 5 %, ResultLosses has EnclosedSpace, except for a wrap of the file as given (InputWrapReason) or where only the sheets of a file that is mostly surface without a solid (ThickenedSurfaceShare above 50 %) enclose what is missing. NaN if not measured (MarkLostSurface and
+        /// RefuseWrapMissingVolume off, no wrap, a false Apply() for another reason, cancelled) or if the input encloses nothing: such a wrap is neither marked nor refused
+        /// </summary>
         public double WrapMissingVolumeShare { get; private set; } = double.NaN;
         // the factor on alpha and offset in effect for the wrap of the current attempt (1, 2 or 4)
         int wrapAlphaScale = 1;
@@ -563,7 +566,7 @@ namespace gs
         /// the input's largest part (components whose boxes meet, so that empty space between parts does not hide a lost wall). The measure of LostOutsideShare, but with one tolerance for every path: the derived tolerance of MeasureLostArea is 2 grid cells after a
         /// Solidify (1.6 % of the diagonal), so a wall thinner than that which the grid lost reads as present there. Independent of MeasureLostArea and its outputs.
         /// It says that surface is gone, not what is right; only a loss above MaxLostSurfaceShare makes Apply() false. An open sheet or a fin that a
-        /// solid cannot keep has a flag of its own, Losses.OpenSurface. It does not see a loss below LostSurfaceMarkShare, a filled hollow, nor added volume. Costs a
+        /// solid cannot keep has a flag of its own, Losses.OpenSurface. A single piece that can be seen and is long enough counts too, however small its share (LostPieceLength, FilledPieceLength). It does not see smaller losses, a filled hollow, nor added volume. Costs a
         /// copy of the input and a report of its own, for the input's triangles that are not in the result unchanged.
         /// Cancelling (CancelF) during it ends the mark only: Apply() keeps its value, LostSurfaceShare is NaN
         /// </summary>
@@ -596,18 +599,20 @@ namespace gs
             None = 0,
             // (1 and 2 are reserved for filled hollow spaces, #3248)
             /// <summary>
-            /// surface of a solid is gone on the outside of the result, eg a thin wall (only with MarkLostSurface; its share is LostSurfaceShare - LostOpenSurfaceShare)
+            /// surface of a solid is gone on the outside of the result, eg a thin wall (only with MarkLostSurface; its share is LostSurfaceShare - LostOpenSurfaceShare), or one connected piece of it that is long enough,
+            /// eg the flap of a pocket (LostPieceLength)
             /// </summary>
             OuterSurface = 4,
             // (8 is reserved for an orientation that is not settled, #3248)
             /// <summary>
             /// surface is gone that bounded no solid of the input, eg an open sheet or a fin: no closed result can keep it as it is (only with MarkLostSurface; its
-            /// share is LostOpenSurfaceShare). The input's winding number decides, so in a file with contradictory orientations a solid's surface can count here
+            /// share is LostOpenSurfaceShare), or one connected piece of it that is long enough (LostPieceLength). The input's winding number decides, so in a file with contradictory orientations a solid's surface can count here
             /// </summary>
             OpenSurface = 16,
             /// <summary>
             /// narrow space of the input is filled: more than LostSurfaceMarkShare of its surface had empty space beside it and lies inside the result's solid, eg the gap between two walls
-            /// that an alpha wrap closes (only for a result that RepairLostSurface took; LostSurfaceShare does not include it)
+            /// that an alpha wrap closes (only for a result that RepairLostSurface took; LostSurfaceShare does not include it). With MarkLostSurface for every result: one connected piece of the input's surface that is long
+            /// enough lies inside the result's solid, eg the wall of a ring that became a plug (FilledPieceLength)
             /// </summary>
             NarrowSpace = 32,
             /// <summary> a closed body of the input is gone (more than half of its solid) and could not be put back (BodiesLost), however small it is </summary>
@@ -622,6 +627,19 @@ namespace gs
             /// ThickenedSurfaceShare); or the whole result is no repair but a solid around the surfaces of the file (with WrapInput; see InputWrapReason and UsedSurfaceThickness)
             /// </summary>
             ThickenedSurface = 256,
+            /// <summary>
+            /// a space that the input closes on all sides is partly solid in the result, a shape that the input has under no reading: a notch that has its own walls and, over it, the faces of the whole block. The
+            /// surface contradicts itself there (its winding number is near one half), and the repair cut through the space where the number passes one half. More than LostSurfaceMarkShare of the result's volume is
+            /// wrong, whether the space is meant solid or empty (with MarkLostSurface, DividedSpaceShare)
+            /// </summary>
+            DividedSpace = 512,
+            /// <summary>
+            /// space that the input's surface encloses is empty in the result: more than 5 % of the space that reads as solid lies outside the alpha wrap that made the result (with MarkLostSurface, WrapMissingVolumeShare). Either the wrap went
+            /// in through openings wider than alpha and the solid is gone, or the space was air, eg in a lampshade or under a roof on walls, and the result is right: the file does not say which. RefuseWrapMissingVolume refuses such a wrap.
+            /// On real files it was air each time (5 marks on 16 wraps), so read it as a question. Not set for a wrap of the file as given (InputWrapReason): that is a skin around the surfaces in any case.
+            /// Where more than half of the input is surface without a solid (ThickenedSurfaceShare), eg a scanned terrain, its large sheets don't count: only what the other connected parts enclose is asked
+            /// </summary>
+            EnclosedSpace = 1024,
             /// <summary>
             /// a wall that lies in several bodies of the input together, eg across the joint of two that touch, was read as that of a hollow space (HollowSpacesAcrossBodies). It can also be a body stored inside
             /// out, whose solid is then missing in the result; the input does not say which. Mostly nothing is lost: look at such a result where it matters
@@ -779,7 +797,7 @@ namespace gs
         /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap), "solidify.finish" (post-processing a solidify that was
         /// stopped on self-intersections, if the wrap failed) and "clusters" (per-cluster repair in apply_checked_whole, #1930, when it runs). After the stages (#2432): "rest" (from the stages' last phase to their end),
         /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "completion" (SolidifyResolved, LostPartsPutBack: the final checks once more with that step), "result_iou" (ResultVolumeIoU), "nesting" (the check of
-        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface" and "thickened_surface" (MarkLostSurface) and "surface.share", ".try" (a coarse wrap first), ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
+        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface", "enclosed_space", "thickened_surface" and "lost_pieces" (MarkLostSurface) and "surface.share", ".try" (a coarse wrap first), ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
         /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
         /// "wrap." names, follow each other, so with the time from Apply()'s start to its first phase counted in that phase they add up to
         /// the whole Apply(), up to a millisecond per phase (the "exact." and the solidify's own phases are parts of "exact" and "solidify";
@@ -875,6 +893,7 @@ namespace gs
         {
             reset_apply_state();
             frameScale = 1;
+            movedApart.Clear();
             LastFrameScale = 1;
             phase_timer.Restart();
             // unused vertices are no part of the solid, but far away they would make every threshold relative to the
@@ -1621,9 +1640,13 @@ namespace gs
                 end_phase("bodies");
             }
             MeshRobustRepairHollows.Counts? hollowCounts = null;
+            // (a wrap has solid around every wall, and a grid result that filled an open space of the file has it around a body that stands in that space, too: there the result does not say
+            // what a wall under a hole is. The steps after this one take the wrap for such a grid result)
+            bool solidEverywhere = UsedAlphaWrap || (ok && hollowReading != null && UsedSolidify && Solidify != null
+                && MeshRobustRepairFilledOpenings.Share(hollowGiven, Mesh, CancelF, Solidify.UsedCellSize * Solidify.RefineFactor) > FilledSpaceLimit);
             // (#3248) the walls of the hollow spaces that the result fills are put back, before the check for lost parts, which asks for pieces of them too
             if (ok && hollowReading != null && NoHollowsPutBack == false) {
-                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before, RepairsAWall, resolves);
+                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before, RepairsAWall, resolves, solidEverywhere);
                 if (withWalls == null)
                     hollowCounts = before;      // (the same result: not asked again)
                 HollowSpacesPutBack = withWalls != null;
@@ -1666,7 +1689,7 @@ namespace gs
             }
             // (what could not be put back is refused, owner 2026-12-22)
             if (hollowReading != null && ResultPath != ResultPaths.None && Mesh.TriangleCount > 0) {
-                MeshRobustRepairHollows.Counts counts = hollowCounts ?? MeshRobustRepairHollows.Count(hollowReading, hollowGiven, Mesh);
+                MeshRobustRepairHollows.Counts counts = hollowCounts ?? MeshRobustRepairHollows.Count(hollowReading, hollowGiven, Mesh, wrap: solidEverywhere);
                 HollowsAskedTwice = NoHollowsPutBack == false && hollowCounts == null;
                 thinWalls.RemoveAll(counts.HasThin);
                 HollowSpacesFilled = counts.Filled;
@@ -1758,8 +1781,10 @@ namespace gs
             UsedLostAreaTolerance = LostArea = LostAreaShare = LostAreaMaxDistance = LostOutsideArea = LostOutsideShare = double.NaN;
             if (LostTriangleIds == null || LostTriangleIds.Count > 0)
                 LostTriangleIds = new List<int>();
-            ThickenedSurfaceShare = double.NaN;
+            ThickenedSurfaceShare = DividedSpaceShare = double.NaN;
             LostSurfaceShare = LostOpenSurfaceShare = GoneSurfaceShare = AddedSurfaceShare = FilledSpaceShare = double.NaN;
+            LostPieceLength = FilledPieceLength = double.NaN;
+            lossesOfAll = Losses.None;
             LostSurfaceAttempt = LostSurfaceAttempts.None;
             SurfaceInputSolidShare = double.NaN;
             UsedSurfaceThickness = 0;

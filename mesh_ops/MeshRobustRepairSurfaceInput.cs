@@ -167,7 +167,7 @@ namespace gs
                 return false;
             // (what the wrap cannot reach is solid in it: the hollow space of another body, which the grid keeps. It lies in the solid, so no mark for lost surface sees it)
             if (MeshRobustRepairHollows.HasInnerShell(reading)) {
-                MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, given, wrap.Mesh);
+                MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, given, wrap.Mesh, wrap: true);
                 if (counts.Filled - counts.Thin > HollowSpacesFilled - ThinHollowSpacesFilled)
                     return false;
             }

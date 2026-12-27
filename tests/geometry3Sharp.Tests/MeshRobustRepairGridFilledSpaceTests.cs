@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using g3;
 using gs;
@@ -42,6 +43,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, on.ResultPath);
             Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, on.InputWrapReason);
             Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
+            Assert.True(on.WrapMissingVolumeShare > 0.05);      // (the number alone: the mark EnclosedSpace is for wraps in place of a solid)
             Assert.Equal(double.NaN, on.FilledSpaceShare);
             Assert.Equal(wraps, on.WrapInput);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
@@ -62,6 +64,65 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
             Assert.False(Solid(on.Mesh, 4, 3, 4.5), "the space under the roof is open");
             Assert.True(Solid(on.Mesh, 4, 3, 1.5), "the block is there");
+        }
+
+        /// <summary>
+        /// a body stored inside out in the open space under the roof (#3930; a web model: a figure in front of a bent sheet). The roof has most of the directions around it, as a body with a large hole would,
+        /// and the wrap lies around it at a distance: a little solid on all its sides makes it no wall in the solid, which the wrap would have filled
+        /// </summary>
+        [Fact]
+        public void ABodyInsideOutUnderTheRoof_IsNoHollowSpaceThatTheWrapFills()
+        {
+            const double z = 3.8, half = 0.4;
+            DMesh3 figure = Box(4 - half, 3 - half, z - half, 4 + half, 3 + half, z + half);
+            figure.ReverseOrientation();
+            DMesh3 given = Join(Attic(), figure);
+            Assert.InRange(new DMeshAABBTree3(given, true).WindingNumber(new Vector3d(4, 3, z)), -0.5, -0.25);
+            MeshRobustRepair on = Grid(given, MeshRobustRepair.InputWraps.GridFilledSpaces);
+            Assert.True(on.Apply(), on.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, on.ResultPath);
+            Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, on.InputWrapReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh, true));
+            Assert.True(Solid(on.Mesh, 4, 3, z), "the body is there");
+            Assert.False(Solid(on.Mesh, 2, 3, 4.5), "the attic is open");
+        }
+
+        /// <summary> the same body where the wrap is the only result: it keeps its solid, and nothing is refused </summary>
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void ABodyInsideOutUnderTheRoof_StaysSolidInAWrap(bool wallsPutBack)
+        {
+            DMesh3 figure = Box(3.6, 2.6, 3.4, 4.4, 3.4, 4.2);
+            figure.ReverseOrientation();
+            MeshRobustRepair r = Grid(Join(Attic(), figure), MeshRobustRepair.InputWraps.None);
+            r.SkipSolidifyForTests = true;
+            r.NoHollowsPutBack = wallsPutBack == false;
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
+            Assert.False(r.HollowSpacesPutBack);
+            Assert.Equal(0, r.HollowSpacesFilled);
+            Assert.True(Solid(r.Mesh, 4, 3, 3.8), "the body is there");
+        }
+
+        /// <summary>
+        /// a body stored inside out in the corner of three sheets: the grid fills the corner, with the body in its solid. That says no more than a wrap does: were the body taken for a hollow space there, the
+        /// result would be refused or the body come back hollow, and no wrap would take its place
+        /// </summary>
+        [Fact]
+        public void ABodyInsideOutInTheCornerOfThreeSheets_IsNoHollowSpaceThatTheGridFills()
+        {
+            const double at = 4, half = 1.5;
+            DMesh3 corner = Box(0, 0, 0, 10, 10, 10), figure = Box(at - half, at - half, at - half, at + half, at + half, at + half);
+            foreach (int t in corner.TriangleIndices().ToArray())
+                if (corner.GetTriCentroid(t).x > 9.9 || corner.GetTriCentroid(t).y > 9.9 || corner.GetTriCentroid(t).z > 9.9)
+                    corner.RemoveTriangle(t);
+            figure.ReverseOrientation();
+            var r = new MeshRobustRepair(Join(new DMesh3(corner, true), figure)) { SurfaceWrapAlpha = 0.015, SurfaceWrapOffset = 0.004, SolidifyResolution = 48, SimplifyAlphaWrap = false };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
+            Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, r.InputWrapReason);
+            Assert.True(Solid(r.Mesh, at, at, at), "the body is there");
+            Assert.False(Solid(r.Mesh, 8, 8, 2), "the corner is open");
         }
 
         [Fact]
