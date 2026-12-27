@@ -85,14 +85,20 @@ bool TryCutAndDisplay(DMesh3 solid, DMesh3 tool, ArrayMesh target, CollisionShap
     {
         case SolidBooleanResultKind.Solid:
         case SolidBooleanResultKind.SolidWithContacts:
+            // SolidBooleanPipeline can leave placeholder (0, 1, 0) vertex normals on Result;
+            // recompute normals (or call DiscardVertexNormals() so the exporter computes them)
+            // before uploading to Godot.
+            MeshNormals.QuickCompute(pipeline.Result);
             target.UpdateArrayMesh(pipeline.Result);
             if (collider != null)
                 collider.Shape = pipeline.Result.ToConcavePolygonShape();
             return true;
 
         case SolidBooleanResultKind.EmptyExact:
-            // The cutter removed the entire solid; UpdateArrayMesh clears all surfaces cleanly.
+            // The cutter removed the entire solid; clear both the mesh surfaces and the collider.
             target.UpdateArrayMesh(pipeline.Result);
+            if (collider != null)
+                collider.Shape = null;
             return true;
 
         case SolidBooleanResultKind.EmptyAfterRounding:
@@ -117,7 +123,11 @@ openCutter.RemoveTriangle(0); // open shell inside the block -> refused
 bool refused = !TryCutAndDisplay(block, openCutter, targetMesh, collisionShape);
 ```
 
-> **Materials on `UpdateArrayMesh`:** `UpdateArrayMesh` calls `ClearSurfaces()`, which clears per-surface materials stored on the `ArrayMesh`. Assign persistent materials via `MeshInstance3D.SetSurfaceOverrideMaterial(surfaceIndex, material)` (or reapply `ArrayMesh.SurfaceSetMaterial` after updating).
+> **Normals after `SolidBooleanPipeline`:** `SolidBooleanPipeline` can output a `DMesh3` with `HasVertexNormals == true` where every normal is still a placeholder `(0, 1, 0)`. Call `MeshNormals.QuickCompute(result)` (or `result.DiscardVertexNormals()` so `ToGodotMeshData` computes outward normals) before updating the `ArrayMesh`.
+
+> **Materials on `UpdateArrayMesh`:** Assign per-group materials on the `ArrayMesh` via `targetMesh.SurfaceSetMaterial(surfaceIndex, material)`. `UpdateArrayMesh` tags each surface `group_<FaceGroupId>` and restores those materials matched by face group across updates, even when groups appear, vanish, or reorder (if an update empties the mesh to `0` surfaces, reapply them once geometry returns). For one material across all surfaces (including across empty clears), use `MeshInstance3D.MaterialOverride`; avoid `MeshInstance3D.SetSurfaceOverrideMaterial`, which Godot drops beyond surface `0` when `ClearSurfaces()` runs.
+
+> **256-surface limit:** Godot allows at most `256` surfaces per `ArrayMesh`. `UpdateArrayMesh` and `ToArrayMesh` throw `InvalidOperationException` before clearing the mesh when more than `256` non-empty face groups are present; set `GodotMeshExportOptions.SplitByFaceGroups = false` to merge them into one surface.
 
 ## Headless Testing
 

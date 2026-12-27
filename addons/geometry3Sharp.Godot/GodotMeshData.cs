@@ -152,6 +152,12 @@ namespace g3
                 throw new ArgumentException($"UVs length ({uvs.Length}) must match vertex count ({nv}).", nameof(uvs));
             if (colors != null && colors.Length != nv)
                 throw new ArgumentException($"Colors length ({colors.Length}) must match vertex count ({nv}).", nameof(colors));
+            for (int i = 0; i < indices.Length; ++i)
+            {
+                int idx = indices[i];
+                if (idx < 0 || idx >= nv)
+                    throw new ArgumentOutOfRangeException(nameof(indices), $"Triangle index {idx} at slot {i} is out of range [0, {nv}).");
+            }
 
             FaceGroupId = faceGroupId;
             Normals = normals;

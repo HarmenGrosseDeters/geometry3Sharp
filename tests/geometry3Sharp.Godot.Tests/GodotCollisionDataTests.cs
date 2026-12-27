@@ -128,6 +128,40 @@ namespace geometry3Sharp.Godot.Tests
         }
 
         [Fact]
+        public void FromConvexDecomposition_AppliesOriginOffsetToAllHulls()
+        {
+            var offset = new Vector3d(500_000.0, 5_600_000.0, 120.0);
+            DMesh3 lShape = MakeLShapeSolid();
+            MeshTransforms.Translate(lShape, offset);
+
+            var decomp = new MeshConvexDecomposition(lShape)
+            {
+                ConcavityThreshold = 0.02,
+                MaxHulls = 8,
+                MaxThreads = 1
+            };
+            Assert.True(decomp.Compute(), decomp.Error);
+            Assert.True(decomp.Pieces.Count >= 2);
+
+            Vector3[][] fromDecomp = GodotCollisionData.FromConvexDecomposition(decomp, offset);
+            Vector3[][] fromPieces = GodotCollisionData.FromConvexDecomposition(decomp.Pieces, offset);
+            Assert.Equal(decomp.Pieces.Count, fromDecomp.Length);
+            Assert.Equal(fromDecomp.Length, fromPieces.Length);
+
+            for (int i = 0; i < fromDecomp.Length; ++i)
+            {
+                Assert.True(fromDecomp[i].Length >= 4);
+                Assert.Equal(fromDecomp[i], fromPieces[i]);
+                foreach (Vector3 p in fromDecomp[i])
+                {
+                    Assert.InRange(p.X, -1e-3f, 2.001f);
+                    Assert.InRange(p.Y, -1e-3f, 2.001f);
+                    Assert.InRange(p.Z, -1e-3f, 1.001f);
+                }
+            }
+        }
+
+        [Fact]
         public void FromConvexMeshes_SkipsUnreferencedVerticesAndHandlesEmpty()
         {
             DMesh3 box = MakeBox(Vector3d.Zero, new Vector3d(1, 1, 1));

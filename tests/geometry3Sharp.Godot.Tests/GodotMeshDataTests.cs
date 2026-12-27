@@ -392,9 +392,9 @@ namespace geometry3Sharp.Godot.Tests
             tangents[5] = float.NaN;
             Assert.Throws<ArgumentException>(() => new GodotMeshData(new[] { new GodotSurfaceData(triVerts, new[] { 0, 2, 1 }, tangents: tangents) }).ToDMesh3());
 
-            // Out-of-range triangle index.
-            var badIdx = new GodotSurfaceData(triVerts, new[] { 0, 1, 99 });
-            Assert.Throws<ArgumentOutOfRangeException>(() => new GodotMeshData(new[] { badIdx }).ToDMesh3());
+            // Out-of-range triangle indices rejected at construction time (before reaching ToDMesh3 or Godot ArrayMesh).
+            Assert.Throws<ArgumentOutOfRangeException>(() => new GodotSurfaceData(triVerts, new[] { 0, 1, 99 }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new GodotSurfaceData(triVerts, new[] { -1, 0, 1 }));
 
             // Non-finite vertex and finite double overflowing float.
             var nanMesh = new DMesh3();
@@ -659,10 +659,25 @@ namespace geometry3Sharp.Godot.Tests
             Assert.Equal(SolidBooleanResultKind.Solid, okPipe.Report.ResultKind);
             Assert.NotNull(okPipe.Result);
 
+            // Recompute normals after SolidBooleanPipeline (as shown in README) so every corner normal points outward.
+            MeshNormals.QuickCompute(okPipe.Result);
             GodotMeshData cutData = okPipe.Result.ToGodotMeshData();
             Assert.Single(cutData.Surfaces);
             Assert.True(cutData.TotalTriangleCount > 0);
-            Assert.NotNull(cutData.Surfaces[0].Normals);
+            GodotSurfaceData cutSurf = cutData.Surfaces[0];
+            Assert.NotNull(cutSurf.Normals);
+            for (int i = 0; i < cutSurf.Indices.Length; i += 3)
+            {
+                // Godot CW winding: (c - a) x (b - a) points outward.
+                int ia = cutSurf.Indices[i], ib = cutSurf.Indices[i + 1], ic = cutSurf.Indices[i + 2];
+                Vector3d pa = cutSurf.Vertices[ia].ToG3d();
+                Vector3d pb = cutSurf.Vertices[ib].ToG3d();
+                Vector3d pc = cutSurf.Vertices[ic].ToG3d();
+                Vector3d faceN = (pc - pa).Cross(pb - pa).Normalized;
+                Assert.True(faceN.Dot(cutSurf.Normals![ia].ToG3d()) > 0.0, $"tri {i / 3} corner 0 normal not aligned with outward face normal");
+                Assert.True(faceN.Dot(cutSurf.Normals[ib].ToG3d()) > 0.0, $"tri {i / 3} corner 1 normal not aligned with outward face normal");
+                Assert.True(faceN.Dot(cutSurf.Normals[ic].ToG3d()) > 0.0, $"tri {i / 3} corner 2 normal not aligned with outward face normal");
+            }
 
             // Round-trip through GodotMeshData stays closed, manifold, finite, and preserves the cut volume.
             DMesh3 roundTrip = cutData.ToDMesh3();
@@ -672,6 +687,18 @@ namespace geometry3Sharp.Godot.Tests
 
             Vector3[] colliderSoup = GodotCollisionData.ToConcaveTriangleSoup(okPipe.Result);
             Assert.Equal(3 * okPipe.Result.TriangleCount, colliderSoup.Length);
+
+            // EmptyExact case: oversized cutter removes the entire block cleanly (0 triangles -> clear mesh & collider).
+            DMesh3 giantCutter = new TrivialBox3Generator
+            {
+                Box = new Box3d(Vector3d.Zero, new Vector3d(5.0, 5.0, 5.0))
+            }.Generate().MakeDMesh();
+            var emptyPipe = new SolidBooleanPipeline(block, giantCutter, ExactMeshBoolean.Operations.Difference);
+            Assert.True(emptyPipe.Compute());
+            Assert.Equal(SolidBooleanResultKind.EmptyExact, emptyPipe.Report.ResultKind);
+            Assert.NotNull(emptyPipe.Result);
+            Assert.Equal(0, emptyPipe.Result.TriangleCount);
+            Assert.Empty(emptyPipe.Result.ToGodotMeshData().Surfaces);
 
             // Refusal case: open cutter inside the block refuses cleanly without returning a mesh.
             DMesh3 openCutter = new TrivialBox3Generator
@@ -686,6 +713,126 @@ namespace geometry3Sharp.Godot.Tests
             Assert.Equal(SolidBooleanResultKind.None, badPipe.Report.ResultKind);
             Assert.Null(badPipe.Result);
             Assert.False(string.IsNullOrWhiteSpace(badPipe.Error));
+        }
+
+        [Fact]
+        public void ComputedNormals_SparseDeletedVertices_AndMultiGroup_MapToCorrectVertexIds()
+        {
+            // Build a mesh WITHOUT vertex normals where low vertex IDs (0..7) are deleted and surviving vertices
+            // live at higher IDs (8..15), plus a second face group at 16..18 with opposite normal direction.
+            // Kills any mutation indexing computedNormals[i] instead of computedNormals[vMap[i]].
+            var mesh = new DMesh3(bWantNormals: false, bWantColors: false, bWantUVs: false, bWantTriGroups: true);
+            DMesh3 deletedBox = new TrivialBox3Generator { Box = new Box3d(new Vector3d(-10, 0, 0), new Vector3d(1, 1, 1)) }.Generate().MakeDMesh();
+            DMesh3 keptBox = new TrivialBox3Generator { Box = new Box3d(new Vector3d(10, 0, 0), new Vector3d(1, 1, 1)) }.Generate().MakeDMesh();
+            keptBox.DiscardVertexNormals();
+            deletedBox.DiscardVertexNormals();
+
+            new MeshEditor(mesh).AppendMesh(deletedBox);
+            new MeshEditor(mesh).AppendMesh(keptBox);
+
+            // Delete all triangles and vertices of the first box (IDs 0..7) so vertex IDs start at 8.
+            foreach (int tid in new System.Collections.Generic.List<int>(mesh.TriangleIndices()))
+            {
+                Index3i tv = mesh.GetTriangle(tid);
+                if (mesh.GetVertex(tv.a).x < 0.0)
+                    mesh.RemoveTriangle(tid, bRemoveIsolatedVertices: true);
+                else
+                    mesh.SetTriangleGroup(tid, 10);
+            }
+            Assert.False(mesh.IsCompact);
+            Assert.False(mesh.IsVertex(0));
+            Assert.False(mesh.HasVertexNormals);
+
+            // Append a second group (group 20) facing strictly -Z while a live dummy group (group 5) faces strictly +Z.
+            int a0 = mesh.AppendVertex(new Vector3d(0, 0, 5));
+            int a1 = mesh.AppendVertex(new Vector3d(1, 0, 5));
+            int a2 = mesh.AppendVertex(new Vector3d(0, 1, 5));
+            mesh.AppendTriangle(a0, a1, a2, gid: 5); // +Z normal
+
+            int b0 = mesh.AppendVertex(new Vector3d(0, 0, -5));
+            int b1 = mesh.AppendVertex(new Vector3d(0, 1, -5));
+            int b2 = mesh.AppendVertex(new Vector3d(1, 0, -5));
+            mesh.AppendTriangle(b0, b1, b2, gid: 20); // -Z normal
+
+            // Single-surface export: surviving box vertices at IDs 8..15 must have unit outward normals (not zero from deleted IDs 0..7).
+            GodotMeshData single = mesh.ToGodotMeshData(new GodotMeshExportOptions { SplitByFaceGroups = false, ComputeNormalsIfMissing = true });
+            GodotSurfaceData s0 = single.Surfaces[0];
+            Assert.NotNull(s0.Normals);
+            for (int i = 0; i < s0.Vertices.Length; ++i)
+            {
+                Vector3 n = s0.Normals![i];
+                Assert.InRange(n.Length(), 0.99f, 1.01f);
+                if (s0.Vertices[i].X > 5.0f)
+                {
+                    Vector3 dir = s0.Vertices[i] - new Vector3(10.0f, 0.0f, 0.0f);
+                    Assert.True(dir.Dot(n) > 0.5f, $"sparse vertex {i} has wrong computed normal {n}");
+                }
+            }
+
+            // Multi-surface export: group 5 -> +Z, group 10 -> outward box, group 20 -> -Z.
+            GodotMeshData split = mesh.ToGodotMeshData(new GodotMeshExportOptions { SplitByFaceGroups = true, ComputeNormalsIfMissing = true });
+            Assert.Equal(3, split.Surfaces.Count);
+            Assert.Equal(5, split.Surfaces[0].FaceGroupId);
+            Assert.All(split.Surfaces[0].Normals!, n => Assert.InRange(n.Z, 0.99f, 1.01f));
+            Assert.Equal(20, split.Surfaces[2].FaceGroupId);
+            Assert.All(split.Surfaces[2].Normals!, n => Assert.InRange(n.Z, -1.01f, -0.99f));
+        }
+
+        [Fact]
+        public void ValidateSurfaceCount_Enforces256Limit_AndGroupSurfaceNameRoundTrips()
+        {
+            static GodotSurfaceData MakeTriSurface(int gid) => new GodotSurfaceData(
+                new[] { Vector3.Zero, Vector3.Right, Vector3.Up },
+                new[] { 0, 2, 1 },
+                faceGroupId: gid);
+
+            static GodotSurfaceData MakeEmptySurface(int gid) => new GodotSurfaceData(
+                Array.Empty<Vector3>(),
+                Array.Empty<int>(),
+                faceGroupId: gid);
+
+            // Exactly 256 non-empty surfaces (+ extra empty ones) are accepted.
+            var okList = new System.Collections.Generic.List<GodotSurfaceData>(260);
+            for (int i = 0; i < GodotResourceExtensions.MaxArrayMeshSurfaces; ++i)
+                okList.Add(MakeTriSurface(i));
+            for (int i = 0; i < 4; ++i)
+                okList.Add(MakeEmptySurface(1000 + i));
+            Assert.Equal(256, GodotResourceExtensions.ValidateSurfaceCount(new GodotMeshData(okList)));
+
+            // 257 and 400 non-empty face groups throw with SplitByFaceGroups = false hint.
+            okList.Add(MakeTriSurface(256));
+            var ex257 = Assert.Throws<InvalidOperationException>(() => GodotResourceExtensions.ValidateSurfaceCount(new GodotMeshData(okList)));
+            Assert.Contains("256", ex257.Message);
+            Assert.Contains("SplitByFaceGroups = false", ex257.Message);
+
+            // Build a 400-group DMesh3: default SplitByFaceGroups=true fails surface cap, SplitByFaceGroups=false succeeds with all 400 triangles.
+            var manyGroups = new DMesh3(bWantNormals: false, bWantColors: false, bWantUVs: false, bWantTriGroups: true);
+            for (int g = 0; g < 400; ++g)
+            {
+                int v0 = manyGroups.AppendVertex(new Vector3d(g * 2.0, 0, 0));
+                int v1 = manyGroups.AppendVertex(new Vector3d(g * 2.0 + 1.0, 0, 0));
+                int v2 = manyGroups.AppendVertex(new Vector3d(g * 2.0, 1.0, 0));
+                manyGroups.AppendTriangle(v0, v1, v2, gid: g);
+            }
+            GodotMeshData split400 = manyGroups.ToGodotMeshData();
+            Assert.Equal(400, split400.Surfaces.Count);
+            Assert.Throws<InvalidOperationException>(() => GodotResourceExtensions.ValidateSurfaceCount(split400));
+
+            GodotMeshData merged400 = manyGroups.ToGodotMeshData(new GodotMeshExportOptions { SplitByFaceGroups = false });
+            Assert.Equal(1, GodotResourceExtensions.ValidateSurfaceCount(merged400));
+            Assert.Equal(400, merged400.TotalTriangleCount);
+
+            // Group surface name formatting / parsing round-trips positive, zero, and negative group IDs.
+            foreach (int gid in new[] { int.MinValue, -42, 0, 7, 100, int.MaxValue })
+            {
+                string name = GodotResourceExtensions.FormatGroupSurfaceName(gid);
+                Assert.True(GodotResourceExtensions.TryParseGroupSurfaceName(name, out int parsed));
+                Assert.Equal(gid, parsed);
+            }
+            Assert.False(GodotResourceExtensions.TryParseGroupSurfaceName(null, out _));
+            Assert.False(GodotResourceExtensions.TryParseGroupSurfaceName("", out _));
+            Assert.False(GodotResourceExtensions.TryParseGroupSurfaceName("custom_surface", out _));
+            Assert.False(GodotResourceExtensions.TryParseGroupSurfaceName("group_abc", out _));
         }
     }
 }
