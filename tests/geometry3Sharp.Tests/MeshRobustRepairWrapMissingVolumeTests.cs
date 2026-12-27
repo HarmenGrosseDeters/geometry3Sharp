@@ -572,6 +572,51 @@ namespace geometry3Sharp.Tests
             Assert.True(r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
         }
 
+        /// <summary> a body keeps its mark beside or on a sheet, however large: the sheet does not count, and does not hide it either. A whole body beside such a sheet gets none </summary>
+        [Theory]
+        [InlineData(3, 4)]
+        [InlineData(4, 4)]
+        [InlineData(4, 1)]
+        public void ABodyOnALargeSheet_IsJudgedWithoutTheSheet(double side, int hole)
+        {
+            DMesh3 m = OpenBox(hole);
+            MeshEditor.Append(m, Box(new Vector3d(1, 0, -0.2), 0.3, 3));
+            MeshEditor.Append(m, Sheet(Vector3d.Zero, side));
+            MeshRobustRepair r = Repair(m, false, m.CachedBounds.DiagonalLength / 0.055);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.True(r.ThickenedSurfaceShare > MeshRobustRepairWrapVolume.MostlySheets, r.ThickenedSurfaceShare.ToString());
+            Assert.True((hole == 4) == (r.WrapMissingVolumeShare > 0.3), r.WrapMissingVolumeShare + " " + r.ResultLosses);
+            Assert.Equal(hole == 4, r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
+        }
+
+        // a flat square just below the bodies above
+        static DMesh3 Sheet(Vector3d at, double side)
+        {
+            DMesh3 sheet = Box(at, side / 2, (int)(5 * side));
+            foreach (int t in sheet.TriangleIndices().ToArray())
+                if (sheet.GetTriCentroid(t).z < at.z + side / 2 - 1e-9)
+                    sheet.RemoveTriangle(t);
+            MeshTransforms.Translate(sheet, 0, 0, -0.55 - side / 2);
+            return sheet;
+        }
+
+        /// <summary> a body of loose plates on several sheets: the largest goes first, and the others are read again without it, until sheets are less than half. Sheets alone leave nothing to judge </summary>
+        [Fact]
+        public void PlatesOnSeveralSheets_AreReadWithoutThem()
+        {
+            DMesh3 plates = Plates(4), m = new DMesh3(plates), sheets = Sheet(Vector3d.Zero, 3);
+            MeshEditor.Append(sheets, Sheet(new Vector3d(4, 0, 0), 2.8));
+            MeshEditor.Append(sheets, Sheet(new Vector3d(-4, 0, 0.5), 2.6));
+            MeshEditor.Append(m, sheets);
+            DMesh3 rest = MeshRobustRepairThickened.WithoutSheets(m, m, null);
+            Assert.Equal(plates.TriangleCount, rest.TriangleCount);
+            Assert.Equal(plates.TriangleIndices().Sum(t => plates.GetTriArea(t)), rest.TriangleIndices().Sum(t => rest.GetTriArea(t)), 9);
+            DMesh3 serial = MeshRobustRepairThickened.WithoutSheets(m, m, null, parallel: false);
+            Assert.Equal(Coordinates(rest), Coordinates(serial));
+            Assert.Equal(0, MeshRobustRepairThickened.WithoutSheets(sheets, sheets, null).TriangleCount);
+            Assert.Null(MeshRobustRepairThickened.WithoutSheets(m, m, () => true));
+        }
+
         /// <summary> parts repaired one by one: the share is the largest of theirs, not that of the attempt as a whole </summary>
         [Theory]
         [InlineData(false)]

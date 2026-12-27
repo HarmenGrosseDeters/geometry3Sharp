@@ -17,9 +17,20 @@ namespace gs
                 WrapMissingVolumeShare = MeshRobustRepairWrapVolume.MissingShare(given, OrientedReference(given) ?? given, Mesh);
                 end_phase("enclosed_space");
             }
-            // (a wrap of the file as given is no solid of the file anyway, and says so: ThickenedSurface, InputWrapReason. Neither is that of a file that is mostly surface without a solid, eg a
-            // scanned terrain, marked ThickenedSurface: what its relief closes in was never a body)
-            if (InputWrapReason == "" && !(ThickenedSurfaceShare > MeshRobustRepairWrapVolume.MostlySheets) && WrapMissingVolumeShare > MeshRobustRepairWrapVolume.MaxMissingShare)
+            // (a wrap of the file as given is no solid of the file anyway, and says so: ThickenedSurface, InputWrapReason)
+            if (InputWrapReason != "" || !(WrapMissingVolumeShare > MeshRobustRepairWrapVolume.MaxMissingShare))
+                return;
+            // (nor are the sheets of a file that is mostly surface without a solid, eg a scanned terrain: what its relief closes in was never a body. A body that stands on it counts)
+            double share = WrapMissingVolumeShare;
+            if (ThickenedSurfaceShare > MeshRobustRepairWrapVolume.MostlySheets) {
+                phase_timer.Restart();
+                DMesh3 rest = MeshRobustRepairThickened.WithoutSheets(given, Mesh, CancelF);
+                if (rest == null)
+                    return;
+                share = MeshRobustRepairWrapVolume.MissingShare(rest, OrientedReference(rest) ?? rest, Mesh);
+                end_phase("enclosed_space");
+            }
+            if (share > MeshRobustRepairWrapVolume.MaxMissingShare)
                 ResultLosses |= Losses.EnclosedSpace;
         }
     }
@@ -45,7 +56,7 @@ namespace gs
     {
         /// <summary> a wrap that leaves out more than this share is marked, or refused with RefuseWrapMissingVolume </summary>
         internal const double MaxMissingShare = 0.05;
-        /// <summary> not marked where more than this share of the input's area is surface without a solid (ThickenedSurfaceShare). Real files: 69 to 97 % for scanned terrain, at most 23 % for solids and rooms </summary>
+        /// <summary> where more than this share of the input's area is surface without a solid (ThickenedSurfaceShare), its sheets don't count for the mark. Real files: 69 to 97 % for scanned terrain, at most 23 % for solids and rooms </summary>
         internal const double MostlySheets = 0.5;
         internal const double Winding = 0.6;
         internal const double SureWinding = 0.9;
