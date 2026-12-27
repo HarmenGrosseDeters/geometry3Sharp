@@ -216,9 +216,12 @@ namespace g3
         /// </summary>
         public static System.Numerics.Plane ToNumerics(this Plane3d p, Vector3d originOffset)
         {
-            return new System.Numerics.Plane(
-                p.Normal.ToNumerics(),
-                (float)(p.Normal.Dot(originOffset) - p.Constant));
+            double d = Sum4Safe(
+                p.Normal.x * originOffset.x,
+                p.Normal.y * originOffset.y,
+                p.Normal.z * originOffset.z,
+                -p.Constant);
+            return new System.Numerics.Plane(p.Normal.ToNumerics(), (float)d);
         }
 
         /// <summary>
@@ -237,7 +240,20 @@ namespace g3
         public static Plane3d ToG3Double(this System.Numerics.Plane p, Vector3d originOffset)
         {
             Vector3d normal = p.Normal.ToG3Double();
-            return new Plane3d(normal, normal.Dot(originOffset) - p.D);
+            double constant = Sum4Safe(
+                normal.x * originOffset.x,
+                normal.y * originOffset.y,
+                normal.z * originOffset.z,
+                -(double)p.D);
+            return new Plane3d(normal, constant);
+        }
+
+        static double Sum4Safe(double t0, double t1, double t2, double t3)
+        {
+            double maxAbs = Math.Max(Math.Max(Math.Abs(t0), Math.Abs(t1)), Math.Max(Math.Abs(t2), Math.Abs(t3)));
+            return maxAbs > 1e307
+                ? 4.0 * (0.25 * t0 + 0.25 * t1 + 0.25 * t2 + 0.25 * t3)
+                : (t0 + t1 + t2) + t3;
         }
 
         // --- Matrices & Frames (g3 column-vector <-> System.Numerics row-vector Matrix4x4) ---
@@ -353,12 +369,14 @@ namespace g3
         /// (<c>X = M11..M13</c>, <c>Y = M21..M23</c>, <c>Z = M31..M33</c>) into a unit quaternion.
         /// </summary>
         /// <remarks>
+        /// Requires an affine matrix whose last column is <c>(0, 0, 0, 1)</c> and all 16 entries are finite.
         /// Uniform or non-uniform positive scaling is removed by normalization; shear is orthogonalized in
-        /// <c>X -&gt; Y -&gt; Z</c> order. Any non-finite entry, zero-length axis, singular basis, or reflection
-        /// (non-positive determinant) throws <see cref="ArgumentException"/>.
+        /// <c>X -&gt; Y -&gt; Z</c> order. Any non-finite entry, non-affine last column, zero-length axis, or
+        /// singular/left-handed basis (normalized determinant <c>&lt;= 1e-6</c>) throws <see cref="ArgumentException"/>.
         /// </remarks>
         /// <exception cref="ArgumentException">
-        /// <paramref name="m"/> has a non-finite entry, a degenerate/singular upper-left 3x3, or a negative determinant.
+        /// <paramref name="m"/> has a non-finite entry, a non-affine last column, a zero-length basis axis, or a
+        /// normalized determinant <c>&lt;= 1e-6</c>.
         /// </exception>
         public static Frame3f ToFrame3f(this System.Numerics.Matrix4x4 m)
         {
@@ -374,12 +392,14 @@ namespace g3
         /// into a unit quaternion.
         /// </summary>
         /// <remarks>
+        /// Requires an affine matrix whose last column is <c>(0, 0, 0, 1)</c> and all 16 entries are finite.
         /// Uniform or non-uniform positive scaling is removed by normalization; shear is orthogonalized in
-        /// <c>X -&gt; Y -&gt; Z</c> order. Any non-finite entry, zero-length axis, singular basis, or reflection
-        /// (non-positive determinant) throws <see cref="ArgumentException"/>.
+        /// <c>X -&gt; Y -&gt; Z</c> order. Any non-finite entry, non-affine last column, zero-length axis, or
+        /// singular/left-handed basis (normalized determinant <c>&lt;= 1e-6</c>) throws <see cref="ArgumentException"/>.
         /// </remarks>
         /// <exception cref="ArgumentException">
-        /// <paramref name="m"/> has a non-finite entry, a degenerate/singular upper-left 3x3, or a negative determinant.
+        /// <paramref name="m"/> has a non-finite entry, a non-affine last column, a zero-length basis axis, or a
+        /// normalized determinant <c>&lt;= 1e-6</c>.
         /// </exception>
         public static Frame3d ToFrame3d(this System.Numerics.Matrix4x4 m)
         {
@@ -391,8 +411,14 @@ namespace g3
         /// Extracts a <see cref="Frame3d"/> from a local <see cref="System.Numerics.Matrix4x4"/> and adds
         /// <paramref name="originOffset"/> back to <c>M41..M43</c> in double precision.
         /// </summary>
+        /// <remarks>
+        /// Requires <paramref name="m"/> to be affine (last column <c>(0, 0, 0, 1)</c>, all 16 entries finite) with a
+        /// right-handed non-singular upper-left 3x3 (normalized determinant <c>&gt; 1e-6</c>);
+        /// <paramref name="originOffset"/> is added directly to <c>M41..M43</c> without a finiteness check.
+        /// </remarks>
         /// <exception cref="ArgumentException">
-        /// <paramref name="m"/> has a non-finite entry, a degenerate/singular upper-left 3x3, or a negative determinant.
+        /// <paramref name="m"/> has a non-finite entry, a non-affine last column, a zero-length basis axis, or a
+        /// normalized determinant <c>&lt;= 1e-6</c>.
         /// </exception>
         public static Frame3d ToFrame3d(this System.Numerics.Matrix4x4 m, Vector3d originOffset)
         {
@@ -417,6 +443,9 @@ namespace g3
             if (!IsFinite(m))
                 throw new ArgumentException("Matrix4x4 contains non-finite entries.", nameof(m));
 
+            if (m.M14 != 0f || m.M24 != 0f || m.M34 != 0f || m.M44 != 1f)
+                throw new ArgumentException("Matrix4x4 must be affine (last column must be (0, 0, 0, 1)).", nameof(m));
+
             Vector3d x = new Vector3d(m.M11, m.M12, m.M13);
             Vector3d y = new Vector3d(m.M21, m.M22, m.M23);
             Vector3d z = new Vector3d(m.M31, m.M32, m.M33);
@@ -429,7 +458,7 @@ namespace g3
 
             double det = x.Dot(y.Cross(z));
             if (det <= 1e-6)
-                throw new ArgumentException("Matrix4x4 upper-left 3x3 must be non-singular and right-handed (positive determinant).", nameof(m));
+                throw new ArgumentException("Matrix4x4 upper-left 3x3 must be non-singular and right-handed (normalized determinant > 1e-6).", nameof(m));
 
             Vector3d.Orthonormalize(ref x, ref y, ref z);
             return new Matrix3d(x, y, z, false);

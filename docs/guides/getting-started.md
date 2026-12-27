@@ -135,11 +135,11 @@ Compiled example: [MeshConstructionExample.cs](../examples/MeshConstructionExamp
 
 ## `System.Numerics` Interop (.NET 8+)
 
-On `net8.0` and later (`net10.0`), `SystemNumericsInterop` (in `g3`) provides extension methods between `g3` math types and `System.Numerics` SIMD types while keeping `netstandard2.0` dependency-free:
+The packaged `net10.0` target (and `net8.0+` when compiled from source) exposes `SystemNumericsInterop` in `g3`, providing extension methods between `g3` math types and `System.Numerics` SIMD types while keeping `netstandard2.0` free of external `System.Memory` / `System.Numerics.Vectors` NuGet dependencies:
 
 - **Vectors & quaternions:** `ToNumerics()`, `ToG3()`, and `ToG3Double()`. Double-precision vectors (`Vector2d`, `Vector3d`) also accept an `originOffset` (`ToNumerics(originOffset)`, `ToG3Double(originOffset)`) to subtract large world coordinates (such as UTM) in double precision before narrowing to `float`.
 - **Planes:** `Plane3f`/`Plane3d` (`Dot(Normal, P) - Constant = 0`) negate the offset when converting to/from `System.Numerics.Plane` (`Dot(Normal, P) + D = 0`, so `D = -Constant`).
-- **Matrices & frames:** `ToMatrix4x4()` transposes the 3x3 linear block of `Matrix3f`/`Matrix3d`/`Frame3f`/`Frame3d` into row-vector `Matrix4x4` layout (`M41..M43` holds `Origin`), so `Vector3.Transform(p.ToNumerics(), f.ToMatrix4x4())` equals `f.FromFrameP(p).ToNumerics()`. `ToFrame3f()` / `ToFrame3d()` extract `Origin` and Gram-Schmidt orthonormalize the upper-left 3x3 basis (throwing `ArgumentException` on non-finite, singular, or left-handed matrices).
+- **Matrices & frames:** `ToMatrix4x4()` transposes the 3x3 linear block of `Matrix3f`/`Matrix3d`/`Frame3f`/`Frame3d` into row-vector `Matrix4x4` layout (`M41..M43` holds `Origin`), so `Vector3.Transform(p.ToNumerics(), f.ToMatrix4x4())` equals `f.FromFrameP(p).ToNumerics()`. `ToFrame3f()` / `ToFrame3d()` require an affine matrix (finite entries, last column `(0, 0, 0, 1)`), extract `Origin`, and Gram-Schmidt orthonormalize the upper-left 3x3 basis (`X -> Y -> Z`, throwing `ArgumentException` when any axis is zero or the normalized determinant is `<= 1e-6`).
 - **Zero-copy spans:** `AsNumericsSpan()`, `AsNumericsReadOnlySpan()`, `AsG3Span()`, and `AsG3ReadOnlySpan()` cast contiguous `Span`/`ReadOnlySpan` buffers of `Vector2f`, `Vector3f`, `Vector4f`, and `Quaternionf` in place via `MemoryMarshal.Cast`.
 
 Compiled example: [SystemNumericsInteropExample.cs](../examples/SystemNumericsInteropExample.cs).

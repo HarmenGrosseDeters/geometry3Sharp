@@ -116,8 +116,36 @@ namespace geometry3Sharp.Tests
             Assert.True(float.IsNaN(nv4.x) && float.IsPositiveInfinity(nv4.y) && float.IsNegativeInfinity(nv4.z));
             AssertBitEqual(1f, nv4.w);
 
+            Vector2d nd2 = new Vector2d(double.NaN, double.NegativeInfinity).ToNumerics().ToG3Double();
+            Assert.True(double.IsNaN(nd2.x) && double.IsNegativeInfinity(nd2.y));
+
             Vector3d nd3 = new Vector3d(double.NaN, double.PositiveInfinity, double.NegativeInfinity).ToNumerics().ToG3Double();
             Assert.True(double.IsNaN(nd3.x) && double.IsPositiveInfinity(nd3.y) && double.IsNegativeInfinity(nd3.z));
+
+            Vector4d nd4 = new Vector4d(double.NaN, double.PositiveInfinity, double.NegativeInfinity, 1.0).ToNumerics().ToG3Double();
+            Assert.True(double.IsNaN(nd4.x) && double.IsPositiveInfinity(nd4.y) && double.IsNegativeInfinity(nd4.z));
+            AssertBitEqual(1.0, nd4.w);
+
+            // Narrowing overflow of ±1e308 to ±Infinity in float32
+            Vector2 ov2 = new Vector2d(1e308, -1e308).ToNumerics();
+            Assert.True(float.IsPositiveInfinity(ov2.X) && float.IsNegativeInfinity(ov2.Y));
+            Vector3 ov3 = new Vector3d(1e308, -1e308, 1e308).ToNumerics();
+            Assert.True(float.IsPositiveInfinity(ov3.X) && float.IsNegativeInfinity(ov3.Y) && float.IsPositiveInfinity(ov3.Z));
+            Vector4 ov4 = new Vector4d(1e308, -1e308, 1e308, -1e308).ToNumerics();
+            Assert.True(float.IsPositiveInfinity(ov4.X) && float.IsNegativeInfinity(ov4.Y) && float.IsPositiveInfinity(ov4.Z) && float.IsNegativeInfinity(ov4.W));
+
+            // Non-finite originOffset propagation
+            Vector2 ovOff2 = new Vector2d(10.0, 20.0).ToNumerics(new Vector2d(double.NaN, double.NegativeInfinity));
+            Assert.True(float.IsNaN(ovOff2.X) && float.IsPositiveInfinity(ovOff2.Y));
+            Vector3 ovOff3 = new Vector3d(10.0, 20.0, 30.0).ToNumerics(new Vector3d(double.PositiveInfinity, double.NaN, 0.0));
+            Assert.True(float.IsNegativeInfinity(ovOff3.X) && float.IsNaN(ovOff3.Y));
+            AssertBitEqual(30.0f, ovOff3.Z);
+
+            Vector2d gOff2 = new Vector2(1f, 2f).ToG3Double(new Vector2d(double.NaN, double.PositiveInfinity));
+            Assert.True(double.IsNaN(gOff2.x) && double.IsPositiveInfinity(gOff2.y));
+            Vector3d gOff3 = new Vector3(1f, 2f, 3f).ToG3Double(new Vector3d(0.0, double.NegativeInfinity, double.NaN));
+            AssertBitEqual(1.0, gOff3.x);
+            Assert.True(double.IsNegativeInfinity(gOff3.y) && double.IsNaN(gOff3.z));
 
             Quaternionf nqf = new Quaternionf(nanF, infF, ninfF, 1f).ToNumerics().ToG3();
             Assert.True(float.IsNaN(nqf.x) && float.IsPositiveInfinity(nqf.y) && float.IsNegativeInfinity(nqf.z));
@@ -133,6 +161,11 @@ namespace geometry3Sharp.Tests
             Assert.True(float.IsNegativeInfinity(npd.ToNumerics().D));
             Assert.True(double.IsPositiveInfinity(npd.Constant));
 
+            Plane npdOff = new Plane3d(new Vector3d(0, 1, 0), 5.0).ToNumerics(new Vector3d(0, double.NaN, 0));
+            Assert.True(float.IsNaN(npdOff.D));
+            Plane3d gpdOff = new Plane(Vector3.UnitY, -5f).ToG3Double(new Vector3d(0, double.PositiveInfinity, 0));
+            Assert.True(double.IsPositiveInfinity(gpdOff.Constant));
+
             Matrix3f nm3f = new Matrix3f(nanF, 0, 0, 0, infF, 0, 0, 0, ninfF).ToMatrix4x4().ToMatrix3f();
             Assert.True(float.IsNaN(nm3f.Row0.x) && float.IsPositiveInfinity(nm3f.Row1.y) && float.IsNegativeInfinity(nm3f.Row2.z));
 
@@ -145,7 +178,12 @@ namespace geometry3Sharp.Tests
 
             Frame3d nf3d = new Frame3d(new Vector3d(double.NaN, 0.0, double.NegativeInfinity), Quaterniond.Identity);
             Matrix4x4 nm4d = nf3d.ToMatrix4x4();
-            Assert.True(double.IsNaN(nm4d.M41) && float.IsNegativeInfinity(nm4d.M43));
+            Assert.True(float.IsNaN(nm4d.M41) && float.IsNegativeInfinity(nm4d.M43));
+
+            Matrix4x4 nm4dOff = new Frame3d(new Vector3d(1, 2, 3), Quaterniond.Identity).ToMatrix4x4(new Vector3d(double.NaN, 0, 0));
+            Assert.True(float.IsNaN(nm4dOff.M41));
+            Frame3d fOffInf = Matrix4x4.Identity.ToFrame3d(new Vector3d(double.PositiveInfinity, 0, 0));
+            Assert.True(double.IsPositiveInfinity(fOffInf.Origin.x));
         }
 
         [Fact]
@@ -228,8 +266,20 @@ namespace geometry3Sharp.Tests
                 Assert.True(Plane.DotCoordinate(np, negativeSide.ToNumerics()) < -2.0f);
             }
 
-            // Double-precision Plane3d with UTM origin offset
+            // Double-precision Plane3d without origin offset
             Vector3d nd = new Vector3d(1.0, 2.0, 2.0).Normalized; // exact 1/3, 2/3, 2/3
+            Plane3d gpdDirect = new Plane3d(nd, 6.5);
+            Plane npdDirect = gpdDirect.ToNumerics();
+            AssertBitEqual(-6.5f, npdDirect.D);
+            Plane3d gpdDirectBack = npdDirect.ToG3Double();
+            AssertBitEqual(6.5, gpdDirectBack.Constant);
+            Assert.True(gpdDirect.Normal.EpsilonEqual(gpdDirectBack.Normal, 1e-6));
+            Vector3d directPos = new Vector3d(3.0, 6.0, 1.5) + 4.0 * nd;
+            Vector3d directNeg = new Vector3d(3.0, 6.0, 1.5) - 5.0 * nd;
+            Assert.True(Math.Abs(gpdDirect.DistanceTo(directPos) - Plane.DotCoordinate(npdDirect, directPos.ToNumerics())) < 1e-5);
+            Assert.True(Math.Abs(gpdDirect.DistanceTo(directNeg) - Plane.DotCoordinate(npdDirect, directNeg.ToNumerics())) < 1e-5);
+
+            // Double-precision Plane3d with UTM origin offset
             Vector3d offset = new Vector3d(1e8, 2e8, 300.0);
             Vector3d pointOnPlaneWorld = offset + new Vector3d(3.0, 6.0, 1.5);
             Plane3d gpd = new Plane3d(nd, pointOnPlaneWorld);
@@ -242,6 +292,19 @@ namespace geometry3Sharp.Tests
 
             Plane3d gpdBack = npdLocal.ToG3Double(offset);
             Assert.True(Math.Abs(gpd.DistanceTo(posWorld) - gpdBack.DistanceTo(posWorld)) < 1e-4);
+
+            // Extreme offset where t0 + t1 overflows double.MaxValue (~1.85e308) while Sum4Safe stays finite & exact
+            Vector3d nExt = new Vector3d(1.0, 1.0, -1.0) / Math.Sqrt(3.0);
+            Vector3d extOffset = new Vector3d(1.6e308, 1.6e308, 1.6e308);
+            double exactTerm = nExt.x * 1.6e308;
+            Plane3d pExt = new Plane3d(nExt, exactTerm);
+            Plane npExt = pExt.ToNumerics(extOffset);
+            Assert.True(float.IsFinite(npExt.D));
+            AssertBitEqual(0.0f, npExt.D);
+
+            Plane3d pExtBack = new Plane(nExt.ToNumerics(), 0.0f).ToG3Double(extOffset);
+            Assert.True(double.IsFinite(pExtBack.Constant));
+            AssertBitEqual((double)nExt.ToNumerics().X * 1.6e308, pExtBack.Constant);
         }
 
         [Fact]
@@ -307,13 +370,31 @@ namespace geometry3Sharp.Tests
             Assert.True(f1.EpsilonEqual(f1Back, 1e-5f));
             AssertNear(f1.FromFrameP(p).ToNumerics(), f1Back.FromFrameP(p).ToNumerics(), 1e-5f);
 
+            // Frame3d without origin offset
+            Quaterniond qd = new Quaterniond(1.0, 2.0, -1.0, 3.0).Normalized;
+            Frame3d fdDirect = new Frame3d(new Vector3d(4.5, -2.25, 8.75), qd);
+            Matrix4x4 mdDirect = fdDirect.ToMatrix4x4();
+            Vector3d localPt = new Vector3d(1.5, -2.0, 3.25);
+            AssertNear(fdDirect.FromFrameP(localPt).ToNumerics(), Vector3.Transform(localPt.ToNumerics(), mdDirect), 1e-5f);
+            Frame3d fdDirectBack = mdDirect.ToFrame3d();
+            AssertBitEqual(fdDirect.Origin.x, fdDirectBack.Origin.x);
+            AssertBitEqual(fdDirect.Origin.y, fdDirectBack.Origin.y);
+            AssertBitEqual(fdDirect.Origin.z, fdDirectBack.Origin.z);
+            Assert.True(fdDirect.FromFrameP(localPt).Distance(fdDirectBack.FromFrameP(localPt)) < 1e-5);
+
+            // 180-degree rotation (trace <= 0 branch in SetFromRotationMatrix)
+            Quaternionf q180 = new Quaternionf(1f, 1f, 0f, 0f).Normalized; // 180 deg around (1,1,0)/sqrt(2)
+            Frame3f f180 = new Frame3f(new Vector3f(1f, -2f, 3f), q180);
+            Frame3f f180Back = f180.ToMatrix4x4().ToFrame3f();
+            Frame3d fd180Back = f180.ToMatrix4x4().ToFrame3d();
+            AssertNear(f180.FromFrameP(p).ToNumerics(), f180Back.FromFrameP(p).ToNumerics(), 1e-5f);
+            Assert.True(((Vector3d)f180.FromFrameP(p)).Distance(fd180Back.FromFrameP((Vector3d)p)) < 1e-5);
+
             // Frame3d with UTM origin offset
             Vector3d utmOffset = new Vector3d(1e8, 2e8, 500.0);
-            Quaterniond qd = new Quaterniond(1.0, 2.0, -1.0, 3.0).Normalized;
             Frame3d fd = new Frame3d(new Vector3d(1e8 + 12.5, 2e8 - 7.25, 545.125), qd);
             Matrix4x4 mdLocal = fd.ToMatrix4x4(utmOffset);
 
-            Vector3d localPt = new Vector3d(1.5, -2.0, 3.25);
             Vector3d worldG3 = fd.FromFrameP(localPt);
             Vector3d worldViaNumerics = Vector3.Transform(localPt.ToNumerics(), mdLocal).ToG3Double(utmOffset);
             Assert.True(worldG3.Distance(worldViaNumerics) < 1e-5);
@@ -326,7 +407,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Frames_FromMatrix4x4_HandlesScalingAndRejectsInvalidMatrices()
+        public void Frames_FromMatrix4x4_HandlesScalingShearAndRejectsInvalidMatrices()
         {
             // Positive non-uniform scale + rotation + translation extracts rotation & origin cleanly.
             Quaternion q = new Quaternionf(1f, 2f, -1f, 4f).Normalized.ToNumerics();
@@ -339,27 +420,131 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new Vector3f(4f, -5f, 6f), f.Origin);
             Assert.True(f.Rotation.EpsilonEqual(q.ToG3(), 1e-5f) || f.Rotation.EpsilonEqual((-q).ToG3(), 1e-5f));
 
-            // Extreme tiny uniform scale does not underflow/vanish.
-            Matrix4x4 tiny = Matrix4x4.CreateScale(1e-20f) * Matrix4x4.CreateFromQuaternion(q);
-            Frame3f fTiny = tiny.ToFrame3f();
-            Assert.True(fTiny.Rotation.EpsilonEqual(q.ToG3(), 1e-5f) || fTiny.Rotation.EpsilonEqual((-q).ToG3(), 1e-5f));
+            // Shear matrix verifies X -> Y -> Z Gram-Schmidt order (X stays (1,0,0), Y becomes (0,1,0)).
+            Matrix4x4 sheared = new Matrix4x4(
+                1f, 0f, 0f, 0f,
+                1f, 1f, 0f, 0f,
+                0.5f, -0.5f, 1f, 0f,
+                2f, 3f, 4f, 1f);
+            Frame3f fSheared = sheared.ToFrame3f();
+            Assert.Equal(new Vector3f(2f, 3f, 4f), fSheared.Origin);
+            AssertNear(Vector3.UnitX, fSheared.X.ToNumerics(), 1e-6f);
+            AssertNear(Vector3.UnitY, fSheared.Y.ToNumerics(), 1e-6f);
+            AssertNear(Vector3.UnitZ, fSheared.Z.ToNumerics(), 1e-6f);
 
-            // Invalid matrices throw ArgumentException.
+            // Extreme scales: 1e38f, subnormal float.Epsilon, and mixed 1e30f / 1e-30f / 1f.
+            Matrix4x4 huge = Matrix4x4.CreateScale(1e38f) * Matrix4x4.CreateFromQuaternion(q);
+            Frame3f fHuge = huge.ToFrame3f();
+            Assert.True(fHuge.Rotation.EpsilonEqual(q.ToG3(), 1e-5f) || fHuge.Rotation.EpsilonEqual((-q).ToG3(), 1e-5f));
+
+            Matrix4x4 subnormal = Matrix4x4.CreateScale(float.Epsilon) * Matrix4x4.CreateFromQuaternion(q);
+            Frame3d fSubnormal = subnormal.ToFrame3d();
+            Assert.True(((Vector3d)Vector3f.AxisX).Distance(fSubnormal.Rotation.Inverse() * fSubnormal.X) < 1e-12);
+
+            Matrix4x4 mixed = Matrix4x4.CreateScale(1e30f, 1e-30f, 1f) * Matrix4x4.CreateFromQuaternion(q);
+            Frame3f fMixed = mixed.ToFrame3f();
+            Assert.True(fMixed.Rotation.EpsilonEqual(q.ToG3(), 1e-5f) || fMixed.Rotation.EpsilonEqual((-q).ToG3(), 1e-5f));
+
+            // Determinant straddling 1e-6 threshold: 5e-7 throws, 2e-6 succeeds.
+            Matrix4x4 detBelow = new Matrix4x4(
+                1f, 0f, 0f, 0f,
+                0f, 1f, 0f, 0f,
+                0f, 1f, 5e-7f, 0f,
+                0f, 0f, 0f, 1f);
+            Assert.Throws<ArgumentException>(() => detBelow.ToFrame3f());
+            Assert.Throws<ArgumentException>(() => detBelow.ToFrame3d());
+
+            Matrix4x4 detAbove = new Matrix4x4(
+                1f, 0f, 0f, 0f,
+                0f, 1f, 0f, 0f,
+                0f, 1f, 2e-6f, 0f,
+                0f, 0f, 0f, 1f);
+            Frame3d fDetAbove = detAbove.ToFrame3d();
+            Assert.True(fDetAbove.X.EpsilonEqual(Vector3d.AxisX, 1e-12));
+            Assert.True(fDetAbove.Y.EpsilonEqual(Vector3d.AxisY, 1e-12));
+            Assert.True(fDetAbove.Z.EpsilonEqual(Vector3d.AxisZ, 1e-12));
+
+            // Non-affine last column (M14..M34 != 0 or M44 != 1) throws ArgumentException.
+            Assert.Throws<ArgumentException>(() => new Matrix4x4(
+                1, 0, 0, 0.5f,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                0, 0, 0, 1).ToFrame3f());
+            Assert.Throws<ArgumentException>(() => new Matrix4x4(
+                1, 0, 0, 0,
+                0, 1, 0, -0.25f,
+                0, 0, 1, 0,
+                0, 0, 0, 1).ToFrame3d());
+            Assert.Throws<ArgumentException>(() => new Matrix4x4(
+                1, 0, 0, 0,
+                0, 1, 0, 0,
+                0, 0, 1, 1f,
+                0, 0, 0, 1).ToFrame3f());
+            Assert.Throws<ArgumentException>(() => new Matrix4x4(
+                1, 0, 0, 0,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                0, 0, 0, 0).ToFrame3f());
+            Assert.Throws<ArgumentException>(() => new Matrix4x4(
+                1, 0, 0, 0,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                0, 0, 0, 2).ToFrame3d());
+            Matrix4x4 perspective = Matrix4x4.CreatePerspectiveFieldOfView(1.0f, 1.5f, 0.1f, 100f);
+            Assert.Throws<ArgumentException>(() => perspective.ToFrame3f());
+            Assert.Throws<ArgumentException>(() => perspective.ToFrame3d());
+
+            // Non-finite entries in M11..M44 (including last column) throw ArgumentException.
             Assert.Throws<ArgumentException>(() => new Matrix4x4(
                 float.NaN, 0, 0, 0,
                 0, 1, 0, 0,
                 0, 0, 1, 0,
                 0, 0, 0, 1).ToFrame3f());
-
+            Assert.Throws<ArgumentException>(() => new Matrix4x4(
+                1, 0, 0, float.NaN,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                0, 0, 0, 1).ToFrame3f());
+            Assert.Throws<ArgumentException>(() => new Matrix4x4(
+                1, 0, 0, 0,
+                0, 1, 0, float.PositiveInfinity,
+                0, 0, 1, 0,
+                0, 0, 0, 1).ToFrame3d());
+            Assert.Throws<ArgumentException>(() => new Matrix4x4(
+                1, 0, 0, 0,
+                0, 1, 0, 0,
+                0, 0, 1, float.NegativeInfinity,
+                0, 0, 0, 1).ToFrame3f());
+            Assert.Throws<ArgumentException>(() => new Matrix4x4(
+                1, 0, 0, 0,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                0, 0, 0, float.NaN).ToFrame3d());
             Assert.Throws<ArgumentException>(() => new Matrix4x4(
                 1, 0, 0, 0,
                 0, 1, 0, 0,
                 0, 0, 1, 0,
                 float.PositiveInfinity, 0, 0, 1).ToFrame3d());
 
+            // Single zero row (each row independently) throws ArgumentException.
             Assert.Throws<ArgumentException>(() => default(Matrix4x4).ToFrame3f());
+            Assert.Throws<ArgumentException>(() => new Matrix4x4(
+                0, 0, 0, 0,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                0, 0, 0, 1).ToFrame3f());
+            Assert.Throws<ArgumentException>(() => new Matrix4x4(
+                1, 0, 0, 0,
+                0, 0, 0, 0,
+                0, 0, 1, 0,
+                0, 0, 0, 1).ToFrame3d());
+            Assert.Throws<ArgumentException>(() => new Matrix4x4(
+                1, 0, 0, 0,
+                0, 1, 0, 0,
+                0, 0, 0, 0,
+                0, 0, 0, 1).ToFrame3f());
 
-            // Singular (linearly dependent columns)
+            // Singular (linearly dependent rows)
             Assert.Throws<ArgumentException>(() => new Matrix4x4(
                 1, 0, 0, 0,
                 2, 0, 0, 0,
@@ -380,6 +565,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Unsafe.SizeOf<Quaternionf>(), Unsafe.SizeOf<Quaternion>());
 
             // Verify exact field offsets match between g3 and System.Numerics structs.
+            Vector2f g2 = default;
+            Vector2 n2 = default;
+            Assert.Equal((nint)0, Unsafe.ByteOffset(ref g2.x, ref g2.x));
+            Assert.Equal((nint)4, Unsafe.ByteOffset(ref g2.x, ref g2.y));
+            Assert.Equal((nint)0, Unsafe.ByteOffset(ref n2.X, ref n2.X));
+            Assert.Equal((nint)4, Unsafe.ByteOffset(ref n2.X, ref n2.Y));
+
+            Vector3f g3 = default;
+            Vector3 n3 = default;
+            Assert.Equal((nint)0, Unsafe.ByteOffset(ref g3.x, ref g3.x));
+            Assert.Equal((nint)4, Unsafe.ByteOffset(ref g3.x, ref g3.y));
+            Assert.Equal((nint)8, Unsafe.ByteOffset(ref g3.x, ref g3.z));
+            Assert.Equal((nint)0, Unsafe.ByteOffset(ref n3.X, ref n3.X));
+            Assert.Equal((nint)4, Unsafe.ByteOffset(ref n3.X, ref n3.Y));
+            Assert.Equal((nint)8, Unsafe.ByteOffset(ref n3.X, ref n3.Z));
+
             Vector4f g4 = default;
             Vector4 n4 = default;
             Assert.Equal((nint)0, Unsafe.ByteOffset(ref g4.x, ref g4.x));
@@ -410,10 +611,17 @@ namespace geometry3Sharp.Tests
                 ref Unsafe.As<Vector2, byte>(ref MemoryMarshal.GetReference(v2View))));
             v2View[1] = new Vector2(9, 10);
             Assert.Equal(new Vector2f(9, 10), v2Arr[1]);
-            Assert.Equal(new Vector2(9, 10), ((ReadOnlySpan<Vector2f>)v2Arr).AsNumericsReadOnlySpan()[1]);
+            ReadOnlySpan<Vector2> v2Ro = ((ReadOnlySpan<Vector2f>)v2Arr).AsNumericsReadOnlySpan();
+            Assert.True(Unsafe.AreSame(
+                ref Unsafe.As<Vector2f, byte>(ref v2Arr[0]),
+                ref Unsafe.As<Vector2, byte>(ref MemoryMarshal.GetReference(v2Ro))));
+            Assert.Equal(new Vector2(9, 10), v2Ro[1]);
 
             Vector2[] n2Arr = new[] { new Vector2(5, 6), new Vector2(7, 8) };
             Span<Vector2f> g2View = n2Arr.AsSpan().AsG3Span();
+            Assert.True(Unsafe.AreSame(
+                ref Unsafe.As<Vector2, byte>(ref n2Arr[0]),
+                ref Unsafe.As<Vector2f, byte>(ref MemoryMarshal.GetReference(g2View))));
             g2View[0] = new Vector2f(-1, -2);
             Assert.Equal(new Vector2(-1, -2), n2Arr[0]);
             Assert.Equal(new Vector2f(-1, -2), ((ReadOnlySpan<Vector2>)n2Arr).AsG3ReadOnlySpan()[0]);
@@ -421,35 +629,69 @@ namespace geometry3Sharp.Tests
             // Vector3f <-> Vector3
             Vector3f[] v3Arr = new[] { new Vector3f(1, 2, 3), new Vector3f(4, 5, 6) };
             Span<Vector3> v3View = v3Arr.AsSpan().AsNumericsSpan();
+            Assert.True(Unsafe.AreSame(
+                ref Unsafe.As<Vector3f, byte>(ref v3Arr[0]),
+                ref Unsafe.As<Vector3, byte>(ref MemoryMarshal.GetReference(v3View))));
             v3View[0] *= 2f;
             Assert.Equal(new Vector3f(2, 4, 6), v3Arr[0]);
-            Assert.Equal(new Vector3(4, 5, 6), ((ReadOnlySpan<Vector3f>)v3Arr).AsNumericsReadOnlySpan()[1]);
+            ReadOnlySpan<Vector3> v3Ro = ((ReadOnlySpan<Vector3f>)v3Arr).AsNumericsReadOnlySpan();
+            Assert.True(Unsafe.AreSame(
+                ref Unsafe.As<Vector3f, byte>(ref v3Arr[0]),
+                ref Unsafe.As<Vector3, byte>(ref MemoryMarshal.GetReference(v3Ro))));
+            Assert.Equal(new Vector3(4, 5, 6), v3Ro[1]);
 
             Vector3[] n3Arr = new[] { new Vector3(1, 2, 3), new Vector3(4, 5, 6) };
             Span<Vector3f> g3View = n3Arr.AsSpan().AsG3Span();
+            Assert.True(Unsafe.AreSame(
+                ref Unsafe.As<Vector3, byte>(ref n3Arr[0]),
+                ref Unsafe.As<Vector3f, byte>(ref MemoryMarshal.GetReference(g3View))));
             g3View[1] = new Vector3f(7, 8, 9);
             Assert.Equal(new Vector3(7, 8, 9), n3Arr[1]);
             Assert.Equal(new Vector3f(1, 2, 3), ((ReadOnlySpan<Vector3>)n3Arr).AsG3ReadOnlySpan()[0]);
 
             // Vector4f <-> Vector4
             Vector4f[] v4Arr = new[] { new Vector4f(1, 2, 3, 4), new Vector4f(5, 6, 7, 8) };
-            v4Arr.AsSpan().AsNumericsSpan()[1] = new Vector4(10, 20, 30, 40);
+            Span<Vector4> v4View = v4Arr.AsSpan().AsNumericsSpan();
+            Assert.True(Unsafe.AreSame(
+                ref Unsafe.As<Vector4f, byte>(ref v4Arr[0]),
+                ref Unsafe.As<Vector4, byte>(ref MemoryMarshal.GetReference(v4View))));
+            v4View[1] = new Vector4(10, 20, 30, 40);
             Assert.Equal(new Vector4f(10, 20, 30, 40), v4Arr[1]);
-            Assert.Equal(new Vector4(1, 2, 3, 4), ((ReadOnlySpan<Vector4f>)v4Arr).AsNumericsReadOnlySpan()[0]);
+            ReadOnlySpan<Vector4> v4Ro = ((ReadOnlySpan<Vector4f>)v4Arr).AsNumericsReadOnlySpan();
+            Assert.True(Unsafe.AreSame(
+                ref Unsafe.As<Vector4f, byte>(ref v4Arr[0]),
+                ref Unsafe.As<Vector4, byte>(ref MemoryMarshal.GetReference(v4Ro))));
+            Assert.Equal(new Vector4(1, 2, 3, 4), v4Ro[0]);
 
             Vector4[] n4Arr = new[] { new Vector4(1, 2, 3, 4) };
-            n4Arr.AsSpan().AsG3Span()[0] = new Vector4f(9, 8, 7, 6);
+            Span<Vector4f> g4View = n4Arr.AsSpan().AsG3Span();
+            Assert.True(Unsafe.AreSame(
+                ref Unsafe.As<Vector4, byte>(ref n4Arr[0]),
+                ref Unsafe.As<Vector4f, byte>(ref MemoryMarshal.GetReference(g4View))));
+            g4View[0] = new Vector4f(9, 8, 7, 6);
             Assert.Equal(new Vector4(9, 8, 7, 6), n4Arr[0]);
             Assert.Equal(new Vector4f(9, 8, 7, 6), ((ReadOnlySpan<Vector4>)n4Arr).AsG3ReadOnlySpan()[0]);
 
             // Quaternionf <-> Quaternion
             Quaternionf[] qArr = new[] { Quaternionf.Identity, new Quaternionf(1, 2, 3, 4) };
-            qArr.AsSpan().AsNumericsSpan()[1] = new Quaternion(5, 6, 7, 8);
+            Span<Quaternion> qView = qArr.AsSpan().AsNumericsSpan();
+            Assert.True(Unsafe.AreSame(
+                ref Unsafe.As<Quaternionf, byte>(ref qArr[0]),
+                ref Unsafe.As<Quaternion, byte>(ref MemoryMarshal.GetReference(qView))));
+            qView[1] = new Quaternion(5, 6, 7, 8);
             Assert.Equal(new Quaternionf(5, 6, 7, 8), qArr[1]);
-            Assert.Equal(new Quaternion(0, 0, 0, 1), ((ReadOnlySpan<Quaternionf>)qArr).AsNumericsReadOnlySpan()[0]);
+            ReadOnlySpan<Quaternion> qRo = ((ReadOnlySpan<Quaternionf>)qArr).AsNumericsReadOnlySpan();
+            Assert.True(Unsafe.AreSame(
+                ref Unsafe.As<Quaternionf, byte>(ref qArr[0]),
+                ref Unsafe.As<Quaternion, byte>(ref MemoryMarshal.GetReference(qRo))));
+            Assert.Equal(new Quaternion(0, 0, 0, 1), qRo[0]);
 
             Quaternion[] nqArr = new[] { Quaternion.Identity };
-            nqArr.AsSpan().AsG3Span()[0] = new Quaternionf(2, 3, 4, 5);
+            Span<Quaternionf> gqView = nqArr.AsSpan().AsG3Span();
+            Assert.True(Unsafe.AreSame(
+                ref Unsafe.As<Quaternion, byte>(ref nqArr[0]),
+                ref Unsafe.As<Quaternionf, byte>(ref MemoryMarshal.GetReference(gqView))));
+            gqView[0] = new Quaternionf(2, 3, 4, 5);
             Assert.Equal(new Quaternion(2, 3, 4, 5), nqArr[0]);
             Assert.Equal(new Quaternionf(2, 3, 4, 5), ((ReadOnlySpan<Quaternion>)nqArr).AsG3ReadOnlySpan()[0]);
 
@@ -482,15 +724,35 @@ namespace geometry3Sharp.Tests
                 AssertBitEqual(nFirst.Y, nNext.Y);
                 AssertBitEqual(nFirst.Z, nNext.Z);
 
+                AssertBitEqual(pFirst.Normal.X, pNext.Normal.X);
+                AssertBitEqual(pFirst.Normal.Y, pNext.Normal.Y);
+                AssertBitEqual(pFirst.Normal.Z, pNext.Normal.Z);
                 AssertBitEqual(pFirst.D, pNext.D);
+
                 AssertBitEqual(mFirst.M11, mNext.M11);
+                AssertBitEqual(mFirst.M12, mNext.M12);
+                AssertBitEqual(mFirst.M13, mNext.M13);
+                AssertBitEqual(mFirst.M14, mNext.M14);
+                AssertBitEqual(mFirst.M21, mNext.M21);
+                AssertBitEqual(mFirst.M22, mNext.M22);
+                AssertBitEqual(mFirst.M23, mNext.M23);
+                AssertBitEqual(mFirst.M24, mNext.M24);
+                AssertBitEqual(mFirst.M31, mNext.M31);
+                AssertBitEqual(mFirst.M32, mNext.M32);
+                AssertBitEqual(mFirst.M33, mNext.M33);
+                AssertBitEqual(mFirst.M34, mNext.M34);
+                AssertBitEqual(mFirst.M41, mNext.M41);
+                AssertBitEqual(mFirst.M42, mNext.M42);
                 AssertBitEqual(mFirst.M43, mNext.M43);
+                AssertBitEqual(mFirst.M44, mNext.M44);
 
                 AssertBitEqual(fFirst.Rotation.x, fNext.Rotation.x);
                 AssertBitEqual(fFirst.Rotation.y, fNext.Rotation.y);
                 AssertBitEqual(fFirst.Rotation.z, fNext.Rotation.z);
                 AssertBitEqual(fFirst.Rotation.w, fNext.Rotation.w);
                 AssertBitEqual(fFirst.Origin.x, fNext.Origin.x);
+                AssertBitEqual(fFirst.Origin.y, fNext.Origin.y);
+                AssertBitEqual(fFirst.Origin.z, fNext.Origin.z);
             }
         }
     }
