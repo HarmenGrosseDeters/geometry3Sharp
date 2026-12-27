@@ -260,6 +260,7 @@ namespace g3
         private interface IPairReader
         {
             string Location { get; }
+            bool IsBinary { get; }
             bool TryReadPair(out DxfPair pair);
         }
 
@@ -276,6 +277,7 @@ namespace g3
             }
 
             public string Location => "line " + lineNumber;
+            public bool IsBinary => false;
 
             public bool TryReadPair(out DxfPair pair)
             {
@@ -312,8 +314,11 @@ namespace g3
         /// </summary>
         private sealed class BinaryPairReader : IPairReader
         {
+            private const int MaxStringLength = 1_048_576;
+
             private readonly Stream stream;
             private readonly long maxFileBytes;
+            private readonly long maxStringBytes;
             private readonly CancellationToken cancellationToken;
             private readonly byte[] readBuf = new byte[4096];
             private readonly byte[] scratch = new byte[8];
@@ -331,11 +336,13 @@ namespace g3
             {
                 this.stream = stream;
                 this.maxFileBytes = maxFileBytes;
+                this.maxStringBytes = Math.Min(maxFileBytes, MaxStringLength);
                 this.streamOffset = initialOffset;
                 this.cancellationToken = cancellationToken;
             }
 
             public string Location => "offset " + streamOffset;
+            public bool IsBinary => true;
 
             public bool TryReadPair(out DxfPair pair)
             {
@@ -348,9 +355,11 @@ namespace g3
                         return false;
                     }
 
-                    pair = ReadValue(code);
-                    if (code == 999)
+                    if (code == 999) {
+                        SkipNullTerminatedString(code);
                         continue;
+                    }
+                    pair = ReadValue(code);
                     return true;
                 }
             }
@@ -502,6 +511,21 @@ namespace g3
                 }
             }
 
+            private void SkipNullTerminatedString(int code)
+            {
+                long count = 0;
+                while (true) {
+                    if ((++count & 255) == 0)
+                        cancellationToken.ThrowIfCancellationRequested();
+                    if (!TryReadByte(out byte b))
+                        throw Abort(DxfStatus.InvalidFormat, "Unterminated binary DXF comment string for code " + code + " at " + Location + ".");
+                    if (b == 0)
+                        return;
+                    if (count > maxFileBytes)
+                        throw Abort(DxfStatus.LimitExceeded, "Binary DXF comment string exceeds MaxFileBytes (" + maxFileBytes + ").");
+                }
+            }
+
             private string ReadNullTerminatedString(int code)
             {
                 stringBuf.Clear();
@@ -510,8 +534,8 @@ namespace g3
                         throw Abort(DxfStatus.InvalidFormat, "Unterminated binary DXF string for code " + code + " at " + Location + ".");
                     if (b == 0)
                         break;
-                    if (stringBuf.Count >= maxFileBytes)
-                        throw Abort(DxfStatus.LimitExceeded, "Binary DXF string exceeds MaxFileBytes (" + maxFileBytes + ").");
+                    if (stringBuf.Count >= maxStringBytes)
+                        throw Abort(DxfStatus.LimitExceeded, "Binary DXF string exceeds maximum length (" + maxStringBytes + ").");
                     stringBuf.Add(b);
                 }
                 if (stringBuf.Count == 0)
@@ -601,6 +625,8 @@ namespace g3
 
         private sealed class Parser
         {
+            private const int MaxDistinctSkippedTypes = 256;
+
             private readonly IPairReader reader;
             private readonly DxfReadOptions options;
             private readonly DxfDocument doc = new DxfDocument();
@@ -691,6 +717,24 @@ namespace g3
                 throw Abort(DxfStatus.InvalidFormat, "Unclosed SECTION before end of stream.");
             }
 
+            private static bool IsUnsupportedBinaryAcadVersion(string ver)
+            {
+                if (ver.Length >= 6 &&
+                    (ver[0] == 'A' || ver[0] == 'a') &&
+                    (ver[1] == 'C' || ver[1] == 'c')) {
+                    int num = 0;
+                    for (int i = 2; i < ver.Length; ++i) {
+                        char c = ver[i];
+                        if (c < '0' || c > '9')
+                            return false;
+                        if (num < 1000000)
+                            num = num * 10 + (c - '0');
+                    }
+                    return num >= 1021;
+                }
+                return false;
+            }
+
             private void ParseHeaderSection()
             {
                 string? currentVar = null;
@@ -719,7 +763,10 @@ namespace g3
                         continue;
 
                     if (string.Equals(currentVar, "$ACADVER", StringComparison.OrdinalIgnoreCase) && code == 1) {
-                        doc.Header.AcadVersion = pair.StringValue.Trim();
+                        string ver = pair.StringValue.Trim();
+                        if (reader.IsBinary && IsUnsupportedBinaryAcadVersion(ver))
+                            throw Abort(DxfStatus.BinaryDxfUnsupported, "Binary DXF version '" + ver + "' (R2007+) is not supported; supported binary DXF versions are R12-R2000 (up to AC1015).");
+                        doc.Header.AcadVersion = ver;
                     } else if (string.Equals(currentVar, "$INSUNITS", StringComparison.OrdinalIgnoreCase) && code == 70) {
                         doc.Header.InsUnits = ParseInt(pair);
                     } else if (string.Equals(currentVar, "$EXTMIN", StringComparison.OrdinalIgnoreCase)) {
@@ -924,10 +971,15 @@ namespace g3
 
             private void IncrementSkipped(string key)
             {
-                if (skippedEntityCounts.TryGetValue(key, out int c))
+                if (skippedEntityCounts.TryGetValue(key, out int c)) {
                     skippedEntityCounts[key] = c + 1;
+                    return;
+                }
+                string bucket = skippedEntityCounts.Count >= MaxDistinctSkippedTypes - 1 ? "<other>" : key;
+                if (skippedEntityCounts.TryGetValue(bucket, out int bc))
+                    skippedEntityCounts[bucket] = bc + 1;
                 else
-                    skippedEntityCounts[key] = 1;
+                    skippedEntityCounts[bucket] = 1;
             }
 
             private DxfEntity? ParseEntity(string entityType)
@@ -1035,22 +1087,30 @@ namespace g3
                             cur.Position.x = ParseDouble(pair);
                             hasVertex = true;
                             break;
-                        case 20:
+                        case 20: {
+                            double y = ParseDouble(pair);
                             if (!hasVertex)
                                 throw Abort(DxfStatus.InvalidFormat, "LWPOLYLINE group code 20 before 10 at " + reader.Location + ".");
-                            cur.Position.y = ParseDouble(pair);
+                            cur.Position.y = y;
                             break;
-                        case 40:
-                            if (hasVertex) cur.StartWidth = ParseDouble(pair);
+                        }
+                        case 40: {
+                            double sw = ParseDouble(pair);
+                            if (hasVertex) cur.StartWidth = sw;
                             break;
-                        case 41:
-                            if (hasVertex) cur.EndWidth = ParseDouble(pair);
+                        }
+                        case 41: {
+                            double ew = ParseDouble(pair);
+                            if (hasVertex) cur.EndWidth = ew;
                             break;
-                        case 42:
+                        }
+                        case 42: {
+                            double bulge = ParseDouble(pair);
                             if (!hasVertex)
                                 throw Abort(DxfStatus.InvalidFormat, "LWPOLYLINE group code 42 before 10 at " + reader.Location + ".");
-                            cur.Bulge = ParseDouble(pair);
+                            cur.Bulge = bulge;
                             break;
+                        }
                     }
                 }
                 if (hasVertex) poly.Vertices.Add(cur);
@@ -1239,12 +1299,16 @@ namespace g3
                             pendingCtrl = new Vector3d(ParseDouble(pair), 0.0, 0.0);
                             hasPendingCtrl = true;
                             break;
-                        case 20:
-                            if (hasPendingCtrl) pendingCtrl.y = ParseDouble(pair);
+                        case 20: {
+                            double cy = ParseDouble(pair);
+                            if (hasPendingCtrl) pendingCtrl.y = cy;
                             break;
-                        case 30:
-                            if (hasPendingCtrl) pendingCtrl.z = ParseDouble(pair);
+                        }
+                        case 30: {
+                            double cz = ParseDouble(pair);
+                            if (hasPendingCtrl) pendingCtrl.z = cz;
                             break;
+                        }
                         case 11:
                             if (hasPendingFit) spline.FitPoints.Add(pendingFit);
                             if (spline.FitPoints.Count >= options.MaxVerticesPerEntity)
@@ -1252,12 +1316,16 @@ namespace g3
                             pendingFit = new Vector3d(ParseDouble(pair), 0.0, 0.0);
                             hasPendingFit = true;
                             break;
-                        case 21:
-                            if (hasPendingFit) pendingFit.y = ParseDouble(pair);
+                        case 21: {
+                            double fy = ParseDouble(pair);
+                            if (hasPendingFit) pendingFit.y = fy;
                             break;
-                        case 31:
-                            if (hasPendingFit) pendingFit.z = ParseDouble(pair);
+                        }
+                        case 31: {
+                            double fz = ParseDouble(pair);
+                            if (hasPendingFit) pendingFit.z = fz;
                             break;
+                        }
                     }
                 }
                 if (hasPendingCtrl) spline.ControlPoints.Add(pendingCtrl);

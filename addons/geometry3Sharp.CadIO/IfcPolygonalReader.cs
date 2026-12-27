@@ -117,42 +117,51 @@ namespace g3
             public readonly bool FlipsOrientation;
 
             public Affine3d(Matrix3d linear, Vector3d translation)
+                : this(linear, translation, ComputeFlipsOrientation(linear))
+            {
+            }
+
+            public Affine3d(Matrix3d linear, Vector3d translation, bool flipsOrientation)
             {
                 Linear = linear;
                 Translation = translation;
-                double maxAbs = 0.0;
-                maxAbs = Math.Max(maxAbs, Math.Max(Math.Abs(linear.Row0.x), Math.Max(Math.Abs(linear.Row0.y), Math.Abs(linear.Row0.z))));
-                maxAbs = Math.Max(maxAbs, Math.Max(Math.Abs(linear.Row1.x), Math.Max(Math.Abs(linear.Row1.y), Math.Abs(linear.Row1.z))));
-                maxAbs = Math.Max(maxAbs, Math.Max(Math.Abs(linear.Row2.x), Math.Max(Math.Abs(linear.Row2.y), Math.Abs(linear.Row2.z))));
-                if (maxAbs > 0.0 && CadInternalMath.IsFinite(maxAbs)) {
-                    double s = CadInternalMath.Pow2Inv(maxAbs);
-                    Vector3d r0 = linear.Row0 * s;
-                    Vector3d r1 = linear.Row1 * s;
-                    Vector3d r2 = linear.Row2 * s;
-                    FlipsOrientation = r0.Dot(r1.Cross(r2)) < 0.0;
-                } else {
-                    FlipsOrientation = false;
-                }
+                FlipsOrientation = flipsOrientation;
             }
 
-            public static readonly Affine3d Identity = new Affine3d(Matrix3d.Identity, Vector3d.Zero);
+            private static bool ComputeFlipsOrientation(Matrix3d linear)
+            {
+                // Normalize each row independently so mixed extreme scales (e.g. -1e100, 1e-100, 1e-100) do not underflow.
+                Vector3d r0 = CadInternalMath.ScaleAndNormalize(linear.Row0, out double l0);
+                Vector3d r1 = CadInternalMath.ScaleAndNormalize(linear.Row1, out double l1);
+                Vector3d r2 = CadInternalMath.ScaleAndNormalize(linear.Row2, out double l2);
+                if (!(l0 > 0.0) || !(l1 > 0.0) || !(l2 > 0.0))
+                    return false;
+                return r0.Dot(r1.Cross(r2)) < 0.0;
+            }
+
+            public static readonly Affine3d Identity = new Affine3d(Matrix3d.Identity, Vector3d.Zero, false);
 
             public Vector3d Apply(Vector3d p) => Linear * p + Translation;
 
             public Affine3d InvertRigid()
             {
                 Matrix3d rt = Linear.Transpose();
-                return new Affine3d(rt, -(rt * Translation));
+                return new Affine3d(rt, -(rt * Translation), FlipsOrientation);
             }
 
             public static Affine3d Compose(Affine3d parent, Affine3d local)
             {
-                return new Affine3d(parent.Linear * local.Linear, parent.Linear * local.Translation + parent.Translation);
+                return new Affine3d(
+                    parent.Linear * local.Linear,
+                    parent.Linear * local.Translation + parent.Translation,
+                    parent.FlipsOrientation ^ local.FlipsOrientation);
             }
         }
 
         private sealed class Builder
         {
+            private const int MaxDistinctSkippedTypes = 256;
+
             private readonly Dictionary<int, StepEntity> entities;
             private readonly Dictionary<int, string> entityTypeNames;
             private readonly List<string> schemas;
@@ -167,7 +176,7 @@ namespace g3
             private readonly Dictionary<string, int> skippedRepItemCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             private readonly List<IfcMeshElement> elements = new List<IfcMeshElement>();
             private IfcMapConversion? mapConversion;
-            private int emittedItemCount;
+            private int visitedItemCount;
 
             public Builder(
                 Dictionary<int, StepEntity> entities,
@@ -281,6 +290,9 @@ namespace g3
                 for (int k = 0; k < items.Count; ++k) {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (items[k].Kind != StepValueKind.EntityRef) continue;
+                    if (++visitedItemCount > Math.Max(1, options.MaxEntities))
+                        throw Abort(IfcStatus.LimitExceeded, "Expanded IFC representation item count exceeds MaxEntities (" + options.MaxEntities + ").");
+
                     int itemId = items[k].RefId;
                     if (!entities.TryGetValue(itemId, out StepEntity? item)) {
                         string skippedType = entityTypeNames.TryGetValue(itemId, out string? tn) ? tn : "UNKNOWN";
@@ -297,9 +309,6 @@ namespace g3
                         IncrementSkipped(itemId, item.TypeName);
                         continue;
                     }
-
-                    if (++emittedItemCount > Math.Max(1, options.MaxEntities))
-                        throw Abort(IfcStatus.LimitExceeded, "Expanded IFC representation item count exceeds MaxEntities (" + options.MaxEntities + ").");
 
                     visitedGeomIds.Add(itemId);
                     DMesh3? mesh = BuildGeometryItem(item, placement);
@@ -406,16 +415,22 @@ namespace g3
                 }
 
                 var linear = new Matrix3d(u1 * s1, u2 * s2, u3 * s3, false);
-                return new Affine3d(linear, loc);
+                bool flips = (s1 < 0.0) ^ (s2 < 0.0) ^ (s3 < 0.0) ^ (u1.Dot(u2.Cross(u3)) < 0.0);
+                return new Affine3d(linear, loc, flips);
             }
 
             private void IncrementSkipped(int itemId, string typeName)
             {
                 visitedSkippedIds.Add(itemId);
-                if (skippedRepItemCounts.TryGetValue(typeName, out int c))
+                if (skippedRepItemCounts.TryGetValue(typeName, out int c)) {
                     skippedRepItemCounts[typeName] = c + 1;
+                    return;
+                }
+                string key = skippedRepItemCounts.Count >= MaxDistinctSkippedTypes - 1 ? "<other>" : typeName;
+                if (skippedRepItemCounts.TryGetValue(key, out int kc))
+                    skippedRepItemCounts[key] = kc + 1;
                 else
-                    skippedRepItemCounts[typeName] = 1;
+                    skippedRepItemCounts[key] = 1;
             }
 
             private static bool IsKnownUnsupportedGeometryType(string typeName)
@@ -907,14 +922,22 @@ namespace g3
                 var weld = new Dictionary<CadVec3Key, int>();
                 long totalVertices = 0;
                 var shells = item.Args[0].ListValue!;
+                bool isFaceBased = string.Equals(ownerType, "IFCFACEBASEDSURFACEMODEL", StringComparison.Ordinal);
 
                 for (int s = 0; s < shells.Count; ++s) {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (shells[s].Kind != StepValueKind.EntityRef ||
-                        !entities.TryGetValue(shells[s].RefId, out StepEntity? shell) ||
-                        (!string.Equals(shell.TypeName, "IFCCLOSEDSHELL", StringComparison.Ordinal) &&
-                         !string.Equals(shell.TypeName, "IFCOPENSHELL", StringComparison.Ordinal) &&
-                         !string.Equals(shell.TypeName, "IFCCONNECTEDFACESET", StringComparison.Ordinal)) ||
+                        !entities.TryGetValue(shells[s].RefId, out StepEntity? shell)) {
+                        throw Abort(IfcStatus.InvalidFormat, ownerType + " #" + item.Id + " references invalid shell/face set.");
+                    }
+                    bool isClosed = string.Equals(shell.TypeName, "IFCCLOSEDSHELL", StringComparison.Ordinal);
+                    bool isOpen = string.Equals(shell.TypeName, "IFCOPENSHELL", StringComparison.Ordinal);
+                    bool isConnected = string.Equals(shell.TypeName, "IFCCONNECTEDFACESET", StringComparison.Ordinal);
+                    if (isConnected && !isFaceBased) {
+                        AddWarning("Skipped IFCCONNECTEDFACESET #" + shell.Id + " inside " + ownerType + " #" + item.Id + " (expected IFCCLOSEDSHELL or IFCOPENSHELL).");
+                        continue;
+                    }
+                    if ((!isClosed && !isOpen && !isConnected) ||
                         shell.Args.Count < 1 ||
                         shell.Args[0].Kind != StepValueKind.List ||
                         shell.Args[0].ListValue == null) {
@@ -1042,18 +1065,55 @@ namespace g3
             private static int PickLargestAreaLoop(List<(List<Vector3d> pts, List<int> vids, bool isOuter)> loops)
             {
                 // Shared power-of-two scale across all loops prevents overflow/underflow at 2^+-540.
+                // If any relative difference overflows, pre-scale vertices by maxCoord before subtracting.
                 double maxAbs = 0.0;
+                double maxCoord = 0.0;
+                bool anyDiffOverflow = false;
                 for (int i = 0; i < loops.Count; ++i) {
                     var pts = loops[i].pts;
                     if (pts.Count == 0) continue;
                     Vector3d o = pts[0];
+                    double om = Math.Max(Math.Abs(o.x), Math.Max(Math.Abs(o.y), Math.Abs(o.z)));
+                    if (om > maxCoord) maxCoord = om;
                     for (int k = 1; k < pts.Count; ++k) {
-                        Vector3d d = pts[k] - o;
-                        if (!CadInternalMath.IsFinite(d)) continue;
+                        Vector3d p = pts[k];
+                        double pm = Math.Max(Math.Abs(p.x), Math.Max(Math.Abs(p.y), Math.Abs(p.z)));
+                        if (pm > maxCoord) maxCoord = pm;
+                        Vector3d d = p - o;
+                        if (!CadInternalMath.IsFinite(d)) {
+                            anyDiffOverflow = true;
+                            continue;
+                        }
                         double m = Math.Max(Math.Abs(d.x), Math.Max(Math.Abs(d.y), Math.Abs(d.z)));
                         if (m > maxAbs) maxAbs = m;
                     }
                 }
+
+                if (anyDiffOverflow) {
+                    if (!(maxCoord > 0.0) || !CadInternalMath.IsFinite(maxCoord))
+                        return 0;
+                    double sc = CadInternalMath.Pow2Inv(maxCoord);
+                    int bestScaledIdx = 0;
+                    double bestScaledLen = -1.0;
+                    for (int i = 0; i < loops.Count; ++i) {
+                        var pts = loops[i].pts;
+                        if (pts.Count < 3) continue;
+                        Vector3d oS = pts[0] * sc;
+                        Vector3d n = Vector3d.Zero;
+                        for (int k = 1; k + 1 < pts.Count; ++k) {
+                            Vector3d a = pts[k] * sc - oS;
+                            Vector3d b = pts[k + 1] * sc - oS;
+                            n += a.Cross(b);
+                        }
+                        double len = n.LengthSquared;
+                        if (len > bestScaledLen) {
+                            bestScaledLen = len;
+                            bestScaledIdx = i;
+                        }
+                    }
+                    return bestScaledIdx;
+                }
+
                 if (!(maxAbs > 0.0))
                     return 0;
 

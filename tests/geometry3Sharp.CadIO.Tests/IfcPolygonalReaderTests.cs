@@ -496,5 +496,137 @@ namespace geometry3Sharp.CadIO.Tests
                 Footer;
             Assert.Equal(IfcStatus.CyclicPlacement, IfcPolygonalReader.ReadString(cycleIfc).Status);
         }
+
+        [Fact]
+        public void MappedItem_Depth32BinaryDag_EmptyOrSkippedLeaf_ReturnsLimitExceeded()
+        {
+            foreach (bool withSkippedLeaf in new[] { false, true }) {
+                var sb = new System.Text.StringBuilder();
+                sb.Append(Header);
+                int leafRepId = 900;
+                if (withSkippedLeaf) {
+                    sb.Append("#901=IFCEXTRUDEDAREASOLID($,$,$,1.);\n");
+                    sb.Append('#').Append(leafRepId).Append("=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#901));\n");
+                } else {
+                    sb.Append('#').Append(leafRepId).Append("=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',());\n");
+                }
+
+                int nextRepId = leafRepId;
+                for (int level = 31; level >= 0; --level) {
+                    int mapId = 100 + level * 4;
+                    int m1 = mapId + 1;
+                    int m2 = mapId + 2;
+                    int repId = mapId + 3;
+                    sb.Append('#').Append(mapId).Append("=IFCREPRESENTATIONMAP($,#").Append(nextRepId).Append(");\n");
+                    sb.Append('#').Append(m1).Append("=IFCMAPPEDITEM(#").Append(mapId).Append(",$);\n");
+                    sb.Append('#').Append(m2).Append("=IFCMAPPEDITEM(#").Append(mapId).Append(",$);\n");
+                    sb.Append('#').Append(repId).Append("=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#").Append(m1).Append(",#").Append(m2).Append("));\n");
+                    nextRepId = repId;
+                }
+                sb.Append("#1=IFCPRODUCTDEFINITIONSHAPE($,$,(#").Append(nextRepId).Append("));\n");
+                sb.Append("#2=IFCWALL('g',$,'Dag',$,$,$,#1,$);\n");
+                sb.Append(Footer);
+
+                IfcReadResult r = IfcPolygonalReader.ReadString(
+                    sb.ToString(),
+                    new IfcReadOptions { MaxEntities = 200, MaxNestingDepth = 64 });
+                Assert.Equal(IfcStatus.LimitExceeded, r.Status);
+            }
+        }
+
+        [Fact]
+        public void MappedItem_MixedExponentMirroredNonUniformScale_FlipsWindingCorrectly()
+        {
+            // Scale = (-1e100, 1e-100, 1e-100) on pre-scaled unit box yields finite [-1,0]x[0,1]x[0,1] with positive volume +1.
+            string ifc = Header +
+                "#1=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.E-100,0.,0.),(1.E-100,1.E100,0.),(0.,1.E100,0.)," +
+                "(0.,0.,1.E100),(1.E-100,0.,1.E100),(1.E-100,1.E100,1.E100),(0.,1.E100,1.E100)));\n" +
+                "#2=IFCTRIANGULATEDFACESET(#1,$,.T.,((1,4,3),(1,3,2),(5,6,7),(5,7,8),(1,2,6),(1,6,5)," +
+                "(4,8,7),(4,7,3),(1,5,8),(1,8,4),(2,3,7),(2,7,6)),$);\n" +
+                "#3=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#2));\n" +
+                "#4=IFCREPRESENTATIONMAP($,#3);\n" +
+                "#5=IFCDIRECTION((1.,0.,0.));\n" +
+                "#6=IFCDIRECTION((0.,1.,0.));\n" +
+                "#7=IFCCARTESIANPOINT((0.,0.,0.));\n" +
+                "#8=IFCDIRECTION((0.,0.,1.));\n" +
+                "#9=IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM(#5,#6,#7,-1.E100,#8,1.E-100,1.E-100);\n" +
+                "#10=IFCMAPPEDITEM(#4,#9);\n" +
+                "#11=IFCSHAPEREPRESENTATION($,'Body','MappedRepresentation',(#10));\n" +
+                "#12=IFCPRODUCTDEFINITIONSHAPE($,$,(#11));\n" +
+                "#13=IFCWALL('g',$,'ExtremeMirror',$,$,$,#12,$);\n" +
+                Footer;
+
+            IfcReadResult r = IfcPolygonalReader.ReadString(ifc);
+            Assert.True(r.Ok, r.Error);
+            IfcMeshElement elem = Assert.Single(r.Model.Elements);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(elem.Mesh));
+            Vector2d va = MeshMeasurements.VolumeArea(elem.Mesh, elem.Mesh.TriangleIndices(), elem.Mesh.GetVertex);
+            Assert.True(Math.Abs(va.x - 1.0) < 1e-12, "Expected volume +1, got " + va.x);
+            Assert.True((elem.Mesh.CachedBounds.Min - new Vector3d(-1.0, 0.0, 0.0)).Length < 1e-12);
+            Assert.True((elem.Mesh.CachedBounds.Max - new Vector3d(0.0, 1.0, 1.0)).Length < 1e-12);
+        }
+
+        [Fact]
+        public void ShellBasedSurfaceModel_SkipsConnectedFaceSetWithWarning_AndOverflowLoopSelection()
+        {
+            string ifc = Header +
+                "#1=IFCCARTESIANPOINT((0.,0.,0.));\n" +
+                "#2=IFCCARTESIANPOINT((1.,0.,0.));\n" +
+                "#3=IFCCARTESIANPOINT((0.,1.,0.));\n" +
+                "#4=IFCPOLYLOOP((#1,#2,#3));\n" +
+                "#5=IFCFACEOUTERBOUND(#4,.T.);\n" +
+                "#6=IFCFACE((#5));\n" +
+                "#7=IFCCONNECTEDFACESET((#6));\n" +
+                "#8=IFCSHELLBASEDSURFACEMODEL((#7));\n" +
+                // Face with no IFCFACEOUTERBOUND: small triangle vs overflowing quad (-1e308 to +1e308).
+                "#10=IFCCARTESIANPOINT((-1.E308,-1.E308,0.));\n" +
+                "#11=IFCCARTESIANPOINT((1.E308,-1.E308,0.));\n" +
+                "#12=IFCCARTESIANPOINT((1.E308,1.E308,0.));\n" +
+                "#13=IFCCARTESIANPOINT((-1.E308,1.E308,0.));\n" +
+                "#14=IFCPOLYLOOP((#10,#11,#12,#13));\n" +
+                "#15=IFCFACEBOUND(#14,.T.);\n" +
+                "#16=IFCFACEBOUND(#4,.T.);\n" +
+                "#17=IFCFACE((#16,#15));\n" +
+                "#18=IFCCONNECTEDFACESET((#17));\n" +
+                "#19=IFCFACEBASEDSURFACEMODEL((#18));\n" +
+                Footer;
+
+            IfcReadResult r = IfcPolygonalReader.ReadString(ifc);
+            Assert.True(r.Ok, r.Error);
+            Assert.Contains(r.Warnings, w => w.Contains("IFCCONNECTEDFACESET") && w.Contains("IFCSHELLBASEDSURFACEMODEL"));
+            // Shell-based model skipped its only IFCCONNECTEDFACESET, leaving 0 triangles on #8.
+            IfcMeshElement shellElem = null;
+            IfcMeshElement faceElem = null;
+            for (int i = 0; i < r.Model.Elements.Count; ++i) {
+                if (r.Model.Elements[i].EntityId == 8) shellElem = r.Model.Elements[i];
+                if (r.Model.Elements[i].EntityId == 19) faceElem = r.Model.Elements[i];
+            }
+            Assert.NotNull(shellElem);
+            Assert.Equal(0, shellElem.Mesh.TriangleCount);
+            // Face-based model accepted IFCCONNECTEDFACESET without aborting on overflowing loop differences.
+            Assert.NotNull(faceElem);
+        }
+
+        [Fact]
+        public void SkippedRepItems_MoreThan256DistinctTypes_CapsIntoOtherBucket()
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append(Header);
+            var refs = new System.Text.StringBuilder();
+            for (int i = 1; i <= 265; ++i) {
+                if (i > 1) refs.Append(',');
+                sb.Append('#').Append(i).Append("=IFCCUSTOMSKIP").Append(i).Append("($);\n");
+                refs.Append('#').Append(i);
+            }
+            sb.Append("#500=IFCSHAPEREPRESENTATION($,'Body','Misc',(").Append(refs).Append("));\n");
+            sb.Append("#501=IFCPRODUCTDEFINITIONSHAPE($,$,(#500));\n");
+            sb.Append("#502=IFCWALL('g',$,'ManySkipped',$,$,$,#501,$);\n");
+            sb.Append(Footer);
+
+            IfcReadResult r = IfcPolygonalReader.ReadString(sb.ToString(), new IfcReadOptions { MaxWarnings = 500 });
+            Assert.True(r.Ok, r.Error);
+            Assert.True(r.Warnings.Count <= 256, "Expected <= 256 distinct skipped warnings, got " + r.Warnings.Count);
+            Assert.Contains(r.Warnings, w => w.Contains("'<other>'"));
+        }
     }
 }

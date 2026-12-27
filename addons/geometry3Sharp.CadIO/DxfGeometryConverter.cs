@@ -213,6 +213,10 @@ namespace g3
                 return null;
             }
             double sweep = (end - start) % MathUtil.TwoPI;
+            if (!CadInternalMath.IsFinite(sweep)) {
+                skipReason = "ELLIPSE with non-finite parameter sweep";
+                return null;
+            }
             if (sweep <= 0.0) sweep += MathUtil.TwoPI;
             isClosed = Math.Abs(sweep - MathUtil.TwoPI) <= 1e-9;
 
@@ -422,22 +426,26 @@ namespace g3
             public readonly bool FlipsOrientation;
 
             public Affine3d(Matrix3d linear, Vector3d translation)
+                : this(linear, translation, ComputeFlipsOrientation(linear))
+            {
+            }
+
+            public Affine3d(Matrix3d linear, Vector3d translation, bool flipsOrientation)
             {
                 Linear = linear;
                 Translation = translation;
-                double maxAbs = 0.0;
-                maxAbs = Math.Max(maxAbs, Math.Max(Math.Abs(linear.Row0.x), Math.Max(Math.Abs(linear.Row0.y), Math.Abs(linear.Row0.z))));
-                maxAbs = Math.Max(maxAbs, Math.Max(Math.Abs(linear.Row1.x), Math.Max(Math.Abs(linear.Row1.y), Math.Abs(linear.Row1.z))));
-                maxAbs = Math.Max(maxAbs, Math.Max(Math.Abs(linear.Row2.x), Math.Max(Math.Abs(linear.Row2.y), Math.Abs(linear.Row2.z))));
-                if (maxAbs > 0.0 && CadInternalMath.IsFinite(maxAbs)) {
-                    double s = CadInternalMath.Pow2Inv(maxAbs);
-                    Vector3d r0 = linear.Row0 * s;
-                    Vector3d r1 = linear.Row1 * s;
-                    Vector3d r2 = linear.Row2 * s;
-                    FlipsOrientation = r0.Dot(r1.Cross(r2)) < 0.0;
-                } else {
-                    FlipsOrientation = false;
-                }
+                FlipsOrientation = flipsOrientation;
+            }
+
+            private static bool ComputeFlipsOrientation(Matrix3d linear)
+            {
+                // Normalize each row independently so mixed extreme scales (e.g. -1e100, 1e-100, 1e-100) do not underflow.
+                Vector3d r0 = CadInternalMath.ScaleAndNormalize(linear.Row0, out double l0);
+                Vector3d r1 = CadInternalMath.ScaleAndNormalize(linear.Row1, out double l1);
+                Vector3d r2 = CadInternalMath.ScaleAndNormalize(linear.Row2, out double l2);
+                if (!(l0 > 0.0) || !(l1 > 0.0) || !(l2 > 0.0))
+                    return false;
+                return r0.Dot(r1.Cross(r2)) < 0.0;
             }
 
             public Vector3d Apply(Vector3d p) => Linear * p + Translation;
@@ -498,7 +506,7 @@ namespace g3
                         }
                     }
 
-                    var rootXform = new Affine3d(Matrix3d.Identity, -originOffset);
+                    var rootXform = new Affine3d(Matrix3d.Identity, -originOffset, false);
                     ProcessEntities(doc.Entities, rootXform, depth: 0);
 
                     List<GeneralPolygon2d> polygons = BuildNestedPolygons(closedLoops);
@@ -705,7 +713,8 @@ namespace g3
                 Matrix3d localLinear = basis * rs;
                 Vector3d arrayOffset = rz * new Vector3d(col * ins.ColumnSpacing, row * ins.RowSpacing, 0.0);
                 Vector3d localTrans = basis * (ins.Position + arrayOffset) - localLinear * block.BasePoint;
-                return new Affine3d(parent.Linear * localLinear, parent.Linear * localTrans + parent.Translation);
+                bool flips = parent.FlipsOrientation ^ ((ins.Scale.x < 0.0) ^ (ins.Scale.y < 0.0) ^ (ins.Scale.z < 0.0));
+                return new Affine3d(parent.Linear * localLinear, parent.Linear * localTrans + parent.Translation, flips);
             }
 
             private void EmitLine(DxfLine line, Affine3d xform)

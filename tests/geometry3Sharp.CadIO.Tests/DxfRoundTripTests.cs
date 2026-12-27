@@ -116,6 +116,7 @@ namespace geometry3Sharp.CadIO.Tests
                 Assert.True(writeRes.Ok, writeRes.Error);
             }
             Assert.Contains(writeRes.Warnings, w => w.Contains("AC1027") && w.Contains("AC1009"));
+            Assert.Contains(writeRes.Warnings, w => w.Contains("$INSUNITS"));
             Assert.Contains(writeRes.Warnings, w => w.Contains("ELLIPSE"));
             Assert.Contains(writeRes.Warnings, w => w.Contains("SPLINE"));
 
@@ -125,7 +126,7 @@ namespace geometry3Sharp.CadIO.Tests
             DxfDocument rt = read.Document;
 
             Assert.Equal("AC1009", rt.Header.AcadVersion);
-            Assert.Equal(6, rt.Header.InsUnits);
+            Assert.Equal(0, rt.Header.InsUnits);
             Assert.Equal(doc.Header.ExtMin.Value, rt.Header.ExtMin.Value);
             Assert.Equal(doc.Header.ExtMax.Value, rt.Header.ExtMax.Value);
 
@@ -862,11 +863,20 @@ namespace geometry3Sharp.CadIO.Tests
             List<(int code, string val)> lwPairs = pairs.GetRange(entStart + 1, seqEnd - entStart);
             Assert.Contains((66, "1"), lwPairs);
             Assert.Contains((70, "1"), lwPairs);
+            Assert.Contains((30, "2.5"), lwPairs);
             Assert.Contains((40, "0.25"), lwPairs);
             Assert.Contains((41, "0.5"), lwPairs);
             Assert.Contains((42, "1"), lwPairs);
             Assert.Equal(3, lwPairs.FindAll(p => p.code == 0 && p.val == "VERTEX").Count);
             Assert.Equal((8, "WALLS"), pairs[seqEnd + 1]);
+
+            // BLOCKS section contains BLOCK BLK1 and matching ENDBLK.
+            int blocksStart = pairs.FindIndex(p => p.code == 2 && p.val == "BLOCKS");
+            int blocksEnd = pairs.FindIndex(blocksStart, p => p.code == 0 && p.val == "ENDSEC");
+            List<(int code, string val)> blockPairs = pairs.GetRange(blocksStart, blocksEnd - blocksStart + 1);
+            Assert.Contains((0, "BLOCK"), blockPairs);
+            Assert.Contains((2, "BLK1"), blockPairs);
+            Assert.Contains((0, "ENDBLK"), blockPairs);
 
             // Second entity is closed 3D POLYLINE (70=9) with VERTEX 70=32.
             int pl3Start = seqEnd + 2;
@@ -887,6 +897,23 @@ namespace geometry3Sharp.CadIO.Tests
             int lastV = elPairs.FindLastIndex(p => p.code == 0 && p.val == "VERTEX");
             Assert.NotEqual(elPairs[firstV + 2], elPairs[lastV + 2]); // distinct X or Y from vertex 0
 
+            // Fourth entity is open SPLINE lowered to 3D POLYLINE (70=8) with VERTEX 70=32 and SEQEND.
+            int spStart = elEnd + 2;
+            Assert.Equal((0, "POLYLINE"), pairs[spStart]);
+            int spEnd = pairs.FindIndex(spStart, p => p.code == 0 && p.val == "SEQEND");
+            List<(int code, string val)> spPairs = pairs.GetRange(spStart, spEnd - spStart + 1);
+            Assert.Contains((70, "8"), spPairs);
+            Assert.Contains((70, "32"), spPairs);
+            Assert.True(spPairs.FindAll(p => p.code == 0 && p.val == "VERTEX").Count >= 2);
+            Assert.Equal((0, "SEQEND"), spPairs[spPairs.Count - 1]);
+
+            // Fifth entity is INSERT referencing BLK1.
+            int insStart = spEnd + 2;
+            Assert.Equal((0, "INSERT"), pairs[insStart]);
+            int insEnd = pairs.FindIndex(insStart + 1, p => p.code == 0);
+            List<(int code, string val)> insPairs = pairs.GetRange(insStart, insEnd - insStart);
+            Assert.Contains((2, "BLK1"), insPairs);
+
             // WriteMesh emits 3DFACEs and records a warning naming MESH.
             using (var ms = new MemoryStream()) {
                 DxfWriteResult mwr = DxfWriter.WriteMesh(ms, MakeUnitBox());
@@ -896,6 +923,56 @@ namespace geometry3Sharp.CadIO.Tests
                 List<(int code, string val)> mPairs = ParseRawPairs(mText);
                 Assert.Equal(12, mPairs.FindAll(p => p.code == 0 && p.val == "3DFACE").Count);
             }
+        }
+
+        [Fact]
+        public void InsertMixedExponentMirror_AndDxfWriterValidationWarnings()
+        {
+            // B3: Scale = (-1e100, 1e-100, 1e-100) on pre-scaled triangle yields finite (0,0,0), (-1,0,0), (0,1,0) flipped to +Z.
+            var doc = new DxfDocument();
+            var blk = new DxfBlock("EXTREME");
+            blk.Entities.Add(new Dxf3DFace {
+                V0 = new Vector3d(0, 0, 0),
+                V1 = new Vector3d(1e-100, 0, 0),
+                V2 = new Vector3d(0, 1e100, 0),
+                V3 = new Vector3d(0, 1e100, 0),
+                IsQuad = false
+            });
+            doc.Blocks["EXTREME"] = blk;
+            doc.Entities.Add(new DxfInsert { BlockName = "EXTREME", Scale = new Vector3d(-1e100, 1e-100, 1e-100) });
+
+            DxfConvertResult res = DxfGeometryConverter.Convert(doc);
+            Assert.True(res.Ok, res.Error);
+            Assert.Equal(1, res.Mesh.TriangleCount);
+            Index3i t = res.Mesh.GetTriangle(0);
+            Vector3d n = (res.Mesh.GetVertex(t.b) - res.Mesh.GetVertex(t.a)).Cross(res.Mesh.GetVertex(t.c) - res.Mesh.GetVertex(t.a));
+            Assert.True(n.z > 0.5, "Expected flipped +Z normal near +1, got " + n.z);
+
+            // N4: Empty DxfInsert.BlockName is rejected.
+            var emptyIns = new DxfDocument();
+            emptyIns.Entities.Add(new DxfInsert { BlockName = "" });
+            using (var ms = new MemoryStream())
+                Assert.Equal(DxfStatus.InvalidFormat, DxfWriter.Write(ms, emptyIns).Status);
+
+            // N4: Stripping polyface/polygon mesh flag bits (16|64) emits a warning.
+            var flagDoc = new DxfDocument();
+            var flagPl = new DxfPolyline { Flags = 64 | 16, Is3D = false };
+            flagPl.Vertices.Add(new Vector3d(0, 0, 0));
+            flagPl.Vertices.Add(new Vector3d(1, 0, 0));
+            flagDoc.Entities.Add(flagPl);
+            using (var ms = new MemoryStream()) {
+                DxfWriteResult fwr = DxfWriter.Write(ms, flagDoc);
+                Assert.True(fwr.Ok, fwr.Error);
+                Assert.Contains(fwr.Warnings, w => w.Contains("16|64"));
+            }
+
+            // N4: Non-finite z on a 2D polyline vertex is rejected even though 2D output writes Elevation.
+            var badZDoc = new DxfDocument();
+            var badZPl = new DxfPolyline { Is3D = false, Elevation = 1.0 };
+            badZPl.Vertices.Add(new Vector3d(0, 0, double.NaN));
+            badZDoc.Entities.Add(badZPl);
+            using (var ms = new MemoryStream())
+                Assert.Equal(DxfStatus.NonFiniteValue, DxfWriter.Write(ms, badZDoc).Status);
         }
 
         [Fact]
@@ -1021,17 +1098,27 @@ namespace geometry3Sharp.CadIO.Tests
                     ms.WriteByte((byte)((v >> 16) & 0xFF));
                     ms.WriteByte((byte)((v >> 24) & 0xFF));
                 };
+                Action<int, long> wl = (code, v) => {
+                    writeCode(code);
+                    for (int shift = 0; shift < 64; shift += 8)
+                        ms.WriteByte((byte)((v >> shift) & 0xFF));
+                };
 
                 ws(999, "synthetic binary DXF comment");
                 ws(0, "SECTION"); ws(2, "HEADER");
                 ws(9, "$ACADVER"); ws(1, isR13 ? "AC1015" : "AC1009");
                 if (isR13) {
-                    // Exercise R13+ 2-byte group codes including 280 (int16) and 310 (binary chunk).
+                    // Exercise R13+ 2-byte group codes including 160 (int64), 280 (int16), 290 (bool byte), 310 & 1004 (binary chunks).
+                    wl(160, 0x0102030405060708L);
+                    writeCode(290); ms.WriteByte(1);
                     writeCode(310); ms.WriteByte(3); ms.WriteByte(0xAA); ms.WriteByte(0xBB); ms.WriteByte(0xCC);
+                    writeCode(1004); ms.WriteByte(2); ms.WriteByte(0xDE); ms.WriteByte(0xAD);
                     wh(280, 0);
                 } else {
-                    // Exercise pre-R13 0xFF escape for extended code >= 255.
+                    // Exercise pre-R13 0xFF escape for extended codes >= 255.
                     wh(280, 0);
+                    writeCode(290); ms.WriteByte(1);
+                    writeCode(1004); ms.WriteByte(2); ms.WriteByte(0xDE); ms.WriteByte(0xAD);
                 }
                 ws(0, "ENDSEC");
 

@@ -73,11 +73,13 @@ namespace g3
                 return DxfWriteResult.Fail(DxfStatus.InvalidFormat, "Document is null.");
 
             try {
-                using (var writer = new StreamWriter(stream, Utf8NoBom, 4096, leaveOpen: true) { NewLine = "\n" }) {
-                    DxfWriteResult res = Write(writer, document, cancellationToken);
+                var writer = new StreamWriter(stream, Utf8NoBom, 4096, leaveOpen: true) { NewLine = "\n" };
+                DxfWriteResult res = Write(writer, document, cancellationToken);
+                if (res.Ok) {
                     writer.Flush();
-                    return res;
+                    writer.Dispose();
                 }
+                return res;
             } catch (OperationCanceledException) {
                 return DxfWriteResult.Fail(DxfStatus.Cancelled, "DXF writing was cancelled.");
             } catch (IOException ex) {
@@ -107,7 +109,7 @@ namespace g3
             }
         }
 
-        /// <summary>Serializes <paramref name="document"/> to an ASCII R12 DXF string; throws on invalid or non-finite content.</summary>
+        /// <summary>Serializes <paramref name="document"/> to an ASCII R12 DXF string; throws on invalid, non-finite, or cancelled content.</summary>
         public static string WriteToString(DxfDocument document, CancellationToken cancellationToken = default)
         {
             if (document == null)
@@ -115,6 +117,8 @@ namespace g3
             var sb = new StringBuilder();
             using (var sw = new StringWriter(sb) { NewLine = "\n" }) {
                 DxfWriteResult res = Write(sw, document, cancellationToken);
+                if (res.Status == DxfStatus.Cancelled)
+                    throw new OperationCanceledException(res.Error ?? "DXF writing was cancelled.", cancellationToken);
                 if (!res.Ok)
                     throw new InvalidOperationException(res.Error ?? ("DXF write failed: " + res.Status));
             }
@@ -416,8 +420,7 @@ namespace g3
                 Pair(9, "$INSBASE");
                 Point3(10, Vector3d.Zero);
                 if (header.InsUnits != 0) {
-                    Pair(9, "$INSUNITS");
-                    Pair(70, header.InsUnits);
+                    warnings.Add("Omitted post-R12 header variable $INSUNITS (" + CadInternalMath.FormatInt(header.InsUnits) + ") for R12 (" + R12Version + ") output.");
                 }
                 if (header.ExtMin.HasValue) {
                     Pair(9, "$EXTMIN");
@@ -430,9 +433,10 @@ namespace g3
                 Pair(0, "ENDSEC");
             }
 
-            private static void CollectEntityRefs(List<DxfEntity> entities, HashSet<string> seenLayers, List<DxfLayer> orderedLayers, HashSet<string> seenLineTypes, List<string> orderedLineTypes)
+            private void CollectEntityRefs(List<DxfEntity> entities, HashSet<string> seenLayers, List<DxfLayer> orderedLayers, HashSet<string> seenLineTypes, List<string> orderedLineTypes)
             {
                 for (int i = 0; i < entities.Count; ++i) {
+                    cancellationToken.ThrowIfCancellationRequested();
                     DxfEntity e = entities[i];
                     if (e == null) continue;
                     string layerName = string.IsNullOrEmpty(e.Layer) ? "0" : e.Layer;
@@ -623,6 +627,7 @@ namespace g3
                 Point3(10, Vector3d.Zero);
                 Pair(70, isClosed ? 9 : 8);
                 for (int i = 0; i < pts.Count; ++i) {
+                    cancellationToken.ThrowIfCancellationRequested();
                     Pair(0, "VERTEX");
                     Pair(8, layer);
                     Point3(10, pts[i]);
@@ -676,6 +681,7 @@ namespace g3
                         Pair(70, lw.IsClosed ? 1 : 0);
                         WriteExtrusion(lw.Extrusion);
                         for (int i = 0; i < lw.Vertices.Count; ++i) {
+                            cancellationToken.ThrowIfCancellationRequested();
                             DxfLwPolylineVertex v = lw.Vertices[i];
                             Pair(0, "VERTEX");
                             Pair(8, layer);
@@ -703,6 +709,8 @@ namespace g3
                             warnings.Add("Skipped empty POLYLINE with zero vertices.");
                             break;
                         }
+                        if ((pl.Flags & (16 | 64)) != 0)
+                            warnings.Add("Stripped polyface/polygon mesh flag bits (16|64) from POLYLINE for R12 curve output.");
                         int flags = pl.Flags & ~(16 | 64);
                         if (pl.IsClosed) flags |= 1; else flags &= ~1;
                         if (pl.Is3D) flags |= 8; else flags &= ~8;
@@ -714,7 +722,10 @@ namespace g3
                         Pair(70, flags);
                         WriteExtrusion(pl.Extrusion);
                         for (int i = 0; i < pl.Vertices.Count; ++i) {
+                            cancellationToken.ThrowIfCancellationRequested();
                             Vector3d v = pl.Vertices[i];
+                            if (!pl.Is3D)
+                                RequireFinite(v.z, 30);
                             Pair(0, "VERTEX");
                             Pair(8, layer);
                             Point3(10, pl.Is3D ? v : new Vector3d(v.x, v.y, pl.Elevation));
@@ -832,6 +843,8 @@ namespace g3
                         break;
 
                     case DxfInsert ins:
+                        if (string.IsNullOrEmpty(ins.BlockName))
+                            throw new WriteAbortException(DxfStatus.InvalidFormat, "INSERT block name is empty.");
                         Pair(0, "INSERT");
                         WriteCommon(ins);
                         Pair(2, ins.BlockName);

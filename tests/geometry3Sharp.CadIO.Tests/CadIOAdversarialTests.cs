@@ -441,6 +441,156 @@ namespace geometry3Sharp.CadIO.Tests
             }
         }
 
+        [Fact]
+        public void DxfReader_BinaryDxf_R2007PlusRejected_Truncated310AndEscapeHandled()
+        {
+            byte[] magic = Encoding.ASCII.GetBytes("AutoCAD Binary DXF\r\n\x1a\0");
+
+            // AC1021 (R2007+) with group code 280 must return BinaryDxfUnsupported immediately.
+            using (var ms = new MemoryStream()) {
+                ms.Write(magic, 0, magic.Length);
+                WriteBinStr(ms, true, 0, "SECTION");
+                WriteBinStr(ms, true, 2, "HEADER");
+                WriteBinStr(ms, true, 9, "$ACADVER");
+                WriteBinStr(ms, true, 1, "AC1021");
+                WriteBinCode(ms, true, 280);
+                ms.WriteByte(0);
+                WriteBinStr(ms, true, 0, "ENDSEC");
+                WriteBinStr(ms, true, 0, "EOF");
+                ms.Position = 0;
+                Assert.Equal(DxfStatus.BinaryDxfUnsupported, DxfReader.Read(ms).Status);
+            }
+
+            // Truncated 310 binary chunk payload must fail cleanly with InvalidFormat.
+            using (var ms = new MemoryStream()) {
+                ms.Write(magic, 0, magic.Length);
+                WriteBinStr(ms, true, 0, "SECTION");
+                WriteBinStr(ms, true, 2, "HEADER");
+                WriteBinCode(ms, true, 310);
+                ms.WriteByte(10); // claims 10 bytes, provides only 2
+                ms.WriteByte(0xAA);
+                ms.WriteByte(0xBB);
+                ms.Position = 0;
+                Assert.Equal(DxfStatus.InvalidFormat, DxfReader.Read(ms).Status);
+            }
+
+            // Pre-R13 truncated 0xFF extended escape code (only 1 byte after 0xFF) must fail cleanly.
+            using (var ms = new MemoryStream()) {
+                ms.Write(magic, 0, magic.Length);
+                ms.WriteByte(0xFF);
+                ms.WriteByte(0x18);
+                ms.Position = 0;
+                Assert.Equal(DxfStatus.InvalidFormat, DxfReader.Read(ms).Status);
+            }
+        }
+
+        [Fact]
+        public void DxfReader_OutOfOrderNonFiniteCodes_SkippedBucketCap_AndEllipseSweepOverflow()
+        {
+            string[] badOutOfOrder = {
+                "0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\n0\n40\nNaN\n10\n0\n20\n0\n0\nENDSEC\n0\nEOF\n",
+                "0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\n0\n41\nInf\n10\n0\n20\n0\n0\nENDSEC\n0\nEOF\n",
+                "0\nSECTION\n2\nENTITIES\n0\nSPLINE\n8\n0\n20\nNaN\n10\n0\n20\n0\n0\nENDSEC\n0\nEOF\n",
+                "0\nSECTION\n2\nENTITIES\n0\nSPLINE\n8\n0\n30\n-Inf\n10\n0\n20\n0\n0\nENDSEC\n0\nEOF\n",
+                "0\nSECTION\n2\nENTITIES\n0\nSPLINE\n8\n0\n21\nNaN\n11\n0\n21\n0\n0\nENDSEC\n0\nEOF\n",
+                "0\nSECTION\n2\nENTITIES\n0\nSPLINE\n8\n0\n31\nInf\n11\n0\n21\n0\n0\nENDSEC\n0\nEOF\n"
+            };
+            foreach (string bad in badOutOfOrder)
+                Assert.Equal(DxfStatus.NonFiniteValue, DxfReader.ReadString(bad).Status);
+
+            // >256 distinct skipped DXF entity types cap into "<other>".
+            var sb = new StringBuilder();
+            sb.Append("0\nSECTION\n2\nENTITIES\n");
+            for (int i = 1; i <= 265; ++i)
+                sb.Append("0\nUNSUP_").Append(i).Append("\n8\n0\n");
+            sb.Append("0\nENDSEC\n0\nEOF\n");
+            DxfReadResult sr = DxfReader.ReadString(sb.ToString(), new DxfReadOptions { MaxWarnings = 500 });
+            Assert.True(sr.Ok, sr.Error);
+            Assert.True(sr.Warnings.Count <= 256, "Expected <= 256 skipped warnings, got " + sr.Warnings.Count);
+            Assert.Contains(sr.Warnings, w => w.Contains("'<other>'"));
+
+            // Ellipse whose end - start overflows double (sweep becomes NaN) is skipped cleanly with warning.
+            var ovfDoc = new DxfDocument();
+            ovfDoc.Entities.Add(new DxfEllipse {
+                Center = Vector3d.Zero,
+                MajorAxisEndpoint = new Vector3d(2, 0, 0),
+                MinorToMajorRatio = 0.5,
+                StartParameter = -1e308,
+                EndParameter = 1e308
+            });
+            DxfConvertResult conv = DxfGeometryConverter.Convert(ovfDoc);
+            Assert.True(conv.Ok, conv.Error);
+            Assert.Empty(conv.PolyLines3d);
+            Assert.Contains(conv.Warnings, w => w.Contains("non-finite parameter sweep"));
+        }
+
+        [Fact]
+        public void DxfWriter_MidWriteCancellation_DoesNotFlushStream_AndThrowsFromWriteToString()
+        {
+            var doc = new DxfDocument();
+            var lw = new DxfLwPolyline { Layer = "0" };
+            for (int i = 0; i < 500; ++i)
+                lw.Vertices.Add(new DxfLwPolylineVertex(new Vector2d(i, i * 0.5)));
+            doc.Entities.Add(lw);
+
+            var cts = new CancellationTokenSource();
+            using (var tw = new CancelAfterWritesTextWriter(10, cts)) {
+                DxfWriteResult res = DxfWriter.Write(tw, doc, cts.Token);
+                Assert.Equal(DxfStatus.Cancelled, res.Status);
+            }
+
+            // Stream overload must return Cancelled and must not flush the buffered StreamWriter tail.
+            var cts2 = new CancellationTokenSource();
+            var backing = new CancelOnWriteStream(cts2);
+            DxfWriteResult sRes = DxfWriter.Write(backing, doc, cts2.Token);
+            Assert.Equal(DxfStatus.Cancelled, sRes.Status);
+            Assert.Equal(1, backing.WriteCalls);
+            Assert.Equal(backing.BytesAtCancel, backing.Length);
+
+            // WriteToString must throw OperationCanceledException when cancelled.
+            var preCancelled = new CancellationTokenSource();
+            preCancelled.Cancel();
+            Assert.Throws<OperationCanceledException>(() => DxfWriter.WriteToString(doc, preCancelled.Token));
+        }
+
+        private sealed class CancelAfterWritesTextWriter : TextWriter
+        {
+            private readonly int limit;
+            private readonly CancellationTokenSource cts;
+            private int count;
+            public CancelAfterWritesTextWriter(int limit, CancellationTokenSource cts) { this.limit = limit; this.cts = cts; }
+            public override Encoding Encoding => Encoding.UTF8;
+            public override void Write(char value) { if (++count >= limit) cts.Cancel(); }
+            public override void Write(string value) { if (++count >= limit) cts.Cancel(); }
+        }
+
+        private sealed class CancelOnWriteStream : Stream
+        {
+            private readonly CancellationTokenSource cts;
+            private readonly MemoryStream inner = new MemoryStream();
+            public int WriteCalls { get; private set; }
+            public long BytesAtCancel { get; private set; }
+            public CancelOnWriteStream(CancellationTokenSource cts) { this.cts = cts; }
+            public override bool CanRead => false;
+            public override bool CanSeek => false;
+            public override bool CanWrite => true;
+            public override long Length => inner.Length;
+            public override long Position { get => inner.Position; set => throw new NotSupportedException(); }
+            public override void Flush() => inner.Flush();
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                ++WriteCalls;
+                inner.Write(buffer, offset, count);
+                if (WriteCalls == 1) {
+                    BytesAtCancel = inner.Length;
+                    cts.Cancel();
+                }
+            }
+        }
+
         private static byte[] BuildMinimalBinarySeed(bool isR13)
         {
             using (var ms = new MemoryStream()) {
