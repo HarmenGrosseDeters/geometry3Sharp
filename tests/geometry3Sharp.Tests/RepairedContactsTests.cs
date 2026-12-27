@@ -62,6 +62,25 @@ namespace geometry3Sharp.Tests
                 }
         }
 
+        // InputRepair = AutoRepairThenRobust takes a copy of MeshRobustRepair too, where MeshAutoRepair can't close a file (left out here, since it closes this one)
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void TouchingSolids_KeepTheirVolume_WithInputRepair(bool corner)
+        {
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 far = Moved(Box(-20 * Vector3d.One, -19 * Vector3d.One), 0, s);
+                var op = new SolidBooleanPipeline(Touching(corner, 20, s), far, ExactMeshBoolean.Operations.Union) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust, SkipAutoRepairForTests = true };
+                for (int run = 0; run < 2; ++run) {
+                    Assert.True(op.Compute(), s.Name + ": " + op.Error);
+                    Assert.Equal("MeshRobustRepair", Assert.Single(op.Report.RepairedInputs).Method);
+                    double volume = Volume(op.Result) / Math.Pow(s.Scale, 3), rounding = s.Apply(5 * Vector3d.One).MaxAbs / s.Scale * 1e-14;
+                    Assert.True(Math.Abs(volume - 13) < rounding, s.Name + ": " + volume);
+                    Assert.True(op.Report.Clean || op.Report.OnlyContacts);
+                }
+            }
+        }
+
         [Fact]
         public void TheRepairAlone_KeepsItsGap()
         {

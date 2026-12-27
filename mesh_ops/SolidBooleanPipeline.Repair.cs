@@ -245,6 +245,7 @@ namespace gs
                 robustRefusal = robust.ResultReason != "" ? robust.ResultReason : "Apply() returned false";
                 return null;
             }
+            robust.CloseContacts();       // (as for RepairOnRefusal: what touches in the solid touches in the copy)
             if (ExactMeshBoolean.IsWindingClosed(robust.Mesh) && robust.Mesh.TriangleCount > 0) {
                 repaired = robust.Mesh;
                 return new SolidBooleanInputRepair { Index = i, Copy = repaired, Method = "MeshRobustRepair", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds, ResultReason = robust.ResultReason, UnclearShellsFilled = robust.UnclearShellsFilled, HollowSpacesPutBack = robust.HollowSpacesPutBack };
