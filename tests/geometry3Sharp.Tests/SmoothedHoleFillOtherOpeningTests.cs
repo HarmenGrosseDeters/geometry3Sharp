@@ -161,7 +161,7 @@ namespace geometry3Sharp.Tests
         // a wavy sheet with holes and a remeshed region without its constraints, where a triangle with a new vertex finds no place in the mesh:
         // the refused fill takes that vertex out again, too
         [Theory]
-        [InlineData(11, 5.593750599582563, 0.2924686908221192, new[] { 155, 156, 157, 158, 159, 174, 175, 176, 177, 178, 194, 195, 196, 100, 101, 102, 103, 120, 121, 122, 140 })]
+        [InlineData(11, 5.864, 0.25, new[] { 155, 156, 157, 158, 159, 174, 175, 176, 177, 178, 194, 195, 196, 100, 101, 102, 103, 120, 121, 122, 140 })]
         [InlineData(13, 4.0120962215643825, 0.20518601117897128, new[] { 257, 258, 259, 260, 261, 280, 281, 282, 283, 284, 263, 150 })]
         public void ARefusedFill_LeavesNoLooseVertex(int n, double phase, double height, int[] removed)
         {

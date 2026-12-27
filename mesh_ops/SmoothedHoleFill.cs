@@ -341,7 +341,7 @@ namespace gs
                 bool is_sound() => (guarded && mendSlivers) ? mend_and_check(FillTriangles) : FillIsSound(Mesh, FillTriangles);
                 bool sound = !blownUp && !torn && is_sound();
                 // (a fill inside the hole that is not sound for a fold gives way to the next one instead, which is often closer to a flat hole)
-                if (!sound && snapshot != null && !blownUp && !torn && Unfold(Mesh, FillTriangles).Count > 0) sound = is_sound();
+                if (!sound && snapshot != null && !blownUp && !torn && unfold_declined_fill()) sound = is_sound();
                 // the fill inside the hole has no triangle below the degenerate area of NotCleanReason (#3789)
                 bool degenerate = guarded && judge_degenerate && sound && HoleFillDegenerate.Spoils(Mesh, FillTriangles);
                 bool slivers = sound && declineSlivers && HasSliver(Mesh, FillTriangles);
@@ -534,7 +534,7 @@ namespace gs
                     fine = edge <= ClearlyCoarser * TargetEdgeLength;
                     return !DeclineRefinedForTests && (fine || (way == 0 && edge < coarseEdge)) && mend_and_check(FillTriangles) && (without_tiny(FillTriangles) || flip_tiny(FillTriangles));
                 }
-                bool good = placed && (is_good() || (Unfold(Mesh, FillTriangles).Count > 0 && is_good()));
+                bool good = placed && (is_good() || (unfold_declined_fill() && is_good()));
                 finer |= good && !fine;
                 if (good && (fine || k == RefineWays)) {
                     MeshVertexSelection inner = new MeshVertexSelection(Mesh);
@@ -819,35 +819,35 @@ namespace gs
         // let the two cross, so such a fill was returned or refused by chance (#4329). A flip of the folded edge puts the triangle back where the corner opposite
         // to the edge lies in the other triangle. Where no flip does, a corner inside the fill lies beyond its neighbours, so it goes to their average.
         // Either is kept only if the changed triangles have an area and fewer folds then. (Guards in the remeshing itself leave 4 of 10 folds and take a quarter longer.)
-        // Returns how to undo the changes, the last one first
-        internal static Stack<Action> Unfold(DMesh3 mesh, int[] tris)
+        // Only edges that bend by more than the given angle are put right. Returns how to undo the changes, the last one first
+        internal static Stack<Action> Unfold(DMesh3 mesh, int[] tris, double from = MaxSeamAngleDeg)
         {
             var fill = new HashSet<int>(tris);
             var work = new SortedSet<int>();
             foreach (int tid in tris)
-                if (mesh.IsTriangle(tid)) add_folds(mesh, tid, fill, work);
+                if (mesh.IsTriangle(tid)) add_folds(mesh, tid, fill, work, from);
             var undo = new Stack<Action>();
             while (work.Count > 0) {
                 int before = undo.Count;
                 foreach (int eid in work.ToArray())
-                    if (bend(mesh, eid) > MaxSeamAngleDeg) try_unfold_by_flip(mesh, eid, fill, work, undo);
+                    if (bend(mesh, eid) > from) try_unfold_by_flip(mesh, eid, fill, work, undo, from);
                 if (undo.Count == before)
                     foreach (int eid in work.ToArray())
-                        if (bend(mesh, eid) > MaxSeamAngleDeg) try_unfold_by_move(mesh, eid, fill, work, undo);
+                        if (bend(mesh, eid) > from) try_unfold_by_move(mesh, eid, fill, work, undo, from);
                 if (undo.Count == before) break;
-                work.RemoveWhere(eid => !(bend(mesh, eid) > MaxSeamAngleDeg));
+                work.RemoveWhere(eid => !(bend(mesh, eid) > from));
             }
             return undo;
         }
 
-        static bool try_unfold_by_flip(DMesh3 mesh, int eid, HashSet<int> fill, SortedSet<int> work, Stack<Action> undo)
+        static bool try_unfold_by_flip(DMesh3 mesh, int eid, HashSet<int> fill, SortedSet<int> work, Stack<Action> undo, double from)
         {
             Index2i et = mesh.GetEdgeT(eid);
             int[] changed = { et.a, et.b };
             int before = count_folds(mesh, changed);
             if (mesh.FlipEdge(eid, out _) != MeshResult.Ok) return false;
             if (count_folds(mesh, changed) < before) {
-                foreach (int tid in changed) add_folds(mesh, tid, fill, work);
+                foreach (int tid in changed) add_folds(mesh, tid, fill, work, from);
                 undo.Push(() => mesh.FlipEdge(eid, out _));
                 return true;
             }
@@ -855,7 +855,7 @@ namespace gs
             return false;
         }
 
-        static bool try_unfold_by_move(DMesh3 mesh, int eid, HashSet<int> fill, SortedSet<int> work, Stack<Action> undo)
+        static bool try_unfold_by_move(DMesh3 mesh, int eid, HashSet<int> fill, SortedSet<int> work, Stack<Action> undo, double from)
         {
             Index2i ends = mesh.GetEdgeV(eid), opposite = mesh.GetEdgeOpposingV(eid);
             foreach (int vid in new[] { ends.a, ends.b, opposite.a, opposite.b }) {
@@ -866,7 +866,7 @@ namespace gs
                 foreach (int nbr in mesh.VtxVerticesItr(vid)) { sum += mesh.GetVertex(nbr) - old; ++nbrs; }
                 mesh.SetVertex(vid, old + sum / nbrs);
                 if (count_folds(mesh, around) < before) {
-                    foreach (int tid in around) add_folds(mesh, tid, fill, work);
+                    foreach (int tid in around) add_folds(mesh, tid, fill, work, from);
                     undo.Push(() => mesh.SetVertex(vid, old));
                     return true;
                 }
@@ -875,20 +875,34 @@ namespace gs
             return false;
         }
 
-        // in a fill that is taken: folds are put right, or left where that would spoil it. (After the judgement, so that none is lost for it)
+        // a fill that is not taken as it is: true if folds are put right, none folded flat is left, and no triangle of the fill is degenerate
+        bool unfold_declined_fill()
+        {
+            if (Unfold(Mesh, FillTriangles).Count == 0) return false;
+            var fill = new HashSet<int>(FillTriangles);
+            var folds = new SortedSet<int>();
+            foreach (int tid in FillTriangles) add_folds(Mesh, tid, fill, folds, FlatFoldDeg);
+            return folds.Count == 0 && !(judge_degenerate && HoleFillDegenerate.Spoils(Mesh, FillTriangles));
+        }
+
+        // the sharp edge of a thin wedge bends by less, unless its two sides are closer than 1 degree
+        internal const double FlatFoldDeg = 179;
+
+        // in a fill that is taken: folds are put right, or left where that would spoil it. (After the judgement, so that none is lost for it.) Only those
+        // folded flat: the sharp edge of a thin wedge of 2 to 8 degrees was taken for a fold at MaxSeamAngleDeg, and the wedge lost a part of its tip
         internal void unfold_taken_fill()
         {
-            Stack<Action> undo = Unfold(Mesh, FillTriangles);
+            Stack<Action> undo = Unfold(Mesh, FillTriangles, FlatFoldDeg);
             if (undo.Count == 0 || (FillIsSound(Mesh, FillTriangles) && !(judge_degenerate && HoleFillDegenerate.Spoils(Mesh, FillTriangles)))) return;
             foreach (Action step in undo) step();
         }
 
-        static void add_folds(DMesh3 mesh, int tid, HashSet<int> fill, SortedSet<int> folds)
+        static void add_folds(DMesh3 mesh, int tid, HashSet<int> fill, SortedSet<int> folds, double from)
         {
             Index3i edges = mesh.GetTriEdges(tid);
             for (int j = 0; j < 3; ++j) {
                 Index2i et = mesh.GetEdgeT(edges[j]);
-                if (fill.Contains(et.a) && fill.Contains(et.b) && bend(mesh, edges[j]) > MaxSeamAngleDeg) folds.Add(edges[j]);
+                if (fill.Contains(et.a) && fill.Contains(et.b) && bend(mesh, edges[j]) > from) folds.Add(edges[j]);
             }
         }
 

@@ -273,13 +273,59 @@ namespace geometry3Sharp.Tests
         [InlineData(false)] [InlineData(true)]
         public void AFlipThatCutsAnotherBody_IsTakenBack(bool body)
         {
-            DMesh3 m = Folded(0.03, out int[] fill);
-            if (body) Box(m, new Vector3d(0, 1, 0.022), new Vector3d(0.02, 0.02, 0.01));
+            DMesh3 m = Folded(0.006, out int[] fill);
+            if (body) Box(m, new Vector3d(0, 1, 0.0044), new Vector3d(0.02, 0.02, 0.002));
             Assert.True(SmoothedHoleFill.FillIsSound(m, fill));
             var f = new SmoothedHoleFill(m, null) { FillTriangles = fill };
             f.unfold_taken_fill();
             Assert.Equal(body, m.FindEdge(0, 1) >= 0);
             Assert.True(SmoothedHoleFill.FillIsSound(m, fill));
+        }
+
+        // a thin wedge along y with its sharp edge at x = 0, and a hole across that edge in the middle
+        static DMesh3 Wedge(double degrees, int n, double hole)
+        {
+            double h = Math.Tan(degrees * Math.PI / 360);
+            var m = new DMesh3();
+            var id = new int[n + 1, 2 * n + 1, 2];
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= 2 * n; ++j)
+                    for (int side = 0; side < 2; ++side)
+                        id[i, j, side] = i == 0 && side == 1 ? id[0, j, 0] : m.AppendVertex(new Vector3d((double)i / n, (double)j / n, (side == 0 ? h : -h) * i / n));
+            void Triangle(int a, int b, int c, bool turned)
+            {
+                if (a != b && b != c && c != a) m.AppendTriangle(a, turned ? c : b, turned ? b : c);
+            }
+            void Quad(int a, int b, int c, int d, bool turned) { Triangle(a, b, c, turned); Triangle(a, c, d, turned); }
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < 2 * n; ++j)
+                    for (int side = 0; side < 2; ++side)
+                        if (((i + 0.5) / n) * ((i + 0.5) / n) + ((j + 0.5) / n - 1) * ((j + 0.5) / n - 1) >= hole * hole)
+                            Quad(id[i, j, side], id[i + 1, j, side], id[i + 1, j + 1, side], id[i, j + 1, side], side == 1);
+            for (int j = 0; j < 2 * n; ++j) Quad(id[n, j, 0], id[n, j, 1], id[n, j + 1, 1], id[n, j + 1, 0], false);
+            for (int i = 0; i < n; ++i) {
+                Quad(id[i, 0, 0], id[i + 1, 0, 0], id[i + 1, 0, 1], id[i, 0, 1], true);
+                Quad(id[i, 2 * n, 0], id[i + 1, 2 * n, 0], id[i + 1, 2 * n, 1], id[i, 2 * n, 1], false);
+            }
+            return m;
+        }
+
+        // the sharp edge of a thin part bends by almost 180 degrees too, but nothing is folded there
+        [Theory]
+        [InlineData(2)] [InlineData(5)] [InlineData(8)]
+        public void TheSharpEdgeOfAWedge_IsNoFold(double degrees)
+        {
+            DMesh3 m = Wedge(degrees, 6, 0.4);
+            Assert.Single(new MeshBoundaryLoops(m));
+            var fill = new HashSet<int>();
+            foreach (int e in m.EdgeIndices().Where(e => !m.IsBoundaryEdge(e) && Bend(m, e) > 170)) { fill.Add(m.GetEdgeT(e).a); fill.Add(m.GetEdgeT(e).b); }
+            Assert.True(fill.Count >= 4);
+            string[] before = Corners(m);
+            Vector3d[] at = m.Vertices().ToArray();
+            var f = new SmoothedHoleFill(m, null) { FillTriangles = fill.ToArray() };
+            f.unfold_taken_fill();
+            Assert.Equal(before, Corners(m));
+            Assert.Equal(at, m.Vertices());
         }
 
         // C a thousandth inside of the side A D: the flip leaves a thin triangle there. That is one without a real area where the mesh is very large
