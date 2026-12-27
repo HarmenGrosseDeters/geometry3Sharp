@@ -33,13 +33,14 @@ namespace TetEnvelopeMesher
                 }
                 return 0;
             }
+            DMesh3 reference(DMesh3 given) { string r = args.FirstOrDefault(x => x.StartsWith("-ref=")); return r == null ? given : StandardMeshReader.ReadMesh(r.Substring(5)); }       // (the check against another file: the input with its turned triangles turned back)
             if (args[0] == "sides") {       // sides <arm> <files or shapes>: a result against the input by SideCheck, and by the check of the library for inputs that cross themselves
                 foreach (string name in names.Skip(1)) {
                     string id = Path.GetFileNameWithoutExtension(name); DMesh3 mesh = Shapes.Get(name) != null ? ToDMesh(Shapes.Get(name)) : StandardMeshReader.ReadMesh(name);
                     TetMesh3 r = Judge.Run(names[0], mesh, out string note); if (r == null || r.Tets.Count == 0) { Console.WriteLine($"{id} | {names[0]} | no tets | {note.Substring(0, Math.Min(150, note.Length))}"); continue; }
                     Console.WriteLine($"{id} | {names[0]} | judge | bits {Hash(r)} | {Judge.Line(r, mesh, out _)}"); Console.WriteLine($"{id} | {names[0]} | counts | {SideCheck.Counts(r, mesh)}");
                     if (mesh.IsClosed()) { var fid = TetMeshFidelity.Measure(r, mesh, new TetInputStructures()); fid.CompareSolid(r, mesh, false, new TetInputStructures(), null); Console.WriteLine($"{id} | {names[0]} | solid | {fid.SolidTopology} | {fid.ShapeNote} | input {fid.InputShape} | tets {fid.ResultShape}"); }
-                    var sw = Stopwatch.StartNew(); Console.WriteLine($"{id} | {names[0]} | sides | {SideCheck.Run(r, mesh).Line()} | {sw.Elapsed.TotalSeconds:F0} s");
+                    var sw = Stopwatch.StartNew(); Console.WriteLine($"{id} | {names[0]} | sides | {SideCheck.Run(r, reference(mesh)).Line()} | {sw.Elapsed.TotalSeconds:F0} s");
                 }
                 return 0;
             }
