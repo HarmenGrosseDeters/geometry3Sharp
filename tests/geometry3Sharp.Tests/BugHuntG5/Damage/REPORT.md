@@ -3,7 +3,7 @@
 - **Branch:** `bughunt-g5-damage`
 - **Base `origin/master`:** `270c28cf8fcaa8b17e9ce4a576d55779aae7307c`
 - **Plan & Pilot Amendment posted on:** GitHub issue `#4098`
-- **Status:** 10:40 Berlin checkpoint — **40/40 models (1,840/1,840 cases)** completed (`1,269` right, `159` unclear, `156` wrong_marked, `203` wrong_unmarked [incl. 4 generator-artifact `PassThrough` whole-body deletions -> `199` library unmarked], `7` refused, `36` timeout). Root causes C1–C5 diagnosed to exact `file:line`; constructing minimal procedural red tests and running blind doubter next.
+- **Status:** 11:15 Berlin checkpoint — **40/40 models (1,840/1,840 cases)** completed (`1,279` right, `157` unclear, `161` wrong_marked, `203` wrong_unmarked [incl. 4 generator-artifact `PassThrough` whole-body deletions -> `199` library unmarked], `7` refused, `33` timeout). Root causes C1–C5 diagnosed to exact `file:line`; procedural red tests staged (3/4 already red on `net10.0`; finalizing C2/C5 + blind doubter + `net48` next).
 
 ## 1. Independent Judge Gate (Zero Library Code)
 - **Known-good pairs:** `10 / 10` Right (`0` false alarms), plus `40 / 40` clean Thingi10K solids verified clean (`0` false alarms).
