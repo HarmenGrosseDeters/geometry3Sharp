@@ -216,7 +216,8 @@ namespace gs
             RefinedAndFaired = false;
             SmoothingFailed = false;
             AttemptCount = 0;
-            MostTriangles = PeakTriangles = 0;
+            MostTriangles = 0;
+            RemeshWork = 0;
             RestoreIncomplete = false;
             VolumeGuardRetried = false;
             ConstrainedFallbackUsed = false;
@@ -252,7 +253,7 @@ namespace gs
                 }
                 AttemptCount = inside.AttemptCount;
                 MostTriangles = inside.MostTriangles;
-                PeakTriangles = inside.PeakTriangles;
+                RemeshWork = inside.RemeshWork;
                 insideDeclined = true;
                 insideStruck = inside.struck;
                 // no triangulation of the loop without a degenerate triangle (#3789): remeshing the surroundings is no way to fill
@@ -425,7 +426,7 @@ namespace gs
         void take_outputs(SmoothedHoleFill c)
         {
             MostTriangles = Math.Max(MostTriangles, c.MostTriangles);
-            PeakTriangles = Math.Max(PeakTriangles, c.PeakTriangles);
+            RemeshWork += c.RemeshWork;
             AttemptCount += c.AttemptCount;
             FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
             FlatTriangleCount = c.FlatTriangleCount;
@@ -534,7 +535,7 @@ namespace gs
                     remesh.SetTargetEdgeLength(step * TargetEdgeLength);
                     for (int pass = 0; pass < (steps ? StepPasses : RefinePasses) && ok; ++pass) {
                         remesh.BasicRemeshPass();
-                        PeakTriangles = Math.Max(PeakTriangles, remesh.Mesh.TriangleCount);
+                        RemeshWork += remesh.Mesh.TriangleCount;
                         ok = !runs_away(remesh.Mesh, TargetEdgeLength, needles ? OvershootTriangles : BlownUpTriangles, needles ? OvershootArea : BlownUpArea);
                     }
                 }
@@ -1324,7 +1325,7 @@ namespace gs
                 for (int k = 0; k < InitialRemeshPasses; ++k) {
                     if (steps) remesh.SetTargetEdgeLength(Math.Max(1, FirstStep >> (k / StepPasses)) * targetEdgeLength);
                     remesh.BasicRemeshPass();
-                    PeakTriangles = Math.Max(PeakTriangles, remesh.Mesh.TriangleCount);
+                    RemeshWork += remesh.Mesh.TriangleCount;
                     // (not the trial inside the hole, which has to get to its end to tell anything: without it the fill itself made 8 million triangles)
                     if (!(isTrial && ConstrainToHoleInterior) && ends_early && runs_away(remesh.Mesh, targetEdgeLength, ConstrainToHoleInterior ? OvershootTriangles : BlownUpTriangles, ConstrainToHoleInterior ? OvershootArea : BlownUpArea)) {
                         blownUp = true;
@@ -1519,7 +1520,7 @@ namespace gs
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
                 ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true, mendSlivers = mendSlivers, AllowDegenerate = AllowDegenerate,
-                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, SmallFill = SmallFill, OthersFirst = OthersFirst, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles, StruckTriangles = StruckTriangles
+                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, SmallFill = SmallFill, OthersFirst = OthersFirst, NeedleTriangles = NeedleTriangles, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles, StruckTriangles = StruckTriangles
             };
         }
 
@@ -1690,7 +1691,7 @@ namespace gs
 
         // the most triangles that a fill checked by the last Apply() had (for tests of the cost)
         internal int MostTriangles;
-        internal int PeakTriangles;         // (and the most that one of its remeshings had on the way)
+        internal long RemeshWork;           // (and the sum of the triangles of all passes of its remeshings, except those after the smoothing)
         // the smoothing of this attempt blew the fill up, or its remeshing ran away or would need far too many triangles: declined at once
         bool blownUp;
         // it was declined only because it has LargeFill triangles and cuts the mesh: a fill of fewer triangles can still be sound
