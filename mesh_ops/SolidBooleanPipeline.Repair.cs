@@ -262,12 +262,11 @@ namespace gs
         /// </summary>
         internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, out int left) => TurnCavitiesBack(given, repaired, out left, out _);
 
-        // doubtful: of the turned ones those that may be solids that are only turned wrong in the input. All, if components that nothing is around run both ways there, so that its directions are not
-        // reliable; else those that lie on other components with more than half of their area (OnTheSkin), so that the wall between would have no thickness
-        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, out int left, out int doubtful)
+        // mixed: components that nothing is around run both ways in the input, so some of them are turned wrong there, and a part inside another one may be too. Asked only if something is turned
+        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, out int left, out bool mixed)
         {
             left = 0;
-            doubtful = 0;
+            mixed = false;
             var parts = new MeshConnectedComponents(repaired);
             parts.FindConnectedT();
             if (parts.Count < 2)
@@ -423,41 +422,11 @@ namespace gs
                 outward |= free && way[k] > 0;
                 inward |= free && way[k] < 0;
             }
-            foreach (int k in turn)
-                doubtful += outward && inward || liesOnOthers(k, parts, box, trees, repaired) ? 1 : 0;
+            mixed = outward && inward;
             foreach (int k in turn)
                 foreach (int t in parts[k].Indices)
                     repaired.ReverseTriOrientation(t);
             return turn.Count;
-        }
-
-        // how near another component lies to a wall that has no thickness there, relative to the diagonal of the wall
-        const double OnTheSkin = 0.01;
-
-        // is more than half of the area of a component, read at up to 256 of its triangles, on other components?
-        static bool liesOnOthers(int k, MeshConnectedComponents parts, AxisAlignedBox3d[] box, DMeshAABBTree3[] trees, DMesh3 mesh)
-        {
-            int[] triangles = parts[k].Indices;
-            double near = OnTheSkin * box[k].DiagonalLength, all = 0, on = 0;
-            AxisAlignedBox3d reach = box[k];
-            reach.Expand(near);
-            int step = Math.Max(1, triangles.Length / 256);
-            for (int i = 0; i < triangles.Length; i += step) {
-                Vector3d at = mesh.GetTriCentroid(triangles[i]);
-                double area = mesh.GetTriArea(triangles[i]);
-                all += area;
-                for (int j = 0; j < parts.Count; ++j) {
-                    if (j == k || !box[j].Intersects(reach))
-                        continue;
-                    if (trees[j] == null)
-                        trees[j] = new DMeshAABBTree3(new DSubmesh3(mesh, parts[j].Indices).SubMesh, true);
-                    if (trees[j].FindNearestTriangle(at, near) != DMesh3.InvalidID) {
-                        on += area;
-                        break;
-                    }
-                }
-            }
-            return on > 0.5 * all;
         }
 
         // the weld distances of MeshAutoRepair that are tried, relative to the diagonal of the input; the first is its default
