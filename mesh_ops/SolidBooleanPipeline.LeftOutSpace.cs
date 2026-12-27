@@ -12,8 +12,9 @@ namespace gs
             // some way leads into the open. Between hollow cells no way does. reach grows by that space. file: the winding number of the input as given, null if the result is not checked by points.
             // pieces: the tree of mesh, count: how many pieces there are
             const int ShutSamples = 16, MostWays = 8, FlatWays = 6;      // (at most ShutSamples^2 points in a triangle, 4 ShutSamples^2 triangles of a piece; 8 of 9 steep ways and 6 of 9 flat ones)
+            const int ManyPieces = 8;                      // (from so many on the pieces are shared among the threads, not the points of each: a solid that fell into loose triangles has hundreds)
             const double ShutDust = 1e-5;                  // (all pieces that are too small to be asked shut off less than this share of the cube of the size)
-            static double ShutOff(DMesh3 mesh, List<int> patch, int count, ResultCheck.WindingNumber file, DMeshAABBTree3 copy, ResultCheck.WindingNumber solid, DMeshAABBTree3 pieces, ref AxisAlignedBox3d reach)
+            static double ShutOff(DMesh3 mesh, List<int> patch, int count, ResultCheck.WindingNumber file, DMeshAABBTree3 copy, ResultCheck.WindingNumber solid, DMeshAABBTree3 pieces, bool serial, ref AxisAlignedBox3d reach)
             {
                 if (copy == null)
                     return 0;
@@ -58,13 +59,18 @@ namespace gs
                 gap = length > 0 ? gap / length : 0;
                 var depths = new double[2 * asked.Count];
                 var layers = new int[depths.Length];
-                gParallel.ForEach(Interval1i.Range(depths.Length), i => {
+                void ask(int i) {
                     var a = asked[i / 2];
                     double depth = ShutDepth(a.at, (i % 2 == 0 ? -1 : 1) * mesh.GetTriNormal(a.tid), (mesh.GetTriVertex(a.tid, 1) - mesh.GetTriVertex(a.tid, 0)).Normalized, step, file, copy, solid, pieces, gap);
                     depths[i] = depth;
                     if (depth > 0)
                         layers[i] = LayersAt(pieces, a.at, mesh.GetTriNormal(a.tid), 2 * step);
-                });
+                }
+                if (serial)
+                    for (int i = 0; i < depths.Length; ++i)
+                        ask(i);
+                else
+                    gParallel.ForEach(Interval1i.Range(depths.Length), ask);
                 double sum = 0;
                 for (int i = 0; i < depths.Length; ++i)
                     if (depths[i] > 0) {
@@ -87,6 +93,11 @@ namespace gs
                 Vector3d from = c + step * n, back = c - step * n, y = n.Cross(x);
                 double depth = DistanceTo(copy, pieces, new Ray3d(from, n, true));
                 if (double.IsInfinity(depth) || Math.Abs(solid.At(from)) >= 0.5)
+                    return 0;
+                // (a space that is clearly solid in the file is for the check of the result by points. Two lids of a tunnel make numbers near one half there, which prove nothing. Asked before
+                // the ways below, which take most of the time: a solid that fell into loose triangles would send dozens of rays from each of them)
+                double inside = file == null ? 0 : Math.Abs(file.At(from + 0.5 * depth * n));
+                if (inside >= 0.5 && Math.Abs(inside - Math.Round(inside)) <= ResultCheck.WindingNumber.ClearDistance)
                     return 0;
                 // (no round angles: in a regular grid such ways run through edges)
                 Vector3d way(int j, double rise, double turn) => (rise * n + Math.Cos(Math.PI * j / 4 + turn) * x + Math.Sin(Math.PI * j / 4 + turn) * y).Normalized;
@@ -115,9 +126,7 @@ namespace gs
                             ++open;
                 if (open < 2)
                     return 0;
-                // (a space that is clearly solid in the file is for the check of the result by points. Two lids of a tunnel make numbers near one half there, which prove nothing)
-                double inside = file == null ? 0 : Math.Abs(file.At(from + 0.5 * depth * n));
-                return inside >= 0.5 && Math.Abs(inside - Math.Round(inside)) <= ResultCheck.WindingNumber.ClearDistance ? 0 : depth;
+                return depth;
             }
 
             // the pieces that lie on each other at a point count as one
