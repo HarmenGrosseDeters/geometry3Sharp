@@ -83,7 +83,7 @@ namespace g3
         /// component whose cone result would have passed)
         /// </summary>
         public bool ConeEarlyStop = true;
-        /// <summary> gap between charts in the unit square (UVPacker.Padding), in [0, UVPacker.MaxPadding) when Pack is set (else InvalidInput); with many charts the packer lowers the gap to fit; unused without Pack </summary>
+        /// <summary> gap between charts in the unit square (UVPacker.Padding), in [0, UVPacker.MaxPadding) when Pack is set (else InvalidInput); with too many charts for the gap the packer lowers it (UVPacker.Padding); unused without Pack </summary>
         public double Padding = 0.005;
         /// <summary> false: no packing, each chart keeps its own UVs (charts overlap each other; Overlap only tests within charts) </summary>
         public bool Pack = true;
@@ -541,6 +541,12 @@ namespace g3
             return result;
         }
 
+        // a result with a UV map for every triangle: flipped triangles are left to evaluate()
+        static bool hasMap(ParameterizationResult r)
+        {
+            return r.Succeeded || r.Status == ParameterizationStatus.FlippedTriangles;
+        }
+
         // cut the region into a disc, flatten with BFF (LSCM if BFF fails)
         Chart flattenDisc(IList<int> tris, out string error)
         {
@@ -562,12 +568,14 @@ namespace g3
             }
             ParameterizationResult r = new BoundaryFirstFlattening(disc) { ScaleToSurfaceArea = true }.Compute();
             string method = "bff";
-            if (!r.Succeeded) {
+            bool mapped = hasMap(r);        // a folded BFF map is kept: the overlap test judges it
+            if (!mapped) {
                 r = new LSCMParameterization(disc).Compute();
                 method = "lscm";
+                mapped = r.Succeeded;
             }
             var c = makeChart(disc, cut.CutToInputVertex, cut.CutToInputTriangle, subToWorkV, subToWorkT);
-            if (!r.Succeeded) {
+            if (!mapped) {
                 c.Info.Method = method;
                 return c;   // UV null: not injective, gets the fallback
             }
@@ -602,8 +610,8 @@ namespace g3
             ParameterizationResult r = cf.Compute();
             attempt.Trace = cf.PlacementTrace;
             attempt.StoppedEarly = cf.EarlyStopped;
-            attempt.Cones = r.Succeeded ? cf.ConeVertices.Count : -1;
-            if (!r.Succeeded)
+            attempt.Cones = hasMap(r) ? cf.ConeVertices.Count : -1;
+            if (!hasMap(r))
                 return null;
             var c = makeChart(cf.CutMesh, cf.Cut.CutToInputVertex, cf.Cut.CutToInputTriangle, subToWorkV, subToWorkT);
             evaluate(c, r, "cones");

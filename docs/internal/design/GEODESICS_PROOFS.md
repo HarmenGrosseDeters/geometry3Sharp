@@ -1428,3 +1428,23 @@ The table is from before the reserve. With and without the reserve (2026-12-24):
 | 36,000 with planted losses of 1e-9 to 1e-3 of the extent | a vertex beyond C + L: 93 without the reserve; with it 1, with L = 9e-4, above what is ever stated (the skipped offers: 0 without that filter) |
 | 5,966 on needle shapes, default settings | no answer lost; about 1 in 6 runs is repeated, about 20 % more time |
 | the same, `SecondAttempt = false` | 5 of 3,420 answers lost |
+
+## A.19 Parts that touch at a vertex (#3930)
+
+At a vertex p where several fans of triangles meet (a bowtie vertex) the surface is no disk, but it is still a set of flat triangles glued along edges and at p. A path may run through p, so distances, connectivity and
+sources follow the vertex id. Until 2026-12 such a mesh was refused (`NonManifoldInput`).
+
+**The run (A.7).** p gets kind 1, whatever its angles, so it emits like a boundary vertex: `Emit` goes over all edges and all triangles at p, of every fan.
+
+- *Realisability:* a window of p in any fan is a path to p, then a straight line in a triangle at p, then on through edges. That is a path on the surface.
+- *Coverage:* take a shortest path to q. If it passes p, its part up to p is a shortest path to p, which p's distance covers by the induction of A.7, and the rest starts in some triangle at p, where p's own window covers it. If it
+  does not pass p, it stays on edges and triangles where nothing has changed. The rules that leave a fan of rays to the end vertex of an edge (4, 4', 4'') ask only that this vertex emits.
+- The angle sum over all fans says nothing: two sharp cones tip to tip add up to less than a full turn, two regular tetrahedra to exactly one. So it is not asked.
+
+**The second attempt (A.13).** The propagation hands an interval from a triangle to the next one over an edge, so it never leaves its fan. Whenever an interval ends at p with a lower value than p had, that value now goes to the edges
+at p of every fan, as from a source. Each value is the length of a path and each must be lower than the last, so this ends. The proof stands as it is:
+
+- *Lower bound:* the shortened path still meets each triangle in at most one segment, and V takes the spread of the values at p over all edges there, those of every fan. A candidate that was not handed on has a large spread and proves nothing.
+- *Upper bound:* a path from triangle to triangle by points on edges, and at a vertex to any triangle there.
+
+**Tested** against closed formulas (`PolyhedralGeodesicTouchingTests`: chains of folded sheets, a way out through one point and back through another, cones tip to tip, boxes at a corner), with the second attempt alone too.

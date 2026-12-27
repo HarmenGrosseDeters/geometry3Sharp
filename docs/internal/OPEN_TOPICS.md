@@ -121,5 +121,5 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 Walk on stars; hexahedra until a user has a tolerance; quads (paused); medial axis; the fragment puzzle; 90 % on web models
 and rules for single groups of files; closing small rims (#3770); ChooseReadingFirst (#3806); clean-up around changes
 (#3957); booleans twice as fast; a new thin-part method for MiteredOffset (#1806); exact cut halves from one partition (not
-now); a local frame as default for slope design; a list of known failures in CI; a mark for skins beside a solid (#3494). Parked items that have no issue are only in the
+now); a local frame as default for slope design; a list of known failures in CI. Parked items that have no issue are only in the
 old board linked above.

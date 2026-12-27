@@ -1248,6 +1248,8 @@ namespace gs
         // Per-thread reusable traversal state for signed_distance_bounds (zero heap allocations per query; completely reset per call)
         sealed class BandQueryState
         {
+            public readonly PieceBound Piece = new PieceBound();
+            public bool WholePieces;                    // (a closed input only: elsewhere a piece off the input can have two sides)
             public readonly DMesh3 Mesh;
             public Vector3d C;
             public double ULo, ULoSq;
@@ -1258,7 +1260,7 @@ namespace gs
             public double FailedDev = double.NegativeInfinity;
             /// <summary> (the tightening) a sub-triangle whose bound is at most this cannot change the largest one: it is not split </summary>
             public double Floor = double.NegativeInfinity;
-            public long Evals;      // the distances asked, since it was last set to 0
+            public long Evals;      // the distances asked, since it was last set to 0 (a bound of a piece as a whole counts as PieceEvaluations)
             public ExtraCertCollector Collector;
             public bool HasEvalBudget;
             public long EvalsRemaining;
@@ -1339,6 +1341,8 @@ namespace gs
 
         // The distances band_deviation may still ask. Which triangles are done when it runs out depends on the threads, but whether it does not: the count is the same for any number of
         // them (of the tightening, whose batches are larger with more cores, only the triangles that one thread would tighten count)
+        // The bound of a piece as a whole asks every triangle near the piece for a gap: it takes the time of about this many distances (#3894)
+        internal const int PieceEvaluations = 4;
         internal sealed class BandWork { public long Left; public bool Over; }
 
         // limitFor: surface is a part of a mesh of so many triangles, which holds all that can fail: the limit of the tightening is that of the whole mesh
@@ -1356,7 +1360,8 @@ namespace gs
             double failedFrom = StopFailed ? 0 : double.NegativeInfinity;      // (read here, not on the threads of the loop)
             double block = closed ? NearbyBlockEdges * mean_edge(surface, tris) : 0;
             var visitOrder = (block > 0) ? new DMeshAABBTree3.NearestOrder(tree) : null;
-            Func<BandQueryState> newState = () => new BandQueryState(input, closed, (visitOrder != null) ? new NearbyTriangles(input, tree, visitOrder, block) : null);
+            bool whole = closed && !CentreBoundsOnlyForTests;
+            Func<BandQueryState> newState = () => new BandQueryState(input, closed, (visitOrder != null) ? new NearbyTriangles(input, tree, visitOrder, block) : null) { WholePieces = whole };
             Action<int, BandQueryState> one = (ti, st) => {
                 if (cancelled) return;
                 if (cancelF != null && (ti & 15) == 0 && cancelF()) { cancelled = true; return; }      // (many triangles at a large distance take minutes)
@@ -1461,7 +1466,7 @@ namespace gs
                             changed = true;
                         }
                     }
-                    used += MaxTotalExtraEvals - st.EvalsRemaining;
+                    used += st.Evals;      // (more than the budget lost: a bound of a piece as a whole counts here, but does not shorten that pass)
                     if (over()) { uncertified = tris.Length; return double.PositiveInfinity; }
                     if (changed) {
                         keep();
@@ -1632,6 +1637,12 @@ namespace gs
             // own and the largest of its children's (both are proven upper bounds, so is the minimum). tighten >= 0: the levels left in that mode.
             double centre = Math.Max((ExactInterval.Of(sHi) - D).Hi, (D - ExactInterval.Of(sLo)).Hi);
             if (dev <= st.FailedDev && dev > tol) { ok = false; return dev; }
+            // the centre is good and the radius too large: the bound for the sub-triangle as a whole, which does not need a radius below the tolerance (#3894)
+            if (dev > tol && dev > st.Floor && centre <= tol && signOut != 0 && st.WholePieces) {
+                st.Evals += PieceEvaluations; PieceBoundsForTests++;
+                double off = Math.Max(bary_radius_upper(p0, v0, v1, v2, l0), Math.Max(bary_radius_upper(p1, v0, v1, v2, l1), bary_radius_upper(p2, v0, v1, v2, l2)));
+                dev = Math.Min(dev, st.Piece.Deviation(st.Mesh, tree, st.Nearby, p0, p1, p2, off, c, r, (signOut > 0) ? sHi : -sLo, signOut, d, tol));
+            }
             if (dev <= st.Floor) { ok = dev <= tol; return dev; }
             if (dev <= tol || depth == 0 || tighten == 0 || (tighten == -2 && !(centre <= tol))) {
                 ok = dev <= tol;
@@ -1670,6 +1681,8 @@ namespace gs
 
         /// <summary> (tests) the number of signed distance bound evaluations (triangle_deviation calls) on this thread since it was last reset </summary>
         [ThreadStatic] internal static long BandEvaluationsForTests;
+        /// <summary> (tests) the number of bounds of a piece as a whole on this thread since it was last reset </summary>
+        [ThreadStatic] internal static long PieceBoundsForTests;
         /// <summary> (tests) the number of ray casts the band certificate made for a sign on this thread since it was last reset </summary>
         [ThreadStatic] internal static long BandRayCastsForTests;
 

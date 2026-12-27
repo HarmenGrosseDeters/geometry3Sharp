@@ -449,6 +449,19 @@ namespace gs
         /// </summary>
         public double ResultVolumeIoU = double.NaN;
         /// <summary>
+        /// Report, changes no result: with more than 0, a successful Apply() measures how much volume the final result lost and added, from this many random points (100000: about 0.001 of the
+        /// solid; outputs MeasuredVolumeIoU, ResultVolumeMissing, ResultVolumeExtra). The figures of MeshRepairMetrics.VolumeIoU(input, result, ..., ResultVolumeSamples, 1) for the solid the repair
+        /// reads, but with the search trees that the repair has built already: on large models a small part of the time of that call. Default 0: not measured
+        /// </summary>
+        public int ResultVolumeSamples = 0;
+        /// <summary> output (ResultVolumeSamples): the volume common to input and result over the volume of both together, from all samples (ResultVolumeIoU stops as soon as it is clear). NaN, never 0 or 1: not measured, or the input encloses nothing, or no point met its solid; it says nothing about the result then </summary>
+        public double MeasuredVolumeIoU { get; private set; } = double.NaN;
+        /// <summary> output (ResultVolumeSamples): the share of the input's solid that the result lacks. 0: measured, no sample is lost. NaN: as MeasuredVolumeIoU; something may be lost then </summary>
+        public double ResultVolumeMissing { get; private set; } = double.NaN;
+        /// <summary> output (ResultVolumeSamples): the volume of the result outside the input's solid, relative to that solid. 0: measured, no sample was added. NaN: not measured, or not judged (see MeshRepairMetrics.VolumeIoU); something may have been added then </summary>
+        public double ResultVolumeExtra { get; private set; } = double.NaN;
+        bool measures_volume { get { return MeasureResultVolumeIoU || ResultVolumeSamples > 0; } }
+        /// <summary>
         /// Report, additive (changes no result, status or other output): measure how much of the INPUT's surface the result does not represent
         /// (LostArea, LostAreaShare, LostTriangleIds, LostAreaMaxDistance). Off by default: then no extra pass, no copy of the input and no
         /// allocation for it. On, it copies the input and costs one nearest-triangle query per sample (a few samples per input triangle; about 40 % of
@@ -1085,7 +1098,7 @@ namespace gs
             HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = 0;
             HollowsAskedTwice = false;
             HollowSpacesPutBack = false;
-            ResultVolumeIoU = double.NaN;
+            ResultVolumeIoU = MeasuredVolumeIoU = ResultVolumeMissing = ResultVolumeExtra = double.NaN;
             reset_lost_area();
             ResultPath = ResultPaths.None;
             PassedThroughTriangles = 0;
@@ -1219,6 +1232,7 @@ namespace gs
             } finally {
                 ResolvesAsked = resolves.Asked;
                 ResolvesKept = resolves.Hits;
+                RoundingsKept = resolves.RoundingHits;
                 AsGivenRepeats = resolves.RepeatedResults;
                 WallsAsked = resolves.WallsAsked;
                 WallsKept = resolves.WallHits;
@@ -1296,6 +1310,7 @@ namespace gs
                 outward.ReverseOrientation();
             MeshRobustRepair c = cluster_instance(outward);
             c.MeasureResultVolumeIoU = MeasureResultVolumeIoU;
+            c.ResultVolumeSamples = ResultVolumeSamples;
             c.MeasureLostArea = MeasureLostArea;
             c.MarkLostSurface = marks_lost_surface;     // (the copy has no WrapInput, which asks for the mark too; apply_or_complete puts the caller's setting back)
             c.MeasureAddedSurface = MeasureAddedSurface;
@@ -1354,6 +1369,8 @@ namespace gs
         /// <summary> (tests, benchmarks) exact resolves the last Apply() asked for, and how many of them it had already computed </summary>
         internal int ResolvesAsked { get; private set; }
         internal int ResolvesKept { get; private set; }
+        /// <summary> (tests) the roundings of a separated result that the last Apply() asked for and had run already </summary>
+        internal int RoundingsKept { get; private set; }
         /// <summary> output, for the tests: walls and bodies of hollow spaces to be closed in the last Apply(), and those that had been closed before </summary>
         internal int WallsAsked { get; private set; }
         internal int WallsKept { get; private set; }
@@ -1535,14 +1552,14 @@ namespace gs
             bool far = parts != null && global_scale_share(Mesh) > 0;
             end_phase("pre_parts");
             // (the capped input: the volume checks and ResultVolumeIoU read the solid the repair works on, its caps included)
-            DMesh3 givenInput = MeasureResultVolumeIoU ? copy_to_read() : null;
+            DMesh3 givenInput = measures_volume ? copy_to_read() : null;
             // (the solid the volume checks used, for ResultVolumeIoU: see OrientedReference)
             // the welded, oriented copy of the input, once for the whole Apply() (apply_core, the volume IoU and the nesting reading take it)
             givenWelded = welded_reading(Mesh, CancelF, RepeatedTrianglesDropped > 0, out inputTouching);
 
             givenFor = Mesh;
             givenStamp = Mesh.ShapeTimestamp;
-            DMesh3 givenSolid = MeasureResultVolumeIoU ? (givenWelded != null ? oriented_copy(givenWelded) : givenInput) : null;
+            DMesh3 givenSolid = measures_volume ? (givenWelded != null ? oriented_copy(givenWelded) : givenInput) : null;
             end_phase("pre_reference");
             // (HollowSpacesFilled: a copy, apply_checked() may change the input in place; null without a shell that may lie inside another, the common case)
             DMesh3 hollowGiven = MeshRobustRepairHollows.HasInnerShell(givenWelded ?? Mesh) ? new DMesh3(Mesh) : null;
@@ -1639,8 +1656,8 @@ namespace gs
                 }
                 end_phase("inside_out");
             }
-            if (ok && givenInput != null && MeasureResultVolumeIoU) {
-                ResultVolumeIoU = final_volume_iou(givenSolid, Mesh);
+            if (ok && givenInput != null && measures_volume) {
+                measure_result_volume(givenSolid, Mesh);
                 end_phase("result_iou");
             }
             ComponentsFlippedByNesting = nested;
@@ -1674,6 +1691,7 @@ namespace gs
                 mark_lost_surface(lostAreaInput, Mesh);      // (a cancel ends the mark only: the result is complete, and its success does not depend on the note)
                 end_phase("lost_surface");
             }
+            unchangedPair = null;
             if (BodiesLost > 0)
                 ResultLosses |= Losses.Body;
             if (ok == false && parts != null && ResultPath != ResultPaths.None && CancelF() == false) {
@@ -1717,6 +1735,17 @@ namespace gs
             LostPartsSearched = false;
         }
 
+        // the triangles that a repair in place left as they were (most of a large scan), for the measures of lost and added surface; null: a new surface, of which nothing is shared
+        MeshRobustRepairLostArea.Unchanged unchangedPair;
+        MeshRobustRepairLostArea.Unchanged unchanged_of(DMesh3 input, DMesh3 result)
+        {
+            if (DisableApplyCacheOnThisThread || ResultPath == ResultPaths.Solidify || ResultPath == ResultPaths.AlphaWrap)
+                return null;
+            if (unchangedPair == null || ReferenceEquals(unchangedPair.Input, input) == false || ReferenceEquals(unchangedPair.Result, result) == false || unchangedPair.Of(input) == null)
+                unchangedPair = new MeshRobustRepairLostArea.Unchanged(input, result);
+            return unchangedPair;
+        }
+
         // MarkLostSurface, in the working frame (a share does not depend on it). Cancelled: not measured
         void mark_lost_surface(DMesh3 input, DMesh3 result)
         {
@@ -1724,7 +1753,7 @@ namespace gs
             // (nothing to measure, or coordinates that are not finite: not marked, and LostSurfaceShare says that it was not measured)
             if (input.TriangleCount == 0 || !(tol > 0 && tol < double.PositiveInfinity))
                 return;
-            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, true, Math.Max(tol, stage_term()), farthest: false, resultTree: kept_tree(result));
+            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, true, Math.Max(tol, stage_term()), farthest: false, resultTree: kept_tree(result), unchanged: unchanged_of(input, result));
             if (rep == null || !(rep.InputArea > 0 && rep.InputArea < double.PositiveInfinity))
                 return;
             LostSurfaceShare = (rep.LostOutsideArea - rep.MovedArea) / rep.InputArea;
@@ -1753,7 +1782,7 @@ namespace gs
                 if (!(tol > 0))
                     return true;
             }
-            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, resultTree: kept_tree(result));
+            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(input, result, tol, true, CancelF, resultTree: kept_tree(result), unchanged: unchanged_of(input, result));
             if (rep == null)
                 return false;
             UsedLostAreaTolerance = tol;
@@ -1801,13 +1830,13 @@ namespace gs
 
         static double LostAreaTerm(double x) { return x >= 0 && x < double.PositiveInfinity ? x : 0; }
 
-        // the volume IoU of the final result against the input as the repair works on it (ResultVolumeIoU): as given, but for the caps of
+        // the volume of the final result against the input as the repair works on it (ResultVolumeIoU, ResultVolumeSamples): as given, but for the caps of
         // curved open sheets that cross a solid (CapCurvedSheets, #2011)
-        double final_volume_iou(DMesh3 input, DMesh3 result)
+        void measure_result_volume(DMesh3 input, DMesh3 result)
         {
-            double iou;
+            ResultVolumeIoU = MeasuredVolumeIoU = ResultVolumeMissing = ResultVolumeExtra = double.NaN;
             if (input.TriangleCount == 0)
-                return double.NaN;
+                return;
             // the solid that the volume checks of the last apply_core() used, if its reference was input or an exact copy of it (coreReference), as every step of building it is deterministic
             // (not that of RawInputReference)
             bool same = applyCache != null && inputSolid != null && coreReference != null && ReferenceEquals(inputSolidOf, coreReference) && coreReference.ShapeTimestamp == coreReferenceStamp
@@ -1822,7 +1851,21 @@ namespace gs
             }
             FinalInputSolidReused = same;
             var resultSolid = unoriented_solid(result);
-            double atLeast = MinVolumeIoU > 0 ? MinVolumeIoU : 0.99;
+            if (MeasureResultVolumeIoU)
+                ResultVolumeIoU = final_volume_iou(reference, resultSolid, same);
+            if (ResultVolumeSamples > 0) {
+                MeasuredVolumeIoU = MeshRepairMetrics.VolumeIoU(reference, resultSolid, out double missing, out double extra, ResultVolumeSamples, 1);
+                // (no point met the solid: nothing was measured, whatever the share reads)
+                if (double.IsNaN(missing))
+                    MeasuredVolumeIoU = double.NaN;
+                ResultVolumeMissing = double.IsNaN(MeasuredVolumeIoU) ? double.NaN : missing;
+                ResultVolumeExtra = double.IsNaN(MeasuredVolumeIoU) ? double.NaN : extra;
+            }
+        }
+
+        double final_volume_iou(MeshRepairMetrics.SolidReference reference, MeshRepairMetrics.SolidReference resultSolid, bool same)
+        {
+            double iou, atLeast = MinVolumeIoU > 0 ? MinVolumeIoU : 0.99;
             // (the same two solids, bound and seed: the last volume check has the answer)
             if (same && resultSolid.Checked != null && resultSolid.Checked.Answers(reference, atLeast, SampleCellsInVolumeCheck, SampleCellsChildBudget)) {
                 FinalVolumeIoUReused = true;
@@ -2140,6 +2183,7 @@ namespace gs
             c.passThroughOff = false;
             c.besidePassed = c.looseTrianglesDropped = false;
             c.MeasureResultVolumeIoU = false;       // (measured on the union by this instance)
+            c.ResultVolumeSamples = 0;
             c.MeasureLostArea = false;
             c.MarkLostSurface = false;
             c.RepairLostSurface = false;
@@ -5040,7 +5084,10 @@ namespace gs
                             PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
                             CleanUntouchedVertexF = cleanUntouched
                         };
-                        rounding.Apply();
+                        if (resolves == null)
+                            rounding.Apply();
+                        else
+                            rounding = resolves.Round(rounding, cleanUntouched == null ? null : separated);
                         if (rounding.UsedLocalNonExactScan)
                             ApplyCacheSeparatedLocalScans++;
                         SeparatedRounding = rounding;
@@ -5975,7 +6022,8 @@ namespace gs
         /// <summary>
         /// Collapses the triangles below the degenerate area of NotCleanReason (1e-12 * diagonal^2): for each, its
         /// shortest edge that is shorter than maxCollapse * diagonal and whose collapse keeps the mesh valid (link
-        /// condition), the vertices moved to the midpoint; otherwise an edge flipped, the longest first (caps).
+        /// condition), the vertices moved to the midpoint; where the surface has a neck of three edges that short there (and of a degenerate area), it is
+        /// cut and both rims are closed; otherwise an edge flipped, the longest first (caps).
         /// Closed components with a sliver and a total area below 1e-8 * diagonal^2 are removed (also a small but
         /// real separate part, about 1e-4 * diagonal across). Unlike MeshPostRepairCleanup it does not avoid
         /// distorting or folding the neighbours: they are tiny (the slivers come from intersection points that
@@ -6035,6 +6083,10 @@ namespace gs
                             done = true;
                             break;
                         }
+                        if (cut_neck(mesh, ev, maxLength, areaEps)) {
+                            done = true;
+                            break;
+                        }
                     }
                     // otherwise flip an edge (longest first): caps, and needles whose ends have more than two common
                     // neighbours (the collapse would not be manifold) until the next pass
@@ -6053,6 +6105,75 @@ namespace gs
                     break;
             }
             return fixedCount;
+        }
+
+        // A short edge whose ends have a third neighbour close by in common: the surface has a neck there, a ring of three edges
+        // that is no triangle, and no edge of the ring can be collapsed. Cut along the ring, the two rims closed with a triangle each: the
+        // surface stays where it is, and the needles beside the ring can be collapsed on both sides. The caller separates the parts, which touch there
+        internal static bool cut_neck(DMesh3 mesh, Index2i ends, double maxLength, double areaEps)
+        {
+            int eid = mesh.FindEdge(ends.a, ends.b);
+            if (eid == DMesh3.InvalidID || mesh.IsBoundaryEdge(eid))
+                return false;
+            Index2i opposite = mesh.GetEdgeOpposingV(eid);
+            Vector3d a = mesh.GetVertex(ends.a), b = mesh.GetVertex(ends.b);
+            foreach (int w in mesh.VtxVerticesItr(ends.a).OrderBy(v => v).ToArray()) {
+                if (w == opposite.a || w == opposite.b || mesh.FindEdge(ends.b, w) == DMesh3.InvalidID)
+                    continue;
+                Vector3d c = mesh.GetVertex(w);
+                if (a.Distance(c) < maxLength && b.Distance(c) < maxLength && MathUtil.Area(a, b, c) < areaEps && cut_ring(mesh, new Index3i(ends.a, ends.b, w)))
+                    return true;
+            }
+            return false;
+        }
+
+        static bool cut_ring(DMesh3 mesh, Index3i ring)
+        {
+            for (int k = 0; k < 3; ++k)
+                if (mesh.IsBoundaryVertex(ring[k]) || mesh.IsBowtieVertex(ring[k]))
+                    return false;
+            // the triangles at the ring on the side of those that run along it in its direction
+            var side = new HashSet<int>();
+            for (int k = 0; k < 3; ++k) {
+                int v = ring[k], before = ring[(k + 2) % 3], after = ring[(k + 1) % 3];
+                for (int far = after; far != before;) {
+                    int tid = triangle_along(mesh, v, far);
+                    if (tid == DMesh3.InvalidID)
+                        return false;
+                    side.Add(tid);
+                    Index3i t = mesh.GetTriangle(tid);
+                    far = t.a == v ? t.c : t.b == v ? t.a : t.b;
+                }
+            }
+            var triangles = side.OrderBy(t => t).Select(t => new KeyValuePair<Index3i, int>(mesh.GetTriangle(t), mesh.GetTriangleGroup(t))).ToArray();
+            foreach (int tid in side)
+                mesh.RemoveTriangle(tid, false, false);
+            int[] copy = { mesh.AppendVertex(mesh, ring.a), mesh.AppendVertex(mesh, ring.b), mesh.AppendVertex(mesh, ring.c) };
+            int of(int v) => v == ring.a ? copy[0] : v == ring.b ? copy[1] : v == ring.c ? copy[2] : v;
+            foreach (var t in triangles)
+                mesh.AppendTriangle(new Index3i(of(t.Key.a), of(t.Key.b), of(t.Key.c)), t.Value);
+            // (each lid with the triangle group of its own side)
+            int other = mesh.FindEdge(ring.a, ring.b);
+            mesh.AppendTriangle(ring, mesh.GetTriangleGroup(other == DMesh3.InvalidID ? DMesh3.InvalidID : mesh.GetEdgeT(other).a));
+            mesh.AppendTriangle(new Index3i(copy[2], copy[1], copy[0]), triangles[0].Value);
+            return true;
+        }
+
+        // the triangle that has the edge from a to b in this direction
+        static int triangle_along(DMesh3 mesh, int a, int b)
+        {
+            int eid = mesh.FindEdge(a, b);
+            if (eid == DMesh3.InvalidID)
+                return DMesh3.InvalidID;
+            Index2i et = mesh.GetEdgeT(eid);
+            foreach (int tid in new[] { et.a, et.b }) {
+                if (tid == DMesh3.InvalidID)
+                    continue;
+                Index3i t = mesh.GetTriangle(tid);
+                if ((t.a == a && t.b == b) || (t.b == a && t.c == b) || (t.c == a && t.a == b))
+                    return tid;
+            }
+            return DMesh3.InvalidID;
         }
 
         static int remove_tiny_components(DMesh3 mesh, double areaEps, double tinyArea)

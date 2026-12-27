@@ -291,7 +291,7 @@ namespace g3
         // evaluation counts more than without them: a run that stops on the pair-test budget stops no earlier, any other makes the same edits
         // They are tested only in a series of refusals, after BlockersAfter evaluations in a row that were refused on the count: where the edits
         // are mostly accepted the tests would be for nothing
-        const int BlockersKept = 16, BlockersAfter = 2;
+        const int BlockersKept = 128, BlockersAfter = 2;
         int refusedInARow;
         // (CheckOnThisThread: the full count after a refusal by kept pairs, which must refuse too. It charges and keeps what the refusal alone
         // does, so that a checked run stops where the run stops: the intersections the refusal found, 0 outside, and the effort before it)
@@ -308,24 +308,48 @@ namespace g3
         {
             if (blockedEnough > 0)
                 return;
-            for (int k = Math.Max(0, recordPairs.Count - BlockersKept + 1); k < recordPairs.Count; ++k)
-                keep_blocker(recordPairs[k]);
-            keep_blocker(new Index2i(i, x));
+            // (mostly the pairs of the last proposal refuse this one too, in the same order: nothing moves)
+            int same = 0, most = Math.Min(blockers.Count, recordPairs.Count + 1);
+            while (same < most && blockers[same].Equals(same == 0 ? new Index2i(i, x) : recordPairs[recordPairs.Count - same]))
+                same++;
+            if (same == Math.Min(BlockersKept, recordPairs.Count + 1))
+                return;
+            blockersBefore.Clear();
+            blockersBefore.AddRange(blockers);
+            blockers.Clear();
+            blockersNow.Clear();
+            blockersNow.Add(witness_key(i, x));
+            blockers.Add(new Index2i(i, x));
+            for (int k = recordPairs.Count - 1; k >= 0 && blockers.Count < BlockersKept; --k)
+                if (blockersNow.Add(witness_key(recordPairs[k].a, recordPairs[k].b)))
+                    blockers.Add(recordPairs[k]);
+            for (int k = 0; k < blockersBefore.Count && blockers.Count < BlockersKept; ++k)
+                if (blockersNow.Contains(witness_key(blockersBefore[k].a, blockersBefore[k].b)) == false)
+                    blockers.Add(blockersBefore[k]);
         }
 
-        void keep_blocker(Index2i pair)
+        void keep_blocker(Index2i last)
         {
-            blockers.Remove(pair);
-            if (blockers.Count == BlockersKept)
-                blockers.RemoveAt(BlockersKept - 1);
-            blockers.Insert(0, pair);
+            Index2i pair = last;
+            // (in one pass: each pair one place back, up to the place where this one was)
+            for (int k = 0; k < blockers.Count; ++k) {
+                Index2i next = blockers[k];
+                blockers[k] = pair;
+                if (next.Equals(last))
+                    return;
+                pair = next;
+            }
+            if (blockers.Count < BlockersKept)
+                blockers.Add(pair);
         }
 
-        // are enough of the kept pairs intersections of the proposed edit
+        // are enough of the kept pairs intersections of the proposed edit? After BlockerMisses that are none it is counted in full: the last to refuse stand in front, so
+        // where the first ones don't, the rest seldom does (up to 128 tests before every edit cost a third of the time of meshes with very many crossings)
+        const int BlockerMisses = 16;
         bool blocked_again(Triangle3d[] tris, bool[] degen, HashSet<int> removedSet, int enough)
         {
             int hits = 0;
-            for (int k = 0; k < blockers.Count && hits + blockers.Count - k >= enough; ++k) {
+            for (int k = 0; k < blockers.Count && hits + blockers.Count - k >= enough && k - hits < BlockerMisses; ++k) {
                 Index2i pair = blockers[k];
                 int i = pair.a, x = pair.b;
                 if (i >= tris.Length || degen[i])
