@@ -159,6 +159,19 @@ namespace geometry3Sharp.Tests
                 Assert.False(WindingContouring.InsideOutAsAWhole(Invariance.Transformed(input, sim)), sim.Name);
         }
 
+        /// <summary> the pieces of the shell are several bodies around the hollow: the file does not say whether its wall is one or a body inside out, so HollowSpacesAcrossBodies names it </summary>
+        [Theory]
+        [InlineData(0.005, 1)]
+        [InlineData(0, 0)]
+        public void AKeptHollowInACutShell_IsCountedAsAcrossBodies(double gap, int across)
+        {
+            var r = new MeshRobustRepair(Together(gap > 0 ? Halves(gap) : Box(1, 4), Box(Half, 2, true)));
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.InRange(Invariance.Volume(r.Mesh), HollowBody - 0.05, HollowBody + 0.05);
+            Assert.Equal(across, r.HollowSpacesAcrossBodies);
+            Assert.Equal(0, r.HollowSpacesFilled);
+        }
+
         /// <summary> the two large faces of a flat plate without its rim, a hollow in the middle: only the hollow's wall has a volume, and the plate is not inside out </summary>
         [Fact]
         public void AHollowBetweenTheFacesOfAPlateWithoutRim_DoesNotTurnTheWhole()
