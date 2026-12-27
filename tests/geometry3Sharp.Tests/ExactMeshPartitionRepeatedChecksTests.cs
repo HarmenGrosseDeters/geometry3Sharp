@@ -116,7 +116,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Fan(double tip, params int[] second)
         {
             var m = new DMesh3();
-            foreach (Vector3d p in new[] { new Vector3d(0, 0, tip), new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(-1, 0, 0) }) m.AppendVertex(p);
+            foreach (Vector3d p in new[] { new Vector3d(0, 0, tip), new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(-1, 0, 0), new Vector3d(-1, -1, 0) }) m.AppendVertex(p);
             m.AppendTriangle(0, 1, 2);
             if (second.Length == 0) m.AppendTriangle(0, 2, 3);
             if (second.Length == 3) m.AppendTriangle(second[0], second[1], second[2]);
@@ -126,7 +126,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ARepairedSheet_IsTakenAgainOnlyForTheSameInput()
         {
-            bool[] free = new bool[4], tipFixed = { true, false, false, false };
+            bool[] free = new bool[5], tipFixed = { true, false, false, false, false };
             ExactMeshPartition.SheetRepair Of(double tip) => new ExactMeshPartition.SheetRepair(Fan(tip), free, 0.5, 0);
             var repairs = new ExactMeshPartition.SheetRepairs();
             repairs.Start();
@@ -135,11 +135,12 @@ namespace geometry3Sharp.Tests
             Assert.Null(repairs.Find(Fan(0), free, 0.5, 0));     // (this rounding's own ones are for the next)
 
             repairs.Start();
-            DMesh3 turned = Fan(0, 2, 3, 0), smaller = Fan(0, -1), other = Fan(0);
+            DMesh3 turned = Fan(0, 2, 3, 0), smaller = Fan(0, -1), otherCorner = Fan(0, 0, 2, 4), other = Fan(0);
             other.SetVertex(3, new Vector3d(-1, 0, 1e-300));
             Assert.Null(repairs.Find(turned, free, 0.5, 0));
             Assert.Null(repairs.Find(smaller, free, 0.5, 0));
             Assert.Null(repairs.Find(other, free, 0.5, 0));
+            Assert.Null(repairs.Find(otherCorner, free, 0.5, 0));
             Assert.Null(repairs.Find(Fan(0), tipFixed, 0.5, 0));
             Assert.Null(repairs.Find(Fan(0), free, 0.25, 0));
             Assert.Null(repairs.Find(Fan(0), free, 0.5, 1e-9));
