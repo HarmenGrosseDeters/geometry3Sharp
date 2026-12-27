@@ -288,11 +288,12 @@ namespace gs
                 order.Remove(bareAttempt);
                 order.Insert(0, bareAttempt);
             }
-            bool flatDeclined = false, largeDeclined = false;
+            bool flatDeclined = false, endedEarly = false;
             for (int next = 0; next < order.Count; ++next) {
                 int attempt = order[next];
-                // the flat triangulation was no way out, and the fill with TargetEdgeLength was large: one with shorter edges is still larger, and was never sound then
-                if (flatDeclined && largeDeclined && attempt < bareAttempt && lengths[attempt % lengths.Count] < 0.99 * lengths[0]) continue;
+                // the flat triangulation was no way out, and the fill with TargetEdgeLength was ended early: one with shorter edges has the same shape and is still
+                // larger. (Not after one that was declined at its end, as for a sliver at a very short edge of the rim: there shorter edges can give a sound fill)
+                if (flatDeclined && endedEarly && attempt < bareAttempt && lengths[attempt % lengths.Count] < 0.99 * lengths[0]) continue;
                 ++AttemptCount;
                 SmoothingFailed = false;
                 blownUp = torn = largeAndCuts = false;
@@ -378,7 +379,7 @@ namespace gs
                 }
                 if (snapshot != null) break;
                 if (attempt >= bareAttempt) flatDeclined = true;
-                else if (attempt % lengths.Count == 0 && (blownUp || FillTriangles.Length >= LargeFill)) largeDeclined = true;
+                else if (attempt % lengths.Count == 0 && blownUp) endedEarly = true;
                 undo_fill();
             }
             if (snapshot != null)

@@ -486,18 +486,38 @@ namespace geometry3Sharp.Tests
             AssertSameMesh(before, m);
         }
 
-        // a large fill that cuts the mesh, and a flat one with a sliver at a very short edge of the rim: neither is taken. Fills with shorter edges, which are
-        // still larger, are left out then; the one with the same edges from the flat triangulation is sound (#4081)
-        [Fact]
-        public void AfterALargeFillAndTheFlatOneWereDeclined_NoShorterEdgesAreTried()
+        // a horn with a very short edge at its rim, where the flat fill has a sliver, and a box that the smooth fill runs into
+        static DMesh3 HornWithShortEdge(double steep, int N, double part, bool box)
         {
-            DMesh3 m = Horn(1.4, false, 80);
+            DMesh3 m = Horn(steep, false, N);
+            m.SetVertex(1, Vector3d.Lerp(m.GetVertex(0), m.GetVertex(1), part));
+            if (box) new MeshEditor(m).AppendMesh(new TrivialBox3Generator { Box = new Box3d(new Vector3d(0.1, 0.05, 0.6), new Vector3d(0.3, 0.2, 0.05)) }.Generate().MakeDMesh());
+            return m;
+        }
+
+        // a large fill that is ended early because it cuts the mesh, and a flat one with a sliver: fills with shorter edges have the same shape and are left out (#4081)
+        [Fact]
+        public void AfterAFillThatWasEndedEarly_AndADeclinedFlatOne_NoShorterEdgesAreTried()
+        {
+            DMesh3 m = HornWithShortEdge(1, 170, 3e-6, true);
+            var before = new DMesh3(m);
             SmoothedHoleFill f = Fill(m);
-            m.SetVertex(1, Vector3d.Lerp(m.GetVertex(0), m.GetVertex(1), 1e-5));
+            f.ConstrainToHoleInterior = f.declineSlivers = true;
+            Assert.False(f.Apply());
+            Assert.Equal(3, f.AttemptCount);     // (the flat one, and the asked length from both triangulations)
+            AssertSameMesh(before, m);
+        }
+
+        // a large fill that is declined at its end says nothing about shorter edges: here only a shorter one is sound (#4081)
+        [Theory]
+        [InlineData(1.0, 82, 1e-6)] [InlineData(1.1, 80, 1e-6)]
+        public void AfterALargeFillThatWasDeclinedAtItsEnd_ShorterEdgesAreTried(double steep, int N, double part)
+        {
+            DMesh3 m = HornWithShortEdge(steep, N, part, false);
+            SmoothedHoleFill f = Fill(m);
             f.ConstrainToHoleInterior = f.declineSlivers = true;
             Assert.True(f.Apply());
-            Assert.Equal(3, f.AttemptCount);
-            Assert.InRange(f.MostTriangles, 15000, 25000);
+            Assert.True(f.FillTriangles.Length > SmoothedHoleFill.LargeFill);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
         }
 
