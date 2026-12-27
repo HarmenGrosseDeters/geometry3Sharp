@@ -281,30 +281,46 @@ namespace gs
         }
 
         // Triangles without area that belong to no wall close the edges between walls that are split at their corners and walls that are not. How many of their copies this takes
-        // depends on which walls stay: at each edge as many triangles run one way as the other
+        // depends on which walls stay: at each edge as many triangles run one way as the other. Where such triangles only have edges with each other, one of them starts at a wall as if
+        // the others were not there. A wrong start leaves open edges, so the solid is refused as before
         void CloseEdges(List<Patch> patches, List<Group> groups, Dictionary<Index2i, List<int>> edges, int[] face, int[] behind, int[] stay)
         {
             var open = new Dictionary<int, Patch>();
             foreach (Patch p in patches)
                 foreach (int t in p.Triangles)
                     open[t] = p;
-            for (bool found = true; found; ) {
-                found = false;
-                foreach (Patch p in patches) {
-                    if (open.ContainsKey(p.Triangles[0]) == false || Needed(p, groups, edges, face, behind, stay, open, out int net) == false)
-                        continue;
-                    found = true;
-                    foreach (int t in p.Triangles) {
-                        open.Remove(t);
-                        stay[t] = net * face[t];
-                        KeepCopies(groups[t], stay[t]);
-                    }
+            var look = new Queue<Patch>(patches);
+            void Settle(Patch p, int net)
+            {
+                foreach (int t in p.Triangles)
+                    open.Remove(t);
+                foreach (int t in p.Triangles) {
+                    stay[t] = net * face[t];
+                    KeepCopies(groups[t], stay[t]);
+                    for (int j = 0; j < 3; ++j)
+                        foreach (int o in edges[MeshRobustRepairRepeats.Edge(groups[t].Corners, j)])
+                            if (open.TryGetValue(o, out Patch q))
+                                look.Enqueue(q);
                 }
             }
+            void Follow()
+            {
+                while (look.Count > 0) {
+                    Patch p = look.Dequeue();
+                    if (open.ContainsKey(p.Triangles[0]) && Needed(p, groups, edges, face, behind, stay, open, false, out int net))
+                        Settle(p, net);
+                }
+            }
+            Follow();
+            foreach (Patch p in patches)
+                if (open.ContainsKey(p.Triangles[0]) && Needed(p, groups, edges, face, behind, stay, open, true, out int net)) {
+                    Settle(p, net);
+                    Follow();
+                }
         }
 
-        // from an edge of patch p where the number is known of all other triangles, some of them walls of a part; false if there is none, or if the file has not so many copies
-        static bool Needed(Patch p, List<Group> groups, Dictionary<Index2i, List<int>> edges, int[] face, int[] behind, int[] stay, Dictionary<int, Patch> open, out int net)
+        // from an edge of patch p where the number is known of all other triangles, or (start) from one with a wall of a part; false if there is none
+        static bool Needed(Patch p, List<Group> groups, Dictionary<Index2i, List<int>> edges, int[] face, int[] behind, int[] stay, Dictionary<int, Patch> open, bool start, out int net)
         {
             net = 0;
             foreach (int t in p.Triangles)
@@ -322,11 +338,10 @@ namespace gs
                         else
                             known = false;
                     }
-                    if (known == false || part == false || Math.Abs(own) != 1)
-                        continue;
-                    net = -others * own;
-                    int n = net;
-                    return p.Triangles.TrueForAll(i => groups[i].Copies.FindAll(c => (c >= 0) == (n * face[i] > 0)).Count >= Math.Abs(n));
+                    if ((start ? part : known) && Math.Abs(own) == 1) {
+                        net = -others * own;
+                        return true;
+                    }
                 }
             return false;
         }
@@ -560,7 +575,7 @@ namespace gs
                         for (int j = 0; j < 3; ++j) {
                             Index2i f = MeshRobustRepairRepeats.Edge(groups[t].Corners, j);
                             double s0 = (points[f.a] - a).Dot(along) / sqr, s1 = (points[f.b] - a).Dot(along) / sqr;
-                            if (Math.Max(s0, s1) - Touches > lo && Math.Min(s0, s1) + Touches < hi && seen.Add(f))
+                            if (Math.Max(s0, s1) > lo && Math.Min(s0, s1) < hi && seen.Add(f))
                                 open.Add(f);
                         }
                     }

@@ -184,38 +184,42 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // prisms around the z axis on two levels (z 0 to 1 and 1 to 2), 8 sectors of the square [-1, 1]^2: which block a sector belongs to (0: none). The walls before the sectors
-        // unsplit are not split where the levels meet: a triangle (0,0,0), (0,0,1), (0,0,2) lies on the axis, with the walls of both levels beside it. thin moves its middle
-        // corner off the axis
-        static DMesh3 Sectors(string low, string high, string unsplit, Func<Vector3d, Vector3d> place, int order, double thin, int closing = 1)
+        // prisms around the z axis on levels of height 1, 8 sectors of the square [-1, 1]^2: which block a sector belongs to (0: none). The walls before the sectors unsplit[k] are not
+        // split where the levels k and k + 1 meet: triangles whose corners are all on the axis close them (one for all walls that end at the same corners, or one for each), with the
+        // walls of both levels beside them, and they start at the upper end for the odd sectors. thin moves the corners between the levels off the axis
+        static DMesh3 Sectors(string[] levels, string[] unsplit, Func<Vector3d, Vector3d> place, int order, double thin, bool oneForEach = false)
         {
+            int n = levels.Length;
             Vector3d rim(int i, double z) => new[] { new Vector3d(1, 0, z), new Vector3d(1, 1, z), new Vector3d(0, 1, z), new Vector3d(-1, 1, z), new Vector3d(-1, 0, z), new Vector3d(-1, -1, z), new Vector3d(0, -1, z), new Vector3d(1, -1, z) }[i & 7];
-            Vector3d axis(int z) => new Vector3d(z == 1 ? -thin : 0, 0, z);
+            Vector3d axis(int z) => new Vector3d(z > 0 && z < n ? -thin : 0, 0, z);
             var walls = new List<Vector3d[]>();
+            var closed = new HashSet<Vector2i>();
             for (int i = 0; i < 8; ++i) {
                 int before = (i + 7) & 7;
-                for (int z = 0; z < 3; ++z)
-                    if ((z == 0 ? '0' : z == 1 ? low[i] : high[i]) != (z == 0 ? low[i] : z == 1 ? high[i] : '0'))
+                for (int z = 0; z <= n; ++z)
+                    if ((z == 0 ? '0' : levels[z - 1][i]) != (z == n ? '0' : levels[z][i]))
                         walls.Add(new[] { axis(z), rim(i, z), rim(i + 1, z) });
-                for (int z = 0; z < 2; ++z) {
-                    string level = z == 0 ? low : high;
-                    if (level[i] != '0') {
+                for (int z = 0; z < n; ++z)
+                    if (levels[z][i] != '0') {
                         walls.Add(new[] { rim(i, z), rim(i + 1, z), rim(i + 1, z + 1) });
                         walls.Add(new[] { rim(i, z), rim(i + 1, z + 1), rim(i, z + 1) });
                     }
-                    if (unsplit.Contains((char)('0' + i)) == false && level[i] != level[before]) {
-                        walls.Add(new[] { axis(z), rim(i, z), rim(i, z + 1) });
-                        walls.Add(new[] { axis(z), rim(i, z + 1), axis(z + 1) });
-                    }
+                for (int z = 0, end; z < n; z = end) {
+                    end = z + 1;
+                    if (levels[z][i] == levels[z][before])
+                        continue;
+                    while (end < n && unsplit[end - 1].Contains((char)('0' + i)))
+                        end++;
+                    walls.Add(new[] { axis(z), rim(i, z), rim(i, z + 1) });
+                    walls.Add(new[] { axis(z), rim(i, z + 1), axis(end) });
+                    for (int k = z + 1; k < end; ++k)
+                        walls.Add(new[] { axis(end), rim(i, k + 1), rim(i, k) });
+                    bool down = i % 2 == 1 && end - z > 2;
+                    if (closed.Add(down ? new Vector2i(end, z) : new Vector2i(z, end)) || oneForEach)
+                        for (int k = z + 1; k < end; ++k)
+                            walls.Add(down ? new[] { axis(end), axis(k - 1), axis(k) } : new[] { axis(z), axis(k), axis(k + 1) });
                 }
             }
-            foreach (int i in unsplit.Select(c => c - '0')) {
-                walls.Add(new[] { axis(0), axis(2), rim(i, 1) });
-                walls.Add(new[] { axis(0), rim(i, 1), rim(i, 0) });
-                walls.Add(new[] { axis(2), rim(i, 2), rim(i, 1) });
-            }
-            for (int k = 0; k < closing; ++k)
-                walls.Add(new[] { axis(0), axis(1), axis(2) });
             var random = new Random(order);
             var m = new DMesh3();
             foreach (Vector3d[] t in walls.OrderBy(_ => random.Next()).ToList()) {
@@ -245,7 +249,7 @@ namespace geometry3Sharp.Tests
             foreach (double thin in unsplit == "0" ? new[] { 0, 1e-12, 1e-8, 1e-5 } : new[] { 0, 1e-12, 1e-8 })
                 foreach (bool turned in new[] { false, true })
                     for (int order = 0; order < 12; ++order) {
-                        DMesh3 m = Sectors(low, high, unsplit, p => turned ? turn * p : p, order, thin), box = new TrivialBox3Generator { Box = new Box3d(-20 * Vector3d.One, 0.5 * Vector3d.One) }.Generate().MakeDMesh();
+                        DMesh3 m = Sectors(new[] { low, high }, new[] { unsplit }, p => turned ? turn * p : p, order, thin), box = new TrivialBox3Generator { Box = new Box3d(-20 * Vector3d.One, 0.5 * Vector3d.One) }.Generate().MakeDMesh();
                         var o = new SolidBooleanPipeline(m, box, ExactMeshBoolean.Operations.Union);
                         Assert.True(o.Compute(), $"thin {thin}, turned {turned}, order {order}: {o.Status}");
                         Assert.InRange(Invariance.Volume(o.Result) - 1, volume - 1e-4, volume + 1e-4);
@@ -254,20 +258,35 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         // two walls that are not split, and two that end behind the triangle: it belongs to none of the four, and lies between them
-        [InlineData("30012222", "30002222", "01", 5.5)]
+        [InlineData("30012222 30002222", "01", true)]
         // the same with walls behind it on one level only
-        [InlineData("11223333", "11222222", "04", 8)]
-        public void ATriangleOnTheLine_BesideSeveralWallsOnEachSide_ClosesTheirEdges(string low, string high, string unsplit, double volume)
+        [InlineData("11223333 11222222", "04", true)]
+        // walls that stay and walls between two blocks are beside the triangle, and it closes the edges of some of them only
+        [InlineData("00001121 00001221", "47")]
+        [InlineData("32222110 32121110", "17")]
+        [InlineData("00211222 00221222", "25")]
+        // three levels
+        [InlineData("11110000 21122000 21111200", "- 01")]
+        [InlineData("00000021 00001121 00001121", "7 067")]
+        [InlineData("11110022 11110032 22122032", "4 67")]
+        // two triangles that only have edges with each other and with several walls: one of them has to start
+        [InlineData("13333333 03223333 03223333 03223223", "- 14 014")]
+        [InlineData("22200011 12210113 11210003 11210113", "- 03 0234")]
+        // and the next one follows from it
+        [InlineData("22332110 21332110 33332110 33332110", "0457 457 045")]
+        public void ATriangleOnTheLine_BesideSeveralWallsOnEachSide_ClosesTheirEdges(string levels, string unsplit, bool once = false)
         {
-            // stored once with both sides, or once for each of the two walls: as many copies stay as the walls that stay need
+            // stored once for each of the walls, or once with both sides where that is enough: as many copies stay as the walls that stay need
             var turn = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 40);
-            foreach (int closing in new[] { 1, 2 })
+            double volume = 0.5 * levels.Count(c => c != '0' && c != ' ');
+            DMesh3 far = new TrivialBox3Generator { Box = new Box3d(-20 * Vector3d.One, 0.5 * Vector3d.One) }.Generate().MakeDMesh();
+            foreach (bool oneForEach in once ? new[] { false, true } : new[] { true })
                 foreach (double thin in new[] { 0, 1e-12 })
                     foreach (bool turned in new[] { false, true })
-                        for (int order = 0; order < 12; ++order) {
-                            DMesh3 m = Sectors(low, high, unsplit, p => turned ? turn * p : p, order, thin, closing), box = new TrivialBox3Generator { Box = new Box3d(-20 * Vector3d.One, 0.5 * Vector3d.One) }.Generate().MakeDMesh();
-                            var o = new SolidBooleanPipeline(m, box, ExactMeshBoolean.Operations.Union);
-                            Assert.True(o.Compute(), $"copies {closing}, thin {thin}, turned {turned}, order {order}: {o.Status}");
+                        for (int order = 0; order < 8; ++order) {
+                            DMesh3 m = Sectors(levels.Split(' '), unsplit.Split(' '), p => turned ? turn * p : p, order, thin, oneForEach);
+                            var o = new SolidBooleanPipeline(m, far, ExactMeshBoolean.Operations.Union);
+                            Assert.True(o.Compute(), $"one for each {oneForEach}, thin {thin}, turned {turned}, order {order}: {o.Status}");
                             Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result));
                             Assert.InRange(Invariance.Volume(o.Result) - 1, volume - 1e-6, volume + 1e-6);
                         }
