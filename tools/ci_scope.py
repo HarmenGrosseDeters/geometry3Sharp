@@ -46,11 +46,15 @@ Usage:
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --quick [--summary <file>]
     python3 tools/ci_scope.py --net11 a|b      # the filter of a leg of the job net11 (the full suite on .NET 11 in two halves)
     python3 tools/ci_scope.py --quick-g3cli    # the filter of the g3cli contract tests of the job quick
-    git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --platform [--summary <file>]
+    git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --platform [--leg a|b] [--summary <file>]
+    git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --windows-legs   # one leg, or two for a selection of many classes
+    git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --net48-legs     # the same for the leg `pr` of netstandard
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --net48 pr [--summary <file>]
 """
 
 import fnmatch
+import functools
+import json
 import os
 import re
 import sys
@@ -264,9 +268,20 @@ def _read(root, path):
         return None
 
 
+@functools.lru_cache(maxsize=None)
 def declared_types(text):
-    """the type names a C# file declares (not in a `//` comment line)"""
+    """the type names a C# file declares (not in a `//` comment line). Kept: a batch asks for each file up to 100 times (3 min of the Windows job); callers must not change the list"""
     return sorted({m.group(1) for m in _CLASS.finditer(text or "")})
+
+
+@functools.lru_cache(maxsize=None)
+def _all_words(text):
+    return frozenset(re.findall(r"\w+", text))
+
+
+def _names_one_of(types, text):
+    """does the text have one of the names as a whole word?"""
+    return not _all_words(text).isdisjoint(types)
 
 
 def test_files(root):
@@ -282,6 +297,7 @@ def test_files(root):
     return sorted(out)
 
 
+@functools.lru_cache(maxsize=None)
 def test_classes_of(text):
     """the test classes a test file declares (names with `Test` in them), [] for a file without tests"""
     if not text or not _TEST_ATTR.search(text):
@@ -402,8 +418,7 @@ def _indirect_users(path, root, text, files, words, indirect, notes):
             continue
         named = {c for f in files for c in test_classes_of(text(f)) if c.startswith(tuple(own))}
         if not named:
-            word = re.compile(r"\b(?:" + "|".join(map(re.escape, own)) + r")\b")
-            naming = [f for f in files if word.search(text(f))]
+            naming = [f for f in files if _names_one_of(own, text(f))]
             if len(naming) <= MAX_CLASSES:
                 named = {c for f in naming for c in test_classes_of(text(f))}
         indirect.update(named)
@@ -422,8 +437,7 @@ def _users(path, text, files, classes, notes):
     if not types:
         notes.append(f"`{path}`: declares no type")
         return False
-    word = re.compile(r"\b(?:" + "|".join(map(re.escape, types)) + r")\b")
-    users = [f for f in files if f != path and word.search(text(f))]
+    users = [f for f in files if f != path and _names_one_of(types, text(f))]
     if len(users) > MAX_CLASSES:
         starts = tuple(types) + _short_names(types)
         named = {c for f in users for c in test_classes_of(text(f)) if c.startswith(starts)}
@@ -474,10 +488,35 @@ def _windows_terms(fixed, classes, in_global, tail, indirect=()):
     return fixed + _class_terms(SMOKE)
 
 
-def platform_filter(classes=(), in_global=(), indirect=()):
-    """the filter of the Windows net10.0 leg: the fixed platform-sensitive set, plus the classes of the quick selection; never empty"""
+def platform_filter(classes=(), in_global=(), indirect=(), leg="all"):
+    """the filter of the Windows net10.0 leg: the fixed platform-sensitive set, plus the classes of the quick selection; never empty.
+    With leg `a` or `b` one of the two complementary halves of it (see windows_legs)"""
     terms = _windows_terms([f"FullyQualifiedName~.{p}" for p in PLATFORM_PREFIXES], classes, in_global, QUICK_FILTER_TAIL, indirect)
-    return "(" + "|".join(terms) + ")&" + QUICK_FILTER_TAIL
+    return "(" + "|".join(terms) + ")&" + QUICK_FILTER_TAIL + _windows_half(leg)
+
+
+# A selection of more than WINDOWS_SPLIT_CLASSES classes runs in two legs of the job windows-net10 (owner 2026-12-27: batch thirteen
+# did not fit into its 30 minutes). Leg a is the class names that contain one of WINDOWS_SHARD_A, leg b the rest: 51 % and 49 % of
+# the summed test time of batch thirteen's selection (4558 s on Windows, run 52070053367). A small selection keeps one runner.
+WINDOWS_SPLIT_CLASSES = 150
+WINDOWS_SHARD_A = ("RobustRepair", "Mitered")
+
+
+def _windows_half(leg):
+    if leg == "all":
+        return ""
+    if leg == "a":
+        return "&(" + "|".join(f"FullyQualifiedName~{s}" for s in WINDOWS_SHARD_A) + ")"
+    if leg == "b":
+        return "".join(f"&FullyQualifiedName!~{s}" for s in WINDOWS_SHARD_A)
+    raise ValueError(f"unknown windows leg {leg!r} (all, a or b)")
+
+
+def windows_legs(classes):
+    """the matrix of the job windows-net10 for a selection of `classes`"""
+    if len(classes) <= WINDOWS_SPLIT_CLASSES:
+        return [{"name": "windows-net10", "leg": "all"}]
+    return [{"name": "windows-net10", "leg": "a"}, {"name": "windows-net10-b", "leg": "b"}]
 
 
 # --- the net48 job `netstandard` of ci.yml on a pull request and a batched master run (owner 2026-12-03, 30-day cost audit;
@@ -507,14 +546,40 @@ NET48_PLATFORM_PREFIXES = (
 NET48_FILTER_TAIL = "Category!=Nightly"
 
 
-def net48_filter(shard, classes=(), in_global=(), indirect=()):
+def net48_filter(shard, classes=(), in_global=(), indirect=(), half="all"):
     """the dotnet test filter of the leg `pr` of the net48 job: the platform set plus the classes of the quick selection; without
     Nightly (ci.yml adds Category!=Slow outside the full tier)"""
     if shard != "pr":
         raise ValueError(f"unknown net48 leg {shard!r} (pr; the full suite is split by tools/net48_split.py)")
     terms = "(" + "|".join(_windows_terms([f"FullyQualifiedName~.{p}" for p in NET48_PLATFORM_PREFIXES], classes, in_global,
                                           NET48_FILTER_TAIL, indirect)) + ")"
-    return terms + "&" + NET48_FILTER_TAIL
+    return terms + "&" + NET48_FILTER_TAIL + _net48_half(half)
+
+
+# The leg `pr` of the net48 job, split like windows-net10 for a selection of more than WINDOWS_SPLIT_CLASSES classes (owner
+# 2026-12-27: batch thirteen reached the 60 minutes). Half b is the classes whose names contain NET48_SPLIT_IN without
+# NET48_SPLIT_OUT, half a everything else: about 5,500 s and 6,100 s of summed test time of batch thirteen's selection (scaled from
+# run 52070053367). Half a is the lighter one because it also runs the Clipper2 tests and the benchmark smoke runs.
+NET48_SPLIT_IN, NET48_SPLIT_OUT = "RobustRepair", "KeepExact"
+
+
+def _net48_half(half):
+    if half == "all":
+        return ""
+    if half == "a":
+        return f"&(FullyQualifiedName!~{NET48_SPLIT_IN}|FullyQualifiedName~{NET48_SPLIT_OUT})"
+    if half == "b":
+        return f"&FullyQualifiedName~{NET48_SPLIT_IN}&FullyQualifiedName!~{NET48_SPLIT_OUT}"
+    raise ValueError(f"unknown net48 half {half!r} (all, a or b)")
+
+
+def net48_legs(classes):
+    """the matrix of the job netstandard on a pull request for a selection of `classes`; `first` runs the steps that are not
+    shard tests (Clipper2, the benchmark smoke runs, the net48 builds)"""
+    if len(classes) <= WINDOWS_SPLIT_CLASSES:
+        return [{"name": "netstandard", "shard": "pr", "half": "all", "first": True}]
+    return [{"name": "netstandard", "shard": "pr", "half": "a", "first": True},
+            {"name": "netstandard-2", "shard": "pr", "half": "b", "first": False}]
 
 
 # --- the job `linux` of ci.yml (owner 2026-12-07): the net10.0 run of tests/geometry3Sharp.Tests in three shards with complementary
@@ -743,18 +808,28 @@ def main(argv):
     if "--platform" in argv:
         # (a run that is not a PR has no changed list: stdin is empty, and the fixed set runs alone)
         result = quick_tests(sys.stdin.read().split("\n"))
-        print("filter=" + platform_filter(result["classes"], result["global"], result["indirect"]))
+        leg = argv[argv.index("--leg") + 1] if "--leg" in argv else "all"
+        print("filter=" + platform_filter(result["classes"], result["global"], result["indirect"], leg))
         if "--summary" in argv:
             with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
                 f.write("### Windows net10.0: the platform-sensitive set (" + ", ".join(f"`{p}*`" for p in PLATFORM_PREFIXES) + ") and the changed areas\n\n"
                         + quick_summary(result).split("\n", 2)[2])
+        return 0
+    if "--windows-legs" in argv:
+        result = quick_tests(sys.stdin.read().split("\n"))
+        print("windows_legs=" + json.dumps(windows_legs(result["classes"]), separators=(",", ":")))
+        return 0
+    if "--net48-legs" in argv:
+        result = quick_tests(sys.stdin.read().split("\n"))
+        print("net48_legs=" + json.dumps(net48_legs(result["classes"]), separators=(",", ":")))
         return 0
     if "--net48" in argv:
         shard = argv[argv.index("--net48") + 1]
         if shard != "pr":
             net48_filter(shard)     # raises
         result = quick_tests(sys.stdin.read().split("\n"))
-        print("filter=" + net48_filter(shard, result["classes"], result["global"], result["indirect"]))
+        half = argv[argv.index("--half") + 1] if "--half" in argv else "all"
+        print("filter=" + net48_filter(shard, result["classes"], result["global"], result["indirect"], half))
         if "--summary" in argv:
             with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
                 f.write("### net48: the build, the platform set (" + ", ".join(f"`{p}*`" for p in NET48_PLATFORM_PREFIXES)

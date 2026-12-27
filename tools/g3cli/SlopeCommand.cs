@@ -452,6 +452,12 @@ namespace g3cli
                     o["terrain_left_at_toe"] = new JsonArray(d.TerrainLeftAtToe.Select(p => (JsonNode)new JsonArray(p.x, p.y, p.z)).ToArray());
                     warnings.Add("terrain_left_at_toe: terrain next to the toe is beyond the slope and was not worked (no edge beyond the slope joins it to the toe): there is a step steeper than specified");
                 }
+                if (d.TerrainPockets.Count > 0) {
+                    o["terrain_pockets"] = new JsonArray(d.TerrainPockets.Select(p => (JsonNode)new JsonObject() {
+                        ["kind"] = p.Fill ? "fill" : "cut", ["point"] = new JsonArray(p.Point.x, p.Point.y, p.Point.z), ["volume"] = MeshReport.Num(p.Volume),
+                        ["plan_area"] = MeshReport.Num(p.PlanArea), ["strip_height"] = MeshReport.Num(p.StripHeight) }).ToArray());
+                    warnings.Add("terrain_pockets: hollows (fill) or rises (cut) beyond the slope were not worked, because a strip of terrain within the tolerance of the slope separates them from the work: check whether they should be");
+                }
                 if (d.SlopesAcrossToes.Count > 0) {
                     o["slopes_across_toes"] = new JsonArray(d.SlopesAcrossToes.Select(p => (JsonNode)new JsonArray(p.a, p.b)).ToArray());
                     warnings.Add("slopes_across_toes: the slope of one toe runs across another open toe onto its design side (pairs of toe indices); an open toe does not say how far its design side goes, so check the result there");

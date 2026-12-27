@@ -172,6 +172,7 @@ namespace g3cli
             c.Params.Add(new Param("inputs", ParamType.String, "comma-separated input mesh files (at least 2)") { Required = true, Positional = true });
             c.Params.Add(new Param("output_dir", ParamType.String, "optional directory to write mat_<id>.<ext> closed manifold meshes"));
             c.Params.Add(new Param("output_ext", ParamType.String, "extension for exported per-material meshes (default obj)") { Default = "obj", Enum = new[] { "obj", "stl", "ply", "off", "3mf", "gltf", "glb", "g3mesh" } });
+            c.Params.Add(new Param("walls_output", ParamType.String, "optional .ply file with the walls of all materials, each once, with the face properties material_back and material_front (g3.MaterialComplexIO)"));
             c.Params.Add(new Param("rule", ParamType.String, "overlap resolution rule: lowest_index_wins or exact_occupancy_mask") { Default = "lowest_index_wins", Enum = new[] { "lowest_index_wins", "exact_occupancy_mask" } });
             c.Params.Add(new Param("strict_rounding", ParamType.Boolean, "enforce strict safe rounding") { Default = true });
             c.Params.Add(Binary());
@@ -187,6 +188,18 @@ namespace g3cli
                         throw new CommandException(ResultCodes.InvalidArguments, "'output_dir' must not be empty");
                     if (File.Exists(outDir))
                         throw new CommandException(ResultCodes.WriteError, $"output_dir '{outDir}' is an existing file");
+                }
+                string wallsFile = args.Has("walls_output") ? args.String("walls_output") : null;
+                if (wallsFile != null) {
+                    if (Path.GetExtension(wallsFile).ToLowerInvariant() != ".ply")
+                        throw new CommandException(ResultCodes.UnknownFormat, $"cannot write '{wallsFile}': the walls are written as .ply");
+                    // (in output_dir, which is made below, it must not replace the file of a material)
+                    bool inOutDir = outDir != null && string.Equals(Path.GetDirectoryName(Path.GetFullPath(wallsFile)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(outDir)),
+                        OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+                    if (inOutDir && System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(wallsFile), "^mat_[0-9]+[.]" + outExt + "$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                        throw new CommandException(ResultCodes.InvalidArguments, $"'walls_output' '{wallsFile}' has the name of a material's file in 'output_dir'");
+                    if (!inOutDir)
+                        MeshFiles.CheckOutputPath(wallsFile);
                 }
 
                 var warnings = new List<string>();
@@ -235,7 +248,13 @@ namespace g3cli
                 foreach (MaterialInterface w in part.Interfaces())
                     wallsJson.Add(new JsonObject() { ["material_id"] = w.Material, ["other_id"] = w.Other, ["area"] = MeshReport.Num(w.Area), ["triangles"] = w.TriangleCount });
 
-                return new JsonObject() {
+                if (wallsFile != null) {
+                    IOWriteResult written = MaterialComplexIO.WriteFile(wallsFile, new MaterialComplex(part.Complex, part.InterfaceMaterials), args.Bool("binary"));
+                    if (written.code != IOCode.Ok)
+                        throw new CommandException(ResultCodes.WriteError, $"cannot write '{wallsFile}': {written.code}: {written.message}");
+                }
+
+                var result = new JsonObject() {
                     ["input_count"] = paths.Length,
                     ["rule"] = ruleStr,
                     ["partition_status"] = Snake(part.Status.ToString()),
@@ -245,6 +264,9 @@ namespace g3cli
                     ["interfaces"] = wallsJson,
                     ["warnings"] = WarningsArr(warnings),
                 };
+                if (wallsFile != null)
+                    result["walls_output"] = wallsFile;
+                return result;
             };
             return c;
         }
