@@ -1,0 +1,49 @@
+# FlatNearestBenchmark (#3369)
+
+Measured experiment testing whether flat contiguous box and leaf-ordered triangle corner arrays speed up `DMeshAABBTree3.FindNearestTriangle` (and two whole-run callers: `MeshOffset` and `Remesher` projection) without changing `DMesh3` or `DistPoint3Triangle3`.
+
+## Usage
+
+Supply a temporary directory outside the repository containing `selection.csv` and `meshes/` downloaded from Thingi10K (deleted after the run; no mesh files are committed):
+
+```bash
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- profile <thingi-dir> 4000 5
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- bench <thingi-dir> 4000 5
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-offset <thingi-dir> 0 5 0.05 serial 0 10
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-offset <thingi-dir> 0 5 0.05 parallel 0,1,2,5,6
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-remesh <thingi-dir> 0 5 0 10
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-remesh-inline <thingi-dir> 0 5 0,1,2
+```
+
+## Measured Results (`perf-g7-flat-nearest`, base `270c28cf`)
+
+Machine: Linux x86-64, 4-core Intel Xeon @ 2.00 GHz (38.5 MB L3), .NET 10, Release. Sample: 10 distinct Thingi10K models (deduplicated by `Thing ID`, seed `20261227`, stratified across 10k–1M faces: `1207666`, `1432740`, `95663`, `1458678`, `678267`, `368147`, `56630`, `789794`, `308214`, `147463`).
+
+### Step 1 — Profile Breakdown (30 model x distribution cases, 1T)
+
+- Boxes + tree walk: **53.4%** median (range 41.1%–72.0%)
+- Triangle reads (`GetTriVertices`): **17.7%** median (range 6.0%–28.3%; 21%–28% on 183k–404k models)
+- `boxes + read` combined: **72.7%** warm median, **74.1%** cold median (gate: >= 20%)
+- Distance formula alone (`dist_only`): **22.2%** median; upper bound `1 - dist/total` = **78.2%**
+
+### Step 3 — Bare Query & Build/Memory (10 models, 5 interleaved rounds, 120,000 queries bit-identical)
+
+| Metric | Median (`OLD -> NEW`) | Range / Detail | `OLD -> OLD` Control |
+|---|---|---|---|
+| 1T warm (`Q=4000`) | **-36.3%** | -52.2% to -27.3% | +0.6% |
+| 1T cold (`Q=512`, 80 MB L3 flush) | **-36.3%** | -45.0% to -26.4% | +1.1% |
+| 2T warm (`Q=4000`, half machine) | **-36.1%** | -45.1% to -26.9% | +0.9% |
+| 2T cold (`Q=512`, 80 MB L3 flush) | **-33.9%** | -44.0% to -17.6% | +0.7% |
+| Flat copy time / `Build()` | **44.9%** | 1.9–46.9 ms (12%–61% of `Build()`) | — |
+| Flat memory | **129.4 B/tri** | 1.29–49.59 MB (56 B/box + 80 B/tri) | — |
+| Payoff queries (1T warm) | **5,669** near / **1,426** inside / **900** far | 365–15,168 near | — |
+
+### Step 4 — Real Users (whole run, 5 interleaved rounds, 100% bit-identical output meshes)
+
+| Caller | Median (`OLD -> NEW`) | Range | `OLD -> OLD` Control |
+|---|---|---|---|
+| `MeshOffset` (`d=+0.05*diag`, serial, 5 `Success` models) | **-28.5%** | -40.7% to -25.4% | -0.7% |
+| `MeshOffset` (`d=+0.05*diag`, parallel, 5 `Success` models) | **-25.5%** | -34.9% to -23.4% | -0.7% |
+| `MeshOffset` (5 `InvalidInput` early-refusal models, serial) | **+0.2%** | -4.3% to **+5.6%** (`1458678`) | -1.5% |
+| `Remesher` (`AfterRefinement`, 10 models, default parallel proj) | **-3.65%** | -9.4% to +0.1% | +1.05% |
+| `Remesher` (`Inline`, 3 models `0,1,2`) | **-13.8%** | -16.5% to -8.3% | -0.4% |
