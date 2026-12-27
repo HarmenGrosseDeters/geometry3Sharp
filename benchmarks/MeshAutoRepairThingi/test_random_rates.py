@@ -268,5 +268,55 @@ class Script(unittest.TestCase):
             self.assertIn(part, t)
 
 
+def damage(v, t):
+    with tempfile.TemporaryDirectory() as td:
+        a = os.path.join(td, "a")
+        ra.write_g3ar(a, v, t)
+        d, _, late, crashed, err = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "damage", a], 60)
+    assert d and not late and not crashed and "crash" not in d, (d, err)
+    return {k[4:]: x for k, x in d.items()}
+
+
+class Damage(unittest.TestCase):
+    """the damage of a file before the repair, on files with a known one"""
+    def test_a_closed_box_also_without_shared_corners(self):
+        v, t = box(0, 0, 0, 1, 1, 1)
+        loose = [v[i] for x in t for i in x], [(3 * i, 3 * i + 1, 3 * i + 2) for i in range(len(t))]
+        for m in ((v, t), loose):
+            d = damage(*m)
+            self.assertEqual({k: x for k, x in d.items() if x}, {"parts": 1})
+
+    def test_open_box(self):
+        v, t = box(0, 0, 0, 1, 1, 1)
+        top = [x for x in t if not all(v[i][2] == 1 for i in x)]
+        self.assertEqual(len(top), len(t) - 2)
+        d = damage(v, top)
+        self.assertAlmostEqual(d["open_edges"], 4 / 17)
+        self.assertAlmostEqual(d["open_length"], 4 / 5 ** 0.5)
+        self.assertAlmostEqual(d["lid_area"], 0.2)
+        self.assertAlmostEqual(d["largest_lid"], 0.2)
+        self.assertEqual((d["rims"], d["turned_edges"], d["crossing_pairs"]), (1, 0, 0))
+
+    def test_a_turned_triangle_a_copy_and_a_second_box(self):
+        v, t = box(0, 0, 0, 1, 1, 1)
+        a, b, c = t[0]
+        d = damage(v, [(a, c, b), *t[1:]])
+        self.assertAlmostEqual(d["turned_edges"], 3 / 18)
+        self.assertEqual(d["open_edges"], 0)
+        d = damage(*merge(v, t, [v[a], v[b], v[c]], [(0, 1, 2)]))
+        self.assertAlmostEqual(d["copies"], 1 / 13)
+        self.assertEqual(d["open_edges"], 0)
+        d = damage(*merge(v, t, *box(0.5, 0.2, 0.2, 1.5, 0.8, 0.8)))
+        self.assertEqual(d["parts"], 2)
+        self.assertGreater(d["crossing_pairs"], 3)
+
+    def test_three_walls_at_one_edge(self):
+        v, t = box(0, 0, 0, 1, 1, 1)
+        fin = [v[t[0][0]], v[t[0][1]], (3, 3, 3)]
+        d = damage(*merge(v, t, fin, [(0, 1, 2)]))
+        self.assertAlmostEqual(d["many_edges"], 1 / 20)
+        self.assertAlmostEqual(d["open_edges"], 2 / 20)
+
+
 if __name__ == "__main__":
     unittest.main()
