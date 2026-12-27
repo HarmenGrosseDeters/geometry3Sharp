@@ -698,3 +698,14 @@ Implemented from published papers only; **no external code read or ported**. Reu
 |---|---|
 | Centre lines from level curves of the surface distance from each end | F. Lazarus, A. Verroust, *Level set diagrams of polyhedral objects*, Solid Modeling 1999 (idea; no code) |
 | Body segment lengths as shares of the height | R. Drillis, R. Contini, *Body segment parameters*, 1966 |
+
+## 3D parametric splines and twist-free rail sweeps (`NURBSCurve3`, `CatmullRomCurve3`, `RailSweepGenerator`)
+
+Clean-room implementations from published textbooks and papers only; **no external or GPL code read or ported**.
+
+| Part | Source |
+|---|---|
+| Rational B-spline / NURBS span lookup (A2.1), basis derivatives (A2.3), rational derivatives (Eq. 4.8 / A4.2), Boehm knot insertion (A5.1), and exact rational circular arcs (Section 7.5) | L. Piegl, W. Tiller, *The NURBS Book*, 2nd ed., Springer, 1997 |
+| Double-reflection Rotation Minimizing Frames (RMF) and closed-loop twist distribution | W. Wang, B. Jüttler, D. Zheng, Y. Liu, *Computation of Rotation Minimizing Frames*, ACM Trans. Graph. 27(1), 2008 |
+| Centripetal Catmull-Rom knot parameterization (cusp- and loop-free) | C. Yuksel, S. Schaefer, J. Keyser, *Parameterization and Applications of Catmull-Rom Curves*, Computer-Aided Design 43(7), 2011 |
+| Pyramidal evaluation of non-uniform Catmull-Rom splines (local relative delta formulation is own work) | P. J. Barry, R. N. Goldman, *A Recursive Evaluation Algorithm for a Class of Catmull-Rom Splines*, ACM SIGGRAPH 1988 |
