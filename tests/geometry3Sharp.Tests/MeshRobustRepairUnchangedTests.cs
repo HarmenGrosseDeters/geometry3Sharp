@@ -45,11 +45,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal(all.LostTriangles, some.LostTriangles);
         }
 
-        [Fact]
-        public void TheReportIsTheSameWithoutTheUnchangedTriangles()
+        // (60 seeds, in four cases of about 3 s)
+        [Theory]
+        [InlineData(1)] [InlineData(16)] [InlineData(31)] [InlineData(46)]
+        public void TheReportIsTheSameWithoutTheUnchangedTriangles(int first)
         {
             int fewer = 0, lost = 0;
-            for (int seed = 1; seed <= 60; ++seed) {
+            for (int seed = first; seed < first + 15; ++seed) {
                 DMesh3 m = Ball(), e = Edited(m, seed);
                 var pair = new MeshRobustRepairLostArea.Unchanged(m, e);
                 foreach ((DMesh3 a, DMesh3 b) in new[] { (m, e), (e, m) })
@@ -64,8 +66,8 @@ namespace geometry3Sharp.Tests
                                 MeshRobustRepairLostArea.Measure(a, b, tolerance, classify: true, moved: 2 * tolerance, farthest: farthest, unchanged: pair), what + " sorted");
                         }
             }
-            Assert.InRange(fewer, 300, 480);        // (of 960; none with a tolerance below the rounding)
-            Assert.InRange(lost, 100, 900);
+            Assert.InRange(fewer, 75, 120);         // (of 240; none with a tolerance below the rounding)
+            Assert.InRange(lost, 25, 225);
         }
 
         [Fact]
@@ -92,47 +94,55 @@ namespace geometry3Sharp.Tests
             return string.Join(" ", new[] { r.LostArea, r.LostAreaShare, r.LostOutsideArea, r.LostAreaMaxDistance, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.AddedSurfaceShare, r.FilledSpaceShare }.Select(x => Bits(x).ToString("x")))
                 + " " + r.ResultLosses + " " + r.ResultPath + " " + string.Join(",", r.LostTriangleIds ?? new List<int>());
         }
-        static MeshRobustRepair Repair(DMesh3 m)
+        static MeshRobustRepair Repair(DMesh3 m, bool filledSpace)
         {
-            return new MeshRobustRepair(m) { MarkLostSurface = true, MeasureAddedSurface = true, MeasureFilledSpace = true, MeasureResultVolumeIoU = true, MeasureLostArea = true };
+            return new MeshRobustRepair(m) { MarkLostSurface = true, MeasureAddedSurface = true, MeasureFilledSpace = filledSpace, MeasureResultVolumeIoU = true, MeasureLostArea = true };
         }
 
-        [Fact]
-        public void ARepairReportsTheSame()
+        // (the filled space is not measured with the unchanged triangles and takes most of the time of these small repairs: once for each path)
+        [Theory]
+        [InlineData(1, MeshRobustRepair.ResultPaths.PassThrough, true)]
+        [InlineData(2, MeshRobustRepair.ResultPaths.PassThrough, false)]
+        [InlineData(3, MeshRobustRepair.ResultPaths.ExactResolve, true)]
+        [InlineData(4, MeshRobustRepair.ResultPaths.Repair, true)]
+        [InlineData(5, MeshRobustRepair.ResultPaths.Repair, false)]
+        [InlineData(6, MeshRobustRepair.ResultPaths.ExactResolve, false)]
+        [InlineData(7, MeshRobustRepair.ResultPaths.Repair, false)]
+        [InlineData(8, MeshRobustRepair.ResultPaths.Repair, false)]
+        [InlineData(9, MeshRobustRepair.ResultPaths.ExactResolve, false)]
+        [InlineData(10, MeshRobustRepair.ResultPaths.Repair, false)]
+        [InlineData(11, MeshRobustRepair.ResultPaths.Repair, false)]
+        [InlineData(12, MeshRobustRepair.ResultPaths.ExactResolve, false)]
+        public void ARepairReportsTheSame(int seed, MeshRobustRepair.ResultPaths path, bool filledSpace)
         {
-            var paths = new HashSet<MeshRobustRepair.ResultPaths>();
-            for (int seed = 1; seed <= 12; ++seed) {
-                DMesh3 m = seed == 1 ? Ball() : Edited(Ball(), seed);
-                if (seed % 3 == 0) {            // (two bodies that cross)
-                    DMesh3 other = Ball(0.7);
-                    MeshTransforms.Translate(other, new Vector3d(1, 0.1, 0.05));
-                    MeshEditor.Append(m, other);
-                }
-                MeshRobustRepair r = Repair(new DMesh3(m)), full = Repair(new DMesh3(m));
-                r.Apply();
-                try {
-                    MeshRobustRepair.DisableApplyCacheOnThisThread = true;
-                    full.Apply();
-                } finally {
-                    MeshRobustRepair.DisableApplyCacheOnThisThread = false;
-                }
-                Assert.True(r.Mesh.IsSameMesh(full.Mesh, true, Epsilon: 0));
-                Assert.Equal(Numbers(full), Numbers(r));
-                paths.Add(r.ResultPath);
-                string first = Numbers(r);
-                r.Mesh = new DMesh3(m);         // (used again)
-                r.Apply();
-                Assert.Equal(first, Numbers(r));
-                foreach (Similarity s in Similarity.All().Where(s => s.IsExact)) {
-                    MeshRobustRepair scaled = Repair(Invariance.Transformed(m, s));
-                    scaled.Apply();
-                    Assert.Equal(Bits(r.AddedSurfaceShare), Bits(scaled.AddedSurfaceShare));
-                    Assert.Equal(Bits(r.LostAreaShare), Bits(scaled.LostAreaShare));
-                    Assert.Equal(Bits(r.LostSurfaceShare), Bits(scaled.LostSurfaceShare));
-                }
+            DMesh3 m = seed == 1 ? Ball() : Edited(Ball(), seed);
+            if (seed % 3 == 0) {            // (two bodies that cross)
+                DMesh3 other = Ball(0.7);
+                MeshTransforms.Translate(other, new Vector3d(1, 0.1, 0.05));
+                MeshEditor.Append(m, other);
             }
-            Assert.Contains(MeshRobustRepair.ResultPaths.ExactResolve, paths);
-            Assert.Contains(MeshRobustRepair.ResultPaths.Repair, paths);
+            MeshRobustRepair r = Repair(new DMesh3(m), filledSpace), full = Repair(new DMesh3(m), filledSpace);
+            r.Apply();
+            try {
+                MeshRobustRepair.DisableApplyCacheOnThisThread = true;
+                full.Apply();
+            } finally {
+                MeshRobustRepair.DisableApplyCacheOnThisThread = false;
+            }
+            Assert.Equal(path, r.ResultPath);
+            Assert.True(r.Mesh.IsSameMesh(full.Mesh, true, Epsilon: 0));
+            Assert.Equal(Numbers(full), Numbers(r));
+            string first = Numbers(r);
+            r.Mesh = new DMesh3(m);         // (used again)
+            r.Apply();
+            Assert.Equal(first, Numbers(r));
+            foreach (Similarity s in Similarity.All().Where(s => s.IsExact)) {
+                MeshRobustRepair scaled = Repair(Invariance.Transformed(m, s), filledSpace);
+                scaled.Apply();
+                Assert.Equal(Bits(r.AddedSurfaceShare), Bits(scaled.AddedSurfaceShare));
+                Assert.Equal(Bits(r.LostAreaShare), Bits(scaled.LostAreaShare));
+                Assert.Equal(Bits(r.LostSurfaceShare), Bits(scaled.LostSurfaceShare));
+            }
         }
     }
 }

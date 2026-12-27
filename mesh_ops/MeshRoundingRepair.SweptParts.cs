@@ -34,6 +34,8 @@ namespace g3
             partBox = boxes;
             partSign = null;
             stayed.Clear();
+            tooLarge.Clear();       // (ShapeTimestamp is that of a mesh, and this may be another one)
+            tooLargeAt = -1;
             liesOn.Clear();
             partDiagonal = new double[boxes.Count];
             partsBySize = new int[boxes.Count];
@@ -399,18 +401,37 @@ namespace g3
         // for tests: the points that the triangles above were looked for
         internal long PartRays;
 
+        // vertices of parts that part_of_at_most has found to be too large. The answer is that of the part and holds until the mesh is edited. The same
+        // large part is asked for with nearly every proposed edit beside it, and each time its first vertices were counted again (#4338)
+        readonly HashSet<int> tooLarge = new HashSet<int>();
+        int tooLargeAt = -1;
+        // for tests: the vertices that part_of_at_most has counted
+        internal long PartVerticesCounted;
+
         // the vertices connected to v, or null if they are more than most
         List<int> part_of_at_most(int v, int most)
         {
+            if (tooLargeAt != Mesh.ShapeTimestamp) {
+                tooLarge.Clear();
+                tooLargeAt = Mesh.ShapeTimestamp;
+            }
+            bool remember = AskPartsAnewOnThisThread == false;
+            if (remember && tooLarge.Contains(v))
+                return null;
             var part = new List<int> { v };
             var mine = new HashSet<int> { v };
             for (int i = 0; i < part.Count; ++i)
                 foreach (int w in Mesh.VtxVerticesItr(part[i]))
                     if (mine.Add(w)) {
-                        if (part.Count == most)
+                        if (part.Count == most) {
+                            PartVerticesCounted += part.Count;
+                            if (remember)
+                                tooLarge.UnionWith(part);
                             return null;
+                        }
                         part.Add(w);
                     }
+            PartVerticesCounted += part.Count;
             return part;
         }
 

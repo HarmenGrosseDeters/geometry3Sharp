@@ -263,7 +263,7 @@ namespace gs
                     continue;
                 // (only a sheet that crosses the solid of the closed components: the resolve unions its cap with them)
                 if (solidWinding == null) {
-                    var solid = new DMesh3();
+                    var solid = DMesh3.WithoutNormals();
                     var map = new Dictionary<int, int>();
                     Func<int, int> id = v => {
                         if (map.TryGetValue(v, out int w) == false)
@@ -413,7 +413,7 @@ namespace gs
         // and edges among the component's triangles and the caps (also none within the component: a self-intersecting sheet is not capped)
         static bool cap_valid(DMesh3 mesh, int[] tris, CapPlan plan)
         {
-            var test = new DMesh3();
+            var test = DMesh3.WithoutNormals();
             var map = new Dictionary<int, int>();
             Func<int, int> id = v => {
                 if (map.TryGetValue(v, out int w) == false)

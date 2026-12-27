@@ -1192,7 +1192,7 @@ namespace g3
         public static DMesh3 CleanCopy(DMesh3 m)
         {
             var map = new Dictionary<Vector3d, int>();
-            var outm = new DMesh3();
+            var outm = DMesh3.WithoutNormals();
             var vmap = new int[m.MaxVertexID];
             foreach (int v in m.VertexIndices()) {
                 Vector3d p = m.GetVertex(v);

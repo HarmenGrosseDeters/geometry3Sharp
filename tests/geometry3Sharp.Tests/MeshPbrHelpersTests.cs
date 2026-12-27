@@ -1789,6 +1789,53 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void MeshTangents_DegenerateUvTriangle_DoesNotBridgeSeparateFans()
+        {
+            // Regression from second review on PR #4270:
+            // t0 has collapsed UV edge ((0.5, 0.5) repeated) and separates t1 and t2 around (3, 1, 0).
+            // Because t0 does not match UV/normal across both endpoints of its shared edges,
+            // reference mikktspace@1.1.1 does not let t0 bridge t1 and t2.
+            Vector3f nDefault = new Vector3f(0.0f, 0.6f, 0.8f);
+            Vector3f nTip = Vector3f.AxisZ;
+
+            var mesh = new DMesh3(bWantNormals: true, bWantColors: false, bWantUVs: true, bWantTriGroups: false);
+
+            // t0: no UV area
+            int a0 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(3, 0, 0), nTip, Vector3f.One, new Vector2f(0.5f, 0.5f)));
+            int a1 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(3, 1, 0), nDefault, Vector3f.One, new Vector2f(0.5f, 0.5f)));
+            int a2 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(2, 1, 0.5), nDefault, Vector3f.One, new Vector2f(0.5625f, 0.375f)));
+            mesh.AppendTriangle(a0, a1, a2);
+
+            // t1
+            int b0 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(2, 1, 0.5), nDefault, Vector3f.One, new Vector2f(0.5625f, 0.375f)));
+            int b1 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(3, 1, 0), nDefault, Vector3f.One, new Vector2f(0.875f, 0.3125f)));
+            int b2 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(2, 2, 0.5), nDefault, Vector3f.One, new Vector2f(0.5625f, 0.625f)));
+            mesh.AppendTriangle(b0, b1, b2);
+
+            // t2
+            int c0 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(3, 0, 0), nTip, Vector3f.One, new Vector2f(0.875f, 0.0f)));
+            int c1 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(4, 1, 0.25), nDefault, Vector3f.One, new Vector2f(1.0f, 0.3125f)));
+            int c2 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(3, 1, 0), nDefault, Vector3f.One, new Vector2f(0.875f, 0.3125f)));
+            mesh.AppendTriangle(c0, c1, c2);
+
+            var mt = new MeshTangents(mesh);
+            Assert.True(mt.Compute(), mt.Error);
+            Assert.Equal(1, mt.DegenerateTriangleCount);
+
+            // Reference mikktspace@1.1.1 at t2 corner 2: (0.989, -0.119, 0.089)
+            // (previously bridged through t0 to (0.998, 0.049, -0.036)).
+            Vector4f t2c2 = mt.GetCornerTangent(2, 2);
+            Assert.InRange(Math.Abs(t2c2.x - 0.989f), 0.0f, 5e-3f);
+            Assert.InRange(Math.Abs(t2c2.y - (-0.119f)), 0.0f, 5e-3f);
+            Assert.InRange(Math.Abs(t2c2.z - 0.089f), 0.0f, 5e-3f);
+
+            // t1 corner 1 and t2 corner 2 must not have been averaged together.
+            Vector4f t1c1 = mt.GetCornerTangent(1, 1);
+            double dot = t1c1.x * t2c2.x + t1c1.y * t2c2.y + t1c1.z * t2c2.z;
+            Assert.True(dot < 0.99, $"Expected separate tangents across unmapped triangle, got dot={dot:F6}");
+        }
+
+        [Fact]
         public void MeshTangents_And_Baker_UvOrigin_BottomLeft_Vs_TopLeft_MatchesKnownSlope()
         {
             // Flat low-poly quad in XY facing +Z; high-poly quad has a known slope leaning toward

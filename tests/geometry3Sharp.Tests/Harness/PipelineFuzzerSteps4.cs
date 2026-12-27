@@ -14,10 +14,10 @@ namespace geometry3Sharp.Tests
     //   - FarOffsetStep: parks the solid at the UTM far offset (632117.25, 5712043.5, 113.75) for subsequent steps.
 
     /// <summary>
-    /// Scale-relative volume plausibility checks for Booleans on clean, positively oriented closed solids A and B:
-    ///   - Union:        max(vol A, vol B) - tol <= vol(A u B) <= vol A + vol B + tol (never EmptyExact on positive solids)
-    ///   - Intersection: -tol <= vol(A n B) <= min(vol A, vol B) + tol (for A == B, equals vol A within tol; never EmptyExact when isSelf or mustIntersect)
-    ///   - Difference:   max(0, vol A - vol B) - tol <= vol(A \ B) <= vol A + tol (empty only when vol A <= vol B + emptyTol; for A == B, must be empty)
+    /// Scale-relative volume plausibility checks for Booleans on clean, positively oriented closed solids A and B (vol of an operand: CoveredVolume; shared: SharedVolumeBound, at most min(vol A, vol B)):
+    ///   - Union:        vol A + vol B - shared - tol <= vol(A u B) <= vol A + vol B + tol (never EmptyExact on positive solids)
+    ///   - Intersection: -tol <= vol(A n B) <= shared + tol (for A == B, equals vol A within tol; never EmptyExact when isSelf or mustIntersect)
+    ///   - Difference:   vol A - shared - tol <= vol(A \ B) <= vol A + tol (empty only when vol A <= vol B + emptyTol; for A == B, must be empty)
     /// </summary>
     public static class BooleanVolumeCheck
     {
@@ -49,6 +49,49 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
+        /// The volume that a clean mesh covers (winding number not 0), each part of space once: a body inside another body adds nothing, and Invariance.Volume counts it twice. For a mesh of
+        /// solids and hollow spaces the two are the same. The components must not touch or cross each other (NotCleanReason ""); the winding number around each is asked at one of its corners
+        /// </summary>
+        public static double CoveredVolume(DMesh3 m)
+        {
+            DMesh3[] parts = MeshConnectedComponents.Separate(m);
+            if (parts.Length < 2)
+                return Invariance.Volume(m);
+            DMeshAABBTree3[] trees = parts.Select(p => new DMeshAABBTree3(p, true)).ToArray();
+            double sum = 0;
+            for (int k = 0; k < parts.Length; ++k) {
+                double volume = Invariance.Volume(parts[k]);
+                Vector3d at = parts[k].GetVertex(parts[k].VertexIndices().First());
+                int outside = 0;
+                for (int j = 0; j < parts.Length; ++j)
+                    if (j != k && parts[j].CachedBounds.Contains(at))
+                        outside += (int)Math.Round(trees[j].WindingNumber(at));
+                int inside = outside + Math.Sign(volume);
+                sum += Math.Abs(volume) * ((inside != 0 ? 1 : 0) - (outside != 0 ? 1 : 0));
+            }
+            return sum;
+        }
+
+        // an upper bound of the volume that a and b share: the overlaps of the boxes of their components that lie in no other one, and no more than either
+        public static double SharedVolumeBound(DMesh3 a, DMesh3 b, double volA, double volB)
+        {
+            double sum = 0;
+            AxisAlignedBox3d[] boxesA = OuterBoxes(a), boxesB = OuterBoxes(b);
+            foreach (AxisAlignedBox3d p in boxesA)
+                foreach (AxisAlignedBox3d q in boxesB)
+                    if (p.Intersects(q))
+                        sum += p.Intersect(q).Volume;
+            return Math.Min(sum, Math.Min(volA, volB));
+        }
+
+        // (a box inside another box adds nothing to what they cover)
+        static AxisAlignedBox3d[] OuterBoxes(DMesh3 m)
+        {
+            AxisAlignedBox3d[] boxes = MeshConnectedComponents.Separate(m).Select(p => p.GetBounds()).ToArray();
+            return boxes.Where((x, i) => !boxes.Where((y, j) => j != i && y.Contains(x) && (!x.Contains(y) || j < i)).Any()).ToArray();
+        }
+
+        /// <summary>
         /// null when plausible, otherwise an error message describing the violated inequality.
         /// Set allowRoundingCollapse to false when the caller reports EmptyExact (the exact result itself is claimed empty, not collapsed by SafeRounding).
         /// Pass gridCell when SolidBooleanPipeline used a Grid retry so snap displacement (~gridCell * areas) is included in the bound.
@@ -58,7 +101,7 @@ namespace geometry3Sharp.Tests
             DMesh3 a, DMesh3 b, ExactMeshBoolean.Operations op, DMesh3 result,
             bool isSelf = false, bool allowRoundingCollapse = true, double gridCell = 0, bool mustIntersect = false)
         {
-            double volA = Invariance.Volume(a), volB = Invariance.Volume(b);
+            double volA = CoveredVolume(a), volB = CoveredVolume(b);
             if (!(volA > 0) || !(volB > 0) || double.IsInfinity(volA) || double.IsInfinity(volB))
                 return null;
             double tol = Tolerance(a, b, volA, volB, gridCell);
@@ -92,7 +135,7 @@ namespace geometry3Sharp.Tests
 
             switch (op) {
                 case ExactMeshBoolean.Operations.Union: {
-                    double lo = Math.Max(volA, volB) - tol;
+                    double lo = volA + volB - SharedVolumeBound(a, b, volA, volB) - tol;
                     double hi = volA + volB + tol;
                     if (volR < lo || volR > hi)
                         return FormattableString.Invariant($"Union volume {volR:G6} outside [{lo:G6}, {hi:G6}] (volA={volA:G6}, volB={volB:G6}, tol={tol:G3})");
@@ -101,7 +144,7 @@ namespace geometry3Sharp.Tests
                     return null;
                 }
                 case ExactMeshBoolean.Operations.Intersection: {
-                    double hi = Math.Min(volA, volB) + tol;
+                    double hi = SharedVolumeBound(a, b, volA, volB) + tol;
                     if (volR < -tol || volR > hi)
                         return FormattableString.Invariant($"Intersection volume {volR:G6} outside [0, {hi:G6}] (volA={volA:G6}, volB={volB:G6}, tol={tol:G3})");
                     if (isSelf && Math.Abs(volR - volA) > tol)
@@ -111,7 +154,7 @@ namespace geometry3Sharp.Tests
                 case ExactMeshBoolean.Operations.Difference: {
                     if (isSelf)
                         return FormattableString.Invariant($"Self-difference returned non-empty mesh ({result.TriangleCount} triangles, volR={volR:G6}, volA={volA:G6})");
-                    double lo = Math.Max(0.0, volA - volB) - tol;
+                    double lo = volA - SharedVolumeBound(a, b, volA, volB) - tol;
                     double hi = volA + tol;
                     if (volR < lo || volR > hi)
                         return FormattableString.Invariant($"Difference volume {volR:G6} outside [{lo:G6}, {hi:G6}] (volA={volA:G6}, volB={volB:G6}, tol={tol:G3})");

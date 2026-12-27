@@ -416,17 +416,17 @@ namespace geometry3Sharp.Tests
             foreach (StepResult st in lib.Steps.Skip(1))
                 Assert.Equal(2, st.Check("screwSeparate").Value);
             ChainResult pipe = Chains.RunPipelineChain(part);
-            // The pipeline loses it at its boolean (first failing step: pipeline), with the default AutomaticSteps as well as with None. Since #1464 the
+            // The first run of the pipeline loses it at its boolean, with the default AutomaticSteps as well as with None; the repair after the refusal (RepairOnRefusal) answers with the screw. Since #1464 the
             // screw's rounding failure is not one the data grid cures: the default's retry (GridAfterRoundingNotClean) snaps the inputs to the cell 2^-30,
             // runs again and fails the same way (RoundingNotClean, one removed component), so the first failure is the result. (Before #1464 the
             // branch pinned the screw at the ratio 1e-5, where the retry kept it; at 1e-5 the boolean now succeeds without it.) Probed around the limit
             // (not monotone): 6.5e-6 ok, 6e-6 fails, 5.5e-6 ok, 5e-6 fails, 4.5e-6 fails, 4e-6 to 2.5e-6 ok, 1.5e-6 and below fail; at every one of
             // them the default gives the result of None, so there is no ratio on this base where only the default succeeds.
-            Assert.Equal("pipeline", pipe.FirstFailingName());
-            Assert.Equal("pipeline", pipe.FirstFailingName("screwSeparate"));
+            Assert.Equal("-", pipe.FirstFailingName());
+            Assert.Equal("-", pipe.FirstFailingName("screwSeparate"));
             Func<SolidBooleanPipeline.AutomaticStepModes?, SolidBooleanPipeline> run = mode => {
                 var q = new SolidBooleanPipeline(new[] { new DMesh3(part.Input), part.Cutter }, ExactMeshBoolean.Operations.Difference) {
-                    InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust, MaxDeviation = part.Deviation * part.Scale, MaxDeviationTwoSided = true, TargetFraction = 0.1
+                    RepairOnRefusal = false, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust, MaxDeviation = part.Deviation * part.Scale, MaxDeviationTwoSided = true, TargetFraction = 0.1
                 };
                 if (mode.HasValue) q.AutomaticSteps = mode.Value;
                 return q;

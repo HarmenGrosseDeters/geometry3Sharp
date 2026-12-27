@@ -67,9 +67,9 @@ namespace gs
                 stageBefore = Math.Max(stageBefore, c.replacedResult == null ? c.stage_term() : c.replacedStage);
                 results.Add(c);
             }
-            var union = new DMesh3();
+            var union = DMesh3.WithoutNormals();
             foreach (MeshRobustRepair c in results)
-                MeshEditor.Append(union, c.Mesh);
+                MeshEditor.AppendKeepingNormals(union, c.Mesh);
             // the union is judged as a whole (eg the degenerate area of NotCleanReason, relative to all triangles); not clean: the outcome of the whole
             if (NotCleanReason(union, CheckSelfIntersections) != "") {
                 ClusterStop = ClusterStops.UnionNotClean;
@@ -80,9 +80,9 @@ namespace gs
             clusterStageTerm = stageTerm;
             replacedResult = null;
             if (results.Exists(c => c.replacedResult != null)) {
-                replacedResult = new DMesh3();
+                replacedResult = DMesh3.WithoutNormals();
                 foreach (MeshRobustRepair c in results)
-                    MeshEditor.Append(replacedResult, c.replacedResult ?? c.Mesh);
+                    MeshEditor.AppendKeepingNormals(replacedResult, c.replacedResult ?? c.Mesh);
                 replacedStage = stageBefore;
             }
             UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = AcceptedAsGiven = ExactKeptOnLoss = filledOpenSpace = ResolvedOpenInput = false;

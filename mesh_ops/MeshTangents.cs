@@ -865,6 +865,14 @@ namespace g3
                                         continue;
                                     int nbOtherSlot = nbIb + nbOtherCorner;
 
+                                    // 4-rule check across shared edge: both endpoints must match UV and normal,
+                                    // including when cur or nb has no UV area, so degenerate triangles cannot bridge separate fans.
+                                    if (!UvsWithinTolerance(cResolvedUVs[curSlot], cResolvedUVs[nbSlot], uvTol) ||
+                                        !NormalsCompatible(cResolvedNormals[curSlot], cResolvedNormals[nbSlot], normDeg, normCosMin) ||
+                                        !UvsWithinTolerance(cResolvedUVs[curOtherSlot], cResolvedUVs[nbOtherSlot], uvTol) ||
+                                        !NormalsCompatible(cResolvedNormals[curOtherSlot], cResolvedNormals[nbOtherSlot], normDeg, normCosMin))
+                                        continue;
+
                                     if (cornerValid[j]) {
                                         if (validAssigned[j] || cornerOrient[j] != seedOrient)
                                             continue;
@@ -872,19 +880,11 @@ namespace g3
                                             continue;
                                         if (!NormalsCompatible(seedN, cResolvedNormals[nbSlot], normDeg, normCosMin))
                                             continue;
-                                        // 4-rule check across shared edge when cur is valid: both endpoints must match UV and normal.
-                                        if (cornerValid[cur]) {
-                                            if (!UvsWithinTolerance(cResolvedUVs[curSlot], cResolvedUVs[nbSlot], uvTol) ||
-                                                !NormalsCompatible(cResolvedNormals[curSlot], cResolvedNormals[nbSlot], normDeg, normCosMin) ||
-                                                !UvsWithinTolerance(cResolvedUVs[curOtherSlot], cResolvedUVs[nbOtherSlot], uvTol) ||
-                                                !NormalsCompatible(cResolvedNormals[curOtherSlot], cResolvedNormals[nbOtherSlot], normDeg, normCosMin))
-                                                continue;
-                                        }
                                         inThisBfs[j] = true;
                                         validAssigned[j] = true;
                                         queue.Enqueue(j);
                                     } else {
-                                        // GROUP_WITH_ANY: degenerate triangle can bridge/join if normal at pid is compatible.
+                                        // GROUP_WITH_ANY: degenerate triangle joins only across a UV/normal-matched edge.
                                         if (!NormalsCompatible(seedN, cResolvedNormals[nbSlot], normDeg, normCosMin))
                                             continue;
                                         inThisBfs[j] = true;
