@@ -589,6 +589,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(hole == 4, r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
         }
 
+        /// <summary> the ground in tiles, none larger than the box: the box reads as a sheet beside them and is the largest, but alone it is none, so the tiles go. More tiles than rounds go in the last one </summary>
+        [Theory]
+        [InlineData(2, 4)]
+        [InlineData(3, 4)]
+        [InlineData(2, 1)]
+        public void ABodyOnAGroundInTiles_IsJudgedWithoutThem(int tiles, int hole)
+        {
+            DMesh3 m = OpenBox(hole);
+            MeshEditor.Append(m, Box(new Vector3d(1, 0, -0.2), 0.3, 3));
+            double tile = 4.0 / tiles;
+            for (int i = 0; i < tiles * tiles; ++i)
+                MeshEditor.Append(m, Sheet(new Vector3d((i % tiles + 0.5) * tile - 2, (i / tiles + 0.5) * tile - 2, 0), tile - 0.02));
+            MeshRobustRepair r = Repair(m, false, m.CachedBounds.DiagonalLength / 0.055);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.True(r.ThickenedSurfaceShare > MeshRobustRepairWrapVolume.MostlySheets, r.ThickenedSurfaceShare.ToString());
+            Assert.True((hole == 4) == (r.WrapMissingVolumeShare > 0.3), r.WrapMissingVolumeShare + " " + r.ResultLosses);
+            Assert.Equal(hole == 4, r.ResultLosses.HasFlag(MeshRobustRepair.Losses.EnclosedSpace));
+        }
+
         // a flat square just below the bodies above
         static DMesh3 Sheet(Vector3d at, double side)
         {

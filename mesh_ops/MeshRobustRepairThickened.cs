@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using g3;
 
 namespace gs
@@ -56,7 +57,8 @@ namespace gs
 
         /// <summary>
         /// The input without the sheets that make up most of it, turned as given; null if cancelled. The largest one goes first and the others are read again without it:
-        /// a ground below an open body takes up to 1/2 from its winding number, and the body reads as a sheet too. Until sheets are at most MostlySheets of the rest; after Rounds all that are left go at once
+        /// a ground below an open body takes up to 1/2 from its winding number, and the body reads as a sheet too.
+        /// So only a part goes that is a sheet without the others as well (a ground in tiles has none that is larger than the body). Until sheets are at most MostlySheets of the rest; after Rounds all that are left go at once
         /// </summary>
         internal static DMesh3 WithoutSheets(DMesh3 given, DMesh3 result, Func<bool> cancelF, bool parallel = true)
         {
@@ -73,15 +75,28 @@ namespace gs
                 if (!(sheets > MeshRobustRepairWrapVolume.MostlySheets * s.Points.Length))
                     return rest;
                 // (counted in samples: by area)
-                int largest = -1;
                 var count = new int[s.Parts.Count];
                 for (int i = 0; i < s.Points.Length; ++i)
-                    if (s.SheetPart[i] && ++count[s.Part[i]] > 0 && (largest < 0 || count[s.Part[i]] > count[largest]))
-                        largest = s.Part[i];
+                    count[s.Part[i]] += s.SheetPart[i] ? 1 : 0;
+                var order = new List<int>();
                 for (int c = 0; c < count.Length; ++c)
-                    if (c == largest || round == Rounds - 1 && count[c] > 0)
-                        foreach (int t in s.Parts[c].Indices)
-                            rest.RemoveTriangle(t);
+                    if (count[c] > 0)
+                        order.Add(c);
+                order.Sort((a, b) => count[a] != count[b] ? count[b].CompareTo(count[a]) : a.CompareTo(b));
+                bool found = false;
+                foreach (int c in order) {
+                    if (cancelF != null && cancelF())
+                        return null;
+                    if (found && round < Rounds - 1)
+                        break;
+                    if (s.IsSheetAlone(m, c) == false)
+                        continue;
+                    found = true;
+                    foreach (int t in s.Parts[c].Indices)
+                        rest.RemoveTriangle(t);
+                }
+                if (found == false)
+                    return rest;
             }
             return rest;
         }
@@ -134,6 +149,24 @@ namespace gs
                     return false;
                 find_sheet_parts(m, triangles);
                 return true;
+            }
+
+            /// <summary> part c of m bounds no solid with nothing else beside it (the points that lie on it, asked again) </summary>
+            public bool IsSheetAlone(DMesh3 m, int c)
+            {
+                var alone = new DMeshAABBTree3(new DSubmesh3(m, Parts[c].Indices).SubMesh, true);
+                double step = Step * Diagonal;
+                int all = 0, sheets = 0;
+                for (int i = 0; i < Points.Length; ++i) {
+                    if (Part[i] != c)
+                        continue;
+                    ++all;
+                    Vector3d p = Points[i], n = Normals[i];
+                    if (!(n.LengthSquared > 0.5) || Math.Abs(alone.FastWindingNumber(p + step * n)) >= Solid || Math.Abs(alone.FastWindingNumber(p - step * n)) >= Solid)
+                        continue;
+                    sheets += Plate[i] || another_wall(alone, p, n, MaxThickness * Diagonal, -MaxThickness * Diagonal, step) == false ? 1 : 0;
+                }
+                return all > 0 && sheets >= SheetPartShare * all;
             }
 
             void find_sheet_parts(DMesh3 m, int[] triangles)
