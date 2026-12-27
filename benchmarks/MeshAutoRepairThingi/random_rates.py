@@ -34,6 +34,7 @@ REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
 OLD_SHA = "17862d490ead5e94a75c58d562a0041444b33b94"
 OLD_DLL = os.path.join(tempfile.gettempdir(), "g3_old_library", "benchmarks", "MeshAutoRepairThingi", "bin", "Release", "net10.0", "MeshAutoRepairThingi.dll")
 PAIR = ("robust", "robust_old")
+CLEAN_BIN = os.path.join(ra.BENCH_DIR, "bin", "Release", "clean_reference")      # built here on first use: the input without repeated triangles, neighbours turned to agree
 STOP_S, REPEAT_S = 200.0, (100.0, 144.0)    # a paired repair is stopped later than its limit, and one that ends near the limit is made three times: the median decides, not the machine
 MODES = [*PAIR] + ra.MODES
 JUDGE_TIMEOUT_S = 300.0
@@ -118,7 +119,15 @@ def verdict_without_marks(drv, j):
     return classify_robust(dict(drv, marks="ThickenedSurface"), dict(j, out_si_capped=False))[0]
 
 
-def repair_and_judge(in_g3ar, mode, td, paired=False):
+def clean_reference(src, out):
+    """{copies, turned} and the file to judge against, or None for a file that has neither"""
+    if not os.path.exists(CLEAN_BIN):
+        subprocess.run(["g++", "-O3", "-std=c++17", "-o", CLEAN_BIN, os.path.join(ra.BENCH_DIR, "clean_reference.cpp")], check=True)
+    j = ra._run_subprocess_json([CLEAN_BIN, src, out], JUDGE_TIMEOUT_S)[0]
+    return j if isinstance(j, dict) and (j.get("copies") or j.get("turned")) else None
+
+
+def repair_and_judge(in_g3ar, mode, td, paired=False, clean=None):
     """one run: the row without the file's own fields"""
     out = os.path.join(td, f"out_{mode}.g3ar")
     if os.path.exists(out):
@@ -151,6 +160,10 @@ def repair_and_judge(in_g3ar, mode, td, paired=False):
     if len(times) > 1:
         row["times_ms"] = [round(x) for x in times]
     if paired:
+        if clean and isinstance(drv, dict) and isinstance(j, dict) and not late and not crashed and not failed:
+            again, _, jl, jc, _ = ra._run_subprocess_json([ra.JUDGE_BIN, clean, out], JUDGE_TIMEOUT_S)
+            row["again"] = "not_judged" if jl or jc or not again else verdict_without_marks(drv, again)
+            row["again_iou"], row["plain_iou"] = (again or {}).get("wn_iou"), j.get("wn_iou")
         row["plain"] = verdict_without_marks(drv, j) if isinstance(drv, dict) and isinstance(j, dict) and not late and not crashed and not failed else verdict
     if isinstance(drv, dict):
         row["library"] = str(drv.get("library"))[-40:]
@@ -230,9 +243,12 @@ def run(cases, out, data, modes):
             measured = False
             damage, _, late, crashed, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "damage", src], JUDGE_TIMEOUT_S)
             damage = {k: v for k, v in damage.items() if k.startswith("dmg_")} if isinstance(damage, dict) and not late and not crashed else {"dmg_error": "timeout" if late else "crash"}
+            clean = clean_reference(src, os.path.join(td, "clean.g3ar")) if paired else None
+            if clean:
+                damage.update(clean_copies=clean["copies"], clean_turned=clean["turned"])
             # (the first of two repairs may find the machine colder)
             for m in modes if c["idx"] % 2 == 0 else reversed(modes):
-                row = repair_and_judge(src, m, td, paired)
+                row = repair_and_judge(src, m, td, paired, os.path.join(td, "clean.g3ar") if clean else None)
                 measured = measured or bool(row.get("vis_samples"))
                 emit(w, {**head, "tris": load["tris"], **row, **damage})
             if not measured:        # (no result to judge: the file is measured against itself, so that it is not missing among the solids)

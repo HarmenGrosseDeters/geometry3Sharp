@@ -186,6 +186,20 @@ class Script(unittest.TestCase):
             self.assertFalse(rr.canary_ok({**r, "verdict": "refused"}))
             self.assertEqual(r["path"], "ExactResolve")
 
+    def test_a_file_with_copies_and_turned_triangles_is_judged_by_a_clean_one(self):
+        with tempfile.TemporaryDirectory() as td:
+            f, bad, clean, out = (os.path.join(td, n) for n in ("box", "bad", "clean", "out"))
+            v, t = ra._make_box_verts_tris(0, 0, 0, 1, 1, 1)
+            ra.write_g3ar(f, v, t)
+            self.assertIsNone(rr.clean_reference(f, clean))
+            t = [tuple(x) for x in t]
+            ra.write_g3ar(bad, v, [t[0][::-1], *t[1:], *t[1:]])
+            self.assertEqual(rr.clean_reference(bad, clean), {"copies": 11, "turned": 1})
+            j = lambda a: ra._run_subprocess_json([ra.JUDGE_BIN, a, f], 60)[0]
+            self.assertAlmostEqual(j(clean)["in_signed_volume"], 1)
+            self.assertEqual(j(clean)["wn_iou"], 1)
+            self.assertNotAlmostEqual(j(bad)["in_signed_volume"], 1)
+
     def test_shards_cover_the_slice_once(self):
         with tempfile.TemporaryDirectory() as td, contextlib.redirect_stdout(io.StringIO()):
             f = os.path.join(td, "c")
