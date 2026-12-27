@@ -97,7 +97,7 @@ namespace gs
         // part of it is exposed) is left out if no ball of the diameter gap fits outside the solid at any of its points asked (apart from each other), on either side. least: raised to the distance of the farthest one that counts. null: cancelled
         internal static DMesh3 exposed_farther_than(ref double least, DMesh3 surface, bool closed, DMeshAABBTree3 own, DMeshAABBTree3 tets, double gap, double apart, Func<bool> cancel)
         {
-            double radius = 0.5 * gap, known = least; var result = new DMesh3(); var pieces = new List<Piece>(surface.TriangleCount);
+            double radius = 0.5 * gap, known = least; var result = DMesh3.WithoutNormals(); var pieces = new List<Piece>(surface.TriangleCount);
             double distance(Vector3d p) { return tets.FindNearestTriangle(p, out double d2) != DMesh3.InvalidID ? Math.Sqrt(d2) : double.PositiveInfinity; }
             // the pieces that may be farther than known, the farthest first: once a point that counts is found, only pieces that can be farther are asked
             List<Piece> measured(List<Piece> all)
@@ -244,7 +244,7 @@ namespace gs
         {
             solid = null; why = null; DMesh3 closed = welded(input);
             if (!closed.IsClosed()) { why = "the input is open"; return true; }
-            var op = new ExactMeshBoolean(closed, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true, WindingPredicate = w => w[0] != 0 };
+            var op = new ExactMeshBoolean(closed, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true, WindingPredicate = w => w[0] != 0 };
             if (!ComputeCancellable(op, cancel, out bool done)) return false;
             DMesh3 both = done ? op.Result : null;
             if (both == null) why = "the crossing faces of the input could not be resolved";

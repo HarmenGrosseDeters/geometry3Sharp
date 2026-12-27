@@ -1,0 +1,170 @@
+name: Repair of damaged solids (40 Thingi10K models, 46 kinds of damage)
+
+# How often MeshRobustRepair gives the right solid back after known damage (#4098): benchmarks/RepairDamageStudy/README.md. Manual only (workflow_dispatch).
+# The generator, the judge (it uses none of our code) and the list of models are the ones of the study, at harness_ref. Up to three versions of the library ("arms") repair the
+# same damaged files on the same machine, one after the other. Every shard first runs the judge on ten good pairs and seven planted faults and stops if one is judged wrongly.
+# The models are fetched into the runner's temporary folder and never committed or uploaded; a row holds the model id, the damage, the time, the verdict and shares.
+# GitHub-hosted runners, read-only token, no secrets.
+on:
+  workflow_dispatch:
+    inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/internal/qa/benchmark-rules.md'
+        default: ''
+      full_reason:
+        description: 'Required above 8 models: why a pilot cannot settle the question. docs/internal/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
+      arms:
+        description: 'One to three versions of the library, name:commit with full 40-character SHAs, comma separated. The first is the base of the comparison'
+        required: true
+      harness_ref:
+        description: 'Full commit SHA with tools/DamageHarness and the study table'
+        default: '8a5e6c1f84267b20bee5e1b9d67939b6a7b3353e'
+      count:
+        description: 'Models of the study (1 to 40), from the start of its list; each has 46 cases'
+        default: '5'
+      shards:
+        description: 'Number of shards (1 to 10)'
+        default: '1'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+concurrency:
+  group: repair-damage-study-${{ github.run_id }}   # (per run: a pending run is never replaced by a newer dispatch)
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.m.outputs.shards }}
+    permissions:
+      contents: read
+      actions: read          # the queue check of the dispatch guard
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, pilot first, shards, queue; docs/internal/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: repair-damage-study
+          G_MODELS: ${{ inputs.count }}
+          G_VARIANTS: ${{ inputs.arms }}
+          G_SHARDS: ${{ inputs.shards }}
+          G_SEC_PER_CASE: '100'      # (a model and an arm: 46 repairs, two at a time)
+          G_QUESTION: ${{ inputs.question }}
+          G_FULL_REASON: ${{ inputs.full_reason }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I guard/tools/dispatch_guard.py
+      - id: m
+        env:
+          ARMS: ${{ inputs.arms }}
+          HARNESS: ${{ inputs.harness_ref }}
+          COUNT: ${{ inputs.count }}
+          SHARDS: ${{ inputs.shards }}
+        run: |
+          [[ "$ARMS" =~ ^[a-z0-9]{1,12}:[0-9a-f]{40}(,[a-z0-9]{1,12}:[0-9a-f]{40}){0,2}$ ]] || { echo "arms must be one to three name:commit"; exit 1; }
+          [ "$(tr ',' '\n' <<< "$ARMS" | cut -d: -f1 | sort | uniq -d)" = "" ] || { echo "two arms have the same name"; exit 1; }
+          [[ "$HARNESS" =~ ^[0-9a-f]{40}$ ]] || { echo "harness_ref must be a full commit id"; exit 1; }
+          [[ "$COUNT" =~ ^([1-9]|[1-3][0-9]|40)$ && "$SHARDS" =~ ^([1-9]|10)$ ]] || { echo "count must be 1 to 40, shards 1 to 10"; exit 1; }
+          [ "$SHARDS" -le "$COUNT" ] || { echo "more shards than models"; exit 1; }
+          echo "shards=[$(seq -s, 0 $((SHARDS - 1)))]" >> "$GITHUB_OUTPUT"
+
+  measure:
+    needs: plan
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 8   # (one run must not take the whole runner pool)
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    env:
+      ARMS: ${{ inputs.arms }}
+      HARNESS: ${{ inputs.harness_ref }}
+      COUNT: ${{ inputs.count }}
+      SHARD: ${{ matrix.shard }}
+      SHARDS: ${{ inputs.shards }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the harness once per version
+        run: |
+          nproc; dotnet --version
+          git worktree add -q --detach "$RUNNER_TEMP/harness" "$HARNESS"
+          for a in ${ARMS//,/ }; do
+            n="${a%%:*}"
+            git worktree add -q --detach "$RUNNER_TEMP/lib-$n" "${a#*:}"
+            echo "arm $n: $(git -C "$RUNNER_TEMP/lib-$n" rev-parse HEAD)"
+            cp -r "$RUNNER_TEMP/harness/tools/DamageHarness" "$RUNNER_TEMP/src-$n"
+            dotnet build "$RUNNER_TEMP/src-$n/DamageHarness.csproj" -c Release -p:G3Proj="$RUNNER_TEMP/lib-$n/geometry3Sharp_netstandard.csproj" -o "$RUNNER_TEMP/bin-$n"
+          done
+      - name: The judge on good pairs and planted faults
+        run: for a in ${ARMS//,/ }; do dotnet "$RUNNER_TEMP/bin-${a%%:*}/DamageHarness.dll" --gate; done
+      - name: Fetch the models of this shard and run the versions in turn (every row is printed to the log)
+        run: |
+          mkdir -p "$RUNNER_TEMP/stl" rows
+          S=benchmarks/RepairDamageStudy/damage_study.py
+          read -r FIRST N < <(python3 -I $S plan "$RUNNER_TEMP/harness/tests/geometry3Sharp.Tests/BugHuntG5/Damage/results.csv" "$RUNNER_TEMP/models.json" --count "$COUNT" --shard "$SHARD" --shards "$SHARDS")
+          echo "models $FIRST to $((FIRST + N - 1)) of the list"
+          for id in $(python3 -I $S ids "$RUNNER_TEMP/models.json" --first "$FIRST" --number "$N"); do
+            curl -fsS -L --retry 4 --retry-all-errors -m 600 -o "$RUNNER_TEMP/stl/$id.stl" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl"
+          done
+          for a in ${ARMS//,/ }; do
+            n="${a%%:*}"
+            dotnet "$RUNNER_TEMP/bin-$n/DamageHarness.dll" --run "$RUNNER_TEMP/models.json" "$RUNNER_TEMP/stl" "rows/$n-$SHARD.csv" "$N" "$FIRST"
+            sed "s/^/row|$n|/" "rows/$n-$SHARD.csv"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rows-${{ matrix.shard }}
+          path: rows/
+
+  report:
+    needs: [plan, measure]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+          pattern: rows-*
+          merge-multiple: true
+      - name: Summary (also in this log); fails when a case is missing
+        env:
+          ARMS: ${{ inputs.arms }}
+          COUNT: ${{ inputs.count }}
+        run: |
+          set -o pipefail
+          python3 -I benchmarks/RepairDamageStudy/damage_study.py summary art --arms "$ARMS" --count "$COUNT" | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report
+          path: report.md

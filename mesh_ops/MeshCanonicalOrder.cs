@@ -29,7 +29,7 @@ namespace gs
                 return c != 0 ? c : u.CompareTo(v);
             });
             var remap = new int[nv];
-            var ordered = new DMesh3();
+            var ordered = DMesh3.WithoutNormals();
             for (int i = 0; i < nv; ++i)
                 remap[verts[i]] = ordered.AppendVertex(compact.GetVertex(verts[i]));
             var tris = new List<Index3i>(compact.TriangleCount);

@@ -99,7 +99,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void WithoutByNesting_TheMessageRecommendsIt_WithTheSelfIntersectionsAsItsCondition()
         {
-            var p = new SolidBooleanPipeline(Parts(DentedThroughBox()), D);
+            var p = new SolidBooleanPipeline(Parts(DentedThroughBox()), D) { RepairOnRefusal = false };
             Assert.False(p.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, p.Status);
             Assert.Contains("Orientation = ByNesting derives the enclosed solid of an input without self-intersections", p.Error);
@@ -108,11 +108,11 @@ namespace geometry3Sharp.Tests
             var cube = Box(0, 0, 0, 1, 1, 1);
             foreach (int t in cube.TriangleIndices().ToList())
                 cube.ReverseTriOrientation(t);
-            var q = new SolidBooleanPipeline(Parts(cube), D);
+            var q = new SolidBooleanPipeline(Parts(cube), D) { RepairOnRefusal = false };
             Assert.False(q.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, q.Status);
             Assert.Contains("orient them (Orientation = ByNesting derives the enclosed solid) or set AllowInsideOutInputs", q.Error);
-            var nested = new SolidBooleanPipeline(Parts(cube), D) { Orientation = Nesting };
+            var nested = new SolidBooleanPipeline(Parts(cube), D) { RepairOnRefusal = false, Orientation = Nesting };
             Assert.True(nested.Compute(), nested.Error);
         }
 

@@ -269,7 +269,13 @@ over the whole net10.0 suite on Windows: about 30-40 min wall time, 60-80 billed
   quick stage (the changed areas; none for a run that is not a PR) plus a fixed platform-sensitive set (`PLATFORM_PREFIXES`:
   `Quad*`, `CrossField*`, `PureQuad*`, `QuadFixtureInput*`, `CoreMath*`), without Slow and Nightly. PositionField and IntegrableFrames
   have no test class of their own: the Quad* classes and PureQuadTests test them.
-- `full-ci-status` needs it: the merge gate `full-ci` is green only with `windows-net10` passed.
+- A selection of more than `WINDOWS_SPLIT_CLASSES` (150) classes runs in two legs, `windows-net10` and `windows-net10-b`
+  (owner 2026-12-27: batch thirteen did not fit into the 30 minutes): leg a the classes whose names contain one of
+  `WINDOWS_SHARD_A`, leg b the rest (`--windows-legs`, `--platform --leg a|b`). A smaller selection keeps one runner.
+- `full-ci-status` needs it: the merge gate `full-ci` is green only with `windows-net10` passed (both legs).
+- The PR leg of `netstandard` splits the same way (owner 2026-12-27: batch thirteen reached the 60 minutes), into
+  `netstandard` and `netstandard-2`: the second runs the classes whose names contain `RobustRepair` without `KeepExact`, the
+  first everything else and, being the lighter one, the Clipper2 tests, benchmark smoke runs and net48 builds.
 - Budget: 5-8 min wall time, 10-16 billed minutes (Windows minutes count twice). The measured run is in the PR that added the job.
 
 ## 2.16 Cost audit: net48 on pull requests, weekly coverage (owner 2026-12-03)

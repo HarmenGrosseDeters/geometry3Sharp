@@ -961,6 +961,8 @@ namespace g3
 
 
 
+        const int LongEdgeList = 16;
+
         int find_edge(int vA, int vB)
         {
             // [RMS] edge vertices must be sorted (min,max),
@@ -970,6 +972,16 @@ namespace g3
             int vI = Math.Min(vA, vB);
             if (vI == vO)
                 return InvalidID;       // (else an edge from a smaller vertex to vO would be found)
+            // As in DMesh3: at a vertex with many edges the shorter list is searched. A pair of vertices has at most one edge (with any number of
+            // triangles), and it is in both lists, so both searches find the same one.
+            int n = vertex_edges.Count(vI);
+            if (n > LongEdgeList && vO < vertex_edges.Size && vertex_edges.Count(vO) < n) {
+                foreach (int eid in vertex_edges.ValueItr(vO)) {
+                    if (edges[2 * eid] == vI)
+                        return eid;
+                }
+                return InvalidID;
+            }
             foreach (int eid in vertex_edges.ValueItr(vI)) {
                 if (edges[2 * eid + 1] == vO)
                     //if (edge_has_v(eid, vO))
@@ -1573,7 +1585,7 @@ namespace g3
 
         public DMesh3 Deconstruct()
         {
-            DMesh3 m = new DMesh3();
+            DMesh3 m = DMesh3.WithoutNormals();
             foreach ( Index3i tri in Triangles() ) {
                 m.AppendTriangle(m.AppendVertex(GetVertex(tri.a)), m.AppendVertex(GetVertex(tri.b)), m.AppendVertex(GetVertex(tri.c)));
             }
