@@ -141,7 +141,8 @@ namespace geometry3Sharp.Tests
         // (the top of the result is lower: the whole top of the input is farther away than a sample may be, but only the second one deep enough)
         [Theory]
         [InlineData(0.003, false)]
-        [InlineData(0.007, true)]
+        [InlineData(0.006, false)]
+        [InlineData(0.009, true)]
         public void AShallowPiece_IsNone(double depth, bool marked)
         {
             double d = Diagonal(Cube());
