@@ -170,6 +170,32 @@ namespace geometry3Sharp.Tests
             Assert.Equal(splits, new MeshAutoRepair(m).SplitCracksForTests());
         }
 
+        // 2,000 km from the origin that rounding is a quarter of a unit, as large as real detail of this mesh: at most 1/1000 of the median edge is allowed for
+        [Fact]
+        public void FarFromTheOrigin_TheAllowanceStaysSmall()
+        {
+            const double X = 1 << 21;
+            var m = new DMesh3();
+            int a = m.AppendVertex(new Vector3d(X, 0, 0)), b = m.AppendVertex(new Vector3d(X + 4, 0, 0)), c = m.AppendVertex(new Vector3d(X + 2, 3, 0));
+            int d = m.AppendVertex(new Vector3d(X + 1, -0.25, 0)), e = m.AppendVertex(new Vector3d(X + 3, 0, 0)), f = m.AppendVertex(new Vector3d(X + 2, -3, 0));
+            m.AppendTriangle(a, b, c);
+            m.AppendTriangle(e, d, f);
+            Assert.Equal(0, new MeshAutoRepair(m).SplitCracksForTests());
+        }
+
+        // long slanted edges side by side: the box of each meets all others, but no end of one lies on another
+        [Fact]
+        public void LongSlantedEdgesSideBySide_AreSearchedByTheirEnds()
+        {
+            const int N = 6000;
+            var m = new DMesh3();
+            for (int i = 0; i < N; ++i) {
+                var at = new Vector3d(0.02 * i, 0, 0);
+                m.AppendTriangle(m.AppendVertex(at), m.AppendVertex(at + new Vector3d(700, 700, 0)), m.AppendVertex(at + new Vector3d(350, 350, 1)));
+            }
+            Assert.Equal(0, new MeshAutoRepair(m).SplitCracksForTests());
+        }
+
         // a corner is the end of two edges of its side: the other side is split there once
         [Fact]
         public void ACornerBetweenTwoEdges_SplitsTheOtherSideOnce()
