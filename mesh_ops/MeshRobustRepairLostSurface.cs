@@ -31,6 +31,23 @@ namespace gs
         public LostSurfaceAttempts LostSurfaceAttempt { get; private set; }
 
         bool marks_lost_surface { get { return MarkLostSurface || RepairLostSurface || WrapInput == InputWraps.SurfaceFilesAndFailures; } }
+        // the last question to a success (MaxLostSurfaceShare), in the working frame
+        bool lost_too_much(DMesh3 given)
+        {
+            // (what is gone is part of what is lost, and most results lost nothing)
+            if (!(LostSurfaceShare > MaxLostSurfaceShare) || CancelF())
+                return false;
+            double tol = Math.Max(GoneSurfaceTolerance * MeshRepairMetrics.LargestPartDiagonal(given), 0.5 * stage_term());     // (a cell of the grid)
+            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(given, Mesh, tol, true, CancelF, true, Math.Max(tol, stage_term()), farthest: false, resultTree: kept_tree(Mesh));
+            end_phase("gone_surface");
+            if (rep == null)
+                return false;
+            GoneSurfaceShare = (rep.LostOutsideArea - rep.MovedArea) / rep.InputArea;
+            if (!(GoneSurfaceShare > MaxLostSurfaceShare))
+                return false;
+            ResultReason = SurfaceLost;
+            return true;
+        }
         // an attempt of RepairLostSurface: the stages up to the exact resolve only
         bool stopBeforeSolidify;
         // surface that the first result has right may lie this many alphas from the attempt's (a wrap rounds inner corners by up to one)

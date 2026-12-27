@@ -558,11 +558,11 @@ namespace gs
         /// </summary>
         public double LostAreaMaxDistance = double.NaN;
         /// <summary>
-        /// Mark (#3248), on by default, additive: changes no result, status, reason or other output. Sets a flag in ResultLosses (OuterSurface, OpenSurface) where more than
+        /// Mark (#3248), on by default: changes no result, and no status or reason but for MaxLostSurfaceShare. Sets a flag in ResultLosses (OuterSurface, OpenSurface) where more than
         /// LostSurfaceMarkShare of the input's area lies outside the result's solid and farther from the result than LostSurfaceMarkTolerance times the diagonal of
         /// the input's largest part (components whose boxes meet, so that empty space between parts does not hide a lost wall). The measure of LostOutsideShare, but with one tolerance for every path: the derived tolerance of MeasureLostArea is 2 grid cells after a
         /// Solidify (1.6 % of the diagonal), so a wall thinner than that which the grid lost reads as present there. Independent of MeasureLostArea and its outputs.
-        /// It says that surface is gone, not what is right, and does not make Apply() false. An open sheet or a fin that a
+        /// It says that surface is gone, not what is right; only a loss above MaxLostSurfaceShare makes Apply() false. An open sheet or a fin that a
         /// solid cannot keep has a flag of its own, Losses.OpenSurface. It does not see a loss below LostSurfaceMarkShare, a filled hollow, nor added volume. Costs a
         /// copy of the input and a report of its own, for the input's triangles that are not in the result unchanged.
         /// Cancelling (CancelF) during it ends the mark only: Apply() keeps its value, LostSurfaceShare is NaN
@@ -572,6 +572,21 @@ namespace gs
         public const double LostSurfaceMarkTolerance = 1e-3;
         /// <summary> MarkLostSurface: the share of the input's area above which ResultLosses has OuterSurface </summary>
         public const double LostSurfaceMarkShare = 0.01;
+        /// <summary>
+        /// A result that lacks more of the input's surface than this share of its area is refused (default 0.1): Apply() is false, ResultReason is SurfaceLost, and the clean result stays in Mesh with its marks, for a
+        /// caller that wants to look at it. GoneSurfaceShare is compared. Asked is only a result that would be a success, after every attempt that may replace it (RepairLostSurface, WrapInput), and only where
+        /// MarkLostSurface has measured. 1: never refused. From 0 to 1, else Apply() throws
+        /// </summary>
+        public double MaxLostSurfaceShare = 0.1;
+        /// <summary>
+        /// MaxLostSurfaceShare: the share of the input's area that is gone: as LostSurfaceShare, but at GoneSurfaceTolerance, so that surface that the repair moved a little does not count (where the winding number of the
+        /// input decides nothing, LostSurfaceShare counts it). It is at most LostSurfaceShare, and only measured where that is above MaxLostSurfaceShare: NaN otherwise, or if a cancel ended it (nothing is refused then)
+        /// </summary>
+        public double GoneSurfaceShare { get; private set; } = double.NaN;
+        /// <summary> GoneSurfaceShare: the distance from the result beyond which surface is gone, relative to the diagonal of the input's largest part; at least a cell of the grid that made the result </summary>
+        public const double GoneSurfaceTolerance = 0.01;
+        /// <summary> ResultReason (MaxLostSurfaceShare): the result, in Mesh, is clean and lacks too much of the input's surface; how much is GoneSurfaceShare </summary>
+        public const string SurfaceLost = "too much of the input's surface is lost";
         /// <summary> what the result in Mesh is known to have lost of the input (ResultLosses). A flag can be set after an Apply() that is true and after one that is false </summary>
         [Flags]
         public enum Losses
@@ -686,7 +701,7 @@ namespace gs
         /// How much surface is gone in all is LostSurfaceShare: a part named here is often the smaller loss
         /// </summary>
         public IReadOnlyList<LostPart> LostParts { get; private set; } = new LostPart[0];
-        /// <summary> lost parts were looked for. false: after a success, a cancel or a refusal without a result, and for an input that has no separate parts to judge (one part, more than 4,096 components, MinVolumeIoU 0) </summary>
+        /// <summary> lost parts were looked for. false: after a success, a cancel, a refusal without a result or one by MaxLostSurfaceShare, and for an input that has no separate parts to judge (one part, more than 4,096 components, MinVolumeIoU 0) </summary>
         public bool LostPartsSearched { get; private set; }
         /// <summary> why the solidify result was not used ("" if it was or did not run) </summary>
         public string SolidifyReason = "";
@@ -802,12 +817,14 @@ namespace gs
         /// both the solidify fallback (eg the grid would be too large) and the alpha wrap failed (Mesh is then not replaced), or if the fallback result stays unclean
         /// (an unclean solidify result when the alpha wrap is off, failed, or rejected, or an unclean alpha wrap: ResultReason names the defect, mesh kept in Mesh). Also false with
         /// LostFarPart, LostSeparatePart (a closed part), LostFarOpenPart (an open part) or LostHollowSpace, the result in Mesh, if a separable part of an input
-        /// of two or more parts is not in the result (MeshRobustRepairLostParts: judged against the part's own size), or if the alpha wrap is a thin shell around an input that has a solid (ThinShellWrap, in Mesh), or if the solidify result does not keep a part its grid does not resolve and the wrap is not taken (SolidifyTooCoarse, in Mesh), or on NestingAmbiguous / ScaleDisparity.
+        /// of two or more parts is not in the result (MeshRobustRepairLostParts: judged against the part's own size), or if the alpha wrap is a thin shell around an input that has a solid (ThinShellWrap, in Mesh), or if the solidify result does not keep a part its grid does not resolve and the wrap is not taken (SolidifyTooCoarse, in Mesh), or on NestingAmbiguous / ScaleDisparity, or if the clean result lacks too much of the input's surface (SurfaceLost, in Mesh; see MaxLostSurfaceShare).
         /// </returns>
         public bool Apply()
         {
             if (RefuseOpenSurfaces && !(MinSolidShare > 0 && MinSolidShare <= 1))
                 throw new ArgumentOutOfRangeException(nameof(MinSolidShare), "MinSolidShare must be above 0 and at most 1");
+            if (!(MaxLostSurfaceShare >= 0 && MaxLostSurfaceShare <= 1))
+                throw new ArgumentOutOfRangeException(nameof(MaxLostSurfaceShare), "MaxLostSurfaceShare must be from 0 to 1");
             // (CheckInsideOut) an input that is inside out as a whole is reversed first, so that every stage, and the nonzero rule, see its mirror
             DMesh3 given = Mesh;
             bool reversed = CheckInsideOut && given != null && given.TriangleCount > 0 && WindingContouring.InsideOutAsAWhole(given);
@@ -1733,7 +1750,7 @@ namespace gs
             if (LostTriangleIds == null || LostTriangleIds.Count > 0)
                 LostTriangleIds = new List<int>();
             ThickenedSurfaceShare = double.NaN;
-            LostSurfaceShare = LostOpenSurfaceShare = AddedSurfaceShare = FilledSpaceShare = double.NaN;
+            LostSurfaceShare = LostOpenSurfaceShare = GoneSurfaceShare = AddedSurfaceShare = FilledSpaceShare = double.NaN;
             LostSurfaceAttempt = LostSurfaceAttempts.None;
             SurfaceInputSolidShare = double.NaN;
             UsedSurfaceThickness = 0;

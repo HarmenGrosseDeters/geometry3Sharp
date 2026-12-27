@@ -167,7 +167,23 @@ namespace g3cli.Tests
             string input = m.Path_("fin.obj");
             Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, a, WriteOptions.Defaults).code);
 
-            var (exit, r) = Run("repair", input, m.Path_("fin_out.obj"), "--compact");
+            // a seventh of the surface is gone: refused, unless that is accepted
+            string output = m.Path_("fin_out.obj");
+            var (exit, r) = Run("repair", input, output, "--compact");
+            Assert.Equal(ResultCodes.ExitCode("operation_failed"), exit);
+            Assert.Equal("surface_lost", S(r["result_code"]));
+            Assert.Equal(MeshRobustRepair.SurfaceLost, S(r["result_reason"]));
+            Assert.Equal(new[] { "open_surface" }, r["result_losses"].AsArray().Select(S));
+            Assert.InRange(D(r["gone_surface_share"]), 0.12, 0.15);
+            Assert.Contains("--max-lost-surface-share", r.ToJsonString());
+            Assert.False(System.IO.File.Exists(output));
+            (_, r) = Run("qa", input, "--repair-mode", "robust", "--output", m.Path_("fin_qa_refused.obj"), "--compact");
+            Assert.False(B(r["repair_actions"]["succeeded"]));
+            Assert.Equal("surface_lost", S(r["repair_actions"]["result_code"]));
+            foreach (string wrong in new[] { "-0.1", "1.5" })
+                Assert.Equal(ResultCodes.ExitCode("invalid_arguments"), Run("repair", input, output, "--max-lost-surface-share", wrong, "--compact").Item1);
+
+            (exit, r) = Run("repair", input, output, "--max-lost-surface-share", "0.2", "--compact");
             Assert.Equal(0, exit);
             Assert.Equal(new[] { "open_surface" }, r["result_losses"].AsArray().Select(S));
             Assert.InRange(D(r["lost_surface_share"]), 0.13, 0.15);                  // 4 of 28.4
