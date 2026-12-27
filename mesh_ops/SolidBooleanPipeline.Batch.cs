@@ -687,11 +687,15 @@ namespace gs
             var clock = Stopwatch.StartNew();
             var inv = System.Globalization.CultureInfo.InvariantCulture;
 
-            int[] morton = MortonOrderIndices(used, batchNormAabbs);
+            // (with groups kept, a coplanar overlap takes the group of the lowest input. Each node of the tree prefers its left side, so the
+            // inputs stay in their order; reordering them for locality would break that)
+            int[] morton = PreserveTriangleGroups ? null : MortonOrderIndices(used, batchNormAabbs);
             var orderedIdx = new List<int>(used.Count);
-            for (int k = 0; k < morton.Length; ++k)
-                if (used[morton[k]].TriangleCount > 0)
-                    orderedIdx.Add(morton[k]);
+            for (int k = 0; k < used.Count; ++k) {
+                int u = morton == null ? k : morton[k];
+                if (used[u].TriangleCount > 0)
+                    orderedIdx.Add(u);
+            }
 
             int m = orderedIdx.Count;
             var acc = new BatchUnionAccumulator();
@@ -826,7 +830,7 @@ namespace gs
             }
             step("BatchUnion", -1,
                 "BatchUnion = " + BatchUnion + " (N = " + m.ToString(inv) + ", mean Sphere ^ PCA-OBB degree = " + meanDegree.ToString("F2", inv) + ")",
-                "Morton-ordered batches of " + groupSize.ToString(inv) + " + balanced binary merge tree (" + leafCount.ToString(inv) + " leaves, " + mergeCount.ToString(inv) + " merges; multi-pass rounding)");
+                (morton == null ? "Batches in input order of " : "Morton-ordered batches of ") + groupSize.ToString(inv) + " + balanced binary merge tree (" + leafCount.ToString(inv) + " leaves, " + mergeCount.ToString(inv) + " merges; multi-pass rounding)");
             return true;
         }
 
