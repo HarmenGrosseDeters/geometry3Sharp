@@ -80,6 +80,19 @@ namespace geometry3Sharp.Tests
             AssertFilledOrAsBefore(before, m, Fill(m, s.Scale * 3 / 7, true).Apply());
         }
 
+        // here the region vanishes as well, but nothing crosses: the fill is right and stays
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void AFillThatOnlyMovesTheMesh_IsKept(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 m = Invariance.Transformed(Wedge(0.9, 10, 9, 1.28, 0.38, 30), s);
+            SmoothedHoleFill f = Fill(m, s.Scale * 3 / 10, true);
+            Assert.True(f.Apply());
+            Assert.Empty(f.FillTriangles);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
+        }
+
         // a body that stands through the wedge beside the hole from the start: the crossing is no fault of the fill, so the fill is kept as before
         [Fact]
         public void WhereTheMeshCrossedBefore_TheFillIsKept()
@@ -90,6 +103,8 @@ namespace geometry3Sharp.Tests
             new MeshEditor(m).AppendMesh(g.MakeDMesh());
             Assert.True(MeshRepairMetrics.HasSelfIntersections(m));
             Assert.True(Fill(m, 3.0 / 8, true).Apply());
+            Assert.True(m.IsClosed());
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
         }
     }
 }

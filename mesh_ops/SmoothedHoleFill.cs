@@ -108,7 +108,8 @@ namespace gs
 
         /// <summary>
         /// true if the last Apply() made the constrained fill because the unconstrained one failed, or because a triangle it added or moved is flat or intersects the
-        /// mesh, or its remeshed region vanished (where the constrained fill is not possible either, the unconstrained one is kept as it was in these cases)
+        /// mesh, or its remeshed region vanished (where the constrained fill is not possible either, the unconstrained one is kept as it was in these cases,
+        /// but not if the mesh crosses itself because of it: then the hole is put back and Apply() is false)
         /// </summary>
         public bool ConstrainedFallbackUsed { get; private set; }
 
