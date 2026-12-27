@@ -251,6 +251,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new[] { new Index2i(2, 0), new Index2i(1, 0), new Index2i(3, 1) }, c.Materials);
             Assert.Equal(1, ReadBack(File(Element(1, Materials) + Element(0, Materials), "3 0 1 2 2 0\n")).Mesh.TriangleCount);
             Assert.Equal(1, ReadBack(File(Element(0, Materials) + Element(1, Materials), "3 0 1 2 2 0\n")).Mesh.TriangleCount);
+            // an empty one need not have the properties
+            foreach (string elements in new[] { Element(0, "") + Element(1, Materials + Group), Element(1, Materials + Group) + Element(0, "") })
+                Assert.Equal(9, ReadBack(File(elements, "3 0 1 2 2 0 9\n")).Mesh.GetTriangleGroup(0));
+            Assert.Equal(IOCode.FormatNotSupportedError, Read(File(Element(0, Materials) + Element(1, ""), "3 0 1 2\n"), out _).code);
             // groups count only where all faces have one
             c = ReadBack(File(Element(1, Materials + Group) + Element(1, Materials), "3 0 1 2 2 0 9\n3 0 1 3 1 0\n"));
             Assert.Equal(new[] { 1, 0 }, c.Mesh.TriangleIndices().Select(c.Mesh.GetTriangleGroup));
@@ -367,6 +371,15 @@ namespace geometry3Sharp.Tests
             const string full = "/dev/full";       // (a device of Linux on which every write fails)
             if (!File.Exists(full)) return;
             Assert.Equal(IOCode.WriterError, MaterialComplexIO.WriteFile(full, TwoTetrahedra(), binary).code);
+        }
+
+        [Fact]
+        public void AFileThatCannotBeRead_IsAStatus()
+        {
+            const string unreadable = "/proc/self/mem";       // (Linux: opens, but reading at its start is an I/O error)
+            if (!File.Exists(unreadable)) return;
+            Assert.Equal(IOCode.FileAccessError, MaterialComplexIO.ReadFile(unreadable, ReadOptions.Defaults, out MaterialComplex complex).code);
+            Assert.Null(complex);
         }
 
         [Fact]

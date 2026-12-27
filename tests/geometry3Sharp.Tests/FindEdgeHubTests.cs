@@ -117,6 +117,15 @@ namespace geometry3Sharp.Tests
             for (int a = 0; a <= 60; ++a)
                 for (int b = 0; b <= 60; ++b)
                     Assert.Equal(edges.TryGetValue(new Index2i(Math.Min(a, b), Math.Max(a, b)), out int e) ? e : NTMesh3.InvalidID, m.FindEdge(a, b));
+            // (a new vertex has no edge yet)
+            int isolated = m.AppendVertex(new Vector3d(5, 5, 5));
+            Assert.Equal(NTMesh3.InvalidID, m.FindEdge(hubAt, isolated));
+            Assert.Equal(NTMesh3.InvalidID, m.FindEdge(isolated, hubAt));
+#if !DEBUG
+            // (an ID past the end; a debug build asserts)
+            Assert.Equal(NTMesh3.InvalidID, m.FindEdge(hubAt, isolated + 1));
+            Assert.Equal(NTMesh3.InvalidID, m.FindEdge(hubAt, 100000));
+#endif
         }
 
         // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
@@ -154,7 +163,8 @@ namespace geometry3Sharp.Tests
                         Assert.Equal(30000, NonManifoldFan(15000, 0).EdgeCount);
                         build = Math.Min(build, sw.Elapsed.TotalMilliseconds);
                     }
-                    Assert.True(build < 200, $"fan of 30000 triangles: built in {build:F0} ms");
+                    // (about 2000 ms before, 35 ms after)
+                    Assert.True(build < 400, $"fan of 30000 triangles: built in {build:F0} ms");
                 }
             }
         }

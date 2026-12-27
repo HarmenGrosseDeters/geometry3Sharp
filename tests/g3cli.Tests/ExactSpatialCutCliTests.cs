@@ -188,9 +188,19 @@ namespace g3cli.Tests
             Assert.Equal(0, Run("partition", $"{a},{b}", "--output-dir", dir, "--output-ext", "ply", "--walls-output", inDir).exit);
             Assert.Equal(new[] { "mat_1.ply", "mat_2.ply", "walls.ply" }, Directory.GetFiles(dir).Select(f => System.IO.Path.GetFileName(f)).OrderBy(f => f, StringComparer.Ordinal));
             Assert.Equal(IOCode.Ok, MaterialComplexIO.ReadFile(inDir, ReadOptions.Defaults, out _).code);
-            string taken = m.Path_("pw_out2");
-            Assert.Equal("invalid_arguments", S(Run("partition", $"{a},{b}", "--output-dir", taken, "--output-ext", "ply", "--walls-output", System.IO.Path.Combine(taken, "mat_1.ply")).result["code"]));
-            Assert.False(Directory.Exists(taken));
+            string taken = m.Path_("pw_out2"), slash = taken + System.IO.Path.DirectorySeparatorChar;
+            foreach (string outDir in new[] { taken, slash, System.IO.Path.GetRelativePath(Directory.GetCurrentDirectory(), taken) })
+                foreach (string name in new[] { "mat_1.ply", "mat_12.ply", "MAT_1.PLY", System.IO.Path.Combine("..", "pw_out2", "mat_2.ply") }) {
+                    Assert.Equal("invalid_arguments", S(Run("partition", $"{a},{b}", "--output-dir", outDir, "--output-ext", "ply", "--walls-output", slash + name).result["code"]));
+                    Assert.False(Directory.Exists(taken));
+                }
+            // names that no material has: another ending of the materials, more before or behind the name, another folder
+            string free = m.Path_("pw_out3") + System.IO.Path.DirectorySeparatorChar;
+            Assert.Equal(0, Run("partition", $"{a},{b}", "--output-dir", free, "--output-ext", "obj", "--walls-output", free + "mat_1.ply").exit);
+            Assert.Equal(new[] { "mat_1.obj", "mat_1.ply", "mat_2.obj" }, Directory.GetFiles(free).Select(f => System.IO.Path.GetFileName(f)).OrderBy(f => f, StringComparer.Ordinal));
+            foreach (string name in new[] { "x_mat_1.ply", "mat_1.ply.ply", "mat_.ply", "mat_1_ply.ply" })
+                Assert.Equal(0, Run("partition", $"{a},{b}", "--output-dir", free, "--output-ext", "ply", "--walls-output", free + name).exit);
+            Assert.Equal(0, Run("partition", $"{a},{b}", "--output-dir", free, "--output-ext", "ply", "--walls-output", m.Path_("mat_1.ply")).exit);
             // a write that fails after the check of the path
             string blocked = m.Path_("pw_blocked.ply");
             Directory.CreateDirectory(blocked);

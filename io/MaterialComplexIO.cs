@@ -146,7 +146,7 @@ namespace g3
             return IOReadResult.Ok;
         }
 
-        /// <summary>Reads a PLY file, see <see cref="ReadPLY"/>. FileAccessError if it cannot be opened.</summary>
+        /// <summary>Reads a PLY file, see <see cref="ReadPLY"/>. FileAccessError if it cannot be opened or read.</summary>
         public static IOReadResult ReadFile(string path, ReadOptions options, out MaterialComplex complex, ParsingMessagesHandler warnings = null)
         {
             complex = null;
@@ -156,8 +156,12 @@ namespace g3
             } catch (Exception e) {
                 return new IOReadResult(IOCode.FileAccessError, e.Message);
             }
-            using (var reader = new BinaryReader(stream))
-                return ReadPLY(reader, options, out complex, warnings);
+            try {
+                using (var reader = new BinaryReader(stream))
+                    return ReadPLY(reader, options, out complex, warnings);
+            } catch (IOException e) {
+                return new IOReadResult(IOCode.FileAccessError, e.Message);
+            }
         }
 
         static IOReadResult bad_face(int f, string what)
