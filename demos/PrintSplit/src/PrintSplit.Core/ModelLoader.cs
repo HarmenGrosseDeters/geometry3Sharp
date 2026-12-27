@@ -219,7 +219,8 @@ public static class ModelLoader
             // Check whether an open input was actually just an open surface / shell rather than a solid with small holes.
             if (!wasClosed)
             {
-                if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OpenSurface) ||
+                // (a single small sheet that is gone sets the flag too, but does not make the input a surface)
+                if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OpenSurface) && repair.LostSurfaceShare > MeshRobustRepair.LostSurfaceMarkShare ||
                     repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.ThickenedSurface))
                 {
                     return Fail(SplitStatus.NotASolid,

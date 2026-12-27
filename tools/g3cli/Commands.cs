@@ -472,6 +472,8 @@ namespace g3cli
             o["result_losses"] = losses;
             o["lost_surface_share"] = MeshReport.Num(repair.LostSurfaceShare);
             o["lost_open_surface_share"] = MeshReport.Num(repair.LostOpenSurfaceShare);
+            o["lost_piece_length"] = MeshReport.Num(repair.LostPieceLength);
+            o["filled_piece_length"] = MeshReport.Num(repair.FilledPieceLength);
             o["thickened_surface_share"] = MeshReport.Num(repair.ThickenedSurfaceShare);
             o["input_wrap_reason"] = repair.InputWrapReason == "" ? null : repair.InputWrapReason;
         }
@@ -496,10 +498,16 @@ namespace g3cli
         {
             bool wall = repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OuterSurface), open = repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.OpenSurface);
             string bodies = repair.BodiesLost == 0 ? "" : "the repair lost " + repair.BodiesLost + (repair.BodiesLost == 1 ? " closed body" : " closed bodies") + " of the input";
-            if (!wall && !open)
-                return bodies;
-            return (bodies == "" ? "" : bodies + "; ") + "the repair lost " + (wall && open ? "surface of a solid (eg a thin wall) and open surface" : wall ? "surface of a solid (eg a thin wall)" : "open surface (eg a sheet)") +
-                " of the input: " + (100 * repair.LostSurfaceShare).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of its area";
+            string percent(double share) { return (100 * share).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " %"; }
+            var parts = new List<string>();
+            if (bodies != "")
+                parts.Add(bodies);
+            if (wall || open)
+                parts.Add("the repair lost " + (wall && open ? "surface of a solid (eg a thin wall) and open surface" : wall ? "surface of a solid (eg a thin wall)" : "open surface (eg a sheet)") +
+                " of the input: " + percent(repair.LostSurfaceShare) + " of its area" + (repair.LostPieceLength > 0 ? ", the longest piece " + percent(repair.LostPieceLength) + " of its diagonal" : ""));
+            if (repair.FilledPieceLength >= MeshRobustRepair.LostPieceMarkLength)
+                parts.Add("the repair filled space of the input (eg a bore or a narrow gap), the longest piece " + percent(repair.FilledPieceLength) + " of its diagonal");
+            return string.Join("; ", parts);
         }
 
         const int MaxLostPartsListed = 20;

@@ -1,0 +1,243 @@
+using System;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// MeshRobustRepair.LostPieceLength / FilledPieceLength (#4098): one connected piece of the input's surface that can be seen and is gone or filled is marked from 5 % of the diagonal on,
+    /// however small its share of the area is
+    /// </summary>
+    public class MeshRobustRepairLostPiecesTests
+    {
+        const MeshRobustRepair.Losses None = MeshRobustRepair.Losses.None, Outer = MeshRobustRepair.Losses.OuterSurface, Open = MeshRobustRepair.Losses.OpenSurface, Narrow = MeshRobustRepair.Losses.NarrowSpace;
+
+        static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1)
+        {
+            return new TrivialBox3Generator() { Box = new Box3d(new Vector3d(x0 + x1, y0 + y1, z0 + z1) / 2, new Vector3d(x1 - x0, y1 - y0, z1 - z0) / 2) }.Generate().MakeDMesh();
+        }
+
+        static DMesh3 Join(params DMesh3[] parts)
+        {
+            var m = new DMesh3();
+            foreach (DMesh3 p in parts)
+                MeshEditor.Append(m, p);
+            return m;
+        }
+
+        static DMesh3 Cube() { return Box(0, 0, 0, 1, 1, 1); }
+
+        // a closed bar above the cube, 0.02 wide and thick: 0.27 % of the area for a length of 0.2
+        static DMesh3 Bar(double length, double x = 0.1, double y = 0.5) { return Box(x, y, 1.1, x + length, y + 0.02, 1.12); }
+
+        // the same as an open sheet
+        static DMesh3 Sheet(double length)
+        {
+            var m = new DMesh3();
+            int a = m.AppendVertex(new Vector3d(0.1, 0.5, 1.1)), b = m.AppendVertex(new Vector3d(0.1 + length, 0.5, 1.1)), c = m.AppendVertex(new Vector3d(0.1 + length, 0.52, 1.1)), d = m.AppendVertex(new Vector3d(0.1, 0.52, 1.1));
+            m.AppendTriangle(a, b, c);
+            m.AppendTriangle(a, c, d);
+            return m;
+        }
+
+        // two boxes with a gap between them, and the box that fills it
+        static DMesh3 TwoBoxes(double gap, double depth = 1) { return Join(Box(0, 0, 0, 1, 1, 1), Box(1 + gap, 0, 0, 2, 1, depth)); }
+        static DMesh3 Filled() { return Box(0, 0, 0, 2, 1, 1); }
+
+        // the repair gives result; the later stages are off
+        static MeshRobustRepair Repair(DMesh3 given, DMesh3 result, bool mark = true)
+        {
+            return new MeshRobustRepair(new DMesh3(given)) {
+                RepairF = m => new DMesh3(result), ExactResolve = false, AlphaWrapFallback = false, CheckLostComponents = false, MinVolumeIoU = 0, MarkLostSurface = mark
+            };
+        }
+
+        static MeshRobustRepair Run(DMesh3 given, DMesh3 result, bool mark = true)
+        {
+            MeshRobustRepair r = Repair(given, result, mark);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Repair, r.ResultPath);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            return r;
+        }
+
+        static double Diagonal(DMesh3 m) { return m.CachedBounds.DiagonalLength; }
+
+        [Fact]
+        public void APieceOfASolidThatIsGone_IsMarked_HoweverSmallItsArea()
+        {
+            DMesh3 given = Join(Cube(), Bar(0.2));
+            MeshRobustRepair r = Run(given, Cube());
+            Assert.InRange(r.LostSurfaceShare, 0.001, 0.5 * MeshRobustRepair.LostSurfaceMarkShare);
+            Assert.InRange(r.LostPieceLength, 0.19 / Diagonal(given), 0.203 / Diagonal(given));
+            Assert.Equal(0.0, r.FilledPieceLength);
+            Assert.Equal(Outer, r.ResultLosses);
+        }
+
+        [Fact]
+        public void ASheetThatIsGone_HasItsOwnFlag()
+        {
+            MeshRobustRepair r = Run(Join(Cube(), Sheet(0.2)), Cube());
+            Assert.True(r.LostSurfaceShare < 0.1 * MeshRobustRepair.LostSurfaceMarkShare);
+            Assert.True(r.LostPieceLength > 2 * MeshRobustRepair.LostPieceMarkLength);
+            Assert.Equal(Open, r.ResultLosses);
+        }
+
+        [Theory]
+        [InlineData(0.08, false)]
+        [InlineData(0.105, true)]
+        public void TheLimitIsFivePercentOfTheDiagonal(double length, bool marked)
+        {
+            DMesh3 given = Join(Cube(), Bar(length));
+            MeshRobustRepair r = Run(given, Cube());
+            Assert.Equal(length / Diagonal(given), r.LostPieceLength, 0.005);
+            Assert.Equal(marked ? Outer : None, r.ResultLosses);
+        }
+
+        // (together they would be long enough)
+        [Fact]
+        public void PiecesApart_AreNotAddedUp()
+        {
+            DMesh3 given = Join(Cube(), Bar(0.07, 0.1), Bar(0.07, 0.25), Bar(0.07, 0.4), Bar(0.07, 0.1, 0.7));
+            MeshRobustRepair r = Run(given, Cube());
+            Assert.InRange(r.LostPieceLength, 0.03, 0.045);
+            Assert.Equal(None, r.ResultLosses);
+        }
+
+        [Fact]
+        public void AFilledGap_IsNarrowSpace_AndNoLostSurface()
+        {
+            MeshRobustRepair r = Run(TwoBoxes(0.1), Filled());
+            Assert.Equal(0.0, r.LostSurfaceShare);
+            Assert.Equal(0.0, r.LostPieceLength);
+            Assert.True(r.FilledPieceLength > 0.3);
+            Assert.Equal(Narrow, r.ResultLosses);
+        }
+
+        [Fact]
+        public void KeptSurface_IsNoPiece()
+        {
+            MeshRobustRepair r = Run(TwoBoxes(0.1), TwoBoxes(0.1));
+            Assert.Equal(0.0, r.LostPieceLength);
+            Assert.Equal(0.0, r.FilledPieceLength);
+            Assert.Equal(None, r.ResultLosses);
+            // (other triangles on the same surface)
+            DMesh3 fine = new GridBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)), EdgeVertices = 7 }.Generate().MakeDMesh();
+            r = Run(Cube(), fine);
+            Assert.Equal(0.0, r.LostPieceLength + r.FilledPieceLength);
+        }
+
+        // inner walls go on purpose: nobody sees them
+        [Fact]
+        public void SurfaceInsideTheInput_IsNoPiece()
+        {
+            MeshRobustRepair r = Run(Join(Cube(), Box(0.2, 0.2, 0.2, 0.8, 0.8, 0.8)), Cube());
+            Assert.Equal(0.0, r.FilledPieceLength);
+            Assert.Equal(0.0, r.LostPieceLength);
+            Assert.Equal(None, r.ResultLosses);
+        }
+
+        // (the top of the result is lower: the whole top of the input is farther away than a sample may be, but only the second one deep enough)
+        [Theory]
+        [InlineData(0.003, false)]
+        [InlineData(0.007, true)]
+        public void AShallowPiece_IsNone(double depth, bool marked)
+        {
+            double d = Diagonal(Cube());
+            MeshRobustRepair r = Run(Cube(), Box(0, 0, 0, 1, 1, 1 - depth * d));
+            Assert.Equal(marked, r.LostPieceLength > 0.5);
+            Assert.Equal(marked, r.LostPieceLength > 0);
+            // and filled, where the result is higher
+            r = Run(Cube(), Box(0, 0, 0, 1, 1, 1 + depth * d));
+            Assert.Equal(marked, r.FilledPieceLength > 0.5);
+            Assert.Equal(marked ? Narrow : None, r.ResultLosses);
+        }
+
+        // it describes only: the mesh, the success and the other numbers are those without it, and a caller that refuses open surfaces refuses no more than before
+        [Fact]
+        public void TheMark_ChangesNothingElse()
+        {
+            DMesh3 given = Join(Cube(), Sheet(0.2));
+            MeshRobustRepair with = Run(given, Cube()), without = Run(given, Cube(), false);
+            Assert.True(with.Mesh.IsSameMesh(without.Mesh, true));
+            Assert.Equal(without.ResultReason, with.ResultReason);
+            Assert.True(double.IsNaN(without.LostPieceLength) && double.IsNaN(without.FilledPieceLength));
+            Assert.Equal(None, without.ResultLosses);
+
+            MeshRobustRepair strict = Repair(given, Cube());
+            strict.RefuseOpenSurfaces = true;
+            Assert.True(strict.Apply(), strict.ResultReason);
+            Assert.Equal(Open, strict.ResultLosses);
+        }
+
+        // a result that is marked for its area keeps the flags it has: they say which kind of surface is most of the loss
+        [Fact]
+        public void AMarkForTheArea_StaysAsItIs()
+        {
+            DMesh3 given = Join(Cube(), Box(0, 0, 1.3, 1, 1, 1.32), Sheet(0.2));
+            MeshRobustRepair r = Run(given, Cube());
+            Assert.True(r.LostSurfaceShare > MeshRobustRepair.LostSurfaceMarkShare);
+            Assert.Equal(Outer, r.ResultLosses);
+        }
+
+        public static TheoryData<string> Frames() { var d = new TheoryData<string>(); foreach (Similarity s in Similarity.All()) d.Add(s.Name); return d; }
+
+        [Theory, MemberData(nameof(Frames))]
+        public void InEveryFrame_AndTwice(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            foreach ((DMesh3 given, DMesh3 result) in new[] { (Join(Cube(), Bar(0.2)), Cube()), (TwoBoxes(0.1), Filled()) }) {
+                MeshRobustRepair b = Run(given, result), r = Repair(Invariance.Transformed(given, s), Invariance.Transformed(result, s));
+                for (int run = 0; run < 2; ++run) {
+                    r.Mesh = Invariance.Transformed(given, s);
+                    Assert.True(r.Apply(), r.ResultReason);
+                    Assert.Equal(b.ResultLosses, r.ResultLosses);
+                    if (s.IsExact) {
+                        Assert.Equal(b.LostPieceLength, r.LostPieceLength);
+                        Assert.Equal(b.FilledPieceLength, r.FilledPieceLength);
+                    } else {    // (lengths are shares of the axis aligned bounds, which a rotation changes, and the rays are fixed)
+                        Assert.InRange(r.LostPieceLength, 0.6 * b.LostPieceLength, 1.2 * b.LostPieceLength);
+                        Assert.InRange(r.FilledPieceLength, 0.6 * b.FilledPieceLength, 1.2 * b.FilledPieceLength);
+                    }
+                }
+                // (nothing stays for the next input)
+                r.RepairF = null;
+                r.Mesh = Invariance.Transformed(Cube(), s);
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.Equal(None, r.ResultLosses);
+                Assert.False(r.LostPieceLength > 0 || r.FilledPieceLength > 0);
+            }
+        }
+
+        [Fact]
+        public void ParallelEqualsSerial()
+        {
+            foreach ((DMesh3 given, DMesh3 result) in new[] { (Join(Cube(), Bar(0.2), Bar(0.15, 0.1, 0.8)), Cube()), (TwoBoxes(0.1), Filled()) }) {
+                MeshRobustRepairLostPieces.Piece gone, filled, gone2, filled2;
+                Assert.True(MeshRobustRepairLostPieces.Longest(given, result, () => false, out gone, out filled, parallel: false));
+                Assert.True(gone.Length + filled.Length > 0.1);
+                for (int i = 0; i < 3; ++i) {
+                    Assert.True(MeshRobustRepairLostPieces.Longest(given, result, () => false, out gone2, out filled2));
+                    Assert.Equal(gone, gone2);
+                    Assert.Equal(filled, filled2);
+                }
+            }
+        }
+
+        [Fact]
+        public void ACancel_EndsTheMarkOnly()
+        {
+            DMesh3 given = Join(Cube(), Bar(0.2));
+            Assert.False(MeshRobustRepairLostPieces.Longest(given, Cube(), () => true, out _, out _));
+            // the first question in the mark is answered with yes
+            MeshRobustRepair r = Repair(given, Cube());
+            int asked = 0;
+            r.CancelF = () => r.PhaseMilliseconds.ContainsKey("lost_surface") && ++asked > 1;
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.True(asked > 1);
+            Assert.True(double.IsNaN(r.LostPieceLength) && double.IsNaN(r.FilledPieceLength));
+            Assert.Equal(None, r.ResultLosses);
+        }
+    }
+}
