@@ -166,12 +166,17 @@ namespace geometry3Sharp.Tests
         public void NoReceiver_RemesherAndReducer_AllocateZeroProgressOverhead()
         {
             DMesh3 src = MakeSphere(8);
-            // Warm up both paths
+            // Warm up both paths so static/JIT one-time allocations do not skew the comparison.
             for (int w = 0; w < 2; ++w) {
                 DMesh3 m = new DMesh3(src);
                 var r = new Remesher(m) { EnableParallelSmooth = false, EnableParallelProjection = false, MinTriangleQuality = 0 };
                 r.SetTargetEdgeLength(0.25);
                 r.BasicRemeshPass();
+
+                DMesh3 m2 = new DMesh3(src);
+                var r2 = new Remesher(m2) { EnableParallelSmooth = false, EnableParallelProjection = false, MinTriangleQuality = 0, Progress = new ProgressCancel(NeverCancelSource.Instance, null) };
+                r2.SetTargetEdgeLength(0.25);
+                r2.BasicRemeshPass();
             }
 
             DMesh3 mNull = new DMesh3(src);
@@ -196,6 +201,8 @@ namespace geometry3Sharp.Tests
             for (int w = 0; w < 2; ++w) {
                 DMesh3 m = new DMesh3(src);
                 new Reducer(m).ReduceToTriangleCount(120);
+                DMesh3 m2 = new DMesh3(src);
+                new Reducer(m2) { Progress = new ProgressCancel(NeverCancelSource.Instance, null) }.ReduceToTriangleCount(120);
             }
             DMesh3 rNullMesh = new DMesh3(src);
             var redNull = new Reducer(rNullMesh);
@@ -557,6 +564,9 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(SweepStatus.Cancelled, op.Status);
                 Assert.Null(op.Result);
                 AssertStageProgressInvariants(rec);
+                // Cancelling inside sweep_chunks report at chunk 1 must stop before chunk 2 and merge_chunks.
+                Assert.DoesNotContain(rec.Reports, p => p.Stage == "sweep_chunks" && p.CompletedUnits > 1);
+                Assert.DoesNotContain(rec.Reports, p => p.Stage == "merge_chunks");
             }
         }
 
@@ -602,7 +612,8 @@ namespace geometry3Sharp.Tests
             AssertBitIdentical(psWithout.Result, psWith.Result, "Minkowski BoundaryPatchSweep");
             AssertStageProgressInvariants(recPS);
             Assert.Contains(recPS.Reports, p => p.Stage == "partition" && p.IsIndeterminate);
-            Assert.Contains(recPS.Reports, p => p.Stage == "patch_hulls" && !p.IsIndeterminate);
+            Assert.Contains(recPS.Reports, p => p.Stage == "patch_hulls" && !p.IsIndeterminate && p.Fraction == 0.0);
+            Assert.Contains(recPS.Reports, p => p.Stage == "patch_hulls" && !p.IsIndeterminate && p.Fraction == 1.0);
             Assert.Contains(recPS.Reports, p => p.Stage == "union" && !p.IsIndeterminate);
             Assert.Contains(recPS.Reports, p => p.Stage == "finalize");
         }
