@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -111,6 +111,9 @@ namespace g3
                 throw new Exception("DMeshAABBTree3.TestIntersection: mesh has been modified since tree construction");
 
             check_other_tree(otherTree, "TestIntersection");
+
+            if (UseFlatNearest)
+                return test_intersection_flat_entry(otherTree, TransformF);
 
             if (find_any_intersection(root_index, otherTree, TransformF, otherTree.root_index, 0))
                 return true;
@@ -287,7 +290,10 @@ namespace g3
             result.Segments = new List<SegmentIntersection>();
 
             IntrTriangle3Triangle3 intr = new IntrTriangle3Triangle3(new Triangle3d(), new Triangle3d());
-            find_intersections(root_index, otherTree, TransformF, otherTree.root_index, 0, intr, result);
+            if (UseFlatNearest)
+                find_intersections_flat_entry(otherTree, TransformF, intr, result);
+            else
+                find_intersections(root_index, otherTree, TransformF, otherTree.root_index, 0, intr, result);
 
             return result;
         }

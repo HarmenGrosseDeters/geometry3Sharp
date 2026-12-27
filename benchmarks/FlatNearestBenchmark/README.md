@@ -14,6 +14,9 @@ dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-offset 
 dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-offset <thingi-dir> 0 5 0.05 parallel 0,1,2,5,6
 dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-remesh <thingi-dir> 0 5 0 10
 dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-remesh-inline <thingi-dir> 0 5 0,1,2
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- profile-step5 <thingi-dir> 0 5
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- bench-step5 <thingi-dir> 0 5
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-cut <thingi-dir> 0 9
 ```
 
 ## Measured Results (`perf-g7-flat-nearest`, base `270c28cf`)
@@ -49,3 +52,24 @@ Machine: Linux x86-64, 4-core Intel Xeon @ 2.00 GHz (38.5 MB L3), .NET 10, Relea
 | Multi-threaded lazy crossover (`2T`, `Q = max(40k, 5*thresh)`, 10 models) | **-26.5%** | -37.6% to +4.8% (1 build/tree, bit-equal) | +0.9% |
 | `Remesher` (`AfterRefinement`, 10 models, default parallel proj) | **-3.65%** | -9.4% to +0.1% | +1.05% |
 | `Remesher` (`Inline`, 3 models `0,1,2`) | **-13.8%** | -16.5% to -8.3% | -0.4% |
+
+### Step 5 — Two-Tree Queries (`perf-g7-flat-step5`, 10 Thingi10K models)
+
+Profile gate (`boxes + triangle reads >= 20%`, 1T, 5 rounds):
+- `FindAllIntersections` (no `TransformF`): **32.4%** (range 25.7%–37.6%, kernel 72.3%) — **PASS**
+- `FindAllIntersections` (with `TransformF`): **45.1%** (range 37.5%–52.5%) — **PASS**
+- `TestIntersection` (near-miss shell): **58.4%** (range 35.2%–104.8%, kernel 45.0%) — **PASS**
+- `FindNearestTriangles` (between two trees): **3.6%** (range 2.8%–4.0%, `DistTriangle3Triangle3.GetSquared()` = **92.9%**) — **STOPPED (< 20%, left untouched)**
+
+A/B results (all 10 models bit-identical; 0 slowdowns across all 70 bare cells):
+
+| Workload | Median (`OLD -> NEW`) | Range | `OLD -> OLD` Control |
+|---|---|---|---|
+| `FindAllIntersections` 1T (reused flat trees) | **-28.1%** | -37.8% to -14.6% | +0.7% |
+| `FindAllIntersections` 2T (reused flat trees) | **-26.6%** | -34.5% to -16.0% | -0.4% |
+| `FindAllIntersections(TransformF)` 1T (reused flat trees) | **-19.0%** | -25.8% to -0.7% | -0.5% |
+| `TestIntersection` near-miss 1T (reused flat trees) | **-35.9%** | -80.5% to -30.8% | +0.5% |
+| `TestIntersection` near-miss 2T (reused flat trees) | **-35.2%** | -80.3% to -31.3% | +2.9% |
+| `TestIntersection` hit 1T (reused flat trees) | **-38.8%** | -71.5% to -30.5% | -0.3% |
+| `TestIntersection(TransformF)` hit 1T (reused flat trees) | **-14.0%** | -21.8% to -8.4% | +0.6% |
+| `MeshMeshCut.Compute()` whole run (10 models, 9 rounds, lazy gate) | **+0.4%** | -14.9% to +2.0% (`FindAllIntersections` = 19.5% median; 1 call stays below threshold -> 0 B flat copy, no regression) | +1.3% |

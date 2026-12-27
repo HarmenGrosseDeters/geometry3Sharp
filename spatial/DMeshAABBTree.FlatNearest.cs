@@ -15,9 +15,11 @@ namespace g3
         internal static bool UseFlatNearestDefault;
 
         /// <summary>
-        /// Experiment switch (#3369): when true, <see cref="FindNearestTriangle(Vector3d, double)"/> and
-        /// <see cref="FindNearestTriangle(Vector3d, out double, double)"/> build and query flat box and
-        /// leaf-ordered triangle corner arrays once enough queries have run to amortize the copy. Off by default.
+        /// Experiment switch (#3369): when true, <see cref="FindNearestTriangle(Vector3d, double)"/>,
+        /// <see cref="FindNearestTriangle(Vector3d, out double, double)"/>,
+        /// <see cref="TestIntersection(DMeshAABBTree3, Func{Vector3d, Vector3d})"/>, and
+        /// <see cref="FindAllIntersections(DMeshAABBTree3, Func{Vector3d, Vector3d})"/> build and query flat box
+        /// and leaf-ordered triangle corner arrays once enough queries have run to amortize the copy. Off by default.
         /// </summary>
         internal bool UseFlatNearest = UseFlatNearestDefault;
 
@@ -491,6 +493,608 @@ namespace g3
 
             fNearestSqr = nearSqr;
             tID = nearID;
+        }
+
+        // ---- Step 5 (#3369): two-tree TestIntersection and FindAllIntersections ----
+        // (FindNearestTriangles was stopped at the 20% profile gate: 3.6% boxes+reads vs 92.9% DistTriangle3Triangle3.)
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool flat_box_box_intersects(ref FlatNearestBox a, ref FlatNearestBox b)
+        {
+            return !((b.MaxX <= a.MinX) || (b.MinX >= a.MaxX)
+                  || (b.MaxY <= a.MinY) || (b.MinY >= a.MaxY)
+                  || (b.MaxZ <= a.MinZ) || (b.MinZ >= a.MaxZ));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool flat_box_box_intersects(ref FlatNearestBox a, ref AxisAlignedBox3d b)
+        {
+            return !((b.Max.x <= a.MinX) || (b.Min.x >= a.MaxX)
+                  || (b.Max.y <= a.MinY) || (b.Min.y >= a.MaxY)
+                  || (b.Max.z <= a.MinZ) || (b.Min.z >= a.MaxZ));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static AxisAlignedBox3d flat_get_boxd_transformed(ref FlatNearestBox b, Func<Vector3d, Vector3d> transformF)
+        {
+            AxisAlignedBox3d box = new AxisAlignedBox3d(
+                new Vector3d(b.MinX, b.MinY, b.MinZ),
+                new Vector3d(b.MaxX, b.MaxY, b.MaxZ));
+            return BoundsUtil.Bounds(ref box, transformF);
+        }
+
+        bool try_get_flat_pair(DMeshAABBTree3 otherTree,
+            out FlatNearestBox[] boxesA, out FlatNearestTri[] trisA,
+            out FlatNearestBox[] boxesB, out FlatNearestTri[] trisB)
+        {
+            if (!otherTree.UseFlatNearest) {
+                boxesA = null; trisA = null; boxesB = null; trisB = null;
+                return false;
+            }
+            if (!try_get_flat_nearest(out boxesA, out trisA)) {
+                boxesB = null; trisB = null;
+                return false;
+            }
+            if (ReferenceEquals(this, otherTree)) {
+                boxesB = boxesA; trisB = trisA;
+                return true;
+            }
+            if (!otherTree.try_get_flat_nearest(out boxesB, out trisB))
+                return false;
+            return true;
+        }
+
+        bool test_intersection_flat_entry(DMeshAABBTree3 otherTree, Func<Vector3d, Vector3d> transformF)
+        {
+            if (!try_get_flat_pair(otherTree, out FlatNearestBox[] boxesA, out FlatNearestTri[] trisA,
+                out FlatNearestBox[] boxesB, out FlatNearestTri[] trisB)) {
+                return find_any_intersection(root_index, otherTree, transformF, otherTree.root_index, 0);
+            }
+            Func<int, bool> filterA = TriangleFilterF;
+            Func<int, bool> filterB = otherTree.TriangleFilterF;
+            if (transformF == null)
+                return find_any_intersection_flat(boxesA, trisA, filterA, boxesB, trisB, filterB, 0, 0, 0);
+            return find_any_intersection_flat_xform(boxesA, trisA, filterA, boxesB, trisB, filterB, transformF, 0, 0, 0);
+        }
+
+        static unsafe bool find_any_intersection_flat(
+            FlatNearestBox[] boxesA, FlatNearestTri[] trisA, Func<int, bool> filterA,
+            FlatNearestBox[] boxesB, FlatNearestTri[] trisB, Func<int, bool> filterB,
+            int startA, int startB, int startDepth)
+        {
+            const int StackCap = 256;
+            int* stackA = stackalloc int[StackCap];
+            int* stackB = stackalloc int[StackCap];
+            int* stackD = stackalloc int[StackCap];
+            int sp = 0;
+
+            int slotA = startA, slotB = startB, depth = startDepth;
+            Triangle3d tri = new Triangle3d(), otri = new Triangle3d();
+
+            while (true) {
+                ref FlatNearestBox nodeA = ref boxesA[slotA];
+                ref FlatNearestBox nodeB = ref boxesB[slotB];
+                int countA = nodeA.Count;
+                int countB = nodeB.Count;
+
+                if (countA >= 0 && countB >= 0) {
+                    int endA = nodeA.First + countA;
+                    int endB = nodeB.First + countB;
+                    for (int j = nodeB.First; j < endB; ++j) {
+                        ref FlatNearestTri fb = ref trisB[j];
+                        if (filterB != null && filterB(fb.TriID) == false)
+                            continue;
+                        otri.V0 = fb.V0; otri.V1 = fb.V1; otri.V2 = fb.V2;
+                        for (int i = nodeA.First; i < endA; ++i) {
+                            ref FlatNearestTri fa = ref trisA[i];
+                            if (filterA != null && filterA(fa.TriID) == false)
+                                continue;
+                            tri.V0 = fa.V0; tri.V1 = fa.V1; tri.V2 = fa.V2;
+                            if (IntrTriangle3Triangle3.Intersects(ref otri, ref tri))
+                                return true;
+                        }
+                    }
+                } else {
+                    bool bDescendOther = (countA >= 0 || (depth & 1) == 0);
+                    if (bDescendOther && countB >= 0)
+                        bDescendOther = false;
+
+                    if (bDescendOther) {
+                        if (countB == -1) {
+                            int o1 = nodeB.First;
+                            if (flat_box_box_intersects(ref boxesB[o1], ref nodeA)) {
+                                slotB = o1;
+                                depth++;
+                                continue;
+                            }
+                        } else {
+                            int o1 = nodeB.First;
+                            int o2 = o1 + 1;
+                            bool h1 = flat_box_box_intersects(ref boxesB[o1], ref nodeA);
+                            bool h2 = flat_box_box_intersects(ref boxesB[o2], ref nodeA);
+                            if (h1) {
+                                if (h2) {
+                                    if (sp < StackCap) {
+                                        stackA[sp] = slotA; stackB[sp] = o2; stackD[sp] = depth + 1; sp++;
+                                        slotB = o1; depth++;
+                                        continue;
+                                    }
+                                    if (find_any_intersection_flat(boxesA, trisA, filterA, boxesB, trisB, filterB, slotA, o1, depth + 1))
+                                        return true;
+                                    slotB = o2; depth++;
+                                    continue;
+                                }
+                                slotB = o1; depth++;
+                                continue;
+                            }
+                            if (h2) {
+                                slotB = o2; depth++;
+                                continue;
+                            }
+                        }
+                    } else {
+                        if (countA == -1) {
+                            int c1 = nodeA.First;
+                            if (flat_box_box_intersects(ref boxesA[c1], ref nodeB)) {
+                                slotA = c1;
+                                depth++;
+                                continue;
+                            }
+                        } else {
+                            int c1 = nodeA.First;
+                            int c2 = c1 + 1;
+                            bool h1 = flat_box_box_intersects(ref boxesA[c1], ref nodeB);
+                            bool h2 = flat_box_box_intersects(ref boxesA[c2], ref nodeB);
+                            if (h1) {
+                                if (h2) {
+                                    if (sp < StackCap) {
+                                        stackA[sp] = c2; stackB[sp] = slotB; stackD[sp] = depth + 1; sp++;
+                                        slotA = c1; depth++;
+                                        continue;
+                                    }
+                                    if (find_any_intersection_flat(boxesA, trisA, filterA, boxesB, trisB, filterB, c1, slotB, depth + 1))
+                                        return true;
+                                    slotA = c2; depth++;
+                                    continue;
+                                }
+                                slotA = c1; depth++;
+                                continue;
+                            }
+                            if (h2) {
+                                slotA = c2; depth++;
+                                continue;
+                            }
+                        }
+                    }
+                }
+
+                if (sp == 0)
+                    return false;
+                sp--;
+                slotA = stackA[sp];
+                slotB = stackB[sp];
+                depth = stackD[sp];
+            }
+        }
+
+        static unsafe bool find_any_intersection_flat_xform(
+            FlatNearestBox[] boxesA, FlatNearestTri[] trisA, Func<int, bool> filterA,
+            FlatNearestBox[] boxesB, FlatNearestTri[] trisB, Func<int, bool> filterB,
+            Func<Vector3d, Vector3d> transformF,
+            int startA, int startB, int startDepth)
+        {
+            const int StackCap = 256;
+            int* stackA = stackalloc int[StackCap];
+            int* stackB = stackalloc int[StackCap];
+            int* stackD = stackalloc int[StackCap];
+            int sp = 0;
+
+            int slotA = startA, slotB = startB, depth = startDepth;
+            Triangle3d tri = new Triangle3d(), otri = new Triangle3d();
+
+            while (true) {
+                ref FlatNearestBox nodeA = ref boxesA[slotA];
+                ref FlatNearestBox nodeB = ref boxesB[slotB];
+                int countA = nodeA.Count;
+                int countB = nodeB.Count;
+
+                if (countA >= 0 && countB >= 0) {
+                    int endA = nodeA.First + countA;
+                    int endB = nodeB.First + countB;
+                    for (int j = nodeB.First; j < endB; ++j) {
+                        ref FlatNearestTri fb = ref trisB[j];
+                        if (filterB != null && filterB(fb.TriID) == false)
+                            continue;
+                        otri.V0 = transformF(fb.V0);
+                        otri.V1 = transformF(fb.V1);
+                        otri.V2 = transformF(fb.V2);
+                        for (int i = nodeA.First; i < endA; ++i) {
+                            ref FlatNearestTri fa = ref trisA[i];
+                            if (filterA != null && filterA(fa.TriID) == false)
+                                continue;
+                            tri.V0 = fa.V0; tri.V1 = fa.V1; tri.V2 = fa.V2;
+                            if (IntrTriangle3Triangle3.Intersects(ref otri, ref tri))
+                                return true;
+                        }
+                    }
+                } else {
+                    bool bDescendOther = (countA >= 0 || (depth & 1) == 0);
+                    if (bDescendOther && countB >= 0)
+                        bDescendOther = false;
+
+                    if (bDescendOther) {
+                        if (countB == -1) {
+                            int o1 = nodeB.First;
+                            AxisAlignedBox3d ob1 = flat_get_boxd_transformed(ref boxesB[o1], transformF);
+                            if (flat_box_box_intersects(ref nodeA, ref ob1)) {
+                                slotB = o1; depth++;
+                                continue;
+                            }
+                        } else {
+                            int o1 = nodeB.First;
+                            int o2 = o1 + 1;
+                            AxisAlignedBox3d ob1 = flat_get_boxd_transformed(ref boxesB[o1], transformF);
+                            if (flat_box_box_intersects(ref nodeA, ref ob1)) {
+                                if (sp < StackCap) {
+                                    // Negative slotB defers transforming and testing o2 until o1's subtree finishes false.
+                                    stackA[sp] = slotA; stackB[sp] = -(o2 + 1); stackD[sp] = depth + 1; sp++;
+                                    slotB = o1; depth++;
+                                    continue;
+                                }
+                                if (find_any_intersection_flat_xform(boxesA, trisA, filterA, boxesB, trisB, filterB, transformF, slotA, o1, depth + 1))
+                                    return true;
+                            }
+                            AxisAlignedBox3d ob2 = flat_get_boxd_transformed(ref boxesB[o2], transformF);
+                            if (flat_box_box_intersects(ref nodeA, ref ob2)) {
+                                slotB = o2; depth++;
+                                continue;
+                            }
+                        }
+                    } else {
+                        AxisAlignedBox3d oBounds = flat_get_boxd_transformed(ref nodeB, transformF);
+                        if (countA == -1) {
+                            int c1 = nodeA.First;
+                            if (flat_box_box_intersects(ref boxesA[c1], ref oBounds)) {
+                                slotA = c1; depth++;
+                                continue;
+                            }
+                        } else {
+                            int c1 = nodeA.First;
+                            int c2 = c1 + 1;
+                            bool h1 = flat_box_box_intersects(ref boxesA[c1], ref oBounds);
+                            bool h2 = flat_box_box_intersects(ref boxesA[c2], ref oBounds);
+                            if (h1) {
+                                if (h2) {
+                                    if (sp < StackCap) {
+                                        stackA[sp] = c2; stackB[sp] = slotB; stackD[sp] = depth + 1; sp++;
+                                        slotA = c1; depth++;
+                                        continue;
+                                    }
+                                    if (find_any_intersection_flat_xform(boxesA, trisA, filterA, boxesB, trisB, filterB, transformF, c1, slotB, depth + 1))
+                                        return true;
+                                    slotA = c2; depth++;
+                                    continue;
+                                }
+                                slotA = c1; depth++;
+                                continue;
+                            }
+                            if (h2) {
+                                slotA = c2; depth++;
+                                continue;
+                            }
+                        }
+                    }
+                }
+
+                bool popped = false;
+                while (sp > 0) {
+                    sp--;
+                    int nextA = stackA[sp];
+                    int nextB = stackB[sp];
+                    int nextD = stackD[sp];
+                    if (nextB < 0) {
+                        int o2 = (-nextB) - 1;
+                        AxisAlignedBox3d ob2 = flat_get_boxd_transformed(ref boxesB[o2], transformF);
+                        if (!flat_box_box_intersects(ref boxesA[nextA], ref ob2))
+                            continue;
+                        nextB = o2;
+                    }
+                    slotA = nextA;
+                    slotB = nextB;
+                    depth = nextD;
+                    popped = true;
+                    break;
+                }
+                if (!popped)
+                    return false;
+            }
+        }
+
+        void find_intersections_flat_entry(DMeshAABBTree3 otherTree, Func<Vector3d, Vector3d> transformF,
+            IntrTriangle3Triangle3 intr, IntersectionsQueryResult result)
+        {
+            if (!try_get_flat_pair(otherTree, out FlatNearestBox[] boxesA, out FlatNearestTri[] trisA,
+                out FlatNearestBox[] boxesB, out FlatNearestTri[] trisB)) {
+                find_intersections(root_index, otherTree, transformF, otherTree.root_index, 0, intr, result);
+                return;
+            }
+            Func<int, bool> filterA = TriangleFilterF;
+            Func<int, bool> filterB = otherTree.TriangleFilterF;
+            if (transformF == null)
+                find_intersections_flat(boxesA, trisA, filterA, boxesB, trisB, filterB, 0, 0, 0, intr, result);
+            else
+                find_intersections_flat_xform(boxesA, trisA, filterA, boxesB, trisB, filterB, transformF, 0, 0, 0, intr, result);
+        }
+
+        static unsafe void find_intersections_flat(
+            FlatNearestBox[] boxesA, FlatNearestTri[] trisA, Func<int, bool> filterA,
+            FlatNearestBox[] boxesB, FlatNearestTri[] trisB, Func<int, bool> filterB,
+            int startA, int startB, int startDepth,
+            IntrTriangle3Triangle3 intr, IntersectionsQueryResult result)
+        {
+            const int StackCap = 256;
+            int* stackA = stackalloc int[StackCap];
+            int* stackB = stackalloc int[StackCap];
+            int* stackD = stackalloc int[StackCap];
+            int sp = 0;
+
+            int slotA = startA, slotB = startB, depth = startDepth;
+            Triangle3d tri = new Triangle3d(), otri = new Triangle3d();
+
+            while (true) {
+                ref FlatNearestBox nodeA = ref boxesA[slotA];
+                ref FlatNearestBox nodeB = ref boxesB[slotB];
+                int countA = nodeA.Count;
+                int countB = nodeB.Count;
+
+                if (countA >= 0 && countB >= 0) {
+                    int endA = nodeA.First + countA;
+                    int endB = nodeB.First + countB;
+                    for (int j = nodeB.First; j < endB; ++j) {
+                        ref FlatNearestTri fb = ref trisB[j];
+                        int tj = fb.TriID;
+                        if (filterB != null && filterB(tj) == false)
+                            continue;
+                        otri.V0 = fb.V0; otri.V1 = fb.V1; otri.V2 = fb.V2;
+                        intr.Triangle0 = otri;
+                        for (int i = nodeA.First; i < endA; ++i) {
+                            ref FlatNearestTri fa = ref trisA[i];
+                            int ti = fa.TriID;
+                            if (filterA != null && filterA(ti) == false)
+                                continue;
+                            tri.V0 = fa.V0; tri.V1 = fa.V1; tri.V2 = fa.V2;
+                            intr.Triangle1 = tri;
+                            if (intr.Test()) {
+                                if (intr.Find() && intr.Quantity > 0) {
+                                    if (intr.Quantity == 1) {
+                                        result.Points.Add(new PointIntersection()
+                                            { t0 = ti, t1 = tj, point = intr.Points[0] });
+                                    } else if (intr.Quantity == 2) {
+                                        result.Segments.Add(new SegmentIntersection()
+                                            { t0 = ti, t1 = tj, point0 = intr.Points[0], point1 = intr.Points[1] });
+                                    } else {
+                                        throw new Exception("DMeshAABBTree.find_intersections: found quantity " + intr.Quantity);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    bool bDescendOther = (countA >= 0 || (depth & 1) == 0);
+                    if (bDescendOther && countB >= 0)
+                        bDescendOther = false;
+
+                    if (bDescendOther) {
+                        if (countB == -1) {
+                            int o1 = nodeB.First;
+                            if (flat_box_box_intersects(ref boxesB[o1], ref nodeA)) {
+                                slotB = o1; depth++;
+                                continue;
+                            }
+                        } else {
+                            int o1 = nodeB.First;
+                            int o2 = o1 + 1;
+                            bool h1 = flat_box_box_intersects(ref boxesB[o1], ref nodeA);
+                            bool h2 = flat_box_box_intersects(ref boxesB[o2], ref nodeA);
+                            if (h1) {
+                                if (h2) {
+                                    if (sp < StackCap) {
+                                        stackA[sp] = slotA; stackB[sp] = o2; stackD[sp] = depth + 1; sp++;
+                                        slotB = o1; depth++;
+                                        continue;
+                                    }
+                                    find_intersections_flat(boxesA, trisA, filterA, boxesB, trisB, filterB, slotA, o1, depth + 1, intr, result);
+                                    slotB = o2; depth++;
+                                    continue;
+                                }
+                                slotB = o1; depth++;
+                                continue;
+                            }
+                            if (h2) {
+                                slotB = o2; depth++;
+                                continue;
+                            }
+                        }
+                    } else {
+                        if (countA == -1) {
+                            int c1 = nodeA.First;
+                            if (flat_box_box_intersects(ref boxesA[c1], ref nodeB)) {
+                                slotA = c1; depth++;
+                                continue;
+                            }
+                        } else {
+                            int c1 = nodeA.First;
+                            int c2 = c1 + 1;
+                            bool h1 = flat_box_box_intersects(ref boxesA[c1], ref nodeB);
+                            bool h2 = flat_box_box_intersects(ref boxesA[c2], ref nodeB);
+                            if (h1) {
+                                if (h2) {
+                                    if (sp < StackCap) {
+                                        stackA[sp] = c2; stackB[sp] = slotB; stackD[sp] = depth + 1; sp++;
+                                        slotA = c1; depth++;
+                                        continue;
+                                    }
+                                    find_intersections_flat(boxesA, trisA, filterA, boxesB, trisB, filterB, c1, slotB, depth + 1, intr, result);
+                                    slotA = c2; depth++;
+                                    continue;
+                                }
+                                slotA = c1; depth++;
+                                continue;
+                            }
+                            if (h2) {
+                                slotA = c2; depth++;
+                                continue;
+                            }
+                        }
+                    }
+                }
+
+                if (sp == 0)
+                    return;
+                sp--;
+                slotA = stackA[sp];
+                slotB = stackB[sp];
+                depth = stackD[sp];
+            }
+        }
+
+        static unsafe void find_intersections_flat_xform(
+            FlatNearestBox[] boxesA, FlatNearestTri[] trisA, Func<int, bool> filterA,
+            FlatNearestBox[] boxesB, FlatNearestTri[] trisB, Func<int, bool> filterB,
+            Func<Vector3d, Vector3d> transformF,
+            int startA, int startB, int startDepth,
+            IntrTriangle3Triangle3 intr, IntersectionsQueryResult result)
+        {
+            const int StackCap = 256;
+            int* stackA = stackalloc int[StackCap];
+            int* stackB = stackalloc int[StackCap];
+            int* stackD = stackalloc int[StackCap];
+            int sp = 0;
+
+            int slotA = startA, slotB = startB, depth = startDepth;
+            Triangle3d tri = new Triangle3d(), otri = new Triangle3d();
+
+            while (true) {
+                ref FlatNearestBox nodeA = ref boxesA[slotA];
+                ref FlatNearestBox nodeB = ref boxesB[slotB];
+                int countA = nodeA.Count;
+                int countB = nodeB.Count;
+
+                if (countA >= 0 && countB >= 0) {
+                    int endA = nodeA.First + countA;
+                    int endB = nodeB.First + countB;
+                    for (int j = nodeB.First; j < endB; ++j) {
+                        ref FlatNearestTri fb = ref trisB[j];
+                        int tj = fb.TriID;
+                        if (filterB != null && filterB(tj) == false)
+                            continue;
+                        otri.V0 = transformF(fb.V0);
+                        otri.V1 = transformF(fb.V1);
+                        otri.V2 = transformF(fb.V2);
+                        intr.Triangle0 = otri;
+                        for (int i = nodeA.First; i < endA; ++i) {
+                            ref FlatNearestTri fa = ref trisA[i];
+                            int ti = fa.TriID;
+                            if (filterA != null && filterA(ti) == false)
+                                continue;
+                            tri.V0 = fa.V0; tri.V1 = fa.V1; tri.V2 = fa.V2;
+                            intr.Triangle1 = tri;
+                            if (intr.Test()) {
+                                if (intr.Find() && intr.Quantity > 0) {
+                                    if (intr.Quantity == 1) {
+                                        result.Points.Add(new PointIntersection()
+                                            { t0 = ti, t1 = tj, point = intr.Points[0] });
+                                    } else if (intr.Quantity == 2) {
+                                        result.Segments.Add(new SegmentIntersection()
+                                            { t0 = ti, t1 = tj, point0 = intr.Points[0], point1 = intr.Points[1] });
+                                    } else {
+                                        throw new Exception("DMeshAABBTree.find_intersections: found quantity " + intr.Quantity);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    bool bDescendOther = (countA >= 0 || (depth & 1) == 0);
+                    if (bDescendOther && countB >= 0)
+                        bDescendOther = false;
+
+                    if (bDescendOther) {
+                        if (countB == -1) {
+                            int o1 = nodeB.First;
+                            AxisAlignedBox3d ob1 = flat_get_boxd_transformed(ref boxesB[o1], transformF);
+                            if (flat_box_box_intersects(ref nodeA, ref ob1)) {
+                                slotB = o1; depth++;
+                                continue;
+                            }
+                        } else {
+                            int o1 = nodeB.First;
+                            int o2 = o1 + 1;
+                            AxisAlignedBox3d ob1 = flat_get_boxd_transformed(ref boxesB[o1], transformF);
+                            AxisAlignedBox3d ob2 = flat_get_boxd_transformed(ref boxesB[o2], transformF);
+                            bool h1 = flat_box_box_intersects(ref nodeA, ref ob1);
+                            bool h2 = flat_box_box_intersects(ref nodeA, ref ob2);
+                            if (h1) {
+                                if (h2) {
+                                    if (sp < StackCap) {
+                                        stackA[sp] = slotA; stackB[sp] = o2; stackD[sp] = depth + 1; sp++;
+                                        slotB = o1; depth++;
+                                        continue;
+                                    }
+                                    find_intersections_flat_xform(boxesA, trisA, filterA, boxesB, trisB, filterB, transformF, slotA, o1, depth + 1, intr, result);
+                                    slotB = o2; depth++;
+                                    continue;
+                                }
+                                slotB = o1; depth++;
+                                continue;
+                            }
+                            if (h2) {
+                                slotB = o2; depth++;
+                                continue;
+                            }
+                        }
+                    } else {
+                        AxisAlignedBox3d oBounds = flat_get_boxd_transformed(ref nodeB, transformF);
+                        if (countA == -1) {
+                            int c1 = nodeA.First;
+                            if (flat_box_box_intersects(ref boxesA[c1], ref oBounds)) {
+                                slotA = c1; depth++;
+                                continue;
+                            }
+                        } else {
+                            int c1 = nodeA.First;
+                            int c2 = c1 + 1;
+                            bool h1 = flat_box_box_intersects(ref boxesA[c1], ref oBounds);
+                            bool h2 = flat_box_box_intersects(ref boxesA[c2], ref oBounds);
+                            if (h1) {
+                                if (h2) {
+                                    if (sp < StackCap) {
+                                        stackA[sp] = c2; stackB[sp] = slotB; stackD[sp] = depth + 1; sp++;
+                                        slotA = c1; depth++;
+                                        continue;
+                                    }
+                                    find_intersections_flat_xform(boxesA, trisA, filterA, boxesB, trisB, filterB, transformF, c1, slotB, depth + 1, intr, result);
+                                    slotA = c2; depth++;
+                                    continue;
+                                }
+                                slotA = c1; depth++;
+                                continue;
+                            }
+                            if (h2) {
+                                slotA = c2; depth++;
+                                continue;
+                            }
+                        }
+                    }
+                }
+
+                if (sp == 0)
+                    return;
+                sp--;
+                slotA = stackA[sp];
+                slotB = stackB[sp];
+                depth = stackD[sp];
+            }
         }
     }
 }
