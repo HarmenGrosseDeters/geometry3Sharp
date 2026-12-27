@@ -174,6 +174,7 @@ namespace geometry3Sharp.Tests
         [InlineData(2.1634256900583515, 1.4252623993089715, 0.15970756937736064, 0.021677425774595433, 75, 0.125)]      // (triangles that were not certified before stay in the repeat)
         [InlineData(2.0685458949620585, 1.482114138026775, 0.12957754486686435, 0.0622094485825903, 41, 0.1, true)]      // (the round before is itself joined from parts)
         [InlineData(2.4769535270412235, 1.021859083427982, 0.08042997569797093, 0.04552401935938933, 23, 0.06, true)]      // (the repeat keeps cells that the round before grew into: without them other triangles)
+        [InlineData(1.6970684985616564, 0.8596885133812616, 0.08927340256482055, 0.01624015041451908, 14, 0.06)]      // (nearly all fine cells of the round are contoured again, below)
         public void ARepeatedRound_FromTheOneBefore_IsTheOneFromTheBeginning(double length, double width, double slopeX, double slopeY, int turn, double tolerance, bool block = false)
         {
             DMesh3 m = TiltedLid(length, width, slopeX, slopeY, block ? 0 : turn);
@@ -192,6 +193,27 @@ namespace geometry3Sharp.Tests
             double dev = MeshOffset.band_deviation(m, new DMeshAABBTree3(m, true), a.Result, -Ad, tolerance * Ad, a.MaxBandSplitDepth, true, out int uncertified);
             Assert.Equal(a.UncertifiedTriangles, uncertified);
             Assert.InRange(dev, 0, a.BandDeviation * (1 + 1e-9));
+        }
+
+        // where the part to make again has more than three quarters of the round's fine cells, the whole grid was contoured instead: the same triangles for twice the cells, which used up the limit
+        [Theory]
+        [InlineData(1.8948766896011664, 1.1998235879465118, 0.15615699052631715, 0.044483637308927085, 3, 0.125, 6858)]
+        [InlineData(1.6970684985616564, 0.8596885133812616, 0.08927340256482055, 0.01624015041451908, 14, 0.06, 10705)]
+        public void ARepeatedRound_OfNearlyAllItsCells_IsStillMadeAgainAsAPart(double length, double width, double slopeX, double slopeY, int turn, double tolerance, int cells)
+        {
+            DMesh3 m = TiltedLid(length, width, slopeX, slopeY, turn);
+            Func<long, MeshOffset> run = (limit) => {
+                var o = new MeshOffset(m, -Ad) { RefineMissingSurface = true, BandTolerance = tolerance * Ad, MaxMissingRefineCells = limit };
+                Assert.True(o.Compute(), o.ResultStatus.ToString());
+                return o;
+            };
+            MeshOffset free = run(1000000);
+            Assert.Equal(1, free.ReusedRounds);
+            Assert.InRange(free.MissingRefineCells, 0.95 * cells, 1.05 * cells);
+            MeshOffset o = run((long)(1.1 * cells));
+            Assert.Equal(("", true, true), (o.RefineRejectReason, o.SurfaceComplete, o.BandCertified));
+            Assert.Equal("", Invariance.Difference(free.Result, o.Result));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
         }
 
         [Fact]

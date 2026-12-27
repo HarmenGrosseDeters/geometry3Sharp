@@ -156,8 +156,10 @@ namespace g3
                     offset = (int)data.Length;
                     foreach (int vid in mesh.VertexIndices()) {
                         Vector3f n = mesh.GetVertexNormal(vid);
-                        if (n.Length > 0)
+                        if (n.Length > MathUtil.Epsilonf)
                             n.Normalize();
+                        else if (n.x != 0 || n.y != 0 || n.z != 0)
+                            n = (Vector3f)((Vector3d)n / ((Vector3d)n).Length);     // (Normalize() would give zero)
                         else
                             n = Vector3f.AxisZ;
                         bw.Write(n.x); bw.Write(n.y); bw.Write(n.z);

@@ -7,6 +7,7 @@ namespace g3
     /// <summary> The outcome of <see cref="PolyhedralGeodesicDistance.Compute"/>. </summary>
     /// <summary> PartiallyReached: the run finished, but a vertex of a source's connected component (reachable over the edges) has no distance
     /// (MaxDistance infinite); the reached values are in Distance, UnreachedVertices counts the rest. Seen on triangles of aspect ratio beyond about 1e5. </summary>
+    /// <summary> NonManifoldInput: not returned any more; a mesh whose parts touch at a vertex (a bowtie vertex) is computed, with paths through that vertex (#3930). </summary>
     /// <summary> DegenerateTriangles: a triangle without area, and also edge lengths more than 2^200 apart (the shortest non-zero edge below 2^-200 of the longest: the products of four lengths of the geometry would leave the double range), or needle triangles next to which no distances within 1e-4 of the extent could be found. </summary>
     public enum PolyhedralGeodesicStatus { NotComputed, Ok, NoSource, NonManifoldInput, DegenerateTriangles, WindowLimit, Cancelled, PartiallyReached }
 
@@ -41,6 +42,8 @@ namespace g3
         /// upper bound without coverage. On the flat thin strips of limit (2), where the keep test holds almost nowhere (the windows' error bounds grow to
         /// the strip's length), this keeps every reached vertex; on curved ones only those the straight distance reaches. Next to slivers a window's value can lie below the straight distance, within its error
         /// bound xi (measured: 0.4 % on a MarchingCubes torus, #1850); with up to 64 sources such a value is raised to the straight distance to the nearest one (#3320). Ok guarantees a distance for every vertex of the sources' components when MaxDistance is infinite.</para>
+    /// <para><b>Touching parts.</b> Where parts of the surface meet at one vertex only (a bowtie vertex), a path may run through it, as in <see cref="gs.MeshGeodesicDistance"/>: the parts count as connected,
+    /// and a source on that vertex reaches all of them. Vertices at the same position with different ids stay separate.</para>
     /// <para><b>Paths.</b> <see cref="TracePath(int)"/> returns the shortest path from the nearest source to a vertex (or, with a barycentric point, to a point in a triangle) as a polyline on the
     /// surface, by backtracing through the unfolded origin images (GEODESICS_PROOFS.md A.8); its length equals the distance of the run to 1e-14 relative on the tested families (measured at most 6.0e-15, growing with the number of triangles crossed).
     /// Two cases are longer: next to triangles narrower than about 1e-5 of the extent a path can be up to 1e-6 of the extent longer than the distance (rare; a larger difference is TraceFailed), and a path to a point of a triangle within
@@ -137,6 +140,7 @@ namespace g3
         int[] vpos;
 
         double[] dist, xiV, emitted; int[] root; byte[] kind; bool[] flat;
+        bool[] touching;                // per vertex: several fans of triangles meet there and nowhere else around it (a bowtie vertex); null without one
         // cov[v]: a bound of the overshoot dist[v] - d(v) once C's covering candidate was accepted (A.7, #2228)
         double[] cov;
         // upper[v]: the smallest d + xi of all candidates, an upper bound of the true distance (#3346)
@@ -223,9 +227,9 @@ namespace g3
             if (sourceVertices != null) foreach (int s in sourceVertices) if (s >= 0 && s < n && Mesh.IsVertex(s) && !src.Contains(s)) src.Add(s);
             if (src.Count == 0) return PolyhedralGeodesicStatus.NoSource;
             sources = src.ToArray();
-            bool hasIsolatedVertices = false;
+            bool hasIsolatedVertices = false; touching = null;
             foreach (int v in Mesh.VertexIndices()) {
-                if (Mesh.IsBowtieVertex(v)) return PolyhedralGeodesicStatus.NonManifoldInput;
+                if (Mesh.IsBowtieVertex(v)) (touching ?? (touching = new bool[n]))[v] = true;
                 hasIsolatedVertices |= Mesh.GetVtxEdgeCount(v) == 0;
             }
             scaleExp = gs.IntrinsicTriangulation.EdgeExponent(Mesh);
@@ -258,7 +262,8 @@ namespace g3
             foreach (int v in Mesh.VertexIndices()) {
                 int tc = Mesh.GetVtxTriangleCount(v);
                 if (tc == 0) { kind[v] = 0; flat[v] = false; continue; }
-                if (Mesh.IsBoundaryVertex(v)) { kind[v] = 1; flat[v] = false; continue; }
+                // (where parts of the surface touch at a vertex a path can pass from one to the other: it emits into all of them, GEODESICS_PROOFS.md A.19)
+                if (Mesh.IsBoundaryVertex(v) || (touching != null && touching[v])) { kind[v] = 1; flat[v] = false; continue; }
                 if (TryFastAngleSumKind(v, tc, out byte fk)) {
                     kind[v] = fk; flat[v] = false; ++FastClassifiedCount;
                 } else if (oracle.IsFlatVertex(v)) {

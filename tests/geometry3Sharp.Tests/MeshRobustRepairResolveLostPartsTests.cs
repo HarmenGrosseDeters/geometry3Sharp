@@ -69,11 +69,15 @@ namespace geometry3Sharp.Tests
 
             // (twice on one instance)
             MeshRobustRepair on = Repair(input, true);
+            on.ResultVolumeSamples = 5000;
             DMesh3 first = null;
             for (int run = 0; run < 2; ++run) {
                 on.Mesh = new DMesh3(input);
                 Assert.True(on.Apply());
                 AssertBothHalves(on);
+                // (the figures are those of this result, not of the half that it replaced: the small half is no solid in the file)
+                Assert.InRange(on.ResultVolumeExtra, 0.5, 0.8);
+                Assert.InRange(on.ResultVolumeMissing, 0, 0.01);
                 first = first ?? on.Mesh;
                 Assert.Equal("", Invariance.Difference(first, on.Mesh));
             }

@@ -74,7 +74,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal(open ? new[] { 1 } : new int[0], unclean);
         }
 
-        // #3982: a shell whose corners are all corners of the other one, too: the middles of its triangles decide, the first one that is not on the surface
         static DMesh3 FarMesh(double far, double[] corners, int[] triangles)
         {
             var mesh = new DMesh3();
@@ -121,6 +120,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(absorb ? 12 : 24, material.TriangleCount);
         }
 
+        // #3982: a shell whose corners are all corners of the other one, too: the middles of its triangles decide, the first one that is not on the surface
         [Fact]
         public void ShellWithAllCornersOnTheOther_IsInsideByAMiddleOffTheSurface()
         {
