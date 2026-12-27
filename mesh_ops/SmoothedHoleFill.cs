@@ -509,21 +509,28 @@ namespace gs
             double area = 0;
             foreach (int tid in coarse) area += Mesh.GetTriArea(tid);
             bool small = area < OthersFirst * MathUtil.SqrtThree / 4 * TargetEdgeLength * TargetEdgeLength;
-            ZzCoarse = new DMesh3(surface);
-            int[] ways = ZzOld ? new[] { 1, 2, 3, 0 } : small ? new[] { 1, 2, 3, 0, 1, 2, 3, 0 } : new[] { 0, 1, 2, 3, 0 };
-            bool finer = false;
-            for (int k = 0; k + 1 < ways.Length || (k + 1 == ways.Length && finer && !ZzOld); ++k) {
-                int way = ways[k];
+            // Where the smoothing gave no sound coarse fill, that is the bare triangulation of the rim, with edges up to hundreds of times too long. Split down to
+            // the asked length at once, a large one stays a bundle of needles: 1.5 million triangles where 150,000 are enough. So there the first way is
+            // made in steps first, with longer edges before the asked ones
+            bool needles = !ZzOld && coarseEdge > FirstStep * TargetEdgeLength && area > NeedleTriangles * triangle_area(TargetEdgeLength);
+            int[] ways = small ? new[] { 1, 2, 3, 0, 1, 2, 3, 0 } : needles ? new[] { InSteps, 0, 1, 2, 3, 0 } : new[] { 0, 1, 2, 3, 0 };
+            if (coarseEdge > FirstStep * TargetEdgeLength) ZzLog += $" FAR{coarseEdge / TargetEdgeLength:F0},{area / triangle_area(TargetEdgeLength):F0}";
+            ZzCoarse = new DMesh3(surface); bool finer = false;
+            for (int k = 0; k + 1 < ways.Length || (k + 1 == ways.Length && finer); ++k) {
+                bool steps = ways[k] == InSteps;
+                int way = steps ? 0 : ways[k];
                 RegionSnapshot before = new RegionSnapshot(Mesh);
                 before.Ensure(coarse, 0);
                 var remesh = new RegionRemesher(Mesh, coarse) { SeparateSweeps = way < 3, KeepNarrowGaps = way < 2, GradeFromFixedEdges = way == 0, EnableSmoothing = SmoothAlpha > 0, SmoothSpeedT = 0.5 };
                 if (way == 3) remesh.MinTriangleQuality = 0;
-                remesh.SetTargetEdgeLength(TargetEdgeLength);
                 remesh.SetProjectionTarget(target);
                 bool ok = true;
-                for (int pass = 0; pass < RefinePasses && ok; ++pass) {
-                    remesh.BasicRemeshPass();
-                    ok = !runs_away(remesh.Mesh, TargetEdgeLength, BlownUpTriangles, BlownUpArea);
+                for (int step = steps ? FirstStep : 1; step >= 1; step /= 2) {
+                    remesh.SetTargetEdgeLength(step * TargetEdgeLength);
+                    for (int pass = 0; pass < (steps ? StepPasses : RefinePasses) && ok; ++pass) {
+                        remesh.BasicRemeshPass();
+                        ok = !runs_away(remesh.Mesh, TargetEdgeLength, needles ? OvershootTriangles : BlownUpTriangles, needles ? OvershootArea : BlownUpArea);
+                    }
                 }
                 if (!ok) continue;      // (the mesh is as it was)
                 bool placed = remesh.BackPropropagate();
@@ -531,16 +538,16 @@ namespace gs
                 MostTriangles = Math.Max(MostTriangles, FillTriangles.Length);
                 double edge = mean_inner_edge(FillTriangles);
                 bool fine = edge <= ClearlyCoarser * TargetEdgeLength;
-                bool good = placed && !DeclineRefinedForTests && (fine || (way == 0 && edge < coarseEdge)) && mend_and_check(FillTriangles) && (without_tiny(FillTriangles) || (!ZzOld && ZzFlip() && flip_tiny(FillTriangles)));
+                bool good = placed && !DeclineRefinedForTests && (fine || (way == 0 && !steps && edge < coarseEdge)) && mend_and_check(FillTriangles) && (without_tiny(FillTriangles) || (ZzFlip() && flip_tiny(FillTriangles)));
                 finer |= good && !fine;
-                if (!ZzOld && small && k < 3) good = good && !has_flat(FillTriangles);
+                if (small && k < 3) good = good && !has_flat(FillTriangles);
                 if (good && (fine || k + 1 == ways.Length)) {
                     MeshVertexSelection inner = new MeshVertexSelection(Mesh);
                     MeshFaceSelection tris = new MeshFaceSelection(Mesh);
                     tris.Select(FillTriangles);
                     inner.SelectInteriorVertices(tris);
                     FillVertices = inner.ToArray();
-                    ZzLog += $" way{k}.{way},{ZzPoor(FillTriangles)}";
+                    ZzLog += $" way{k}.{ways[k]},{ZzPoor(FillTriangles)}";
                     { ZzDev = 0; double sumd = 0, suma = 0; foreach (int t in FillTriangles) { var q = Mesh.GetTriangle(t); Vector3d A = Mesh.GetVertex(q.a), B = Mesh.GetVertex(q.b), C = Mesh.GetVertex(q.c); foreach (var x in new[] { (A + B) / 2, (B + C) / 2, (C + A) / 2, (A + B + C) / 3 }) { double dd = x.Distance(target.Project(x)); ZzDev = Math.Max(ZzDev, dd / TargetEdgeLength); sumd += dd * Mesh.GetTriArea(t); suma += Mesh.GetTriArea(t); } } ZzMean = sumd / suma / TargetEdgeLength; }
                     return;
                 }
@@ -609,6 +616,8 @@ namespace gs
         internal double OthersFirst = 1000;     // triangles (a field for the tests)
         const double ClearlyCoarser = 1.2;
         const int RefinePasses = 15;
+        const int InSteps = 4, FirstStep = 8, StepPasses = 5;   // (steps of 8, 4, 2 and 1 times the asked length)
+        internal double NeedleTriangles = BlownUpTriangles;     // (a field for the tests)
         const double FlatQuality = 0.01;
         internal bool DeclineRefinedForTests;
 
@@ -829,7 +838,7 @@ namespace gs
             return sound || FillIsSound(Mesh, tris);
         }
 
-        public static bool ZzOld; public static double ZzDev, ZzMean; public static DMesh3 ZzCoarse; public static string ZzLog = "", ZzTrial = "T- 0 0";
+        public static bool ZzOld, ZzFirst = true; public static double ZzDev, ZzMean; public static DMesh3 ZzCoarse; public static string ZzLog = "", ZzTrial = "T- 0 0";
         static double ZQ(Vector3d a, Vector3d b, Vector3d c) { double l = (b - a).LengthSquared + (c - b).LengthSquared + (a - c).LengthSquared; return l > 0 ? 4 * Math.Sqrt(3) * 0.5 * (b - a).Cross(c - a).Length / l : 0; }
         bool ZzFlip() { ZzLog += " flip"; return true; }
         string ZzPoor(int[] ts) { int a = 0, b = 0; foreach (int x in ts) { var q = Mesh.GetTriangle(x); double z = ZQ(Mesh.GetVertex(q.a), Mesh.GetVertex(q.b), Mesh.GetVertex(q.c)); if (z < 0.01) a++; if (z < 0.2) b++; } return $"{100.0 * a / ts.Length:F2},{100.0 * b / ts.Length:F2}"; }
@@ -1195,7 +1204,10 @@ namespace gs
                 remesh.SmoothSpeedT = SmoothAlpha;
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh, true);
+                bool inSteps = !ZzOld && ZzFirst && ConstrainToHoleInterior && !isTrial && ends_early && area_of(tris) > NeedleTriangles * triangle_area(targetEdgeLength);
+                if (inSteps) ZzLog += $" FIRST{area_of(tris) / triangle_area(targetEdgeLength):F0}";
                 for (int k = 0; k < InitialRemeshPasses; ++k) {
+                    if (inSteps) remesh.SetTargetEdgeLength(targetEdgeLength * Math.Max(1, FirstStep >> (k / StepPasses)));
                     remesh.BasicRemeshPass();
                     // (not the trial inside the hole, which has to get to its end to tell anything: without it the fill itself made 8 million triangles)
                     if (!(isTrial && ConstrainToHoleInterior) && ends_early && runs_away(remesh.Mesh, targetEdgeLength, ConstrainToHoleInterior ? OvershootTriangles : BlownUpTriangles, ConstrainToHoleInterior ? OvershootArea : BlownUpArea)) {
