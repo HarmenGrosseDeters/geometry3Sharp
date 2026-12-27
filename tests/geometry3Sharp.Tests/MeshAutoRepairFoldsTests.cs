@@ -83,13 +83,13 @@ namespace geometry3Sharp.Tests
         // a tube whose ends are slits: the way along three sides of a rectangle of 100 x width and back beside it. A narrow one covers no opening, and its fill stays as it is: with the
         // smallest fill of such slits a real model got gaps without a volume inside its solids
         [Theory]
-        [InlineData(1.0, 0)]
-        [InlineData(40.0, 2)]
-        public void OnlyAWideOpening_CountsAsCovered(double width, int replaced)
+        [InlineData(1.0, 0.01, 0)]
+        [InlineData(40.0, 0.01, 2)]
+        [InlineData(40.0, 10.0, 2)]      // (a flat hole whose fill has four times its area)
+        public void OnlyAWideOpening_CountsAsCovered(double width, double g, int replaced)
         {
-            const double G = 0.01;
-            var p = new[] { new Vector2d(0, 0), new Vector2d(width, 0), new Vector2d(width, 100), new Vector2d(0, 100), new Vector2d(0, 100 - G), new Vector2d(width - G, 100 - G),
-                new Vector2d(width - G, G), new Vector2d(0, G) };
+            var p = new[] { new Vector2d(0, 0), new Vector2d(width, 0), new Vector2d(width, 100), new Vector2d(0, 100), new Vector2d(0, 100 - g), new Vector2d(width - g, 100 - g),
+                new Vector2d(width - g, g), new Vector2d(0, g) };
             var m = new DMesh3();
             for (int k = 0; k < 2; ++k)
                 foreach (Vector2d q in p)
@@ -118,7 +118,7 @@ namespace geometry3Sharp.Tests
                 int side = m.AppendVertex(new Vector3d(2, 0, -3));
                 if (edge)
                     m.AppendTriangle(1, 3, side);
-                List<Index3i> fill = new MeshAutoRepair(m).least_area_fill(loop, p, double.MaxValue);
+                List<Index3i> fill = new MeshAutoRepair(m).least_area_fill(loop, p, out _);
                 Assert.Equal(2, fill.Count);
                 Assert.Equal(edge == false, fill.TrueForAll(t => t.array.Contains(1) && t.array.Contains(3)));
             }

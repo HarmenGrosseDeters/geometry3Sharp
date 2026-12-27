@@ -10,12 +10,13 @@ namespace gs
         const int MaxFoldedLoop = 500;      // (the least-area triangulation is cubic in the loop's vertices)
         const double MinFoldedArea = 0.05;  // of the squared size of the loop: both layers over an opening that is 1/40 as wide as long
 
-        // (the fills in door frames have 10 to 30 times that area. A compact hole that passes the same corners twice, eg between boxes that share faces, can need three times)
-        const double MinFold = 6;
+        // how many times the least area a fill must have to count as folded. Where the least fill is flat, it is the right one. A hole that is not flat and passes the same corners
+        // twice, eg between boxes that share faces, can need three times the least area
+        const double MinFoldFlat = 2, MinFold = 6, Flat = 1.1;
         internal int FoldedFillsForTests;
 
         // MinimalHoleFill can close a long narrow hole that runs around an opening (the rim of a door frame) with a surface that covers the opening twice, there and
-        // back. A fill of more than MinFold times the least area that the loop needs is replaced by the triangulation of least area
+        // back. A fill of much more than the least area that the loop needs is replaced by the triangulation of least area
         bool replace_folded_fill(EdgeLoop loop, MinimalHoleFill filler)
         {
             int n = loop.VertexCount;
@@ -32,7 +33,7 @@ namespace gs
             foreach (Vector3d q in p)
                 box.Contain(q);
             // (no surface on the loop is smaller than its area vector; the fill of a narrow slit is there and back as well, but covers nothing)
-            if (!(area > MinFold * vector.Length && area > MinFoldedArea * box.Diagonal.LengthSquared))
+            if (!(area > MinFoldFlat * vector.Length && area > MinFoldedArea * box.Diagonal.LengthSquared))
                 return false;
 
             int[] old = filler.FillTriangles;
@@ -41,8 +42,8 @@ namespace gs
                 removed.Add((tid, Mesh.GetTriangle(tid), Mesh.HasTriangleGroups ? Mesh.GetTriangleGroup(tid) : -1));
                 Mesh.RemoveTriangle(tid, false, false);
             }
-            List<Index3i> fill = least_area_fill(loop.Vertices, p, area / MinFold);
-            if (fill != null) {
+            List<Index3i> fill = least_area_fill(loop.Vertices, p, out double least);
+            if (fill != null && area > (least <= Flat * vector.Length ? MinFoldFlat : MinFold) * least) {
                 int gid = Mesh.AllocateTriangleGroup();
                 var added = new List<int>();
                 foreach (Index3i t in fill) {
@@ -66,8 +67,8 @@ namespace gs
             return false;
         }
 
-        // the triangulation of the loop with the least area, null if there is none below the limit. A chord that is an edge of the mesh already is not used
-        internal List<Index3i> least_area_fill(int[] v, Vector3d[] p, double limit)
+        // the triangulation of the loop with the least area, null if there is none. A chord that is an edge of the mesh already is not used
+        internal List<Index3i> least_area_fill(int[] v, Vector3d[] p, out double least)
         {
             int n = v.Length;
             var best = new double[n, n];
@@ -90,7 +91,8 @@ namespace gs
                     }
                 }
             }
-            if (!(best[0, n - 1] < limit))
+            least = best[0, n - 1];
+            if (!(least < double.MaxValue))
                 return null;
             var fill = new List<Index3i>();
             var todo = new Stack<Index2i>();
