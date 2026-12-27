@@ -222,6 +222,8 @@ namespace g3
                 var bounded = new DirectionRay(this, origin, lineDirection);
                 return count_crossings_bounded(root_index, ref ray, ref lineDirection, ref bounded);
             }
+            if (UseFlatNearest)
+                return find_all_hit_triangles_flat_entry(null, ref ray, ref lineDirection, double.MaxValue, true);
             return find_all_hit_triangles(root_index, null, ref ray, ref lineDirection, double.MaxValue, true);
         }
 

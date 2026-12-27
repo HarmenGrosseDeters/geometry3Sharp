@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 using g3;
 using gs;
 
-static class Program
+static partial class Program
 {
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -1239,6 +1239,23 @@ static class Program
             return RunBench(dataDir, qCount, rounds);
         if (mode == "lazy-short")
             return RunLazyShort(dataDir, rounds);
+        if (mode == "profile-step4")
+            return RunProfileStep4(dataDir, qCount, rounds);
+        if (mode == "bench-step4")
+            return RunBenchStep4(dataDir, qCount, rounds);
+        if (mode == "users-repair") {
+            var models = LoadSelection(dataDir);
+            bool par = args.Length > 4 && args[4] == "parallel";
+            List<int> indices;
+            if (args.Length > 5 && args[5].Contains(','))
+                indices = ParseIndices(args[5], models.Count);
+            else {
+                int fromIdx = args.Length > 5 ? int.Parse(args[5], Inv) : 0;
+                int toIdx = args.Length > 6 ? int.Parse(args[6], Inv) : models.Count;
+                indices = Enumerable.Range(fromIdx, Math.Max(0, Math.Min(models.Count, toIdx) - fromIdx)).ToList();
+            }
+            return RunUsersRepair(dataDir, rounds, par, indices);
+        }
         if (mode == "users-offset") {
             var models = LoadSelection(dataDir);
             double relD = args.Length > 4 ? double.Parse(args[4], Inv) : 0.05;

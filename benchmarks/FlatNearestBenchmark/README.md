@@ -49,3 +49,19 @@ Machine: Linux x86-64, 4-core Intel Xeon @ 2.00 GHz (38.5 MB L3), .NET 10, Relea
 | Multi-threaded lazy crossover (`2T`, `Q = max(40k, 5*thresh)`, 10 models) | **-26.5%** | -37.6% to +4.8% (1 build/tree, bit-equal) | +0.9% |
 | `Remesher` (`AfterRefinement`, 10 models, default parallel proj) | **-3.65%** | -9.4% to +0.1% | +1.05% |
 | `Remesher` (`Inline`, 3 models `0,1,2`) | **-13.8%** | -16.5% to -8.3% | -0.4% |
+
+### Step 4 — `FindNearestHitTriangle`, `FindAllHitTriangles`, `SegmentParity` (`perf-g7-flat-step4`)
+
+```bash
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- profile-step4 <thingi-dir> 2000 5
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- bench-step4 <thingi-dir> 2000 5
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-repair <thingi-dir> 0 5 parallel 0,1,2,3,4
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-repair <thingi-dir> 0 5 parallel 5,6,7,8,9
+```
+
+| Query / Caller | Profile `boxes+read` | Median (`OLD -> NEW`) | Range / Detail | `OLD -> OLD` Control |
+|---|---:|---|---|---|
+| `FindNearestHitTriangle` (1T / 2T) | **77.9%** (`kern=12.3%`) | **-35.4%** / **-34.9%** | -45.7% to -23.2% | +1.8% |
+| `FindAllHitTriangles` (1T / 2T) | **76.2%** (`kern=14.5%`) | **-38.2%** / **-38.6%** | -49.6% to -27.6% | +1.0% |
+| `SegmentParity` (1T / 2T) | **82.8%** (`kern=11.6%`) | **-38.8%** / **-37.8%** | -47.2% to -23.2% | +0.5% |
+| `MeshRobustRepair` (damaged copy, 10 models, bit-equal) | — | **-0.25%** | -19.9% (`1432740`) to +5.0% (`368147`) | -1.1% |

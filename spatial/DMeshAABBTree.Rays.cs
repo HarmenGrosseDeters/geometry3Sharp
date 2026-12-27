@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -30,8 +30,10 @@ namespace g3
             // (no limit is double.MaxValue: a missed box is +infinity (box_ray_intersect_t), so it is skipped by the <=
             // test; a float.MaxValue limit lost every hit farther than 3.4e38, ie any mesh of that size)
             double fNearestT = (fMaxDist < double.MaxValue) ? fMaxDist : double.MaxValue;
-            int tNearID = DMesh3.InvalidID;
             Vector3d d = ExactRayTriangle.LineDirection(ray.Origin, ray.Direction);
+            if (UseFlatNearest)
+                return find_hit_triangle_flat_entry(ref ray, ref d, ref fNearestT);
+            int tNearID = DMesh3.InvalidID;
             find_hit_triangle(root_index, ref ray, ref d, ref fNearestT, ref tNearID);
             return tNearID;
         }
@@ -133,6 +135,8 @@ namespace g3
             // (no limit is double.MaxValue, see FindNearestHitTriangle)
             double fUseMaxDist = (fMaxDist < double.MaxValue) ? fMaxDist : double.MaxValue;
             Vector3d d = ExactRayTriangle.LineDirection(ray.Origin, ray.Direction);
+            if (UseFlatNearest)
+                return find_all_hit_triangles_flat_entry(hitTriangles, ref ray, ref d, fUseMaxDist, false);
             int nCount = find_all_hit_triangles(root_index, hitTriangles, ref ray, ref d, fUseMaxDist, false);
             return nCount;
         }
@@ -148,6 +152,8 @@ namespace g3
                 throw new Exception("DMeshAABBTree3.SegmentParity: mesh has been modified since tree construction");
             Ray3d ray = new Ray3d(origin, direction, true);
             Vector3d lineDirection = ExactRayTriangle.LineDirection(ray.Origin, ray.Direction);
+            if (UseFlatNearest)
+                return segment_parity_flat_entry(ref ray, ref lineDirection, length);
             int hits = segment_crossings(root_index, ref ray, ref lineDirection, length);
             return hits < 0 ? -1 : hits & 1;
         }

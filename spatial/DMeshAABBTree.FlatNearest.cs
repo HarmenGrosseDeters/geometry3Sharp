@@ -492,5 +492,451 @@ namespace g3
             fNearestSqr = nearSqr;
             tID = nearID;
         }
+
+        // ---- Step 4 (#3369): FindNearestHitTriangle, FindAllHitTriangles, CountCrossings, SegmentParity ----
+
+        // Exact unrolled mirror of IntrExactBox3.RayAabbMay(ex = 0) directly on FlatNearestBox fields,
+        // avoiding temporary AxisAlignedBox3d construction and per-axis Vector3d[i] switch indexers.
+        // Uses identical IEEE-754 operations (/ d, IntrExactBox3.U, IntrExactBox3.AbsErr).
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static double flat_box_ray_intersect_t(ref FlatNearestBox b, ref Ray3d ray)
+        {
+            double tn = 0, tf = double.PositiveInfinity;
+            double d = ray.Direction.x, o = ray.Origin.x;
+            if (d > 0) {
+                if (o > b.MaxX) return double.PositiveInfinity;
+                if (o < b.MinX) { double lt = (b.MinX - o) / d; if (lt > tn) tn = lt; }
+                double ht = (b.MaxX - o) / d; if (ht < tf) tf = ht;
+            } else if (d < 0) {
+                if (o < b.MinX) return double.PositiveInfinity;
+                if (o > b.MaxX) { double lt = (b.MaxX - o) / d; if (lt > tn) tn = lt; }
+                double ht = (b.MinX - o) / d; if (ht < tf) tf = ht;
+            } else if (o < b.MinX || o > b.MaxX) {
+                return double.PositiveInfinity;
+            }
+
+            d = ray.Direction.y; o = ray.Origin.y;
+            if (d > 0) {
+                if (o > b.MaxY) return double.PositiveInfinity;
+                if (o < b.MinY) { double lt = (b.MinY - o) / d; if (lt > tn) tn = lt; }
+                double ht = (b.MaxY - o) / d; if (ht < tf) tf = ht;
+            } else if (d < 0) {
+                if (o < b.MinY) return double.PositiveInfinity;
+                if (o > b.MaxY) { double lt = (b.MaxY - o) / d; if (lt > tn) tn = lt; }
+                double ht = (b.MinY - o) / d; if (ht < tf) tf = ht;
+            } else if (o < b.MinY || o > b.MaxY) {
+                return double.PositiveInfinity;
+            }
+
+            d = ray.Direction.z; o = ray.Origin.z;
+            if (d > 0) {
+                if (o > b.MaxZ) return double.PositiveInfinity;
+                if (o < b.MinZ) { double lt = (b.MinZ - o) / d; if (lt > tn) tn = lt; }
+                double ht = (b.MaxZ - o) / d; if (ht < tf) tf = ht;
+            } else if (d < 0) {
+                if (o < b.MinZ) return double.PositiveInfinity;
+                if (o > b.MaxZ) { double lt = (b.MaxZ - o) / d; if (lt > tn) tn = lt; }
+                double ht = (b.MinZ - o) / d; if (ht < tf) tf = ht;
+            } else if (o < b.MinZ || o > b.MaxZ) {
+                return double.PositiveInfinity;
+            }
+
+            double m = 3 * IntrExactBox3.U * (Math.Abs(tn) + Math.Abs(tf)) + IntrExactBox3.AbsErr;
+            if (tn > tf + m)
+                return double.PositiveInfinity;
+            double t = tn - 3 * IntrExactBox3.U * tn - IntrExactBox3.AbsErr;
+            return (t >= 0) ? t : 0;
+        }
+
+        int find_hit_triangle_flat_entry(ref Ray3d ray, ref Vector3d lineDirection, ref double fNearestT)
+        {
+            int tNearID = DMesh3.InvalidID;
+            if (!try_get_flat_nearest(out FlatNearestBox[] boxes, out FlatNearestTri[] tris)) {
+                find_hit_triangle(root_index, ref ray, ref lineDirection, ref fNearestT, ref tNearID);
+                return tNearID;
+            }
+            Func<int, bool> filter = TriangleFilterF;
+            if (filter == null)
+                find_hit_triangle_flat(boxes, tris, 0, ref ray, ref lineDirection, ref fNearestT, ref tNearID);
+            else
+                find_hit_triangle_flat_filtered(boxes, tris, 0, ref ray, ref lineDirection, ref fNearestT, ref tNearID, filter);
+            return tNearID;
+        }
+
+        static unsafe void find_hit_triangle_flat(FlatNearestBox[] boxes, FlatNearestTri[] tris, int startSlot,
+            ref Ray3d ray, ref Vector3d lineDirection, ref double fNearestT, ref int tID)
+        {
+            const int StackCap = 128;
+            int* stackSlot = stackalloc int[StackCap];
+            double* stackT = stackalloc double[StackCap];
+            int sp = 0;
+
+            const double e = MathUtil.ZeroTolerancef;
+            double nearT = fNearestT;
+            int nearID = tID;
+            int slot = startSlot;
+
+            while (true) {
+                ref FlatNearestBox node = ref boxes[slot];
+                int count = node.Count;
+                int first = node.First;
+
+                if (count >= 0) {
+                    int end = first + count;
+                    for (int i = first; i < end; ++i) {
+                        ref FlatNearestTri tri = ref tris[i];
+                        if (IntrRay3Triangle3.Intersects(ref ray, ref lineDirection, ref tri.V0, ref tri.V1, ref tri.V2, out double rayt)) {
+                            if (rayt < nearT || (rayt == nearT && tri.TriID < nearID)) {
+                                nearT = rayt;
+                                nearID = tri.TriID;
+                            }
+                        }
+                    }
+                } else if (count == -2) {
+                    int c1 = first;
+                    int c2 = first + 1;
+                    double t1 = flat_box_ray_intersect_t(ref boxes[c1], ref ray);
+                    double t2 = flat_box_ray_intersect_t(ref boxes[c2], ref ray);
+                    double lim = nearT + e;
+                    if (t1 < t2) {
+                        if (t1 <= lim) {
+                            if (t2 <= lim) {
+                                if (sp < StackCap) {
+                                    stackSlot[sp] = c2;
+                                    stackT[sp] = t2;
+                                    sp++;
+                                    slot = c1;
+                                    continue;
+                                }
+                                find_hit_triangle_flat(boxes, tris, c1, ref ray, ref lineDirection, ref nearT, ref nearID);
+                                if (t2 <= nearT + e) {
+                                    slot = c2;
+                                    continue;
+                                }
+                            } else {
+                                slot = c1;
+                                continue;
+                            }
+                        }
+                    } else {
+                        if (t2 <= lim) {
+                            if (t1 <= lim) {
+                                if (sp < StackCap) {
+                                    stackSlot[sp] = c1;
+                                    stackT[sp] = t1;
+                                    sp++;
+                                    slot = c2;
+                                    continue;
+                                }
+                                find_hit_triangle_flat(boxes, tris, c2, ref ray, ref lineDirection, ref nearT, ref nearID);
+                                if (t1 <= nearT + e) {
+                                    slot = c1;
+                                    continue;
+                                }
+                            } else {
+                                slot = c2;
+                                continue;
+                            }
+                        }
+                    }
+                } else {
+                    double t1 = flat_box_ray_intersect_t(ref boxes[first], ref ray);
+                    if (t1 <= nearT + e) {
+                        slot = first;
+                        continue;
+                    }
+                }
+
+                bool found = false;
+                double popLim = nearT + e;
+                while (sp > 0) {
+                    sp--;
+                    if (stackT[sp] <= popLim) {
+                        slot = stackSlot[sp];
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found)
+                    break;
+            }
+
+            fNearestT = nearT;
+            tID = nearID;
+        }
+
+        static unsafe void find_hit_triangle_flat_filtered(FlatNearestBox[] boxes, FlatNearestTri[] tris, int startSlot,
+            ref Ray3d ray, ref Vector3d lineDirection, ref double fNearestT, ref int tID, Func<int, bool> filter)
+        {
+            const int StackCap = 128;
+            int* stackSlot = stackalloc int[StackCap];
+            double* stackT = stackalloc double[StackCap];
+            int sp = 0;
+
+            const double e = MathUtil.ZeroTolerancef;
+            double nearT = fNearestT;
+            int nearID = tID;
+            int slot = startSlot;
+
+            while (true) {
+                ref FlatNearestBox node = ref boxes[slot];
+                int count = node.Count;
+                int first = node.First;
+
+                if (count >= 0) {
+                    int end = first + count;
+                    for (int i = first; i < end; ++i) {
+                        ref FlatNearestTri tri = ref tris[i];
+                        if (filter(tri.TriID) == false)
+                            continue;
+                        if (IntrRay3Triangle3.Intersects(ref ray, ref lineDirection, ref tri.V0, ref tri.V1, ref tri.V2, out double rayt)) {
+                            if (rayt < nearT || (rayt == nearT && tri.TriID < nearID)) {
+                                nearT = rayt;
+                                nearID = tri.TriID;
+                            }
+                        }
+                    }
+                } else if (count == -2) {
+                    int c1 = first;
+                    int c2 = first + 1;
+                    double t1 = flat_box_ray_intersect_t(ref boxes[c1], ref ray);
+                    double t2 = flat_box_ray_intersect_t(ref boxes[c2], ref ray);
+                    double lim = nearT + e;
+                    if (t1 < t2) {
+                        if (t1 <= lim) {
+                            if (t2 <= lim) {
+                                if (sp < StackCap) {
+                                    stackSlot[sp] = c2;
+                                    stackT[sp] = t2;
+                                    sp++;
+                                    slot = c1;
+                                    continue;
+                                }
+                                find_hit_triangle_flat_filtered(boxes, tris, c1, ref ray, ref lineDirection, ref nearT, ref nearID, filter);
+                                if (t2 <= nearT + e) {
+                                    slot = c2;
+                                    continue;
+                                }
+                            } else {
+                                slot = c1;
+                                continue;
+                            }
+                        }
+                    } else {
+                        if (t2 <= lim) {
+                            if (t1 <= lim) {
+                                if (sp < StackCap) {
+                                    stackSlot[sp] = c1;
+                                    stackT[sp] = t1;
+                                    sp++;
+                                    slot = c2;
+                                    continue;
+                                }
+                                find_hit_triangle_flat_filtered(boxes, tris, c2, ref ray, ref lineDirection, ref nearT, ref nearID, filter);
+                                if (t1 <= nearT + e) {
+                                    slot = c1;
+                                    continue;
+                                }
+                            } else {
+                                slot = c2;
+                                continue;
+                            }
+                        }
+                    }
+                } else {
+                    double t1 = flat_box_ray_intersect_t(ref boxes[first], ref ray);
+                    if (t1 <= nearT + e) {
+                        slot = first;
+                        continue;
+                    }
+                }
+
+                bool found = false;
+                double popLim = nearT + e;
+                while (sp > 0) {
+                    sp--;
+                    if (stackT[sp] <= popLim) {
+                        slot = stackSlot[sp];
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found)
+                    break;
+            }
+
+            fNearestT = nearT;
+            tID = nearID;
+        }
+
+        int find_all_hit_triangles_flat_entry(List<int> hitTriangles, ref Ray3d ray, ref Vector3d lineDirection, double fMaxDist, bool perturbed)
+        {
+            if (!try_get_flat_nearest(out FlatNearestBox[] boxes, out FlatNearestTri[] tris))
+                return find_all_hit_triangles(root_index, hitTriangles, ref ray, ref lineDirection, fMaxDist, perturbed);
+            return find_all_hit_triangles_flat(boxes, tris, 0, hitTriangles, ref ray, ref lineDirection, fMaxDist, perturbed, TriangleFilterF);
+        }
+
+        // Exact iterative DFS mirror of find_all_hit_triangles (preserves child1-before-child2 hitTriangles list order).
+        static unsafe int find_all_hit_triangles_flat(FlatNearestBox[] boxes, FlatNearestTri[] tris, int startSlot,
+            List<int> hitTriangles, ref Ray3d ray, ref Vector3d lineDirection, double fMaxDist, bool perturbed, Func<int, bool> filter)
+        {
+            const int StackCap = 128;
+            int* stackSlot = stackalloc int[StackCap];
+            int sp = 0;
+
+            double lim = fMaxDist + MathUtil.ZeroTolerancef;
+            int hitCount = 0;
+            int slot = startSlot;
+
+            while (true) {
+                ref FlatNearestBox node = ref boxes[slot];
+                int count = node.Count;
+                int first = node.First;
+
+                if (count >= 0) {
+                    int end = first + count;
+                    if (perturbed) {
+                        for (int i = first; i < end; ++i) {
+                            ref FlatNearestTri tri = ref tris[i];
+                            if (filter != null && filter(tri.TriID) == false)
+                                continue;
+                            if (ExactRayTriangle.RayHitPerturbedDirection(ray.Origin, lineDirection, tri.V0, tri.V1, tri.V2) != ExactRayTriangle.Miss) {
+                                if (hitTriangles != null)
+                                    hitTriangles.Add(tri.TriID);
+                                hitCount++;
+                            }
+                        }
+                    } else {
+                        for (int i = first; i < end; ++i) {
+                            ref FlatNearestTri tri = ref tris[i];
+                            if (filter != null && filter(tri.TriID) == false)
+                                continue;
+                            if (IntrRay3Triangle3.Intersects(ref ray, ref lineDirection, ref tri.V0, ref tri.V1, ref tri.V2, out double rayt)) {
+                                if (rayt < fMaxDist) {
+                                    if (hitTriangles != null)
+                                        hitTriangles.Add(tri.TriID);
+                                    hitCount++;
+                                }
+                            }
+                        }
+                    }
+                } else if (count == -2) {
+                    int c1 = first;
+                    int c2 = first + 1;
+                    bool h1 = flat_box_ray_intersect_t(ref boxes[c1], ref ray) <= lim;
+                    bool h2 = flat_box_ray_intersect_t(ref boxes[c2], ref ray) <= lim;
+                    if (h1) {
+                        if (h2) {
+                            if (sp < StackCap) {
+                                stackSlot[sp++] = c2;
+                                slot = c1;
+                                continue;
+                            }
+                            hitCount += find_all_hit_triangles_flat(boxes, tris, c1, hitTriangles, ref ray, ref lineDirection, fMaxDist, perturbed, filter);
+                            slot = c2;
+                            continue;
+                        }
+                        slot = c1;
+                        continue;
+                    }
+                    if (h2) {
+                        slot = c2;
+                        continue;
+                    }
+                } else {
+                    if (flat_box_ray_intersect_t(ref boxes[first], ref ray) <= lim) {
+                        slot = first;
+                        continue;
+                    }
+                }
+
+                if (sp == 0)
+                    break;
+                slot = stackSlot[--sp];
+            }
+
+            return hitCount;
+        }
+
+        int segment_parity_flat_entry(ref Ray3d ray, ref Vector3d lineDirection, double length)
+        {
+            if (!try_get_flat_nearest(out FlatNearestBox[] boxes, out FlatNearestTri[] tris)) {
+                int refHits = segment_crossings(root_index, ref ray, ref lineDirection, length);
+                return refHits < 0 ? -1 : refHits & 1;
+            }
+            int hits = segment_crossings_flat(boxes, tris, 0, ref ray, ref lineDirection, length);
+            return hits < 0 ? -1 : hits & 1;
+        }
+
+        // Exact iterative DFS mirror of segment_crossings (TriangleFilterF is not asked, matching SegmentParity).
+        static unsafe int segment_crossings_flat(FlatNearestBox[] boxes, FlatNearestTri[] tris, int startSlot,
+            ref Ray3d ray, ref Vector3d lineDirection, double length)
+        {
+            const int StackCap = 128;
+            int* stackSlot = stackalloc int[StackCap];
+            int sp = 0;
+
+            double reach = length + MathUtil.ZeroTolerancef;
+            int totalHits = 0;
+            int slot = startSlot;
+
+            while (true) {
+                ref FlatNearestBox node = ref boxes[slot];
+                int count = node.Count;
+                int first = node.First;
+
+                if (count >= 0) {
+                    int end = first + count;
+                    for (int i = first; i < end; ++i) {
+                        ref FlatNearestTri tri = ref tris[i];
+                        if (ExactRayTriangle.RayHitPerturbedDirection(ray.Origin, lineDirection, tri.V0, tri.V1, tri.V2) == ExactRayTriangle.Miss)
+                            continue;
+                        Vector3d n = (tri.V1 - tri.V0).Cross(tri.V2 - tri.V0);
+                        double along = n.Dot(ray.Direction);
+                        if (!(Math.Abs(along) > 1e-4 * n.Length))
+                            return -1;
+                        if (n.Dot(tri.V0 - ray.Origin) / along < length)
+                            totalHits++;
+                    }
+                } else if (count == -2) {
+                    int c1 = first;
+                    int c2 = first + 1;
+                    bool h1 = flat_box_ray_intersect_t(ref boxes[c1], ref ray) <= reach;
+                    bool h2 = flat_box_ray_intersect_t(ref boxes[c2], ref ray) <= reach;
+                    if (h1) {
+                        if (h2) {
+                            if (sp < StackCap) {
+                                stackSlot[sp++] = c2;
+                                slot = c1;
+                                continue;
+                            }
+                            int sub = segment_crossings_flat(boxes, tris, c1, ref ray, ref lineDirection, length);
+                            if (sub < 0)
+                                return -1;
+                            totalHits += sub;
+                            slot = c2;
+                            continue;
+                        }
+                        slot = c1;
+                        continue;
+                    }
+                    if (h2) {
+                        slot = c2;
+                        continue;
+                    }
+                } else {
+                    if (flat_box_ray_intersect_t(ref boxes[first], ref ray) <= reach) {
+                        slot = first;
+                        continue;
+                    }
+                }
+
+                if (sp == 0)
+                    break;
+                slot = stackSlot[--sp];
+            }
+
+            return totalHits;
+        }
     }
 }
