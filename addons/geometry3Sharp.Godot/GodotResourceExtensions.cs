@@ -22,26 +22,71 @@ namespace g3
                 throw new ArgumentNullException(nameof(data));
 
             var mesh = new ArrayMesh();
+            mesh.UpdateArrayMesh(data);
+            return mesh;
+        }
+
+        /// <summary>
+        /// Clear all existing surfaces on <paramref name="target"/> and repopulate it in place from
+        /// <paramref name="data"/> without allocating a new <see cref="ArrayMesh"/> resource.
+        /// Note that Godot's default <c>AddSurfaceFromArrays</c> compresses normals (octahedral, ~1e-5)
+        /// and vertex colors (RGBA8, step 1/255).
+        /// </summary>
+        public static void UpdateArrayMesh(this ArrayMesh target, GodotMeshData data)
+        {
+            if (target == null)
+                throw new ArgumentNullException(nameof(target));
+            if (data == null)
+                throw new ArgumentNullException(nameof(data));
+
+            target.ClearSurfaces();
             for (int i = 0; i < data.Surfaces.Count; ++i)
             {
                 GodotSurfaceData s = data.Surfaces[i];
                 if (s.Vertices.Length == 0 || s.Indices.Length == 0)
                     continue;
-                var arrays = new Godot.Collections.Array();
+                using var arrays = new Godot.Collections.Array();
                 arrays.Resize((int)Mesh.ArrayType.Max);
-                arrays[(int)Mesh.ArrayType.Vertex] = s.Vertices;
+                using (Variant v = Variant.CreateFrom(s.Vertices))
+                    arrays[(int)Mesh.ArrayType.Vertex] = v;
                 if (s.Normals != null)
-                    arrays[(int)Mesh.ArrayType.Normal] = s.Normals;
+                {
+                    using Variant v = Variant.CreateFrom(s.Normals);
+                    arrays[(int)Mesh.ArrayType.Normal] = v;
+                }
                 if (s.Tangents != null)
-                    arrays[(int)Mesh.ArrayType.Tangent] = s.Tangents;
+                {
+                    using Variant v = Variant.CreateFrom(s.Tangents);
+                    arrays[(int)Mesh.ArrayType.Tangent] = v;
+                }
                 if (s.UVs != null)
-                    arrays[(int)Mesh.ArrayType.TexUV] = s.UVs;
+                {
+                    using Variant v = Variant.CreateFrom(s.UVs);
+                    arrays[(int)Mesh.ArrayType.TexUV] = v;
+                }
                 if (s.Colors != null)
-                    arrays[(int)Mesh.ArrayType.Color] = s.Colors;
-                arrays[(int)Mesh.ArrayType.Index] = s.Indices;
-                mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+                {
+                    using Variant v = Variant.CreateFrom(s.Colors);
+                    arrays[(int)Mesh.ArrayType.Color] = v;
+                }
+                using (Variant v = Variant.CreateFrom(s.Indices))
+                    arrays[(int)Mesh.ArrayType.Index] = v;
+                target.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
             }
-            return mesh;
+        }
+
+        /// <summary>
+        /// Clear all existing surfaces on <paramref name="target"/> and repopulate it in place from
+        /// <paramref name="mesh"/> without allocating a new <see cref="ArrayMesh"/> resource.
+        /// </summary>
+        public static void UpdateArrayMesh(this ArrayMesh target, DMesh3 mesh, GodotMeshExportOptions? options = null)
+        {
+            if (target == null)
+                throw new ArgumentNullException(nameof(target));
+            if (mesh == null)
+                throw new ArgumentNullException(nameof(mesh));
+
+            target.UpdateArrayMesh(GodotMeshData.FromDMesh3(mesh, options));
         }
 
         /// <summary>Export a <see cref="DMesh3"/> directly to a Godot <see cref="ArrayMesh"/>.</summary>
@@ -73,25 +118,25 @@ namespace g3
                 if (prim != Mesh.PrimitiveType.Triangles)
                     throw new NotSupportedException($"ArrayMesh surface {si} uses unsupported primitive type {prim}; only Triangles are supported.");
 
-                Godot.Collections.Array arrays = mesh.SurfaceGetArrays(si);
-                Variant vVerts = arrays[(int)Mesh.ArrayType.Vertex];
+                using Godot.Collections.Array arrays = mesh.SurfaceGetArrays(si);
+                using Variant vVerts = arrays[(int)Mesh.ArrayType.Vertex];
                 if (vVerts.VariantType == Variant.Type.Nil)
                     throw new InvalidOperationException($"ArrayMesh surface {si} has no vertex array.");
                 Vector3[] vertices = vVerts.AsVector3Array();
 
-                Variant vNormals = arrays[(int)Mesh.ArrayType.Normal];
+                using Variant vNormals = arrays[(int)Mesh.ArrayType.Normal];
                 Vector3[]? normals = vNormals.VariantType == Variant.Type.Nil ? null : vNormals.AsVector3Array();
 
-                Variant vTangents = arrays[(int)Mesh.ArrayType.Tangent];
+                using Variant vTangents = arrays[(int)Mesh.ArrayType.Tangent];
                 float[]? tangents = vTangents.VariantType == Variant.Type.Nil ? null : vTangents.AsFloat32Array();
 
-                Variant vUVs = arrays[(int)Mesh.ArrayType.TexUV];
+                using Variant vUVs = arrays[(int)Mesh.ArrayType.TexUV];
                 Vector2[]? uvs = vUVs.VariantType == Variant.Type.Nil ? null : vUVs.AsVector2Array();
 
-                Variant vColors = arrays[(int)Mesh.ArrayType.Color];
+                using Variant vColors = arrays[(int)Mesh.ArrayType.Color];
                 Color[]? colors = vColors.VariantType == Variant.Type.Nil ? null : vColors.AsColorArray();
 
-                Variant vIndices = arrays[(int)Mesh.ArrayType.Index];
+                using Variant vIndices = arrays[(int)Mesh.ArrayType.Index];
                 int[] indices;
                 if (vIndices.VariantType == Variant.Type.Nil)
                 {

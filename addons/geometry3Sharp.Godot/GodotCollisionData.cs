@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using Godot;
 using gs;
 
@@ -104,9 +105,10 @@ namespace g3
         }
 
         /// <summary>
-        /// Export a <see cref="DMesh3"/> as a flat <c>3 * TriangleCount</c> triangle soup suitable for
-        /// Godot's <c>ConcavePolygonShape3D</c>. Defaults to <paramref name="flipWinding"/> = <c>true</c>
-        /// to match Godot's clockwise front-face convention. Handles sparse post-deletion IDs deterministically.
+        /// Export a <see cref="DMesh3"/> via <see cref="DMesh3Buffers.CopyTriangleSoup(DMesh3, Span{float}, bool, Vector3d)"/>
+        /// as a flat <c>3 * TriangleCount</c> triangle soup suitable for Godot's <c>ConcavePolygonShape3D</c>.
+        /// Defaults to <paramref name="flipWinding"/> = <c>true</c> to match Godot's clockwise front-face convention.
+        /// Handles sparse post-deletion IDs deterministically.
         /// </summary>
         public static Vector3[] ToConcaveTriangleSoup(DMesh3 mesh, bool flipWinding = true, Vector3d originOffset = default)
         {
@@ -119,16 +121,11 @@ namespace g3
                 return Array.Empty<Vector3>();
 
             var faces = new Vector3[checked(3 * triCount)];
-            int k = 0;
-            foreach (int tid in mesh.TriangleIndices())
+            DMesh3Buffers.CopyTriangleSoup(mesh, MemoryMarshal.Cast<Vector3, float>(faces.AsSpan()), flipWinding, originOffset);
+            for (int i = 0; i < faces.Length; ++i)
             {
-                Index3i t = mesh.GetTriangle(tid);
-                Vector3 a = ConvertVertex(mesh, t.a, originOffset);
-                Vector3 b = ConvertVertex(mesh, t.b, originOffset);
-                Vector3 c = ConvertVertex(mesh, t.c, originOffset);
-                faces[k++] = a;
-                faces[k++] = flipWinding ? c : b;
-                faces[k++] = flipWinding ? b : c;
+                if (!GodotMeshData.IsFinite(faces[i]))
+                    throw new ArgumentException($"DMesh3 triangle soup vertex {i} is non-finite or overflows float after applying originOffset.", nameof(mesh));
             }
             return faces;
         }
@@ -138,42 +135,18 @@ namespace g3
             if (mesh.TriangleCount == 0)
                 return Array.Empty<Vector3>();
 
-            bool[] used = new bool[mesh.MaxVertexID];
-            int count = 0;
-            foreach (int tid in mesh.TriangleIndices())
+            CompactMeshBuffersFloat compact = DMesh3Buffers.ToCompactBuffersFloat(mesh, new MeshBufferExportOptions
             {
-                Index3i t = mesh.GetTriangle(tid);
-                if (!used[t.a]) { used[t.a] = true; count++; }
-                if (!used[t.b]) { used[t.b] = true; count++; }
-                if (!used[t.c]) { used[t.c] = true; count++; }
-            }
+                OriginOffset = originOffset,
+                IncludeNormals = false,
+                IncludeUVs = false,
+                IncludeColors = false,
+                IncludeFaceGroups = false,
+                IncludeIdMaps = false,
+                OmitUnusedVertices = true
+            });
 
-            var pts = new Vector3[count];
-            int k = 0;
-            for (int vid = 0; vid < used.Length; ++vid)
-            {
-                if (!used[vid])
-                    continue;
-                Vector3d p = mesh.GetVertex(vid);
-                if (!p.IsFinite)
-                    throw new ArgumentException($"{label} vertex {vid} is non-finite: {p}.");
-                Vector3 pf = p.ToGodot(originOffset);
-                if (!GodotMeshData.IsFinite(pf))
-                    throw new ArgumentException($"{label} vertex {vid} overflows float after applying originOffset.");
-                pts[k++] = pf;
-            }
-            return pts;
-        }
-
-        static Vector3 ConvertVertex(DMesh3 mesh, int vid, Vector3d originOffset)
-        {
-            Vector3d p = mesh.GetVertex(vid);
-            if (!p.IsFinite)
-                throw new ArgumentException($"DMesh3 vertex {vid} is non-finite: {p}.", nameof(mesh));
-            Vector3 pf = p.ToGodot(originOffset);
-            if (!GodotMeshData.IsFinite(pf))
-                throw new ArgumentException($"DMesh3 vertex {vid} overflows float after applying originOffset.", nameof(mesh));
-            return pf;
+            return GodotMeshData.UnpackVector3(compact.Positions, compact.VertexCount, reject: true, label, nameof(mesh));
         }
     }
 }

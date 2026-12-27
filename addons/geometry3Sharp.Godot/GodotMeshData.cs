@@ -201,7 +201,7 @@ namespace g3
         }
 
         /// <summary>
-        /// Export a <see cref="DMesh3"/> in a compact single pass, handling sparse post-deletion IDs and optional
+        /// Export a <see cref="DMesh3"/> via <see cref="DMesh3Buffers"/>, handling sparse post-deletion IDs and optional
         /// multi-surface face-group partitioning sorted ascending by <see cref="GodotSurfaceData.FaceGroupId"/>.
         /// Never mutates <paramref name="mesh"/>.
         /// </summary>
@@ -227,71 +227,40 @@ namespace g3
                 computedNormals.Compute();
             }
 
-            bool includeUVs = opt.IncludeUVs && mesh.HasVertexUVs;
-            bool includeColors = opt.IncludeColors && mesh.HasVertexColors;
+            var bufOpts = new MeshBufferExportOptions
+            {
+                FlipTriangleWinding = opt.FlipWinding,
+                OriginOffset = offset,
+                IncludeNormals = opt.IncludeNormals && hasMeshNormals,
+                IncludeUVs = opt.IncludeUVs && mesh.HasVertexUVs,
+                IncludeColors = opt.IncludeColors && mesh.HasVertexColors,
+                IncludeFaceGroups = false,
+                IncludeIdMaps = computedNormals != null,
+                OmitUnusedVertices = true
+            };
+
             bool splitGroups = opt.SplitByFaceGroups && mesh.HasTriangleGroups;
-            bool flipWinding = opt.FlipWinding;
             bool flipV = opt.FlipV;
 
             if (!splitGroups)
             {
-                var builder = new SurfaceBuilder(0, includeNormals, includeUVs, includeColors, mesh.VertexCount, checked(mesh.TriangleCount * 3));
-                int[] localMap = new int[mesh.MaxVertexID];
-                Array.Fill(localMap, -1);
-
-                foreach (int tid in mesh.TriangleIndices())
-                {
-                    Index3i tri = mesh.GetTriangle(tid);
-                    int a = GetOrAddDMeshVertex(tri.a, mesh, localMap, builder, computedNormals, offset, flipV, reject);
-                    int b = GetOrAddDMeshVertex(tri.b, mesh, localMap, builder, computedNormals, offset, flipV, reject);
-                    int c = GetOrAddDMeshVertex(tri.c, mesh, localMap, builder, computedNormals, offset, flipV, reject);
-                    if (flipWinding)
-                        builder.AddTriangle(a, c, b);
-                    else
-                        builder.AddTriangle(a, b, c);
-                }
-
-                return new GodotMeshData(new[] { builder.Build() });
+                CompactMeshBuffersFloat compact = DMesh3Buffers.ToCompactBuffersFloat(mesh, bufOpts);
+                return new GodotMeshData(new[] { BuildSurfaceFromBuffers(0, compact, computedNormals, flipV, reject, nameof(mesh)) });
             }
 
-            var builders = new Dictionary<int, SurfaceBuilder>();
-            var maps = new Dictionary<int, Dictionary<int, int>>();
-            foreach (int tid in mesh.TriangleIndices())
-            {
-                int gid = mesh.GetTriangleGroup(tid);
-                if (!builders.TryGetValue(gid, out SurfaceBuilder? builder))
-                {
-                    builder = new SurfaceBuilder(gid, includeNormals, includeUVs, includeColors);
-                    builders[gid] = builder;
-                    maps[gid] = new Dictionary<int, int>();
-                }
-                Dictionary<int, int> map = maps[gid];
-                Index3i tri = mesh.GetTriangle(tid);
-                int a = GetOrAddDMeshVertex(tri.a, mesh, map, builder, computedNormals, offset, flipV, reject);
-                int b = GetOrAddDMeshVertex(tri.b, mesh, map, builder, computedNormals, offset, flipV, reject);
-                int c = GetOrAddDMeshVertex(tri.c, mesh, map, builder, computedNormals, offset, flipV, reject);
-                if (flipWinding)
-                    builder.AddTriangle(a, c, b);
-                else
-                    builder.AddTriangle(a, b, c);
-            }
-
-            int[] groupIds = new int[builders.Count];
-            builders.Keys.CopyTo(groupIds, 0);
-            Array.Sort(groupIds);
-
-            var surfaces = new GodotSurfaceData[groupIds.Length];
-            for (int i = 0; i < groupIds.Length; ++i)
-                surfaces[i] = builders[groupIds[i]].Build();
+            IReadOnlyList<SurfaceMeshBuffersFloat> rawSurfaces = DMesh3Buffers.ToSurfaceBuffersByGroupFloat(mesh, bufOpts);
+            var surfaces = new GodotSurfaceData[rawSurfaces.Count];
+            for (int i = 0; i < rawSurfaces.Count; ++i)
+                surfaces[i] = BuildSurfaceFromBuffers(rawSurfaces[i].GroupId, rawSurfaces[i].Buffers, computedNormals, flipV, reject, nameof(mesh));
 
             return new GodotMeshData(surfaces);
         }
 
         /// <summary>
         /// Export a <see cref="DPolyMesh"/> using <see cref="DPolyMesh.TriangulateFace(int, List{Index3i})"/>
-        /// (ear-clipping with fan fallback for degenerate or large faces), preserving face groups sorted ascending by
-        /// <see cref="GodotSurfaceData.FaceGroupId"/>. Throws <see cref="ArgumentException"/> for invalid faces
-        /// (and non-finite vertices when <see cref="GodotMeshExportOptions.RejectNonFinite"/> is <c>true</c>).
+        /// (ear-clipping with fan fallback for degenerate or large faces) and <see cref="DMesh3Buffers"/>, preserving
+        /// face groups sorted ascending by <see cref="GodotSurfaceData.FaceGroupId"/>. Throws <see cref="ArgumentException"/>
+        /// for invalid faces (and non-finite vertices when <see cref="GodotMeshExportOptions.RejectNonFinite"/> is <c>true</c>).
         /// </summary>
         public static GodotMeshData FromDPolyMesh(DPolyMesh polyMesh, GodotMeshExportOptions? options = null)
         {
@@ -320,7 +289,6 @@ namespace g3
             var faceTris = new List<Index3i>();
             bool includeNormals = opt.IncludeNormals && opt.ComputeNormalsIfMissing;
             bool splitGroups = opt.SplitByFaceGroups;
-            bool flipWinding = opt.FlipWinding;
 
             for (int f = 0; f < polyMesh.FaceCount; ++f)
             {
@@ -336,10 +304,10 @@ namespace g3
                 }
             }
 
-            Vector3[]? vertexNormals = null;
+            int nv = polyMesh.VertexCount;
+            float[]? vertexNormals = null;
             if (includeNormals)
             {
-                int nv = polyMesh.VertexCount;
                 int[] maxExp = new int[nv];
                 Array.Fill(maxExp, int.MinValue);
 
@@ -377,55 +345,73 @@ namespace g3
                     if (maxExp[t.c] != int.MinValue) accumNormals[t.c] += ScaledCross(p0, p1, p2, scales[t.c]);
                 }
 
-                vertexNormals = new Vector3[nv];
+                vertexNormals = new float[checked(3 * nv)];
                 for (int i = 0; i < nv; ++i)
                 {
                     Vector3d n = SafeNormalize(accumNormals[i]);
-                    Vector3 nf = new Vector3((float)n.x, (float)n.y, (float)n.z);
-                    if (reject && !IsFinite(nf))
+                    float nx = (float)n.x, ny = (float)n.y, nz = (float)n.z;
+                    if (reject && (!float.IsFinite(nx) || !float.IsFinite(ny) || !float.IsFinite(nz)))
                         throw new ArgumentException($"Computed normal for DPolyMesh vertex {i} is non-finite.", nameof(polyMesh));
-                    vertexNormals[i] = nf;
+                    int di = 3 * i;
+                    vertexNormals[di] = nx;
+                    vertexNormals[di + 1] = ny;
+                    vertexNormals[di + 2] = nz;
                 }
             }
 
-            var builders = new Dictionary<int, SurfaceBuilder>();
-            var maps = new Dictionary<int, Dictionary<int, int>>();
-            for (int i = 0; i < allTris.Count; ++i)
+            IReadOnlyList<double> coords = polyMesh.VertexCoordinates;
+            var positions = new double[checked(3 * nv)];
+            for (int i = 0; i < positions.Length; ++i)
+                positions[i] = coords[i];
+
+            int nt = allTris.Count;
+            var indices = new int[checked(3 * nt)];
+            for (int i = 0; i < nt; ++i)
             {
-                int gid = triGroups[i];
-                if (!builders.TryGetValue(gid, out SurfaceBuilder? builder))
-                {
-                    builder = new SurfaceBuilder(gid, includeNormals, false, false);
-                    builders[gid] = builder;
-                    maps[gid] = new Dictionary<int, int>();
-                }
-                Dictionary<int, int> map = maps[gid];
                 Index3i t = allTris[i];
-                int a = GetOrAddPolyVertex(t.a, polyMesh, vertexNormals, map, builder, offset, reject);
-                int b = GetOrAddPolyVertex(t.b, polyMesh, vertexNormals, map, builder, offset, reject);
-                int c = GetOrAddPolyVertex(t.c, polyMesh, vertexNormals, map, builder, offset, reject);
-                if (flipWinding)
-                    builder.AddTriangle(a, c, b);
-                else
-                    builder.AddTriangle(a, b, c);
+                int di = 3 * i;
+                indices[di] = t.a;
+                indices[di + 1] = t.b;
+                indices[di + 2] = t.c;
             }
 
-            int[] groupIds = new int[builders.Count];
-            builders.Keys.CopyTo(groupIds, 0);
-            Array.Sort(groupIds);
+            int[]? faceGroups = splitGroups ? triGroups.ToArray() : null;
+            var importOpts = new MeshBufferImportOptions
+            {
+                FlipTriangleWinding = false,
+                NonManifoldPolicy = NonManifoldPolicy.SplitVertices,
+                RejectNonFinite = false,
+                SplitHighValenceVertices = true,
+                SkipDegenerateTriangles = false,
+                OriginOffset = Vector3d.Zero
+            };
 
-            var surfaces = new GodotSurfaceData[groupIds.Length];
-            for (int i = 0; i < groupIds.Length; ++i)
-                surfaces[i] = builders[groupIds[i]].Build();
+            MeshBufferImportResult triResult = DMesh3Buffers.FromIndexedTriangles(
+                positions, indices, importOpts,
+                normals: vertexNormals,
+                faceGroups: faceGroups);
+            if (!triResult.Succeeded || triResult.Mesh == null)
+                throw new ArgumentException($"DPolyMesh triangulated buffer import failed ({triResult.Status}): {triResult.Error}", nameof(polyMesh));
 
-            return new GodotMeshData(surfaces);
+            return FromDMesh3(triResult.Mesh, new GodotMeshExportOptions
+            {
+                FlipWinding = opt.FlipWinding,
+                FlipV = false,
+                OriginOffset = offset,
+                SplitByFaceGroups = splitGroups,
+                IncludeNormals = includeNormals,
+                IncludeUVs = false,
+                IncludeColors = false,
+                ComputeNormalsIfMissing = false,
+                RejectNonFinite = reject
+            });
         }
 
         /// <summary>
-        /// Reconstruct a <see cref="DMesh3"/> from all surfaces in this container, preserving normals, UVs, colors
-        /// (RGB), and face groups. Note that Godot tangent arrays have no native <see cref="DMesh3"/> attribute slot
+        /// Reconstruct a <see cref="DMesh3"/> from all surfaces in this container via <see cref="DMesh3Buffers.FromIndexedTriangles(float[], int[], MeshBufferImportOptions, float[], float[], float[], int[])"/>,
+        /// preserving normals, UVs, colors (RGB), and face groups. Note that Godot tangent arrays have no native <see cref="DMesh3"/> attribute slot
         /// and are validated (when <see cref="GodotMeshImportOptions.RejectNonFinite"/> is <c>true</c>) then ignored.
-        /// Throws on out-of-range indices, non-finite values, or rejected triangles (<see cref="DMesh3.AppendTriangle(int, int, int, int)"/> &lt; 0).
+        /// Throws on out-of-range indices, non-finite values, or rejected triangles (such as non-manifold edges).
         /// </summary>
         public DMesh3 ToDMesh3(GodotMeshImportOptions? options = null)
         {
@@ -453,259 +439,367 @@ namespace g3
             }
 
             bool preserveGroups = opt.PreserveFaceGroups;
-            var mesh = new DMesh3(hasAnyNormals, hasAnyColors, hasAnyUVs, preserveGroups);
             bool flipWinding = opt.FlipWinding;
             bool flipV = opt.FlipV;
             bool weld = opt.WeldVertices;
 
-            VertexWelder? welder = null;
-            if (weld)
-                welder = new VertexWelder(Surfaces, opt.WeldTolerance);
+            float[] positions;
+            float[]? normals;
+            float[]? uvs;
+            float[]? colors;
+            int[] indices;
+            int[]? faceGroups;
 
-            int[][] surfaceVertexMaps = new int[Surfaces.Count][];
-            List<byte>? realAttrFlags = (weld && (hasAnyNormals || hasAnyColors || hasAnyUVs)) ? new List<byte>() : null;
-            int globalLocalIndex = 0;
-            for (int si = 0; si < Surfaces.Count; ++si)
+            int totalT = TotalTriangleCount;
+            indices = totalT == 0 ? Array.Empty<int>() : new int[checked(3 * totalT)];
+            faceGroups = preserveGroups ? (totalT == 0 ? Array.Empty<int>() : new int[totalT]) : null;
+
+            if (!weld)
             {
-                GodotSurfaceData s = Surfaces[si];
-                int nv = s.Vertices.Length;
-                int[] vmap = new int[nv];
-                surfaceVertexMaps[si] = vmap;
+                int totalV = TotalVertexCount;
+                positions = totalV == 0 ? Array.Empty<float>() : new float[checked(3 * totalV)];
+                normals = hasAnyNormals ? (totalV == 0 ? Array.Empty<float>() : new float[checked(3 * totalV)]) : null;
+                uvs = hasAnyUVs ? (totalV == 0 ? Array.Empty<float>() : new float[checked(2 * totalV)]) : null;
+                colors = hasAnyColors ? (totalV == 0 ? Array.Empty<float>() : new float[checked(3 * totalV)]) : null;
 
-                for (int vi = 0; vi < nv; ++vi)
+                int vBase = 0;
+                int tBase = 0;
+                for (int si = 0; si < Surfaces.Count; ++si)
                 {
-                    int flatIdx = globalLocalIndex++;
-                    Vector3 vLocal = s.Vertices[vi];
-                    if (welder != null && welder.TryGetExistingMeshId(flatIdx, out int existingVid))
+                    GodotSurfaceData s = Surfaces[si];
+                    int nv = s.Vertices.Length;
+                    for (int vi = 0; vi < nv; ++vi)
                     {
-                        vmap[vi] = existingVid;
+                        int vOut = vBase + vi;
+                        int p3 = 3 * vOut;
+                        Vector3 vLocal = s.Vertices[vi];
+                        positions[p3] = vLocal.X;
+                        positions[p3 + 1] = vLocal.Y;
+                        positions[p3 + 2] = vLocal.Z;
+
+                        if (normals != null)
+                        {
+                            if (s.Normals != null)
+                            {
+                                Vector3 n = s.Normals[vi];
+                                normals[p3] = n.X;
+                                normals[p3 + 1] = n.Y;
+                                normals[p3 + 2] = n.Z;
+                            }
+                            else
+                            {
+                                normals[p3] = 0.0f;
+                                normals[p3 + 1] = 1.0f;
+                                normals[p3 + 2] = 0.0f;
+                            }
+                        }
+
+                        if (colors != null)
+                        {
+                            if (s.Colors != null)
+                            {
+                                Color c = s.Colors[vi];
+                                colors[p3] = c.R;
+                                colors[p3 + 1] = c.G;
+                                colors[p3 + 2] = c.B;
+                            }
+                            else
+                            {
+                                colors[p3] = 1.0f;
+                                colors[p3 + 1] = 1.0f;
+                                colors[p3 + 2] = 1.0f;
+                            }
+                        }
+
+                        if (uvs != null)
+                        {
+                            int p2 = 2 * vOut;
+                            if (s.UVs != null)
+                            {
+                                Vector2 u = s.UVs[vi];
+                                uvs[p2] = u.X;
+                                uvs[p2 + 1] = flipV ? 1.0f - u.Y : u.Y;
+                            }
+                            else
+                            {
+                                uvs[p2] = 0.0f;
+                                uvs[p2 + 1] = 0.0f;
+                            }
+                        }
+                    }
+
+                    int[] srcIdx = s.Indices;
+                    int sNt = s.TriangleCount;
+                    int dstIdxOffset = 3 * tBase;
+                    for (int i = 0; i < srcIdx.Length; ++i)
+                        indices[dstIdxOffset + i] = vBase + srcIdx[i];
+
+                    if (faceGroups != null)
+                    {
+                        int gid = s.FaceGroupId;
+                        for (int ti = 0; ti < sNt; ++ti)
+                            faceGroups[tBase + ti] = gid;
+                    }
+
+                    vBase += nv;
+                    tBase += sNt;
+                }
+            }
+            else
+            {
+                var welder = new VertexWelder(Surfaces, opt.WeldTolerance);
+                int weldedCount = welder.UniqueVertexCount;
+
+                positions = weldedCount == 0 ? Array.Empty<float>() : new float[checked(3 * weldedCount)];
+                normals = hasAnyNormals ? (weldedCount == 0 ? Array.Empty<float>() : new float[checked(3 * weldedCount)]) : null;
+                uvs = hasAnyUVs ? (weldedCount == 0 ? Array.Empty<float>() : new float[checked(2 * weldedCount)]) : null;
+                colors = hasAnyColors ? (weldedCount == 0 ? Array.Empty<float>() : new float[checked(3 * weldedCount)]) : null;
+                byte[]? realAttrFlags = (hasAnyNormals || hasAnyColors || hasAnyUVs) && weldedCount > 0 ? new byte[weldedCount] : null;
+
+                int[][] surfaceVertexMaps = new int[Surfaces.Count][];
+                int globalLocalIndex = 0;
+                int nextOutVid = 0;
+
+                for (int si = 0; si < Surfaces.Count; ++si)
+                {
+                    GodotSurfaceData s = Surfaces[si];
+                    int nv = s.Vertices.Length;
+                    int[] vmap = new int[nv];
+                    surfaceVertexMaps[si] = vmap;
+
+                    for (int vi = 0; vi < nv; ++vi)
+                    {
+                        int flatIdx = globalLocalIndex++;
+                        if (welder.TryGetExistingMeshId(flatIdx, out int existingVid))
+                        {
+                            vmap[vi] = existingVid;
+                            if (realAttrFlags != null)
+                            {
+                                byte flags = realAttrFlags[existingVid];
+                                int p3 = 3 * existingVid;
+                                if (normals != null && s.Normals != null && (flags & 1) == 0)
+                                {
+                                    Vector3 n = s.Normals[vi];
+                                    normals[p3] = n.X;
+                                    normals[p3 + 1] = n.Y;
+                                    normals[p3 + 2] = n.Z;
+                                    flags |= 1;
+                                }
+                                if (colors != null && s.Colors != null && (flags & 2) == 0)
+                                {
+                                    Color c = s.Colors[vi];
+                                    colors[p3] = c.R;
+                                    colors[p3 + 1] = c.G;
+                                    colors[p3 + 2] = c.B;
+                                    flags |= 2;
+                                }
+                                if (uvs != null && s.UVs != null && (flags & 4) == 0)
+                                {
+                                    int p2 = 2 * existingVid;
+                                    Vector2 u = s.UVs[vi];
+                                    uvs[p2] = u.X;
+                                    uvs[p2 + 1] = flipV ? 1.0f - u.Y : u.Y;
+                                    flags |= 4;
+                                }
+                                realAttrFlags[existingVid] = flags;
+                            }
+                            continue;
+                        }
+
+                        int vid = nextOutVid++;
+                        vmap[vi] = vid;
+                        welder.RegisterMeshId(flatIdx, vid);
+
+                        int out3 = 3 * vid;
+                        Vector3 vLocal = s.Vertices[vi];
+                        positions[out3] = vLocal.X;
+                        positions[out3 + 1] = vLocal.Y;
+                        positions[out3 + 2] = vLocal.Z;
+
+                        byte newFlags = 0;
+                        if (normals != null)
+                        {
+                            if (s.Normals != null)
+                            {
+                                Vector3 n = s.Normals[vi];
+                                normals[out3] = n.X;
+                                normals[out3 + 1] = n.Y;
+                                normals[out3 + 2] = n.Z;
+                                newFlags |= 1;
+                            }
+                            else
+                            {
+                                normals[out3] = 0.0f;
+                                normals[out3 + 1] = 1.0f;
+                                normals[out3 + 2] = 0.0f;
+                            }
+                        }
+                        if (colors != null)
+                        {
+                            if (s.Colors != null)
+                            {
+                                Color c = s.Colors[vi];
+                                colors[out3] = c.R;
+                                colors[out3 + 1] = c.G;
+                                colors[out3 + 2] = c.B;
+                                newFlags |= 2;
+                            }
+                            else
+                            {
+                                colors[out3] = 1.0f;
+                                colors[out3 + 1] = 1.0f;
+                                colors[out3 + 2] = 1.0f;
+                            }
+                        }
+                        if (uvs != null)
+                        {
+                            int out2 = 2 * vid;
+                            if (s.UVs != null)
+                            {
+                                Vector2 u = s.UVs[vi];
+                                uvs[out2] = u.X;
+                                uvs[out2 + 1] = flipV ? 1.0f - u.Y : u.Y;
+                                newFlags |= 4;
+                            }
+                            else
+                            {
+                                uvs[out2] = 0.0f;
+                                uvs[out2 + 1] = 0.0f;
+                            }
+                        }
                         if (realAttrFlags != null)
-                        {
-                            byte flags = realAttrFlags[existingVid];
-                            if (hasAnyNormals && s.Normals != null && (flags & 1) == 0)
-                            {
-                                mesh.SetVertexNormal(existingVid, s.Normals[vi].ToG3f());
-                                flags |= 1;
-                            }
-                            if (hasAnyColors && s.Colors != null && (flags & 2) == 0)
-                            {
-                                Color col = s.Colors[vi];
-                                mesh.SetVertexColor(existingVid, new Vector3f(col.R, col.G, col.B));
-                                flags |= 2;
-                            }
-                            if (hasAnyUVs && s.UVs != null && (flags & 4) == 0)
-                            {
-                                Vector2 uv = s.UVs[vi];
-                                mesh.SetVertexUV(existingVid, new Vector2f(uv.X, flipV ? 1.0f - uv.Y : uv.Y));
-                                flags |= 4;
-                            }
-                            realAttrFlags[existingVid] = flags;
-                        }
-                        continue;
+                            realAttrFlags[vid] = newFlags;
                     }
-
-                    Vector3d worldPos = vLocal.ToG3d(offset);
-                    if (reject && !worldPos.IsFinite)
-                        throw new ArgumentException($"Surface {si} vertex {vi} overflows double when adding OriginOffset.", nameof(options));
-
-                    byte newFlags = 0;
-                    var info = new NewVertexInfo(worldPos);
-                    if (hasAnyNormals)
-                    {
-                        info.bHaveN = true;
-                        if (s.Normals != null)
-                        {
-                            info.n = s.Normals[vi].ToG3f();
-                            newFlags |= 1;
-                        }
-                        else
-                        {
-                            info.n = Vector3f.AxisY;
-                        }
-                    }
-                    if (hasAnyColors)
-                    {
-                        info.bHaveC = true;
-                        if (s.Colors != null)
-                        {
-                            info.c = new Vector3f(s.Colors[vi].R, s.Colors[vi].G, s.Colors[vi].B);
-                            newFlags |= 2;
-                        }
-                        else
-                        {
-                            info.c = Vector3f.One;
-                        }
-                    }
-                    if (hasAnyUVs)
-                    {
-                        info.bHaveUV = true;
-                        if (s.UVs != null)
-                        {
-                            Vector2 uv = s.UVs[vi];
-                            info.uv = new Vector2f(uv.X, flipV ? 1.0f - uv.Y : uv.Y);
-                            newFlags |= 4;
-                        }
-                        else
-                        {
-                            info.uv = Vector2f.Zero;
-                        }
-                    }
-
-                    int vid = mesh.AppendVertex(info);
-                    vmap[vi] = vid;
-                    if (realAttrFlags != null)
-                    {
-                        while (realAttrFlags.Count <= vid)
-                            realAttrFlags.Add(0);
-                        realAttrFlags[vid] = newFlags;
-                    }
-                    welder?.RegisterMeshId(flatIdx, vid);
                 }
-            }
 
-            for (int si = 0; si < Surfaces.Count; ++si)
-            {
-                GodotSurfaceData s = Surfaces[si];
-                int[] vmap = surfaceVertexMaps[si];
-                int[] idx = s.Indices;
-                int gid = preserveGroups ? s.FaceGroupId : -1;
-
-                for (int ti = 0; ti < idx.Length; ti += 3)
+                int tBase = 0;
+                for (int si = 0; si < Surfaces.Count; ++si)
                 {
-                    int a = vmap[idx[ti]];
-                    int b = flipWinding ? vmap[idx[ti + 2]] : vmap[idx[ti + 1]];
-                    int c = flipWinding ? vmap[idx[ti + 1]] : vmap[idx[ti + 2]];
+                    GodotSurfaceData s = Surfaces[si];
+                    int[] vmap = surfaceVertexMaps[si];
+                    int[] srcIdx = s.Indices;
+                    int sNt = s.TriangleCount;
+                    int dstIdxOffset = 3 * tBase;
+                    for (int i = 0; i < srcIdx.Length; ++i)
+                        indices[dstIdxOffset + i] = vmap[srcIdx[i]];
 
-                    if (weld && (a == b || b == c || c == a))
-                        continue;
-
-                    int tid = preserveGroups ? mesh.AppendTriangle(a, b, c, gid) : mesh.AppendTriangle(a, b, c);
-                    if (tid < 0)
+                    if (faceGroups != null)
                     {
-                        string reason = tid == DMesh3.NonManifoldID ? "NonManifoldID" : $"InvalidID ({tid})";
-                        throw new InvalidOperationException(
-                            $"DMesh3.AppendTriangle failed with {reason} on surface {si} (FaceGroupId={s.FaceGroupId}), triangle {ti / 3}, indices ({a}, {b}, {c}).");
+                        int gid = s.FaceGroupId;
+                        for (int ti = 0; ti < sNt; ++ti)
+                            faceGroups[tBase + ti] = gid;
                     }
+                    tBase += sNt;
                 }
             }
 
-            return mesh;
+            var importOpts = new MeshBufferImportOptions
+            {
+                FlipTriangleWinding = flipWinding,
+                NonManifoldPolicy = NonManifoldPolicy.Refuse,
+                RejectNonFinite = reject,
+                SplitHighValenceVertices = false,
+                SkipDegenerateTriangles = weld,
+                OriginOffset = offset
+            };
+
+            MeshBufferImportResult result = DMesh3Buffers.FromIndexedTriangles(
+                positions, indices, importOpts, normals, uvs, colors, faceGroups);
+
+            if (result.Succeeded && result.Mesh != null)
+                return result.Mesh;
+
+            switch (result.Status)
+            {
+                case MeshBufferImportStatus.NonFiniteCoordinates:
+                    throw new ArgumentException(result.Error, nameof(options));
+                case MeshBufferImportStatus.IndexOutOfRange:
+                    throw new ArgumentOutOfRangeException(nameof(Surfaces), result.Error);
+                default:
+                    throw new InvalidOperationException(result.Error);
+            }
         }
 
         // --- Helpers ---
 
-        static int GetOrAddDMeshVertex(
-            int vid,
-            DMesh3 mesh,
-            int[] localMap,
-            SurfaceBuilder builder,
+        static GodotSurfaceData BuildSurfaceFromBuffers(
+            int groupId,
+            CompactMeshBuffersFloat buf,
             MeshNormals? computedNormals,
-            Vector3d offset,
             bool flipV,
-            bool reject)
+            bool reject,
+            string paramName)
         {
-            int existing = localMap[vid];
-            if (existing >= 0)
-                return existing;
-            int added = AddDMeshVertex(vid, mesh, builder, computedNormals, offset, flipV, reject);
-            localMap[vid] = added;
-            return added;
-        }
+            int nv = buf.VertexCount;
+            Vector3[] vertices = UnpackVector3(buf.Positions, nv, reject, "vertex position", paramName);
 
-        static int GetOrAddDMeshVertex(
-            int vid,
-            DMesh3 mesh,
-            Dictionary<int, int> map,
-            SurfaceBuilder builder,
-            MeshNormals? computedNormals,
-            Vector3d offset,
-            bool flipV,
-            bool reject)
-        {
-            if (map.TryGetValue(vid, out int existing))
-                return existing;
-            int added = AddDMeshVertex(vid, mesh, builder, computedNormals, offset, flipV, reject);
-            map[vid] = added;
-            return added;
-        }
-
-        static int AddDMeshVertex(
-            int vid,
-            DMesh3 mesh,
-            SurfaceBuilder builder,
-            MeshNormals? computedNormals,
-            Vector3d offset,
-            bool flipV,
-            bool reject)
-        {
-            Vector3d p = mesh.GetVertex(vid);
-            if (reject && !p.IsFinite)
-                throw new ArgumentException($"DMesh3 vertex {vid} is non-finite: {p}.", nameof(mesh));
-            Vector3 pf = p.ToGodot(offset);
-            if (reject && !IsFinite(pf))
-                throw new ArgumentException($"DMesh3 vertex {vid} overflows float after applying OriginOffset.", nameof(mesh));
-
-            Vector3? n = null;
-            if (builder.HasNormals)
+            Vector3[]? normals = null;
+            if (buf.Normals != null)
             {
-                Vector3 nf;
-                if (computedNormals != null)
+                normals = UnpackVector3(buf.Normals, nv, reject, "vertex normal", paramName);
+            }
+            else if (computedNormals != null)
+            {
+                int[] vMap = buf.CompactToMeshVertexId ?? throw new InvalidOperationException("Missing vertex ID map for computed normals.");
+                normals = new Vector3[nv];
+                for (int i = 0; i < nv; ++i)
                 {
-                    Vector3d nd = computedNormals[vid];
-                    nf = new Vector3((float)nd.x, (float)nd.y, (float)nd.z);
+                    Vector3d nd = computedNormals[vMap[i]];
+                    var nf = new Vector3((float)nd.x, (float)nd.y, (float)nd.z);
+                    if (reject && !IsFinite(nf))
+                        throw new ArgumentException($"DMesh3 vertex {vMap[i]} normal is non-finite.", paramName);
+                    normals[i] = nf;
                 }
-                else
+            }
+
+            Vector2[]? uvs = null;
+            if (buf.UVs != null)
+            {
+                float[] srcU = buf.UVs;
+                uvs = new Vector2[nv];
+                for (int i = 0; i < nv; ++i)
                 {
-                    Vector3f n3 = mesh.GetVertexNormal(vid);
-                    nf = new Vector3(n3.x, n3.y, n3.z);
+                    int si = 2 * i;
+                    float ux = srcU[si];
+                    float uy = flipV ? 1.0f - srcU[si + 1] : srcU[si + 1];
+                    if (reject && (!float.IsFinite(ux) || !float.IsFinite(uy)))
+                        throw new ArgumentException($"DMesh3 compact vertex {i} UV is non-finite.", paramName);
+                    uvs[i] = new Vector2(ux, uy);
                 }
-                if (reject && !IsFinite(nf))
-                    throw new ArgumentException($"DMesh3 vertex {vid} normal is non-finite.", nameof(mesh));
-                n = nf;
             }
 
-            Vector2? uv = null;
-            if (builder.HasUVs)
+            Color[]? colors = null;
+            if (buf.Colors != null)
             {
-                Vector2f u = mesh.GetVertexUV(vid);
-                Vector2 uvf = new Vector2(u.x, flipV ? 1.0f - u.y : u.y);
-                if (reject && (!float.IsFinite(uvf.X) || !float.IsFinite(uvf.Y)))
-                    throw new ArgumentException($"DMesh3 vertex {vid} UV is non-finite.", nameof(mesh));
-                uv = uvf;
+                float[] srcC = buf.Colors;
+                colors = new Color[nv];
+                for (int i = 0; i < nv; ++i)
+                {
+                    int si = 3 * i;
+                    float r = srcC[si], g = srcC[si + 1], b = srcC[si + 2];
+                    if (reject && (!float.IsFinite(r) || !float.IsFinite(g) || !float.IsFinite(b)))
+                        throw new ArgumentException($"DMesh3 compact vertex {i} color is non-finite.", paramName);
+                    colors[i] = new Color(r, g, b, 1.0f);
+                }
             }
 
-            Color? c = null;
-            if (builder.HasColors)
-            {
-                Vector3f col = mesh.GetVertexColor(vid);
-                Color cf = new Color(col.x, col.y, col.z, 1.0f);
-                if (reject && (!float.IsFinite(cf.R) || !float.IsFinite(cf.G) || !float.IsFinite(cf.B) || !float.IsFinite(cf.A)))
-                    throw new ArgumentException($"DMesh3 vertex {vid} color is non-finite.", nameof(mesh));
-                c = cf;
-            }
-
-            return builder.AddVertex(pf, n, uv, c);
+            return new GodotSurfaceData(vertices, buf.Indices, groupId, normals, null, uvs, colors);
         }
 
-        static int GetOrAddPolyVertex(
-            int vid,
-            DPolyMesh polyMesh,
-            Vector3[]? vertexNormals,
-            Dictionary<int, int> map,
-            SurfaceBuilder builder,
-            Vector3d offset,
-            bool reject)
+        internal static Vector3[] UnpackVector3(float[] flat, int count, bool reject, string label, string paramName)
         {
-            if (map.TryGetValue(vid, out int existing))
-                return existing;
-            Vector3d p = polyMesh.GetVertex(vid);
-            Vector3 pf = p.ToGodot(offset);
-            if (reject && !IsFinite(pf))
-                throw new ArgumentException($"DPolyMesh vertex {vid} overflows float after applying OriginOffset.", nameof(polyMesh));
-            Vector3? n = vertexNormals != null ? vertexNormals[vid] : (Vector3?)null;
-            int added = builder.AddVertex(pf, n, null, null);
-            map[vid] = added;
-            return added;
+            if (count == 0)
+                return Array.Empty<Vector3>();
+            var dst = new Vector3[count];
+            for (int i = 0; i < count; ++i)
+            {
+                int si = 3 * i;
+                float x = flat[si], y = flat[si + 1], z = flat[si + 2];
+                if (reject && (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z)))
+                    throw new ArgumentException($"{label} at compact index {i} is non-finite or overflows float.", paramName);
+                dst[i] = new Vector3(x, y, z);
+            }
+            return dst;
         }
 
         static void ValidateSurface(GodotSurfaceData s, int surfaceIndex, bool reject)
@@ -828,57 +922,6 @@ namespace g3
             return BitConverter.Int64BitsToDouble((long)Math.Clamp(2046 - exponent, 1, 2046) << 52);
         }
 
-        sealed class SurfaceBuilder
-        {
-            readonly int faceGroupId;
-            readonly List<Vector3> vertices;
-            readonly List<Vector3>? normals;
-            readonly List<Vector2>? uvs;
-            readonly List<Color>? colors;
-            readonly List<int> indices;
-
-            public bool HasNormals => normals != null;
-            public bool HasUVs => uvs != null;
-            public bool HasColors => colors != null;
-
-            public SurfaceBuilder(int faceGroupId, bool hasNormals, bool hasUVs, bool hasColors, int vCap = 0, int iCap = 0)
-            {
-                this.faceGroupId = faceGroupId;
-                vertices = vCap > 0 ? new List<Vector3>(vCap) : new List<Vector3>();
-                normals = hasNormals ? (vCap > 0 ? new List<Vector3>(vCap) : new List<Vector3>()) : null;
-                uvs = hasUVs ? (vCap > 0 ? new List<Vector2>(vCap) : new List<Vector2>()) : null;
-                colors = hasColors ? (vCap > 0 ? new List<Color>(vCap) : new List<Color>()) : null;
-                indices = iCap > 0 ? new List<int>(iCap) : new List<int>();
-            }
-
-            public int AddVertex(Vector3 v, Vector3? n, Vector2? uv, Color? c)
-            {
-                int id = vertices.Count;
-                vertices.Add(v);
-                normals?.Add(n ?? Vector3.Up);
-                uvs?.Add(uv ?? Vector2.Zero);
-                colors?.Add(c ?? Colors.White);
-                return id;
-            }
-
-            public void AddTriangle(int a, int b, int c)
-            {
-                indices.Add(a);
-                indices.Add(b);
-                indices.Add(c);
-            }
-
-            public GodotSurfaceData Build()
-                => new GodotSurfaceData(
-                    vertices.ToArray(),
-                    indices.ToArray(),
-                    faceGroupId,
-                    normals?.ToArray(),
-                    null,
-                    uvs?.ToArray(),
-                    colors?.ToArray());
-        }
-
         /// <summary>
         /// Deterministic vertex welder operating strictly in local coordinates so <see cref="GodotMeshImportOptions.OriginOffset"/>
         /// never degrades weld precision. Picks the lowest-index representative within Euclidean distance <c>tol</c>.
@@ -887,6 +930,8 @@ namespace g3
         {
             readonly int[] canonicalFlat;
             readonly int[] flatToMeshId;
+
+            public int UniqueVertexCount { get; }
 
             public VertexWelder(IReadOnlyList<GodotSurfaceData> surfaces, double tol)
             {
@@ -924,6 +969,7 @@ namespace g3
 
                 if (tol == 0.0)
                 {
+                    int unique = 0;
                     var exact = new Dictionary<(double, double, double), int>(total);
                     for (int i = 0; i < total; ++i)
                     {
@@ -934,8 +980,10 @@ namespace g3
                         {
                             exact[key] = i;
                             canonicalFlat[i] = i;
+                            unique++;
                         }
                     }
+                    UniqueVertexCount = unique;
                     return;
                 }
 
@@ -945,6 +993,7 @@ namespace g3
                 bool canUseGrid = double.IsFinite(maxExtent) && (hugeTol || maxExtent == 0.0 || maxExtent / tol <= 1e13);
                 if (canUseGrid)
                 {
+                    int unique = 0;
                     var grid = new Dictionary<(long, long, long), List<int>>(total);
                     for (int i = 0; i < total; ++i)
                     {
@@ -975,6 +1024,7 @@ namespace g3
                         else
                         {
                             canonicalFlat[i] = i;
+                            unique++;
                             var key = (cx, cy, cz);
                             if (!grid.TryGetValue(key, out List<int>? list))
                             {
@@ -984,6 +1034,7 @@ namespace g3
                             list.Add(i);
                         }
                     }
+                    UniqueVertexCount = unique;
                     return;
                 }
 
@@ -1007,6 +1058,7 @@ namespace g3
                 for (int sk = 0; sk < total; ++sk)
                     sortedX[sk] = pts[order[sk]].x;
 
+                int sweepUnique = 0;
                 double searchPad = tol <= double.MaxValue * 0.5 ? tol * 1.01 : double.PositiveInfinity;
                 for (int i = 0; i < total; ++i)
                 {
@@ -1037,7 +1089,10 @@ namespace g3
                         }
                     }
                     canonicalFlat[i] = best;
+                    if (best == i)
+                        sweepUnique++;
                 }
+                UniqueVertexCount = sweepUnique;
             }
 
             public bool TryGetExistingMeshId(int flatIdx, out int meshVid)

@@ -5,10 +5,10 @@ Optional Godot 4 C# interop package for [geometry3Sharp](https://github.com/Harm
 ## Features
 
 - **Math conversions (`GodotMathInterop`):** bidirectional helpers between `g3` (`Vector2f/d`, `Vector3f/d`, `Vector4f/d`, `Quaternionf/d`, `Matrix3f/d`, `Frame3f/d`, `AxisAlignedBox2f/2d/3f/3d`, `Plane3f/d`, `Colorf/b`) and `Godot` (`Vector2`, `Vector3`, `Vector4`, `Quaternion`, `Basis`, `Transform3D`, `Rect2`, `Aabb`, `Plane`, `Color`), including `OriginOffset` overloads for UTM and large coordinates.
-- **Mesh conversion (`GodotMeshData`):** pure managed, headless-testable compact single-pass export from `DMesh3` and `DPolyMesh` (preserving normals, UVs, colors, multi-surface face groups sorted deterministically by `FaceGroupId`, sparse post-deletion IDs) and validated import back to `DMesh3` with optional deterministic vertex welding.
-- **Collision helpers (`GodotCollisionData`):** pure managed extraction of convex hull point arrays from `ConvexHull3` and `MeshConvexDecomposition` / convex `DMesh3` pieces, plus flat triangle-soup arrays for `ConcavePolygonShape3D`.
+- **Mesh conversion (`GodotMeshData`):** pure managed, headless-testable export from `DMesh3` and `DPolyMesh` and bulk import back to `DMesh3` backed by `DMesh3Buffers` (preserving normals, UVs, colors, multi-surface face groups sorted deterministically by `FaceGroupId`, sparse post-deletion IDs, and optional deterministic vertex welding).
+- **Collision helpers (`GodotCollisionData`):** pure managed extraction of convex hull point arrays from `ConvexHull3` and `MeshConvexDecomposition` / convex `DMesh3` pieces, plus `DMesh3Buffers`-backed flat triangle-soup arrays for `ConcavePolygonShape3D`.
 - **2D polygon and path helpers (`GodotPolygon2dInterop`):** bidirectional conversions for `Polygon2d`, `GeneralPolygon2d` (`GodotPolygonWithHoles`), `PolyLine2d`, `AxisAlignedBox2f/2d`, `Visibility2dResult`, and `NavPathResult` with optional `flipY` and `originOffset`.
-- **Runtime resource glue (`GodotResourceExtensions`):** thin extensions turning `GodotMeshData` / `DMesh3` into `ArrayMesh` (and back) and collision arrays into `ConvexPolygonShape3D[]` / `ConcavePolygonShape3D`.
+- **Runtime resource glue (`GodotResourceExtensions`):** thin extensions turning `GodotMeshData` / `DMesh3` into `ArrayMesh` (and back), updating an existing `ArrayMesh` in place (`UpdateArrayMesh`), and building `ConvexPolygonShape3D[]` / `ConcavePolygonShape3D`.
 
 ## Coordinate, Winding & Precision Conventions
 

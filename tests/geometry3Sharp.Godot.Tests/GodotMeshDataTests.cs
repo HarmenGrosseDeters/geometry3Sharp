@@ -589,5 +589,50 @@ namespace geometry3Sharp.Godot.Tests
             GodotMeshData colData = col.ToGodotMeshData();
             Assert.All(colData.Surfaces[0].Normals!, n => Assert.Equal(Vector3.Zero, n));
         }
+
+        [Fact]
+        public void DMesh3BuffersParity_Vector3Layout_AndNonManifoldDPolyMesh()
+        {
+            // Verify Godot.Vector3 memory layout matches packed float3 expected by DMesh3Buffers.CopyTriangleSoup.
+            Assert.Equal(3 * sizeof(float), System.Runtime.CompilerServices.Unsafe.SizeOf<Vector3>());
+            var probe = new[] { new Vector3(1.25f, -2.5f, 3.75f) };
+            ReadOnlySpan<float> floats = System.Runtime.InteropServices.MemoryMarshal.Cast<Vector3, float>(probe.AsSpan());
+            Assert.Equal(1.25f, floats[0]);
+            Assert.Equal(-2.5f, floats[1]);
+            Assert.Equal(3.75f, floats[2]);
+
+            // Multi-group mesh export matches DMesh3Buffers.ToSurfaceBuffersByGroupFloat indices and positions bit-for-bit.
+            DMesh3 cube = MakeAttributedCube(Vector3d.Zero, 2.0, multiGroup: true);
+            GodotMeshData gData = cube.ToGodotMeshData(new GodotMeshExportOptions { FlipWinding = true, SplitByFaceGroups = true });
+            var rawSurfaces = DMesh3Buffers.ToSurfaceBuffersByGroupFloat(cube, new MeshBufferExportOptions { FlipTriangleWinding = true, OmitUnusedVertices = true });
+            Assert.Equal(rawSurfaces.Count, gData.Surfaces.Count);
+            for (int i = 0; i < rawSurfaces.Count; ++i)
+            {
+                Assert.Equal(rawSurfaces[i].GroupId, gData.Surfaces[i].FaceGroupId);
+                Assert.Equal(rawSurfaces[i].Buffers.Indices, gData.Surfaces[i].Indices);
+                Assert.Equal(rawSurfaces[i].Buffers.VertexCount, gData.Surfaces[i].Vertices.Length);
+                for (int vi = 0; vi < gData.Surfaces[i].Vertices.Length; ++vi)
+                {
+                    Assert.Equal(rawSurfaces[i].Buffers.Positions[3 * vi], gData.Surfaces[i].Vertices[vi].X);
+                    Assert.Equal(rawSurfaces[i].Buffers.Positions[3 * vi + 1], gData.Surfaces[i].Vertices[vi].Y);
+                    Assert.Equal(rawSurfaces[i].Buffers.Positions[3 * vi + 2], gData.Surfaces[i].Vertices[vi].Z);
+                }
+            }
+
+            // Non-manifold DPolyMesh (3 triangles sharing edge 0-1) preserves all 3 faces across groups via SplitVertices.
+            var nmPoly = new DPolyMesh();
+            nmPoly.AppendVertex(0, 0, 0);
+            nmPoly.AppendVertex(1, 0, 0);
+            nmPoly.AppendVertex(0, 1, 0);
+            nmPoly.AppendVertex(0, -1, 0);
+            nmPoly.AppendVertex(0, 0, 1);
+            nmPoly.AppendTriangle(0, 1, 2, group: 10);
+            nmPoly.AppendTriangle(0, 1, 3, group: 20);
+            nmPoly.AppendTriangle(0, 1, 4, group: 30);
+            GodotMeshData nmData = nmPoly.ToGodotMeshData();
+            Assert.Equal(3, nmData.Surfaces.Count);
+            Assert.Equal(new[] { 10, 20, 30 }, new[] { nmData.Surfaces[0].FaceGroupId, nmData.Surfaces[1].FaceGroupId, nmData.Surfaces[2].FaceGroupId });
+            Assert.Equal(3, nmData.TotalTriangleCount);
+        }
     }
 }
