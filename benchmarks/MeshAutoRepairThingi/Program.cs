@@ -131,7 +131,7 @@ static class Program
 
         bool applyOk = false;
         string exceptionStr = null;
-        double lostPiece = double.NaN, filledPiece = double.NaN;
+        double lostPiece = double.NaN, filledPiece = double.NaN, piecesMs = double.NaN;
         string path = null, marks = null, marksBefore = null, reason = null;   // (robust only)
         double effRepairTol = 0.0;
         double effMinEdge = 0.0;
@@ -146,6 +146,7 @@ static class Program
                 path = robust.ResultPath.ToString();
                 marks = robust.ResultLosses.ToString();
                 marksBefore = robust.MarksBefore.ToString();
+                piecesMs = robust.PhaseMilliseconds.TryGetValue("lost_pieces", out long pm) ? pm : double.NaN;
                 lostPiece = robust.LostPieceLength;
                 filledPiece = robust.FilledPieceLength;
                 reason = Sanitize(robust.ResultReason);
@@ -193,6 +194,7 @@ static class Program
             ("path", JsonStr(path)),
             ("marks", JsonStr(marks)),
             ("marks_before", JsonStr(marksBefore)),
+            ("pieces_ms", double.IsNaN(piecesMs) ? "null" : FmtDouble(piecesMs)),
             ("lost_piece", double.IsNaN(lostPiece) ? "null" : FmtDouble(lostPiece)),
             ("filled_piece", double.IsNaN(filledPiece) ? "null" : FmtDouble(filledPiece)),
             ("reason", JsonStr(reason)),
