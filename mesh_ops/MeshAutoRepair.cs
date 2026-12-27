@@ -122,13 +122,23 @@ namespace gs
             // the scale of the other small lengths (degenerate hole loops, the offset of the occlusion test points):
             // relative, also if RepairTolerance is set (it is the merge distance only); Absolute: as in 1.0.324
             sizeTolerance = absolute ? MathUtil.ZeroTolerancef : relRepair;
-            // coordinates of a file with 32-bit numbers (STL) are off by up to half a unit in the last of 24 places: how far a corner can lie beside the edge it was on
-            // (for ToleranceMode Relative; at most 1/1000 of the median edge length)
-            fileRounding = absolute || !MathUtil.IsFinite(magnitude) ? 0 : Math.Min(magnitude / (1 << 22), 0.1 * cap);
+            // how far rounding to 32-bit numbers (an STL file) moves a corner off the edge it was on; only where all coordinates are such numbers, and at most 1/1000 of the
+            // median edge length
+            fileRounding = absolute == false && MathUtil.IsFinite(magnitude) && has_float_coordinates() ? Math.Min(magnitude / (1 << 22), 0.1 * cap) : 0;
             // (at least the floor: far from the origin 1/100 of it would round away)
             normalOffset = absolute ? 0.01 * MathUtil.ZeroTolerancef : Math.Max(0.01 * relRepair, floor);
         }
         double fileRounding, sizeTolerance = MathUtil.ZeroTolerancef, normalOffset = 0.01 * MathUtil.ZeroTolerancef;
+
+        bool has_float_coordinates()
+        {
+            foreach (int vid in Mesh.VertexIndices()) {
+                Vector3d v = Mesh.GetVertex(vid);
+                if ((float)v.x != v.x || (float)v.y != v.y || (float)v.z != v.z)
+                    return false;
+            }
+            return true;
+        }
 
         // factor * diag, at most cap, at least floor; a mesh without a finite size gets the 1.0.324 value
         static double relative_tolerance(double factor, double diag, double cap, double floor, double fallback)

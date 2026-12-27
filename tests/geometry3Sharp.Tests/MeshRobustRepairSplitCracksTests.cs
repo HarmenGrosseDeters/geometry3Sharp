@@ -156,6 +156,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(splits, new MeshAutoRepair(m).SplitCracksForTests());
         }
 
+        // a corner beside the edge by rounding to 32-bit numbers, and by the same distance in a file with 64-bit ones: far from the origin the distance is large, and there it is no rounding
+        [Theory]
+        [InlineData(0.0, 2)]
+        [InlineData(1e-9, 0)]
+        public void OnlyFloatCoordinates_AllowForTheirRounding(double shift, int splits)
+        {
+            var m = new DMesh3();
+            int a = m.AppendVertex(new Vector3d(1024, 0, 0)), b = m.AppendVertex(new Vector3d(1028, 0, 0)), c = m.AppendVertex(new Vector3d(1026, 3 + shift, 0));
+            int d = m.AppendVertex(new Vector3d(1025, -1.0 / 8192, 0)), e = m.AppendVertex(new Vector3d(1027, 0, 0)), f = m.AppendVertex(new Vector3d(1026, -3, 0));
+            m.AppendTriangle(a, b, c);
+            m.AppendTriangle(e, d, f);
+            Assert.Equal(splits, new MeshAutoRepair(m).SplitCracksForTests());
+        }
+
         // a corner is the end of two edges of its side: the other side is split there once
         [Fact]
         public void ACornerBetweenTwoEdges_SplitsTheOtherSideOnce()
