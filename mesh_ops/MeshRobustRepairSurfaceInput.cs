@@ -167,7 +167,7 @@ namespace gs
                 return false;
             // (what the wrap cannot reach is solid in it: the hollow space of another body, which the grid keeps. It lies in the solid, so no mark for lost surface sees it)
             if (MeshRobustRepairHollows.HasInnerShell(reading)) {
-                MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, given, wrap.Mesh, wrap: true);
+                MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, given, wrap.Mesh);
                 if (counts.Filled - counts.Thin > HollowSpacesFilled - ThinHollowSpacesFilled)
                     return false;
             }
@@ -271,7 +271,7 @@ namespace gs
             take_attempt(wrap);
             // (what describes the replaced repair and is not in take_attempt)
             AcceptedAsGiven = ResolvedOpenInput = HollowSpacesPutBack = TopologyChanged = false;
-            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = HollowSpacesAcrossBodies = 0;
+            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = WallsUnderAHole = 0;
             ThinComponentsRemoved = 0;
             ThinComponentsArea = 0;
             GenusBefore = GenusAfter = double.NaN;
@@ -348,7 +348,7 @@ namespace gs
         // One that is stored twice counts once: a copy that is turned (a face to be seen from both sides) would cancel the winding number of the solid that it bounds
         internal static DMesh3 weld(DMesh3 given)
         {
-            var m = new DMesh3();
+            var m = DMesh3.WithoutNormals();
             var at = new Dictionary<Vector3d, int>();
             var known = new HashSet<Index3i>();
             Func<Vector3d, int> vertex = (p) => {

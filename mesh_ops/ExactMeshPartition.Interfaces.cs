@@ -85,7 +85,7 @@ namespace g3
         /// <returns>The wall; empty when there is none or without a successful <see cref="Compute"/>.</returns>
         public DMesh3 ExtractInterface(int materialId, int otherId)
         {
-            return Complex == null ? new DMesh3() : extract_interface(Complex, InterfaceMaterials, materialId, otherId);
+            return Complex == null ? DMesh3.WithoutNormals() : extract_interface(Complex, InterfaceMaterials, materialId, otherId);
         }
 
         internal static DMesh3 extract_interface(NTMesh3 complex, Index2i[] materials, int materialId, int otherId)

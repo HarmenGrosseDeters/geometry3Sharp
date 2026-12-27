@@ -287,7 +287,29 @@ namespace g3cli.Tests
             var o = new JsonObject();
             Commands.AddLosses(o, repair);
             Assert.Equal(new[] { "unclear_hollow_space" }, o["result_losses"].AsArray().Select(S));
-            Assert.Equal("a wall in several bodies together was read as a hollow space, it can also be a body stored inside out: 1", Commands.LossWarning(repair));
+            Assert.Equal("a wall that lies in several bodies together is that of a hollow space or a body stored inside out, and the result has one of the two: 1", Commands.LossWarning(repair));
+        }
+
+        [Fact]
+        public void LossWarning_NamesAWallUnderAHole()
+        {
+            // a box with a large hole in its top, and under it a closed box that runs inward: a hollow space, or a box stored inside out
+            DMesh3 a = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, Vector3d.One), EdgeVertices = 9, NoSharedVertices = false }.Generate().MakeDMesh();
+            foreach (int t in a.TriangleIndices().ToArray()) {
+                Vector3d c = a.GetTriCentroid(t);
+                if (c.z > 0.99 && Math.Abs(c.x) < 0.75 && Math.Abs(c.y) < 0.75)
+                    a.RemoveTriangle(t);
+            }
+            DMesh3 box = new GridBox3Generator() { Box = new Box3d(new Vector3d(0, 0, 0.74), new Vector3d(0.5, 0.5, 0.2)), EdgeVertices = 2, NoSharedVertices = false }.Generate().MakeDMesh();
+            if (MeshMeasurements.VolumeArea(box, box.TriangleIndices(), box.GetVertex).x > 0)
+                box.ReverseOrientation();
+            new MeshEditor(a).AppendMesh(box);
+            var repair = new MeshRobustRepair(a) { MarkLostSurface = false };
+            Assert.True(repair.Apply(), repair.ResultReason);
+            var o = new JsonObject();
+            Commands.AddLosses(o, repair);
+            Assert.Equal(new[] { "unclear_hollow_space" }, o["result_losses"].AsArray().Select(S));
+            Assert.Equal("a closed wall that runs inward under a hole of the surface around it is that of a hollow space or a body stored inside out, and the result has one of the two: 1", Commands.LossWarning(repair));
         }
 
         [Fact]
@@ -644,7 +666,8 @@ namespace g3cli.Tests
             Assert.Equal(1, (int)r["hollow_spaces_filled"]);
             Assert.Equal(0, (int)r["thin_hollow_spaces_filled"]);
             Assert.Equal(0, (int)r["unclear_shells_filled"]);
-            Assert.Equal(0, (int)r["hollow_spaces_across_bodies"]);
+            Assert.Equal(0, (int)r["walls_across_bodies"]);
+            Assert.Equal(0, (int)r["walls_under_a_hole"]);
             Assert.Equal(0, (int)r["lost_parts_put_back"]);
             Assert.False((bool)r["solidify_resolved"]);
             Assert.False((bool)r["hollow_spaces_put_back"]);

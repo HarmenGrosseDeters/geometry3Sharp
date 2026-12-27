@@ -641,8 +641,8 @@ namespace gs
             /// </summary>
             EnclosedSpace = 1024,
             /// <summary>
-            /// a wall that lies in several bodies of the input together, eg across the joint of two that touch, was read as that of a hollow space (HollowSpacesAcrossBodies). It can also be a body stored inside
-            /// out, whose solid is then missing in the result; the input does not say which. Mostly nothing is lost: look at such a result where it matters
+            /// the input has a closed wall that is that of a hollow space or a body stored inside out, and does not say which: one that lies in several bodies together, eg across the joint of two that
+            /// touch (WallsAcrossBodies), or one that runs inward under a hole of the surface around it (WallsUnderAHole). The result has one of the two: look at it where that matters
             /// </summary>
             UnclearHollowSpace = 2048
         }
@@ -1146,7 +1146,7 @@ namespace gs
             lostFarRejected = false;
             reset_outputs();
             ComponentsFlippedByNesting = 0;
-            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = HollowSpacesAcrossBodies = 0;
+            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = WallsAcrossBodies = WallsUnderAHole = 0;
             HollowsAskedTwice = false;
             HollowSpacesPutBack = false;
             ResultVolumeIoU = MeasuredVolumeIoU = ResultVolumeMissing = ResultVolumeExtra = double.NaN;
@@ -1174,7 +1174,7 @@ namespace gs
             if (ConfigureRepair == null)
                 return true;
             try {
-                var probe = new MeshAutoRepair(new DMesh3());
+                var probe = new MeshAutoRepair(DMesh3.WithoutNormals());
                 ConfigureRepair(probe);
                 return probe.ToleranceMode != MeshAutoRepair.ToleranceModes.Absolute;
             } catch (Exception) {
@@ -1615,7 +1615,8 @@ namespace gs
             // (HollowSpacesFilled: a copy, apply_checked() may change the input in place; null without a shell that may lie inside another, the common case)
             DMesh3 hollowGiven = MeshRobustRepairHollows.HasInnerShell(givenWelded ?? Mesh) ? new DMesh3(Mesh) : null;
             DMesh3 hollowReading = hollowGiven == null ? null : givenWelded ?? hollowGiven;
-            MeshRobustRepairHollowsAcross across = MeshRobustRepairHollowsAcross.Find(givenWelded ?? Mesh, CancelF);
+            // (of the input alone: it stays where another attempt takes the place of this one)
+            WallsAcrossBodies = MeshRobustRepairWallsAcross.Count(givenWelded ?? Mesh, CancelF);
             DMesh3 nestedReading, nestedUnion;
             int nested, nestedOutward;
             MeshPostRepairCleanup.NestingReadingsOutwardCached(givenWelded ?? Mesh, out nestedReading, out nestedUnion, out nested, out nestedOutward, applyCache?.Inverted);
@@ -1640,13 +1641,9 @@ namespace gs
                 end_phase("bodies");
             }
             MeshRobustRepairHollows.Counts? hollowCounts = null;
-            // (a wrap has solid around every wall, and a grid result that filled an open space of the file has it around a body that stands in that space, too: there the result does not say
-            // what a wall under a hole is. The steps after this one take the wrap for such a grid result)
-            bool solidEverywhere = UsedAlphaWrap || (ok && hollowReading != null && UsedSolidify && Solidify != null
-                && MeshRobustRepairFilledOpenings.Share(hollowGiven, Mesh, CancelF, Solidify.UsedCellSize * Solidify.RefineFactor) > FilledSpaceLimit);
             // (#3248) the walls of the hollow spaces that the result fills are put back, before the check for lost parts, which asks for pieces of them too
             if (ok && hollowReading != null && NoHollowsPutBack == false) {
-                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before, RepairsAWall, resolves, solidEverywhere);
+                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before, RepairsAWall, resolves);
                 if (withWalls == null)
                     hollowCounts = before;      // (the same result: not asked again)
                 HollowSpacesPutBack = withWalls != null;
@@ -1689,20 +1686,20 @@ namespace gs
             }
             // (what could not be put back is refused, owner 2026-12-22)
             if (hollowReading != null && ResultPath != ResultPaths.None && Mesh.TriangleCount > 0) {
-                MeshRobustRepairHollows.Counts counts = hollowCounts ?? MeshRobustRepairHollows.Count(hollowReading, hollowGiven, Mesh, wrap: solidEverywhere);
+                MeshRobustRepairHollows.Counts counts = hollowCounts ?? MeshRobustRepairHollows.Count(hollowReading, hollowGiven, Mesh);
                 HollowsAskedTwice = NoHollowsPutBack == false && hollowCounts == null;
                 thinWalls.RemoveAll(counts.HasThin);
                 HollowSpacesFilled = counts.Filled;
                 ThinHollowSpacesFilled = counts.Thin;
                 UnclearShellsFilled = counts.Unclear;
+                // (a wrap has solid around every wall, wherever that stands)
+                WallsUnderAHole = UsedAlphaWrap ? 0 : counts.UnderHole;
                 if (counts.Filled > counts.Thin && RefuseFilledHollows) {
                     ResultReason = ResultReason == "" ? HollowFilled : HollowFilled + "; " + ResultReason;
                     ok = false;
                 }
                 end_phase("hollows_check");
             }
-            if (across != null && ResultPath != ResultPaths.None && Mesh.TriangleCount > 0)
-                HollowSpacesAcrossBodies = across.CountKept(Mesh);
             HollowSpacesFilled += thinWalls.Count;
             ThinHollowSpacesFilled += thinWalls.Count;
             // (such an input with a body inside out that could not be turned: the result, solid where the winding number is positive, does not have it)
@@ -2008,7 +2005,7 @@ namespace gs
                     // (#3824) the repair stage removed all of the others, as it does in an input repaired as a whole: the clean parts are the result
                     looseTrianglesDropped = false;
                     LooseTrianglesLeftOut = restTriangles;
-                    Mesh = new DMesh3();
+                    Mesh = DMesh3.WithoutNormals();
                     ResultReason = FallbackReason = "";
                     ok = true;
                 }
@@ -2028,7 +2025,7 @@ namespace gs
                 else {
                     // (a new mesh: the result of the others may be the Result of the solidify or the wrap, which stay as they were)
                     var union = new DMesh3(Mesh);
-                    MeshEditor.Append(union, passed);
+                    MeshEditor.AppendKeepingNormals(union, passed);
                     Mesh = union;
                 }
             }
@@ -2502,10 +2499,15 @@ namespace gs
         /// </summary>
         public int UnclearShellsFilled { get; private set; }
         /// <summary>
-        /// the number of hollow spaces in Mesh whose wall lies in several bodies of the last Apply()'s input together and in none of them alone, eg across the joint of two bodies that touch. The wall can
-        /// also be a body inside out; the input does not say which, and the repair takes it for a hollow space, as the winding number of the file does. Above 0 ResultLosses has UnclearHollowSpace
+        /// the number of walls of the last Apply()'s input that lie in several bodies of the other orientation together and in none of them alone, eg across the joint of two bodies that touch. Each is that of a
+        /// hollow space or a body stored inside out; the input does not say which, and Mesh has the one or the other. 0 without a result. Above 0 ResultLosses has UnclearHollowSpace
         /// </summary>
-        public int HollowSpacesAcrossBodies { get; private set; }
+        public int WallsAcrossBodies { get; private set; }
+        /// <summary>
+        /// the number of closed walls of the last Apply()'s input that run inward under a hole of the surface around them, and that Mesh has empty, or solid with solid around it. Each is a body stored inside out, eg
+        /// in front of an open surface, or the wall of a hollow space; the input does not say which, and Mesh has the one or the other. Above 0 ResultLosses has UnclearHollowSpace. 0 for an alpha wrap, which has solid around every wall
+        /// </summary>
+        public int WallsUnderAHole { get; private set; }
 
         /// <summary>
         /// ResultReason of an Apply() that is false because the input has an outward shell inside an outward one (#2609) whose volume is more than half

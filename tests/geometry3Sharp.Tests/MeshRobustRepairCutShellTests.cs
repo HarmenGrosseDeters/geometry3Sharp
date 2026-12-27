@@ -159,7 +159,7 @@ namespace geometry3Sharp.Tests
                 Assert.False(WindingContouring.InsideOutAsAWhole(Invariance.Transformed(input, sim)), sim.Name);
         }
 
-        /// <summary> the pieces of the shell are several bodies around the hollow: the file does not say whether its wall is one or a body inside out, so HollowSpacesAcrossBodies names it </summary>
+        /// <summary> the pieces of the shell are several bodies around the hollow: the file does not say whether its wall is one or a body inside out, so WallsAcrossBodies names it </summary>
         [Theory]
         [InlineData(0.005, 1)]
         [InlineData(0, 0)]
@@ -168,7 +168,7 @@ namespace geometry3Sharp.Tests
             var r = new MeshRobustRepair(Together(gap > 0 ? Halves(gap) : Box(1, 4), Box(Half, 2, true)));
             Assert.True(r.Apply(), r.ResultReason);
             Assert.InRange(Invariance.Volume(r.Mesh), HollowBody - 0.05, HollowBody + 0.05);
-            Assert.Equal(across, r.HollowSpacesAcrossBodies);
+            Assert.Equal(across, r.WallsAcrossBodies);
             Assert.Equal(0, r.HollowSpacesFilled);
         }
 

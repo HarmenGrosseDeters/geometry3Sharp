@@ -1585,7 +1585,7 @@ namespace g3
 
         public DMesh3 Deconstruct()
         {
-            DMesh3 m = new DMesh3();
+            DMesh3 m = DMesh3.WithoutNormals();
             foreach ( Index3i tri in Triangles() ) {
                 m.AppendTriangle(m.AppendVertex(GetVertex(tri.a)), m.AppendVertex(GetVertex(tri.b)), m.AppendVertex(GetVertex(tri.c)));
             }

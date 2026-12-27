@@ -144,7 +144,9 @@ namespace gs
             if (ok && RefuseOpenSurfaces == false && lost_too_much(given))
                 ok = false;
             // (last: a mark for the reader, no step asks for it)
-            if (HollowSpacesAcrossBodies > 0)
+            if (ResultPath == ResultPaths.None || Mesh.TriangleCount == 0)
+                WallsAcrossBodies = 0;
+            if (WallsAcrossBodies > 0 || WallsUnderAHole > 0)
                 ResultLosses |= Losses.UnclearHollowSpace;
             resultTree = null;
             check_read_copy();
@@ -264,7 +266,7 @@ namespace gs
         {
             if (CancelF() || (ExactResolveMaxPairs > 0 && MeshRepairMetrics.SelfIntersectionPairsAtMost(m, ExactResolveMaxPairs).Count > ExactResolveMaxPairs))
                 return null;
-            var resolve = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+            var resolve = new ExactMeshBoolean(m, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                 SafeRounding = SafeRounding, RoundingMaxDisplacement = RoundingMaxDisplacement, RoundingUlpFactor = RoundingUlpFactor,
                 RoundingAbsoluteTolerance = RoundingAbsoluteTolerance, StrictRounding = StrictRounding,
                 RoundingMaxPairTests = RoundingMaxPairTests, RoundingPairTestsDefectScale = RoundingPairTestsDefectScale,
@@ -301,7 +303,7 @@ namespace gs
                 tree = tree ?? new DMeshAABBTree3(Mesh, true);
                 if (Array.Exists(part.Samples, p => Math.Abs(tree.FastWindingNumber(p)) > 0.5))
                     continue;
-                MeshEditor.Append(whole = whole ?? new DMesh3(Mesh), solid);
+                MeshEditor.AppendKeepingNormals(whole = whole ?? new DMesh3(Mesh), solid);
                 ++count;
             }
             if (whole != null)

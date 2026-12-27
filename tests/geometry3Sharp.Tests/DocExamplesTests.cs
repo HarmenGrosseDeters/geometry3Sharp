@@ -1284,6 +1284,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void EnvelopeTetExample_FillsTheBallAndLeavesTheHollowEmpty()
+        {
+            TetMesh3 tets = EnvelopeTetExample.Run(out string why);
+            Assert.True(tets != null, why);
+            Assert.Null(TetMeshQuality.NotValidReason(tets));
+            // (a ball of radius 10 less one of radius 6: 3284; the meshes have a little less)
+            double volume = 0; foreach (Index4i t in tets.Tets) volume += System.Math.Abs((tets.Vertices[t.b] - tets.Vertices[t.a]).Dot((tets.Vertices[t.c] - tets.Vertices[t.a]).Cross(tets.Vertices[t.d] - tets.Vertices[t.a]))) / 6;
+            Assert.InRange(volume, 3000, 3300);
+            Assert.InRange(tets.Tets.Count, 1, 10000);
+        }
+
+        [Fact]
         public void VolumetricUntanglerExample_UntanglesTangledTetGrid()
         {
             VolumetricUntangleResult res = VolumetricUntanglerExample.Run();
@@ -2658,6 +2670,22 @@ namespace geometry3Sharp.Tests
             Assert.Single(ext.BeamLattices);
             Assert.True(latticeMesh.IsClosed());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(latticeMesh, checkSelfIntersections: true));
+        }
+
+        [Fact]
+        public void SolidOpsFacadeExample_RunsSafeSolidAndMeshFacade()
+        {
+            var (result, summary) = SolidOpsFacadeExample.RunSolidWorkflow();
+            Assert.NotNull(result);
+            Assert.NotNull(summary);
+            Assert.True(summary.IsClosed);
+            Assert.Equal(0, summary.BoundaryEdgeCount);
+            Assert.True(result.HasVertexNormals);
+            Assert.True(result.TriangleCount <= 48);
+            Assert.True(Invariance.AllFinite(result));
+            Assert.Equal("", summary.NotCleanReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(result, checkSelfIntersections: true));
+            Assert.Equal(10.0, summary.Volume, 6);
         }
     }
 }
