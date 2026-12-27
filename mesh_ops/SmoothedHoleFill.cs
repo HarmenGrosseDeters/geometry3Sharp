@@ -821,7 +821,10 @@ namespace gs
                 int before = undo.Count;
                 foreach (int eid in work)
                     if (bend(mesh, eid) > MaxSeamAngleDeg) try_unfold_by_flip(mesh, eid, undo);
-                if (undo.Count == before && !work.Any(eid => try_unfold_by_move(mesh, eid, fill, undo))) break;
+                if (undo.Count > before) continue;
+                foreach (int eid in work)
+                    if (bend(mesh, eid) > MaxSeamAngleDeg) try_unfold_by_move(mesh, eid, fill, undo);
+                if (undo.Count == before) break;
             }
             return undo;
         }
