@@ -487,6 +487,239 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, o.UncertifiedTriangles);
         }
 
+        // the side of the block away from the plate
+        static readonly Vector3d Away = Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 25) * new Vector3d(-1, 0, 0);
+
+        // moves the vertex farthest from the plate in a flat place, of those that are allowed, along the normal: a fault of that size
+        static bool MoveFlat(DMesh3 mesh, double by, Func<int, bool> allowed = null)
+        {
+            int best = -1;
+            double far = 0;
+            foreach (int v in mesh.VertexIndices()) {
+                double at = mesh.GetVertex(v).Dot(Away);
+                if (best >= 0 && at <= far + 1e-9 || allowed != null && !allowed(v)) continue;
+                Vector3d n = mesh.GetTriNormal(mesh.VtxTrianglesItr(v).First());
+                if (mesh.VtxTrianglesItr(v).All(t => mesh.GetTriNormal(t).Dot(n) > 1 - 1e-9)) { best = v; far = at; }
+            }
+            if (best >= 0) mesh.SetVertex(best, mesh.GetVertex(best) + by * mesh.GetTriNormal(mesh.VtxTrianglesItr(best).First()));
+            return best >= 0;
+        }
+
+        static Func<int, bool> AllNew(LargeCellContour.Stage stage, double[] known)
+        {
+            return v => known == null || stage.Mesh.VtxTrianglesItr(v).All(t => known[t] < 0);
+        }
+
+        // a fault in what became small for the repair is seen by the certificate, and by the check for missing surface of the places that changed
+        [Theory]
+        [InlineData(0.4, false, false, 1.5)] [InlineData(0.4, true, false, 1.5)] [InlineData(4, false, true, 1.5)] [InlineData(4, true, true, 1.5)]
+        [InlineData(0.4, false, false, 0.52)] [InlineData(0.4, true, false, 0.52)] [InlineData(4, false, true, 0.52)] [InlineData(4, true, true, 0.52)]
+        public void AFaultInTheNewSmallCells_IsSeen(double cells, bool whole, bool bad, double by)
+        {
+            int moved = 0;
+            MeshOffset o = Run(BlockWithPlate(cells), -Ad, true, x => {
+                x.LargerWholeForTests = whole;
+                if (bad) x.LargerFirstForTests = first => MoveFlat(first.Mesh, 0.52 * H);
+                x.LargerSmallerForTests = (stage, known, _) => { if (moved == 0 && MoveFlat(stage.Mesh, by * H, AllNew(stage, known))) ++moved; };
+            });
+            Assert.Equal(1, moved);
+            if (by > 1) AssertGood(o);      // (else no surface is missing there, so nothing is repaired, and the result says that it is not certified)
+            Assert.True(o.SurfaceComplete && o.BandCertified == (o.UncertifiedTriangles == 0));
+            // (measured from the beginning: the fault is not in the result, or in its deviation)
+            int uncertified;
+            DMesh3 m = BlockWithPlate(cells);
+            Assert.True(MeshOffset.band_deviation(m, new DMeshAABBTree3(m, true), o.Result, -Ad, o.BandDeviation * (1 + 1e-9), 12, true, out uncertified, null, 0, () => false) <= o.BandDeviation * (1 + 1e-9));
+            Assert.Equal(0, uncertified);
+            if (o.BandCertified) Assert.True(o.BandDeviation <= 0.5 * H * (1 + 1e-9));
+        }
+
+        // what is new in the contour with more small cells is checked again for missing surface, as far around as a triangle can be the nearest one of a place
+        [Theory]
+        [InlineData(false)] [InlineData(true)]
+        public void WhatIsNewWithSmallCells_IsCheckedAgain(bool whole)
+        {
+            int points = 0, missed = 0;
+            Run(BlockWithPlate(0.4), -Ad, true, x => {
+                x.LargerWholeForTests = whole;
+                x.UseParallel = false;
+                var made = new List<Vector3d>();
+                Func<Vector3d, bool> again = null;
+                x.LargerSmallerForTests = (stage, known, looks) => {
+                    if (again != null) return;
+                    again = looks;
+                    foreach (int t in stage.Mesh.TriangleIndices()) if (known[t] < 0) for (int k = 0; k < 3; ++k) made.Add(stage.Mesh.GetTriVertex(t, k));
+                };
+                x.LargerRoundForTests = (before, after, nearby) => {
+                    if (points > 0) return;
+                    foreach (Vector3d p in made)
+                        for (int k = 0; k < 6; ++k) {
+                            Vector3d y = p;
+                            y[k >> 1] += ((k & 1) == 0 ? 1.5 : -1.5) * H * (1 - 1e-6);
+                            ++points;
+                            if (!again(y)) ++missed;
+                        }
+                };
+            });
+            Assert.True(points > 10000, points + " points");
+            Assert.True(missed == 0, $"{missed} of {points}");
+        }
+
+        // RefineUncertified asks for finer cells at such triangles, which only the grid of one size has: it is asked at once
+        [Fact]
+        public void WithRefineUncertified_ATriangleWithoutACertificate_GivesTheGridOfOneSize()
+        {
+            bool moved = false;
+            Action<MeshOffset> refine = x => x.RefineUncertified = true;
+            MeshOffset one = Run(BlockWithPlate(0.4), -Ad, false, refine), o = Run(BlockWithPlate(0.4), -Ad, true, x => {
+                refine(x);
+                x.LargerFirstForTests = first => moved = MoveFlat(first.Mesh, 0.52 * H);
+            });
+            Assert.True(moved && !o.UsedLargerCells);
+            Assert.Equal("uncertified", o.LargerReason);
+            Assert.Equal(0, o.LargerJoined + o.LargerWholeAgain);
+            Assert.True(o.Result.IsSameMesh(one.Result, true));
+        }
+
+        // where the attempt is dropped, nothing of it stays: every public result is that without the option
+        [Theory]
+        [InlineData(0.2, 100, 0, "Success")] [InlineData(4, 10, 0, "Success")] [InlineData(0.2, 0, 20000, "GridTooLarge")]
+        public void ADroppedAttempt_LeavesNothingBehind(double cells, long work, int stored, string status)
+        {
+            Func<bool, MeshOffset> run = larger => {
+                var x = new MeshOffset(BlockWithPlate(cells), -Ad) { RelativeCellSize = 0.25, LargerCells = larger, LargerDespiteThinParts = true };
+                if (work > 0) x.MaxMissingRefineCells = work;
+                if (stored > 0) { x.MaxStoredNodes = stored; x.MaxGridNodes = 1000; }
+                if (cells > 1) {      // (a fault that only the larger cells have, and no work for the repair)
+                    x.LargerFirstForTests = first => MoveFlat(first.Mesh, 1.5 * H);
+                    x.LargerSmallerForTests = (stage, known, _) => MoveFlat(stage.Mesh, 1.5 * H, AllNew(stage, known));
+                }
+                x.Compute();
+                return x;
+            };
+            MeshOffset one = run(false), o = run(true);
+            Assert.Equal("incomplete", o.LargerReason);
+            Assert.Equal(status, o.ResultStatus.ToString());
+            Func<MeshOffset, string> all = x => string.Join("; ", typeof(MeshOffset).GetProperties().Where(q => q.GetIndexParameters().Length == 0).Select(q => (q.Name, q.GetValue(x)))
+                .Concat(typeof(MeshOffset).GetFields().Where(q => !q.IsStatic).Select(q => (q.Name, q.GetValue(x))))
+                .Where(q => q.Item2 is string || (q.Item2 is ValueType && q.Name != nameof(MeshOffset.LargerCells))).Select(q => q.Name + " " + q.Item2));
+            Assert.Contains("SelfIntersectionFree", all(one));
+            Assert.Contains("RefineRejectReason", all(one));
+            Assert.Equal(all(one), all(o));
+            Assert.True(one.Result == null ? o.Result == null : one.Result.IsSameMesh(o.Result, true));
+        }
+
+        // a slab with a wedge on it, turned and far from the origin
+        static DMesh3 FarSlabWithWedge(int seed, out double d, out double cell)
+        {
+            var random = new Random(seed);
+            Func<double, double, double> between = (a, b) => a + (b - a) * random.NextDouble();
+            cell = between(0.035, 0.07); d = (random.Next(2) == 0 ? 1 : -1) * cell * between(2, 6);
+            double angle = Math.Pow(10, between(0.5, 1.9)) * Math.PI / 180, height = between(0.3, 1.2), b = Math.Min(2 * height * Math.Tan(angle / 2), 1.2);
+            var wedge = new DMesh3();
+            foreach (Vector3d p in new[] { new Vector3d(-b / 2, -0.6, -0.1), new Vector3d(b / 2, -0.6, -0.1), new Vector3d(b / 2, 0.6, -0.1), new Vector3d(-b / 2, 0.6, -0.1), new Vector3d(0, -0.6, height), new Vector3d(0, 0.6, height) }) wedge.AppendVertex(p);
+            foreach (Index3i t in new[] { new Index3i(0, 2, 1), new Index3i(0, 3, 2), new Index3i(0, 1, 4), new Index3i(1, 2, 5), new Index3i(1, 5, 4), new Index3i(2, 3, 5), new Index3i(3, 0, 4), new Index3i(3, 4, 5) }) wedge.AppendTriangle(t);
+            var slab = new TrivialBox3Generator { NoSharedVertices = false, Box = new Box3d(new Vector3d(0, 0, -0.35), new Vector3d(1, 1, 0.35)) }.Generate().MakeDMesh();
+            var both = new ExactMeshBoolean(slab, wedge, ExactMeshBoolean.Operations.Union);
+            Assert.True(both.Compute());
+            MeshTransforms.Rotate(both.Result, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(between(-1, 1), between(-1, 1), between(-1, 1)).Normalized, between(0, 360)));
+            MeshTransforms.Translate(both.Result, new Vector3d(between(-1, 1), between(-1, 1), between(-1, 1)) * Math.Pow(10, between(5, 7)));
+            return both.Result;
+        }
+
+        // far from the origin the way back can make a result cross itself: then the grid of one size is asked at the same place, not only the next one
+        [Theory]
+        [InlineData(146, 1)] [InlineData(37, 4)]
+        public void AResultThatCrossesAfterTheWayBack_GivesTheGridOfOneSize(int seed, int attempts)
+        {
+            double d, cell;
+            DMesh3 m = FarSlabWithWedge(seed, out d, out cell);
+            Action<MeshOffset> set = x => { x.RelativeCellSize = 0; x.CellSize = cell; };
+            MeshOffset one = Run(m, d, false, set), o = Run(m, d, true, set);
+            Assert.Equal("way back", o.LargerReason);
+            Assert.True(o.SelfIntersectionFree && !o.UsedLargerCells);
+            Assert.Equal((attempts, attempts), (one.Attempts, o.Attempts));
+            Assert.True(o.Result.IsSameMesh(one.Result, true));
+        }
+
+        // a point of a thin part that the first check found is counted against the result, also where the repair starts from another check
+        [Fact]
+        public void AThinPointOfTheFirstCheck_IsCounted()
+        {
+            LargeCellContour.Stage start = null;
+            int added = 0;
+            Action<MeshOffset> bad = x => x.LargerFirstForTests = first => { start = first; MoveFlat(first.Mesh, 0.52 * H); };
+            Assert.Equal(0, Run(BlockWithPlate(4), -Ad, true, bad).MissingThinPoints);
+            MeshOffset o = Run(BlockWithPlate(4), -Ad, true, x => {
+                bad(x);
+                x.LargerSmallerForTests = (stage, known, _) => { if (added++ == 0) start.Cover.Thin.Add(new MeshOffset.ThinPatch { At = start.Mesh.CachedBounds.Max + 3 * H * Vector3d.One, Radius = 0 }); };
+            });
+            Assert.True(added > 0 && o.UsedLargerCells);
+            Assert.Equal(1, o.MissingThinPoints);
+            Assert.True(o.MissingThinDistance > 3 * H);
+        }
+
+        // the check after a round looks at every place whose nearest triangles can be other ones: also where the border went beyond the replaced rings
+        [Theory]
+        [InlineData(2, 0.15)] [InlineData(1, 0.15)] [InlineData(3, 0.15)] [InlineData(5, 0.3)]
+        public void TheCheckAfterARound_LooksWhereverTheMeshChanged(int seed, double share)
+        {
+            int rounds = 0, changed = 0, missed = 0, flipped = 0, shifted = 0;
+            var random = new Random(seed);
+            MeshOffset o = Run(BlockWithPlate(0.4), -Ad, true, x => {
+                x.UseParallel = false;
+                Func<Vector3d, bool> again = null;      // (where cells became small since the last round is checked as well)
+                // (quads split along the other diagonal)
+                x.LargerSmallerForTests = (stage, known, looks) => {
+                    again = looks;
+                    DMesh3 mesh = stage.Mesh;
+                    // (and vertices moved a little within their plane: no triangle at them is one of the new contour)
+                    foreach (int v in mesh.VertexIndices().Where(v => random.NextDouble() < share).ToList()) {
+                        Vector3d n = mesh.GetTriNormal(mesh.VtxTrianglesItr(v).First()), p = mesh.GetVertex(v);
+                        if (mesh.VtxTrianglesItr(v).Any(t => mesh.GetTriNormal(t).Dot(n) < 1 - 1e-9)) continue;
+                        mesh.SetVertex(v, p + 0.05 * (mesh.GetVertex(mesh.VtxVerticesItr(v).First()) - p));
+                        ++shifted;
+                        if (known != null) foreach (int t in mesh.VtxTrianglesItr(v)) known[t] = -1;
+                    }
+                    foreach (int e in mesh.EdgeIndices().ToList()) {
+                        Index2i t = mesh.GetEdgeT(e), v = mesh.GetEdgeV(e);
+                        Index2i other = mesh.GetEdgeOpposingV(e);
+                        if (random.NextDouble() > 0.5 || mesh.GetTriNormal(t.a).Dot(mesh.GetTriNormal(t.b)) < 1 - 1e-9) continue;
+                        Vector3d a = mesh.GetVertex(v.a), b = mesh.GetVertex(v.b), c = mesh.GetVertex(other.a), d = mesh.GetVertex(other.b);
+                        if ((0.5 * (a + b)).Distance(0.5 * (c + d)) > 0.2 * a.Distance(b)) continue;
+                        DMesh3.EdgeFlipInfo info;
+                        if (mesh.FlipEdge(e, out info) == MeshResult.Ok) { ++flipped; if (known != null) known[t.a] = known[t.b] = -1; }
+                    }
+                };
+                x.LargerRoundForTests = (before, after, nearby) => {
+                    ++rounds;
+                    if (nearby == null) return;
+                    Func<DMesh3, HashSet<(Vector3d, Vector3d, Vector3d)>> all = mesh => new HashSet<(Vector3d, Vector3d, Vector3d)>(mesh.TriangleIndices().Select(t => Key(mesh, t)));
+                    HashSet<(Vector3d, Vector3d, Vector3d)> old = all(before), made = all(after);
+                    double reach = 1.5 * H * (1 - 1e-6);      // (a cell and the tolerance)
+                    // (the first round starts from this mesh, so there its own check has to do)
+                    foreach (var t in old.Where(q => !made.Contains(q)).Concat(made.Where(q => !old.Contains(q)))) {
+                        ++changed;
+                        foreach (Vector3d p in new[] { t.Item1, t.Item2, t.Item3 })
+                            for (int k = 0; k < 6; ++k) {
+                                Vector3d y = p;
+                                y[k >> 1] += (k & 1) == 0 ? reach : -reach;
+                                if (!nearby(y) && (rounds == 1 || again == null || !again(y))) ++missed;
+                            }
+                    }
+                    again = null;
+                };
+            });
+            Assert.True(rounds > 0 && changed > 100, $"{rounds} rounds, {changed} changed");
+            Assert.True(flipped > 100 && shifted > 100 && o.SeamMatched > 0, $"{flipped} flipped, {o.SeamMatched} at the border");
+            Assert.True(missed == 0, $"{missed} of {6 * 3 * changed} places");
+        }
+
+        static (Vector3d, Vector3d, Vector3d) Key(DMesh3 mesh, int t)
+        {
+            var p = Enumerable.Range(0, 3).Select(k => mesh.GetTriVertex(t, k)).OrderBy(q => q.x).ThenBy(q => q.y).ThenBy(q => q.z).ToArray();
+            return (p[0], p[1], p[2]);
+        }
+
         // two meshes with the same vertices, but some quads around the border of the new part split along the other diagonal: the parts taken from the two fit together
         [Theory]
         [InlineData(2, 0.3)] [InlineData(4, 0.5)] [InlineData(3, 0.5)]

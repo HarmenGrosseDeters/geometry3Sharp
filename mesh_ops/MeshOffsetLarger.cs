@@ -20,6 +20,8 @@ namespace gs
         internal bool LargerWholeForTests;
         internal Action<LargeCellContour> LargerMakerForTests;
         internal Action<LargeCellContour.Stage> LargerFirstForTests;      // changes the first contour
+        internal Action<LargeCellContour.Stage, double[], Func<Vector3d, bool>> LargerSmallerForTests;      // changes a contour with more small cells, with the deviations that are known of it (null: none), and where it is checked again (known after it)
+        internal Action<DMesh3, DMesh3, Func<Vector3d, bool>> LargerRoundForTests;    // a round of the repair: the mesh before it, that of the round, and where the check looks again
         internal double MaxLargerShare = 0.7;   // of the cells of a grid of one size. Real models have 0.2 to 0.56 where larger cells pay, 0.8 where they don't
         bool largerPath;
         const int SmallRings = 10;              // cells around a missing place that become small: the join needs LocalContoured + 1, and the refined ones grow by a few
@@ -53,7 +55,6 @@ namespace gs
             DMesh3 result = stage.Mesh; double dev = stage.Deviation; int unc = stage.Uncertified; Cover cover = stage.Cover, first = cover;
             NonManifoldTriangles = 0; SelfIntersectionFree = true; UsedSparseGrid = true; missingRefineCells = 0; missingWork = new_missing_work();
             largerPath = true;
-            var later = new List<ThinPatch>();
             try {
                 if (check && RepairsMissing && !suppressRefine && !suppressMissing && (cover.Bound > near || stage.Uncertified > 0)) {
                     var around = new HashSet<Vector3i>();      // what the checks so far don't hold for
@@ -77,6 +78,7 @@ namespace gs
                             if (stage == null) { LargerReason = "contour with small cells"; return false; }
                             known = known_deviations(before, stage.Mesh, origin, h, changed);
                         } else ++LargerJoined;
+                        LargerSmallerForTests?.Invoke(stage, known, (y) => around.Contains(cell_at(y, origin, h)));
                         if (!maker.CertifyStage(stage, mesh, tree, d, tol, near, phase, known)) return false;      // (only the new triangles are measured)
                         foreach (Vector3i c in changed)
                             for (int l = -reach; l <= reach; ++l) for (int j = -reach; j <= reach; ++j) for (int i = -reach; i <= reach; ++i) around.Add(new Vector3i(c.x + i, c.y + j, c.z + l));
@@ -94,11 +96,8 @@ namespace gs
                     foreach (Vector3i c in places)
                         for (int l = -reach; l <= reach; ++l) for (int j = -reach; j <= reach; ++j) for (int i = -reach; i <= reach; ++i) around.Add(new Vector3i(c.x + i, c.y + j, c.z + l));
                     // (most of what is missing is brought back by the first round, which checks it then: so what changed here is checked after that round, with it)
-                    local.Owed = (now, done) => {
-                        Cover c = cover_offset(mesh, tree, now, d, h, near, UseParallel, CancelF, (y) => around.Contains(cell_at(y, origin, h)) && (done == null || !done(y)));
-                        later.AddRange(c.Thin);
-                        return c;
-                    };
+                    local.Owed = (now, done) =>
+                        cover_offset(mesh, tree, now, d, h, near, UseParallel, CancelF, (y) => around.Contains(cell_at(y, origin, h)) && (done == null || !done(y)));
                     result = stage.Mesh; dev = stage.Deviation; unc = stage.Uncertified;
                     SeamsRejected = 0;
                     // (a round also goes to places that lacked nothing, eg those of triangles that are not certified)
@@ -131,11 +130,10 @@ namespace gs
             if (check && RepairsMissing && !suppressRefine && !suppressMissing && RefineRejectReason != Cut) {
                 if (!(cover.Bound + wayBack <= tol)) { LargerReason = "incomplete"; return false; }
             }
-            if (unc > 0 && RefineRejectReason != Cut && (ExtraCertifyDepth > 0 || !BadAsInTheOrdinaryGrid(maker, stage, origin, h))) { LargerReason = "uncertified"; return false; }
+            if (unc > 0 && RefineRejectReason != Cut && ((RefineUncertified && !suppressRefine) || ExtraCertifyDepth > 0 || !BadAsInTheOrdinaryGrid(maker, stage, origin, h))) { LargerReason = "uncertified"; return false; }
             // (thin parts that an earlier mesh showed: each is measured against the result, as in MeshOffset)
             if (check) {
                 cover.AddThin(first);
-                cover.AddThin(new Cover { Thin = later });
                 set_cover(cover, cover.Thin, result, h, wayBack, tol, sInv);
             }
             wayBackBroke = false;
@@ -146,7 +144,8 @@ namespace gs
         }
 
         // Are the triangles without a certificate all where only small cells are, as far around as a repair looks? The grid of one size has the same cells and the same values there, so the same
-        // triangles, and its repair does the same with them: it gives no certificate either (unless ExtraCertifyDepth asks for more levels, which this path does not use)
+        // triangles, and its repair does the same with them: it gives no certificate either (unless ExtraCertifyDepth asks for more levels or RefineUncertified for finer cells there, which this
+        // path does not use)
         internal static bool BadAsInTheOrdinaryGrid(LargeCellContour maker, LargeCellContour.Stage stage, Vector3d origin, double h)
         {
             if (stage.Bad.Count != stage.Uncertified || stage.Bad.Count == 0) return false;       // (not known which)

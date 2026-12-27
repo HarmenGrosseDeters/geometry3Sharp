@@ -715,8 +715,13 @@ namespace gs
                 Vector3d far = box.Max + margin * Vector3d.One;
                 double nxd = Math.Ceiling((far.x - origin.x) / h) + 1, nyd = Math.Ceiling((far.y - origin.y) / h) + 1, nzd = Math.Ceiling((far.z - origin.z) / h) + 1;
                 if (LargerCells && !laterGrid) {
+                    var untouched = new Snapshot(this);
                     if (attempt_larger(mesh, tree as LargeCellContour.SlabAABBTree, d, h, origin, nxd, nyd, nzd, refPt, recentred, s * extent, sInv, phase))
                         return ResultStatus == Status.Success;
+                    // (nothing of the attempt stays but its time)
+                    Dictionary<string, long> times = PhaseMilliseconds;
+                    untouched.Restore(this);
+                    PhaseMilliseconds = times;
                     if (CancelF()) return fail(Status.Cancelled);
                 }
                 // the dense grid where it fits; else the sparse grid (stored nodes within MaxGridNodes, MeshOffsetSparse.cs)
@@ -979,6 +984,7 @@ namespace gs
                     if (RefineRejectReason == "bound not lower" && again.Add(badCells, F, rejectedUnc, rejectedDev)) F /= 2;
                     continue;
                 }
+                if (largerPath) LargerRoundForTests?.Invoke(result, refined, nearby);
                 Cover left = cover_again(mesh, tree, refined, d, h, near, nearby);
                 if (owed || (local != null && local.Unchecked)) left.Add(local.Owed(refined, nearby));
                 if (CancelF()) break;
