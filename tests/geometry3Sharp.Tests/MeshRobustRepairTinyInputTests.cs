@@ -109,6 +109,8 @@ namespace geometry3Sharp.Tests
             Assert.True(ok, "Apply() " + r.ResultReason);
             Assert.Equal("", r.ResultReason);
             Assert.True(r.UsedAlphaWrap || r.UsedSolidify, "the case is about the fallbacks");
+            // (the wrap of the filled space goes in through the open sides: a coarse one shows it, the fine one took 24 of 29 s, #4322)
+            Assert.True(r.CoarseWrapEmptied && !r.PhaseMilliseconds.ContainsKey("surface.wrap"));
             Assert.True(r.Mesh.IsClosed());
             Assert.True(TinyRepairInputs.AllFinite(r.Mesh));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(TinyRepairInputs.Normalized(r.Mesh)));
