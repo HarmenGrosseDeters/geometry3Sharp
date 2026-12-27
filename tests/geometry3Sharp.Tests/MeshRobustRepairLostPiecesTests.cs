@@ -396,9 +396,16 @@ namespace geometry3Sharp.Tests
         public void AMarkForTheArea_StaysAsItIs()
         {
             DMesh3 given = Join(Cube(), Box(0, 0, 1.3, 1, 1, 1.32), Sheet(0.2));
-            MeshRobustRepair r = Run(given, Cube());
+            MeshRobustRepair r = Repair(given, Cube()), refused = Repair(given, Cube());
+            r.MaxLostSurfaceShare = 1;
+            Assert.True(r.Apply(), r.ResultReason);
             Assert.True(r.LostSurfaceShare > MeshRobustRepair.LostSurfaceMarkShare);
             Assert.Equal(Outer, r.ResultLosses);
+            // (refused, as more than a tenth is gone, the result says the same)
+            Assert.False(refused.Apply());
+            Assert.Equal(MeshRobustRepair.SurfaceLost, refused.ResultReason);
+            Assert.Equal(r.ResultLosses, refused.ResultLosses);
+            Assert.Equal(r.LostPieceLength, refused.LostPieceLength);
         }
 
         public static TheoryData<string> Frames() { var d = new TheoryData<string>(); foreach (Similarity s in Similarity.All()) d.Add(s.Name); return d; }
