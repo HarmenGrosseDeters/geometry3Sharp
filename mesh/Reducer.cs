@@ -44,6 +44,15 @@ namespace g3
 		public bool MinimizeQuadricPositionError = true;
 
         /// <summary>
+        /// Count the surface that a collapse leaves behind (default). A quadric measures how far the new point is from the planes of the old
+        /// triangles, not how far the old surface is from the new one, so cutting off a piece of a thin wall looks almost free. Where the surface around
+        /// an edge is folded, the cost of its collapse is then at least the integral of the squared distance of the old triangles to the new ones
+        /// (times 10, added up along the collapses), and the ends and the middle of the edge are tried as positions too. Where it is not folded, nothing changes.
+        /// Used by ReduceToTriangleCount and ReduceToVertexCount with <see cref="AreaWeightedQuadrics"/>, not together with <see cref="PairCoincidentVertices"/>. False: the quadric error alone.
+        /// </summary>
+        public bool CountLostSurface = true;
+
+        /// <summary>
         /// Weight each triangle's plane quadric by its area (default). If false, every plane counts once,
         /// so errors are sums of squared distances to the original planes; small triangles at sharp
         /// corners then keep their full influence (useful with ReduceToMaxQuadricError).

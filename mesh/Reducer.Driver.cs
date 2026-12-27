@@ -45,6 +45,7 @@ namespace g3
             InitializeQueue();
             if (Cancelled())
                 return;
+            begin_surface_loss();
             end_setup();
 
             begin_ops();
@@ -69,9 +70,20 @@ namespace g3
                 }
 
                 COUNT_ITERATIONS++;
+                float queued = EdgeQueue.FirstPriority;
                 int eid = EdgeQueue.Dequeue();
                 if (!mesh.IsEdge(eid))
                     continue;
+                if (vertLoss != null) {
+                    // (CountLostSurface) the edge goes back if its cost with the surface it leaves behind is above that of the next one. The second time it
+                    // comes up with that cost, so it is taken then
+                    float cost = priority(cost_with_surface_loss(eid));
+                    if (cost > queued && EdgeQueue.Count > 0 && cost > EdgeQueue.FirstPriority) {
+                        EdgeQueue.Insert(eid, cost);
+                        ++SurfaceLossPutBack;
+                        continue;
+                    }
+                }
                 if (Cancelled())
                     return;
 
@@ -84,6 +96,8 @@ namespace g3
                     enforceQuadricBudget = false;
                 }
                 if (result == ProcessResult.Ok_Collapsed) {
+                    if (vertLoss != null)
+                        add_surface_loss(eid, vKept);
                     if (pairKept2 >= 0) {
                         // an edge and its twin edge: each kept vertex gets the quadrics of its own sheet
                         vertQuadrics[vKept] = new QuadricError(ref vertQuadrics[vKept], ref vertQuadrics[pairRemoved1]);
