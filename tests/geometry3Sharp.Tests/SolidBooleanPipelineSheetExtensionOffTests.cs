@@ -137,7 +137,7 @@ namespace geometry3Sharp.Tests
                 case "UnclearHollowSpaces": case "UnclearShellsFilled": case "OpenPartsLost": return 0.Equals(value);
                 case "OpenPartsLostAreaShare": return 0.0.Equals(value);
                 case "RepairLosses": return MeshRobustRepair.Losses.None.Equals(value);
-                case "LostSurfaceShare": case "LostOpenSurfaceShare": case "ThickenedSurfaceShare": case "WrapMissingVolumeShare": case "DividedSpaceShare": return true;      // (measured in every repair by MeshRobustRepair)
+                case "LostSurfaceShare": case "LostOpenSurfaceShare": case "ThickenedSurfaceShare": case "WrapMissingVolumeShare": case "DividedSpaceShare": case "LostPieceLength": case "FilledPieceLength": return true;      // (measured in every repair by MeshRobustRepair)
                 case "ClosedSurface": case "HollowSpacesPutBack": case "Reused": return false.Equals(value);
                 case "AddedSurfaceShare": return true;      // (measured in every run with a repair)
                 default: return false;

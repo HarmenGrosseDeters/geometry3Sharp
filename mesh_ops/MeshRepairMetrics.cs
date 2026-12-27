@@ -846,7 +846,14 @@ namespace gs
         /// </summary>
         internal static DMesh3 OrientedForVolume(DMesh3 input)
         {
-            return input.TriangleCount > 0 && InconsistentlyOrientedEdges(input) > 0 ? MeshRobustRepair.OrientedReference(input) : null;
+            return OrientedForVolume(input, out _);
+        }
+
+        /// <summary> OrientedForVolume(input), and per triangle id of the result the id of the triangle of input it comes from (null with a null result) </summary>
+        internal static DMesh3 OrientedForVolume(DMesh3 input, out int[] triangleIds)
+        {
+            triangleIds = null;
+            return input.TriangleCount > 0 && InconsistentlyOrientedEdges(input) > 0 ? MeshRobustRepair.OrientedReference(input, out triangleIds) : null;
         }
 
         /// <summary> VolumeIoU of two solids whose inside tests (and trees) exist already </summary>
@@ -1049,7 +1056,7 @@ namespace gs
             gParallel.ForEach(Interval1i.Range(parts.Count), (k) => {
                 if (Volatile.Read(ref found))
                     return;
-                var part = new DMesh3();
+                var part = DMesh3.WithoutNormals();
                 var map = new Dictionary<int, int>();
                 Func<int, int> vertex = (v) => {
                     int m;

@@ -636,7 +636,7 @@ namespace gs
             bool reused = e != null;
             if (!reused) {
                 e = new SolidBooleanRepairCache.Entry(given[i], RepairOnRefusalNewSurface);
-                var robust = new MeshRobustRepair(new DMesh3(given[i])) { MeasureResultVolumeIoU = true, ResolveLostParts = false, WrapInput = MeshRobustRepair.InputWraps.None, NewSurfaceFallback = RepairOnRefusalNewSurface, CancelF = () => Cancellation.IsCancellationRequested };
+                var robust = new MeshRobustRepair(new DMesh3(given[i])) { MeasureResultVolumeIoU = true, ResolveLostParts = false, MaxLostSurfaceShare = 1, WrapInput = MeshRobustRepair.InputWraps.None, NewSurfaceFallback = RepairOnRefusalNewSurface, CancelF = () => Cancellation.IsCancellationRequested };
                 RobustRepairSetupForTests?.Invoke(robust);
                 bool ok = robust.Apply();
                 if (Cancellation.IsCancellationRequested)
@@ -645,6 +645,7 @@ namespace gs
                 if ((!ok && !sheetsLost) || robust.Mesh.TriangleCount == 0)
                     e.Refused = robust.ResultReason != "" ? robust.ResultReason : "no triangles left";
                 else {
+                    robust.CloseContacts();       // (what touched in the solid touches in the copy: the gap of the repair is for meshes that have to be clean)
                     e.Repaired = robust.Mesh;
                     e.RepairedTimestamp = robust.Mesh.Timestamp;
                     e.Path = robust.ResultPath;

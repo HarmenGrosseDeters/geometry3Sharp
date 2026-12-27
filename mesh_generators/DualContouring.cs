@@ -476,6 +476,8 @@ namespace g3
             DegenerateSplitsAvoided = 0;
             FaceVertices = ClampedFaceVertices = 0;
             CertificateRun = null;
+            if (Implicit == null && CandidateCells == null)     // (a dense grid samples it)
+                throw new ArgumentException("DualContouring needs Implicit, or CandidateCells with NodeValueF and HermiteF");
             if (simplify_applies()) generate_simplified();
             else generate_uniform();
         }
@@ -533,6 +535,7 @@ namespace g3
 
             // Hermite data per crossing
             int NC = crossings.Count;
+            gradientWithoutImplicit = false;
             Vector3d[] hpoints = new Vector3d[NC];
             Vector3d[] hnormals = new Vector3d[NC];
             Vector3d[] edgePoints = new Vector3d[NC];
@@ -601,6 +604,8 @@ namespace g3
                 gParallel.ForIndex(NC, compute_hermite);
             else
                 for (int ci = 0; ci < NC; ++ci) compute_hermite(ci);
+            if (gradientWithoutImplicit)        // (not thrown in the loop: it may run in parallel)
+                throw new ArgumentException("DualContouring needs Implicit for the normal of an edge that HermiteF gives none for");
             phase("hermite");
             if (CancelF()) return;
 
@@ -743,7 +748,7 @@ namespace g3
             phase("vertices");
             if (CancelF()) return;
 
-            Mesh = new DMesh3();
+            Mesh = DMesh3.WithoutNormals();
             // (the ids are those of the patches in this order, so the cells can be filled in on several threads)
             int cellCount = cellList.Length, vertexCount = 0;
             int[] firstVertex = new int[cellCount];

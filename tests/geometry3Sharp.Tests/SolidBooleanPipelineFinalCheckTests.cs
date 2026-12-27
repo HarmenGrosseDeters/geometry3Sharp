@@ -327,6 +327,57 @@ namespace geometry3Sharp.Tests
             Assert.Equal(20000, SolidBooleanPipeline.FinalCheckPairCap);
         }
 
+        // cubes of size 1 in every second place of a cube of n places: each touches its neighbours along its edges, and nothing crosses. shift: of one of them, into a neighbour
+        static DMesh3 Checkers(int n, double shift = 0)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < n * n * n; ++i) {
+                int x = i % n, y = i / n % n, z = i / (n * n);
+                if ((x + y + z) % 2 != 0)
+                    continue;
+                var at = new Vector3d(x + (i == 0 ? shift : 0), y + (i == 0 ? shift : 0), z);
+                MeshEditor.Append(m, new TrivialBox3Generator { Box = new Box3d(at, 0.5 * Vector3d.One), NoSharedVertices = false }.Generate().MakeDMesh());
+            }
+            return m;
+        }
+
+        // a solid of many parts that touch has more intersecting pairs than are counted, and was reported as one that crosses itself
+        [Fact]
+        public void ContactsAboveTheCap_AreOnlyContacts_AndOneCrossingAmongThemIsNot()
+        {
+            DMesh3 touching = Checkers(12), crossing = Checkers(12, 0.01);
+            Assert.True(MeshRepairMetrics.SelfIntersectionsAtMost(touching, SolidBooleanPipeline.FinalCheckPairCap) > SolidBooleanPipeline.FinalCheckPairCap);
+            foreach (Similarity s in Similarity.All()) {
+                SolidBooleanReport r = Check(Invariance.Transformed(touching, s));
+                if (s.IsExact)
+                    Assert.Equal((s.Name, "self-intersections", 0, true), (s.Name, r.NotCleanReason, r.SelfIntersectingTriangles, r.OnlyContacts));
+                r = Check(Invariance.Transformed(crossing, s));
+                Assert.Equal((s.Name, "self-intersections", -1, false), (s.Name, r.NotCleanReason, r.SelfIntersectingTriangles, r.OnlyContacts));
+            }
+            var op = new SolidBooleanPipeline(touching, new TrivialBox3Generator { Box = new Box3d(new Vector3d(6.1, 6.2, 6.3), 1.7 * Vector3d.One), NoSharedVertices = false }.Generate().MakeDMesh(), ExactMeshBoolean.Operations.Difference);
+            for (int run = 0; run < 2; ++run) {
+                Assert.True(op.Compute(), op.Error);
+                Assert.Equal(SolidBooleanResultKind.SolidWithContacts, op.Report.ResultKind);
+            }
+        }
+
+        // the question above the cap (is there a crossing at all) has the answer of the count below it
+        [Fact]
+        public void AboveTheCap_TheAnswerIsTheOneOfTheCount()
+        {
+            var meshes = new List<DMesh3> { EdgeTouching(), Checkers(3), Checkers(3, 0.01), Checkers(3, 1e-13), Together(Sphere(8, Vector3d.Zero), Sphere(8, new Vector3d(1.2, 0.1, 0.2))),
+                Together(Checkers(3), Sphere(8, new Vector3d(9, 9, 9))) };
+            int only = 0;
+            foreach (DMesh3 m in meshes) {
+                SolidBooleanReport counted = Check(m), asked = new SolidBooleanReport();
+                SolidBooleanPipeline.FinalCheck(m, asked, true, 0);
+                Assert.Equal(counted.OnlyContacts, asked.OnlyContacts);
+                Assert.Equal(counted.SelfIntersectingTriangles > 0 ? -1 : 0, asked.SelfIntersectingTriangles);
+                only += asked.OnlyContacts ? 1 : 0;
+            }
+            Assert.Equal(3, only);
+        }
+
         // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
         // name of the outer one, so the name filters of the checks (`+SolidBooleanPipelineFinalCheckTests.`) still select them
         public class WallClock

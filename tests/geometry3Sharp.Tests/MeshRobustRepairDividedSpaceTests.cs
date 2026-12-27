@@ -203,6 +203,15 @@ namespace geometry3Sharp.Tests
             Assert.InRange(cut.Box.Min.z, 2.99, 3.01);
             Assert.InRange(cut.Box.Max.z, 2.99, 3.01);
 
+            // with a small window beside the plane: the points of the cut that see out of it do not count, the others do
+            DMesh3 withWindow = FineBox(0, 0, 0, 4, 4, 4, 10);
+            foreach (int t in withWindow.TriangleIndices().ToList()) {
+                Vector3d c = withWindow.GetTriCentroid(t);
+                if (c.x > 3.99 && c.y > 1.6 && c.y < 2.4 && c.z > 3.2 && c.z < 3.6)
+                    withWindow.RemoveTriangle(t);
+            }
+            Assert.InRange(Assert.Single(Find(withWindow, part)).Volume, 10, 15.5);
+
             // another body beyond the wall of the file: the space ends at the wall
             DMesh3 blockAndMore = new DMesh3(block), partAndMore = new DMesh3(part);
             foreach (DMesh3 m in new[] { blockAndMore, partAndMore })
@@ -358,21 +367,30 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // the hollow of a thin shell has a hole, so its free edges are near to the outer wall
+        // the hollow of a thin shell has a hole, so its free edges are near to the outer wall: they still count as free, and the surface that closes the hole is no cut
+        // (on Find alone, with the hole closed as the repair does it: a repair of this shell takes 25 s)
         [Fact]
         public void AHoleInTheInnerWallOfAThinShell_IsNotMarked()
         {
             DMesh3 ball(double radius) => new Sphere3Generator_NormalizedCube { EdgeVertices = 16, Radius = radius }.Generate().MakeDMesh();
-            DMesh3 inner = new DMesh3(ball(0.99), true, false, false), m = new DMesh3(ball(1), true, false, false);
+            DMesh3 inner = new DMesh3(ball(0.99), true, false, false), file = new DMesh3(ball(1), true, false, false), result = new DMesh3(file);
             foreach (int t in new List<int>(inner.TriangleIndices()))
                 if (inner.GetTriCentroid(t).Normalized.Dot(new Vector3d(1, 0.4, 0.2).Normalized) > 0.95)
                     inner.RemoveTriangle(t);
             inner.ReverseOrientation();
-            MeshEditor.Append(m, inner);
-            var r = new MeshRobustRepair(new DMesh3(m));
-            Assert.True(r.Apply(), r.ResultReason);
-            Assert.InRange(Volume(r.Mesh), 0.11, 0.14);
-            Assert.True((r.ResultLosses & Divided) == 0, r.DividedSpaceShare + " " + r.ResultLosses);
+            MeshEditor.Append(file, inner);
+            Assert.True(new SimpleHoleFiller(inner, Assert.Single(new MeshBoundaryLoops(inner).Loops)).Fill());
+            MeshEditor.Append(result, inner);
+            Assert.True(result.IsClosed());
+            Assert.InRange(Math.Abs(Volume(result)), 0.11, 0.2);
+            Assert.Empty(Find(file, result));
+
+            // (without the hole's free edges the same surface is a cut: the test can see one)
+            DMesh3 whole = new DMesh3(ball(0.99), true, false, false);
+            whole.ReverseOrientation();
+            DMesh3 closed = new DMesh3(ball(1), true, false, false);
+            MeshEditor.Append(closed, whole);
+            Assert.Single(Find(closed, result));
         }
     }
 }

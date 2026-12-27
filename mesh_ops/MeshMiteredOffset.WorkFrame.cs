@@ -9,6 +9,33 @@ namespace gs
     // MeshMiteredOffset, one run of the offset in the centred, scaled frame: pieces, booleans, repair and checks.
     public partial class MeshMiteredOffset
     {
+        /// <summary>
+        /// The unit normal of the triangle (a, b, c), or false where the offset cannot use the triangle: it is collinear up to rounding, or its prism of height d on a side that is offset
+        /// (doPos: along the normal, doNeg: against it) is not positively oriented. The edges are scaled by a power of two, so that tiny valid components do not underflow.
+        /// </summary>
+        internal static bool offset_face_normal(Vector3d a, Vector3d b, Vector3d c, double d, bool doPos, bool doNeg, out Vector3d normal)
+        {
+            normal = Vector3d.Zero;
+            Vector3d e1 = b - a, e2 = c - a, e3 = c - b;
+            double maxEdgeComp = Math.Max(max_abs(e1), Math.Max(max_abs(e2), max_abs(e3)));
+            if (!(maxEdgeComp > 0)) return false;
+            int eExp = pow2_exp(maxEdgeComp);
+            Vector3d se1 = scale_vec(e1, -eExp), se2 = scale_vec(e2, -eExp), se3 = scale_vec(e3, -eExp);
+            double maxEdgeSq = Math.Max(se1.LengthSquared, Math.Max(se2.LengthSquared, se3.LengthSquared));
+            Vector3d n = se1.Cross(se2);
+            double len = n.Length;
+            if (!MathUtil.IsFinite(len) || !(len > 1e-12 * maxEdgeSq))
+                return false;
+            Vector3d unitN = n / len;
+            Vector3d off = d * unitN;
+            if (doPos && ExactPredicates.Orient3d(a, b, c, a + off) <= 0)
+                return false;
+            if (doNeg && ExactPredicates.Orient3d(a - off, b - off, c - off, a) <= 0)
+                return false;
+            normal = unitN;
+            return true;
+        }
+
         bool compute_in_work_frame(Vector3d[] workVerts, List<Index3i> tris, double dWork, bool resolvedSelfOverlap,
             out DMesh3 res, out bool booleanRoundingClean, out DMesh3 refWorkMesh, out List<(Vector3d a, Vector3d b)> refBoundaryEdges,
             bool allowOctreeDrop = true)
@@ -36,28 +63,12 @@ namespace gs
             bool doNeg = Mode == OffsetModes.Inward || Mode == OffsetModes.DoubleSided;
 
             // Validate triangles against collinearity/slivers and exact prism orientation before building topology.
-            // Rescale edge vectors by a power of two per triangle so tiny valid components do not underflow.
             var faceValid = new bool[nt];
             var faceNormal = new Vector3d[nt];
             int validFaces = 0;
             for (int t = 0; t < nt; ++t) {
                 Index3i f = tris[t];
-                Vector3d a = workVerts[f.a], b = workVerts[f.b], c = workVerts[f.c];
-                Vector3d e1 = b - a, e2 = c - a, e3 = c - b;
-                double maxEdgeComp = Math.Max(max_abs(e1), Math.Max(max_abs(e2), max_abs(e3)));
-                if (!(maxEdgeComp > 0)) continue;
-                int eExp = pow2_exp(maxEdgeComp);
-                Vector3d se1 = scale_vec(e1, -eExp), se2 = scale_vec(e2, -eExp), se3 = scale_vec(e3, -eExp);
-                double maxEdgeSq = Math.Max(se1.LengthSquared, Math.Max(se2.LengthSquared, se3.LengthSquared));
-                Vector3d n = se1.Cross(se2);
-                double len = n.Length;
-                if (!MathUtil.IsFinite(len) || !(len > 1e-12 * maxEdgeSq))
-                    continue;
-                Vector3d unitN = n / len;
-                Vector3d off = dWork * unitN;
-                if (doPos && ExactPredicates.Orient3d(a, b, c, a + off) <= 0)
-                    continue;
-                if (doNeg && ExactPredicates.Orient3d(a - off, b - off, c - off, a) <= 0)
+                if (!offset_face_normal(workVerts[f.a], workVerts[f.b], workVerts[f.c], dWork, doPos, doNeg, out Vector3d unitN))
                     continue;
                 faceNormal[t] = unitN;
                 faceValid[t] = true;
@@ -75,7 +86,7 @@ namespace gs
 
             // Build workMesh preserving ALL triangles (duplicating vertices on non-manifold edges or >32,766 valence
             // so DMesh3.AppendTriangle never silently drops triangles; ExactMeshBoolean welds by exact position).
-            var workMesh = new DMesh3();
+            var workMesh = DMesh3.WithoutNormals();
             for (int i = 0; i < nv; ++i) workMesh.AppendVertex(workVerts[i]);
             for (int i = 0; i < nt; ++i)
                 append_triangle_preserve_all(workMesh, workVerts, tris[i]);
@@ -303,7 +314,7 @@ namespace gs
                 }
             }
 
-            var combined = new DMesh3();
+            var combined = DMesh3.WithoutNormals();
             int polyCount = 0;
             bool nonPositivePolyhedron = false;
             bool trackProv = ArrangementProvenanceHook != null;
@@ -323,9 +334,9 @@ namespace gs
             bool hasTwoSides(int tri) => twoSided && !isOpen(tri);
             for (int i = 0; i < nonManifoldSectors.Count; ++i)
                 touchingSolids |= hasTwoSides(nonManifoldSectors[i].triA);
-            DMesh3 combinedNeg = twoSided ? new DMesh3() : combined;
+            DMesh3 combinedNeg = twoSided ? DMesh3.WithoutNormals() : combined;
             List<byte> combinedNegKinds = twoSided && trackProv ? new List<byte>() : combinedKinds;
-            DMesh3 combinedOpen = twoSided && openPart != null ? new DMesh3() : combined;
+            DMesh3 combinedOpen = twoSided && openPart != null ? DMesh3.WithoutNormals() : combined;
             List<byte> combinedOpenKinds = combinedOpen != combined && trackProv ? new List<byte>() : combinedKinds;
             DMesh3 posMesh(int tri) => isOpen(tri) ? combinedOpen : combined;
             DMesh3 negMesh(int tri) => isOpen(tri) ? combinedOpen : combinedNeg;
@@ -809,7 +820,7 @@ namespace gs
                             : CancelExactOppositeTriangles(workMesh, combined, out cancelledPairs);
                         if (trackProv) provMesh0Kinds = outKinds.ToArray();
                         usedSingleMeshOutward = true;
-                        booleanOp = track_boolean(new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+                        booleanOp = track_boolean(new ExactMeshBoolean(cancelled, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                             SafeRounding = SafeRounding,
                             StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
@@ -891,7 +902,7 @@ namespace gs
                     // so that boolean is only asked whether they pay. The outer surface lies outside M and the inner one inside, both about d away from it, so they do not meet
                     booleanOp.OnlyAskCovers = true;
                     surfaces_apart = () => {
-                        booleanOp = shell_boolean(outer, new DMesh3(), ExactMeshBoolean.Operations.Union);
+                        booleanOp = shell_boolean(outer, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union);
                         innerOp = shell_boolean(solids, CancelExactOppositeTriangles(null, polyhedraInside, out _), ExactMeshBoolean.Operations.Difference);
                         // (the shell is judged as a whole, and the inner surface is smaller than the outer one, with a far sheet much smaller)
                         innerOp.RoundingDegenerateDiagonal = safe_diag(outer.CachedBounds);
@@ -907,7 +918,7 @@ namespace gs
                     ? CancelExactOppositeTriangles(null, combined, out cancelledPairs, null, combinedKindsArr, outKinds)
                     : CancelExactOppositeTriangles(null, combined, out cancelledPairs);
                 if (trackProv) provMesh0Kinds = outKinds.ToArray();
-                booleanOp = track_boolean(new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+                booleanOp = track_boolean(new ExactMeshBoolean(cancelled, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
@@ -1075,7 +1086,7 @@ namespace gs
         // the classification of the closed input alone: inside-out cells and winding numbers outside 0 and 1, no output
         ExactMeshBoolean new_input_check(DMesh3 workMesh)
         {
-            return new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+            return new ExactMeshBoolean(workMesh, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                 SafeRounding = false,
                 AllowOpenMeshes = false,
                 CountInsideOutCells = true,
@@ -1099,7 +1110,7 @@ namespace gs
                 fail(OffsetStatus.InvalidInput, "closed input mesh still contains cells with winding number above 1 after self-union");
                 return false;
             }
-            var negCheck = new ExactMeshBoolean(new[] { workMesh, new DMesh3() }, w => w[0] < 0) { ReadOneSide = false,
+            var negCheck = new ExactMeshBoolean(new[] { workMesh, DMesh3.WithoutNormals() }, w => w[0] < 0) { ReadOneSide = false,
                 SafeRounding = false,
                 AllowOpenMeshes = false,
                 Cancellation = Cancellation
@@ -1117,7 +1128,7 @@ namespace gs
                 return false;
             }
 
-            var selfUnion = track_boolean(new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+            var selfUnion = track_boolean(new ExactMeshBoolean(workMesh, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                 SafeRounding = SafeRounding,
                 StrictRounding = SafeRounding,
                 AcceptThinRemovedThickness = 0,     // (the self-union rewrites the input: nothing may be dropped from it, #2642)
@@ -1255,7 +1266,7 @@ namespace gs
             Collect(meshA, srcKindsA);
             Collect(meshB, srcKindsB);
 
-            var outMesh = new DMesh3();
+            var outMesh = DMesh3.WithoutNormals();
             int kept = 0;
             for (int i = 0; i < entries.Count; ++i) {
                 var e = entries[i];

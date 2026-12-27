@@ -34,8 +34,10 @@ Independent real-data benchmark for `gs.TerrainBasins` and `gs.TerrainSlopeDesig
   1. **Slope angle (registered limit restored):** Exact 80-bit normal gradient `rise/run <= s_spec * (1 + 1e-6)` and upward orientation (`nz > 0`) on every triangle of `SlopeRegion`.
   2. **Non-empty region & catch lines:** Refuses empty `SlopeRegion` (`reg_n_tris == 0`) or empty `CatchLines` (`n_catch_pts == 0`) whenever earthwork is ordered or moved (`oracle_total > 0.01` or `ref_total > 0.01`).
   3. **Registered toe support on `SlopeRegion` & catch line on terrain:** Samples every toe vertex plus 3 interior points per toe segment; every active sample (`|z_toe - z_terrain| > 1e-3` in the active direction) must be supported by `SlopeRegion` within `UsedToeLowering + Tolerance + 1e-3`. Independent 2D BVH barycentric terrain lookup checks every catch-line vertex (`|z_catch - z_terrain(x, y)| <= max(1e-3, Tolerance)`) and `UsedToeLowering <= Tolerance + 1e-6`.
-  4. **Ordered-surface agreement (ordered toe, side, direction, ratio):** Evaluates the independent ordered cone-envelope surface on a `0.25 m` cell-center grid restricted to the ordered side and 8-connected to the toe, verifying `oracle_wrong_side_vol <= max(0.05, 0.005 * oracle_total)`, `oracle_p99_z_err <= max(2 * Tolerance, 0.10)`, `oracle_max_z_err <= max(4 * Tolerance, 0.25)` (for `d_toe > 0.02 m`), and `oracle_l1_vol_diff <= max(0.25, 0.05 * oracle_total)`.
-  5. **Slope region vs. composite (`1e-6 m`):** Compares `SlopeRegion` height against `Composite` at every referenced vertex (handling vertical steps at the toe) and every triangle midpoint (`max_reg_comp_z_err <= 1e-6 m`, `reg_comp_missing == 0`).
+  4. **Ordered-surface agreement (ordered toe, side, direction, ratio):** Evaluates the independent ordered cone-envelope surface on a `0.25 m` cell-center grid restricted to the ordered side and joined to the toe, verifying `oracle_wrong_side_vol <= max(0.05, 0.005 * oracle_total)`, `oracle_p99_z_err <= Tolerance / 2`, `oracle_max_z_err <= Tolerance` (for `d_toe > 0.02 m`), and `oracle_l1_vol_diff <= max(0.005, 0.01 * oracle_total)`.
+     - A larger height difference counts only if a grid of `0.05 m` has it too, and a slope that reaches the boundary (check 9) only on a grid of `0.1 m`.
+     - Joined is taken twice: over steps between neighbouring cells that are open at 15 points between them, and over all steps. Where the two differ, a ridge or neck is narrower than a cell (a few centimetres), both heights pass, and `oracle_undecided_vol` has the volume.
+  5. **Slope region vs. composite (`1e-6 m`):** Compares `SlopeRegion` height against `Composite` at every referenced vertex (handling vertical steps at the toe) and every triangle midpoint (`max_reg_comp_z_err <= 1e-6 m + 2 * UsedToeLowering`, `reg_comp_missing == 0`; where cut and fill meet at the toe, `SlopeRegion` has both heights).
   6. **Catch lines vs. slope region border (`1e-5 m`, bidirectional):** Checks every finite `CatchLines` point and 7 interior samples per catch segment (including closing segments of closed catch lines) lie within `1e-5 m` (3D) of a `SlopeRegion` border edge (`max_catch_to_reg_border_err <= 1e-5 m`), and every `SlopeRegion` border edge not on the toe (or open-toe perpendicular end-limit rays) lies within `1e-5 m` of `CatchLines` at both endpoints and its midpoint (`max_reg_border_to_catch_err <= 1e-5 m`).
   7. **Height-field & composite shape:** All coordinates finite, every `Composite` triangle strictly upward-oriented in XY (`orient2d > 0`), zero XY-overlapping triangle pairs (independent 2D BVH + exact 2D polygon intersection area check), and exact XY area & bounding-box preservation (`area2d_rel_err <= 1e-5`).
   8. **Independent cut & fill volume calculation:** Independent exact 2D Sutherland–Hodgman polygon-clipping overlay between every `Composite` triangle and every overlapping `Terrain` triangle via 2D BVH, splitting along `z_comp - z_orig = 0` and integrating analytically in 80-bit `long double` (`rel_tol = 1e-3`, `abs_tol = 1e-3 m^3`; `ref_cut_area`/`ref_fill_area` start counting at `1e-9 m`), plus `sum(Pieces.Volume) == CutVolume + FillVolume`.
@@ -43,6 +45,12 @@ Independent real-data benchmark for `gs.TerrainBasins` and `gs.TerrainSlopeDesig
 - **Verdict classes (all stay in denominator; `not_judged` is its own class):** `timeout` (`60 s`), `crash`, `not_judged` (tile/nodata failure, missing/malformed judge key, overlay area mismatch, `120 s` judge limit), `refused` (`Compute() == false`, `Status != Success`, or `IsComplete == false`), `wrong_basins`, `wrong_slope_angle`, `wrong_toe_or_catch`, `wrong_volume`, `wrong_shape`, `right`.
 
 ## Provenance & Judge Change History
+
+**2026-12-27, after the run on 100 USGS tiles.** The judge had marked 17 designs of which none was wrong (counter-checked; one is an exact tie), and its height and volume limits (0.25 m, 0.25 m³) said little
+about small designs. Changed: a finer grid decides about hollows behind narrow ridges, and what it cannot decide is named instead of marked (canary: a 7 mm ridge), the level at half depth of a basin is the double that the
+library was asked for, two heights at a toe crossing are allowed as documented, and the limits for height and volume are 5 and 50 times tighter. The results below are from the judge before.
+Without `LocalFrame` it marks strips of about a litre that the composite leaves out, as before (the guide states them), and it marks an exact tie.
+
 
 After the initial `82a3ffdb` run (`f30fc4b1`), round-1 hardening (`3f7f7a83` on `9ca7df4d`), and round-2 bidirectional border/composite checks (`c087add9`), round-3 review on PR `#3820` closed the remaining segment-interior gap in Direction A by sampling 7 interior points along every catch segment (including closing segments of closed catch lines) against `SlopeRegion`'s border. All `520` runs (`pilot` `40` + `main` `400` + `stress` `80`) were re-measured cleanly on one commit (`46f041ec`) on merged `origin/master` `9ca7df4d`; **zero verdicts changed** across all `520` runs (`468` `right`, `42` `refused`, `10` `wrong_toe_or_catch` on `raw_utm` only):
 
@@ -72,7 +80,7 @@ All `520` sanitized result rows (no geometry, no local paths) are published in:
 
 ## Results (`46f041ec` on `origin/master` `9ca7df4d`)
 
-**Not current.** Measured on 2026-12-25 before that day's changes to `TerrainSlopeDesign` (#3859, #3875, #3886, #3892) reached master. Do not quote the slope rates as today's; they are due to be measured again.
+**Not current.** Measured on 2026-12-25 with a library that lacks that day's changes to `TerrainSlopeDesign` (#3859, #3875, #3886, #3892). Do not quote these slope rates as today's; the current ones are under [Random USGS lidar ground](#random-usgs-lidar-ground-cloud-runners).
 
 Zero silent wrong answers across all `40` `pilot` runs, all `400` unseen `main` runs, and all `60` `LocalFrame = true` `stress` runs (`quantized_flat` + `synthetic`). On the `raw_utm` (`LocalFrame = false`) stress subset, the bidirectional catch-vs-region-border check (`1e-5 m`) catches `10/11` `Success` runs where `CatchLines` diverges from `SlopeRegion`'s border by `0.22 mm`–`5.06 mm` (filed as [#3908](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3908)); `0` timeouts, `0` crashes, `0` `not_judged`, `0` runs `> 20 s`.
 
@@ -184,6 +192,36 @@ Workflow `terrain-usgs-sample.yml` (manual; `ref` is the library commit, `tiles`
 python3 benchmarks/TerrainSlopesAndBasins/run_usgs.py fetch --data-dir /tmp/usgs --tiles 6
 python3 benchmarks/TerrainSlopesAndBasins/run_usgs.py run --data-dir /tmp/usgs --out /tmp/usgs/rows.jsonl
 ```
+
+### Results of 2026-12-27 (library `e6bcd15c`)
+
+[Run 52080990671](https://github.com/HarmenGrosseDeters/geometry3Sharp/actions/runs/52080990671): harness `137feb17`, seed `2026122604`, 50 random and 50 steep tiles, canaries right.
+"Right of built" counts the three slope designs without those that leave the patch (`NoDaylight`, confirmed by the judge). The judge's verdicts as reported:
+
+| Group | Frame | Slopes right of built | Leave the patch | Basins right |
+|---|---|---:|---:|---:|
+| random | `LocalFrame` | 133 of 133 | 17 | 50 of 50 |
+| random | `LocalFrame`, heights in 0.25 m steps | 133 of 134 | 16 | 50 of 50 |
+| random | map coordinates, no `LocalFrame` | 126 of 133 | 17 | 50 of 50 |
+| steep | `LocalFrame` | 118 of 119 | 31 | 48 of 50 |
+| steep | `LocalFrame`, heights in 0.25 m steps | 118 of 119 | 31 | 50 of 50 |
+| steep | map coordinates, no `LocalFrame` | 117 of 120 | 30 | 48 of 50 |
+
+A separate blind check drew the 15 tiles with a reported case again and got the same 17 verdicts. It found no wrong slope:
+
+- One exact tie on a quantized tile (a hollow joined at depth exactly 0).
+- One quantized `fill_pad` where the judge's grid is too coarse for a 7 mm ridge.
+- Four basin rows where the judge's half level lies 1.4e-14 above the level the library was asked for, on a flat.
+- The rest are documented limits: two heights at a toe crossing, catch lines and composite volume without `LocalFrame` at map coordinates, and one refusal whose true answer is `NoDaylight`.
+
+Checked since with the limits of today (5 cm, 5 litres or 1 %):
+
+- The 41 tiles with a reported case or a refusal: judged again, three frames, 492 cases. With `LocalFrame` everything is right except the exact tie. Without it, the documented limits above are still marked.
+- The other 59 tiles: the errors in the rows of the run are within the new limits in all 531 slopes (largest height error 3.2 cm).
+- The partial slopes of all 142 `NoDaylight` designs of the three frames: within 2.3 cm of the ordered slope, volume within 0.05 %.
+
+Weak point: a hollow behind a ridge or neck narrower than about 5 cm passes both ways; `oracle_undecided_vol` says how much that is (at most 22 litres in these cases).
+The two groups are never added into one rate.
 
 ## Usage & Reproduction
 

@@ -129,8 +129,8 @@ namespace gs
         /// None: nothing known, always for the other methods
         /// </summary>
         public MeshRobustRepair.Losses RepairLosses = MeshRobustRepair.Losses.None;
-        /// <summary> the shares behind RepairLosses: the fields of these names of MeshRobustRepair, NaN if not measured </summary>
-        public double LostSurfaceShare = double.NaN, LostOpenSurfaceShare = double.NaN, ThickenedSurfaceShare = double.NaN, WrapMissingVolumeShare = double.NaN, DividedSpaceShare = double.NaN;
+        /// <summary> the shares and lengths behind RepairLosses: the fields of these names of MeshRobustRepair, NaN if not measured </summary>
+        public double LostSurfaceShare = double.NaN, LostOpenSurfaceShare = double.NaN, ThickenedSurfaceShare = double.NaN, WrapMissingVolumeShare = double.NaN, DividedSpaceShare = double.NaN, LostPieceLength = double.NaN, FilledPieceLength = double.NaN;
         internal void SetLosses(LossesOfRepair x)
         {
             RepairLosses = x.Losses;
@@ -139,12 +139,14 @@ namespace gs
             ThickenedSurfaceShare = x.ThickenedSurface;
             WrapMissingVolumeShare = x.WrapMissingVolume;
             DividedSpaceShare = x.DividedSpace;
+            LostPieceLength = x.LostPiece;
+            FilledPieceLength = x.FilledPiece;
         }
         // the marks of a finished repair, also kept with its copy (SolidBooleanRepairCache)
         internal readonly struct LossesOfRepair
         {
             public readonly MeshRobustRepair.Losses Losses;
-            public readonly double LostSurface, LostOpenSurface, ThickenedSurface, WrapMissingVolume, DividedSpace;
+            public readonly double LostSurface, LostOpenSurface, ThickenedSurface, WrapMissingVolume, DividedSpace, LostPiece, FilledPiece;
             public LossesOfRepair(MeshRobustRepair repair)
             {
                 Losses = repair.ResultLosses;
@@ -153,6 +155,8 @@ namespace gs
                 ThickenedSurface = repair.ThickenedSurfaceShare;
                 WrapMissingVolume = repair.WrapMissingVolumeShare;
                 DividedSpace = repair.DividedSpaceShare;
+                LostPiece = repair.LostPieceLength;
+                FilledPiece = repair.FilledPieceLength;
             }
         }
         /// <summary> with RepairOnRefusal: the copy was kept by an earlier run (RepairOnRefusalCache, RepairOnRefusalRemember), no repair ran </summary>
@@ -579,8 +583,8 @@ namespace gs
         /// along a plane with different triangulations (their coplanar triangles overlap and share at most one position). So the
         /// count is an upper bound of
         /// the true crossings and 0 means there is none. NotCleanReason reports degenerate triangles before self-intersections,
-        /// so none is degenerate here. -1: the mesh has more than 20000 intersecting triangle pairs (contacts included): they are not
-        /// counted, so that a heavily self-intersecting result does not make the final check expensive (and OnlyContacts is false)
+        /// so none is degenerate here. -1: the mesh has more than 20000 intersecting triangle pairs (contacts included) and a crossing
+        /// among them: they are not counted, so that a heavily self-intersecting result does not make the final check expensive (and OnlyContacts is false)
         /// </summary>
         public int SelfIntersectingTriangles;
         /// <summary>
@@ -1095,7 +1099,8 @@ namespace gs
         /// dense packings (N &gt;= 24 and mean degree &gt;= 11.0) to Morton-ordered batches of 16 followed by a balanced
         /// binary merge tree. Batched unions perform multi-pass double rounding between tree levels, so the output
         /// triangulation and triangle count can differ from a single-pass union (while preserving volume and cleanliness;
-        /// Report.Route records a "BatchUnion" step with mode, batch size, and mean degree). Under Verification,
+        /// Report.Route records a "BatchUnion" step with mode, batch size, and mean degree). With PreserveTriangleGroups the
+        /// batches keep the input order instead of the Morton order, so that a coplanar overlap takes the group of the lowest input. Under Verification,
         /// NoInventedSurface checks the final mesh against all caller inputs using the summed per-level rounding bound,
         /// RoundingVolume aggregates the net signed rounding volume delta across all levels, and ExactQuantities /
         /// TopologyPreservation check every leaf and merge op against its own exact unrounded surface (failing with

@@ -41,8 +41,9 @@ namespace gs
         /// <param name="input"> the mesh they were made from </param>
         /// <param name="hollowsFilled"> hollow spaces of the input are meant to be filled: their surface does not count </param>
         public void MeasureWholeDistance(TetMesh3 result, DMesh3 input, bool hollowsFilled = false) { MeasureWholeDistance(result, input, hollowsFilled, new TetInputStructures(), null); }
-        // false: cancelled
-        internal bool MeasureWholeDistance(TetMesh3 result, DMesh3 input, bool hollowsFilled, TetInputStructures shared, Func<bool> cancel)
+        // false: cancelled. limit (of the diagonal; 0: none): only whether the distance is above it matters. Which faces count is then asked only where the answer depends on it, so a value up to the limit may count
+        // faces inside the input or in slits (it is an upper bound all the same), and one above it is the same as without limit, within its tolerance
+        internal bool MeasureWholeDistance(TetMesh3 result, DMesh3 input, bool hollowsFilled, TetInputStructures shared, Func<bool> cancel, double limit = 0)
         {
             if (result == null) throw new ArgumentNullException(nameof(result));
             if (input == null) throw new ArgumentNullException(nameof(input));
@@ -55,7 +56,7 @@ namespace gs
                 if (solid != null) { surface = solid; closed = true; }
             }
             if (hollowsFilled && closed) surface = without_hollows(surface);
-            double size = input.GetBounds().DiagonalLength, known = 0;
+            double size = input.GetBounds().DiagonalLength, known = 0, allowed = limit * size;
             DMeshAABBTree3 tets = new DMeshAABBTree3(boundary, autoBuild: true), own = ReferenceEquals(surface, input) ? shared.Tree(input) : new DMeshAABBTree3(surface, autoBuild: true);
             MeshHausdorffDistance measure(DMesh3 from, DMesh3 to, DMeshAABBTree3 tree)
             {
@@ -67,11 +68,12 @@ namespace gs
             if (closed) { if ((way = measure(boundary, surface, own)) == null) return false; known = way.UpperBound; }
             if ((way = measure(surface, boundary, tets)) == null) return false;
             // the pieces are asked one by one only where the farthest point does not count, and makes a difference to the distance at the vertices
-            if (way.UpperBound <= SurfaceDistance + NearDistance * size) known = Math.Max(known, way.UpperBound);
+            if (way.UpperBound <= Math.Max(allowed, SurfaceDistance + NearDistance * size)) known = Math.Max(known, way.UpperBound);
             else if (way.UpperBound > known) {
                 bool parity = surface.IsClosed(); double gap = ThinPart * size;
                 if (counts(way.WorstPoint, surface, parity, own, gap)) known = way.UpperBound;
                 else {
+                    known = Math.Max(known, allowed);
                     DMesh3 far = exposed_farther_than(ref known, surface, parity, own, tets, gap, PointsApart * size, cancel);
                     if (far == null || far.TriangleCount > 0 && (way = measure(far, boundary, tets)) == null) return false;
                     if (far.TriangleCount > 0) known = Math.Max(known, way.UpperBound);
@@ -95,7 +97,7 @@ namespace gs
         // part of it is exposed) is left out if no ball of the diameter gap fits outside the solid at any of its points asked (apart from each other), on either side. least: raised to the distance of the farthest one that counts. null: cancelled
         internal static DMesh3 exposed_farther_than(ref double least, DMesh3 surface, bool closed, DMeshAABBTree3 own, DMeshAABBTree3 tets, double gap, double apart, Func<bool> cancel)
         {
-            double radius = 0.5 * gap, known = least; var result = new DMesh3(); var pieces = new List<Piece>(surface.TriangleCount);
+            double radius = 0.5 * gap, known = least; var result = DMesh3.WithoutNormals(); var pieces = new List<Piece>(surface.TriangleCount);
             double distance(Vector3d p) { return tets.FindNearestTriangle(p, out double d2) != DMesh3.InvalidID ? Math.Sqrt(d2) : double.PositiveInfinity; }
             // the pieces that may be farther than known, the farthest first: once a point that counts is found, only pieces that can be farther are asked
             List<Piece> measured(List<Piece> all)
@@ -242,7 +244,7 @@ namespace gs
         {
             solid = null; why = null; DMesh3 closed = welded(input);
             if (!closed.IsClosed()) { why = "the input is open"; return true; }
-            var op = new ExactMeshBoolean(closed, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true, WindingPredicate = w => w[0] != 0 };
+            var op = new ExactMeshBoolean(closed, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true, WindingPredicate = w => w[0] != 0 };
             if (!ComputeCancellable(op, cancel, out bool done)) return false;
             DMesh3 both = done ? op.Result : null;
             if (both == null) why = "the crossing faces of the input could not be resolved";

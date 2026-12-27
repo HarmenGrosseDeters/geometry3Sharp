@@ -73,17 +73,25 @@ namespace g3
                     FilledPieces += filled;
                     spots.Compact(out Tris, out Sheets, out Prov);
                     if (Audit())
-                        return Fans.KeepsCells(Pos, OrigPos, Tris, Sheets, SheetKeys)
+                        return Fans.KeepsCells(Pos, OrigPos, bounds_of_vertices(), Tris, Sheets, SheetKeys)
                             && audit_cross_material_nesting(Pos, Tris, Sheets, SheetKeys)
                             && (SheetFloor == null || !below_area_floor(Pos, Tris, Sheets, VComp, CompDiag, floors_of_added_sheets(SheetFloor, SheetKeys)));
                 }
                 return false;
             }
 
+            // how far each vertex may be from its exact place
+            internal double[] bounds_of_vertices()
+            {
+                var bounds = new double[Pos.Length];
+                for (int v = 0; v < bounds.Length; ++v) bounds[v] = Owner.vert_d2_bound(v, VComp, CompMaxAbs, CompDiag);
+                return bounds;
+            }
+
             /// <summary> Lists the defects of the complex. True if there are none. </summary>
             internal bool Audit()
             {
-                audit_global(Pos, Tris, Sheets, SheetKeys, VComp, CompDiag, out Degenerate, out Crossing, out Double);
+                audit_global(Pos, Tris, Sheets, SheetKeys, VComp, CompDiag, Owner.crossingMemory, out Degenerate, out Crossing, out Double);
                 Places = new List<(int[] Vertices, bool Shell)>();
                 audit_rounded_orientations(Pos, Tris, Sheets, SheetKeys, Fans, out List<int> inverted, out List<AxisAlignedBox3d> shells,
                     out _, out List<AxisAlignedBox3d> touching, out List<AxisAlignedBox3d> pinches, Places);

@@ -946,6 +946,9 @@ namespace g3
             foreach ( var mesh in appendMeshes ) {
                 editor.AppendMesh(mesh, m.AllocateTriangleGroup());
             }
+            // (none has normals: none are claimed, #4360)
+            if (Array.TrueForAll(appendMeshes, (part) => !part.HasVertexNormals))
+                m.DiscardVertexNormals();
             return m;
         }
         /// <summary> append a copy of append to appendTo (not welded), as a new triangle group if appendTo has
@@ -954,6 +957,27 @@ namespace g3
         {
             MeshEditor editor = new MeshEditor(appendTo);
             editor.AppendMesh(append, appendTo.AllocateTriangleGroup());
+        }
+
+
+        // as Append, for a result put together from parts: it has vertex normals if any part has them, and those of the
+        // other parts are then computed, so that none is the (0,1,0) a new vertex gets by default (#4360). An empty appendTo takes
+        // over whether the first part has normals
+        internal static void AppendKeepingNormals(DMesh3 appendTo, DMesh3 append)
+        {
+            if (appendTo.VertexCount == 0) {
+                if (append.HasVertexNormals) appendTo.EnableVertexNormals(Vector3f.AxisY);
+                else {
+                    appendTo.DiscardVertexNormals();
+                    appendTo.NormalsLeftOut = append.NormalsLeftOut;
+                }
+            } else if (append.HasVertexNormals && !appendTo.HasVertexNormals) {
+                MeshNormals.QuickCompute(appendTo);
+            } else if (!append.HasVertexNormals && appendTo.HasVertexNormals) {
+                append = new DMesh3(append);
+                MeshNormals.QuickCompute(append);
+            }
+            Append(appendTo, append);
         }
 
 

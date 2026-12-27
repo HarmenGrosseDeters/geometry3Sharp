@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Numerics;
 using System.Threading;
 using ExactInt3 = g3.ConvexHull3.ExactInt3;
@@ -90,6 +91,12 @@ namespace g3
         /// with the side that faces out of each such part, as SolidBooleanPipeline.DoubledPartsMode does. false: the mesh as given
         /// </summary>
         public bool ReadOneSide = true;
+        /// <summary>
+        /// a closed part of MeshA or MeshB that is inside out beside the others is no solid by the winding number, but its walls would be swept: the sum had a hollow box there (#3930). true (default):
+        /// the operation uses a copy with each such part turned, if every one of the operand is clear, as SolidBooleanPipeline does (the walls of hollow spaces stay). false: the mesh as given. If such
+        /// a part stays, and the sum has a hollow in it, the sum is refused with <see cref="MinkowskiStatus.InconsistentOrientation"/>
+        /// </summary>
+        public bool TurnInsideOutParts = true;
 
         /// <summary>Run exact-predicate rounding repair (<see cref="MeshRoundingRepair"/>) when rounding introduces defects.</summary>
         public bool SafeRounding = true;
@@ -116,6 +123,10 @@ namespace g3
         public gs.SolidBooleanDoubledInput DoubledInputA { get; private set; }
         /// <summary> the parts of MeshB that are stored with both sides, or null if there are none. With UnclearSides look at the result: a solid may be missing in it; with NestedParts a hollow space may be filled </summary>
         public gs.SolidBooleanDoubledInput DoubledInputB { get; private set; }
+        /// <summary> the parts of MeshA that <see cref="TurnInsideOutParts"/> turned, or that it left because one is not clear; null if there are none </summary>
+        public gs.SolidBooleanTurnedInput TurnedInputA { get; private set; }
+        /// <summary> the parts of MeshB that <see cref="TurnInsideOutParts"/> turned, or that it left because one is not clear; null if there are none </summary>
+        public gs.SolidBooleanTurnedInput TurnedInputB { get; private set; }
         /// <summary>Computed rounded Minkowski sum mesh, or <c>null</c> on failure.</summary>
         public DMesh3 Result { get; private set; }
         /// <summary>Status of the last <see cref="Compute()"/> call.</summary>
@@ -135,10 +146,11 @@ namespace g3
         /// <summary>Maximum vertex drift introduced by <see cref="MeshRoundingRepair"/> (zero if no repair edits ran).</summary>
         public double MaxRoundingDrift { get; private set; }
 
-        /// <summary>Reduced numerator of the exact pre-rounding rational volume.</summary>
-        public BigInteger ExactVolumeNumerator { get; private set; }
+        /// <summary>Reduced numerator of the exact pre-rounding rational volume. Computed when it or the denominator is read first, which takes seconds for a large sum (millions of digits);
+        /// <see cref="ExactVolume"/> is the same number correctly rounded and ready.</summary>
+        public BigInteger ExactVolumeNumerator => ExactVolumeRational.Num;
         /// <summary>Reduced positive denominator of the exact pre-rounding rational volume.</summary>
-        public BigInteger ExactVolumeDenominator { get; private set; } = BigInteger.One;
+        public BigInteger ExactVolumeDenominator => ExactVolumeRational.Den;
         /// <summary>Correctly rounded double value of the exact pre-rounding volume.</summary>
         public double ExactVolume { get; private set; }
 
@@ -163,7 +175,6 @@ namespace g3
         // tests: the comparer of PhaseMilliseconds in the next Compute (as in ExactMeshBoolean)
         internal IEqualityComparer<string> PhaseNamesForTests;
 
-        internal ExactRational ExactVolumeRational { get; private set; } = ExactRational.Zero;
         internal ExactRational RoundedVolumeRational { get; private set; } = ExactRational.Zero;
         internal DMesh3 PreRoundingTopology { get; private set; }
         internal int CommonScaleExp { get; private set; }
@@ -188,6 +199,7 @@ namespace g3
         void reset()
         {
             Result = null;
+            TurnedInputA = TurnedInputB = null;
             Status = MinkowskiStatus.NotComputed;
             Error = null;
             ExecutionPath = ExecutionPaths.None;
@@ -196,9 +208,7 @@ namespace g3
             HasSingleExactVolume = false;
             MaxInputSumRoundingError = 0.0;
             MaxRoundingDrift = 0.0;
-            ExactVolumeNumerator = BigInteger.Zero;
-            ExactVolumeDenominator = BigInteger.One;
-            ExactVolume = 0.0;
+            SetExactVolume(ExactRational.Zero);
             RoundedVolumeNumerator = BigInteger.Zero;
             RoundedVolumeDenominator = BigInteger.One;
             RoundedVolume = 0.0;
@@ -206,7 +216,6 @@ namespace g3
             RoundingVolumeRelativeDifference = 0.0;
             ResultExactVertices = null;
             PreRoundingTopology = null;
-            ExactVolumeRational = ExactRational.Zero;
             RoundedVolumeRational = ExactRational.Zero;
             Counts = new Dictionary<string, long>();
             PhaseMilliseconds = new Dictionary<string, long>(PhaseNamesForTests);
@@ -258,6 +267,14 @@ namespace g3
                 return fail(MinkowskiStatus.InvalidInput, "input mesh has no triangles");
             if (!AllVerticesFinite(MeshA) || !AllVerticesFinite(MeshB))
                 return fail(MinkowskiStatus.InvalidInput, "input mesh contains non-finite vertex coordinates");
+
+            if (TurnInsideOutParts) {
+                // (Compute puts the given meshes back)
+                MeshA = Turned(MeshA, out gs.SolidBooleanTurnedInput turnedA);
+                MeshB = Turned(MeshB, out gs.SolidBooleanTurnedInput turnedB);
+                TurnedInputA = turnedA;
+                TurnedInputB = turnedB;
+            }
 
             CommonGrid grid = BuildCommonGrid(MeshA, MeshB);
             CommonScaleExp = grid.ScaleExp;
@@ -311,6 +328,9 @@ namespace g3
                     ok = ComputeBoundaryPatchSweep(opA, grid.MeshA, grid.CenterA, hullB, grid.CenterB, grid.ScaleExp, sw);
                 else
                     ok = ComputeBoundaryPatchSweep(opB, grid.MeshB, grid.CenterB, hullA, grid.CenterA, grid.ScaleExp, sw);
+                if (ok && HollowInInvertedPart(Result, convexB ? MeshA : MeshB, (convexB ? opA : opB).Outward, convexB ? MeshB : MeshA))
+                    return fail(MinkowskiStatus.InconsistentOrientation, (convexB ? "MeshA" : "MeshB") +
+                        " has an inverted part (not the wall of a hollow space: no other part is around it), and the sum is hollow there");
             } else {
                 ok = fail(MinkowskiStatus.NonConvexOperands,
                     "neither operand is convex; ExactMeshMinkowskiSum supports convex ⊕ convex and general closed ⊕ convex only");
@@ -361,7 +381,7 @@ namespace g3
             bool exactInputs = true;
             double maxInputErr = 0.0;
 
-            var mesh = new DMesh3();
+            var mesh = DMesh3.WithoutNormals();
             var exactVerts = new ExactPoint3[sumHull.LocalVertices.Length];
             for (int i = 0; i < sumHull.LocalVertices.Length; ++i) {
                 ExactInt3 w = sumHull.LocalVertices[i] + totalShift;
@@ -432,35 +452,6 @@ namespace g3
             if (mesh == null || mesh.TriangleCount == 0)
                 return false;
             return gs.MeshRobustRepair.NotCleanReason(mesh, true).Length == 0;
-        }
-
-        void SetExactVolume(ExactRational v)
-        {
-            ExactVolumeRational = v;
-            ExactVolumeNumerator = v.Num;
-            ExactVolumeDenominator = v.Den;
-            ExactVolume = v.ToDouble(0);
-        }
-
-        void SetRoundedVolume(ExactRational v)
-        {
-            RoundedVolumeRational = v;
-            RoundedVolumeNumerator = v.Num;
-            RoundedVolumeDenominator = v.Den;
-            RoundedVolume = v.ToDouble(0);
-            ExactRational diff = v - ExactVolumeRational;
-            if (diff.Sign < 0)
-                diff = ExactRational.Create(-diff.Num, diff.Den);
-            RoundingVolumeDifference = diff.ToDouble(0);
-            if (!ExactVolumeRational.Num.IsZero) {
-                ExactRational absExact = ExactVolumeRational.Sign < 0
-                    ? ExactRational.Create(-ExactVolumeRational.Num, ExactVolumeRational.Den)
-                    : ExactVolumeRational;
-                ExactRational rel = ExactRational.Create(diff.Num * absExact.Den, diff.Den * absExact.Num);
-                RoundingVolumeRelativeDifference = rel.ToDouble(0);
-            } else {
-                RoundingVolumeRelativeDifference = 0.0;
-            }
         }
 
         // Exact check that (x, y, z) equals (w * 2^scaleExp) bit-for-bit, otherwise update max coordinate error.
@@ -549,6 +540,7 @@ namespace g3
         internal sealed class OperandData
         {
             public MinkowskiStatus ErrorStatus = MinkowskiStatus.Success;
+            public DMesh3 Outward;      // the parts that face outward, if another faces inward. Else null
             public string ErrorMessage;
             public ExactInt3[] LocalVertices;
             public Index3i[] Triangles;
@@ -638,12 +630,84 @@ namespace g3
                     ErrorMessage = name + " is inverted (negative exact volume)"
                 };
             }
-
             return new OperandData {
+                Outward = OutwardParts(gm),
                 LocalVertices = gm.UniqueLocalVertices,
                 Triangles = gm.Triangles,
                 Volume6 = v6
             };
+        }
+
+        static DMesh3 Turned(DMesh3 mesh, out gs.SolidBooleanTurnedInput turned)
+        {
+            turned = null;
+            List<List<int>> parts = gs.SolidBooleanPipeline.TurnedParts.Find(mesh, out double volume, out int unclear, out int between);
+            if (parts == null && unclear == 0)
+                return mesh;
+            turned = new gs.SolidBooleanTurnedInput { UnclearParts = unclear, PartsBetween = between };
+            if (parts == null)
+                return mesh;
+            turned.Parts = parts.Count;
+            turned.Volume = volume;
+            foreach (List<int> part in parts)
+                turned.Triangles += part.Count;
+            return gs.SolidBooleanPipeline.TurnedParts.Turned(mesh, parts);
+        }
+
+        // The walls of a part that is inside out are swept, its inside is not. If the part is smaller than the tool the walls fill it, and the sum is that of the part as a solid. Else
+        // a hollow is left, right for no reading of the operand. Its surface lies in the part, moved by any point of the tool: does a vertex of the sum? (A hollow lies off the walls by
+        // the tool's depth at its center, so doubles decide.) The winding number is negative also where hollow spaces overlap or lie in each other: there an outward part is around, and
+        // the hollow of the sum is right
+        static bool HollowInInvertedPart(DMesh3 sum, DMesh3 solid, DMesh3 outward, DMesh3 tool)
+        {
+            if (outward == null)
+                return false;
+            Vector3d center = Vector3d.Zero;
+            foreach (int v in tool.VertexIndices())
+                center += tool.GetVertex(v) / tool.VertexCount;
+            var all = new DMeshAABBTree3(solid, true);
+            DMeshAABBTree3 around = null;
+            foreach (int v in sum.VertexIndices()) {
+                Vector3d p = sum.GetVertex(v) - center;
+                if (all.FastWindingNumber(p) < -0.5 && (around ?? (around = new DMeshAABBTree3(outward, true))).FastWindingNumber(p) < 0.5)
+                    return true;
+            }
+            return false;
+        }
+
+        // the edge-connected parts of positive exact volume, in the coordinates of the operand. null if no other part has a negative one
+        static DMesh3 OutwardParts(GridMesh gm)
+        {
+            Index3i[] tris = gm.Triangles;
+            var part = new int[tris.Length];
+            for (int i = 0; i < part.Length; ++i) part[i] = i;
+            Func<int, int> root = i => { while (part[i] != i) i = part[i] = part[part[i]]; return i; };
+            var atEdge = new Dictionary<long, int>(EdgeKeyComparer.Instance);
+            for (int i = 0; i < tris.Length; ++i)
+                for (int j = 0; j < 3; ++j) {
+                    long key = ExactMeshArrangement.EdgeKey(tris[i][j], tris[i][(j + 1) % 3]);
+                    if (atEdge.TryGetValue(key, out int other)) part[root(i)] = root(other);
+                    else atEdge[key] = i;
+                }
+            var parts = new SortedDictionary<int, List<Index3i>>();
+            for (int i = 0; i < tris.Length; ++i) {
+                int k = root(i);
+                if (!parts.TryGetValue(k, out List<Index3i> own)) parts[k] = own = new List<Index3i>();
+                own.Add(tris[i]);
+            }
+            if (parts.Count == 1)
+                return null;
+            List<List<Index3i>> outward = parts.Values.Where(own => ComputeVolume6(gm.UniqueLocalVertices, own.ToArray()).Sign > 0).ToList();
+            if (outward.Count == parts.Count)
+                return null;
+            var at = new Vector3d[gm.UniqueLocalVertices.Length];
+            foreach (int vid in gm.VertexLocalByVid.Keys)
+                at[gm.VertexToUnique[vid]] = gm.Source.GetVertex(vid);
+            var m = DMesh3.WithoutNormals();
+            foreach (List<Index3i> own in outward)
+                foreach (Index3i t in own)
+                    m.AppendTriangle(m.AppendVertex(at[t.a]), m.AppendVertex(at[t.b]), m.AppendVertex(at[t.c]));
+            return m;
         }
 
         static void AddHalfEdge(Dictionary<long, Index2i> counts, int u, int v)
@@ -950,57 +1014,6 @@ namespace g3
             if (v6.IsZero)
                 return ExactRational.Zero;
             return ScaleRationalByPow2(ExactRational.Create(v6, 6), 3 * eMin);
-        }
-
-        /// <summary>Exact rational volume of a closed mesh given pre-rounding exact homogeneous vertex coordinates.</summary>
-        internal static ExactRational ComputeExactVolumeFromPoints(DMesh3 topo, ExactPoint3[] exactVerts)
-        {
-            if (topo == null || topo.TriangleCount == 0 || exactVerts == null)
-                return ExactRational.Zero;
-            int originId = -1;
-            foreach (int tid in topo.TriangleIndices()) {
-                originId = topo.GetTriangle(tid).a;
-                break;
-            }
-            if (originId < 0 || originId >= exactVerts.Length)
-                return ExactRational.Zero;
-
-            ExactPoint3 origin = exactVerts[originId];
-            var diffCache = new Dictionary<int, (BigInteger dx, BigInteger dy, BigInteger dz, BigInteger den)>();
-
-            (BigInteger dx, BigInteger dy, BigInteger dz, BigInteger den) GetDiff(int vid)
-            {
-                if (diffCache.TryGetValue(vid, out var cached))
-                    return cached;
-                ExactPoint3 p = exactVerts[vid];
-                (BigInteger dx, BigInteger dy, BigInteger dz, BigInteger den) d;
-                if (p.W == origin.W) {
-                    d = (p.X - origin.X, p.Y - origin.Y, p.Z - origin.Z, p.W);
-                } else {
-                    BigInteger w0 = origin.W, w1 = p.W;
-                    d = (p.X * w0 - origin.X * w1, p.Y * w0 - origin.Y * w1, p.Z * w0 - origin.Z * w1, w0 * w1);
-                }
-                diffCache[vid] = d;
-                return d;
-            }
-
-            var terms = new List<ExactRational>(topo.TriangleCount);
-            foreach (int tid in topo.TriangleIndices()) {
-                Index3i f = topo.GetTriangle(tid);
-                var d0 = GetDiff(f.a);
-                var d1 = GetDiff(f.b);
-                var d2 = GetDiff(f.c);
-                BigInteger tNum = ExactPoint3.Det3(
-                    d0.dx, d0.dy, d0.dz,
-                    d1.dx, d1.dy, d1.dz,
-                    d2.dx, d2.dy, d2.dz);
-                if (!tNum.IsZero)
-                    terms.Add(ExactRational.Create(tNum, d0.den * d1.den * d2.den));
-            }
-            ExactRational v6 = ExactRational.Sum(terms);
-            if (v6.Num.IsZero)
-                return ExactRational.Zero;
-            return ExactRational.Create(v6.Num, v6.Den * 6);
         }
 
         internal static BigInteger ComputeVolume6(ExactInt3[] localVerts, Index3i[] tris)

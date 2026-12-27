@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Unit tests for benchmarks/TerrainSlopesAndBasins/run_terrain.py."""
 
+import argparse
+import contextlib
+import io
 import json
 import os
 import sys
@@ -128,6 +131,7 @@ def _clean_slope_judge(**overrides):
         "oracle_mean_z_err": 0.002,
         "oracle_l1_vol_diff": 0.1,
         "oracle_wrong_side_vol": 0.0,
+        "oracle_undecided_vol": 0.0,
     }
     rec.update(overrides)
     return rec
@@ -143,6 +147,12 @@ class TestRunTerrain(unittest.TestCase):
         self.assertFalse(res["daylight_canary"]["daylighting_reaches_boundary"])
         self.assertTrue(res["daylight_canary"]["nodaylight_reaches_boundary"])
         self.assertEqual(res["planted_count"], 37)
+        # (the hollow behind the ridge holds about 8.5 m³; behind 7 mm the judge takes both answers and says so)
+        for height, undecided in ((0.007, 8.5), (0.06, 0.0)):
+            ridge = res["ridge_canary"][height]
+            self.assertAlmostEqual(ridge["undecided_volume"], undecided, delta=0.5)
+            self.assertAlmostEqual(ridge["fill_volume"], ridge["oracle_fill_volume"], delta=1.0)
+        self.assertEqual(res["level_ground_canary"], "right")
         by_name = {p["name"]: p["detail"] for p in res["planted"]}
         self.assertTrue(by_name["P18_wrong_side_cut_pad"].startswith("wrong_side_vol="))
         self.assertTrue(by_name["P19_wrong_side_auto_open"].startswith("wrong_side_vol="))
@@ -239,6 +249,18 @@ class TestRunTerrain(unittest.TestCase):
         self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(oracle_p99_z_err=0.25))[0], "wrong_shape")
         self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(oracle_max_z_err=0.5))[0], "wrong_shape")
         self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(oracle_l1_vol_diff=25.0))[0], "wrong_shape")
+        # the limits hold for designs of any size: 5 cm, 1 % of the volume and 5 litres (Tolerance is 0.05)
+        self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(oracle_max_z_err=0.06), tolerance=0.05)[0], "wrong_shape")
+        self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(oracle_p99_z_err=0.03), tolerance=0.05)[0], "wrong_shape")
+        small = dict(oracle_cut_vol=0.2, oracle_fill_vol=0.0, ref_cut_vol=0.2, ref_fill_vol=0.0)
+        small_drv = _clean_slope_drv(cut_volume=0.2, fill_volume=0.0, volume=0.2, piece_vol_sum=0.2)
+        self.assertEqual(rt.classify_slope_verdict(small_drv, _clean_slope_judge(oracle_l1_vol_diff=0.004, **small))[0], "right")
+        self.assertEqual(rt.classify_slope_verdict(small_drv, _clean_slope_judge(oracle_l1_vol_diff=0.01, **small))[0], "wrong_shape")
+        # where cut and fill meet at the toe, SlopeRegion has two heights, up to twice the toe lowering apart
+        low = _clean_slope_drv(used_toe_lowering=9e-6)
+        self.assertEqual(rt.classify_slope_verdict(low, _clean_slope_judge(max_reg_comp_z_err=1.7e-5))[0], "right")
+        self.assertEqual(rt.classify_slope_verdict(low, _clean_slope_judge(max_reg_comp_z_err=2.1e-5))[0], "wrong_shape")
+        self.assertEqual(rt.classify_slope_verdict(drv, _clean_slope_judge(max_reg_comp_z_err=2.1e-5))[0], "wrong_shape")
         self.assertEqual(rt.classify_slope_verdict(_clean_slope_drv(used_toe_lowering=0.1), _clean_slope_judge(), tolerance=0.05)[0], "wrong_toe_or_catch")
         self.assertEqual(rt.classify_slope_verdict(_clean_slope_drv(fill_volume=35.0, volume=135.0, piece_vol_sum=135.0), _clean_slope_judge())[0], "wrong_volume")
 
@@ -301,6 +323,23 @@ class TestRunTerrain(unittest.TestCase):
                 f.write(b"corrupted_tile_bytes")
             with self.assertRaisesRegex(RuntimeError, "Tile SHA-256 mismatch"):
                 rt._verify_tile_sha256(tile_p, good_sha)
+
+    def test_report_names_right_designs_that_are_mostly_undecided(self):
+        rows = [
+            {"idx": i, "tile_id": f"t{i}", "kind": "real_utm", "mode": "fill_pad", "verdict": verdict, "detail": "", "elapsed_ms": 1.0,
+             "oracle_cut_vol": 0.0, "oracle_fill_vol": fill, "oracle_undecided_vol": undecided}
+            for i, (verdict, fill, undecided) in enumerate(
+                [("right", 100.0, 0.9), ("right", 100.0, 1.1), ("right", 0.1, 0.004), ("right", 0.1, 0.006), ("wrong_shape", 100.0, 5.0)])
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "rows.jsonl")
+            with open(path, "w", encoding="utf-8") as f:
+                f.writelines(json.dumps(r) + "\n" for r in rows)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(rt.cmd_report(argparse.Namespace(rows=path)), 0)
+        self.assertIn("Right with more undecided volume than the volume limit: 2/5", out.getvalue())
+        self.assertEqual([l.split()[1] for l in out.getvalue().splitlines() if l.startswith("  undecided:")], ["idx=1", "idx=3"])
 
     def test_resume_provenance_and_split_mismatch(self):
         prov = {

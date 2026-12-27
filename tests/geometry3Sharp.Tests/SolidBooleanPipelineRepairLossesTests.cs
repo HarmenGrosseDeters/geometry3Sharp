@@ -51,11 +51,11 @@ namespace geometry3Sharp.Tests
                 string.Join(";", r.RepairedInputs.Select(x => x.Index + "," + x.Method + "," + x.RepairPath + "," + x.TrianglesAfter + "," + x.VolumeAfter + "," + x.VolumeIoU + "," + x.OpenPartsLost)) });
         }
 
-        static DMesh3 OpenCubeWithSheet()
+        static DMesh3 OpenCubeWithSheet(double size = 1)
         {
             DMesh3 m = MeshRobustRepairWrapMissingVolumeTests.Box(Vector3d.Zero, 1, 1);
             m.RemoveTriangle(3);
-            int[] v = new[] { new Vector3d(5, 0, 0.1), new Vector3d(6, 0, 0.1), new Vector3d(6, 1, 0.1), new Vector3d(5, 1, 0.1) }.Select(x => m.AppendVertex(x)).ToArray();
+            int[] v = new[] { new Vector3d(5, 0, 0.1), new Vector3d(5 + size, 0, 0.1), new Vector3d(5 + size, size, 0.1), new Vector3d(5, size, 0.1) }.Select(x => m.AppendVertex(x)).ToArray();
             m.AppendTriangle(v[0], v[1], v[2]);
             m.AppendTriangle(v[0], v[2], v[3]);
             return m;
@@ -117,12 +117,31 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // alone, the repair refuses a result that lacks more than a tenth of the surface (MaxLostSurfaceShare). The boolean measures the volume itself: its copy stays, with the loss named
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void ALargeLostSheet_IsNamed_AndTheResultStaysAsItWas(bool onRefusal)
+        {
+            DMesh3 a = OpenCubeWithSheet(3);
+            var alone = new MeshRobustRepair(new DMesh3(a));
+            Assert.False(alone.Apply());
+            Assert.Equal(MeshRobustRepair.SurfaceLost, alone.ResultReason);
+            SolidBooleanPipeline p = Run(a, Tool(), Ops.Union, onRefusal), unmarked = Run(a, Tool(), Ops.Union, onRefusal, false, r => r.MarkLostSurface = false);
+            SolidBooleanInputRepair x = Assert.Single(p.Report.RepairedInputs);
+            Assert.Equal("MeshRobustRepair", x.Method);
+            Assert.Equal(Losses.OpenSurface, x.RepairLosses);
+            Assert.InRange(x.LostOpenSurfaceShare, 0.28, 0.30);     // 9 of 31.5
+            Assert.InRange(x.LostPieceLength, 0.3, 1);
+            Assert.Equal(Seen(unmarked), Seen(p));
+            Assert.Equal("", Invariance.Difference(unmarked.Result, p.Result));
+        }
+
         /// <summary> each share is handed on under its own name. On real inputs some of them are equal, so the repair gets different ones here </summary>
         [Fact]
         public void EachShare_IsTheOneOfItsName()
         {
             var repair = new MeshRobustRepair(MeshRobustRepairWrapMissingVolumeTests.Box(Vector3d.Zero, 1, 1));
-            string[] names = { "LostSurfaceShare", "LostOpenSurfaceShare", "ThickenedSurfaceShare", "WrapMissingVolumeShare", "DividedSpaceShare" };
+            string[] names = { "LostSurfaceShare", "LostOpenSurfaceShare", "ThickenedSurfaceShare", "WrapMissingVolumeShare", "DividedSpaceShare", "LostPieceLength", "FilledPieceLength" };
             for (int i = 0; i < names.Length; ++i)
                 typeof(MeshRobustRepair).GetProperty(names[i]).SetValue(repair, 0.1 * (i + 1));
             var x = new SolidBooleanInputRepair();

@@ -172,6 +172,7 @@ namespace g3cli
             c.Params.Add(new Param("inputs", ParamType.String, "comma-separated input mesh files (at least 2)") { Required = true, Positional = true });
             c.Params.Add(new Param("output_dir", ParamType.String, "optional directory to write mat_<id>.<ext> closed manifold meshes"));
             c.Params.Add(new Param("output_ext", ParamType.String, "extension for exported per-material meshes (default obj)") { Default = "obj", Enum = new[] { "obj", "stl", "ply", "off", "3mf", "gltf", "glb", "g3mesh" } });
+            c.Params.Add(new Param("walls_output", ParamType.String, "optional .ply file with the walls of all materials, each once, with the face properties material_back and material_front (g3.MaterialComplexIO)"));
             c.Params.Add(new Param("rule", ParamType.String, "overlap resolution rule: lowest_index_wins or exact_occupancy_mask") { Default = "lowest_index_wins", Enum = new[] { "lowest_index_wins", "exact_occupancy_mask" } });
             c.Params.Add(new Param("strict_rounding", ParamType.Boolean, "enforce strict safe rounding") { Default = true });
             c.Params.Add(Binary());
@@ -179,6 +180,27 @@ namespace g3cli
                 string[] paths = args.String("inputs").Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToArray();
                 if (paths.Length < 2)
                     throw new CommandException(ResultCodes.InvalidArguments, "'inputs' requires at least 2 comma-separated mesh files");
+
+                string outDir = args.Has("output_dir") ? args.String("output_dir") : null;
+                string outExt = args.String("output_ext");
+                if (outDir != null) {
+                    if (string.IsNullOrWhiteSpace(outDir))
+                        throw new CommandException(ResultCodes.InvalidArguments, "'output_dir' must not be empty");
+                    if (File.Exists(outDir))
+                        throw new CommandException(ResultCodes.WriteError, $"output_dir '{outDir}' is an existing file");
+                }
+                string wallsFile = args.Has("walls_output") ? args.String("walls_output") : null;
+                if (wallsFile != null) {
+                    if (Path.GetExtension(wallsFile).ToLowerInvariant() != ".ply")
+                        throw new CommandException(ResultCodes.UnknownFormat, $"cannot write '{wallsFile}': the walls are written as .ply");
+                    // (in output_dir, which is made below, it must not replace the file of a material)
+                    bool inOutDir = outDir != null && string.Equals(Path.GetDirectoryName(Path.GetFullPath(wallsFile)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(outDir)),
+                        OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+                    if (inOutDir && System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(wallsFile), "^mat_[0-9]+[.]" + outExt + "$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                        throw new CommandException(ResultCodes.InvalidArguments, $"'walls_output' '{wallsFile}' has the name of a material's file in 'output_dir'");
+                    if (!inOutDir)
+                        MeshFiles.CheckOutputPath(wallsFile);
+                }
 
                 var warnings = new List<string>();
                 var meshes = new List<DMesh3>(paths.Length);
@@ -199,10 +221,13 @@ namespace g3cli
                         new JsonObject() { ["partition_status"] = Snake(part.Status.ToString()) });
                 }
 
-                string outDir = args.Has("output_dir") ? args.String("output_dir") : null;
-                string outExt = args.String("output_ext");
-                if (outDir != null)
-                    Directory.CreateDirectory(outDir);
+                if (outDir != null) {
+                    try {
+                        Directory.CreateDirectory(outDir);
+                    } catch (Exception e) {
+                        throw new CommandException(ResultCodes.WriteError, $"cannot create output_dir '{outDir}': {e.Message}");
+                    }
+                }
 
                 var matsJson = new JsonArray();
                 foreach (int matId in part.MaterialIds) {
@@ -223,7 +248,13 @@ namespace g3cli
                 foreach (MaterialInterface w in part.Interfaces())
                     wallsJson.Add(new JsonObject() { ["material_id"] = w.Material, ["other_id"] = w.Other, ["area"] = MeshReport.Num(w.Area), ["triangles"] = w.TriangleCount });
 
-                return new JsonObject() {
+                if (wallsFile != null) {
+                    IOWriteResult written = MaterialComplexIO.WriteFile(wallsFile, new MaterialComplex(part.Complex, part.InterfaceMaterials), args.Bool("binary"));
+                    if (written.code != IOCode.Ok)
+                        throw new CommandException(ResultCodes.WriteError, $"cannot write '{wallsFile}': {written.code}: {written.message}");
+                }
+
+                var result = new JsonObject() {
                     ["input_count"] = paths.Length,
                     ["rule"] = ruleStr,
                     ["partition_status"] = Snake(part.Status.ToString()),
@@ -233,6 +264,9 @@ namespace g3cli
                     ["interfaces"] = wallsJson,
                     ["warnings"] = WarningsArr(warnings),
                 };
+                if (wallsFile != null)
+                    result["walls_output"] = wallsFile;
+                return result;
             };
             return c;
         }
@@ -261,8 +295,8 @@ namespace g3cli
                 double tau = args.Number("tolerance");
                 if (!(tau > 0 && double.IsFinite(tau)))
                     throw new CommandException(ResultCodes.InvalidArguments, "'tolerance' must be a finite number > 0");
-                if (args.Has("certain_output")) MeshFiles.CheckWritable(args.String("certain_output"));
-                if (args.Has("possible_output")) MeshFiles.CheckWritable(args.String("possible_output"));
+                if (args.Has("certain_output")) MeshFiles.CheckOutputPath(args.String("certain_output"));
+                if (args.Has("possible_output")) MeshFiles.CheckOutputPath(args.String("possible_output"));
 
                 var warnings = new List<string>();
                 DMesh3 a = MeshFiles.Read(args.String("input_a"), warnings);
@@ -296,13 +330,17 @@ namespace g3cli
                     ["volume_interval"] = IntervalJson(tb.VolumeInterval),
                 };
 
-                if (args.Has("certain_output") && tb.CertainMesh != null && tb.CertainMesh.TriangleCount > 0) {
-                    MeshFiles.Write(args.String("certain_output"), tb.CertainMesh, args.Bool("binary"), warnings: warnings);
+                if (args.Has("certain_output")) {
+                    DMesh3 cert = tb.CertainMesh ?? new DMesh3();
+                    MeshFiles.Write(args.String("certain_output"), cert, args.Bool("binary"), warnings: warnings);
                     o["certain_output"] = args.String("certain_output");
+                    o["certain_empty"] = cert.TriangleCount == 0;
                 }
-                if (args.Has("possible_output") && tb.PossibleMesh != null && tb.PossibleMesh.TriangleCount > 0) {
-                    MeshFiles.Write(args.String("possible_output"), tb.PossibleMesh, args.Bool("binary"), warnings: warnings);
+                if (args.Has("possible_output")) {
+                    DMesh3 poss = tb.PossibleMesh ?? new DMesh3();
+                    MeshFiles.Write(args.String("possible_output"), poss, args.Bool("binary"), warnings: warnings);
                     o["possible_output"] = args.String("possible_output");
+                    o["possible_empty"] = poss.TriangleCount == 0;
                 }
                 o["warnings"] = WarningsArr(warnings);
                 return o;
