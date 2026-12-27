@@ -25,8 +25,10 @@ g3cli repair scan.obj scan_fixed.stl --rounding-max-displacement 1e-6
 - **Exact-stage SafeRounding options:** Same 7 options as `boolean` (`--rounding-max-displacement`, `--rounding-ulp-factor`, `--rounding-absolute-tolerance`, `--rounding-max-pair-tests`, `--rounding-defect-scale`, `--rounding-max-growth`, `--strict-rounding`). A failing `--strict-rounding` rejects the exact stage (`exact_resolve_reason`) and continues to fallback stages; post-separation rounding uses the relative bound only.
 - **Scale disparity:** If far-apart parts make the clean-check degenerate threshold engulf real triangles, `repair` fails with `operation_failed` (`result_code: "scale_disparity"`) and writes nothing.
 
+- **Options are checked first:** `--min-volume-iou` must be in 0..1, and all repair options must be in range with either method; `--method auto` ignores the robust-only ones and names them in `warnings`.
 - **`--self-intersections=false`** only skips the exact self-intersection count in the reported `input_mesh` / `mesh` metrics (`not_clean_reason` then reads "self-intersections not checked"); the repair itself always checks and resolves self-intersections (#1834). For `--method auto`, if the result is not clean (checked exactly, whatever the flag), `warnings` has "the repair result is not clean: <reason>"; `--method robust` refuses unclean results with `operation_failed` (#2733).
 - **`--refuse-filled-hollows`** (default `true`): `--method robust` puts the wall of a hollow space that the repair filled back into the result; where it cannot, it fails with `operation_failed` (`result_code: "hollow_filled"`) and writes nothing. `false` writes the result and only counts them (`hollow_spaces_filled`).
+- **`--max-lost-surface-share`** (default `0.1`): `--method robust` fails with `operation_failed` (`result_code: "surface_lost"`) and writes nothing where more than this share of the input's surface is gone; `gone_surface_share` is the share. `1` writes the result in any case.
 - **Clean input:** a `robust` input that is clean as a whole (one or more parts) is returned as it is (`result_path: PassThrough`; `volume_iou` and `phase_milliseconds` are empty) unless `--tolerance` is set.
 
 - **`--refuse-wrap-missing-volume`** (default `false`): refuses an alpha wrap that leaves out more than 5 % of the input's solid (`result_code: "wrap_missing_volume"`), after a try with alpha and offset x2 and x4. The measured share is `wrap_missing_volume_share`.
@@ -42,7 +44,7 @@ g3cli repair scan.obj scan_fixed.stl --rounding-max-displacement 1e-6
   - `thickened_surface`: surface without thickness, eg a flat sheet, became a thin plate; its share of the area is `thickened_surface_share`; or the whole result is a solid around the surfaces of the file, see `input_wrap_reason`.
   - `enclosed_space`: space that the input's surface encloses is empty in an alpha wrap. Its solid is lost, or it was air, eg in a lampshade: look at it. Its share is `wrap_missing_volume_share`.
   - `divided_space`: a space that the file closes on all sides is partly solid, eg a notch with its own walls and faces over it; at least `divided_space_share` of the volume is wrong.
-- `lost_surface_share` / `lost_open_surface_share`: the lost surface's share of the input's area (`null` if not measured).
+- `lost_surface_share` / `lost_open_surface_share`: the lost surface's share of the input's area (`null` if not measured). `gone_surface_share`: the part of it that is far from the result (`null` where the lost share is within `--max-lost-surface-share`). A refused `repair` has these fields too.
 - `input_wrap_reason`: why the alpha wrap of the file as given took the place of the repair, eg because the grid had filled a large open space such as an attic; `null` if it did not. It adds a warning. `--alpha-wrap=false` turns this off.
 - `exact_resolve_rounding` and `separated_rounding`: SafeRounding counts for the two exact-stage rounding passes.
 - `genus_before` / `genus_after`: warns when exact resolve alters component genus.
@@ -275,7 +277,7 @@ g3cli tetmesh part.stl part.msh --max-volume-error 0.02       # finer wraps unti
 - **Formats (writers only):** Medit `.mesh`, Gmsh `.msh`, legacy ASCII VTK `.vtk`.
 - **Enclosed cavities (#2081):** An input with a closed inward shell inside an outward one (a hollow solid) returns `operation_failed` with `tet_status: "cavity_input"` (no `wrap_status`: the wrap did not run); the message names the cavity and its encloser. No file is written. `--fill-enclosed-cavities` meshes it as before, the cavity filled.
 - **Options:** `--relative-alpha`, `--relative-offset`, `--min-dihedral` (default `10`), `--final-min-dihedral` (default `0` = off), `--max-radius-edge` (default `2`), `--max-circumradius`, `--target-edge-length`, `--grading-factor`, `--curvature-sizing-factor` (default `0` = off), `--target-tet-count` (default `0` = off), `--boundary-follows-size` (default `false`), `--max-steiner-points`, `--no-improve`, `--no-markers`, `--deviation`.
-- **Fidelity:** by default the volume has to be within 5 % of the input's, with the same through holes and parts: up to three finer wraps are tried (the third for thin walls), and if none is, the best one is written with `tet_status: "input_not_followed"` and a warning. With `--max-volume-error` given the command fails instead and writes nothing; `0` turns both checks off.
+- **Fidelity:** by default the volume has to be within 5 % of the input's, with the same through holes and parts, and the surfaces at most 2 % of the diagonal apart: up to three finer wraps are tried (the third for thin walls), and if none is, the best one is written with `tet_status: "input_not_followed"` and a warning. With `--max-volume-error` or `--max-surface-distance` (`0.02` = 2 % of the diagonal) given the command fails instead and writes nothing. `--max-volume-error 0` turns all these checks off, `--max-surface-distance 0` the last one (and does not count as given).
 - **`fidelity` values:** `volume_drift` (against the signed volume; `0.41` is 41 % more, `null` for an open input), `volume_error` (also for open and overlapping inputs), `surface_distance` (at the vertices), `whole_surface_distance` (between them too), `topology` (`same`, `different`, `not_comparable`), `solid_topology` (the same for an input whose faces cross, with `shape_note`: what differs, or why it could not be checked) and the largest vertex distances both ways. A distance above 2 % of the diagonal, another number of through holes, parts or hollow spaces are warnings.
 - **Markers & targets:** Boundary triangle refs store `marker + 1` (nearest input group ID or triangle ID) and tet refs store `region + 1` (`0` = unmarked). `targets` reports `min_dihedral_met` and `radius_edge_met` as measured facts; if a target is missed (`targets.met` false) `warnings` says how many tets and how bad (exit code unchanged).
 
@@ -300,6 +302,8 @@ g3cli convert part.obj part.stl --binary=false
 ```
 
 `uv` reports `atlas_status` (`distortion_limit_exceeded` if `--max-charts` was exhausted; layout remains overlap-free), and `achieved_padding`, the gap kept between the charts and to the border: when the packer finds no layout with `--padding` (many charts, or a padding near 0.25), it lowers the gap, `padding_lowered` is true and a warning says so.
+
+`convert` preserves vertex normals, colors, UVs, and triangle groups whenever the target format supports them (`obj`, `ply`, `gltf`/`glb`, `g3mesh` for vertex attributes; `obj` and `g3mesh` for triangle groups), and emits a warning in `warnings` when the target format omits attributes present on the input mesh. An attribute that only some parts of a file have, or that has values that are not finite, is left out with a warning; corners of an OBJ file that name no normal or UV where others do, and primitives of one glTF mesh that lack an attribute, get a default, with a warning.
 
 ---
 
@@ -420,8 +424,8 @@ g3cli tolerance_boolean a.stl b.stl --op difference --tolerance 0.05 --certain-o
 ```
 
 - **Flags:** `input_a`, `input_b`, `--op` (`difference` default, `union`, `intersection`), `--tolerance` (required, finite `> 0`), `--certain-output`, `--possible-output`, `--strict-rounding` (default `true`), `--binary`.
-- **JSON fields:** `op`, `tolerance`, `tolerance_status`, `certain_volume`, `uncertain_volume`, `possible_volume`, `volume_interval` (each `{min, max}`), optional `certain_output`, `possible_output`, `warnings`.
-- **Errors:** returns `operation_failed` with `tolerance_status` on library failure.
+- **JSON fields:** `op`, `tolerance`, `tolerance_status`, `certain_volume`, `uncertain_volume`, `possible_volume`, `volume_interval` (each `{min, max}`), optional `certain_output`, `certain_empty`, `possible_output`, `possible_empty`, `warnings`.
+- **Errors:** returns `write_error` upfront if an output directory does not exist, or `operation_failed` with `tolerance_status` on library failure.
 
 ---
 

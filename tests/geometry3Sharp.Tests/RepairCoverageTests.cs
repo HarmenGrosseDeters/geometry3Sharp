@@ -103,7 +103,7 @@ namespace geometry3Sharp.Tests
             DMesh3 clean = Sphere(0, 1);
             // (the hook empties the result of the others, so the open part is lost: the final lost-part check reports it, below; off
             // here, to reach the union of the passed parts with an empty rest)
-            var r = new MeshRobustRepair(Union(clean, WithHole(Sphere(8, 0.5, 5)))) { SolidifyResolution = 32, NoLostPartCheck = true };
+            var r = new MeshRobustRepair(Union(clean, WithHole(Sphere(8, 0.5, 5)))) { SolidifyResolution = 32, NoLostPartCheck = true, MaxLostSurfaceShare = 1 };
             r.PassThroughTestHook = (m) => {
                 foreach (int t in m.TriangleIndices().ToList()) m.RemoveTriangle(t, true, false);
             };
