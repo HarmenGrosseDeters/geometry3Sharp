@@ -1691,6 +1691,226 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Fact]
+        public void MeshTangents_TriangleSoupHeightField_MatchesIndexedMeshBitForBit()
+        {
+            // Build an 8x8 curved height field with smooth normals and rotated UVs as an indexed mesh,
+            // then duplicate every triangle's vertices into an unwelded triangle soup (matching pos/norm/uv).
+            const int N = 8;
+            var indexed = new DMesh3(bWantNormals: true, bWantColors: false, bWantUVs: true, bWantTriGroups: false);
+            var gridIds = new int[N + 1, N + 1];
+            for (int j = 0; j <= N; ++j) {
+                for (int i = 0; i <= N; ++i) {
+                    double x = (double)i / N;
+                    double y = (double)j / N;
+                    double z = 0.25 * Math.Sin(Math.PI * x * 1.7) * Math.Cos(Math.PI * y * 1.3) + 0.1 * x * y;
+                    double dzdx = 0.25 * 1.7 * Math.PI * Math.Cos(Math.PI * x * 1.7) * Math.Cos(Math.PI * y * 1.3) + 0.1 * y;
+                    double dzdy = -0.25 * 1.3 * Math.PI * Math.Sin(Math.PI * x * 1.7) * Math.Sin(Math.PI * y * 1.3) + 0.1 * x;
+                    Vector3d n = new Vector3d(-dzdx, -dzdy, 1.0).Normalized;
+                    // Non-uniformly warped UVs so adjacent faces have genuinely distinct per-face tangents (~20 deg spread).
+                    float u = (float)(x + 0.25 * y * y);
+                    float v = (float)(y + 0.2 * x * x);
+                    gridIds[i, j] = indexed.AppendVertex(new NewVertexInfo(new Vector3d(x, y, z), (Vector3f)n, Vector3f.One, new Vector2f(u, v)));
+                }
+            }
+            for (int j = 0; j < N; ++j) {
+                for (int i = 0; i < N; ++i) {
+                    indexed.AppendTriangle(gridIds[i, j], gridIds[i + 1, j], gridIds[i + 1, j + 1]);
+                    indexed.AppendTriangle(gridIds[i, j], gridIds[i + 1, j + 1], gridIds[i, j + 1]);
+                }
+            }
+
+            // Build unwelded triangle soup with fresh vertex IDs per corner.
+            var soup = new DMesh3(bWantNormals: true, bWantColors: false, bWantUVs: true, bWantTriGroups: false);
+            foreach (int tid in indexed.TriangleIndices()) {
+                Index3i t = indexed.GetTriangle(tid);
+                int a = soup.AppendVertex(new NewVertexInfo(indexed.GetVertex(t.a), indexed.GetVertexNormal(t.a), Vector3f.One, indexed.GetVertexUV(t.a)));
+                int b = soup.AppendVertex(new NewVertexInfo(indexed.GetVertex(t.b), indexed.GetVertexNormal(t.b), Vector3f.One, indexed.GetVertexUV(t.b)));
+                int c = soup.AppendVertex(new NewVertexInfo(indexed.GetVertex(t.c), indexed.GetVertexNormal(t.c), Vector3f.One, indexed.GetVertexUV(t.c)));
+                soup.AppendTriangle(a, b, c);
+            }
+            Assert.Equal(indexed.TriangleCount * 3, soup.VertexCount);
+
+            var tIndexed = new MeshTangents(indexed);
+            var tSoup = new MeshTangents(soup);
+            Assert.True(tIndexed.Compute(), tIndexed.Error);
+            Assert.True(tSoup.Compute(), tSoup.Error);
+
+            for (int tid = 0; tid < indexed.TriangleCount; ++tid) {
+                for (int k = 0; k < 3; ++k) {
+                    Vector4f a = tIndexed.GetCornerTangent(tid, k);
+                    Vector4f b = tSoup.GetCornerTangent(tid, k);
+                    Assert.Equal(a, b);
+                }
+            }
+        }
+
+        [Fact]
+        public void MeshTangents_CollinearZero3dAreaSliver_MatchesReferenceMikkTSpace()
+        {
+            // Two real faces sharing midpoint (0.5, 0, 0) plus a zero-3D-area collinear sliver
+            // (1,0,0)-(0.5,0,0)-(0,0,0) with non-zero UV area and opposite half-edge winding.
+            // Reference mikktspace@1.1.1 counts the collinear sliver (interior angle PI at the midpoint),
+            // shifting the midpoint tangent by ~24.864 deg from (0.648492, -0.761221, 0) to (0.908448, -0.417997, 0).
+            var withSliver = new DMesh3(bWantNormals: true, bWantColors: false, bWantUVs: true, bWantTriGroups: false);
+            int v0 = withSliver.AppendVertex(new NewVertexInfo(new Vector3d(0.0, 0.0, 0.0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.0f, 0.0f)));
+            int v1 = withSliver.AppendVertex(new NewVertexInfo(new Vector3d(0.5, 0.0, 0.0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.2f, 0.8f)));
+            int v2 = withSliver.AppendVertex(new NewVertexInfo(new Vector3d(1.0, 0.0, 0.0), Vector3f.AxisZ, Vector3f.One, new Vector2f(1.0f, 1.0f)));
+            int v3 = withSliver.AppendVertex(new NewVertexInfo(new Vector3d(0.0, 1.0, 0.0), Vector3f.AxisZ, Vector3f.One, new Vector2f(-1.0f, 1.0f)));
+            withSliver.AppendTriangle(v0, v1, v3);
+            withSliver.AppendTriangle(v1, v2, v3);
+            withSliver.AppendTriangle(v2, v1, v0); // collinear in 3D, non-zero UV det = +0.6, opposite half-edges to tri 0 & tri 1
+
+            var mt = new MeshTangents(withSliver);
+            Assert.True(mt.Compute(), mt.Error);
+            Assert.Equal(0, mt.DegenerateTriangleCount);
+
+            Vector4f tMid0 = mt.GetCornerTangent(0, 1);
+            Vector4f tMid1 = mt.GetCornerTangent(1, 0);
+            Vector4f tMid2 = mt.GetCornerTangent(2, 1);
+            // Reference mikktspace@1.1.1 value: (0.908448, -0.417997, 0, +1).
+            Assert.Equal(1.0f, tMid0.w);
+            Assert.Equal(1.0f, tMid1.w);
+            Assert.Equal(1.0f, tMid2.w);
+            Assert.InRange(Math.Abs(tMid0.x - 0.908448f), 0.0f, 1e-4f);
+            Assert.InRange(Math.Abs(tMid0.y - (-0.417997f)), 0.0f, 1e-4f);
+            Assert.InRange(Math.Abs(tMid1.x - tMid0.x), 0.0f, 1e-5f);
+            Assert.InRange(Math.Abs(tMid2.x - tMid0.x), 0.0f, 1e-5f);
+
+            // Coincident-vertex degenerate triangle (p0 == p1) must still be treated as degenerate.
+            var withCoincident = new DMesh3(bWantNormals: true, bWantColors: false, bWantUVs: true, bWantTriGroups: false);
+            int c0 = withCoincident.AppendVertex(new NewVertexInfo(new Vector3d(0.0, 0.0, 0.0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.0f, 0.0f)));
+            int c1 = withCoincident.AppendVertex(new NewVertexInfo(new Vector3d(0.0, 0.0, 0.0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.2f, 0.8f)));
+            int c2 = withCoincident.AppendVertex(new NewVertexInfo(new Vector3d(1.0, 0.0, 0.0), Vector3f.AxisZ, Vector3f.One, new Vector2f(1.0f, 1.0f)));
+            withCoincident.AppendTriangle(c0, c1, c2);
+            var mtCoinc = new MeshTangents(withCoincident);
+            Assert.True(mtCoinc.Compute(), mtCoinc.Error);
+            Assert.Equal(1, mtCoinc.DegenerateTriangleCount);
+        }
+
+        [Fact]
+        public void MeshTangents_And_Baker_UvOrigin_BottomLeft_Vs_TopLeft_MatchesKnownSlope()
+        {
+            // Flat low-poly quad in XY facing +Z; high-poly quad has a known slope leaning toward
+            // image bottom (-Y): N_hi = normalize(0, -0.3, 1) ~= (0, -0.2873479, +0.9578263).
+            Vector3d slopeNormal = new Vector3d(0.0, -0.3, 1.0).Normalized;
+            double expectedGreenOpenGl = slopeNormal.y; // -0.2873479 (leaning toward image bottom -> negative G in OpenGL/glTF)
+
+            DMesh3 BuildQuad(bool vDown, bool mirrorU, Vector3f vertNormal)
+            {
+                var m = new DMesh3(bWantNormals: true, bWantColors: false, bWantUVs: true, bWantTriGroups: false);
+                float uL = mirrorU ? 0.9f : 0.1f;
+                float uR = mirrorU ? 0.1f : 0.9f;
+                float vBot = vDown ? 0.9f : 0.1f;
+                float vTop = vDown ? 0.1f : 0.9f;
+                int a = m.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0), vertNormal, Vector3f.One, new Vector2f(uL, vBot)));
+                int b = m.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0), vertNormal, Vector3f.One, new Vector2f(uR, vBot)));
+                int c = m.AppendVertex(new NewVertexInfo(new Vector3d(1, 1, 0), vertNormal, Vector3f.One, new Vector2f(uR, vTop)));
+                int d = m.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0), vertNormal, Vector3f.One, new Vector2f(uL, vTop)));
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+                return m;
+            }
+
+            DMesh3 highSlope = BuildQuad(vDown: false, mirrorU: false, vertNormal: (Vector3f)slopeNormal);
+            DMesh3 lowVUp = BuildQuad(vDown: false, mirrorU: false, vertNormal: Vector3f.AxisZ);
+            DMesh3 lowVDown = BuildQuad(vDown: true, mirrorU: false, vertNormal: Vector3f.AxisZ);
+            DMesh3 lowVDownMirrored = BuildQuad(vDown: true, mirrorU: true, vertNormal: Vector3f.AxisZ);
+
+            // 1. V-up (OpenGL/Blender) with UvOrigin.BottomLeft: T=(+1,0,0), w=+1 -> B=w*cross(N,T)=(0,+1,0) image-up -> OpenGL G = -0.2873.
+            var mtVUp = new MeshTangents(lowVUp) { UvOrigin = UvOrigin.BottomLeft };
+            Assert.True(mtVUp.Compute(), mtVUp.Error);
+            Vector4f tVUp = mtVUp.GetCornerTangent(0, 0);
+            Assert.InRange(Math.Abs(tVUp.x - 1.0f), 0.0f, 1e-5f);
+            Assert.Equal(1.0f, tVUp.w);
+
+            var bakeVUpGl = new MeshAttributeBaker(highSlope, lowVUp) {
+                Width = 16, Height = 16, DilationPixels = 0,
+                UvOrigin = UvOrigin.BottomLeft,
+                NormalConvention = NormalMapConvention.OpenGL
+            };
+            Assert.True(bakeVUpGl.Compute(), bakeVUpGl.Error);
+            double meanGVUpGl = MeanCoveredChannel(bakeVUpGl.TangentSpaceNormals, bakeVUpGl.CoverageMask, 1);
+            Assert.InRange(Math.Abs(meanGVUpGl - expectedGreenOpenGl), 0.0, 1e-4);
+
+            // 2. V-down (glTF/Godot) with UvOrigin.TopLeft: T=(+1,0,0), w=+1 (negated from raw MikkTSpace -1) -> B=(0,+1,0) image-up -> glTF/OpenGL G = -0.2873.
+            var mtVDownGltf = new MeshTangents(lowVDown) { UvOrigin = UvOrigin.TopLeft };
+            Assert.True(mtVDownGltf.Compute(), mtVDownGltf.Error);
+            Vector4f tVDownGltf = mtVDownGltf.GetCornerTangent(0, 0);
+            Assert.InRange(Math.Abs(tVDownGltf.x - 1.0f), 0.0f, 1e-5f);
+            Assert.Equal(1.0f, tVDownGltf.w);
+
+            var bakeVDownGltf = new MeshAttributeBaker(highSlope, lowVDown) {
+                Width = 16, Height = 16, DilationPixels = 0,
+                UvOrigin = UvOrigin.TopLeft,
+                NormalConvention = NormalMapConvention.OpenGL
+            };
+            Assert.True(bakeVDownGltf.Compute(), bakeVDownGltf.Error);
+            double meanGVDownGltf = MeanCoveredChannel(bakeVDownGltf.TangentSpaceNormals, bakeVDownGltf.CoverageMask, 1);
+            Assert.InRange(Math.Abs(meanGVDownGltf - expectedGreenOpenGl), 0.0, 1e-4);
+
+            // DirectX normal map on V-down TopLeft negates green channel (+0.2873).
+            var bakeVDownDx = new MeshAttributeBaker(highSlope, lowVDown) {
+                Width = 16, Height = 16, DilationPixels = 0,
+                UvOrigin = UvOrigin.TopLeft,
+                NormalConvention = NormalMapConvention.DirectX
+            };
+            Assert.True(bakeVDownDx.Compute(), bakeVDownDx.Error);
+            double meanGVDownDx = MeanCoveredChannel(bakeVDownDx.TangentSpaceNormals, bakeVDownDx.CoverageMask, 1);
+            Assert.InRange(Math.Abs(meanGVDownDx - (-expectedGreenOpenGl)), 0.0, 1e-4);
+
+            // 3. V-down with raw BottomLeft MikkTSpace gives raw sign w=-1 and opposite green (+0.2873).
+            var mtVDownRaw = new MeshTangents(lowVDown) { UvOrigin = UvOrigin.BottomLeft };
+            Assert.True(mtVDownRaw.Compute(), mtVDownRaw.Error);
+            Assert.Equal(-1.0f, mtVDownRaw.GetCornerTangent(0, 0).w);
+            var bakeVDownRaw = new MeshAttributeBaker(highSlope, lowVDown) {
+                Width = 16, Height = 16, DilationPixels = 0,
+                UvOrigin = UvOrigin.BottomLeft,
+                NormalConvention = NormalMapConvention.OpenGL
+            };
+            Assert.True(bakeVDownRaw.Compute(), bakeVDownRaw.Error);
+            double meanGVDownRaw = MeanCoveredChannel(bakeVDownRaw.TangentSpaceNormals, bakeVDownRaw.CoverageMask, 1);
+            Assert.InRange(Math.Abs(meanGVDownRaw - (-expectedGreenOpenGl)), 0.0, 1e-4);
+
+            // 4. Mirrored V-down quad with UvOrigin.TopLeft: T=(-1,0,0), w=-1 -> B=(-1)*cross((0,0,1),(-1,0,0))=(0,+1,0) image-up -> OpenGL G = -0.2873.
+            var mtMirrored = new MeshTangents(lowVDownMirrored) { UvOrigin = UvOrigin.TopLeft };
+            Assert.True(mtMirrored.Compute(), mtMirrored.Error);
+            Vector4f tMir = mtMirrored.GetCornerTangent(0, 0);
+            Assert.InRange(Math.Abs(tMir.x - (-1.0f)), 0.0f, 1e-5f);
+            Assert.Equal(-1.0f, tMir.w);
+            var bakeMirrored = new MeshAttributeBaker(highSlope, lowVDownMirrored) {
+                Width = 16, Height = 16, DilationPixels = 0,
+                UvOrigin = UvOrigin.TopLeft,
+                NormalConvention = NormalMapConvention.OpenGL
+            };
+            Assert.True(bakeMirrored.Compute(), bakeMirrored.Error);
+            double meanGMirrored = MeanCoveredChannel(bakeMirrored.TangentSpaceNormals, bakeMirrored.CoverageMask, 1);
+            Assert.InRange(Math.Abs(meanGMirrored - expectedGreenOpenGl), 0.0, 1e-4);
+
+            // 5. Invalid UvOrigin enum value fails cleanly on both classes.
+            var badMt = new MeshTangents(lowVUp) { UvOrigin = (UvOrigin)99 };
+            Assert.False(badMt.Compute());
+            Assert.Equal(MeshTangentsStatus.InvalidInput, badMt.Status);
+
+            var badBaker = new MeshAttributeBaker(highSlope, lowVUp) { Width = 8, Height = 8, UvOrigin = (UvOrigin)99 };
+            Assert.False(badBaker.Compute());
+            Assert.Equal(MeshAttributeBakerStatus.InvalidInput, badBaker.Status);
+        }
+
+        static double MeanCoveredChannel(float[] rgb, bool[] mask, int channel)
+        {
+            double sum = 0.0;
+            int count = 0;
+            for (int i = 0; i < mask.Length; ++i) {
+                if (mask[i]) {
+                    sum += rgb[3 * i + channel];
+                    count++;
+                }
+            }
+            Assert.True(count > 0, "expected at least one covered texel");
+            return sum / count;
+        }
+
         static double MeanCovered(float[] values, bool[] mask)
         {
             double sum = 0.0;

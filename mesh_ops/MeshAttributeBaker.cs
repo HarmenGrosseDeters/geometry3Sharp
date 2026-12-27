@@ -21,9 +21,9 @@ namespace g3
     /// <summary>Tangent-space normal map Y-axis convention.</summary>
     public enum NormalMapConvention
     {
-        /// <summary>OpenGL / Godot / glTF / Blender convention (+Y green channel aligned with +V).</summary>
+        /// <summary>OpenGL / Godot / glTF / Blender convention (+Y green channel aligned with image-up).</summary>
         OpenGL = 0,
-        /// <summary>DirectX / Unreal convention (-Y green channel inverted).</summary>
+        /// <summary>DirectX / Unreal convention (+Y green channel aligned with image-down).</summary>
         DirectX = 1
     }
 
@@ -113,6 +113,12 @@ namespace g3
         public int DilationPixels { get; set; } = 8;
         /// <summary>Green-channel convention for tangent-space normal maps (default <see cref="NormalMapConvention.OpenGL"/>).</summary>
         public NormalMapConvention NormalConvention { get; set; } = NormalMapConvention.OpenGL;
+        /// <summary>
+        /// UV vertical axis convention passed to <see cref="MeshTangents.UvOrigin"/> when constructing the low-poly
+        /// tangent frame (default <see cref="UvOrigin.BottomLeft"/>). Set to <see cref="UvOrigin.TopLeft"/> for
+        /// glTF 2.0 / Godot top-down UVs so tangent-space normal maps match glTF 2.0 (<c>B = sign * cross(N, T)</c> pointing toward image-up <c>-V</c>).
+        /// </summary>
+        public UvOrigin UvOrigin { get; set; } = UvOrigin.BottomLeft;
         /// <summary>Number of deterministic cosine-weighted Fibonacci hemisphere rays for AO (<c>1..MaxAoSampleCount</c>, default <c>32</c>).</summary>
         public int AoSampleCount { get; set; } = 32;
         /// <summary>Maximum occlusion ray distance for AO (<c>0</c> selects <c>0.5 * lowPolyDiag</c>).</summary>
@@ -121,7 +127,7 @@ namespace g3
         public double HeightScale { get; set; } = 1.0;
         /// <summary>Half-range used by <see cref="EncodeHeightRgba8"/> (<c>0</c> uses the automatic symmetric ray range).</summary>
         public double HeightRange { get; set; } = 0.0;
-        /// <summary>When true, row <c>0</c> maps to UV <c>v = 1</c> (top-down image layout); default false maps row <c>0</c> to <c>v = 0</c>.</summary>
+        /// <summary>When true, row <c>0</c> maps to UV <c>v = 1</c> (top-down image layout for <see cref="UvOrigin.BottomLeft"/>); default false maps row <c>0</c> to <c>v = 0</c>.</summary>
         public bool FlipV { get; set; } = false;
         /// <summary>
         /// When true, wraps UVs outside <c>[0, 1]^2</c> modulo <c>1</c> (tiled UV layouts such as <c>V in [1, 2]</c>);
@@ -234,6 +240,8 @@ namespace g3
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "HeightRange must be finite and non-negative.");
             if (NormalConvention != NormalMapConvention.OpenGL && NormalConvention != NormalMapConvention.DirectX)
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "Unsupported NormalMapConvention value.");
+            if (UvOrigin != UvOrigin.BottomLeft && UvOrigin != UvOrigin.TopLeft)
+                return Fail(MeshAttributeBakerStatus.InvalidInput, "Unsupported UvOrigin value.");
 
             bool wantTsNorm = (Channels & BakeChannels.TangentSpaceNormal) != 0;
             bool wantOsNorm = (Channels & BakeChannels.ObjectSpaceNormal) != 0;
@@ -383,6 +391,7 @@ namespace g3
             var tangents = new MeshTangents(lowWork) {
                 CornerUVs = compactLowCornerUvs,
                 CornerNormals = compactLowCornerNormals,
+                UvOrigin = UvOrigin,
                 Parallel = Parallel,
                 Cancel = cancel
             };

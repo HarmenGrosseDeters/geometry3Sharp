@@ -18,6 +18,22 @@ namespace g3
         Cancelled = 2
     }
 
+    /// <summary>UV vertical axis convention controlling tangent handedness (<c>tangent.w</c>).</summary>
+    public enum UvOrigin
+    {
+        /// <summary>
+        /// Bottom-left UV origin (<c>V = 0</c> at image bottom, <c>+V</c> points up; OpenGL / Blender / raw MikkTSpace convention).
+        /// Reconstructed bitangent <c>B = sign * cross(N, T)</c> aligns with <c>+dP/dv</c>.
+        /// </summary>
+        BottomLeft = 0,
+        /// <summary>
+        /// Top-left UV origin (<c>V = 0</c> at image top, <c>+V</c> points down; glTF 2.0 / Godot / DirectX / Vulkan convention).
+        /// Negates raw MikkTSpace handedness so <c>B = sign * cross(N, T)</c> aligns with image-up (<c>-dP/dv</c>),
+        /// matching glTF 2.0 and OpenGL-style normal maps on top-down UVs.
+        /// </summary>
+        TopLeft = 1
+    }
+
     /// <summary>
     /// Compact, render-ready vertex/index layout with vertices split along UV, normal, tangent, and handedness seams.
     /// Ready for direct upload to GPU vertex buffers (glTF, Godot, Unity, OpenGL, DirectX) or export to
@@ -158,10 +174,10 @@ namespace g3
     /// <remarks>
     /// Matches reference MikkTSpace conventions:
     /// <list type="bullet">
-    /// <item>Bitangent handedness sign (<c>+1</c> or <c>-1</c>) comes from the UV triangle determinant sign (<c>det &gt;= 0</c>), preventing sign flips on bevels or slivers whose vertex normal tilts past 90° from the geometric face normal.</item>
-    /// <item>Incident triangle tangents are weighted by the interior corner angle projected onto the vertex normal plane (<c>CalcVertexAngle</c>).</item>
-    /// <item>Corners at a shared vertex are clustered into edge-connected 4-rule smooth fans matching UV, normal, and handedness across shared edges, keeping mirrored UV seams and disconnected fans separate.</item>
-    /// <item>Degenerate UV/3D/projected corners inherit their tangent frame from a compatible valid neighbor at the same vertex or 3D position (<c>GROUP_WITH_ANY</c>), falling back to a deterministic orthonormal tangent only when isolated.</item>
+    /// <item>Bitangent handedness sign (<c>+1</c> or <c>-1</c>) comes from the UV triangle determinant sign (<c>det &gt;= 0</c>, negated when <see cref="UvOrigin"/> is <see cref="UvOrigin.TopLeft"/> for glTF 2.0 / Godot top-down UVs), preventing sign flips on bevels or slivers whose vertex normal tilts past 90° from the geometric face normal.</item>
+    /// <item>Incident triangle tangents are weighted by the interior corner angle projected onto the vertex normal plane (<c>CalcVertexAngle</c>), including collinear zero-3D-area triangles with non-zero UV area and non-zero tangent/bitangent basis.</item>
+    /// <item>Corners are welded by exact 3D position into edge-connected 4-rule smooth fans matching UV, normal, and handedness across oppositely oriented shared edges, so triangle soups and attribute-split vertices match reference MikkTSpace while keeping mirrored UV seams and disconnected fans separate.</item>
+    /// <item>Degenerate UV/coincident/projected corners inherit their tangent frame from a compatible valid neighbor at the same 3D position (<c>GROUP_WITH_ANY</c>), falling back to a deterministic orthonormal tangent only when isolated.</item>
     /// </list>
     /// Positions and UVs are shifted per triangle (with half-scaling near <c>double.MaxValue</c>) and scaled by exact powers
     /// of two before forming cross products and projections, so unit tangents and handedness stay finite and bit-identical
@@ -173,11 +189,12 @@ namespace g3
         const double DegenerateAreaRelTol = 1e-15;
         // Relative threshold below which a projected tangent or averaged group tangent is treated as degenerate.
         const double DegenerateTangentRelTol = 1e-12;
-        // Relative cosine limit below which normals are separated into different tangent groups.
-        const double DefaultGroupNormalAngleDeg = 0.5;
-        // Relative UV Euclidean distance limit for grouping shared corners at the same vertex.
-        const double DefaultGroupUvTolerance = 1e-6;
-        // Minimum cos(angle) for merging split-layout tangents at the same vertex.
+        // Exact (position, normal, UV) grouping by default, matching reference MikkTSpace.
+        const double DefaultGroupNormalAngleDeg = 0.0;
+        const double DefaultGroupUvTolerance = 0.0;
+        // Default tolerances for merging split-layout vertices in BuildRenderReadyLayout.
+        const double DefaultLayoutNormalAngleDeg = 0.5;
+        const double DefaultLayoutUvTolerance = 1e-6;
         const double DefaultLayoutTangentAngleDeg = 0.5;
 
         DMesh3? inputMesh;
@@ -201,9 +218,14 @@ namespace g3
         public Vector2d[]? CornerUVs { get; set; }
         /// <summary>Optional double-precision per-corner unit normals (length &gt;= <c>3 * MaxTriangleID</c> for mesh input, or <c>3 * TriangleCount</c> for buffer input).</summary>
         public Vector3d[]? CornerNormals { get; set; }
-        /// <summary>UV tolerance used when grouping corners sharing a vertex during tangent accumulation (default <c>1e-6</c>).</summary>
+        /// <summary>
+        /// UV vertical axis convention controlling bitangent handedness sign (<c>tangent.w</c>; default <see cref="UvOrigin.BottomLeft"/>).
+        /// Set to <see cref="UvOrigin.TopLeft"/> for glTF 2.0 / Godot top-down UVs so <c>B = sign * cross(N, T)</c> aligns with image-up (<c>-V</c>).
+        /// </summary>
+        public UvOrigin UvOrigin { get; set; } = UvOrigin.BottomLeft;
+        /// <summary>UV tolerance used when grouping corners sharing a 3D position during tangent accumulation (default <c>0.0</c>, exact MikkTSpace match).</summary>
         public double UvSeamTolerance { get; set; } = DefaultGroupUvTolerance;
-        /// <summary>Normal angle threshold in degrees used when grouping corners sharing a vertex (default <c>0.5</c>).</summary>
+        /// <summary>Normal angle threshold in degrees used when grouping corners sharing a 3D position (default <c>0.0</c>, exact MikkTSpace match).</summary>
         public double NormalSeamAngleDeg { get; set; } = DefaultGroupNormalAngleDeg;
         /// <summary>When true (default), per-triangle and per-vertex passes run in parallel with bit-identical output to serial execution.</summary>
         public bool Parallel { get; set; } = true;
@@ -310,6 +332,8 @@ namespace g3
                 return Fail(MeshTangentsStatus.InvalidInput, "UvSeamTolerance must be finite and non-negative.");
             if (!MathUtil.IsFinite(NormalSeamAngleDeg) || NormalSeamAngleDeg < 0.0)
                 return Fail(MeshTangentsStatus.InvalidInput, "NormalSeamAngleDeg must be finite and non-negative.");
+            if (UvOrigin != UvOrigin.BottomLeft && UvOrigin != UvOrigin.TopLeft)
+                return Fail(MeshTangentsStatus.InvalidInput, "Unsupported UvOrigin value.");
 
             ProgressCancel? cancel = Cancel;
             object cancelGate = new object();
@@ -499,8 +523,12 @@ namespace g3
 
                 ComputeSafeTriangleEdges(p0, p1, p2, out Vector3d e01, out Vector3d e02, out Vector3d e12);
 
-                double maxPosEdge = Math.Max(MaxAbs(e01), Math.Max(MaxAbs(e02), MaxAbs(e12)));
-                if (!(maxPosEdge > 0.0) || !MathUtil.IsFinite(maxPosEdge)) {
+                double len01Max = MaxAbs(e01);
+                double len02Max = MaxAbs(e02);
+                double len12Max = MaxAbs(e12);
+                double maxPosEdge = Math.Max(len01Max, Math.Max(len02Max, len12Max));
+                double minPosEdge = Math.Min(len01Max, Math.Min(len02Max, len12Max));
+                if (!(minPosEdge > 0.0) || !MathUtil.IsFinite(maxPosEdge)) {
                     triUvValid[t] = false;
                     triOrient[t] = true;
                     triFallbackFlags[t] = 1;
@@ -516,28 +544,25 @@ namespace g3
                 triSe02[t] = se02;
                 triSe12[t] = se12;
 
+                // Keep zero-3D-area collinear triangles with distinct vertices flowing into UV evaluation (matching
+                // reference MikkTSpace); only compute face normals and 3D corner angles when 3D area is non-zero.
                 Vector3d cross = se01.Cross(se02);
                 double len01 = se01.Length;
                 double len02 = se02.Length;
                 double crossLen = cross.Length;
                 double refProd = len01 * len02;
-                if (!(crossLen > DegenerateAreaRelTol * refProd) || !MathUtil.IsFinite(crossLen)) {
-                    triUvValid[t] = false;
-                    triOrient[t] = true;
-                    triFallbackFlags[t] = 1;
-                    return;
+                if (crossLen > DegenerateAreaRelTol * refProd && MathUtil.IsFinite(crossLen)) {
+                    Vector3d fn = NormalizeSafe(cross);
+                    faceNormals[t] = fn;
+
+                    // 3D corner angles for scale-invariant auto-normal fallback when mesh has no normals.
+                    Vector3d u01 = NormalizeSafe(se01);
+                    Vector3d u02 = NormalizeSafe(se02);
+                    Vector3d u12 = NormalizeSafe(se12);
+                    cornerAngles3d[ib] = ComputeAngle(u01, u02);
+                    cornerAngles3d[ib + 1] = ComputeAngle(-u01, u12);
+                    cornerAngles3d[ib + 2] = ComputeAngle(-u02, -u12);
                 }
-
-                Vector3d fn = NormalizeSafe(cross);
-                faceNormals[t] = fn;
-
-                // 3D corner angles for scale-invariant auto-normal fallback when mesh has no normals.
-                Vector3d u01 = NormalizeSafe(se01);
-                Vector3d u02 = NormalizeSafe(se02);
-                Vector3d u12 = NormalizeSafe(se12);
-                cornerAngles3d[ib] = ComputeAngle(u01, u02);
-                cornerAngles3d[ib + 1] = ComputeAngle(-u01, u12);
-                cornerAngles3d[ib + 2] = ComputeAngle(-u02, -u12);
 
                 double maxUvCoord = Math.Max(
                     Math.Max(Math.Max(Math.Abs(uv0.x), Math.Abs(uv0.y)), Math.Max(Math.Abs(uv1.x), Math.Abs(uv1.y))),
@@ -608,39 +633,58 @@ namespace g3
             if (Volatile.Read(ref cancelled) != 0)
                 return Fail(MeshTangentsStatus.Cancelled, "Operation cancelled.");
 
-            // Build deterministic incident corner CSR grouped by compact vertex ID in ascending (t, k) order,
-            // plus undirected edge-to-triangle adjacency for MikkTSpace 4-rule edge-connected smooth fan grouping.
-            var vtxCounts = new int[nv];
+            // Weld compact vertices that share an exact 3D position into deterministic position IDs so
+            // triangle soups and attribute-split meshes (e.g. glTF primitives with duplicate vertices) form
+            // reference MikkTSpace edge-connected 4-rule smooth fans whenever (position, normal, UV) match.
+            var posIdByKey = new Dictionary<PosKey, int>(nv);
+            var cvToPosId = new int[nv];
+            int nPos = 0;
+            for (int cv = 0; cv < nv; ++cv) {
+                if ((cv & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
+                    return Fail(MeshTangentsStatus.Cancelled, "Operation cancelled.");
+                PosKey pk = PosKey.From(cPos, cv);
+                if (!posIdByKey.TryGetValue(pk, out int pid)) {
+                    pid = nPos++;
+                    posIdByKey[pk] = pid;
+                }
+                cvToPosId[cv] = pid;
+            }
+
+            var pIdx = new int[compactSlotCount];
+            var posCounts = new int[nPos];
             var edgeMap = new Dictionary<long, List<int>>(nt * 2, EdgeKeyComparer.Instance);
             for (int t = 0; t < nt; ++t) {
                 if ((t & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
                     return Fail(MeshTangentsStatus.Cancelled, "Operation cancelled.");
                 int ib = 3 * t;
-                int a = cIdx[ib];
-                int b = cIdx[ib + 1];
-                int c = cIdx[ib + 2];
-                vtxCounts[a]++;
-                vtxCounts[b]++;
-                vtxCounts[c]++;
+                int a = cvToPosId[cIdx[ib]];
+                int b = cvToPosId[cIdx[ib + 1]];
+                int c = cvToPosId[cIdx[ib + 2]];
+                pIdx[ib] = a;
+                pIdx[ib + 1] = b;
+                pIdx[ib + 2] = c;
+                posCounts[a]++;
+                posCounts[b]++;
+                posCounts[c]++;
                 AddEdgeTriangle(edgeMap, a, b, t);
                 AddEdgeTriangle(edgeMap, b, c, t);
                 AddEdgeTriangle(edgeMap, c, a, t);
             }
 
-            var vtxOffsets = new int[nv + 1];
-            for (int cv = 0; cv < nv; ++cv)
-                vtxOffsets[cv + 1] = vtxOffsets[cv] + vtxCounts[cv];
+            var posOffsets = new int[nPos + 1];
+            for (int pid = 0; pid < nPos; ++pid)
+                posOffsets[pid + 1] = posOffsets[pid] + posCounts[pid];
 
-            var cursor = new int[nv];
-            Array.Copy(vtxOffsets, cursor, nv);
-            var incidentSlots = new int[vtxOffsets[nv]];
+            var cursor = new int[nPos];
+            Array.Copy(posOffsets, cursor, nPos);
+            var incidentSlots = new int[posOffsets[nPos]];
             for (int t = 0; t < nt; ++t) {
                 if ((t & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
                     return Fail(MeshTangentsStatus.Cancelled, "Operation cancelled.");
                 int ib = 3 * t;
-                incidentSlots[cursor[cIdx[ib]]++] = ib;
-                incidentSlots[cursor[cIdx[ib + 1]]++] = ib + 1;
-                incidentSlots[cursor[cIdx[ib + 2]]++] = ib + 2;
+                incidentSlots[cursor[pIdx[ib]]++] = ib;
+                incidentSlots[cursor[pIdx[ib + 1]]++] = ib + 1;
+                incidentSlots[cursor[pIdx[ib + 2]]++] = ib + 2;
             }
 
             // Compute scale-invariant angle-weighted vertex normals only when neither CornerNormals nor vertex normals exist.
@@ -680,20 +724,21 @@ namespace g3
             double normDeg = NormalSeamAngleDeg;
             double clampedNormDeg = Math.Min(180.0, normDeg);
             double normCosMin = clampedNormDeg >= 180.0 ? -1.0 : CoreMath.Cos(clampedNormDeg * MathUtil.Deg2Rad);
+            bool negateHandedness = UvOrigin == UvOrigin.TopLeft;
+            float fallbackSign = negateHandedness ? -1.0f : 1.0f;
 
             var cOutTangents = new Vector4f[compactSlotCount];
-            var slotResolved = new byte[compactSlotCount];
 
-            // Resolve each compact vertex independently: every corner slot belongs to one vertex,
+            // Resolve each unique 3D position independently: every corner slot belongs to one position bucket,
             // so parallel execution is bit-identical to serial execution.
-            Action<int> resolveVertex = cv => {
-                if ((cv & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
+            Action<int> resolvePosition = pid => {
+                if ((pid & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
                     return;
                 if (Volatile.Read(ref cancelled) != 0)
                     return;
 
-                int start = vtxOffsets[cv];
-                int end = vtxOffsets[cv + 1];
+                int start = posOffsets[pid];
+                int end = posOffsets[pid + 1];
                 int count = end - start;
                 if (count == 0)
                     return;
@@ -758,7 +803,6 @@ namespace g3
                 var validGroupTangents = new List<Vector3d>();
                 var validGroupSigns = new List<float>();
 
-                // Local index lookup from triangle index to local incident indices (supports rare degenerate repeated-vertex tris).
                 var queue = new Queue<int>(count);
                 var members = new List<int>(count);
 
@@ -784,24 +828,18 @@ namespace g3
                         int curTri = localTris[cur];
                         int curSlot = incidentSlots[start + cur];
                         int curIb = 3 * curTri;
-                        int va = cIdx[curIb], vb = cIdx[curIb + 1], vc = cIdx[curIb + 2];
+                        int curCorner = curSlot - curIb;
 
-                        // Explore the two triangle edges incident to cv.
+                        // Explore the two directed triangle half-edges incident to pid:
+                        // edgeChoice == 0: forward (pid -> otherPid); edgeChoice == 1: backward (otherPid -> pid).
                         for (int edgeChoice = 0; edgeChoice < 2; ++edgeChoice) {
-                            int otherCv;
-                            int curOtherCorner;
-                            if (va == cv) {
-                                otherCv = edgeChoice == 0 ? vb : vc;
-                                curOtherCorner = edgeChoice == 0 ? 1 : 2;
-                            } else if (vb == cv) {
-                                otherCv = edgeChoice == 0 ? va : vc;
-                                curOtherCorner = edgeChoice == 0 ? 0 : 2;
-                            } else {
-                                otherCv = edgeChoice == 0 ? va : vb;
-                                curOtherCorner = edgeChoice == 0 ? 0 : 1;
-                            }
+                            bool curForward = edgeChoice == 0;
+                            int curOtherCorner = (curCorner + (curForward ? 1 : 2)) % 3;
+                            int otherPid = pIdx[curIb + curOtherCorner];
+                            if (otherPid == pid)
+                                continue;
 
-                            if (!edgeMap.TryGetValue(PackEdgeKey(cv, otherCv), out List<int>? adjTris))
+                            if (!edgeMap.TryGetValue(PackEdgeKey(pid, otherPid), out List<int>? adjTris))
                                 continue;
 
                             int curOtherSlot = curIb + curOtherCorner;
@@ -810,17 +848,22 @@ namespace g3
                                 if (nbTri == curTri)
                                     continue;
 
-                                // Find the matching incident slot(s) for nbTri at cv.
-                                int nbIb = 3 * nbTri;
-                                int nbOtherCorner = FindCorner(cIdx, nbIb, otherCv);
-                                if (nbOtherCorner < 0)
+                                // localTris is sorted in non-decreasing triangle order; binary search locates nbTri in O(log count).
+                                int jFirst = LowerBound(localTris, nbTri);
+                                if (jFirst >= count || localTris[jFirst] != nbTri)
                                     continue;
-                                int nbOtherSlot = nbIb + nbOtherCorner;
 
-                                for (int j = 0; j < count; ++j) {
-                                    if (localTris[j] != nbTri || inThisBfs[j])
+                                int nbIb = 3 * nbTri;
+                                for (int j = jFirst; j < count && localTris[j] == nbTri; ++j) {
+                                    if (inThisBfs[j])
                                         continue;
                                     int nbSlot = incidentSlots[start + j];
+                                    int nbCorner = nbSlot - nbIb;
+                                    // Reference MikkTSpace pairs opposite half-edges: pid->otherPid pairs with otherPid->pid.
+                                    int nbOtherCorner = (nbCorner + (curForward ? 2 : 1)) % 3;
+                                    if (pIdx[nbIb + nbOtherCorner] != otherPid)
+                                        continue;
+                                    int nbOtherSlot = nbIb + nbOtherCorner;
 
                                     if (cornerValid[j]) {
                                         if (validAssigned[j] || cornerOrient[j] != seedOrient)
@@ -841,7 +884,7 @@ namespace g3
                                         validAssigned[j] = true;
                                         queue.Enqueue(j);
                                     } else {
-                                        // GROUP_WITH_ANY: degenerate triangle can bridge/join if normal at cv is compatible.
+                                        // GROUP_WITH_ANY: degenerate triangle can bridge/join if normal at pid is compatible.
                                         if (!NormalsCompatible(seedN, cResolvedNormals[nbSlot], normDeg, normCosMin))
                                             continue;
                                         inThisBfs[j] = true;
@@ -880,7 +923,7 @@ namespace g3
                     if (weightSum > 0.0 && sumT.Length > DegenerateTangentRelTol * weightSum)
                         avgT = NormalizeSafe(sumT);
 
-                    float sign = seedOrient ? 1.0f : -1.0f;
+                    float sign = (seedOrient ^ negateHandedness) ? 1.0f : -1.0f;
                     if (avgT != Vector3d.Zero) {
                         validGroupNormals.Add(seedN);
                         validGroupTangents.Add(avgT);
@@ -902,106 +945,47 @@ namespace g3
                         if (finalT == Vector3d.Zero)
                             finalT = OrthonormalTangent(n);
                         cOutTangents[slot] = new Vector4f((float)finalT.x, (float)finalT.y, (float)finalT.z, sign);
-                        slotResolved[slot] = 1;
                         if (!cornerValid[idx])
                             degenAssigned[idx] = true;
                     }
                 }
 
-                // Any remaining degenerate corner at this vertex inherits from a compatible valid group at the same vertex.
+                // Any remaining degenerate corner at this 3D position inherits from a compatible valid group at the same
+                // 3D position (matching MikkTSpace DegenEpilogue), falling back to an orthonormal tangent only if isolated.
                 for (int i = 0; i < count; ++i) {
                     if (cornerValid[i] || degenAssigned[i])
                         continue;
                     int slot = incidentSlots[start + i];
                     Vector3d n = cResolvedNormals[slot];
+                    bool inherited = false;
                     for (int g = 0; g < validGroupTangents.Count; ++g) {
                         if (!NormalsCompatible(n, validGroupNormals[g], normDeg, normCosMin))
                             continue;
-                        Vector3d inherited = ProjectOrthoNormalized(validGroupTangents[g], n, DegenerateTangentRelTol);
-                        if (inherited != Vector3d.Zero) {
-                            cOutTangents[slot] = new Vector4f((float)inherited.x, (float)inherited.y, (float)inherited.z, validGroupSigns[g]);
-                            slotResolved[slot] = 1;
+                        Vector3d proj = ProjectOrthoNormalized(validGroupTangents[g], n, DegenerateTangentRelTol);
+                        if (proj != Vector3d.Zero) {
+                            cOutTangents[slot] = new Vector4f((float)proj.x, (float)proj.y, (float)proj.z, validGroupSigns[g]);
                             degenAssigned[i] = true;
+                            inherited = true;
                             break;
-                        }
-                    }
-                }
-            };
-
-            if (Parallel && nv > 64)
-                gParallel.ForRange(nv, resolveVertex);
-            else {
-                for (int cv = 0; cv < nv; ++cv)
-                    resolveVertex(cv);
-            }
-
-            if (Volatile.Read(ref cancelled) != 0)
-                return Fail(MeshTangentsStatus.Cancelled, "Operation cancelled.");
-
-            // Degenerate epilogue across split UV-seam vertices sharing the exact same 3D position:
-            // lets collapsed UV caps (which have no valid triangles on their own split vertex ID) inherit
-            // from a compatible-normal valid neighbor at the same 3D position, matching MikkTSpace DegenEpilogue.
-            List<int>? unresolvedSlots = null;
-            for (int s = 0; s < compactSlotCount; ++s) {
-                if (slotResolved[s] == 0) {
-                    unresolvedSlots ??= new List<int>();
-                    unresolvedSlots.Add(s);
-                }
-            }
-
-            if (unresolvedSlots != null && unresolvedSlots.Count > 0) {
-                var neededPositions = new HashSet<PosKey>();
-                for (int i = 0; i < unresolvedSlots.Count; ++i) {
-                    int cv = cIdx[unresolvedSlots[i]];
-                    neededPositions.Add(PosKey.From(cPos, cv));
-                }
-
-                // Collect valid resolved corners at those exact 3D positions in ascending slot order (deterministic).
-                var validByPos = new Dictionary<PosKey, List<int>>(neededPositions.Count);
-                for (int s = 0; s < compactSlotCount; ++s) {
-                    if (slotResolved[s] == 0)
-                        continue;
-                    int t = s / 3;
-                    if (!triUvValid[t])
-                        continue;
-                    PosKey pk = PosKey.From(cPos, cIdx[s]);
-                    if (!neededPositions.Contains(pk))
-                        continue;
-                    if (!validByPos.TryGetValue(pk, out List<int>? list)) {
-                        list = new List<int>(4);
-                        validByPos[pk] = list;
-                    }
-                    list.Add(s);
-                }
-
-                for (int i = 0; i < unresolvedSlots.Count; ++i) {
-                    int slot = unresolvedSlots[i];
-                    int cv = cIdx[slot];
-                    Vector3d n = cResolvedNormals[slot];
-                    PosKey pk = PosKey.From(cPos, cv);
-                    bool inherited = false;
-                    if (validByPos.TryGetValue(pk, out List<int>? candidates)) {
-                        for (int c = 0; c < candidates.Count; ++c) {
-                            int candSlot = candidates[c];
-                            if (!NormalsCompatible(n, cResolvedNormals[candSlot], normDeg, normCosMin))
-                                continue;
-                            Vector4f ct = cOutTangents[candSlot];
-                            Vector3d pt = ProjectOrthoNormalized(new Vector3d(ct.x, ct.y, ct.z), n, DegenerateTangentRelTol);
-                            if (pt != Vector3d.Zero) {
-                                cOutTangents[slot] = new Vector4f((float)pt.x, (float)pt.y, (float)pt.z, ct.w);
-                                slotResolved[slot] = 1;
-                                inherited = true;
-                                break;
-                            }
                         }
                     }
                     if (!inherited) {
                         Vector3d fb = OrthonormalTangent(n);
-                        cOutTangents[slot] = new Vector4f((float)fb.x, (float)fb.y, (float)fb.z, 1.0f);
-                        slotResolved[slot] = 1;
+                        cOutTangents[slot] = new Vector4f((float)fb.x, (float)fb.y, (float)fb.z, fallbackSign);
+                        degenAssigned[i] = true;
                     }
                 }
+            };
+
+            if (Parallel && nPos > 64)
+                gParallel.ForRange(nPos, resolvePosition);
+            else {
+                for (int pid = 0; pid < nPos; ++pid)
+                    resolvePosition(pid);
             }
+
+            if (Volatile.Read(ref cancelled) != 0)
+                return Fail(MeshTangentsStatus.Cancelled, "Operation cancelled.");
 
             int totalDegCount = 0;
             for (int t = 0; t < nt; ++t)
@@ -1061,8 +1045,8 @@ namespace g3
         /// Throws <see cref="InvalidOperationException"/> if <see cref="Compute"/> has not succeeded or the input changed since then.
         /// </summary>
         public MeshRenderLayout BuildRenderReadyLayout(
-            double uvTolerance = DefaultGroupUvTolerance,
-            double normalAngleDeg = DefaultGroupNormalAngleDeg,
+            double uvTolerance = DefaultLayoutUvTolerance,
+            double normalAngleDeg = DefaultLayoutNormalAngleDeg,
             double tangentAngleDeg = DefaultLayoutTangentAngleDeg)
         {
             if (Status != MeshTangentsStatus.Success)
@@ -1318,12 +1302,18 @@ namespace g3
             list.Add(t);
         }
 
-        static int FindCorner(int[] indices, int triBase, int cv)
+        static int LowerBound(int[] sorted, int target)
         {
-            if (indices[triBase] == cv) return 0;
-            if (indices[triBase + 1] == cv) return 1;
-            if (indices[triBase + 2] == cv) return 2;
-            return -1;
+            int lo = 0;
+            int hi = sorted.Length;
+            while (lo < hi) {
+                int mid = lo + ((hi - lo) >> 1);
+                if (sorted[mid] < target)
+                    lo = mid + 1;
+                else
+                    hi = mid;
+            }
+            return lo;
         }
 
         static Vector3d ReadVec3(double[] arr, int v)
