@@ -72,7 +72,7 @@ namespace gs
         public const int KindToe = 1, KindLateral = 2, KindOther = 3;
 
         // B triangles counter-clockwise: vertices and edges (edge j between vertex j and j + 1)
-        public readonly Dictionary<int, int[]> bTriV = new Dictionary<int, int[]>(), bTriE = new Dictionary<int, int[]>();
+        public Dictionary<int, int[]> bTriV = new Dictionary<int, int[]>(), bTriE = new Dictionary<int, int[]>();
         /// <summary> the terrain triangles of bTriV in a quadtree (item i is TerrainTreeTris[i]), for point queries </summary>
         internal LooseQuadtree2d TerrainTree;
         internal List<int> TerrainTreeTris;
@@ -236,8 +236,23 @@ namespace gs
 
         /// <summary> false if the overlay is inconsistent (Problem); throws OperationCanceledException on cancel </summary>
         /// <summary> Compute: the terrain triangles whose XY box meets NearBox (a box around A), in order </summary>
-        public readonly List<int> NearTerrain = new List<int>();
+        public List<int> NearTerrain = new List<int>();
         public AxisAlignedBox2d NearBox = AxisAlignedBox2d.Empty;
+
+        /// <summary> the terrain under a box around A: its triangles counter-clockwise, their boxes and tree; checked: no two overlap in XY </summary>
+        internal sealed class TerrainUnder
+        {
+            public DMesh3 Terrain;
+            public AxisAlignedBox2d Around, NearBox;
+            public List<int> Near = new List<int>(), Tris = new List<int>();
+            public List<AxisAlignedBox2d> Boxes = new List<AxisAlignedBox2d>();
+            public Dictionary<int, int[]> TriV = new Dictionary<int, int[]>(), TriE = new Dictionary<int, int[]>();
+            public LooseQuadtree2d Tree;
+        }
+        /// <summary> the terrain part of an earlier overlay of the same terrain, unchanged since then: Compute takes it over if A's box is the same </summary>
+        internal TerrainUnder EarlierUnder;
+        /// <summary> Compute: the terrain part, null if the terrain is no height field there. Not changed once made, so overlays can share it </summary>
+        internal TerrainUnder Under;
 
         /// <summary> #4045: two boundary edges of A on one line segment (the slope steps there), each with the other </summary>
         internal readonly Dictionary<int, int> StepTwin = new Dictionary<int, int>();
@@ -277,42 +292,32 @@ namespace gs
             return false;
         }
 
-        public bool Compute()
+        // the terrain triangles around A's box; null (with Problem) if they are no height field
+        TerrainUnder terrain_under(AxisAlignedBox2d aAll)
         {
-            // (a second call starts from scratch)
-            Faces.Clear(); FaceOf.Clear(); Sign.Clear(); EdgeFaces.Clear(); CatchLines.Clear(); CatchKeys.Clear(); CatchFaces.Clear(); facesAtVertex = null;
-            containerOf.Clear(); catchPos.Clear(); crossPos.Clear(); bTriV.Clear(); bTriE.Clear();
-            NoDaylight = false; ReachedHeightLimit = false; NotHeightField = false; Problem = ""; PhaseSeconds.Clear();
-            NearTerrain.Clear(); NearBox = AxisAlignedBox2d.Empty; PairsTested = 0;
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            // the B triangles under A (their boxes meet A's box), counter-clockwise, and an index over them: the
-            // terrain elsewhere does not take part (a large terrain costs one pass over its triangles)
-            var aAll = AxisAlignedBox2d.Empty;
-            foreach (Vector3d v in A.Vertices()) aAll.Contain(v.xy);
-            double am = Math.Max(Math.Max(Math.Abs(aAll.Min.x), Math.Abs(aAll.Max.x)), Math.Max(Math.Abs(aAll.Min.y), Math.Abs(aAll.Max.y)));
-            aAll.Expand(1e-9 * aAll.MaxDim + 4 * ulp(am));
-            var bTris = new List<int>();
-            var boxes = new List<AxisAlignedBox2d>();
+            var u = new TerrainUnder() { Terrain = B, Around = aAll };
+            List<int> bTris = u.Tris;
+            List<AxisAlignedBox2d> boxes = u.Boxes;
             // (and the terrain triangles within a quarter of A's size of it, for the composite's overlap check)
-            NearBox = aAll; NearBox.Expand(0.25 * aAll.MaxDim);
-            NearTerrain.Clear();
+            AxisAlignedBox2d near_box = aAll; near_box.Expand(0.25 * aAll.MaxDim);
+            u.NearBox = near_box;
             foreach (int tb in B.TriangleIndices()) {
                 Index3i t = B.GetTriangle(tb);
                 Vector2d p0 = B.GetVertex(t.a).xy, p1 = B.GetVertex(t.b).xy, p2 = B.GetVertex(t.c).xy;
                 var box = new AxisAlignedBox2d(p0);
                 box.Contain(p1); box.Contain(p2);
-                if (box.Max.x < NearBox.Min.x || box.Min.x > NearBox.Max.x || box.Max.y < NearBox.Min.y || box.Min.y > NearBox.Max.y) continue;
-                NearTerrain.Add(tb);
+                if (box.Max.x < near_box.Min.x || box.Min.x > near_box.Max.x || box.Max.y < near_box.Min.y || box.Min.y > near_box.Max.y) continue;
+                u.Near.Add(tb);
                 if (box.Max.x < aAll.Min.x || box.Min.x > aAll.Max.x || box.Max.y < aAll.Min.y || box.Min.y > aAll.Max.y) continue;
                 int o = ExactPredicates.Orient2d(p0, p1, p2);
-                if (o == 0) { Problem = $"terrain triangle {tb} is degenerate in XY"; NotHeightField = true; return false; }
+                if (o == 0) { Problem = $"terrain triangle {tb} is degenerate in XY"; NotHeightField = true; return null; }
                 Index3i e = B.GetTriEdges(tb);
-                bTriV[tb] = o > 0 ? new[] { t.a, t.b, t.c } : new[] { t.a, t.c, t.b };
-                bTriE[tb] = o > 0 ? new[] { e.a, e.b, e.c } : new[] { e.c, e.b, e.a };
+                u.TriV[tb] = o > 0 ? new[] { t.a, t.b, t.c } : new[] { t.a, t.c, t.b };
+                u.TriE[tb] = o > 0 ? new[] { e.a, e.b, e.c } : new[] { e.c, e.b, e.a };
                 bTris.Add(tb); boxes.Add(box);
             }
             var qt = new LooseQuadtree2d(boxes, false);
-            TerrainTree = qt; TerrainTreeTris = bTris;
+            u.Tree = qt;
             // the terrain must be a height field where the overlay works: no two of these triangles overlap (exact)
             {
                 var near = new List<int>();
@@ -322,11 +327,36 @@ namespace gs
                     qt.QueryRectangle(boxes[i], near);
                     foreach (int j in near) {
                         if (j <= i) continue;
-                        if (separated(bTriV[bTris[i]], bTriV[bTris[j]]) == false && separated(bTriV[bTris[j]], bTriV[bTris[i]]) == false) overlaps++;
+                        if (separated(u.TriV[bTris[i]], u.TriV[bTris[j]]) == false && separated(u.TriV[bTris[j]], u.TriV[bTris[i]]) == false) overlaps++;
                     }
                 }
-                if (overlaps > 0) { Problem = $"{overlaps} pairs of terrain triangles overlap in XY"; NotHeightField = true; return false; }
+                if (overlaps > 0) { Problem = $"{overlaps} pairs of terrain triangles overlap in XY"; NotHeightField = true; return null; }
             }
+            return u;
+        }
+
+        public bool Compute()
+        {
+            // (a second call starts from scratch)
+            Faces.Clear(); FaceOf.Clear(); Sign.Clear(); EdgeFaces.Clear(); CatchLines.Clear(); CatchKeys.Clear(); CatchFaces.Clear(); facesAtVertex = null;
+            containerOf.Clear(); catchPos.Clear(); crossPos.Clear();
+            NoDaylight = false; ReachedHeightLimit = false; NotHeightField = false; Problem = ""; PhaseSeconds.Clear();
+            PairsTested = 0;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            // the B triangles under A (their boxes meet A's box), counter-clockwise, and an index over them: the
+            // terrain elsewhere does not take part (a large terrain costs one pass over its triangles)
+            var aAll = AxisAlignedBox2d.Empty;
+            foreach (Vector3d v in A.Vertices()) aAll.Contain(v.xy);
+            double am = Math.Max(Math.Max(Math.Abs(aAll.Min.x), Math.Abs(aAll.Max.x)), Math.Max(Math.Abs(aAll.Min.y), Math.Abs(aAll.Max.y)));
+            aAll.Expand(1e-9 * aAll.MaxDim + 4 * ulp(am));
+            Under = EarlierUnder;
+            if (Under == null || Under.Terrain != B || Under.Around.Min != aAll.Min || Under.Around.Max != aAll.Max) Under = terrain_under(aAll);
+            if (Under == null) return false;
+            NearTerrain = Under.Near; NearBox = Under.NearBox; bTriV = Under.TriV; bTriE = Under.TriE;
+            TerrainTree = Under.Tree; TerrainTreeTris = Under.Tris;
+            List<int> bTris = Under.Tris;
+            List<AxisAlignedBox2d> boxes = Under.Boxes;
+            LooseQuadtree2d qt = Under.Tree;
             PhaseSeconds["index"] = sw.Elapsed.TotalSeconds; sw.Restart();
             find_steps();
             var hits = new List<int>();
