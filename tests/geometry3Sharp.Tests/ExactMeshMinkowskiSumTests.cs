@@ -1829,7 +1829,8 @@ namespace geometry3Sharp.Tests
                 (Together(one, hollow), false, clean),
                 (Together(one, hollow), true, clean),
                 (Together(one, hollow, body), true, clean),
-                (Together(one, hollow, Reversed(body)), true, refused),      // (a wall that lies over another, or a solid)
+                (Together(one, hollow, Reversed(body)), true, clean),      // (a hollow in a hollow: the outward part is around it, so the sum may be hollow there)
+                (Together(one, beside, body), false, refused),
             };
             for (int i = 0; i < cases.Length; ++i)
                 foreach (Similarity sim in Similarity.All()) {
@@ -1840,6 +1841,25 @@ namespace geometry3Sharp.Tests
                         Assert.Equal(sim.Name + i + cases[i].status, sim.Name + i + op.Status);
                     }
                 }
+        }
+
+        /// <summary> hollow spaces that overlap, and one whose wall is stored twice a little apart: the winding number is negative where both lie, but nothing is inside out </summary>
+        [Fact]
+        public void HollowSpacesThatOverlap_AreNoPartInsideOut()
+        {
+            DMesh3 one = MakeBox(Vector3d.Zero, new Vector3d(4, 4, 4)), tool = SmallTetrahedron(), hollow = Reversed(MakeBox(new Vector3d(1, 1, 1), new Vector3d(2.5, 2.5, 2.5)));
+            DMesh3 twice = Reversed(MakeBox(new Vector3d(1.002, 1.002, 1.002), new Vector3d(2.502, 2.502, 2.502))), second = Reversed(MakeBox(new Vector3d(2, 1.5, 1.5), new Vector3d(3.25, 3, 3)));
+            // (what the file means: the hollows as one, less the walls in it, which a sum keeps)
+            Func<DMesh3, DMesh3, double> volume = (a, b) => {
+                var sum = new ExactMeshMinkowskiSum(a, b);
+                Assert.True(sum.Compute(), sum.Status + " " + sum.Error);
+                return Invariance.Volume(sum.Result);
+            };
+            double plain = volume(Together(one, hollow), tool), doubled = volume(Together(one, hollow, twice), tool);
+            Assert.InRange(doubled / plain, 1 - 1e-3, 1 + 1e-3);
+            double both = volume(Together(one, hollow, second), tool);
+            Assert.InRange(both, 0.9 * plain, plain);
+            Assert.Equal(both, volume(tool, Together(second, one, hollow)), 9);
         }
     }
 }

@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Numerics;
 using System.Threading;
 using ExactInt3 = g3.ConvexHull3.ExactInt3;
@@ -330,9 +331,9 @@ namespace g3
                     ok = ComputeBoundaryPatchSweep(opA, grid.MeshA, grid.CenterA, hullB, grid.CenterB, grid.ScaleExp, sw);
                 else
                     ok = ComputeBoundaryPatchSweep(opB, grid.MeshB, grid.CenterB, hullA, grid.CenterA, grid.ScaleExp, sw);
-                if (ok && (convexB ? opA : opB).InvertedPart && HollowInInvertedPart(Result, convexB ? MeshA : MeshB, convexB ? MeshB : MeshA))
+                if (ok && HollowInInvertedPart(Result, convexB ? MeshA : MeshB, (convexB ? opA : opB).Outward, convexB ? MeshB : MeshA))
                     return fail(MinkowskiStatus.InconsistentOrientation, (convexB ? "MeshA" : "MeshB") +
-                        " has an inverted part (not the wall of a hollow space: its inside has a negative winding number), and the sum is hollow there");
+                        " has an inverted part (not the wall of a hollow space: no other part is around it), and the sum is hollow there");
             } else {
                 ok = fail(MinkowskiStatus.NonConvexOperands,
                     "neither operand is convex; ExactMeshMinkowskiSum supports convex ⊕ convex and general closed ⊕ convex only");
@@ -571,7 +572,7 @@ namespace g3
         internal sealed class OperandData
         {
             public MinkowskiStatus ErrorStatus = MinkowskiStatus.Success;
-            public bool InvertedPart;
+            public DMesh3 Outward;      // the parts that face outward, if another faces inward. Else null
             public string ErrorMessage;
             public ExactInt3[] LocalVertices;
             public Index3i[] Triangles;
@@ -662,7 +663,7 @@ namespace g3
                 };
             }
             return new OperandData {
-                InvertedPart = HasInvertedPart(gm.UniqueLocalVertices, gm.Triangles),
+                Outward = OutwardParts(gm),
                 LocalVertices = gm.UniqueLocalVertices,
                 Triangles = gm.Triangles,
                 Volume6 = v6
@@ -685,25 +686,31 @@ namespace g3
             return gs.SolidBooleanPipeline.TurnedParts.Turned(mesh, parts);
         }
 
-        // The walls of a part with a negative winding number are swept, its inside is not. If the part is smaller than the tool the walls fill it, and the sum is that of the part as a solid. Else
+        // The walls of a part that is inside out are swept, its inside is not. If the part is smaller than the tool the walls fill it, and the sum is that of the part as a solid. Else
         // a hollow is left, right for no reading of the operand. Its surface lies in the part, moved by any point of the tool: does a vertex of the sum? (A hollow lies off the walls by
-        // the tool's depth at its center, so doubles decide)
-        static bool HollowInInvertedPart(DMesh3 sum, DMesh3 solid, DMesh3 tool)
+        // the tool's depth at its center, so doubles decide.) The winding number is negative also where hollow spaces overlap or lie in each other: there an outward part is around, and
+        // the hollow of the sum is right
+        static bool HollowInInvertedPart(DMesh3 sum, DMesh3 solid, DMesh3 outward, DMesh3 tool)
         {
+            if (outward == null)
+                return false;
             Vector3d center = Vector3d.Zero;
             foreach (int v in tool.VertexIndices())
                 center += tool.GetVertex(v) / tool.VertexCount;
-            var tree = new DMeshAABBTree3(solid, true);
-            foreach (int v in sum.VertexIndices())
-                if (tree.FastWindingNumber(sum.GetVertex(v) - center) < -0.5)
+            var all = new DMeshAABBTree3(solid, true);
+            DMeshAABBTree3 around = null;
+            foreach (int v in sum.VertexIndices()) {
+                Vector3d p = sum.GetVertex(v) - center;
+                if (all.FastWindingNumber(p) < -0.5 && (around ?? (around = new DMeshAABBTree3(outward, true))).FastWindingNumber(p) < 0.5)
                     return true;
+            }
             return false;
         }
 
-        // Is there an edge-connected part of negative exact volume with a place just inside it where the winding number of all is negative? The wall of a hollow space has 0 there, or
-        // more where solids overlap. The volume of a part is exact; the winding number is a whole number at these points (halfway to the next surface), so doubles tell it from 0
-        static bool HasInvertedPart(ExactInt3[] verts, Index3i[] tris)
+        // the edge-connected parts of positive exact volume, in the coordinates of the operand. null if no other part has a negative one
+        static DMesh3 OutwardParts(GridMesh gm)
         {
+            Index3i[] tris = gm.Triangles;
             var part = new int[tris.Length];
             for (int i = 0; i < part.Length; ++i) part[i] = i;
             Func<int, int> root = i => { while (part[i] != i) i = part[i] = part[part[i]]; return i; };
@@ -714,55 +721,24 @@ namespace g3
                     if (atEdge.TryGetValue(key, out int other)) part[root(i)] = root(other);
                     else atEdge[key] = i;
                 }
-            var parts = new SortedDictionary<int, List<int>>();
+            var parts = new SortedDictionary<int, List<Index3i>>();
             for (int i = 0; i < tris.Length; ++i) {
                 int k = root(i);
-                if (!parts.TryGetValue(k, out List<int> own)) parts[k] = own = new List<int>();
-                own.Add(i);
+                if (!parts.TryGetValue(k, out List<Index3i> own)) parts[k] = own = new List<Index3i>();
+                own.Add(tris[i]);
             }
             if (parts.Count == 1)
-                return false;
-            DMeshAABBTree3 tree = null;
-            foreach (List<int> own in parts.Values) {
-                if (ComputeVolume6(verts, own.ConvertAll(i => tris[i]).ToArray()).Sign >= 0)
-                    continue;
-                tree = tree ?? new DMeshAABBTree3(TrianglesInDoubles(verts, tris), true);
-                int n = Math.Min(InvertedPartSamples, own.Count);
-                for (int k = 0; k < n; ++k) {
-                    int t = own[(int)((long)k * own.Count / n)];     // (the triangle ids of the mesh are the indices)
-                    Vector3d normal = tree.Mesh.GetTriNormal(t);
-                    if (!(normal.LengthSquared > 0.5))
-                        continue;
-                    var ray = new Ray3d(tree.Mesh.GetTriCentroid(t), normal, true);
-                    tree.TriangleFilterF = other => other != t;
-                    int hit = tree.FindNearestHitTriangle(ray);
-                    tree.TriangleFilterF = null;
-                    if (hit != DMesh3.InvalidID
-                        && tree.WindingNumber(ray.PointAt(0.5 * MeshQueries.TriangleIntersection(tree.Mesh, hit, ray).RayParameter)) < -0.5)
-                        return true;
-                }
-            }
-            return false;
-        }
-        const int InvertedPartSamples = 64;
-
-        // the triangles, each with its own corners, from the first vertex and scaled by a power of two into the range of doubles
-        static DMesh3 TrianglesInDoubles(ExactInt3[] verts, Index3i[] tris)
-        {
-            ExactInt3 o = verts[0];
-            long bits = 0;
-            foreach (ExactInt3 v in verts) {
-                ExactInt3 d = v - o;
-                bits = Math.Max(bits, Math.Max(ExactPoint3.BitLength(d.X), Math.Max(ExactPoint3.BitLength(d.Y), ExactPoint3.BitLength(d.Z))));
-            }
-            int shift = (int)Math.Max(0, bits - 100);
-            Func<int, Vector3d> at = i => {
-                ExactInt3 d = verts[i] - o;
-                return new Vector3d(ExactPoint3.ToDoubleNearest(d.X >> shift), ExactPoint3.ToDoubleNearest(d.Y >> shift), ExactPoint3.ToDoubleNearest(d.Z >> shift));
-            };
+                return null;
+            List<List<Index3i>> outward = parts.Values.Where(own => ComputeVolume6(gm.UniqueLocalVertices, own.ToArray()).Sign > 0).ToList();
+            if (outward.Count == parts.Count)
+                return null;
+            var at = new Vector3d[gm.UniqueLocalVertices.Length];
+            foreach (int vid in gm.VertexLocalByVid.Keys)
+                at[gm.VertexToUnique[vid]] = gm.Source.GetVertex(vid);
             var m = new DMesh3();
-            foreach (Index3i t in tris)
-                m.AppendTriangle(m.AppendVertex(at(t.a)), m.AppendVertex(at(t.b)), m.AppendVertex(at(t.c)));
+            foreach (List<Index3i> own in outward)
+                foreach (Index3i t in own)
+                    m.AppendTriangle(m.AppendVertex(at[t.a]), m.AppendVertex(at[t.b]), m.AppendVertex(at[t.c]));
             return m;
         }
 
