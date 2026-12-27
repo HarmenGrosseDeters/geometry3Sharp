@@ -434,6 +434,18 @@ namespace geometry3Sharp.Tests
             else Assert.True(f.MostTriangles > 15000, $"{f.MostTriangles}");
         }
 
+        // the coarse trial overshoots too in such a hole. It goes on to its end, as it can't tell that a fill swells into the mesh before: without that, the fill
+        // of a hole with 3,960 edges at its rim made 8 million triangles
+        [Fact]
+        public void ATrialThatOvershoots_IsNotStopped()
+        {
+            SmoothedHoleFill f = Fill(Tray(100, 0.1));
+            f.ConstrainToHoleInterior = true;
+            f.TrialTriangles = f.OvershootTriangles = 100;
+            Assert.True(f.Apply());
+            Assert.True(f.TrialSize > 0);
+        }
+
         // large sound fills make up to 3.9 times the triangles they need on the way, so less than the limit of 5 times is no reason to stop
         [Fact]
         public void ARemeshingInsideTheHoleThatOvershootsLess_GoesOn()
