@@ -10,7 +10,7 @@ namespace gs
     public partial class MeshOffset
     {
         /// <summary> Larger cells (up to four times the size) where the offset surface is nearly flat, so fewer triangles and less time; the certificate, the check for missing surface and its
-        /// repair are the same. Where the larger cells do not work the whole grid is used as without them. Off by default </summary>
+        /// repair are the same. Where the larger cells do not work, or would not pay because the offset leaves parts thinner than two cells, the whole grid is used as without them. Off by default </summary>
         public bool LargerCells = false;
         /// <summary> the result comes from the grid with larger cells </summary>
         public bool UsedLargerCells { get; private set; }
@@ -36,6 +36,7 @@ namespace gs
                 wayBack = Math.Sqrt(3) * Pow2(Exponent(m) - 52);
             }
             double near = Math.Max(0.5 * tol, tol - wayBack);
+            if (CheckMissingSurface && RepairsMissing && !suppressRefine && !suppressMissing && !LargerDespiteThinParts && LeavesThinParts(mesh, tree, d, h, UseParallel)) { LargerReason = "thin parts"; return false; }
             var maker = new LargeCellContour { UseParallel = UseParallel, CancelF = CancelF, MaxStoredNodes = MaxStoredNodes, MaxBandSplitDepth = MaxBandSplitDepth, MaxCellShare = MaxLargerShare };
             LargerMaker = maker;
             var stage = maker.ContourStage(mesh, tree, d, h, origin, nx, ny, nz, tol, near, phase);
@@ -76,7 +77,6 @@ namespace gs
                         foreach (Vector3i c in changed)
                             for (int l = -reach; l <= reach; ++l) for (int j = -reach; j <= reach; ++j) for (int i = -reach; i <= reach; ++i) around.Add(new Vector3i(c.x + i, c.y + j, c.z + l));
                         local.Coarse = stage.Mesh; local.CoarseBad = stage.Bad; local.CoarseDev = stage.PerTriangle; local.Cells = maker.SmallCrossed(stage);
-                        trianglesOfOneSize = stage.TrianglesOfOneSize();      // (the work limit counts as on a grid of one cell size)
                         return true;
                     };
                     var places = cover.Missing.Concat(cover.Open).Select(y => cell_at(y, origin, h)).ToList();
@@ -111,7 +111,10 @@ namespace gs
                     if (CancelF()) RefineRejectReason = Cut;
                     phase("refinemissing");
                 }
-            } finally { largerPath = false; trianglesOfOneSize = 0; }
+            } finally { largerPath = false; }
+            // (cells made small for the repair can miss a thin part that the larger ones had, and the repair then follows it from ring to ring until its limit. The grid of one size can be complete there:
+            // what it completes must not be lost)
+            if (check && RepairsMissing && !suppressRefine && !suppressMissing && RefineRejectReason != Cut && !(unc == 0 && cover.Bound + wayBack <= tol)) { LargerReason = "incomplete"; return false; }
             // (thin parts that the first mesh had and the changed one has not)
             var named = new HashSet<Vector3d>(first.Thin.Select(t => t.At));
             first.Thin.AddRange(later.Where(t => named.Add(t.At)));
@@ -122,8 +125,6 @@ namespace gs
             UsedLargerCells = true;
             return true;
         }
-
-        long trianglesOfOneSize;
 
         // the deviation of the triangles of a later contour that are also in the first one (-1: not in it, or not certified), and the cells that touch the triangles that are not in the later one
         static double[] known_deviations(LargeCellContour.Stage first, DMesh3 later, Vector3d origin, double h, HashSet<Vector3i> changed)

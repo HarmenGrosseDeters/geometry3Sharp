@@ -27,7 +27,7 @@ namespace geometry3Sharp.Tests
 
         static MeshOffset Run(DMesh3 m, double d, bool larger, Action<MeshOffset> set = null)
         {
-            var o = new MeshOffset(m, d) { RelativeCellSize = 0.25, LargerCells = larger };
+            var o = new MeshOffset(m, d) { RelativeCellSize = 0.25, LargerCells = larger, LargerDespiteThinParts = true };
             set?.Invoke(o);
             Assert.True(o.Compute(), o.ResultStatus.ToString());
             return o;
@@ -138,6 +138,81 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // where the offset leaves parts thinner than two cells the repair takes what the larger cells save: the grid of one size from the start, with the same result as without the option
+        [Theory]
+        [InlineData(0.4, true)] [InlineData(1.8, true)] [InlineData(2.2, false)] [InlineData(4, false)]
+        public void ThinPartsAhead_GiveTheGridOfOneSize(double cells, bool thin)
+        {
+            DMesh3 m = BlockWithPlate(cells);
+            var tree = new DMeshAABBTree3(m, true);
+            Assert.Equal(thin, MeshOffset.LeavesThinParts(m, tree, -Ad, H, true));
+            Assert.Equal(thin, MeshOffset.LeavesThinParts(m, tree, -Ad, H, false));
+            Assert.False(MeshOffset.LeavesThinParts(m, tree, Ad, H, true));      // (outwards there is no gap)
+            foreach (int e in new[] { -10, 10 }) {
+                DMesh3 other = Invariance.Transformed(m, new Similarity("2^" + e, Math.Pow(2, e), Matrix3d.Identity, Vector3d.Zero));
+                Assert.Equal(thin, MeshOffset.LeavesThinParts(other, new DMeshAABBTree3(other, true), -Ad * Math.Pow(2, e), H * Math.Pow(2, e), true));
+            }
+            MeshOffset o = Run(m, -Ad, true, x => x.LargerDespiteThinParts = false);
+            Assert.Equal(thin == false, o.UsedLargerCells);
+            Assert.True(o.BandCertified);
+            if (thin) {
+                Assert.Equal("thin parts", o.LargerReason);
+                Assert.Equal("", Invariance.Difference(Run(m, -Ad, false).Result, o.Result));
+            }
+            // (without the repair there is nothing to save it from)
+            Assert.True(Run(m, -Ad, true, x => { x.LargerDespiteThinParts = false; x.RefineMissingSurface = false; }).UsedLargerCells);
+        }
+
+        // two walls with a gap: outwards the gap leaves the thin part, and a wall that is thinner than twice the distance leaves nothing
+        [Theory]
+        [InlineData(0.5, true)] [InlineData(3, false)] [InlineData(-0.5, false)]
+        public void AGap_CountsOutwardsOnly(double cells, bool thin)
+        {
+            double gap = 2 * Ad + cells * H;
+            DMesh3 m = DegenerateFamilies.Box(Vector3d.Zero, Vector3d.One);
+            MeshEditor.Append(m, DegenerateFamilies.Box(new Vector3d(1 + gap, 0, 0), new Vector3d(2 + gap, 1, 1)));
+            var tree = new DMeshAABBTree3(m, true);
+            Assert.Equal(thin, MeshOffset.LeavesThinParts(m, tree, Ad, H, true));
+            Assert.False(MeshOffset.LeavesThinParts(m, tree, -Ad, H, true));
+        }
+
+        // faces that meet at 60 degrees come within every distance of each other, but what they leave there is short and thick: that is no wall
+        [Fact]
+        public void AWideWedge_IsNoThinPart()
+        {
+            var m = new DMesh3();
+            foreach (double z in new[] { 0.0, 1 })
+                foreach (Vector2d p in new[] { new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(0.5, Math.Sqrt(0.75)) })
+                    m.AppendVertex(new Vector3d(p.x, p.y, z));
+            foreach (Index3i t in new[] { new Index3i(0, 2, 1), new Index3i(3, 4, 5), new Index3i(0, 1, 4), new Index3i(0, 4, 3), new Index3i(1, 2, 5), new Index3i(1, 5, 4), new Index3i(2, 0, 3), new Index3i(2, 3, 5) })
+                m.AppendTriangle(t);
+            Assert.True(Invariance.Volume(m) > 0);
+            Assert.False(MeshOffset.LeavesThinParts(m, new DMeshAABBTree3(m, true), -Ad, H, true));
+        }
+
+        // a wall that only one or two of the 20,000 points meet is too small to matter for the time
+        [Theory]
+        [InlineData(0.017, false)] [InlineData(0.05, true)]
+        public void ATinyWall_DoesNotDecide(double size, bool thin)
+        {
+            DMesh3 m = DegenerateFamilies.Box(Vector3d.Zero, Vector3d.One);
+            MeshEditor.Append(m, DegenerateFamilies.Box(new Vector3d(3, 0, 0), new Vector3d(3 + 2 * Ad + H, size, size)));
+            Assert.Equal(thin, MeshOffset.LeavesThinParts(m, new DMeshAABBTree3(m, true), -Ad, H, true));
+        }
+
+        // the repair on larger cells ends at its limit: the grid of one size runs as well, and what it completes is not lost
+        [Fact]
+        public void AnIncompleteResult_IsMadeAgainOnTheGridOfOneSize()
+        {
+            DMesh3 m = BlockWithPlate(0.4);
+            MeshOffset one = Run(m, -Ad, false, x => x.MaxMissingRefineCells = 1), larger = Run(m, -Ad, true, x => x.MaxMissingRefineCells = 1);
+            Assert.False(one.SurfaceComplete);
+            Assert.False(larger.UsedLargerCells);
+            Assert.Equal("incomplete", larger.LargerReason);
+            Assert.Equal("", Invariance.Difference(one.Result, larger.Result));
+            Assert.Equal((one.MissingPoints, one.MissingBound, one.MissingThinPoints), (larger.MissingPoints, larger.MissingBound, larger.MissingThinPoints));
+        }
+
         // where nearly every cell has to be small the larger ones save nothing: the grid of one size, with the same result as without the option
         [Fact]
         public void TooFewLargerCells_GiveTheGridOfOneSize()
@@ -181,7 +256,7 @@ namespace geometry3Sharp.Tests
             Run(m, -Ad, true, o => { o.UseParallel = false; o.CancelF = () => { ++asked; return false; }; });
             for (int k = 1; k <= 6; ++k) {
                 int left = (int)(asked * (long)k / 7);
-                var o = new MeshOffset(m, -Ad) { RelativeCellSize = 0.25, LargerCells = true, UseParallel = false };
+                var o = new MeshOffset(m, -Ad) { RelativeCellSize = 0.25, LargerCells = true, LargerDespiteThinParts = true, UseParallel = false };
                 o.CancelF = () => --left < 0;
                 o.Compute();
                 Assert.True(o.ResultStatus == MeshOffset.Status.Cancelled || (o.Result != null && o.RefineRejectReason == "cancelled"), $"{k}: {o.ResultStatus} {o.RefineRejectReason}");
