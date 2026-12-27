@@ -495,6 +495,7 @@ namespace gs
             int[] coarse = FillTriangles, coarseVertices = FillVertices;
             var surface = new DMesh3(new DSubmesh3(Mesh, coarse).SubMesh);
             var target = new MeshProjectionTarget(surface, new DMeshAABBTree3(surface, true));
+            ZzCoarse = new DMesh3(surface);
             // The first way lets the edges grow towards the long edges of the rim: without that each pass flattens more triangles there, up to 60 % of the
             // fill. In a slot, or a hole with few edges, it leaves the triangles far too long; then the other three are tried, and if none gives a sound
             // fill of the asked length, that of the first way is made again and taken. (KeepNarrowGaps stays closest to the coarse fill, but keeps more
@@ -528,6 +529,7 @@ namespace gs
                     inner.SelectInteriorVertices(tris);
                     FillVertices = inner.ToArray();
                     ZzLog += $" way{k}.{way},{ZzPoor(FillTriangles)}";
+                    { ZzDev = 0; double sumd = 0, suma = 0; foreach (int t in FillTriangles) { var q = Mesh.GetTriangle(t); Vector3d A = Mesh.GetVertex(q.a), B = Mesh.GetVertex(q.b), C = Mesh.GetVertex(q.c); foreach (var x in new[] { (A + B) / 2, (B + C) / 2, (C + A) / 2, (A + B + C) / 3 }) { double dd = x.Distance(target.Project(x)); ZzDev = Math.Max(ZzDev, dd / TargetEdgeLength); sumd += dd * Mesh.GetTriArea(t); suma += Mesh.GetTriArea(t); } } ZzMean = sumd / suma / TargetEdgeLength; }
                     return;
                 }
                 if (!before.Restore(useLoop, FillTriangles)) RestoreIncomplete = true;
@@ -801,7 +803,7 @@ namespace gs
             return sound || FillIsSound(Mesh, tris);
         }
 
-        public static bool ZzOld; public static string ZzLog = "", ZzTrial = "T- 0 0";
+        public static bool ZzOld; public static double ZzDev, ZzMean; public static DMesh3 ZzCoarse; public static string ZzLog = "", ZzTrial = "T- 0 0";
         static double ZQ(Vector3d a, Vector3d b, Vector3d c) { double l = (b - a).LengthSquared + (c - b).LengthSquared + (a - c).LengthSquared; return l > 0 ? 4 * Math.Sqrt(3) * 0.5 * (b - a).Cross(c - a).Length / l : 0; }
         bool ZzFlip() { ZzLog += " flip"; return true; }
         string ZzPoor(int[] ts) { int a = 0, b = 0; foreach (int x in ts) { var q = Mesh.GetTriangle(x); double z = ZQ(Mesh.GetVertex(q.a), Mesh.GetVertex(q.b), Mesh.GetVertex(q.c)); if (z < 0.01) a++; if (z < 0.2) b++; } return $"{100.0 * a / ts.Length:F2},{100.0 * b / ts.Length:F2}"; }
