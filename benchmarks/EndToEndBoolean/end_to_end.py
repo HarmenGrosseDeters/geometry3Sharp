@@ -49,7 +49,7 @@ def plan(d, out, pairs, shard, shards, max_tris, source="thingi10k", only=()):
     files, g, s = {}, {}, {}
     if source == "thingi10k": files = tp.file_list(d); g, s = metadata(d); ids = sorted(files, key=int)
     else: files = web_models(source, max_tris); ids = sorted(files)
-    rng = tp.SplitMix64(SEED); rows = []; skipped = 0; n = 0
+    rng = tp.SplitMix64(SEED); rows = []; skipped = 0; n = 0; seen = set()
     while n < pairs:
         pick = []
         while len(pick) < 2:
@@ -65,7 +65,8 @@ def plan(d, out, pairs, shard, shards, max_tris, source="thingi10k", only=()):
             rows.append({"pair": n, "a": pick[0], "b": pick[1], "q": q, "t": t, "faces": [int(g[k]["num_faces"]) if k in g else -1 for k in pick],
                          "classes": [classes(k, g, s) for k in pick]} if source == "thingi10k" else
                         {"pair": n, "a": pick[0], "b": pick[1], "q": q, "t": t, "faces": [-1, -1], "classes": [[], []], "source": source, "get": [files[k] for k in pick]})
-        n += 1
+            rows[-1]["again"] = [k for k in pick if k in seen]   # (run branch only: a file of an earlier pair is counted there)
+        seen.update(pick); n += 1
     open(out, "w").write("".join(json.dumps(r) + "\n" for r in rows))
     print(len(rows), "pairs of", len(ids), "files;", skipped, "draws skipped above", max_tris, "triangles, of", skipped + 2 * pairs)
 
@@ -453,7 +454,7 @@ def import_check(d, cases):
         write_off(os.path.join(c, "c.off"), V, G); r = one(name, os.path.join(c, "c.off")); print("canary| " + json.dumps(r), flush=True)
         if ((r.get("specks") or {}).get("dropped", 0) > 0) != want: sys.exit("canary failed")
     with tp.ThreadPoolExecutor(4) as ex:
-        for r in ex.map(lambda k: one(k, names[k]), sorted({r[x] for r in load(cases) for x in "ab"})):
+        for r in ex.map(lambda k: one(k, names[k]), sorted({r[x] for r in load(cases) for x in "ab" if r[x] not in r.get("again", [])})):
             s = r.get("specks") or {}; a, b = s.get("drop"), s.get("keep")
             n["files"] += 1; n["error"] += "error" in r; n["slow"] += "slow" in s; n["grid"] += bool(s.get("grid")); n["with specks"] += s.get("dropped", 0) > 0; n["specks"] += s.get("dropped", 0)
             if a and b: n["newly refused"] += b[0] and not a[0]; n["now accepted"] += a[0] and not b[0]; n["mark changed"] += a[2] != b[2]; n["lost more"] += (a[3] or 0) > (b[3] or 0) + 0.0005
