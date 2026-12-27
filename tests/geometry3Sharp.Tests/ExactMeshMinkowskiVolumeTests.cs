@@ -99,6 +99,58 @@ namespace geometry3Sharp.Tests
             Assert.Equal(other.ExactVolume, op.ExactVolume);
         }
 
+        // ResultExactVertices hands out the array that the sum was measured with: a caller who changes it must not change the exact volume
+        [Fact]
+        public void AChangedResultExactVertices_LeavesTheFraction()
+        {
+            ExactMeshMinkowskiSum op = Sum(20);
+            for (int i = 0; i < op.ResultExactVertices.Length; ++i)
+                op.ResultExactVertices[i] = ExactPoint3.FromInteger(0, 0, 0);
+            Assert.False(op.ExactVolumeIsReduced);
+            Assert.Equal(Sum(20).ExactVolumeRational, op.ExactVolumeRational);
+        }
+
+        // a sum of two convex solids knows its fraction at once: it is not measured against the enclosure of the sum before
+        [Fact]
+        public void AConvexSumAfterAHollowOne_HasItsOwnDifference()
+        {
+            ExactMeshMinkowskiSum op = Sum(20);
+            op.MeshA = Turned(Tetrahedron(), 20);
+            op.MeshB = new DMesh3(op.MeshA);
+            MeshTransforms.Scale(op.MeshB, 0.5);
+            Assert.True(op.Compute(), op.Error);
+            Assert.True(op.ExactVolumeIsReduced);        // (the convex path)
+            Assert.True(op.RoundingVolumeRelativeDifference < 1e-14);
+            AssertDoubles(op, "convex");
+        }
+
+        // a refusal clears the result, not what the fraction is computed from
+        [Fact]
+        public void ARefusedSum_KeepsItsFraction()
+        {
+            var op = new ExactMeshMinkowskiSum(Turned(Hollow(), 20), Turned(Tetrahedron(), 20)) { LostInTreeForTests = true, JoinConvexPatches = false, StrictRounding = true,
+                UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree };
+            Assert.False(op.Compute());
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.RoundingNotClean, op.Status);
+            Assert.False(op.ExactVolumeIsReduced);
+            Assert.True(op.ExactVolume > 0);
+            Assert.Equal(op.ExactVolume, op.ExactVolumeRational.ToDouble());
+        }
+
+        // (the largest term has more bits than the enclosure keeps)
+        [Fact]
+        public void AHugeSum_HasTheDoublesOfItsFraction()
+        {
+            double scale = Math.Pow(2, 300);
+            DMesh3 a = Turned(Hollow(), 20), b = Turned(Tetrahedron(), 20);
+            foreach (DMesh3 m in new[] { a, b })
+                foreach (int v in m.VertexIndices())
+                    m.SetVertex(v, scale * m.GetVertex(v));
+            var op = new ExactMeshMinkowskiSum(a, b);
+            Assert.True(op.Compute(), op.Error);
+            AssertDoubles(op, "huge");
+        }
+
         // the second try with one hull per patch hands its volumes over
         [Fact]
         public void TheSecondTry_GivesItsFractionToo()
@@ -159,6 +211,14 @@ namespace geometry3Sharp.Tests
             Assert.True(six.Volume(out v) && v == 1.5);
             Assert.False(six.Differences(ExactRational.FromInteger(3), out difference, out _));
             Assert.Equal(1.5, difference);
+            // a negative volume, V = -1.5: |r - V| = 0.5 and |r - V| / |V| = 1/3 for r = -1
+            six = new ExactMeshMinkowskiSum.VolumeEnclosure { Sum = -(new BigInteger(9) << 200), Bits = 200, Inexact = 1 };
+            Assert.True(six.Differences(ExactRational.FromInteger(BigInteger.MinusOne), out difference, out relative));
+            Assert.True(difference == 0.5 && relative == 1.0 / 3);
+            // r = 1 - 1 / (12 2^2000) lies in the enclosure 1 +- 1 / (6 2^2000), between its middle and its lower end
+            BigInteger twelve = new BigInteger(12) << 2000;
+            six = new ExactMeshMinkowskiSum.VolumeEnclosure { Sum = new BigInteger(6) << 2000, Bits = 2000, Inexact = 1 };
+            Assert.False(six.Differences(ExactRational.Create(twelve - 1, twelve), out _, out _));
             Assert.True(new ExactMeshMinkowskiSum.VolumeEnclosure().Differences(one, out difference, out relative));       // (no volume at all)
             Assert.True(difference == 1 && relative == 0);
         }

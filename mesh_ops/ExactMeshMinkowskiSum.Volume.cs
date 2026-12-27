@@ -93,7 +93,9 @@ namespace g3
             }
             ExactVolume = volume;
             enclosure = e;
-            exactVolume = new Lazy<ExactRational>(() => ComputeExactVolumeFromPoints(topo, exactVerts), LazyThreadSafetyMode.ExecutionAndPublication);
+            // (a copy: ResultExactVertices hands out the array itself, and a caller may change it before the fraction is read)
+            var points = (ExactPoint3[])exactVerts.Clone();
+            exactVolume = new Lazy<ExactRational>(() => ComputeExactVolumeFromPoints(topo, points), LazyThreadSafetyMode.ExecutionAndPublication);
         }
 
         void SetRoundedVolume(ExactRational v)
