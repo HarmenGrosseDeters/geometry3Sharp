@@ -74,7 +74,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal(open ? new[] { 1 } : new int[0], unclean);
         }
 
-        // #3982: a shell whose corners are all corners of the other one, too: the middles of its triangles decide, the first one that is not on the surface
         static DMesh3 FarMesh(double far, double[] corners, int[] triangles)
         {
             var mesh = new DMesh3();
@@ -121,6 +120,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(absorb ? 12 : 24, material.TriangleCount);
         }
 
+        // #3982: a shell whose corners are all corners of the other one, too: the middles of its triangles decide, the first one that is not on the surface
         [Fact]
         public void ShellWithAllCornersOnTheOther_IsInsideByAMiddleOffTheSurface()
         {
@@ -131,9 +131,9 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < 24; i += 4) { cube.Add(new Index3i(q[i], q[i + 1], q[i + 2])); cube.Add(new Index3i(q[i], q[i + 2], q[i + 3])); }
             var tetrahedron = new List<Index3i> { new Index3i(0, 2, 1), new Index3i(0, 1, 4), new Index3i(0, 4, 2), new Index3i(1, 2, 4) };
             var box = new AxisAlignedBox3d(0, 0, 0, 1, 1, 1);
-            Assert.True(ExactMeshPartition.shell_is_inside_other_exact(pos, tetrahedron, cube, box));
-            Assert.False(ExactMeshPartition.shell_is_inside_other_exact(pos, cube, tetrahedron, box));
-            Assert.False(ExactMeshPartition.shell_is_inside_other_exact(pos, cube, cube, box));
+            Assert.True(ExactMeshPartition.shell_is_inside_other_exact(pos, tetrahedron, new ExactMeshPartition.ShellWalls(pos, cube), box));
+            Assert.False(ExactMeshPartition.shell_is_inside_other_exact(pos, cube, new ExactMeshPartition.ShellWalls(pos, tetrahedron), box));
+            Assert.False(ExactMeshPartition.shell_is_inside_other_exact(pos, cube, new ExactMeshPartition.ShellWalls(pos, cube), box));
         }
     }
 }

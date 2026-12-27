@@ -39,9 +39,10 @@ namespace geometry3Sharp.Tests
         }
         static readonly Vector3d InLarge = new Vector3d(1.5, 1.4, 0.05), InSmall = new Vector3d(-1.2, 1.4, 0.05), Outside = new Vector3d(0.05, 1.4, 0.8);
 
+        // (half of the body is lost without the option: such a result is refused by default)
         static MeshRobustRepair Repair(DMesh3 m, bool on)
         {
-            return new MeshRobustRepair(new DMesh3(m)) { ResolveLostParts = on };
+            return new MeshRobustRepair(new DMesh3(m)) { ResolveLostParts = on, MaxLostSurfaceShare = 1 };
         }
         static double Winding(DMesh3 m, Vector3d p) { return new DMeshAABBTree3(m, true).WindingNumber(p); }
         static void AssertBothHalves(MeshRobustRepair r)
@@ -66,14 +67,22 @@ namespace geometry3Sharp.Tests
             Assert.False(off.ResolvedOpenInput);
             Assert.True((off.ResultLosses & MeshRobustRepair.Losses.OuterSurface) != 0, off.ResultPath + " " + off.ResultLosses);
             Assert.InRange(Winding(off.Mesh, InSmall), -0.01, 0.01);
+            var refuses = new MeshRobustRepair(new DMesh3(input)) { ResolveLostParts = false };
+            Assert.False(refuses.Apply());
+            Assert.Equal(MeshRobustRepair.SurfaceLost, refuses.ResultReason);
+            Assert.Equal("", Invariance.Difference(off.Mesh, refuses.Mesh));
 
             // (twice on one instance)
             MeshRobustRepair on = Repair(input, true);
+            on.ResultVolumeSamples = 5000;
             DMesh3 first = null;
             for (int run = 0; run < 2; ++run) {
                 on.Mesh = new DMesh3(input);
                 Assert.True(on.Apply());
                 AssertBothHalves(on);
+                // (the figures are those of this result, not of the half that it replaced: the small half is no solid in the file)
+                Assert.InRange(on.ResultVolumeExtra, 0.5, 0.8);
+                Assert.InRange(on.ResultVolumeMissing, 0, 0.01);
                 first = first ?? on.Mesh;
                 Assert.Equal("", Invariance.Difference(first, on.Mesh));
             }
@@ -165,7 +174,8 @@ namespace geometry3Sharp.Tests
             off.PassThroughCleanParts = on.PassThroughCleanParts = false;
             Assert.True(off.Apply() && on.Apply());
             Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, off.ResultPath);
-            Assert.Equal(MeshRobustRepair.Losses.OpenSurface, off.ResultLosses);
+            // (and the wall of the box, seen through the open ends of the eight, is inside the solid now)
+            Assert.Equal(MeshRobustRepair.Losses.OpenSurface | MeshRobustRepair.Losses.NarrowSpace, off.ResultLosses);
             Assert.False(on.ResolvedOpenInput);
             Assert.Equal("", Invariance.Difference(off.Mesh, on.Mesh));
         }
@@ -190,8 +200,9 @@ namespace geometry3Sharp.Tests
         {
             int polls = 0, all = 0;
             MeshRobustRepair off = Repair(ClosedEight(1.5), false), whole = Repair(ClosedEight(1.5), true);
-            off.CancelF = () => { System.Threading.Interlocked.Increment(ref polls); return false; };
-            whole.CancelF = () => { System.Threading.Interlocked.Increment(ref all); return false; };
+            // (from the end of the first mark until the second result has taken the place of the first)
+            off.CancelF = () => { if (off.PhaseMilliseconds.ContainsKey("lost_surface") == false) System.Threading.Interlocked.Increment(ref polls); return false; };
+            whole.CancelF = () => { if (whole.ResolvedOpenInput == false) System.Threading.Interlocked.Increment(ref all); return false; };
             Assert.True(off.Apply() && whole.Apply());
             Assert.True(all > polls + 5, polls + " " + all);
             for (int at = polls; at < all; ++at) {

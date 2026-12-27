@@ -282,6 +282,40 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(one.Composite, two.Composite));
         }
 
+        // no terrain that rises above the slope stays here, so the certificate with each slope surface only in its run's
+        // region (a room below every bound) gives each triangle the bound it has with the slope surface everywhere, up to
+        // the rounding at map coordinates. One of them is a terrain triangle over the region at a toe crossing, about 1 mm
+        // above the slope and on the terrain: a certificate that left the region out would not see it
+        [Fact]
+        public void CertificateInTheRegionOnly_KeepsTheBounds()
+        {
+            var d = TerrainSlopeMixedTests.Make(0.23, 0.3, 3.9, Directions.Auto, ZUp("utm"));
+            Assert.True(d.Compute(), d.Status + " " + d.Message);
+            var box = AxisAlignedBox2d.Empty;
+            foreach (var p in d.Toes[0].Points) box.Contain(p.xy);
+            var c = new SlopeComposite(d.AutoCut.lastOverlay, d.Pieces.Count, d.AutoCut.UsedMinFeatureSize, null) {
+                Partner = new SlopeComposite(d.AutoFill.lastOverlay, d.Pieces.Count, d.AutoFill.UsedMinFeatureSize, null) { GroupOffset = d.AutoCut.Pieces.Count },
+                SegmentOfGroup = d.Pieces.Select(p => ((long)p.Toe << 20) + p.Segment).ToArray(),
+                PartnerSnapRadius = 1e-4 * box.DiagonalLength
+            };
+            Assert.True(c.Build(), c.Problem);
+            c.SnapDeviation();
+            List<double> everywhere = c.SnapTriangleBounds;
+            c.SnapDeviation(-1);
+            Assert.Equal(everywhere.Count, c.SnapTriangleBounds.Count);
+            var terrain = new SlopeComposite.SurfaceIndex(d.Terrain);
+            int fromSlope = 0;
+            for (int i = 0; i < everywhere.Count; ++i) {
+                Assert.Equal(everywhere[i], c.SnapTriangleBounds[i], 1e-8);
+                if (everywhere[i] < 1e-4 || c.Composite.GetTriangleGroup(c.SnapTriangles[i]) != d.Pieces.Count) continue;
+                Index3i t = c.Composite.GetTriangle(c.SnapTriangles[i]);
+                double terrainOnly = SlopeComposite.TriangleBound(c.Composite.GetVertex(t.a), c.Composite.GetVertex(t.b), c.Composite.GetVertex(t.c), -1,
+                    terrain, new List<SlopeComposite.SurfaceIndex>(), new int[0], c.SnapStep);
+                if (terrainOnly < 1e-6) ++fromSlope;
+            }
+            Assert.True(fromSlope > 0, "no bound comes from a slope surface: the case tests nothing");
+        }
+
         // the terrain crosses the toe in two of its corners, on terrain vertices: the one vertex there is the terrain's
         [Theory]
         [InlineData("identity")]

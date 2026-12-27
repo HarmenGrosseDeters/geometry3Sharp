@@ -16,13 +16,14 @@ namespace g3
     /// Positions are written as double if options.RealPrecisionDigits &gt; 7, otherwise as float.
     /// Normals, colors (uchar) and UVs (s,t) are written if enabled in the options and all meshes have them.
     /// options.AsciiHeaderFunc lines are written as header comments. Meshes without triangles are written as point sets.
-    /// WriteMesh names, materials and UV layers are ignored. Always returns Ok; exceptions are not caught here.
+    /// WriteMesh names, materials and UV layers are ignored. Returns Ok, with a message where vertex attributes are left out because not all meshes have them; exceptions are not caught here.
     /// </summary>
     public class PLYWriter : IMeshWriter
     {
         struct Layout
         {
             public bool bDouble, bNormals, bColors, bUVs;
+            public IOWriteResult Result;
             public int nVertices, nTriangles;
         }
 
@@ -75,7 +76,7 @@ namespace g3
                     writer.WriteLine(string.Format(ci, "3 {0} {1} {2}", map[t.a], map[t.b], map[t.c]));
                 }
             }
-            return IOWriteResult.Ok;
+            return layout.Result;
         }
 
 
@@ -126,7 +127,7 @@ namespace g3
                     writer.Write(map[t.a]); writer.Write(map[t.b]); writer.Write(map[t.c]);
                 }
             }
-            return IOWriteResult.Ok;
+            return layout.Result;
         }
 
 
@@ -137,7 +138,8 @@ namespace g3
                 bDouble = options.RealPrecisionDigits > 7,
                 bNormals = options.bPerVertexNormals,
                 bColors = options.bPerVertexColors,
-                bUVs = options.bPerVertexUVs
+                bUVs = options.bPerVertexUVs,
+                Result = IOWriteResult.Ok
             };
             foreach (WriteMesh wm in vMeshes) {
                 layout.bNormals = layout.bNormals && wm.Mesh.HasVertexNormals;
@@ -146,6 +148,16 @@ namespace g3
                 layout.nVertices += wm.Mesh.VertexCount;
                 layout.nTriangles += wm.Mesh.TriangleCount;
             }
+            // one vertex element for all meshes: an attribute that only some of them have is left out, and the result says so
+            var left = new List<string>();
+            if (options.bPerVertexNormals && !layout.bNormals && vMeshes.Exists((wm) => wm.Mesh.HasVertexNormals))
+                left.Add("normals");
+            if (options.bPerVertexColors && !layout.bColors && vMeshes.Exists((wm) => wm.Mesh.HasVertexColors))
+                left.Add("colors");
+            if (options.bPerVertexUVs && !layout.bUVs && vMeshes.Exists((wm) => wm.Mesh.HasVertexUVs))
+                left.Add("UVs");
+            if (left.Count > 0)
+                layout.Result = new IOWriteResult(IOCode.Ok, "PLY vertex " + string.Join(", ", left) + " are not written: not all meshes have them");
             return layout;
         }
 

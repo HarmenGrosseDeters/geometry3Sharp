@@ -9,6 +9,7 @@ This guide covers project setup, target frameworks, namespaces, core `DMesh3` co
 Always reference **`geometry3Sharp_netstandard.csproj`**:
 
 - **Targets:** `net10.0` and `netstandard2.0` (compatible with .NET Framework 4.6.1+ / 4.8 and Unity).
+- **NativeAOT & trimming:** `net10.0+` builds set `<IsAotCompatible>true</IsAotCompatible>`.
 - **Zero external dependencies:** the core package has no third-party runtime dependencies.
 - **API compatibility:** stays public-API-compatible with upstream `geometry3Sharp 1.0.324` (validated during `dotnet pack`).
 - **XML docs & symbols:** `dotnet pack` ships XML API documentation (`.xml`) and symbols (`.snupkg`).
@@ -27,7 +28,7 @@ Always reference **`geometry3Sharp_netstandard.csproj`**:
 
 ## Namespaces (`g3` vs. `gs`)
 
-Core types live in `g3`, while many higher-level mesh-processing operations live in `gs` (repair, alpha wrap, solidify, hole filling, wall thickness, deviation, Hausdorff and geodesic distances, intrinsic triangulations, offset, terrain). Include both in files that process meshes:
+Core types live in `g3`, while many higher-level mesh-processing operations live in `gs` (repair, alpha wrap, solidify, hole filling, wall thickness, deviation, Hausdorff and geodesic distances, intrinsic triangulations, offset, terrain; some, eg `PolyhedralGeodesicDistance`, `PlanarHoleFiller` and `ExactMeshBoolean`, are in `g3`). Include both in files that process meshes:
 
 ```csharp
 using g3;
@@ -56,7 +57,7 @@ Most non-trivial operations follow the same pattern:
 3. Call `Compute()`, `Apply()`, or `Cut()`.
 4. Check the `bool` return value and inspect `Status`, `Error`, or diagnostic fields before using the result.
 
-Most operations report failures via status enums and error strings rather than throwing exceptions on geometric failure cases.
+Most operations report failures via status enums and error strings rather than throwing exceptions on geometric failure cases. Operations that accept `ProgressCancel` support `CancellationToken` cancellation (`ProgressCancel.FromToken`). `ProgressCancel` also carries an optional `IProgress<OperationProgress>` reporting channel (`ProgressCancel.FromProgress`, `OperationProgress`); no library operation reports progress to it yet.
 
 ### 3. In-Place vs. New Output Mesh
 
@@ -117,9 +118,15 @@ tet.AppendTriangle(v0, v1, v3);
 tet.AppendTriangle(v1, v2, v3);
 tet.AppendTriangle(v2, v0, v3);
 
-// Procedural generator
+// Procedural generators
 DMesh3 box = new GridBox3Generator { EdgeVertices = 5 }.Generate().MakeDMesh();
+// CappedCylinderGenerator: float dimensions along +Y (y = 0 to Height); default NoSharedVertices = false gives a closed mesh
+DMesh3 cyl = new CappedCylinderGenerator {
+    BaseRadius = 1.5f, TopRadius = 1.5f, Height = 3.0f, Slices = 32, NoSharedVertices = false
+}.Generate().MakeDMesh();
 ```
+
+`CappedCylinderGenerator` uses `float` for `BaseRadius`, `TopRadius`, `Height`, `StartAngleDeg`, and `EndAngleDeg`, aligns the axis along `+Y` from `y = 0` to `y = Height`, and defaults `NoSharedVertices = false` (closed welded mesh; setting `NoSharedVertices = true` duplicates seam and cap rim vertices for UVs/sharp edges, leaving open boundaries).
 
 **Experimental:** `Cylinder3Generator` (the class may change) generates double-precision cylinders, frustums, and cones along an arbitrary `Origin` / `Axis` (or `Frame3d` via `SetFrame`), with optional `Centered`, `Capped`, and `UseApothem` (exact inscribed flat-wall distance) settings.
 
@@ -127,9 +134,34 @@ Compiled example: [MeshConstructionExample.cs](../examples/MeshConstructionExamp
 
 ---
 
+## `System.Numerics` Interop (.NET 8+)
+
+The packaged `net10.0` target (and `net8.0+` when compiled from source) exposes `SystemNumericsInterop` in `g3`, providing extension methods between `g3` math types and `System.Numerics` SIMD types while keeping `netstandard2.0` free of external `System.Memory` / `System.Numerics.Vectors` NuGet dependencies:
+
+- **Vectors & quaternions:** `ToNumerics()`, `ToG3()`, and `ToG3Double()`. Double-precision vectors (`Vector2d`, `Vector3d`) also accept an `originOffset` (`ToNumerics(originOffset)`, `ToG3Double(originOffset)`) to subtract large world coordinates (such as UTM) in double precision before narrowing to `float`.
+- **Planes:** `Plane3f`/`Plane3d` (`Dot(Normal, P) - Constant = 0`) negate the offset when converting to/from `System.Numerics.Plane` (`Dot(Normal, P) + D = 0`, so `D = -Constant`).
+- **Matrices & frames:** `ToMatrix4x4()` transposes the 3x3 linear block of `Matrix3f`/`Matrix3d`/`Frame3f`/`Frame3d` into row-vector `Matrix4x4` layout (`M41..M43` holds `Origin`), so `Vector3.Transform(p.ToNumerics(), f.ToMatrix4x4())` equals `f.FromFrameP(p).ToNumerics()`. `ToFrame3f()` / `ToFrame3d()` require an affine matrix (finite entries, last column `(0, 0, 0, 1)` with `M44` within `1e-5` to accommodate `Matrix4x4.Invert` rounding), extract `Origin`, and Gram-Schmidt orthonormalize the upper-left 3x3 basis (`X -> Y -> Z`, throwing `ArgumentException` when any axis is zero or the normalized determinant is `<= 1e-6`).
+- **Zero-copy spans:** `AsNumericsSpan()`, `AsNumericsReadOnlySpan()`, `AsG3Span()`, and `AsG3ReadOnlySpan()` cast contiguous `Span`/`ReadOnlySpan` buffers of `Vector2f`, `Vector3f`, `Vector4f`, and `Quaternionf` in place via `MemoryMarshal.Cast`.
+
+Compiled example: [SystemNumericsInteropExample.cs](../examples/SystemNumericsInteropExample.cs).
+
+---
+
 ## Unity Interop (`G3_USING_UNITY`)
 
 Because `geometry3Sharp_netstandard.csproj` targets `netstandard2.0`, it works in Unity projects. Defining `G3_USING_UNITY` in Unity's scripting defines enables implicit `float` conversions (and explicit `double` → `float` casts) between `g3` types (`Vector2f/d`, `Vector3f/d`, `Quaternionf/d`, `Ray3f`, `Colorf`, `AxisAlignedBox3f`) and their Unity equivalents.
+
+---
+
+## Flat Mesh Buffers (`DMesh3Buffers`, `DPolyMeshBuffers`)
+
+`DMesh3Buffers` and `DPolyMeshBuffers` bridge `DMesh3` and `DPolyMesh` directly to flat `double[]`/`float[]`/`int[]` buffers (and `Span<T>`/`ReadOnlySpan<T>` on `.NET 8+`) without file I/O or per-vertex calls:
+
+- **Import (`FromIndexedTriangles`, `FromPolygonBuffers`):** validates lengths, finiteness, and bounds, returning a typed `Status` instead of throwing. Options handle `FlipTriangleWinding` (Godot CW ↔ g3 CCW), `OriginOffset`, `NonManifoldPolicy` (`Refuse`, `SplitVertices`, `SkipTriangles`), and `SplitHighValenceVertices` (`> 32,766` triangles per vertex).
+- **Compact & surface export:** `ToCompactBuffersDouble/Float` pack positions, indices, attributes, and optional ID maps (`CopyCompactBuffers` writes into caller spans with zero allocation on compact meshes). `ToSurfaceBuffersByGroupDouble/Float` split by face group in ascending `GroupId` order for multi-material engine meshes.
+- **Triangle soup & polygon meshes:** `ToTriangleSoupDouble/Float` (and `CopyTriangleSoup`) emit `9 * TriangleCount` coordinates for physics colliders such as Godot `ConcavePolygonShape3D`. `DPolyMeshBuffers` round-trips CSR polygon buffers and triangulates via `ToTriangulatedBuffersDouble/Float`.
+
+Compiled example: [MeshBuffersExample.cs](../examples/MeshBuffersExample.cs).
 
 ---
 
