@@ -236,7 +236,7 @@ namespace geometry3Sharp.Tests
             Action<int, int, int, int> quad = (a, b, c, d) => { bucket.AppendTriangle(v[a], v[b], v[c]); bucket.AppendTriangle(v[a], v[c], v[d]); };
             quad(0, 2, 3, 1); quad(0, 1, 5, 4); quad(2, 6, 7, 3); quad(0, 4, 6, 2); quad(1, 3, 7, 5);
             var p = new SolidBooleanPipeline(new List<DMesh3> { Box(Vector3d.Zero, 2, 2), bucket }, U) {
-                InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair, SkipAutoRepairForTests = true
+                RepairOnRefusal = false, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair, SkipAutoRepairForTests = true
             };
             Assert.False(p.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
