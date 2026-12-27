@@ -341,7 +341,7 @@ namespace g3
             }
         }
 
-        // the defect pairs found at the earlier positions of one vertex, in the order found
+        // the defect pairs found at the earlier positions of one vertex, or of two that move together: those that were found again often are ahead
         internal sealed class PairOrder
         {
             public readonly List<Index2i> Found = new List<Index2i>(64);

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using g3;
 using Xunit;
 
@@ -193,6 +194,72 @@ namespace geometry3Sharp.Tests
                 }
             }
             Assert.True(better > 50 && set > 5 && doubled > 0, better + " better, " + set + " set aside, " + doubled + " double faces");
+        }
+
+        // the count may stop early only against a target with as many inverted shells
+        [Fact]
+        public void CoupledDefects_WithInvertedShells_CompareTheSame()
+        {
+            var r = new Random(11);
+            Vector3d P() => new Vector3d(r.Next(-3, 4), r.Next(-3, 4), r.Next(-3, 4));
+            int fewer = 0, equal = 0;
+            for (int scene = 0; scene < 400; ++scene) {
+                // two tetrahedra at one corner that moved, turned at random, and triangles through them
+                var pos = new List<Vector3d>();
+                for (int i = 0; i < 7; ++i) pos.Add(P());
+                var tris = new List<Index3i>();
+                bool share = scene % 3 == 0;       // (a common side: a double face)
+                var shells = new[] { new Index3i(1, 2, 3), share ? new Index3i(1, 2, 6) : new Index3i(4, 5, 6) };
+                foreach (Index3i c in shells) {
+                    tris.Add(new Index3i(0, c.b, c.a)); tris.Add(new Index3i(0, c.a, c.c)); tris.Add(new Index3i(0, c.c, c.b)); tris.Add(c);
+                }
+                var near = new ExactMeshPartition.NearTrisCache {
+                    Ids = new List<int>(), Idx = new List<Index3i>(), Tri = new List<Triangle3d>(), Box = new List<AxisAlignedBox3d>(), Exempt = new List<bool>()
+                };
+                while (near.Ids.Count < 8) {
+                    var t = new Triangle3d(P(), P(), P());
+                    if (ExactTriangleIntersection.IsDegenerate(ref t)) continue;
+                    near.Ids.Add(tris.Count);
+                    near.Idx.Add(new Index3i(pos.Count, pos.Count + 1, pos.Count + 2));
+                    tris.Add(near.Idx[near.Idx.Count - 1]);
+                    for (int k = 0; k < 3; ++k) pos.Add(t[k]);
+                    near.Tri.Add(t);
+                    var box = new AxisAlignedBox3d(t.V0);
+                    box.Contain(t.V1); box.Contain(t.V2);
+                    near.Box.Add(box);
+                }
+                var back = new int[tris.Count];
+                var front = new int[tris.Count];
+                for (int t = 0; t < back.Length; ++t) { back[t] = t < 8 ? t / 4 : -1; front[t] = -1; }
+                var state = new ExactMeshPartition.CoupledComplexState {
+                    Owner = new ExactMeshPartition(Array.Empty<DMesh3>()) { RoundingMaxDisplacement = 0.25 },
+                    Pos = pos.ToArray(), OrigPos = pos.ToArray(), VComp = new int[pos.Count], CompMaxAbs = new[] { 8.0 }, CompDiag = new[] { 8.0 }, AreaDiag = new[] { 8.0 },
+                    MergedVerts = new List<int>[pos.Count], Tris = tris.ToArray(), Sheets = new int[tris.Count], SheetKeys = new List<Index2i> { new Index2i(1, 0) },
+                    ShellBack = back, ShellFront = front,
+                    Shells = Enumerable.Range(0, 2).Select(_ => new ExactMeshPartition.CoupledShell { MaterialId = 1, ExpectedSign = 1, FlatTris = new List<int>(), SortedVerts = new List<int>() }).ToList()
+                };
+                state.RebuildAdjacencyAndTree();
+                var inc = new List<int> { 0, 1, 2, 4, 5, 6 };
+                ExactMeshPartition.DefectTuple Defects(bool hasTarget, ExactMeshPartition.DefectTuple target)
+                {
+                    state.Pairs.Reset(inc.Count, inc.Count + near.Ids.Count);
+                    return ExactMeshPartition.evaluate_local_defects(state, false, inc, new List<int> { 0, 1 }, near, new Triangle3d[6], new AxisAlignedBox3d[6], new bool[6], hasTarget, target, null);
+                }
+                ExactMeshPartition.DefectTuple all = Defects(false, default);
+                int turned = 0;
+                foreach (Index3i c in shells)
+                    if ((pos[c.a] - pos[0]).Dot((pos[c.b] - pos[0]).Cross(pos[c.c] - pos[0])) <= 0) ++turned;
+                Assert.Equal((turned, share ? 1 : 0), (all.InvShells, all.Shared3));
+                for (int k = 0; k < 6; ++k) {
+                    var target = new ExactMeshPartition.DefectTuple { InvShells = r.Next(3), Shared3 = r.Next(2), Crossings = Math.Max(0, all.Crossings + r.Next(-3, 3)), Degen = r.Next(2) };
+                    ExactMeshPartition.DefectTuple with = Defects(true, target);
+                    Assert.Equal(all.IsStrictlyBetterThan(target), with.IsStrictlyBetterThan(target));
+                    if (!all.IsStrictlyBetterThan(target)) continue;
+                    if (all.InvShells < target.InvShells) ++fewer; else ++equal;
+                    Assert.Equal((all.InvShells, all.Crossings, all.Shared3, all.Degen), (with.InvShells, with.Crossings, with.Shared3, with.Degen));
+                }
+            }
+            Assert.True(fewer > 100 && equal > 100, fewer + " with fewer inverted shells, " + equal + " with as many");
         }
 
         // the moves of one vertex and of two in the coupled phase, with and without what is remembered: the same ones, to the same places

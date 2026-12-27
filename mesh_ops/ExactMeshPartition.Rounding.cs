@@ -33,6 +33,16 @@ namespace g3
                 this.tolerance = tolerance;
             }
 
+            /// <summary> all that a rounding asks the repair for after its run </summary>
+            public void Take(MeshRoundingRepair repair, bool clean)
+            {
+                Repaired = repair.Mesh;
+                Clean = clean;
+                OutsideRange = repair.OutsideRange;
+                ScaleNotFinite = repair.ScaleNotFinite;
+                MaxLength = repair.MaxLength;
+            }
+
             public bool IsFor(DMesh3 sheet, bool[] nowFixed, double displacement, double absolute)
             {
                 if (sheet.MaxVertexID != points.Length || sheet.MaxTriangleID != tris.Length || nowFixed.Length != isFixed.Length
@@ -428,13 +438,10 @@ namespace g3
                         SheetRepair done = sheetRepairs.Find(sheetMesh, localFixed, repair.MaxDisplacement, repair.AbsoluteTolerance);
                         if (done == null) {
                             done = new SheetRepair(sheetMesh, localFixed, repair.MaxDisplacement, repair.AbsoluteTolerance);
-                            done.Clean = repair.Apply() || repair.IsClean;
+                            bool sheetClean = repair.Apply() || repair.IsClean;
                             if (Cancellation.IsCancellationRequested)
                                 return cancelled();
-                            done.Repaired = sheetMesh;
-                            done.OutsideRange = repair.OutsideRange;
-                            done.ScaleNotFinite = repair.ScaleNotFinite;
-                            done.MaxLength = repair.MaxLength;
+                            done.Take(repair, sheetClean);
                             sheetRepairs.Add(done);
                         }
                         sheetMesh = done.Repaired;

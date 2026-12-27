@@ -159,6 +159,10 @@ namespace geometry3Sharp.Tests
         [InlineData(1001886, false)]
         [InlineData(1001382, false)]
         [InlineData(1001382, true)]
+        [InlineData(9, false)]
+        [InlineData(16, false)]
+        [InlineData(37, false)]
+        [InlineData(48, false)]
         public void APartitionThatRoundsAgain_IsTheSameWithTheSheetsItRepairedBefore(int seed, bool provenance)
         {
             // a thin cell between two boxes is given to one of them, then all is rounded again; a third box has nothing to do with it
@@ -175,8 +179,8 @@ namespace geometry3Sharp.Tests
             }
             ExactMeshPartition with = Of(false), all = Of(true);
             Assert.Single(with.AbsorbedCells);
-            Assert.InRange(with.sheetRepairs.Reused, 1, 100);
-            Assert.Equal(0, all.sheetRepairs.Reused);
+            Assert.InRange(with.SheetsTakenAgain, 1, 100);
+            Assert.Equal(0, all.SheetsTakenAgain);
             Assert.True(with.RoundingClean);
             Assert.Equal(all.Complex.VertexIndices().Select(v => all.Complex.GetVertex(v)), with.Complex.VertexIndices().Select(v => with.Complex.GetVertex(v)));
             Assert.Equal(all.Complex.TriangleIndices().Select(t => all.Complex.GetTriangle(t)), with.Complex.TriangleIndices().Select(t => with.Complex.GetTriangle(t)));
@@ -206,6 +210,89 @@ namespace geometry3Sharp.Tests
                 }
                 Assert.True(walls.HasTree);
             }
+        }
+
+        // the solid angle of a triangle seen from p, by 4 pi
+        static double Turns(Vector3d p, Vector3d a, Vector3d b, Vector3d c)
+        {
+            a -= p; b -= p; c -= p;
+            return Math.Atan2(a.Dot(b.Cross(c)), a.Length * b.Length * c.Length + a.Dot(b) * c.Length + b.Dot(c) * a.Length + c.Dot(a) * b.Length) / (2 * Math.PI);
+        }
+
+        [Fact]
+        public void AShellThatTouchesAnotherOneAtAllCorners_IsInsideByTheMiddleOfATriangle()
+        {
+            // tetrahedra between some corners: one of them against all others together, by the windings around the middle of its first triangle
+            var r = new Random(3);
+            int inside = 0, asked = 0;
+            for (int scene = 0; scene < 4000; ++scene) {
+                var pos = new Vector3d[7];
+                for (int i = 0; i < pos.Length; ++i) pos[i] = new Vector3d(r.Next(-6, 7), r.Next(-6, 7), r.Next(-6, 7));
+                List<Index3i> Tetrahedron()
+                {
+                    int[] v = Enumerable.Range(0, pos.Length).OrderBy(_ => r.Next()).Take(4).ToArray();
+                    return new List<Index3i> { new Index3i(v[0], v[2], v[1]), new Index3i(v[0], v[1], v[3]), new Index3i(v[1], v[2], v[3]), new Index3i(v[2], v[0], v[3]) };
+                }
+                List<Index3i> inner = Tetrahedron(), outer = Enumerable.Range(0, 3).SelectMany(_ => Tetrahedron()).ToList();
+                var corners = new HashSet<int>(outer.SelectMany(t => new[] { t.a, t.b, t.c }));
+                if (!inner.All(t => corners.Contains(t.a) && corners.Contains(t.b) && corners.Contains(t.c))) continue;
+                Vector3d middle = (pos[inner[0].a] + pos[inner[0].b] + pos[inner[0].c]) / 3;
+                // (not where the middle is in a wall or in its plane)
+                if (outer.Any(t => Math.Abs((pos[t.b] - pos[t.a]).Cross(pos[t.c] - pos[t.a]).Dot(middle - pos[t.a])) < 1e-6)) continue;
+                double turns = outer.Sum(t => Turns(middle, pos[t.a], pos[t.b], pos[t.c]));
+                Assert.Equal(Math.Round(turns), turns, 6);
+                bool expected = (int)Math.Round(turns) % 2 != 0;
+                var walls = new ExactMeshPartition.ShellWalls(pos, outer);
+                var box = AxisAlignedBox3d.Empty;
+                foreach (Vector3d p in pos) box.Contain(p);
+                var exact = new ExactMeshPartition.ExactComplexFans(pos.Select(p => ExactPoint3.FromInteger((int)p.x, (int)p.y, (int)p.z)).ToArray(), new Index3i[0], new int[0], new List<Index2i>());
+                Assert.Equal(expected, exact.shell_is_inside(inner, walls, pos));
+                Assert.Equal(expected, ExactMeshPartition.shell_is_inside_other_exact(pos, inner, walls, box));
+                ++asked;
+                if (expected) ++inside;
+            }
+            Assert.True(asked > 500 && inside > 50, asked + " asked, " + inside + " inside");
+        }
+
+        [Fact]
+        public void ARepairedSheet_KeepsWhatTheRepairSays()
+        {
+            DMesh3 sheet = Fan(0);
+            var repair = new MeshRoundingRepair(sheet) { AbsoluteTolerance = 0.125 };
+            repair.Apply();
+            Assert.True(repair.MaxLength > 0);
+            var kept = new ExactMeshPartition.SheetRepair(sheet, new bool[5], 0, 0.125);
+            kept.Take(repair, true);
+            Assert.Same(sheet, kept.Repaired);
+            Assert.Equal((true, false, false, repair.MaxLength), (kept.Clean, kept.OutsideRange, kept.ScaleNotFinite, kept.MaxLength));
+
+            DMesh3 far = Fan(0);
+            far.SetVertex(1, new Vector3d(Math.Pow(2, 300), 0, 0));
+            repair = new MeshRoundingRepair(far);
+            bool clean = repair.Apply();
+            kept.Take(repair, clean);
+            Assert.Equal((false, repair.OutsideRange, repair.ScaleNotFinite), (kept.Clean, kept.OutsideRange, kept.ScaleNotFinite));
+            Assert.True(kept.OutsideRange);
+        }
+
+        [Fact]
+        public void AfterCompute_NothingIsRememberedOfTheRoundings()
+        {
+            DMesh3[] graze = ExactMeshPartitionCavityGateTests.GrazingTetScene(1001382);
+            void Check(ExactMeshPartition p, PartitionStatus status, bool clean)
+            {
+                p.Compute();
+                Assert.Equal((status, clean), (p.Status, p.RoundingClean));
+                Assert.Null(p.crossingMemory);
+                Assert.Null(p.sheetRepairs);
+            }
+            Check(new ExactMeshPartition(graze) { AbsorbThinCells = true, Rule = PartitionMaterialRule.HighestIndexWins }, PartitionStatus.Success, true);
+            Check(new ExactMeshPartition(new[] { new DMesh3() }), PartitionStatus.Success, true);
+            Check(new ExactMeshPartition((IReadOnlyList<DMesh3>)null), PartitionStatus.InvalidInput, false);
+            DMesh3[] stays = ExactMeshPartitionCavityGateTests.GrazingTetScene(1001886);
+            foreach (bool strict in new[] { false, true })
+                Check(new ExactMeshPartition(stays) { AbsorbThinCells = false, StrictRounding = strict, Rule = PartitionMaterialRule.HighestIndexWins },
+                    strict ? PartitionStatus.RoundingNotClean : PartitionStatus.Success, false);
         }
     }
 }
