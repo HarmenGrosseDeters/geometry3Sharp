@@ -88,33 +88,33 @@ namespace geometry3Sharp.Tests
             // an open input, refused
             DMesh3 open = Box(1, 0.5, 0.25, 3, 1.5, 1.75);
             open.RemoveTriangle(0);
-            var refused = new SolidBooleanPipeline(new List<DMesh3> { Box(0, 0, 0, 2, 2, 2), open }, U);
+            var refused = new SolidBooleanPipeline(new List<DMesh3> { Box(0, 0, 0, 2, 2, 2), open }, U) { RepairOnRefusal = false };
             Assert.False(refused.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, refused.Status);
             AssertNone(refused);
             // a stated sheet that the boolean refuses
-            var sheet = new SolidBooleanPipeline(new List<DMesh3> { Box(0, 0, 0, 2, 2, 2), open }, D) { InputRoles = new Roles { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet } };
+            var sheet = new SolidBooleanPipeline(new List<DMesh3> { Box(0, 0, 0, 2, 2, 2), open }, D) { RepairOnRefusal = false, InputRoles = new Roles { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet } };
             Assert.False(sheet.Compute());
             Assert.Equal(ExactMeshBoolean.BooleanStatus.SheetRefused, sheet.BooleanStatus);
             AssertNone(sheet);
             // a budget
-            var budget = new SolidBooleanPipeline(TwoBoxes(), U) { ConfigureBoolean = op => op.MaxPieces = 1 };
+            var budget = new SolidBooleanPipeline(TwoBoxes(), U) { RepairOnRefusal = false, ConfigureBoolean = op => op.MaxPieces = 1 };
             Assert.False(budget.Compute());
             Assert.Equal(ExactMeshBoolean.BooleanStatus.BudgetExceeded, budget.BooleanStatus);
             AssertNone(budget);
             // an invalid setting
-            var invalid = new SolidBooleanPipeline(TwoBoxes(), U) { InputGrid = 3 };
+            var invalid = new SolidBooleanPipeline(TwoBoxes(), U) { RepairOnRefusal = false, InputGrid = 3 };
             Assert.False(invalid.Compute());
             AssertNone(invalid);
             // the rounding repair switched off: a success without the two numbers
-            var off = new SolidBooleanPipeline(TwoBoxes(), U) { ConfigureBoolean = op => op.SafeRounding = false };
+            var off = new SolidBooleanPipeline(TwoBoxes(), U) { RepairOnRefusal = false, ConfigureBoolean = op => op.SafeRounding = false };
             Assert.True(off.Compute(), off.Error);
             Assert.Equal(9.5, Volume(off.Result), 12);
             AssertNone(off);
             // cancelled
             var cts = new CancellationTokenSource();
             cts.Cancel();
-            var cancelled = new SolidBooleanPipeline(TwoBoxes(), U) { Cancellation = cts.Token };
+            var cancelled = new SolidBooleanPipeline(TwoBoxes(), U) { RepairOnRefusal = false, Cancellation = cts.Token };
             Assert.False(cancelled.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.Cancelled, cancelled.Status);
             AssertNone(cancelled);

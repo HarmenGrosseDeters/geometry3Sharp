@@ -46,6 +46,7 @@ namespace g3
             max_group_id = 0;
 
             normals = (bNormals && copy.normals != null) ? new DVector<float>() : null;
+            NormalsLeftOut = bNormals && copy.NormalsLeftOut;
             colors = (bColors && copy.colors != null) ? new DVector<float>() : null;
             uv = (bUVs && copy.uv != null) ? new DVector<float>() : null;
             triangle_groups = (copy.triangle_groups != null) ? new DVector<int>() : null;

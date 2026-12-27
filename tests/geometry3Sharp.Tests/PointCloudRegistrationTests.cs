@@ -1252,5 +1252,99 @@ namespace geometry3Sharp.Tests
             Assert.Equal(PointCloudRegistrationStatus.InsufficientCorrespondences, scaleMismatch.Status);
             Assert.False(scaleMismatch.IsSuccess);
         }
+
+        [Fact]
+        public void TouchingBoxes_PartialOverlapAndOutliers_ZeroWrongSuccesses()
+        {
+            // Regression for review repro: big box (half-size 0.3 x 0.15 x 0.2) + small corner tab (0.1^3 at (0.1, 0.25, 0.05)).
+            // Previously produced 7/48 wrong 180-deg-flipped Success results at 30% overlap.
+            var mesh = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.3, 0.15, 0.2)) }.Generate().MakeDMesh();
+            var tab = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0.1, 0.25, 0.05), new Vector3d(0.1, 0.1, 0.1)) }.Generate().MakeDMesh();
+            MeshEditor.Append(mesh, tab);
+            var tree = new DMeshAABBTree3(mesh, true);
+            double diag = mesh.CachedBounds.DiagonalLength;
+
+            var rng = new UniformRng(20261227UL);
+            Vector3d RandomUnit()
+            {
+                var v = new Vector3d(rng.NextGaussianApprox(), rng.NextGaussianApprox(), rng.NextGaussianApprox());
+                return v.LengthSquared > 1e-12 ? v.Normalized : Vector3d.AxisX;
+            }
+            Matrix3d RandomRot()
+            {
+                double u1 = rng.NextDouble();
+                double u2 = rng.NextDouble() * 2.0 * Math.PI;
+                double u3 = rng.NextDouble() * 2.0 * Math.PI;
+                var q = new Quaterniond(
+                    Math.Sqrt(1.0 - u1) * Math.Sin(u2),
+                    Math.Sqrt(1.0 - u1) * Math.Cos(u2),
+                    Math.Sqrt(u1) * Math.Sin(u3),
+                    Math.Sqrt(u1) * Math.Cos(u3));
+                return q.ToRotationMatrix();
+            }
+
+            (Vector3d[] Pts, Vector3d[] Nrm) AddOutliers(Vector3d[] pts, Vector3d[] nrm, double outlierFrac)
+            {
+                if (outlierFrac <= 0.0) return (pts, nrm);
+                int nOut = (int)(pts.Length * outlierFrac / (1.0 - outlierFrac));
+                var bb = AxisAlignedBox3d.Empty;
+                foreach (Vector3d p in pts) bb.Contain(p);
+                double d = bb.DiagonalLength;
+                var op = new Vector3d[pts.Length + nOut];
+                var on = new Vector3d[nrm.Length + nOut];
+                Array.Copy(pts, op, pts.Length);
+                Array.Copy(nrm, on, nrm.Length);
+                for (int k = 0; k < nOut; ++k) {
+                    op[pts.Length + k] = bb.Center + new Vector3d(
+                        (rng.NextDouble() - 0.5) * 1.5 * d,
+                        (rng.NextDouble() - 0.5) * 1.5 * d,
+                        (rng.NextDouble() - 0.5) * 1.5 * d);
+                    on[nrm.Length + k] = RandomUnit();
+                }
+                return (op, on);
+            }
+
+            int fullOk = 0;
+            foreach (double ov in new[] { 1.0, 0.6, 0.3 }) {
+                foreach (double outF in new[] { 0.0, 0.2 }) {
+                    for (int trial = 0; trial < 4; ++trial) {
+                        var (sP, sN) = SampleMeshDeterministically(mesh, 1800, 10000UL + (ulong)(trial * 101 + (int)(ov * 1000) + (int)(outF * 100)));
+                        var (tP, tN) = SampleMeshDeterministically(mesh, 1800, 20000UL + (ulong)(trial * 101 + (int)(ov * 1000) + (int)(outF * 100)));
+                        if (ov < 1.0) {
+                            Vector3d cutDir = RandomUnit();
+                            double kf = 0.5 + 0.5 * ov;
+                            (sP, sN) = PlaneCutCloud(sP, sN, cutDir, kf, keepHigh: false);
+                            (tP, tN) = PlaneCutCloud(tP, tN, cutDir, kf, keepHigh: true);
+                        }
+                        (sP, sN) = AddOutliers(sP, sN, outF);
+                        (tP, tN) = AddOutliers(tP, tN, outF);
+                        Matrix3d rTrue = RandomRot();
+                        Vector3d tTrue = new Vector3d(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5, rng.NextDouble() - 0.5) * diag;
+                        (tP, tN) = TransformCloud(tP, tN, rTrue, tTrue);
+
+                        PointCloudRegistrationResult res = PointCloudRegistration.Register(sP, tP, sN, tN);
+                        if (!res.IsSuccess) continue;
+
+                        double maxPose = 0.0;
+                        double maxSurf = 0.0;
+                        Matrix3d rTrueT = rTrue.Transpose();
+                        foreach (int vid in mesh.VertexIndices()) {
+                            Vector3d v = mesh.GetVertex(vid);
+                            Vector3d pEst = res.Transform(v);
+                            double pe = (pEst - (rTrue * v + tTrue)).Length / diag;
+                            if (pe > maxPose) maxPose = pe;
+                            Vector3d pBack = rTrueT * (pEst - tTrue);
+                            double se = Math.Sqrt(tree.FindNearestTriangle(pBack, out double d2) >= 0 ? d2 : 0.0) / diag;
+                            if (se > maxSurf) maxSurf = se;
+                        }
+                        Assert.True(maxPose < 1e-2 || maxSurf < 1e-2,
+                            $"Wrong Success ov={ov:F1} out={outF:F1} trial={trial}: poseErr={maxPose:F4}, surfErr={maxSurf:F4}");
+                        if (ov == 1.0 && outF == 0.0 && maxPose < 1e-3)
+                            fullOk++;
+                    }
+                }
+            }
+            Assert.True(fullOk >= 3, $"Expected clean full-overlap touching-boxes recovery, got {fullOk}/4");
+        }
     }
 }

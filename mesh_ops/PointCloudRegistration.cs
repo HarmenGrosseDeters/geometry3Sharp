@@ -265,7 +265,7 @@ namespace gs
         const int MaxFinePoints = 2500;
         const int MaxFeatureNeighbors = 64;
         const int MaxGlobalHypotheses = 24;
-        const int MaxRefinedHypotheses = 8;
+        const int MaxRefinedHypotheses = 16;
         const int VerifySampleLimit = 160;
         const double OrthonormalTol = 1e-6;
         const double MinEigenRatio = 1e-9;
@@ -546,6 +546,7 @@ namespace gs
                     if (globVerified.Count > 0) {
                         VerifiedHypothesis bestG = globVerified[0];
                         var symProbesG = GenerateSymmetryProbes(bestG.R, bestG.T, bestG.Verify.InlierCentroid, bestG.Verify.InlierPcaBasis);
+                        AppendFullCloudFlipProbes(symProbesG, srcGlobPts, srcGlobValid, dstGlobPts, dstGlobValid, bestG.R, bestG.T);
                         for (int pi = 0; pi < symProbesG.Count; ++pi) {
                             if (cancellationToken.IsCancellationRequested)
                                 return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
@@ -739,16 +740,21 @@ namespace gs
                     probeSIdx, probeTIdx, probeRadius, cosMaxAngle, winner.R, winner.T);
 
                 var symProbes = GenerateSymmetryProbes(winner.R, winner.T, winner.Verify.InlierCentroid, winner.Verify.InlierPcaBasis);
+                int inlierProbeCount = symProbes.Count;
+                AppendFullCloudFlipProbes(symProbes, srcFinePts, srcFineValid, dstFinePts, dstFineValid, winner.R, winner.T);
                 int probeIters = Math.Min(Options.FineMaxIterations, 25);
                 for (int pi = 0; pi < symProbes.Count; ++pi) {
                     if (cancellationToken.IsCancellationRequested)
                         return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
                     var probe = symProbes[pi];
-                    RigidHypothesis pScore = ScoreHypothesisBidir(
-                        srcFinePts, srcFineN, srcFineTree, dstFinePts, dstFineN, dstFineTree,
-                        probeSIdx, probeTIdx, probeRadius, cosMaxAngle, probe.R, probe.T);
-                    if (pScore.Inliers < (int)(0.30 * winCoarseScore.Inliers) && winner.Verify.QualityScore >= 0.55)
-                        continue;
+                    bool isFlipProbe = pi < 3 || pi >= inlierProbeCount;
+                    if (!isFlipProbe) {
+                        RigidHypothesis pScore = ScoreHypothesisBidir(
+                            srcFinePts, srcFineN, srcFineTree, dstFinePts, dstFineN, dstFineTree,
+                            probeSIdx, probeTIdx, probeRadius, cosMaxAngle, probe.R, probe.T);
+                        if (pScore.Inliers < (int)(0.30 * winCoarseScore.Inliers) && winner.Verify.QualityScore >= 0.80)
+                            continue;
+                    }
 
                     Matrix3d rP = probe.R;
                     Vector3d tP = probe.T;
@@ -917,7 +923,7 @@ namespace gs
                     runnerUpVerify.HasValue &&
                     bestVerify.QualityScore > 0.0 &&
                     runnerUpVerify.Value.BidirTightFrac >= 0.15 &&
-                    runnerUpVerify.Value.QualityScore >= 0.85 * bestVerify.QualityScore;
+                    runnerUpVerify.Value.QualityScore >= CompetitorRatioThreshold(bestVerify.BidirTightFrac) * bestVerify.QualityScore;
                 if (isUnderconstrained || hasTiedCompetitor) {
                     result.Status = PointCloudRegistrationStatus.Ambiguous;
                     result.Message = isUnderconstrained
@@ -2567,6 +2573,64 @@ namespace gs
             return probes;
         }
 
+        // Appends 180-degree flip probes around the full target PCA frame and the mapped full source PCA frame
+        // so partial cuts that skew the inlier overlap PCA frame still test the underlying object's 2-fold flips.
+        // On partial overlaps, also probes major-axis / centroid shifts to catch periodic or translational ambiguities.
+        static void AppendFullCloudFlipProbes(
+            List<PoseCandidate> probes,
+            Vector3d[] srcPts,
+            bool[] srcValid,
+            Vector3d[] dstPts,
+            bool[] dstValid,
+            Matrix3d r,
+            Vector3d t,
+            double normDiag = 0.0,
+            bool includePartialShifts = false)
+        {
+            void AddFrameFlips(Vector3d centroid, Matrix3d basis)
+            {
+                for (int col = 0; col < 3; ++col) {
+                    var axis = new Vector3d(basis[0, col], basis[1, col], basis[2, col]);
+                    if (!SafeNormalize(axis, out axis)) continue;
+                    Matrix3d rSym = ExpSO3(axis * Math.PI);
+                    Matrix3d rP = ProjectSO3(rSym * r);
+                    Vector3d tP = rSym * (t - centroid) + centroid;
+                    if (IsMatrixFinite(rP) && tP.IsFinite)
+                        probes.Add(new PoseCandidate { R = rP, T = tP });
+                }
+            }
+
+            bool hasT = ComputePcaFrame(dstPts, dstValid, out Vector3d cT, out Matrix3d uT);
+            bool hasS = ComputePcaFrame(srcPts, srcValid, out Vector3d cS, out Matrix3d uS);
+            if (hasT)
+                AddFrameFlips(cT, uT);
+            if (hasS)
+                AddFrameFlips(r * cS + t, r * uS);
+
+            if (includePartialShifts && hasT && hasS) {
+                Vector3d delta = cT - (r * cS + t);
+                if (delta.IsFinite && delta.LengthSquared > 0.0) {
+                    probes.Add(new PoseCandidate { R = r, T = t + 0.5 * delta });
+                    probes.Add(new PoseCandidate { R = r, T = t + delta });
+                }
+                if (normDiag > 0.0) {
+                    var major = new Vector3d(uT[0, 2], uT[1, 2], uT[2, 2]);
+                    if (SafeNormalize(major, out major)) {
+                        double shift = 0.15 * normDiag;
+                        probes.Add(new PoseCandidate { R = r, T = t + shift * major });
+                        probes.Add(new PoseCandidate { R = r, T = t - shift * major });
+                    }
+                }
+            }
+        }
+
+        // On partial or outlier-heavy overlaps (BidirTightFrac < 0.80), a wrong flip can outscore the true
+        // partial overlap by aligning a symmetric sub-body; require a wider margin over distinct competitors.
+        static double CompetitorRatioThreshold(double bidirTightFrac)
+        {
+            return bidirTightFrac >= 0.80 ? 0.85 : 0.60;
+        }
+
         static AlignmentVerification VerifyAlignment(
             Vector3d[] srcPts,
             Vector3d[] srcNrm,
@@ -2976,7 +3040,7 @@ namespace gs
             // Gate 4: competing distinct rigid pose / discrete symmetry check.
             if (checkDistinctCompetitor && runnerUp.HasValue) {
                 AlignmentVerification ru = runnerUp.Value;
-                if (v.QualityScore > 0.0 && ru.BidirTightFrac >= 0.15 && ru.QualityScore >= 0.85 * v.QualityScore) {
+                if (v.QualityScore > 0.0 && ru.BidirTightFrac >= 0.15 && ru.QualityScore >= CompetitorRatioThreshold(v.BidirTightFrac) * v.QualityScore) {
                     result.Status = PointCloudRegistrationStatus.Ambiguous;
                     result.Message = "Multiple distinct rigid poses achieve comparable surface fit (symmetric or ambiguous overlap).";
                     return;

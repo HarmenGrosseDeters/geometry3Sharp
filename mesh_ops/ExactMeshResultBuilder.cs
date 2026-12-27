@@ -85,7 +85,7 @@ namespace g3
                     positions[3 * v + 2] = p.z;
                 }
             });
-            DMesh3 built = DMesh3.FromEdgeStructure(positions, vids, edges, triEdges, begin, vertexEdges);
+            DMesh3 built = DMesh3.FromEdgeStructure(positions, vids, edges, triEdges, begin, vertexEdges, bWantNormals: false);
             if (built != null)       // (null: a vertex with more than 32,766 triangles, #1693)
                 System.Threading.Interlocked.Increment(ref Built);
             return built;
