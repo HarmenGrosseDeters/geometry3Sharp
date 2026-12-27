@@ -330,6 +330,7 @@ namespace gs
                 // the fill inside the hole has no triangle below the degenerate area of NotCleanReason (#3789)
                 bool degenerate = guarded && judge_degenerate && sound && HoleFillDegenerate.Spoils(Mesh, FillTriangles);
                 bool slivers = sound && declineSlivers && HasSliver(Mesh, FillTriangles);
+                ZzLog += $" {(guarded ? 'g' : 'u')}{attempt},{zn1:F0},{zp1},{zc1},{zn2:F0},{zp2},{FillTriangles.Length},{(blownUp ? 'B' : torn ? 'T' : !sound ? 'X' : degenerate ? 'D' : slivers ? 'S' : 'O')}"; zn1 = zn2 = 0; zp1 = zp2 = zc1 = 0;
                 if (attempt == bareAttempt && judge_degenerate && ConstrainToHoleInterior && HoleFillDegenerate.Spoils(Mesh, FillTriangles))
                     order.Insert(next + 1, cleanAttempt);       // (also where it is declined: the clean one may pass)
                 else if (!sound && (!blownUp || largeAndCuts) && FillTriangles.Length >= LargeFill) {
@@ -538,6 +539,7 @@ namespace gs
         const double TrialEdges = 4, TrialGrowth = 2, FarSwollen = 5;
         internal double FarSwollenTriangles = BlownUpTriangles;   // (a field for the tests)
         internal double TrialTriangles = 2000;      // (a field for the tests)
+        public static string ZzLog = ""; double zn1, zn2; int zp1, zp2, zc1;
         bool isTrial, trialCuts; public static string ZzTrial="T"; public static bool ZzFar = false;
         internal int TrialSize { get; private set; }     // triangles of the trial fill (for the tests)
 
@@ -1102,7 +1104,7 @@ namespace gs
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh, true);
                 for (int k = 0; k < InitialRemeshPasses; ++k) {
-                    remesh.BasicRemeshPass();
+                    remesh.BasicRemeshPass(); zp1 = Math.Max(zp1, remesh.Mesh.TriangleCount);
                     if (ConstrainToHoleInterior == false && ends_early && runs_away(remesh.Mesh, targetEdgeLength)) {
                         blownUp = true;
                         FillTriangles = tris.ToArray();         // (the mesh has the triangles from before the remeshing)
@@ -1558,8 +1560,9 @@ namespace gs
         {
             if (EnableLaplacianSmooth == false)
                 return true;
-            double before = area_of(tris);
+            double before = area_of(tris); zn1 = before / triangle_area(targetEdgeLength); zc1 = tris.Count;
             if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, preserveSurroundings, 10.0, 0.0, !preserveSurroundings) == false) SmoothingFailed = true;
+            zn2 = area_of(tris) / triangle_area(targetEdgeLength);
             if (RemeshAfterSmooth && ends_early && blows_up(tris, before, targetEdgeLength)) {
                 blownUp = true;
                 FillTriangles = tris.ToArray();
@@ -1590,7 +1593,7 @@ namespace gs
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh2, false);
                 for (int k = 0; k < 10; ++k)
-                    remesh2.BasicRemeshPass();
+                    { remesh2.BasicRemeshPass(); zp2 = Math.Max(zp2, remesh2.Mesh.TriangleCount); }
                 torn |= !put_back(remesh2);
 
                 FillTriangles = remesh2.CurrentBaseTriangles;
@@ -1620,7 +1623,7 @@ namespace gs
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh2, false);
                 for (int k = 0; k < 10; ++k)
-                    remesh2.BasicRemeshPass();
+                    { remesh2.BasicRemeshPass(); zp2 = Math.Max(zp2, remesh2.Mesh.TriangleCount); }
                 torn |= !put_back(remesh2);
 
                 FillTriangles = remesh2.CurrentBaseTriangles;
