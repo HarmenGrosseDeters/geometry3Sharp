@@ -76,21 +76,41 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary> such a result has a mark of its own: with every option that may replace the result, without the measure of lost surface, and beside another mark. No other result has it </summary>
-        [Fact]
-        public void AWallAcrossSeveralBodies_IsMarkedAsUnclear()
+        [Theory]
+        [InlineData("default")]
+        [InlineData("no lost surface")]
+        [InlineData("repair lost surface")]
+        [InlineData("refuse open surfaces")]
+        [InlineData("keep exact on loss")]
+        [InlineData("plain grid")]
+        [InlineData("wrap")]
+        public void AWallAcrossSeveralBodies_IsMarkedAsUnclear(string option)
         {
             const MeshRobustRepair.Losses Unclear = MeshRobustRepair.Losses.UnclearHollowSpace;
-            DMesh3 wall = Box(Vector3d.Zero, new Vector3d(0.7, 0.6, 0.6), false), two = Joined(Left(), Right(4), wall);
-            DMesh3 one = Joined(Box(Vector3d.Zero, new Vector3d(1, 1, 1)), Box(new Vector3d(1.5, 0, 0), new Vector3d(0.5, 1, 1)), wall);
-            foreach (Action<MeshRobustRepair> set in new Action<MeshRobustRepair>[] { r => { }, r => r.MarkLostSurface = false, r => { r.RepairLostSurface = true; r.WrapRelativeAlpha = 8; }, r => r.RefuseOpenSurfaces = true, r => r.KeepExactOnLoss = true,
-                    r => r.MinVolumeIoU = 0, r => { r.ExactResolve = false; r.SkipSolidifyForTests = true; r.WrapRelativeAlpha = 8; } }) {
-                var r = new MeshRobustRepair(new DMesh3(two)) { SolidifyResolution = 48 };
-                set(r);
-                r.Apply();
-                Assert.Equal(1, r.WallsAcrossBodies);
-                Assert.Equal(Unclear, r.ResultLosses & Unclear);
+            DMesh3 wall = Box(Vector3d.Zero, new Vector3d(0.7, 0.6, 0.6), false);
+            var r = new MeshRobustRepair(Joined(Left(), Right(4), wall)) { SolidifyResolution = 48 };
+            if (option == "no lost surface")
+                r.MarkLostSurface = false;
+            else if (option == "repair lost surface")
+                r.RepairLostSurface = true;
+            else if (option == "refuse open surfaces")
+                r.RefuseOpenSurfaces = true;
+            else if (option == "keep exact on loss")
+                r.KeepExactOnLoss = true;
+            else if (option == "plain grid")
+                r.MinVolumeIoU = 0;
+            else if (option == "wrap") {
+                r.ExactResolve = false;
+                r.SkipSolidifyForTests = true;
             }
-            MeshRobustRepair none = Repaired(one);
+            if (option == "wrap" || option == "repair lost surface")
+                r.WrapRelativeAlpha = 8;
+            r.Apply();
+            Assert.Equal(1, r.WallsAcrossBodies);
+            Assert.Equal(Unclear, r.ResultLosses & Unclear);
+            if (option != "default")
+                return;
+            MeshRobustRepair none = Repaired(Joined(Box(Vector3d.Zero, new Vector3d(1, 1, 1)), Box(new Vector3d(1.5, 0, 0), new Vector3d(0.5, 1, 1)), wall));
             Assert.Equal(0, none.WallsAcrossBodies);
             Assert.Equal(MeshRobustRepair.Losses.None, none.ResultLosses);
         }
