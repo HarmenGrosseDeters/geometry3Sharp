@@ -49,6 +49,7 @@ Usage:
 """
 
 import fnmatch
+import functools
 import os
 import re
 import sys
@@ -262,9 +263,20 @@ def _read(root, path):
         return None
 
 
+@functools.lru_cache(maxsize=None)
 def declared_types(text):
-    """the type names a C# file declares (not in a `//` comment line)"""
+    """the type names a C# file declares (not in a `//` comment line). Kept: a batch asks for each file up to 100 times (3 min of the Windows job); callers must not change the list"""
     return sorted({m.group(1) for m in _CLASS.finditer(text or "")})
+
+
+@functools.lru_cache(maxsize=None)
+def _all_words(text):
+    return frozenset(re.findall(r"\w+", text))
+
+
+def _names_one_of(types, text):
+    """does the text have one of the names as a whole word?"""
+    return not _all_words(text).isdisjoint(types)
 
 
 def test_files(root):
@@ -280,6 +292,7 @@ def test_files(root):
     return sorted(out)
 
 
+@functools.lru_cache(maxsize=None)
 def test_classes_of(text):
     """the test classes a test file declares (names with `Test` in them), [] for a file without tests"""
     if not text or not _TEST_ATTR.search(text):
@@ -394,8 +407,7 @@ def _indirect_users(path, root, text, files, words, indirect, notes):
             continue
         named = {c for f in files for c in test_classes_of(text(f)) if c.startswith(tuple(own))}
         if not named:
-            word = re.compile(r"\b(?:" + "|".join(map(re.escape, own)) + r")\b")
-            naming = [f for f in files if word.search(text(f))]
+            naming = [f for f in files if _names_one_of(own, text(f))]
             if len(naming) <= MAX_CLASSES:
                 named = {c for f in naming for c in test_classes_of(text(f))}
         indirect.update(named)
@@ -414,8 +426,7 @@ def _users(path, text, files, classes, notes):
     if not types:
         notes.append(f"`{path}`: declares no type")
         return False
-    word = re.compile(r"\b(?:" + "|".join(map(re.escape, types)) + r")\b")
-    users = [f for f in files if f != path and word.search(text(f))]
+    users = [f for f in files if f != path and _names_one_of(types, text(f))]
     if len(users) > MAX_CLASSES:
         starts = tuple(types) + _short_names(types)
         named = {c for f in users for c in test_classes_of(text(f)) if c.startswith(starts)}
