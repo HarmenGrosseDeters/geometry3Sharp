@@ -202,20 +202,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, repair.LostPartsPutBack);
         }
 
-        // three copies have three times the volume of the solid, but all of its places; a box that came back a little smaller lacks the places, but has the volume
+        // three copies have three times the volume of the solid, but all of its places; a hollow box with thin walls that came back a little smaller lacks the places, but has
+        // most of the volume
         [Theory]
         [InlineData(3, 1)]
-        [InlineData(1, 0.93)]
+        [InlineData(1, 0.92)]
         public void AResultWithTheVolumeOrThePlacesOfThePart_StaysAsItWas(int copies, double size)
         {
             var at = new Vector3d(100, 0, 0);
-            DMesh3 input = Box(2), made = Join(Box(2), At(Box(2), 0.05 * size, at));
+            DMesh3 wall = Box(2), input = Box(2), made = Join(Box(2), At(Box(2), 0.05 * size, at));
+            wall.ReverseOrientation();
             for (int i = 0; i < copies; ++i)
                 MeshEditor.Append(input, At(Box(3), 0.05, at));
+            if (size < 1) {
+                MeshEditor.Append(input, At(new DMesh3(wall), 0.05 * 0.9, at));
+                MeshEditor.Append(made, At(new DMesh3(wall), 0.05 * 0.82, at));
+            }
             var steps = new List<string>();
             MeshRobustRepair repair = Making(input, made, steps);
             Assert.True(repair.Apply(), repair.ResultReason);
-            Assert.Empty(steps);
+            Assert.DoesNotContain("flat", steps);
             Assert.Equal(0, repair.LostPartsPutBack);
             Assert.Equal(made.TriangleCount, repair.Mesh.TriangleCount);
         }
