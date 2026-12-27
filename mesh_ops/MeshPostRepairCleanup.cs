@@ -896,7 +896,7 @@ namespace gs
         /// that shell lies mostly inside this one too (then neither encloses the other, and each stands alone; the same for the mirror, an outward shell in
         /// an inside-out body). A shell that none encloses by itself, but that lies in several of the other orientation together, all but a hundredth of its surface,
         /// is their cavity too (across_joints: a hollow across the joint of two bodies that touch). Limits: a flagged shell that touches, dents or crosses the wall of a container keeps its orientation (a crossing part), so an outward cavity that touches the wall of an
-        /// inside-out body is reversed with the body, and the scene differs from its mirror; identical outward and inward shells with a small shell inside stay refused, as before; and a point that lies on another shell's wall is decided by rounding, which differs between frames. With the per-Apply cache (it holds the result of this rule).
+        /// inside-out body is reversed with the body, and the scene differs from its mirror (but for a hollow across the joint of several bodies); identical outward and inward shells with a small shell inside stay refused, as before; and a point that lies on another shell's wall is decided by rounding, which differs between frames. With the per-Apply cache (it holds the result of this rule).
         /// </summary>
         internal static List<int[]> OrientationFlips(DMesh3 mesh, InvertedComponentsCache cache)
         {
@@ -982,6 +982,9 @@ namespace gs
             var insideVotes = new NestingVotes(mesh, closed, containers, samplesOf);
             // (the samples of a flat part lie on its surface, and where that touches another part the rounding of the winding number decides: asked of it as before)
             Func<int, bool> samplesAreInside = k => depthOf(k) > Math.Max(boxes[k].Min.MaxAbs, boxes[k].Max.MaxAbs) / (1L << 36);
+            // (the shells of the other orientation that can enclose k together. Not one that itself lies in a shell of k's orientation, eg the walls of two hollows side by side around a body that stands
+            // across both: a hollow is no body around it. By the boxes and their sum: two bodies in a hollow of a third one count)
+            Func<int, List<int>> aroundOf = k => overlaps[k].FindAll(j => containers[j].Sum(l => l == k ? 0 : signs[l]) * signs[k] <= 0);
             for (int i = 0; i < closed.Count; ++i) {
                 // count enclosing components (|winding number| > 0.5, whatever their orientation). Sample
                 // points lie slightly inside component i (the interiors of two components are disjoint or
@@ -1024,12 +1027,12 @@ namespace gs
                         foreach (int j in nestedIn)
                             around += signs[j];
                     // (no shell encloses it by itself, but several bodies of the other orientation do together, eg a hollow across the joint of two that touch)
-                    if (nestedIn == null && inSeveral(i, overlaps[i], j => mutual(i, j)))
+                    if (nestedIn == null && inSeveral(i, aroundOf(i), j => mutual(i, j)))
                         around = -signs[i];
                     // (the same for what lies in such a hollow, eg a body standing in it: the bodies around the hollow are around it too, but not
                     // the hollows that a body around it has inside)
                     else if (nestedIn != null) {
-                        int j = nestedIn.FindIndex(k => inSeveral(i, overlaps[k].FindAll(l => l != i && boxes[l].Intersects(boxes[i]) && nestedIn.Contains(l) == false),
+                        int j = nestedIn.FindIndex(k => inSeveral(i, aroundOf(k).FindAll(l => l != i && boxes[l].Intersects(boxes[i]) && nestedIn.Contains(l) == false),
                             l => mutual(i, l) || (signs[k] != signs[i] && mutual(k, l))));
                         if (j >= 0)
                             around -= signs[nestedIn[j]];
@@ -1066,7 +1069,9 @@ namespace gs
                 // encloses the other) have no nesting and keep their orientation. (Tested only for a component that
                 // would be flagged, so a correctly oriented mesh pays nothing for it. For every flagged shell, as in the
                 // parity rule: the real models (42322) need it, and the mirror of a dented cavity does not stay a cavity, a documented limit.)
-                if (nestedIn != null && nestedIn.Any(j => surfaces_meet(mesh, closed[i], subs[j], trees[j])))
+                // (a hollow across the joint of several bodies meets their walls there and is one all the same, also where most of it lies in one of them)
+                if (nestedIn != null && nestedIn.Any(j => surfaces_meet(mesh, closed[i], subs[j], trees[j]))
+                    && (nonzero == false || inverted[i] || inSeveral(i, aroundOf(i), j => mutual(i, j)) == false))
                     continue;
                 result.Add(closed[i]);
             }

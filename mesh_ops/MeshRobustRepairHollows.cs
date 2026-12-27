@@ -277,7 +277,7 @@ namespace gs
             foreach (var (area, p) in MeshPostRepairCleanup.spread_points(m, m.TriangleIndices().ToArray(), true, 1e-4 * MeshRobustRepairLostParts.diagonal(m.CachedBounds))) {
                 all += area;
                 double w = shell.FastWindingNumber(p);
-                if (w < -0.5 && tree.FastWindingNumber(p) - w < 0.5)
+                if (w < -0.5 && Math.Abs(tree.FastWindingNumber(p) - w) < 0.5)
                     outside += area;
             }
             return outside > 0.01 * all;
