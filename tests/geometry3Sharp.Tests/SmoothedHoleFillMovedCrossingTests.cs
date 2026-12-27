@@ -65,8 +65,22 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Wedge(degrees, n, k, at, hole, seed), before = new DMesh3(m);
             Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
             SmoothedHoleFill f = Fill(m, 3.0 / n, keep);
-            AssertFilledOrAsBefore(before, m, f.Apply());
+            bool filled = f.Apply();
+            AssertFilledOrAsBefore(before, m, filled);
+            Assert.Equal(!filled, f.FillCrossedMesh);
             Assert.False(f.RestoreIncomplete);
+        }
+
+        [Fact]
+        public void TheReason_IsThatOfTheLastRun()
+        {
+            DMesh3 m = Wedge(0.7, 8, 9, 1, 0.39, 70), other = Wedge(0.9, 10, 9, 1.28, 0.38, 30);
+            SmoothedHoleFill f = Fill(m, 3.0 / 8, true);
+            Assert.False(f.Apply());
+            Assert.True(f.FillCrossedMesh);
+            f.Mesh = other; f.FillLoop = Assert.Single(new MeshBoundaryLoops(other)); f.TargetEdgeLength = 0.3;
+            Assert.True(f.Apply());
+            Assert.False(f.FillCrossedMesh);
         }
 
         public static IEnumerable<object[]> Frames() => Similarity.Names();
@@ -102,7 +116,9 @@ namespace geometry3Sharp.Tests
             g.Generate();
             new MeshEditor(m).AppendMesh(g.MakeDMesh());
             Assert.True(MeshRepairMetrics.HasSelfIntersections(m));
-            Assert.True(Fill(m, 3.0 / 8, true).Apply());
+            SmoothedHoleFill f = Fill(m, 3.0 / 8, true);
+            Assert.True(f.Apply());
+            Assert.False(f.FillCrossedMesh);
             Assert.True(m.IsClosed());
             Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
         }

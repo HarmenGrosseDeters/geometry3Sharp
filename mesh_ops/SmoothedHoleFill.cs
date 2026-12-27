@@ -109,7 +109,7 @@ namespace gs
         /// <summary>
         /// true if the last Apply() made the constrained fill because the unconstrained one failed, or because a triangle it added or moved is flat or intersects the
         /// mesh, or its remeshed region vanished (where the constrained fill is not possible either, the unconstrained one is kept as it was in these cases,
-        /// but not if the mesh crosses itself because of it: then the hole is put back and Apply() is false)
+        /// but not if the mesh crosses itself because of it: then the hole is put back, Apply() is false and <see cref="FillCrossedMesh"/> true)
         /// </summary>
         public bool ConstrainedFallbackUsed { get; private set; }
 
@@ -148,6 +148,12 @@ namespace gs
 
         /// <summary> output: the volume guard replaced the unconstrained fill by the constrained one </summary>
         public bool VolumeGuardRetried { get; private set; }
+
+        /// <summary>
+        /// The reason of a false from the last Apply(): the only possible fill pulled the mesh around the hole through itself, so the hole was put back as it was (#4376).
+        /// Crossings that the mesh had around the hole before the fill are no such reason.
+        /// </summary>
+        public bool FillCrossedMesh { get; private set; }
 
         /// <summary> output: the measured change of volume of the last unconstrained fill in units of the cube of the diameter of the hole (0 when not measured) </summary>
         public double VolumeChange { get; private set; }
@@ -220,6 +226,7 @@ namespace gs
             MostTriangles = 0;
             RestoreIncomplete = false;
             VolumeGuardRetried = false;
+            FillCrossedMesh = false;
             ConstrainedFallbackUsed = false;
             VolumeChange = 0;
             EdgeLoop useLoop = null;
@@ -265,7 +272,6 @@ namespace gs
             // keep the triangles and vertices around the hole for a failed Apply: only the region the remeshing reaches, not the mesh
             RegionSnapshot snapshot = guarded ? null : new RegionSnapshot(Mesh);
             activeSnapshot = snapshot;
-            bool crossed = false;       // the fill inside the hole was tried, or is not wanted
             List<double> lengths = new List<double>();
             double boundary = guarded ? mean_boundary_edge(useLoop) : 0;
             // (edges far shorter than those of the rim: a coarse fill, then refined; before it the asked length itself where that costs little: it gave a sound
@@ -377,7 +383,7 @@ namespace gs
                         else if (FallBackToConstrained && snapshot.Covers(FillTriangles) && !whole_fill_is_sound(snapshot))
                             ConstrainedFallbackUsed = guard_refill(useLoop, snapshot);
                         // no other fill was possible, and what this one moved around the hole cuts the mesh now: none is right
-                        if (!VolumeGuardRetried && !ConstrainedFallbackUsed && moved_mesh_crosses(useLoop, snapshot)) { crossed = true; break; }
+                        if (!VolumeGuardRetried && !ConstrainedFallbackUsed && moved_mesh_crosses(useLoop, snapshot)) { FillCrossedMesh = true; break; }
                         SurroundingsRemeshed = !VolumeGuardRetried && !ConstrainedFallbackUsed;
                     }
                     if (guarded && RefineAndFair && FillVertices.Length > 0)
@@ -394,8 +400,8 @@ namespace gs
             }
             if (snapshot != null)
                 RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles);
-            // no unconstrained attempt passed the checks (#3208): the constrained fill, which stays inside the hole, may still fill it
-            if (FallBackToConstrained && !insideDeclined && !crossed && snapshot != null && !RestoreIncomplete && useLoop.Vertices.Length > 3) {
+            // no unconstrained attempt passed the checks (#3208): the constrained fill, which stays inside the hole, may still fill it (with FillCrossedMesh it was tried)
+            if (FallBackToConstrained && !insideDeclined && !FillCrossedMesh && snapshot != null && !RestoreIncomplete && useLoop.Vertices.Length > 3) {
                 SmoothedHoleFill c = constrained_copy(useLoop);
                 if (c.Apply()) {
                     take_outputs(c);
