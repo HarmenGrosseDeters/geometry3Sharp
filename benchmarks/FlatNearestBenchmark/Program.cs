@@ -1227,8 +1227,41 @@ static partial class Program
 
     static int Main(string[] args)
     {
+        if (args.Length == 0) {
+            Console.Error.WriteLine("Usage: FlatNearestBenchmark [real-data [qCount] [rounds] [--no-offset]] <data-dir> | <profile|bench|lazy-short|worst-case|users-offset|users-remesh|users-remesh-inline> <thingi-dir> ...");
+            return 2;
+        }
+
+        // real-data-run.yml (kind: bench) passes: dotnet run -- <extra args...> <data folder>
+        bool isLegacySubcommand = args[0] == "profile" || args[0] == "bench" || args[0] == "lazy-short"
+            || args[0] == "worst-case" || args[0] == "users-offset"
+            || args[0] == "users-remesh" || args[0] == "users-remesh-inline";
+        if (!isLegacySubcommand && (args[0] == "real-data" || args[0] == "real-data-bare" || Directory.Exists(args[args.Length - 1]))) {
+            string rdDir = args[args.Length - 1];
+            int rdQ = 2000;
+            int rdRounds = 5;
+            bool rdOffset = args[0] != "real-data-bare";
+            int startIdx = (args[0] == "real-data" || args[0] == "real-data-bare") ? 1 : 0;
+            int posInt = 0;
+            for (int i = startIdx; i < args.Length - 1; ++i) {
+                string a = args[i];
+                if (a == "--no-offset" || a == "no-offset")
+                    rdOffset = false;
+                else if (a.StartsWith("--queries=", StringComparison.Ordinal))
+                    rdQ = int.Parse(a.Substring("--queries=".Length), Inv);
+                else if (a.StartsWith("--rounds=", StringComparison.Ordinal))
+                    rdRounds = int.Parse(a.Substring("--rounds=".Length), Inv);
+                else if (int.TryParse(a, NumberStyles.Integer, Inv, out int val)) {
+                    if (posInt == 0) rdQ = val;
+                    else if (posInt == 1) rdRounds = val;
+                    posInt++;
+                }
+            }
+            return RunRealData(rdDir, rdQ, rdRounds, rdOffset);
+        }
+
         if (args.Length < 2) {
-            Console.Error.WriteLine("Usage: FlatNearestBenchmark <profile|bench|lazy-short|users-offset|users-remesh|users-remesh-inline> <thingi-dir> [qCount] [rounds] ...");
+            Console.Error.WriteLine("Usage: FlatNearestBenchmark [real-data [qCount] [rounds] [--no-offset]] <data-dir> | <profile|bench|lazy-short|worst-case|users-offset|users-remesh|users-remesh-inline> <thingi-dir> ...");
             return 2;
         }
         string mode = args[0];

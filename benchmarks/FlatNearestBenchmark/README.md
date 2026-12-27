@@ -15,6 +15,11 @@ dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-offset 
 dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-offset <thingi-dir> 0 5 0.05 parallel 0,1,2,5,6
 dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-remesh <thingi-dir> 0 5 0 10
 dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- users-remesh-inline <thingi-dir> 0 5 0,1,2
+
+# real-data-run.yml (kind: bench) mode: trailing <data-dir> containing thingi_* files
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- <data-dir>
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- real-data --queries=2000 --rounds=5 <data-dir>
+dotnet run -c Release --project benchmarks/FlatNearestBenchmark -- real-data-bare <data-dir>
 ```
 
 ## Measured Results (`perf-g7-flat-nearest`, merged `origin/master` `08b45dd3`)
