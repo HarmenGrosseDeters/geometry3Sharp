@@ -137,6 +137,13 @@ namespace geometry3Sharp.Tests
             DMesh3 rooms = Joined(Box(new Vector3d(-0.05, 0, 0), new Vector3d(0.345, 0.595, 0.595)), Box(new Vector3d(0.65, 0, 0), new Vector3d(0.345, 0.595, 0.595)));
             Assert.Equal(0, count(Joined(apart, bridge, rooms)));
             Assert.Equal(0, count(Joined(Left(), Right(), solid)));
+            // walls of 12 triangles whose centres all lie in the bodies: a side of the wall reaches out of them beside the centres, or into a thin body that it runs against
+            Func<Vector3d, Vector3d, bool, DMesh3> from = (lo, hi, outward) => Box(0.5 * (lo + hi), 0.5 * (hi - lo), outward);
+            DMesh3 bodies = Joined(from(new Vector3d(0, 1, 1), new Vector3d(6, 5, 5), true), from(new Vector3d(1, 0, 0), new Vector3d(4, 3, 3), true));
+            Assert.Equal(0, count(Joined(bodies, from(new Vector3d(0, 0, 1), new Vector3d(5, 4, 2), false))));
+            Assert.Equal(1, count(Joined(bodies, from(new Vector3d(1, 0, 1), new Vector3d(4, 4, 2), false))));
+            DMesh3 thin = from(new Vector3d(-0.1, -1, -1), new Vector3d(0.1, 1, 1), true), far = from(new Vector3d(5, 0, 0), new Vector3d(9, 4, 4), true);
+            Assert.Equal(1, count(Joined(from(new Vector3d(-2, -1, -1), new Vector3d(-0.1, 1, 1), false), thin, from(new Vector3d(0.1, -1, -1), new Vector3d(2, 1, 1), false), far, from(new Vector3d(-1, -0.5, -0.5), new Vector3d(1, 0.5, 0.5), false))));
             Assert.Equal(0, MeshRobustRepairWallsAcross.Count(file, () => true));
         }
 
@@ -186,6 +193,28 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Compute(), p.Status + ": " + p.Error);
             Assert.Equal(1, p.Report.RepairedInputs.Single(r => r.Index == 0).WallsAcrossBodies);
             Assert.Contains(p.Report.Route, step => (step.Change ?? "").Contains("walls in several bodies together, of hollow spaces or of bodies inside out: 1"));
+        }
+
+        /// <summary> both counts are in the report of each way in which the pipeline repairs an input </summary>
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void TheReportOfThePipeline_HasBothCounts(bool underAHole, bool beforeTheOperation)
+        {
+            // (a body in both files that crosses another one the wrong way round: no copy of MeshAutoRepair passes, so MeshRobustRepair repairs the input)
+            DMesh3 input = underAHole ? Joined(UnderAHole(0.75, 0.06), Box(new Vector3d(0, -5, 0), new Vector3d(1, 1, 1)), Box(new Vector3d(0.7, -5.3, 0.2), new Vector3d(1, 1, 1), false)) : Joined(Left(), Right(), Box(Vector3d.Zero, new Vector3d(0.7, 0.6, 0.6), false));
+            DMesh3 open = Box(new Vector3d(5, 0, 0), new Vector3d(0.5, 0.5, 0.5), true, 3);
+            open.RemoveTriangle(0);
+            var p = new SolidBooleanPipeline(new List<DMesh3> { Joined(input, open), Box(new Vector3d(0, 5, 0), new Vector3d(1, 1, 1)) }, ExactMeshBoolean.Operations.Union) {
+                InputRepair = beforeTheOperation ? SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust : SolidBooleanPipeline.InputRepairModes.Refuse,
+                RepairOnRefusal = beforeTheOperation == false, RepairOnRefusalRefuseNotConfirmed = false
+            };
+            p.Compute();
+            SolidBooleanInputRepair r = p.Report.RepairedInputs.Single(x => x.Index == 0);
+            Assert.Equal("MeshRobustRepair", r.Method);
+            Assert.Equal(underAHole ? "0 1" : "1 0", r.WallsAcrossBodies + " " + r.WallsUnderAHole);
         }
 
         // a body with a hole in its top and a hollow space below it. depth: of the hollow's top below the hole

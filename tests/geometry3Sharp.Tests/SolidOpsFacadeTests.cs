@@ -693,7 +693,9 @@ namespace geometry3Sharp.Tests
             {
                 Index = 0,
                 Method = "MeshRobustRepair",
-                RepairPath = MeshRobustRepair.ResultPaths.ExactResolve
+                RepairPath = MeshRobustRepair.ResultPaths.ExactResolve,
+                WallsAcrossBodies = 3,
+                WallsUnderAHole = 4
             });
             okPipe.Report.TurnedInputs.Add(new SolidBooleanTurnedInput
             {
@@ -708,6 +710,7 @@ namespace geometry3Sharp.Tests
             GeometryResult<DMesh3> okRes = SolidOps.BuildBooleanResult(okPipe, opts, ok: true);
             Assert.Equal(GeometryStatus.SuccessWithWarnings, okRes.Status);
             Assert.Contains(okRes.Warnings, w => w.Contains("Input 0") && w.Contains("MeshRobustRepair") && w.Contains("ExactResolve"));
+            Assert.Contains(okRes.Warnings, w => w.Contains("Input 0") && w.Contains("3 wall(s) in several bodies") && w.Contains("4 wall(s) under a hole"));
             Assert.Contains(okRes.Warnings, w => w.Contains("Input 1") && w.Contains("inside-out"));
             Assert.Contains(okRes.Warnings, w => w.Contains("not confirmed"));
             Assert.Contains(okRes.Warnings, w => w.Contains("repaired result was refused"));
