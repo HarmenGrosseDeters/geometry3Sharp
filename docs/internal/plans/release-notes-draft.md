@@ -73,8 +73,6 @@ Cases where the library reports success and the result can be wrong:
   wider than the welding distance. `SolidBooleanPipeline` with `InputRepair` checks for this.
 - `TerrainSlopeDesign`: a wall that a toe reaches only at its start can stay uncut. `TerrainLeftAtToe` names such places
   only within `Tolerance` of the toe ([#3870](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3870)).
-- `SmoothedHoleFill` can return `true` although remeshing the surroundings tore the surface open ([#4178](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4178)).
-- `Reducer` with a projection target can leave a small separate part on the wrong side of the surface ([#4200](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4200)).
 - `MeshOffset` can leave out surface or gaps thinner than about a grid cell with status `Success`. `SurfaceComplete` and
   `BandCertified` are then false, except for parts thinner than about 0.02 cells and at most a cell away
   ([#2623](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2623)).
