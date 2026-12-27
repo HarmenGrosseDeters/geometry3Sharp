@@ -83,7 +83,7 @@ namespace g3
         /// component whose cone result would have passed)
         /// </summary>
         public bool ConeEarlyStop = true;
-        /// <summary> gap between charts in the unit square (UVPacker.Padding), in [0, UVPacker.MaxPadding) when Pack is set (else InvalidInput); with many charts the packer lowers the gap to fit; unused without Pack </summary>
+        /// <summary> gap between charts in the unit square (UVPacker.Padding), in [0, UVPacker.MaxPadding) when Pack is set (else InvalidInput); with too many charts for the gap the packer lowers it (UVPacker.Padding); unused without Pack </summary>
         public double Padding = 0.005;
         /// <summary> false: no packing, each chart keeps its own UVs (charts overlap each other; Overlap only tests within charts) </summary>
         public bool Pack = true;
@@ -455,15 +455,18 @@ namespace g3
                     continue;
                 var a = new List<int>(); var b = new List<int>();
                 for (int i = 0; i < region.Count; ++i) (split[i] == 0 ? a : b).Add(region[i]);
-                // the normals of a chart that only overlaps itself can differ on a few triangles only, and each split
-                // then takes those few off a large chart: cut it into two parts far apart instead (#4205)
                 Chart parent = leaves[next.Index].Chart;
-                if (parent != null && !parent.Injective && overlapsOnly(parent)
+                Chart[] halves = flattenAll(new List<List<int>> { a, b }, parent);
+                // The normals of a chart that only overlaps itself can differ on a few triangles only. Where taking
+                // those off does not cure the large rest, split after split takes a few more off it: cut the chart
+                // into two parts far apart instead (#4205)
+                Chart rest = halves[a.Count > b.Count ? 0 : 1];
+                if (parent != null && !parent.Injective && overlapsOnly(parent) && (rest == null || !rest.Injective)
                     && splitByDistanceInstead(region.Count, Math.Min(a.Count, b.Count), leaves.Count, budget)) {
                     splitByDistance(region, out a, out b);
                     ++DistanceSplits;
+                    halves = flattenAll(new List<List<int>> { a, b }, parent);
                 }
-                Chart[] halves = flattenAll(new List<List<int>> { a, b }, leaves[next.Index].Chart);
                 add(a, halves[0], next.Path + "0", next.Index);
                 add(b, halves[1], next.Path + "1", leaves.Count);
             }

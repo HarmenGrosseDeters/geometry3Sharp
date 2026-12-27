@@ -66,12 +66,16 @@ namespace g3
                 cons.SetOrUpdateVertexConstraint(vid, vc);
             }
         }
-        /// <summary> PreserveBoundaryAndFeatures on the remesher's mesh and constraints (created if null) </summary>
+        /// <summary>
+        /// PreserveBoundaryAndFeatures on the remesher's mesh and constraints (created if null). On a RegionRemesher the border
+        /// to the rest of the base mesh stays fixed; the overload with a MeshConstraints does not know the region and overrides it.
+        /// </summary>
         public static void PreserveBoundaryAndFeatures(Remesher r, double creaseAngle = 30, double cornerAngle = -1)
         {
             if (r.Constraints == null)
                 r.SetExternalConstraints(new MeshConstraints());
             PreserveBoundaryAndFeatures(r.Constraints, r.Mesh, creaseAngle, cornerAngle);
+            (r as RegionRemesher)?.RestoreRegionBorder();
         }
 
         /// <summary>
@@ -360,12 +364,13 @@ namespace g3
                 ConstrainVtxLoopTo(cons, mesh, loop.Vertices, target);
             }
         }
-        /// <summary> PreserveBoundaryLoops on the remesher's mesh and constraints (created if null) </summary>
+        /// <summary> PreserveBoundaryLoops on the remesher's mesh and constraints (created if null); on a RegionRemesher the border to the rest of the base mesh stays fixed </summary>
         public static void PreserveBoundaryLoops(Remesher r)
         {
             if (r.Constraints == null)
                 r.SetExternalConstraints(new MeshConstraints());
             PreserveBoundaryLoops(r.Constraints, r.Mesh);
+            (r as RegionRemesher)?.RestoreRegionBorder();
         }
 
 

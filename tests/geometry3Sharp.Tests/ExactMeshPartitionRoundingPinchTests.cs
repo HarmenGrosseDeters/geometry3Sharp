@@ -223,23 +223,24 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        static ExactMeshPartition RunUlp(int seed, bool absorb, bool escalate, PartitionMaterialRule? ruleOverride = null)
+        static ExactMeshPartition RunUlp(int seed, bool absorb, bool escalate, PartitionMaterialRule? ruleOverride = null, bool lastStep = true)
         {
             DMesh3[] inputs = UlpScene(seed, out PartitionMaterialRule rule);
             rule = ruleOverride ?? rule;
             var p = new ExactMeshPartition(inputs) {
-                Rule = rule, SafeRounding = true, StrictRounding = true, AbsorbThinCells = absorb, EnableCoupledEscalation = escalate
+                Rule = rule, SafeRounding = true, StrictRounding = true, AbsorbThinCells = absorb, EnableCoupledEscalation = escalate, WithoutTinySpotsForTest = !lastStep
             };
             p.Compute();
             return p;
         }
 
+        // (the tests of a failed escalation leave out the last step, which makes these scenes clean: ExactMeshPartitionFlatLayerTests)
         // seed 5004: the coupled escalation's result had a pinch that its rounding made (before #2205 a clean Success, "self-intersections" in two
         // clean components); its certification now finds it, and the scene is refused
         [Fact]
         public void Ulp5004_PinchMadeByTheEscalation_IsRefused()
         {
-            ExactMeshPartition p = RunUlp(5004, absorb: true, escalate: true);
+            ExactMeshPartition p = RunUlp(5004, absorb: true, escalate: true, lastStep: false);
             Assert.Equal(PartitionStatus.RoundingNotClean, p.Status);
             Assert.Contains("pinches that the rounding made (#2205)", p.Error);
             // the failed escalation leaves the baseline's refusal as it was, its defect counts included
@@ -258,7 +259,7 @@ namespace geometry3Sharp.Tests
         [InlineData(5019, true, PartitionMaterialRule.ExactOccupancyMask)]
         public void FailedEscalation_KeepsTheBaselineRefusal(int seed, bool absorb, PartitionMaterialRule rule)
         {
-            ExactMeshPartition esc = RunUlp(seed, absorb, escalate: true, rule);
+            ExactMeshPartition esc = RunUlp(seed, absorb, escalate: true, rule, lastStep: false);
             ExactMeshPartition baseline = RunUlp(seed, absorb, escalate: false, rule);
             Assert.Equal(PartitionStatus.RoundingNotClean, esc.Status);
             Assert.Equal(baseline.Status, esc.Status);
