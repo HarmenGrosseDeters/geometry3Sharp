@@ -171,8 +171,8 @@ namespace TetEnvelopeMesher
                 var steps = new List<string>(); var m = new EnvelopeMesher { GrowAtOnce = arm == "envelope-grow" || arm == "envelope-both", NearOnly = arm == "envelope-near" || arm == "envelope-both", Log = l => { if (l.StartsWith("  ") && !l.StartsWith("   ") || l.Contains(" s  ")) steps.Add(l.Trim()); } }; TetMesh3 r = m.Compute(mesh);
                 note = $"tolerance {m.UsedTolerance}, rounds {m.Rounds}, never inserted {m.NeverInserted}, bits {Program.Hash(r)} | steps: {string.Join("; ", steps)}"; if (m.Refused != null) note = $"refused: {m.Refused} | {note}"; return m.Refused == null ? r : null;
             }
-            if (arm == "library") {       // (the class that came out of this prototype)
-                var t = new MeshEnvelopeTetrahedralization(mesh); bool ok = t.Compute(); note = $"tolerance {t.UsedTolerance}, bits {(t.Result == null ? "none" : Program.Hash(t.Result))}, {string.Join(", ", t.Counts.Select(c => c.Key + " " + c.Value))}, whole distance {100 * (t.Fidelity == null ? double.NaN : t.Fidelity.WholeSurfaceDistance / mesh.GetBounds().DiagonalLength):F2} %";
+            if (arm == "library" || arm == "library-moved") {       // (the class that came out of this prototype)
+                var t = new MeshEnvelopeTetrahedralization(mesh) { FromSolid = arm == "library" }; bool ok = t.Compute(); note = $"tolerance {t.UsedTolerance}, bits {(t.Result == null ? "none" : Program.Hash(t.Result))}, {string.Join(", ", t.Counts.Select(c => c.Key + " " + c.Value))}, whole distance {100 * (t.Fidelity == null ? double.NaN : t.Fidelity.WholeSurfaceDistance / mesh.GetBounds().DiagonalLength):F2} %";
                 if (!ok) note = $"refused: {t.Status} {t.Error} | {note}"; return ok ? t.Result : null;
             }
             if (arm == "default" || arm == "tolerance" || arm == "finished") {
