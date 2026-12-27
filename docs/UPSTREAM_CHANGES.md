@@ -716,6 +716,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `DVector.Clear()` | Undeprecated | `[Obsolete]` (warning `CS0618`) |
 | `MeshMeshCut`, `MeshBoolean` (float) | Undeprecated | `[Obsolete]` (warning `CS0618`; behavior unchanged except for touching or coplanar inputs, see below); points to `ExactMeshImprint` and `ExactMeshBoolean` |
 | `QueryTuple2d` | Undeprecated | `[Obsolete]` (warning `CS0618`; behavior unchanged); points to `Query2d` and `ExactPredicates` |
+| `MeshAutoRepair.Apply()`, hollow spaces (#1786) | Every part was turned outward: the wall of a hollow space became a second solid, and the space was filled without a word, also where nothing had to be repaired | The wall stays turned inward (`KeepHollowSpaces`, default `true`; `false` for the old result). `KeptHollowSpaces`, `DoubtfulHollowSpaces` and `UnclearHollowSpaces` count them. `MeshRobustRepair` and `SolidBooleanPipeline` are unchanged |
 | `MeshAutoRepair` minimal hole fill (#3810) | A fill that cuts through the surface is kept | Where a minimal fill meets the mesh and `LiepaHoleFill` has a fill that does not, that one is taken. `MeshRobustRepair` and `SolidBooleanPipeline` are unchanged |
 | `MeshAutoRepair` cracks split at different places (#3809) | A boundary loop with all vertices on one line was filled with triangles without area | Its edges are split at those vertices and merged. `MeshRobustRepair` and `SolidBooleanPipeline` are unchanged |
 
