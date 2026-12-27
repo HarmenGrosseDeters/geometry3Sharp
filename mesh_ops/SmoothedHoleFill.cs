@@ -238,7 +238,7 @@ namespace gs
             ConstrainedFallbackUsed = false;
             VolumeChange = 0;
             // the fill that leaves the surroundings alone first; it leaves the mesh as it found it where it is declined
-            insideDeclined = false;
+            insideDeclined = struck = false;
             if (KeepSurroundings && !ConstrainToHoleInterior && !(OffsetDistance > 0) && useLoop.Vertices.Length > 3) {
                 SmoothedHoleFill inside = constrained_copy(useLoop);
                 if (!DeclineConstrainedForTests && inside.Apply()) {
@@ -247,6 +247,7 @@ namespace gs
                 }
                 AttemptCount = inside.AttemptCount;
                 insideDeclined = true;
+                struck = inside.struck;
                 // no triangulation of the loop without a degenerate triangle (#3789): remeshing the surroundings is no way to fill
                 // such a hole, and with an edge length far below the triangles around it can take millions of triangles
                 if (inside.noCleanTriangulation)
@@ -281,12 +282,16 @@ namespace gs
             for (int k = 0; k < attempts; ++k)
                 if (!(longLoop && startFromLiepa && k >= lengths.Count && k < bareAttempt)) order.Add(k);     // (a long loop has the bare one only)
             // the bare triangulation first where a coarse fill shows that the smooth one will not be sound; the others follow only if it isn't either
-            if (guarded && startFromLiepa && coarse_fill_cuts(useLoop, lengths[0])) {
+            struck |= guarded && startFromLiepa && coarse_fill_cuts(useLoop, lengths[0]);
+            if (guarded && struck) {
                 order.Remove(bareAttempt);
                 order.Insert(0, bareAttempt);
             }
+            bool flatDeclined = false, largeDeclined = false;
             for (int next = 0; next < order.Count; ++next) {
                 int attempt = order[next];
+                // the flat triangulation was no way out, and the fill with TargetEdgeLength was large: one with shorter edges is still larger, and was never sound then
+                if (!ZzOld && flatDeclined && largeDeclined && attempt < bareAttempt && lengths[attempt % lengths.Count] < 0.99 * lengths[0]) continue;
                 ++AttemptCount;
                 SmoothingFailed = false;
                 blownUp = torn = largeAndCuts = false;
@@ -372,6 +377,8 @@ namespace gs
                     return true;
                 }
                 if (snapshot != null) break;
+                if (attempt >= bareAttempt) flatDeclined = true;
+                else if (attempt % lengths.Count == 0 && (blownUp || FillTriangles.Length >= LargeFill)) largeDeclined = true;
                 undo_fill();
             }
             if (snapshot != null)
@@ -496,7 +503,7 @@ namespace gs
                 bool ok = true;
                 for (int k = 0; k < RefinePasses && ok; ++k) {
                     remesh.BasicRemeshPass();
-                    ok = !runs_away(remesh.Mesh, TargetEdgeLength);
+                    ok = !runs_away(remesh.Mesh, TargetEdgeLength, BlownUpTriangles, BlownUpArea);
                 }
                 if (!ok) continue;      // (the mesh is as it was)
                 bool placed = remesh.BackPropropagate();
@@ -539,8 +546,9 @@ namespace gs
         const double TrialEdges = 4, TrialGrowth = 2, FarSwollen = 5;
         internal double FarSwollenTriangles = BlownUpTriangles;   // (a field for the tests)
         internal double TrialTriangles = 2000;      // (a field for the tests)
-        public static string ZzLog = ""; double zn1, zn2; int zp1, zp2, zc1;
-        bool isTrial, trialCuts; public static string ZzTrial="T"; public static bool ZzFar = false;
+        public static string ZzLog = "", ZzTrial = "T"; public static bool ZzOld; double zn1, zn2; int zp1, zp2, zc1;
+        bool isTrial, trialCuts;
+        bool struck;                                // the trial of this Apply(), or of its fill inside the hole, cut the mesh or swelled far
         internal int TrialSize { get; private set; }     // triangles of the trial fill (for the tests)
 
         // a coarse fill is made and refined to TargetEdgeLength
@@ -1105,7 +1113,7 @@ namespace gs
                     ConfigureRemesherF(remesh, true);
                 for (int k = 0; k < InitialRemeshPasses; ++k) {
                     remesh.BasicRemeshPass(); zp1 = Math.Max(zp1, remesh.Mesh.TriangleCount);
-                    if (ConstrainToHoleInterior == false && ends_early && runs_away(remesh.Mesh, targetEdgeLength)) {
+                    if (!isTrial && ends_early && runs_away(remesh.Mesh, targetEdgeLength, ConstrainToHoleInterior ? (ZzOld ? 1e300 : OvershootTriangles) : BlownUpTriangles, ConstrainToHoleInterior ? OvershootArea : BlownUpArea)) {
                         blownUp = true;
                         FillTriangles = tris.ToArray();         // (the mesh has the triangles from before the remeshing)
                         return 1;
@@ -1286,7 +1294,7 @@ namespace gs
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
                 ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true, mendSlivers = mendSlivers, AllowDegenerate = AllowDegenerate,
-                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, SmallFill = SmallFill, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles
+                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, SmallFill = SmallFill, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles
             };
         }
 
@@ -1478,11 +1486,15 @@ namespace gs
             double area = area_of(tris);
             if (isTrial) {
                 TrialSize = tris.Count;
-                ZzTrial=$"T{area/areaBefore:F2} {tris.Count} {(fill_cuts_mesh(tris.ToArray())?1:0)}{((area >= FarSwollen * areaBefore && area > FarSwollenTriangles * triangle_area(targetEdgeLength / TrialEdges))?1:0)}";
                 trialCuts = (area >= FarSwollen * areaBefore && area > FarSwollenTriangles * triangle_area(targetEdgeLength / TrialEdges))
                     || (area >= TrialGrowth * areaBefore && fill_cuts_mesh(tris.ToArray()));
+                ZzTrial=$"T{area/areaBefore:F2} {tris.Count} {(fill_cuts_mesh(tris.ToArray())?1:0)}{((area >= FarSwollen * areaBefore && area > FarSwollenTriangles * triangle_area(targetEdgeLength / TrialEdges))?1:0)}";
                 return true;
             }
+            // the coarse trial struck, the flat triangulation was no way out, and this fill swells as far: its remeshing took up to 2.4 million triangles
+            // for nothing (every sound fill after such a trial had less than 7,000 triangles)
+            if (!ZzOld && struck && area >= FarSwollen * areaBefore && area > FarSwollenTriangles * triangle_area(refine ? Math.Min(targetEdgeLength, TargetEdgeLength) : targetEdgeLength))
+                return true;
             // a large smoothed fill that cuts the mesh was never sound after the remeshing either (0 of 334 on real models), which can make five times the triangles
             // (a coarse fill that is refined afterwards gets the triangles of the asked length)
             if (!(area > BlownUpArea * areaBefore && area > BlownUpTriangles * triangle_area(refine ? Math.Min(targetEdgeLength, TargetEdgeLength) : targetEdgeLength)))
@@ -1490,12 +1502,16 @@ namespace gs
             return area > BlownUpAreaAnyway * areaBefore || fill_cuts_mesh(tris.ToArray());
         }
 
-        internal double SurroundingsTriangles = 200000;     // (a field for the tests)
+        const double OvershootArea = 5;
+        internal double OvershootTriangles = 50000;         // (fields for the tests)
+        internal double StruckSurroundings = 50000;
+        internal double SurroundingsTriangles = 200000;
         const double SurroundingsShare = 100;
 
         // The last way of KeepSurroundings remeshes two rings of triangles around the hole to the edge length of the hole. Next to a tiny hole
         // between large triangles that can be billions of triangles (#4081). True if it needs more than SurroundingsTriangles, more than
-        // SurroundingsShare times those of the hole itself.
+        // SurroundingsShare times those of the hole itself. Also for more than StruckSurroundings where the coarse trial fill cut the mesh or swelled far: the
+        // surroundings give the fill no better slopes then (up to 800,000 triangles made, never sound)
         bool needs_too_many(int[] first, MeshFaceSelection tris, double targetEdgeLength)
         {
             if (!(RemeshBeforeSmooth || RemeshAfterSmooth) || !ends_early)
@@ -1503,19 +1519,23 @@ namespace gs
             double area = area_of(tris), hole = 0;
             foreach (int tid in first)
                 if (Mesh.IsTriangle(tid)) hole += Mesh.GetTriArea(tid);
-            return area > SurroundingsTriangles * triangle_area(targetEdgeLength) && area > SurroundingsShare * hole;
+            return (!ZzOld && struck && area > StruckSurroundings * triangle_area(targetEdgeLength))
+                || (area > SurroundingsTriangles * triangle_area(targetEdgeLength) && area > SurroundingsShare * hole);
         }
 
         // The remeshing of the hole with its surroundings can fall into needles that it splits on and on, eg around a small hole in a long thin
         // cylinder, which its smoothing pulls together (448,000 triangles where the area needs 6,000, #4081). True for more than
         // BlownUpTriangles triangles, and more than BlownUpArea times those that the area needs. (77 of 77 such fills were declined at the end.)
-        static bool runs_away(DMesh3 part, double targetEdgeLength)
+        // The hole alone does it too, where its rim has edges of very different lengths: 962,000 triangles on the way to 47,000. There for OvershootArea times and
+        // more than OvershootTriangles, as the flat triangulation comes next then: for small fills another length may still be sound. (Sound fills made
+        // up to 2.4 times the needed triangles above that number, up to 5.5 times below it.)
+        static bool runs_away(DMesh3 part, double targetEdgeLength, double most, double times)
         {
-            if (part.TriangleCount <= BlownUpTriangles)
+            if (part.TriangleCount <= most)
                 return false;
             double area = 0;
             foreach (int tid in part.TriangleIndices()) area += part.GetTriArea(tid);
-            return part.TriangleCount * triangle_area(targetEdgeLength) > BlownUpArea * area;
+            return part.TriangleCount * triangle_area(targetEdgeLength) > times * area;
         }
 
         // the equilateral triangle
