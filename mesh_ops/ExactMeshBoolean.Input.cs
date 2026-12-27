@@ -391,7 +391,9 @@ namespace g3
                 for (int c = 0; c + 1 < p.ComponentStart.Length; ++c) {
                     if (Cancellation.IsCancellationRequested)
                         return count;
-                    int chosen = inside_out_triangle(p, c, triangleOf, seen);
+                    int chosen = inside_out_triangle(p, c, triangleOf, seen, true);
+                    if (chosen < 0)
+                        chosen = inside_out_triangle(p, c, triangleOf, seen, false);
                     if (chosen < 0)
                         continue;
                     int chi;
@@ -527,11 +529,24 @@ namespace g3
             return g;
         }
 
+        // A height below 1e-5 of the longest edge (the bound of a thin inside-out component, SolidBooleanPipeline.InsideOutThinBound): a triangle without area that closes a T-junction
+        // gets a width of one rounding error where the solid is turned, and its front can then be on either side, so it says nothing about the solid. In doubles: this only chooses
+        // the triangle that is asked, the answer is exact. The smallest corner comes first, so that the order of the corners doesn't matter
+        const double ThinTriangleHeight = 1e-5;
+        bool thin_triangle(int ti)
+        {
+            Index3i c = arr.Triangles[ti].Corners;
+            int first = arr.ComparePoints(c.b, c.a) < 0 ? (arr.ComparePoints(c.c, c.b) < 0 ? 2 : 1) : (arr.ComparePoints(c.c, c.a) < 0 ? 2 : 0);
+            Vector3d o = arr.PointToVector(c[first]), u = arr.PointToVector(c[(first + 1) % 3]) - o, v = arr.PointToVector(c[(first + 2) % 3]) - o;
+            double bound = u.Cross(v).Length / ThinTriangleHeight;
+            return bound < u.LengthSquared || bound < v.LengthSquared || bound < (u - v).LengthSquared;
+        }
+
         // the triangle of component c of a prepared input that count_inside_out reads (an index into arr.Triangles), or -1 if
-        // every triangle of the component is degenerate: first the smallest corner of its triangles with an area (each point
+        // every triangle of the component is degenerate (wide: or thin): first the smallest corner of its triangles with an area (each point
         // compared once: seen), then, of the triangles at that point, the one whose corners after it, in their order, are smallest
         [MethodImpl(JitHints.Optimize)]
-        int inside_out_triangle(PreparedInput p, int c, int[] triangleOf, bool[] seen)
+        int inside_out_triangle(PreparedInput p, int c, int[] triangleOf, bool[] seen, bool wide)
         {
             int least = -1;
             for (int k = p.ComponentStart[c]; k < p.ComponentStart[c + 1]; ++k) {
@@ -542,9 +557,13 @@ namespace g3
                     int q = arr.Canonical(u.Corners[j]);
                     if (seen[q])
                         continue;
-                    seen[q] = true;
-                    if (least < 0 || arr.ComparePoints(q, least) < 0)
+                    if (least < 0 || arr.ComparePoints(q, least) < 0) {
+                        // (only asked here: few triangles have a corner smaller than all before)
+                        if (wide && thin_triangle(triangleOf[p.ComponentTriangles[k]]))
+                            break;
                         least = q;
+                    }
+                    seen[q] = true;
                 }
             }
             int chosen = -1, second = -1, third = -1;
@@ -561,6 +580,8 @@ namespace g3
                 else if (b == least) { s = d; t = a; }
                 else if (d == least) { s = a; t = b; }
                 else continue;
+                if (wide && thin_triangle(ti))
+                    continue;
                 int cmp = chosen < 0 ? -1 : arr.ComparePoints(s, second);
                 if (cmp == 0)
                     cmp = arr.ComparePoints(t, third);
