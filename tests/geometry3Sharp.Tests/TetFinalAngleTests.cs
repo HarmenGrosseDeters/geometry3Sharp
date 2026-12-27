@@ -107,9 +107,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void CancelledDuringTheExactVolume_KeepsTheTetsBefore()
         {
-            MeshTetrahedralization off = Run(Input("cross"), 0), on = Run(Input("cross"), 15); Assert.True(on.Fidelity.VolumeBySamples && on.Fidelity.VolumeError > off.Fidelity.VolumeError);
+            // (without the limit on the distance: it asks for a finer try, which is far below the limit on the volume)
+            Action<MeshTetrahedralization> any = t => t.MaxWholeDistance = 0; MeshTetrahedralization off = Run(Input("cross"), 0, any), on = Run(Input("cross"), 15, any); Assert.True(on.Fidelity.VolumeBySamples && on.Fidelity.VolumeError > off.Fidelity.VolumeError);
             double limit = (off.Fidelity.VolumeError + on.Fidelity.VolumeError) / 2; bool asked = false;
-            MeshTetrahedralization tm = Run(Input("cross"), 15, t => { t.MaxVolumeError = limit; t.CancelF = () => {
+            MeshTetrahedralization tm = Run(Input("cross"), 15, t => { any(t); t.MaxVolumeError = limit; t.CancelF = () => {
                 string s = new System.Diagnostics.StackTrace().ToString(); if (!s.Contains("ImproveFinalAngle") || !s.Contains("MeasureVolumesExactly")) return false;
                 asked = true; return true;
             }; });

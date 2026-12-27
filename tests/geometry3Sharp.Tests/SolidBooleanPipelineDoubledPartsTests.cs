@@ -951,5 +951,30 @@ namespace geometry3Sharp.Tests
                 Assert.Equal((first.Parts, first.Open, first.Nested, first.Unclear), (d.Parts, d.Open, d.Nested, d.Unclear));
             }
         }
+
+        [Fact]
+        public void AnyScale_GivesTheSameReading()
+        {
+            // (an open part, touching solids of which some are stored once, and a file that is inside out as a whole)
+            DMesh3 parts = Join(Workpiece(), BothSides(Box(6, 0, 0, 7, 2, 1)), BothSides(Without(Box(8, 0, 0, 9, 1, 1), 0)));
+            var cells = Block(3, 3, 3).Select((c, i) => (Cell: c, Owner: i * 5 % 7 % 3)).ToArray();
+            DMesh3 Owned(int o) => Cells(cells.Where(c => c.Owner == o).Select(c => c.Cell));
+            foreach (DMesh3 file in new[] { parts, Reversed(parts), Join(BothSides(Join(Owned(0), Owned(1))), Owned(2)) }) {
+                DoubledParts first = DoubledParts.Find(file, 0.45);
+                Assert.True(first.Parts > 0 && first.Drop.Count > 0);
+                foreach (int e in new[] { -1040, -1000, -500, -345, -300, -101, -60, 60, 101, 300, 345, 500, 1000 }) {
+                    var s = new Similarity("2^" + e, Math.Pow(2, e), Matrix3d.Identity, Vector3d.Zero);
+                    DMesh3 m = Invariance.Transformed(file, s), before = new DMesh3(m);
+                    DoubledParts d = DoubledParts.Find(m, 0.45);
+                    Assert.True(d != null, s.Name);
+                    Assert.Equal(first.Drop, d.Drop);
+                    Assert.Equal((first.Parts, first.Open, first.NotOriented, first.Nested, first.Unclear), (d.Parts, d.Open, d.NotOriented, d.Nested, d.Unclear));
+                    Assert.True(before.IsSameMesh(m, true));
+                    // (in the units of the file, as far as a double holds them)
+                    Assert.Equal(first.Volume * s.Scale * s.Scale * s.Scale, d.Volume);
+                    Assert.Equal(first.Area * s.Scale * s.Scale, d.Area);
+                }
+            }
+        }
     }
 }
